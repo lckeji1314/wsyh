@@ -14,14 +14,49 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  prepare:
+    name: Resolve private release
+    if: github.ref == 'refs/heads/codex/local-custom'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      published: ${{ steps.release.outputs.published }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Allocate release version
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, re, urllib.error, urllib.request
+          base = pathlib.Path('VERSION').read_text().strip()
+          if not re.fullmatch(r'v[0-9]+(?:\.[0-9]+){2,3}', base):
+              raise SystemExit('Private releases require a stable numeric VERSION')
+          version = base + '.' + os.environ['GITHUB_RUN_NUMBER']
+          request = urllib.request.Request(
+              'https://api.github.com/repos/' + os.environ['GITHUB_REPOSITORY'] + '/releases/tags/' + version,
+              headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN'], 'Accept': 'application/vnd.github+json'})
+          published = False
+          try:
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  published = not json.load(response)['draft']
+          except urllib.error.HTTPError as error:
+              if error.code != 404:
+                  raise SystemExit('Release lookup failed: HTTP ' + str(error.code))
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'version={version}\npublished={str(published).lower()}\n')
+          PY
+
   checks:
     name: Quality checks
-    if: github.ref == 'refs/heads/codex/local-custom'
+    needs: prepare
+    if: needs.prepare.outputs.published != 'true'
     uses: ./.github/workflows/quality.yml
 
   build:
     name: Build private ${{ matrix.component }} image
-    needs: checks
+    needs: [prepare, checks]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -44,12 +79,14 @@ jobs:
         env:
           REPOSITORY: ${{ github.repository }}
           COMPONENT: ${{ matrix.component }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
           echo "image=ghcr.io/${REPOSITORY,,}-$COMPONENT" >> "$GITHUB_OUTPUT"
           echo "tag=sha-$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-          echo "version=$(tr -d '\r\n' < VERSION)" >> "$GITHUB_OUTPUT"
+          echo "version=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
+          echo "version_tag=${RELEASE_VERSION#v}" >> "$GITHUB_OUTPUT"
           echo "build_time=$(git show -s --format=%cI HEAD)" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -65,7 +102,9 @@ jobs:
           file: ${{ matrix.dockerfile }}
           platforms: linux/amd64
           push: true
-          tags: ${{ steps.metadata.outputs.image }}:${{ steps.metadata.outputs.tag }}
+          tags: |
+            ${{ steps.metadata.outputs.image }}:${{ steps.metadata.outputs.tag }}
+            ${{ steps.metadata.outputs.image }}:${{ steps.metadata.outputs.version_tag }}
           build-args: |
             BUILD_VERSION=${{ steps.metadata.outputs.version }}
             BUILD_COMMIT=${{ github.sha }}
@@ -81,12 +120,73 @@ jobs:
           IMAGE: ${{ steps.metadata.outputs.image }}
           TAG: ${{ steps.metadata.outputs.tag }}
           DIGEST: ${{ steps.build.outputs.digest }}
+          COMPONENT: ${{ matrix.component }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo 'Invalid image digest' >&2; exit 1; }
+          mkdir -p "$RUNNER_TEMP/private-images"
+          printf '%s@%s\n' "$IMAGE" "$DIGEST" > "$RUNNER_TEMP/private-images/$COMPONENT.txt"
           {
             printf 'Image: `%s:%s`\n\n' "$IMAGE" "$TAG"
             printf 'Pinned image: `%s@%s`\n\n' "$IMAGE" "$DIGEST"
             printf 'Deploy only after every job in this workflow has succeeded.\n'
           } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: private-image-${{ matrix.component }}
+          path: ${{ runner.temp }}/private-images/*.txt
+          overwrite: true
+          retention-days: 7
+
+  release:
+    name: Publish complete private release
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: private-image-*
+          path: ${{ runner.temp }}/private-images
+          merge-multiple: true
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Build updater and collect release assets
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          (cd backend && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../dist/open-ai-canvas-host-updater-linux-amd64 ./cmd/host-updater)
+          cp docker-compose.deploy.yml scripts/install-host-updater.sh dist/
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          repository = os.environ['GITHUB_REPOSITORY'].lower()
+          images = {}
+          for component in ('web', 'backend', 'yingce-agent'):
+              value = (pathlib.Path(os.environ['RUNNER_TEMP']) / 'private-images' / (component + '.txt')).read_text().strip()
+              if not re.fullmatch(re.escape('ghcr.io/' + repository + '-' + component + '@sha256:') + '[a-f0-9]{64}', value):
+                  raise SystemExit('Invalid image digest for ' + component)
+              images[component] = value
+          pathlib.Path('dist/image-digests.json').write_text(json.dumps({'version': os.environ['RELEASE_VERSION'], 'commit': os.environ['GITHUB_SHA'], 'platform': 'linux/amd64', 'images': images}, indent=2) + '\n')
+          PY
+          (cd dist && sha256sum open-ai-canvas-host-updater-linux-amd64 docker-compose.deploy.yml install-host-updater.sh image-digests.json > SHA256SUMS)
+          printf '基于官方版本 %s 的私有构建。\n\n提交：%s\n\n平台：linux/amd64。包含镜像摘要、部署配置和 Host Updater。\n' "$(cat VERSION)" "$GITHUB_SHA" > dist/RELEASE_NOTES.md
+      - name: Publish only after every artifact is ready
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_VERSION" --json isDraft --jq '.isDraft' > "$RUNNER_TEMP/private-release-state"; then
+            [[ "$(cat "$RUNNER_TEMP/private-release-state")" == true ]] || { echo 'Published releases cannot be overwritten' >&2; exit 1; }
+          else
+            gh release create "$RELEASE_VERSION" --draft --target "$GITHUB_SHA" --title "$RELEASE_VERSION" --notes-file dist/RELEASE_NOTES.md
+          fi
+          gh release upload "$RELEASE_VERSION" dist/open-ai-canvas-host-updater-linux-amd64 dist/docker-compose.deploy.yml dist/install-host-updater.sh dist/image-digests.json dist/SHA256SUMS --clobber
+          gh release edit "$RELEASE_VERSION" --draft=false --latest --notes-file dist/RELEASE_NOTES.md
+          printf 'Release: %s\n' "$RELEASE_VERSION" >> "$GITHUB_STEP_SUMMARY"

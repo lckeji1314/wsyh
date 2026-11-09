@@ -1,5 +1,30 @@
 # 服务动态更新设计
 
+## 已实现：私有仓库在线更新
+
+现有「系统更新」页面可复用 Host Updater 跟随私有 GitHub 仓库。`CANVAS_UPDATER_REPOSITORY` 使用 `owner/repository`，对应镜像固定为 `ghcr.io/owner/repository-web`、`-backend`、`-yingce-agent`。不配置时仍使用官方仓库。仓库变更会清除已缓存的 Release；备份和回退记录保留。
+
+`.github/workflows/publish-private-images.yml` 在推送到 `codex/local-custom` 后执行质量检查，生成 `VERSION` 加工作流运行编号的版本，例如 `v1.8.3.2`。官方四段版本会生成五段私有版本；新官方基础版本优先于旧基础版本下的运行编号。不要为了回退代码而降低 `VERSION`，也不要重命名工作流后重置运行编号。已发布版本重跑不会覆盖镜像或 Release。
+
+三个 `linux/amd64` 镜像使用相同版本号构建，同时保留提交 SHA 标签；生产更新使用版本标签拉取后固定为仓库 digest。三个镜像都完成后，工作流构建 Host Updater，上传 `open-ai-canvas-host-updater-linux-amd64`、`docker-compose.deploy.yml`、`install-host-updater.sh`、`image-digests.json` 和 `SHA256SUMS`，最后才将草稿 Release 发布。失败或未完成的草稿不会出现在更新页面。此私有工作流只发布 amd64 平台。
+
+### 一次性接入
+
+先确认现有 Compose、数据库和数据挂载，并确认后台没有正在执行的升级或回退。应用仍运行官方版本时，可以先更换宿主机更新器，再通过已有后台页面升级应用；安装更新器不会改写当前应用的 `CANVAS_IMAGE_TAG` 或切换容器。
+
+需要两种读取权限：
+
+- GitHub 仓库读取：Fine-grained PAT 只选择目标仓库，授予 `Contents: Read-only`，通过 `CANVAS_UPDATER_GITHUB_TOKEN` 提供给更新器，用于 Release、Compose 和附件读取。
+- GHCR 镜像读取：拥有目标私有包访问权的 classic PAT，授予 `read:packages`。先在宿主机以安装更新器的用户执行 `docker login ghcr.io --password-stdin`。
+
+从已发布的目标 Release 下载并校验安装脚本，然后在宿主机设置 `REPOSITORY=owner/repository`、`UPDATER_RELEASE_TAG=目标Release标签`，用隐藏输入读取并导出 `CANVAS_UPDATER_GITHUB_TOKEN`，再执行 `bash install-host-updater.sh`。需要 root、Python 3、systemd，以及原部署的 `.env` 和 `docker-compose.deploy.yml`。不要将 Token 写入命令历史、代码或 URL。缺少 `UPDATER_RELEASE_TAG` 时沿用当前应用版本，仅适合该版本也存在于目标仓库的场景。
+
+安装脚本将仓库、Token 和安装目录写入权限为 `0600` 的 `/etc/open-ai-canvas-updater.env`。服务启用了 `ProtectHome=true`，因此脚本只将宿主机 Docker 配置中的 GHCR 内联凭据复制到 `/var/lib/open-ai-canvas-updater/docker/config.json`，权限为 `0600`、目录为 `0700`，并设置服务的 `DOCKER_CONFIG`。如果宿主机使用 credential helper，应单独对这个目录执行 Docker 登录；只复制 helper 配置不足以提供凭据。Token 过期时更新对应凭据即可。
+
+首次接入成功后，在后台点击「检查更新」确认仓库和目标版本，再点击「开始更新」。更新器会下载目标 Compose 与更新器附件，校验 SHA-256，拉取并校验镜像，排空服务、备份 PostgreSQL 与后端数据目录、执行迁移、切换容器并验证运行版本及稳定窗口。失败继续沿用现有回退机制。HTTP 下载只向 GitHub API 发送 Token，跳转到 GitHub 附件存储时去掉 Token，拒绝 HTTP 或非 GitHub 存储主机的重定向。
+
+以下章节保留后续架构规划；例如签名清单、维护窗口和无人值守升级不代表当前已经实现。当前发布附件中的 `image-digests.json` 用于核对构建产物，不是签名清单。
+
 ## 目标与边界
 
 动态更新面向使用官方 Docker Compose 部署的自托管实例。管理员可在后台查看当前版本、GitHub Release 新版本和更新日志，并发起一次受控升级。升级必须满足：同一时刻只有一个更新任务、数据库和数据目录有可恢复备份、迁移失败不启动新服务、健康检查失败自动恢复旧镜像、业务 Backend 不直接持有 Docker Socket。

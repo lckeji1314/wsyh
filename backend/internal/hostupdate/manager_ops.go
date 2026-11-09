@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,37 +30,72 @@ type githubRelease struct {
 	PublishedAt time.Time `json:"published_at"`
 	Draft       bool      `json:"draft"`
 	Prerelease  bool      `json:"prerelease"`
+	Assets      []struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	} `json:"assets"`
 }
 
-func (m *Manager) latestRelease(ctx context.Context) (*Release, error) {
-	url := "https://api.github.com/repos/" + m.config.Repository + "/releases?per_page=30"
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+// GitHub redirects private assets to signed URLs; credentials must stay on api.github.com.
+func (m *Manager) githubDownload(ctx context.Context, path, accept string, limit int64) ([]byte, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/"+m.config.Repository+path, nil)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("无法创建 GitHub 请求")
 	}
-	request.Header.Set("Accept", "application/vnd.github+json")
+	request.Header.Set("Accept", accept)
 	request.Header.Set("User-Agent", "open-ai-canvas-host-updater")
 	request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	if m.config.GitHubToken != "" {
 		request.Header.Set("Authorization", "Bearer "+m.config.GitHubToken)
 	}
-	response, err := m.httpClient.Do(request)
+	client := *m.httpClient
+	client.Timeout = 2 * time.Minute
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if len(via) >= 5 || next.URL.Scheme != "https" || next.URL.User != nil || (next.URL.Port() != "" && next.URL.Port() != "443") {
+			return errors.New("拒绝 GitHub 下载重定向")
+		}
+		host := next.URL.Hostname()
+		if host != "api.github.com" && !strings.HasSuffix(host, ".githubusercontent.com") {
+			return errors.New("拒绝 GitHub 下载重定向主机")
+		}
+		next.Header.Del("Authorization")
+		if host == "api.github.com" && strings.HasPrefix(next.URL.Path, "/repos/"+m.config.Repository+"/") && m.config.GitHubToken != "" {
+			next.Header.Set("Authorization", "Bearer "+m.config.GitHubToken)
+		}
+		return nil
+	}
+	response, err := client.Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("请求 GitHub Release：%w", err)
+		// Transport errors can contain temporary signed download URLs.
+		return nil, errors.New("GitHub 请求失败，请检查网络、下载地址和凭据")
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
-		return nil, fmt.Errorf("GitHub Release 返回 HTTP %d", response.StatusCode)
+		return nil, fmt.Errorf("GitHub 返回 HTTP %d", response.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if err != nil {
+		return nil, errors.New("读取 GitHub 下载内容失败")
+	}
+	if int64(len(data)) > limit {
+		return nil, errors.New("GitHub 下载内容超过允许大小")
+	}
+	return data, nil
+}
+
+func (m *Manager) latestRelease(ctx context.Context) (*Release, error) {
+	data, err := m.githubDownload(ctx, "/releases?per_page=30", "application/vnd.github+json", maxReleaseResponseBytes)
+	if err != nil {
+		return nil, err
 	}
 	var releases []githubRelease
-	decoder := json.NewDecoder(io.LimitReader(response.Body, maxReleaseResponseBytes))
-	if err := decoder.Decode(&releases); err != nil {
+	if err := json.Unmarshal(data, &releases); err != nil {
 		return nil, fmt.Errorf("解析 GitHub Release：%w", err)
 	}
 	filtered := make([]githubRelease, 0, len(releases))
 	for _, release := range releases {
-		if !release.Draft && strings.HasPrefix(release.TagName, "v") {
+		if !release.Draft && releaseVersionPattern.MatchString(release.TagName) {
 			filtered = append(filtered, release)
 		}
 	}
@@ -87,24 +123,11 @@ func (m *Manager) currentVersion() (string, error) {
 }
 
 func (m *Manager) prepareTargetCompose(targetVersion string) (string, error) {
-	url := fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/%s", m.config.Repository, targetVersion, m.config.ComposeFile)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return "", err
-	}
-	response, err := m.httpClient.Do(request)
+	data, err := m.githubDownload(ctx, "/contents/"+url.PathEscape(m.config.ComposeFile)+"?ref="+url.QueryEscape(targetVersion), "application/vnd.github.raw+json", 2<<20)
 	if err != nil {
 		return "", fmt.Errorf("下载目标 Compose：%w", err)
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("下载目标 Compose 返回 HTTP %d", response.StatusCode)
-	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, 2<<20))
-	if err != nil {
-		return "", err
 	}
 	if len(data) == 0 {
 		return "", errors.New("目标 Compose 文件为空")
@@ -177,9 +200,8 @@ func (m *Manager) prepareUpdaterBinary(targetVersion string) (string, error) {
 	if strings.TrimSpace(m.config.BinaryPath) == "" {
 		return "", errors.New("未配置 Host Updater 二进制路径")
 	}
-	baseURL := fmt.Sprintf("https://github.com/%s/releases/download/%s/", m.config.Repository, targetVersion)
 	asset := "open-ai-canvas-host-updater-linux-" + runtime.GOARCH
-	checksums, err := m.downloadReleaseAsset(baseURL+"SHA256SUMS", 1<<20)
+	checksums, err := m.downloadReleaseAsset(targetVersion, "SHA256SUMS", 1<<20)
 	if err != nil {
 		return "", fmt.Errorf("下载 Host Updater 校验清单：%w", err)
 	}
@@ -194,7 +216,7 @@ func (m *Manager) prepareUpdaterBinary(targetVersion string) (string, error) {
 	if len(expected) != 64 {
 		return "", fmt.Errorf("目标 Release 的 SHA256SUMS 缺少 %s", asset)
 	}
-	binary, err := m.downloadReleaseAsset(baseURL+asset, 128<<20)
+	binary, err := m.downloadReleaseAsset(targetVersion, asset, 128<<20)
 	if err != nil {
 		return "", fmt.Errorf("下载目标 Host Updater：%w", err)
 	}
@@ -210,31 +232,26 @@ func (m *Manager) prepareUpdaterBinary(targetVersion string) (string, error) {
 	return path, nil
 }
 
-func (m *Manager) downloadReleaseAsset(url string, limit int64) ([]byte, error) {
+func (m *Manager) downloadReleaseAsset(version, name string, limit int64) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	data, err := m.githubDownload(ctx, "/releases/tags/"+url.PathEscape(version), "application/vnd.github+json", maxReleaseResponseBytes)
 	if err != nil {
 		return nil, err
 	}
-	request.Header.Set("User-Agent", "open-ai-canvas-host-updater")
-	response, err := m.httpClient.Do(request)
-	if err != nil {
-		return nil, err
+	var release githubRelease
+	if err := json.Unmarshal(data, &release); err != nil {
+		return nil, errors.New("解析 GitHub Release 附件失败")
 	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", response.StatusCode)
+	if release.Draft || release.TagName != version {
+		return nil, errors.New("GitHub Release 版本不可用")
 	}
-	reader := io.LimitReader(response.Body, limit+1)
-	data, err := io.ReadAll(reader)
-	if err != nil {
-		return nil, err
+	for _, asset := range release.Assets {
+		if asset.Name == name && asset.ID > 0 {
+			return m.githubDownload(ctx, fmt.Sprintf("/releases/assets/%d", asset.ID), "application/octet-stream", limit)
+		}
 	}
-	if int64(len(data)) > limit {
-		return nil, errors.New("Release 资产超过允许大小")
-	}
-	return data, nil
+	return nil, fmt.Errorf("GitHub Release 缺少附件 %s", name)
 }
 
 func (m *Manager) restartSelf() {
@@ -251,12 +268,12 @@ type deploymentImages struct {
 }
 
 func immutableImageRefs(repository, version string) deploymentImages {
-	owner := strings.SplitN(repository, "/", 2)[0]
+	prefix := "ghcr.io/" + strings.ToLower(repository)
 	tag := strings.TrimPrefix(version, "v")
 	return deploymentImages{
-		backend: "ghcr.io/" + owner + "/open-ai-canvas-backend:" + tag,
-		web:     "ghcr.io/" + owner + "/open-ai-canvas-web:" + tag,
-		agent:   "ghcr.io/" + owner + "/open-ai-canvas-yingce-agent:" + tag,
+		backend: prefix + "-backend:" + tag,
+		web:     prefix + "-web:" + tag,
+		agent:   prefix + "-yingce-agent:" + tag,
 	}
 }
 

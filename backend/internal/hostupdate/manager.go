@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -20,6 +21,9 @@ import (
 )
 
 const maxReleaseResponseBytes = 4 << 20
+
+var repositoryPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+var releaseVersionPattern = regexp.MustCompile(`^v[0-9]+(\.[0-9]+){2,}(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$`)
 
 type Config struct {
 	Repository   string
@@ -53,6 +57,7 @@ func (r execRunner) Run(ctx context.Context, name string, args, environment []st
 }
 
 type persistedState struct {
+	Repository      string    `json:"repository,omitempty"`
 	LatestRelease   *Release  `json:"latestRelease,omitempty"`
 	LastBackup      *Backup   `json:"lastBackup,omitempty"`
 	RollbackVersion string    `json:"rollbackVersion,omitempty"`
@@ -72,6 +77,10 @@ func NewManager(config Config) (*Manager, error) {
 	if config.Repository == "" {
 		config.Repository = "ddcat-ai/open-ai-canvas"
 	}
+	if !repositoryPattern.MatchString(config.Repository) {
+		return nil, errors.New("更新仓库必须使用 owner/repository 格式")
+	}
+	config.Repository = strings.ToLower(config.Repository)
 	if config.InstallDir == "" {
 		config.InstallDir = "/opt/open-ai-canvas"
 	}
@@ -108,6 +117,13 @@ func NewManager(config Config) (*Manager, error) {
 	if err := manager.loadState(); err != nil {
 		return nil, err
 	}
+	if manager.state.Repository != config.Repository {
+		manager.state.LatestRelease = nil
+		manager.state.Repository = config.Repository
+		if err := manager.saveStateLocked(); err != nil {
+			return nil, fmt.Errorf("保存更新仓库状态：%w", err)
+		}
+	}
 	if manager.state.Operation.Phase.Active() {
 		manager.state.Operation.Phase = PhaseManualIntervention
 		manager.state.Operation.Error = "更新器进程在操作期间退出，请检查容器与数据库状态后手动处理"
@@ -131,6 +147,7 @@ func (m *Manager) Check(ctx context.Context) (Status, error) {
 		return status, errors.New("更新操作正在进行，暂时不能检查新版本")
 	}
 	m.state.Operation.Phase = PhaseChecking
+	m.state.LatestRelease = nil
 	m.state.Operation.Error = ""
 	m.appendLogLocked(PhaseChecking, "正在读取 GitHub Release")
 	_ = m.saveStateLocked()
@@ -173,6 +190,9 @@ func (m *Manager) StartUpdate(targetVersion string) (Status, error) {
 	targetVersion = strings.TrimSpace(targetVersion)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if !releaseVersionPattern.MatchString(targetVersion) {
+		return m.snapshotLocked(), errors.New("目标版本不是有效的发布版本")
+	}
 	if m.state.Operation.Phase.Active() {
 		return m.snapshotLocked(), errors.New("已有更新操作正在进行")
 	}
