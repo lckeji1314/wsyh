@@ -6,9 +6,10 @@
  *   bun scripts/verify-before-push.mjs --all        # Web 与后端全部检查
  *   bun scripts/verify-before-push.mjs --only web   # 只跑 Web（迭代时用；推送前最后一次用默认范围）
  *
- * 选项：--base <ref>（默认 origin/main）、--jobs <n>（同时运行的检查数，默认 CPU 核数）、
+ * 选项：--base <ref>（默认 origin/main）、--jobs <n>（同时运行的检查数，Windows 默认 1，其他平台默认 CPU 核数）、
  *       --app-shards <n>（internal/app 用例分片数，默认 4，与 CI 一致）、--skip-e2e、--only web|backend、--all。
  * 预演台 Chrome E2E 只在 web/ 下路径含 previs 的改动或 --all 时运行。
+ * Windows 子进程隐藏窗口，Go 包编译并发与 GOMAXPROCS 设为 2。
  *
  * 各检查的完整输出写入 .local/cache/verify/<检查名>.log，失败时打印末尾。任一检查失败退出码为 1。
  * 只读取 Git 状态，不修改工作区、暂存区或分支；工作区有未提交改动时，格式检查用临时提交对象覆盖它们。
@@ -24,11 +25,13 @@ const WEB = path.join(ROOT, "web");
 const BACKEND = path.join(ROOT, "backend");
 const LOG_DIR = path.join(ROOT, ".local", "cache", "verify");
 const TASK_TIMEOUT_MS = 25 * 60 * 1000;
+const IS_WINDOWS = process.platform === "win32";
+const CHILD_ENV = IS_WINDOWS ? { ...process.env, GOMAXPROCS: "2", GOFLAGS: `${process.env.GOFLAGS || ""} -p=2`.trim() } : process.env;
 
 const options = parseArgs(process.argv.slice(2));
 
 function parseArgs(argv) {
-    const result = { base: "origin/main", jobs: cpus().length, appShards: 4, skipE2e: false, only: "", all: false };
+    const result = { base: "origin/main", jobs: IS_WINDOWS ? 1 : cpus().length, appShards: 4, skipE2e: false, only: "", all: false };
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
         const value = () => {
@@ -63,7 +66,7 @@ function fail(message) {
 }
 
 function git(args, env) {
-    const result = spawnSync("git", args, { cwd: ROOT, encoding: "utf8", env: env ? { ...process.env, ...env } : process.env, maxBuffer: 64 * 1024 * 1024 });
+    const result = spawnSync("git", args, { cwd: ROOT, encoding: "utf8", env: { ...CHILD_ENV, ...env }, windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
     if (result.status !== 0) throw new Error(`git ${args.join(" ")} 失败：${result.stderr.trim()}`);
     return result.stdout.trim();
 }
@@ -125,7 +128,7 @@ if (wantWeb) {
 } else skipped.push("Web 检查（没有 web/ 改动）");
 
 if (wantBackend) {
-    if (spawnSync("go", ["version"]).status !== 0) {
+    if (spawnSync("go", ["version"], { env: CHILD_ENV, windowsHide: true }).status !== 0) {
         console.error("✗ 有后端改动，但本机没有可用的 go；请安装 backend/go.mod 要求的 Go 版本。");
         process.exit(1);
     }
@@ -137,11 +140,11 @@ if (wantBackend) {
         weight: 5,
         check: (output) => (output.trim() ? `以下文件需要 gofmt -w：\n${output.trim()}` : ""),
     });
-    if (spawnSync("golangci-lint", ["--version"], { encoding: "utf8" }).status === 0) {
+    if (spawnSync("golangci-lint", ["--version"], { encoding: "utf8", env: CHILD_ENV, windowsHide: true }).status === 0) {
         tasks.push({ name: "backend:agent-lint", cwd: BACKEND, cmd: "golangci-lint", args: ["run", "--config=.golangci.yml", "./internal/agent/..."], weight: 60 });
     } else notCovered.push("Agent 静态检查 golangci-lint v2.5.0（本机未安装；Agent 架构测试已包含在 backend:test-rest）");
     const appPackage = "yingce/backend/internal/app";
-    const otherPackages = lines(spawnSync("go", ["list", "./..."], { cwd: BACKEND, encoding: "utf8" }).stdout).filter((pkg) => pkg !== appPackage);
+    const otherPackages = lines(spawnSync("go", ["list", "./..."], { cwd: BACKEND, encoding: "utf8", env: CHILD_ENV, windowsHide: true }).stdout).filter((pkg) => pkg !== appPackage);
     tasks.push({ name: "backend:test-rest", cwd: BACKEND, cmd: "go", args: ["test", "-timeout=20m", ...otherPackages], weight: 100 });
     // 与 CI 相同：internal/app 的顶层用例按名字排序后轮转分片，子用例跟随顶层用例。
     tasks.push({ name: "backend:list-app", cwd: BACKEND, cmd: "go", args: ["test", "-list", ".", "./internal/app"], weight: 200 });
@@ -162,7 +165,7 @@ if (wantBackend) {
             },
         });
     }
-    if (!process.env.CANVAS_TEST_POSTGRES_DSN || spawnSync("redis-server", ["--version"]).status !== 0) notCovered.push("依赖 PostgreSQL / redis-server 的 5 个后端用例（本机缺少服务时会跳过，由 CI 检查）");
+    if (!process.env.CANVAS_TEST_POSTGRES_DSN || spawnSync("redis-server", ["--version"], { env: CHILD_ENV, windowsHide: true }).status !== 0) notCovered.push("依赖 PostgreSQL / redis-server 的 5 个后端用例（本机缺少服务时会跳过，由 CI 检查）");
 } else skipped.push("后端检查（没有 backend/ 改动）");
 
 if (!tasks.length) {
@@ -188,11 +191,24 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 
 function killTree(child) {
     // pid 必须是真实子进程：process.kill(-0) 会向本脚本所在的进程组发信号。
-    if (!child?.pid) return;
+    if (!Number.isInteger(child?.pid) || child.pid <= 0) return;
+    if (IS_WINDOWS) {
+        // Windows 没有 POSIX 进程组；只结束父进程会留下编译器和控制台子进程。
+        const result = spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { encoding: "utf8", windowsHide: true, timeout: 10000 });
+        if (result.status !== 0) {
+            try {
+                process.kill(child.pid, 0);
+            } catch (error) {
+                if (error.code === "ESRCH") return;
+            }
+            console.error(`[verify] 无法结束进程树 ${child.pid}：${result.error?.message || result.stderr?.trim() || result.stdout?.trim() || result.status}`);
+        }
+        return;
+    }
     try {
         process.kill(-child.pid, "SIGTERM");
-    } catch {
-        // 进程组已经退出。
+    } catch (error) {
+        if (error.code !== "ESRCH") console.error(`[verify] 无法结束进程组 ${child.pid}：${error.message}`);
     }
 }
 
@@ -212,9 +228,10 @@ function runTask(task) {
         }
         const log = createWriteStream(logPath);
         let output = "";
+        let timedOut = false;
         const startedAt = Date.now();
-        // 独立进程组：超时或中断时能结束 vite、chrome、go 子进程。
-        const child = spawn(task.cmd, args, { cwd: task.cwd, env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0", ...task.env }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+        // Windows 的 detached 会创建独立控制台；POSIX 才使用独立进程组。
+        const child = spawn(task.cmd, args, { cwd: task.cwd, env: { ...CHILD_ENV, NO_COLOR: "1", FORCE_COLOR: "0", ...task.env }, windowsHide: true, detached: !IS_WINDOWS, stdio: ["ignore", "pipe", "pipe"] });
         running.set(task.name, child);
         const collect = (chunk) => {
             output += chunk;
@@ -223,7 +240,8 @@ function runTask(task) {
         child.stdout.on("data", collect);
         child.stderr.on("data", collect);
         const timer = setTimeout(() => {
-            collect(`\n[verify] 超过 ${TASK_TIMEOUT_MS / 60000} 分钟，已终止\n`);
+            timedOut = true;
+            collect(`\n[verify] 超过 ${TASK_TIMEOUT_MS / 60000} 分钟，正在结束任务进程树\n`);
             killTree(child);
         }, TASK_TIMEOUT_MS);
         child.on("error", (error) => collect(`\n[verify] 无法启动 ${task.cmd}：${error.message}\n`));
@@ -232,7 +250,7 @@ function runTask(task) {
             running.delete(task.name);
             log.end();
             outputs.set(task.name, output);
-            const reason = code !== 0 ? `退出码 ${code}` : task.check ? task.check(output) : "";
+            const reason = timedOut ? "执行超时" : code !== 0 ? `退出码 ${code}` : task.check ? task.check(output) : "";
             resolve({ ok: !reason, ms: Date.now() - startedAt, logPath, reason, output });
         });
     });
