@@ -18040,90 +18040,109 @@ html:not(.dark) .creation-custom-value {
     outline-offset: 1px;
 }
 
-/* 创作页历史对话抽屉：表面、文字、描边全部取用户工作台 token，与侧栏、首页输入卡同一套黑白层级，
-   不再自带偏蓝的暗色和青色强调色。抽屉底色由 antd 画（--ant-color-bg-elevated，与其他产品抽屉一致），
-   吸顶分组标题读同一个变量遮住滚过的行。左边线统一：标题、搜索框、分组名、行图标都从 20px 开始。 */
-.creation-history-drawer {
-    --creation-history-bg: var(--ant-color-bg-elevated, var(--color-surface));
+/* 历史列表共享侧栏滚动与工作台颜色，避免独立滚动区压缩导航空间。 */
+.app-workspace-sidebar-extension {
+    min-width: 0;
+    flex-shrink: 0;
+}
+.app-workspace-sidebar-extension:empty {
+    display: none;
+}
+.creation-history-sidebar {
+    min-width: 0;
     color: var(--user-ink);
 }
-.creation-history-drawer .ant-drawer-header {
-    min-height: 60px;
-    border-bottom: 0;
-    padding: 16px 12px 8px 20px;
+.creation-history-header {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: var(--space-1);
+    margin-bottom: var(--space-2);
 }
-.creation-history-drawer .ant-drawer-title {
-    color: var(--user-ink);
-}
-.creation-history-drawer .ant-drawer-close {
-    display: grid;
-    width: 32px;
-    height: 32px;
-    place-items: center;
-    margin: 0;
+.creation-history-toggle {
+    display: flex;
+    min-width: 0;
+    min-height: var(--space-8);
+    flex: 1;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    border: 0;
     border-radius: var(--user-radius-button);
+    padding: var(--space-1) var(--space-2);
+    background: transparent;
     color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+    transition:
+        color var(--user-motion),
+        background-color var(--user-motion);
+}
+.creation-history-toggle span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.creation-history-toggle svg {
+    width: var(--space-3);
+    height: var(--space-3);
+    flex-shrink: 0;
+    color: var(--user-ink-soft);
+    transition: transform var(--user-motion);
+}
+.creation-history-toggle.is-expanded svg {
+    transform: rotate(90deg);
+}
+.creation-history-new {
+    display: grid;
+    width: var(--space-8);
+    height: var(--space-8);
+    flex: 0 0 auto;
+    place-items: center;
+    border: 0;
+    border-radius: var(--user-radius-button);
+    background: transparent;
+    color: var(--user-ink-muted);
+    cursor: pointer;
     transition:
         background-color var(--user-motion),
         color var(--user-motion);
 }
-.creation-history-drawer .ant-drawer-close:hover {
+.creation-history-new svg {
+    width: var(--user-icon-size);
+    height: var(--user-icon-size);
+    stroke-width: var(--user-button-icon-stroke);
+}
+.creation-history-toggle:hover,
+.creation-history-new:hover {
     background: var(--user-surface-muted);
     color: var(--user-ink);
 }
-.creation-history-drawer .ant-drawer-close:focus-visible {
-    outline: 2px solid var(--control-focus-ring);
+.creation-history-toggle:focus-visible,
+.creation-history-new:focus-visible,
+.creation-history-collapsed:focus-visible {
+    outline: 2px solid var(--control-focus-ring) !important;
     outline-offset: 1px;
 }
-.creation-history-drawer .ant-drawer-body {
-    overscroll-behavior: contain;
-}
-
-.creation-history-title {
-    display: flex;
-    min-width: 0;
-    align-items: baseline;
-    gap: 8px;
-}
-.creation-history-title > span {
-    font-size: 16px;
-    font-weight: 600;
-    line-height: 1.4;
-}
-.creation-history-title small {
-    color: var(--user-ink-soft);
-    font-size: var(--fs-caption);
-    font-weight: 400;
-    font-variant-numeric: tabular-nums;
-}
-
 .creation-history-content {
-    min-height: 100%;
-    padding: 4px 12px 20px;
-}
-/* 搜索与新建同一行：antd Input / Button 走工作台统一的 34px 控件规格，这里只管布局。 */
-.creation-history-toolbar {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 0 8px 8px;
-}
-.creation-history-toolbar .creation-history-search {
     min-width: 0;
-    flex: 1 1 auto;
 }
-.creation-history-toolbar .creation-history-search .ant-input-prefix svg {
-    width: 16px;
-    height: 16px;
+.creation-history-content .creation-history-search {
+    width: 100%;
+    min-width: 0;
+    margin-bottom: var(--space-2);
+}
+.creation-history-search .ant-input-prefix svg {
+    width: var(--user-icon-size);
+    height: var(--user-icon-size);
     color: var(--user-ink-soft);
-}
-.creation-history-toolbar > .ant-btn {
-    flex: 0 0 auto;
 }
 
 .creation-history-list {
     display: grid;
-    gap: 2px;
+    gap: var(--space-half);
     margin: 0;
     padding: 0;
     list-style: none;
@@ -18133,14 +18152,10 @@ html:not(.dark) .creation-custom-value {
     min-width: 0;
 }
 .creation-history-group-head {
-    position: sticky;
-    z-index: 1;
-    top: 0;
-    padding: 16px 8px 4px;
-    background: var(--creation-history-bg);
+    padding: var(--space-3) var(--space-2) var(--space-1);
 }
 .creation-history-group-head:first-child {
-    padding-top: 8px;
+    padding-top: var(--space-1);
 }
 .creation-history-group-head h4 {
     margin: 0;
@@ -18156,7 +18171,7 @@ html:not(.dark) .creation-custom-value {
     display: flex;
     min-width: 0;
     align-items: center;
-    border-radius: var(--user-radius-control);
+    border-radius: var(--user-radius-button);
     transition: background-color var(--user-motion);
 }
 .creation-history-row:hover,
@@ -18169,171 +18184,116 @@ html:not(.dark) .creation-custom-value {
 .creation-history-row .creation-history-item-main {
     display: flex;
     min-width: 0;
+    min-height: var(--workspace-reference-row);
     flex: 1;
     align-items: center;
     justify-content: flex-start;
-    gap: 12px;
+    gap: var(--space-2);
     border: 0;
     border-radius: inherit;
     background: transparent;
-    padding: 10px 72px 10px 8px;
-    color: var(--user-ink);
+    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
+    color: var(--user-ink-muted);
     text-align: left;
     cursor: pointer;
 }
 .creation-history-row .creation-history-item-main:focus-visible {
-    outline: 2px solid var(--control-focus-ring);
+    outline: 2px solid var(--control-focus-ring) !important;
     outline-offset: -2px;
 }
-/* 模式图标用细线方框，任何行底色上都看得清；当前对话加深描边和图标。 */
 .creation-history-item-icon {
     display: grid;
-    width: 32px;
-    height: 32px;
+    width: var(--user-icon-size);
+    height: var(--user-icon-size);
     flex: 0 0 auto;
     place-items: center;
-    border: 1px solid var(--user-border);
-    border-radius: var(--user-radius-button);
     color: var(--user-ink-muted);
-    transition:
-        border-color var(--user-motion),
-        color var(--user-motion);
+    transition: color var(--user-motion);
 }
 .creation-history-item-icon svg {
-    width: 16px;
-    height: 16px;
-    stroke-width: 1.8;
+    width: var(--user-icon-size);
+    height: var(--user-icon-size);
+    stroke-width: var(--user-button-icon-stroke);
 }
-.creation-history-list > li.is-active .creation-history-item-icon {
-    border-color: var(--user-border-strong);
+.creation-history-list > li.is-active .creation-history-item-main,
+.creation-history-list > li.is-active .creation-history-item-icon,
+.creation-history-row:hover .creation-history-item-main {
     color: var(--user-ink);
 }
 .creation-history-item-text {
     display: flex;
     min-width: 0;
     flex: 1;
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: center;
-    gap: 2px;
+    align-items: center;
+    gap: var(--space-1);
 }
 .creation-history-item-heading {
+    min-width: 0;
     width: 100%;
     overflow: hidden;
-    font-size: 13px;
+    font-size: var(--fs-ui);
     font-weight: 500;
     line-height: 1.4;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.creation-history-snippet {
-    display: flex;
-    width: 100%;
-    min-width: 0;
-    align-items: baseline;
-    gap: 4px;
-    overflow: hidden;
-    color: var(--user-ink-soft);
-    font-size: var(--fs-caption);
-    line-height: 1.4;
-}
-.creation-history-snippet em {
+.creation-history-pin-mark {
+    width: var(--space-3);
+    height: var(--space-3);
     flex: 0 0 auto;
-    color: var(--user-ink-muted);
-    font-style: normal;
-    font-weight: 500;
-}
-.creation-history-snippet em::after {
-    content: "·";
-    margin-left: 4px;
     color: var(--user-ink-soft);
-    font-weight: 400;
 }
-.creation-history-snippet span {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-.creation-history-time-slot {
-    position: absolute;
-    z-index: 1;
-    top: 50%;
-    right: 12px;
-    display: flex;
-    align-items: center;
-    color: var(--user-ink-soft);
-    font-size: var(--fs-caption);
-    font-variant-numeric: tabular-nums;
-    line-height: 1.4;
-    white-space: nowrap;
-    pointer-events: none;
-    transform: translateY(-50%);
-    transition: opacity var(--user-motion);
-}
-/* 更多按钮只在悬停 / 聚焦 / 菜单打开时出现，与时间互换位置。
-   workspace-product.css 会给浮层里的纯图标按钮加悬停底色（!important），这里用同一表面层级接住。 */
 .creation-history-more {
-    position: absolute;
-    z-index: 2;
-    top: 50%;
-    right: 8px;
     display: grid;
-    width: 28px;
-    height: 28px;
+    width: var(--user-control-height-sm);
+    height: var(--user-control-height-sm);
+    flex: 0 0 auto;
     place-items: center;
     border: 0;
     border-radius: var(--user-radius-button);
     background: transparent;
-    color: var(--user-ink-muted);
-    opacity: 0;
-    transform: translateY(-50%);
+    color: var(--user-ink-soft);
     cursor: pointer;
     transition:
         background-color var(--user-motion),
-        color var(--user-motion),
-        opacity var(--user-motion);
-}
-.creation-history-row:hover .creation-history-time-slot,
-.creation-history-row:focus-within .creation-history-time-slot,
-.creation-history-row.is-menu-open .creation-history-time-slot {
-    opacity: 0;
+        color var(--user-motion);
 }
 .creation-history-row:hover .creation-history-more,
 .creation-history-row:focus-within .creation-history-more,
 .creation-history-more.is-open,
 .creation-history-more:focus-visible {
-    opacity: 1;
+    color: var(--user-ink);
 }
-.creation-history-drawer .creation-history-row button.creation-history-more:is(:hover, .is-open) {
-    background: var(--user-surface-hover) !important;
-    color: var(--user-ink) !important;
+.creation-history-more:is(:hover, .is-open) {
+    background: var(--user-surface-hover);
 }
 .creation-history-more:focus-visible {
-    outline: 2px solid var(--control-focus-ring);
+    outline: 2px solid var(--control-focus-ring) !important;
     outline-offset: 1px;
 }
 .creation-history-more svg {
-    width: 16px;
-    height: 16px;
+    width: var(--user-icon-size);
+    height: var(--user-icon-size);
 }
 .creation-history-rename {
     display: flex;
-    min-height: 54px;
+    min-width: 0;
+    min-height: var(--workspace-reference-row);
     align-items: center;
-    border-radius: var(--user-radius-control);
+    border-radius: var(--user-radius-button);
     background: var(--user-surface-muted);
-    padding: 0 8px;
+    padding: var(--space-1);
 }
 .creation-history-rename-input {
     width: 100%;
+    min-width: 0;
     border: 0;
     border-radius: var(--user-radius-button);
     background: transparent;
-    padding: 8px;
+    padding: var(--space-2) var(--space-1);
     color: var(--user-ink);
     font: inherit;
-    font-size: 13px;
+    font-size: var(--fs-ui);
     font-weight: 500;
 }
 .creation-history-rename-input::selection {
@@ -18345,18 +18305,21 @@ html:not(.dark) .creation-custom-value {
 }
 .creation-history-empty {
     display: grid;
-    min-height: 180px;
+    min-height: var(--space-16);
     place-items: center;
+    padding: var(--space-3) var(--space-2);
     color: var(--user-ink-soft);
     font-size: var(--fs-caption);
+    line-height: 1.6;
+    text-align: center;
 }
 .creation-history-menu-overlay .ant-dropdown-menu {
     border-radius: var(--r-md);
-    padding: 4px;
+    padding: var(--space-1);
     min-width: 168px;
 }
 .creation-history-menu-overlay .ant-dropdown-menu .ant-dropdown-menu-item {
-    border-radius: 8px;
+    border-radius: var(--user-radius-button);
 }
 .creation-history-menu-overlay .ant-dropdown-menu-item-icon {
     display: inline-flex;
@@ -18367,32 +18330,29 @@ html:not(.dark) .creation-custom-value {
 /* antd v6 把 ant-dropdown-menu-item-icon 直接加在 svg 上，旧版是外层 span，两种都要命中。 */
 .creation-history-menu-overlay :is(.ant-dropdown-menu-item-icon svg, svg.ant-dropdown-menu-item-icon) {
     display: block;
-    width: 14px;
-    height: 14px;
+    width: var(--user-icon-size);
+    height: var(--user-icon-size);
 }
-/* 触屏没有悬停：更多按钮常显，时间挪到它左边，两者不再叠在一起。 */
+/* 触屏扩大可点区域，标题、置顶标识和更多菜单继续各占独立位置。 */
 @media (pointer: coarse) {
-    .creation-history-row .creation-history-item-main {
-        padding-right: 112px;
-    }
+    .creation-history-toggle,
+    .creation-history-new,
+    .creation-history-row .creation-history-item-main,
     .creation-history-more {
-        opacity: 1;
+        min-height: calc(var(--space-10) + var(--space-1));
     }
-    .creation-history-time-slot {
-        right: 44px;
-    }
-    .creation-history-row:hover .creation-history-time-slot,
-    .creation-history-row:focus-within .creation-history-time-slot,
-    .creation-history-row.is-menu-open .creation-history-time-slot {
-        opacity: 1;
+    .creation-history-new,
+    .creation-history-more {
+        width: calc(var(--space-10) + var(--space-1));
     }
 }
 @media (prefers-reduced-motion: reduce) {
     .creation-history-row,
     .creation-history-item-icon,
     .creation-history-more,
-    .creation-history-time-slot,
-    .creation-history-drawer .ant-drawer-close {
+    .creation-history-toggle,
+    .creation-history-toggle svg,
+    .creation-history-new {
         transition: none;
     }
 }
@@ -18405,20 +18365,6 @@ html:not(.dark) .creation-custom-value {
     .creation-top-action {
         width: 40px;
         height: 40px;
-    }
-    .creation-history-drawer {
-        width: 100vw !important;
-        max-width: 100vw;
-    }
-    .creation-history-drawer-root .ant-drawer-content-wrapper {
-        width: 100vw !important;
-        max-width: 100vw;
-    }
-    .creation-history-drawer .ant-drawer-header {
-        padding: 12px 8px 8px 16px;
-    }
-    .creation-history-content {
-        padding: 4px 8px 16px;
     }
 }
 

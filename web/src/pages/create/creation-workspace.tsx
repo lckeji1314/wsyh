@@ -10,7 +10,7 @@ import { Reorder, LayoutGroup, motion, useReducedMotion } from "motion/react";
 import type { Transition } from "motion/react";
 import { type ThinkingLevel, type ThinkingRequest } from "@/lib/text-thinking";
 import { ThinkingLevelSlider } from "@/components/thinking-level-slider";
-import { ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Clock3, Film, History, Image as ImageIcon, LoaderCircle, Maximize2, MessageSquareText, Minimize2, Plus, SlidersHorizontal, Trash2, Waves, X, Orbit, PenLine } from "lucide-react";
+import { ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Clock3, Film, Image as ImageIcon, LoaderCircle, Maximize2, MessageSquareText, Minimize2, Plus, SlidersHorizontal, Trash2, Waves, X, Orbit, PenLine } from "lucide-react";
 
 import { WorkingGlow } from "@/components/ai/working-indicator";
 import { formatVideoResolutionLabel as videoResolutionLabel } from "@/lib/video-generation-options";
@@ -40,7 +40,6 @@ import "./creation-product.css";
 import "./creation-scrollbars.css";
 import { CreationAttachmentThumbnail, CreationMediaPreviewModal } from "./creation-workspace-messages";
 
-export { CreationHistoryDrawer } from "./creation-workspace-history";
 export { CreationMessageView } from "./creation-workspace-messages";
 export { CreationEmptyBanner, CreationEmptySuggest, CreationFeaturedWorks } from "./creation-workspace-empty";
 
@@ -52,14 +51,12 @@ export function CreationWorkspaceToolbar({
     shots,
     onJumpToShot,
     onNewConversation,
-    onOpenHistory,
     onContinueCanvas,
     openingCanvas,
 }: {
     shots: CreationShotRailEntry[];
     onJumpToShot: (shot: CreationShotRailEntry) => void;
     onNewConversation: () => void;
-    onOpenHistory: () => void;
     onContinueCanvas: () => void;
     openingCanvas: boolean;
 }) {
@@ -130,11 +127,6 @@ export function CreationWorkspaceToolbar({
                 <Tooltip title="新建创作">
                     <button type="button" aria-label="新建创作" className="creation-toolbar-action" onClick={onNewConversation}>
                         <Plus />
-                    </button>
-                </Tooltip>
-                <Tooltip title="历史对话">
-                    <button type="button" aria-label="查看历史对话" className="creation-toolbar-action" onClick={onOpenHistory}>
-                        <History />
                     </button>
                 </Tooltip>
             </div>

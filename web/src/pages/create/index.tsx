@@ -1,12 +1,14 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { App, Button, Spin } from "antd";
 import { Tooltip } from "@/components/ui/base/tooltip";
-import { History, Maximize2, PenLine } from "lucide-react";
+import { Maximize2, PenLine } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 
 import type { AssetLibraryPickerItem } from "@/components/assets/asset-library-picker-modal";
+import { useWorkspaceSidebarExtension } from "@/components/layout/workspace-sidebar-extension";
 import { generationErrorCode, generationErrorMessage } from "@/lib/generation-error";
 import { isGenerationCostUncertainError } from "@/lib/canvas/canvas-generation-batch";
 import { imageParameterRequest, normalizeImageParameters } from "@/lib/image-parameters";
@@ -77,7 +79,8 @@ import {
     reconcileCreationTaskMessages,
     type PersistedCreationTask,
 } from "./creation-conversations";
-import { CreationComposer, CreationEmptySuggest, CreationHistoryDrawer, CreationMessageView, CreationModeCard, CreationWorkspaceToolbar, creationAssetCategoryLabels } from "./creation-workspace";
+import { CreationComposer, CreationEmptySuggest, CreationMessageView, CreationModeCard, CreationWorkspaceToolbar, creationAssetCategoryLabels } from "./creation-workspace";
+import { CreationHistorySidebar } from "./creation-workspace-history";
 import { declaredInspirationSources } from "@/lib/inspirations/catalog";
 import { fillablePrompt } from "@/lib/inspirations/resolve";
 import { CreationRecentCanvases } from "./creation-recent-canvases";
@@ -128,6 +131,7 @@ function writeComposerPref(key: string, value: boolean) {
 }
 
 export default function CreatePage() {
+    const sidebarExtension = useWorkspaceSidebarExtension();
     const { t } = useTranslation();
     const [agentMode, setAgentMode] = useState(false);
     const { message: toast, modal } = App.useApp();
@@ -156,6 +160,7 @@ export default function CreatePage() {
     const initialConversationSnapshot = userSessionHydrated ? readCreationConversationSnapshot<CreationConversation>(activeConversationScope) : null;
     const [conversations, setConversations] = useState<CreationConversation[]>(() => initialConversationSnapshot || []);
     const conversationsRef = useRef<CreationConversation[]>(initialConversationSnapshot || []);
+    const pinOperationsRef = useRef(new Map<string, symbol>());
     const [activeId, setActiveId] = useState(() => initialConversationSnapshot?.[0]?.id || "");
     const activeIdRef = useRef(activeId);
     const [hydrated, setHydrated] = useState(() => Boolean(initialConversationSnapshot?.length));
@@ -183,7 +188,6 @@ export default function CreatePage() {
     const [textThinkingPrefs, setTextThinkingPrefs] = useState(readThinkingLevelPrefs);
     const [busy, setBusy] = useState(false);
     const [referenceReplacementBusy, setReferenceReplacementBusy] = useState(false);
-    const [historyOpen, setHistoryOpen] = useState(false);
     const { openAuth } = useAuthEntry();
     const [libraryOpen, setLibraryOpen] = useState(false);
     const externalAssetSources = useExternalAssetSources(libraryOpen);
@@ -211,7 +215,10 @@ export default function CreatePage() {
 
     const activeConversation = useMemo(() => (conversationScope === activeConversationScope ? conversations.find((item) => item.id === activeId) || conversations[0] : undefined), [activeConversationScope, activeId, conversationScope, conversations]);
     const historyConversations = useMemo(
-        () => conversations.filter((conversation) => conversation.id === activeId || conversation.messages.length > 0).sort((left, right) => conversationTimestamp(right.updatedAt) - conversationTimestamp(left.updatedAt)),
+        () =>
+            conversations
+                .filter((conversation) => conversation.id === activeId || conversation.messages.length > 0 || Boolean(conversation.pinnedAt))
+                .sort((left, right) => Number(Boolean(right.pinnedAt)) - Number(Boolean(left.pinnedAt)) || conversationTimestamp(right.pinnedAt || right.updatedAt) - conversationTimestamp(left.pinnedAt || left.updatedAt)),
         [activeId, conversations],
     );
     const preferredModel = mode === "text" ? config.textModel : mode === "image" ? config.imageModel : config.videoModel;
@@ -1156,7 +1163,6 @@ export default function CreatePage() {
         setPrompt("");
         setAttachments([]);
         setDraftReferences([]);
-        setHistoryOpen(false);
     };
 
     const continueOnCanvas = async (selectedAssetIds?: string[]) => {
@@ -1209,7 +1215,6 @@ export default function CreatePage() {
         setPrompt("");
         setAttachments([]);
         setDraftReferences([]);
-        setHistoryOpen(false);
     };
 
     const confirmDeleteConversation = (conversation: CreationConversation) => {
@@ -1255,6 +1260,31 @@ export default function CreatePage() {
         conversationsRef.current = next;
         setConversations(next);
         void saveCreationConversations(next).catch((error) => toast.error(error instanceof Error ? error.message : t("create.page.renameFailed")));
+    };
+
+    const toggleConversationPin = (conversation: CreationConversation) => {
+        const scope = getActiveUserScope();
+        if (!conversationStorageReady || scope !== conversationScope) return;
+        const current = conversationsRef.current.find((item) => item.id === conversation.id);
+        if (!current) return;
+        const pinnedAt = current.pinnedAt ? undefined : new Date().toISOString();
+        const operation = Symbol();
+        pinOperationsRef.current.set(current.id, operation);
+        const next = updateCreationConversationSnapshot(conversationsRef.current, current.id, (item) => ({ ...item, pinnedAt }));
+        conversationsRef.current = next;
+        setConversations(next);
+        void saveCreationConversations(next)
+            .catch((error) => {
+                if (getActiveUserScope() !== scope || pinOperationsRef.current.get(current.id) !== operation) return;
+                // 只撤销本次置顶，保留等待保存期间的新消息和后续操作。
+                const restored = updateCreationConversationSnapshot(conversationsRef.current, current.id, (item) => (item.pinnedAt === pinnedAt ? { ...item, pinnedAt: current.pinnedAt } : item));
+                conversationsRef.current = restored;
+                setConversations(restored);
+                toast.error(error instanceof Error ? error.message : t("create.history.pinFailed"));
+            })
+            .finally(() => {
+                if (pinOperationsRef.current.get(current.id) === operation) pinOperationsRef.current.delete(current.id);
+            });
     };
 
     const restoreMessageDraft = (item: CreationMessage) => {
@@ -1495,10 +1525,6 @@ export default function CreatePage() {
                                         <h1>{t("create.page.heading", { brand: brandName })}</h1>
                                         <p>{t("create.page.subheading")}</p>
                                     </div>
-                                    <button type="button" className="creation-history-entry" aria-label={t("create.page.viewHistory")} aria-expanded={historyOpen} onClick={() => setHistoryOpen(true)}>
-                                        <History aria-hidden="true" />
-                                        <span>{t("create.history.title")}</span>
-                                    </button>
                                 </header>
                                 <div className={cn("creation-composer-stage is-home-mode", agentMode && "is-agent-mode")}>
                                     <CreationModeCard
@@ -1562,14 +1588,7 @@ export default function CreatePage() {
                     </>
                 ) : (
                     <div className="creation-thread-workbench">
-                        <CreationWorkspaceToolbar
-                            onNewConversation={startNewConversation}
-                            onOpenHistory={() => setHistoryOpen(true)}
-                            shots={videoShots}
-                            onJumpToShot={jumpToShot}
-                            onContinueCanvas={() => void continueOnCanvas()}
-                            openingCanvas={openingCanvas}
-                        />
+                        <CreationWorkspaceToolbar onNewConversation={startNewConversation} shots={videoShots} onJumpToShot={jumpToShot} onContinueCanvas={() => void continueOnCanvas()} openingCanvas={openingCanvas} />
                         <main ref={threadScrollRef} onScroll={handleThreadScroll} className="creation-thread-scroll creation-scrollbar">
                             <section className="creation-thread-stage">
                                 <div className="creation-results">
@@ -1601,16 +1620,24 @@ export default function CreatePage() {
                     </div>
                 )}
             </div>
-            <CreationHistoryDrawer
-                open={historyOpen}
-                conversations={historyConversations}
-                activeId={activeConversation.id}
-                onNew={startNewConversation}
-                onClose={() => setHistoryOpen(false)}
-                onSelect={selectConversation}
-                onDelete={confirmDeleteConversation}
-                onRename={renameConversationTitle}
-            />
+            {sidebarExtension?.mount
+                ? createPortal(
+                      <CreationHistorySidebar
+                          key={conversationScope}
+                          conversations={historyConversations}
+                          activeId={activeConversation.id}
+                          onNew={startNewConversation}
+                          onSelect={selectConversation}
+                          onDelete={confirmDeleteConversation}
+                          onRename={renameConversationTitle}
+                          onTogglePin={toggleConversationPin}
+                          collapsed={sidebarExtension.collapsed}
+                          onExpand={sidebarExtension.onExpand}
+                          onNavigate={sidebarExtension.onNavigate}
+                      />,
+                      sidebarExtension.mount,
+                  )
+                : null}
             {libraryOpen ? (
                 <Suspense fallback={null}>
                     <AssetLibraryPickerModal

@@ -16,6 +16,7 @@ import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
 import { useUserStore, type FeatureAvailability } from "@/stores/use-user-store";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { WorkspaceSidebarCheckin } from "./workspace-sidebar-checkin";
+import { WorkspaceSidebarExtensionSlot } from "./workspace-sidebar-extension";
 
 export type WorkspaceNavItem = {
     id: string;
@@ -305,6 +306,16 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
     };
     useEffect(() => {
         handleScroll();
+        const element = scrollRef.current;
+        if (!element) return;
+        const observer = new MutationObserver(handleScroll);
+        observer.observe(element, { childList: true, subtree: true });
+        const resizeObserver = new ResizeObserver(handleScroll);
+        resizeObserver.observe(element);
+        return () => {
+            observer.disconnect();
+            resizeObserver.disconnect();
+        };
     }, [groups]);
 
     return (
@@ -325,6 +336,7 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
                     {groups.map((group, index) => (
                         <NavGroup key={index} group={group} activeId={activeId} onNavigate={onNavigate} onOpenSearch={onOpenSearch} onLogout={() => void handleLogout()} collapsed={collapsed} />
                     ))}
+                    {activeId === "home" ? <WorkspaceSidebarExtensionSlot /> : null}
                 </div>
             </LayoutGroup>
 

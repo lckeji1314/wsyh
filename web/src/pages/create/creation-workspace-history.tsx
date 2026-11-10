@@ -1,13 +1,12 @@
-// 创作页历史会话抽屉、导出与时间格式化。
+// 创作页侧栏历史会话、导出与时间格式化。
 
-import { conversationTimeFormatter, type CreationConversation, type CreationMessage, historyDayFormatter, modeLabels } from "./creation-types";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { conversationTimeFormatter, type CreationConversation, modeLabels } from "./creation-types";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { useUserStore } from "@/stores/use-user-store";
-import { App, Button, Dropdown, Input } from "antd";
+import { App, Dropdown, Input } from "antd";
 import { displayCreationPrompt } from "./creation-references";
-import { AppDrawer } from "@/components/ui/product/app-drawer";
-import { Clapperboard, Download, Image as ImageIcon, MessageSquareText, MoreHorizontal, Pencil, Plus, Search, Trash2, X, Orbit } from "lucide-react";
+import { ChevronRight, Clapperboard, Download, History, Image as ImageIcon, Layers, MessageSquareText, MoreHorizontal, Pencil, Pin, PinOff, Search, SquarePen, Trash2 } from "lucide-react";
 import { conversationTimestamp } from "./creation-conversations";
 import { formatMessageTime } from "./creation-workspace-messages";
 import { useTranslation } from "react-i18next";
@@ -42,26 +41,32 @@ export const creationBucketLabels: Record<"today" | "yesterday" | "week" | "earl
     },
 };
 
-export function CreationHistoryDrawer({
-    open,
+export function CreationHistorySidebar({
+    collapsed,
     conversations,
     activeId,
     onNew,
-    onClose,
+    onExpand,
+    onNavigate,
     onSelect,
     onDelete,
     onRename,
+    onTogglePin,
 }: {
-    open: boolean;
+    collapsed: boolean;
     conversations: CreationConversation[];
     activeId: string;
     onNew: () => void;
-    onClose: () => void;
+    onExpand: () => void;
+    onNavigate: () => void;
     onSelect: (conversation: CreationConversation) => void;
     onDelete: (conversation: CreationConversation) => void;
     onRename: (conversation: CreationConversation, title: string) => void;
+    onTogglePin: (conversation: CreationConversation) => void;
 }) {
     const { t } = useTranslation();
+    const contentId = useId();
+    const [expanded, setExpanded] = useState(true);
     const [keyword, setKeyword] = useState("");
     const [renamingId, setRenamingId] = useState<string | null>(null);
     const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
@@ -71,14 +76,13 @@ export function CreationHistoryDrawer({
     const assistantName = useAppearanceStore((state) => state.appearance.brandName);
     const exportUser = useUserStore((state) => state.user);
 
-    const { message: drawerToast } = App.useApp();
+    const { message: toast } = App.useApp();
 
     useEffect(() => {
-        if (!open) return;
-        setKeyword("");
+        if (!collapsed) return;
         setRenamingId(null);
         setMenuOpenId(null);
-    }, [open]);
+    }, [collapsed]);
 
     const commitRename = (conversation: CreationConversation) => {
         const shouldSkip = skipRenameCommitRef.current;
@@ -102,169 +106,221 @@ export function CreationHistoryDrawer({
         setRenamingId(conversation.id);
     };
 
+    const indexedConversations = useMemo(
+        () =>
+            conversations.map((conversation) => {
+                const modes = new Set(conversation.messages.map((message) => message.mode || "text"));
+                const kind = modes.size > 1 ? "mixed" : modes.values().next().value || "text";
+                const kindLabel = kind === "mixed" ? t("create.history.mixed") : modeLabels[kind];
+                return {
+                    conversation,
+                    kind,
+                    kindLabel,
+                    group: conversation.pinnedAt ? "pinned" : creationConversationBucket(conversation.updatedAt),
+                    searchable: [
+                        conversation.title,
+                        ...conversation.messages.flatMap((message) => [message.content, displayCreationPrompt(message.content, message.references || [])]),
+                        kindLabel,
+                        ...Array.from(modes, (mode) => modeLabels[mode]),
+                        formatConversationTime(conversation.updatedAt),
+                    ]
+                        .filter(Boolean)
+                        .join(" ")
+                        .toLowerCase(),
+                };
+            }),
+        [conversations, t],
+    );
     const visibleConversations = useMemo(() => {
         const query = keyword.trim().toLowerCase();
-        if (!query) return conversations;
-        return conversations.filter((conversation) => {
-            const latest = conversationPreviewMessage(conversation);
-            const searchable = [
-                conversation.title,
-                ...conversation.messages.flatMap((message) => [message.content, displayCreationPrompt(message.content, message.references || [])]),
-                latest?.mode ? modeLabels[latest.mode] : t("create.history.creation"),
-                formatConversationTime(conversation.updatedAt),
-            ]
-                .filter(Boolean)
-                .join(" ")
-                .toLowerCase();
-            return searchable.includes(query);
-        });
-    }, [conversations, keyword, t]);
+        return query ? indexedConversations.filter((item) => item.searchable.includes(query)) : indexedConversations;
+    }, [indexedConversations, keyword]);
+
+    if (collapsed) {
+        return (
+            <button
+                type="button"
+                className="app-workspace-nav-link is-collapsed creation-history-collapsed flex w-full items-center justify-center"
+                aria-label={t("create.history.expand")}
+                title={t("create.history.title")}
+                onClick={() => {
+                    setExpanded(true);
+                    onExpand();
+                }}
+            >
+                <span className="app-workspace-nav-main flex min-w-0 items-center gap-2">
+                    <span className="app-workspace-nav-icon" aria-hidden="true">
+                        <History />
+                    </span>
+                    <span className="app-workspace-nav-title">{t("create.history.shortTitle")}</span>
+                </span>
+            </button>
+        );
+    }
 
     return (
-        <AppDrawer
-            flush
-            open={open}
-            onClose={onClose}
-            placement="right"
-            size="min(440px, 100vw)"
-            closable={{ placement: "end", closeIcon: <X className="size-4" /> }}
-            className="creation-history-drawer"
-            rootClassName="creation-history-drawer-root"
-            title={
-                <div className="creation-history-title">
+        <section className="creation-history-sidebar" aria-label={t("create.history.title")}>
+            <div className="creation-history-header">
+                <button
+                    type="button"
+                    className={expanded ? "creation-history-toggle is-expanded" : "creation-history-toggle"}
+                    aria-expanded={expanded}
+                    aria-controls={contentId}
+                    aria-label={t(expanded ? "create.history.collapse" : "create.history.expand")}
+                    onClick={() => {
+                        setExpanded((current) => !current);
+                        setRenamingId(null);
+                        setMenuOpenId(null);
+                    }}
+                >
                     <span>{t("create.history.title")}</span>
-                    <small>{t("create.history.count", { count: conversations.length })}</small>
-                </div>
-            }
-        >
-            <div className="creation-history-content">
-                <div className="creation-history-toolbar">
-                    <Input
-                        className="creation-history-search"
-                        prefix={<Search aria-hidden="true" />}
-                        allowClear
-                        value={keyword}
-                        onChange={(event) => setKeyword(event.target.value)}
-                        placeholder={t("create.history.searchPlaceholder")}
-                        aria-label={t("create.history.searchLabel")}
-                    />
-                    <Button icon={<Plus />} onClick={onNew}>
-                        {t("create.history.new")}
-                    </Button>
-                </div>
-                {visibleConversations.length ? (
-                    <ul className="creation-history-list" aria-label={t("create.history.listLabel")}>
-                        {visibleConversations.flatMap((conversation, index) => {
-                            const showGroupHead = !keyword.trim() && (index === 0 || creationConversationBucket(conversation.updatedAt) !== creationConversationBucket(visibleConversations[index - 1].updatedAt));
-                            const latest = conversationPreviewMessage(conversation);
-                            const active = conversation.id === activeId;
-                            const HistoryTypeIcon = latest?.mode === "video" ? Clapperboard : latest?.mode === "image" ? ImageIcon : latest?.mode === "text" ? MessageSquareText : Orbit;
-                            return [
-                                showGroupHead ? (
-                                    <li key={`${conversation.id}-group`} className="creation-history-group-head">
-                                        <h4>{creationBucketLabels[creationConversationBucket(conversation.updatedAt)]}</h4>
-                                    </li>
-                                ) : null,
-                                <li key={conversation.id} className={active ? "is-active" : undefined}>
-                                    {renamingId === conversation.id ? (
-                                        <div className="creation-history-rename">
-                                            <input
-                                                ref={renameInputRef}
-                                                className="creation-history-rename-input"
-                                                defaultValue={conversation.title.trim() || t("create.conversation.untitled")}
-                                                aria-label={t("create.history.renameLabel")}
-                                                autoFocus
-                                                onFocus={(event) => event.currentTarget.select()}
-                                                onKeyDown={(event) => {
-                                                    if (event.key === "Enter") {
-                                                        event.preventDefault();
-                                                        event.currentTarget.blur();
-                                                    } else if (event.key === "Escape") {
-                                                        cancelRename();
-                                                    }
-                                                }}
-                                                onBlur={() => commitRename(conversation)}
-                                            />
-                                        </div>
-                                    ) : (
-                                        <div className={menuOpenId === conversation.id ? "creation-history-row is-menu-open" : "creation-history-row"}>
-                                            <button
-                                                type="button"
-                                                className="creation-history-item-main"
-                                                aria-current={active ? "page" : undefined}
-                                                onClick={() => {
-                                                    setMenuOpenId(null);
-                                                    onSelect(conversation);
-                                                }}
-                                            >
-                                                <span className="creation-history-item-icon" aria-hidden="true">
-                                                    <HistoryTypeIcon />
-                                                </span>
-                                                <span className="creation-history-item-text">
-                                                    <strong className="creation-history-item-heading">{conversation.title.trim() || t("create.conversation.untitled")}</strong>
-                                                    <span className="creation-history-snippet">
-                                                        {latest ? (
-                                                            <>
-                                                                <em>{latest.mode ? modeLabels[latest.mode] : t("create.history.creation")}</em>
-                                                                <span>{displayCreationPrompt(latest.content, latest.references || []).trim() || t("create.history.notStarted")}</span>
-                                                            </>
-                                                        ) : (
-                                                            <>
-                                                                <em>{t("create.history.creation")}</em>
-                                                                <span>{t("create.history.notStarted")}</span>
-                                                            </>
-                                                        )}
-                                                    </span>
-                                                </span>
-                                            </button>
-                                            <span className="creation-history-time-slot" aria-hidden={menuOpenId === conversation.id}>
-                                                <time dateTime={conversation.updatedAt}>{formatHistoryRelativeTime(conversation.updatedAt)}</time>
-                                            </span>
-                                            <Dropdown
-                                                trigger={["click"]}
-                                                placement="bottomRight"
-                                                open={menuOpenId === conversation.id}
-                                                onOpenChange={(open) => setMenuOpenId(open ? conversation.id : null)}
-                                                overlayClassName="creation-history-menu-overlay"
-                                                menu={{
-                                                    items: [
-                                                        { key: "rename", label: t("create.history.rename"), icon: <Pencil /> },
-                                                        { key: "export", label: t("create.history.export"), icon: <Download /> },
-                                                        { key: "delete", label: t("create.history.delete"), danger: true, icon: <Trash2 /> },
-                                                    ],
-                                                    onClick: ({ key }) => {
-                                                        setMenuOpenId(null);
-                                                        if (key === "rename") {
-                                                            beginRename(conversation);
-                                                        } else if (key === "export") {
-                                                            downloadCreationConversation(conversation, assistantName, exportUser?.displayName || t("create.message.you"));
-                                                            drawerToast.success(t("create.history.exported"));
-                                                        } else {
-                                                            onDelete(conversation);
-                                                        }
-                                                    },
-                                                }}
-                                            >
-                                                <button
-                                                    type="button"
-                                                    className={menuOpenId === conversation.id ? "creation-history-more is-open" : "creation-history-more"}
-                                                    aria-label={t("create.history.moreActions", { title: conversation.title.trim() || t("create.conversation.untitled") })}
-                                                    onClick={(event) => event.preventDefault()}
-                                                >
-                                                    <MoreHorizontal />
-                                                </button>
-                                            </Dropdown>
-                                        </div>
-                                    )}
-                                </li>,
-                            ];
-                        })}
-                    </ul>
-                ) : (
-                    <div className="creation-history-empty">{keyword.trim() ? t("create.history.noMatch") : t("create.history.empty")}</div>
-                )}
+                    <ChevronRight aria-hidden="true" />
+                </button>
+                <button
+                    type="button"
+                    className="creation-history-new"
+                    aria-label={t("create.history.new")}
+                    title={t("create.history.new")}
+                    onClick={() => {
+                        setKeyword("");
+                        setExpanded(true);
+                        setRenamingId(null);
+                        setMenuOpenId(null);
+                        onNew();
+                        onNavigate();
+                    }}
+                >
+                    <SquarePen aria-hidden="true" />
+                </button>
             </div>
-        </AppDrawer>
+            <div id={contentId} className="creation-history-content" hidden={!expanded}>
+                {expanded ? (
+                    <>
+                        <Input
+                            className="creation-history-search"
+                            prefix={<Search aria-hidden="true" />}
+                            allowClear
+                            value={keyword}
+                            onChange={(event) => {
+                                setKeyword(event.target.value);
+                                setRenamingId(null);
+                                setMenuOpenId(null);
+                            }}
+                            placeholder={t("create.history.searchPlaceholder")}
+                            aria-label={t("create.history.searchLabel")}
+                        />
+                        {visibleConversations.length ? (
+                            <ul className="creation-history-list" aria-label={t("create.history.listLabel")}>
+                                {visibleConversations.flatMap(({ conversation, kind, kindLabel, group }, index) => {
+                                    const showGroupHead = index === 0 || group !== visibleConversations[index - 1].group;
+                                    const active = conversation.id === activeId;
+                                    const title = conversation.title.trim() || t("create.conversation.untitled");
+                                    const HistoryTypeIcon = kind === "mixed" ? Layers : kind === "video" ? Clapperboard : kind === "image" ? ImageIcon : MessageSquareText;
+                                    return [
+                                        showGroupHead ? (
+                                            <li key={`${conversation.id}-group`} className="creation-history-group-head">
+                                                <h4>{group === "pinned" ? t("create.history.pinned") : creationBucketLabels[creationConversationBucket(conversation.updatedAt)]}</h4>
+                                            </li>
+                                        ) : null,
+                                        <li key={conversation.id} className={active ? "is-active" : undefined}>
+                                            {renamingId === conversation.id ? (
+                                                <div className="creation-history-rename">
+                                                    <input
+                                                        ref={renameInputRef}
+                                                        className="creation-history-rename-input"
+                                                        defaultValue={conversation.title.trim() || t("create.conversation.untitled")}
+                                                        aria-label={t("create.history.renameLabel")}
+                                                        maxLength={120}
+                                                        autoFocus
+                                                        onFocus={(event) => event.currentTarget.select()}
+                                                        onKeyDown={(event) => {
+                                                            if (event.key === "Enter") {
+                                                                if (event.nativeEvent.isComposing) return;
+                                                                event.preventDefault();
+                                                                event.currentTarget.blur();
+                                                            } else if (event.key === "Escape") {
+                                                                cancelRename();
+                                                            }
+                                                        }}
+                                                        onBlur={() => commitRename(conversation)}
+                                                    />
+                                                </div>
+                                            ) : (
+                                                <div className={menuOpenId === conversation.id ? "creation-history-row is-menu-open" : "creation-history-row"}>
+                                                    <button
+                                                        type="button"
+                                                        className="creation-history-item-main"
+                                                        aria-current={active ? "page" : undefined}
+                                                        onClick={() => {
+                                                            setMenuOpenId(null);
+                                                            onSelect(conversation);
+                                                            onNavigate();
+                                                        }}
+                                                    >
+                                                        <span className="creation-history-item-icon" title={kindLabel} aria-label={kindLabel} role="img">
+                                                            <HistoryTypeIcon />
+                                                        </span>
+                                                        <span className="creation-history-item-text">
+                                                            <strong className="creation-history-item-heading" title={title}>
+                                                                {title}
+                                                            </strong>
+                                                        </span>
+                                                        {conversation.pinnedAt ? <Pin className="creation-history-pin-mark" aria-label={t("create.history.pinned")} /> : null}
+                                                    </button>
+                                                    <Dropdown
+                                                        trigger={["click"]}
+                                                        placement="bottomRight"
+                                                        open={menuOpenId === conversation.id}
+                                                        onOpenChange={(open) => setMenuOpenId(open ? conversation.id : null)}
+                                                        overlayClassName="creation-history-menu-overlay"
+                                                        menu={{
+                                                            items: [
+                                                                { key: "pin", label: t(conversation.pinnedAt ? "create.history.unpin" : "create.history.pin"), icon: conversation.pinnedAt ? <PinOff /> : <Pin /> },
+                                                                { key: "rename", label: t("create.history.rename"), icon: <Pencil /> },
+                                                                { key: "export", label: t("create.history.export"), icon: <Download /> },
+                                                                { key: "delete", label: t("create.history.delete"), danger: true, icon: <Trash2 /> },
+                                                            ],
+                                                            onClick: ({ key }) => {
+                                                                setMenuOpenId(null);
+                                                                if (key === "pin") {
+                                                                    onTogglePin(conversation);
+                                                                } else if (key === "rename") {
+                                                                    beginRename(conversation);
+                                                                } else if (key === "export") {
+                                                                    downloadCreationConversation(conversation, assistantName, exportUser?.displayName || t("create.message.you"));
+                                                                    toast.success(t("create.history.exported"));
+                                                                } else if (key === "delete") {
+                                                                    onDelete(conversation);
+                                                                }
+                                                            },
+                                                        }}
+                                                    >
+                                                        <button
+                                                            type="button"
+                                                            className={menuOpenId === conversation.id ? "creation-history-more is-open" : "creation-history-more"}
+                                                            aria-label={t("create.history.moreActions", { title })}
+                                                            aria-haspopup="menu"
+                                                            aria-expanded={menuOpenId === conversation.id}
+                                                            onClick={(event) => event.preventDefault()}
+                                                        >
+                                                            <MoreHorizontal />
+                                                        </button>
+                                                    </Dropdown>
+                                                </div>
+                                            )}
+                                        </li>,
+                                    ];
+                                })}
+                            </ul>
+                        ) : (
+                            <div className="creation-history-empty" role="status">
+                                {keyword.trim() ? t("create.history.noMatch") : t("create.history.empty")}
+                            </div>
+                        )}
+                    </>
+                ) : null}
+            </div>
+        </section>
     );
 }
 
@@ -301,31 +357,6 @@ export function downloadCreationConversation(conversation: CreationConversation,
     anchor.click();
     anchor.remove();
     URL.revokeObjectURL(url);
-}
-
-export function conversationPreviewMessage(conversation: CreationConversation) {
-    let fallback: CreationMessage | undefined;
-    for (let index = conversation.messages.length - 1; index >= 0; index -= 1) {
-        const message = conversation.messages[index];
-        if (!message.content.trim()) continue;
-        fallback ||= message;
-        if (message.role === "user") return message;
-    }
-    return fallback;
-}
-
-export function formatHistoryRelativeTime(value: string) {
-    const timestamp = conversationTimestamp(value);
-    if (!timestamp) return "";
-    const seconds = Math.max(0, Math.round((Date.now() - timestamp) / 1000));
-    if (seconds < 60) return translate("time.justNow");
-    const minutes = Math.round(seconds / 60);
-    if (minutes < 60) return translate("time.minutesAgo", { count: minutes });
-    const hours = Math.round(minutes / 60);
-    if (hours < 24) return translate("time.hoursAgo", { count: hours });
-    const days = Math.round(hours / 24);
-    if (days < 7) return translate("time.daysAgo", { count: days });
-    return historyDayFormatter.format(timestamp);
 }
 
 export function formatConversationTime(value: string) {
