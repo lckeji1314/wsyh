@@ -7,12 +7,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type githubTestTransport func(*http.Request) (*http.Response, error)
@@ -305,6 +307,234 @@ func TestCreateBackupReadsBackendDataAsRoot(t *testing.T) {
 		}
 	}
 	t.Fatalf("backend data backup did not use root: %#v", runner.calls)
+}
+
+func newBackupRetentionManager(t *testing.T) *Manager {
+	t.Helper()
+	directory := t.TempDir()
+	manager, err := NewManager(Config{
+		InstallDir: directory, StateDir: filepath.Join(directory, "state"),
+		BackupDir: filepath.Join(directory, "backups"), StableWindow: time.Nanosecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, data := range map[string]string{
+		manager.envPath():     "CANVAS_IMAGE_TAG=1.0.0\nPOSTGRES_USER=canvas\nPOSTGRES_DB=canvas\n",
+		manager.composePath(): "services: {}\n",
+	} {
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manager.runner = &recordingRunner{}
+	return manager
+}
+
+func TestCleanupOldBackupsKeepsCurrentAndUnrelatedFiles(t *testing.T) {
+	manager := newBackupRetentionManager(t)
+	current, err := manager.createBackup("v1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldNames := []string{"backup-20200101-010203.zip", "backup-20200202-020304.zip"}
+	keepNames := []string{"manual.zip", "backup-not-a-date.zip", "backup-20201301-000000.zip", "backup-20200101-010203.zip.partial", "backup-20200101-010203.zip.saved"}
+	for _, name := range append(append([]string(nil), oldNames...), keepNames...) {
+		if err := os.WriteFile(filepath.Join(manager.config.BackupDir, name), []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nested := filepath.Join(manager.config.BackupDir, "backup-20200303-030405.zip")
+	if err := os.Mkdir(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	nestedFile := filepath.Join(nested, oldNames[0])
+	if err := os.WriteFile(nestedFile, []byte("keep nested file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := manager.cleanupOldBackups(current)
+	if err != nil || removed != len(oldNames) {
+		t.Fatalf("removed=%d err=%v", removed, err)
+	}
+	if err := verifyZipBackup(current.Path, current.Checksum); err != nil {
+		t.Fatalf("current rollback backup was damaged: %v", err)
+	}
+	for _, name := range oldNames {
+		if _, err := os.Lstat(filepath.Join(manager.config.BackupDir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("old backup %s remains: %v", name, err)
+		}
+	}
+	for _, name := range keepNames {
+		data, err := os.ReadFile(filepath.Join(manager.config.BackupDir, name))
+		if err != nil || string(data) != name {
+			t.Errorf("unrelated file %s was changed: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(nestedFile); err != nil {
+		t.Fatalf("nested file was removed: %v", err)
+	}
+	if removed, err := manager.cleanupOldBackups(current); removed != 0 || err != nil {
+		t.Fatalf("repeated cleanup removed=%d err=%v", removed, err)
+	}
+}
+
+func TestCleanupOldBackupsRequiresValidCurrentBackup(t *testing.T) {
+	for _, scenario := range []string{"missing", "corrupt", "outside", "wrong checksum", "directory", "symlink"} {
+		t.Run(scenario, func(t *testing.T) {
+			manager := newBackupRetentionManager(t)
+			current, err := manager.createBackup("v1.0.0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			oldPath := filepath.Join(manager.config.BackupDir, "backup-20200101-010203.zip")
+			if err := os.WriteFile(oldPath, []byte("keep old backup"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			switch scenario {
+			case "missing", "directory":
+				if err := os.Remove(current.Path); err != nil {
+					t.Fatal(err)
+				}
+				if scenario == "directory" {
+					if err := os.Mkdir(current.Path, 0o700); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case "corrupt":
+				if err := os.WriteFile(current.Path, []byte("broken"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case "outside", "symlink":
+				outside := filepath.Join(t.TempDir(), filepath.Base(current.Path))
+				if err := os.Rename(current.Path, outside); err != nil {
+					t.Fatal(err)
+				}
+				if scenario == "symlink" {
+					if err := os.Symlink(outside, current.Path); err != nil {
+						t.Skipf("symlinks unavailable: %v", err)
+					}
+				} else {
+					current.Path = outside
+				}
+			case "wrong checksum":
+				current.Checksum = "sha256:" + strings.Repeat("0", 64)
+			}
+			if removed, err := manager.cleanupOldBackups(current); removed != 0 || err == nil {
+				t.Fatalf("unsafe cleanup removed=%d err=%v", removed, err)
+			}
+			if data, err := os.ReadFile(oldPath); err != nil || string(data) != "keep old backup" {
+				t.Fatalf("old backup was changed: %v", err)
+			}
+		})
+	}
+}
+
+func TestCleanupOldBackupsSkipsSymlinks(t *testing.T) {
+	manager := newBackupRetentionManager(t)
+	current, err := manager.createBackup("v1.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(manager.config.BackupDir, "backup-20200101-010203.zip")
+	if err := os.Symlink(current.Path, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if removed, err := manager.cleanupOldBackups(current); removed != 0 || err != nil {
+		t.Fatalf("symlink cleanup removed=%d err=%v", removed, err)
+	}
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("symlink was changed: %v", err)
+	}
+}
+
+type backupRetentionRunner func([]string, io.Writer) error
+
+func (run backupRetentionRunner) Run(_ context.Context, _ string, args, _ []string, stdout, _ io.Writer) error {
+	return run(args, stdout)
+}
+
+func TestRunUpdateCleansBackupsOnlyAfterSuccess(t *testing.T) {
+	for _, scenario := range []string{"success", "backup failure", "migration failure", "state failure", "cleanup failure"} {
+		t.Run(scenario, func(t *testing.T) {
+			manager := newBackupRetentionManager(t)
+			oldPath := filepath.Join(manager.config.BackupDir, "backup-20200101-010203.zip")
+			if err := os.WriteFile(oldPath, []byte("old backup"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			manager.runner = backupRetentionRunner(func(args []string, stdout io.Writer) error {
+				if len(args) > 2 && args[0] == "image" && args[1] == "inspect" {
+					return json.NewEncoder(stdout).Encode([]string{strings.Split(args[2], ":")[0] + "@sha256:" + strings.Repeat("a", 64)})
+				}
+				command := strings.Join(args, " ")
+				if (scenario == "backup failure" && strings.Contains(command, "pg_dump")) || (scenario == "migration failure" && strings.Contains(command, "run --rm migrate")) {
+					return errors.New("injected failure")
+				}
+				_, err := io.WriteString(stdout, "backup fixture")
+				return err
+			})
+			injected := false
+			manager.httpClient = &http.Client{Transport: githubTestTransport(func(request *http.Request) (*http.Response, error) {
+				if request.URL.Host == "api.github.com" {
+					return githubTestResponse(request, 200, "services: {}\n"), nil
+				}
+				if _, err := os.Stat(oldPath); err != nil {
+					t.Fatalf("old backup removed before health verification completed: %v", err)
+				}
+				if !injected && manager.state.Operation.Phase == PhaseVerifying {
+					injected = true
+					switch scenario {
+					case "state failure":
+						if err := os.Remove(manager.statePath()); err != nil {
+							t.Fatal(err)
+						}
+						if err := os.Mkdir(manager.statePath(), 0o700); err != nil {
+							t.Fatal(err)
+						}
+					case "cleanup failure":
+						if err := os.Remove(manager.state.LastBackup.Path); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				return githubTestResponse(request, 200, `{"code":0,"data":{}}`), nil
+			})}
+			manager.runUpdate("v1.0.0", "v1.1.0")
+			wantPhase := PhaseSucceeded
+			if scenario == "backup failure" {
+				wantPhase = PhaseFailed
+			} else if scenario == "migration failure" {
+				// The fake runner deliberately cannot execute pg_restore's stdin path.
+				wantPhase = PhaseManualIntervention
+			}
+			if manager.state.Operation.Phase != wantPhase {
+				t.Fatalf("phase=%s want=%s error=%s", manager.state.Operation.Phase, wantPhase, manager.state.Operation.Error)
+			}
+			_, oldErr := os.Stat(oldPath)
+			if scenario == "success" {
+				if !errors.Is(oldErr, os.ErrNotExist) {
+					t.Fatalf("old backup was not cleaned: %v", oldErr)
+				}
+				var persisted persistedState
+				data, err := os.ReadFile(manager.statePath())
+				if err != nil || json.Unmarshal(data, &persisted) != nil || persisted.LastBackup == nil {
+					t.Fatalf("new rollback backup was not persisted: %v", err)
+				}
+				if err := verifyZipBackup(persisted.LastBackup.Path, persisted.LastBackup.Checksum); err != nil {
+					t.Fatalf("persisted rollback backup is invalid: %v", err)
+				}
+			} else if oldErr != nil {
+				t.Fatalf("failure deleted old backup: %v", oldErr)
+			}
+			if scenario == "state failure" || scenario == "cleanup failure" {
+				if manager.state.Operation.AutomaticRollback || manager.state.Operation.Error != "" {
+					t.Fatalf("cleanup problem triggered update failure: %+v", manager.state.Operation)
+				}
+				if !strings.Contains(fmt.Sprint(manager.state.Operation.Logs), "清理") {
+					t.Fatal("cleanup problem was not logged")
+				}
+			}
+		})
+	}
 }
 
 func TestCheckWritableDirectory(t *testing.T) {

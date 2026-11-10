@@ -487,6 +487,76 @@ func (m *Manager) createBackup(version string) (Backup, error) {
 	return Backup{ID: id, Path: path, Checksum: checksum, Size: stat.Size(), CreatedAt: now, Version: version}, nil
 }
 
+func (m *Manager) cleanupOldBackups(current Backup) (int, error) {
+	directory, err := filepath.Abs(m.config.BackupDir)
+	if err != nil {
+		return 0, fmt.Errorf("解析备份目录：%w", err)
+	}
+	currentPath, err := filepath.Abs(current.Path)
+	if err != nil {
+		return 0, fmt.Errorf("解析本次备份路径：%w", err)
+	}
+	const backupNameLayout = "backup-20060102-150405.zip"
+	currentName := filepath.Base(currentPath)
+	createdAt, err := time.Parse(backupNameLayout, currentName)
+	if err != nil || createdAt.Format(backupNameLayout) != currentName || filepath.Dir(currentPath) != directory || currentName != current.ID+".zip" {
+		return 0, errors.New("本次备份不在指定目录内或名称无效，保留全部旧备份")
+	}
+	info, err := os.Lstat(currentPath)
+	if err != nil {
+		return 0, fmt.Errorf("读取本次备份：%w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return 0, errors.New("本次备份不是普通文件，保留全部旧备份")
+	}
+	if err := verifyZipBackup(currentPath, current.Checksum); err != nil {
+		return 0, fmt.Errorf("本次备份校验失败，保留全部旧备份：%w", err)
+	}
+	// Sync the renamed state and backup directory entries before deleting old backups.
+	if runtime.GOOS != "windows" {
+		for _, path := range []string{m.config.StateDir, directory} {
+			dir, err := os.Open(path)
+			if err != nil {
+				return 0, fmt.Errorf("打开备份或状态目录：%w", err)
+			}
+			if err := errors.Join(dir.Sync(), dir.Close()); err != nil {
+				return 0, fmt.Errorf("同步备份或状态目录：%w", err)
+			}
+		}
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return 0, fmt.Errorf("读取备份目录：%w", err)
+	}
+	removed := 0
+	var failures []error
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == currentName {
+			continue
+		}
+		createdAt, err := time.Parse(backupNameLayout, name)
+		if err != nil || createdAt.Format(backupNameLayout) != name {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			failures = append(failures, fmt.Errorf("读取旧备份 %s：%w", name, err))
+			continue
+		}
+		// Never recurse into directories or follow links in the backup directory.
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		if err := os.Remove(filepath.Join(directory, name)); err != nil {
+			failures = append(failures, fmt.Errorf("删除旧备份 %s：%w", name, err))
+			continue
+		}
+		removed++
+	}
+	return removed, errors.Join(failures...)
+}
+
 func writeZipBytes(writer *zip.Writer, name string, data []byte) error {
 	entry, err := writer.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate})
 	if err != nil {

@@ -347,6 +347,16 @@ func (m *Manager) runUpdate(fromVersion, targetVersion string) {
 			return
 		}
 	}
+	// Persist the current rollback backup before removing any older snapshots.
+	m.mu.Lock()
+	cleanupErr := m.saveStateLocked()
+	m.mu.Unlock()
+	removedBackups := 0
+	if cleanupErr != nil {
+		cleanupErr = fmt.Errorf("保存更新状态失败，跳过旧备份清理：%w", cleanupErr)
+	} else {
+		removedBackups, cleanupErr = m.cleanupOldBackups(backup)
+	}
 	m.mu.Lock()
 	now := time.Now().UTC()
 	m.state.Operation.Phase = PhaseSucceeded
@@ -355,6 +365,11 @@ func (m *Manager) runUpdate(fromVersion, targetVersion string) {
 	m.appendLogLocked(PhaseSucceeded, fmt.Sprintf("已成功更新到 %s", targetVersion))
 	if updaterBinary != "" {
 		m.appendLogLocked(PhaseSucceeded, "Host Updater 二进制已同步到目标 Release")
+	}
+	if cleanupErr != nil {
+		m.appendLogLocked(PhaseSucceeded, fmt.Sprintf("应用更新成功，已清理 %d 个旧备份，但备份清理未完成：%s", removedBackups, safeOperationError(cleanupErr)))
+	} else {
+		m.appendLogLocked(PhaseSucceeded, fmt.Sprintf("已清理 %d 个旧备份，仅保留本次备份 %s", removedBackups, backup.ID))
 	}
 	_ = m.saveStateLocked()
 	m.mu.Unlock()
