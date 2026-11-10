@@ -85,6 +85,53 @@
     padding: var(--space-3) var(--space-4) var(--space-2) var(--space-5);
 }
 
+.agent-panel-resize-corner {
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--agent-caption);
+}
+
+.agent-panel-resize-corner::before,
+.agent-panel-resize-corner::after {
+    position: absolute;
+    border-top: 2px solid currentColor;
+    border-left: 2px solid currentColor;
+    content: "";
+    pointer-events: none;
+}
+
+.agent-panel-resize-corner::before {
+    top: var(--space-2);
+    left: var(--space-2);
+    width: var(--space-3);
+    height: var(--space-3);
+}
+
+.agent-panel-resize-corner::after {
+    top: calc(var(--space-2) + var(--space-3) / 2);
+    left: calc(var(--space-2) + var(--space-3) / 2);
+    width: calc(var(--space-3) / 2);
+    height: calc(var(--space-3) / 2);
+}
+
+.agent-panel-resize-corner:hover,
+.agent-panel-resize-corner:active {
+    background: var(--agent-surface-hover);
+    color: var(--agent-ink);
+}
+
+.agent-panel-resize-corner:focus-visible {
+    outline: 2px solid var(--agent-focus-ring);
+    outline-offset: 2px;
+}
+
+@media (min-width: 640px) {
+    .canvas-agent-panel:not(.is-docked) .agent-panel-header {
+        padding-left: var(--space-12);
+    }
+}
+
 .agent-panel-title {
     font-size: var(--fs-heading);
     font-weight: 600;
@@ -808,6 +855,7 @@
 }
 
 .agent-composer-wrap {
+    --agent-composer-control-size: var(--space-8);
     padding: var(--space-2) var(--space-3) var(--space-3);
 }
 
@@ -1374,6 +1422,7 @@
         border-end-end-radius: 0;
     }
     .agent-composer-wrap {
+        --agent-composer-control-size: calc(var(--space-10) + var(--space-1));
         padding-bottom: max(var(--space-4), env(safe-area-inset-bottom));
     }
 }
@@ -2095,28 +2144,34 @@ summary.agent-tool-step:hover {
 .agent-composer-toolbar {
     display: flex;
     min-width: 0;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    justify-content: space-between;
+    gap: var(--space-2);
 }
 
 .agent-composer-controls {
     min-width: 0;
-    flex: 1 1 auto;
-    flex-wrap: nowrap;
-    overflow: hidden;
+    max-width: 100%;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
 }
 
 .agent-composer-selection {
+    display: flex;
     min-width: 0;
-    flex: 1 1 auto;
-    flex-wrap: nowrap;
-    overflow: hidden;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
 }
 
 .agent-composer-selection > .w-full {
-    min-width: 0;
-    max-width: 13rem;
-    flex: 1 1 13rem;
+    min-width: min(100%, 10rem);
+    flex: 1 1 10rem;
+}
+
+.agent-composer-selection .agent-composer-model-trigger {
+    height: var(--agent-composer-control-size);
 }
 
 .agent-composer-selection .agent-composer-model-trigger,
@@ -2128,12 +2183,18 @@ summary.agent-tool-step:hover {
     flex: 0 0 auto;
 }
 
+.agent-skills-trigger {
+    min-width: var(--agent-composer-control-size);
+    height: var(--agent-composer-control-size);
+    justify-content: center;
+}
+
 .agent-thinking-trigger {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 4px;
-    height: 28px;
+    height: var(--agent-composer-control-size);
     padding: 0 8px;
     border: 0;
     border-radius: var(--radius-full, 999px);
@@ -2159,8 +2220,11 @@ summary.agent-tool-step:hover {
 
 .agent-composer-submit {
     display: flex;
-    min-width: max-content;
-    flex: 0 0 auto;
+    min-width: 0;
+    max-width: 100%;
+    margin-left: auto;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: flex-end;
 }
@@ -2192,18 +2256,27 @@ summary.agent-tool-step:hover {
 
 .agent-composer-stop-slot {
     display: grid;
-    width: 28px;
-    height: 28px;
+    width: var(--agent-composer-control-size);
+    height: var(--agent-composer-control-size);
     flex: none;
 }
 
 .agent-composer-stop-slot > button {
     grid-area: 1 / 1;
+    width: 100%;
+    height: 100%;
 }
 
 .agent-composer-send {
     width: calc(var(--space-8) * 2);
+    height: var(--agent-composer-control-size);
     border: 0;
+}
+
+.agent-composer-submit .agent-context-ring {
+    min-width: var(--agent-composer-control-size);
+    height: var(--agent-composer-control-size);
+    justify-content: center;
 }
 
 .agent-composer-send-content {
@@ -3621,8 +3694,8 @@ summary.agent-tool-step:hover {
     display: grid;
     flex: none;
     place-items: center;
-    width: 28px;
-    height: 28px;
+    width: var(--agent-composer-control-size);
+    height: var(--agent-composer-control-size);
     border: 0;
     border-radius: 999px;
     background: var(--agent-surface-soft);
@@ -3873,7 +3946,8 @@ summary.agent-tool-step:hover {
 }
 
 .agent-composer-count {
-    flex: none;
+    flex: 1 0 100%;
+    text-align: right;
     color: var(--agent-caption);
     font-size: var(--fs-label);
     font-variant-numeric: tabular-nums;
@@ -3995,7 +4069,7 @@ summary.agent-tool-step:hover {
     flex: none;
     align-items: center;
     gap: 4px;
-    height: 28px;
+    height: var(--agent-composer-control-size);
     padding: 0 8px;
     border: 0;
     border-radius: 999px;
@@ -4021,10 +4095,10 @@ summary.agent-tool-step:hover {
     outline-offset: 2px;
 }
 
-/* 面板窄于 420px 时权限只留图标，文字在悬停提示里。 */
+/* 窄面板保留权限图标、技能数量和可访问名称，操作区放不下时整组换行。 */
 @container (max-width: 419px) {
     .agent-permission-trigger {
-        width: 28px;
+        width: var(--agent-composer-control-size);
         justify-content: center;
         padding: 0;
     }

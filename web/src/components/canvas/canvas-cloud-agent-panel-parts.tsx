@@ -812,25 +812,13 @@ export function AgentConversation({
 export function ComposerControls({
     config,
     selectedModel,
-    permissionMode,
-    theme,
     onModelChange,
-    onPermissionChange,
-    skillsOpen,
-    onSkillsOpenChange,
-    selectedSkillCount,
     reasoningMode,
     onReasoningModeChange,
 }: {
     config: ReturnType<typeof useEffectiveConfig>;
     selectedModel: string;
-    permissionMode: AgentPermissionMode;
-    theme: CanvasTheme;
     onModelChange: (model: string) => void;
-    onPermissionChange: (mode: AgentPermissionMode) => void;
-    skillsOpen: boolean;
-    onSkillsOpenChange: (open: boolean) => void;
-    selectedSkillCount: number;
     reasoningMode: AgentReasoningMode;
     onReasoningModeChange: (value: AgentReasoningMode) => void;
 }) {
@@ -839,10 +827,8 @@ export function ComposerControls({
     const thinking = modelCapabilityConfigFor(config, selectedModel).text?.thinking || LEGACY_TEXT_THINKING_CONFIG;
     const levels = thinkingLevelsFor(thinking);
     const thinkingLabel = reasoningMode === "auto" ? "默认" : reasoningMode === "deep" ? "深入" : THINKING_LEVEL_LABELS[reasoningMode];
-    const permissionVisual = agentPermissionVisual(permissionMode);
-    const PermissionIcon = permissionVisual.icon;
     return (
-        <div className="agent-composer-selection flex min-w-0 flex-1 flex-nowrap items-center gap-0.5">
+        <div className="agent-composer-selection">
             <ModelPicker
                 config={config}
                 value={selectedModel}
@@ -850,7 +836,7 @@ export function ComposerControls({
                 onChange={onModelChange}
                 variant="creation"
                 fullWidth
-                className="agent-composer-model-trigger !h-8 !min-w-0 !w-full !max-w-full !border-0 !bg-transparent !px-2 !shadow-none"
+                className="agent-composer-model-trigger !min-w-0 !w-full !max-w-full !border-0 !bg-transparent !px-2 !shadow-none"
                 popoverClassName="agent-model-picker-popover"
                 showSelectedPrice={false}
                 showOptionPrices
@@ -871,12 +857,34 @@ export function ComposerControls({
                     }
                 >
                     <button type="button" className="agent-thinking-trigger" aria-label={`选择推理强度：${thinkingLabel}`} aria-expanded={thinkingOpen} onPointerDown={(event) => event.stopPropagation()}>
-                        <span>{thinkingLabel}</span>
+                        <span>思考：{thinkingLabel}</span>
                         <ChevronDown className="size-3" aria-hidden="true" />
                     </button>
                 </Popover>
             ) : null}
-            {/* 权限常显文字：只读 / 审批 / 自动，面板窄时只留图标。图标形状和颜色同时区分三种权限。 */}
+        </div>
+    );
+}
+
+export function ComposerActions({
+    permissionMode,
+    theme,
+    onPermissionChange,
+    skillsOpen,
+    onSkillsOpenChange,
+    selectedSkillCount,
+}: {
+    permissionMode: AgentPermissionMode;
+    theme: CanvasTheme;
+    onPermissionChange: (mode: AgentPermissionMode) => void;
+    skillsOpen: boolean;
+    onSkillsOpenChange: (open: boolean) => void;
+    selectedSkillCount: number;
+}) {
+    const permissionVisual = agentPermissionVisual(permissionMode);
+    const PermissionIcon = permissionVisual.icon;
+    return (
+        <>
             <Dropdown trigger={["click"]} placement="topLeft" menu={{ items: agentPermissionMenuItems(permissionMode, onPermissionChange) }}>
                 <button
                     type="button"
@@ -891,7 +899,7 @@ export function ComposerControls({
             </Dropdown>
             <button
                 type="button"
-                className="flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-[var(--fs-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/25"
+                className="agent-skills-trigger flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-[var(--fs-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/25"
                 style={{ color: selectedSkillCount ? theme.accent.primary : theme.node.muted, background: skillsOpen ? theme.node.fill : "transparent" }}
                 aria-label={`打开 Skills 技能库${selectedSkillCount ? `，本对话已固定 ${selectedSkillCount} 个` : ""}`}
                 aria-expanded={skillsOpen}
@@ -900,11 +908,10 @@ export function ComposerControls({
                 onClick={() => onSkillsOpenChange(true)}
             >
                 <Blocks className="size-3.5" aria-hidden="true" />
-                {/* 面板窄时只留图标和数量，把位置让给模型名。 */}
                 <span className="agent-skills-label">技能</span>
                 {selectedSkillCount ? <span className="tabular-nums">{selectedSkillCount}</span> : null}
             </button>
-        </div>
+        </>
     );
 }
 

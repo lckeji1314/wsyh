@@ -8,7 +8,7 @@ export type AgentPanelDockPreference = { docked: boolean; width: number };
 export const AGENT_PANEL_DOCK_KEY = "canvas:agent-panel-dock:v1";
 /** 视口窄于这个宽度时并排会把画布挤得太小，自动回到浮动窗口。 */
 export const AGENT_DOCK_MIN_VIEWPORT = 960;
-export const AGENT_DOCK_DEFAULT_WIDTH = 420;
+export const AGENT_DOCK_DEFAULT_WIDTH = 480;
 const AGENT_DOCK_MIN_WIDTH = 360;
 const AGENT_DOCK_MAX_WIDTH = 720;
 

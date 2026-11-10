@@ -145,6 +145,7 @@ mock.module("@/components/canvas/canvas-cloud-agent-chat-ui", () => ({
         composer = props;
         return (
             <>
+                {props.settings}
                 {props.left}
                 <textarea aria-label="草稿" value={props.prompt} readOnly />
             </>
@@ -157,6 +158,7 @@ mock.module("@/components/canvas/canvas-cloud-agent-chat-ui", () => ({
 mock.module("@/components/canvas/canvas-cloud-agent-panel-parts", () => ({
     AgentLauncher: () => null,
     AgentContextRing: () => null,
+    ComposerActions: () => null,
     ComposerControls: (props: any) => {
         controls = props;
         return null;

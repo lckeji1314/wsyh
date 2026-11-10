@@ -3,7 +3,7 @@ import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState
 import { App, Button } from "antd";
 import { appQueryClient } from "@/lib/query-client";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { EyeOff, FileText, ImagePlus, MoveDiagonal2, SquareDashedMousePointer, X } from "lucide-react";
+import { EyeOff, FileText, ImagePlus, SquareDashedMousePointer, X } from "lucide-react";
 import { canvasNodeMentionToken } from "@/lib/canvas/canvas-resource-references";
 import { CANVAS_IMAGE_ASSET_DND_TYPE } from "@/lib/canvas/canvas-asset-dnd";
 import {
@@ -127,7 +127,7 @@ import { useAgentPanelLayout } from "./use-agent-panel-layout";
 import { useAgentPanelDock } from "./use-agent-panel-dock";
 import "./canvas-cloud-agent.css";
 import { appendAgentError, appendUniqueMessage, applyAgentEvent, positiveNumber, type ApprovalState } from "./canvas-cloud-agent-events";
-import { AgentContextRing, AgentConversation, AgentHeader, AgentHistory, AgentLauncher, ComposerControls } from "./canvas-cloud-agent-panel-parts";
+import { AgentContextRing, AgentConversation, AgentHeader, AgentHistory, AgentLauncher, ComposerActions, ComposerControls } from "./canvas-cloud-agent-panel-parts";
 import { useGlobalAgentStore, type AgentInsertedNode, type AgentPrefillRequest } from "@/stores/use-global-agent-store";
 
 type AgentPanelView = "chat" | "history" | "settings";
@@ -2449,12 +2449,9 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                                     aria-label="调整 Agent 面板大小"
                                     title="拖动调整宽高，也可用方向键调整"
                                     data-agent-resize="northwest"
-                                    className="agent-panel-resize-corner absolute left-2 top-2 z-10 hidden size-5 cursor-nw-resize touch-none place-items-center rounded-md opacity-60 transition-opacity hover:opacity-100 focus-visible:outline focus-visible:outline-2 sm:grid"
+                                    className="agent-panel-resize-corner absolute left-2 top-2 z-10 hidden size-8 cursor-nw-resize touch-none place-items-center sm:grid"
                                     onKeyDown={panelLayout.onResizeKeyDown}
-                                    style={{ color: theme.node.muted }}
-                                >
-                                    <MoveDiagonal2 className="size-3" aria-hidden="true" />
-                                </button>
+                                />
                             </>
                         )}
                         <AnimatePresence mode="wait" initial={false}>
@@ -2709,21 +2706,8 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                                         slashSkills={installedSkills}
                                         includeAssetLibrary={false}
                                         submitAccessory={<AgentContextRing view={presentAgentContextUsage(contextUsage)} theme={theme} />}
-                                        left={
-                                            <ComposerControls
-                                                config={config}
-                                                selectedModel={selectedModel}
-                                                permissionMode={permissionMode}
-                                                theme={theme}
-                                                onModelChange={setModel}
-                                                onPermissionChange={setPermissionMode}
-                                                reasoningMode={reasoningMode}
-                                                onReasoningModeChange={setReasoningMode}
-                                                skillsOpen={skillsOpen}
-                                                onSkillsOpenChange={setSkillsOpen}
-                                                selectedSkillCount={selectedSkillIds.length}
-                                            />
-                                        }
+                                        settings={<ComposerControls config={config} selectedModel={selectedModel} onModelChange={setModel} reasoningMode={reasoningMode} onReasoningModeChange={setReasoningMode} />}
+                                        left={<ComposerActions permissionMode={permissionMode} theme={theme} onPermissionChange={setPermissionMode} skillsOpen={skillsOpen} onSkillsOpenChange={setSkillsOpen} selectedSkillCount={selectedSkillIds.length} />}
                                     />
                                 </motion.div>
                             )}

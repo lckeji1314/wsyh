@@ -231,6 +231,7 @@ export function AgentChatComposer({
     charLimit,
     blockReason,
     onLongTextPaste,
+    settings,
     left,
     submitAccessory,
     tray,
@@ -277,6 +278,8 @@ export function AgentChatComposer({
     blockReason?: string | null;
     /** 粘贴了很长的文字：文字照常粘贴，由调用方决定是否建议转成画布文本节点。 */
     onLongTextPaste?: (text: string) => void;
+    /** 模型与思考设置独占一行，避免被发送和工具按钮压缩。 */
+    settings?: ReactNode;
     left?: ReactNode;
     /** 发送按钮左侧的附属控件，例如上下文用量环。 */
     submitAccessory?: ReactNode;
@@ -621,6 +624,7 @@ export function AgentChatComposer({
                             </div>
                         ) : null}
                     </div>
+                    {settings ? <div className="agent-composer-settings mt-2">{settings}</div> : null}
                     <div className="agent-composer-toolbar mt-2">
                         <div className="agent-composer-controls flex min-w-0 items-center gap-1">
                             {onAddFiles ? (

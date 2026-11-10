@@ -24,7 +24,7 @@ describe("Agent window layout", () => {
     });
     it("offers a compact reset without altering a saved window until requested", () => {
         expect(restoreAgentPanelLayout(JSON.stringify(start), viewport)).toEqual(start);
-        expect(defaultAgentPanelLayout(viewport)).toEqual({ left: 848, top: 72, width: 420, height: 716 });
+        expect(defaultAgentPanelLayout(viewport)).toEqual({ left: 788, top: 72, width: 480, height: 716 });
     });
     it("keeps the bottom/right anchor when resizing from top/left", () => {
         const layout = changeAgentPanelLayout(start, "northwest", -120, 60, viewport);
