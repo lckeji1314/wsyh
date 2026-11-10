@@ -75,7 +75,7 @@ const featureGroups: FeatureGroup[] = [
             {
                 key: "shortDramaEnabled",
                 title: "短剧创作",
-                location: "侧栏 · 短剧制作",
+                location: "侧栏 · AI 短剧工作室",
                 description: "关闭后隐藏入口，已有项目保留。",
                 icon: <Clapperboard className="size-4" aria-hidden="true" />,
             },
@@ -89,7 +89,7 @@ const featureGroups: FeatureGroup[] = [
             {
                 key: "videoWorkbenchEnabled",
                 title: "视频生成",
-                location: "侧栏 · 视频生成",
+                location: "侧栏 · 影视创作",
                 description: "商品视频也需要开启。关闭后历史作品保留。",
                 icon: <Video className="size-4" aria-hidden="true" />,
             },

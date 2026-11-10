@@ -11,7 +11,7 @@ export const navigationTools = [
     },
     {
         slug: "projects",
-        label: "短剧创作",
+        label: "AI 短剧工作室",
         labelKey: "nav.tools.projects",
         icon: Clapperboard,
         section: "创作空间",

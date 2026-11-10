@@ -25,6 +25,7 @@ export type WorkspaceNavItem = {
     to?: string;
     shortcut?: string;
     badge?: string | number;
+    isNew?: boolean;
     action?: "search" | "logout";
     children?: WorkspaceNavItem[];
 };
@@ -55,19 +56,19 @@ function buildNav(features: FeatureAvailability, isGuest: boolean, t: TFunction)
         {
             items: [
                 { ...toolItem("create", "/", t), id: "home", title: t("nav.sidebar.home") },
-                ...(features.shortDramaEnabled ? [{ ...toolItem("projects", "/projects", t), title: t("nav.sidebar.projects") }] : []),
-                ...(features.ecommerceEnabled || isGuest ? [{ id: "ecommerce", title: t("nav.sidebar.ecommerce"), icon: ShoppingBag, to: "/ecommerce" }] : []),
+                ...(features.shortDramaEnabled ? [{ ...toolItem("projects", "/projects", t), title: t("nav.sidebar.projects"), isNew: true }] : []),
                 { ...toolItem("canvas", "/canvas", t), title: t("nav.sidebar.canvas") },
             ],
         },
         {
             heading: t("nav.sidebar.headingTools"),
             items: [
+                ...(features.ecommerceEnabled || isGuest ? [{ id: "ecommerce", title: t("nav.sidebar.ecommerce"), icon: ShoppingBag, to: "/ecommerce", isNew: true }] : []),
                 ...(features.imageWorkbenchEnabled ? [{ id: "toolbox-image", title: t("nav.sidebar.toolboxImage"), icon: ImageIcon, to: "/toolbox/image" }] : []),
                 ...(features.videoWorkbenchEnabled ? [{ id: "toolbox-video", title: t("nav.sidebar.toolboxVideo"), icon: Video, to: "/toolbox/video" }] : []),
                 { ...toolItem("skills", "/skills", t), title: t("nav.sidebar.skills") },
                 ...(features.pluginCenterEnabled && !isGuest ? [{ ...toolItem("plugins", "/plugins", t), title: t("nav.sidebar.plugins") }] : []),
-                ...(isGuest ? [] : [{ ...toolItem("assets", "/assets", t), title: t("nav.sidebar.assets") }]),
+                { ...toolItem("assets", "/assets", t), title: t("nav.sidebar.assets") },
                 ...(!isGuest && features.taskCenterEnabled ? [{ id: "tasks", title: t("nav.sidebar.history"), icon: ImageIcon, to: "/tasks" }] : []),
             ],
         },
@@ -150,6 +151,7 @@ function NavItem({
                     <span className="size-1.5 shrink-0 rounded-full bg-current opacity-40" aria-hidden />
                 )}
                 <span className="app-workspace-nav-title truncate">{collapsed ? collapsedTitle : item.title}</span>
+                {!collapsed && item.isNew ? <span className="app-workspace-nav-new">New</span> : null}
             </span>
             <span className="app-workspace-nav-meta flex shrink-0 items-center gap-2">
                 {item.shortcut ? <Kbd className="hidden group-hover:inline-flex">{item.shortcut}</Kbd> : null}

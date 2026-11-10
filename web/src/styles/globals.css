@@ -23674,6 +23674,29 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     background: rgba(72, 72, 73, 0.04);
 }
 
+/* “New” 标记：低饱和橙色描边胶囊，暗色主题降低亮度，避免抢过主操作色。 */
+.app-user-workspace .app-workspace-nav-new {
+    display: inline-flex;
+    height: 17px;
+    flex: 0 0 auto;
+    align-items: center;
+    padding: 0 6px;
+    border: 1px solid rgba(180, 83, 9, 0.24);
+    border-radius: 999px;
+    background: rgba(217, 119, 6, 0.08);
+    color: #a35410;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    line-height: 1;
+}
+
+.dark .app-user-workspace .app-workspace-nav-new {
+    border-color: rgba(245, 158, 11, 0.26);
+    background: rgba(245, 158, 11, 0.12);
+    color: #e8b878;
+}
+
 .app-user-workspace .app-workspace-nav-group-toggle {
     min-height: 28px;
     padding: 0 12px 4px;

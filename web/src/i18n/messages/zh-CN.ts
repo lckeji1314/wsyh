@@ -22,7 +22,7 @@ export const zhCN = {
     nav: {
         tools: {
             create: "创作",
-            projects: "短剧创作",
+            projects: "AI短剧工作室",
             canvas: "画布",
             tasks: "任务",
             assets: "素材",
@@ -37,11 +37,11 @@ export const zhCN = {
         },
         sidebar: {
             home: "创作",
-            projects: "短剧制作",
+            projects: "AI短剧工作室",
             ecommerce: "电商 Agent",
             canvas: "自由画布",
             toolboxImage: "图片生成",
-            toolboxVideo: "视频生成",
+            toolboxVideo: "影视创作",
             skills: "技能",
             plugins: "插件",
             assets: "资产",
@@ -59,7 +59,7 @@ export const zhCN = {
         },
         pageTitles: {
             home: "创作",
-            projects: "短剧制作",
+            projects: "AI短剧工作室",
             canvas: "自由画布",
             tasks: "创作历史",
             assets: "资产",
@@ -67,7 +67,7 @@ export const zhCN = {
             plugins: "插件",
             settings: "设置",
             toolboxImage: "图片生成",
-            toolboxVideo: "视频生成",
+            toolboxVideo: "影视创作",
         },
     },
     shell: {

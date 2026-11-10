@@ -21,7 +21,7 @@ export const deDE: Messages = {
     nav: {
         tools: {
             create: "Erstellen",
-            projects: "Kurzserien",
+            projects: "KI-Kurzserienstudio",
             canvas: "Canvas",
             tasks: "Aufgaben",
             assets: "Assets",
@@ -36,11 +36,11 @@ export const deDE: Messages = {
         },
         sidebar: {
             home: "Erstellen",
-            projects: "Kurzserien",
+            projects: "KI-Kurzserienstudio",
             ecommerce: "E-Commerce-Agent",
             canvas: "Freier Canvas",
             toolboxImage: "Bildgenerierung",
-            toolboxVideo: "Videogenerierung",
+            toolboxVideo: "Film & TV",
             skills: "Skills",
             plugins: "Plugins",
             assets: "Assets",
@@ -58,7 +58,7 @@ export const deDE: Messages = {
         },
         pageTitles: {
             home: "Erstellen",
-            projects: "Kurzserien",
+            projects: "KI-Kurzserienstudio",
             canvas: "Freier Canvas",
             tasks: "Verlauf",
             assets: "Assets",
@@ -66,7 +66,7 @@ export const deDE: Messages = {
             plugins: "Plugins",
             settings: "Einstellungen",
             toolboxImage: "Bildgenerierung",
-            toolboxVideo: "Videogenerierung",
+            toolboxVideo: "Film & TV",
         },
     },
     shell: {

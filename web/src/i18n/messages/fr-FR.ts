@@ -21,7 +21,7 @@ export const frFR: Messages = {
     nav: {
         tools: {
             create: "Créer",
-            projects: "Courts métrages",
+            projects: "Studio de courts métrages IA",
             canvas: "Canevas",
             tasks: "Tâches",
             assets: "Ressources",
@@ -36,11 +36,11 @@ export const frFR: Messages = {
         },
         sidebar: {
             home: "Créer",
-            projects: "Courts métrages",
+            projects: "Studio de courts métrages IA",
             ecommerce: "Agent e-commerce",
             canvas: "Canevas libre",
             toolboxImage: "Génération d'images",
-            toolboxVideo: "Génération de vidéos",
+            toolboxVideo: "Audiovisuel",
             skills: "Compétences",
             plugins: "Extensions",
             assets: "Ressources",
@@ -58,7 +58,7 @@ export const frFR: Messages = {
         },
         pageTitles: {
             home: "Créer",
-            projects: "Courts métrages",
+            projects: "Studio de courts métrages IA",
             canvas: "Canevas libre",
             tasks: "Historique",
             assets: "Ressources",
@@ -66,7 +66,7 @@ export const frFR: Messages = {
             plugins: "Extensions",
             settings: "Paramètres",
             toolboxImage: "Génération d'images",
-            toolboxVideo: "Génération de vidéos",
+            toolboxVideo: "Audiovisuel",
         },
     },
     shell: {

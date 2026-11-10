@@ -20,7 +20,7 @@ export const enUS: Messages = {
     nav: {
         tools: {
             create: "Create",
-            projects: "Short dramas",
+            projects: "AI Short Drama Studio",
             canvas: "Canvas",
             tasks: "Tasks",
             assets: "Assets",
@@ -35,11 +35,11 @@ export const enUS: Messages = {
         },
         sidebar: {
             home: "Create",
-            projects: "Short dramas",
+            projects: "AI Short Drama Studio",
             ecommerce: "E-commerce Agent",
             canvas: "Canvas",
             toolboxImage: "Image generation",
-            toolboxVideo: "Video generation",
+            toolboxVideo: "Film & TV",
             skills: "Skills",
             plugins: "Plugins",
             assets: "Assets",
@@ -57,7 +57,7 @@ export const enUS: Messages = {
         },
         pageTitles: {
             home: "Create",
-            projects: "Short dramas",
+            projects: "AI Short Drama Studio",
             canvas: "Canvas",
             tasks: "History",
             assets: "Assets",
@@ -65,7 +65,7 @@ export const enUS: Messages = {
             plugins: "Plugins",
             settings: "Settings",
             toolboxImage: "Image generation",
-            toolboxVideo: "Video generation",
+            toolboxVideo: "Film & TV",
         },
     },
     shell: {
