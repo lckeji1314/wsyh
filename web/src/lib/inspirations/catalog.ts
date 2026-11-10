@@ -270,8 +270,3 @@ const curatedWorks: CreationInspiration[] = [
 
 /** 本项目编写的条目，灵感页把它单独作为「原创」分类。 */
 export const curatedInspirations: CreationInspiration[] = curatedWorks;
-
-/** 需要对外声明的来源（原创不写声明），供页面署名与合规展示复用。 */
-export function declaredInspirationSources(): InspirationSourceInfo[] {
-    return Object.values(inspirationSources).filter((source) => source.notice);
-}

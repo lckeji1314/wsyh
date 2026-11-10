@@ -212,7 +212,7 @@ export const zhCN = {
         subheading: "从一个画面、一个角色或一句话开始。",
         viewHistory: "查看历史对话",
         hallLoading: "正在准备灵感大厅…",
-        sourcesSummary: "素材来源",
+
         uploadHintText: "支持图片、视频、音频和常用文档；媒体会保存到素材库",
         uploadHintVideo: "支持图片、视频和音频，上传后保存到素材库",
         uploadHintImage: "支持图片，上传后保存到素材库",

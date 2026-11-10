@@ -215,7 +215,7 @@ export const deDE: DeepStringRecord<typeof zhCN> = {
         subheading: "Beginne mit einer Szene, einer Figur oder einem einzigen Satz.",
         viewHistory: "Verlauf anzeigen",
         hallLoading: "Inspirationsgalerie wird vorbereitet…",
-        sourcesSummary: "Asset-Quellen",
+
         uploadHintText: "Bilder, Videos, Audio und gängige Dokumente; Medien werden in der Bibliothek gespeichert",
         uploadHintVideo: "Bilder, Videos und Audio; werden nach dem Upload in der Bibliothek gespeichert",
         uploadHintImage: "Bilder; werden nach dem Upload in der Bibliothek gespeichert",

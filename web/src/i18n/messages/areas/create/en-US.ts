@@ -214,7 +214,7 @@ export const enUS: DeepStringRecord<typeof zhCN> = {
         subheading: "Start from a scene, a character or a single line.",
         viewHistory: "View history",
         hallLoading: "Preparing the inspiration hall…",
-        sourcesSummary: "Asset credits",
+
         uploadHintText: "Images, videos, audio and common documents; media is saved to your library",
         uploadHintVideo: "Images, videos and audio; saved to your library after upload",
         uploadHintImage: "Images; saved to your library after upload",

@@ -214,7 +214,7 @@ export const koKR: DeepStringRecord<typeof zhCN> = {
         subheading: "하나의 장면, 하나의 캐릭터, 혹은 한 문장에서 시작하세요.",
         viewHistory: "대화 기록 보기",
         hallLoading: "영감 홀을 준비하는 중…",
-        sourcesSummary: "소재 출처",
+
         uploadHintText: "이미지, 영상, 오디오와 일반 문서를 지원하며 미디어는 라이브러리에 저장됩니다",
         uploadHintVideo: "이미지, 영상, 오디오를 지원하며 업로드 후 라이브러리에 저장됩니다",
         uploadHintImage: "이미지를 지원하며 업로드 후 라이브러리에 저장됩니다",

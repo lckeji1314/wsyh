@@ -214,7 +214,7 @@ export const jaJP: DeepStringRecord<typeof zhCN> = {
         subheading: "ひとつの場面、キャラクター、または一言から始めましょう。",
         viewHistory: "履歴を表示",
         hallLoading: "インスピレーションホールを準備中…",
-        sourcesSummary: "素材の出典",
+
         uploadHintText: "画像、動画、音声、一般的な文書に対応。メディアはライブラリに保存されます",
         uploadHintVideo: "画像、動画、音声に対応。アップロード後ライブラリに保存されます",
         uploadHintImage: "画像に対応。アップロード後ライブラリに保存されます",
