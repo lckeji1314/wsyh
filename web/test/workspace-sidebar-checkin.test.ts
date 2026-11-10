@@ -3,7 +3,7 @@ import { zhCN as accountZh } from "../src/i18n/messages/areas/account/zh-CN";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { sidebarCheckinTitle, shouldShowSidebarCheckin } from "../src/lib/sidebar-checkin";
+import { shouldShowSidebarCheckin } from "../src/lib/sidebar-checkin";
 
 describe("sidebar checkin offer", () => {
     test("shows only when credits and a checkin bonus are enabled and today is unclaimed", () => {
@@ -13,10 +13,11 @@ describe("sidebar checkin offer", () => {
         expect(shouldShowSidebarCheckin({ creditsEnabled: true, checkinBonusMicrocredits: 100_000_000, checkedInToday: true })).toBe(false);
     });
 
-    test("uses the configured brand name instead of Buddy", () => {
-        expect(sidebarCheckinTitle("影策")).toBe("影策加油站");
-        expect(sidebarCheckinTitle(" 本地工作室 ")).toBe("本地工作室加油站");
-        expect(sidebarCheckinTitle("")).toBe("影策加油站");
+    test("uses a fixed daily credits title independent of the site brand", () => {
+        const card = readFileSync(resolve(import.meta.dir, "../src/components/layout/workspace-sidebar-checkin.tsx"), "utf8");
+        expect(accountZh.layout.checkin.title).toBe("每日积分");
+        expect(card).toContain('t("account.layout.checkin.title")');
+        expect(card).not.toContain("useAppearanceStore");
     });
 });
 
@@ -40,7 +41,7 @@ describe("workspace sidebar checkin card", () => {
         const block = css.match(/[^{}]*\.app-workspace-sidebar-checkin[^{}]*\{[^}]*\}/g)?.join("\n") || "";
 
         expect(card).toContain('t("account.layout.checkin.claim")');
-        expect(accountZh.layout.checkin.claim).toBe("立即领取");
+        expect(accountZh.layout.checkin.claim).toBe("立即签到");
         expect(card).toMatch(/\{t\("account\.layout\.checkin\.offerBefore"\)\}\s*<em>\{amount\}<\/em>\s*\{t\("account\.layout\.checkin\.offerAfter"\)\}/);
         expect(accountZh.layout.checkin).toMatchObject({ offerBefore: "今日", offerAfter: "积分" });
         expect(card).toContain("checkinCredits()");

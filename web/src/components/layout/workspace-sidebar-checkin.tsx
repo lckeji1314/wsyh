@@ -5,18 +5,16 @@ import { useTranslation } from "react-i18next";
 
 import { formatCredits } from "@/constant/credits";
 import { useWalletBalance } from "@/hooks/use-wallet-balance";
-import { sidebarCheckinTitle, shouldShowSidebarCheckin } from "@/lib/sidebar-checkin";
+import { shouldShowSidebarCheckin } from "@/lib/sidebar-checkin";
 import { cn } from "@/lib/utils";
 import { ApiError } from "@/services/api/request";
 import { checkinCredits } from "@/services/api/wallet";
-import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { useUserStore } from "@/stores/use-user-store";
 
 export function WorkspaceSidebarCheckin({ collapsed }: { collapsed: boolean }) {
     const { t } = useTranslation();
     const user = useUserStore((state) => state.user);
     const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
-    const brandName = useAppearanceStore((state) => state.appearance.brandName);
     const { policy, refresh } = useWalletBalance(user?.id, Boolean(user) && creditsEnabled);
     const { message } = App.useApp();
     const [claiming, setClaiming] = useState(false);
@@ -28,8 +26,8 @@ export function WorkspaceSidebarCheckin({ collapsed }: { collapsed: boolean }) {
     });
     if (!user || !visible || !policy) return null;
 
-    const amount = formatCredits(policy.checkinBonusMicrocredits, 2);
-    const title = sidebarCheckinTitle(brandName);
+    const amount = formatCredits(policy.checkinBonusMicrocredits);
+    const title = t("account.layout.checkin.title");
     const summary = t("account.layout.checkin.summary", { title, amount });
 
     const claim = async () => {
