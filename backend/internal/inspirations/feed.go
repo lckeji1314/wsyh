@@ -24,16 +24,18 @@ type FeedEntry struct {
 	PublishedAt *time.Time `json:"publishedAt,omitempty"`
 }
 
-// Feed 是灵感大厅的上新数据。Enabled 为 false 时 Entries 为空，前台只展示静态目录。
+// Feed 是灵感大厅的数据。HallEnabled 为 false 时前台不加载外部目录；Enabled 为 false 时 Entries 为空。
 type Feed struct {
-	Enabled    bool                         `json:"enabled"`
-	Entries    []FeedEntry                  `json:"entries"`
-	Categories map[string]map[string]string `json:"categories"`
-	SyncedAt   *time.Time                   `json:"syncedAt,omitempty"`
+	HallEnabled bool                         `json:"hallEnabled"`
+	Enabled     bool                         `json:"enabled"`
+	Entries     []FeedEntry                  `json:"entries"`
+	Categories  map[string]map[string]string `json:"categories"`
+	SyncedAt    *time.Time                   `json:"syncedAt,omitempty"`
 }
 
-// AdminStatus 是后台展示的上新状态：开关、最近一次同步的结果与已收录数量。
+// AdminStatus 是后台展示的大厅状态：开关、最近一次同步的结果与已收录数量。
 type AdminStatus struct {
+	HallEnabled   bool             `json:"hallEnabled"`
 	Enabled       bool             `json:"enabled"`
 	IntervalHours int              `json:"intervalHours"`
 	LastAttemptAt *time.Time       `json:"lastAttemptAt,omitempty"`
@@ -71,8 +73,8 @@ func (s *Service) loadFeed() (*Feed, error) {
 	if err != nil {
 		return nil, err
 	}
-	feed := &Feed{Enabled: settings.Enabled, Entries: []FeedEntry{}, Categories: map[string]map[string]string{}}
-	if !settings.Enabled {
+	feed := &Feed{HallEnabled: settings.HallEnabled, Enabled: settings.Enabled, Entries: []FeedEntry{}, Categories: map[string]map[string]string{}}
+	if !settings.HallEnabled || !settings.Enabled {
 		return feed, nil
 	}
 	state, err := s.readState()
@@ -116,19 +118,25 @@ func (s *Service) UpdateSettings(actor *model.User, input SettingsUpdate) (*Admi
 	if err := s.admin.RequireAdmin(actor); err != nil {
 		return nil, err
 	}
-	if input.Enabled == nil {
-		return nil, kernel.BadAuthRequest("缺少 enabled")
+	if input.Enabled == nil && input.HallEnabled == nil {
+		return nil, kernel.BadAuthRequest("缺少 enabled 或 hallEnabled")
 	}
 	before, err := s.settings()
 	if err != nil {
 		return nil, err
 	}
-	after := Settings{Enabled: *input.Enabled}
+	after := before
+	if input.Enabled != nil {
+		after.Enabled = *input.Enabled
+	}
+	if input.HallEnabled != nil {
+		after.HallEnabled = *input.HallEnabled
+	}
 	if err := s.saveSetting(settingKey, after, actor.ID); err != nil {
 		return nil, err
 	}
 	s.invalidateFeed()
-	if err := s.admin.AppendAudit(actor, "inspiration_feed.update", "system_setting", settingKey, "更新灵感上新设置", map[string]any{"before": before, "after": after}); err != nil {
+	if err := s.admin.AppendAudit(actor, "inspiration_feed.update", "system_setting", settingKey, "更新灵感大厅设置", map[string]any{"before": before, "after": after}); err != nil {
 		return nil, err
 	}
 	return s.status()
@@ -148,6 +156,7 @@ func (s *Service) status() (*AdminStatus, error) {
 		return nil, err
 	}
 	status := &AdminStatus{
+		HallEnabled:   settings.HallEnabled,
 		Enabled:       settings.Enabled,
 		IntervalHours: int(SyncInterval / time.Hour),
 		LastAttemptAt: state.LastAttemptAt,

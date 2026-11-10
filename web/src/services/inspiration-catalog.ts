@@ -18,12 +18,14 @@ export type InspirationCategoryOption = {
 };
 
 export type InspirationCatalog = {
-    /** 原创 + 全部外部来源，已按来源归并。 */
+    /** 原创 + 全部外部来源，已按来源归并；大厅关闭时为空。 */
     entries: CreationInspiration[];
     /** 各来源的分类选项，只保留有条目的那些。 */
     categoriesBySource: Record<InspirationSourceId, InspirationCategoryOption[]>;
     /** 未知分类码的兜底译名表，页面直接用 code 显示。 */
     revisions: Record<string, string>;
+    /** 大厅开关：关闭时 entries 为空，页面只合成用户自建条目。 */
+    hallEnabled: boolean;
     loadedAt: number;
 };
 
@@ -52,10 +54,10 @@ function readEntries(payload: unknown, file: string): CreationInspiration[] {
 /** 后端定时同步的上新条目只来自这两个来源；其他 sourceId 一律忽略。 */
 const FEED_SOURCES = new Set<InspirationSourceId>(["seedance", "youmind"]);
 
-/** 上新是静态目录之外的补充：拿不到就只展示静态目录，不影响灵感大厅本身。 */
+/** 公开接口同时带回大厅开关与上新条目；接口失败时按开启处理，只展示静态目录。 */
 function loadFeed(): Promise<InspirationFeed | null> {
     return getPublicInspirationFeed().catch((error) => {
-        console.warn("灵感上新加载失败，只展示内置目录", error);
+        console.warn("灵感大厅设置加载失败，按开启处理并只展示内置目录", error);
         return null;
     });
 }
@@ -98,9 +100,20 @@ function mergeFeed(entriesBySource: Map<InspirationSourceId, CreationInspiration
 }
 
 async function buildCatalog(): Promise<InspirationCatalog> {
-    const [manifest, feed, ...packs] = await Promise.all([
+    // 先读大厅开关：关闭时连 3MB 静态目录和上新界面一并跳过，只让页面合成用户自建条目。
+    const feed = await loadFeed();
+    if (feed?.hallEnabled === false) {
+        return {
+            entries: [],
+            categoriesBySource: {} as Record<InspirationSourceId, InspirationCategoryOption[]>,
+            revisions: {},
+            hallEnabled: false,
+            loadedAt: Date.now(),
+        };
+    }
+
+    const [manifest, ...packs] = await Promise.all([
         fetchJson<CatalogManifest>("/inspirations/manifest.json").catch(() => ({ sources: {} }) as CatalogManifest),
-        loadFeed(),
         ...CATALOG_SOURCES.map((source) => fetchJson<unknown>(source.file).then((payload) => readEntries(payload, source.file))),
     ]);
 
@@ -128,6 +141,7 @@ async function buildCatalog(): Promise<InspirationCatalog> {
         entries: [...entriesBySource.values()].flat(),
         categoriesBySource,
         revisions,
+        hallEnabled: true,
         loadedAt: Date.now(),
     };
 }

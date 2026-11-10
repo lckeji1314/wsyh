@@ -18,6 +18,8 @@ export type InspirationFeedEntry = {
 };
 
 export type InspirationFeed = {
+    /** 灵感大厅是否加载外部目录；关闭时前台只保留用户自建灵感。 */
+    hallEnabled: boolean;
     enabled: boolean;
     entries: InspirationFeedEntry[];
     /** 来源 → 分类码 → 中文名。 */
@@ -35,6 +37,7 @@ export type InspirationFeedSourceResult = {
 };
 
 export type AdminInspirationFeedStatus = {
+    hallEnabled: boolean;
     enabled: boolean;
     intervalHours: number;
     lastAttemptAt?: string;
@@ -56,7 +59,7 @@ export async function getAdminInspirationFeed(signal?: AbortSignal) {
     return (await http.get<{ status: AdminInspirationFeedStatus }>("/admin/settings/inspiration-feed", { signal })).status;
 }
 
-export async function updateAdminInspirationFeed(input: { enabled: boolean }) {
+export async function updateAdminInspirationFeed(input: { enabled?: boolean; hallEnabled?: boolean }) {
     return (await http.patch<{ status: AdminInspirationFeedStatus }>("/admin/settings/inspiration-feed", input)).status;
 }
 

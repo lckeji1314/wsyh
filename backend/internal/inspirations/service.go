@@ -99,13 +99,16 @@ func processLock() Locker {
 	}
 }
 
-// Settings 是管理员可改的上新配置。关闭后既不同步，也不向用户返回已收录的条目。
+// Settings 是管理员可改的灵感大厅配置。
+// HallEnabled 关闭后前台不加载外部灵感目录；Enabled 关闭后既不同步，也不向用户返回已收录的条目。
 type Settings struct {
-	Enabled bool `json:"enabled"`
+	Enabled     bool `json:"enabled"`
+	HallEnabled bool `json:"hallEnabled"`
 }
 
 type SettingsUpdate struct {
-	Enabled *bool `json:"enabled"`
+	Enabled     *bool `json:"enabled"`
+	HallEnabled *bool `json:"hallEnabled"`
 }
 
 // SyncState 记录最近一次同步，供后台查看，也用来判断下次何时同步。
@@ -161,7 +164,7 @@ func nextSyncAt(state SyncState) *time.Time {
 }
 
 func (s *Service) settings() (Settings, error) {
-	value := Settings{Enabled: true}
+	value := Settings{Enabled: true, HallEnabled: true}
 	setting, err := s.repo.SystemSettingOptional(settingKey)
 	if err != nil || setting == nil || strings.TrimSpace(setting.ValueJSON) == "" {
 		return value, err
