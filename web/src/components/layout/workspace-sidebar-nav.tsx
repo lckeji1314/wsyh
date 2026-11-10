@@ -50,13 +50,13 @@ function toolItem(slug: NavigationToolSlug, to: string, t: TFunction): Workspace
     return { id: slug, title: tool ? t(tool.labelKey) : slug, icon: tool?.icon, to };
 }
 
-function buildNav(features: FeatureAvailability, t: TFunction): WorkspaceNavGroup[] {
+function buildNav(features: FeatureAvailability, isGuest: boolean, t: TFunction): WorkspaceNavGroup[] {
     return [
         {
             items: [
                 { ...toolItem("create", "/", t), id: "home", title: t("nav.sidebar.home") },
                 ...(features.shortDramaEnabled ? [{ ...toolItem("projects", "/projects", t), title: t("nav.sidebar.projects") }] : []),
-                ...(features.ecommerceEnabled ? [{ id: "ecommerce", title: t("nav.sidebar.ecommerce"), icon: ShoppingBag, to: "/ecommerce" }] : []),
+                ...(features.ecommerceEnabled || isGuest ? [{ id: "ecommerce", title: t("nav.sidebar.ecommerce"), icon: ShoppingBag, to: "/ecommerce" }] : []),
                 { ...toolItem("canvas", "/canvas", t), title: t("nav.sidebar.canvas") },
             ],
         },
@@ -66,12 +66,10 @@ function buildNav(features: FeatureAvailability, t: TFunction): WorkspaceNavGrou
                 ...(features.imageWorkbenchEnabled ? [{ id: "toolbox-image", title: t("nav.sidebar.toolboxImage"), icon: ImageIcon, to: "/toolbox/image" }] : []),
                 ...(features.videoWorkbenchEnabled ? [{ id: "toolbox-video", title: t("nav.sidebar.toolboxVideo"), icon: Video, to: "/toolbox/video" }] : []),
                 { ...toolItem("skills", "/skills", t), title: t("nav.sidebar.skills") },
-                ...(features.pluginCenterEnabled ? [{ ...toolItem("plugins", "/plugins", t), title: t("nav.sidebar.plugins") }] : []),
+                ...(features.pluginCenterEnabled && !isGuest ? [{ ...toolItem("plugins", "/plugins", t), title: t("nav.sidebar.plugins") }] : []),
+                ...(isGuest ? [] : [{ ...toolItem("assets", "/assets", t), title: t("nav.sidebar.assets") }]),
+                ...(!isGuest && features.taskCenterEnabled ? [{ id: "tasks", title: t("nav.sidebar.history"), icon: ImageIcon, to: "/tasks" }] : []),
             ],
-        },
-        {
-            heading: t("nav.sidebar.headingAssets"),
-            items: [{ ...toolItem("assets", "/assets", t), title: t("nav.sidebar.assets") }, ...(features.taskCenterEnabled ? [{ id: "tasks", title: t("nav.sidebar.history"), icon: ImageIcon, to: "/tasks" }] : [])],
         },
     ];
 }
@@ -84,7 +82,7 @@ function WorkspaceSwitcher({ collapsed, onNavigate, onExpand, onCollapse }: { co
     const mark = (
         <BrandLogoFrame
             className={cn("app-workspace-brand-mark grid shrink-0 place-items-center", !appearance.logoConfigured && "is-builtin")}
-            logoClassName="size-5 object-contain"
+            logoClassName="size-6 object-contain"
             alt=""
             fallback={<span className="app-workspace-brand-glyph" aria-hidden />}
         />
@@ -287,9 +285,10 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
     const { pathname } = useLocation();
     const [searchParams] = useSearchParams();
     const features = useUserStore((state) => state.features);
+    const user = useUserStore((state) => state.user);
     const { handleLogout } = useWorkspaceLogout();
     const { t, i18n } = useTranslation();
-    const groups = useMemo(() => buildNav(features, t), [features, t, i18n.language]);
+    const groups = useMemo(() => buildNav(features, !user, t), [features, user, t, i18n.language]);
 
     const activeId = workspaceNavActiveId(pathname, searchParams.get("section"));
 

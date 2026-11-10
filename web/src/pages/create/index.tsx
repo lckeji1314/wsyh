@@ -1617,7 +1617,7 @@ export default function CreatePage() {
                     </div>
                 )}
             </div>
-            {sidebarExtension?.mount
+            {sidebarExtension?.mount && userId
                 ? createPortal(
                       <CreationHistorySidebar
                           key={conversationScope}

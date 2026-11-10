@@ -46,7 +46,6 @@ export const jaJP: Messages = {
             assets: "アセット",
             history: "作成履歴",
             headingTools: "リソースとツール",
-            headingAssets: "アセットと履歴",
         },
         collapsed: {
             home: "作成",

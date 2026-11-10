@@ -46,7 +46,6 @@ export const koKR: Messages = {
             assets: "에셋",
             history: "창작 기록",
             headingTools: "리소스와 도구",
-            headingAssets: "에셋과 기록",
         },
         collapsed: {
             home: "창작",

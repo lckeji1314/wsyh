@@ -47,7 +47,6 @@ export const zhCN = {
             assets: "资产",
             history: "创作历史",
             headingTools: "资源与工具",
-            headingAssets: "资产与历史",
         },
         collapsed: {
             home: "创作",

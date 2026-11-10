@@ -46,7 +46,6 @@ export const frFR: Messages = {
             assets: "Ressources",
             history: "Historique",
             headingTools: "Outils",
-            headingAssets: "Ressources et historique",
         },
         collapsed: {
             home: "Créer",

@@ -46,7 +46,6 @@ export const deDE: Messages = {
             assets: "Assets",
             history: "Verlauf",
             headingTools: "Werkzeuge",
-            headingAssets: "Assets und Verlauf",
         },
         collapsed: {
             home: "Start",

@@ -45,7 +45,6 @@ export const enUS: Messages = {
             assets: "Assets",
             history: "History",
             headingTools: "Tools",
-            headingAssets: "Assets & history",
         },
         collapsed: {
             home: "Create",
