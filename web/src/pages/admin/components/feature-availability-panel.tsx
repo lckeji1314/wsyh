@@ -75,7 +75,7 @@ const featureGroups: FeatureGroup[] = [
             {
                 key: "shortDramaEnabled",
                 title: "短剧创作",
-                location: "侧栏 · AI 短剧工作室",
+                location: "侧栏 · 短剧工作室",
                 description: "关闭后隐藏入口，已有项目保留。",
                 icon: <Clapperboard className="size-4" aria-hidden="true" />,
             },

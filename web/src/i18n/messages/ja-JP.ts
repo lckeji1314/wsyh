@@ -21,7 +21,7 @@ export const jaJP: Messages = {
     nav: {
         tools: {
             create: "作成",
-            projects: "AIショートドラマスタジオ",
+            projects: "ショートドラマスタジオ",
             canvas: "キャンバス",
             tasks: "タスク",
             assets: "素材",
@@ -36,7 +36,7 @@ export const jaJP: Messages = {
         },
         sidebar: {
             home: "作成",
-            projects: "AIショートドラマスタジオ",
+            projects: "ショートドラマスタジオ",
             ecommerce: "EC エージェント",
             canvas: "フリーキャンバス",
             toolboxImage: "画像生成",
@@ -58,7 +58,7 @@ export const jaJP: Messages = {
         },
         pageTitles: {
             home: "作成",
-            projects: "AIショートドラマスタジオ",
+            projects: "ショートドラマスタジオ",
             canvas: "フリーキャンバス",
             tasks: "作成履歴",
             assets: "アセット",
@@ -72,7 +72,7 @@ export const jaJP: Messages = {
     shell: {
         workbench: "クリエイティブスタジオ",
         guest: "ゲストモード",
-        guestShort: "ゲスト",
+
         login: "ログイン",
         openAccountMenu: "アカウントメニューを開く",
         accountMenu: "アカウントメニュー",

@@ -20,7 +20,7 @@ export const enUS: Messages = {
     nav: {
         tools: {
             create: "Create",
-            projects: "AI Short Drama Studio",
+            projects: "Short Drama Studio",
             canvas: "Canvas",
             tasks: "Tasks",
             assets: "Assets",
@@ -35,7 +35,7 @@ export const enUS: Messages = {
         },
         sidebar: {
             home: "Create",
-            projects: "AI Short Drama Studio",
+            projects: "Short Drama Studio",
             ecommerce: "E-commerce Agent",
             canvas: "Canvas",
             toolboxImage: "Image generation",
@@ -57,7 +57,7 @@ export const enUS: Messages = {
         },
         pageTitles: {
             home: "Create",
-            projects: "AI Short Drama Studio",
+            projects: "Short Drama Studio",
             canvas: "Canvas",
             tasks: "History",
             assets: "Assets",
@@ -71,7 +71,7 @@ export const enUS: Messages = {
     shell: {
         workbench: "Creative studio",
         guest: "Guest mode",
-        guestShort: "Guest",
+
         login: "Sign in",
         openAccountMenu: "Open account menu",
         accountMenu: "Account menu",

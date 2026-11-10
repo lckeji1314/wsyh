@@ -32,6 +32,12 @@
     letter-spacing: -0.025em;
     line-height: 1.3;
 }
+.creation-heading-accent {
+    color: #a05a1c;
+}
+.dark .creation-heading-accent {
+    color: #e6bf8a;
+}
 .creation-start-heading p {
     margin: var(--space-1) 0 0;
     color: var(--user-ink-muted);

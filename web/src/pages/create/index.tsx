@@ -5,7 +5,7 @@ import { Tooltip } from "@/components/ui/base/tooltip";
 import { Maximize2, PenLine } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useNavigate } from "react-router";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 
 import type { AssetLibraryPickerItem } from "@/components/assets/asset-library-picker-modal";
 import { useWorkspaceSidebarExtension } from "@/components/layout/workspace-sidebar-extension";
@@ -1539,7 +1539,9 @@ export default function CreatePage() {
                             <section ref={launchpadRef} className="creation-launchpad" aria-label={t("create.page.launchpadLabel")}>
                                 <header className="creation-start-heading">
                                     <div>
-                                        <h1>{t("create.page.heading", { brand: brandName })}</h1>
+                                        <h1>
+                                            <Trans i18nKey="create.page.heading" values={{ brand: brandName }} components={{ accent: <span className="creation-heading-accent" /> }} />
+                                        </h1>
                                         <p>{t("create.page.subheading")}</p>
                                     </div>
                                 </header>

@@ -21,7 +21,7 @@ export const frFR: Messages = {
     nav: {
         tools: {
             create: "Créer",
-            projects: "Studio de courts métrages IA",
+            projects: "Studio de courts métrages",
             canvas: "Canevas",
             tasks: "Tâches",
             assets: "Ressources",
@@ -36,7 +36,7 @@ export const frFR: Messages = {
         },
         sidebar: {
             home: "Créer",
-            projects: "Studio de courts métrages IA",
+            projects: "Studio de courts métrages",
             ecommerce: "Agent e-commerce",
             canvas: "Canevas libre",
             toolboxImage: "Génération d'images",
@@ -58,7 +58,7 @@ export const frFR: Messages = {
         },
         pageTitles: {
             home: "Créer",
-            projects: "Studio de courts métrages IA",
+            projects: "Studio de courts métrages",
             canvas: "Canevas libre",
             tasks: "Historique",
             assets: "Ressources",
@@ -72,7 +72,7 @@ export const frFR: Messages = {
     shell: {
         workbench: "Studio de création",
         guest: "Mode invité",
-        guestShort: "Invité",
+
         login: "Se connecter",
         openAccountMenu: "Ouvrir le menu du compte",
         accountMenu: "Menu du compte",

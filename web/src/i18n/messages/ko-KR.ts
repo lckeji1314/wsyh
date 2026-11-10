@@ -21,7 +21,7 @@ export const koKR: Messages = {
     nav: {
         tools: {
             create: "창작",
-            projects: "AI 숏드라마 스튜디오",
+            projects: "숏드라마 스튜디오",
             canvas: "캔버스",
             tasks: "작업",
             assets: "소재",
@@ -36,7 +36,7 @@ export const koKR: Messages = {
         },
         sidebar: {
             home: "창작",
-            projects: "AI 숏드라마 스튜디오",
+            projects: "숏드라마 스튜디오",
             ecommerce: "이커머스 에이전트",
             canvas: "자유 캔버스",
             toolboxImage: "이미지 생성",
@@ -58,7 +58,7 @@ export const koKR: Messages = {
         },
         pageTitles: {
             home: "창작",
-            projects: "AI 숏드라마 스튜디오",
+            projects: "숏드라마 스튜디오",
             canvas: "자유 캔버스",
             tasks: "창작 기록",
             assets: "에셋",
@@ -72,7 +72,7 @@ export const koKR: Messages = {
     shell: {
         workbench: "크리에이티브 스튜디오",
         guest: "게스트 모드",
-        guestShort: "게스트",
+
         login: "로그인",
         openAccountMenu: "계정 메뉴 열기",
         accountMenu: "계정 메뉴",

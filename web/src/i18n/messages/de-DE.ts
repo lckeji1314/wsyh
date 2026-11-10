@@ -21,7 +21,7 @@ export const deDE: Messages = {
     nav: {
         tools: {
             create: "Erstellen",
-            projects: "KI-Kurzserienstudio",
+            projects: "Kurzserienstudio",
             canvas: "Canvas",
             tasks: "Aufgaben",
             assets: "Assets",
@@ -36,7 +36,7 @@ export const deDE: Messages = {
         },
         sidebar: {
             home: "Erstellen",
-            projects: "KI-Kurzserienstudio",
+            projects: "Kurzserienstudio",
             ecommerce: "E-Commerce-Agent",
             canvas: "Freier Canvas",
             toolboxImage: "Bildgenerierung",
@@ -58,7 +58,7 @@ export const deDE: Messages = {
         },
         pageTitles: {
             home: "Erstellen",
-            projects: "KI-Kurzserienstudio",
+            projects: "Kurzserienstudio",
             canvas: "Freier Canvas",
             tasks: "Verlauf",
             assets: "Assets",
@@ -72,7 +72,7 @@ export const deDE: Messages = {
     shell: {
         workbench: "Kreativstudio",
         guest: "Gastmodus",
-        guestShort: "Gast",
+
         login: "Anmelden",
         openAccountMenu: "Kontomenü öffnen",
         accountMenu: "Kontomenü",
