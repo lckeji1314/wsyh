@@ -16,31 +16,8 @@ type CreditCostPricing struct {
 
 // BillingCostSnapshot 独立于销售价格，切换供应线路时始终更新为实际执行线路的成本。
 type BillingCostSnapshot struct {
-	CostAttemptsJSON       string            `json:"-" gorm:"type:text;not null;default:''"`
 	CostPricing            CreditCostPricing `json:"-" gorm:"embedded;embeddedPrefix:cost_"`
 	CostBillingMode        string            `json:"-" gorm:"size:32;not null;default:''"`
 	CostQuantity           int64             `json:"-" gorm:"not null;default:0"`
 	CostVideoFormulaTokens int64             `json:"-" gorm:"not null;default:0"`
-}
-
-// TextAttemptCost is an internal receipt. Persist it only in server-only JSON
-// fields; supplier prices must never be included in task or billing responses.
-type TextAttemptCost struct {
-	AttemptID        string            `json:"attemptId"`
-	BatchKey         string            `json:"batchKey"`
-	ChannelID        string            `json:"channelId"`
-	ChannelModelID   string            `json:"channelModelId"`
-	Model            string            `json:"model"`
-	Status           string            `json:"status"`
-	CostPricing      CreditCostPricing `json:"costPricing"`
-	BillingMode      string            `json:"billingMode"`
-	Requests         int64             `json:"requests"`
-	UsageKnown       bool              `json:"usageKnown"`
-	ChargeKnown      bool              `json:"chargeKnown"`
-	InputTokens      int64             `json:"inputTokens"`
-	OutputTokens     int64             `json:"outputTokens"`
-	CachedTokens     int64             `json:"cachedTokens"`
-	CacheWriteTokens int64             `json:"cacheWriteTokens"`
-	Submitted        bool              `json:"submitted"`
-	NoCharge         bool              `json:"noCharge"`
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -17,61 +16,6 @@ import (
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
 )
-
-func TestEcommerceWorkbenchProductUnderstandingRequiresVisibleFacts(t *testing.T) {
-	svc := &Service{}
-	input := canvasGenerationInput{Metadata: map[string]any{"stage": "product-understanding", "ecommerceAgentAdapter": "workbench-v1"}}
-	for _, test := range []struct {
-		name, text string
-		valid      bool
-	}{
-		{"empty", `{}`, false},
-		{"missing category", `{"visibleDescription":"蓝色外壳与圆形耳罩"}`, false},
-		{"missing description", `{"category":"耳机"}`, false},
-		{"blank description", `{"category":"耳机","visibleDescription":"  "}`, false},
-		{"complete", `{"category":"耳机","visibleDescription":"蓝色外壳与圆形耳罩"}`, true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			err := svc.validateEcommerceWorkbenchResult("owner", input, map[string]any{"text": test.text})
-			if (err == nil) != test.valid {
-				t.Fatalf("valid=%v err=%v", test.valid, err)
-			}
-			var invalid ecommerceResultValidationError
-			if err != nil && !errors.As(err, &invalid) {
-				t.Fatalf("invalid model output was not classified for fallback: %v", err)
-			}
-		})
-	}
-}
-
-func TestEcommerceWorkbenchResultKeepsAccessAndDatabaseErrorsTerminal(t *testing.T) {
-	svc, db := mockEcommerceAgentService(t)
-	project, err := svc.CreateEcommerceProject("owner")
-	if err != nil {
-		t.Fatal(err)
-	}
-	input := canvasGenerationInput{Metadata: map[string]any{"stage": "creative-directions", "ecommerceAgentAdapter": "workbench-v1", "ecommerceProjectId": project.ID, "ecommerceDraft": EcommerceDraft{}}}
-	err = svc.validateEcommerceWorkbenchResult("owner", input, map[string]any{"text": `{}`})
-	var invalid ecommerceResultValidationError
-	if !errors.As(err, &invalid) {
-		t.Fatalf("missing model fields were not classified: %v", err)
-	}
-	err = svc.validateEcommerceWorkbenchResult("other", input, map[string]any{"text": `{}`})
-	if err == nil || errors.As(err, &invalid) {
-		t.Fatalf("ownership error must not trigger another model call: %v", err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := sqlDB.Close(); err != nil {
-		t.Fatal(err)
-	}
-	err = svc.validateEcommerceWorkbenchResult("owner", input, map[string]any{"text": `{}`})
-	if err == nil || errors.As(err, &invalid) {
-		t.Fatalf("database error must not trigger another model call: %v", err)
-	}
-}
 
 func TestEcommerceWorkbenchDirectionsWithBuiltinKnowledge(t *testing.T) {
 	svc, db := mockEcommerceAgentService(t)

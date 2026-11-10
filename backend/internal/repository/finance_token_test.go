@@ -1,7 +1,6 @@
 package repository
 
 import (
-	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -30,11 +29,11 @@ func TestTokenUsageAmountSettlesArkVideoCompletionTokens(t *testing.T) {
 }
 
 func TestBillingUsageReadsAsyncVideoPollUsage(t *testing.T) {
-	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"}, &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open("file:finance-token-poll?mode=memory&cache=shared"), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.ApiCallLog{}, &model.BillingOrder{}); err != nil {
+	if err := db.AutoMigrate(&model.ApiCallLog{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&model.ApiCallLog{
@@ -49,48 +48,6 @@ func TestBillingUsageReadsAsyncVideoPollUsage(t *testing.T) {
 	}
 	if usage.OutputTokens != 108900 {
 		t.Fatalf("billingUsage() = %#v", usage)
-	}
-}
-
-func TestBillingUsageAggregatesOnlySuccessfulEcommerceBatches(t *testing.T) {
-	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"}, &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AutoMigrate(&model.BillingOrder{}); err != nil {
-		t.Fatal(err)
-	}
-	receipts := []model.TextAttemptCost{
-		{AttemptID: "failed-primary", BatchKey: "1", Status: "failed", Submitted: true, UsageKnown: true, InputTokens: 9999, OutputTokens: 9999},
-		{AttemptID: "backup", BatchKey: "1", Status: "succeeded", Submitted: true, UsageKnown: true, InputTokens: 100, OutputTokens: 20, CachedTokens: 10, CacheWriteTokens: 5},
-		{AttemptID: "primary", BatchKey: "2", Status: "succeeded", Submitted: true, UsageKnown: true, InputTokens: 200, OutputTokens: 30, CachedTokens: 20, CacheWriteTokens: 10},
-	}
-	save := func() {
-		t.Helper()
-		encoded, err := json.Marshal(receipts)
-		if err != nil {
-			t.Fatal(err)
-		}
-		order := model.BillingOrder{ID: "batch-order", BillingCostSnapshot: model.BillingCostSnapshot{CostAttemptsJSON: string(encoded)}}
-		if err := db.Save(&order).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	save()
-	usage, err := billingUsage(db, "batch-order")
-	if err != nil || usage.InputTokens != 300 || usage.OutputTokens != 50 || usage.CachedTokens != 30 || usage.CacheWriteTokens != 15 {
-		t.Fatalf("successful batches usage=%+v, err=%v", usage, err)
-	}
-	receipts[2].UsageKnown = false
-	save()
-	if _, err := billingUsage(db, "batch-order"); !errors.Is(err, ErrBillingUsageUnavailable) {
-		t.Fatalf("missing batch usage must stop settlement: %v", err)
-	}
-	receipts[2].UsageKnown = true
-	receipts[2].BatchKey = "1"
-	save()
-	if _, err := billingUsage(db, "batch-order"); !errors.Is(err, ErrBillingUsageUnavailable) {
-		t.Fatalf("duplicate batch success must stop settlement: %v", err)
 	}
 }
 

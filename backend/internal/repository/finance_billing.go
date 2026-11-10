@@ -6,10 +6,8 @@
 package repository
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 	"time"
 
@@ -236,46 +234,6 @@ func (r *Repository) BillingUsage(orderID string) (*BillingUsage, error) {
 }
 
 func billingUsage(db *gorm.DB, orderID string) (*BillingUsage, error) {
-	var order model.BillingOrder
-	if err := db.Select("cost_attempts_json").Where("id = ?", orderID).Find(&order).Error; err != nil {
-		return nil, err
-	}
-	if order.CostAttemptsJSON != "" {
-		var receipts []model.TextAttemptCost
-		if err := json.Unmarshal([]byte(order.CostAttemptsJSON), &receipts); err != nil {
-			return nil, err
-		}
-		usage := &BillingUsage{}
-		batches := make(map[string]bool)
-		for _, receipt := range receipts {
-			if receipt.Status != "succeeded" {
-				continue
-			}
-			if batches[receipt.BatchKey] || !receipt.UsageKnown || !receipt.Submitted {
-				return nil, ErrBillingUsageUnavailable
-			}
-			batches[receipt.BatchKey] = true
-			for _, item := range []struct {
-				total *int64
-				value int64
-			}{
-				{&usage.InputTokens, receipt.InputTokens}, {&usage.OutputTokens, receipt.OutputTokens},
-				{&usage.CachedTokens, receipt.CachedTokens}, {&usage.CacheWriteTokens, receipt.CacheWriteTokens},
-			} {
-				if item.value < 0 || *item.total > math.MaxInt64-item.value {
-					return nil, ErrBillingUsageUnavailable
-				}
-				*item.total += item.value
-			}
-			if receipt.CachedTokens > receipt.InputTokens || receipt.CacheWriteTokens > receipt.InputTokens-receipt.CachedTokens {
-				return nil, ErrBillingUsageUnavailable
-			}
-		}
-		if len(batches) == 0 {
-			return nil, ErrBillingUsageUnavailable
-		}
-		return usage, nil
-	}
 	var log model.ApiCallLog
 	// 异步视频的真实 usage 由非计费的轮询请求返回；订单本身已经限定了归属，
 	// 结算应读取同订单最新的成功 usage，而不是只看创建请求。

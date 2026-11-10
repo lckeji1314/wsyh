@@ -290,13 +290,13 @@ func (s *Service) storeEcommerceWorkbenchDirections(userID, projectID string, dr
 		analysis.Recommendations = analysis.Recommendations[:4]
 	}
 	if strings.TrimSpace(analysis.Brief.Category) == "" {
-		return nil, ecommerceInvalidResult(BadAuthRequest("分析模型没有识别出商品品类，请换一张更清晰的商品图后重试"))
+		return nil, BadAuthRequest("分析模型没有识别出商品品类，请换一张更清晰的商品图后重试")
 	}
 	if len(analysis.Recommendations) != 4 {
-		return nil, ecommerceInvalidResult(BadAuthRequest(fmt.Sprintf("分析模型只返回了 %d 套创意方向（需要 4 套），请重试或更换模型", len(analysis.Recommendations))))
+		return nil, BadAuthRequest(fmt.Sprintf("分析模型只返回了 %d 套创意方向（需要 4 套），请重试或更换模型", len(analysis.Recommendations)))
 	}
 	if err := prepareEcommerceDirections(analysis.Recommendations, draft, draft.Ratio); err != nil {
-		return nil, ecommerceInvalidResult(err)
+		return nil, err
 	}
 	req := ecommerceWorkbenchDirectionsRequest(projectID, draft)
 	knowledgeRequest := req
@@ -455,17 +455,16 @@ func (s *Service) RecommendEcommerceCreativeDirectionsContext(ctx context.Contex
 		if cfg.Mode == "live" {
 			system, prompt := ecommerceWorkbenchDirectionsPrompt(draft)
 			prompt += "\n" + knowledge
-			validateAnalysis := func(value any) error {
-				parsed, ok := value.(*ecommerceagent.Analysis)
-				if !ok || strings.TrimSpace(parsed.Brief.Category) == "" {
-					return BadAuthRequest("商品理解未返回品类，请重试")
-				}
-				if len(parsed.Recommendations) != 4 {
-					return BadAuthRequest("创意方向数量不符合要求，请重试")
-				}
-				return prepareEcommerceDirections(parsed.Recommendations, draft, ratio)
+			if err := s.ecommerceChatJSON(ctx, cfg, "workbench-analysis", system, prompt, images, &analysis); err != nil {
+				return nil, err
 			}
-			if err := s.ecommerceChatJSON(ctx, cfg, "workbench-analysis", system, prompt, images, &analysis, validateAnalysis); err != nil {
+			if strings.TrimSpace(analysis.Brief.Category) == "" {
+				return nil, BadAuthRequest("商品理解未返回品类，请重试")
+			}
+			if len(analysis.Recommendations) != 4 {
+				return nil, BadAuthRequest("创意方向数量不符合要求，请重试")
+			}
+			if err := prepareEcommerceDirections(analysis.Recommendations, draft, ratio); err != nil {
 				return nil, err
 			}
 			verified = len(images) > 0
@@ -684,31 +683,8 @@ func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]
 	return prompt, nil
 }
 
-// Only malformed model output may trigger another model call. Storage and
-// ownership errors remain unwrapped so retrying cannot repeat a write.
-type ecommerceResultValidationError struct{ error }
-
-func (e ecommerceResultValidationError) Unwrap() error { return e.error }
-
-func ecommerceInvalidResult(err error) error {
-	return ecommerceResultValidationError{err}
-}
-
 func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGenerationInput, result map[string]any) error {
 	if stringValue(input.Metadata["ecommerceAgentAdapter"]) != "workbench-v1" {
-		return nil
-	}
-	if stringValue(input.Metadata["stage"]) == "product-understanding" {
-		var understanding struct {
-			Category           string `json:"category"`
-			VisibleDescription string `json:"visibleDescription"`
-		}
-		if err := ecommerceParseJSON(stringValue(result["text"]), &understanding); err != nil {
-			return ecommerceInvalidResult(err)
-		}
-		if strings.TrimSpace(understanding.Category) == "" || strings.TrimSpace(understanding.VisibleDescription) == "" {
-			return ecommerceInvalidResult(BadAuthRequest("商品理解缺少品类或可见外观描述"))
-		}
 		return nil
 	}
 	var draft EcommerceDraft
@@ -743,9 +719,9 @@ func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGe
 		if parseErr != nil {
 			slog.Warn("ecommerce directions unparsable", "model", input.Config.Model, "chars", len(text), "head", ecommerceLogExcerpt(text, 600), "tail", ecommerceLogExcerpt(text[max(0, len(text)-300):], 300))
 			if strings.TrimSpace(text) == "" {
-				return ecommerceInvalidResult(BadAuthRequest("分析模型没有返回内容，请重试或更换模型"))
+				return BadAuthRequest("分析模型没有返回内容，请重试或更换模型")
 			}
-			return ecommerceInvalidResult(BadAuthRequest("分析模型返回的内容不是有效 JSON（可能被截断），请重试或更换模型"))
+			return BadAuthRequest("分析模型返回的内容不是有效 JSON（可能被截断），请重试或更换模型")
 		}
 		response, err := s.storeEcommerceWorkbenchDirections(userID, stringValue(input.Metadata["ecommerceProjectId"]), draft, analysis)
 		if err != nil {
@@ -767,13 +743,13 @@ func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGe
 	}
 	var plan model.EcommercePlan
 	if err := ecommerceParseJSON(stringValue(result["text"]), &plan); err != nil {
-		return ecommerceInvalidResult(err)
+		return err
 	}
 	if draft.ReferenceMode != "detail" && len(plan.Images) != draft.Count {
-		return ecommerceInvalidResult(BadAuthRequest("策划图片数量与本轮请求不一致"))
+		return BadAuthRequest("策划图片数量与本轮请求不一致")
 	}
 	if plan.ConfirmedFacts == nil || plan.UncertainFacts == nil || plan.QualityChecks == nil {
-		return ecommerceInvalidResult(BadAuthRequest("策划结果缺少事实或质检列表"))
+		return BadAuthRequest("策划结果缺少事实或质检列表")
 	}
 	inferred := []string{}
 	for i := range plan.Images {
@@ -785,7 +761,7 @@ func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGe
 			}
 		}
 		if !validType || strings.TrimSpace(image.Prompt) == "" {
-			return ecommerceInvalidResult(BadAuthRequest("策划图片类型或提示词无效"))
+			return BadAuthRequest("策划图片类型或提示词无效")
 		}
 		image.TaskID, image.ManualPrompt = "", false
 		if image.ReferenceScreen != nil {
@@ -795,7 +771,7 @@ func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGe
 			image.ReferenceScreen = nil
 		}
 		if draft.ImageType != "set" && image.ImageType != draft.ImageType {
-			return ecommerceInvalidResult(BadAuthRequest("策划图片类型与本轮请求不一致"))
+			return BadAuthRequest("策划图片类型与本轮请求不一致")
 		}
 		image.Platform, image.Language, image.ImageModel = draft.Platform, draft.Language, draft.ImageModel
 		image.Ratio, image.Resolution = draft.Ratio, draft.Resolution
@@ -824,15 +800,15 @@ func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGe
 			// whole plan, as the web planner does.
 			strict := draft.ImageType == "detail"
 			if strict && strings.TrimSpace(image.PerformanceAngle) == "" {
-				return ecommerceInvalidResult(BadAuthRequest("详情策划缺少本页性能/体验角度，请由 Agent 补全后再试"))
+				return BadAuthRequest("详情策划缺少本页性能/体验角度，请由 Agent 补全后再试")
 			}
 			image.PerformanceAngle = repairEcommercePerformanceAngle(image.PerformanceAngle, !strict)
 			if !ecommercePerformanceAnglePattern.MatchString(image.PerformanceAngle) {
-				return ecommerceInvalidResult(BadAuthRequest("详情页性能/体验角度缺少策划分类，请由 Agent 补全后再试"))
+				return BadAuthRequest("详情页性能/体验角度缺少策划分类，请由 Agent 补全后再试")
 			}
 			component := strings.TrimSpace(image.InformationComponent)
 			if strict && !regexp.MustCompile(`^(卖点总览|标题导语|细节放大窗|场景注释|侧栏目录|规格卡|步骤编号|双栏对照|图标组|留白收束|无文字陈列)[｜:：].{12,}`).MatchString(component) {
-				return ecommerceInvalidResult(BadAuthRequest("详情页缺少具体的信息组件与版式设计，请由 Agent 补全后再试"))
+				return BadAuthRequest("详情页缺少具体的信息组件与版式设计，请由 Agent 补全后再试")
 			}
 		}
 		// Listing main images (Amazon …) are pure white without text, so their
@@ -843,9 +819,9 @@ func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGe
 		if noText {
 			image.Copy = ""
 		} else if strings.TrimSpace(image.Copy) == "" {
-			return ecommerceInvalidResult(BadAuthRequest("策划结果缺少可直接上图的文案"))
+			return BadAuthRequest("策划结果缺少可直接上图的文案")
 		} else if ecommerceConsumerCopyHasDirections(image.Copy) {
-			return ecommerceInvalidResult(BadAuthRequest("策划结果把镜头或排版说明写进了消费者文案，请重新策划"))
+			return BadAuthRequest("策划结果把镜头或排版说明写进了消费者文案，请重新策划")
 		}
 		if draft.ImageType == "sku" {
 			found := false
@@ -855,7 +831,7 @@ func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGe
 				}
 			}
 			if !found {
-				return ecommerceInvalidResult(BadAuthRequest("策划结果引用了未知 SKU"))
+				return BadAuthRequest("策划结果引用了未知 SKU")
 			}
 		}
 		// Advertising red lines (certification, health/medical/absolute safety)
@@ -863,7 +839,7 @@ func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGe
 		if removed := groundEcommercePageClaims(draft, plan, image, i); len(removed) > 0 {
 			slog.Info("ecommerce plan claims removed", "page", i+1, "claims", strings.Join(removed, ","))
 			if !noText && strings.TrimSpace(image.Copy) == "" {
-				return ecommerceInvalidResult(BadAuthRequest("策划结果去掉违规宣称后没有可上图的文案，请重新策划"))
+				return BadAuthRequest("策划结果去掉违规宣称后没有可上图的文案，请重新策划")
 			}
 		}
 		// Inferred product information (capacity, function, material, specs)
@@ -879,7 +855,7 @@ func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGe
 				}
 			}
 			if count != sku.Count {
-				return ecommerceInvalidResult(BadAuthRequest("策划结果中的 SKU 张数不匹配"))
+				return BadAuthRequest("策划结果中的 SKU 张数不匹配")
 			}
 		}
 	}
@@ -908,13 +884,13 @@ func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGe
 				image := &plan.Images[i]
 				copyKey := strings.Join(strings.Fields(image.Copy), "")
 				if len([]rune(copyKey)) >= 8 && copies[copyKey] {
-					return ecommerceInvalidResult(BadAuthRequest("逐屏文案出现重复，请重新策划；未提交重复图片生成"))
+					return BadAuthRequest("逐屏文案出现重复，请重新策划；未提交重复图片生成")
 				}
 				copies[copyKey] = true
 				title := strings.TrimSpace(strings.Split(strings.TrimSpace(image.Copy), "\n")[0])
 				brandLine := title == strings.TrimSpace(draft.Brand) || title == strings.TrimSpace(draft.ProductName)
 				if !brandLine && len([]rune(title)) >= 4 && titles[title] {
-					return ecommerceInvalidResult(BadAuthRequest("逐屏标题出现重复，请重新策划；未提交重复图片生成"))
+					return BadAuthRequest("逐屏标题出现重复，请重新策划；未提交重复图片生成")
 				}
 				titles[title] = true
 				image.DisplayAssignment = assignments[i]
@@ -923,14 +899,14 @@ func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGe
 		}
 	}
 	if err := s.validateEcommercePlan(userID, &plan); err != nil {
-		return ecommerceInvalidResult(err)
+		return err
 	}
 	if err := s.validateEcommerceReferencePlan(userID, draft, &plan); err != nil {
-		return ecommerceInvalidResult(err)
+		return err
 	}
 	if draft.ImageType == "detail" {
 		if err := validateEcommerceDetailRhythm(draft, plan); err != nil {
-			return ecommerceInvalidResult(err)
+			return err
 		}
 		addEcommerceDetailReview(&plan)
 	}

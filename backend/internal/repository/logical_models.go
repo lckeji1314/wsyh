@@ -1,7 +1,6 @@
 package repository
 
 import (
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -275,113 +274,6 @@ func (r *Repository) RouteAttempts(taskID string, routeRun int) ([]model.RouteAt
 	var items []model.RouteAttempt
 	query := r.db.Where("task_id = ? AND route_run = ?", taskID, routeRun)
 	return items, query.Order("attempt_number asc").Find(&items).Error
-}
-
-// The task row lock fences all attempt and billing writes against a new worker.
-func lockEcommerceTextTask(tx *gorm.DB, task *model.Task) (*model.Task, error) {
-	if task == nil || task.ID == "" || task.UserID == "" {
-		return nil, ErrTaskStateConflict
-	}
-	query := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND user_id = ? AND status = ? AND lease_owner = ?", task.ID, task.UserID, model.TaskStatusRunning, task.LeaseOwner)
-	if task.LeaseOwner != "" {
-		query = query.Where("lease_expires_at > ?", time.Now())
-	}
-	var stored model.Task
-	if err := query.First(&stored).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrTaskStateConflict
-		}
-		return nil, err
-	}
-	if stored.RouteRun != task.RouteRun || stored.BillingOrderID != task.BillingOrderID {
-		return nil, ErrTaskStateConflict
-	}
-	return &stored, nil
-}
-
-func (r *Repository) StartEcommerceTextAttempt(task *model.Task, attempt *model.RouteAttempt) error {
-	if task == nil || attempt == nil || attempt.ID == "" || attempt.TaskID != task.ID || attempt.RouteRun != task.RouteRun || attempt.AttemptNumber < 1 {
-		return ErrTaskStateConflict
-	}
-	return r.db.Transaction(func(tx *gorm.DB) error {
-		if _, err := lockEcommerceTextTask(tx, task); err != nil {
-			return err
-		}
-		return tx.Create(attempt).Error
-	})
-}
-
-func (r *Repository) FinishEcommerceTextAttempt(task *model.Task, attempt *model.RouteAttempt) error {
-	if task == nil || attempt == nil || attempt.TaskID != task.ID || attempt.RouteRun != task.RouteRun || attempt.CompletedAt == nil {
-		return ErrTaskStateConflict
-	}
-	return r.db.Transaction(func(tx *gorm.DB) error {
-		if _, err := lockEcommerceTextTask(tx, task); err != nil {
-			return err
-		}
-		result := tx.Model(&model.RouteAttempt{}).Where("id = ? AND task_id = ? AND route_run = ? AND completed_at IS NULL", attempt.ID, task.ID, task.RouteRun).
-			Updates(map[string]any{"status": attempt.Status, "dispatch_state": attempt.DispatchState, "provider_request_id": attempt.ProviderRequestID, "failure_code": attempt.FailureCode, "failure_message": attempt.FailureMessage, "execution_json": attempt.ExecutionJSON, "completed_at": attempt.CompletedAt})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return ErrTaskStateConflict
-		}
-		return nil
-	})
-}
-
-// CompleteEcommerceTextExecution commits execution identity and supplier receipts
-// together. The original customer prices, reservation and authorization survive.
-func (r *Repository) CompleteEcommerceTextExecution(task *model.Task, receipts []model.TextAttemptCost, inputJSON string) error {
-	if len(receipts) == 0 {
-		return ErrTaskStateConflict
-	}
-	encoded, err := json.Marshal(receipts)
-	if err != nil {
-		return err
-	}
-	return r.db.Transaction(func(tx *gorm.DB) error {
-		if _, err := lockEcommerceTextTask(tx, task); err != nil {
-			return err
-		}
-		result := tx.Model(&model.Task{}).Where("id = ?", task.ID).Updates(map[string]any{
-			"input_json": inputJSON, "model": task.Model, "provider": task.Provider,
-			"logical_model_id": task.LogicalModelID, "logical_model_revision_id": task.LogicalModelRevisionID,
-			"route_id": task.RouteID, "channel_model_id": task.ChannelModelID, "updated_at": time.Now(),
-		})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return ErrTaskStateConflict
-		}
-		if task.BillingOrderID == "" {
-			return nil
-		}
-		channelID := ""
-		if task.Model != "mixed" {
-			for index := len(receipts) - 1; index >= 0; index-- {
-				if receipts[index].ChannelModelID == task.ChannelModelID && task.ChannelModelID != "" {
-					channelID = receipts[index].ChannelID
-					break
-				}
-			}
-			if channelID == "" {
-				return ErrBillingStateConflict
-			}
-		}
-		result = tx.Model(&model.BillingOrder{}).
-			Where("id = ? AND task_id = ? AND user_id = ? AND status IN ?", task.BillingOrderID, task.ID, task.UserID, []model.BillingStatus{model.BillingStatusReserved, model.BillingStatusRunning}).
-			Updates(map[string]any{"channel_id": channelID, "channel_model_id": task.ChannelModelID, "model": task.Model, "cost_attempts_json": string(encoded), "updated_at": time.Now()})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return ErrBillingStateConflict
-		}
-		return nil
-	})
 }
 
 // SwitchTaskLogicalRoute 同时更新任务执行目标和账单。跟随供应价格时会原子调整预留积分，

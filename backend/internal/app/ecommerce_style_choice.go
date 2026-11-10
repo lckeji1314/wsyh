@@ -228,24 +228,17 @@ func (s *Service) ecommerceCustomStyle(ctx context.Context, userID string, brief
 		defer cancel()
 		started := time.Now()
 		var rec ecommerceagent.Recommendation
-		validateStyle := func(value any) error {
-			parsed, ok := value.(*ecommerceagent.Recommendation)
-			if !ok {
-				return errors.New("模型返回的风格无法解析")
-			}
-			ecommerceagent.RepairStyleRecommendation(parsed)
-			if !ecommerceagent.CompleteStyleRecommendation(*parsed) {
-				return errors.New("模型返回的风格缺少配色或描述")
-			}
-			return nil
-		}
-		err = s.ecommerceChatJSON(callCtx, cfg, "custom-style", ecommerceagent.CustomStyleSystem, ecommerceagent.CustomStyleRequest(brief, name, description, hint), nil, &rec, validateStyle)
+		err = s.ecommerceChatJSON(callCtx, cfg, "custom-style", ecommerceagent.CustomStyleSystem, ecommerceagent.CustomStyleRequest(brief, name, description, hint), nil, &rec)
 		if err == nil {
-			if name != "" {
-				rec.Label = name
+			ecommerceagent.RepairStyleRecommendation(&rec)
+			if ecommerceagent.CompleteStyleRecommendation(rec) {
+				if name != "" {
+					rec.Label = name
+				}
+				slog.Info("ecommerce custom style expanded", "model", cfg.TextModel, "latencyMs", time.Since(started).Milliseconds())
+				return rec
 			}
-			slog.Info("ecommerce custom style expanded", "model", cfg.TextModel, "latencyMs", time.Since(started).Milliseconds())
-			return rec
+			err = errors.New("模型返回的风格缺少配色或描述")
 		}
 		slog.Warn("ecommerce custom style fallback", "model", cfg.TextModel, "latencyMs", time.Since(started).Milliseconds(), "error", err)
 	}

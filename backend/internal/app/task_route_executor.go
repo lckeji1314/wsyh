@@ -42,13 +42,6 @@ func (s *Service) routeExecutor() *taskRouteExecutor {
 }
 
 func (e *taskRouteExecutor) execute(ctx context.Context, task *model.Task, attempt *model.RouteAttempt) (taskRouteExecutionResult, error) {
-	if executor, ok := e.port.(interface {
-		executeEcommerceTextTask(context.Context, *model.Task) (taskRouteExecutionResult, bool, error)
-	}); ok {
-		if result, handled, err := executor.executeEcommerceTextTask(ctx, task); handled || err != nil {
-			return result, err
-		}
-	}
 	var execution taskRouteExecutionResult
 	for {
 		if dispatchErr := e.port.markRouteAttemptDispatching(attempt); dispatchErr != nil {

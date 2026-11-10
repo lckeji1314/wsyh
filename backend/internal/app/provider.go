@@ -164,9 +164,6 @@ func (s *Service) processCanvasGenerationTask(ctx context.Context, userID string
 		return nil, err
 	}
 	input.Prompt = resolved
-	if taskType == "canvas_text" && ecommerceManagedTextInput(input) {
-		return s.runEcommerceQueuedText(ctx, input)
-	}
 	config, err := s.resolveProviderConfig(input.Config)
 	if err != nil {
 		return nil, err

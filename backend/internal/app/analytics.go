@@ -178,7 +178,7 @@ func (s *Service) AdminAnalytics(actor *model.User, query AnalyticsQuery) (*Anal
 	}
 	result := buildAnalyticsOverview(filter, tasks, rollingTasks, upstreamCreateLogs(rollingLogs), upstreamLogs, activities, users)
 	result.KPI.TotalBalanceMicrocredits = totalBalance
-	records, err := s.analyticsFinancialRecords(logs, filter)
+	records, err := s.analyticsFinancialRecords(logs)
 	if err != nil {
 		return nil, err
 	}

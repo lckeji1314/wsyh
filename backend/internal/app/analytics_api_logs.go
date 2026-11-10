@@ -7,7 +7,6 @@ package app
 import (
 	"bytes"
 	"encoding/csv"
-	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
@@ -116,35 +115,7 @@ func (s *Service) decorateAPICallLogs(logs []model.ApiCallLog) error {
 			if order, exists := billingOrderByID[logs[index].BillingOrderID]; exists && order.UserID == logs[index].UserID {
 				logs[index].BillingAvailable = true
 				logs[index].BillingStatus = order.Status
-				if order.CostAttemptsJSON != "" {
-					var receipts []model.TextAttemptCost
-					if err := json.Unmarshal([]byte(order.CostAttemptsJSON), &receipts); err != nil {
-						return err
-					}
-					for _, receipt := range receipts {
-						if receipt.AttemptID != logs[index].RequestID || receipt.ChannelID != logs[index].ChannelID {
-							continue
-						}
-						logs[index].CreditCostConfigured = receipt.CostPricing.Configured || receipt.NoCharge || !receipt.Submitted
-						if order.Status == model.BillingStatusSettled {
-							// A protocol fallback may emit several HTTP logs per attempt.
-							// Price this log's usage, not the total attempt on every row.
-							receipt.Requests = 1
-							receipt.Status = string(logs[index].Status)
-							receipt.ChargeKnown = logs[index].Status == model.ApiCallStatusSucceeded
-							receipt.NoCharge = logs[index].StatusCode == 401 || logs[index].StatusCode == 403 || logs[index].StatusCode == 404 || logs[index].StatusCode == 429 || strings.HasPrefix(logs[index].ErrorCode, "channel_")
-							receipt.UsageKnown = logs[index].UsageAvailable
-							receipt.InputTokens, receipt.OutputTokens = logs[index].InputTokens, logs[index].OutputTokens
-							receipt.CachedTokens, receipt.CacheWriteTokens = logs[index].CachedTokens, logs[index].CacheWriteTokens
-							cost, costErr := textAttemptCreditCost(receipt)
-							if costErr != nil {
-								return costErr
-							}
-							logs[index].CreditCostMicrocredits = cost
-						}
-						break
-					}
-				} else if order.ChannelID == logs[index].ChannelID {
+				if order.ChannelID == logs[index].ChannelID {
 					logs[index].CreditCostConfigured = order.CostPricing.Configured
 					cost, costErr := billingCreditCost(order)
 					if costErr != nil {
@@ -306,7 +277,7 @@ func (s *Service) AdminAnalyticsCSV(actor *model.User, query AnalyticsQuery) ([]
 	if err != nil {
 		return nil, err
 	}
-	records, err := s.analyticsFinancialRecords(logs, filter)
+	records, err := s.analyticsFinancialRecords(logs)
 	if err != nil {
 		return nil, err
 	}
@@ -317,7 +288,6 @@ func (s *Service) AdminAnalyticsCSV(actor *model.User, query AnalyticsQuery) ([]
 	for _, log := range logs {
 		revenue, cost, profit := "", "", ""
 		if record, exists := records[log.ID]; exists {
-			log.Model, log.ChannelID = record.Log.Model, record.Log.ChannelID
 			revenue = strconv.FormatInt(record.Revenue, 10)
 			if record.Cost != nil {
 				cost = strconv.FormatInt(*record.Cost, 10)

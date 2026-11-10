@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -30,18 +29,8 @@ type ecommerceProviderConfig struct {
 	GenerateTimeout                    time.Duration
 	MaxConcurrent                      int
 	TextProvider                       *providerConfig
-	TextFallbacks                      []ecommerceTextFallback
-	TextCandidates                     []ecommerceStageCandidate
-	TextUserID                         string
 	ImageProvider                      *providerConfig
 	TextThinkingLevel                  string
-}
-
-// ecommerceTextFallback is one backup text route resolved for the stage. The
-// provider carries its own channel, protocol, key and capability profile.
-type ecommerceTextFallback struct {
-	Provider      providerConfig `json:"provider"`
-	ThinkingLevel string         `json:"thinkingLevel,omitempty"`
 }
 
 func ecommerceDuration(name string, fallback int) time.Duration {
@@ -114,11 +103,15 @@ func (s *Service) ecommerceConfiguredText(userID string, cfg ecommerceProviderCo
 	if cfg.Mode != "live" || cfg.TextKey != "" {
 		return cfg, nil
 	}
-	candidates, err := s.ecommercePlanningCandidates()
+	setting, err := s.EcommerceAgentSetting()
 	if err != nil {
 		return cfg, err
 	}
-	return s.ecommerceConfiguredTextCandidates(userID, cfg, candidates, "策划")
+	cfg, err = s.ecommerceConfiguredTextFor(userID, cfg, setting.planningRef(), "策划")
+	if err == nil {
+		cfg.TextThinkingLevel = setting.ThinkingLevel
+	}
+	return cfg, err
 }
 
 // ecommerceVisionText resolves the administrator's recognition model, which
@@ -128,43 +121,15 @@ func (s *Service) ecommerceVisionText(userID string, cfg ecommerceProviderConfig
 	if cfg.Mode != "live" || cfg.TextKey != "" {
 		return cfg, nil
 	}
-	candidates, err := s.ecommerceVisionCandidates()
+	setting, err := s.EcommerceAgentSetting()
 	if err != nil {
 		return cfg, err
 	}
-	return s.ecommerceConfiguredTextCandidates(userID, cfg, candidates, "识图")
-}
-
-// ecommerceConfiguredTextCandidates resolves the primary and every backup up
-// front. A candidate that cannot be resolved is skipped instead of blocking a
-// healthy primary; the first resolvable candidate becomes the primary.
-func (s *Service) ecommerceConfiguredTextCandidates(userID string, cfg ecommerceProviderConfig, candidates []ecommerceStageCandidate, stage string) (ecommerceProviderConfig, error) {
-	var selected []ecommerceTextFallback
-	var firstErr error
-	for _, candidate := range candidates {
-		resolved, err := s.ecommerceConfiguredTextFor(userID, cfg, candidate.Ref, stage)
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			slog.Warn("ecommerce agent stage model unavailable", "stage", stage, "logicalModelId", candidate.Ref.LogicalModelID, "channelModelId", candidate.Ref.ChannelModelID, "error", err)
-			continue
-		}
-		selected = append(selected, ecommerceTextFallback{Provider: *resolved.TextProvider, ThinkingLevel: candidate.ThinkingLevel})
+	cfg, err = s.ecommerceConfiguredTextFor(userID, cfg, setting.visionRef(), "识图")
+	if err == nil {
+		cfg.TextThinkingLevel = setting.VisionThinkingLevel
 	}
-	if len(selected) == 0 {
-		if firstErr != nil {
-			return cfg, firstErr
-		}
-		return cfg, ecommerceErr("UNAVAILABLE", "请先在后台选择电商 Agent "+stage+"模型")
-	}
-	cfg.TextProvider = &selected[0].Provider
-	cfg.TextModel = selected[0].Provider.Model
-	cfg.TextThinkingLevel = selected[0].ThinkingLevel
-	cfg.TextFallbacks = selected[1:]
-	cfg.TextCandidates = candidates
-	cfg.TextUserID = userID
-	return cfg, nil
+	return cfg, err
 }
 
 func (s *Service) ecommerceConfiguredTextFor(userID string, cfg ecommerceProviderConfig, ref EcommerceAgentModelRef, stage string) (ecommerceProviderConfig, error) {
@@ -281,94 +246,27 @@ func ecommerceRequest(ctx context.Context, endpoint, key string, timeout time.Du
 	return nil, 0, last
 }
 
-func (s *Service) ecommerceChatJSON(ctx context.Context, cfg ecommerceProviderConfig, taskID, system, prompt string, images []string, out any, validators ...func(any) error) error {
-	if cfg.TextProvider == nil {
-		return s.ecommerceChatJSONHTTP(ctx, cfg, taskID, system, prompt, images, out, validators)
-	}
-	attempts := append([]ecommerceTextFallback{{Provider: *cfg.TextProvider, ThinkingLevel: cfg.TextThinkingLevel}}, cfg.TextFallbacks...)
-	count := len(attempts)
-	if len(cfg.TextCandidates) > 0 {
-		count = len(cfg.TextCandidates)
-	}
-	var failures []error
-	for index := 0; index < count; index++ {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		callCtx, cancel := ecommerceAttemptContext(ctx, cfg.TextTimeout, count-index)
-		callCtx = withProtocolRegistry(callCtx, s.protocolRegistry())
-		input := canvasGenerationInput{Mode: "text", Prompt: prompt, Config: providerConfig{SystemPrompt: system}}
+func (s *Service) ecommerceChatJSON(ctx context.Context, cfg ecommerceProviderConfig, taskID, system, prompt string, images []string, out any) error {
+	images = ecommerceVisionImages(cfg, images)
+	if cfg.TextProvider != nil {
+		callCtx, cancel := context.WithTimeout(ctx, cfg.TextTimeout)
+		defer cancel()
+		provider := *cfg.TextProvider
+		provider.SystemPrompt = system
+		input := canvasGenerationInput{Mode: "text", Prompt: prompt, Config: provider, TextOptions: canvasTextOptions{ThinkingLevel: cfg.TextThinkingLevel}}
 		for _, imageURL := range images {
 			input.ReferenceImages = append(input.ReferenceImages, providerMedia{DataURL: imageURL})
 		}
-		if len(cfg.TextCandidates) > 0 {
-			selection, err := s.prepareEcommerceTextCandidate(callCtx, cfg.TextUserID, input, cfg.TextCandidates[index])
-			if err != nil {
-				cancel()
-				if !ecommercePreparationCanRetry(err) {
-					return err
-				}
-				failures = append(failures, err)
-				continue
-			}
-			input = selection.Input
-		} else {
-			attempt := attempts[index]
-			input.Config = attempt.Provider
-			input.Config.SystemPrompt = system
-			input.TextOptions.ThinkingLevel = attempt.ThinkingLevel
-			attemptCfg := cfg
-			attemptCfg.TextProvider = &attempt.Provider
-			input.ReferenceImages = nil
-			for _, imageURL := range ecommerceVisionImages(attemptCfg, images) {
-				input.ReferenceImages = append(input.ReferenceImages, providerMedia{DataURL: imageURL})
-			}
-		}
 		started := time.Now()
-		result, err := runTextTask(callCtx, input)
-		cancel()
-		if ctx.Err() != nil {
-			return ctx.Err()
+		result, err := runTextTask(withProtocolRegistry(callCtx, s.protocolRegistry()), input)
+		if err != nil {
+			slog.Warn("ecommerce agent text failed", "taskId", taskID, "model", provider.Model, "latencyMs", time.Since(started).Milliseconds(), "error", err)
+			return err
 		}
-		if err == nil {
-			err = ecommerceParseInto(stringValue(result["text"]), out, validators)
-		}
-		if err == nil {
-			slog.Info("ecommerce agent text", "taskId", taskID, "model", input.Config.Model, "attempt", index+1, "fallback", index > 0, "latencyMs", time.Since(started).Milliseconds())
-			return nil
-		}
-		failures = append(failures, err)
-		slog.Warn("ecommerce agent text attempt failed", "taskId", taskID, "model", input.Config.Model, "attempt", index+1, "error", safeProviderLogError(err))
+		content, _ := result["text"].(string)
+		slog.Info("ecommerce agent text", "taskId", taskID, "model", provider.Model, "latencyMs", time.Since(started).Milliseconds())
+		return ecommerceParseJSON(content, out)
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return errors.Join(failures...)
-}
-
-// Commit only a fully parsed and validated value, including validator repairs.
-func ecommerceParseInto(content string, out any, validators []func(any) error) error {
-	value := reflect.ValueOf(out)
-	if out == nil || value.Kind() != reflect.Pointer || value.IsNil() {
-		return errors.New("解析目标无效")
-	}
-	parsed := reflect.New(value.Elem().Type())
-	if err := ecommerceParseJSON(content, parsed.Interface()); err != nil {
-		return err
-	}
-	for _, validate := range validators {
-		if validate != nil {
-			if err := validate(parsed.Interface()); err != nil {
-				return err
-			}
-		}
-	}
-	value.Elem().Set(parsed.Elem())
-	return nil
-}
-
-func (s *Service) ecommerceChatJSONHTTP(ctx context.Context, cfg ecommerceProviderConfig, taskID, system, prompt string, images []string, out any, validators []func(any) error) error {
-	images = ecommerceVisionImages(cfg, images)
 	var content any = prompt
 	// Anthropic-compatible endpoints reject OpenAI image_url content blocks with
 	// HTTP 422; they require type=image with a base64 or url source. Detect the
@@ -440,7 +338,7 @@ func (s *Service) ecommerceChatJSONHTTP(ctx context.Context, cfg ecommerceProvid
 			return errors.New("文本模型未返回内容")
 		}
 		slog.Info("ecommerce agent text", "taskId", taskID, "model", anthropicResp.Model, "tokens", anthropicResp.Usage.Input+anthropicResp.Usage.Output, "latencyMs", time.Since(start).Milliseconds())
-		return ecommerceParseInto(text, out, validators)
+		return ecommerceParseJSON(text, out)
 	}
 	var response struct {
 		Choices []struct {
@@ -460,7 +358,7 @@ func (s *Service) ecommerceChatJSONHTTP(ctx context.Context, cfg ecommerceProvid
 		return errors.New("文本模型未返回内容")
 	}
 	slog.Info("ecommerce agent text", "taskId", taskID, "model", response.Model, "tokens", response.Usage.Total, "latencyMs", time.Since(start).Milliseconds())
-	return ecommerceParseInto(response.Choices[0].Message.Content, out, validators)
+	return ecommerceParseJSON(response.Choices[0].Message.Content, out)
 }
 
 func ecommerceImage(ctx context.Context, cfg ecommerceProviderConfig, taskID, prompt, ratio, mime string, reference []byte, estimatedCostMicrocredits int64) ([]byte, string, error) {

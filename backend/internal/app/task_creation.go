@@ -45,10 +45,6 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	if err != nil {
 		return nil, err
 	}
-	if metadata, ok := normalizedInput["metadata"].(map[string]any); ok {
-		// Execution candidates are server-owned, including for unknown stages.
-		delete(metadata, "ecommerceModelCandidates")
-	}
 	if err := s.requireTaskGenerationFeatures(userID, req.ProjectID, taskType, req.Operation, req.workbenchKind, normalizedInput); err != nil {
 		return nil, err
 	}
@@ -81,15 +77,6 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 			}
 			options["thinkingLevel"] = defaultString(strings.TrimSpace(thinking), ThinkingIntentAuto)
 			normalizedInput["textOptions"] = options
-			candidates, candidateErr := s.ecommerceCandidatesForStage(stage)
-			if candidateErr != nil {
-				return nil, candidateErr
-			}
-			if len(candidates) > 0 && taskType == "canvas_text" && stringValue(normalizedInput["mode"]) == "text" {
-				// Save the stage snapshot so a queued task keeps its primary and
-				// backup intent even if the administrator edits the configuration.
-				metadata["ecommerceModelCandidates"] = candidates
-			}
 		}
 	}
 	// 视频处理（kind=processing）以源视频为主体，不要求 prompt；提示词由服务端生成，
@@ -194,9 +181,6 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		workbenchKind = workbenchKindFromTaskInput(normalizedInput, taskType)
 	}
 	task := model.Task{ID: newID(), UserID: userID, TraceID: req.TraceID, RequestID: req.RequestID, ProjectID: req.ProjectID, Type: taskType, WorkbenchKind: workbenchKind, Status: model.TaskStatusQueued, Stage: "等待队列调度", Progress: 5, Prompt: prompt, Operation: req.Operation, Provider: req.Provider, Model: req.Model}
-	if metadata, ok := normalizedInput["metadata"].(map[string]any); ok && taskType == "canvas_text" && stringValue(metadata["source"]) == "ecommerce-agent" && ecommerceTextStage(stringValue(metadata["stage"])) && len(ecommerceCandidateSnapshot(metadata)) > 0 {
-		task.RouteRun = 1
-	}
 	if req.admission != nil {
 		task.ID = req.admission.ID
 		task.AgentRunID = req.admission.AgentRunID

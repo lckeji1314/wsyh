@@ -2,7 +2,6 @@ package app
 
 import (
 	"encoding/csv"
-	"encoding/json"
 	"strconv"
 	"strings"
 	"testing"
@@ -57,55 +56,6 @@ func TestAnalyticsFinanceAggregatesKnownAndUnknownCosts(t *testing.T) {
 				t.Fatalf("margin = %+v", finance)
 			}
 		})
-	}
-}
-
-func TestAnalyticsFinanceKeepsMixedEcommerceOrderSeparateFromSuppliers(t *testing.T) {
-	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + newID() + "?mode=memory&cache=shared"}, &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AutoMigrate(&model.BillingOrder{}); err != nil {
-		t.Fatal(err)
-	}
-	receipts := []model.TextAttemptCost{
-		{AttemptID: "first", ChannelID: "primary", ChannelModelID: "primary-model", Model: "primary", Status: "succeeded", Submitted: true, ChargeKnown: true, Requests: 1, BillingMode: "fixed_request", CostPricing: model.CreditCostPricing{Configured: true, UnitPriceMicrocredits: 100}},
-		{AttemptID: "second", ChannelID: "backup", ChannelModelID: "backup-model", Model: "backup", Status: "succeeded", Submitted: true, ChargeKnown: true, Requests: 1, BillingMode: "fixed_request", CostPricing: model.CreditCostPricing{Configured: true, UnitPriceMicrocredits: 200}},
-	}
-	encoded, err := json.Marshal(receipts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	order := model.BillingOrder{ID: "mixed-order", UserID: "user", Model: "mixed", Status: model.BillingStatusSettled, ActualAmountMicrocredits: 500,
-		BillingCostSnapshot: model.BillingCostSnapshot{CostAttemptsJSON: string(encoded)}}
-	if err := db.Create(&order).Error; err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now()
-	logs := []model.ApiCallLog{
-		{ID: "first-log", RequestID: "first", BillingOrderID: order.ID, UserID: order.UserID, Model: "primary", ChannelID: "primary", Capability: "text", Billable: true, RequestKind: "create", CreatedAt: now},
-		{ID: "second-log", RequestID: "second", BillingOrderID: order.ID, UserID: order.UserID, Model: "backup", ChannelID: "backup", Capability: "text", Billable: true, RequestKind: "create", CreatedAt: now.Add(time.Second)},
-		{ID: "unrelated-log", RequestID: "unknown", BillingOrderID: order.ID, UserID: order.UserID, Model: "unrelated", ChannelID: "primary", Capability: "text", Billable: true, RequestKind: "create", CreatedAt: now.Add(-time.Second)},
-	}
-	svc := &Service{repo: repository.New(db)}
-	records, err := svc.analyticsFinancialRecords(logs, repository.AnalyticsFilter{})
-	if err != nil || len(records) != 1 {
-		t.Fatalf("mixed order records=%+v, err=%v", records, err)
-	}
-	record := records["first-log"]
-	if record.Log.Model != "mixed" || record.Log.ChannelID != "" || record.Cost == nil || *record.Cost != 300 || record.Revenue != 500 {
-		t.Fatalf("mixed attribution=%+v", record)
-	}
-	overview := AnalyticsOverview{Models: []AnalyticsModelRow{{Model: "primary", Capability: "text"}, {Model: "backup", Capability: "text"}}}
-	applyAnalyticsFinance(&overview, records)
-	if overview.KPI.Finance.SettledOrders != 1 || overview.KPI.Finance.CostMicrocredits != 300 || len(overview.Models) != 3 || overview.Models[2].Model != "mixed" || overview.Models[2].Finance.RevenueMicrocredits != 500 || overview.Models[0].Finance.SettledOrders != 0 || overview.Models[1].Finance.SettledOrders != 0 {
-		t.Fatalf("mixed order counted as primary supplier: %+v", overview)
-	}
-	for _, filter := range []repository.AnalyticsFilter{{ChannelID: "primary"}, {ChannelID: "backup"}, {Model: "primary"}, {Model: "backup"}} {
-		filtered, err := svc.analyticsFinancialRecords(logs, filter)
-		if err != nil || len(filtered) != 0 {
-			t.Fatalf("mixed revenue attributed to supplier filter %+v: %+v, %v", filter, filtered, err)
-		}
 	}
 }
 
