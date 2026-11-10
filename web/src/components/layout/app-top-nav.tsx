@@ -51,7 +51,11 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
         writeWorkspaceSidebarCollapsed(false);
     };
 
-    const collapseDesktopSidebar = () => {
+    const collapseSidebar = () => {
+        if (isMobileViewport()) {
+            setMobileSidebarExpanded(false);
+            return;
+        }
         setDesktopSidebarCollapsed(true);
         writeWorkspaceSidebarCollapsed(true);
     };
@@ -95,13 +99,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
                         <div className="app-workspace-main-row flex min-h-0 min-w-0 flex-1 overflow-hidden">
                             {!hideChrome ? (
                                 <aside className={cn("app-workspace-sidebar flex h-full shrink-0 flex-col overflow-hidden", mobileSidebarExpanded && "is-mobile-expanded", desktopSidebarCollapsed && !mobileSidebarExpanded && "is-collapsed")}>
-                                    <WorkspaceSidebarNav
-                                        collapsed={desktopSidebarCollapsed && !mobileSidebarExpanded}
-                                        onNavigate={handleNavClick}
-                                        onOpenSearch={() => setPaletteOpen(true)}
-                                        onExpand={expandDesktopSidebar}
-                                        onCollapse={collapseDesktopSidebar}
-                                    />
+                                    <WorkspaceSidebarNav collapsed={desktopSidebarCollapsed && !mobileSidebarExpanded} onNavigate={handleNavClick} onOpenSearch={() => setPaletteOpen(true)} onExpand={expandDesktopSidebar} onCollapse={collapseSidebar} />
                                 </aside>
                             ) : null}
 
