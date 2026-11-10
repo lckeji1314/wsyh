@@ -33,7 +33,7 @@
     line-height: 1.3;
 }
 .creation-heading-accent {
-    color: #a05a1c;
+    color: #c0832f;
 }
 .dark .creation-heading-accent {
     color: #e6bf8a;
@@ -372,6 +372,32 @@
     overflow: hidden;
     border-radius: var(--creation-mode-inner-radius) var(--creation-mode-inner-radius) 0 0;
     background: var(--user-surface-muted);
+    --creation-mode-accent: var(--user-ink);
+}
+/* 选中页签按模式取色：视频赤陶、图片松石、文本靛青、Agent 紫罗兰；只影响页签顶部的微光和文字。 */
+.creation-mode-folder[data-active-mode="video"] {
+    --creation-mode-accent: #b0552f;
+}
+.creation-mode-folder[data-active-mode="image"] {
+    --creation-mode-accent: #2c7a6b;
+}
+.creation-mode-folder[data-active-mode="text"] {
+    --creation-mode-accent: #3f5fa8;
+}
+.creation-mode-folder[data-active-mode="agent"] {
+    --creation-mode-accent: #7a4f9e;
+}
+.dark .creation-mode-folder[data-active-mode="video"] {
+    --creation-mode-accent: #e39a72;
+}
+.dark .creation-mode-folder[data-active-mode="image"] {
+    --creation-mode-accent: #7cc7b2;
+}
+.dark .creation-mode-folder[data-active-mode="text"] {
+    --creation-mode-accent: #9db4e8;
+}
+.dark .creation-mode-folder[data-active-mode="agent"] {
+    --creation-mode-accent: #c3a1e6;
 }
 .creation-mode-folder-tab {
     position: absolute;
@@ -380,6 +406,17 @@
     bottom: 0;
     background: var(--user-surface);
     pointer-events: none;
+}
+/* 选中页签顶边的一线模式色，两端收淡，避免和两侧翼片形成硬接缝。 */
+.creation-mode-folder-tab::before {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--creation-mode-accent) 18%, var(--creation-mode-accent) 82%, transparent);
+    opacity: 0.6;
+    content: "";
 }
 .creation-mode-folder-wing {
     position: absolute;
@@ -421,9 +458,12 @@
     stroke-width: var(--button-icon-stroke);
     color: currentColor;
 }
-.creation-mode-folder-button[aria-pressed="true"],
 .creation-mode-folder-button:hover {
     color: var(--user-ink);
+}
+.creation-mode-folder-button[aria-pressed="true"],
+.creation-mode-folder-button[aria-pressed="true"]:hover {
+    color: var(--creation-mode-accent);
 }
 /* 轨道裁切了溢出，焦点环画在页签内侧。 */
 .creation-mode-folder-button:focus-visible {
