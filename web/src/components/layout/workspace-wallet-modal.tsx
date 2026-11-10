@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { App, Button, Input, Skeleton } from "antd";
-import { ChevronLeft, ChevronRight, CircleAlert, Coins, CreditCard, HardDrive, History, RefreshCw, TicketCheck, WalletCards } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, CircleAlert, Coins, CreditCard, HardDrive, History, RefreshCw, TicketCheck, WalletCards } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
@@ -16,7 +16,7 @@ import { generationErrorMessage } from "@/lib/generation-error";
 import { estimatePaymentCharge, paymentOptionsFromProviders, type PaymentOption } from "@/lib/payment-options";
 import { getPaymentSettings, listPaymentProviders, listTopupProducts, type PaymentOrder, type TopupProduct, type TopupProductKind } from "@/services/api/payments";
 import { listMyStorageGrants } from "@/services/api/storage-grants";
-import { getWallet, redeemCredits, type CreditLedgerEntry, type WalletSummary } from "@/services/api/wallet";
+import { getWallet, redeemCredits, type WalletEntry, type WalletSummary } from "@/services/api/wallet";
 import { cn } from "@/lib/utils";
 import { openWorkspaceWallet, WORKSPACE_WALLET_OPEN_EVENT, type WorkspaceWalletOpenDetail } from "@/lib/workspace-wallet";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
@@ -424,7 +424,7 @@ export function WorkspaceWalletModal({
     );
 }
 
-function WalletLedgerRow({ entry }: { entry: CreditLedgerEntry }) {
+function WalletLedgerRow({ entry }: { entry: WalletEntry }) {
     const { t } = useTranslation();
     const positive = entry.amountMicrocredits > 0;
     // 方舟素材组费用不是模型调用：标题按场景显示，说明只展示组名或退回原因。
@@ -432,7 +432,7 @@ function WalletLedgerRow({ entry }: { entry: CreditLedgerEntry }) {
     const note = entry.note ? (arkGroup ? entry.note : generationErrorMessage(entry.note)) : "";
     const title = arkGroup
         ? t("account.wallet.ledger.arkAssetGroup")
-        : entry.type === "consume"
+        : entry.type === "consume" || entry.type === "billing"
           ? t("account.wallet.ledger.consume")
           : entry.type === "refund"
             ? t("account.wallet.ledger.refund")
@@ -443,14 +443,67 @@ function WalletLedgerRow({ entry }: { entry: CreditLedgerEntry }) {
                 : entry.type === "referral_commission"
                   ? t("account.wallet.ledger.referral")
                   : note || t("account.wallet.ledger.adjust");
+    const description = (arkGroup ? [note] : [entry.scene, entry.model, note]).filter(Boolean).join(" · ") || t("account.wallet.ledger.change");
+    const createdAt = new Date(entry.createdAt).toLocaleString(currentLocale(), { hour12: false });
+    if (entry.type === "billing" && entry.billing) {
+        const billing = entry.billing;
+        const settled = billing.status === "settled";
+        const refunded = billing.status === "refunded";
+        const status = settled ? t("account.wallet.ledger.actualCharge") : refunded ? t("account.wallet.ledger.released") : billing.status === "uncertain" ? t("account.wallet.ledger.pendingReview") : t("account.wallet.ledger.held");
+        const amount = settled ? entry.amountMicrocredits : refunded ? 0 : billing.reservedMicrocredits;
+        return (
+            <details className="workspace-wallet-billing">
+                <summary className="workspace-wallet-ledger-row workspace-wallet-billing-summary">
+                    <span className="workspace-wallet-ledger-icon is-consume">
+                        <CreditCard aria-hidden="true" />
+                    </span>
+                    <span className="workspace-wallet-ledger-info">
+                        <span className="workspace-wallet-billing-title">
+                            <strong>{title}</strong>
+                            <span className="workspace-wallet-billing-toggle">
+                                {t("account.wallet.ledger.details")}
+                                <ChevronDown aria-hidden="true" />
+                            </span>
+                        </span>
+                        <span>{description}</span>
+                    </span>
+                    <time dateTime={entry.createdAt}>{createdAt}</time>
+                    <span className="workspace-wallet-billing-amount">
+                        <span>{status}</span>
+                        <b className="is-consume">{formatCredits(amount, 6)}</b>
+                    </span>
+                </summary>
+                <dl className="workspace-wallet-billing-detail">
+                    <dt>{t("account.wallet.ledger.preauthorized")}</dt>
+                    <dd>{formatCredits(billing.reservedMicrocredits, 6)}</dd>
+                    <dt>{t("account.wallet.ledger.actualCharge")}</dt>
+                    <dd>{settled || refunded ? formatCredits(billing.chargedMicrocredits, 6) : t("account.wallet.ledger.pendingSettlement")}</dd>
+                    {billing.refundedMicrocredits > 0 && (
+                        <>
+                            <dt>{t("account.wallet.ledger.releasedAmount")}</dt>
+                            <dd>{formatCredits(billing.refundedMicrocredits, 6)}</dd>
+                        </>
+                    )}
+                    {billing.supplementMicrocredits > 0 && (
+                        <>
+                            <dt>{t("account.wallet.ledger.supplement")}</dt>
+                            <dd>{formatCredits(billing.supplementMicrocredits, 6)}</dd>
+                        </>
+                    )}
+                    <dt>{t("account.wallet.ledger.orderId")}</dt>
+                    <dd>{entry.billingOrderId}</dd>
+                </dl>
+            </details>
+        );
+    }
     return (
         <article className="workspace-wallet-ledger-row">
             <span className={cn("workspace-wallet-ledger-icon", positive ? "is-income" : "is-consume")}>{positive ? <Coins /> : <CreditCard />}</span>
             <div>
                 <strong>{title}</strong>
-                <span>{(arkGroup ? [note] : [entry.scene, entry.model, note]).filter(Boolean).join(" · ") || t("account.wallet.ledger.change")}</span>
+                <span>{description}</span>
             </div>
-            <time>{new Date(entry.createdAt).toLocaleString(currentLocale(), { hour12: false })}</time>
+            <time dateTime={entry.createdAt}>{createdAt}</time>
             <b className={positive ? "is-income" : "is-consume"}>
                 {positive ? "+" : ""}
                 {formatCredits(entry.amountMicrocredits, 6)}

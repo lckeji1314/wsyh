@@ -36,6 +36,29 @@ tags:
   - name: pose-library
     description: 站点姿势库：浏览、选用，管理员导入与图片同步
 paths:
+  /wallet:
+    get:
+      tags: [auth]
+      summary: 当前用户的积分账户与订单账单
+      description: |
+        要求登录且启用积分功能。data 为 {account,entries,total,page,pageSize,policy}。
+        entries 按计费订单汇总后与独立充值、奖励、调账等流水合并分页。
+        type=billing 的记录包含 billingOrderId 及 billing={status,reservedMicrocredits,chargedMicrocredits,refundedMicrocredits,supplementMicrocredits}。
+        已结算订单 amountMicrocredits 为实际消费的负数，其余订单为 0，冻结额由 billing.reservedMicrocredits 表示。
+        预授权差额不再单独作为退款账单；预授权金额为当前订单快照，不一定是最初冻结额。
+        金额均为整数微积分；查询不修改账户、订单及原始流水。管理员用户流水接口保持原结构。
+      parameters:
+        - { in: query, name: page, schema: { type: integer, minimum: 1, default: 1 } }
+        - { in: query, name: pageSize, schema: { type: integer, minimum: 1, maximum: 100, default: 30 } }
+        - in: query
+          name: type
+          description: consume 为已结算订单及独立消费，refund 为全额退回订单及独立退款，income 沿用原收入类型筛选。
+          schema: { type: string, enum: [all, consume, refund, income], default: all }
+      responses:
+        "200": { $ref: "#/components/responses/Envelope" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
   /admin/ecommerce/skills/install:
     post:
       tags: [admin]

@@ -25007,7 +25007,7 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 
 .workspace-wallet-ledger-icon.is-consume {
     background: var(--user-surface-muted);
-    color: #6c6c72;
+    color: var(--user-ink-muted);
 }
 
 .workspace-wallet-ledger-icon svg {
@@ -25015,7 +25015,8 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     height: 15px;
 }
 
-.workspace-wallet-ledger-row > div {
+.workspace-wallet-ledger-row > div,
+.workspace-wallet-ledger-info {
     display: grid;
     min-width: 0;
     gap: 4px;
@@ -25047,6 +25048,96 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 }
 .workspace-wallet-ledger-row b.is-consume {
     color: var(--user-ink);
+}
+
+.workspace-wallet-billing {
+    min-width: 0;
+    border-bottom: 1px solid var(--user-border);
+}
+
+.workspace-wallet-billing:last-child {
+    border-bottom: 0;
+}
+
+.workspace-wallet-billing-summary {
+    padding-block: 8px;
+    border-bottom: 0;
+    border-radius: var(--control-radius);
+    cursor: pointer;
+    list-style: none;
+}
+
+.workspace-wallet-billing-summary::-webkit-details-marker {
+    display: none;
+}
+
+.workspace-wallet-billing-summary:focus-visible {
+    outline: var(--focus-ring-width) solid var(--control-focus-ring);
+    outline-offset: -2px;
+}
+
+.workspace-wallet-billing-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.workspace-wallet-billing-title strong {
+    overflow: hidden;
+    color: var(--user-ink);
+    text-overflow: ellipsis;
+}
+
+.workspace-wallet-billing-toggle {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 2px;
+}
+
+.workspace-wallet-billing-toggle svg {
+    width: 12px;
+    height: 12px;
+}
+
+.workspace-wallet-billing[open] .workspace-wallet-billing-toggle svg {
+    transform: rotate(180deg);
+}
+
+.workspace-wallet-billing-amount {
+    display: grid;
+    max-width: 38vw;
+    gap: 4px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.workspace-wallet-billing-amount > span {
+    white-space: normal;
+}
+
+.workspace-wallet-billing-detail {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    gap: 8px 16px;
+    margin: 0 0 12px 50px;
+    padding: 12px;
+    border-radius: var(--control-radius);
+    background: var(--user-surface-muted);
+    font-size: 12px;
+}
+
+.workspace-wallet-billing-detail dt {
+    color: var(--user-ink-muted);
+}
+
+.workspace-wallet-billing-detail dd {
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+    color: var(--user-ink);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
 }
 
 .workspace-wallet-inline-state,

@@ -2,13 +2,16 @@ package repository
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"yingce/backend/internal/model"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	_ "modernc.org/sqlite"
 )
 
 func TestTokenUsageAmountSettlesArkVideoCompletionTokens(t *testing.T) {
@@ -291,5 +294,196 @@ func TestNegativeBalanceBlocksNewReservationsAndAcceptsRepayment(t *testing.T) {
 	}
 	if account.AvailableMicrocredits != 99_000_000 {
 		t.Fatalf("available balance = %d", account.AvailableMicrocredits)
+	}
+}
+
+func newWalletActivitiesRepository(t *testing.T) *Repository {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + newRepositoryID() + "?mode=memory&cache=shared"}, &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&model.CreditAccount{}, &model.BillingOrder{}, &model.CreditLedgerEntry{}, &model.ApiCallLog{}); err != nil {
+		t.Fatal(err)
+	}
+	return &Repository{db: db}
+}
+
+func TestWalletActivitiesGroupBillingWithoutChangingFunds(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		mode     string
+		reserved int64
+		actual   int64
+		status   model.BillingStatus
+		restore  bool
+	}{
+		{name: "token-refund", mode: "token", reserved: 4332, actual: 124, status: model.BillingStatusSettled},
+		{name: "token-supplement", mode: "token", reserved: 100, actual: 300, status: model.BillingStatusSettled},
+		{name: "fixed-settled", mode: "fixed_request", reserved: 100, actual: 100, status: model.BillingStatusSettled},
+		{name: "fixed-refunded", mode: "fixed_request", reserved: 100, status: model.BillingStatusRefunded},
+		{name: "zero-price", mode: "token", status: model.BillingStatusSettled},
+		{name: "reserved", mode: "fixed_request", reserved: 100, status: model.BillingStatusReserved},
+		{name: "running", mode: "fixed_request", reserved: 100, status: model.BillingStatusRunning},
+		{name: "uncertain", mode: "fixed_request", reserved: 100, status: model.BillingStatusUncertain},
+		{name: "restored", mode: "token", reserved: 4332, actual: 124, status: model.BillingStatusSettled, restore: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			repo := newWalletActivitiesRepository(t)
+			if err := repo.db.Create(&model.CreditAccount{UserID: "owner", AvailableMicrocredits: 10000}).Error; err != nil {
+				t.Fatal(err)
+			}
+			order := model.BillingOrder{ID: "order", UserID: "owner", IdempotencyKey: "wallet-order", Model: "deepseek-v4.1-flash", Capability: "text", Scene: "text",
+				BillingMode: test.mode, AmountMicrocredits: test.reserved, ReservedAmountMicrocredits: test.reserved, MultiplierBasisPoints: 10000, Status: model.BillingStatusReserved}
+			if test.mode == "token" && test.actual > 0 {
+				order.OutputTokenPriceMicrocredits = 1000000
+			}
+			if err := repo.ReserveBillingOrder(&order); err != nil {
+				t.Fatal(err)
+			}
+			if test.mode == "token" && test.actual > 0 {
+				if err := repo.db.Create(&model.ApiCallLog{ID: "usage", BillingOrderID: order.ID, Status: model.ApiCallStatusSucceeded, UsageAvailable: true, OutputTokens: test.actual}).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			var err error
+			switch {
+			case test.restore:
+				if err = repo.RefundBillingOrder(order.ID, "initial failure"); err == nil {
+					err = repo.RestoreRefundedBillingOrder(order.ID, "recovered")
+				}
+			case test.status == model.BillingStatusSettled:
+				err = repo.SettleBillingOrder(order.ID, "request")
+			case test.status == model.BillingStatusRefunded:
+				err = repo.RefundBillingOrder(order.ID, "failed")
+			case test.status == model.BillingStatusRunning:
+				err = repo.MarkBillingRunning(order.ID)
+			case test.status == model.BillingStatusUncertain:
+				err = repo.MarkBillingUncertain(order.ID, "usage missing")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			beforeAccount, err := repo.CreditAccount("owner")
+			if err != nil {
+				t.Fatal(err)
+			}
+			beforeOrder, err := repo.BillingOrder(order.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var beforeLedger []model.CreditLedgerEntry
+			if err := repo.db.Order("id").Find(&beforeLedger).Error; err != nil {
+				t.Fatal(err)
+			}
+			items, total, err := repo.WalletActivities("owner", "all", 20, 0)
+			if err != nil || total != 1 || len(items) != 1 || items[0].Order == nil || items[0].Entry != nil {
+				t.Fatalf("wallet = %#v, total=%d, err=%v", items, total, err)
+			}
+			got := items[0].Order
+			if got.Status != test.status || got.ActualAmountMicrocredits != test.actual || got.ReservedAmountMicrocredits != test.reserved {
+				t.Fatalf("wallet order = %#v", got)
+			}
+			if test.status == model.BillingStatusSettled && got.RefundedAmountMicrocredits != max(test.reserved-test.actual, int64(0)) {
+				t.Fatalf("refund = %d", got.RefundedAmountMicrocredits)
+			}
+			if test.status == model.BillingStatusRefunded && got.RefundedAmountMicrocredits != test.reserved {
+				t.Fatalf("released reservation = %d", got.RefundedAmountMicrocredits)
+			}
+			for filter, included := range map[string]bool{"consume": test.status == model.BillingStatusSettled, "refund": test.status == model.BillingStatusRefunded, "income": false} {
+				filtered, count, err := repo.WalletActivities("owner", filter, 20, 0)
+				want := int64(0)
+				if included {
+					want = 1
+				}
+				if err != nil || count != want || int64(len(filtered)) != want {
+					t.Fatalf("filter %s: entries=%d total=%d err=%v", filter, len(filtered), count, err)
+				}
+			}
+			afterAccount, err := repo.CreditAccount("owner")
+			if err != nil {
+				t.Fatal(err)
+			}
+			afterOrder, err := repo.BillingOrder(order.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var afterLedger []model.CreditLedgerEntry
+			if err := repo.db.Order("id").Find(&afterLedger).Error; err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(beforeAccount, afterAccount) || !reflect.DeepEqual(beforeOrder, afterOrder) || !reflect.DeepEqual(beforeLedger, afterLedger) {
+				t.Fatal("reading wallet changed account, order or raw ledger")
+			}
+			if test.name == "token-refund" {
+				_, rawTotal, err := repo.CreditLedger("owner", "all", 20, 0)
+				if err != nil || rawTotal != 2 || len(afterLedger) != 3 || afterAccount.AvailableMicrocredits != 9876 {
+					t.Fatalf("raw ledger or balance changed: total=%d ledger=%d account=%#v err=%v", rawTotal, len(afterLedger), afterAccount, err)
+				}
+			}
+		})
+	}
+}
+
+func TestWalletActivitiesPaginateOrdersWithIndependentLedgerAndUserScope(t *testing.T) {
+	repo := newWalletActivitiesRepository(t)
+	now := time.Date(2026, 11, 10, 13, 43, 55, 0, time.UTC)
+	for _, id := range []string{"a", "b", "foreign"} {
+		userID := "owner"
+		if id == "foreign" {
+			userID = "other"
+		}
+		order := model.BillingOrder{ID: id, UserID: userID, IdempotencyKey: id, Status: model.BillingStatusSettled, ActualAmountMicrocredits: 124,
+			ReservedAmountMicrocredits: 4332, RefundedAmountMicrocredits: 4208, CreatedAt: now.Add(-time.Hour), SettledAt: &now}
+		if err := repo.db.Create(&order).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, kind := range []model.CreditLedgerType{model.CreditLedgerReserve, model.CreditLedgerConsume, model.CreditLedgerRefund} {
+			if err := repo.db.Create(&model.CreditLedgerEntry{ID: id + string(kind), UserID: userID, BillingOrderID: id, Type: kind, CreatedAt: now}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	entries := []model.CreditLedgerEntry{
+		{ID: "topup", UserID: "owner", Type: model.CreditLedgerPaymentTopup, AmountMicrocredits: 10000, CreatedAt: now.Add(time.Minute)},
+		{ID: "orphan", UserID: "owner", Type: model.CreditLedgerConsume, BillingOrderID: "missing", AmountMicrocredits: -5, CreatedAt: now.Add(-time.Minute)},
+		{ID: "cross-user-link", UserID: "owner", Type: model.CreditLedgerAdminAdjust, BillingOrderID: "foreign", AmountMicrocredits: 10, CreatedAt: now.Add(-2 * time.Minute)},
+		{ID: "unlinked-reserve", UserID: "owner", Type: model.CreditLedgerReserve, CreatedAt: now.Add(time.Hour)},
+		{ID: "other-topup", UserID: "other", Type: model.CreditLedgerPaymentTopup, AmountMicrocredits: 20000, CreatedAt: now.Add(time.Hour)},
+	}
+	if err := repo.db.Create(&entries).Error; err != nil {
+		t.Fatal(err)
+	}
+	var gotIDs []string
+	for offset := 0; offset < 6; offset += 2 {
+		items, total, err := repo.WalletActivities("owner", "all", 2, offset)
+		if err != nil || total != 5 || len(items) != min(2, 5-offset) {
+			t.Fatalf("offset %d: items=%d total=%d err=%v", offset, len(items), total, err)
+		}
+		for _, item := range items {
+			if item.Order != nil {
+				if item.Order.UserID != "owner" {
+					t.Fatal("wallet exposed another user's order")
+				}
+				gotIDs = append(gotIDs, "billing:"+item.Order.ID)
+			} else {
+				if item.Entry.UserID != "owner" {
+					t.Fatal("wallet exposed another user's ledger")
+				}
+				gotIDs = append(gotIDs, item.Entry.ID)
+			}
+		}
+	}
+	if want := []string{"topup", "billing:b", "billing:a", "orphan", "cross-user-link"}; !reflect.DeepEqual(gotIDs, want) {
+		t.Fatalf("page order = %v, want %v", gotIDs, want)
+	}
+	items, total, err := repo.WalletActivities("owner", "all", 2, 10)
+	if err != nil || total != 5 || len(items) != 0 {
+		t.Fatalf("empty page: items=%d total=%d err=%v", len(items), total, err)
 	}
 }

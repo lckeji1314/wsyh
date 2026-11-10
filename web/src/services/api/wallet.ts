@@ -27,9 +27,27 @@ export type CreditLedgerEntry = {
     createdAt: string;
 };
 
+export type WalletEntry = {
+    id: string;
+    type: "billing" | CreditLedgerEntry["type"];
+    amountMicrocredits: number;
+    billingOrderId?: string;
+    model?: string;
+    scene?: string;
+    note?: string;
+    createdAt: string;
+    billing?: {
+        status: "reserved" | "running" | "uncertain" | "settled" | "refunded";
+        reservedMicrocredits: number;
+        chargedMicrocredits: number;
+        refundedMicrocredits: number;
+        supplementMicrocredits: number;
+    };
+};
+
 export type WalletSummary = {
     account: CreditAccount;
-    entries: CreditLedgerEntry[];
+    entries: WalletEntry[];
     total: number;
     page: number;
     pageSize: number;

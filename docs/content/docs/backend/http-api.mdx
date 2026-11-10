@@ -33,6 +33,25 @@ description: 信封、错误码与 OpenAPI
 | `DELETE /api/admin/pose-library/items/:id` | 删除条目及其图片目录 |
 | `POST /api/admin/pose-library/bulk` | `{ action: "enable"\|"disable"\|"delete", ids?: string[] }` 或 `{ action, sourceKey?, system }`；不指定条目时必须给体系，避免误删全库。返回 `data={affected}` |
 
+## 钱包账单
+
+`GET /api/wallet` 要求登录且已启用积分功能，返回 `data={account,entries,total,page,pageSize,policy}`。`account` 和 `policy` 沿用积分账户与奖励策略；`entries` 是面向用户的账单，不是原始资金流水。金额均为整数微积分（1000000 = 1 积分）。
+
+同一用户的每个计费订单只返回一条 `type=billing` 的记录，包含 `id`、`billingOrderId`、`model`、`scene`、`createdAt` 和 `billing={status,reservedMicrocredits,chargedMicrocredits,refundedMicrocredits,supplementMicrocredits}`。订单以 `billingOrderId` 关联，不按模型、任务或时间合并。已结算记录的 `amountMicrocredits` 为实际消费的负数；其他订单状态为 0，界面根据 `billing.status` 展示冻结、待核对或已退回，不把冻结额当成实际消费。
+
+| 状态 | 主金额与明细 |
+| --- | --- |
+| `reserved` / `running` | 展示预授权冻结额，等待结算 |
+| `uncertain` | 展示冻结额及待核对状态 |
+| `settled` | 展示实际消费，展开预授权金额、结算差额退回或补扣；零费用也属于已结算 |
+| `refunded` | 实际消费为 0，展开已退回的预授权金额 |
+
+`reservedMicrocredits` 是订单当前的预授权快照；备用线路调整可能改变该金额，不代表最初冻结额。预授权差额已包含在最终实收的计算中，不再单独生成一条用户退款账单，也不能再次从实收中扣减。已退回后人工确认成功并恢复扣费的订单，按恢复后的最终结算状态和金额展示。
+
+充值、兑换、奖励、人工调账及无法关联到本用户订单的非冻结流水继续独立展示，保留原流水类型。后端先合并订单账单与独立流水，再统一筛选、统计 `total`、排序和分页；排序使用结算时间、全额退回时间或订单创建时间，并以记录类型和 ID 打破同一时间的并列。`page` 默认 1，`pageSize` 默认 30、最大 100。`type=consume` 选择已结算订单及独立消费流水，`type=refund` 选择全额退回订单及独立退款流水；`type=income` 沿用原收入类型筛选，未指定或 `all` 返回全部账单。
+
+管理员 `GET /api/admin/users/:id/ledger` 继续返回原始流水结构。钱包查询不修改价格、账户余额、预授权、结算或退款事务，也不重写历史流水。
+
 ## 注册与签到积分策略
 
 `GET /api/admin/settings/credits` 和 `PATCH /api/admin/settings/credits` 均要求管理员，返回 `data={policy}`。PATCH 提交完整策略：`signupBonusMicrocredits`、`checkinBonusMicrocredits`、`defaultMultiplierBasisPoints`、`modelMultiplierBasisPoints`；停止赠送只将前两项设为 0，保留倍率。金额为微积分（1000000 = 1 积分），倍率为万分比（10000 = 1 倍）。

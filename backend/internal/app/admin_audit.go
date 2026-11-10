@@ -104,7 +104,16 @@ func (s *Service) AdminUserDetail(actor *model.User, userID string) (*AdminUserD
 	}, nil
 }
 
-func (s *Service) AdminUserLedger(actor *model.User, userID string, entryType string, page int, limit int) (*WalletSummary, error) {
+type adminUserLedgerSummary struct {
+	Account model.CreditAccount       `json:"account"`
+	Entries []model.CreditLedgerEntry `json:"entries"`
+	Total   int64                     `json:"total"`
+	Page    int                       `json:"page"`
+	Limit   int                       `json:"pageSize"`
+	Policy  PublicCreditPolicy        `json:"policy"`
+}
+
+func (s *Service) AdminUserLedger(actor *model.User, userID string, entryType string, page int, limit int) (*adminUserLedgerSummary, error) {
 	if err := s.RequireAdmin(actor); err != nil {
 		return nil, err
 	}
@@ -125,7 +134,7 @@ func (s *Service) AdminUserLedger(actor *model.User, userID string, entryType st
 			entries[index].Note = userFacingTaskError(entries[index].Note)
 		}
 	}
-	return &WalletSummary{Account: *account, Entries: entries, Total: total, Page: page, Limit: limit}, nil
+	return &adminUserLedgerSummary{Account: *account, Entries: entries, Total: total, Page: page, Limit: limit}, nil
 }
 
 func (s *Service) AdminUserTasks(actor *model.User, userID string, page int, limit int) (*AdminTaskPage, error) {
