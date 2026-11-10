@@ -454,7 +454,13 @@ func recordProviderRequest(req *http.Request, startedAt time.Time, statusCode in
 	}
 	metadata.Service.EnrichAPICallLog(&callLog, responseBody)
 	callLog.Error = withUserVisibleLogError(requestErr, callLog.Error)
+	if metadata.EcommerceAttempt != nil {
+		metadata.EcommerceAttempt.record(callLog)
+	}
 	if err := metadata.Service.LogAPICall(callLog); err != nil {
+		if metadata.EcommerceAttempt != nil {
+			metadata.EcommerceAttempt.failedToPersist(err)
+		}
 		if !channelSlotFailure && metadata.Billing != nil {
 			if uncertainErr := metadata.Billing.MarkBillingUncertain(metadata.BillingOrderID, "上游调用日志写入失败，费用状态待核对"); uncertainErr != nil {
 				// 这里无法把日志落库错误返回给已完成的 HTTP 请求，只能把计费边界失败写入进程日志，交给待核对审计继续处理。

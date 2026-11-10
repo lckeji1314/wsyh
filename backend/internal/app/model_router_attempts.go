@@ -43,6 +43,16 @@ func (s *Service) beginTaskRouteAttempt(task *model.Task) (*model.RouteAttempt, 
 	if err != nil {
 		return nil, err
 	}
+	if managed, err := s.ecommerceManagedTask(task); err != nil {
+		return nil, err
+	} else if managed {
+		// Ecommerce owns one attempt per candidate/batch. Never replay a lost
+		// worker's submitted batches through the generic route failover loop.
+		if len(attempts) > 0 || (task.Attempts > 1 && task.RouteRun <= 1) {
+			return nil, routeDispatchUncertainError{"电商文本任务已有执行记录，请核对后手动重试"}
+		}
+		return nil, nil
+	}
 	if len(attempts) > 0 {
 		existing := &attempts[len(attempts)-1]
 		switch existing.DispatchState {

@@ -35,6 +35,13 @@ type EcommerceAgentSetting struct {
 	VisionThinkingLevel string                  `json:"visionThinkingLevel,omitempty"`
 }
 
+// ecommerceStageCandidate is one executable choice of a stage, in the order
+// the administrator configured it: primary first, backup second.
+type ecommerceStageCandidate struct {
+	Ref           EcommerceAgentModelRef `json:"ref"`
+	ThinkingLevel string                 `json:"thinkingLevel,omitempty"`
+}
+
 func (setting EcommerceAgentSetting) planningRef() EcommerceAgentModelRef {
 	return EcommerceAgentModelRef{LogicalModelID: setting.LogicalModelID, ChannelModelID: setting.ChannelModelID, ChannelID: setting.ChannelID, ModelKey: setting.ModelKey}
 }
@@ -107,30 +114,171 @@ func (s *Service) EcommerceAgentSetting() (EcommerceAgentSetting, error) {
 }
 
 // ecommerceStageModelRef returns the first usable model of a stage: the primary
-// model, or the backup when the primary is no longer enabled.
+// model, or the backup when the primary is no longer enabled. It is kept for
+// readers that only need the current choice; execution uses the full candidate
+// list so a runtime failure can still try the backup.
 func (s *Service) ecommerceStageModelRef(role EcommerceOrchestrationRole) (EcommerceAgentModelRef, bool) {
+	refs := s.ecommerceStageModelRefs(role)
+	if len(refs) == 0 {
+		return EcommerceAgentModelRef{}, false
+	}
+	return refs[0], true
+}
+
+// ecommerceStageModelRefs returns every usable model of a stage in configured
+// order, dropping missing and duplicate entries. A primary that is disabled or
+// removed therefore leaves the backup as the first candidate.
+func (s *Service) ecommerceStageModelRefs(role EcommerceOrchestrationRole) []EcommerceAgentModelRef {
+	refs := make([]EcommerceAgentModelRef, 0, 2)
+	seen := map[string]bool{}
 	for _, choice := range []EcommerceOrchestrationModel{role.Model, role.Fallback} {
 		if emptyOrchestrationModel(choice) {
 			continue
 		}
+		var ref EcommerceAgentModelRef
 		if choice.LogicalModelID != "" {
 			item, err := s.repo.LogicalModel(choice.LogicalModelID)
-			if err == nil && item.Enabled && item.ArchivedAt == nil {
-				return EcommerceAgentModelRef{LogicalModelID: item.ID}, true
+			if err != nil || !item.Enabled || item.ArchivedAt != nil {
+				continue
 			}
+			ref = EcommerceAgentModelRef{LogicalModelID: item.ID}
+		} else {
+			item, err := s.repo.ChannelModel(choice.ChannelModelID)
+			if err != nil || !item.Enabled || item.DeletedAt.Valid || item.Capability != "text" || !item.PriceConfigured {
+				continue
+			}
+			channels, err := s.repo.SystemChannelsByIDs([]string{item.ChannelID}, false)
+			if err != nil || len(channels) != 1 || !channels[0].Enabled {
+				continue
+			}
+			ref = EcommerceAgentModelRef{ChannelModelID: item.ID, ChannelID: item.ChannelID, ModelKey: item.ModelKey}
+		}
+		key := ref.LogicalModelID + "|" + ref.ChannelModelID
+		if seen[key] {
 			continue
 		}
-		item, err := s.repo.ChannelModel(choice.ChannelModelID)
-		if err != nil || !item.Enabled || item.DeletedAt.Valid || item.Capability != "text" || !item.PriceConfigured {
-			continue
-		}
-		channels, err := s.repo.SystemChannelsByIDs([]string{item.ChannelID}, false)
-		if err != nil || len(channels) != 1 || !channels[0].Enabled {
-			continue
-		}
-		return EcommerceAgentModelRef{ChannelModelID: item.ID, ChannelID: item.ChannelID, ModelKey: item.ModelKey}, true
+		seen[key] = true
+		refs = append(refs, ref)
 	}
-	return EcommerceAgentModelRef{}, false
+	return refs
+}
+
+// ecommercePlanningCandidates returns the planning stage choices: the primary
+// and then the backup, with the stage thinking level. A stage without a usable
+// configured model keeps the legacy behavior and exposes that single model.
+func (s *Service) ecommercePlanningCandidates() ([]ecommerceStageCandidate, error) {
+	stages, saved, err := s.storedEcommerceOrchestrationSetting()
+	if err != nil {
+		return nil, err
+	}
+	legacy, err := s.legacyEcommerceAgentSetting()
+	if err != nil {
+		return nil, err
+	}
+	if !saved {
+		return ecommerceCandidates(legacy.planningRef(), legacy.ThinkingLevel), nil
+	}
+	planningRole := stages.Director
+	if planningRole.Reuse == "marketing" || emptyOrchestrationModel(planningRole.Model) {
+		planningRole = stages.Marketing
+	}
+	refs := s.ecommerceStageModelRefs(planningRole)
+	if len(refs) == 0 {
+		return ecommerceCandidates(legacy.planningRef(), ""), nil
+	}
+	return ecommerceCandidatesFromRefs(refs, planningRole.ThinkingLevel), nil
+}
+
+// ecommerceVisionCandidates is the recognition-stage equivalent. A stage with
+// no usable configured model keeps the legacy vision choice.
+func (s *Service) ecommerceVisionCandidates() ([]ecommerceStageCandidate, error) {
+	stages, saved, err := s.storedEcommerceOrchestrationSetting()
+	if err != nil {
+		return nil, err
+	}
+	legacy, err := s.legacyEcommerceAgentSetting()
+	if err != nil {
+		return nil, err
+	}
+	if !saved {
+		if ref := legacy.visionRef(); ref.LogicalModelID != "" || ref.ChannelModelID != "" {
+			return ecommerceCandidates(ref, legacy.VisionThinkingLevel), nil
+		}
+		planning, err := s.ecommercePlanningCandidates()
+		if err != nil {
+			return nil, err
+		}
+		return ecommerceCandidatesWithThinking(planning, legacy.VisionThinkingLevel), nil
+	}
+	refs := s.ecommerceStageModelRefs(stages.Vision)
+	if len(refs) == 0 {
+		if ref := legacy.visionRef(); ref.LogicalModelID != "" || ref.ChannelModelID != "" {
+			return ecommerceCandidates(ref, ""), nil
+		}
+		// Without a separate recognition model the planning stage is reused.
+		planning, err := s.ecommercePlanningCandidates()
+		if err != nil {
+			return nil, err
+		}
+		return ecommerceCandidatesWithThinking(planning, stages.Vision.ThinkingLevel), nil
+	}
+	return ecommerceCandidatesFromRefs(refs, stages.Vision.ThinkingLevel), nil
+}
+
+// ecommerceCandidatesForStage maps a workbench stage to its configured stage.
+func (s *Service) ecommerceCandidatesForStage(stage string) ([]ecommerceStageCandidate, error) {
+	switch stage {
+	case "planning":
+		return s.ecommercePlanningCandidates()
+	case "creative-directions", "product-understanding":
+		return s.ecommerceVisionCandidates()
+	default:
+		return nil, nil
+	}
+}
+
+func ecommerceCandidates(ref EcommerceAgentModelRef, thinking string) []ecommerceStageCandidate {
+	if ref.LogicalModelID == "" && ref.ChannelModelID == "" {
+		return nil
+	}
+	return []ecommerceStageCandidate{{Ref: ref, ThinkingLevel: thinking}}
+}
+
+func ecommerceCandidatesFromRefs(refs []EcommerceAgentModelRef, thinking string) []ecommerceStageCandidate {
+	candidates := make([]ecommerceStageCandidate, 0, len(refs))
+	for _, ref := range refs {
+		if ref.LogicalModelID == "" && ref.ChannelModelID == "" {
+			continue
+		}
+		candidates = append(candidates, ecommerceStageCandidate{Ref: ref, ThinkingLevel: thinking})
+	}
+	return candidates
+}
+
+// ecommerceCandidatesWithThinking reuses candidate refs with another stage's
+// thinking level, for the recognition stage that inherits the planning model.
+func ecommerceCandidatesWithThinking(candidates []ecommerceStageCandidate, thinking string) []ecommerceStageCandidate {
+	reused := make([]ecommerceStageCandidate, 0, len(candidates))
+	for _, candidate := range candidates {
+		candidate.ThinkingLevel = thinking
+		reused = append(reused, candidate)
+	}
+	return reused
+}
+
+// ecommerceCandidateSnapshot reads the candidates saved when the task was
+// created, so a queued task keeps its stage intent if the administrator edits
+// the configuration meanwhile. Execution still revalidates every candidate.
+func ecommerceCandidateSnapshot(metadata map[string]any) []ecommerceStageCandidate {
+	raw, err := json.Marshal(metadata["ecommerceModelCandidates"])
+	if err != nil {
+		return nil
+	}
+	var candidates []ecommerceStageCandidate
+	if err := json.Unmarshal(raw, &candidates); err != nil {
+		return nil
+	}
+	return candidates
 }
 
 func (s *Service) legacyEcommerceAgentSetting() (EcommerceAgentSetting, error) {

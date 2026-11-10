@@ -1,6 +1,9 @@
 package app
 
 import (
+	"encoding/json"
+	"errors"
+	"math"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
@@ -49,7 +52,36 @@ func snapshotCreditCost(order *model.BillingOrder, tier *model.ChannelModelPrice
 // 成本使用下单快照和真实用量，不套用销售倍率或用户扣费上限。
 // 未结算、未配置或无法确定用量时不编造金额，历史订单也不反查当前价格。
 func billingCreditCost(order model.BillingOrder) (*int64, error) {
-	if !order.CostPricing.Configured || order.Status != model.BillingStatusSettled {
+	if order.Status != model.BillingStatusSettled {
+		return nil, nil
+	}
+	if order.CostAttemptsJSON != "" {
+		var receipts []model.TextAttemptCost
+		if err := json.Unmarshal([]byte(order.CostAttemptsJSON), &receipts); err != nil {
+			return nil, err
+		}
+		if len(receipts) == 0 {
+			return nil, nil
+		}
+		var total int64
+		seen := make(map[string]bool, len(receipts))
+		for _, receipt := range receipts {
+			if receipt.AttemptID == "" || seen[receipt.AttemptID] {
+				return nil, errors.New("文本调用成本记录标识无效")
+			}
+			seen[receipt.AttemptID] = true
+			amount, err := textAttemptCreditCost(receipt)
+			if err != nil || amount == nil {
+				return nil, err
+			}
+			if *amount < 0 || total > math.MaxInt64-*amount {
+				return nil, errors.New("文本调用成本超出有效范围")
+			}
+			total += *amount
+		}
+		return &total, nil
+	}
+	if !order.CostPricing.Configured {
 		return nil, nil
 	}
 	cost := order.CostPricing
@@ -79,4 +111,41 @@ func billingCreditCost(order model.BillingOrder) (*int64, error) {
 		return nil, err
 	}
 	return &amount, nil
+}
+
+func textAttemptCreditCost(receipt model.TextAttemptCost) (*int64, error) {
+	zero := int64(0)
+	if receipt.NoCharge || !receipt.Submitted {
+		return &zero, nil
+	}
+	if !receipt.CostPricing.Configured || receipt.Requests <= 0 {
+		return nil, nil
+	}
+	if err := validateCreditCostPricing("text", receipt.BillingMode, receipt.CostPricing); err != nil {
+		return nil, err
+	}
+	switch receipt.BillingMode {
+	case "fixed_request":
+		if !receipt.ChargeKnown {
+			return nil, nil
+		}
+		amount, err := creditAmount(receipt.CostPricing.UnitPriceMicrocredits, receipt.Requests, 10_000)
+		return &amount, err
+	case "token":
+		if !receipt.UsageKnown {
+			return nil, nil
+		}
+		if receipt.InputTokens < 0 || receipt.OutputTokens < 0 || receipt.CachedTokens < 0 || receipt.CacheWriteTokens < 0 || receipt.CachedTokens > receipt.InputTokens || receipt.CacheWriteTokens > receipt.InputTokens-receipt.CachedTokens {
+			return nil, errors.New("文本调用成本的 Token 用量无效")
+		}
+		amount, err := kernel.TokenBillingAmount(10_000,
+			kernel.TokenBillingTerm{Tokens: receipt.InputTokens - receipt.CachedTokens - receipt.CacheWriteTokens, PriceMicrocredits: receipt.CostPricing.InputTokenPriceMicrocredits},
+			kernel.TokenBillingTerm{Tokens: receipt.OutputTokens, PriceMicrocredits: receipt.CostPricing.OutputTokenPriceMicrocredits},
+			kernel.TokenBillingTerm{Tokens: receipt.CachedTokens, PriceMicrocredits: receipt.CostPricing.CachedTokenPriceMicrocredits},
+			kernel.TokenBillingTerm{Tokens: receipt.CacheWriteTokens, PriceMicrocredits: receipt.CostPricing.CacheWriteTokenPriceMicrocredits},
+		)
+		return &amount, err
+	default:
+		return nil, nil
+	}
 }

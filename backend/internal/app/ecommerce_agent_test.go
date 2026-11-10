@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -141,6 +142,93 @@ func TestEcommerceAgentLiveTextUsesAdminChannelWithoutEnvKey(t *testing.T) {
 	}
 	if err := svc.ecommerceChatJSON(context.Background(), cfg, "text-test", "system", "describe", []string{"data:image/png;base64,aGVsbG8="}, &result); err != nil || result.Category != "耳机" {
 		t.Fatalf("admin text channel response=%+v err=%v", result, err)
+	}
+}
+
+func TestEcommerceHelpWriteFallsBackForIncompleteResult(t *testing.T) {
+	svc, db := mockEcommerceAgentService(t)
+	t.Setenv("AI_MODE", "live")
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
+	var primaryCalls, fallbackCalls atomic.Int32
+	answer := `{"status":"normal","optimized":"蓝色耳机置于桌面，保留原有外形，柔和侧光与留白构图","reason":"补充光线与构图","alternatives":[{"label":"白底","text":"白底完整展示耳机"},{"label":"桌面","text":"木质桌面上的耳机"}]}`
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			return
+		}
+		content := answer
+		if body["model"] == "primary" {
+			primaryCalls.Add(1)
+			content = `{}`
+		} else {
+			fallbackCalls.Add(1)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": content}}}})
+	}))
+	defer upstream.Close()
+	channel := model.ModelChannel{ID: "help-write-channel", Scope: model.ChannelScopeSystem, Enabled: true, Name: "Help write", BaseURL: upstream.URL + "/v1", APIKey: "fixture-key", APIFormat: "openai"}
+	if err := db.Create(&channel).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"primary", "fallback"} {
+		selected := model.ChannelModel{ID: key, ChannelID: channel.ID, ModelKey: key, ProviderModelKey: key, Capability: "text", Protocol: model.ChannelInterfaceChatCompletion, Enabled: true, PriceConfigured: true}
+		profile := DefaultModelCapabilityConfigForModel(string(selected.Protocol), key)
+		profile.Text.References.MaxImages = 1
+		selected.CapabilityConfigJSON = mustEncodeModelCapabilityConfig(t, profile)
+		if err := svc.repo.SaveChannelModel(&selected); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for key, value := range map[string]string{
+		ecommerceAgentSettingKey:         `{"channelModelId":"primary","channelId":"help-write-channel","modelKey":"primary"}`,
+		ecommerceOrchestrationSettingKey: `{"version":1,"director":{"model":{"channelModelId":"primary"},"fallback":{"channelModelId":"fallback"}}}`,
+	} {
+		if err := svc.repo.SaveSystemSetting(&model.SystemSetting{Key: key, ValueJSON: value}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := svc.HelpWriteEcommerceAgent(context.Background(), "owner", "为蓝色耳机生成桌面商品展示图", "taobao", "zh-CN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if primaryCalls.Load() != 1 || fallbackCalls.Load() != 1 || result["status"] != "normal" || result["optimized"] == "" {
+		t.Fatalf("incomplete primary did not trigger backup: primary=%d fallback=%d result=%#v", primaryCalls.Load(), fallbackCalls.Load(), result)
+	}
+}
+
+func TestEcommerceHelpWriteKeepsVagueAndViolationResponses(t *testing.T) {
+	for _, status := range []string{"vague", "violation"} {
+		result := map[string]any{"status": status, "optimized": "", "reason": "需要补充或调整需求"}
+		if err := validateEcommerceHelpWriteResult(&result); err != nil {
+			t.Fatalf("valid %s response was rejected: %v", status, err)
+		}
+	}
+}
+
+func TestEcommerceCopyRejectsIncompletePrimaryBeforeFallback(t *testing.T) {
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		content := `{}`
+		if calls.Add(1) == 2 {
+			content = `{"oneLinePitch":"随身携带的耳机","title":"蓝色耳机","sellingPoints":[{"title":"外观细节","desc":"展示蓝色外壳与可见按键"}]}`
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": content}}}})
+	}))
+	defer upstream.Close()
+	svc := &Service{}
+	svc.protocolRegistry()
+	primary := providerConfig{BaseURL: upstream.URL, APIKey: "fixture-key", Model: "primary", InterfaceType: "chat-completion"}
+	fallback := primary
+	fallback.Model = "fallback"
+	cfg := ecommerceProviderConfig{TextProvider: &primary, TextTimeout: time.Second, TextFallbacks: []ecommerceTextFallback{{Provider: fallback}}}
+	var result map[string]any
+	if err := svc.ecommerceChatJSON(context.Background(), cfg, "copy-test", ecommerceagent.SystemCopy, "商品文案", nil, &result, validateEcommerceCopyResult); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 || result["title"] != "蓝色耳机" {
+		t.Fatalf("incomplete copy was accepted: calls=%d result=%#v", calls.Load(), result)
 	}
 }
 

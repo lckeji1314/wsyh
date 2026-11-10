@@ -68,6 +68,8 @@ type RouteAttempt struct {
 	TaskID                 string     `json:"taskId" gorm:"size:36;index;uniqueIndex:idx_route_attempt_run_number,priority:1"`
 	RouteRun               int        `json:"routeRun" gorm:"index;uniqueIndex:idx_route_attempt_run_number,priority:2"`
 	AttemptNumber          int        `json:"attemptNumber" gorm:"uniqueIndex:idx_route_attempt_run_number,priority:3"`
+	BatchKey               string     `json:"batchKey,omitempty" gorm:"size:80"`
+	ExecutionJSON          string     `json:"-" gorm:"type:text"`
 	LogicalModelID         string     `json:"logicalModelId" gorm:"size:36;index"`
 	LogicalModelRevisionID string     `json:"logicalModelRevisionId" gorm:"size:36;index"`
 	RouteID                string     `json:"routeId" gorm:"size:36;index"`

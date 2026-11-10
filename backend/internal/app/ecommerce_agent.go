@@ -155,7 +155,14 @@ func (s *Service) AnalyzeEcommerceAgent(ctx context.Context, userID string, req 
 			images = append(images, uri)
 		}
 		prompt := ecommerceagent.BuildVisionPrompt(req)
-		if err := s.ecommerceChatJSON(ctx, cfg, "analyze", ecommerceagent.SystemVision, prompt, images, &brief); err != nil {
+		validateBrief := func(value any) error {
+			parsed, ok := value.(*ecommerceagent.Brief)
+			if !ok || strings.TrimSpace(parsed.Category) == "" {
+				return errors.New("视觉理解未返回商品品类")
+			}
+			return nil
+		}
+		if err := s.ecommerceChatJSON(ctx, cfg, "analyze", ecommerceagent.SystemVision, prompt, images, &brief, validateBrief); err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
@@ -175,22 +182,28 @@ func (s *Service) AnalyzeEcommerceAgent(ctx context.Context, userID string, req 
 	if cfg.Mode == "live" {
 		var proposed []ecommerceagent.Recommendation
 		prompt := ecommerceagent.BuildRecommendPrompt(brief, p, req.Language, styles)
-		if err := s.ecommerceChatJSON(ctx, cfg, "recommend", ecommerceagent.SystemRecommend, prompt, nil, &proposed); err == nil && len(proposed) >= 4 && len(proposed) <= 6 {
-			valid := true
+		validateRecommendations := func(value any) error {
+			parsed, ok := value.(*[]ecommerceagent.Recommendation)
+			if !ok || len(*parsed) < 4 || len(*parsed) > 6 {
+				return errors.New("创意方向数量不符合要求")
+			}
+			for i := range *parsed {
+				r := (*parsed)[i]
+				if r.Label == "" || r.Style == "" || r.Why == "" || !safeRecommendationPrompt(r.PreviewPrompt) || r.AspectRatio == "" {
+					return errors.New("创意方向内容不完整")
+				}
+			}
+			return nil
+		}
+		if err := s.ecommerceChatJSON(ctx, cfg, "recommend", ecommerceagent.SystemRecommend, prompt, nil, &proposed, validateRecommendations); err == nil {
 			for i := range proposed {
 				r := &proposed[i]
 				r.ID = fmt.Sprintf("r%d", i+1)
-				if r.Label == "" || r.Style == "" || r.Why == "" || !safeRecommendationPrompt(r.PreviewPrompt) || r.AspectRatio == "" {
-					valid = false
-					break
-				}
 				if r.Pages < 1 || r.Pages > 15 {
 					r.Pages = 1
 				}
 			}
-			if valid {
-				recs = proposed
-			}
+			recs = proposed
 		}
 	}
 	result := &ecommerceagent.Analysis{Brief: brief, Recommendations: recs, StyleLibrary: styles}
@@ -247,11 +260,57 @@ func (s *Service) HelpWriteEcommerceAgent(ctx context.Context, userID, text, pla
 		return map[string]any{"status": "normal", "optimized": text + "；请以真实商品图为准，指定场景、光线和构图，不添加未经确认的参数。", "reason": "补充画面与真实性约束", "alternatives": []map[string]string{{"label": "白底商品", "text": text + "，纯白背景，完整商品"}, {"label": "真实场景", "text": text + "，自然光下的真实使用环境"}}}, nil
 	}
 	var result map[string]any
-	err = s.ecommerceChatJSON(ctx, cfg, "help-write", ecommerceagent.SystemHelpWrite, fmt.Sprintf("【卖家原话】%s\n【平台】%s\n【语言】%s", text, platform, language), nil, &result)
+	err = s.ecommerceChatJSON(ctx, cfg, "help-write", ecommerceagent.SystemHelpWrite, fmt.Sprintf("【卖家原话】%s\n【平台】%s\n【语言】%s", text, platform, language), nil, &result, validateEcommerceHelpWriteResult)
 	if err != nil {
 		return nil, ecommerceErr("UPSTREAM_ERROR", "提示词优化失败")
 	}
 	return result, nil
+}
+
+func validateEcommerceHelpWriteResult(value any) error {
+	result, ok := value.(*map[string]any)
+	if !ok || result == nil || strings.TrimSpace(stringValue((*result)["reason"])) == "" {
+		return errors.New("提示词优化结果缺少说明")
+	}
+	switch stringValue((*result)["status"]) {
+	case "vague", "violation":
+		return nil
+	case "normal":
+		if strings.TrimSpace(stringValue((*result)["optimized"])) == "" {
+			return errors.New("提示词优化未返回可用提示词")
+		}
+	default:
+		return errors.New("提示词优化结果状态无效")
+	}
+	alternatives, ok := (*result)["alternatives"].([]any)
+	if !ok || len(alternatives) < 2 || len(alternatives) > 3 {
+		return errors.New("提示词优化未返回完整备选方向")
+	}
+	for _, alternative := range alternatives {
+		item, ok := alternative.(map[string]any)
+		if !ok || strings.TrimSpace(stringValue(item["label"])) == "" || strings.TrimSpace(stringValue(item["text"])) == "" {
+			return errors.New("提示词优化备选方向缺少名称或提示词")
+		}
+	}
+	return nil
+}
+
+func validateEcommerceCopyResult(value any) error {
+	result, ok := value.(*map[string]any)
+	if !ok || result == nil || strings.TrimSpace(stringValue((*result)["oneLinePitch"])) == "" || strings.TrimSpace(stringValue((*result)["title"])) == "" {
+		return errors.New("商品文案缺少价值主张或标题")
+	}
+	points, ok := (*result)["sellingPoints"].([]any)
+	if !ok || len(points) == 0 {
+		return errors.New("商品文案未返回卖点")
+	}
+	for _, point := range points {
+		item, ok := point.(map[string]any)
+		if !ok || strings.TrimSpace(stringValue(item["title"])) == "" || strings.TrimSpace(stringValue(item["desc"])) == "" {
+			return errors.New("商品文案卖点缺少标题或说明")
+		}
+	}
+	return nil
 }
 
 func (s *Service) ecommerceAgentOrder(userID, runID, key string, req ecommerceagent.Request, cfg ecommerceProviderConfig, count int) (*model.BillingOrder, int64, error) {
@@ -545,7 +604,7 @@ func (s *Service) GenerateEcommerceAgent(ctx context.Context, userID string, req
 	if cfg.Mode == "live" {
 		var proposedCopy map[string]any
 		copyPrompt := ecommerceagent.BuildCopyPrompt(analysis.Brief, p, req.Language, req.UserSellingPoints)
-		if e := s.ecommerceChatJSON(workCtx, cfg, runID, ecommerceagent.SystemCopy, copyPrompt, nil, &proposedCopy); e == nil {
+		if e := s.ecommerceChatJSON(workCtx, cfg, runID, ecommerceagent.SystemCopy, copyPrompt, nil, &proposedCopy, validateEcommerceCopyResult); e == nil {
 			// Keep the model's proposed copy outside the published canvas until a
 			// seller verifies claims. The canvas only receives neutral headlines.
 			copyResult["proposedDraft"] = proposedCopy
@@ -553,7 +612,14 @@ func (s *Service) GenerateEcommerceAgent(ctx context.Context, userID string, req
 		}
 		var proposed []ecommerceagent.Page
 		planPrompt := ecommerceagent.BuildPlannerPrompt(copyResult, pages, p, req.Language, analysis.Brief)
-		if e := s.ecommerceChatJSON(workCtx, cfg, runID, ecommerceagent.SystemPlanner, planPrompt, nil, &proposed); e == nil && len(proposed) == len(pages) {
+		validatePages := func(value any) error {
+			parsed, ok := value.(*[]ecommerceagent.Page)
+			if !ok || len(*parsed) != len(pages) {
+				return errors.New("分镜页数不符合要求")
+			}
+			return nil
+		}
+		if e := s.ecommerceChatJSON(workCtx, cfg, runID, ecommerceagent.SystemPlanner, planPrompt, nil, &proposed, validatePages); e == nil {
 			for i := range pages {
 				candidate := proposed[i].ImagePrompt
 				if safeEcommerceImagePrompt(candidate, req) {

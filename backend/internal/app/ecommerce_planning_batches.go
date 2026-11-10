@@ -97,10 +97,15 @@ func ecommercePlanningBatchPrompt(prompt string, outline []string, span [2]int) 
 	return b.String()
 }
 
-// runEcommercePlanningBatches runs the page ranges in parallel and merges them
-// into one plan with the same JSON contract as a single call. A failed batch
-// is retried once; the task fails only if a batch still cannot be parsed.
-func runEcommercePlanningBatches(ctx context.Context, input canvasGenerationInput, draft EcommerceDraft) (map[string]interface{}, error) {
+// ecommercePlanningRunner owns model attempts for a single batch.
+type ecommercePlanningRunner func(context.Context, canvasGenerationInput, string, func(map[string]any) error) (map[string]any, error)
+
+// Successful batches are kept while only a failed batch tries its backup.
+func runEcommercePlanningBatches(ctx context.Context, input canvasGenerationInput, draft EcommerceDraft, runners ...ecommercePlanningRunner) (map[string]interface{}, error) {
+	var runner ecommercePlanningRunner
+	if len(runners) > 0 {
+		runner = runners[0]
+	}
 	ranges := ecommercePlanningBatchRanges(draft.Count)
 	// All batches share the run's drawn outline, so their pages fit together.
 	outline := ecommerceDetailOutline(input.Metadata, draft.Count)
@@ -117,6 +122,28 @@ func runEcommercePlanningBatches(ctx context.Context, input canvasGenerationInpu
 			// Parallel batches cannot share one live text draft.
 			batch.StreamText, batch.OnTextDelta, batch.OnReasoningDelta = false, nil, nil
 			want := span[1] - span[0] + 1
+			var plan model.EcommercePlan
+			validate := func(result map[string]any) error {
+				plan = model.EcommercePlan{}
+				if err := ecommerceParseJSON(stringValue(result["text"]), &plan); err != nil {
+					return ecommerceInvalidResult(err)
+				}
+				if len(plan.Images) == draft.Count && want != draft.Count {
+					plan.Images = plan.Images[span[0]-1 : span[1]]
+				}
+				if len(plan.Images) != want {
+					return ecommerceInvalidResult(fmt.Errorf("第 %d–%d 张只返回了 %d 张", span[0], span[1], len(plan.Images)))
+				}
+				return nil
+			}
+			if runner != nil {
+				_, errs[index] = runner(ctx, batch, fmt.Sprintf("pages-%d-%d", span[0], span[1]), validate)
+				if errs[index] == nil {
+					plans[index] = plan
+				}
+				return
+			}
+			// Tasks predating managed candidates retain their existing retry count.
 			for attempt := 0; attempt < 2; attempt++ {
 				if ctx.Err() != nil {
 					errs[index] = ctx.Err()
@@ -124,22 +151,13 @@ func runEcommercePlanningBatches(ctx context.Context, input canvasGenerationInpu
 				}
 				result, err := runTextTask(ctx, batch)
 				if err == nil {
-					var plan model.EcommercePlan
-					err = ecommerceParseJSON(stringValue(result["text"]), &plan)
-					if err == nil && len(plan.Images) == draft.Count && want != draft.Count {
-						// The model wrote the whole set; keep only this batch's pages.
-						plan.Images = plan.Images[span[0]-1 : span[1]]
-					}
-					if err == nil && len(plan.Images) != want {
-						err = fmt.Errorf("第 %d–%d 张只返回了 %d 张", span[0], span[1], len(plan.Images))
-					}
-					if err == nil {
-						plans[index], errs[index] = plan, nil
-						return
-					}
+					err = validate(result)
+				}
+				if err == nil {
+					plans[index], errs[index] = plan, nil
+					return
 				}
 				errs[index] = err
-				slog.Warn("ecommerce planning batch failed", "batch", index+1, "attempt", attempt+1, "error", err)
 			}
 		}()
 	}
@@ -149,7 +167,7 @@ func runEcommercePlanningBatches(ctx context.Context, input canvasGenerationInpu
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return nil, err
 			}
-			return nil, BadAuthRequest(fmt.Sprintf("第 %d–%d 张的策划未完成：%v，请重新策划", ranges[index][0], ranges[index][1], err))
+			return nil, fmt.Errorf("第 %d–%d 张的策划未完成：%w", ranges[index][0], ranges[index][1], err)
 		}
 	}
 	merged := plans[0]

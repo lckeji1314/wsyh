@@ -76,6 +76,7 @@ func (e providerStatePendingError) Unwrap() error { return e.Cause }
 type providerAnalyticsKey struct{}
 
 type providerAnalyticsContext struct {
+	EcommerceAttempt  *ecommerceAttemptObservation
 	Service           *Service
 	Billing           taskBillingLifecycle
 	UserID            string
@@ -121,6 +122,23 @@ func withProviderAnalytics(ctx context.Context, service *Service, task model.Tas
 			if ch, err := service.repo.SystemChannel(metadata.ChannelID); err == nil {
 				metadata.ProxyURL = ch.ProxyURL
 			}
+		}
+	}
+	return context.WithValue(ctx, providerAnalyticsKey{}, metadata)
+}
+
+// withProviderAnalyticsConfig points the request metadata at a fallback route,
+// so API-call logs record the model and channel that actually ran.
+func withProviderAnalyticsConfig(ctx context.Context, config providerConfig) context.Context {
+	metadata, ok := ctx.Value(providerAnalyticsKey{}).(providerAnalyticsContext)
+	if !ok {
+		return ctx
+	}
+	metadata.ChannelID = firstNonEmpty(config.ChannelID, systemChannelIDFromBaseURL(config.BaseURL))
+	metadata.Model = firstNonEmpty(config.ChannelModelKey, config.Model, metadata.Model)
+	if metadata.ChannelID != "" && metadata.Service != nil {
+		if channel, err := metadata.Service.repo.SystemChannel(metadata.ChannelID); err == nil {
+			metadata.ProxyURL = channel.ProxyURL
 		}
 	}
 	return context.WithValue(ctx, providerAnalyticsKey{}, metadata)

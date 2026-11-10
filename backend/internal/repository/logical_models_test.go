@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -49,6 +50,76 @@ func TestSwitchTaskLogicalRouteUpdatesCostWithoutChangingUnifiedSales(t *testing
 	}
 	if saved.BillingCostSnapshot != (model.BillingCostSnapshot{}) || saved.AmountMicrocredits != 900_000 {
 		t.Fatalf("stale cost after route switch: %#v", saved)
+	}
+}
+
+func TestEcommerceTextAttemptFencesLeaseAndPreservesBilling(t *testing.T) {
+	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"}, &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Task{}, &model.BillingOrder{}, &model.RouteAttempt{}); err != nil {
+		t.Fatal(err)
+	}
+	expires := time.Now().Add(time.Minute)
+	task := model.Task{ID: "ecommerce-task", UserID: "user", Status: model.TaskStatusRunning, RouteRun: 1, LeaseOwner: "worker", LeaseExpiresAt: &expires, Model: "primary", ChannelModelID: "primary-model", BillingOrderID: "ecommerce-order"}
+	order := model.BillingOrder{ID: task.BillingOrderID, TaskID: task.ID, UserID: task.UserID, Status: model.BillingStatusRunning, ChannelID: "primary-channel", Model: task.Model,
+		AmountMicrocredits: 900_000, ReservedAmountMicrocredits: 900_000, UnitPriceMicrocredits: 900_000, ChargeLimitSet: true, ChargeLimitMicrocredits: 900_000}
+	for _, value := range []any{&task, &order} {
+		if err := db.Create(value).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := New(db)
+	attempt := model.RouteAttempt{ID: "backup-attempt", TaskID: task.ID, RouteRun: task.RouteRun, AttemptNumber: 1, BatchKey: "single", ChannelID: "backup-channel", ChannelModelID: "backup-model", Status: "dispatching", DispatchState: "submission_unknown"}
+	stale := task
+	stale.LeaseOwner = "stale-worker"
+	if err := repo.StartEcommerceTextAttempt(&stale, &attempt); !errors.Is(err, ErrTaskStateConflict) {
+		t.Fatalf("stale worker created attempt: %v", err)
+	}
+	if err := repo.StartEcommerceTextAttempt(&task, &attempt); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	attempt.CompletedAt, attempt.Status, attempt.DispatchState = &now, "succeeded", "accepted"
+	receipts := []model.TextAttemptCost{{AttemptID: attempt.ID, BatchKey: attempt.BatchKey, ChannelID: attempt.ChannelID, ChannelModelID: attempt.ChannelModelID, Model: "backup", Status: "succeeded", Submitted: true, Requests: 1, BillingMode: "fixed_request", CostPricing: model.CreditCostPricing{Configured: true, UnitPriceMicrocredits: 321_000}}}
+	encoded, err := json.Marshal(receipts[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt.ExecutionJSON = string(encoded)
+	if err := repo.FinishEcommerceTextAttempt(&stale, &attempt); !errors.Is(err, ErrTaskStateConflict) {
+		t.Fatalf("stale worker finished attempt: %v", err)
+	}
+	if err := repo.FinishEcommerceTextAttempt(&task, &attempt); err != nil {
+		t.Fatal(err)
+	}
+	task.Model, task.ChannelModelID = "backup", "backup-model"
+	if err := repo.CompleteEcommerceTextExecution(&stale, receipts, "{}"); !errors.Is(err, ErrTaskStateConflict) {
+		t.Fatalf("stale worker changed billing: %v", err)
+	}
+	if err := repo.CompleteEcommerceTextExecution(&task, receipts, `{"config":{"model":"backup"}}`); err != nil {
+		t.Fatal(err)
+	}
+	var saved model.BillingOrder
+	if err := db.First(&saved, "id = ?", order.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if saved.ChannelID != "backup-channel" || saved.ChannelModelID != "backup-model" || saved.Model != "backup" || saved.CostAttemptsJSON == "" || saved.AmountMicrocredits != order.AmountMicrocredits || saved.ReservedAmountMicrocredits != order.ReservedAmountMicrocredits || saved.UnitPriceMicrocredits != order.UnitPriceMicrocredits || saved.ChargeLimitMicrocredits != order.ChargeLimitMicrocredits || !saved.ChargeLimitSet {
+		t.Fatalf("execution altered sales or lost supplier: %+v", saved)
+	}
+	task.Model, task.ChannelModelID, task.RouteID, task.LogicalModelID = "mixed", "", "", ""
+	if err := repo.CompleteEcommerceTextExecution(&task, receipts, "{}"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&saved, "id = ?", order.ID).Error; err != nil || saved.ChannelID != "" || saved.Model != "mixed" {
+		t.Fatalf("mixed execution attributed to one supplier: %+v, %v", saved, err)
+	}
+	if err := db.Model(&model.Task{}).Where("id = ?", task.ID).Update("lease_expires_at", time.Now().Add(-time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.CompleteEcommerceTextExecution(&task, receipts, "{}"); !errors.Is(err, ErrTaskStateConflict) {
+		t.Fatalf("expired lease changed billing: %v", err)
 	}
 }
 

@@ -141,3 +141,47 @@ func TestCreditCostRejectsInvalidPrices(t *testing.T) {
 		t.Fatal("accepted video input cost")
 	}
 }
+
+func TestBillingCreditCostAggregatesEcommerceAttempts(t *testing.T) {
+	receipts := []model.TextAttemptCost{
+		{AttemptID: "rejected", Submitted: true, NoCharge: true},
+		{AttemptID: "primary-batch", Submitted: true, Status: "failed", ChargeKnown: true, Requests: 2, BillingMode: "fixed_request", CostPricing: model.CreditCostPricing{Configured: true, UnitPriceMicrocredits: 100_000}},
+		{AttemptID: "backup-batch", Submitted: true, Status: "succeeded", Requests: 1, BillingMode: "token", UsageKnown: true, InputTokens: 1_000_000, OutputTokens: 100_000, CachedTokens: 200_000, CacheWriteTokens: 100_000,
+			CostPricing: model.CreditCostPricing{Configured: true, InputTokenPriceMicrocredits: 1_000_000, OutputTokenPriceMicrocredits: 2_000_000, CachedTokenPriceMicrocredits: 100_000, CacheWriteTokenPriceMicrocredits: 500_000}},
+	}
+	encoded, err := json.Marshal(receipts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	order := model.BillingOrder{Status: model.BillingStatusSettled, ChargeLimitSet: true, ChargeLimitMicrocredits: 1,
+		BillingCostSnapshot: model.BillingCostSnapshot{CostAttemptsJSON: string(encoded), CostPricing: model.CreditCostPricing{Configured: true, UnitPriceMicrocredits: 99}}}
+	cost, err := billingCreditCost(order)
+	if err != nil || cost == nil || *cost != 1_170_000 {
+		t.Fatalf("attempt cost = %v, err=%v", cost, err)
+	}
+	for _, value := range []any{order, model.RouteAttempt{ExecutionJSON: string(encoded)}} {
+		public, err := json.Marshal(value)
+		if err != nil || strings.Contains(string(public), "costPricing") || strings.Contains(string(public), "primary-batch") {
+			t.Fatalf("supplier receipt leaked: %s, err=%v", public, err)
+		}
+	}
+}
+
+func TestBillingCreditCostKeepsUnknownEcommerceAttemptsUnknown(t *testing.T) {
+	for _, receipt := range []model.TextAttemptCost{
+		{AttemptID: "timeout", Submitted: true, Requests: 1, Status: "failed", BillingMode: "fixed_request", CostPricing: model.CreditCostPricing{Configured: true, UnitPriceMicrocredits: 100}},
+		{AttemptID: "missing-usage", Submitted: true, Requests: 1, Status: "succeeded", BillingMode: "token", CostPricing: model.CreditCostPricing{Configured: true, InputTokenPriceMicrocredits: 100}},
+		{AttemptID: "missing-price", Submitted: true, Requests: 1, Status: "succeeded", BillingMode: "fixed_request"},
+	} {
+		t.Run(receipt.AttemptID, func(t *testing.T) {
+			encoded, err := json.Marshal([]model.TextAttemptCost{receipt})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cost, err := billingCreditCost(model.BillingOrder{Status: model.BillingStatusSettled, BillingCostSnapshot: model.BillingCostSnapshot{CostAttemptsJSON: string(encoded)}})
+			if err != nil || cost != nil {
+				t.Fatalf("unknown supplier cost became %v, err=%v", cost, err)
+			}
+		})
+	}
+}
