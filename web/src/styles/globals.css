@@ -23611,9 +23611,9 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 /* 自定义 Logo：中性浅底 + 细线承托任意配色。内置字形：墨色实底反白，明暗主题自动反相。
    后台关闭「Logo 外框」时，BrandLogoFrame 的行内样式清掉底色与圆角，这里不能用 !important 压过它。 */
 .app-user-workspace .app-workspace-brand-mark {
-    width: 30px;
-    height: 30px;
-    flex: 0 0 30px;
+    width: 35px;
+    height: 35px;
+    flex: 0 0 35px;
     border-radius: 8px;
     border: 1px solid var(--user-border);
     background: var(--user-surface);
