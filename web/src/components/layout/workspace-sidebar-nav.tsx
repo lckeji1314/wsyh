@@ -22,7 +22,6 @@ import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { WorkspaceAccountCard } from "./workspace-account-card";
 import { WorkspaceSidebarCheckin } from "./workspace-sidebar-checkin";
 import { WorkspaceSidebarStorageMeter } from "./workspace-sidebar-storage-meter";
-import { openWorkspaceWallet } from "@/lib/workspace-wallet";
 
 export type WorkspaceNavItem = {
     id: string;
@@ -103,15 +102,7 @@ function WorkspaceSidebarProfile({ collapsed, user, onExpand, onCollapse }: { co
         );
     }
 
-    const content = (
-        <WorkspaceAccountCard
-            onNavigate={() => setMenuOpen(false)}
-            onWallet={() => {
-                setMenuOpen(false);
-                openWorkspaceWallet();
-            }}
-        />
-    );
+    const content = <WorkspaceAccountCard onNavigate={() => setMenuOpen(false)} />;
 
     return (
         <div className={cn("app-workspace-sidebar-account", collapsed && "is-collapsed")}>
