@@ -34,21 +34,14 @@ describe("workspace sidebar checkin card", () => {
         expect(rule).toContain("padding: 0;");
         expect(rule).toContain("box-shadow: none;");
     });
-    test("sits above account storage and uses the claim card colors without a light-blue stage", () => {
-        const sidebar = readFileSync(resolve(import.meta.dir, "../src/components/layout/workspace-sidebar-nav.tsx"), "utf8");
+    test("uses the claim card colors without a light-blue stage", () => {
         const card = readFileSync(resolve(import.meta.dir, "../src/components/layout/workspace-sidebar-checkin.tsx"), "utf8");
         const css = readFileSync(resolve(import.meta.dir, "../src/styles/globals.css"), "utf8");
-        const checkinIndex = sidebar.indexOf("<WorkspaceSidebarCheckin collapsed={collapsed} />");
-        const storageIndex = sidebar.indexOf("<WorkspaceSidebarStorageMeter collapsed={collapsed} />");
-        const start = css.indexOf(".app-user-workspace .app-workspace-sidebar-checkin {");
-        const end = css.indexOf(".app-user-workspace .app-workspace-sidebar-storage {", start);
-        const block = css.slice(start, end);
+        const block = css.match(/[^{}]*\.app-workspace-sidebar-checkin[^{}]*\{[^}]*\}/g)?.join("\n") || "";
 
-        expect(checkinIndex).toBeGreaterThan(-1);
-        expect(storageIndex).toBeGreaterThan(checkinIndex);
         expect(card).toContain('t("account.layout.checkin.claim")');
         expect(accountZh.layout.checkin.claim).toBe("立即领取");
-        expect(card).toContain('{t("account.layout.checkin.offerBefore")}\n                    <em>{amount}</em>\n                    {t("account.layout.checkin.offerAfter")}');
+        expect(card).toMatch(/\{t\("account\.layout\.checkin\.offerBefore"\)\}\s*<em>\{amount\}<\/em>\s*\{t\("account\.layout\.checkin\.offerAfter"\)\}/);
         expect(accountZh.layout.checkin).toMatchObject({ offerBefore: "今日", offerAfter: "积分" });
         expect(card).toContain("checkinCredits()");
         expect(block).toContain("background: #fff;");

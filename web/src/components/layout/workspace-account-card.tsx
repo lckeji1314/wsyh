@@ -11,7 +11,7 @@ import { UserAvatar } from "./user-avatar";
 import { UserGroupAvatarRing, UserGroupBadge } from "./user-group-badge";
 import "./workspace-account-card.css";
 
-/** 顶部和侧栏共用账户操作与存储用量。 */
+/** 顶部账户菜单的账户操作与存储用量。 */
 export function WorkspaceAccountCard({ onNavigate }: { onNavigate: () => void }) {
     const user = useUserStore((state) => state.user);
     const referralAvailable = useUserStore((state) => state.referralAvailable);
@@ -38,39 +38,41 @@ export function WorkspaceAccountCard({ onNavigate }: { onNavigate: () => void })
                 <em>{user.role === "admin" ? t("shell.account.admin") : t("shell.account.creator")}</em>
             </header>
             <div className="workspace-account-card-storage" aria-busy={query.isPending}>
-                <span className="workspace-account-card-storage-label">
-                    <HardDrive aria-hidden="true" />
-                    {t("account.wallet.storage")}
-                </span>
-                {query.data ? (
-                    <>
-                        <strong className="workspace-account-card-storage-value">
-                            <span>{meter.usedLabel}</span> / <span>{meter.totalLabel}</span>
-                        </strong>
-                        <span
-                            className="workspace-account-card-storage-track"
-                            data-tone={meter.state !== "ok" ? "critical" : meter.tone}
-                            role="progressbar"
-                            aria-label={t("account.layout.storage.progress")}
-                            aria-valuemin={0}
-                            aria-valuemax={100}
-                            aria-valuenow={meter.percent}
-                            aria-valuetext={t("library.assets.storage.valueText", { used: meter.usedLabel, total: meter.totalLabel })}
-                        >
-                            <span style={progressFillStyle(meter.percent)} />
+                <Link to="/assets" onClick={onNavigate} className="workspace-account-card-storage-link">
+                    <span className="workspace-account-card-storage-label">
+                        <HardDrive aria-hidden="true" />
+                        {t("account.wallet.storage")}
+                    </span>
+                    {query.data ? (
+                        <>
+                            <strong className="workspace-account-card-storage-value">
+                                <span>{meter.usedLabel}</span> / <span>{meter.totalLabel}</span>
+                            </strong>
+                            <span
+                                className="workspace-account-card-storage-track"
+                                data-tone={meter.state !== "ok" ? "critical" : meter.tone}
+                                role="progressbar"
+                                aria-label={t("account.layout.storage.progress")}
+                                aria-valuemin={0}
+                                aria-valuemax={100}
+                                aria-valuenow={meter.percent}
+                                aria-valuetext={t("library.assets.storage.valueText", { used: meter.usedLabel, total: meter.totalLabel })}
+                            >
+                                <span style={progressFillStyle(meter.percent)} />
+                            </span>
+                            {status ? <span className="workspace-account-card-storage-status">{status}</span> : null}
+                        </>
+                    ) : (
+                        <span className="workspace-account-card-storage-status" role="status">
+                            {query.isError ? t("account.layout.storage.unavailable") : t("account.layout.storage.counting")}
                         </span>
-                        {status ? <span className="workspace-account-card-storage-status">{status}</span> : null}
-                    </>
-                ) : (
-                    <div className="workspace-account-card-storage-status" role="status">
-                        <span>{query.isError ? t("account.layout.storage.unavailable") : t("account.layout.storage.counting")}</span>
-                        {query.isError ? (
-                            <Button size="small" loading={query.isFetching} onClick={() => void query.refetch()}>
-                                {t("common.retry")}
-                            </Button>
-                        ) : null}
-                    </div>
-                )}
+                    )}
+                </Link>
+                {query.isError && !query.data ? (
+                    <Button className="workspace-account-card-storage-retry" size="small" loading={query.isFetching} onClick={() => void query.refetch()}>
+                        {t("common.retry")}
+                    </Button>
+                ) : null}
             </div>
             <nav className="workspace-account-card-actions" aria-label={t("shell.account.actions")}>
                 <Link to="/settings?section=profile" onClick={onNavigate}>

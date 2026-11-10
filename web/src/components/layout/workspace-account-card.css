@@ -67,11 +67,28 @@
 }
 .workspace-account-card-storage {
     display: grid;
-    gap: var(--space-2);
-    padding: var(--space-4);
     margin-bottom: var(--space-3);
     border-radius: var(--user-radius-card);
     background: var(--user-surface-muted);
+}
+.workspace-account-card-storage-link {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-4);
+    border-radius: inherit;
+    color: inherit;
+}
+.workspace-account-card-storage-link:hover {
+    background: var(--user-surface-hover);
+    color: inherit;
+}
+.workspace-account-card-storage-link:focus-visible {
+    outline: 2px solid var(--control-focus-ring);
+    outline-offset: 2px;
+}
+.workspace-account-card-storage-retry {
+    justify-self: start;
+    margin: 0 var(--space-4) var(--space-4);
 }
 .workspace-account-card-storage-label {
     display: flex;
