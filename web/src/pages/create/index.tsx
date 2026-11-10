@@ -176,6 +176,7 @@ export default function CreatePage() {
     const attachmentsRef = useRef(attachments);
     const [draftReferences, setDraftReferences] = useState<CreationReference[]>([]);
     const [addedSkills, setAddedSkills] = useState<Skill[]>([]);
+    const [skillLoadStatus, setSkillLoadStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
     const addedSkillsRequestedRef = useRef(false);
     const [ratio, setRatio] = useState("16:9");
     const [seconds, setSeconds] = useState("6");
@@ -427,14 +428,29 @@ export default function CreatePage() {
         [],
     );
 
+    useEffect(() => {
+        addedSkillsRequestedRef.current = false;
+        setAddedSkills([]);
+        setSkillLoadStatus("idle");
+    }, [userId]);
+
     const loadAddedSkills = useCallback(() => {
         if (addedSkillsRequestedRef.current) return;
         addedSkillsRequestedRef.current = true;
+        setSkillLoadStatus("loading");
         void import("@/services/api/skills")
             .then(({ listAddedSkills }) => listAddedSkills())
-            .then(({ skills }) => setAddedSkills(skills))
-            .catch(() => setAddedSkills([]));
-    }, []);
+            .then(({ skills }) => {
+                if ((useUserStore.getState().user?.id || null) !== userId) return;
+                setAddedSkills(skills);
+                setSkillLoadStatus("ready");
+            })
+            .catch(() => {
+                if ((useUserStore.getState().user?.id || null) !== userId) return;
+                addedSkillsRequestedRef.current = false;
+                setSkillLoadStatus("error");
+            });
+    }, [userId]);
 
     useEffect(() => {
         if (isEmpty || !followLatestMessageRef.current) return;
@@ -1467,6 +1483,7 @@ export default function CreatePage() {
         promptOptimizerProvider,
         composerFocusRef,
         onPromptFocus: loadAddedSkills,
+        skillLoadStatus,
         onSubmit: () => void submit(),
     };
 

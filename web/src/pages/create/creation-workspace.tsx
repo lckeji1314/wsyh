@@ -4,17 +4,40 @@ import { imageResolutionUsesQuality, imageSizePresets } from "@/lib/image-size-p
 import { createPortal } from "react-dom";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { Button, Popover } from "antd";
+import { Link } from "react-router";
 import { useWorkspaceTopBarMount } from "@/components/layout/workspace-top-bar-extension";
 import { Tooltip } from "@/components/ui/base/tooltip";
 import { Reorder, LayoutGroup, motion, useReducedMotion } from "motion/react";
 import type { Transition } from "motion/react";
 import { type ThinkingLevel, type ThinkingRequest } from "@/lib/text-thinking";
 import { ThinkingLevelSlider } from "@/components/thinking-level-slider";
-import { ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Clock3, Film, Image as ImageIcon, LoaderCircle, Maximize2, MessageSquareText, Minimize2, Plus, SlidersHorizontal, Trash2, Waves, X, Orbit, PenLine } from "lucide-react";
+import {
+    ArrowUp,
+    AtSign,
+    Blocks,
+    ChevronDown,
+    ChevronLeft,
+    ChevronRight,
+    Clapperboard,
+    Clock3,
+    Film,
+    Image as ImageIcon,
+    LoaderCircle,
+    Maximize2,
+    MessageSquareText,
+    Minimize2,
+    Plus,
+    SlidersHorizontal,
+    Trash2,
+    Waves,
+    X,
+    Orbit,
+    PenLine,
+} from "lucide-react";
 
 import { WorkingGlow } from "@/components/ai/working-indicator";
 import { formatVideoResolutionLabel as videoResolutionLabel } from "@/lib/video-generation-options";
-import { CanvasResourceMentionTextarea } from "@/components/canvas/canvas-resource-mention-textarea";
+import { CanvasResourceMentionTextarea, type CanvasResourceMentionTextareaActions } from "@/components/canvas/canvas-resource-mention-textarea";
 import { VoiceRecordingButton } from "@/components/conversation/voice-recording-button";
 import { HoverBorderGradient } from "@/components/ui/aceternity/hover-border-gradient";
 import { SpotlightSurface } from "@/components/ui/aceternity/spotlight-surface";
@@ -189,6 +212,7 @@ type ComposerProps = {
     promptOptimizerProvider: PromptOptimizerProvider | null;
     composerFocusRef: RefObject<HTMLTextAreaElement | null>;
     onPromptFocus: () => void;
+    skillLoadStatus: "idle" | "loading" | "ready" | "error";
     placeholderOverride?: string;
     onSubmit: () => void;
 };
@@ -199,6 +223,8 @@ export function CreationComposer(props: ComposerProps) {
     const [previewUrl, setPreviewUrl] = useState("");
     const [previewType, setPreviewType] = useState<"image" | "video">("image");
     const [promptOptimizerOpen, setPromptOptimizerOpen] = useState(false);
+    const [referenceMenuRequest, setReferenceMenuRequest] = useState<"skill" | "media" | null>(null);
+    const editorActionsRef = useRef<CanvasResourceMentionTextareaActions | null>(null);
     const [referenceFilter, setReferenceFilter] = useState<CreationReferenceFilter>("all");
     const [canDragReferences, setCanDragReferences] = useState(false);
     const [dropTargetReferenceId, setDropTargetReferenceId] = useState<string | null>(null);
@@ -208,6 +234,29 @@ export function CreationComposer(props: ComposerProps) {
     const [trackState, setTrackState] = useState({ canScrollLeft: false, canScrollRight: false, isExpanded: true, isDragging: false });
     const previousAttachmentCountRef = useRef(0);
     const interactionBusy = props.busy || props.referenceReplacementBusy;
+    const skillsLoading = props.skillLoadStatus === "idle" || props.skillLoadStatus === "loading";
+    const hasSkills = props.references.some((reference) => reference.active && reference.kind === "skill");
+    const hasMedia = props.references.some((reference) => reference.active && reference.kind !== "skill");
+    useEffect(() => {
+        if (interactionBusy) {
+            setReferenceMenuRequest(null);
+            return;
+        }
+        if (!referenceMenuRequest) return;
+        if (referenceMenuRequest === "skill" && props.skillLoadStatus !== "ready") return;
+        const frame = requestAnimationFrame(() => {
+            if (editorActionsRef.current?.openMentionMenu({ kind: referenceMenuRequest })) setReferenceMenuRequest(null);
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [referenceMenuRequest, props.skillLoadStatus, props.references, interactionBusy]);
+    const openReferenceMenu = (kind: "skill" | "media") => {
+        if (kind === "skill") props.onPromptFocus();
+        if ((kind === "media" || props.skillLoadStatus === "ready") && editorActionsRef.current?.openMentionMenu({ kind })) {
+            setReferenceMenuRequest(null);
+            return;
+        }
+        setReferenceMenuRequest(kind);
+    };
     const canSubmit = Boolean(props.prompt.trim()) && !interactionBusy;
     const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
     const priceChannel = resolveModelChannel(props.config, props.model);
@@ -370,9 +419,11 @@ export function CreationComposer(props: ComposerProps) {
                 <div className="creation-chat-editor">
                     <CanvasResourceMentionTextarea
                         ref={props.composerFocusRef}
+                        actionsRef={editorActionsRef}
                         value={props.prompt}
                         references={props.references}
                         mentionMenuWidth={400}
+                        mentionMenuLabels={{ connected: "当前参考内容", search: "搜索技能或参考内容" }}
                         sendOnEnter
                         onFocus={props.onPromptFocus}
                         onChange={props.setPrompt}
@@ -558,32 +609,116 @@ export function CreationComposer(props: ComposerProps) {
                         </Tooltip>
                     ) : null}
                 </div>
-                <Button
-                    type="text"
-                    className={`creation-submit ${showCost ? "has-cost" : ""}`}
-                    disabled={interactionBusy || !canSubmit}
-                    style={
-                        {
-                            position: "relative",
-                            color: "var(--user-ink)",
-                        } as CSSProperties
-                    }
-                    onClick={interactionBusy ? undefined : props.onSubmit}
-                    aria-label={actionLabel}
-                    title={!canSubmit && !interactionBusy ? "输入创作想法后即可生成" : actionLabel}
-                >
-                    {showWorkingGlow ? <WorkingGlow active color="var(--creation-text)" radius="var(--button-radius)" /> : null}
-                    {showCost ? (
-                        <span className="creation-submit-cost" title={routeQuote ? modelQuoteDescription(routeQuote) : undefined}>
-                            <CreditSymbol />
-                            <span>{routeQuote?.estimated ? `预估:${formattedCredits}` : formattedCredits}</span>
+                <div className="creation-composer-actions">
+                    <Popover
+                        open={!interactionBusy && referenceMenuRequest === "skill" && (props.skillLoadStatus !== "ready" || !hasSkills)}
+                        onOpenChange={(open) => {
+                            if (!open) setReferenceMenuRequest(null);
+                        }}
+                        trigger="click"
+                        placement="topRight"
+                        content={
+                            <div className="creation-mention-status" role="status">
+                                {skillsLoading ? (
+                                    <p>
+                                        <LoaderCircle className="animate-spin" aria-hidden />
+                                        正在加载我的技能…
+                                    </p>
+                                ) : props.skillLoadStatus === "error" ? (
+                                    <>
+                                        <p>技能加载失败</p>
+                                        <button type="button" onClick={props.onPromptFocus}>
+                                            重新加载
+                                        </button>
+                                    </>
+                                ) : (
+                                    <>
+                                        <p>还没有可用的技能</p>
+                                        <small>先将需要的技能加入「我的技能」。</small>
+                                        <Link to="/skills">前往技能库</Link>
+                                    </>
+                                )}
+                            </div>
+                        }
+                    >
+                        <button
+                            type="button"
+                            className="creation-chat-control creation-mention-trigger"
+                            disabled={interactionBusy}
+                            aria-label="选择技能"
+                            aria-haspopup="dialog"
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={() => openReferenceMenu("skill")}
+                        >
+                            <Blocks aria-hidden />
+                            <span>技能</span>
+                        </button>
+                    </Popover>
+                    <Popover
+                        open={!interactionBusy && referenceMenuRequest === "media" && !hasMedia}
+                        onOpenChange={(open) => {
+                            if (!open) setReferenceMenuRequest(null);
+                        }}
+                        trigger="click"
+                        placement="topRight"
+                        content={
+                            <div className="creation-mention-status" role="status">
+                                <p>还没有参考内容</p>
+                                <small>{referencesSupported ? "添加素材后，可以在输入框中引用它。" : "先选择支持参考素材的模型，再添加素材。"}</small>
+                                {referencesSupported ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setReferenceMenuRequest(null);
+                                            props.onOpenLibrary();
+                                        }}
+                                    >
+                                        添加参考内容
+                                    </button>
+                                ) : null}
+                            </div>
+                        }
+                    >
+                        <button
+                            type="button"
+                            className="creation-chat-control creation-mention-trigger is-icon"
+                            disabled={interactionBusy}
+                            aria-label="引用参考内容"
+                            title="引用参考内容"
+                            aria-haspopup="dialog"
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={() => openReferenceMenu("media")}
+                        >
+                            <AtSign aria-hidden />
+                        </button>
+                    </Popover>
+                    <Button
+                        type="text"
+                        className={`creation-submit ${showCost ? "has-cost" : ""}`}
+                        disabled={interactionBusy || !canSubmit}
+                        style={
+                            {
+                                position: "relative",
+                                color: "var(--user-ink)",
+                            } as CSSProperties
+                        }
+                        onClick={interactionBusy ? undefined : props.onSubmit}
+                        aria-label={actionLabel}
+                        title={!canSubmit && !interactionBusy ? "输入创作想法后即可生成" : actionLabel}
+                    >
+                        {showWorkingGlow ? <WorkingGlow active color="var(--creation-text)" radius="var(--button-radius)" /> : null}
+                        {showCost ? (
+                            <span className="creation-submit-cost" title={routeQuote ? modelQuoteDescription(routeQuote) : undefined}>
+                                <CreditSymbol />
+                                <span>{routeQuote?.estimated ? `预估:${formattedCredits}` : formattedCredits}</span>
+                            </span>
+                        ) : null}
+                        <span className="creation-submit-action" aria-hidden>
+                            {showWorkingSpinner ? <LoaderCircle className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
+                            <span>{showWorkingSpinner ? "生成中" : "开始创作"}</span>
                         </span>
-                    ) : null}
-                    <span className="creation-submit-action" aria-hidden>
-                        {showWorkingSpinner ? <LoaderCircle className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
-                        <span>{showWorkingSpinner ? "生成中" : "开始创作"}</span>
-                    </span>
-                </Button>
+                    </Button>
+                </div>
             </footer>
             <CreationMediaPreviewModal url={previewUrl} type={previewType} onClose={() => setPreviewUrl("")} />
         </SpotlightSurface>

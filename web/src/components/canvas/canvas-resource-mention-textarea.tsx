@@ -35,6 +35,7 @@ type MentionState = {
     start: number;
     end: number;
     query: string;
+    picker?: { kind?: "skill" | "media"; value: string };
 };
 
 export type EditableSelection = {
@@ -55,7 +56,12 @@ export type MentionTextPart =
 
 export type CanvasResourceMentionTextareaActions = {
     insertTextAtSelection: (text: string) => boolean;
+    openMentionMenu: (options?: { kind?: "skill" | "media" }) => boolean;
 };
+
+function matchesMentionKind(reference: CanvasResourceReference, kind?: "skill" | "media") {
+    return !kind || (reference.kind === "skill") === (kind === "skill");
+}
 
 type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "onChange" | "onSubmit" | "value"> & {
     value: string;
@@ -143,11 +149,14 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
     const mentionCanvasReferences = useMemo(() => canvasReferences.filter((item) => item.kind !== "tool"), [canvasReferences]);
     const activeMentionCanvasReferences = useMemo(() => mentionCanvasReferences.filter((item) => item.active), [mentionCanvasReferences]);
     const availableReferences = useMemo(() => [...(onSelectReference ? mentionCanvasReferences : activeMentionCanvasReferences), ...assetReferences], [onSelectReference, mentionCanvasReferences, activeMentionCanvasReferences, assetReferences]);
+    const menuKind = mention?.picker?.kind;
+    const menuCanvasReferences = useMemo(() => activeMentionCanvasReferences.filter((item) => matchesMentionKind(item, menuKind)), [activeMentionCanvasReferences, menuKind]);
+    const menuAssetReferences = useMemo(() => assetReferences.filter((item) => matchesMentionKind(item, menuKind)), [assetReferences, menuKind]);
     // 只在有查询词时使用；空查询时菜单按连线节点、技能和素材库分类分组展示。
     const mentionQuery = mention?.query.trim().toLowerCase() || "";
     const filteredReferences = useMemo(
-        () => (mentionQuery ? availableReferences.filter((item) => `${item.label} ${item.title} ${item.kind} ${item.category || ""} ${item.text || ""}`.toLowerCase().includes(mentionQuery)) : []),
-        [availableReferences, mentionQuery],
+        () => (mentionQuery ? availableReferences.filter((item) => matchesMentionKind(item, menuKind) && `${item.label} ${item.title} ${item.kind} ${item.category || ""} ${item.text || ""}`.toLowerCase().includes(mentionQuery)) : []),
+        [availableReferences, mentionQuery, menuKind],
     );
     const activeReferences = useMemo(() => {
         if (!highlightLabels) return [];
@@ -279,13 +288,13 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
         return () => observer.disconnect();
     }, [onContentSizeChange, reportContentSize, style?.fontSize, style?.lineHeight, useRichEditor, value]);
 
-    const focusEditor = (selectionStart?: number) => {
+    const focusEditor = (selectionStart?: number, selectionEnd = selectionStart) => {
         requestAnimationFrame(() => {
             const editor = editorRef.current;
             if (editor) {
                 const scrollTop = editor.scrollTop;
                 editor.focus({ preventScroll: true });
-                if (typeof selectionStart === "number") setEditableSelection(editor, selectionStart);
+                if (typeof selectionStart === "number") setEditableSelection(editor, selectionStart, selectionEnd);
                 editor.scrollTop = scrollTop;
                 return;
             }
@@ -293,7 +302,7 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
             if (!textarea) return;
             const scrollTop = textarea.scrollTop;
             textarea.focus({ preventScroll: true });
-            if (typeof selectionStart === "number") textarea.setSelectionRange(selectionStart, selectionStart);
+            if (typeof selectionStart === "number") textarea.setSelectionRange(selectionStart, selectionEnd ?? selectionStart);
             textarea.scrollTop = scrollTop;
         });
     };
@@ -307,8 +316,7 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
         return true;
     };
 
-    const insertTextAtSelection = (text: string) => {
-        if (readOnly) return false;
+    const readEditorSelection = () => {
         const editor = editorRef.current;
         const textarea = textareaRef.current;
         const currentValue = editor ? serializeEditableValue(editor) : (textarea?.value ?? value);
@@ -317,6 +325,12 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
         const selection =
             liveSelection ||
             (remembered ? { start: mapCanvasTextOffset(remembered.value, currentValue, remembered.start), end: mapCanvasTextOffset(remembered.value, currentValue, remembered.end) } : { start: currentValue.length, end: currentValue.length });
+        return { currentValue, selection };
+    };
+
+    const insertTextAtSelection = (text: string) => {
+        if (readOnly) return false;
+        const { currentValue, selection } = readEditorSelection();
         const result = insertPromptReferenceAtSelection(currentValue, selection, text);
         if (!updateValue(result.value, result.selection.start)) return false;
         lastSelectionRef.current = { value: result.value, ...result.selection };
@@ -324,9 +338,19 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
         return true;
     };
 
+    const openMentionMenu = (options?: { kind?: "skill" | "media" }) => {
+        if (readOnly || composingRef.current || !(editorRef.current || textareaRef.current) || !availableReferences.some((item) => matchesMentionKind(item, options?.kind))) return false;
+        const { currentValue, selection } = readEditorSelection();
+        lastSelectionRef.current = { value: currentValue, ...selection };
+        hoverPreview.dismiss();
+        setAutoLinkCursor(null);
+        setMention({ ...selection, query: "", picker: { kind: options?.kind, value: currentValue } });
+        return true;
+    };
+
     useLayoutEffect(() => {
         if (!actionsRef) return;
-        const actions = { insertTextAtSelection };
+        const actions = { insertTextAtSelection, openMentionMenu };
         actionsRef.current = actions;
         return () => {
             if (actionsRef.current === actions) actionsRef.current = null;
@@ -363,6 +387,14 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
         if (readOnly || !mention) return;
         const selected = onSelectReference ? onSelectReference(reference) : reference;
         if (!selected) return;
+        if (mention.picker) {
+            const { currentValue } = readEditorSelection();
+            const selection = { start: mapCanvasTextOffset(mention.picker.value, currentValue, mention.start), end: mapCanvasTextOffset(mention.picker.value, currentValue, mention.end) };
+            const result = insertPromptReferenceAtSelection(currentValue, selection, canvasResourceMentionToken(selected));
+            closeMention();
+            if (updateValue(result.value, result.selection.start)) lastSelectionRef.current = { value: result.value, ...result.selection };
+            return;
+        }
         const insertText = `${canvasResourceMentionToken(selected)} `;
         const next = `${value.slice(0, mention.start)}${insertText}${value.slice(mention.end)}`;
         closeMention();
@@ -471,15 +503,17 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
         !readOnly && mention && availableReferences.length && menuAnchor ? (
             <MentionMenu
                 // 换到另一个 @ 时重置分类和高亮。
-                key={mention.start}
+                key={`${mention.picker ? `picker-${menuKind || "all"}` : "mention"}:${mention.start}`}
                 anchor={menuAnchor}
-                connectedReferences={activeMentionCanvasReferences}
-                assetReferences={assetReferences}
+                connectedReferences={menuCanvasReferences}
+                assetReferences={menuAssetReferences}
                 filteredReferences={filteredReferences}
                 query={mention.query}
                 cursorOffset={mention.end}
                 preferredWidth={mentionMenuWidth}
                 keyboardRef={mentionKeyboardRef}
+                autoFocusSearch={Boolean(mention.picker)}
+                onReturnFocus={mention.picker ? () => focusEditor(mention.start, mention.end) : undefined}
                 onQueryChange={(query) => setMention((current) => (current ? { ...current, query } : current))}
                 onClose={closeMention}
                 onSelect={insertReference}
