@@ -21,6 +21,7 @@ jobs:
   # 这个提交的质量检查已通过，tag 一轮不再重跑。查不到或查询失败都按未通过处理，照常跑检查。
   reuse:
     name: Reuse verified main checks
+    if: github.repository == 'ddcat-ai/open-ai-canvas'
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -49,6 +50,7 @@ jobs:
 
   prepare:
     name: Resolve build version
+    if: github.repository == 'ddcat-ai/open-ai-canvas'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.info.outputs.version }}

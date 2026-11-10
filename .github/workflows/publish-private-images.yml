@@ -1,9 +1,6 @@
 name: Publish private container images
 
 on:
-  push:
-    branches:
-      - codex/local-custom
   workflow_dispatch:
 
 permissions:
@@ -21,8 +18,11 @@ jobs:
     outputs:
       version: ${{ steps.release.outputs.version }}
       published: ${{ steps.release.outputs.published }}
+      base_sha: ${{ steps.notes.outputs.base_sha }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Allocate release version
         id: release
         env:
@@ -47,12 +47,29 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write(f'version={version}\npublished={str(published).lower()}\n')
           PY
+      - name: Collect unpublished change records
+        id: notes
+        if: steps.release.outputs.published != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: node scripts/collect-release-notes.mjs --github --version "$RELEASE_VERSION" --head "$GITHUB_SHA" --output "$RUNNER_TEMP/RELEASE_NOTES.md"
+      - uses: actions/upload-artifact@v4
+        if: steps.release.outputs.published != 'true'
+        with:
+          name: private-release-notes
+          path: ${{ runner.temp }}/RELEASE_NOTES.md
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
 
   checks:
     name: Quality checks
     needs: prepare
     if: needs.prepare.outputs.published != 'true'
     uses: ./.github/workflows/quality.yml
+    with:
+      base_sha: ${{ needs.prepare.outputs.base_sha }}
 
   build:
     name: Build private ${{ matrix.component }} image
@@ -156,6 +173,10 @@ jobs:
           pattern: private-image-*
           path: ${{ runner.temp }}/private-images
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: private-release-notes
+          path: dist
       - uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod
@@ -178,7 +199,7 @@ jobs:
           pathlib.Path('dist/image-digests.json').write_text(json.dumps({'version': os.environ['RELEASE_VERSION'], 'commit': os.environ['GITHUB_SHA'], 'platform': 'linux/amd64', 'images': images}, indent=2) + '\n')
           PY
           (cd dist && sha256sum open-ai-canvas-host-updater-linux-amd64 docker-compose.deploy.yml install-host-updater.sh image-digests.json > SHA256SUMS)
-          printf '基于官方版本 %s 的私有构建。\n\n提交：%s\n\n平台：linux/amd64。包含镜像摘要、部署配置和 Host Updater。\n' "$(cat VERSION)" "$GITHUB_SHA" > dist/RELEASE_NOTES.md
+          test -s dist/RELEASE_NOTES.md
       - name: Publish only after every artifact is ready
         run: |
           set -euo pipefail

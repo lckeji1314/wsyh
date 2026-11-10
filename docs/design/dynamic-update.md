@@ -4,7 +4,11 @@
 
 现有「系统更新」页面可复用 Host Updater 跟随私有 GitHub 仓库。`CANVAS_UPDATER_REPOSITORY` 使用 `owner/repository`，对应镜像固定为 `ghcr.io/owner/repository-web`、`-backend`、`-yingce-agent`。不配置时仍使用官方仓库。仓库变更会清除已缓存的 Release；备份和回退记录保留。
 
-`.github/workflows/publish-private-images.yml` 在推送到 `codex/local-custom` 后执行质量检查，生成 `VERSION` 加工作流运行编号的版本，例如 `v1.8.3.2`。官方四段版本会生成五段私有版本；新官方基础版本优先于旧基础版本下的运行编号。不要为了回退代码而降低 `VERSION`，也不要重命名工作流后重置运行编号。已发布版本重跑不会覆盖镜像或 Release。
+日常修改在各自聊天中完成专项验证、添加 `.changes/` 更新记录并提交上传，普通推送不会构建镜像或发布版本。多个聊天共用一个工作区时依次提交，且只提交自己的改动；并行开发优先使用独立工作区。记录格式见 [.changes/README.md](../../.changes/README.md)。
+
+需要发版时，在 GitHub 的 Actions 中选择 `Publish private container images` → `Run workflow` → `codex/local-custom`，手动启动 `.github/workflows/publish-private-images.yml`。所选分支的提交在启动时固定，后续推送不混入本轮。工作流生成 `VERSION` 加运行编号的版本，例如 `v1.8.3.4`；普通上传不会消耗发布编号。官方四段版本会生成五段私有版本，不要降低 `VERSION` 或重置运行编号。已发布版本重跑不会覆盖镜像或 Release。原 `publish-images.yml` 的构建任务只在官方仓库执行，不会在私有仓库因推送 main 或版本标签而启动镜像构建。
+
+发布前使用 `scripts/collect-release-notes.mjs` 查找上一个已发布正式版本，要求其标签是目标提交的祖先，只收集两者之间新增的记录；首次没有 Release 时收集全部记录。记录分类汇总、去重后作为本轮固定的 Release 正文，前端格式检查也以同一个基准检查累计改动。无新增记录、修改已发布记录、无权限读取 Release 或更新记录不符合格式时停止发布。更新日志只展示功能和使用变化；镜像摘要、提交和平台信息保留在机器可读附件中，不进入更新日志。
 
 三个 `linux/amd64` 镜像使用相同版本号构建，同时保留提交 SHA 标签；生产更新使用版本标签拉取后固定为仓库 digest。三个镜像都完成后，工作流构建 Host Updater，上传 `open-ai-canvas-host-updater-linux-amd64`、`docker-compose.deploy.yml`、`install-host-updater.sh`、`image-digests.json` 和 `SHA256SUMS`，最后才将草稿 Release 发布。失败或未完成的草稿不会出现在更新页面。此私有工作流只发布 amd64 平台。
 
