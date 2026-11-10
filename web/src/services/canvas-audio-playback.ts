@@ -1,4 +1,4 @@
-import { getResourceAccess, resolveResourceAccessURL, resourceIdFromStorageKey } from "@/services/api/resources";
+import { getResourceAccess, resolveResourceAccessURL, resourceIdFromStorageKey, subscribeResourceAccessInvalidation } from "@/services/api/resources";
 
 export type CanvasAudioSource = {
     nodeId: string;
@@ -84,6 +84,27 @@ class CanvasAudioPlaybackController {
     pause(nodeId?: string) {
         if (!this.activeSource || (nodeId && this.activeSource.nodeId !== nodeId)) return;
         this.audio?.pause();
+    }
+
+    async refreshAccess() {
+        const source = this.activeSource;
+        const audio = this.audio;
+        if (!source?.storageKey || !resourceIdFromStorageKey(source.storageKey) || !audio?.src) return;
+        const token = ++this.generation;
+        try {
+            const url = await resolveAudioSource(source);
+            if (!this.isCurrent(source, token) || !url || audio.src === url) return;
+            const autoplay = !audio.paused;
+            this.pendingSeekMs = this.getCurrentTimeMs(source.nodeId);
+            this.autoplayToken = autoplay ? token : null;
+            audio.src = url;
+            audio.load();
+            if (autoplay) await this.playActive(source.nodeId, token);
+        } catch (error) {
+            if (this.isCurrent(source, token) && !(error instanceof DOMException && error.name === "AbortError")) {
+                this.update(source.nodeId, { phase: "error", error: mediaErrorMessage(error) });
+            }
+        }
     }
 
     stop(nodeId?: string) {
@@ -278,6 +299,10 @@ function mediaErrorMessage(error: unknown) {
 }
 
 export const canvasAudioPlayback = new CanvasAudioPlaybackController();
+
+subscribeResourceAccessInvalidation(() => {
+    void canvasAudioPlayback.refreshAccess();
+});
 
 export const getCanvasAudioPlaybackSnapshot = (nodeId: string) => canvasAudioPlayback.getSnapshot(nodeId);
 export const subscribeCanvasAudioNode = (nodeId: string, listener: Listener) => canvasAudioPlayback.subscribeNode(nodeId, listener);

@@ -17,6 +17,7 @@ export type OSSFormValues = {
     cdnAuthMode: "" | "public" | "qiniu" | string;
     requireCDN: boolean;
     allowPrivateProxy: boolean;
+    cdnIncludeBucket: boolean;
     bucket: string;
     accessKeyId: string;
     accessKeySecret: string;
@@ -37,6 +38,7 @@ export type StoragePayload = Pick<
     | "cdnAuthMode"
     | "requireCDN"
     | "allowPrivateProxy"
+    | "cdnIncludeBucket"
     | "bucket"
     | "accessKeyId"
     | "accessKeySecret"
@@ -58,6 +60,7 @@ export function formValues(setting: AdminOSSSetting): OSSFormValues {
         cdnAuthMode: setting.cdnAuthMode || "",
         requireCDN: setting.requireCDN === true,
         allowPrivateProxy: setting.allowPrivateProxy === true,
+        cdnIncludeBucket: setting.cdnIncludeBucket === true,
         bucket: setting.bucket || "",
         accessKeyId: setting.accessKeyId || "",
         accessKeySecret: "",
@@ -78,6 +81,7 @@ export function providerDraftValues(mode: Exclude<StorageMode, "local">, setting
             cdnAuthMode: setting.cdnAuthMode || "",
             requireCDN: setting.requireCDN === true,
             allowPrivateProxy: setting.allowPrivateProxy === true,
+            cdnIncludeBucket: setting.cdnIncludeBucket === true,
             bucket: setting.bucket || "",
             accessKeyId: setting.accessKeyId || "",
             accessKeySecret: "",
@@ -94,6 +98,7 @@ export function providerDraftValues(mode: Exclude<StorageMode, "local">, setting
         cdnAuthMode: "",
         requireCDN: false,
         allowPrivateProxy: false,
+        cdnIncludeBucket: false,
         bucket: "",
         accessKeyId: "",
         accessKeySecret: "",
@@ -121,6 +126,7 @@ export function normalizeStoragePayload(values: Partial<OSSFormValues>, setting:
         cdnAuthMode: values.cdnAuthMode || "",
         requireCDN: values.requireCDN === true,
         allowPrivateProxy: values.allowPrivateProxy === true,
+        cdnIncludeBucket: values.cdnIncludeBucket === true,
         bucket,
         accessKeyId: values.accessKeyId?.trim() || "",
         accessKeySecret: values.accessKeySecret?.trim() || "",
@@ -180,7 +186,24 @@ export function validatePublicBaseURL(value: string) {
 
 export function storageResponseMatches(setting: AdminOSSSetting, expected: StoragePayload) {
     const actual = normalizeStoragePayload(formValues(setting), setting);
-    const fields: Array<keyof StoragePayload> = ["enabled", "provider", "region", "endpoint", "cdnBaseUrl", "cdnAuthMode", "requireCDN", "allowPrivateProxy", "bucket", "accessKeyId", "publicBaseUrl", "pathPrefix", "s3Preset", "pathStyle", "allowUserS3"];
+    const fields: Array<keyof StoragePayload> = [
+        "enabled",
+        "provider",
+        "region",
+        "endpoint",
+        "cdnBaseUrl",
+        "cdnAuthMode",
+        "requireCDN",
+        "allowPrivateProxy",
+        "cdnIncludeBucket",
+        "bucket",
+        "accessKeyId",
+        "publicBaseUrl",
+        "pathPrefix",
+        "s3Preset",
+        "pathStyle",
+        "allowUserS3",
+    ];
     if (expected.accessKeySecret && !setting.hasAccessKeySecret) return false;
     if (expected.sessionToken && !setting.hasSessionToken) return false;
     return fields.every((key) => actual[key] === expected[key]);
@@ -199,6 +222,7 @@ export function isAdminOSSSetting(value: unknown): value is AdminOSSSetting {
         typeof setting.cdnAuthMode === "string" &&
         typeof setting.requireCDN === "boolean" &&
         typeof setting.allowPrivateProxy === "boolean" &&
+        typeof setting.cdnIncludeBucket === "boolean" &&
         typeof setting.bucket === "string" &&
         typeof setting.accessKeyId === "string" &&
         typeof setting.hasAccessKeySecret === "boolean" &&
@@ -264,6 +288,10 @@ export function connectionInput(values: Partial<OSSFormValues>) {
         region: values.region,
         endpoint: values.endpoint,
         cdnBaseUrl: values.cdnBaseUrl,
+        cdnAuthMode: values.cdnAuthMode,
+        requireCDN: values.requireCDN,
+        allowPrivateProxy: values.allowPrivateProxy,
+        cdnIncludeBucket: values.cdnIncludeBucket,
         bucket: values.bucket,
         accessKeyId: values.accessKeyId,
         accessKeySecret: values.accessKeySecret,

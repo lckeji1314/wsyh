@@ -138,7 +138,11 @@ func getCDNObjectRange(setting Settings, objectKey string, rangeHeader string) (
 		err      error
 	)
 	if setting.Delivery.CDNAuthMode == "" {
-		urlValue, err = OssCDNObjectURL(setting.CDNBaseURL, objectKey)
+		key, keyErr := CDNObjectKey(setting, objectKey)
+		if keyErr != nil {
+			return nil, keyErr
+		}
+		urlValue, err = OssCDNObjectURL(setting.CDNBaseURL, key)
 	} else {
 		urlValue, err = SignCDNURL(setting, objectKey, time.Now().Add(accessURLTTL(setting)))
 	}
@@ -193,7 +197,11 @@ func SignedOSSObjectURL(setting Settings, objectKey string, expiresAt time.Time)
 	// SignedOriginObjectURL when CDN authentication is not explicitly enabled.
 	if setting.CDNBaseURL != "" && (setting.Delivery.CDNAuthMode == "" || CDNEnabled(setting)) {
 		if setting.Delivery.CDNAuthMode == "" {
-			return OssCDNObjectURL(setting.CDNBaseURL, objectKey)
+			key, err := CDNObjectKey(setting, objectKey)
+			if err != nil {
+				return "", err
+			}
+			return OssCDNObjectURL(setting.CDNBaseURL, key)
 		}
 		return SignCDNURL(setting, objectKey, expiresAt)
 	}
@@ -266,7 +274,11 @@ func SignedOriginObjectDownloadURL(setting Settings, objectKey string, expiresAt
 // Public CDN deployments must preserve response-content-disposition when
 // forwarding requests to the object store.
 func PublicCDNObjectDownloadURL(setting Settings, objectKey string, fileName string) (string, error) {
-	value, err := OssCDNObjectURL(setting.CDNBaseURL, objectKey)
+	key, err := CDNObjectKey(setting, objectKey)
+	if err != nil {
+		return "", err
+	}
+	value, err := OssCDNObjectURL(setting.CDNBaseURL, key)
 	if err != nil {
 		return "", err
 	}

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { resolveImageUrl } from "@/services/image-storage";
 import { peekCachedResourceObjectUrl } from "@/services/resource-blob-cache";
+import { useResourceAccessRevision } from "@/hooks/use-resource-access-revision";
 
 type CanvasImagePreviewProps = {
     src?: string;
@@ -14,6 +15,7 @@ type CanvasImagePreviewProps = {
 };
 
 export function CanvasImagePreview({ src = "", storageKey, alt: altProp, onClose }: CanvasImagePreviewProps) {
+    const accessRevision = useResourceAccessRevision();
     const { t } = useTranslation();
     const alt = altProp ?? t("canvasB.common.image");
     const [resolvedSrc, setResolvedSrc] = useState(() => (storageKey ? peekCachedResourceObjectUrl(storageKey) : src));
@@ -27,9 +29,10 @@ export function CanvasImagePreview({ src = "", storageKey, alt: altProp, onClose
         setResolvedSrc(storageKey ? localSrc : src);
         setLoading(Boolean(src || storageKey));
         setError(false);
-        if (localSrc || (!src && !storageKey)) return () => {
-            cancelled = true;
-        };
+        if (localSrc || (!src && !storageKey))
+            return () => {
+                cancelled = true;
+            };
         void resolveImageUrl(storageKey, src)
             .then((url) => {
                 if (cancelled) return;
@@ -49,7 +52,7 @@ export function CanvasImagePreview({ src = "", storageKey, alt: altProp, onClose
         return () => {
             cancelled = true;
         };
-    }, [src, storageKey]);
+    }, [accessRevision, src, storageKey]);
 
     if (!src && !storageKey) return null;
 
@@ -69,7 +72,9 @@ export function CanvasImagePreview({ src = "", storageKey, alt: altProp, onClose
                     >
                         <ImageIcon className="size-4" />
                     </span>
-                    <span className="min-w-0 truncate text-sm font-semibold" title={alt}>{alt}</span>
+                    <span className="min-w-0 truncate text-sm font-semibold" title={alt}>
+                        {alt}
+                    </span>
                 </div>
             }
             footer={null}

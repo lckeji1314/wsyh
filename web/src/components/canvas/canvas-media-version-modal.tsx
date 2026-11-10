@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useResourceAccessRevision, useResourceMediaRefresh } from "@/hooks/use-resource-access-revision";
 import { Button, Popconfirm } from "antd";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
 import { Check, Copy, ImageOff, LoaderCircle, SquareArrowOutUpRight, Trash2, X } from "lucide-react";
@@ -262,22 +263,27 @@ function StageMedia({ node, version }: { node: CanvasNodeData; version: CanvasMe
 }
 
 function StageVideo({ node }: { node: CanvasNodeData }) {
+    const mediaRef = useRef<HTMLVideoElement>(null);
+    useResourceMediaRefresh(() => mediaRef.current, node.metadata?.storageKey || node.id);
     const { url, loading, onError } = useVideoPlaybackUrl(node, true);
     if (!url) return loading ? <LoaderCircle className="absolute left-1/2 top-1/2 size-5 -translate-x-1/2 -translate-y-1/2 animate-spin text-muted-foreground motion-reduce:animate-none" /> : <MediaUnavailable />;
-    return <video key={url} src={url} controls playsInline preload="metadata" className="block size-full object-contain" onError={onError} />;
+    return <video ref={mediaRef} src={url} controls playsInline preload="metadata" className="block size-full object-contain" onError={onError} />;
 }
 
 function StageAudio({ node }: { node: CanvasNodeData }) {
+    const mediaRef = useRef<HTMLAudioElement>(null);
+    useResourceMediaRefresh(() => mediaRef.current, node.metadata?.storageKey || node.id);
     const url = useResolvedMediaUrl(node.metadata?.storageKey, node.metadata?.content || "");
     return (
         <div className="flex size-full flex-col items-center justify-center gap-6 px-10">
             <Waveform peaks={node.metadata?.waveform} seed={node.id} className="h-24 w-full" />
-            {url ? <audio key={url} src={url} controls preload="metadata" className="w-full max-w-md" /> : <MediaUnavailable />}
+            {url ? <audio ref={mediaRef} src={url} controls preload="metadata" className="w-full max-w-md" /> : <MediaUnavailable />}
         </div>
     );
 }
 
 function useResolvedMediaUrl(storageKey: string | undefined, fallback: string) {
+    const accessRevision = useResourceAccessRevision();
     const [url, setUrl] = useState("");
     useEffect(() => {
         let cancelled = false;
@@ -291,7 +297,7 @@ function useResolvedMediaUrl(storageKey: string | undefined, fallback: string) {
         return () => {
             cancelled = true;
         };
-    }, [fallback, storageKey]);
+    }, [accessRevision, fallback, storageKey]);
     return url;
 }
 

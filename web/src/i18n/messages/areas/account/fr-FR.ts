@@ -176,12 +176,15 @@ export const frFR: DeepStringRecord<typeof zhCN> = {
             cdnAuthPublic: "CDN public",
             cdnAuthQiniu: "Signature de téléchargement privé Qiniu",
             requireCDN: "CDN obligatoire",
-            requireCDNHint: "Activé, la requête échoue si l'authentification CDN est absente ou non prise en charge, au lieu de revenir silencieusement à l'origine.",
+            requireCDNHint:
+                "Activé, l'affichage, la copie, le traitement navigateur et l'entrée des modèles pour les images, vidéos et audios ordinaires doivent passer par le CDN. Les téléchargements, les pièces jointes non intégrées et les exports e-commerce conservent leurs règles d'origine ou de proxy.",
             requireCDNOn: "Obligatoire",
             requireCDNOff: "Autoriser le retour à l'origine",
             privateProxy: "Autoriser le proxy d'entrée des modèles",
             privateProxyHint:
                 "Permet uniquement au serveur de lire l'origine privée lorsqu'il soumet des ressources de référence à des modèles tiers. L'affichage, la copie, le téléchargement et le traitement local passent toujours directement par OSS/CDN ; la plateforme ne relaie jamais le contenu des médias.",
+            cdnIncludeBucket: "Ajouter le bucket aux URL CDN",
+            cdnIncludeBucketHint: "À activer uniquement si la récupération à l'origine du CDN attend /Bucket/ObjectKey. Chaque URL CDN ajoute alors le bucket une seule fois ; les clés d'objet et les requêtes d'origine restent inchangées.",
             allow: "Autoriser",
             deny: "Interdire",
             bucketQiniu: "Nom de l'espace de stockage Qiniu",

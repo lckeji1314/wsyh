@@ -24,6 +24,7 @@ import { getActiveUserScope } from "@/lib/user-scope";
 import { isCanvasImageActive, prepareCanvasImage, subscribeCanvasImageActivity } from "@/services/canvas-image-loader";
 import { peekCachedResourceObjectUrl } from "@/services/resource-blob-cache";
 import { getResourceAccess, refreshResource, resourceIdFromStorageKey, resolveResourceAccessURL } from "@/services/api/resources";
+import { useResourceAccessRevision } from "@/hooks/use-resource-access-revision";
 import type { CanvasNodeContentProps } from "./canvas-node-content";
 import { ErrorContent, LoadingContent } from "./canvas-node-status-content";
 
@@ -190,6 +191,7 @@ export function VideoNodeContent({ node, theme, mediaActive = false, onMediaPlay
                     <VideoPlayer
                         key={playerKey}
                         src={url}
+                        resourceIdentity={playerKey}
                         mimeType={node.metadata?.mimeType}
                         title={node.title || "视频"}
                         hasAudio={inferVideoHasAudio(node.metadata)}
@@ -374,6 +376,7 @@ function waitForVideoPlaybackRecovery(signal: AbortSignal) {
 }
 
 export function useVideoPlaybackUrl(node: CanvasNodeData, active: boolean) {
+    const accessRevision = useResourceAccessRevision();
     const rawContent = node.metadata?.content || "";
     const fallback = node.metadata?.importSource?.provider === "libtv" ? buildLibTVVideoSourceUrl(rawContent) : rawContent;
     const storageKey = node.metadata?.storageKey || "";
@@ -411,7 +414,7 @@ export function useVideoPlaybackUrl(node: CanvasNodeData, active: boolean) {
             cancelled = true;
             recoveryRef.current?.abort();
         };
-    }, [active, fallback, storageKey]);
+    }, [accessRevision, active, fallback, storageKey]);
 
     const onError = () => {
         const resourceId = resourceIdFromStorageKey(storageKey);
@@ -772,6 +775,7 @@ export function RetainedCanvasImage({
 }
 
 export function useNodeResourceUrl(node: CanvasNodeData, eager: boolean, variant: "original" | "thumbnail" = "original") {
+    const accessRevision = useResourceAccessRevision();
     const storageKey = node.metadata?.storageKey || "";
     const rawContent = node.metadata?.content || "";
     const content = node.type === CanvasNodeType.Video && node.metadata?.importSource?.provider === "libtv" ? buildLibTVVideoSourceUrl(rawContent) : rawContent;
@@ -793,7 +797,7 @@ export function useNodeResourceUrl(node: CanvasNodeData, eager: boolean, variant
     const sessionBlobUrl = eager && isRemoteResource && isLazyVisual ? peekCachedResourceObjectUrl(storageKey) : "";
     const initialUrl = sessionBlobUrl || (eager && !isRemoteResource && isLazyVisual && isHttpUrl ? fallback : isRemoteResource || isLazyVisual ? "" : fallback);
     const scope = getActiveUserScope();
-    const identity = `${scope}:${node.id}:${storageKey || fallback}`;
+    const identity = `${scope}:${node.id}:${storageKey || fallback}:${isRemoteResource ? accessRevision : 0}`;
     const [resolved, setResolved] = useState<{ identity: string; url: string; loading: boolean; failed?: boolean; originalWidth?: number; originalHeight?: number }>(() => ({ identity, url: initialUrl, loading: !initialUrl && isRemoteResource && eager }));
     const current = resolved.identity === identity ? resolved : { identity, url: initialUrl, loading: !initialUrl && isRemoteResource && eager };
 

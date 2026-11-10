@@ -118,9 +118,33 @@ describe("large canvas media rendering", () => {
         expect(resourceBlobCacheSource).toContain("getOrDownloadResourceBlob(storageKey, target)");
     });
 
-    test("coalesces forced access refreshes already in flight", () => {
-        expect(resourceApiSource).toContain("const inFlightRefresh = accessRequests.get(key);");
-        expect(resourceApiSource).toContain("if (inFlightRefresh) return inFlightRefresh;");
+    test("coalesces reads in the active refresh generation", async () => {
+        const { apiClient } = await import("../src/services/api/request");
+        const { clearResourceAccessCache, getResourceAccess } = await import("../src/services/api/resources");
+        const { setActiveUserScope } = await import("../src/lib/user-scope");
+        const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+        const previousAdapter = apiClient.defaults.adapter;
+        const values = new Map<string, string>();
+        Object.defineProperty(globalThis, "window", { configurable: true, value: { localStorage: { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value) } } });
+        setActiveUserScope("active-refresh");
+        let calls = 0;
+        apiClient.defaults.adapter = async (config) => {
+            calls += 1;
+            return { config, headers: {}, status: 200, statusText: "OK", data: { code: 0, data: { items: [{ access: { url: "https://media.example.test/fresh.mp4", delivery: "cdn" } }] } } };
+        };
+        try {
+            const fresh = getResourceAccess("resource:video", "copy", "original", "", { forceRefresh: true });
+            const joined = getResourceAccess("resource:video", "copy");
+            const results = await Promise.all([fresh, joined]);
+            expect(results[0].url).toBe("https://media.example.test/fresh.mp4");
+            expect(results[1].url).toBe(results[0].url);
+            expect(calls).toBe(1);
+        } finally {
+            clearResourceAccessCache();
+            apiClient.defaults.adapter = previousAdapter;
+            if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
+            else delete (globalThis as { window?: unknown }).window;
+        }
     });
 
     test("reuses a cached full video Blob for poster capture before requesting playback access", () => {

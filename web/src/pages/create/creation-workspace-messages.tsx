@@ -30,6 +30,7 @@ import { Button } from "antd";
 import { CanvasImagePreview } from "@/components/canvas/canvas-image-preview";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { creationResultEntries } from "./creation-result-urls";
+import { useResourceAccessRevision } from "@/hooks/use-resource-access-revision";
 
 export function CreationMessageView({
     item,
@@ -283,6 +284,7 @@ export function MediaResult({
     const [previewUrl, setPreviewUrl] = useState("");
     const [previewType, setPreviewType] = useState<"image" | "video">("image");
     const assets = useAssetStore((state) => state.assets);
+    const accessRevision = useResourceAccessRevision();
     const storedResultUrls = item.resultUrls || [];
     const resultStorageKeys = item.resultStorageKeys?.length ? item.resultStorageKeys : creationResultStorageKeys(assets, { messageId: item.id, taskIds: item.taskIds || [], resultUrls: storedResultUrls });
     // 展示地址按 storageKey 保存；effect 重跑（素材库更新、续签）时不回退到历史 hint。
@@ -292,6 +294,7 @@ export function MediaResult({
     useEffect(() => {
         let active = true;
         const timers: ReturnType<typeof setTimeout>[] = [];
+        setFailedByKey({});
         const updateResultUrl = (storageKey: string, url: string) => {
             if (!active || !url) return;
             setResolvedByKey((current) => (current[storageKey] === url ? current : { ...current, [storageKey]: url }));
@@ -335,7 +338,7 @@ export function MediaResult({
             active = false;
             timers.forEach((timer) => clearTimeout(timer));
         };
-    }, [item.id, item.mode, resultStorageKeys.join("|"), storedResultUrls.join("|")]);
+    }, [accessRevision, item.id, item.mode, resultStorageKeys.join("|"), storedResultUrls.join("|")]);
 
     const isVideo = item.mode === "video";
     // 每个结果的加载状态与重试次数按 storageKey 记录；重试会换一个元素重新请求，并强制续签访问地址。

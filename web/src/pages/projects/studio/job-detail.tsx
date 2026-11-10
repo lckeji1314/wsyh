@@ -1,4 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
+import { useRef } from "react";
+import { useResourceMediaRefresh } from "@/hooks/use-resource-access-revision";
 import { App, Button } from "antd";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
 import { AlertCircle, CheckCircle2, Clock3, Copy, Crosshair, Loader2, XCircle } from "lucide-react";
@@ -238,6 +240,8 @@ function AttemptResult({ task }: { task: DramaJobTask }) {
 }
 
 function ResultVideo({ id }: { id: string }) {
+    const mediaRef = useRef<HTMLVideoElement>(null);
+    useResourceMediaRefresh(() => mediaRef.current, id);
     const url = useResourceMediaUrl(id, "playback");
-    return <div className="drama-jobd-thumb is-video">{url ? <video src={url} controls playsInline preload="metadata" /> : null}</div>;
+    return <div className="drama-jobd-thumb is-video">{url ? <video ref={mediaRef} src={url} controls playsInline preload="metadata" /> : null}</div>;
 }

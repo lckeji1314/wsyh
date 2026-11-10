@@ -75,6 +75,32 @@ func (r *Repository) SaveStorageLocation(location *model.StorageLocation) error 
 	return r.db.Save(location).Error
 }
 
+// UpdateStorageLocationTest only advances the test proof so a concurrent
+// connection test cannot overwrite configuration that is being saved.
+func (r *Repository) UpdateStorageLocationTest(id string, expectedUpdatedAt time.Time, testedDigest string, testedAt time.Time) (bool, error) {
+	result := r.db.Model(&model.StorageLocation{}).Where("id = ? AND updated_at = ?", id, expectedUpdatedAt).
+		Updates(map[string]any{"tested_digest": testedDigest, "tested_at": testedAt, "updated_at": storageLocationUpdateTime(expectedUpdatedAt)})
+	return result.RowsAffected == 1, result.Error
+}
+
+// UpdateStorageLocationValue publishes delivery configuration without touching
+// the test proof, which may have been advanced concurrently.
+func (r *Repository) UpdateStorageLocationValue(id string, expectedUpdatedAt time.Time, valueJSON string) (bool, error) {
+	result := r.db.Model(&model.StorageLocation{}).Where("id = ? AND updated_at = ?", id, expectedUpdatedAt).
+		Updates(map[string]any{"value_json": valueJSON, "updated_at": storageLocationUpdateTime(expectedUpdatedAt)})
+	return result.RowsAffected == 1, result.Error
+}
+
+func storageLocationUpdateTime(previous time.Time) time.Time {
+	// PostgreSQL stores microseconds. Even back-to-back updates must change the
+	// version used to reject stale tests and saves.
+	next := time.Now().UTC().Truncate(time.Microsecond)
+	if !next.After(previous) {
+		return previous.Truncate(time.Microsecond).Add(time.Microsecond)
+	}
+	return next
+}
+
 func (r *Repository) ActivateStorageLocation(scope string, ownerID string, id string, active bool) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&model.StorageLocation{}).Where("scope = ? AND owner_id = ? AND active = ?", scope, ownerID, true).Update("active", false).Error; err != nil {

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { getResourceAccess, resolveResourceAccessURL } from "@/services/api/resources";
 import type { AudioAsset, EntityAsset } from "@/stores/use-asset-store";
+import { useResourceAccessRevision, useResourceMediaRefresh } from "@/hooks/use-resource-access-revision";
 
 function initial(name: string) {
     return Array.from(name.trim())[0] || "角";
@@ -10,8 +11,9 @@ function initial(name: string) {
 
 /** 换取资源展示地址；一次换取供多个 <img> 共用，避免两个图片组件各自加载、各自失败。 */
 function useResourceDisplayUrl(storageKey: string | undefined, variant: "original" | "thumbnail") {
+    const accessRevision = useResourceAccessRevision();
     const [resolved, setResolved] = useState<{ key: string; url: string; failed: boolean } | null>(null);
-    const key = storageKey ? `${storageKey}:${variant}` : "";
+    const key = storageKey ? `${storageKey}:${variant}:${accessRevision}` : "";
     useEffect(() => {
         if (!storageKey) return;
         let cancelled = false;
@@ -101,7 +103,9 @@ export type AudioPreviewState = {
 
 /** 音频试听状态：懒创建 <audio>，进度与时长随播放更新，卸载时停止播放。传 null 时不做任何事。 */
 export function useAudioPreview(asset: AudioAsset | null, onPlayingChange?: (playing: boolean) => void): AudioPreviewState {
+    const accessRevision = useResourceAccessRevision();
     const audioRef = useRef<HTMLAudioElement | null>(null);
+    useResourceMediaRefresh(() => audioRef.current, asset?.data.storageKey || asset?.id || "");
     const [playing, setPlaying] = useState(false);
     const [currentMs, setCurrentMs] = useState(0);
     const [measuredDurationMs, setMeasuredDurationMs] = useState(0);
@@ -113,6 +117,20 @@ export function useAudioPreview(asset: AudioAsset | null, onPlayingChange?: (pla
         onPlayingChangeRef.current = onPlayingChange;
         assetRef.current = asset;
     });
+
+    useEffect(() => {
+        const audio = audioRef.current;
+        if (!asset?.data.storageKey || !audio?.src) return;
+        let active = true;
+        void audioPreviewSource(asset)
+            .then((url) => {
+                if (active && url && audio.src !== url) audio.src = url;
+            })
+            .catch(() => undefined);
+        return () => {
+            active = false;
+        };
+    }, [accessRevision, asset?.id, asset?.data.storageKey]);
 
     useEffect(() => {
         // 只在状态真正变化时通知，挂载时不发一次多余的 false。

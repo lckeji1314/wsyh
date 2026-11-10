@@ -176,12 +176,15 @@ export const deDE: DeepStringRecord<typeof zhCN> = {
             cdnAuthPublic: "Öffentliches CDN",
             cdnAuthQiniu: "Qiniu-Signatur für private Downloads",
             requireCDN: "CDN erzwingen",
-            requireCDNHint: "Wenn aktiviert, schlagen Anfragen fehl, wenn die CDN-Authentifizierung fehlt oder nicht unterstützt wird, statt stillschweigend auf den Ursprung zurückzufallen.",
+            requireCDNHint:
+                "Wenn aktiviert, müssen Anzeige, Kopieren, Browserverarbeitung und Modelleingabe für normale Bild-, Video- und Audiodateien das CDN nutzen. Downloads, nicht inline eingebettete Anhänge und E-Commerce-Exporte behalten die bestehenden Ursprungs- oder Proxy-Regeln.",
             requireCDNOn: "Erzwingen",
             requireCDNOff: "Ursprung erlauben",
             privateProxy: "Proxy für Modelleingaben erlauben",
             privateProxyHint:
                 "Erlaubt dem Server nur dann das Lesen des privaten Ursprungs, wenn Referenz-Assets an Drittanbietermodelle übermittelt werden. Anzeige, Kopieren, Download und lokale Verarbeitung im Browser verbinden sich immer direkt mit OSS/CDN; die Plattform leitet keine Medieninhalte weiter.",
+            cdnIncludeBucket: "Bucket an CDN-URLs anhängen",
+            cdnIncludeBucketHint: "Nur aktivieren, wenn der CDN-Ursprungsabruf /Bucket/ObjectKey erwartet. Dann hängt jede CDN-URL den Bucket genau einmal an; Objektschlüssel und Ursprungsanfragen bleiben unverändert.",
             allow: "Erlauben",
             deny: "Verbieten",
             bucketQiniu: "Name des Qiniu-Speicherbereichs",

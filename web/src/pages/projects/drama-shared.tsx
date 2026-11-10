@@ -4,6 +4,7 @@ import { AlertTriangle } from "lucide-react";
 
 import { CachedResourceImage } from "@/components/cached-resource-image";
 import { getResourceAccess, resolveResourceAccessURL, resourceFileUrl, type ResourceAccessVariant } from "@/services/api/resources";
+import { useResourceAccessRevision } from "@/hooks/use-resource-access-revision";
 import type { DramaEpisodeRow, DramaEpisodeStage, DramaMediaMode, DramaMediaStatus, DramaSourceFormat, DramaVideoContinuity } from "@/services/api/drama";
 
 export const PIPELINE_STEPS: Array<{ key: Exclude<DramaEpisodeStage, "queued" | "review" | "done">; label: string }> = [
@@ -237,24 +238,25 @@ export function srtToVtt(srt: string) {
 
 /** 解析资源的授权播放地址；视频优先使用浏览器兼容的播放副本。 */
 export function useResourceMediaUrl(resourceId: string | undefined, variant: ResourceAccessVariant = "original") {
-    const [url, setUrl] = useState("");
+    const accessRevision = useResourceAccessRevision();
+    const identity = `${resourceId || ""}:${variant}`;
+    const [resolved, setResolved] = useState<{ identity: string; url: string } | null>(null);
     useEffect(() => {
-        setUrl("");
         if (!resourceId) return;
         let active = true;
         void getResourceAccess(`resource:${resourceId}`, "display", variant)
             .catch(() => getResourceAccess(`resource:${resourceId}`, "display", "original"))
             .then((access) => {
-                if (active) setUrl(resolveResourceAccessURL(access.url));
+                if (active) setResolved({ identity, url: resolveResourceAccessURL(access.url) });
             })
             .catch(() => {
-                if (active) setUrl(resourceUrl(resourceId));
+                if (active) setResolved({ identity, url: resourceUrl(resourceId) });
             });
         return () => {
             active = false;
         };
-    }, [resourceId, variant]);
-    return url;
+    }, [accessRevision, identity, resourceId, variant]);
+    return resolved?.identity === identity ? resolved.url : "";
 }
 
 export async function downloadResource(resourceId: string, fileName: string) {

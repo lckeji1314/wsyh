@@ -3,6 +3,7 @@ import type { ComponentProps } from "react";
 import { isVideoProvider, MediaPlayer, MediaProvider, type MediaPlayerInstance, type VideoMimeType } from "@vidstack/react";
 import { DefaultVideoLayout, defaultLayoutIcons, type DefaultLayoutTranslations } from "@vidstack/react/player/layouts/default";
 import { detectVideoAudioTrack, detectVideoAudioTrackFromUrl } from "@/lib/video-poster";
+import { useResourceMediaRefresh } from "@/hooks/use-resource-access-revision";
 import "@vidstack/react/player/styles/base.css";
 import "@vidstack/react/player/styles/default/theme.css";
 import "@vidstack/react/player/styles/default/layouts/video.css";
@@ -12,6 +13,7 @@ type MediaPlayerProps = ComponentProps<typeof MediaPlayer>;
 
 type VideoPlayerProps = {
     src: string;
+    resourceIdentity?: string;
     mimeType?: string;
     title?: string;
     className?: string;
@@ -75,11 +77,30 @@ const supportedVideoMimeTypes = new Set<VideoMimeType>(["video/mp4", "video/webm
  * 统一视频播放表面，保留原生媒体 URL 契约，同时提供可访问的完整控件布局。
  * 画布节点需要隔离播放器手势，避免拖动进度条时被误判为拖动画布。
  */
-export function VideoPlayer({ src, mimeType, title = "视频", className, brandColor = "#f5f5f5", preload = "metadata", autoPlay = false, dataCanvasNoZoom = false, compactControls = false, hasAudio, onCanPlay, onPlay, onError }: VideoPlayerProps) {
+export function VideoPlayer({
+    src,
+    resourceIdentity,
+    mimeType,
+    title = "视频",
+    className,
+    brandColor = "#f5f5f5",
+    preload = "metadata",
+    autoPlay = false,
+    dataCanvasNoZoom = false,
+    compactControls = false,
+    hasAudio,
+    onCanPlay,
+    onPlay,
+    onError,
+}: VideoPlayerProps) {
     const [detectedHasAudio, setDetectedHasAudio] = useState<boolean | undefined>(undefined);
     const autoPlayAttemptedRef = useRef(false);
     const audioProbeGenerationRef = useRef(0);
     const mediaPlayerRef = useRef<MediaPlayerInstance>(null);
+    useResourceMediaRefresh(() => {
+        const provider = mediaPlayerRef.current?.provider;
+        return isVideoProvider(provider) ? provider.media : null;
+    }, resourceIdentity || src);
     // Match LibTV's conservative rule: only explicit/container-confirmed
     // silence mutes the player. Runtime probes are used to confirm audio and
     // correct stale persisted `false`, but a negative/unknown probe never
@@ -106,9 +127,12 @@ export function VideoPlayer({ src, mimeType, title = "视频", className, brandC
 
     useEffect(() => {
         setDetectedHasAudio(undefined);
-        autoPlayAttemptedRef.current = false;
         audioProbeGenerationRef.current += 1;
     }, [src]);
+
+    useEffect(() => {
+        autoPlayAttemptedRef.current = false;
+    }, [resourceIdentity || src]);
 
     useEffect(() => {
         const player = mediaPlayerRef.current?.el;

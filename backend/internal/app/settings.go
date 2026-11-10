@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 	"yingce/backend/internal/storage"
 
 	"gorm.io/gorm"
@@ -60,6 +61,7 @@ type OSSSettingRequest struct {
 	CDNAuthMode       string `json:"cdnAuthMode"`
 	RequireCDN        bool   `json:"requireCDN"`
 	AllowPrivateProxy bool   `json:"allowPrivateProxy"`
+	CDNIncludeBucket  bool   `json:"cdnIncludeBucket"`
 }
 
 type PublicOSSSetting struct {
@@ -85,6 +87,7 @@ type PublicOSSSetting struct {
 	CDNAuthMode             string     `json:"cdnAuthMode"`
 	RequireCDN              bool       `json:"requireCDN"`
 	AllowPrivateProxy       bool       `json:"allowPrivateProxy"`
+	CDNIncludeBucket        bool       `json:"cdnIncludeBucket"`
 	UpdatedBy               string     `json:"updatedBy"`
 	CreatedAt               time.Time  `json:"createdAt"`
 	UpdatedAt               time.Time  `json:"updatedAt"`
@@ -109,61 +112,92 @@ func (s *Service) UpdateOSSSetting(actor *model.User, req OSSSettingRequest) (*P
 	if err := s.RequireAdmin(actor); err != nil {
 		return nil, err
 	}
-	currentSetting, currentValue, err := s.readOSSSetting()
-	if err != nil {
-		return nil, err
-	}
-	next, err := ossSettingFromRequest(req, currentValue)
-	if err != nil {
-		return nil, err
-	}
-	if !next.Enabled {
-		if next.PublicBaseURL == "" {
-			return nil, BadAuthRequest("服务器本地存储需要填写服务器访问地址")
-		}
-		if _, err := validatePublicResourceBaseURL(next.PublicBaseURL); err != nil {
-			return nil, fmt.Errorf("服务器访问地址无效：%w", err)
-		}
-	}
-	next = archiveOSSProviderCredentials(next, currentValue)
-	if next.Provider == s3Provider && next.Enabled {
-		location, err := s.requireTestedS3Location("platform", "", next)
+	var (
+		savedSetting model.SystemSetting
+		savedValue   ossSettingValue
+	)
+	err := s.repo.Transaction(func(repo *repository.Repository) error {
+		currentSetting, currentValue, err := s.readOSSSettingWithRepo(repo)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		next.StorageLocationID = location.ID
-	} else if next.Provider == s3Provider && storageLocationDigest(next) == storageLocationDigest(currentValue) {
-		next.StorageLocationID = currentValue.StorageLocationID
-	}
-	stored, err := s.encryptOSSSettingSecrets(next)
+		next, err := ossSettingFromRequest(req, currentValue)
+		if err != nil {
+			return err
+		}
+		if !next.Enabled {
+			if next.PublicBaseURL == "" {
+				return BadAuthRequest("服务器本地存储需要填写服务器访问地址")
+			}
+			if _, err := validatePublicResourceBaseURL(next.PublicBaseURL); err != nil {
+				return fmt.Errorf("服务器访问地址无效：%w", err)
+			}
+		}
+		next = archiveOSSProviderCredentials(next, currentValue)
+		var (
+			locationID        string
+			locationUpdatedAt time.Time
+			locationValueJSON string
+		)
+		if next.Provider == s3Provider && next.Enabled {
+			location, err := s.requireTestedS3LocationWithRepo(repo, "platform", "", next)
+			if err != nil {
+				return err
+			}
+			next.StorageLocationID = location.ID
+			locationID = location.ID
+			locationUpdatedAt = location.UpdatedAt
+		} else if next.Provider == s3Provider && storageLocationDigest(next) == storageLocationDigest(currentValue) {
+			next.StorageLocationID = currentValue.StorageLocationID
+		}
+		stored, err := s.encryptOSSSettingSecrets(next)
+		if err != nil {
+			return err
+		}
+		valueJSON, err := json.Marshal(stored)
+		if err != nil {
+			return err
+		}
+		if locationID != "" {
+			locationValueJSON = string(valueJSON)
+		}
+		setting := model.SystemSetting{
+			Key:       ossSettingKey,
+			ValueJSON: string(valueJSON),
+			UpdatedBy: actor.ID,
+		}
+		if currentSetting != nil {
+			setting.CreatedAt = currentSetting.CreatedAt
+		}
+		if err := repo.SaveSystemSetting(&setting); err != nil {
+			return err
+		}
+		if locationID != "" {
+			updated, err := repo.UpdateStorageLocationValue(locationID, locationUpdatedAt, locationValueJSON)
+			if err != nil {
+				return err
+			}
+			if !updated {
+				return NewAppError(409, "存储配置或测试结果已变化，请刷新后重试")
+			}
+		}
+		if next.Provider == s3Provider && next.StorageLocationID != "" {
+			if err := repo.ActivateStorageLocation("platform", "", next.StorageLocationID, next.Enabled); err != nil {
+				return err
+			}
+		} else if currentValue.Provider == s3Provider && currentValue.StorageLocationID != "" {
+			if err := repo.ActivateStorageLocation("platform", "", "", false); err != nil {
+				return err
+			}
+		}
+		savedSetting = setting
+		savedValue = next
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	valueJSON, err := json.Marshal(stored)
-	if err != nil {
-		return nil, err
-	}
-	setting := model.SystemSetting{
-		Key:       ossSettingKey,
-		ValueJSON: string(valueJSON),
-		UpdatedBy: actor.ID,
-	}
-	if currentSetting != nil {
-		setting.CreatedAt = currentSetting.CreatedAt
-	}
-	if err := s.repo.SaveSystemSetting(&setting); err != nil {
-		return nil, err
-	}
-	if next.Provider == s3Provider && next.StorageLocationID != "" {
-		if err := s.repo.ActivateStorageLocation("platform", "", next.StorageLocationID, next.Enabled); err != nil {
-			return nil, err
-		}
-	} else if currentValue.Provider == s3Provider && currentValue.StorageLocationID != "" {
-		if err := s.repo.ActivateStorageLocation("platform", "", "", false); err != nil {
-			return nil, err
-		}
-	}
-	public, err := s.publicOSSSetting(&setting, next, "platform", "")
+	public, err := s.publicOSSSetting(&savedSetting, savedValue, "platform", "")
 	if err != nil {
 		return nil, err
 	}
@@ -193,53 +227,86 @@ func (s *Service) UpdateUserOSSSetting(actor *model.User, req OSSSettingRequest)
 	if actor == nil {
 		return nil, Unauthorized("请先登录")
 	}
-	_, currentValue, err := s.readUserOSSSetting(actor.ID)
-	if err != nil {
-		return nil, err
-	}
-	next, err := ossSettingFromRequest(req, currentValue)
-	if err != nil {
-		return nil, err
-	}
-	_, platform, err := s.readOSSSetting()
-	if err != nil {
-		return nil, err
-	}
-	if next.Enabled && next.Provider == s3Provider && !platform.AllowUserS3 {
-		return nil, Forbidden("平台管理员尚未允许个人 S3 兼容存储")
-	}
-	if next.Provider == s3Provider && next.Enabled {
-		location, err := s.requireTestedS3Location("user", actor.ID, next)
+	var (
+		savedSetting model.UserOSSSetting
+		savedValue   ossSettingValue
+		savedAllow   bool
+	)
+	err := s.repo.Transaction(func(repo *repository.Repository) error {
+		_, currentValue, err := s.readUserOSSSettingWithRepo(repo, actor.ID)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		next.StorageLocationID = location.ID
-	} else if next.Provider == s3Provider && storageLocationDigest(next) == storageLocationDigest(currentValue) {
-		next.StorageLocationID = currentValue.StorageLocationID
-	}
-	stored, err := s.encryptOSSSettingSecrets(next)
+		next, err := ossSettingFromRequest(req, currentValue)
+		if err != nil {
+			return err
+		}
+		_, platform, err := s.readOSSSettingWithRepo(repo)
+		if err != nil {
+			return err
+		}
+		if next.Enabled && next.Provider == s3Provider && !platform.AllowUserS3 {
+			return Forbidden("平台管理员尚未允许个人 S3 兼容存储")
+		}
+		var (
+			locationID        string
+			locationUpdatedAt time.Time
+			locationValueJSON string
+		)
+		if next.Provider == s3Provider && next.Enabled {
+			location, err := s.requireTestedS3LocationWithRepo(repo, "user", actor.ID, next)
+			if err != nil {
+				return err
+			}
+			next.StorageLocationID = location.ID
+			locationID = location.ID
+			locationUpdatedAt = location.UpdatedAt
+		} else if next.Provider == s3Provider && storageLocationDigest(next) == storageLocationDigest(currentValue) {
+			next.StorageLocationID = currentValue.StorageLocationID
+		}
+		stored, err := s.encryptOSSSettingSecrets(next)
+		if err != nil {
+			return err
+		}
+		valueJSON, err := json.Marshal(stored)
+		if err != nil {
+			return err
+		}
+		if locationID != "" {
+			locationValueJSON = string(valueJSON)
+		}
+		// 配置按版本追加而不是覆盖，资源会固定引用创建时的版本。
+		setting := model.UserOSSSetting{ID: newID(), UserID: actor.ID, Enabled: next.Enabled, ValueJSON: string(valueJSON)}
+		if err := repo.CreateUserOSSSetting(&setting); err != nil {
+			return err
+		}
+		if locationID != "" {
+			updated, err := repo.UpdateStorageLocationValue(locationID, locationUpdatedAt, locationValueJSON)
+			if err != nil {
+				return err
+			}
+			if !updated {
+				return NewAppError(409, "存储配置或测试结果已变化，请刷新后重试")
+			}
+		}
+		if next.Provider == s3Provider && next.StorageLocationID != "" {
+			if err := repo.ActivateStorageLocation("user", actor.ID, next.StorageLocationID, next.Enabled); err != nil {
+				return err
+			}
+		} else if currentValue.Provider == s3Provider && currentValue.StorageLocationID != "" {
+			if err := repo.ActivateStorageLocation("user", actor.ID, "", false); err != nil {
+				return err
+			}
+		}
+		savedSetting = setting
+		savedValue = next
+		savedAllow = platform.AllowUserS3
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	valueJSON, err := json.Marshal(stored)
-	if err != nil {
-		return nil, err
-	}
-	// 配置按版本追加而不是覆盖，资源会固定引用创建时的版本。
-	setting := model.UserOSSSetting{ID: newID(), UserID: actor.ID, Enabled: next.Enabled, ValueJSON: string(valueJSON)}
-	if err := s.repo.CreateUserOSSSetting(&setting); err != nil {
-		return nil, err
-	}
-	if next.Provider == s3Provider && next.StorageLocationID != "" {
-		if err := s.repo.ActivateStorageLocation("user", actor.ID, next.StorageLocationID, next.Enabled); err != nil {
-			return nil, err
-		}
-	} else if currentValue.Provider == s3Provider && currentValue.StorageLocationID != "" {
-		if err := s.repo.ActivateStorageLocation("user", actor.ID, "", false); err != nil {
-			return nil, err
-		}
-	}
-	public, err := s.publicUserOSSSetting(&setting, next, actor.ID, platform.AllowUserS3)
+	public, err := s.publicUserOSSSetting(&savedSetting, savedValue, actor.ID, savedAllow)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +314,11 @@ func (s *Service) UpdateUserOSSSetting(actor *model.User, req OSSSettingRequest)
 }
 
 func (s *Service) readOSSSetting() (*model.SystemSetting, ossSettingValue, error) {
-	setting, err := s.repo.SystemSetting(ossSettingKey)
+	return s.readOSSSettingWithRepo(s.repo)
+}
+
+func (s *Service) readOSSSettingWithRepo(repo *repository.Repository) (*model.SystemSetting, ossSettingValue, error) {
+	setting, err := repo.SystemSetting(ossSettingKey)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, normalizeOSSSetting(defaultOSSSetting()), nil
 	}
@@ -274,7 +345,7 @@ func (s *Service) readOSSSetting() (*model.SystemSetting, ossSettingValue, error
 			return nil, ossSettingValue{}, err
 		}
 		setting.ValueJSON = string(encoded)
-		if err := s.repo.SaveSystemSetting(setting); err != nil {
+		if err := repo.SaveSystemSetting(setting); err != nil {
 			return nil, ossSettingValue{}, err
 		}
 	}
@@ -282,7 +353,11 @@ func (s *Service) readOSSSetting() (*model.SystemSetting, ossSettingValue, error
 }
 
 func (s *Service) readUserOSSSetting(userID string) (*model.UserOSSSetting, ossSettingValue, error) {
-	setting, err := s.repo.LatestUserOSSSetting(userID)
+	return s.readUserOSSSettingWithRepo(s.repo, userID)
+}
+
+func (s *Service) readUserOSSSettingWithRepo(repo *repository.Repository, userID string) (*model.UserOSSSetting, ossSettingValue, error) {
+	setting, err := repo.LatestUserOSSSetting(userID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, normalizeOSSSetting(defaultOSSSetting()), nil
 	}
@@ -601,7 +676,7 @@ func ossSettingFromRequest(req OSSSettingRequest, current ossSettingValue) (ossS
 		PathStyle:       req.PathStyle,
 		SessionToken:    strings.TrimSpace(req.SessionToken),
 		AllowUserS3:     req.AllowUserS3,
-		Delivery:        storage.DeliverySettings{CDNAuthMode: strings.ToLower(strings.TrimSpace(req.CDNAuthMode)), RequireCDN: req.RequireCDN, AllowPrivateProxy: req.AllowPrivateProxy},
+		Delivery:        storage.DeliverySettings{CDNAuthMode: strings.ToLower(strings.TrimSpace(req.CDNAuthMode)), RequireCDN: req.RequireCDN, AllowPrivateProxy: req.AllowPrivateProxy, CDNIncludeBucket: req.CDNIncludeBucket},
 	})
 	if next.Delivery.CDNAuthMode != "" && next.Delivery.CDNAuthMode != "public" && next.Delivery.CDNAuthMode != "qiniu" {
 		return next, BadAuthRequest("CDN 鉴权方式无效，仅支持 public 或 qiniu")
@@ -632,6 +707,9 @@ func ossSettingFromRequest(req OSSSettingRequest, current ossSettingValue) (ossS
 	if next.Enabled {
 		if next.Bucket == "" {
 			return next, BadAuthRequest("请填写对象存储 Bucket")
+		}
+		if _, err := storage.CDNObjectKey(next, "yingce-path-check"); err != nil {
+			return next, BadAuthRequest(err.Error())
 		}
 		if next.Endpoint == "" {
 			if next.Provider == tencentCOSProvider {
@@ -719,6 +797,7 @@ func (s *Service) publicOSSSetting(setting *model.SystemSetting, value ossSettin
 		CDNAuthMode:        value.Delivery.CDNAuthMode,
 		RequireCDN:         value.Delivery.RequireCDN,
 		AllowPrivateProxy:  value.Delivery.AllowPrivateProxy,
+		CDNIncludeBucket:   value.Delivery.CDNIncludeBucket,
 	}
 	if setting != nil {
 		result.UpdatedBy = setting.UpdatedBy
@@ -751,6 +830,7 @@ func (s *Service) publicUserOSSSetting(setting *model.UserOSSSetting, value ossS
 		CDNAuthMode:        value.Delivery.CDNAuthMode,
 		RequireCDN:         value.Delivery.RequireCDN,
 		AllowPrivateProxy:  value.Delivery.AllowPrivateProxy,
+		CDNIncludeBucket:   value.Delivery.CDNIncludeBucket,
 	}
 	if value.Provider == s3Provider && !allowUserS3 {
 		result.Enabled = false

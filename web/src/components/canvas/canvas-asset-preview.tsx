@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useResourceAccessRevision, useResourceMediaRefresh } from "@/hooks/use-resource-access-revision";
 import { AudioLines, FileText, Image as ImageIcon, LoaderCircle, Video } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -93,13 +94,18 @@ function PreviewMessage({ text, loading = false }: { text: string; loading?: boo
 
 function VideoPreview({ node }: { node: CanvasNodeData }) {
     const { t } = useTranslation();
+    const mediaRef = useRef<HTMLVideoElement>(null);
+    useResourceMediaRefresh(() => mediaRef.current, node.metadata?.storageKey || node.id);
     const { url, loading, onError } = useVideoPlaybackUrl(node, true);
     if (loading && !url) return <PreviewMessage text={t("canvasA.assetPreview.videoLoading")} loading />;
     if (!url) return <PreviewMessage text={t("canvasA.assetPreview.videoUnavailable")} />;
-    return <video src={url} controls playsInline preload="metadata" className="max-h-full max-w-full bg-black" aria-label={node.title || t("canvasA.media.video")} onError={onError} />;
+    return <video ref={mediaRef} src={url} controls playsInline preload="metadata" className="max-h-full max-w-full bg-black" aria-label={node.title || t("canvasA.media.video")} onError={onError} />;
 }
 
 function AudioPreview({ node }: { node: CanvasNodeData }) {
+    const accessRevision = useResourceAccessRevision();
+    const mediaRef = useRef<HTMLAudioElement>(null);
+    useResourceMediaRefresh(() => mediaRef.current, node.metadata?.storageKey || node.id);
     const { t } = useTranslation();
     const storageKey = node.metadata?.storageKey;
     const fallback = node.metadata?.content || "";
@@ -112,13 +118,13 @@ function AudioPreview({ node }: { node: CanvasNodeData }) {
         return () => {
             active = false;
         };
-    }, [fallback, storageKey]);
+    }, [accessRevision, fallback, storageKey]);
     if (state.loading) return <PreviewMessage text={t("canvasA.assetPreview.audioLoading")} loading />;
     if (!state.url) return <PreviewMessage text={t("canvasA.assetPreview.audioUnavailable")} />;
     return (
         <div className="flex w-full max-w-xl flex-col items-center gap-4 px-6">
             <AudioLines className="size-10 text-muted-foreground" aria-hidden="true" />
-            <audio src={state.url} controls preload="metadata" className="w-full" aria-label={node.title || t("canvasA.media.audio")} />
+            <audio ref={mediaRef} src={state.url} controls preload="metadata" className="w-full" aria-label={node.title || t("canvasA.media.audio")} />
         </div>
     );
 }

@@ -68,6 +68,10 @@ func (s *Service) resolveResourceAccess(resource *model.Resource, options Resour
 		var err error
 		setting, err = s.ossSettingForResource(resource.UserID, resource)
 		if err != nil {
+			var appErr *AppError
+			if errors.As(err, &appErr) {
+				return nil, appErr
+			}
 			return nil, WrapAppError(503, "无法解析资源实际存储位置", err)
 		}
 		setting = s.storageSettingWithRuntimePolicy(setting)

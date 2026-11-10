@@ -5,12 +5,14 @@ import { useTranslation } from "react-i18next";
 import { translate } from "@/i18n";
 
 import { getResourceAccess, resolveResourceAccessURL, resourceStorageKey } from "@/services/api/resources";
+import { useResourceAccessRevision } from "@/hooks/use-resource-access-revision";
 import type { CanvasNodeData } from "@/types/canvas";
 
 const RESOURCE_FILE_PATTERN = /\/resources\/([^/?#]+)\/file/;
 
 /** 角色卡封面存的是 `/resources/:id/file`，展示前换成授权访问地址；换取失败再回落原地址。 */
 export function useCharacterCoverSrc(url?: string) {
+    const accessRevision = useResourceAccessRevision();
     const [resolved, setResolved] = useState<{ url: string; src: string } | null>(null);
     const resourceId = url ? RESOURCE_FILE_PATTERN.exec(url)?.[1] : undefined;
     useEffect(() => {
@@ -26,7 +28,7 @@ export function useCharacterCoverSrc(url?: string) {
         return () => {
             cancelled = true;
         };
-    }, [resourceId, url]);
+    }, [accessRevision, resourceId, url]);
     if (!url) return "";
     if (!resourceId) return url;
     return resolved?.url === url ? resolved.src : "";

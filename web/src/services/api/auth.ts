@@ -6,7 +6,7 @@ import type { FeatureAvailability } from "@/stores/use-user-store";
 import { http, apiBaseURL } from "@/services/api/request";
 import type { OSSConnectionTestInput, OSSConnectionTestResult, OSSProvider, S3Preset } from "@/lib/oss-settings";
 import type { VerificationPolicy } from "./verification";
-import type { AccountFileStorageUsage } from "@/services/api/resources";
+import { invalidateResourceAccessForSettings, type AccountFileStorageUsage } from "@/services/api/resources";
 import type { PublicUserGroup } from "@/services/api/user-groups";
 
 let authSessionRequest: Promise<AuthSessionPayload> | null = null;
@@ -306,6 +306,7 @@ export type AdminOSSSetting = {
     cdnAuthMode: "" | "public" | "qiniu" | string;
     requireCDN: boolean;
     allowPrivateProxy: boolean;
+    cdnIncludeBucket: boolean;
     bucket: string;
     accessKeyId: string;
     accessKeySecret?: string;
@@ -646,8 +647,10 @@ export function getAdminOSSSetting() {
     return http.get<{ setting: AdminOSSSetting }>("/admin/settings/oss");
 }
 
-export function updateAdminOSSSetting(input: Partial<AdminOSSSetting>) {
-    return http.patch<{ setting: AdminOSSSetting }>("/admin/settings/oss", input);
+export async function updateAdminOSSSetting(input: Partial<AdminOSSSetting>) {
+    const result = await http.patch<{ setting: AdminOSSSetting }>("/admin/settings/oss", input);
+    invalidateResourceAccessForSettings("platform");
+    return result;
 }
 
 export function testAdminOSSConnection(input: OSSConnectionTestInput) {

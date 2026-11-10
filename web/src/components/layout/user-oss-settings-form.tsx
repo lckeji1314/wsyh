@@ -22,6 +22,7 @@ type OSSFormValues = {
     cdnAuthMode?: "" | "public" | "qiniu" | string;
     requireCDN?: boolean;
     allowPrivateProxy?: boolean;
+    cdnIncludeBucket?: boolean;
     bucket?: string;
     accessKeyId?: string;
     accessKeySecret?: string;
@@ -89,6 +90,7 @@ export function UserOSSSettingsForm() {
                 cdnAuthMode: values.cdnAuthMode || "",
                 requireCDN: values.requireCDN === true,
                 allowPrivateProxy: values.allowPrivateProxy === true,
+                cdnIncludeBucket: values.cdnIncludeBucket === true,
                 bucket: values.bucket?.trim() || "",
                 accessKeyId: values.accessKeyId?.trim() || "",
                 accessKeySecret: values.accessKeySecret?.trim() || "",
@@ -153,9 +155,30 @@ export function UserOSSSettingsForm() {
                 </Form.Item>
                 <Form.Item name="provider" label={t("account.layout.oss.provider")} rules={[{ required: true, message: t("account.layout.oss.providerRequired") }]} className="mb-3">
                     <Select
-                        options={[{ label: t("account.layout.oss.providers.aliyun"), value: "aliyun" }, { label: t("account.layout.oss.providers.tencent"), value: "tencent" }, { label: t("account.layout.oss.providers.qiniu"), value: "qiniu" }, { label: t("account.layout.oss.providers.volcengine"), value: "volcengine" }, { label: t("account.layout.oss.providers.s3"), value: "s3", disabled: setting?.allowUserS3 === false }]}
+                        options={[
+                            { label: t("account.layout.oss.providers.aliyun"), value: "aliyun" },
+                            { label: t("account.layout.oss.providers.tencent"), value: "tencent" },
+                            { label: t("account.layout.oss.providers.qiniu"), value: "qiniu" },
+                            { label: t("account.layout.oss.providers.volcengine"), value: "volcengine" },
+                            { label: t("account.layout.oss.providers.s3"), value: "s3", disabled: setting?.allowUserS3 === false },
+                        ]}
                         onChange={(nextProvider: OSSFormValues["provider"]) => {
-                            if (nextProvider !== provider) form.setFieldsValue({ s3Preset: "custom", region: "", endpoint: "", cdnBaseUrl: "", cdnAuthMode: "", requireCDN: false, allowPrivateProxy: false, bucket: "", accessKeyId: "", accessKeySecret: "", sessionToken: "", pathStyle: false });
+                            if (nextProvider !== provider)
+                                form.setFieldsValue({
+                                    s3Preset: "custom",
+                                    region: "",
+                                    endpoint: "",
+                                    cdnBaseUrl: "",
+                                    cdnAuthMode: "",
+                                    requireCDN: false,
+                                    allowPrivateProxy: false,
+                                    cdnIncludeBucket: false,
+                                    bucket: "",
+                                    accessKeyId: "",
+                                    accessKeySecret: "",
+                                    sessionToken: "",
+                                    pathStyle: false,
+                                });
                         }}
                     />
                 </Form.Item>
@@ -170,15 +193,7 @@ export function UserOSSSettingsForm() {
                 <Form.Item
                     name="endpoint"
                     label={isQiniuKodo ? t("account.layout.oss.uploadEndpoint") : "Endpoint"}
-                    extra={
-                        isS3
-                            ? getS3PresetHints(s3Preset).help
-                            : isTencentCOS
-                              ? t("account.layout.oss.endpointHintTencent")
-                              : isVolcengineTOS
-                                ? t("account.layout.oss.endpointHintVolcengine")
-                                : undefined
-                    }
+                    extra={isS3 ? getS3PresetHints(s3Preset).help : isTencentCOS ? t("account.layout.oss.endpointHintTencent") : isVolcengineTOS ? t("account.layout.oss.endpointHintVolcengine") : undefined}
                     className="mb-3"
                 >
                     <Input
@@ -200,32 +215,28 @@ export function UserOSSSettingsForm() {
                 <Form.Item
                     name="cdnBaseUrl"
                     label={isQiniuKodo ? t("account.layout.oss.cdnQiniu") : isS3 ? t("account.layout.oss.cdnS3") : t("account.layout.oss.cdnDefault")}
-                    extra={
-                        isTencentCOS
-                            ? t("account.layout.oss.cdnHintTencent")
-                            : isQiniuKodo
-                              ? t("account.layout.oss.cdnHintQiniu")
-                              : isVolcengineTOS
-                                ? t("account.layout.oss.cdnHintVolcengine")
-                                : t("account.layout.oss.cdnHintAliyun")
-                    }
+                    extra={isTencentCOS ? t("account.layout.oss.cdnHintTencent") : isQiniuKodo ? t("account.layout.oss.cdnHintQiniu") : isVolcengineTOS ? t("account.layout.oss.cdnHintVolcengine") : t("account.layout.oss.cdnHintAliyun")}
                     rules={[{ type: "url", message: t("account.layout.oss.cdnInvalid") }]}
                     className="mb-3"
                 >
                     <Input inputMode="url" spellCheck={false} placeholder="https://media.example.com" />
                 </Form.Item>
-                <Form.Item
-                    name="cdnAuthMode"
-                    label={t("account.layout.oss.cdnAuth")}
-                    extra={isQiniuKodo ? t("account.layout.oss.cdnAuthHintQiniu") : t("account.layout.oss.cdnAuthHintDefault")}
-                    className="mb-3"
-                >
-                    <Select options={[{ label: t("account.layout.oss.cdnAuthNone"), value: "" }, { label: t("account.layout.oss.cdnAuthPublic"), value: "public" }, { label: t("account.layout.oss.cdnAuthQiniu"), value: "qiniu", disabled: !isQiniuKodo }]} />
+                <Form.Item name="cdnAuthMode" label={t("account.layout.oss.cdnAuth")} extra={isQiniuKodo ? t("account.layout.oss.cdnAuthHintQiniu") : t("account.layout.oss.cdnAuthHintDefault")} className="mb-3">
+                    <Select
+                        options={[
+                            { label: t("account.layout.oss.cdnAuthNone"), value: "" },
+                            { label: t("account.layout.oss.cdnAuthPublic"), value: "public" },
+                            { label: t("account.layout.oss.cdnAuthQiniu"), value: "qiniu", disabled: !isQiniuKodo },
+                        ]}
+                    />
                 </Form.Item>
                 <Form.Item name="requireCDN" label={t("account.layout.oss.requireCDN")} valuePropName="checked" extra={t("account.layout.oss.requireCDNHint")} className="mb-3">
                     <Switch checkedChildren={t("account.layout.oss.requireCDNOn")} unCheckedChildren={t("account.layout.oss.requireCDNOff")} />
                 </Form.Item>
                 <Form.Item name="allowPrivateProxy" label={t("account.layout.oss.privateProxy")} valuePropName="checked" extra={t("account.layout.oss.privateProxyHint")} className="mb-3">
+                    <Switch checkedChildren={t("account.layout.oss.allow")} unCheckedChildren={t("account.layout.oss.deny")} />
+                </Form.Item>
+                <Form.Item name="cdnIncludeBucket" label={t("account.layout.oss.cdnIncludeBucket")} valuePropName="checked" extra={t("account.layout.oss.cdnIncludeBucketHint")} className="mb-3">
                     <Switch checkedChildren={t("account.layout.oss.allow")} unCheckedChildren={t("account.layout.oss.deny")} />
                 </Form.Item>
                 <Form.Item name="bucket" label="Bucket" className="mb-3">
@@ -235,10 +246,28 @@ export function UserOSSSettingsForm() {
                     <Input spellCheck={false} placeholder={DEFAULT_OSS_PATH_PREFIX} />
                 </Form.Item>
                 <Form.Item name="accessKeyId" label={accessKeyIdLabel} className="mb-3 xl:col-span-1">
-                    <Input autoComplete="off" spellCheck={false} placeholder={isTencentCOS ? t("account.layout.oss.keyIdTencent") : isQiniuKodo ? t("account.layout.oss.keyIdQiniu") : isVolcengineTOS ? t("account.layout.oss.keyIdVolcengine") : t("account.layout.oss.keyIdAliyun")} />
+                    <Input
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder={isTencentCOS ? t("account.layout.oss.keyIdTencent") : isQiniuKodo ? t("account.layout.oss.keyIdQiniu") : isVolcengineTOS ? t("account.layout.oss.keyIdVolcengine") : t("account.layout.oss.keyIdAliyun")}
+                    />
                 </Form.Item>
                 <Form.Item name="accessKeySecret" label={hasCurrentProviderSecret ? t("account.layout.oss.keepBlank", { label: accessKeySecretLabel }) : accessKeySecretLabel} className="mb-3 xl:col-span-2">
-                    <Input.Password autoComplete="new-password" spellCheck={false} placeholder={hasCurrentProviderSecret ? t("account.layout.oss.keepSecret") : isTencentCOS ? t("account.layout.oss.secretTencent") : isQiniuKodo ? t("account.layout.oss.secretQiniu") : isVolcengineTOS ? t("account.layout.oss.secretVolcengine") : t("account.layout.oss.secretAliyun")} />
+                    <Input.Password
+                        autoComplete="new-password"
+                        spellCheck={false}
+                        placeholder={
+                            hasCurrentProviderSecret
+                                ? t("account.layout.oss.keepSecret")
+                                : isTencentCOS
+                                  ? t("account.layout.oss.secretTencent")
+                                  : isQiniuKodo
+                                    ? t("account.layout.oss.secretQiniu")
+                                    : isVolcengineTOS
+                                      ? t("account.layout.oss.secretVolcengine")
+                                      : t("account.layout.oss.secretAliyun")
+                        }
+                    />
                 </Form.Item>
                 {isS3 ? (
                     <>
@@ -253,8 +282,18 @@ export function UserOSSSettingsForm() {
             </div>
 
             <div className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
-                <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-foreground/50">{savedAt ? t("account.layout.oss.savedAt", { time: savedAt }) : t("account.layout.oss.notSaved")}</span><ConnectionTestStatus result={testResult} stale={testStale} /></div>
-                <div className="flex flex-wrap gap-2"><Button loading={testing} onClick={() => void testConnection()}>{t("account.layout.oss.test")}</Button><Button type="primary" loading={saving} onClick={() => void save()}>{t("account.layout.oss.save")}</Button></div>
+                <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-foreground/50">{savedAt ? t("account.layout.oss.savedAt", { time: savedAt }) : t("account.layout.oss.notSaved")}</span>
+                    <ConnectionTestStatus result={testResult} stale={testStale} />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                    <Button loading={testing} onClick={() => void testConnection()}>
+                        {t("account.layout.oss.test")}
+                    </Button>
+                    <Button type="primary" loading={saving} onClick={() => void save()}>
+                        {t("account.layout.oss.save")}
+                    </Button>
+                </div>
             </div>
         </Form>
     );
@@ -278,6 +317,7 @@ function toFormValues(setting: UserOSSSetting): OSSFormValues {
         cdnAuthMode: setting.cdnAuthMode || "",
         requireCDN: setting.requireCDN === true,
         allowPrivateProxy: setting.allowPrivateProxy === true,
+        cdnIncludeBucket: setting.cdnIncludeBucket === true,
         bucket: setting.bucket,
         accessKeyId: setting.accessKeyId,
         accessKeySecret: "",
@@ -294,6 +334,10 @@ function connectionInput(values: OSSFormValues) {
         region: values.region?.trim() || "",
         endpoint: values.endpoint?.trim() || "",
         cdnBaseUrl: values.cdnBaseUrl?.trim() || "",
+        cdnAuthMode: values.cdnAuthMode || "",
+        requireCDN: values.requireCDN === true,
+        allowPrivateProxy: values.allowPrivateProxy === true,
+        cdnIncludeBucket: values.cdnIncludeBucket === true,
         bucket: values.bucket?.trim() || "",
         accessKeyId: values.accessKeyId?.trim() || "",
         accessKeySecret: values.accessKeySecret?.trim() || "",
@@ -307,5 +351,10 @@ function ConnectionTestStatus({ result, stale }: { result: OSSConnectionTestResu
     const { t } = useTranslation();
     if (stale) return <StatusBadge tone="warning" label={t("account.layout.oss.retestNeeded")} />;
     if (!result) return null;
-    return <StatusBadge tone={result.ok ? "success" : "error"} label={result.ok ? (result.testedAt ? t("account.layout.oss.testPassedAt", { time: formatSavedAt(result.testedAt) }) : t("account.layout.oss.testPassedShort")) : result.message || t("account.layout.oss.testFailedShort")} />;
+    return (
+        <StatusBadge
+            tone={result.ok ? "success" : "error"}
+            label={result.ok ? (result.testedAt ? t("account.layout.oss.testPassedAt", { time: formatSavedAt(result.testedAt) }) : t("account.layout.oss.testPassedShort")) : result.message || t("account.layout.oss.testFailedShort")}
+        />
+    );
 }

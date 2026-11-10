@@ -1,7 +1,7 @@
 import localforage from "localforage";
 import type { StateStorage } from "zustand/middleware";
 
-import { isUserScopedPersistenceSuppressed, scopedStorageKey } from "@/lib/user-scope";
+import { getActiveUserScope, isUserScopedPersistenceSuppressed, scopedStorageKey } from "@/lib/user-scope";
 
 localforage.config({
     name: "yingce",
@@ -12,7 +12,11 @@ localforage.config({
 // 此时直接跳过读写，避免 localforage 内部回退并输出 "No available storage method found"。
 function browserStorageAvailable(): boolean {
     if (typeof window === "undefined") return false;
-    return typeof window.localStorage !== "undefined" || typeof window.indexedDB !== "undefined";
+    try {
+        return typeof window.indexedDB !== "undefined" || typeof window.localStorage !== "undefined";
+    } catch {
+        return false;
+    }
 }
 
 export function localForageStorageForScope(scope?: string): StateStorage {
@@ -36,3 +40,20 @@ export function localForageStorageForScope(scope?: string): StateStorage {
 }
 
 export const localForageStorage: StateStorage = localForageStorageForScope();
+
+/**
+ * Remove only entries owned by one scope whose logical name starts with the
+ * given prefix. Used to invalidate cached signed display addresses without
+ * deleting unrelated app state.
+ */
+export async function removeScopedStorageByPrefix(prefix: string, scope = getActiveUserScope(), tokenSegment = "") {
+    if (!browserStorageAvailable() || isUserScopedPersistenceSuppressed()) return;
+    try {
+        const suffix = `:user:${scope}`;
+        const token = tokenSegment ? `:${tokenSegment}:` : "";
+        const keys = await localforage.keys();
+        await Promise.all(keys.filter((key) => key.startsWith(prefix) && key.endsWith(suffix) && (!token || key.includes(token))).map((key) => localforage.removeItem(key)));
+    } catch {
+        // Cache cleanup is best-effort; callers must not fail because storage is unavailable.
+    }
+}

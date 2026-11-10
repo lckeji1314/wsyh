@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -13,6 +14,26 @@ type DeliverySettings struct {
 	CDNAuthMode       string `json:"cdnAuthMode"`
 	RequireCDN        bool   `json:"requireCDN"`
 	AllowPrivateProxy bool   `json:"allowPrivateProxy"`
+	CDNIncludeBucket  bool   `json:"cdnIncludeBucket"`
+}
+
+// CDNObjectKey resolves the path sent to the CDN origin. Bucket-bound CDN
+// domains only need the object key, while path-style origins often need the
+// bucket as the first path segment. PathStyle controls origin-side S3
+// addressing only, so the CDN switch must stay independent.
+func CDNObjectKey(setting Settings, objectKey string) (string, error) {
+	key := strings.TrimLeft(objectKey, "/")
+	if !setting.Delivery.CDNIncludeBucket {
+		return key, nil
+	}
+	bucket := strings.TrimSpace(setting.Bucket)
+	if bucket == "" || strings.ContainsAny(bucket, "/?# ") {
+		return "", errors.New("CDN 追加 Bucket 已开启，但 Bucket 配置无效")
+	}
+	if key == "" {
+		return "", errors.New("对象存储对象路径为空")
+	}
+	return bucket + "/" + key, nil
 }
 
 func CDNEnabled(setting Settings) bool {
@@ -23,12 +44,16 @@ func CDNEnabled(setting Settings) bool {
 }
 
 func SignCDNURL(setting Settings, objectKey string, expires time.Time) (string, error) {
+	key, err := CDNObjectKey(setting, objectKey)
+	if err != nil {
+		return "", err
+	}
 	switch setting.Delivery.CDNAuthMode {
 	case "public":
-		return OssCDNObjectURL(setting.CDNBaseURL, objectKey)
+		return OssCDNObjectURL(setting.CDNBaseURL, key)
 	case "qiniu":
 		if setting.Provider == qiniuKodoProvider {
-			return SignedQiniuObjectURL(setting, objectKey, expires)
+			return SignedQiniuObjectURL(setting, key, expires)
 		}
 	}
 	return "", errors.New("CDN 用户访问鉴权方式未配置或不支持")

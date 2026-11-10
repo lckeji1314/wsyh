@@ -40,27 +40,13 @@ func (s *Service) activeResourceOSSSetting(userID string) (ossSettingValue, stri
 }
 
 func (s *Service) ossSettingForResource(userID string, resource *model.Resource) (ossSettingValue, error) {
-	var setting ossSettingValue
-	var err error
-	if resource.StorageSettingID != "" {
-		_, setting, err = s.storageLocationValue(resource.StorageSettingID)
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			_, setting, err = s.readUserOSSSettingByID(userID, resource.StorageSettingID)
-		}
-		if err == nil {
-			_, current, currentErr := s.readUserOSSSetting(userID)
-			if currentErr != nil {
-				return ossSettingValue{}, currentErr
-			}
-			// 密钥固定在资源绑定的历史版本；只有存储位置完全一致时，才允许沿用当前 CDN。
-			if resourceStorageMatches(current, resource) {
-				setting.CDNBaseURL = current.CDNBaseURL
-				// CDN 的鉴权方式和回退策略属于分发配置，而不是资源创建时的
-				// 凭据。存储位置未变时沿用当前策略，避免历史资源因管理员
-				// 刚补齐 CDN 鉴权配置而继续回源。
-				setting.Delivery = current.Delivery
-			}
-		}
+	var (
+		setting ossSettingValue
+		err     error
+		bound   = resource.StorageSettingID != ""
+	)
+	if bound {
+		setting, err = s.boundResourceOSSSetting(userID, resource)
 	} else {
 		// 早期资源没有 StorageSettingID，但资源本身仍记录了 provider/endpoint/bucket。
 		// 先从用户 OSS 历史版本中按存储位置反查，不能把当前七牛配置猜给历史阿里云对象。
@@ -74,6 +60,11 @@ func (s *Service) ossSettingForResource(userID string, resource *model.Resource)
 	}
 	resourceProvider := strings.ToLower(strings.TrimSpace(resource.Provider))
 	resourceMatchesSetting := resourceStorageMatches(setting, resource)
+	if bound {
+		// Bound locations are authoritative for historical rows whose endpoint
+		// or bucket was never copied onto the resource record.
+		resourceMatchesSetting = resourceBindingMatches(setting, resource)
+	}
 	setting, err = ossSettingForProvider(setting, firstNonEmpty(resource.Provider, setting.Provider))
 	if err != nil {
 		return ossSettingValue{}, err
@@ -86,15 +77,95 @@ func (s *Service) ossSettingForResource(userID string, resource *model.Resource)
 			setting.Region = region
 		}
 	}
-	// CDN 是具体存储位置的出口，不得在 provider/endpoint/bucket 不匹配时继续沿用，
-	// 否则切换到七牛后会把历史阿里云 objectKey 拼成七牛域名。
+	// 绑定位置的 provider/endpoint/bucket 与资源记录矛盾时，不能继续拼接地址。
+	// 未绑定位置的历史资源仍按原有回退规则处理。
 	if !resourceMatchesSetting || (resourceProvider != "" && resourceProvider != setting.Provider) {
+		if bound {
+			return ossSettingValue{}, NewAppError(503, "资源绑定的存储位置与资源记录不一致，无法生成访问地址")
+		}
 		setting.CDNBaseURL = ""
 	}
 	if setting.AccessKeyID == "" || setting.AccessKeySecret == "" {
 		return ossSettingValue{}, errors.New("对象存储访问密钥不可用")
 	}
 	return setting, nil
+}
+
+func (s *Service) boundResourceOSSSetting(userID string, resource *model.Resource) (ossSettingValue, error) {
+	location, setting, err := s.storageLocationValue(resource.StorageSettingID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// Older resources may reference a user setting version instead of a
+		// StorageLocation row. That version still has to belong to the user.
+		_, setting, err = s.readUserOSSSettingByID(userID, resource.StorageSettingID)
+		if err != nil {
+			return ossSettingValue{}, err
+		}
+		if !resourceBindingMatches(setting, resource) {
+			return ossSettingValue{}, NewAppError(503, "资源绑定的存储位置与资源记录不一致，无法生成访问地址")
+		}
+		return s.overlayUserDelivery(userID, setting, resource)
+	}
+	if err != nil {
+		return ossSettingValue{}, err
+	}
+	if err := validateStorageLocationOwner(location, userID); err != nil {
+		return ossSettingValue{}, err
+	}
+	if !resourceBindingMatches(setting, resource) {
+		return ossSettingValue{}, NewAppError(503, "资源绑定的存储位置与资源记录不一致，无法生成访问地址")
+	}
+	switch location.Scope {
+	case "platform":
+		// 平台资源只能沿用当前平台配置，绝不能读取个人配置。
+		_, current, err := s.readOSSSetting()
+		if err != nil {
+			return ossSettingValue{}, err
+		}
+		if current.Enabled && storageSettingsMatch(current, setting) {
+			setting.CDNBaseURL = current.CDNBaseURL
+			setting.Delivery = current.Delivery
+		}
+	case "user":
+		return s.overlayUserDelivery(userID, setting, resource)
+	default:
+		return ossSettingValue{}, NewAppError(503, "资源绑定的存储位置范围无效，无法生成访问地址")
+	}
+	return setting, nil
+}
+
+func (s *Service) overlayUserDelivery(userID string, setting ossSettingValue, resource *model.Resource) (ossSettingValue, error) {
+	_, current, err := s.readUserOSSSetting(userID)
+	if err != nil {
+		return ossSettingValue{}, err
+	}
+	// 密钥固定在资源绑定的历史版本；只有当前配置与绑定位置完全一致时，才允许沿用当前 CDN。
+	if current.Enabled && storageSettingsMatch(current, setting) {
+		setting.CDNBaseURL = current.CDNBaseURL
+		// CDN 的鉴权方式和回退策略属于分发配置，而不是资源创建时的
+		// 凭据。存储位置未变时沿用当前策略，避免历史资源因管理员
+		// 刚补齐 CDN 鉴权配置而继续回源。
+		setting.Delivery = current.Delivery
+	}
+	return setting, nil
+}
+
+func validateStorageLocationOwner(location *model.StorageLocation, userID string) error {
+	if location == nil {
+		return NewAppError(503, "资源绑定的存储位置不存在，无法生成访问地址")
+	}
+	switch location.Scope {
+	case "platform":
+		if location.OwnerID != "" {
+			return NewAppError(503, "资源绑定的存储位置归属无效，无法生成访问地址")
+		}
+	case "user":
+		if location.OwnerID == "" || location.OwnerID != userID {
+			return NewAppError(503, "资源绑定的存储位置归属无效，无法生成访问地址")
+		}
+	default:
+		return NewAppError(503, "资源绑定的存储位置范围无效，无法生成访问地址")
+	}
+	return nil
 }
 
 func (s *Service) userOSSSettingForResource(userID string, resource *model.Resource) (ossSettingValue, error) {
@@ -122,6 +193,34 @@ func resourceStorageMatches(setting ossSettingValue, resource *model.Resource) b
 	return setting.Provider == strings.ToLower(strings.TrimSpace(resource.Provider)) &&
 		setting.Endpoint == strings.TrimRight(strings.TrimSpace(resource.Endpoint), "/") &&
 		setting.Bucket == strings.TrimSpace(resource.Bucket)
+}
+
+// storageSettingsMatch compares the current delivery source with the address
+// stored on the bound location. Historical resource rows may not carry
+// endpoint/bucket, so comparing against the resource itself would either miss
+// a valid CDN update or apply a new bucket to an old location.
+func storageSettingsMatch(current, bound ossSettingValue) bool {
+	return storageLocationDigest(current) == storageLocationDigest(bound)
+}
+
+// resourceBindingMatches treats empty resource fields as unknown, so old rows
+// without endpoint/bucket are not rejected solely because the bound location
+// still knows the full address.
+func resourceBindingMatches(setting ossSettingValue, resource *model.Resource) bool {
+	if resource == nil {
+		return false
+	}
+	setting = normalizeOSSSetting(setting)
+	if provider := strings.ToLower(strings.TrimSpace(resource.Provider)); provider != "" && provider != setting.Provider {
+		return false
+	}
+	if endpoint := strings.TrimRight(strings.TrimSpace(resource.Endpoint), "/"); endpoint != "" && endpoint != setting.Endpoint {
+		return false
+	}
+	if bucket := strings.TrimSpace(resource.Bucket); bucket != "" && bucket != setting.Bucket {
+		return false
+	}
+	return true
 }
 
 func ossSettingForProvider(setting ossSettingValue, provider string) (ossSettingValue, error) {

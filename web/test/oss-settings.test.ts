@@ -12,6 +12,7 @@ describe("OSS settings helpers", () => {
         expect(changesRequireOSSRetest({ endpoint: "https://s3.example.com" })).toBe(true);
         expect(changesRequireOSSRetest({ enabled: true })).toBe(false);
         expect(changesRequireOSSRetest({ allowUserS3: true })).toBe(false);
+        expect(changesRequireOSSRetest({ cdnBaseUrl: "https://cdn.example.com", cdnAuthMode: "public", requireCDN: true, allowPrivateProxy: false, cdnIncludeBucket: true })).toBe(false);
     });
 
     test("uses the product path prefix by default", () => {

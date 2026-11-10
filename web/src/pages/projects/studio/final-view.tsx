@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { useResourceMediaRefresh } from "@/hooks/use-resource-access-revision";
 import { App, Button } from "antd";
 import { Clapperboard, Download, Film, Scissors } from "lucide-react";
 
@@ -31,6 +32,7 @@ export function FinalView({
     const { message } = App.useApp();
     const [exportingDraft, setExportingDraft] = useState(false);
     const videoRef = useRef<HTMLVideoElement>(null);
+    useResourceMediaRefresh(() => videoRef.current, episode.finalResourceId || episode.id);
     const url = useResourceMediaUrl(episode.finalResourceId, "playback");
     const readySegments = segments.filter((segment) => segment.videoResourceId && (segment.videoStatus === "ready" || segment.videoStatus === "stale")).length;
     const starts: number[] = [];
@@ -47,7 +49,7 @@ export function FinalView({
             <div className="drama-finalv-stage">
                 <div className="drama-finalv-player" style={{ aspectRatio: aspectRatioValue(aspectRatio) }}>
                     {url ? (
-                        <video ref={videoRef} key={url} src={url} controls playsInline />
+                        <video ref={videoRef} src={url} controls playsInline />
                     ) : (
                         <div className="drama-finalv-empty">
                             <Film className="size-6" aria-hidden />

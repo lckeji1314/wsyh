@@ -98,6 +98,32 @@ func TestPublicCDNObjectDownloadURLForcesAttachmentOnlyOnDownloadURL(t *testing.
 	}
 }
 
+func TestCDNObjectKeyAddsBucketOnlyWhenEnabled(t *testing.T) {
+	setting := Settings{Bucket: "wanshi-studio", Delivery: DeliverySettings{CDNIncludeBucket: true}}
+	key, err := CDNObjectKey(setting, "/users/u-1/image/a.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key != "wanshi-studio/users/u-1/image/a.png" {
+		t.Fatalf("CDN key = %q", key)
+	}
+
+	setting.Delivery.CDNIncludeBucket = false
+	key, err = CDNObjectKey(setting, "/users/u-1/image/a.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key != "users/u-1/image/a.png" {
+		t.Fatalf("CDN key without bucket = %q", key)
+	}
+
+	setting.Delivery.CDNIncludeBucket = true
+	setting.Bucket = ""
+	if _, err := CDNObjectKey(setting, "users/u-1/image/a.png"); err == nil {
+		t.Fatal("expected empty bucket to fail")
+	}
+}
+
 func mustParseQuery(t *testing.T, raw string) url.Values {
 	t.Helper()
 	parsed, err := url.Parse(raw)

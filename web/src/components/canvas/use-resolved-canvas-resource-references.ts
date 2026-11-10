@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { loadCanvasDrawingPreview } from "@/lib/canvas/canvas-drawing-storage";
-import { getResourceAccess, resolveResourceAccessURL, resourceIdFromStorageKey } from "@/services/api/resources";
+import { getResourceAccess, resolveResourceAccessURL, resourceIdFromStorageKey, subscribeResourceAccessInvalidation } from "@/services/api/resources";
+import { useResourceAccessRevision } from "@/hooks/use-resource-access-revision";
 import { resolveImageUrl } from "@/services/image-storage";
 import { translate } from "@/i18n";
 
@@ -28,6 +29,12 @@ const forcedRefreshAt = new Map<string, number>();
 const pendingForceRefresh = new Set<string>();
 const previewFailureListeners = new Set<() => void>();
 
+subscribeResourceAccessInvalidation(() => {
+    previewPromiseCache.clear();
+    forcedRefreshAt.clear();
+    pendingForceRefresh.clear();
+});
+
 /** 缩略图加载失败时调用：作废对应地址，并让正在使用它的提示词编辑器换新签名地址。 */
 export function reportResourcePreviewFailure(url: string) {
     if (!url) return;
@@ -45,6 +52,7 @@ export function reportResourcePreviewFailure(url: string) {
 }
 
 export function useResolvedCanvasResourceReferences(references: CanvasResourceReference[], options?: { projectId?: string }) {
+    const accessRevision = useResourceAccessRevision();
     const projectId = options?.projectId;
     const [refreshEpoch, setRefreshEpoch] = useState(0);
     useEffect(() => {
@@ -55,10 +63,11 @@ export function useResolvedCanvasResourceReferences(references: CanvasResourceRe
         };
     }, []);
     const requests = useMemo(
-        () => references.flatMap((reference) => {
-            const identity = previewIdentity(reference, projectId);
-            return identity ? [{ reference, identity }] : [];
-        }),
+        () =>
+            references.flatMap((reference) => {
+                const identity = previewIdentity(reference, projectId);
+                return identity ? [{ reference, identity }] : [];
+            }),
         [projectId, references],
     );
     const [resolvedById, setResolvedById] = useState<Record<string, ResolvedPreview>>({});
@@ -88,14 +97,15 @@ export function useResolvedCanvasResourceReferences(references: CanvasResourceRe
         return () => {
             cancelled = true;
         };
-    }, [projectId, requests, refreshEpoch]);
+    }, [accessRevision, projectId, requests, refreshEpoch]);
 
     return useMemo(
-        () => references.map((reference) => {
-            const identity = previewIdentity(reference, projectId);
-            const resolved = identity ? resolvedById[reference.id] : undefined;
-            return resolved?.identity === identity && resolved.url !== reference.previewUrl ? { ...reference, previewUrl: resolved.url } : reference;
-        }),
+        () =>
+            references.map((reference) => {
+                const identity = previewIdentity(reference, projectId);
+                const resolved = identity ? resolvedById[reference.id] : undefined;
+                return resolved?.identity === identity && resolved.url !== reference.previewUrl ? { ...reference, previewUrl: resolved.url } : reference;
+            }),
         [projectId, references, resolvedById],
     );
 }

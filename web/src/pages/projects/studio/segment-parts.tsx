@@ -1,5 +1,7 @@
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
 import { AlertCircle, Check, Film, Loader2 } from "lucide-react";
+import { useRef } from "react";
+import { useResourceMediaRefresh } from "@/hooks/use-resource-access-revision";
 
 import type { DramaCast, DramaSegment } from "@/services/api/drama";
 
@@ -67,13 +69,15 @@ export function SegmentStatus({ segment }: { segment: DramaSegment }) {
 }
 
 export function SegmentVideo({ segment, aspectRatio, className = "" }: { segment: DramaSegment; aspectRatio: string; className?: string }) {
+    const mediaRef = useRef<HTMLVideoElement>(null);
+    useResourceMediaRefresh(() => mediaRef.current, segment.videoResourceId || segment.id);
     const viewable = segment.videoStatus === "ready" || segment.videoStatus === "stale" || segment.videoStatus === "failed";
     const url = useResourceMediaUrl(viewable ? segment.videoResourceId : undefined, "playback");
     const state = segmentState(segment);
     return (
         <div className={`drama-sg-video ${className}`} style={{ aspectRatio: aspectRatioValue(aspectRatio) }}>
             {url ? (
-                <video key={url} src={url} controls playsInline preload="metadata" />
+                <video ref={mediaRef} src={url} controls playsInline preload="metadata" />
             ) : (
                 <span className={`drama-sg-video-empty ${state.tone === "busy" ? "is-busy" : ""}`}>
                     <Film className="size-5" aria-hidden />

@@ -10,6 +10,10 @@ export type OSSConnectionTestInput = {
     region: string;
     endpoint: string;
     cdnBaseUrl: string;
+    cdnAuthMode?: "" | "public" | "qiniu" | string;
+    requireCDN?: boolean;
+    allowPrivateProxy?: boolean;
+    cdnIncludeBucket?: boolean;
     bucket: string;
     accessKeyId: string;
     accessKeySecret?: string;
@@ -63,7 +67,7 @@ const S3_PRESET_HINTS: Record<S3Preset, { region: string; endpoint: string; help
     },
 };
 
-const CONNECTION_FIELDS = new Set(["provider", "s3Preset", "region", "endpoint", "cdnBaseUrl", "bucket", "accessKeyId", "accessKeySecret", "sessionToken", "pathPrefix", "pathStyle"]);
+const CONNECTION_FIELDS = new Set(["provider", "s3Preset", "region", "endpoint", "bucket", "accessKeyId", "accessKeySecret", "sessionToken", "pathPrefix", "pathStyle"]);
 
 // 火山引擎 TOS 官方地域，见 https://docs.volcengine.com/docs/6349/107356 。
 export const VOLCENGINE_TOS_REGION_HINT = "cn-beijing、cn-shanghai、cn-guangzhou、cn-hongkong、ap-southeast-1、ap-southeast-3";
@@ -127,6 +131,10 @@ export function normalizeOSSConnectionTestInput(input: OSSConnectionTestDraft): 
         region: trimConnectionValue(input.region),
         endpoint: trimConnectionURL(input.endpoint),
         cdnBaseUrl: trimConnectionURL(input.cdnBaseUrl),
+        cdnAuthMode: input.cdnAuthMode || "",
+        requireCDN: input.requireCDN === true,
+        allowPrivateProxy: input.allowPrivateProxy === true,
+        cdnIncludeBucket: input.cdnIncludeBucket === true,
         bucket: trimConnectionValue(input.bucket),
         accessKeyId: trimConnectionValue(input.accessKeyId),
         accessKeySecret: trimConnectionValue(input.accessKeySecret),

@@ -1,5 +1,5 @@
 import { getActiveUserScope } from "@/lib/user-scope";
-import { localForageStorageForScope } from "@/lib/localforage-storage";
+import { localForageStorageForScope, removeScopedStorageByPrefix } from "@/lib/localforage-storage";
 import { http, apiBaseURL, ApiError } from "@/services/api/request";
 import type { OSSConnectionTestInput, OSSConnectionTestResult, OSSProvider, S3Preset } from "@/lib/oss-settings";
 
@@ -37,6 +37,7 @@ export type UserOSSSetting = {
     cdnAuthMode: "" | "public" | "qiniu" | string;
     requireCDN: boolean;
     allowPrivateProxy: boolean;
+    cdnIncludeBucket: boolean;
     bucket: string;
     accessKeyId: string;
     hasAccessKeySecret: boolean;
@@ -59,6 +60,7 @@ export type UserOSSSettingInput = Pick<UserOSSSetting, "enabled" | "provider" | 
     cdnAuthMode?: "" | "public" | "qiniu" | string;
     requireCDN?: boolean;
     allowPrivateProxy?: boolean;
+    cdnIncludeBucket?: boolean;
 };
 
 /** totalBytes = baseBytes（后台全局容量）+ purchasedBytes（当前生效的扩容）。 */
@@ -134,7 +136,7 @@ export type ResourceAccessFetchOptions = {
 };
 
 type ResourceAccessBatchItem = { resourceId: string; access?: ResourceAccess; error?: { msg?: string } };
-type CachedResourceAccess = { value: ResourceAccess; expiresAt: number };
+type CachedResourceAccess = { value: ResourceAccess; expiresAt: number; epoch: string; version: string };
 type ResourceAccessRequestPayload = {
     resourceId: string;
     purpose: ResourceAccessPurpose;
@@ -143,8 +145,11 @@ type ResourceAccessRequestPayload = {
 };
 type PendingResourceAccess = {
     key: string;
+    logicalKey: string;
     scope: string;
     generation: number;
+    epoch: string;
+    version: string;
     payload: ResourceAccessRequestPayload;
     resolve: (value: ResourceAccess) => void;
     reject: (reason?: unknown) => void;
@@ -154,9 +159,114 @@ const accessRequests = new Map<string, Promise<ResourceAccess>>();
 const pendingResourceAccess = new Map<string, PendingResourceAccess>();
 let resourceAccessBatchTimer: ReturnType<typeof setTimeout> | undefined;
 const PERSISTED_DISPLAY_ACCESS_PREFIX = "resource-access-v1:";
+const ACCESS_EPOCH_PREFIX = "resource-access-epoch-v1:";
+const ACCESS_VERSION_PREFIX = "resource-access-version-v1:";
+const PLATFORM_ACCESS_EPOCH_KEY = "resource-access-platform-epoch-v1";
+const accessTokenMemory = new Map<string, string>();
+let tokenStorage: Storage | null | undefined;
+let tokenStorageFailed = false;
+const observedAccessEpochs = new Map<string, string>();
+const accessInvalidationListeners = new Set<() => void>();
+let accessInvalidationRevision = 0;
+let accessEventWindow: Window | undefined;
+let accessInvalidationChannel: BroadcastChannel | undefined;
 
-function persistedDisplayAccessKey(resourceId: string, variant: ResourceAccessVariant) {
-    return `${PERSISTED_DISPLAY_ACCESS_PREFIX}${resourceId}:${variant}`;
+function accessEpochStorageKey(scope: string) {
+    return `${ACCESS_EPOCH_PREFIX}${scope}`;
+}
+
+function accessVersionStorageKey(scope: string, logicalKey: string) {
+    return `${ACCESS_VERSION_PREFIX}${scope}:${logicalKey}`;
+}
+
+function accessTokenStorage() {
+    try {
+        const storage = typeof window === "undefined" ? null : window.localStorage || null;
+        if (storage !== tokenStorage) {
+            tokenStorage = storage;
+            tokenStorageFailed = false;
+            accessTokenMemory.clear();
+        }
+        return tokenStorageFailed ? null : storage;
+    } catch {
+        tokenStorageFailed = true;
+        return null;
+    }
+}
+
+function readAccessToken(key: string) {
+    try {
+        return accessTokenStorage()?.getItem(key) || null;
+    } catch {
+        tokenStorageFailed = true;
+        return null;
+    }
+}
+
+function newAccessToken() {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+}
+
+function ensureAccessToken(key: string) {
+    const stored = readAccessToken(key);
+    if (stored) {
+        accessTokenMemory.set(key, stored);
+        return stored;
+    }
+    // Once persistent storage fails, keep one stable in-memory generation.
+    // Recreating it per request would make concurrent media cancel each other.
+    if (!accessTokenStorage()) {
+        const memory = accessTokenMemory.get(key);
+        if (memory) return memory;
+    }
+    return rotateAccessToken(key);
+}
+
+function currentAccessToken(key: string) {
+    return ensureAccessToken(key);
+}
+
+function rotateAccessToken(key: string) {
+    const token = newAccessToken();
+    let effective = token;
+    const storage = accessTokenStorage();
+    if (storage) {
+        try {
+            storage.setItem(key, token);
+            effective = storage.getItem(key) || token;
+        } catch {
+            // Do not read back the old persistent token after a failed write.
+            // This session uses memory only, including for display descriptors.
+            tokenStorageFailed = true;
+        }
+    }
+    accessTokenMemory.set(key, effective);
+    return effective;
+}
+
+function ensureAccessEpoch(scope: string) {
+    return `${ensureAccessToken(PLATFORM_ACCESS_EPOCH_KEY)}.${ensureAccessToken(accessEpochStorageKey(scope))}`;
+}
+
+function currentAccessEpoch(scope: string) {
+    return ensureAccessEpoch(scope);
+}
+
+function ensureAccessVersion(scope: string, logicalKey: string) {
+    return ensureAccessToken(accessVersionStorageKey(scope, logicalKey));
+}
+
+function currentAccessVersion(scope: string, logicalKey: string) {
+    return currentAccessToken(accessVersionStorageKey(scope, logicalKey));
+}
+
+function accessTokensCurrent(scope: string, logicalKey: string, epoch: string, version: string) {
+    return scope === getActiveUserScope() && epoch === currentAccessEpoch(scope) && version === currentAccessVersion(scope, logicalKey);
+}
+
+function persistedDisplayAccessKey(resourceId: string, variant: ResourceAccessVariant, epoch: string, version: string) {
+    return `${PERSISTED_DISPLAY_ACCESS_PREFIX}${resourceId}:${variant}:${epoch}:${version}`;
 }
 
 function shouldPersistDisplayAccess(value: ResourceAccess) {
@@ -173,15 +283,20 @@ function resourceAccessCacheExpiry(value: ResourceAccess, now = Date.now()) {
     return now + 5 * 60_000;
 }
 
-async function readPersistedDisplayAccess(scope: string, resourceId: string, variant: ResourceAccessVariant): Promise<CachedResourceAccess | undefined> {
+async function readPersistedDisplayAccess(scope: string, resourceId: string, variant: ResourceAccessVariant, epoch: string, version: string): Promise<CachedResourceAccess | undefined> {
+    if (!accessTokenStorage()) return undefined;
+    const storageKey = persistedDisplayAccessKey(resourceId, variant, epoch, version);
     try {
-        const raw = await localForageStorageForScope(scope).getItem(persistedDisplayAccessKey(resourceId, variant));
+        const raw = await localForageStorageForScope(scope).getItem(storageKey);
         if (!raw) return undefined;
         const parsed = JSON.parse(raw) as Partial<CachedResourceAccess>;
-        if (!parsed.value?.url || !shouldPersistDisplayAccess(parsed.value) || typeof parsed.expiresAt !== "number") return undefined;
+        if (!parsed.value?.url || !shouldPersistDisplayAccess(parsed.value) || typeof parsed.expiresAt !== "number" || parsed.epoch !== epoch || parsed.version !== version) {
+            await localForageStorageForScope(scope).removeItem(storageKey);
+            return undefined;
+        }
         const actualExpiresAt = parsed.value.expiresAt ? new Date(parsed.value.expiresAt).getTime() : Number.NaN;
         if (parsed.expiresAt <= Date.now() || (Number.isFinite(actualExpiresAt) && actualExpiresAt <= Date.now() + 1_000)) {
-            await localForageStorageForScope(scope).removeItem(persistedDisplayAccessKey(resourceId, variant));
+            await localForageStorageForScope(scope).removeItem(storageKey);
             return undefined;
         }
         return parsed as CachedResourceAccess;
@@ -191,15 +306,84 @@ async function readPersistedDisplayAccess(scope: string, resourceId: string, var
     }
 }
 
-async function persistDisplayAccess(scope: string, resourceId: string, variant: ResourceAccessVariant, entry: CachedResourceAccess) {
-    if (!shouldPersistDisplayAccess(entry.value) || entry.expiresAt <= Date.now()) return;
+async function persistDisplayAccess(scope: string, resourceId: string, variant: ResourceAccessVariant, logicalKey: string, entry: CachedResourceAccess) {
+    if (!accessTokensCurrent(scope, logicalKey, entry.epoch, entry.version)) return;
+    if (!accessTokenStorage() || !shouldPersistDisplayAccess(entry.value) || entry.expiresAt <= Date.now()) return;
     try {
-        await localForageStorageForScope(scope).setItem(persistedDisplayAccessKey(resourceId, variant), JSON.stringify(entry));
+        await localForageStorageForScope(scope).setItem(persistedDisplayAccessKey(resourceId, variant, entry.epoch, entry.version), JSON.stringify(entry));
     } catch {
         // 不把本地缓存失败升级为资源访问失败。
     }
 }
 let accessGeneration = 0;
+
+export function subscribeResourceAccessInvalidation(listener: () => void) {
+    installResourceAccessInvalidationEvents();
+    syncResourceAccessEpoch(getActiveUserScope());
+    accessInvalidationListeners.add(listener);
+    return () => {
+        accessInvalidationListeners.delete(listener);
+    };
+}
+
+export function getResourceAccessInvalidationSnapshot() {
+    return accessInvalidationRevision;
+}
+
+function notifyResourceAccessInvalidation() {
+    accessInvalidationRevision += 1;
+    accessInvalidationListeners.forEach((listener) => listener());
+}
+
+function syncResourceAccessEpoch(scope: string) {
+    const epoch = currentAccessEpoch(scope);
+    const previous = observedAccessEpochs.get(scope);
+    observedAccessEpochs.set(scope, epoch);
+    if (previous && previous !== epoch) {
+        accessCache.clear();
+        accessRequests.clear();
+        notifyResourceAccessInvalidation();
+    }
+    return epoch;
+}
+
+function installResourceAccessInvalidationEvents() {
+    if (typeof window === "undefined" || accessEventWindow === window || !window.addEventListener) return;
+    accessEventWindow = window;
+    window.addEventListener("storage", (event) => {
+        const scope = getActiveUserScope();
+        if (event.key === null || event.key === PLATFORM_ACCESS_EPOCH_KEY || event.key === accessEpochStorageKey(scope)) syncResourceAccessEpoch(scope);
+        else if (event.key.startsWith(`${ACCESS_VERSION_PREFIX}${scope}:`)) {
+            accessCache.clear();
+            // Requests are already keyed by version. Keep unrelated in-flight
+            // entries so another lookup cannot replace a queued resolver.
+        }
+    });
+    if (typeof window.BroadcastChannel === "function") {
+        try {
+            accessInvalidationChannel?.close();
+            accessInvalidationChannel = new window.BroadcastChannel("yingce-resource-access");
+            accessInvalidationChannel.onmessage = () => syncResourceAccessEpoch(getActiveUserScope());
+        } catch {
+            accessInvalidationChannel = undefined;
+        }
+    }
+}
+
+export function invalidateResourceAccessForSettings(kind: "platform" | "user", scope = getActiveUserScope()) {
+    installResourceAccessInvalidationEvents();
+    const previousEpoch = currentAccessEpoch(scope);
+    rotateAccessToken(kind === "platform" ? PLATFORM_ACCESS_EPOCH_KEY : accessEpochStorageKey(scope));
+    if (scope === getActiveUserScope() || kind === "platform") syncResourceAccessEpoch(getActiveUserScope());
+    if (accessTokenStorage()) {
+        try {
+            accessInvalidationChannel?.postMessage({ kind, scope });
+        } catch {
+            /* Storage events and lookup checks still observe the new token. */
+        }
+        void removeScopedStorageByPrefix(PERSISTED_DISPLAY_ACCESS_PREFIX, scope, previousEpoch);
+    }
+}
 
 /**
  * Drop every in-memory access descriptor when the authenticated scope changes.
@@ -207,6 +391,12 @@ let accessGeneration = 0;
  * its result into the next account's cache after a logout/login race.
  */
 export function clearResourceAccessCache() {
+    const scope = getActiveUserScope();
+    // A fresh unique token invalidates every generation in this scope without
+    // relying on a counter that resets when the page reloads.
+    const previousEpoch = currentAccessEpoch(scope);
+    rotateAccessToken(accessEpochStorageKey(scope));
+    observedAccessEpochs.set(scope, currentAccessEpoch(scope));
     accessGeneration += 1;
     if (resourceAccessBatchTimer !== undefined) {
         clearTimeout(resourceAccessBatchTimer);
@@ -220,6 +410,11 @@ export function clearResourceAccessCache() {
     resourceCache.clear();
     resourceRequests.clear();
     missingResourceIds.clear();
+    notifyResourceAccessInvalidation();
+    // Only cached display addresses from the previous generation are removed;
+    // unrelated app state, the shared localForage database, and entries written
+    // under the new token stay untouched.
+    if (accessTokenStorage()) void removeScopedStorageByPrefix(PERSISTED_DISPLAY_ACCESS_PREFIX, scope, previousEpoch);
 }
 
 export function resourceStorageKey(id: string) {
@@ -230,8 +425,11 @@ export function getUserOSSSetting() {
     return http.get<{ setting: UserOSSSetting }>("/settings/oss");
 }
 
-export function updateUserOSSSetting(input: UserOSSSettingInput) {
-    return http.patch<{ setting: UserOSSSetting }>("/settings/oss", input);
+export async function updateUserOSSSetting(input: UserOSSSettingInput) {
+    const scope = getActiveUserScope();
+    const result = await http.patch<{ setting: UserOSSSetting }>("/settings/oss", input);
+    invalidateResourceAccessForSettings("user", scope);
+    return result;
 }
 
 export function testUserOSSConnection(input: OSSConnectionTestInput) {
@@ -447,16 +645,23 @@ function enqueueResourceAccess(entry: Omit<PendingResourceAccess, "resolve" | "r
 }
 
 async function completeResourceAccessBatchEntry(entry: PendingResourceAccess, item: ResourceAccessBatchItem | undefined) {
-    if (entry.generation !== accessGeneration || entry.scope !== getActiveUserScope()) throw resourceAccessAbortError();
+    if (entry.generation !== accessGeneration || !accessTokensCurrent(entry.scope, entry.logicalKey, entry.epoch, entry.version)) throw resourceAccessAbortError();
     if (!item?.access?.url) throw new Error(item?.error?.msg || "后端未返回资源访问地址");
     const value = item.access;
-    const cachedEntry = { value, expiresAt: resourceAccessCacheExpiry(value) } satisfies CachedResourceAccess;
+    const cachedEntry = { value, expiresAt: resourceAccessCacheExpiry(value), epoch: entry.epoch, version: entry.version } satisfies CachedResourceAccess;
     if (cachedEntry.expiresAt > Date.now()) {
         accessCache.set(entry.key, cachedEntry);
-        if (entry.payload.purpose === "display") await persistDisplayAccess(entry.scope, entry.payload.resourceId, entry.payload.variant, cachedEntry);
+        if (entry.payload.purpose === "display") await persistDisplayAccess(entry.scope, entry.payload.resourceId, entry.payload.variant, entry.logicalKey, cachedEntry);
     }
-    if (entry.generation !== accessGeneration || entry.scope !== getActiveUserScope()) {
+    if (entry.generation !== accessGeneration || !accessTokensCurrent(entry.scope, entry.logicalKey, entry.epoch, entry.version)) {
         accessCache.delete(entry.key);
+        if (entry.payload.purpose === "display") {
+            try {
+                await localForageStorageForScope(entry.scope).removeItem(persistedDisplayAccessKey(entry.payload.resourceId, entry.payload.variant, entry.epoch, entry.version));
+            } catch {
+                // Stale cache cleanup is best-effort; the request result is still discarded.
+            }
+        }
         throw resourceAccessAbortError();
     }
     return value;
@@ -469,7 +674,7 @@ async function flushResourceAccessBatch() {
     pendingResourceAccess.clear();
     const entries: PendingResourceAccess[] = [];
     for (const entry of queuedEntries) {
-        if (entry.scope !== currentScope || entry.generation !== currentGeneration) entry.reject(resourceAccessAbortError());
+        if (entry.scope !== currentScope || entry.generation !== currentGeneration || !accessTokensCurrent(entry.scope, entry.logicalKey, entry.epoch, entry.version)) entry.reject(resourceAccessAbortError());
         else if (entries.length < RESOURCE_ACCESS_BATCH_LIMIT) entries.push(entry);
         else pendingResourceAccess.set(entry.key, entry);
     }
@@ -487,7 +692,9 @@ async function flushResourceAccessBatch() {
         await Promise.all(
             entries.map(async (entry, index) => {
                 try {
-                    entry.resolve(await completeResourceAccessBatchEntry(entry, data.items?.[index]));
+                    const access = await completeResourceAccessBatchEntry(entry, data.items?.[index]);
+                    if (entry.generation !== accessGeneration || !accessTokensCurrent(entry.scope, entry.logicalKey, entry.epoch, entry.version)) throw resourceAccessAbortError();
+                    entry.resolve(access);
                 } catch (error) {
                     entry.reject(error);
                 }
@@ -504,43 +711,62 @@ export async function getResourceAccess(storageKey: string | undefined, purpose:
     const id = resourceIdFromStorageKey(storageKey);
     if (!id) throw new Error("当前媒体尚未上传到后端资源存储");
     const scope = getActiveUserScope();
+    installResourceAccessInvalidationEvents();
     const generation = accessGeneration;
-    const key = `${scope}:${id}:${purpose}:${variant}:${downloadName}`;
+    const logicalKey = `${scope}:${id}:${purpose}:${variant}:${downloadName}`;
+    const epoch = syncResourceAccessEpoch(scope);
+    let version = ensureAccessVersion(scope, logicalKey);
     const forceRefresh = fetchOptions.forceRefresh === true;
     if (forceRefresh) {
-        accessCache.delete(key);
-        const inFlightRefresh = accessRequests.get(key);
-        if (inFlightRefresh) return inFlightRefresh;
-        if (purpose === "display") {
-            try {
-                await localForageStorageForScope(scope).removeItem(persistedDisplayAccessKey(id, variant));
-            } catch {
-                // Persisted address caching is optional; the network request below remains authoritative.
-            }
+        // Rotate the per-key version so an in-flight request from the previous
+        // version cannot be returned or publish its stale address.
+        const previousVersion = version;
+        accessCache.delete(`${logicalKey}:${epoch}:${previousVersion}`);
+        version = rotateAccessToken(accessVersionStorageKey(scope, logicalKey));
+        if (purpose === "display" && accessTokenStorage()) void Promise.resolve(localForageStorageForScope(scope).removeItem(persistedDisplayAccessKey(id, variant, epoch, previousVersion))).catch(() => {});
+    }
+    const assertCurrent = () => {
+        if (generation !== accessGeneration || !accessTokensCurrent(scope, logicalKey, epoch, version)) throw resourceAccessAbortError();
+    };
+    const key = `${logicalKey}:${epoch}:${version}`;
+    if (!forceRefresh) {
+        const cached = accessCache.get(key);
+        if (cached && cached.expiresAt > Date.now()) {
+            assertCurrent();
+            return cached.value;
+        }
+        if (cached) accessCache.delete(key);
+        const pending = accessRequests.get(key);
+        if (pending) {
+            const access = await pending;
+            assertCurrent();
+            return access;
         }
     }
-    const cached = accessCache.get(key);
-    if (cached && cached.expiresAt > Date.now()) return cached.value;
-    const pending = accessRequests.get(key);
-    if (pending) return pending;
     let request!: Promise<ResourceAccess>;
     request = (async () => {
         try {
             // 只跨页面复用普通展示地址。下载和模型输入地址可能包含更敏感的权限/文件名，仍只保留内存缓存。
-            if (purpose === "display") {
-                const persisted = await readPersistedDisplayAccess(scope, id, variant);
-                assertResourceRequestCurrent(generation, scope);
+            if (!forceRefresh && purpose === "display") {
+                const persisted = await readPersistedDisplayAccess(scope, id, variant, epoch, version);
+                assertCurrent();
                 if (persisted) {
                     accessCache.set(key, persisted);
                     return persisted.value;
                 }
             }
-            return await enqueueResourceAccess({
+            assertCurrent();
+            const access = await enqueueResourceAccess({
                 key,
+                logicalKey,
                 scope,
                 generation,
+                epoch,
+                version,
                 payload: { resourceId: id, purpose, variant, ...(downloadName ? { downloadName } : {}) },
             });
+            assertCurrent();
+            return access;
         } catch (error) {
             if (error instanceof ApiError) throw new Error(error.message || "获取对象存储地址失败");
             throw error;
@@ -549,7 +775,9 @@ export async function getResourceAccess(storageKey: string | undefined, purpose:
         }
     })();
     accessRequests.set(key, request);
-    return request;
+    const access = await request;
+    assertCurrent();
+    return access;
 }
 
 /** 模型上游读取资源使用更长 TTL，但仍走统一资源访问合同。 */

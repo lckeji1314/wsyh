@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 
 	"github.com/aws/aws-sdk-go/aws/awserr"
 	"github.com/tencentyun/cos-go-sdk-v5"
@@ -81,22 +82,34 @@ func (s *Service) testOSSSetting(scope string, ownerID string, actorID string, r
 		s.storageTestMu.Unlock()
 	}()
 
+	location, err := s.repo.StorageLocationByDigest(scope, ownerID, value.Provider, storageLocationDigest(value))
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		location = nil
+	}
 	testKey := path.Join(value.PathPrefix, ".yingce-tests", scope, newID())
 	if err := verifyOSSConnection(s.storageSettingWithRuntimePolicy(value), testKey); err != nil {
 		return nil, err
 	}
 
-	location, err := s.upsertStorageLocation(scope, ownerID, value)
-	if err != nil {
-		return nil, err
-	}
 	now := time.Now()
-	location.TestedDigest = storageTestDigest(value)
-	location.TestedAt = &now
-	if err := s.repo.SaveStorageLocation(location); err != nil {
-		return nil, err
+	testedDigest := storageTestDigest(value)
+	if location == nil {
+		if err := s.createTestedStorageLocation(scope, ownerID, value, testedDigest, now); err != nil {
+			return nil, err
+		}
+	} else {
+		updated, err := s.repo.UpdateStorageLocationTest(location.ID, location.UpdatedAt, testedDigest, now)
+		if err != nil {
+			return nil, err
+		}
+		if !updated {
+			return nil, NewAppError(http.StatusConflict, "存储配置在测试期间已变化，请重新测试")
+		}
 	}
-	return &OSSConnectionTestResult{OK: true, Message: "连接测试通过", TestedAt: now, TestedDigest: location.TestedDigest}, nil
+	return &OSSConnectionTestResult{OK: true, Message: "连接测试通过", TestedAt: now, TestedDigest: testedDigest}, nil
 }
 
 func verifyOSSConnection(value ossSettingValue, testKey string) error {
@@ -215,31 +228,29 @@ func storageConnectionTestError(provider string, operation string, cause error) 
 	return WrapAppError(http.StatusBadGateway, fmt.Sprintf("%s %s测试失败，请检查 Endpoint、Bucket、访问密钥和存储桶权限", providerName, operation), cause)
 }
 
-func (s *Service) upsertStorageLocation(scope string, ownerID string, value ossSettingValue) (*model.StorageLocation, error) {
+func (s *Service) createTestedStorageLocation(scope string, ownerID string, value ossSettingValue, testedDigest string, testedAt time.Time) error {
 	digest := storageLocationDigest(value)
-	location, err := s.repo.StorageLocationByDigest(scope, ownerID, value.Provider, digest)
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
-	}
 	stored, err := s.encryptOSSSettingSecrets(value)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	stored.Enabled = true
 	stored.StorageLocationID = ""
 	encoded, err := json.Marshal(stored)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if location == nil {
-		location = &model.StorageLocation{ID: newID(), Scope: scope, OwnerID: ownerID, Provider: value.Provider, LocationDigest: digest, ValueJSON: string(encoded)}
-		if err := s.repo.CreateStorageLocation(location); err != nil {
-			return nil, err
+	location := &model.StorageLocation{ID: newID(), Scope: scope, OwnerID: ownerID, Provider: value.Provider, LocationDigest: digest, ValueJSON: string(encoded), TestedDigest: testedDigest, TestedAt: &testedAt}
+	if err := s.repo.CreateStorageLocation(location); err != nil {
+		// Another test may already have created and published this location.
+		// Its configuration and proof must never be replaced by this old test.
+		_, lookupErr := s.repo.StorageLocationByDigest(scope, ownerID, value.Provider, digest)
+		if lookupErr == nil {
+			return NewAppError(http.StatusConflict, "存储配置在测试期间已变化，请重新测试")
 		}
-		return location, nil
+		return err
 	}
-	location.ValueJSON = string(encoded)
-	return location, nil
+	return nil
 }
 
 func (s *Service) storageLocationValue(id string) (*model.StorageLocation, ossSettingValue, error) {
@@ -258,8 +269,8 @@ func (s *Service) storageLocationValue(id string) (*model.StorageLocation, ossSe
 	return location, normalizeOSSSetting(value), nil
 }
 
-func (s *Service) requireTestedS3Location(scope string, ownerID string, value ossSettingValue) (*model.StorageLocation, error) {
-	location, err := s.repo.StorageLocationByDigest(scope, ownerID, s3Provider, storageLocationDigest(value))
+func (s *Service) requireTestedS3LocationWithRepo(repo *repository.Repository, scope string, ownerID string, value ossSettingValue) (*model.StorageLocation, error) {
+	location, err := repo.StorageLocationByDigest(scope, ownerID, s3Provider, storageLocationDigest(value))
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, BadAuthRequest("S3 关键配置尚未通过连接测试")
