@@ -28,7 +28,12 @@ type ImageParameter struct {
 	Binding     string   `json:"binding,omitempty"`
 	Encoding    string   `json:"encoding,omitempty"`
 	Models      []string `json:"models,omitempty"`
-	Enabled     *bool    `json:"enabled,omitempty"`
+	// RatioScope marks a ratio parameter whose value list applies to every
+	// resolution tier; the host then keeps a single list instead of per-tier
+	// pixel presets. SuggestedValues only seeds new model configuration.
+	RatioScope      string `json:"ratioScope,omitempty"`
+	SuggestedValues []any  `json:"suggestedValues,omitempty"`
+	Enabled         *bool  `json:"enabled,omitempty"`
 }
 
 func (p ImageParameter) IsEnabled() bool { return p.Enabled == nil || *p.Enabled }
@@ -37,6 +42,15 @@ func (p ImageParameter) AppliesTo(model string) bool {
 }
 
 var imageParameterName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
+var imageRatioToken = regexp.MustCompile(`^[1-9][0-9]*:[1-9][0-9]*$`)
+
+// IsImageRatioValue reports whether value is "auto" or a positive width:height
+// token. Shared ratio parameters accept only these spellings; saved values are
+// never reduced or converted to an equivalent ratio.
+func IsImageRatioValue(value any) bool {
+	text, ok := value.(string)
+	return ok && (text == "auto" || imageRatioToken.MatchString(text))
+}
 
 func ValidateImageParameters(parameters []ImageParameter) error {
 	seen := map[string]bool{}
@@ -54,6 +68,9 @@ func ValidateImageParameters(parameters []ImageParameter) error {
 		default:
 			return fmt.Errorf("image parameter %s has unsupported type %s", p.Name, p.Type)
 		}
+		if p.RatioScope != "" && (p.RatioScope != "shared" || p.Type != "string" || p.Encoding == "pixels" || p.Binding != "" && p.Binding != "aspectRatio") {
+			return fmt.Errorf("image parameter %s has invalid ratio scope", p.Name)
+		}
 		if p.Min != nil && (!finite(*p.Min) || p.Max != nil && *p.Min > *p.Max) || p.Max != nil && !finite(*p.Max) || p.Step != nil && (!finite(*p.Step) || *p.Step <= 0) || p.MaxLength < 0 {
 			return fmt.Errorf("image parameter %s has invalid bounds", p.Name)
 		}
@@ -68,6 +85,13 @@ func ValidateImageParameters(parameters []ImageParameter) error {
 			constraint.Values = nil
 			if !constraint.Accepts(value) {
 				return fmt.Errorf("image parameter %s has invalid enum value", p.Name)
+			}
+		}
+		for _, value := range p.SuggestedValues {
+			constraint := p
+			constraint.Values = nil
+			if !constraint.Accepts(value) {
+				return fmt.Errorf("image parameter %s has invalid suggested value", p.Name)
 			}
 		}
 		if p.Default != nil && !p.Accepts(p.Default) {
@@ -87,6 +111,9 @@ func (p ImageParameter) Accepts(value any) bool {
 	case "string":
 		text, ok := value.(string)
 		if !ok || p.MaxLength > 0 && len([]rune(text)) > p.MaxLength {
+			return false
+		}
+		if p.RatioScope == "shared" && !IsImageRatioValue(text) {
 			return false
 		}
 	case "boolean":
@@ -193,7 +220,7 @@ func ResolveImageParameters(definitions, configured []ImageParameter, model stri
 						return nil, fmt.Errorf("%s value exceeds plugin constraints", p.Label)
 					}
 				}
-				if len(setting.Values) == 0 && len(definition.Values) > 0 && p.IsEnabled() {
+				if len(setting.Values) == 0 && p.IsEnabled() && (len(definition.Values) > 0 || definition.RatioScope == "shared") {
 					return nil, fmt.Errorf("%s requires supported values", p.Label)
 				}
 				p.Values = setting.Values

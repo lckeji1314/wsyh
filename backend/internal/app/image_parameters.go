@@ -34,6 +34,30 @@ func resolveImageCapabilityParameters(image *ImageCapabilityConfig, definitions 
 			case "size":
 				enabled = image.Size.Parameter != "none"
 				values, initial = image.Size.Values, image.Size.Default
+				if definition.RatioScope == "shared" && len(values) == 0 {
+					// 共享比例首次导入：旧配置没有明确列表时先汇总分档预设，再退回插件建议项。
+					for _, preset := range image.Size.Presets {
+						if protocol.IsImageRatioValue(preset.Ratio) && !containsCapabilityString(values, preset.Ratio) {
+							values = append(values, preset.Ratio)
+						}
+					}
+					if len(values) == 0 {
+						for _, value := range definition.SuggestedValues {
+							if text, ok := value.(string); ok {
+								values = append(values, text)
+							}
+						}
+					}
+					if len(values) > 0 {
+						enabled = true
+						initial = values[0]
+						if image.Size.Default != "" && containsCapabilityString(values, image.Size.Default) {
+							initial = image.Size.Default
+						} else if definition.Default != nil && containsCapabilityString(values, fmt.Sprint(definition.Default)) {
+							initial = fmt.Sprint(definition.Default)
+						}
+					}
+				}
 			case "imageResolution":
 				enabled = image.Resolution.Supported
 				values, initial = image.Resolution.Values, image.Resolution.Default
@@ -124,6 +148,13 @@ func projectImageParameters(image *ImageCapabilityConfig) error {
 			}
 			image.Size.Values, image.Size.Default = values, initial
 			image.Size.AllowCustom = len(p.Values) == 0
+			if p.RatioScope == "shared" {
+				// 共享比例只有一份列表，执行时不再保留按档位的像素预设。
+				image.Size.Parameter = "aspect_ratio"
+				image.Size.AllowCustom = false
+				image.Size.Presets = nil
+				image.Size.DefaultTier = ""
+			}
 		case "imageResolution":
 			image.Resolution = ImageResolutionConfig{Supported: true, Values: values, Default: initial}
 		case "quality":
@@ -217,6 +248,11 @@ func imageParameterConstraints(parameters []protocol.ImageParameter) map[string]
 			continue
 		}
 		constraint := OptionConstraint{Values: p.Values, Min: p.Min, Max: p.Max, Step: p.Step}
+		if p.RatioScope == "shared" {
+			// 共享比例只能选择管理员配置的项；空列表不能退化成“任意值”。
+			result[p.Name] = OptionConstraint{Values: append([]any{}, p.Values...)}
+			continue
+		}
 		if len(p.Values) > 0 {
 			constraint.Min, constraint.Max, constraint.Step = nil, nil, nil
 		}
@@ -570,6 +606,12 @@ func effectiveImageParameterSpec(spec CapabilitySpec, routes []CapabilitySpec) C
 	}
 	result.Options = imageParameterConstraints(result.ImageParameters)
 	result.ImageSize = mergeCapabilityImageSize(routes)
+	for _, p := range result.ImageParameters {
+		if p.Name == "size" && p.RatioScope == "shared" && result.ImageSize != nil {
+			// 共享比例与分辨率档位无关，公开能力不再携带像素预设。
+			result.ImageSize = &CapabilityImageSize{Parameter: "aspect_ratio"}
+		}
+	}
 	if _, ok := result.Options["size"]; !ok {
 		result.ImageSize = nil
 	}

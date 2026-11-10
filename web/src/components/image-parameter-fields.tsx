@@ -4,7 +4,19 @@ import { ImageSizePresetsEditor } from "./image-size-presets-editor";
 import { ImageSizePicker } from "./image-size-picker";
 import { IMAGE_RESOLUTIONS, imageSingleSizeTier, imageSizeConfigWithPresets, imageSizePresets } from "@/lib/image-size-presets";
 import { Select } from "@/components/ui/base/select";
-import { imageHostControls, imageParameterAccepts, imageParameterRequest, parseImageParameters, updateImageParameterSchema, updateImageParameterSize, type ImageParameter, type ImageParameterValue } from "@/lib/image-parameters";
+import {
+    imageHostControls,
+    imageParameterAccepts,
+    imageParameterRequest,
+    isSharedImageRatio,
+    isImageRatioToken,
+    normalizeImageRatio,
+    parseImageParameters,
+    updateImageParameterSchema,
+    updateImageParameterSize,
+    type ImageParameter,
+    type ImageParameterValue,
+} from "@/lib/image-parameters";
 import type { ImageCapabilityConfig } from "@/lib/model-capabilities";
 import type { AiConfig } from "@/stores/use-config-store";
 import { cn } from "@/lib/utils";
@@ -133,8 +145,9 @@ export function ImageParameterFields({
 }) {
     const values = imageParameterRequest(profile, config) || {};
     const sizeField = profile.parameters?.find((p) => p.name === "size");
-    const usesSizePresets = profile.resolution.supported || profile.size.parameter === "size" || sizeField?.encoding === "pixels" || profile.parameters?.some((p) => p.name === "imageResolution");
-    const groupedSize = showSize && profile.size.parameter !== "none" && usesSizePresets && imageSizePresets(profile).length > 0;
+    const sharedRatio = isSharedImageRatio(sizeField);
+    const usesSizePresets = !sharedRatio && (profile.resolution.supported || profile.size.parameter === "size" || sizeField?.encoding === "pixels" || profile.parameters?.some((p) => p.name === "imageResolution"));
+    const groupedSize = showSize && !sharedRatio && profile.size.parameter !== "none" && usesSizePresets && imageSizePresets(profile).length > 0;
     const fields = (profile.parameters || []).filter(
         (p) =>
             p.enabled !== false &&
@@ -144,6 +157,8 @@ export function ImageParameterFields({
             (p.name !== "quality" || showQuality) &&
             (p.name !== "transparentBackground" || showTransparent),
     );
+    // 共享比例与分辨率互不影响：先选分辨率，再选对全部档位生效的画幅比例。
+    const orderedFields = sharedRatio ? [...fields.filter((field) => field.name === "imageResolution"), ...fields.filter((field) => field.name !== "imageResolution")] : fields;
     return (
         <div className="space-y-3" data-canvas-no-zoom onPointerDown={(event) => event.stopPropagation()}>
             {groupedSize ? (
@@ -158,7 +173,7 @@ export function ImageParameterFields({
                     }}
                 />
             ) : null}
-            {fields.map((field) => {
+            {orderedFields.map((field) => {
                 if (field.name === "count") {
                     const max = Number(field.max ?? profile.maxOutputs ?? 15);
                     const countVal = Number(values.count ?? config.count ?? 1);
@@ -173,21 +188,13 @@ export function ImageParameterFields({
                                         onClick={() => onChange("count", String(val))}
                                         className={cn(
                                             "flex h-8 items-center justify-center rounded-full text-xs font-medium transition-colors duration-150 select-none",
-                                            countVal === val
-                                                ? "bg-primary/20 text-primary border border-primary/40 font-semibold"
-                                                : "bg-muted/40 hover:bg-muted/70 text-muted-foreground hover:text-foreground border border-border/40",
+                                            countVal === val ? "bg-primary/20 text-primary border border-primary/40 font-semibold" : "bg-muted/40 hover:bg-muted/70 text-muted-foreground hover:text-foreground border border-border/40",
                                         )}
                                     >
                                         {val}
                                     </button>
                                 ))}
-                                {max >= 4 ? (
-                                    <ImageCountStepper
-                                        value={countVal}
-                                        max={max}
-                                        onChange={(next) => onChange("count", String(next))}
-                                    />
-                                ) : null}
+                                {max >= 4 ? <ImageCountStepper value={countVal} max={max} onChange={(next) => onChange("count", String(next))} /> : null}
                             </div>
                             {field.description ? <p className="text-xs leading-relaxed text-foreground/55">{field.description}</p> : null}
                         </div>
@@ -345,7 +352,8 @@ export function ImageParameterSizeEditor({ profile, definition, disabled, onChan
     const [error, setError] = useState("");
     const field = profile.parameters!.find((p) => p.name === "size")!;
     const pixelSize = field.encoding === "pixels";
-    const grouped = profile.resolution.supported;
+    const sharedRatio = isSharedImageRatio(field);
+    const grouped = profile.resolution.supported && !sharedRatio;
     const singleTier = imageSingleSizeTier(profile);
     const tiers = grouped ? profile.resolution.values : [singleTier ?? ""];
     const updateField = (patch: Partial<ImageParameter>) =>
@@ -357,22 +365,30 @@ export function ImageParameterSizeEditor({ profile, definition, disabled, onChan
             ),
         );
     const updateSize = (size: ImageCapabilityConfig["size"]) => {
-        if (!grouped) {
+        if (!grouped && !sharedRatio) {
             const retained = (profile.size.presets || []).filter((p) => p.tier !== (singleTier ?? ""));
             const merged = imageSizeConfigWithPresets(profile, [...retained, ...(size.presets || [])]);
             onChange(updateImageParameterSize(profile, { ...merged, default: size.default, defaultTier: singleTier }));
         } else onChange(updateImageParameterSize(profile, size));
     };
-    const ratios = [...new Set([...(definition.values || []), ...profile.size.values].map(String))];
+    const suggestedRatios = (definition.suggestedValues?.length ? definition.suggestedValues : definition.values) || [];
+    const ratios = [...new Set((sharedRatio ? [...suggestedRatios, ...profile.size.values] : [...(definition.values || []), ...profile.size.values]).map(String))];
     const toggle = (ratio: string) => {
-        const values = profile.size.values.includes(ratio) ? profile.size.values.filter((v) => v !== ratio) : [...profile.size.values, ratio];
+        const enabled = profile.size.values.includes(ratio);
+        if (sharedRatio && enabled && profile.size.values.length <= 1) {
+            setError("至少保留一个画幅比例；如需停用请关闭上方尺寸参数开关");
+            return;
+        }
+        const values = enabled ? profile.size.values.filter((v) => v !== ratio) : [...profile.size.values, ratio];
         updateField({ values, default: values.includes(profile.size.default) ? profile.size.default : values[0] });
+        setError("");
     };
     const addRatio = () => {
-        const value = draft.trim().replace(/\s/g, "").replace("：", ":");
+        const value = sharedRatio ? normalizeImageRatio(draft) : draft.trim().replace(/\s/g, "").replace("：", ":");
         const parts = value.split(":").map(Number);
-        if (parts.length !== 2 || parts.some((v) => !Number.isFinite(v) || v <= 0)) {
-            setError("请输入正数比例，例如 17:11");
+        const valid = sharedRatio ? isImageRatioToken(value) : Boolean(value) && parts.length === 2 && parts.every((v) => Number.isFinite(v) && v > 0);
+        if (!valid) {
+            setError(sharedRatio ? "请输入正整数比例，例如 17:11" : "请输入正数比例，例如 17:11");
             return;
         }
         if (!profile.size.values.includes(value)) toggle(value);
@@ -386,7 +402,7 @@ export function ImageParameterSizeEditor({ profile, definition, disabled, onChan
             <div className="flex items-center justify-between gap-3">
                 <div>
                     <h3 className="text-sm font-medium">尺寸参数</h3>
-                    <p className="text-xs text-foreground/55">{grouped ? "按分辨率配置可用画幅，直接点选或输入比例" : "直接点选支持的比例"}</p>
+                    <p className="text-xs text-foreground/55">{grouped ? "按分辨率配置可用画幅，直接点选或输入比例" : sharedRatio ? "所有分辨率共用以下比例，直接点选或输入比例" : "直接点选支持的比例"}</p>
                 </div>
                 <Switch aria-label={`启用${field.label}`} disabled={disabled || definition.required} checked={field.enabled !== false} onChange={(enabled) => updateField({ enabled })} />
             </div>
@@ -400,7 +416,7 @@ export function ImageParameterSizeEditor({ profile, definition, disabled, onChan
                     <p role="status" className="image-size-hint">
                         请先在上方分辨率中选择支持的档位，再配置各档位的比例和尺寸。
                     </p>
-                ) : grouped || pixelSize ? (
+                ) : grouped || (pixelSize && !sharedRatio) ? (
                     <ImageSizePresetsEditor
                         profile={editorProfile}
                         tiers={tiers}
@@ -412,6 +428,11 @@ export function ImageParameterSizeEditor({ profile, definition, disabled, onChan
                     />
                 ) : (
                     <>
+                        {sharedRatio && !profile.size.values.length ? (
+                            <p role="status" className="image-size-hint">
+                                请至少添加一个画幅比例后再保存；前台只显示这里启用的比例。
+                            </p>
+                        ) : null}
                         <div className="image-size-picker">
                             <div className="image-size-ratios" role="group" aria-label="支持的宽高比">
                                 {ratios.map((ratio) => (
@@ -486,15 +507,7 @@ export function ImagePixelMappingEditor({ profile, disabled, onChange }: { profi
     );
 }
 
-function ImageCountStepper({
-    value,
-    max,
-    onChange,
-}: {
-    value: number;
-    max: number;
-    onChange: (value: number) => void;
-}) {
+function ImageCountStepper({ value, max, onChange }: { value: number; max: number; onChange: (value: number) => void }) {
     const isSelected = value >= 4;
     const [draftValue, setDraftValue] = useState(() => (value >= 4 ? String(value) : "4"));
 
@@ -511,7 +524,7 @@ function ImageCountStepper({
 
     const handleStepUp = (e: React.MouseEvent) => {
         e.stopPropagation();
-        const base = value >= 4 ? value : (parseInt(draftValue, 10) || 4);
+        const base = value >= 4 ? value : parseInt(draftValue, 10) || 4;
         const next = Math.min(max, base + 1);
         setDraftValue(String(next));
         onChange(next);
@@ -519,7 +532,7 @@ function ImageCountStepper({
 
     const handleStepDown = (e: React.MouseEvent) => {
         e.stopPropagation();
-        const base = value >= 4 ? value : (parseInt(draftValue, 10) || 4);
+        const base = value >= 4 ? value : parseInt(draftValue, 10) || 4;
         const next = Math.max(1, base - 1);
         setDraftValue(String(next));
         onChange(next);
@@ -540,13 +553,13 @@ function ImageCountStepper({
             e.currentTarget.blur();
         } else if (e.key === "ArrowUp") {
             e.preventDefault();
-            const base = value >= 4 ? value : (parseInt(draftValue, 10) || 4);
+            const base = value >= 4 ? value : parseInt(draftValue, 10) || 4;
             const next = Math.min(max, base + 1);
             setDraftValue(String(next));
             onChange(next);
         } else if (e.key === "ArrowDown") {
             e.preventDefault();
-            const base = value >= 4 ? value : (parseInt(draftValue, 10) || 4);
+            const base = value >= 4 ? value : parseInt(draftValue, 10) || 4;
             const next = Math.max(1, base - 1);
             setDraftValue(String(next));
             onChange(next);
@@ -557,9 +570,7 @@ function ImageCountStepper({
         <div
             className={cn(
                 "group relative flex h-8 items-center overflow-hidden rounded-full border text-xs transition-colors cursor-pointer select-none",
-                isSelected
-                    ? "bg-primary/20 text-primary border-primary/40 font-semibold"
-                    : "bg-muted/40 hover:bg-muted/70 text-muted-foreground hover:text-foreground border-border/40",
+                isSelected ? "bg-primary/20 text-primary border-primary/40 font-semibold" : "bg-muted/40 hover:bg-muted/70 text-muted-foreground hover:text-foreground border-border/40",
             )}
             onClick={handleSelectThis}
         >
@@ -579,9 +590,7 @@ function ImageCountStepper({
                 }}
                 className="w-full min-w-0 flex-1 bg-transparent pl-2 pr-0.5 text-center font-medium text-xs outline-none text-foreground"
             />
-            <div
-                className="flex flex-col h-full w-4.5 shrink-0 border-l justify-center items-center divide-y border-border/60"
-            >
+            <div className="flex flex-col h-full w-4.5 shrink-0 border-l justify-center items-center divide-y border-border/60">
                 <button
                     type="button"
                     tabIndex={-1}
