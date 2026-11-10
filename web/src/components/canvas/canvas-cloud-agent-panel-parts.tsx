@@ -10,14 +10,13 @@ import { type CSSProperties, memo, useCallback, useEffect, useLayoutEffect, useM
 import { usePopoverAnchorAlign } from "@/hooks/use-popover-anchor-align";
 import { useAgentLauncherPosition } from "./use-agent-launcher-position";
 import { resolveAgentLauncherAvatarHeight } from "@/lib/canvas/agent-launcher-position";
-import { useMatch } from "react-router";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { cn } from "@/lib/utils";
 import { Live2DAvatar } from "./live2d-avatar";
 import { agentAvatarBundleFileURL, live2DModelURL } from "@/services/api/appearance";
 import { AgentAvatarVideo } from "@/components/canvas/agent-avatar-video";
 import { FluidOrb } from "@/components/ui/fluid-orb";
-import { ArrowDown, ArrowLeft, Check, ChevronDown, Clock3, Download, Ellipsis, History, LoaderCircle, Maximize2, MessageSquarePlus, Minus, PanelRight, PictureInPicture2, RefreshCw, Scaling, Settings2, ShieldCheck, Trash2, X, Blocks } from "lucide-react";
+import { ArrowDown, ArrowLeft, Check, ChevronDown, Clock3, Download, Ellipsis, History, LoaderCircle, MessageSquarePlus, PanelRight, PictureInPicture2, RefreshCw, Scaling, Settings2, ShieldCheck, Trash2, X, Blocks } from "lucide-react";
 import { agentModifierShortcut } from "@/lib/canvas/agent-outbox";
 import { Button, Input, Popover } from "antd";
 import { CanvasAnchoredDropdown as Dropdown } from "./canvas-anchored-dropdown";
@@ -106,126 +105,77 @@ export const AgentLauncher = memo(function AgentLauncher({
         window.addEventListener("resize", resize);
         return () => window.removeEventListener("resize", resize);
     }, []);
-    const [collapsed, setCollapsed] = useState(readAgentLauncherCollapsed);
-    const toggleCollapsed = () => {
-        const next = !collapsed;
-        setCollapsed(next);
-        try {
-            if (next) localStorage.setItem(AGENT_LAUNCHER_COLLAPSED_KEY, "1");
-            else localStorage.removeItem(AGENT_LAUNCHER_COLLAPSED_KEY);
-        } catch (error) {
-            console.warn("Agent 形象收起状态无法保存", error);
-        }
-    };
     const media = Boolean(mediaURL && !mediaError);
     const aspectRatio = live ? 0.75 : bundleManifest ? bundleManifest.width / bundleManifest.height : appearance.avatarType === "bundle" ? 480 / 432 : 1;
     const largeAvatar = live || media || bundleManifestLoading;
-    const inCanvasEditor = Boolean(useMatch("/canvas/:id"));
-    // 收起后只留小圆球入口：不加载 Live2D / 动画，也不挡画布。位置以右下角为锚点，收起展开不跳位。
-    const keepsAvatarSize = largeAvatar && !collapsed;
-    const height = collapsed ? AGENT_LAUNCHER_COLLAPSED_SIZE : keepsAvatarSize ? resolveAgentLauncherAvatarHeight(appearance.avatarHeight, aspectRatio, viewport, inCanvasEditor) : 76;
-    const width = collapsed ? AGENT_LAUNCHER_COLLAPSED_SIZE : keepsAvatarSize ? Math.round(height * aspectRatio) : 76;
+    const height = largeAvatar ? resolveAgentLauncherAvatarHeight(appearance.avatarHeight, aspectRatio, viewport) : 76;
+    const width = largeAvatar ? Math.round(height * aspectRatio) : 76;
     const { position, dragging, handlers } = useAgentLauncherPosition(onOpen, width, height);
     const { onClick, onKeyDown, onDoubleClick, ...pointerHandlers } = handlers;
     // 大形象的外框大多是透明像素：外框不接收指针，只有身体热区可点、可拖，透明处的点击落到下面的页面。
-    // 键盘聚焦与激活仍在按钮上；小圆球和默认 76px 入口整块可点。
-    const bodyHitOnly = keepsAvatarSize && (live || media);
+    // 键盘聚焦与激活仍在按钮上；默认 76px 入口整块可点。
+    const bodyHitOnly = live || media;
     const hitInset = bodyHitOnly ? AGENT_LAUNCHER_HIT_INSET : null;
-    const showToggle = !hidden && (largeAvatar || collapsed);
     return (
-        <>
-            <motion.button
-                type="button"
-                aria-label={`打开${appearance.agentName}`}
-                title={live && live2DError ? live2DError : `${approvalPending ? "Agent 等待你的审批" : "打开 Agent 助手"} · 拖动可调整位置，聚焦后可用方向键移动`}
-                className={cn(
-                    "canvas-agent-launcher fixed z-[var(--z-panel-floating)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/35",
-                    dragging && "is-dragging",
-                    collapsed && "is-collapsed",
-                    bodyHitOnly && "is-body-hit",
-                    keepsAvatarSize && live && "canvas-agent-launcher-live2d",
-                    keepsAvatarSize && media && "canvas-agent-launcher-media",
-                )}
-                style={{ ...position, width, height, color: theme.node.text, "--canvas-agent-launcher-shadow": theme.spatial.shadow, ...(hidden ? { display: "none" } : null) } as CSSProperties}
-                aria-hidden={hidden || undefined}
-                tabIndex={hidden ? -1 : undefined}
-                data-canvas-no-zoom
-                onDragStart={(event) => event.preventDefault()}
-                {...(bodyHitOnly ? null : pointerHandlers)}
-                onClick={onClick}
-                onKeyDown={onKeyDown}
-                onDoubleClick={onDoubleClick}
-                whileHover={reducedMotion || dragging ? undefined : { scale: 1.035 }}
-                whileTap={reducedMotion || dragging ? undefined : { scale: 0.96 }}
-                transition={{ duration: reducedMotion ? 0 : 0.18 }}
-            >
-                {hitInset ? <span className="canvas-agent-launcher-hit" aria-hidden="true" style={{ inset: `${hitInset.top * 100}% ${hitInset.side * 100}% ${hitInset.bottom * 100}%` }} {...pointerHandlers} /> : null}
-                {collapsed ? (
-                    <FluidOrb size={30} color="#7164f6" />
-                ) : live ? (
-                    <Live2DAvatar
-                        url={live2DModelURL(appearance.live2dResourceId, appearance.live2dEntry)}
-                        width={width}
-                        height={height}
-                        reducedMotion={reducedMotion}
-                        fallback={<FluidOrb size={60} color="#7164f6" />}
-                        onReady={() => setLive2DError("")}
-                        onError={setLive2DError}
-                    />
-                ) : mediaURL && !mediaError ? (
-                    <AgentAvatarVideo src={mediaURL} loop={!["completed", "failed", "cancelled", "rejected"].includes(avatarState)} paused={hidden} onError={() => setMediaError(true)} />
-                ) : bundleManifestLoading || !appearanceResolved ? (
-                    <span role="status" aria-busy="true">
-                        <LoaderCircle className={reducedMotion ? "size-6" : "size-6 motion-safe:animate-spin"} aria-hidden="true" />
-                        <span className="sr-only">正在加载助手形象</span>
-                    </span>
-                ) : (
-                    <FluidOrb size={60} color="#7164f6" />
-                )}
-                {appearance.launcherLabel && !collapsed ? <span className="canvas-agent-launcher-label">{appearance.launcherLabel}</span> : null}
-                {live && live2DError ? (
-                    <span className="sr-only" role="status">
-                        {live2DError}
-                    </span>
-                ) : null}
-                <span className={cn("canvas-agent-launcher-status", approvalPending && "is-pending")} style={{ "--canvas-agent-status-color": statusColor } as CSSProperties} />
-                {approvalPending ? <span className="canvas-agent-launcher-badge">待审批</span> : null}
-            </motion.button>
-            {showToggle ? (
-                <button
-                    type="button"
-                    className="canvas-agent-launcher-toggle fixed z-[calc(var(--z-panel-floating)+1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/35"
-                    // 只有身体热区可点时，按钮贴在热区左上角，而不是悬在透明外框的角上。
-                    style={{ right: position.right + width * (1 - (hitInset?.side ?? 0)) - 14, bottom: position.bottom + height * (1 - (hitInset?.top ?? 0)) - 14, color: theme.node.text } as CSSProperties}
-                    aria-label={collapsed ? `展开${appearance.agentName}形象` : `收起${appearance.agentName}形象`}
-                    aria-pressed={collapsed}
-                    title={collapsed ? "展开形象" : "收起形象，只保留小入口"}
-                    data-canvas-no-zoom
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onClick={(event) => {
-                        event.stopPropagation();
-                        toggleCollapsed();
-                    }}
-                >
-                    {collapsed ? <Maximize2 className="size-3" aria-hidden="true" /> : <Minus className="size-3" aria-hidden="true" />}
-                </button>
+        <motion.button
+            type="button"
+            aria-label={`打开${appearance.agentName}`}
+            title={live && live2DError ? live2DError : `${approvalPending ? "Agent 等待你的审批" : "打开 Agent 助手"} · 拖动可调整位置，聚焦后可用方向键移动`}
+            className={cn(
+                "canvas-agent-launcher fixed z-[var(--z-panel-floating)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/35",
+                dragging && "is-dragging",
+                bodyHitOnly && "is-body-hit",
+                live && "canvas-agent-launcher-live2d",
+                media && "canvas-agent-launcher-media",
+            )}
+            style={{ ...position, width, height, color: theme.node.text, "--canvas-agent-launcher-shadow": theme.spatial.shadow, ...(hidden ? { display: "none" } : null) } as CSSProperties}
+            aria-hidden={hidden || undefined}
+            tabIndex={hidden ? -1 : undefined}
+            data-canvas-no-zoom
+            onDragStart={(event) => event.preventDefault()}
+            {...(bodyHitOnly ? null : pointerHandlers)}
+            onClick={onClick}
+            onKeyDown={onKeyDown}
+            onDoubleClick={onDoubleClick}
+            whileHover={reducedMotion || dragging ? undefined : { scale: 1.035 }}
+            whileTap={reducedMotion || dragging ? undefined : { scale: 0.96 }}
+            transition={{ duration: reducedMotion ? 0 : 0.18 }}
+        >
+            {hitInset ? <span className="canvas-agent-launcher-hit" aria-hidden="true" style={{ inset: `${hitInset.top * 100}% ${hitInset.side * 100}% ${hitInset.bottom * 100}%` }} {...pointerHandlers} /> : null}
+            {live ? (
+                <Live2DAvatar
+                    url={live2DModelURL(appearance.live2dResourceId, appearance.live2dEntry)}
+                    width={width}
+                    height={height}
+                    reducedMotion={reducedMotion}
+                    fallback={<FluidOrb size={60} color="#7164f6" />}
+                    onReady={() => setLive2DError("")}
+                    onError={setLive2DError}
+                />
+            ) : mediaURL && !mediaError ? (
+                <AgentAvatarVideo src={mediaURL} loop={!["completed", "failed", "cancelled", "rejected"].includes(avatarState)} paused={hidden} onError={() => setMediaError(true)} />
+            ) : bundleManifestLoading || !appearanceResolved ? (
+                <span role="status" aria-busy="true">
+                    <LoaderCircle className={reducedMotion ? "size-6" : "size-6 motion-safe:animate-spin"} aria-hidden="true" />
+                    <span className="sr-only">正在加载助手形象</span>
+                </span>
+            ) : (
+                <FluidOrb size={60} color="#7164f6" />
+            )}
+            {appearance.launcherLabel ? <span className="canvas-agent-launcher-label">{appearance.launcherLabel}</span> : null}
+            {live && live2DError ? (
+                <span className="sr-only" role="status">
+                    {live2DError}
+                </span>
             ) : null}
-        </>
+            <span className={cn("canvas-agent-launcher-status", approvalPending && "is-pending")} style={{ "--canvas-agent-status-color": statusColor } as CSSProperties} />
+            {approvalPending ? <span className="canvas-agent-launcher-badge">待审批</span> : null}
+        </motion.button>
     );
 });
 
-const AGENT_LAUNCHER_COLLAPSED_KEY = "canvas:agent-launcher-collapsed:v1";
-const AGENT_LAUNCHER_COLLAPSED_SIZE = 48;
 /** 大形象身体热区相对外框的内缩比例（上 / 左右 / 下），大致覆盖人物躯干与头部。 */
 const AGENT_LAUNCHER_HIT_INSET = { top: 0.15, side: 0.22, bottom: 0.04 };
-
-function readAgentLauncherCollapsed() {
-    try {
-        return localStorage.getItem(AGENT_LAUNCHER_COLLAPSED_KEY) === "1";
-    } catch {
-        return false;
-    }
-}
 
 export function AgentHeader({
     theme,

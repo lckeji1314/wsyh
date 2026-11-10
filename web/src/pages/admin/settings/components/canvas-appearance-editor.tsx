@@ -294,10 +294,10 @@ export function CanvasAppearanceEditor({ value, onChange, disabled, onUploading 
                         />
                     ) : value.avatarType === "bundle" && previewBundleURL && bundleManifest ? (
                         <div
-                            className="relative mx-auto overflow-hidden"
+                            className="relative mx-auto max-w-full overflow-hidden"
                             style={{
-                                width: Math.round(bundleManifest.width * Math.min(1, 220 / Math.max(bundleManifest.width, bundleManifest.height))),
-                                height: Math.round(bundleManifest.height * Math.min(1, 220 / Math.max(bundleManifest.width, bundleManifest.height))),
+                                width: Math.round((value.avatarHeight * bundleManifest.width) / bundleManifest.height),
+                                aspectRatio: bundleManifest.width / bundleManifest.height,
                             }}
                         >
                             <AgentAvatarVideo src={previewBundleURL} loop={!["completed", "failed"].includes(selectedAvatarState)} />
