@@ -23563,7 +23563,7 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 }
 
 /* 品牌行与下方导航同一网格：12px 侧栏内边距 + 8px 行内边距，Logo 方块与导航图标框同为 28px、同一条左边线，
-   字标起点与导航文字对齐。折叠态只留展开按钮，居中。 */
+   字标起点与导航文字对齐。折叠态保留居中 Logo，展开按钮在其下方。 */
 .app-user-workspace .app-workspace-sidebar-brand-row {
     display: flex;
     min-height: 56px;
@@ -23586,7 +23586,14 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 }
 
 .app-user-workspace .app-workspace-sidebar-brand-row.is-collapsed {
+    flex-direction: column;
+}
+
+.app-user-workspace .app-workspace-sidebar-brand-row.is-collapsed .app-workspace-sidebar-brand-button {
+    width: 100%;
+    flex: none;
     justify-content: center;
+    padding: 0;
 }
 
 .app-user-workspace .app-workspace-sidebar-brand-button:hover,

@@ -90,12 +90,10 @@ function WorkspaceSwitcher({ collapsed, onNavigate, onExpand, onCollapse }: { co
     );
     return (
         <div className={cn("app-workspace-sidebar-brand-row relative shrink-0", collapsed && "is-collapsed")}>
-            {!collapsed ? (
-                <Link to="/" onClick={onNavigate} className="app-workspace-sidebar-brand-button group" aria-label={t("shell.brandHome", { brand: appearance.brandName })}>
-                    {mark}
-                    <span className="app-workspace-brand-wordmark truncate">{appearance.brandName}</span>
-                </Link>
-            ) : null}
+            <Link to="/" onClick={onNavigate} className="app-workspace-sidebar-brand-button group" aria-label={t("shell.brandHome", { brand: appearance.brandName })}>
+                {mark}
+                {!collapsed ? <span className="app-workspace-brand-wordmark truncate">{appearance.brandName}</span> : null}
+            </Link>
             <button
                 type="button"
                 className="app-workspace-sidebar-collapse-toggle"
