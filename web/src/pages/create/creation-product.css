@@ -492,8 +492,12 @@
     background: var(--user-surface);
     animation: product-card-enter var(--product-enter) var(--product-ease) backwards;
 }
-.creation-agent-orb {
+.creation-agent-avatar {
+    display: block;
+    width: 88px;
+    height: 88px;
     grid-row: span 2;
+    object-fit: contain;
 }
 .creation-agent-eyebrow {
     font-size: 11px;
@@ -776,7 +780,7 @@
         padding: 20px;
         gap: 12px;
     }
-    .creation-agent-orb {
+    .creation-agent-avatar {
         display: none;
     }
     .creation-agent-copy h2 {

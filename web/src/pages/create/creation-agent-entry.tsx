@@ -4,7 +4,7 @@ import { App, Button } from "antd";
 import { ArrowUpRight, FolderOpen, ArrowRight } from "lucide-react";
 import { useNavigate } from "react-router";
 import { useAuthEntry } from "@/hooks/use-auth-entry";
-import { AgentOrb } from "@/components/ui/agent-orb";
+import lumiAvatarUrl from "@/assets/lumi-avatar.webp?no-inline";
 import { canvasDraftNavigationState, useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { hasRemoteUserDataSyncSession } from "@/services/user-data-sync";
@@ -53,9 +53,7 @@ export function CreationAgentEntry() {
     };
     return (
         <section className="creation-agent-entry" aria-label={t("create.agentEntry.region")}>
-            <div className="creation-agent-orb" aria-hidden>
-                <AgentOrb size={88} />
-            </div>
+            <img className="creation-agent-avatar" src={lumiAvatarUrl} width={88} height={88} alt="" aria-hidden="true" decoding="async" draggable={false} />
             <div className="creation-agent-copy">
                 <span className="creation-agent-eyebrow">CANVAS AGENT</span>
                 <h2>{t("create.agentEntry.title")}</h2>

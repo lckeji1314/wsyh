@@ -13,7 +13,7 @@ const conversationProps = { theme: canvasThemes.light, references: [], approval:
 
 test("empty Agent conversation restores the original welcome and three actions", () => {
     const html = renderToStaticMarkup(<AgentConversation {...conversationProps} messages={[]} busy={false} nodeCount={0} onChooseSkill={noop} onDraftPrompt={noop} />);
-    expect(html).toContain("agent-welcome-orb");
+    expect(html).toContain('class="agent-welcome-avatar"');
     expect(html).toContain("让灵感，慢慢成形");
     expect(html.match(/type="button"/g)).toHaveLength(3);
     expect(html.match(/disabled=""/g)).toHaveLength(1);

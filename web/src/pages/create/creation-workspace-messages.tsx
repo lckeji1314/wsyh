@@ -3,7 +3,8 @@
 import { conversationTimeFormatter, type CreationMessage } from "./creation-types";
 import { creationMessageNeedsResultSync } from "./creation-conversations";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
-import { AlertCircle, AlertTriangle, CircleStop, CloudOff, Copy, Download, FileText, Film, Image as ImageIcon, ImageOff, Maximize2, Music2, Pencil, RefreshCw, RotateCcw, UserRound, X, type LucideIcon, Blocks, Orbit } from "lucide-react";
+import lumiAvatarUrl from "@/assets/lumi-avatar.webp?no-inline";
+import { AlertCircle, AlertTriangle, CircleStop, CloudOff, Copy, Download, FileText, Film, Image as ImageIcon, ImageOff, Maximize2, Music2, Pencil, RefreshCw, RotateCcw, UserRound, X, type LucideIcon, Blocks } from "lucide-react";
 import { GenerationToolCard, type GenerationToolStatus } from "@/components/ai/generation-tool-card";
 import { GenerationPhaseSteps } from "@/components/ai/generation-phase-steps";
 import { MessageReasoning } from "@/components/ai/message-reasoning";
@@ -70,9 +71,7 @@ export function CreationMessageView({
         mode !== "text" ? (
             <>
                 {shotNumber > 0 ? <span className="creation-shot-badge">镜 {shotNumber}</span> : null}
-                <span className="creation-message-mark">
-                    <Orbit />
-                </span>
+                <img className="creation-message-mark" src={lumiAvatarUrl} width={26} height={26} alt="" aria-hidden="true" decoding="async" draggable={false} />
                 <strong>{mode === "image" ? "图像生成" : "视频生成"}</strong>
                 {item.status === "done" ? <span className="creation-message-progress-copy">你的{mode === "video" ? "视频" : "图像"}已创建</span> : null}
                 {item.status === "done" ? (
@@ -87,9 +86,7 @@ export function CreationMessageView({
         ) : (
             <>
                 {shotNumber > 0 ? <span className="creation-shot-badge">镜 {shotNumber}</span> : null}
-                <span className="creation-message-mark">
-                    <Orbit />
-                </span>
+                <img className="creation-message-mark" src={lumiAvatarUrl} width={26} height={26} alt="" aria-hidden="true" decoding="async" draggable={false} />
                 <strong>{brandName}</strong>
                 {item.createdAt ? <time dateTime={item.createdAt}>{formatMessageTime(item.createdAt)}</time> : null}
                 {stateChip}

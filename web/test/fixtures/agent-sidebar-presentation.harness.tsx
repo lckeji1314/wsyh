@@ -289,9 +289,9 @@ function SidebarFixture() {
     );
 }
 
-test("空会话恢复原光球、居中欢迎文案和三个入口，输入仍可操作", async () => {
+test("空会话显示助手头像、居中欢迎文案和三个入口，输入仍可操作", async () => {
     await render(<SidebarFixture />);
-    expect(host.querySelector(".agent-welcome-orb")).not.toBeNull();
+    expect(host.querySelector("img.agent-welcome-avatar")).not.toBeNull();
     expect(host.querySelector(".agent-welcome-intro h2")?.textContent).toContain("让灵感，慢慢成形");
     expect(host.querySelectorAll(".agent-welcome-actions button")).toHaveLength(3);
     expect(host.querySelector(".agent-welcome-footnote")?.textContent).toBe("先聊想法，再决定下一步");

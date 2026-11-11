@@ -4691,19 +4691,6 @@
         color: var(--creation-muted);
         font-size: 12px;
     }
-    .creation-message-mark {
-        display: grid;
-        width: 34px;
-        height: 34px;
-        place-items: center;
-        border-radius: 8px;
-        background: #f3f4f6;
-        color: #15171b;
-    }
-    .creation-message-mark svg {
-        width: 18px;
-        height: 18px;
-    }
     .creation-message-model {
         max-width: min(400px, 48vw);
         overflow: hidden;
@@ -15647,13 +15634,6 @@ html:not(.dark) .creation-chat-control[aria-pressed="true"] > svg {
 .creation-assistant-message {
     margin-bottom: 36px;
 }
-.creation-message-mark {
-    width: 28px;
-    height: 28px;
-    border-radius: 8px;
-    background: #f0f1f2;
-    color: #1c1e22;
-}
 
 .creation-new-button {
     border: 0;
@@ -17301,15 +17281,11 @@ html:not(.dark) .creation-user-message-reference {
     font-size: 11px;
 }
 .creation-message-mark {
+    display: block;
     width: 26px;
     height: 26px;
-    border-radius: 8px;
-    background: #eff1f3;
-    color: #202329;
-}
-.creation-message-mark svg {
-    width: 15px;
-    height: 15px;
+    flex-shrink: 0;
+    object-fit: contain;
 }
 .creation-message-model {
     max-width: 300px;

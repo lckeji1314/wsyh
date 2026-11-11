@@ -1,5 +1,6 @@
 import { ArrowUpRight, Clapperboard, Layers3, Orbit, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import lumiAvatarUrl from "@/assets/lumi-avatar.webp?no-inline";
 import { agentCopy, type CanvasAppearance } from "@/lib/canvas/agent-appearance";
 
 /** 已安装技能少于这个数时，欢迎页主动提示按行业安装推荐技能。 */
@@ -22,7 +23,7 @@ export function AgentWelcome({ appearance, nodeCount, installedSkillCount = null
     return (
         <section className="agent-welcome" aria-label={t("canvasA.welcome.label")}>
             <div className="agent-welcome-intro">
-                <span className="agent-welcome-orb" aria-hidden="true" />
+                <img className="agent-welcome-avatar" src={lumiAvatarUrl} width={52} height={52} alt="" aria-hidden="true" decoding="async" draggable={false} />
                 <h2>{agentCopy(appearance.welcomeTitle, appearance.agentName)}</h2>
                 <p>{agentCopy(appearance.welcomeDescription, appearance.agentName)}</p>
             </div>
