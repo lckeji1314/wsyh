@@ -27,7 +27,7 @@ import { resourceStorageKey, uploadResourceFile } from "@/services/api/resources
 import { cancelGenerationTask, createGenerationTask, queryGenerationTask, retryGenerationTask, type GenerationTask } from "@/services/api/task-center";
 import { capabilitySupportedModes, createWorkbenchTask, listWorkbenchTasks, listWorkbenchTools, resolveWorkbenchResourceURL, type WorkbenchKind, type WorkbenchPromptPreset, type WorkbenchReferenceSlot, type WorkbenchTool } from "@/services/api/workbench";
 import { useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
-import { logicalModelIDForConfig, modelDisplayName, modelOptionName, resolveModelChannel, resolveModelRequestConfig, selectableModelsByCapability, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { logicalModelIDForConfig, modelSelectionLabel, modelOptionName, resolveModelChannel, resolveModelRequestConfig, selectableModelsByCapability, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 
 import {
@@ -46,7 +46,7 @@ import {
 import { ChoiceChips, ComposerFooter, ComposerSection, CountStepper, PromptSection, ReferenceSection, SceneSection, SwitchRow, videoRatioOptions, type WorkbenchReference } from "./workbench-composer";
 import { WorkbenchGallery, type GalleryActions, type GalleryBatch, type GalleryFilter, type GalleryTile } from "./workbench-gallery";
 import { missingWorkbenchInput, workbenchPromptRequired, workbenchVideoOperation } from "./workbench-input";
-import { isModelIdLike, WORKBENCH_INSPIRATIONS, WORKBENCH_SPEC_TIPS, workbenchQuickTools, workbenchRatioUsage } from "./workbench-presets";
+import { WORKBENCH_INSPIRATIONS, WORKBENCH_SPEC_TIPS, workbenchQuickTools, workbenchRatioUsage } from "./workbench-presets";
 import { SceneLibraryModal } from "./workbench-scene-library";
 import { WorkbenchViewer } from "./workbench-viewer";
 import "./workbench.css";
@@ -538,11 +538,9 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         (task?: GenerationTask) => {
             const rawModel = task?.model?.trim() || "";
             if (!rawModel) return "";
-            const configured = models.find((item) => item === rawModel || modelOptionName(item) === rawModel);
-            const display = configured ? modelDisplayName(config, configured) : rawModel;
-            return isModelIdLike(display) ? "" : display;
+            return modelSelectionLabel(config, rawModel);
         },
-        [config, models],
+        [config],
     );
 
     // ---------- 组装画廊批次 ----------
@@ -1090,7 +1088,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
             createdAt: new Date().toISOString(),
             prompt: request.prompt,
             ...(tool ? { toolName: tool.name } : {}),
-            modelLabel: modelDisplayName(config, selectedModel),
+            modelLabel: modelSelectionLabel(config, selectedModel),
             parameters,
             ...(aspectRatioOf(kind === "image" ? request.parameters.size : request.parameters.ratio) ? { ratio: aspectRatioOf(kind === "image" ? request.parameters.size : request.parameters.ratio) } : {}),
             plan: batchPlan,

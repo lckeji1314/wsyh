@@ -1,4 +1,4 @@
-import { decodeChannelModel, modelOptionName, type AiConfig } from "@/stores/use-config-store";
+import { modelOptionName, modelSelectionLabel, type AiConfig } from "@/stores/use-config-store";
 import type { CanvasNodeMetadata } from "@/types/canvas";
 
 /** 生成提交时记下的模型身份。RunningHub 任务提交的就是「RunningHub · 工作流名」。 */
@@ -22,22 +22,9 @@ export function commitProducedModel(metadata: CanvasNodeMetadata, fallbackModel?
     return producedModel ? { ...rest, producedModel } : rest;
 }
 
-/** 按当前模型目录解析角标。有展示名用展示名，否则用模型 ID，不把系统渠道收成「系统模型」。 */
+/** 按生成时保存的模型身份解析具体名称，系统渠道使用二级名称。 */
 export function producedModelLabel(config: Pick<AiConfig, "channels">, stored: string | undefined): string {
-    const value = stored?.trim();
-    if (!value) return "";
-    const decoded = decodeChannelModel(value);
-    const modelId = decoded?.model || value;
-    if (decoded) {
-        const channel = config.channels.find((item) => item.id === decoded.channelId);
-        if (!channel) return modelId;
-        return channel.modelCosts?.find((item) => item.model === modelId)?.displayName?.trim() || modelId;
-    }
-    for (const item of config.channels) {
-        const named = item.modelCosts?.find((entry) => entry.model === modelId || entry.logicalModelId === modelId)?.displayName?.trim();
-        if (named) return named;
-    }
-    return modelId;
+    return modelSelectionLabel(config, stored?.trim() || "");
 }
 
 export function producedModelSearchTerms(metadata: CanvasNodeMetadata | undefined, config?: AiConfig): string[] {

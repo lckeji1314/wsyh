@@ -12,7 +12,8 @@ import { analyzeNovel, EPISODE_GROUP_CHARS, EPISODE_SOURCE_CHARS, sourceChars, t
 import { defaultChapterSelection, groupChapterEpisodes } from "@/lib/drama/chapter-selection";
 import { ApiError } from "@/services/api/request";
 import { linkCanvasToDrama } from "@/services/drama-canvas";
-import { dramaChoiceKey, dramaResolutionAfterModelChange, dramaVideoOptionFits, dramaVideoRatioIssue, dramaVideoResolutionIssue, dramaVideoResolutionValue } from "@/lib/drama/model-choice";
+import { dramaChoiceKey, dramaChoiceLabel, dramaResolutionAfterModelChange, dramaVideoOptionFits, dramaVideoRatioIssue, dramaVideoResolutionIssue, dramaVideoResolutionValue } from "@/lib/drama/model-choice";
+import { useEffectiveConfig } from "@/stores/use-config-store";
 import { formatVideoResolutionLabel } from "@/lib/video-generation-options";
 import { DEFAULT_STORYBOARD } from "@/lib/drama/storyboard";
 import {
@@ -64,6 +65,7 @@ const EPISODE_MODES: Array<{ value: DramaEpisodeMode; title: string; detail: str
 ];
 
 export default function DramaCreatePage() {
+    const config = useEffectiveConfig();
     const navigate = useNavigate();
     const { message } = App.useApp();
     const fileInputRef = useRef<HTMLInputElement>(null);
@@ -565,7 +567,7 @@ export default function DramaCreatePage() {
                             <h2>分镜规则</h2>
                             <span>决定剧情段多长、段内镜头节奏、台词密度、表演与运镜</span>
                         </div>
-                        <StoryboardRules value={storyboard} onChange={setStoryboard} episodeSeconds={episodeSeconds} maxVideoSeconds={videoOption?.maxVideoSeconds} videoModelLabel={resolvedModels?.video?.label} />
+                        <StoryboardRules value={storyboard} onChange={setStoryboard} episodeSeconds={episodeSeconds} maxVideoSeconds={videoOption?.maxVideoSeconds} videoModelLabel={dramaChoiceLabel(config, resolvedModels?.video)} />
                     </section>
                     <section>
                         <div className="drama-section-title">

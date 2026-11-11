@@ -107,7 +107,7 @@ import {
 import { loadCloudAgentConversation, mergeCloudAgentConversations, refreshCloudAgentConversations } from "@/services/cloud-agent-history";
 import { canvasCloudAgentConversation, cloudAgentFollowDecision } from "@/lib/canvas/cloud-agent-follow";
 import { resolveCloudAgentModel } from "@/lib/canvas/cloud-agent-model-restore";
-import { logicalModelIDForConfig, modelDisplayName, modelOptionName, resolveModelRequestConfig, selectableModelsByCapability, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { logicalModelIDForConfig, modelSelectionLabel, modelOptionName, resolveModelRequestConfig, selectableModelsByCapability, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { modelSupportsImageInspection, selectImageInspectionModel } from "@/lib/canvas/image-to-previs-agent";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
@@ -2178,7 +2178,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                         actions={
                             visionCandidate ? (
                                 <button type="button" className="agent-context-chip-action" onClick={() => setModel(visionCandidate)}>
-                                    切换到 {modelDisplayName(config, visionCandidate)}
+                                    切换到 {modelSelectionLabel(config, visionCandidate)}
                                 </button>
                             ) : null
                         }
@@ -2373,7 +2373,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
     const outboxItemMeta = (item: AgentOutboxItem) => {
         const parts: string[] = [];
         if (item.canvasId !== canvasId) parts.push(item.canvasId ? "排在另一个画布" : "排在画布外");
-        if (item.settings.model && item.settings.model !== selectedModel) parts.push(`模型：${modelDisplayName(config, item.settings.model)}`);
+        if (item.settings.model && item.settings.model !== selectedModel) parts.push(`模型：${modelSelectionLabel(config, item.settings.model)}`);
         if (item.settings.permissionMode !== permissionMode) parts.push(agentPermissionLabel(item.settings.permissionMode));
         if (item.focusNodeIds.length && item.canvasId === canvasId) parts.push(`带 ${item.focusNodeIds.length} 个选中节点${item.focusNodeOmittedCount ? `（另 ${item.focusNodeOmittedCount} 个超出上限）` : ""}`);
         return parts.join(" · ");

@@ -311,7 +311,7 @@ func TestCloudAgentMediaBatchApprovalEditsRefreshQuoteAndSubmittedTasks(t *testi
 			if err := db.First(&alternative, "id = ?", "video-cm").Error; err != nil {
 				t.Fatal(err)
 			}
-			alternative.ID, alternative.ModelKey, alternative.DisplayName = "video-alternative", "seedance-alternative", "替代视频模型"
+			alternative.ID, alternative.ModelKey, alternative.ChannelLabel = "video-alternative", "seedance-alternative", "替代视频模型"
 			if err := db.Create(&alternative).Error; err != nil {
 				t.Fatal(err)
 			}
@@ -336,7 +336,7 @@ func TestCloudAgentMediaBatchApprovalEditsRefreshQuoteAndSubmittedTasks(t *testi
 				t.Fatal(err)
 			}
 			_, edited := agentMediaBatchState(t, s, run.ID)
-			if edited.MediaBatch.ModelName != alternative.DisplayName || edited.MediaBatch.Concurrency != 2 || !edited.MediaBatch.Canary || edited.MediaBatch.MaxRetries != 1 || edited.MediaBatch.ID != before.MediaBatch.ID {
+			if edited.MediaBatch.ModelName != alternative.ChannelLabel || edited.MediaBatch.Concurrency != 2 || !edited.MediaBatch.Canary || edited.MediaBatch.MaxRetries != 1 || edited.MediaBatch.ID != before.MediaBatch.ID {
 				t.Fatalf("batch identity/settings were lost: %+v", edited.MediaBatch)
 			}
 			var sum int64
@@ -356,7 +356,7 @@ func TestCloudAgentMediaBatchApprovalEditsRefreshQuoteAndSubmittedTasks(t *testi
 				}
 				sum += item.Amount
 			}
-			if edited.MediaBatch.CapMicrocredits != sum*2 || !strings.Contains(edited.Approval.Preview.Description, alternative.DisplayName) || edited.Approval.CallHash == before.Approval.CallHash {
+			if edited.MediaBatch.CapMicrocredits != sum*2 || !strings.Contains(edited.Approval.Preview.Description, alternative.ChannelLabel) || edited.Approval.CallHash == before.Approval.CallHash {
 				t.Fatalf("approval preview/cap/hash not refreshed: %+v", edited.Approval)
 			}
 			if err := s.DecideCloudAgentApproval("user", run.ID, id, "approve", "", &settings); err != nil {

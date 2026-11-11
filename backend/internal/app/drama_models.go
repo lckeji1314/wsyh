@@ -130,7 +130,7 @@ func (s *Service) dramaModelOptions(userID string, capability string) ([]DramaMo
 			if normalizeCapability(item.Capability) != capability {
 				continue
 			}
-			label := firstNonEmpty(item.DisplayName, item.ModelKey)
+			label := item.ChannelLabel
 			add(DramaModelChoice{ChannelID: channel.ID, ModelKey: item.ModelKey, Label: label, PriceLabel: item.PriceLabel}, "c:"+channel.ID+":"+item.ModelKey, label, item.PriceLabel, item.Available)
 		}
 	}

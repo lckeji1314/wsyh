@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { ModelPicker } from "@/components/model-picker";
 import type { ModelRequirements } from "@/lib/model-selection";
-import { dramaChoiceKey, dramaChoiceKeys, dramaChoiceToModel, dramaVideoRatioIssue, modelToDramaChoice } from "@/lib/drama/model-choice";
+import { dramaChoiceKey, dramaChoiceKeys, dramaChoiceLabel, dramaChoiceToModel, dramaVideoRatioIssue, modelToDramaChoice } from "@/lib/drama/model-choice";
 import { cn } from "@/lib/utils";
 import { getDramaModels, type DramaCapability, type DramaModelChoice } from "@/services/api/drama";
 import { useEffectiveConfig } from "@/stores/use-config-store";
@@ -81,7 +81,7 @@ export function DramaModelPicker({
             showOptionPrices
             modelDisabledReason={modelDisabledReason}
             className={cn("drama-model-picker", size === "sm" && "is-sm", className)}
-            placeholder={current ? placeholder || "选择模型" : value?.label || placeholder || "选择模型"}
+            placeholder={current ? placeholder || "选择模型" : dramaChoiceLabel(config, value) || placeholder || "选择模型"}
             onChange={(model) => {
                 const choice = modelToDramaChoice(config, model);
                 if (!choice) return;

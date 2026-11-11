@@ -2,10 +2,11 @@ import { useMemo } from "react";
 import { Button, Select } from "antd";
 import { TriangleAlert } from "lucide-react";
 
-import { dramaChoiceKey, dramaVideoResolutionTiers, dramaVideoResolutionValue } from "@/lib/drama/model-choice";
+import { dramaChoiceKey, dramaChoiceLabel, dramaVideoResolutionTiers, dramaVideoResolutionValue } from "@/lib/drama/model-choice";
 import { formatVideoResolutionLabel, videoResolutionComparisonKey } from "@/lib/video-generation-options";
 import type { DramaAssetSettings, DramaCastKind, DramaModelChoice, DramaModelOption, DramaModelOverride, DramaModels, DramaSkillRef, DramaTextThinking } from "@/services/api/drama";
 import { THINKING_REQUEST_OPTIONS, type ThinkingRequest } from "@/lib/text-thinking";
+import { useEffectiveConfig } from "@/stores/use-config-store";
 
 import { DramaModelPicker, useDramaModelCatalog } from "./drama-model-picker";
 import { PromptSkillField, type DramaSkillStep } from "./prompt-skill";
@@ -41,9 +42,11 @@ function tierLabel(tier: string) {
 
 /** 一行里的模型选择：未单独指定时占位显示默认模型，指定后可一键恢复跟随默认。 */
 function OverridePicker({ capability, value, fallback, onChange }: { capability: "text" | "image"; value?: DramaModelChoice; fallback?: DramaModelChoice; onChange: (choice?: DramaModelChoice) => void }) {
+    const config = useEffectiveConfig();
+    const fallbackLabel = dramaChoiceLabel(config, fallback);
     return (
         <div className="drama-step-model">
-            <DramaModelPicker capability={capability} size="sm" showPrice={false} value={value} placeholder={`跟随默认${fallback?.label ? ` · ${fallback.label}` : ""}`} onChange={onChange} />
+            <DramaModelPicker capability={capability} size="sm" showPrice={false} value={value} placeholder={`跟随默认${fallbackLabel ? ` · ${fallbackLabel}` : ""}`} onChange={onChange} />
             {value ? (
                 <Button size="small" type="text" onClick={() => onChange(undefined)}>
                     跟随默认
@@ -69,6 +72,8 @@ export function DramaTextSteps({
     textThinking: DramaTextThinking;
     onThinkingChange: (step: DramaTextStep, value: ThinkingRequest) => void;
 }) {
+    const config = useEffectiveConfig();
+    const textModelLabel = dramaChoiceLabel(config, models?.text);
     return (
         <div className="drama-steps" role="list" aria-label="文字步骤">
             <div className="drama-step-row" role="listitem">
@@ -78,7 +83,7 @@ export function DramaTextSteps({
                 </div>
                 <div className="drama-step-field">
                     <span className="drama-step-caption">文本模型</span>
-                    <small className="drama-step-note">跟随制作模型{models?.text?.label ? ` · ${models.text.label}` : ""}</small>
+                    <small className="drama-step-note">跟随制作模型{textModelLabel ? ` · ${textModelLabel}` : ""}</small>
                 </div>
                 <div className="drama-step-field">
                     <span className="drama-step-caption">技能</span>

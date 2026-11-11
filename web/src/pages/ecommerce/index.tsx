@@ -70,7 +70,7 @@ import {
     type EcommerceReferenceMode,
     type EcommerceCreativeDirectionsResponse,
 } from "@/services/api/ecommerce";
-import { logicalModelIDForConfig, modelDisplayName, modelOptionName, resolveModelChannel, selectableModelsByCapability, useEffectiveConfig } from "@/stores/use-config-store";
+import { logicalModelIDForConfig, modelSelectionLabel, modelOptionName, resolveModelChannel, selectableModelsByCapability, useEffectiveConfig } from "@/stores/use-config-store";
 import { displayImageSizeChoices, imageTypes, labelOf, languages, options, platforms, imageSizeLabel as ratioLabel } from "./catalog";
 import { CommerceMarketPicker, PlatformMark } from "./market-picker";
 import { CommerceDirectionCards, directionDescription } from "./direction-cards";
@@ -2623,7 +2623,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                                 <span>
                                     比例{" "}
                                     <small>
-                                        {modelDisplayName(config, draft.imageModel)} 支持 {ratioDisplayChoices.length} 种
+                                        {modelSelectionLabel(config, draft.imageModel)} 支持 {ratioDisplayChoices.length} 种
                                     </small>
                                 </span>
                                 <div className="ecs-ratio-grid" key={draft.imageModel}>
@@ -2764,7 +2764,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                         ["创作类型", selectedQuickType],
                         ["电商平台", labelOf(platforms, draft.platform)],
                         ["语言", labelOf(languages, draft.language)],
-                        ["生图模型", modelDisplayName(config, draft.imageModel)],
+                        ["生图模型", modelSelectionLabel(config, draft.imageModel)],
                         ["图片张数", `${requestedCount} 张`],
                         ["画面文本", draft.noText ? "无文本" : "有文本"],
                         ["画面模特", draft.modelEnabled ? "使用模特" : "智能匹配"],

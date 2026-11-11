@@ -8,7 +8,7 @@ import { AppModal } from "@/components/ui/product/app-modal";
 import { TRANSITION_LABEL } from "@/lib/drama/storyboard";
 import type { DramaCast, DramaEpisodeDetail, DramaModelChoice, DramaSegment, DramaSegmentReferencePatch, DramaShot, DramaShotPatch, DramaTransition } from "@/services/api/drama";
 import { ReferenceBoard } from "./segment-references";
-import { dramaChoiceKey, dramaVideoResolutionValue } from "@/lib/drama/model-choice";
+import { dramaChoiceKey, dramaChoiceLabel, dramaVideoResolutionValue } from "@/lib/drama/model-choice";
 import { formatVideoResolutionLabel } from "@/lib/video-generation-options";
 
 import { DramaModelPicker, useDramaModelCatalog } from "../drama-model-picker";
@@ -340,6 +340,7 @@ type ReceiptRow = { tone: "ok" | "warn" | "info"; label: string; value: ReactNod
 
 /** 生成依据回执：本段实际会发送什么、按什么方式生成；与提交时同一函数计算。 */
 function SegmentReceipt({ segment }: { segment: DramaSegment }) {
+    const config = useEffectiveConfig();
     const { request } = segment;
     const references = request.references.length;
     const sent = request.references.filter((ref) => ref.sent).length;
@@ -362,7 +363,7 @@ function SegmentReceipt({ segment }: { segment: DramaSegment }) {
         { tone: "info", label: "生成方式", value: OPERATION_LABEL[request.operation] },
         { tone: "info", label: "时长", value: `${request.seconds || Math.round(segment.durationMs / 1000)} 秒${request.maxVideoSeconds ? `（模型单次最长 ${request.maxVideoSeconds} 秒）` : ""}` },
         ...outputRows,
-        { tone: "info", label: "视频模型", value: segment.videoModel?.label || "作品默认" },
+        { tone: "info", label: "视频模型", value: dramaChoiceLabel(config, segment.videoModel) || "作品默认" },
         { tone: promptReady(segment) ? "ok" : "warn", label: "提示词", value: promptText },
     ];
     return (

@@ -4,7 +4,7 @@ import { CONTENT_MODERATION_ERROR_CODE, generationErrorMessage, isContentModerat
 import { taskBillingDisplay, taskBillingLabel } from "@/lib/generation-task-billing";
 import { generationTaskStatusLabel, mediaDeliverySummary } from "@/lib/generation-task-display";
 import type { GenerationTask } from "@/services/api/task-center";
-import { modelDisplayName, type AiConfig } from "@/stores/use-config-store";
+import { modelSelectionLabel, type AiConfig } from "@/stores/use-config-store";
 import { RelativeTime } from "@/components/ui/product/relative-time";
 import { translate } from "@/i18n";
 
@@ -110,5 +110,20 @@ export function formatModelName(config: AiConfig, task: GenerationTask) {
     if (model === "workflow-router") return translate("library.tasks.model.workflowRouter");
     if (model === "internal-agent") return translate("library.tasks.model.internalAgent");
     if (model === "openai-compatible") return translate("library.tasks.model.openaiCompatible");
-    return modelDisplayName(config, raw);
+    return modelSelectionLabel(config, raw);
+}
+
+export function taskModelFilterKey(task: Pick<GenerationTask, "provider" | "model">) {
+    return JSON.stringify([task.provider?.trim() || "", task.model?.trim() || ""]);
+}
+
+export function taskModelFilterOptions(config: AiConfig, tasks: GenerationTask[]) {
+    const models = new Map<string, { value: string; label: string; identity: string }>();
+    for (const task of tasks) {
+        const value = taskModelFilterKey(task);
+        if (!models.has(value)) models.set(value, { value, label: formatModelName(config, task), identity: [task.provider?.trim(), task.model?.trim()].filter(Boolean).join(" · ") });
+    }
+    const labels = new Map<string, number>();
+    for (const item of models.values()) labels.set(item.label, (labels.get(item.label) || 0) + 1);
+    return Array.from(models.values(), ({ value, label, identity }) => ({ value, label: (labels.get(label) || 0) > 1 && identity ? `${label}（${identity}）` : label }));
 }

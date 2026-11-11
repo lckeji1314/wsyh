@@ -38,7 +38,7 @@ import { TaskDetailModal } from "./task-detail-modal";
 import { TaskGridCard } from "./task-grid-card";
 import { TaskGroupHeader, type TaskGroup } from "./task-group-header";
 import { TaskListRow } from "./task-list-row";
-import { formatModelName, getTaskCanvasContext, isTaskFailed, taskMediaKind } from "./task-shared";
+import { formatModelName, getTaskCanvasContext, isTaskFailed, taskMediaKind, taskModelFilterKey, taskModelFilterOptions } from "./task-shared";
 import { TaskStatusFilterBar, type TaskStatusFilter } from "./task-status-filter";
 import { Select } from "@/components/ui/base/select";
 
@@ -123,7 +123,7 @@ export default function TasksPage() {
             }),
         [domainProjectNameById, projects, t],
     );
-    const modelOptions = useMemo(() => Array.from(new Set(tasks.map((task) => formatModelName(effectiveConfig, task)).filter(Boolean))).sort((left, right) => left.localeCompare(right, currentLocale())), [effectiveConfig, tasks]);
+    const modelOptions = useMemo(() => taskModelFilterOptions(effectiveConfig, tasks).sort((left, right) => left.label.localeCompare(right.label, currentLocale())), [effectiveConfig, tasks]);
     const filteredTasks = useMemo(
         () =>
             tasks
@@ -139,7 +139,7 @@ export default function TasksPage() {
                 .filter((task) => {
                     if (projectFilter !== "all" && task.projectId !== projectFilter) return false;
                     if (kindFilter !== "all" && taskMediaKind(task) !== kindFilter) return false;
-                    if (modelFilter !== "all" && formatModelName(effectiveConfig, task) !== modelFilter) return false;
+                    if (modelFilter !== "all" && taskModelFilterKey(task) !== modelFilter) return false;
                     const query = keyword.trim().toLowerCase();
                     const context = getTaskCanvasContext(task, canvasById, domainProjectNameById);
                     return !query || `${task.prompt} ${task.model || ""} ${formatTaskKind(task)} ${context.canvasName} ${context.projectName}`.toLowerCase().includes(query);
@@ -514,7 +514,7 @@ export default function TasksPage() {
                                 setModelFilter(value);
                                 setPage(1);
                             }}
-                            options={[{ label: t("library.tasks.page.allModels"), value: "all" }, ...modelOptions.map((model) => ({ label: model, value: model }))]}
+                            options={[{ label: t("library.tasks.page.allModels"), value: "all" }, ...modelOptions]}
                         />
                     </CollectionToolbar>
                 </div>

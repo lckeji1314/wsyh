@@ -25,6 +25,17 @@ const config = {
             models: ["flux-dev"],
             modelCosts: [{ model: "flux-dev" }],
         },
+        {
+            id: "system-direct",
+            name: "系统视频渠道",
+            scope: "system",
+            models: ["video-fast", "video-pro", "video-standard"],
+            modelCosts: [
+                { model: "video-fast", displayName: "视频系列", channelLabel: "视频极速版" },
+                { model: "video-pro", displayName: "视频系列", channelLabel: "视频专业版" },
+                { model: "video-standard", displayName: "视频系列" },
+            ],
+        },
     ],
 } as AiConfig;
 
@@ -104,6 +115,17 @@ describe("produced model", () => {
         expect(searchCanvasNodes([image], "图像 Pro", 80, config).map((item) => item.id)).toEqual(["node-1"]);
         expect(searchCanvasNodes([image], "gpt-image-1", 80, config).map((item) => item.id)).toEqual(["node-1"]);
         expect(searchCanvasNodes([image], "wan-video", 80, config).map((item) => item.id)).toEqual(["node-1"]);
+    });
+
+    test("identifies direct system results by their concrete model alias", () => {
+        expect(producedModelLabel(config, "system-direct::video-fast")).toBe("视频极速版");
+        expect(producedModelLabel(config, "system-direct::video-pro")).toBe("视频专业版");
+        expect(producedModelLabel(config, "system-direct::video-standard")).toBe("video-standard");
+        expect(producedModelLabel(config, "deleted::video-fast")).toBe("video-fast");
+        const video = node({ producedModel: "system-direct::video-fast" });
+        expect(searchCanvasNodes([video], "视频极速版", 80, config).map((item) => item.id)).toEqual(["node-1"]);
+        expect(searchCanvasNodes([video], "video-fast", 80, config).map((item) => item.id)).toEqual(["node-1"]);
+        expect(searchCanvasNodes([video], "视频专业版", 80, config)).toEqual([]);
     });
 });
 

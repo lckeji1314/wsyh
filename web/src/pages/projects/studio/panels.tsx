@@ -31,7 +31,8 @@ import {
 } from "lucide-react";
 
 import { CanvasImagePreview } from "@/components/canvas/canvas-image-preview";
-import { dramaChoiceKey, dramaResolutionAfterModelChange, dramaVideoRatioIssue, dramaVideoResolutionIssue } from "@/lib/drama/model-choice";
+import { dramaChoiceKey, dramaChoiceLabel, dramaResolutionAfterModelChange, dramaVideoRatioIssue, dramaVideoResolutionIssue } from "@/lib/drama/model-choice";
+import { useEffectiveConfig } from "@/stores/use-config-store";
 import { formatVideoResolutionLabel } from "@/lib/video-generation-options";
 import { dramaKeys } from "@/lib/drama/drama-query-keys";
 import {
@@ -821,6 +822,7 @@ const REVIEW_LABEL: Record<DramaReviewMode, { title: string; detail: string }> =
 const CONCURRENCY = [2, 4, 6, 8, 12, 16];
 
 export function SettingsPanel({ projectId, summary, cast, onChanged }: { projectId: string; summary: DramaSummary; cast: DramaCast[]; onChanged: () => void }) {
+    const config = useEffectiveConfig();
     const { message, modal } = App.useApp();
     const current = summary.production.settings;
     const [settings, setSettings] = useState(current);
@@ -907,7 +909,7 @@ export function SettingsPanel({ projectId, summary, cast, onChanged }: { project
                                     episodeSeconds={settings.episodeSeconds}
                                     onEpisodeSecondsChange={(episodeSeconds) => setSettings({ ...settings, episodeSeconds })}
                                     maxVideoSeconds={videoOption?.maxVideoSeconds}
-                                    videoModelLabel={settings.models.video?.label}
+                                    videoModelLabel={dramaChoiceLabel(config, settings.models.video)}
                                     bare
                                 />
                             </section>

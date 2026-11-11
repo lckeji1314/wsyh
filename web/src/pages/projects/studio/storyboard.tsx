@@ -6,7 +6,8 @@ import { AlertCircle, Film, Play, RotateCcw, TriangleAlert, X, PenLine } from "l
 import type { DramaCast, DramaModelChoice, DramaSegment, DramaShot } from "@/services/api/drama";
 
 import { DramaModelPicker, useDramaModelCatalog } from "../drama-model-picker";
-import { dramaVideoResolutionValue } from "@/lib/drama/model-choice";
+import { dramaChoiceLabel, dramaVideoResolutionValue } from "@/lib/drama/model-choice";
+import { useEffectiveConfig } from "@/stores/use-config-store";
 import { formatVideoResolutionLabel } from "@/lib/video-generation-options";
 import { aspectRatioValue, formatClock, mediaBusy, MediaThumb, useResourceMediaUrl } from "../drama-shared";
 import { promptReady, secondsLabel, SegmentInputs, SegmentStatus, segmentState } from "./segment-parts";
@@ -82,7 +83,7 @@ type CardProps = {
     focused: boolean;
     busy: boolean;
     reprocessing: boolean;
-    defaultModelLabel?: string;
+    modelLabel: string;
     actions: RefObject<CardActions>;
 };
 
@@ -90,7 +91,7 @@ type CardProps = {
  * 单个剧情段卡片。轮询刷新时 React Query 保留未变化段的对象引用，memo 让这些卡片跳过渲染，
  * 低配电脑上打开弹窗或轮询时不再整页重绘全部卡片。回调经 actions 引用读取，props 保持稳定。
  */
-const SegmentCard = memo(function SegmentCard({ segment, segmentShots, aspectRatio, castById, isSelected, focused, busy, reprocessing, defaultModelLabel, actions }: CardProps) {
+const SegmentCard = memo(function SegmentCard({ segment, segmentShots, aspectRatio, castById, isSelected, focused, busy, reprocessing, modelLabel, actions }: CardProps) {
     const state = segmentState(segment);
     const error = segment.promptStatus === "failed" ? segment.promptError : segment.videoStatus === "failed" ? segment.videoError : "";
     const act = () => actions.current;
@@ -195,8 +196,8 @@ const SegmentCard = memo(function SegmentCard({ segment, segmentShots, aspectRat
                 </div>
             </div>
             <footer className="drama-sg-foot">
-                <span className="drama-sg-model" title={segment.videoModel?.label}>
-                    {segment.videoModel?.label || defaultModelLabel || "默认视频模型"}
+                <span className="drama-sg-model" title={modelLabel}>
+                    {modelLabel}
                 </span>
                 <span className="drama-sg-actions">
                     {segment.videoReprocessable ? (
@@ -226,6 +227,8 @@ const SegmentCard = memo(function SegmentCard({ segment, segmentShots, aspectRat
  * 选择：单击聚焦，⌘/Ctrl 单击切换选择，Shift 单击连选；快捷键见底部提示。
  */
 export function Storyboard({ shots, segments, aspectRatio, castById, defaultVideoModel, videoResolution, busy, keyboardEnabled, onOpen, onGenerate, onReprocess, reprocessing, onWritePrompts, empty }: Props) {
+    const config = useEffectiveConfig();
+    const defaultModelLabel = dramaChoiceLabel(config, defaultVideoModel);
     const [selected, setSelected] = useState<Set<number>>(new Set());
     const [focused, setFocused] = useState<number>();
     const [anchor, setAnchor] = useState<number>();
@@ -452,7 +455,7 @@ export function Storyboard({ shots, segments, aspectRatio, castById, defaultVide
                         focused={focused === segment.index}
                         busy={busy}
                         reprocessing={reprocessing === segment.index}
-                        defaultModelLabel={defaultVideoModel?.label}
+                        modelLabel={dramaChoiceLabel(config, segment.videoModel) || defaultModelLabel || "默认视频模型"}
                         actions={actions}
                     />
                 ))}

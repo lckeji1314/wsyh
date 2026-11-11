@@ -4,10 +4,11 @@ import { groupModelsByDisplayName, modelCompatibilityError, modelGroupReferenceL
 import { modelQuoteRequest, priceTiersForCurrentSelection, priceTierSummaryLabel } from "../src/lib/model-pricing";
 import { systemChannelModelChannels } from "../src/lib/user-session";
 import type { PublicChannelCatalog, PublicChannelModel } from "../src/services/api/logical-models";
-import { defaultConfig, normalizeConfigSnapshot, resolveModelRequestConfig, selectableModelsByCapability } from "../src/stores/use-config-store";
+import { defaultConfig, modelSelectionLabel, normalizeConfigSnapshot, resolveModelRequestConfig, selectableModelsByCapability } from "../src/stores/use-config-store";
 import { defaultModelCapabilityConfig } from "../src/lib/model-capabilities";
 import { buildGenerationConfig } from "../src/lib/canvas/canvas-project-generation";
 import { CanvasNodeType } from "../src/types/canvas";
+import { dramaChoiceLabel, modelToDramaChoice } from "../src/lib/drama/model-choice";
 
 function model(label = "", price = 300000, modelKey = "seedance-2.0", displayName = modelKey === "seedance-2.0" ? "Seedance 2.0" : modelKey): PublicChannelModel {
     return {
@@ -93,6 +94,33 @@ function sameChannelVariants() {
     const channels = systemChannelModelChannels([{ id: "comfy", name: "Comfy", displayName: "Comfy", models: [model("高速版", 100_000, "h3-fast", "MiniMax H3"), model("多图一致性", 200_000, "h3-multi", "MiniMax H3")] }]);
     return normalizeConfigSnapshot({ config: { ...defaultConfig, channels, model: "comfy::h3-multi", videoModel: "comfy::h3-multi" } }).config;
 }
+
+test("specific model labels use second-level names while the picker keeps its category", () => {
+    const config = sameChannelVariants();
+    expect(modelSelectionLabel(config, "comfy::h3-fast")).toBe("高速版");
+    expect(modelSelectionLabel(config, "comfy::h3-multi")).toBe("多图一致性");
+    expect(groupModelsForPicker(config, selectableModelsByCapability(config, "video"))[0].label).toBe("MiniMax H3");
+    config.channels[0].modelCosts![0].channelLabel = "";
+    expect(modelSelectionLabel(config, "comfy::h3-fast")).toBe("h3-fast");
+    expect(modelSelectionLabel(config, "deleted::h3-fast")).toBe("h3-fast");
+    expect(modelSelectionLabel(config, "unknown-model")).toBe("unknown-model");
+    expect(modelToDramaChoice(config, "comfy::h3-multi")).toEqual({ channelId: "comfy", modelKey: "h3-multi", label: "多图一致性" });
+    expect(dramaChoiceLabel(config, { channelId: "comfy", modelKey: "h3-multi", label: "MiniMax H3" })).toBe("多图一致性");
+    expect(dramaChoiceLabel(config, { channelId: "deleted", modelKey: "retired-h3", label: "MiniMax H3" })).toBe("retired-h3");
+
+    config.channels[0].modelCosts![0].logicalModelId = "logical-h3";
+    expect(modelSelectionLabel(config, "logical-h3")).toBe("MiniMax H3");
+    expect(modelSelectionLabel(config, "comfy::h3-fast")).toBe("MiniMax H3");
+    config.channels[0].scope = "user";
+    config.channels[0].modelCosts![0].logicalModelId = undefined;
+    expect(modelSelectionLabel(config, "comfy::h3-fast")).toBe("MiniMax H3");
+});
+
+test("a task without channel identity does not borrow another channel's model label", () => {
+    const config = fixture();
+    expect(modelSelectionLabel(config, "seedance-2.0")).toBe("seedance-2.0");
+    expect(modelSelectionLabel(config, "b::seedance-2.0")).toBe("优惠渠道-993");
+});
 
 test("same-channel system variants retain explicit model identity through selection, generation and quote", () => {
     const config = sameChannelVariants();

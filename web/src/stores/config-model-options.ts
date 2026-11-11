@@ -47,6 +47,21 @@ export function modelDisplayName(config: AiConfig, value: string) {
     return channel.scope === "system" ? "系统模型" : model;
 }
 
+/** 具体模型标签使用二级名称；一级目录仍由 modelDisplayName 提供。 */
+export function modelSelectionLabel(config: Pick<AiConfig, "channels">, value: string) {
+    const decoded = decodeChannelModel(value);
+    const model = decoded?.model || value;
+    const channels = config.channels.filter((item) => (decoded ? item.id === decoded.channelId : item.modelCosts?.some((cost) => cost.model === model || cost.logicalModelId === model) || item.models.includes(model)));
+    const labels = new Set(
+        channels.map((channel) => {
+            const cost = channel.modelCosts?.find((item) => item.model === model || item.logicalModelId === model);
+            return channel.scope === "system" && !cost?.logicalModelId ? cost?.channelLabel?.trim() || model : cost?.displayName?.trim() || model;
+        }),
+    );
+    // 历史任务可能只有模型 ID；多渠道名称不同则保留 ID，不能猜测供应来源。
+    return labels.size === 1 ? labels.values().next().value! : model;
+}
+
 export function modelIcon(config: AiConfig, value: string) {
     const model = modelOptionName(value);
     return resolveModelChannel(config, value).modelCosts?.find((item) => item.model === model)?.icon || "";

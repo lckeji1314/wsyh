@@ -12,6 +12,63 @@ import {
     mediaDeliverySummary,
 } from "@/lib/generation-task-display";
 import { resetGenerationTaskMetadata } from "@/lib/canvas/canvas-task-state";
+import { formatModelName, taskModelFilterKey, taskModelFilterOptions } from "@/pages/tasks/task-shared";
+import { defaultConfig, type AiConfig } from "@/stores/use-config-store";
+import type { GenerationTask } from "@/services/api/task-center";
+
+describe("任务模型名称与筛选身份", () => {
+    const config: AiConfig = {
+        ...defaultConfig,
+        channels: [
+            {
+                id: "system",
+                name: "系统渠道",
+                baseUrl: "/api/system",
+                apiKey: "system",
+                apiFormat: "openai",
+                scope: "system",
+                models: ["gpt-a", "gpt-b", "gpt-c"],
+                modelCosts: ["gpt-a", "gpt-b", "gpt-c"].map((model) => ({
+                    model,
+                    displayName: "GPT 分类",
+                    channelLabel: model === "gpt-c" ? "" : "GPT 精选",
+                    capability: "text",
+                    billingMode: "token",
+                    unitPriceMicrocredits: 0,
+                })),
+            },
+        ],
+    };
+    const task = (id: string, model: string, provider = "openai"): GenerationTask => ({ id, model, provider, type: "canvas_text", status: "succeeded", prompt: "测试", attempts: 1, createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" });
+
+    test("展示二级模型名，空别名或已下架模型保留具体型号", () => {
+        expect(formatModelName(config, task("a", "gpt-a"))).toBe("GPT 精选");
+        expect(formatModelName(config, task("b", "system::gpt-b"))).toBe("GPT 精选");
+        expect(formatModelName(config, task("c", "gpt-c"))).toBe("gpt-c");
+        expect(formatModelName(config, task("old", "gpt-retired"))).toBe("gpt-retired");
+    });
+
+    test("同名模型独立筛选，同一模型的多次任务合并为一个选项", () => {
+        const tasks = [task("a", "gpt-a"), task("b", "gpt-b"), task("a-again", "gpt-a")];
+        const options = taskModelFilterOptions(config, tasks);
+        expect(options).toHaveLength(2);
+        expect(new Set(options.map((option) => option.label)).size).toBe(2);
+        expect(options.find((option) => option.value === taskModelFilterKey(tasks[0]!))?.label).toContain("gpt-a");
+        expect(tasks.filter((item) => taskModelFilterKey(item) === options.find((option) => option.label.includes("gpt-b"))?.value).map((item) => item.id)).toEqual(["b"]);
+    });
+
+    test("筛选身份保留已知渠道及 provider，目录改名不改变筛选值", () => {
+        const tasks = [task("a", "channel-a::gpt-a"), task("b", "channel-b::gpt-a"), task("c", "channel-a::gpt-a", "custom")];
+        expect(new Set(tasks.map(taskModelFilterKey)).size).toBe(3);
+        const saved = task("saved", "gpt-a");
+        const renamed: AiConfig = { ...config, channels: config.channels.map((channel) => ({ ...channel, modelCosts: channel.modelCosts?.map((cost) => ({ ...cost, channelLabel: "新模型名称" })) })) };
+        expect(taskModelFilterOptions(config, [saved])[0]!.value).toBe(taskModelFilterOptions(renamed, [saved])[0]!.value);
+    });
+
+    test("工作流快照名称不按模型目录重新解释", () => {
+        expect(formatModelName(config, task("workflow", "gpt-a", "runninghub"))).toBe("gpt-a");
+    });
+});
 
 describe("作品保存阶段", () => {
     test("分别表达生成、下载、上传和登记，不把保存失败当成生成失败", () => {

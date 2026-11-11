@@ -285,8 +285,8 @@ export function ChannelModelManager({
             return;
         }
         modal.confirm({
-            title: `停用模型 ${item.displayName || item.modelKey}？`,
-            content: "停用后新任务不再使用该模型，引用它的前台模型会切换到其他可用线路；价格与配置保留，可随时重新启用。",
+            title: `停用模型 ${item.channelLabel || item.providerModelKey || item.modelKey}？`,
+            content: `模型标识：${item.modelKey}。停用后新任务不再使用该模型，引用它的前台模型会切换到其他可用线路；价格与配置保留，可随时重新启用。`,
             okText: "确认停用",
             cancelText: "取消",
             okButtonProps: { danger: true },

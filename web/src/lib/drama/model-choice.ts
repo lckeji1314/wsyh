@@ -1,7 +1,7 @@
 // 短剧制作模型选择：在创作端通用模型目录（带图标的 ModelPicker）与后端 DramaModelChoice 之间互转。
 // 短剧由服务端无人值守执行，只能使用平台模型；个人渠道的密钥在浏览器里，不能进入这里。
 
-import { logicalModelIDForConfig, modelDisplayName, modelOptionName, resolveModelChannel, selectableModelsByCapability, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
+import { encodeChannelModel, logicalModelIDForConfig, modelOptionName, modelSelectionLabel, resolveModelChannel, selectableModelsByCapability, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
 import type { DramaModelChoice, DramaModelOption, DramaVideoContinuity } from "@/services/api/drama";
 import { formatVideoResolutionLabel, videoResolutionComparisonKey } from "@/lib/video-generation-options";
 
@@ -10,10 +10,21 @@ export function dramaChoiceKey(choice?: DramaModelChoice) {
     return choice.logicalModelId ? `l:${choice.logicalModelId}` : choice.channelId ? `c:${choice.channelId}:${choice.modelKey}` : "";
 }
 
+/** 展示已保存的模型身份，避免旧的系统渠道分类名遮住具体模型。 */
+export function dramaChoiceLabel(config: Pick<AiConfig, "channels">, choice?: DramaModelChoice) {
+    if (!choice) return "";
+    if (choice.logicalModelId) {
+        const label = modelSelectionLabel(config, choice.logicalModelId);
+        return label === choice.logicalModelId ? choice.label || label : label;
+    }
+    if (choice.channelId && choice.modelKey) return modelSelectionLabel(config, encodeChannelModel(choice.channelId, choice.modelKey));
+    return choice.modelKey || "";
+}
+
 /** 通用目录中的模型值转换为后端选择；个人渠道返回 undefined。 */
 export function modelToDramaChoice(config: AiConfig, model: string): DramaModelChoice | undefined {
     if (!model) return undefined;
-    const label = modelDisplayName(config, model);
+    const label = modelSelectionLabel(config, model);
     const logicalModelId = logicalModelIDForConfig({ ...config, model });
     if (logicalModelId) return { logicalModelId, label };
     const channel = resolveModelChannel(config, model);
