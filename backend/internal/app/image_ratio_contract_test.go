@@ -130,7 +130,7 @@ func TestSharedImageRatioContractKeepsOneListAcrossResolutions(t *testing.T) {
 		Size:       ImageSizeConfig{Parameter: "aspect_ratio"},
 		Resolution: ImageResolutionConfig{Supported: true, Values: []string{"1k", "2k", "4k"}, Default: "1k"},
 	}
-	if err := resolveImageCapabilityParameters(&image, definitions, "gpt-image-2.6"); err != nil {
+	if err := resolveImageCapabilityParameters(&image, definitions, "gpt-image-2.6", "/v1/images/generations"); err != nil {
 		t.Fatal(err)
 	}
 	if len(image.Size.Values) != 13 || image.Size.Values[0] != "auto" || image.Size.Values[12] != "9:21" {
@@ -149,7 +149,7 @@ func TestSharedImageRatioContractKeepsOneListAcrossResolutions(t *testing.T) {
 			image.Parameters[index].Values = []any{"auto", "1:1", "17:11", "9:21"}
 		}
 	}
-	if err := resolveImageCapabilityParameters(&image, definitions, "gpt-image-2.6"); err != nil {
+	if err := resolveImageCapabilityParameters(&image, definitions, "gpt-image-2.6", "/v1/images/generations"); err != nil {
 		t.Fatal(err)
 	}
 	if len(image.Size.Values) != 4 || image.Size.Values[2] != "17:11" || image.Size.Values[3] != "9:21" {
@@ -176,7 +176,7 @@ func TestSharedImageRatioContractKeepsOneListAcrossResolutions(t *testing.T) {
 		}},
 		Resolution: ImageResolutionConfig{Supported: true, Values: []string{"1k", "2k", "4k"}, Default: "1k"},
 	}
-	if err := resolveImageCapabilityParameters(&legacy, definitions, "gpt-image-2.6"); err != nil {
+	if err := resolveImageCapabilityParameters(&legacy, definitions, "gpt-image-2.6", "/v1/images/generations"); err != nil {
 		t.Fatal(err)
 	}
 	if len(legacy.Size.Values) != 2 || legacy.Size.Values[0] != "5:4" || legacy.Size.Values[1] != "17:11" || legacy.Size.Default != "17:11" {

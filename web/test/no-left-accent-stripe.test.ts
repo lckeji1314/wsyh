@@ -28,7 +28,9 @@ test("组件左侧不使用竖向强调条", () => {
     for (const file of sourceFiles(root)) {
         const rel = relative(root, file).replaceAll("\\", "/");
         if (skipped.some((pattern) => pattern.test(rel))) continue;
-        const source = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+        let source = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+        // 拉伸手柄的 L 形角标表示拖拽方向，不属于卡片或选中项的装饰竖线。
+        if (rel === "components/canvas/canvas-cloud-agent.css") source = source.replace(/\.agent-panel-resize-corner::before\s*,\s*\.agent-panel-resize-corner::after\s*\{[^}]*\}/g, "");
         for (const [label, pattern] of stripePatterns) if (pattern.test(source)) offenders.push(`${rel}: ${label}`);
     }
     expect(offenders).toEqual([]);

@@ -86,17 +86,21 @@ describe("workspace route loading", () => {
         expect(canvasCard).toContain("正在打开");
     });
 
-    test("keeps the drama studio views in-page and canvas-only state out of the global layout", () => {
+    test("keeps drama views in-page and lazily hosts shared canvas deletion in workspace chrome", () => {
         const detail = source("../src/pages/projects/detail.tsx");
         const layout = source("../src/layouts/user-layout.tsx");
         const canvas = source("../src/pages/canvas/index.tsx");
+        const chrome = source("../src/components/layout/app-top-nav.tsx");
 
         // 角色、待处理、设置都是制作台内的整页视图，不再用抽屉遮挡分镜。
         for (const panel of ["CastPanel", "InboxPanel", "SettingsPanel"]) expect(detail).toContain(`<${panel}`);
         expect(detail).not.toContain("AppDrawer");
         expect(layout).not.toContain("useCanvasUiStore");
         expect(layout).not.toContain("CanvasDeleteProjectsDialog");
-        expect(canvas).toMatch(/deleteDialogOpen\s*\?\s*\(?\s*<Suspense/);
+        expect(canvas).not.toContain("CanvasDeleteProjectsDialog");
+        expect(chrome).toContain('lazy(() => import("@/components/canvas/canvas-delete-projects-dialog")');
+        expect(chrome).toMatch(/sessionHydrated\s*&&\s*deleteDialogOpen\s*\?\s*\(?\s*<Suspense/);
+        expect(chrome).toContain('<CanvasDeleteProjectsDialog key={userId || "guest"} />');
     });
 
     test("does not poll wallet balance from permanent workspace chrome", () => {

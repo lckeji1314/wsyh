@@ -211,7 +211,7 @@ export const deDE: DeepStringRecord<typeof zhCN> = {
         quickEditPlaceholder: "Beschreibe deine Idee weiter…",
         expandComposer: "Vollständigen Editor öffnen",
         launchpadLabel: "Loslegen",
-        heading: "Sprich mit {{brand}} über deine Ideen",
+        heading: "Hallo, <accent>was möchtest du heute gestalten</accent>?",
         subheading: "Beginne mit einer Szene, einer Figur oder einem einzigen Satz.",
         viewHistory: "Verlauf anzeigen",
         hallLoading: "Inspirationsgalerie wird vorbereitet…",

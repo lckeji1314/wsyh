@@ -47,6 +47,7 @@ function scopeStorageKey(name: string) {
 
 function installStorage() {
     storageValues = new Map<string, unknown>();
+    const localStorageValues = new Map<string, string>([["yingce:active-user-scope", scope]]);
     localforage.getItem = (async (key: string) => storageValues.get(key) ?? null) as typeof localforage.getItem;
     localforage.setItem = (async (key: string, value: unknown) => {
         storageValues.set(key, value);
@@ -59,9 +60,9 @@ function installStorage() {
         configurable: true,
         value: {
             localStorage: {
-                getItem: (key: string) => (key === "yingce:active-user-scope" ? scope : null),
-                setItem: () => undefined,
-                removeItem: () => undefined,
+                getItem: (key: string) => localStorageValues.get(key) ?? null,
+                setItem: (key: string, value: string) => localStorageValues.set(key, value),
+                removeItem: (key: string) => localStorageValues.delete(key),
             },
             setTimeout,
             clearTimeout,

@@ -19,7 +19,7 @@ for (const [key, value] of Object.entries({
 }))
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
 const storage = { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} };
-mock.module("@/lib/localforage-storage", () => ({ localForageStorage: storage, localForageStorageForScope: () => storage }));
+mock.module("@/lib/localforage-storage", () => ({ localForageStorage: storage, localForageStorageForScope: () => storage, removeScopedStorageByPrefix: async () => {} }));
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router");

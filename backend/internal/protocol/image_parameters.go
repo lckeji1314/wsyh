@@ -276,6 +276,9 @@ func ResolveImageParameters(definitions, configured []ImageParameter, model stri
 			p.Type, p.Binding, p.Models, p.Pricing = common.Type, common.Binding, nil, true
 			p.Enabled, p.Default = setting.Enabled, setting.Default
 			p.Values, p.Min, p.Max, p.Step, p.MaxLength = setting.Values, setting.Min, setting.Max, setting.Step, setting.MaxLength
+			if p.RatioScope == "shared" && p.IsEnabled() && len(p.Values) == 0 {
+				return nil, fmt.Errorf("%s requires supported values", p.Label)
+			}
 			if p.Name == "count" {
 				if p.Min == nil {
 					p.Min = common.Min
