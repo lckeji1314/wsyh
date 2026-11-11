@@ -120,9 +120,9 @@ for (const protocol of ["grok-image", "agnes-image"] as const) {
     });
 }
 
-test("真实图片设置面板自动移除旧扩展，保留兼容种子并允许提交", async () => {
+test("真实图片设置面板清理旧像素镜像，切换共享比例后保留种子并允许提交", async () => {
     const image = projectImageParameters(defaultModelCapabilityConfig().image!, [
-        { name: "size", label: "尺寸", type: "string", values: ["1:1", "16:9"], default: "1:1" },
+        { name: "size", label: "尺寸", type: "string", values: ["1:1", "4:3", "16:9"], default: "1:1", encoding: "ratio", ratioScope: "shared" },
         { name: "seed", label: "种子", type: "integer", min: 0, max: 100, default: 1 },
     ]);
     const channel = createModelChannel({ id: "image", scope: "system", interfaceType: "openai-image", models: ["B"], modelCosts: [{ model: "B", capability: "image", capabilityConfig: { version: 1, image }, unitPriceMicrocredits: 0 }] });
@@ -130,12 +130,12 @@ test("真实图片设置面板自动移除旧扩展，保留兼容种子并允�
         ...defaultConfig,
         channels: [channel],
         model: encodeChannelModel("image", "B"),
-        size: "16:9",
+        size: "4:3",
         quality: "auto",
         imageResolution: "auto",
         count: "1",
         transparentBackground: "false",
-        imageParameters: '{"seed":42,"old_style":"film"}',
+        imageParameters: '{"size":"1024x1024","seed":42,"old_style":"film"}',
     };
     const host = document.createElement("div");
     document.body.append(host);
@@ -154,8 +154,13 @@ test("真实图片设置面板自动移除旧扩展，保留兼容种子并允�
     try {
         await act(async () => render());
         expect(host.querySelector('[role="alert"]')).toBeNull();
-        expect(backendProviderConfig(config, "image").imageParameters).toMatchObject({ seed: 42 });
+        expect(backendProviderConfig(config, "image").imageParameters).toMatchObject({ size: "4:3", seed: 42 });
         expect(backendProviderConfig(config, "image").imageParameters).not.toHaveProperty("old_style");
+        const ratio = [...host.querySelectorAll("button")].find((button) => button.textContent === "16:9")!;
+        await act(async () => ratio.click());
+        expect(config.size).toBe("16:9");
+        expect(host.querySelector('[role="alert"]')).toBeNull();
+        expect(backendProviderConfig(config, "image").imageParameters).toMatchObject({ size: "16:9", seed: 42 });
     } finally {
         await act(async () => root.unmount());
         host.remove();
