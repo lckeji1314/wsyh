@@ -494,7 +494,14 @@ export function listAdminBillingOrders(params: AdminFinanceListParams = {}) {
     return http.get<{ orders: BillingOrder[]; total: number; page: number; pageSize: number }>("/admin/billing-orders", { params });
 }
 
-export function resolveAdminBillingOrder(id: string, input: { action: "settle" | "refund"; note: string }) {
+export type BillingUsageInput = {
+    inputTokens: number;
+    outputTokens: number;
+    cachedTokens: number;
+    cacheWriteTokens: number;
+};
+
+export function resolveAdminBillingOrder(id: string, input: { action: "settle" | "refund"; note: string; usage?: BillingUsageInput }) {
     return http.post<{ order: BillingOrder }>(`/admin/billing-orders/${encodeURIComponent(id)}/resolve`, input);
 }
 

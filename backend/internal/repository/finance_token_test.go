@@ -104,6 +104,53 @@ func TestSettleArkVideoTokenOrderFromPollUsage(t *testing.T) {
 	}
 }
 
+func TestSettleTokenOrderWithManualUsage(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:finance-token-manual-usage?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.CreditAccount{}, &model.BillingOrder{}, &model.ApiCallLog{}, &model.CreditLedgerEntry{}); err != nil {
+		t.Fatal(err)
+	}
+	const (
+		reserved = int64(5_000)
+		actual   = int64(3_000)
+	)
+	if err := db.Create(&model.CreditAccount{UserID: "user-1", ReservedMicrocredits: reserved}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.BillingOrder{
+		ID: "manual-order", UserID: "user-1", IdempotencyKey: "task:manual-usage", Capability: "text", BillingMode: "token",
+		AmountMicrocredits: reserved, ReservedAmountMicrocredits: reserved,
+		InputTokenPriceMicrocredits: 1_000_000, OutputTokenPriceMicrocredits: 2_000_000,
+		MultiplierBasisPoints: 10_000, Status: model.BillingStatusUncertain,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	repo := &Repository{db: db}
+	if err := repo.SettleBillingOrderWithUsage("manual-order", "provider-request", &BillingUsage{InputTokens: 1_000, OutputTokens: 1_000}); err != nil {
+		t.Fatalf("SettleBillingOrderWithUsage() error = %v", err)
+	}
+	var order model.BillingOrder
+	if err := db.First(&order, "id = ?", "manual-order").Error; err != nil {
+		t.Fatal(err)
+	}
+	if order.Status != model.BillingStatusSettled || order.ActualAmountMicrocredits != actual || order.RefundedAmountMicrocredits != reserved-actual {
+		t.Fatalf("settled order = %#v", order)
+	}
+	if order.UsageSource != billingUsageSourceManual || order.UsageAvailable || order.InputTokens != 1_000 || order.OutputTokens != 1_000 {
+		t.Fatalf("manual usage = %#v", order)
+	}
+	var account model.CreditAccount
+	if err := db.First(&account, "user_id = ?", "user-1").Error; err != nil {
+		t.Fatal(err)
+	}
+	if account.AvailableMicrocredits != reserved-actual || account.ReservedMicrocredits != 0 {
+		t.Fatalf("settled account = %#v", account)
+	}
+}
+
 func TestSettleArkVideoTokenOrderSupplementsUnderreservation(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file:finance-token-supplement?mode=memory&cache=shared"), &gorm.Config{})
 	if err != nil {

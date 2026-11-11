@@ -105,8 +105,17 @@ type AdminCreditAdjustmentRequest struct {
 }
 
 type ResolveBillingRequest struct {
-	Action string `json:"action"`
-	Note   string `json:"note"`
+	Action string               `json:"action"`
+	Note   string               `json:"note"`
+	Usage  *ResolveBillingUsage `json:"usage,omitempty"`
+}
+
+// ResolveBillingUsage 是管理员手工录入的 Token 用量，仅用于结算 Token 计费订单。
+type ResolveBillingUsage struct {
+	InputTokens      int64 `json:"inputTokens"`
+	OutputTokens     int64 `json:"outputTokens"`
+	CachedTokens     int64 `json:"cachedTokens"`
+	CacheWriteTokens int64 `json:"cacheWriteTokens"`
 }
 
 type ResolveBillingBatchRequest struct {
@@ -400,7 +409,7 @@ func (s *Service) ResolveBillingOrder(actor *model.User, id string, req ResolveB
 	if action != "settle" && action != "refund" {
 		return nil, BadAuthRequest("请选择结算或退款")
 	}
-	return s.resolveBillingOrder(actor, strings.TrimSpace(id), action, note)
+	return s.resolveBillingOrder(actor, strings.TrimSpace(id), action, note, req.Usage)
 }
 
 func (s *Service) ResolveBillingOrders(actor *model.User, req ResolveBillingBatchRequest) (*ResolveBillingBatchResult, error) {
@@ -438,7 +447,7 @@ func (s *Service) ResolveBillingOrders(actor *model.User, req ResolveBillingBatc
 	// 批量资金操作逐单提交并明确返回失败项，避免部分成功时给出整体成功的错误反馈。
 	result := &ResolveBillingBatchResult{Failed: make([]ResolveBillingBatchFailure, 0)}
 	for _, id := range ids {
-		if _, err := s.resolveBillingOrder(actor, id, action, note); err != nil {
+		if _, err := s.resolveBillingOrder(actor, id, action, note, nil); err != nil {
 			result.Failed = append(result.Failed, ResolveBillingBatchFailure{ID: id, Message: err.Error()})
 			continue
 		}
@@ -447,7 +456,7 @@ func (s *Service) ResolveBillingOrders(actor *model.User, req ResolveBillingBatc
 	return result, nil
 }
 
-func (s *Service) resolveBillingOrder(actor *model.User, id string, action string, note string) (*model.BillingOrder, error) {
+func (s *Service) resolveBillingOrder(actor *model.User, id string, action string, note string, usage *ResolveBillingUsage) (*model.BillingOrder, error) {
 	order, err := s.repo.BillingOrder(id)
 	if err != nil {
 		return nil, err
@@ -455,9 +464,17 @@ func (s *Service) resolveBillingOrder(actor *model.User, id string, action strin
 	if order.Status != model.BillingStatusUncertain && order.Status != model.BillingStatusRunning && order.Status != model.BillingStatusReserved {
 		return nil, BadAuthRequest("当前订单不需要人工核对")
 	}
+	manualUsage, err := resolveManualBillingUsage(order, action, usage)
+	if err != nil {
+		return nil, err
+	}
 	switch action {
 	case "settle":
-		err = s.SettleBilling(id, order.ProviderRequestID)
+		if manualUsage != nil {
+			err = s.repo.SettleBillingOrderWithUsage(id, order.ProviderRequestID, manualUsage)
+		} else {
+			err = s.SettleBilling(id, order.ProviderRequestID)
+		}
 	case "refund":
 		err = s.RefundBilling(id, note)
 	}
@@ -467,10 +484,46 @@ func (s *Service) resolveBillingOrder(actor *model.User, id string, action strin
 	if err := s.repo.RecordBillingResolution(id, actor.ID, truncateRunes(note, 500)); err != nil {
 		return nil, err
 	}
-	if err := s.appendAdminAudit(actor, "billing.resolve", "user", order.UserID, "人工核对用户计费订单", map[string]any{"billingOrderId": id, "action": action, "note": truncateRunes(note, 500)}); err != nil {
+	auditMeta := map[string]any{"billingOrderId": id, "action": action, "note": truncateRunes(note, 500)}
+	if manualUsage != nil {
+		auditMeta["usage"] = map[string]int64{
+			"inputTokens":      manualUsage.InputTokens,
+			"outputTokens":     manualUsage.OutputTokens,
+			"cachedTokens":     manualUsage.CachedTokens,
+			"cacheWriteTokens": manualUsage.CacheWriteTokens,
+		}
+		auditMeta["usageSource"] = "manual"
+	}
+	if err := s.appendAdminAudit(actor, "billing.resolve", "user", order.UserID, "人工核对用户计费订单", auditMeta); err != nil {
 		return nil, err
 	}
 	return s.repo.BillingOrder(id)
+}
+
+// resolveManualBillingUsage 校验管理员手工录入的 Token 用量。
+// 只有 Token 计费订单的结算允许录入；其他订单按原有上游用法或预授权额结算。
+func resolveManualBillingUsage(order *model.BillingOrder, action string, usage *ResolveBillingUsage) (*repository.BillingUsage, error) {
+	if usage == nil {
+		return nil, nil
+	}
+	if action != "settle" {
+		return nil, BadAuthRequest("退回操作不能录入用量")
+	}
+	if order.BillingMode != "token" {
+		return nil, BadAuthRequest("仅 Token 计费订单支持手工录入用量")
+	}
+	if usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.CachedTokens < 0 || usage.CacheWriteTokens < 0 {
+		return nil, BadAuthRequest("Token 用量不能为负数")
+	}
+	if usage.InputTokens == 0 && usage.OutputTokens == 0 {
+		return nil, BadAuthRequest("请填写实际用量，至少输入或输出 Token 大于 0")
+	}
+	return &repository.BillingUsage{
+		InputTokens:      usage.InputTokens,
+		OutputTokens:     usage.OutputTokens,
+		CachedTokens:     usage.CachedTokens,
+		CacheWriteTokens: usage.CacheWriteTokens,
+	}, nil
 }
 
 func (s *Service) AdminDisableRedeemBatch(actor *model.User, batchID string) (int64, error) {

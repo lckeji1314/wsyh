@@ -485,6 +485,8 @@ Token 报价的 `estimated` 为 `true`，`quantity` 是预留 Token 数。`inten
 
 `GET /admin/billing-orders` 的每条订单额外返回 `userDisplayName`、`userAccount`，按当前页用户 ID 批量读取；字段不入库，普通用户的订单接口不返回。
 
+`POST /admin/billing-orders/:id/resolve` 与 `POST /admin/billing-orders/batch-resolve` 处理待核对订单：`action` 只能是 `settle`（结算）或 `refund`（退回预授权），`note` 必填，订单必须处于 `uncertain`、`running` 或 `reserved`。结算 Token 订单时可传可选 `usage: { inputTokens, outputTokens, cachedTokens, cacheWriteTokens }` 手工录入用量（非负，输入与输出不能同时为 0），用于上游未返回 usage、无法按用量结算的情况；不传时仍读取调用日志中的上游用量，缺失则结算失败并保留待核对。手工用量同样经过分时/上下文价格、视频 Token 规则和扣费上限校验，账单 `usageSource` 记为 `manual`。批量接口最多 100 条、逐条返回失败项，不接受 `usage`。
+
 ## 用户任务计费与作品花费口径
 
 任务列表与详情的 `billing` 同时返回预授权、实收与退回，前端不能再把 `amountMicrocredits` 当作扣费额：

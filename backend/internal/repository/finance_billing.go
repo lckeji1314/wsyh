@@ -251,6 +251,7 @@ func billingUsage(db *gorm.DB, orderID string) (*BillingUsage, error) {
 const (
 	billingUsageSourceProvider     = "provider"
 	billingUsageSourceVideoFormula = "video_formula"
+	billingUsageSourceManual       = "manual"
 )
 
 func tokenSettlementUsage(db *gorm.DB, order model.BillingOrder) (*BillingUsage, string, error) {
@@ -323,14 +324,20 @@ func (r *Repository) MarkBillingUncertain(id string, errorText string) error {
 }
 
 func (r *Repository) SettleBillingOrder(id string, providerRequestID string) error {
-	return r.settleBillingOrder(id, providerRequestID, nil)
+	return r.settleBillingOrder(id, providerRequestID, nil, nil)
 }
 
 func (r *Repository) SettleBillingOrderWithAudioDuration(id string, providerRequestID string, durationMs int64) error {
-	return r.settleBillingOrder(id, providerRequestID, &durationMs)
+	return r.settleBillingOrder(id, providerRequestID, &durationMs, nil)
 }
 
-func (r *Repository) settleBillingOrder(id string, providerRequestID string, audioDurationMs *int64) error {
+// SettleBillingOrderWithUsage 允许管理员在调用日志拿不到上游 usage 时手工录入用量结算。
+// 用量仍走同一套 token 计价、上下文档位和计费上限校验，只覆盖用量来源。
+func (r *Repository) SettleBillingOrderWithUsage(id string, providerRequestID string, usage *BillingUsage) error {
+	return r.settleBillingOrder(id, providerRequestID, nil, usage)
+}
+
+func (r *Repository) settleBillingOrder(id string, providerRequestID string, audioDurationMs *int64, manualUsage *BillingUsage) error {
 	var observedUsage *BillingUsage
 	var observedUsageSource string
 	var observedActual int64
@@ -353,6 +360,9 @@ func (r *Repository) settleBillingOrder(id string, providerRequestID string, aud
 		}
 		if order.BillingMode == "token" && !zeroPricedTokenOrder(order) {
 			usage, usageSource, err := tokenSettlementUsage(tx, order)
+			if manualUsage != nil {
+				usage, usageSource, err = manualUsage, billingUsageSourceManual, nil
+			}
 			if err != nil {
 				return err
 			}

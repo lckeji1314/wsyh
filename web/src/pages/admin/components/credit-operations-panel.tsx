@@ -8,7 +8,7 @@ import { PaginationBar } from "@/pages/admin/components/admin-ui";
 import { formatCredits } from "@/constant/credits";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { listAdminUsers, type AdminReferenceData, type AdminUser } from "@/services/api/auth";
-import { adjustAdminUserCredits, getAdminCreditPolicy, listAdminBillingOrders, resolveAdminBillingOrder, resolveAdminBillingOrders, updateAdminCreditPolicy, type BillingOrder, type CreditPolicy } from "@/services/api/wallet";
+import { adjustAdminUserCredits, getAdminCreditPolicy, listAdminBillingOrders, resolveAdminBillingOrder, resolveAdminBillingOrders, updateAdminCreditPolicy, type BillingOrder, type BillingUsageInput, type CreditPolicy } from "@/services/api/wallet";
 
 import { AdminBatchBar, AdminDataTable, AdminRowActions, AdminStatusBadge, AdminTableEmpty } from "./admin-ui";
 import { Select } from "@/components/ui/base/select";
@@ -16,7 +16,7 @@ import { Select } from "@/components/ui/base/select";
 export type CreditOperation = "policy" | "adjustment" | null;
 
 type AdjustmentFormValues = { userId: string; amount: number; note: string };
-type ResolutionFormValues = { note: string };
+type ResolutionFormValues = { note: string; usageInput?: number | null; usageOutput?: number | null; usageCached?: number | null; usageWrite?: number | null };
 type PolicyMultiplierRow = { model?: string; multiplier?: number };
 type PolicyFormValues = { signupBonus: number; checkinBonus: number; defaultMultiplier: number; modelMultipliers: PolicyMultiplierRow[] };
 type BillingResolutionAction = "settle" | "refund";
@@ -313,10 +313,11 @@ export default function CreditOperationsPanel({ users, activeOperation, onOperat
             return;
         }
         const note = values.note.trim();
+        const usage = resolutionUsageInput(resolutionTarget, values);
         setResolving(true);
         try {
             if (resolutionTarget.kind === "single") {
-                await resolveAdminBillingOrder(resolutionTarget.order.id, { action: resolutionTarget.action, note });
+                await resolveAdminBillingOrder(resolutionTarget.order.id, usage ? { action: resolutionTarget.action, note, usage } : { action: resolutionTarget.action, note });
                 message.success(resolutionTarget.action === "settle" ? "计费订单已结算" : "预授权积分已退回");
             } else {
                 const result = await resolveAdminBillingOrders({
@@ -870,6 +871,9 @@ export default function CreditOperationsPanel({ users, activeOperation, onOperat
                 {resolutionTarget ? (
                     <div className="admin-operation-confirmation">
                         <p className="admin-operation-confirmation-copy">{resolutionTarget.action === "settle" ? "结算会依据订单计费方式确认实际费用；Token 订单可能退回差额，也可能补扣可用积分。" : "退回操作只会释放尚未结算订单的预授权积分。"}</p>
+                        {resolutionTarget.kind === "single" && resolutionTarget.action === "settle" && resolutionTarget.order.billingMode === "token" ? (
+                            <p className="admin-operation-confirmation-copy">上游未返回用量时，请按渠道后台账单填写实际 Token；全部留空则沿用上游返回的用量。</p>
+                        ) : null}
                         <dl className="admin-operation-confirmation-grid">
                             <div>
                                 <dt>订单数量</dt>
@@ -901,6 +905,22 @@ export default function CreditOperationsPanel({ users, activeOperation, onOperat
                     </div>
                 ) : null}
                 <Form form={resolutionForm} layout="vertical" requiredMark={false}>
+                    {resolutionTarget?.kind === "single" && resolutionTarget.action === "settle" && resolutionTarget.order.billingMode === "token" ? (
+                        <div className="grid grid-cols-2 gap-x-3">
+                            <Form.Item name="usageInput" label="输入 Token" extra="含缓存命中与写入；留空使用上游用量">
+                                <InputNumber min={0} precision={0} className="w-full" placeholder="0" />
+                            </Form.Item>
+                            <Form.Item name="usageOutput" label="输出 Token">
+                                <InputNumber min={0} precision={0} className="w-full" placeholder="0" />
+                            </Form.Item>
+                            <Form.Item name="usageCached" label="缓存命中 Token">
+                                <InputNumber min={0} precision={0} className="w-full" placeholder="0" />
+                            </Form.Item>
+                            <Form.Item name="usageWrite" label="缓存写入 Token">
+                                <InputNumber min={0} precision={0} className="w-full" placeholder="0" />
+                            </Form.Item>
+                        </div>
+                    ) : null}
                     <Form.Item name="note" label="核对依据" rules={[{ required: true, whitespace: true, message: "请填写供应商账单、任务状态或处理依据" }]}>
                         <Input.TextArea rows={4} maxLength={500} showCount placeholder="例如：供应商后台确认任务未产生费用" />
                     </Form.Item>
@@ -935,6 +955,19 @@ function billingOrderUserLabel(order: BillingOrder) {
 
 function canResolveBillingOrder(order: BillingOrder) {
     return order.status === "uncertain" || order.status === "running" || order.status === "reserved";
+}
+
+// 只有 Token 订单的结算允许手工录入用量；四项全部留空时沿用上游返回的用量。
+function resolutionUsageInput(target: BillingResolutionTarget, values: ResolutionFormValues): BillingUsageInput | undefined {
+    if (target.kind !== "single" || target.action !== "settle" || target.order.billingMode !== "token") return undefined;
+    const fields = [values.usageInput, values.usageOutput, values.usageCached, values.usageWrite];
+    if (!fields.some((value) => typeof value === "number")) return undefined;
+    return {
+        inputTokens: values.usageInput ?? 0,
+        outputTokens: values.usageOutput ?? 0,
+        cachedTokens: values.usageCached ?? 0,
+        cacheWriteTokens: values.usageWrite ?? 0,
+    };
 }
 
 function getReservedAmount(order: BillingOrder) {
