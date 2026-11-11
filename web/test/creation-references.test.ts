@@ -1,16 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
-import { canvasResourceMentionToken } from "../src/lib/canvas/canvas-resource-references";
+import { canvasResourceMentionToken, displayCanvasResourceMentions } from "../src/lib/canvas/canvas-resource-references";
 import { creationAttachmentKind, creationFileAccepted, creationMediaAspectRatio, creationUploadAccept, type CreationAttachment } from "../src/pages/create/creation-assets";
-import {
-    buildCreationMentionReferences,
-    displayCreationPrompt,
-    reconcileCreationAttachmentLimit,
-    reconcileCreationAttachmentLimits,
-    removeCreationReferenceTokens,
-    replaceCreationAttachmentReference,
-    selectedCreationReferences,
-} from "../src/pages/create/creation-references";
+import { buildCreationMentionReferences, reconcileCreationAttachmentLimit, reconcileCreationAttachmentLimits, removeCreationReferenceTokens, replaceCreationAttachmentReference, selectedCreationReferences } from "../src/pages/create/creation-references";
 
 function imageAttachment(id: string): CreationAttachment {
     return {
@@ -112,7 +104,7 @@ describe("creation references", () => {
         expect(replacementReference.label).toBe("图片2");
         expect(result.prompt).toBe(`让 ${replacementToken} 靠近 ${replacementToken}`);
         expect(result.prompt).not.toContain(oldToken);
-        expect(displayCreationPrompt(result.prompt, nextReferences)).toBe("让 @图片2 靠近 @图片2");
+        expect(displayCanvasResourceMentions(result.prompt, nextReferences)).toBe("让 @图片2 靠近 @图片2");
     });
 
     test("删除中间附件后只移除该附件引用，后续附件仍按稳定身份保留", () => {
@@ -128,7 +120,7 @@ describe("creation references", () => {
         expect(nextPrompt).not.toContain(canvasResourceMentionToken(third));
         expect(nextPrompt).toContain(canvasResourceMentionToken(fifth));
         expect(selectedCreationReferences(nextPrompt, nextReferences).map((reference) => reference.attachmentId)).toEqual(["fifth"]);
-        expect(displayCreationPrompt(nextPrompt, nextReferences)).toBe("删除前比较  和 @图片4");
+        expect(displayCanvasResourceMentions(nextPrompt, nextReferences)).toBe("删除前比较  和 @图片4");
     });
 
     test("替换会归一化可见标签并去除已存在的重复附件", () => {

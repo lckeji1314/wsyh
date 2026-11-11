@@ -26,6 +26,7 @@ import type { BackendGenerationResult } from "@/services/api/generation-task";
 import type { Skill } from "@/services/api/skills";
 import type { GenerationTask } from "@/services/api/task-center";
 import { loadCreationConversations, pendingCreationTaskIds, removeCreationConversationSnapshot, saveCreationConversations, updateCreationConversationSnapshot } from "@/services/creation-conversation-store";
+import { waitForCreationHistoryWrites } from "@/services/creation-conversation-history";
 import { clearCreationConversationSnapshot, mergeCreationConversationSnapshot, readCreationConversationSnapshot, writeCreationConversationSnapshot } from "@/services/creation-conversation-snapshot";
 import { resolveModelChannel, resolveModelRequestConfig, selectableModelsByCapability, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
@@ -168,6 +169,7 @@ export default function CreatePage() {
     const [conversations, setConversations] = useState<CreationConversation[]>(() => initialConversationSnapshot || []);
     const conversationsRef = useRef<CreationConversation[]>(initialConversationSnapshot || []);
     const pinOperationsRef = useRef(new Map<string, symbol>());
+    const renameOperationsRef = useRef(new Map<string, symbol>());
     const [activeId, setActiveId] = useState(() => initialConversationSnapshot?.[0]?.id || "");
     const activeIdRef = useRef(activeId);
     const [hydrated, setHydrated] = useState(() => Boolean(initialConversationSnapshot?.length));
@@ -195,6 +197,9 @@ export default function CreatePage() {
     const [textStreaming, setTextStreaming] = useState(() => readComposerPref(TEXT_STREAMING_PREF_KEY, true));
     const [textThinkingPrefs, setTextThinkingPrefs] = useState(readThinkingLevelPrefs);
     const [busy, setBusy] = useState(false);
+    const historyCanSelect = userSessionHydrated && hydrated && conversationStorageReady && conversationScope === activeConversationScope && !busy && !openingCanvas;
+    const historyCanSelectRef = useRef(historyCanSelect);
+    historyCanSelectRef.current = historyCanSelect;
     const [referenceReplacementBusy, setReferenceReplacementBusy] = useState(false);
     const { openAuth } = useAuthEntry();
     const [libraryOpen, setLibraryOpen] = useState(false);
@@ -232,13 +237,6 @@ export default function CreatePage() {
     attachmentsRef.current = attachments;
 
     const activeConversation = useMemo(() => (conversationScope === activeConversationScope ? conversations.find((item) => item.id === activeId) || conversations[0] : undefined), [activeConversationScope, activeId, conversationScope, conversations]);
-    const historyConversations = useMemo(
-        () =>
-            conversations
-                .filter((conversation) => conversation.id === activeId || conversation.messages.length > 0 || Boolean(conversation.pinnedAt))
-                .sort((left, right) => Number(Boolean(right.pinnedAt)) - Number(Boolean(left.pinnedAt)) || conversationTimestamp(right.pinnedAt || right.updatedAt) - conversationTimestamp(left.pinnedAt || left.updatedAt)),
-        [activeId, conversations],
-    );
     const preferredModel = mode === "text" ? config.textModel : mode === "image" ? config.imageModel : config.videoModel;
     const hasPrompt = Boolean(prompt.trim());
     const modelRequirements = useMemo<ModelRequirements>(
@@ -408,10 +406,14 @@ export default function CreatePage() {
             setConversations([]);
             setActiveId("");
         }
-        void loadCreationConversations<CreationConversation>()
-            .then((stored) => {
+        void waitForCreationHistoryWrites(scope)
+            .then(async () => {
                 if (cancelled || getActiveUserScope() !== scope || (useUserStore.getState().user?.id || null) !== userId) return;
-                const next = cached?.length ? mergeCreationConversationSnapshot(cached, stored || []) : stored?.length ? stored : [newConversation()];
+                // 跨页保存可能在首页挂载后才完成，合并时必须重新读取其发布的快照。
+                const latestSnapshot = readCreationConversationSnapshot<CreationConversation>(scope);
+                const stored = await loadCreationConversations<CreationConversation>();
+                if (cancelled || getActiveUserScope() !== scope || (useUserStore.getState().user?.id || null) !== userId) return;
+                const next = latestSnapshot?.length ? mergeCreationConversationSnapshot(latestSnapshot, stored || []) : stored?.length ? stored : [newConversation()];
                 conversationsRef.current = next;
                 writeCreationConversationSnapshot(scope, next);
                 setConversations(next);
@@ -1296,6 +1298,8 @@ export default function CreatePage() {
     };
 
     const confirmDeleteConversation = (conversation: CreationConversation) => {
+        const scope = getActiveUserScope();
+        if (!historyCanSelectRef.current || scope !== conversationScope) return;
         const title = conversation.title.trim() || t("create.conversation.untitled");
         const label = title.length > 32 ? `${title.slice(0, 32)}...` : title;
         modal.confirm({
@@ -1307,13 +1311,18 @@ export default function CreatePage() {
             cancelText: t("create.page.deleteKeep"),
             onOk: async () => {
                 try {
-                    const remaining = removeCreationConversationSnapshot(conversationsRef.current, conversation.id);
+                    if (getActiveUserScope() !== scope || !historyCanSelectRef.current) throw new Error(t("nav.sidebar.switchUnavailable"));
+                    const current = conversationsRef.current;
+                    const remaining = removeCreationConversationSnapshot(current, conversation.id);
                     const sortedRemaining = [...remaining].sort((left, right) => conversationTimestamp(right.updatedAt) - conversationTimestamp(left.updatedAt));
                     const fallback = sortedRemaining.find((item) => item.messages.length > 0) || sortedRemaining[0] || newConversation();
                     const next = remaining.length ? remaining : [fallback];
                     await saveCreationConversations(next);
-                    conversationsRef.current = next;
-                    setConversations(next);
+                    if (getActiveUserScope() !== scope) return;
+                    const latest = conversationsRef.current === current ? next : conversationsRef.current.filter((item) => item.id !== conversation.id);
+                    const resolved = latest.length ? latest : [fallback];
+                    conversationsRef.current = resolved;
+                    setConversations(resolved);
                     if (activeIdRef.current === conversation.id) {
                         followLatestMessageRef.current = true;
                         activeIdRef.current = fallback.id;
@@ -1325,41 +1334,59 @@ export default function CreatePage() {
                     }
                     toast.success(t("create.page.deleted"));
                 } catch (error) {
-                    toast.error(error instanceof Error ? error.message : t("create.page.deleteFailed"));
+                    if (getActiveUserScope() === scope) toast.error(error instanceof Error ? error.message : t("create.page.deleteFailed"));
                     throw error;
                 }
             },
         });
     };
 
-    const renameConversationTitle = (conversation: CreationConversation, title: string) => {
+    const renameConversationTitle = async (conversation: CreationConversation, title: string) => {
+        const scope = getActiveUserScope();
+        if (!conversationStorageReady || scope !== conversationScope) throw new Error(t("nav.sidebar.switchUnavailable"));
+        const current = conversationsRef.current.find((item) => item.id === conversation.id);
+        if (!current) throw new Error(t("create.history.noMatch"));
         const nextTitle = title.trim().slice(0, 120);
-        if (!nextTitle || nextTitle === conversation.title.trim()) return;
-        const next = updateCreationConversationSnapshot(conversationsRef.current, conversation.id, (item) => ({ ...item, title: nextTitle }));
+        if (!nextTitle || nextTitle === current.title.trim()) return;
+        const operation = Symbol();
+        renameOperationsRef.current.set(current.id, operation);
+        const next = updateCreationConversationSnapshot(conversationsRef.current, current.id, (item) => ({ ...item, title: nextTitle }));
         conversationsRef.current = next;
         setConversations(next);
-        void saveCreationConversations(next).catch((error) => toast.error(error instanceof Error ? error.message : t("create.page.renameFailed")));
+        try {
+            await saveCreationConversations(next);
+        } catch (error) {
+            if (getActiveUserScope() !== scope) return;
+            if (renameOperationsRef.current.get(current.id) === operation) {
+                const restored = updateCreationConversationSnapshot(conversationsRef.current, current.id, (item) => (item.title === nextTitle ? { ...item, title: current.title } : item));
+                conversationsRef.current = restored;
+                setConversations(restored);
+            }
+            throw error;
+        } finally {
+            if (renameOperationsRef.current.get(current.id) === operation) renameOperationsRef.current.delete(current.id);
+        }
     };
 
-    const toggleConversationPin = (conversation: CreationConversation) => {
+    const toggleConversationPin = async (conversation: CreationConversation) => {
         const scope = getActiveUserScope();
-        if (!conversationStorageReady || scope !== conversationScope) return;
+        if (!conversationStorageReady || scope !== conversationScope) throw new Error(t("nav.sidebar.switchUnavailable"));
         const current = conversationsRef.current.find((item) => item.id === conversation.id);
-        if (!current) return;
+        if (!current) throw new Error(t("create.history.noMatch"));
         const pinnedAt = current.pinnedAt ? undefined : new Date().toISOString();
         const operation = Symbol();
         pinOperationsRef.current.set(current.id, operation);
         const next = updateCreationConversationSnapshot(conversationsRef.current, current.id, (item) => ({ ...item, pinnedAt }));
         conversationsRef.current = next;
         setConversations(next);
-        void saveCreationConversations(next)
+        await saveCreationConversations(next)
             .catch((error) => {
                 if (getActiveUserScope() !== scope || pinOperationsRef.current.get(current.id) !== operation) return;
                 // 只撤销本次置顶，保留等待保存期间的新消息和后续操作。
                 const restored = updateCreationConversationSnapshot(conversationsRef.current, current.id, (item) => (item.pinnedAt === pinnedAt ? { ...item, pinnedAt: current.pinnedAt } : item));
                 conversationsRef.current = restored;
                 setConversations(restored);
-                toast.error(error instanceof Error ? error.message : t("create.history.pinFailed"));
+                throw error;
             })
             .finally(() => {
                 if (pinOperationsRef.current.get(current.id) === operation) pinOperationsRef.current.delete(current.id);
@@ -1685,8 +1712,10 @@ export default function CreatePage() {
                 ? createPortal(
                       <CreationHistorySidebar
                           key={conversationScope}
-                          conversations={historyConversations}
+                          userId={userId}
+                          conversations={conversations}
                           activeId={activeConversation.id}
+                          canSelect={historyCanSelect}
                           onNew={startNewConversationFromHistory}
                           onSelect={selectConversationFromHistory}
                           onDelete={confirmDeleteConversation}

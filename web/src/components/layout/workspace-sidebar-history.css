@@ -72,6 +72,110 @@
     min-width: 0;
 }
 
+.workspace-history-search.ant-input-affix-wrapper {
+    margin-block: var(--space-1) var(--space-2);
+    border-color: var(--user-border);
+    border-radius: var(--r-md);
+    background: transparent;
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+}
+
+.workspace-history-search .ant-input-prefix svg {
+    width: var(--user-icon-size);
+    height: var(--user-icon-size);
+    color: var(--user-ink-soft);
+}
+
+.workspace-history-row {
+    position: relative;
+    border-radius: var(--r-md);
+    transition: background-color var(--user-motion);
+}
+
+.workspace-history-row:is(:hover, :focus-within, .is-menu-open) {
+    background: var(--user-surface-muted);
+}
+
+.workspace-history-row.is-active {
+    background: var(--control-selected-bg);
+}
+
+.workspace-history-row-controls {
+    position: absolute;
+    top: 50%;
+    right: var(--space-1);
+    display: flex;
+    transform: translateY(-50%);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--user-motion);
+}
+
+.workspace-history-row:is(:hover, :focus-within, .is-menu-open, [aria-busy="true"]) .workspace-history-row-controls {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.workspace-history-row:is(:hover, :focus-within, .is-menu-open, [aria-busy="true"]) .workspace-history-item {
+    padding-right: calc(var(--user-control-height-sm) * 2 + var(--space-2));
+}
+
+.workspace-history-actions,
+.workspace-history-rename-action {
+    display: grid;
+    width: var(--user-control-height-sm);
+    height: var(--user-control-height-sm);
+    place-items: center;
+    border: 0;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--user-ink-muted);
+    cursor: pointer;
+}
+
+.workspace-history-actions:hover:not(:disabled),
+.workspace-history-rename-action:hover:not(:disabled) {
+    background: var(--user-surface-hover);
+    color: var(--user-ink);
+}
+
+.workspace-history-actions:disabled,
+.workspace-history-rename-action:disabled {
+    opacity: var(--button-disabled-opacity);
+    cursor: not-allowed;
+}
+
+.workspace-history-actions svg,
+.workspace-history-rename-action svg,
+.workspace-history-pin {
+    width: var(--user-icon-size);
+    height: var(--user-icon-size);
+    flex-shrink: 0;
+    stroke-width: 1.75;
+}
+
+.workspace-history-pin {
+    color: var(--user-ink-soft);
+}
+
+.workspace-history-rename-input {
+    width: 100%;
+    min-width: 0;
+    min-height: var(--user-control-height);
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--user-border-strong);
+    border-radius: var(--r-md);
+    background: var(--user-surface);
+    color: var(--user-ink);
+    font-size: var(--fs-body);
+}
+
+.workspace-history-rename-input:focus-visible {
+    outline: var(--focus-ring-width) solid var(--ring);
+    outline-offset: 2px;
+}
+
 .workspace-history-item {
     display: flex;
     width: 100%;
@@ -95,12 +199,10 @@
 
 .workspace-history-item:hover,
 .workspace-history-item:focus-visible {
-    background: var(--user-surface-muted);
     color: var(--user-ink);
 }
 
 .workspace-history-item.is-active {
-    background: var(--control-selected-bg);
     color: var(--control-selected-fg);
 }
 
@@ -138,6 +240,7 @@
 }
 
 .workspace-history-title {
+    flex: 1;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -229,6 +332,17 @@
 .app-workspace-sidebar-navigation :is(a, button):focus-visible {
     outline: var(--focus-ring-width) solid var(--ring);
     outline-offset: 2px;
+}
+
+@media (hover: none), (pointer: coarse) {
+    .workspace-history-row-controls {
+        opacity: 1;
+        pointer-events: auto;
+    }
+
+    .workspace-history-row .workspace-history-item {
+        padding-right: calc(var(--user-control-height-sm) * 2 + var(--space-2));
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,6 +1,6 @@
 import { translate } from "@/i18n";
 import { buildSkillMentionReferences } from "@/services/skill-runtime";
-import { canvasResourceMentionToken, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
+import { canvasResourceMentionToken, displayCanvasResourceMentions, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import type { Skill } from "@/services/api/skills";
 import { creationAttachmentKind, type CreationAttachment } from "./creation-assets";
 
@@ -75,11 +75,7 @@ export function replaceCreationAttachmentReference(prompt: string, attachments: 
 
     const remainingAttachments = attachments.filter((attachment) => attachment.id !== targetAttachmentId && attachment.id !== replacement.id);
     const insertionIndex = Math.min(targetIndex, remainingAttachments.length);
-    const nextAttachments = [
-        ...remainingAttachments.slice(0, insertionIndex),
-        replacement,
-        ...remainingAttachments.slice(insertionIndex),
-    ];
+    const nextAttachments = [...remainingAttachments.slice(0, insertionIndex), replacement, ...remainingAttachments.slice(insertionIndex)];
     const replacementReference = buildCreationMentionReferences([], nextAttachments).find((reference) => reference.attachmentId === replacement.id);
     if (!replacementReference) throw new Error(translate("create.references.replacementInvalid"));
 
@@ -92,12 +88,8 @@ export function replaceCreationAttachmentReference(prompt: string, attachments: 
     };
 }
 
-export function displayCreationPrompt(prompt: string, references: CreationReference[]) {
-    return references.reduce((value, reference) => value.split(canvasResourceMentionToken(reference)).join(`@${reference.label}`), prompt);
-}
-
 export function expandCreationPrompt(prompt: string, references: CreationReference[], attachments: CreationAttachment[] = []) {
-    const visiblePrompt = displayCreationPrompt(prompt, references).trim();
+    const visiblePrompt = displayCanvasResourceMentions(prompt, references).trim();
     if (!references.length) return visiblePrompt;
 
     const contexts: string[] = [];

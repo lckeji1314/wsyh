@@ -1,5 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronUp, FileText, Image as ImageIcon, LoaderCircle, PanelsTopLeft, Plus, Video } from "lucide-react";
+import { App, Dropdown, Input } from "antd";
+import { ChevronDown, ChevronUp, Download, FileText, Image as ImageIcon, LoaderCircle, MoreHorizontal, PanelsTopLeft, Pencil, Pin, PinOff, Plus, Search, Trash2, Video } from "lucide-react";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -9,7 +10,8 @@ import { cn } from "@/lib/utils";
 import { loadCanvasProjectPage } from "@/lib/workspace-route-modules";
 import { listRemoteCanvasProjectsPage, type CanvasLibrarySummary } from "@/services/api/user-data";
 import { resolveBackendApiUrl } from "@/stores/use-config-store";
-import { useCreationSidebarHistory } from "@/hooks/use-creation-sidebar-history";
+import { useCreationSidebarHistory, type CreationSidebarHistorySource } from "@/hooks/use-creation-sidebar-history";
+import { useSidebarCanvasActions } from "@/hooks/use-sidebar-canvas-actions";
 import { useUserStore } from "@/stores/use-user-store";
 import { CanvasNodeType } from "@/types/canvas";
 
@@ -65,10 +67,182 @@ function HistoryPagination({ hasMore, expanded, loading, failed, onMore, onColla
 
 const conversationIcons = { video: Video, image: ImageIcon, text: FileText };
 
-function ConversationHistory({ userId, onNavigate }: { userId: string; onNavigate: () => void }) {
+function HistoryRow({
+    title,
+    to,
+    thumbnail,
+    kind = "conversation",
+    current = false,
+    disabled = false,
+    actionsDisabled = false,
+    pinned = false,
+    onNavigate,
+    onSelect,
+    onPrefetch,
+    onRename,
+    onTogglePin,
+    onExport,
+    onDelete,
+}: {
+    title: string;
+    to: string;
+    thumbnail: ReactNode;
+    kind?: "conversation" | "canvas";
+    current?: boolean;
+    disabled?: boolean;
+    actionsDisabled?: boolean;
+    pinned?: boolean;
+    onNavigate: () => void;
+    onSelect?: () => void;
+    onPrefetch?: () => void;
+    onRename: (title: string) => Promise<void>;
+    onTogglePin?: () => Promise<void>;
+    onExport: () => void | Promise<void>;
+    onDelete: () => void;
+}) {
     const { t } = useTranslation();
-    const history = useCreationSidebarHistory(userId);
+    const { message } = App.useApp();
+    const [renaming, setRenaming] = useState(false);
+    const [menuOpen, setMenuOpen] = useState(false);
+    const [pending, setPending] = useState(false);
+    const pendingRef = useRef(false);
+    const cancelRenameRef = useRef(false);
+    const inputRef = useRef<HTMLInputElement>(null);
+    const unavailable = actionsDisabled || pending;
+
+    const runAction = async (action: () => void | Promise<void>, fallback: string) => {
+        if (pendingRef.current || actionsDisabled) return;
+        pendingRef.current = true;
+        setPending(true);
+        try {
+            await action();
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : fallback);
+        } finally {
+            pendingRef.current = false;
+            setPending(false);
+        }
+    };
+    const beginRename = () => {
+        cancelRenameRef.current = false;
+        setMenuOpen(false);
+        setRenaming(true);
+    };
+    const commitRename = () => {
+        if (cancelRenameRef.current) return;
+        const value = inputRef.current?.value.trim() || "";
+        if (!value || value === title) {
+            setRenaming(false);
+            return;
+        }
+        void runAction(async () => {
+            await onRename(value);
+            setRenaming(false);
+        }, t("create.page.renameFailed"));
+    };
+
+    return (
+        <li className={cn("workspace-history-row", current && "is-active", menuOpen && "is-menu-open")} aria-busy={pending || undefined}>
+            {renaming ? (
+                <input
+                    ref={inputRef}
+                    className="workspace-history-rename-input"
+                    defaultValue={title}
+                    aria-label={t(kind === "canvas" ? "canvasB.folderCard.canvasName" : "create.history.renameLabel")}
+                    maxLength={120}
+                    autoFocus
+                    readOnly={pending}
+                    onFocus={(event) => event.currentTarget.select()}
+                    onBlur={commitRename}
+                    onKeyDown={(event) => {
+                        if (event.nativeEvent.isComposing) return;
+                        if (event.key === "Enter") {
+                            event.preventDefault();
+                            event.currentTarget.blur();
+                        } else if (event.key === "Escape" && !pending) {
+                            event.preventDefault();
+                            cancelRenameRef.current = true;
+                            setRenaming(false);
+                        }
+                    }}
+                />
+            ) : (
+                <>
+                    <Link
+                        to={to}
+                        className={cn("workspace-history-item", current && "is-active")}
+                        aria-current={current ? "page" : undefined}
+                        aria-disabled={disabled || pending || undefined}
+                        title={disabled ? t("nav.sidebar.switchUnavailable") : title}
+                        onPointerEnter={onPrefetch}
+                        onFocus={onPrefetch}
+                        onClick={(event) => {
+                            if (disabled || pending) {
+                                event.preventDefault();
+                                return;
+                            }
+                            if (onSelect && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+                                event.preventDefault();
+                                onSelect();
+                            }
+                            onNavigate();
+                        }}
+                    >
+                        {thumbnail}
+                        <span className="workspace-history-title">{title}</span>
+                        {pinned ? <Pin className="workspace-history-pin" aria-label={t("create.history.pinned")} /> : null}
+                    </Link>
+                    <div className="workspace-history-row-controls">
+                        <button type="button" className="workspace-history-rename-action" aria-label={t("create.history.rename")} title={t("create.history.rename")} disabled={unavailable} onClick={beginRename}>
+                            <Pencil aria-hidden />
+                        </button>
+                        <Dropdown
+                            trigger={["click"]}
+                            placement="bottomRight"
+                            open={menuOpen}
+                            onOpenChange={setMenuOpen}
+                            menu={{
+                                items: [
+                                    ...(onTogglePin ? [{ key: "pin", label: t(pinned ? "create.history.unpin" : "create.history.pin"), icon: pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" /> }] : []),
+                                    { key: "rename", label: t("create.history.rename"), icon: <Pencil className="size-3.5" /> },
+                                    { key: "export", label: t(kind === "canvas" ? "canvasB.folderCard.exportCanvas" : "create.history.export"), icon: <Download className="size-3.5" /> },
+                                    { key: "delete", label: t(kind === "canvas" ? "common.delete" : "create.history.delete"), danger: true, icon: <Trash2 className="size-3.5" /> },
+                                ],
+                                onClick: ({ key }) => {
+                                    setMenuOpen(false);
+                                    if (unavailable) return;
+                                    if (key === "rename") beginRename();
+                                    else if (key === "pin" && onTogglePin) void runAction(onTogglePin, t("create.history.pinFailed"));
+                                    else if (key === "export") void runAction(onExport, t("canvasB.common.exportFailed"));
+                                    else if (key === "delete") void runAction(onDelete, t(kind === "canvas" ? "canvasA.deleteProjects.failed" : "create.page.deleteFailed"));
+                                },
+                            }}
+                        >
+                            <button
+                                type="button"
+                                className="workspace-history-actions"
+                                aria-label={t(kind === "canvas" ? "canvasB.folderCard.canvasActions" : "create.history.moreActions", { title })}
+                                aria-haspopup="menu"
+                                aria-expanded={menuOpen}
+                                disabled={unavailable}
+                            >
+                                {pending ? <LoaderCircle className="animate-spin" aria-hidden /> : <MoreHorizontal aria-hidden />}
+                            </button>
+                        </Dropdown>
+                    </div>
+                </>
+            )}
+        </li>
+    );
+}
+
+function ConversationHistory({ userId, onNavigate, source }: { userId: string; onNavigate: () => void; source?: CreationSidebarHistorySource }) {
+    const { t } = useTranslation();
+    const history = useCreationSidebarHistory(userId, source);
     const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+    const [keyword, setKeyword] = useState("");
+    const query = keyword.trim().toLowerCase();
+    const visibleItems = useMemo(() => (query ? history.items.filter((item) => item.searchable.includes(query)) : history.items), [history.items, query]);
     return (
         <HistorySection
             title={t("nav.sidebar.conversations")}
@@ -81,14 +255,35 @@ function ConversationHistory({ userId, onNavigate }: { userId: string; onNavigat
                     title={t(history.canSelect ? "nav.sidebar.newConversation" : "nav.sidebar.switchUnavailable")}
                     aria-disabled={!history.canSelect || undefined}
                     onClick={(event) => {
-                        if (!history.canSelect) event.preventDefault();
-                        else onNavigate();
+                        if (!history.canSelect) {
+                            event.preventDefault();
+                            return;
+                        }
+                        if (history.onNew && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+                            event.preventDefault();
+                            history.onNew();
+                        }
+                        setKeyword("");
+                        setVisibleCount(PAGE_SIZE);
+                        onNavigate();
                     }}
                 >
                     <Plus aria-hidden />
                 </Link>
             }
         >
+            <Input
+                className="workspace-history-search"
+                prefix={<Search aria-hidden />}
+                allowClear
+                value={keyword}
+                placeholder={t("create.history.searchPlaceholder")}
+                aria-label={t("create.history.searchLabel")}
+                onChange={(event) => {
+                    setKeyword(event.target.value);
+                    setVisibleCount(PAGE_SIZE);
+                }}
+            />
             {history.loading ? <HistorySkeleton /> : null}
             {history.error ? (
                 <div className="workspace-history-state" role="alert">
@@ -99,34 +294,40 @@ function ConversationHistory({ userId, onNavigate }: { userId: string; onNavigat
                 </div>
             ) : null}
             <ul className="workspace-history-list">
-                {history.items.slice(0, visibleCount).map((item) => {
+                {visibleItems.slice(0, visibleCount).map((item) => {
                     const current = item.id === history.activeId;
                     const disabled = !current && !history.canSelect;
                     const Icon = conversationIcons[item.mode];
                     return (
-                        <li key={item.id}>
-                            <Link
-                                to={`/?conversation=${encodeURIComponent(item.id)}`}
-                                className={cn("workspace-history-item", current && "is-active")}
-                                aria-current={current ? "page" : undefined}
-                                aria-disabled={disabled || undefined}
-                                title={disabled ? t("nav.sidebar.switchUnavailable") : item.title || t("nav.sidebar.newConversation")}
-                                onClick={(event) => {
-                                    if (disabled) event.preventDefault();
-                                    else onNavigate();
-                                }}
-                            >
+                        <HistoryRow
+                            key={item.id}
+                            title={item.title || t("nav.sidebar.newConversation")}
+                            to={`/?conversation=${encodeURIComponent(item.id)}`}
+                            current={current}
+                            disabled={disabled}
+                            actionsDisabled={!history.canSelect}
+                            pinned={Boolean(item.pinnedAt)}
+                            onNavigate={onNavigate}
+                            onSelect={history.onSelect ? () => history.onSelect!(item.id) : undefined}
+                            onRename={(title) => history.rename(item.id, title)}
+                            onTogglePin={() => history.togglePin(item.id)}
+                            onExport={() => history.exportConversation(item.id)}
+                            onDelete={() => history.deleteConversation(item.id)}
+                            thumbnail={
                                 <span className="workspace-history-thumb" role="img" aria-label={t(`create.mode.${item.mode}`)}>
                                     <Icon aria-hidden />
                                 </span>
-                                <span className="workspace-history-title">{item.title || t("nav.sidebar.newConversation")}</span>
-                            </Link>
-                        </li>
+                            }
+                        />
                     );
                 })}
             </ul>
-            {!history.loading && !history.items.length && !history.error ? <p className="workspace-history-state">{t("nav.sidebar.noConversations")}</p> : null}
-            <HistoryPagination hasMore={history.items.length > visibleCount} expanded={visibleCount > PAGE_SIZE} onMore={() => setVisibleCount((count) => count + PAGE_SIZE)} onCollapse={() => setVisibleCount(PAGE_SIZE)} />
+            {!history.loading && !visibleItems.length && !history.error ? (
+                <p className="workspace-history-state" role="status">
+                    {t(query ? "create.history.noMatch" : "nav.sidebar.noConversations")}
+                </p>
+            ) : null}
+            <HistoryPagination hasMore={visibleItems.length > visibleCount} expanded={visibleCount > PAGE_SIZE} onMore={() => setVisibleCount((count) => count + PAGE_SIZE)} onCollapse={() => setVisibleCount(PAGE_SIZE)} />
         </HistorySection>
     );
 }
@@ -147,6 +348,7 @@ function CanvasThumbnail({ project }: { project: CanvasLibrarySummary }) {
 
 function CanvasHistory({ userId, onNavigate }: { userId: string; onNavigate: () => void }) {
     const { t } = useTranslation();
+    const actions = useSidebarCanvasActions(userId);
     const hydrated = useUserStore((state) => state.hydrated);
     const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
     const loadingMore = useRef(false);
@@ -195,12 +397,19 @@ function CanvasHistory({ userId, onNavigate }: { userId: string; onNavigate: () 
             ) : (
                 <ul className="workspace-history-list">
                     {projects.slice(0, visibleCount).map((project) => (
-                        <li key={project.id}>
-                            <Link to={`/canvas/${project.id}`} className="workspace-history-item" title={project.title || t("create.recent.untitledCanvas")} onClick={onNavigate} onPointerEnter={preload} onFocus={preload}>
-                                <CanvasThumbnail project={project} />
-                                <span className="workspace-history-title">{project.title || t("create.recent.untitledCanvas")}</span>
-                            </Link>
-                        </li>
+                        <HistoryRow
+                            key={project.id}
+                            kind="canvas"
+                            title={project.title || t("create.recent.untitledCanvas")}
+                            to={`/canvas/${encodeURIComponent(project.id)}`}
+                            thumbnail={<CanvasThumbnail project={project} />}
+                            actionsDisabled={Boolean(actions.busyId)}
+                            onNavigate={onNavigate}
+                            onPrefetch={preload}
+                            onRename={(title) => actions.rename(project.id, title)}
+                            onExport={() => actions.exportProject(project.id)}
+                            onDelete={() => actions.deleteProject(project.id)}
+                        />
                     ))}
                 </ul>
             )}
@@ -228,10 +437,10 @@ function CanvasHistory({ userId, onNavigate }: { userId: string; onNavigate: () 
     );
 }
 
-export function WorkspaceSidebarHistory({ userId, onNavigate }: { userId: string; onNavigate: () => void }) {
+export function WorkspaceSidebarHistory({ userId, onNavigate, conversationSource }: { userId: string; onNavigate: () => void; conversationSource?: CreationSidebarHistorySource }) {
     return (
         <div className="workspace-sidebar-history">
-            <ConversationHistory key={`conversations-${userId}`} userId={userId} onNavigate={onNavigate} />
+            <ConversationHistory key={`conversations-${userId}`} userId={userId} onNavigate={onNavigate} source={conversationSource} />
             <CanvasHistory key={`canvases-${userId}`} userId={userId} onNavigate={onNavigate} />
         </div>
     );

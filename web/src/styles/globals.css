@@ -2590,14 +2590,28 @@
     }
 
     /* 侧栏激活项只保留底色高亮，不使用左侧竖条（用户决策：选中不画竖线）。 */
+    /* 高级优雅侧边栏激活态优化 */
     .app-workspace-nav-link.is-active {
-        background: var(--workspace-nav-active-bg);
-        color: var(--foreground);
+        /* 使用 500 字重，降低沉重感 */
+        font-weight: 500;
+
+        /* 使用通透的背景色，而非强硬的填充 */
+        background: color-mix(in srgb, var(--workspace-accent) 8%, transparent);
+
+        /* 使用强调色作为文字颜色，高级且克制 */
+        color: var(--workspace-accent);
+
+        /* 移除潜在的 box-shadow，让界面更轻薄 */
         box-shadow: none;
+
+        /* 顺滑的交互动画 */
+        transition:
+            background-color 250ms cubic-bezier(0.4, 0, 0.2, 1),
+            color 250ms cubic-bezier(0.4, 0, 0.2, 1);
     }
 
     .app-workspace-nav-link.is-active:hover {
-        background: var(--workspace-nav-active-hover-bg);
+        background: color-mix(in srgb, var(--workspace-accent) 12%, transparent);
     }
 
     .app-workspace-icon-button {
@@ -18048,313 +18062,9 @@ html:not(.dark) .creation-custom-value {
 .app-workspace-sidebar-extension:empty {
     display: none;
 }
-.creation-history-sidebar {
-    min-width: 0;
-    color: var(--user-ink);
-}
-.creation-history-header {
-    display: flex;
-    min-width: 0;
-    align-items: center;
-    gap: var(--space-1);
-    margin-bottom: var(--space-2);
-}
-.creation-history-toggle {
-    display: flex;
-    min-width: 0;
-    min-height: var(--space-8);
-    flex: 1;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-    border: 0;
-    border-radius: var(--user-radius-button);
-    padding: var(--space-1) var(--space-2);
-    background: transparent;
-    color: var(--user-ink-muted);
-    font-size: var(--fs-caption);
-    font-weight: 600;
-    text-align: left;
-    cursor: pointer;
-    transition:
-        color var(--user-motion),
-        background-color var(--user-motion);
-}
-.creation-history-toggle span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-.creation-history-toggle svg {
-    width: var(--space-3);
-    height: var(--space-3);
-    flex-shrink: 0;
-    color: var(--user-ink-soft);
-    transition: transform var(--user-motion);
-}
-.creation-history-toggle.is-expanded svg {
-    transform: rotate(90deg);
-}
-.creation-history-new {
-    display: grid;
-    width: var(--space-8);
-    height: var(--space-8);
-    flex: 0 0 auto;
-    place-items: center;
-    border: 0;
-    border-radius: var(--user-radius-button);
-    background: transparent;
-    color: var(--user-ink-muted);
-    cursor: pointer;
-    transition:
-        background-color var(--user-motion),
-        color var(--user-motion);
-}
-.creation-history-new svg {
-    width: var(--user-icon-size);
-    height: var(--user-icon-size);
-    stroke-width: var(--user-button-icon-stroke);
-}
-.creation-history-toggle:hover,
-.creation-history-new:hover {
-    background: var(--user-surface-muted);
-    color: var(--user-ink);
-}
-.creation-history-toggle:focus-visible,
-.creation-history-new:focus-visible,
 .creation-history-collapsed:focus-visible {
     outline: 2px solid var(--control-focus-ring) !important;
     outline-offset: 1px;
-}
-.creation-history-content {
-    min-width: 0;
-}
-.creation-history-content .creation-history-search {
-    width: 100%;
-    min-width: 0;
-    margin-bottom: var(--space-2);
-}
-.creation-history-search .ant-input-prefix svg {
-    width: var(--user-icon-size);
-    height: var(--user-icon-size);
-    color: var(--user-ink-soft);
-}
-
-.creation-history-list {
-    display: grid;
-    gap: var(--space-half);
-    margin: 0;
-    padding: 0;
-    list-style: none;
-}
-.creation-history-list > li {
-    position: relative;
-    min-width: 0;
-}
-.creation-history-group-head {
-    padding: var(--space-3) var(--space-2) var(--space-1);
-}
-.creation-history-group-head:first-child {
-    padding-top: var(--space-1);
-}
-.creation-history-group-head h4 {
-    margin: 0;
-    color: var(--user-ink-soft);
-    font-size: var(--fs-caption);
-    font-weight: 500;
-    line-height: 1.4;
-}
-
-/* 行状态只换表面：悬停 --user-surface-muted，当前对话 --user-surface-hover，不用强调色。 */
-.creation-history-row {
-    position: relative;
-    display: flex;
-    min-width: 0;
-    align-items: center;
-    border-radius: var(--user-radius-button);
-    transition: background-color var(--user-motion);
-}
-.creation-history-row:hover,
-.creation-history-row.is-menu-open {
-    background: var(--user-surface-muted);
-}
-.creation-history-list > li.is-active .creation-history-row {
-    background: var(--user-surface-hover);
-}
-.creation-history-row .creation-history-item-main {
-    display: flex;
-    min-width: 0;
-    min-height: var(--workspace-reference-row);
-    flex: 1;
-    align-items: center;
-    justify-content: flex-start;
-    gap: var(--space-2);
-    border: 0;
-    border-radius: inherit;
-    background: transparent;
-    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
-    color: var(--user-ink-muted);
-    text-align: left;
-    cursor: pointer;
-}
-.creation-history-row .creation-history-item-main:focus-visible {
-    outline: 2px solid var(--control-focus-ring) !important;
-    outline-offset: -2px;
-}
-.creation-history-item-icon {
-    display: grid;
-    width: var(--user-icon-size);
-    height: var(--user-icon-size);
-    flex: 0 0 auto;
-    place-items: center;
-    color: var(--user-ink-muted);
-    transition: color var(--user-motion);
-}
-.creation-history-item-icon svg {
-    width: var(--user-icon-size);
-    height: var(--user-icon-size);
-    stroke-width: var(--user-button-icon-stroke);
-}
-.creation-history-list > li.is-active .creation-history-item-main,
-.creation-history-list > li.is-active .creation-history-item-icon,
-.creation-history-row:hover .creation-history-item-main {
-    color: var(--user-ink);
-}
-.creation-history-item-text {
-    display: flex;
-    min-width: 0;
-    flex: 1;
-    align-items: center;
-    gap: var(--space-1);
-}
-.creation-history-item-heading {
-    min-width: 0;
-    width: 100%;
-    overflow: hidden;
-    font-size: var(--fs-ui);
-    font-weight: 500;
-    line-height: 1.4;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-.creation-history-pin-mark {
-    width: var(--space-3);
-    height: var(--space-3);
-    flex: 0 0 auto;
-    color: var(--user-ink-soft);
-}
-.creation-history-more {
-    display: grid;
-    width: var(--user-control-height-sm);
-    height: var(--user-control-height-sm);
-    flex: 0 0 auto;
-    place-items: center;
-    border: 0;
-    border-radius: var(--user-radius-button);
-    background: transparent;
-    color: var(--user-ink-soft);
-    cursor: pointer;
-    transition:
-        background-color var(--user-motion),
-        color var(--user-motion);
-}
-.creation-history-row:hover .creation-history-more,
-.creation-history-row:focus-within .creation-history-more,
-.creation-history-more.is-open,
-.creation-history-more:focus-visible {
-    color: var(--user-ink);
-}
-.creation-history-more:is(:hover, .is-open) {
-    background: var(--user-surface-hover);
-}
-.creation-history-more:focus-visible {
-    outline: 2px solid var(--control-focus-ring) !important;
-    outline-offset: 1px;
-}
-.creation-history-more svg {
-    width: var(--user-icon-size);
-    height: var(--user-icon-size);
-}
-.creation-history-rename {
-    display: flex;
-    min-width: 0;
-    min-height: var(--workspace-reference-row);
-    align-items: center;
-    border-radius: var(--user-radius-button);
-    background: var(--user-surface-muted);
-    padding: var(--space-1);
-}
-.creation-history-rename-input {
-    width: 100%;
-    min-width: 0;
-    border: 0;
-    border-radius: var(--user-radius-button);
-    background: transparent;
-    padding: var(--space-2) var(--space-1);
-    color: var(--user-ink);
-    font: inherit;
-    font-size: var(--fs-ui);
-    font-weight: 500;
-}
-.creation-history-rename-input::selection {
-    background: color-mix(in srgb, var(--user-ink) 18%, transparent);
-}
-.creation-history-rename-input:focus-visible {
-    outline: 2px solid var(--control-focus-ring);
-    outline-offset: 0;
-}
-.creation-history-empty {
-    display: grid;
-    min-height: var(--space-16);
-    place-items: center;
-    padding: var(--space-3) var(--space-2);
-    color: var(--user-ink-soft);
-    font-size: var(--fs-caption);
-    line-height: 1.6;
-    text-align: center;
-}
-.creation-history-menu-overlay .ant-dropdown-menu {
-    border-radius: var(--r-md);
-    padding: var(--space-1);
-    min-width: 168px;
-}
-.creation-history-menu-overlay .ant-dropdown-menu .ant-dropdown-menu-item {
-    border-radius: var(--user-radius-button);
-}
-.creation-history-menu-overlay .ant-dropdown-menu-item-icon {
-    display: inline-flex;
-    flex: 0 0 auto;
-    align-items: center;
-    justify-content: center;
-}
-/* antd v6 把 ant-dropdown-menu-item-icon 直接加在 svg 上，旧版是外层 span，两种都要命中。 */
-.creation-history-menu-overlay :is(.ant-dropdown-menu-item-icon svg, svg.ant-dropdown-menu-item-icon) {
-    display: block;
-    width: var(--user-icon-size);
-    height: var(--user-icon-size);
-}
-/* 触屏扩大可点区域，标题、置顶标识和更多菜单继续各占独立位置。 */
-@media (pointer: coarse) {
-    .creation-history-toggle,
-    .creation-history-new,
-    .creation-history-row .creation-history-item-main,
-    .creation-history-more {
-        min-height: calc(var(--space-10) + var(--space-1));
-    }
-    .creation-history-new,
-    .creation-history-more {
-        width: calc(var(--space-10) + var(--space-1));
-    }
-}
-@media (prefers-reduced-motion: reduce) {
-    .creation-history-row,
-    .creation-history-item-icon,
-    .creation-history-more,
-    .creation-history-toggle,
-    .creation-history-toggle svg,
-    .creation-history-new {
-        transition: none;
-    }
 }
 
 @media (max-width: 640px) {
@@ -26072,9 +25782,9 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     min-height: var(--workspace-reference-row) !important;
     padding: var(--space-1) var(--space-2) !important;
     border-radius: var(--r-md) !important;
-    color: var(--user-ink) !important;
+    color: var(--user-ink-muted) !important;
     font-size: var(--fs-body) !important;
-    font-weight: 600 !important;
+    font-weight: 400 !important;
     transition:
         background var(--user-motion),
         color var(--user-motion),
@@ -26087,11 +25797,12 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 .app-user-workspace .app-workspace-nav-link .app-workspace-nav-main > svg {
     width: 18px !important;
     height: 18px !important;
+    stroke-width: 1.8;
 }
 .app-user-workspace .app-workspace-nav-link.is-active {
     background: transparent !important;
     color: var(--user-ink) !important;
-    font-weight: 600 !important;
+    font-weight: 400 !important;
 }
 .app-user-workspace .app-workspace-nav-link:hover:not(.is-active),
 .app-user-workspace .app-workspace-nav-link:focus-visible:not(.is-active) {

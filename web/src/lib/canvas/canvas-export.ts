@@ -4,13 +4,18 @@ import { loadCanvasDrawing, loadCanvasDrawingPreview, loadCanvasDrawingRender } 
 import type { CanvasDrawingExport, CanvasExportFile, CanvasProjectExportItem } from "@/types/canvas-export";
 import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
 
-async function addDrawing(archive: MediaPackage, project: CanvasProject, drawingId: string, directory: string): Promise<CanvasDrawingExport | null> {
+async function addDrawing(archive: MediaPackage, project: CanvasProject, drawingId: string, directory: string, assertActive?: () => void): Promise<CanvasDrawingExport | null> {
     const document = await loadCanvasDrawing(project.id, drawingId);
+    assertActive?.();
     if (!document) return null;
     const stem = `${directory}/drawings/${packageSegment(drawingId)}`;
     const [preview, generation] = await Promise.all([loadCanvasDrawingPreview(project.id, drawingId), loadCanvasDrawingRender(project.id, drawingId)]);
+    assertActive?.();
     const saved: CanvasDrawingExport = { ...document, drawingId };
-    if (preview) { saved.previewPath = `${stem}.png`; archive.put(saved.previewPath, preview); }
+    if (preview) {
+        saved.previewPath = `${stem}.png`;
+        archive.put(saved.previewPath, preview);
+    }
     if (generation) {
         const { pageId, width, height, mimeType, background } = generation;
         saved.generationRender = { path: `${stem}.generation.png`, pageId, width, height, mimeType, background };
@@ -20,7 +25,8 @@ async function addDrawing(archive: MediaPackage, project: CanvasProject, drawing
     return saved;
 }
 
-export async function exportCanvasProjects(projects: CanvasProject[], fileName = "画布", options: { includeLocalDrawings?: boolean } = {}): Promise<void> {
+export async function exportCanvasProjects(projects: CanvasProject[], fileName = "画布", options: { includeLocalDrawings?: boolean; assertActive?: () => void } = {}): Promise<void> {
+    options.assertActive?.();
     const archive = new MediaPackage();
     const items: CanvasProjectExportItem[] = [];
     // Snapshot once so edits during asynchronous blob reads cannot change the manifest midway.
@@ -31,16 +37,19 @@ export async function exportCanvasProjects(projects: CanvasProject[], fileName =
         projectIds.add(project.id);
         const directory = `projects/${packageSegment(project.id)}`;
         const files = await archive.collect(referencedStorageKeys(project), `${directory}/files`);
+        options.assertActive?.();
         const drawingDocuments: CanvasDrawingExport[] = [];
         if (options.includeLocalDrawings !== false) {
-            const ids = new Set(project.nodes.flatMap((node) => node.type === "drawing" && node.metadata?.drawingId ? [node.metadata.drawingId] : []));
+            const ids = new Set(project.nodes.flatMap((node) => (node.type === "drawing" && node.metadata?.drawingId ? [node.metadata.drawingId] : [])));
             for (const drawingId of ids) {
-                const document = await addDrawing(archive, project, drawingId, directory);
+                const document = await addDrawing(archive, project, drawingId, directory, options.assertActive);
                 if (document) drawingDocuments.push(document);
             }
         }
         items.push({ project, files, drawingDocuments });
     }
     const manifest: CanvasExportFile = { app: "yingce", version: 4, exportedAt: new Date().toISOString(), projects: items };
-    saveAs(await archive.finish("projects.json", manifest), `${downloadName(fileName)}.zip`);
+    const blob = await archive.finish("projects.json", manifest);
+    options.assertActive?.();
+    saveAs(blob, `${downloadName(fileName)}.zip`);
 }

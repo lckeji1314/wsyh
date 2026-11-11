@@ -16,7 +16,8 @@ import { generationPhaseHint, generationPhaseLabel, generationPhaseStep, generat
 import { useTaskElapsed } from "@/hooks/use-task-elapsed";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { useCopyText } from "@/hooks/use-copy-text";
-import { type CreationReference, displayCreationPrompt } from "./creation-references";
+import { displayCanvasResourceMentions } from "@/lib/canvas/canvas-resource-references";
+import type { CreationReference } from "./creation-references";
 import { useUserStore } from "@/stores/use-user-store";
 import { type CreationAttachment, creationAttachmentKind, creationMediaAspectRatio, type CreationMode } from "./creation-assets";
 import { getResourceAccess, resolveResourceAccessURL, resolveResourceUrl, resourceIdFromStorageKey } from "@/services/api/resources";
@@ -185,7 +186,7 @@ export function CreationUserMessage({ item, shotNumber, onEditUserMessage }: { i
     const [previewUrl, setPreviewUrl] = useState("");
     const [previewType, setPreviewType] = useState<"image" | "video">("image");
     const copyText = useCopyText();
-    const visiblePrompt = displayCreationPrompt(item.content, item.references || []);
+    const visiblePrompt = displayCanvasResourceMentions(item.content, item.references || []);
     const user = useUserStore((state) => state.user);
     return (
         <article className="creation-user-message">

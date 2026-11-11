@@ -15,8 +15,11 @@ import { GenerationSuccessNotifier } from "@/components/layout/generation-succes
 import { useWorkspaceDocumentTitle } from "@/hooks/use-workspace-document-title";
 import { cn } from "@/lib/utils";
 import { isSpatialWorkbenchPath } from "@/lib/workspace-routes";
+import { useCanvasUiStore } from "@/stores/canvas/use-canvas-ui-store";
+import { useUserStore } from "@/stores/use-user-store";
 
 const WorkspaceCommandPalette = lazy(() => import("@/components/layout/workspace-command-palette").then((module) => ({ default: module.WorkspaceCommandPalette })));
+const CanvasDeleteProjectsDialog = lazy(() => import("@/components/canvas/canvas-delete-projects-dialog").then((module) => ({ default: module.CanvasDeleteProjectsDialog })));
 
 export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     const { t } = useTranslation();
@@ -25,7 +28,21 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     const [mobileSidebarExpanded, setMobileSidebarExpanded] = useState(false);
     const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(readWorkspaceSidebarCollapsed);
     const [paletteOpen, setPaletteOpen] = useState(false);
+    const userId = useUserStore((state) => state.user?.id);
+    const sessionHydrated = useUserStore((state) => state.hydrated);
+    const deleteDialogOpen = useCanvasUiStore((state) => state.deleteProjectIds.length > 0);
     useWorkspaceDocumentTitle();
+
+    useEffect(() => {
+        const clearDeleteDialog = () => useCanvasUiStore.getState().setDeleteProjectIds([]);
+        const unsubscribe = useUserStore.subscribe((state, previous) => {
+            if (!state.hydrated || state.user?.id !== previous.user?.id) clearDeleteDialog();
+        });
+        return () => {
+            unsubscribe();
+            clearDeleteDialog();
+        };
+    }, []);
 
     const hideChrome = pathname.startsWith("/admin") || /^\/canvas\/[^/]+/.test(pathname);
     const showGlobalTopBar = !hideChrome;
@@ -117,6 +134,11 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
                     </div>
                 </WorkspaceSidebarExtensionProvider>
             </WorkspaceTopBarExtensionProvider>
+            {sessionHydrated && deleteDialogOpen ? (
+                <Suspense fallback={null}>
+                    <CanvasDeleteProjectsDialog key={userId || "guest"} />
+                </Suspense>
+            ) : null}
             <WorkspaceWalletHost />
             <WorkspaceStorageLimitNotice />
             <GenerationSuccessNotifier />
