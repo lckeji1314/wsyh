@@ -37,7 +37,7 @@ export function restoreAgentPanelLayout(raw: string | null, viewport: AgentPanel
 }
 
 export function defaultAgentPanelLayout(viewport: AgentPanelViewport): AgentPanelLayout {
-    const width = 480;
+    const width = 530;
     const height = viewport.height - DEFAULT_TOP - MARGIN;
     return clampAgentPanelLayout({ width, height, left: viewport.width - width - MARGIN, top: DEFAULT_TOP }, viewport);
 }
