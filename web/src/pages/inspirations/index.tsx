@@ -370,7 +370,7 @@ export function InspirationHall({ onUse }: { onUse: (item: CreationInspiration) 
             <header className="inspiration-hall-header">
                 <div>
                     <h2 id="inspiration-hall-title">灵感大厅</h2>
-                    <p>{catalog?.hallEnabled === false ? "外部灵感目录已关闭，这里只显示你新建的灵感。" : "每天换一批推荐，新上架的排在前面。点开查看完整提示词，用喜欢的创意继续创作。"}</p>
+                    {catalog?.hallEnabled !== false && <p>每天换一批推荐，新上架的排在前面。点开查看完整提示词，用喜欢的创意继续创作。</p>}
                 </div>
                 <div className="inspiration-hall-actions">
                     <Button
