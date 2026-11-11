@@ -204,15 +204,13 @@ function HistoryRow({
                             menu={{
                                 items: [
                                     ...(onTogglePin ? [{ key: "pin", label: t(pinned ? "create.history.unpin" : "create.history.pin"), icon: pinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" /> }] : []),
-                                    { key: "rename", label: t("create.history.rename"), icon: <Pencil className="size-3.5" /> },
                                     { key: "export", label: t(kind === "canvas" ? "canvasB.folderCard.exportCanvas" : "create.history.export"), icon: <Download className="size-3.5" /> },
                                     { key: "delete", label: t(kind === "canvas" ? "common.delete" : "create.history.delete"), danger: true, icon: <Trash2 className="size-3.5" /> },
                                 ],
                                 onClick: ({ key }) => {
                                     setMenuOpen(false);
                                     if (unavailable) return;
-                                    if (key === "rename") beginRename();
-                                    else if (key === "pin" && onTogglePin) void runAction(onTogglePin, t("create.history.pinFailed"));
+                                    if (key === "pin" && onTogglePin) void runAction(onTogglePin, t("create.history.pinFailed"));
                                     else if (key === "export") void runAction(onExport, t("canvasB.common.exportFailed"));
                                     else if (key === "delete") void runAction(onDelete, t(kind === "canvas" ? "canvasA.deleteProjects.failed" : "create.page.deleteFailed"));
                                 },
