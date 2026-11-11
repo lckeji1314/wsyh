@@ -11,7 +11,7 @@ import { CanvasNodeType, type CanvasNodeData } from "../src/types/canvas";
 import { detectVideoAudioTrack, detectVideoAudioTrackFromBlob, detectVideoAudioTrackFromUrl } from "../src/lib/video-poster";
 import { moduleGroupSource } from "./helpers/module-group-source";
 
-const canvasNodeContentSource = moduleGroupSource("components/canvas/canvas-node-content.tsx");
+const canvasNodeContentSource = moduleGroupSource("components/canvas/canvas-node-content.tsx").replace(/\r\n/g, "\n");
 const canvasAudioPlayerSource = readFileSync(resolve(import.meta.dir, "../src/components/canvas/canvas-audio-player.tsx"), "utf8");
 const canvasMentionSource = moduleGroupSource("components/canvas/canvas-resource-mention-textarea.tsx");
 const canvasNodeSource = readFileSync(resolve(import.meta.dir, "../src/components/canvas/canvas-node.tsx"), "utf8");
@@ -148,8 +148,8 @@ describe("large canvas media rendering", () => {
     });
 
     test("reuses a cached full video Blob for poster capture before requesting playback access", () => {
-        expect(canvasVideoPreviewSource).toContain("peekCachedResourceObjectUrl(storageKey)");
-        expect(canvasVideoPreviewSource).toContain("getCachedResourceObjectUrl(storageKey)");
+        expect(canvasVideoPreviewSource).toContain("loadCachedResourceObjectUrl(storageKey)");
+        expect(canvasVideoPreviewSource).toContain("lease?.release()");
     });
 
     test("shows a captured first frame before its OSS poster upload finishes and allows later retries", () => {

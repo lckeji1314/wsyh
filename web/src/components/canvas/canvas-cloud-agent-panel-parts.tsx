@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 import { Live2DAvatar } from "./live2d-avatar";
 import { agentAvatarBundleFileURL, live2DModelURL } from "@/services/api/appearance";
 import { AgentAvatarVideo } from "@/components/canvas/agent-avatar-video";
-import { FluidOrb } from "@/components/ui/fluid-orb";
+import { AgentOrb, agentOrbStateForAvatar } from "@/components/ui/agent-orb";
 import { ArrowDown, ArrowLeft, Check, ChevronDown, Clock3, Download, Ellipsis, History, LoaderCircle, MessageSquarePlus, PanelRight, PictureInPicture2, RefreshCw, Scaling, Settings2, ShieldCheck, Trash2, X, Blocks } from "lucide-react";
 import { agentModifierShortcut } from "@/lib/canvas/agent-outbox";
 import { Button, Input, Popover } from "antd";
@@ -36,7 +36,8 @@ import { ModelPicker } from "@/components/model-picker";
 import { ThinkingLevelSlider } from "@/components/thinking-level-slider";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { LEGACY_TEXT_THINKING_CONFIG, THINKING_LEVEL_LABELS, resolveThinkingLevel, thinkingLevelsFor } from "@/lib/text-thinking";
-import { agentImageApproval, agentVideoApproval } from "@/lib/canvas/agent-media-approval";
+import { agentImageApproval, agentVideoApproval, agentApprovalModel } from "@/lib/canvas/agent-media-approval";
+import { mediaSettingIssues } from "@/lib/media-settings";
 import { agentApprovalPresentation } from "@/lib/canvas/agent-approval-presentation";
 import { CanvasAgentImageApprovalSettings } from "./canvas-agent-image-approval-settings";
 import { CanvasAgentVideoApprovalSettings } from "./canvas-agent-video-approval-settings";
@@ -97,6 +98,7 @@ export const AgentLauncher = memo(function AgentLauncher({
     const clipFile = bundleManifest?.clips[clip] || "";
     const mediaURL = appearance.avatarType === "bundle" && clipFile ? (appearance.avatarBundleResourceId ? agentAvatarBundleFileURL(appearance.avatarBundleResourceId, clipFile, false, appearanceRevision) : `/doll/${encodeURIComponent(clipFile)}`) : "";
     const [mediaError, setMediaError] = useState(false);
+    const [readyBundleURL, setReadyBundleURL] = useState("");
     useEffect(() => setMediaError(false), [mediaURL]);
     const [live2DError, setLive2DError] = useState("");
     const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
@@ -106,6 +108,9 @@ export const AgentLauncher = memo(function AgentLauncher({
         return () => window.removeEventListener("resize", resize);
     }, []);
     const media = Boolean(mediaURL && !mediaError);
+    // 动作切换保留上一帧，只在首次加载或更换动画包时展示占位。
+    const avatarLoading = bundleManifestLoading || !appearanceResolved || (media && readyBundleURL !== bundleManifestURL);
+    const showBuiltinPoster = appearanceResolved && appearance.avatarType === "bundle" && !appearance.avatarBundleResourceId && (bundleManifestLoading || media);
     const aspectRatio = live ? 0.75 : bundleManifest ? bundleManifest.width / bundleManifest.height : appearance.avatarType === "bundle" ? 480 / 432 : 1;
     const largeAvatar = live || media || bundleManifestLoading;
     const height = largeAvatar ? resolveAgentLauncherAvatarHeight(appearance.avatarHeight, aspectRatio, viewport) : 76;
@@ -113,9 +118,9 @@ export const AgentLauncher = memo(function AgentLauncher({
     const { position, dragging, handlers } = useAgentLauncherPosition(onOpen, width, height);
     const { onClick, onKeyDown, onDoubleClick, ...pointerHandlers } = handlers;
     // 大形象的外框大多是透明像素：外框不接收指针，只有身体热区可点、可拖，透明处的点击落到下面的页面。
-    // 键盘聚焦与激活仍在按钮上；默认 76px 入口整块可点。
-    const bodyHitOnly = live || media;
-    const hitInset = bodyHitOnly ? AGENT_LAUNCHER_HIT_INSET : null;
+    // 键盘聚焦与激活仍在按钮上；小圆球和默认 76px 入口整块可点。
+    const bodyHitOnly = largeAvatar;
+    const hitInset = bodyHitOnly && (!avatarLoading || showBuiltinPoster) ? AGENT_LAUNCHER_HIT_INSET : null;
     return (
         <motion.button
             type="button"
@@ -124,9 +129,11 @@ export const AgentLauncher = memo(function AgentLauncher({
             className={cn(
                 "canvas-agent-launcher fixed z-[var(--z-panel-floating)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/35",
                 dragging && "is-dragging",
+                avatarLoading && "is-loading",
+                reducedMotion && "is-reduced-motion",
                 bodyHitOnly && "is-body-hit",
-                live && "canvas-agent-launcher-live2d",
-                media && "canvas-agent-launcher-media",
+                largeAvatar && live && "canvas-agent-launcher-live2d",
+                largeAvatar && (media || bundleManifestLoading) && "canvas-agent-launcher-media",
             )}
             style={{ ...position, width, height, color: theme.node.text, "--canvas-agent-launcher-shadow": theme.spatial.shadow, ...(hidden ? { display: "none" } : null) } as CSSProperties}
             aria-hidden={hidden || undefined}
@@ -142,33 +149,41 @@ export const AgentLauncher = memo(function AgentLauncher({
             transition={{ duration: reducedMotion ? 0 : 0.18 }}
         >
             {hitInset ? <span className="canvas-agent-launcher-hit" aria-hidden="true" style={{ inset: `${hitInset.top * 100}% ${hitInset.side * 100}% ${hitInset.bottom * 100}%` }} {...pointerHandlers} /> : null}
-            {live ? (
+            {showBuiltinPoster ? <img src="/doll/mascot-idle.webp" className="canvas-agent-launcher-poster" alt="" aria-hidden="true" draggable={false} width={320} height={288} /> : null}
+            {!appearanceResolved ? null : live ? (
                 <Live2DAvatar
                     url={live2DModelURL(appearance.live2dResourceId, appearance.live2dEntry)}
                     width={width}
                     height={height}
                     reducedMotion={reducedMotion}
-                    fallback={<FluidOrb size={60} color="#7164f6" />}
+                    fallback={<AgentOrb state={agentOrbStateForAvatar(avatarState)} size={60} color="#7164f6" />}
                     onReady={() => setLive2DError("")}
                     onError={setLive2DError}
                 />
             ) : mediaURL && !mediaError ? (
-                <AgentAvatarVideo src={mediaURL} loop={!["completed", "failed", "cancelled", "rejected"].includes(avatarState)} paused={hidden} onError={() => setMediaError(true)} />
-            ) : bundleManifestLoading || !appearanceResolved ? (
-                <span role="status" aria-busy="true">
-                    <LoaderCircle className={reducedMotion ? "size-6" : "size-6 motion-safe:animate-spin"} aria-hidden="true" />
+                <AgentAvatarVideo src={mediaURL} loop={!["completed", "failed", "cancelled", "rejected"].includes(avatarState)} paused={hidden} onReady={() => setReadyBundleURL(bundleManifestURL)} onError={() => setMediaError(true)} />
+            ) : bundleManifestLoading ? null : (
+                <AgentOrb state={agentOrbStateForAvatar(avatarState)} size={60} color="#7164f6" />
+            )}
+            {avatarLoading ? (
+                <span className="canvas-agent-launcher-label canvas-agent-launcher-loading" role="status" aria-busy="true" {...pointerHandlers}>
+                    <span className="canvas-agent-launcher-loading-dots" aria-hidden="true">
+                        <span />
+                        <span />
+                        <span />
+                    </span>
+                    <span aria-hidden="true">正在唤醒…</span>
                     <span className="sr-only">正在加载助手形象</span>
                 </span>
-            ) : (
-                <FluidOrb size={60} color="#7164f6" />
-            )}
-            {appearance.launcherLabel ? <span className="canvas-agent-launcher-label">{appearance.launcherLabel}</span> : null}
+            ) : appearance.launcherLabel ? (
+                <span className="canvas-agent-launcher-label">{appearance.launcherLabel}</span>
+            ) : null}
             {live && live2DError ? (
                 <span className="sr-only" role="status">
                     {live2DError}
                 </span>
             ) : null}
-            <span className={cn("canvas-agent-launcher-status", approvalPending && "is-pending")} style={{ "--canvas-agent-status-color": statusColor } as CSSProperties} />
+            {!avatarLoading ? <span className={cn("canvas-agent-launcher-status", approvalPending && "is-pending")} style={{ "--canvas-agent-status-color": statusColor } as CSSProperties} /> : null}
             {approvalPending ? <span className="canvas-agent-launcher-badge">待审批</span> : null}
         </motion.button>
     );
@@ -183,7 +198,7 @@ export function AgentHeader({
     statusLabel,
     statusColor,
     live = false,
-    nodeCount,
+    conversationTitle,
     onNew,
     onHistory,
     onSettings,
@@ -200,7 +215,7 @@ export function AgentHeader({
     statusColor: string;
     /** 本轮正在运行：状态圆点呼吸。 */
     live?: boolean;
-    nodeCount: number | null;
+    conversationTitle?: string;
     onNew: () => void;
     onHistory: () => void;
     onSettings: () => void;
@@ -215,7 +230,9 @@ export function AgentHeader({
     const appearance = useAppearanceStore((state) => state.appearance.canvas) || DEFAULT_CANVAS_APPEARANCE;
     const modifierJ = agentModifierShortcut("J");
     const modifierEnter = agentModifierShortcut("Enter");
+    const title = hasMessages ? conversationTitle || agentCopy(appearance.panelTitle, appearance.agentName) : "新对话";
     const moreItems = [
+        ...(onToggleDock ? [{ key: "dock", icon: docked ? <PictureInPicture2 className="size-3.5" /> : <PanelRight className="size-3.5" />, label: docked ? "改为浮动窗口" : "停靠到画布右侧", onClick: onToggleDock }] : []),
         { key: "settings", icon: <Settings2 className="size-3.5" />, label: "Agent 设置", onClick: onSettings },
         { key: "layout", icon: <Scaling className="size-3.5" />, label: docked ? "恢复默认宽度" : "恢复默认大小和位置", onClick: onResetLayout },
         { key: "export", icon: <Download className="size-3.5" />, label: exporting ? "正在导出调试记录…" : "导出调试记录（分享前请检查隐私）", disabled: exporting, onClick: onExport },
@@ -251,34 +268,16 @@ export function AgentHeader({
     return (
         <header data-agent-drag-handle className="agent-panel-header flex shrink-0 items-center gap-3">
             <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span className="agent-panel-title">
-                        {agentCopy(appearance.panelTitle, appearance.agentName)}
-                        {hasMessages ? "" : " · 新对话"}
-                    </span>
-                    {/* 状态用圆点表示：运行中缓慢呼吸，减少动效时静止；颜色只是辅助，文字始终在。 */}
-                    <span className="agent-panel-status flex items-center gap-1.5" style={{ color: statusColor }} role="status">
-                        <span className="agent-panel-status-dot" data-live={live ? "" : undefined} aria-hidden="true" />
-                        {statusLabel}
-                    </span>
-                </div>
-                <div className="agent-panel-context">
-                    {appearance.agentName} · {nodeCount === null ? "未在画布中，可对话；进入画布后自动关联" : `当前画布 ${nodeCount} 个节点`}
-                </div>
+                <button type="button" className="agent-panel-title-button" onClick={onHistory} aria-label={`历史对话，当前：${title}`} title="切换历史对话">
+                    <span className="agent-panel-title">{title}</span>
+                    <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
+                </button>
             </div>
+            <span className="agent-panel-status" style={{ color: statusColor }} title={statusLabel}>
+                <span className="agent-panel-status-dot" data-live={live ? "" : undefined} aria-hidden="true" />
+                <span className="sr-only">{statusLabel}</span>
+            </span>
             <div className="agent-header-actions flex items-center gap-0.5" style={{ color: theme.node.muted }}>
-                {onToggleDock ? (
-                    <Button
-                        type="text"
-                        shape="circle"
-                        icon={docked ? <PictureInPicture2 className="size-4" /> : <PanelRight className="size-4" />}
-                        onClick={onToggleDock}
-                        aria-pressed={docked}
-                        aria-label={docked ? "改为浮动窗口" : "停靠到画布右侧"}
-                        title={docked ? "改为浮动窗口" : "停靠到画布右侧，画布让出位置不被遮挡"}
-                    />
-                ) : null}
-                <Button type="text" shape="circle" icon={<History className="size-4" />} onClick={onHistory} aria-label="历史对话" title="历史对话" />
                 <Button type="text" shape="circle" icon={<MessageSquarePlus className="size-4" />} onClick={onNew} aria-label="新建对话" title="新建对话" />
                 {/* 不常用的入口收进「更多」：设置、恢复默认大小、导出调试记录，以及快捷键说明。 */}
                 <Dropdown trigger={["click"]} placement="bottomRight" menu={{ items: moreItems }}>
@@ -589,15 +588,14 @@ export function AgentConversation({
     messages,
     references,
     busy,
+    activity = "running",
+    nodeCount = null,
+    onChooseSkill,
+    onDraftPrompt,
     approval,
     approvalTargetGenerating,
     approvalSubmitting,
     approvalBlockedReason,
-    nodeCount,
-    installedSkillCount,
-    onChooseSkill,
-    onOpenSkillRecommendations,
-    onDraftPrompt,
     onFocusNode,
     onUndo,
     undoStates,
@@ -617,17 +615,16 @@ export function AgentConversation({
     messages: CloudAgentChatMessage[];
     references: CanvasResourceReference[];
     busy: boolean;
+    activity?: "submitting" | "queued" | "running" | "stopping";
+    nodeCount?: number | null;
+    onChooseSkill?: () => void;
+    /** 欢迎页的创作入口只填草稿；历史恢复完成前不提供。 */
+    onDraftPrompt?: (prompt: string) => void;
     approval: ApprovalState | null;
     approvalTargetGenerating?: CanvasNodeData;
     approvalSubmitting: boolean;
     /** 审批卡暂时不能提交的原因；见 ApprovalCard.blockedReason。 */
     approvalBlockedReason?: string;
-    nodeCount: number | null;
-    /** null 表示技能库还没读到，此时不提示安装推荐，避免闪现。 */
-    installedSkillCount: number | null;
-    onChooseSkill: () => void;
-    onOpenSkillRecommendations: () => void;
-    onDraftPrompt: (prompt: string) => void;
     onFocusNode?: (nodeId: string) => void;
     onUndo?: (target: AgentCanvasUndoTarget) => void;
     undoStates?: Record<string, AgentCanvasUndoState>;
@@ -661,6 +658,10 @@ export function AgentConversation({
     const [visibleCount, setVisibleCount] = useState(80);
     const startIndex = Math.max(0, segments.length - visibleCount);
     const lastMessage = messages.at(-1);
+    const tail = segments.at(-1);
+    const liveActivity = busy && !approval && activity === "running";
+    const inlineActivity = liveActivity && (tail?.kind === "operations" || (tail?.kind === "reasoning" && tail.items.some((item) => item.streaming)) || (tail?.kind === "message" && tail.item.role === "assistant" && tail.item.streaming));
+    const activityLabel = { submitting: "正在发送…", queued: "等待启动", running: "正在处理", stopping: "正在停止…" }[activity];
     const replyOptionsEnabled = Boolean(onReplyOption) && !busy && !approval;
     const replyTarget = useMemo(() => (replyOptionsEnabled ? agentReplyOptionsTarget(messages) : null), [messages, replyOptionsEnabled]);
     // 父组件每次渲染（例如输入框每敲一个字）都会传入新的回调和引用表。消息组件已 memo，
@@ -688,6 +689,7 @@ export function AgentConversation({
     const stableRequeue = useCallback((messageId: string, mode: "send" | "edit") => handlersRef.current.onRequeueInterjection?.(messageId, mode), []);
     const stableReply = useCallback((text: string) => handlersRef.current.onReplyOption?.(text), []);
     const linkReferences = useLinkStableReferences(references);
+    const showWelcome = messages.length === 0 && !busy && !approval;
 
     // 自己发送时恢复跟随；阅读旧消息时不让流式输出抢走滚动位置。
     useLayoutEffect(() => {
@@ -723,9 +725,7 @@ export function AgentConversation({
                     if (following) setUnseenCount(0);
                 }}
             >
-                {!messages.length ? (
-                    <AgentWelcome appearance={appearance} nodeCount={nodeCount} installedSkillCount={installedSkillCount} onChooseSkill={onChooseSkill} onOpenSkillRecommendations={onOpenSkillRecommendations} onDraftPrompt={onDraftPrompt} />
-                ) : null}
+                {showWelcome && onDraftPrompt && onChooseSkill ? <AgentWelcome appearance={appearance} nodeCount={nodeCount} onChooseSkill={onChooseSkill} onDraftPrompt={onDraftPrompt} /> : null}
                 <div ref={contentRef} className="agent-conversation-messages">
                     {startIndex > 0 ? (
                         <button type="button" className="agent-load-earlier" onClick={() => setVisibleCount((count) => count + 80)}>
@@ -744,10 +744,10 @@ export function AgentConversation({
                                 onFocusNode={onFocusNode}
                                 onUndo={onUndo ? stableUndo : undefined}
                                 undoStates={undoStates}
-                                live={busy && index === segments.length - 1}
+                                live={liveActivity && index === segments.length - 1}
                             />
                         ) : segment.kind === "reasoning" ? (
-                            <AgentReasoningFeed key={segment.key} items={segment.items} theme={theme} />
+                            <AgentReasoningFeed key={segment.key} items={segment.items} theme={theme} live={liveActivity && index === segments.length - 1} />
                         ) : (
                             <AgentChatMessage
                                 key={segment.key}
@@ -760,7 +760,7 @@ export function AgentConversation({
                                 onWithdrawInterjection={onWithdrawInterjection ? stableWithdraw : undefined}
                                 withdrawing={withdrawingInterjectionId === segment.item.id}
                                 onRequeueInterjection={onRequeueInterjection ? stableRequeue : undefined}
-                                isStreaming={busy && !approval && segment.item.streaming === true && segment.item === lastMessage}
+                                isStreaming={liveActivity && segment.item.streaming === true && segment.item === lastMessage}
                                 replyOptions={replyTarget?.id === segment.item.id ? replyTarget.options : null}
                                 onReplyOption={replyTarget?.id === segment.item.id && onReplyOption ? stableReply : undefined}
                                 replyOptionsDisabled={replyOptionsDisabled}
@@ -784,7 +784,7 @@ export function AgentConversation({
                         />
                     ) : null}
                     <AnimatePresence initial={false}>
-                        {busy && !approval ? (
+                        {busy && !approval && !inlineActivity ? (
                             <motion.div
                                 key="working"
                                 className="agent-working-reveal"
@@ -793,7 +793,7 @@ export function AgentConversation({
                                 exit={{ height: 0, opacity: 0 }}
                                 transition={{ duration: reducedMotion ? 0 : 0.2, ease: "easeOut" }}
                             >
-                                <AgentWorkingMessage theme={theme} label="正在思考" />
+                                <AgentWorkingMessage theme={theme} label={activityLabel} />
                             </motion.div>
                         ) : null}
                     </AnimatePresence>
@@ -812,13 +812,25 @@ export function AgentConversation({
 export function ComposerControls({
     config,
     selectedModel,
+    permissionMode,
+    theme,
     onModelChange,
+    onPermissionChange,
+    skillsOpen,
+    onSkillsOpenChange,
+    selectedSkillCount,
     reasoningMode,
     onReasoningModeChange,
 }: {
     config: ReturnType<typeof useEffectiveConfig>;
     selectedModel: string;
+    permissionMode: AgentPermissionMode;
+    theme: CanvasTheme;
     onModelChange: (model: string) => void;
+    onPermissionChange: (mode: AgentPermissionMode) => void;
+    skillsOpen: boolean;
+    onSkillsOpenChange: (open: boolean) => void;
+    selectedSkillCount: number;
     reasoningMode: AgentReasoningMode;
     onReasoningModeChange: (value: AgentReasoningMode) => void;
 }) {
@@ -827,8 +839,10 @@ export function ComposerControls({
     const thinking = modelCapabilityConfigFor(config, selectedModel).text?.thinking || LEGACY_TEXT_THINKING_CONFIG;
     const levels = thinkingLevelsFor(thinking);
     const thinkingLabel = reasoningMode === "auto" ? "默认" : reasoningMode === "deep" ? "深入" : THINKING_LEVEL_LABELS[reasoningMode];
+    const permissionVisual = agentPermissionVisual(permissionMode);
+    const PermissionIcon = permissionVisual.icon;
     return (
-        <div className="agent-composer-selection">
+        <div className="agent-composer-selection flex min-w-0 flex-1 flex-nowrap items-center gap-0.5">
             <ModelPicker
                 config={config}
                 value={selectedModel}
@@ -836,7 +850,7 @@ export function ComposerControls({
                 onChange={onModelChange}
                 variant="creation"
                 fullWidth
-                className="agent-composer-model-trigger !min-w-0 !w-full !max-w-full !border-0 !bg-transparent !px-2 !shadow-none"
+                className="agent-composer-model-trigger !h-8 !min-w-0 !w-full !max-w-full !border-0 !bg-transparent !px-2 !shadow-none"
                 popoverClassName="agent-model-picker-popover"
                 showSelectedPrice={false}
                 showOptionPrices
@@ -857,34 +871,12 @@ export function ComposerControls({
                     }
                 >
                     <button type="button" className="agent-thinking-trigger" aria-label={`选择推理强度：${thinkingLabel}`} aria-expanded={thinkingOpen} onPointerDown={(event) => event.stopPropagation()}>
-                        <span>思考：{thinkingLabel}</span>
+                        <span>{thinkingLabel}</span>
                         <ChevronDown className="size-3" aria-hidden="true" />
                     </button>
                 </Popover>
             ) : null}
-        </div>
-    );
-}
-
-export function ComposerActions({
-    permissionMode,
-    theme,
-    onPermissionChange,
-    skillsOpen,
-    onSkillsOpenChange,
-    selectedSkillCount,
-}: {
-    permissionMode: AgentPermissionMode;
-    theme: CanvasTheme;
-    onPermissionChange: (mode: AgentPermissionMode) => void;
-    skillsOpen: boolean;
-    onSkillsOpenChange: (open: boolean) => void;
-    selectedSkillCount: number;
-}) {
-    const permissionVisual = agentPermissionVisual(permissionMode);
-    const PermissionIcon = permissionVisual.icon;
-    return (
-        <>
+            {/* 权限常显文字：只读 / 审批 / 自动，面板窄时只留图标。图标形状和颜色同时区分三种权限。 */}
             <Dropdown trigger={["click"]} placement="topLeft" menu={{ items: agentPermissionMenuItems(permissionMode, onPermissionChange) }}>
                 <button
                     type="button"
@@ -899,7 +891,7 @@ export function ComposerActions({
             </Dropdown>
             <button
                 type="button"
-                className="agent-skills-trigger flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-[var(--fs-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/25"
+                className="flex h-8 shrink-0 items-center gap-1 rounded-md px-2 text-[var(--fs-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/25"
                 style={{ color: selectedSkillCount ? theme.accent.primary : theme.node.muted, background: skillsOpen ? theme.node.fill : "transparent" }}
                 aria-label={`打开 Skills 技能库${selectedSkillCount ? `，本对话已固定 ${selectedSkillCount} 个` : ""}`}
                 aria-expanded={skillsOpen}
@@ -908,10 +900,11 @@ export function ComposerActions({
                 onClick={() => onSkillsOpenChange(true)}
             >
                 <Blocks className="size-3.5" aria-hidden="true" />
+                {/* 面板窄时只留图标和数量，把位置让给模型名。 */}
                 <span className="agent-skills-label">技能</span>
                 {selectedSkillCount ? <span className="tabular-nums">{selectedSkillCount}</span> : null}
             </button>
-        </>
+        </div>
     );
 }
 
@@ -943,6 +936,32 @@ export function ApprovalCard({
     const [mediaSettings, setMediaSettings] = useState<AgentMediaSettings>();
     const imageApproval = agentImageApproval(approval.detail);
     const videoApproval = agentVideoApproval(approval.detail);
+    const effectiveConfig = useEffectiveConfig();
+    const currentSettings = mediaSettings || imageApproval || videoApproval;
+    const mediaMode = videoApproval ? "video" : "image";
+    const settingsModel = currentSettings ? agentApprovalModel(effectiveConfig, currentSettings, mediaMode) : "";
+    const settingsError =
+        currentSettings && settingsModel
+            ? mediaSettingIssues(
+                  {
+                      ...effectiveConfig,
+                      model: settingsModel,
+                      size: currentSettings.size,
+                      quality: mediaMode === "image" ? currentSettings.quality : "",
+                      imageResolution: currentSettings.imageResolution || "",
+                      imageParameters: currentSettings.imageParameters,
+                      count: "1",
+                      transparentBackground: "false",
+                      vquality: currentSettings.quality,
+                      videoSeconds: String(currentSettings.durationSeconds || ""),
+                      videoGenerateAudio: currentSettings.videoGenerateAudio === undefined ? "" : String(currentSettings.videoGenerateAudio),
+                      videoWatermark: currentSettings.videoWatermark === undefined ? "" : String(currentSettings.videoWatermark),
+                  },
+                  mediaMode,
+              )
+                  .map((item) => item.message)
+                  .join("；")
+            : "";
     const action = agentApprovalPresentation(approval.detail);
     return (
         <section className="canvas-agent-approval-card" aria-label={action.title}>
@@ -1006,10 +1025,22 @@ export function ApprovalCard({
                 </p>
             ) : null}
             <div className="canvas-agent-approval-actions">
+                {settingsError ? (
+                    <p role="alert" className="text-xs">
+                        {settingsError}
+                    </p>
+                ) : null}
                 <button type="button" className="canvas-agent-approval-reject" disabled={submitting || Boolean(blockedReason)} onClick={onReject}>
                     暂不执行
                 </button>
-                <button type="button" className="canvas-agent-approval-approve" disabled={submitting || Boolean(blockedReason) || Boolean(targetGenerating)} onClick={() => onApprove(mediaSettings)}>
+                <button
+                    type="button"
+                    className="canvas-agent-approval-approve"
+                    disabled={submitting || Boolean(blockedReason) || Boolean(targetGenerating) || Boolean(settingsError)}
+                    onClick={() => {
+                        if (!settingsError) onApprove(mediaSettings);
+                    }}
+                >
                     {submitting ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Check className="size-4" aria-hidden="true" />}
                     {submitting ? "正在提交" : targetGenerating ? "已在节点中生成" : "同意执行"}
                 </button>
