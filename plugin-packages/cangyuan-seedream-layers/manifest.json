@@ -1,0 +1,509 @@
+{
+  "apiVersion": "yingce.plugin/v2",
+  "id": "cangyuan-seedream-layers",
+  "name": "沧元 Seedream 5.5 图层拆分",
+  "version": "1.0.0",
+  "author": "影策",
+  "description": "Seedream 5.5 官转单图拆层，异步返回底图与透明 PNG 图层，支持拆层尺寸和返回张数设置。",
+  "permissions": [
+    "generation.run",
+    "media.read"
+  ],
+  "configuration": {
+    "fields": [
+      {
+        "name": "apiKey",
+        "type": "secret",
+        "label": "沧元 API Key",
+        "required": true
+      }
+    ]
+  },
+  "contributes": {
+    "providers": [
+      {
+        "id": "cangyuan-seedream-layers",
+        "label": "沧元 Seedream 5.5 图层拆分",
+        "capabilities": [
+          "image"
+        ],
+        "scopes": [
+          "admin.system-channel",
+          "user.custom-channel",
+          "canvas",
+          "creation",
+          "agent"
+        ],
+        "baseUrl": "https://direct-api.cangyuansuanli.cn",
+        "requiresPublicMediaUrls": true,
+        "auth": {
+          "type": "bearer",
+          "field": "apiKey"
+        },
+        "imageParameters": [
+          {
+            "name": "size",
+            "label": "画幅比例",
+            "type": "string",
+            "binding": "aspectRatio",
+            "encoding": "ratio",
+            "values": [
+              "auto"
+            ],
+            "default": "auto",
+            "enabled": false
+          },
+          {
+            "name": "imageResolution",
+            "label": "通用分辨率",
+            "type": "string",
+            "binding": "resolution",
+            "enabled": false
+          },
+          {
+            "name": "quality",
+            "label": "图片质量",
+            "type": "string",
+            "binding": "quality",
+            "enabled": false
+          },
+          {
+            "name": "count",
+            "label": "生成数量",
+            "type": "integer",
+            "binding": "imageCount",
+            "min": 1,
+            "max": 1,
+            "step": 1,
+            "default": 1
+          },
+          {
+            "name": "transparentBackground",
+            "label": "透明背景",
+            "type": "boolean",
+            "binding": "transparentBackground",
+            "default": false,
+            "enabled": false
+          },
+          {
+            "name": "layerSize",
+            "label": "拆层尺寸",
+            "type": "string",
+            "binding": "providerOptions.cangyuan-seedream-layers.size",
+            "values": [
+              "auto",
+              "1K",
+              "1.5K",
+              "2K"
+            ],
+            "default": "auto",
+            "required": true,
+            "pricing": true,
+            "description": "按原图自动选择，或指定拆层分辨率。"
+          },
+          {
+            "name": "maxImages",
+            "label": "最多返回张数（含底图）",
+            "type": "integer",
+            "binding": "providerOptions.cangyuan-seedream-layers.max_images",
+            "min": 2,
+            "max": 32,
+            "step": 1,
+            "default": 8,
+            "required": true,
+            "pricing": true,
+            "description": "返回底图与图层的总张数上限，实际数量由模型决定。"
+          }
+        ],
+        "parameters": [
+          {
+            "name": "model",
+            "type": "string",
+            "required": true,
+            "mapping": "model",
+            "description": "仅 doubao-seedream-5-5-261028。"
+          },
+          {
+            "name": "prompt",
+            "type": "string",
+            "required": true,
+            "mapping": "prompt",
+            "description": "拆层指令，例如：拆开这张海报。"
+          },
+          {
+            "name": "images",
+            "type": "media[]",
+            "required": true,
+            "mapping": "images",
+            "description": "必须且只能有一张源图，发送字符串数组，不支持蒙版。"
+          },
+          {
+            "name": "imageCount",
+            "type": "integer",
+            "mapping": "n",
+            "description": "请求数量固定为 1，返回图层数量由 maxImages 控制。"
+          },
+          {
+            "name": "providerOptions",
+            "type": "object",
+            "mapping": "size / layer_decomposition_options.max_images",
+            "description": "插件命名空间内的 size 与 max_images，由 layerSize 和 maxImages 绑定。"
+          }
+        ],
+        "validations": [
+          {
+            "assert": {
+              "$eq": [
+                {
+                  "$ref": "request.model"
+                },
+                "doubao-seedream-5-5-261028"
+              ]
+            },
+            "message": "此插件只支持 doubao-seedream-5-5-261028 官转模型。"
+          },
+          {
+            "assert": {
+              "$gt": [
+                {
+                  "$len": {
+                    "$trim": {
+                      "$ref": "request.prompt"
+                    }
+                  }
+                },
+                0
+              ]
+            },
+            "message": "请填写拆层指令，例如：拆开这张海报。"
+          },
+          {
+            "assert": {
+              "$eq": [
+                {
+                  "$len": {
+                    "$ref": "request.images"
+                  }
+                },
+                1
+              ]
+            },
+            "message": "图层拆分必须且只能上传一张源图。"
+          },
+          {
+            "assert": {
+              "$eq": [
+                {
+                  "$len": {
+                    "$filter": {
+                      "from": {
+                        "$ref": "request.images"
+                      },
+                      "as": "media",
+                      "where": {
+                        "$eq": [
+                          {
+                            "$ref": "media.role"
+                          },
+                          "mask"
+                        ]
+                      }
+                    }
+                  }
+                },
+                0
+              ]
+            },
+            "message": "图层拆分不支持蒙版，请直接上传完整源图。"
+          },
+          {
+            "assert": {
+              "$gt": [
+                {
+                  "$len": {
+                    "$trim": {
+                      "$first": {
+                        "$map": {
+                          "from": {
+                            "$ref": "request.images"
+                          },
+                          "as": "media",
+                          "in": {
+                            "$ref": "media.value"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                0
+              ]
+            },
+            "message": "源图片地址不能为空。"
+          },
+          {
+            "assert": {
+              "$and": [
+                {
+                  "$eq": [
+                    {
+                      "$len": {
+                        "$ref": "request.videos"
+                      }
+                    },
+                    0
+                  ]
+                },
+                {
+                  "$eq": [
+                    {
+                      "$len": {
+                        "$ref": "request.audios"
+                      }
+                    },
+                    0
+                  ]
+                }
+              ]
+            },
+            "message": "图层拆分只接受图片，不支持视频或音频参考。"
+          },
+          {
+            "assert": {
+              "$in": [
+                {
+                  "$ref": "request.imageCount"
+                },
+                [
+                  0,
+                  1
+                ]
+              ]
+            },
+            "message": "一次拆层请求的生成数量只能为 1，请用最多返回张数设置图层上限。"
+          },
+          {
+            "assert": {
+              "$in": [
+                {
+                  "$lower": {
+                    "$trim": {
+                      "$coalesce": [
+                        {
+                          "$ref": "request.providerOptions.cangyuan-seedream-layers.size"
+                        },
+                        "auto"
+                      ]
+                    }
+                  }
+                },
+                [
+                  "auto",
+                  "1k",
+                  "1.5k",
+                  "2k"
+                ]
+              ]
+            },
+            "message": "拆层尺寸只支持 auto、1K、1.5K、2K。"
+          },
+          {
+            "assert": {
+              "$in": [
+                {
+                  "$coalesce": [
+                    {
+                      "$ref": "request.providerOptions.cangyuan-seedream-layers.max_images"
+                    },
+                    8
+                  ]
+                },
+                [
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7,
+                  8,
+                  9,
+                  10,
+                  11,
+                  12,
+                  13,
+                  14,
+                  15,
+                  16,
+                  17,
+                  18,
+                  19,
+                  20,
+                  21,
+                  22,
+                  23,
+                  24,
+                  25,
+                  26,
+                  27,
+                  28,
+                  29,
+                  30,
+                  31,
+                  32
+                ]
+              ]
+            },
+            "message": "最多返回张数必须是 2–32 之间的整数（含底图）。"
+          }
+        ],
+        "create": {
+          "method": "POST",
+          "path": "/v1/images/generations",
+          "contentType": "application/json",
+          "body": {
+            "model": {
+              "$ref": "request.model"
+            },
+            "prompt": {
+              "$ref": "request.prompt"
+            },
+            "images": {
+              "$map": {
+                "from": {
+                  "$sortByOrder": {
+                    "$ref": "request.images"
+                  }
+                },
+                "as": "media",
+                "in": {
+                  "$ref": "media.value"
+                }
+              }
+            },
+            "size": {
+              "$if": {
+                "condition": {
+                  "$eq": [
+                    {
+                      "$lower": {
+                        "$trim": {
+                          "$coalesce": [
+                            {
+                              "$ref": "request.providerOptions.cangyuan-seedream-layers.size"
+                            },
+                            "auto"
+                          ]
+                        }
+                      }
+                    },
+                    "auto"
+                  ]
+                },
+                "then": "auto",
+                "else": {
+                  "$upper": {
+                    "$trim": {
+                      "$coalesce": [
+                        {
+                          "$ref": "request.providerOptions.cangyuan-seedream-layers.size"
+                        },
+                        "auto"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "n": 1,
+            "async": true,
+            "layer_decomposition": true,
+            "layer_decomposition_options": {
+              "max_images": {
+                "$coalesce": [
+                  {
+                    "$ref": "request.providerOptions.cangyuan-seedream-layers.max_images"
+                  },
+                  8
+                ]
+              },
+              "text_recognition": false
+            },
+            "response_format": "url",
+            "output_format": "png",
+            "quality": null,
+            "resolution": null,
+            "background": null
+          }
+        },
+        "poll": {
+          "method": "GET",
+          "path": "/v1/images/generations/{{taskId}}"
+        },
+        "response": {
+          "taskIdPaths": [
+            "id",
+            "task_id",
+            "data.id",
+            "data.task_id"
+          ],
+          "statusPaths": [
+            "status",
+            "state",
+            "data.status"
+          ],
+          "errorPaths": [
+            "error.code",
+            "error.message",
+            "code"
+          ],
+          "messagePaths": [
+            "error.message",
+            "message",
+            "data.error.message",
+            "data.message"
+          ],
+          "images": {
+            "$map": {
+              "from": {
+                "$coalesce": [
+                  {
+                    "$ref": "response.data.data"
+                  },
+                  {
+                    "$ref": "response.data"
+                  }
+                ]
+              },
+              "as": "item",
+              "in": {
+                "url": {
+                  "$omitEmpty": {
+                    "$ref": "item.url"
+                  }
+                },
+                "b64_json": {
+                  "$omitEmpty": {
+                    "$ref": "item.b64_json"
+                  }
+                },
+                "mimeType": "image/png"
+              }
+            }
+          },
+          "usage": {
+            "$coalesce": [
+              {
+                "$ref": "response.usage"
+              },
+              {
+                "$ref": "response.data.usage"
+              }
+            ]
+          },
+          "resultEphemeral": true
+        }
+      }
+    ]
+  },
+  "documentation": "# 沧元 Seedream 5.5 图层拆分\n\n将一张图片拆成底图和多张透明 PNG，通过普通图片生成流程返回全部图片。使用独立的 `yingce.plugin/v2` 声明式协议，不需要修改宿主代码。\n\n- 插件与协议 ID：`cangyuan-seedream-layers`\n- 上游模型：`doubao-seedream-5-5-261028`\n- Base URL：`https://direct-api.cangyuansuanli.cn`\n- 输入：一张源图及拆层指令，例如“拆开这张海报”。\n- 拆层尺寸：`auto`、`1K`、`1.5K`、`2K`，默认 `auto`。\n- 最多返回张数：2–32，默认 8，包含底图；这是上限，实际张数由模型决定。\n\n## 安装与配置\n\n1. 在后台插件管理导入并启用 `cangyuan-seedream-layers.yingce-plugin`。\n2. 在渠道中新增独立的图片模型，选择“沧元 Seedream 5.5 图层拆分”协议，填写上述 Base URL、上游模型 ID 和自己的 API Key。\n3. 在“能力与参数”核对：关闭通用画幅、通用分辨率、图片质量和透明背景；生成数量的最小值、最大值和默认值均为 1。若通用画幅仍启用，只保留 `auto`。\n4. 启用“拆层尺寸”和“最多返回张数（含底图）”，保留插件给出的选项与范围。将最大参考图数量设为 1，并关闭蒙版。\n5. 按实际业务配置价格与前台模型绑定。切换旧模型的协议不会自动覆盖旧参数，须按上面逐项核对。\n6. 在普通图片生成或画布图片节点的图生图入口选择该模型，上传一张图，填写拆层指令，将前台生成张数设为 1 后提交。\n\n## 使用边界\n\n返回结果是普通多图批次，可分别保存底图和透明图层。此插件不接入现有“AI 图层拆分”按钮：该按钮会把此协议当作实验拆层模型并逐层发起请求，不适用于一次返回全部图层的接口。\n\n当前宿主不会保存上游图层坐标、层名和文字识别信息，也不能据此自动组合成原位可编辑图层组。插件固定关闭文字识别，不提供无效开关。上游允许最多 100 张，但宿主的结果恢复上限为 32 张，因此插件将返回张数限制为 32。\n\n每个请求固定 `n=1`；前台批量生成多个任务仍会产生多次拆层请求。供应商按输入图和实际输出图片的像素档位计费，最多返回张数不等于最终计费张数。\n\n接口采用异步提交和轮询。图片 URL 有时效，结果交给宿主下载持久化；实际接口可用性、透明度效果和资源下载仍需使用自己的渠道实测。\n\n完整请求、响应与配置字段见 [接口说明](docs/interface.md)。\n\n---\n\n# 沧元 Seedream 5.5 图层拆分接口\n\n## 文档来源\n\n- [Seedream 图像生成 · 5.5 官转](https://ai.cangyuansuanli.cn/docs/chapters/bytedance-seedream)\n- [doubao-seedream-5-5-261028 模型](https://ai.cangyuansuanli.cn/docs/models/doubao-seedream-5-5-261028)\n\n只适配官转模型 `doubao-seedream-5-5-261028`。普通 5.5 与 X 系列不属于本插件。\n\n## 鉴权与创建\n\n渠道凭证 `apiKey` 通过 `Authorization: Bearer <API_KEY>` 发送，不写入请求正文或 URL。\n\n`POST https://direct-api.cangyuansuanli.cn/v1/images/generations`，请求类型为 `application/json`。图片作为 `images` 字符串数组发送，带参考图也使用此端点。\n\n```json\n{\n  \"model\": \"doubao-seedream-5-5-261028\",\n  \"prompt\": \"拆开这张海报\",\n  \"images\": [\"https://example.com/poster.png\"],\n  \"size\": \"auto\",\n  \"n\": 1,\n  \"async\": true,\n  \"layer_decomposition\": true,\n  \"layer_decomposition_options\": {\n    \"max_images\": 8,\n    \"text_recognition\": false\n  },\n  \"response_format\": \"url\",\n  \"output_format\": \"png\"\n}\n```\n\n## 参数映射与校验\n\n| 宿主输入 | 上游字段 | 规则 |\n| --- | --- | --- |\n| `model` | `model` | 必须是上述精确模型 ID |\n| `prompt` | `prompt` | 必填且不能只有空白 |\n| `images` | `images` | 必须且只能一张有效图片引用，不允许蒙版、视频和音频 |\n| `imageCount` | `n` | 固定 1；兼容宿主未显式设置数量时的 0，不允许多张请求 |\n| `layerSize` | `size` | `auto / 1K / 1.5K / 2K`，默认 `auto` |\n| `maxImages` | `layer_decomposition_options.max_images` | 整数 2–32，默认 8，包含底图 |\n| 固定配置 | `layer_decomposition` | 始终为 `true` |\n| 固定配置 | `layer_decomposition_options.text_recognition` | 始终为 `false`，宿主不展示 OCR 结果 |\n| 固定配置 | `async / response_format / output_format` | `true / url / png` |\n\n两个专用控件分别绑定到 `providerOptions.cangyuan-seedream-layers.size` 和 `providerOptions.cangyuan-seedream-layers.max_images`，模板再组装上游嵌套对象。`maxImages` 不绑定 `imageCount`，避免把图层上限当成生成任务数。\n\n模板显式声明并省略 `quality`、`resolution` 和 `background`，避免通用字段被自动补入。特别是图层拆分不能与 `background: transparent` 同传；图层透明度由上游拆层功能产生。插件不发送比例字符串、蒙版、组图或 GIF 参数。\n\n## 轮询与响应\n\n固定发送 `async: true`，通过 `GET /v1/images/generations/{id}` 查询结果。任务 ID 读取 `id / task_id / data.id / data.task_id`；状态读取 `status / state / data.status`，由宿主统一归一化。\n\n成功响应示意：\n\n```json\n{\n  \"id\": \"example-task\",\n  \"status\": \"succeeded\",\n  \"data\": [\n    {\n      \"url\": \"https://example.com/base.png\",\n      \"size\": \"1680x2496\",\n      \"z_index\": 0,\n      \"background\": \"opaque\"\n    },\n    {\n      \"url\": \"https://example.com/layer.png\",\n      \"size\": \"709x370\",\n      \"z_index\": 1,\n      \"bounding_box\": {\"absolute\": [590, 1444, 1299, 1814]},\n      \"name\": \"标题\",\n      \"background\": \"transparent\"\n    }\n  ],\n  \"usage\": {\"input_images\": 1, \"generated_images\": 2}\n}\n```\n\n读取 `data[]`，也支持异步任务将图片数组包装在 `data.data[]` 中。按响应数组顺序提取全部图片的 `url / b64_json`，声明 MIME 为 `image/png`，不按请求的 `n=1` 截断。结果标记为临时地址，交宿主下载与持久化；用量读取 `usage / data.usage`。\n\n上游的 `z_index`、`bounding_box`、`name` 和文字识别对象不能穿过当前宿主图片结果链，因此本插件交付的是普通图片批次。图片不会自动定位、叠层或转换成可编辑文字。\n\n错误依据 `error.code / error.message / code` 判断；提示读取 `error.message / message / data.error.message / data.message`。上游任一层失败会整单失败，插件不自动重新提交付费请求，也不截断图层伪装成成功。\n\n## 安装后的能力设置\n\n将模型引用上限设为 1、关闭蒙版；通用生成数量设为 1；关闭通用画幅、分辨率、质量与透明背景。保留“拆层尺寸”和“最多返回张数”专用控件。已有模型的参数不会因导入插件而自动覆盖。\n\n使用普通图片生成或普通画布图生图入口，不使用现有“AI 图层拆分”按钮。接口认证、HTTP、出站限制、轮询与图片存储均由现有宿主执行，不附带自定义运行程序。\n\n<!-- YINGCE_MANIFEST_CONTRACT_START -->\n## Manifest 完整接口定义\n\n以下 JSON 与插件包内实际 `manifest.json` 逐字段一致，覆盖插件身份、权限、配置、鉴权、参数、校验、创建、Agent、查询、取消、结果下载、响应和 Agent 响应映射。`documentation` 字段的值就是当前完整文档；为避免文档在自身内部无限递归，JSON 中仅用等义占位文本表示正文。\n\n```json\n{\n  \"apiVersion\": \"yingce.plugin/v2\",\n  \"id\": \"cangyuan-seedream-layers\",\n  \"name\": \"沧元 Seedream 5.5 图层拆分\",\n  \"version\": \"1.0.0\",\n  \"author\": \"影策\",\n  \"description\": \"Seedream 5.5 官转单图拆层，异步返回底图与透明 PNG 图层，支持拆层尺寸和返回张数设置。\",\n  \"permissions\": [\n    \"generation.run\",\n    \"media.read\"\n  ],\n  \"configuration\": {\n    \"fields\": [\n      {\n        \"name\": \"apiKey\",\n        \"type\": \"secret\",\n        \"label\": \"沧元 API Key\",\n        \"required\": true\n      }\n    ]\n  },\n  \"contributes\": {\n    \"providers\": [\n      {\n        \"id\": \"cangyuan-seedream-layers\",\n        \"label\": \"沧元 Seedream 5.5 图层拆分\",\n        \"capabilities\": [\n          \"image\"\n        ],\n        \"scopes\": [\n          \"admin.system-channel\",\n          \"user.custom-channel\",\n          \"canvas\",\n          \"creation\",\n          \"agent\"\n        ],\n        \"baseUrl\": \"https://direct-api.cangyuansuanli.cn\",\n        \"requiresPublicMediaUrls\": true,\n        \"auth\": {\n          \"type\": \"bearer\",\n          \"field\": \"apiKey\"\n        },\n        \"imageParameters\": [\n          {\n            \"name\": \"size\",\n            \"label\": \"画幅比例\",\n            \"type\": \"string\",\n            \"binding\": \"aspectRatio\",\n            \"encoding\": \"ratio\",\n            \"values\": [\n              \"auto\"\n            ],\n            \"default\": \"auto\",\n            \"enabled\": false\n          },\n          {\n            \"name\": \"imageResolution\",\n            \"label\": \"通用分辨率\",\n            \"type\": \"string\",\n            \"binding\": \"resolution\",\n            \"enabled\": false\n          },\n          {\n            \"name\": \"quality\",\n            \"label\": \"图片质量\",\n            \"type\": \"string\",\n            \"binding\": \"quality\",\n            \"enabled\": false\n          },\n          {\n            \"name\": \"count\",\n            \"label\": \"生成数量\",\n            \"type\": \"integer\",\n            \"binding\": \"imageCount\",\n            \"min\": 1,\n            \"max\": 1,\n            \"step\": 1,\n            \"default\": 1\n          },\n          {\n            \"name\": \"transparentBackground\",\n            \"label\": \"透明背景\",\n            \"type\": \"boolean\",\n            \"binding\": \"transparentBackground\",\n            \"default\": false,\n            \"enabled\": false\n          },\n          {\n            \"name\": \"layerSize\",\n            \"label\": \"拆层尺寸\",\n            \"type\": \"string\",\n            \"binding\": \"providerOptions.cangyuan-seedream-layers.size\",\n            \"values\": [\n              \"auto\",\n              \"1K\",\n              \"1.5K\",\n              \"2K\"\n            ],\n            \"default\": \"auto\",\n            \"required\": true,\n            \"pricing\": true,\n            \"description\": \"按原图自动选择，或指定拆层分辨率。\"\n          },\n          {\n            \"name\": \"maxImages\",\n            \"label\": \"最多返回张数（含底图）\",\n            \"type\": \"integer\",\n            \"binding\": \"providerOptions.cangyuan-seedream-layers.max_images\",\n            \"min\": 2,\n            \"max\": 32,\n            \"step\": 1,\n            \"default\": 8,\n            \"required\": true,\n            \"pricing\": true,\n            \"description\": \"返回底图与图层的总张数上限，实际数量由模型决定。\"\n          }\n        ],\n        \"parameters\": [\n          {\n            \"name\": \"model\",\n            \"type\": \"string\",\n            \"required\": true,\n            \"mapping\": \"model\",\n            \"description\": \"仅 doubao-seedream-5-5-261028。\"\n          },\n          {\n            \"name\": \"prompt\",\n            \"type\": \"string\",\n            \"required\": true,\n            \"mapping\": \"prompt\",\n            \"description\": \"拆层指令，例如：拆开这张海报。\"\n          },\n          {\n            \"name\": \"images\",\n            \"type\": \"media[]\",\n            \"required\": true,\n            \"mapping\": \"images\",\n            \"description\": \"必须且只能有一张源图，发送字符串数组，不支持蒙版。\"\n          },\n          {\n            \"name\": \"imageCount\",\n            \"type\": \"integer\",\n            \"mapping\": \"n\",\n            \"description\": \"请求数量固定为 1，返回图层数量由 maxImages 控制。\"\n          },\n          {\n            \"name\": \"providerOptions\",\n            \"type\": \"object\",\n            \"mapping\": \"size / layer_decomposition_options.max_images\",\n            \"description\": \"插件命名空间内的 size 与 max_images，由 layerSize 和 maxImages 绑定。\"\n          }\n        ],\n        \"validations\": [\n          {\n            \"assert\": {\n              \"$eq\": [\n                {\n                  \"$ref\": \"request.model\"\n                },\n                \"doubao-seedream-5-5-261028\"\n              ]\n            },\n            \"message\": \"此插件只支持 doubao-seedream-5-5-261028 官转模型。\"\n          },\n          {\n            \"assert\": {\n              \"$gt\": [\n                {\n                  \"$len\": {\n                    \"$trim\": {\n                      \"$ref\": \"request.prompt\"\n                    }\n                  }\n                },\n                0\n              ]\n            },\n            \"message\": \"请填写拆层指令，例如：拆开这张海报。\"\n          },\n          {\n            \"assert\": {\n              \"$eq\": [\n                {\n                  \"$len\": {\n                    \"$ref\": \"request.images\"\n                  }\n                },\n                1\n              ]\n            },\n            \"message\": \"图层拆分必须且只能上传一张源图。\"\n          },\n          {\n            \"assert\": {\n              \"$eq\": [\n                {\n                  \"$len\": {\n                    \"$filter\": {\n                      \"from\": {\n                        \"$ref\": \"request.images\"\n                      },\n                      \"as\": \"media\",\n                      \"where\": {\n                        \"$eq\": [\n                          {\n                            \"$ref\": \"media.role\"\n                          },\n                          \"mask\"\n                        ]\n                      }\n                    }\n                  }\n                },\n                0\n              ]\n            },\n            \"message\": \"图层拆分不支持蒙版，请直接上传完整源图。\"\n          },\n          {\n            \"assert\": {\n              \"$gt\": [\n                {\n                  \"$len\": {\n                    \"$trim\": {\n                      \"$first\": {\n                        \"$map\": {\n                          \"from\": {\n                            \"$ref\": \"request.images\"\n                          },\n                          \"as\": \"media\",\n                          \"in\": {\n                            \"$ref\": \"media.value\"\n                          }\n                        }\n                      }\n                    }\n                  }\n                },\n                0\n              ]\n            },\n            \"message\": \"源图片地址不能为空。\"\n          },\n          {\n            \"assert\": {\n              \"$and\": [\n                {\n                  \"$eq\": [\n                    {\n                      \"$len\": {\n                        \"$ref\": \"request.videos\"\n                      }\n                    },\n                    0\n                  ]\n                },\n                {\n                  \"$eq\": [\n                    {\n                      \"$len\": {\n                        \"$ref\": \"request.audios\"\n                      }\n                    },\n                    0\n                  ]\n                }\n              ]\n            },\n            \"message\": \"图层拆分只接受图片，不支持视频或音频参考。\"\n          },\n          {\n            \"assert\": {\n              \"$in\": [\n                {\n                  \"$ref\": \"request.imageCount\"\n                },\n                [\n                  0,\n                  1\n                ]\n              ]\n            },\n            \"message\": \"一次拆层请求的生成数量只能为 1，请用最多返回张数设置图层上限。\"\n          },\n          {\n            \"assert\": {\n              \"$in\": [\n                {\n                  \"$lower\": {\n                    \"$trim\": {\n                      \"$coalesce\": [\n                        {\n                          \"$ref\": \"request.providerOptions.cangyuan-seedream-layers.size\"\n                        },\n                        \"auto\"\n                      ]\n                    }\n                  }\n                },\n                [\n                  \"auto\",\n                  \"1k\",\n                  \"1.5k\",\n                  \"2k\"\n                ]\n              ]\n            },\n            \"message\": \"拆层尺寸只支持 auto、1K、1.5K、2K。\"\n          },\n          {\n            \"assert\": {\n              \"$in\": [\n                {\n                  \"$coalesce\": [\n                    {\n                      \"$ref\": \"request.providerOptions.cangyuan-seedream-layers.max_images\"\n                    },\n                    8\n                  ]\n                },\n                [\n                  2,\n                  3,\n                  4,\n                  5,\n                  6,\n                  7,\n                  8,\n                  9,\n                  10,\n                  11,\n                  12,\n                  13,\n                  14,\n                  15,\n                  16,\n                  17,\n                  18,\n                  19,\n                  20,\n                  21,\n                  22,\n                  23,\n                  24,\n                  25,\n                  26,\n                  27,\n                  28,\n                  29,\n                  30,\n                  31,\n                  32\n                ]\n              ]\n            },\n            \"message\": \"最多返回张数必须是 2–32 之间的整数（含底图）。\"\n          }\n        ],\n        \"create\": {\n          \"method\": \"POST\",\n          \"path\": \"/v1/images/generations\",\n          \"contentType\": \"application/json\",\n          \"body\": {\n            \"model\": {\n              \"$ref\": \"request.model\"\n            },\n            \"prompt\": {\n              \"$ref\": \"request.prompt\"\n            },\n            \"images\": {\n              \"$map\": {\n                \"from\": {\n                  \"$sortByOrder\": {\n                    \"$ref\": \"request.images\"\n                  }\n                },\n                \"as\": \"media\",\n                \"in\": {\n                  \"$ref\": \"media.value\"\n                }\n              }\n            },\n            \"size\": {\n              \"$if\": {\n                \"condition\": {\n                  \"$eq\": [\n                    {\n                      \"$lower\": {\n                        \"$trim\": {\n                          \"$coalesce\": [\n                            {\n                              \"$ref\": \"request.providerOptions.cangyuan-seedream-layers.size\"\n                            },\n                            \"auto\"\n                          ]\n                        }\n                      }\n                    },\n                    \"auto\"\n                  ]\n                },\n                \"then\": \"auto\",\n                \"else\": {\n                  \"$upper\": {\n                    \"$trim\": {\n                      \"$coalesce\": [\n                        {\n                          \"$ref\": \"request.providerOptions.cangyuan-seedream-layers.size\"\n                        },\n                        \"auto\"\n                      ]\n                    }\n                  }\n                }\n              }\n            },\n            \"n\": 1,\n            \"async\": true,\n            \"layer_decomposition\": true,\n            \"layer_decomposition_options\": {\n              \"max_images\": {\n                \"$coalesce\": [\n                  {\n                    \"$ref\": \"request.providerOptions.cangyuan-seedream-layers.max_images\"\n                  },\n                  8\n                ]\n              },\n              \"text_recognition\": false\n            },\n            \"response_format\": \"url\",\n            \"output_format\": \"png\",\n            \"quality\": null,\n            \"resolution\": null,\n            \"background\": null\n          }\n        },\n        \"poll\": {\n          \"method\": \"GET\",\n          \"path\": \"/v1/images/generations/{{taskId}}\"\n        },\n        \"response\": {\n          \"taskIdPaths\": [\n            \"id\",\n            \"task_id\",\n            \"data.id\",\n            \"data.task_id\"\n          ],\n          \"statusPaths\": [\n            \"status\",\n            \"state\",\n            \"data.status\"\n          ],\n          \"errorPaths\": [\n            \"error.code\",\n            \"error.message\",\n            \"code\"\n          ],\n          \"messagePaths\": [\n            \"error.message\",\n            \"message\",\n            \"data.error.message\",\n            \"data.message\"\n          ],\n          \"images\": {\n            \"$map\": {\n              \"from\": {\n                \"$coalesce\": [\n                  {\n                    \"$ref\": \"response.data.data\"\n                  },\n                  {\n                    \"$ref\": \"response.data\"\n                  }\n                ]\n              },\n              \"as\": \"item\",\n              \"in\": {\n                \"url\": {\n                  \"$omitEmpty\": {\n                    \"$ref\": \"item.url\"\n                  }\n                },\n                \"b64_json\": {\n                  \"$omitEmpty\": {\n                    \"$ref\": \"item.b64_json\"\n                  }\n                },\n                \"mimeType\": \"image/png\"\n              }\n            }\n          },\n          \"usage\": {\n            \"$coalesce\": [\n              {\n                \"$ref\": \"response.usage\"\n              },\n              {\n                \"$ref\": \"response.data.usage\"\n              }\n            ]\n          },\n          \"resultEphemeral\": true\n        }\n      }\n    ]\n  },\n  \"documentation\": \"<当前插件的完整 documentation，由 README.md 与 docs/interface.md 拼接而成；为避免 JSON 递归，此处不重复展开正文。>\"\n}\n```\n<!-- YINGCE_MANIFEST_CONTRACT_END -->\n"
+}
