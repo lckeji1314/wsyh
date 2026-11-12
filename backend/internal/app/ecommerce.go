@@ -34,6 +34,8 @@ type EcommerceSku struct {
 }
 
 type EcommerceDraft struct {
+	ImageCreation            string                    `json:"imageCreation,omitempty"`
+	Precision                *EcommercePrecisionDraft  `json:"precision,omitempty"`
 	ProductName              string                    `json:"productName"`
 	Category                 string                    `json:"category"`
 	Brand                    string                    `json:"brand"`
@@ -165,7 +167,6 @@ func (s *Service) EcommerceProjectView(userID, id string, activeOnly bool) (*mod
 		return nil, NotFound("电商项目不存在")
 	}
 	if err == nil {
-		s.refreshEcommerceStatus(userID, project)
 		var draft EcommerceDraft
 		if json.Unmarshal([]byte(project.DraftJSON), &draft) == nil && draft.DirectionsTaskID == "" && draft.CreativeDirectionID == "" {
 			if task, taskErr := s.repo.EcommerceDirectionsTask(userID, id, project.CreatedAt); taskErr == nil {
@@ -199,10 +200,7 @@ func (s *Service) EcommerceProjectView(userID, id string, activeOnly bool) (*mod
 			// plan still see the newest rounds, never the full history.
 			project.PlanJSON = s.ecommercePlanWithRecentRounds(userID, project)
 		}
-		if count, countErr := s.repo.EcommerceRoundCount(userID, project.ID); countErr == nil {
-			project.RoundCount = count
-		}
-		s.fillEcommerceCoverTasks(userID, project)
+		err = s.fillEcommerceProjectMeta(userID, []*model.EcommerceProject{project})
 	}
 	return project, err
 }
@@ -253,37 +251,16 @@ func (s *Service) ecommercePlanWithRecentRounds(userID string, project *model.Ec
 	return string(raw)
 }
 
-func (s *Service) fillEcommerceCoverTasks(userID string, project *model.EcommerceProject) {
-	if project == nil {
-		return
-	}
-	ids := make([]string, 0, 4)
-	var plan model.EcommercePlan
-	if json.Unmarshal([]byte(project.PlanJSON), &plan) == nil {
-		for _, image := range plan.Images {
-			if image.TaskID != "" {
-				ids = append(ids, image.TaskID)
-			}
-		}
-	}
-	if len(ids) < 4 {
-		if more, err := s.repo.EcommerceRoundCoverTaskIDs(userID, project.ID, 4-len(ids)); err == nil {
-			ids = append(ids, more...)
-		}
-	}
-	project.CoverTaskIDs = ids
-}
-
 func (s *Service) EcommerceProjects(userID string) ([]model.EcommerceProject, error) {
 	projects, err := s.repo.EcommerceProjects(userID)
 	if err != nil {
 		return nil, err
 	}
+	items := make([]*model.EcommerceProject, len(projects))
 	for index := range projects {
-		s.refreshEcommerceStatus(userID, &projects[index])
-		s.fillEcommerceListMeta(userID, &projects[index])
+		items[index] = &projects[index]
 	}
-	return projects, nil
+	return projects, s.fillEcommerceProjectMeta(userID, items)
 }
 
 func (s *Service) EcommerceProjectPage(userID string, page, pageSize int) ([]model.EcommerceProject, int64, error) {
@@ -291,18 +268,64 @@ func (s *Service) EcommerceProjectPage(userID string, page, pageSize int) ([]mod
 	if err != nil {
 		return nil, 0, err
 	}
+	items := make([]*model.EcommerceProject, len(projects))
 	for index := range projects {
-		s.refreshEcommerceStatus(userID, &projects[index])
-		s.fillEcommerceListMeta(userID, &projects[index])
+		items[index] = &projects[index]
 	}
-	return projects, total, nil
+	return projects, total, s.fillEcommerceProjectMeta(userID, items)
 }
 
-func (s *Service) fillEcommerceListMeta(userID string, project *model.EcommerceProject) {
-	if count, err := s.repo.EcommerceRoundCount(userID, project.ID); err == nil {
-		project.RoundCount = count
+func (s *Service) fillEcommerceProjectMeta(userID string, projects []*model.EcommerceProject) error {
+	projectIDs := make([]string, 0, len(projects))
+	taskIDs := make([]string, 0)
+	drafts := make([]EcommerceDraft, len(projects))
+	plans := make([]model.EcommercePlan, len(projects))
+	seenTasks := make(map[string]bool)
+	addTask := func(id string) {
+		if id != "" && !seenTasks[id] {
+			seenTasks[id] = true
+			taskIDs = append(taskIDs, id)
+		}
 	}
-	s.fillEcommerceCoverTasks(userID, project)
+	for i, project := range projects {
+		projectIDs = append(projectIDs, project.ID)
+		_ = json.Unmarshal([]byte(project.DraftJSON), &drafts[i])
+		_ = json.Unmarshal([]byte(project.PlanJSON), &plans[i])
+		addTask(drafts[i].PlanningTaskID)
+		addTask(drafts[i].DirectionsTaskID)
+		for _, image := range plans[i].Images {
+			addTask(image.TaskID)
+		}
+	}
+	summaries, tasks, err := s.repo.EcommerceProjectSummaries(userID, projectIDs, taskIDs)
+	if err != nil {
+		return err
+	}
+	for i, project := range projects {
+		summary := summaries[project.ID]
+		project.RoundCount = summary.RoundCount
+		project.CoverTaskIDs = nil
+		seen := make(map[string]bool)
+		addCover := func(id string) {
+			if id != "" && !seen[id] && len(project.CoverTaskIDs) < 4 {
+				seen[id] = true
+				project.CoverTaskIDs = append(project.CoverTaskIDs, id)
+			}
+		}
+		for _, id := range summary.CoverTaskIDs {
+			addCover(id)
+		}
+		for _, image := range plans[i].Images {
+			if tasks[image.TaskID].Status == model.TaskStatusSucceeded {
+				addCover(image.TaskID)
+			}
+		}
+		for _, id := range summary.RoundCoverTaskIDs {
+			addCover(id)
+		}
+		refreshEcommerceStatus(project, drafts[i], plans[i], summary.ImageStatuses, tasks)
+	}
+	return nil
 }
 
 func (s *Service) DeleteEcommerceProjects(userID string, req DeleteEcommerceProjectsRequest) (int64, error) {
@@ -334,14 +357,24 @@ func (s *Service) SaveEcommerceProject(userID, id string, req SaveEcommerceProje
 	if err := s.RequireFeature(FeatureEcommerce); err != nil {
 		return nil, err
 	}
-	project, err := s.EcommerceProject(userID, id)
+	project, err := s.repo.EcommerceProject(userID, id)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, NotFound("电商项目不存在")
+	}
 	if err != nil {
 		return nil, err
 	}
 	if req.Revision != project.Revision {
 		return nil, BadAuthRequest("项目已在其他窗口更新，请刷新后重试")
 	}
-	if req.Draft.Count < 1 || req.Draft.Count > 30 {
+	if req.Draft.ImageCreation != "" && req.Draft.ImageCreation != "agent" && req.Draft.ImageCreation != "precision" {
+		return nil, BadAuthRequest("商品图片创作方式无效")
+	}
+	if err := s.validateEcommercePrecisionDraft(userID, req.Draft.Precision); err != nil {
+		return nil, err
+	}
+	precisionOnly := req.Draft.ImageCreation == "precision" && req.Plan == nil
+	if (req.Draft.Count < 1 && !precisionOnly) || req.Draft.Count < 0 || req.Draft.Count > 30 {
 		return nil, BadAuthRequest("生成数量须为1到30张")
 	}
 	if len(req.Draft.References)+len(req.Draft.LayoutReferences) > 24 || len(req.Draft.Skus) > 30 {
@@ -373,7 +406,7 @@ func (s *Service) SaveEcommerceProject(userID, id string, req SaveEcommerceProje
 			return nil, BadAuthRequest("所选创意方向不存在或不属于当前用户")
 		}
 	}
-	if req.Draft.Platform == "" || req.Draft.ImageType == "" {
+	if !precisionOnly && (req.Draft.Platform == "" || req.Draft.ImageType == "") {
 		return nil, BadAuthRequest("请选择平台和图片类型")
 	}
 	for _, ref := range append(append([]EcommerceReference{}, req.Draft.References...), req.Draft.LayoutReferences...) {
@@ -516,6 +549,9 @@ func (s *Service) SaveEcommerceProject(userID, id string, req SaveEcommerceProje
 		return nil, err
 	}
 	planJSON := []byte("{}")
+	if precisionOnly {
+		planJSON = []byte(project.PlanJSON)
+	}
 	if req.Plan != nil {
 		planJSON, err = json.Marshal(req.Plan)
 		if err != nil {
@@ -540,7 +576,9 @@ func (s *Service) SaveEcommerceProject(userID, id string, req SaveEcommerceProje
 	} else if req.Plan != nil {
 		project.Status = "awaiting_confirmation"
 	}
-	s.refreshEcommerceStatus(userID, project)
+	if err := s.fillEcommerceProjectMeta(userID, []*model.EcommerceProject{project}); err != nil {
+		return nil, err
+	}
 	if roundMode {
 		err = s.repo.SaveEcommerceProjectRounds(project, req.Revision, repository.EcommerceRoundsSaveOptions{
 			RoundMode:     true,
@@ -567,13 +605,9 @@ func (s *Service) SaveEcommerceProject(userID, id string, req SaveEcommerceProje
 	return project, nil
 }
 
-func (s *Service) refreshEcommerceStatus(userID string, project *model.EcommerceProject) {
-	var draft EcommerceDraft
-	if json.Unmarshal([]byte(project.DraftJSON), &draft) != nil {
-		return
-	}
-	if draft.PlanningTaskID != "" {
-		if task, err := s.repo.TaskForUser(userID, draft.PlanningTaskID); err == nil {
+func refreshEcommerceStatus(project *model.EcommerceProject, draft EcommerceDraft, plan model.EcommercePlan, counts map[model.TaskStatus]int64, tasks map[string]model.Task) {
+	if draft.ImageCreation != "precision" && draft.PlanningTaskID != "" {
+		if task, ok := tasks[draft.PlanningTaskID]; ok {
 			switch task.Status {
 			case model.TaskStatusFailed:
 				project.Status = "failed"
@@ -585,8 +619,8 @@ func (s *Service) refreshEcommerceStatus(userID string, project *model.Ecommerce
 		}
 		return
 	}
-	if draft.DirectionsTaskID != "" && draft.CreativeDirectionID == "" {
-		if task, err := s.repo.TaskForUser(userID, draft.DirectionsTaskID); err == nil {
+	if draft.ImageCreation != "precision" && draft.DirectionsTaskID != "" && draft.CreativeDirectionID == "" {
+		if task, ok := tasks[draft.DirectionsTaskID]; ok {
 			switch task.Status {
 			case model.TaskStatusFailed:
 				project.Status = "failed"
@@ -600,39 +634,35 @@ func (s *Service) refreshEcommerceStatus(userID string, project *model.Ecommerce
 			return
 		}
 	}
-	var plan model.EcommercePlan
-	if json.Unmarshal([]byte(project.PlanJSON), &plan) != nil || len(plan.Images) == 0 {
-		project.Status = "draft"
-		return
+	total := int64(len(plan.Images))
+	if draft.ImageCreation == "precision" {
+		total = 0
 	}
-	queued, running, succeeded, failed, cancelled := 0, 0, 0, 0, 0
+	for _, count := range counts {
+		total += count
+	}
 	for _, image := range plan.Images {
 		if image.TaskID == "" {
 			continue
 		}
-		task, err := s.repo.TaskForUser(userID, image.TaskID)
-		if err != nil {
+		task, ok := tasks[image.TaskID]
+		if !ok {
 			continue
 		}
-		switch task.Status {
-		case model.TaskStatusSucceeded:
-			succeeded++
-		case model.TaskStatusFailed:
-			failed++
-		case model.TaskStatusCancelled:
-			cancelled++
-		case model.TaskStatusRunning:
-			running++
-		default:
-			queued++
+		if draft.ImageCreation == "precision" {
+			total++
 		}
+		counts[task.Status]++
 	}
+	succeeded, failed, cancelled := counts[model.TaskStatusSucceeded], counts[model.TaskStatusFailed], counts[model.TaskStatusCancelled]
 	switch {
-	case succeeded == len(plan.Images):
+	case total == 0:
+		project.Status = "draft"
+	case succeeded == total:
 		project.Status = "completed"
-	case running > 0:
+	case counts[model.TaskStatusRunning] > 0:
 		project.Status = "running"
-	case queued > 0:
+	case counts[model.TaskStatusQueued] > 0:
 		project.Status = "queued"
 	case succeeded > 0 && failed+cancelled > 0:
 		project.Status = "partial_success"

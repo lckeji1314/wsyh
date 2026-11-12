@@ -497,29 +497,87 @@ func (r *Repository) EcommerceRoundStats(userID, projectID string) (int64, int64
 	return count, images, err
 }
 
-// EcommerceRoundCoverTaskIDs returns task IDs from the newest rounds only, so
-// project cards can show historical covers without reading the whole history.
-func (r *Repository) EcommerceRoundCoverTaskIDs(userID, projectID string, limit int) ([]string, error) {
-	rounds := make([]model.EcommerceRound, 0, 4)
-	if err := r.db.Where("user_id = ? AND project_id = ?", userID, projectID).Order("ordinal desc").Limit(4).Find(&rounds).Error; err != nil {
-		return nil, err
+type EcommerceProjectSummary struct {
+	RoundCount        int64
+	ImageStatuses     map[model.TaskStatus]int64
+	CoverTaskIDs      []string
+	RoundCoverTaskIDs []string
+}
+
+// Read bounded cover candidates and aggregate counts for the entire page. The
+// explicit plan tasks are excluded from the workbench counts to avoid duplicates.
+func (r *Repository) EcommerceProjectSummaries(userID string, projectIDs, taskIDs []string) (map[string]*EcommerceProjectSummary, map[string]model.Task, error) {
+	summaries := make(map[string]*EcommerceProjectSummary, len(projectIDs))
+	tasks := make(map[string]model.Task, len(taskIDs))
+	for _, id := range projectIDs {
+		summaries[id] = &EcommerceProjectSummary{ImageStatuses: make(map[model.TaskStatus]int64)}
 	}
-	ids := make([]string, 0, limit)
+	if len(projectIDs) == 0 {
+		return summaries, tasks, nil
+	}
+	if len(taskIDs) > 0 {
+		var rows []model.Task
+		if err := r.db.Select("id", "type", "status").Where("user_id = ? AND id IN ?", userID, taskIDs).Find(&rows).Error; err != nil {
+			return nil, nil, err
+		}
+		for _, task := range rows {
+			tasks[task.ID] = task
+		}
+	}
+	var statuses []struct {
+		ProjectID string
+		Status    model.TaskStatus
+		Count     int64
+	}
+	query := workbenchTaskKind(r.db.Model(&model.Task{}).Where("user_id = ? AND project_id IN ?", userID, projectIDs), "image")
+	counts := query.Session(&gorm.Session{})
+	if len(taskIDs) > 0 {
+		counts = counts.Where("id NOT IN ?", taskIDs)
+	}
+	if err := counts.Select("project_id, status, COUNT(*) AS count").Group("project_id, status").Scan(&statuses).Error; err != nil {
+		return nil, nil, err
+	}
+	for _, row := range statuses {
+		summaries[row.ProjectID].ImageStatuses[row.Status] = row.Count
+	}
+	var covers []model.Task
+	rankedTasks := query.Session(&gorm.Session{}).Where("status = ?", model.TaskStatusSucceeded).
+		Select("id, project_id, ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY created_at DESC, id DESC) AS cover_rank")
+	if err := r.db.Table("(?) AS ranked_tasks", rankedTasks).Select("id", "project_id").Where("cover_rank <= 4").Order("project_id, cover_rank").Scan(&covers).Error; err != nil {
+		return nil, nil, err
+	}
+	for _, task := range covers {
+		summaries[task.ProjectID].CoverTaskIDs = append(summaries[task.ProjectID].CoverTaskIDs, task.ID)
+	}
+	var roundCounts []struct {
+		ProjectID string
+		Count     int64
+	}
+	if err := r.db.Model(&model.EcommerceRound{}).Select("project_id, COUNT(*) AS count").Where("user_id = ? AND project_id IN ?", userID, projectIDs).Group("project_id").Scan(&roundCounts).Error; err != nil {
+		return nil, nil, err
+	}
+	for _, row := range roundCounts {
+		summaries[row.ProjectID].RoundCount = row.Count
+	}
+	var rounds []model.EcommerceRound
+	rankedRounds := r.db.Model(&model.EcommerceRound{}).Where("user_id = ? AND project_id IN ?", userID, projectIDs).
+		Select("project_id, plan_json, ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY ordinal DESC) AS cover_rank")
+	if err := r.db.Table("(?) AS ranked_rounds", rankedRounds).Select("project_id", "plan_json").Where("cover_rank <= 4").Order("project_id, cover_rank").Scan(&rounds).Error; err != nil {
+		return nil, nil, err
+	}
 	for _, round := range rounds {
+		summary := summaries[round.ProjectID]
 		var plan model.EcommercePlan
-		if json.Unmarshal([]byte(round.PlanJSON), &plan) != nil {
+		if len(summary.CoverTaskIDs) >= 4 || len(summary.RoundCoverTaskIDs) >= 4 || json.Unmarshal([]byte(round.PlanJSON), &plan) != nil {
 			continue
 		}
-		for i := len(plan.Images) - 1; i >= 0 && len(ids) < limit; i-- {
+		for i := len(plan.Images) - 1; i >= 0 && len(summary.RoundCoverTaskIDs) < 4; i-- {
 			if plan.Images[i].TaskID != "" {
-				ids = append(ids, plan.Images[i].TaskID)
+				summary.RoundCoverTaskIDs = append(summary.RoundCoverTaskIDs, plan.Images[i].TaskID)
 			}
 		}
-		if len(ids) >= limit {
-			break
-		}
 	}
-	return ids, nil
+	return summaries, tasks, nil
 }
 
 type EcommerceRoundImageUpdate struct {

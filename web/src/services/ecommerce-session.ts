@@ -1,7 +1,7 @@
 import { createClientUUID } from "@/lib/client-id";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
 import { getActiveUserScope, scopedStorageKey } from "@/lib/user-scope";
-import { createEcommerceProject, saveEcommerceProject, type EcommerceDraft, type EcommercePlan, type EcommerceProject, type EcommerceSaveOptions } from "@/services/api/ecommerce";
+import { createEcommerceProject, projectDraft, saveEcommerceProject, type EcommerceDraft, type EcommercePlan, type EcommerceProject, type EcommerceSaveOptions } from "@/services/api/ecommerce";
 
 export type EcommerceWorkspaceCheckpoint = {
     sessionId: string;
@@ -213,7 +213,7 @@ export function createEcommerceSession(scope: string, initialProject?: Ecommerce
             workspaceListeners.get(scope)?.forEach((listener) => listener());
         },
         adopt,
-        save(draft: EcommerceDraft, plan: EcommercePlan | null, options?: EcommerceSaveOptions): Promise<EcommerceProject> {
+        save(draft: EcommerceDraft, plan: EcommercePlan | null, options?: EcommerceSaveOptions & { draftSection?: "agent" | "precision" | "all" }): Promise<EcommerceProject> {
             const draftSnapshot = copy(draft);
             const planSnapshot = copy(plan);
             const optionsSnapshot = options ? { ...options } : undefined;
@@ -227,7 +227,17 @@ export function createEcommerceSession(scope: string, initialProject?: Ecommerce
                         assertScope();
                     }
                     assertScope();
-                    const saved = await dependencies.saveProject(state.project!, draftSnapshot, planSnapshot, optionsSnapshot);
+                    const latest = projectDraft(state.project!);
+                    const section = optionsSnapshot?.draftSection || "agent";
+                    // Merge within the save queue so a later mode save cannot restore
+                    // the other mode's stale draft captured before its last revision.
+                    const mergedDraft =
+                        section === "precision"
+                            ? { ...latest, precision: draftSnapshot.precision, imageCreation: draftSnapshot.imageCreation }
+                            : section === "all"
+                              ? draftSnapshot
+                              : { ...draftSnapshot, imageCreation: latest.imageCreation || draftSnapshot.imageCreation, ...(latest.precision ? { precision: latest.precision } : {}) };
+                    const saved = await dependencies.saveProject(state.project!, mergedDraft, section === "precision" ? null : planSnapshot, optionsSnapshot);
                     adopt(saved);
                     assertScope();
                     return copy(saved);

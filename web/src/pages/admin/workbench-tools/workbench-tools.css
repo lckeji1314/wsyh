@@ -224,6 +224,10 @@
     border-radius: 8px;
     background: var(--admin-layer-2);
 }
+.admin-workbench-preset-row > .skill-source-field {
+    grid-column: 1 / -1;
+    padding-top: 8px;
+}
 @media (max-width: 900px) {
     .admin-workbench-slot-fields {
         grid-template-columns: 1fr 1fr 1fr;

@@ -387,10 +387,18 @@ func (r *Repository) ClaimNextTaskProviderCancellation(owner string, leaseDurati
 }
 
 func (r *Repository) Tasks(userID string, limit int, projectID string, activeOnly bool) ([]model.Task, error) {
-	return r.TasksWithWorkbenchKind(userID, limit, projectID, activeOnly, "")
+	return r.TasksWithWorkbenchKind(userID, limit, projectID, activeOnly, "", "")
 }
 
-func (r *Repository) TasksWithWorkbenchKind(userID string, limit int, projectID string, activeOnly bool, workbenchKind string) ([]model.Task, error) {
+func workbenchTaskKind(query *gorm.DB, kind string) *gorm.DB {
+	taskType := "canvas_" + kind
+	if query.Dialector.Name() == "postgres" {
+		return query.Where("(workbench_kind = ? AND type = ?) OR (type = ? AND input_json::jsonb -> 'metadata' ->> 'source' = ? AND input_json::jsonb -> 'metadata' ->> 'workbenchKind' = ?)", kind, taskType, taskType, "workbench", kind)
+	}
+	return query.Where("(workbench_kind = ? AND type = ?) OR (type = ? AND json_extract(input_json, '$.metadata.source') = ? AND json_extract(input_json, '$.metadata.workbenchKind') = ?)", kind, taskType, taskType, "workbench", kind)
+}
+
+func (r *Repository) TasksWithWorkbenchKind(userID string, limit int, projectID string, activeOnly bool, workbenchKind, before string) ([]model.Task, error) {
 	var tasks []model.Task
 	if limit <= 0 || limit > 100 {
 		limit = 50
@@ -400,18 +408,20 @@ func (r *Repository) TasksWithWorkbenchKind(userID string, limit int, projectID 
 	if strings.TrimSpace(projectID) != "" {
 		query = query.Where("project_id = ?", strings.TrimSpace(projectID))
 	}
+	if workbenchKind != "" {
+		query = workbenchTaskKind(query, workbenchKind)
+	}
+	if before != "" {
+		var anchor model.Task
+		if err := query.Session(&gorm.Session{}).Select("id", "created_at").Where("id = ?", before).Take(&anchor).Error; err != nil {
+			return nil, err
+		}
+		query = query.Where("created_at < ? OR (created_at = ? AND id < ?)", anchor.CreatedAt, anchor.CreatedAt, anchor.ID)
+	}
 	if activeOnly {
 		query = query.Where("status IN ?", []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning})
 	}
-	if workbenchKind != "" {
-		taskType := "canvas_" + workbenchKind
-		if r.db.Dialector.Name() == "postgres" {
-			query = query.Where("(workbench_kind = ? AND type = ?) OR (type = ? AND input_json::jsonb -> 'metadata' ->> 'source' = ? AND input_json::jsonb -> 'metadata' ->> 'workbenchKind' = ?)", workbenchKind, taskType, taskType, "workbench", workbenchKind)
-		} else {
-			query = query.Where("(workbench_kind = ? AND type = ?) OR (type = ? AND json_extract(input_json, '$.metadata.source') = ? AND json_extract(input_json, '$.metadata.workbenchKind') = ?)", workbenchKind, taskType, taskType, "workbench", workbenchKind)
-		}
-	}
-	err := query.Order("created_at desc").Limit(limit).Find(&tasks).Error
+	err := query.Order("created_at desc, id desc").Limit(limit).Find(&tasks).Error
 	return tasks, err
 }
 

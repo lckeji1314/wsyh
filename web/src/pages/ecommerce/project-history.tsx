@@ -35,9 +35,11 @@ export function ecommerceHistoryCovers(project: EcommerceProject, tasks: Record<
         const src = output?.storageKey ? resolveResourceVariantUrl(output.storageKey, "thumbnail") : task.previewKind !== "video" ? task.previewUrl || output?.dataUrl : undefined;
         return src ? [src] : [];
     });
-    const references = projectDraft(project).references;
+    const draft = projectDraft(project);
+    const references = draft.references;
     const product = Array.isArray(references) ? references.find((reference) => reference.role === "primary" && reference.resourceId) : undefined;
-    return [...new Set([...generated, ...(product ? [resolveResourceVariantUrl(resourceStorageKey(product.resourceId), "thumbnail")] : [])])];
+    const referenceIds = [product?.resourceId, ...(draft.precision?.references || []).map((reference) => reference.resourceId)].filter((id): id is string => Boolean(id));
+    return [...new Set([...generated, ...referenceIds.map((id) => resolveResourceVariantUrl(resourceStorageKey(id), "thumbnail"))])];
 }
 
 function ProjectCard({

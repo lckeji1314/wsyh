@@ -29,6 +29,7 @@ export function SceneLibraryModal({
     onRetry,
     onClose,
     onChoose,
+    allowFree = true,
 }: {
     open: boolean;
     kind: WorkbenchKind;
@@ -39,6 +40,7 @@ export function SceneLibraryModal({
     onRetry: () => void;
     onClose: () => void;
     onChoose: (tool: WorkbenchTool | null) => void;
+    allowFree?: boolean;
 }) {
     const [query, setQuery] = useState("");
     const [category, setCategory] = useState("all");
@@ -66,7 +68,7 @@ export function SceneLibraryModal({
             <div className="wb-library">
                 <header className="wb-library-head">
                     <div className="wb-library-title">
-                        <h2>选择出品场景</h2>
+                        <h2>{allowFree ? "选择出品场景" : "选择图片工具"}</h2>
                         <p>{kind === "image" ? "选定后自动套用提示词模板，并提示需要上传的商品素材" : "选定后自动套用镜头模板，并提示首帧等素材要求"}</p>
                     </div>
                     <Input className="wb-library-search" aria-label="搜索场景" prefix={<Search className="size-4" />} allowClear value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索场景，如 白底、模特、开箱" />
@@ -120,7 +122,7 @@ export function SceneLibraryModal({
                             </div>
                         ) : (
                             <div className="wb-library-grid">
-                                {category === "all" && !query.trim() && !facet ? (
+                                {allowFree && category === "all" && !query.trim() && !facet ? (
                                     <button type="button" className={cn("wb-scene-card", !selectedId && "is-selected")} aria-pressed={!selectedId} onClick={() => onChoose(null)}>
                                         <SceneGlyph tool={null} kind={kind} />
                                         <span className="wb-scene-card-copy">

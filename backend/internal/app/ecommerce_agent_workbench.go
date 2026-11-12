@@ -492,6 +492,9 @@ func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]
 		return prompt, nil
 	}
 	stage := stringValue(metadata["stage"])
+	if stage == ecommercePrecisionStage {
+		return s.prepareEcommercePrecisionTask(userID, input, metadata)
+	}
 	// The workbench sends directions as a one-line request and reads back
 	// {recommendationId, directions}; only this adapter writes that contract.
 	// The task runs on its own routed model and charge, so AI_MODE (the
@@ -684,6 +687,9 @@ func (s *Service) prepareEcommerceWorkbenchTask(userID string, input map[string]
 }
 
 func (s *Service) validateEcommerceWorkbenchResult(userID string, input canvasGenerationInput, result map[string]any) error {
+	if stringValue(input.Metadata["ecommerceAgentAdapter"]) == ecommercePrecisionAdapter {
+		return validateEcommercePrecisionResult(input, result)
+	}
 	if stringValue(input.Metadata["ecommerceAgentAdapter"]) != "workbench-v1" {
 		return nil
 	}

@@ -3,6 +3,11 @@ import { mock } from "bun:test";
 import { Window } from "happy-dom";
 import type { AiConfig } from "../../src/stores/use-config-store";
 import type { ModelQuoteRequest } from "../../src/services/api/logical-models";
+import type { GenerationTask } from "../../src/services/api/task-center";
+import type { WorkbenchTool } from "../../src/services/api/workbench";
+import type { PrecisionImagePlan, PrecisionJob } from "../../src/services/ecommerce-precision";
+import type { EcommercePrecisionDraft } from "../../src/services/api/ecommerce";
+import type { GalleryBatch } from "../../src/pages/workbench/workbench-gallery";
 const dom = new Window({ url: "http://localhost/" });
 for (const [key, value] of Object.entries({
     window: dom,
@@ -18,28 +23,47 @@ for (const [key, value] of Object.entries({
     IS_REACT_ACT_ENVIRONMENT: true,
 }))
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-const storage = { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} };
+const storedValues = new Map<string, string>();
+const storage = {
+    getItem: async (key: string) => storedValues.get(key) || null,
+    setItem: async (key: string, value: string) => {
+        storedValues.set(key, value);
+    },
+    removeItem: async (key: string) => {
+        storedValues.delete(key);
+    },
+};
 mock.module("@/lib/localforage-storage", () => ({ localForageStorage: storage, localForageStorageForScope: () => storage, removeScopedStorageByPrefix: async () => {} }));
 const { act, useState } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, useLocation } = await import("react-router");
+const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
 const antd = await import("antd");
 const errors: string[] = [];
-const app = { message: { error: (v: string) => errors.push(v), warning: (v: string) => errors.push(v), success() {} }, modal: {} };
+const app = { message: { error: (v: string) => errors.push(v), warning: (v: string) => errors.push(v), info: (v: string) => errors.push(v), success() {} }, modal: {} };
 mock.module("antd", () => ({ ...antd, App: { useApp: () => app } }));
 const stores = await import("../../src/stores/use-config-store");
 let config: AiConfig;
 mock.module("@/stores/use-config-store", () => ({ ...stores, useEffectiveConfig: () => config }));
 const api = await import("../../src/services/api/workbench");
 const requests: Parameters<typeof api.createWorkbenchTask>[0][] = [];
+let precisionTransport = false;
+let catalog: WorkbenchTool[] = [];
+const taskReceipt = (id: string, type = "image", prompt = ""): GenerationTask => ({ id, type, status: "queued", prompt, attempts: 0, createdAt: "2026-11-12T00:00:00Z", updatedAt: "2026-11-12T00:00:00Z" });
 const resourceResolutions = new Map<string, (url: string) => void>();
+const listRequests: Array<Parameters<typeof api.listWorkbenchTasks>[4]> = [];
+let listPage: (options: Parameters<typeof api.listWorkbenchTasks>[4]) => GenerationTask[] = () => [];
 mock.module("@/services/api/workbench", () => ({
     ...api,
-    listWorkbenchTools: async () => ({ tools: [] }),
-    listWorkbenchTasks: async () => [],
-    resolveWorkbenchResourceURL: (resourceId: string) => new Promise<string>((resolve) => resourceResolutions.set(resourceId, resolve)),
+    listWorkbenchTools: async () => ({ tools: catalog }),
+    listWorkbenchTasks: async (_kind: string, _limit: number, _active: boolean, _signal: AbortSignal, options: Parameters<typeof api.listWorkbenchTasks>[4]) => {
+        listRequests.push(options);
+        return listPage(options);
+    },
+    resolveWorkbenchResourceURL: (resourceId: string) => (precisionTransport ? Promise.resolve(`/resources/${resourceId}`) : new Promise<string>((resolve) => resourceResolutions.set(resourceId, resolve))),
     createWorkbenchTask: async (input: Parameters<typeof api.createWorkbenchTask>[0]) => {
         requests.push(input);
+        if (precisionTransport) return taskReceipt(`precision-image-${requests.length}`, "image", input.prompt);
         throw new Error("transport boundary reached");
     },
 }));
@@ -47,10 +71,64 @@ const resources = await import("../../src/services/api/resources");
 let finishUpload: undefined | ((resource: { id: string }) => void);
 mock.module("@/services/api/resources", () => ({
     ...resources,
-    uploadResourceFile: () =>
-        new Promise<{ id: string }>((resolve) => {
-            finishUpload = resolve;
-        }),
+    uploadResourceFile: (file: File) =>
+        precisionTransport
+            ? Promise.resolve({ id: file.name.replace(/\.png$/, "") })
+            : new Promise<{ id: string }>((resolve) => {
+                  finishUpload = resolve;
+              }),
+}));
+const generationApi = await import("../../src/services/api/generation-task");
+const planningPreparations: Parameters<typeof generationApi.prepareBackendGenerationTask>[0][] = [];
+mock.module("@/services/api/generation-task", () => ({
+    ...generationApi,
+    prepareBackendGenerationTask: async (input: Parameters<typeof generationApi.prepareBackendGenerationTask>[0]) => {
+        planningPreparations.push(input);
+        return { projectId: input.projectId, type: input.mode, prompt: input.prompt, input: { metadata: input.metadata } };
+    },
+}));
+const taskApi = await import("../../src/services/api/task-center");
+const planningRequests: Parameters<typeof taskApi.createGenerationTask>[0][] = [];
+const queriedReceipts: string[] = [];
+let galleryProps: { batches: GalleryBatch[]; hasMore?: boolean; onLoadMore?: () => void; onExport?: () => void };
+mock.module("../../src/pages/workbench/workbench-gallery", () => ({
+    WorkbenchGallery: (props: typeof galleryProps) => {
+        galleryProps = props;
+        return null;
+    },
+}));
+let exported: readonly { resourceId?: string }[] = [];
+mock.module("@/pages/ecommerce/export", () => ({
+    startEcommerceDownload: (items: typeof exported) => {
+        exported = items;
+        return true;
+    },
+    exportEcommerceOutputs: async () => {
+        throw new Error("unexpected fallback export");
+    },
+}));
+let chooseModel: (value: string) => void;
+mock.module("@/components/model-picker", () => ({
+    ModelPicker: (props: { onChange: typeof chooseModel }) => {
+        chooseModel = props.onChange;
+        return null;
+    },
+}));
+const plannedImages: PrecisionImagePlan[] = [
+    { index: 1, intent: "首屏卖点", prompt: "保留商品正面标签，干净的晨光场景", composition: "商品置于画面右下，左上留白", copy: "每一天，都清新", references: [{ resourceId: "product-front", kind: "image", role: "reference" }] },
+    { index: 2, intent: "材质细节", prompt: "放大商品材质细节，侧光呈现真实纹理", composition: "中心微距构图，边缘渐隐", copy: "细节，经得起放大", references: [{ resourceId: "product-detail", kind: "image", role: "reference" }] },
+];
+mock.module("@/services/api/task-center", () => ({
+    ...taskApi,
+    createGenerationTask: async (input: Parameters<typeof taskApi.createGenerationTask>[0]) => {
+        planningRequests.push(input);
+        return taskReceipt("precision-planning", "text", input.prompt);
+    },
+    waitForGenerationTask: async () => ({ ...taskReceipt("precision-planning", "text"), status: "succeeded", resultJson: JSON.stringify({ text: JSON.stringify({ images: plannedImages }) }) }),
+    queryGenerationTask: async (id: string) => {
+        queriedReceipts.push(id);
+        return taskReceipt(id);
+    },
 }));
 const quoteApi = await import("../../src/services/api/logical-models");
 const quotes: ModelQuoteRequest[] = [];
@@ -280,7 +358,248 @@ try {
         await act(async () => root.unmount());
         host.remove();
     }
+    precisionTransport = true;
+    const imageCapability = defaultModelCapabilityConfig("openai-image");
+    imageCapability.image!.references.maxImages = 4;
+    imageCapability.image!.maxOutputs = 4;
+    const textCapability = defaultModelCapabilityConfig("openai");
+    textCapability.text!.references.maxImages = 4;
+    config = {
+        ...stores.defaultConfig,
+        model: "test::image",
+        imageModel: "test::image",
+        channels: [
+            stores.createModelChannel({
+                id: "test",
+                scope: "system",
+                baseUrl: "/api",
+                apiKey: "fixture-only",
+                models: ["image", "planner"],
+                modelCosts: [
+                    { model: "image", capability: "image", protocol: "openai-image", capabilityConfig: imageCapability, billingMode: "fixed_request", unitPriceMicrocredits: 0 },
+                    { model: "planner", capability: "text", protocol: "openai", capabilityConfig: textCapability, billingMode: "fixed_request", unitPriceMicrocredits: 0 },
+                ],
+            }),
+        ],
+    };
+    catalog = [{ id: "product-tool", kind: "image", categoryId: "product", name: "商品海报", subtitle: "", description: "", sortOrder: 0, enabled: true, recommended: true, supportedModes: ["image"], presets: [], skillRefs: [] }];
+    useCreationPreferencesStore.setState({ hydrated: true, preferences: { image: { ratio: "1:1", count: "2" } } });
+    const { getActiveUserScope } = await import("../../src/lib/user-scope");
+    const { savePrecisionJob, readPrecisionJob } = await import("../../src/services/ecommerce-precision");
+    const scope = getActiveUserScope();
+    const precisionHost = document.createElement("div");
+    document.body.append(precisionHost);
+    let precisionRoot = createRoot(precisionHost);
+    const precisionClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    let projectId: string | undefined;
+    let initialDraft: EcommercePrecisionDraft | undefined;
+    let currentDraft: EcommercePrecisionDraft | undefined;
+    let submittedDraft: EcommercePrecisionDraft | undefined;
+    const renderPrecision = async () => {
+        await act(async () =>
+            precisionRoot.render(
+                <QueryClientProvider client={precisionClient}>
+                    <MemoryRouter>
+                        <WorkbenchPage
+                            kind="image"
+                            precision={{
+                                scope,
+                                projectId,
+                                draft: initialDraft,
+                                planningModel: "test::planner",
+                                problem: "",
+                                onDraftChange: (draft) => {
+                                    currentDraft = draft;
+                                },
+                                ensureProject: async (draft) => {
+                                    submittedDraft = draft;
+                                    return "product-project";
+                                },
+                            }}
+                        />
+                    </MemoryRouter>
+                </QueryClientProvider>,
+            ),
+        );
+    };
+    const continueSaved = async () => {
+        const button = Array.from(precisionHost.querySelectorAll("button")).find((item) => item.textContent === "继续处理");
+        assert.ok(button, "恢复记录应提供继续处理入口");
+        await act(async () => button.click());
+    };
+    try {
+        errors.length = 0;
+        listRequests.length = 0;
+        await renderPrecision();
+        assert.equal(listRequests.length, 0, "未保存项目不得读取账号级作品");
+        await act(async () => setPrompt!("为同一商品生成两张有不同卖点的海报"));
+        const input = precisionHost.querySelector<HTMLInputElement>('input[type="file"]');
+        assert.ok(input);
+        Object.defineProperty(input, "files", { configurable: true, value: [new File(["front"], "product-front.png", { type: "image/png" }), new File(["detail"], "product-detail.png", { type: "image/png" })] });
+        await act(async () => input.dispatchEvent(new dom.Event("change", { bubbles: true })));
+        assert.equal(precisionHost.querySelectorAll(".wb-ref").length, 2);
+        await act(async () => submit!());
+        assert.equal(planningRequests.length, 1, errors.join(";") || precisionHost.textContent || "应只提交一个规划任务");
+        assert.equal(submittedDraft?.prompt, "为同一商品生成两张有不同卖点的海报");
+        assert.equal(submittedDraft?.references.length, 2, "提交时先保存当前工具素材与描述");
+        assert.ok(listRequests.every((options) => options?.projectId === "product-project"));
+        assert.equal(planningPreparations[0].mode, "text");
+        assert.equal(planningPreparations[0].config.model, "test::planner");
+        assert.deepEqual(
+            planningPreparations[0].referenceImages?.map((ref) => ref.storageKey),
+            [resources.resourceStorageKey("product-front"), resources.resourceStorageKey("product-detail")],
+        );
+        assert.equal(requests.length, 2, "两张图应拆为两个任务，而不是相同提示词多张生成");
+        assert.deepEqual(
+            requests.map((request) => request.parameters?.count),
+            [1, 1],
+        );
+        assert.deepEqual(
+            requests.map((request) => request.references?.map((ref) => ref.resourceId)),
+            [["product-front"], ["product-detail"]],
+        );
+        for (const [index, request] of requests.entries()) {
+            assert.ok(request.prompt.includes(plannedImages[index].prompt));
+            assert.ok(request.prompt.includes(plannedImages[index].composition));
+            assert.ok(request.prompt.includes(plannedImages[index].copy));
+            assert.equal(request.ecommerceProjectId, "product-project");
+            assert.equal(request.toolId, "product-tool");
+            assert.equal(request.batch?.index, index);
+            assert.equal(request.batch?.count, 2);
+        }
+        assert.notEqual(requests[0].prompt, requests[1].prompt);
+        assert.equal(requests[0].batch?.id, requests[1].batch?.id);
+        assert.equal(await readPrecisionJob(scope, "product-project"), null, "全部提交成功后应移除恢复记录");
+        assert.deepEqual(errors, []);
+
+        await act(async () => precisionRoot.unmount());
+        const saved: PrecisionJob = {
+            id: "resume-batch",
+            projectId: "product-project",
+            createdAt: "2026-11-12T00:00:00Z",
+            input: { toolId: "product-tool", prompt: "恢复海报", count: 2, parameters: { size: "1024x1024" }, references: plannedImages.flatMap((image) => image.references), skillRefs: [] },
+            modelSelection: "test::image",
+            toolName: "商品海报",
+            target: { route: "workbench", model: "image", channelId: "test" },
+            generationOptions: { size: "1024x1024", quality: "auto", imageResolution: "auto", imageParameters: "{}", transparentBackground: "false", systemPrompt: "" },
+            planningTaskId: "precision-planning",
+            images: plannedImages,
+            receipts: { 0: "already-created" },
+            submittingIndex: 0,
+        };
+        projectId = "product-project";
+        await savePrecisionJob(scope, projectId, saved);
+        await savePrecisionJob(scope, "other-project", { ...saved, projectId: "other-project" });
+        requests.length = 0;
+        precisionRoot = createRoot(precisionHost);
+        await renderPrecision();
+        await continueSaved();
+        assert.equal(planningRequests.length, 1, "恢复已完成规划不得再次分析");
+        assert.ok(queriedReceipts.includes("already-created"), "恢复时应验证已知回执");
+        assert.equal(requests.length, 1, "已有回执的第1张不得重复提交");
+        assert.equal(requests[0].batch?.index, 1);
+        assert.ok(requests[0].prompt.includes(plannedImages[1].prompt));
+        assert.deepEqual(
+            requests[0].references?.map((ref) => ref.resourceId),
+            ["product-detail"],
+        );
+        assert.equal(await readPrecisionJob(scope, projectId), null);
+        assert.equal((await readPrecisionJob(scope, "other-project"))?.id, saved.id, "完成当前项目不会清除其他项目进度");
+
+        await act(async () => precisionRoot.unmount());
+        await savePrecisionJob(scope, projectId, { ...saved, receipts: {}, submittingIndex: 1 });
+        requests.length = 0;
+        precisionRoot = createRoot(precisionHost);
+        await renderPrecision();
+        await continueSaved();
+        assert.equal(requests.length, 0, "提交回执不确定时不能重复下单");
+        assert.ok(precisionHost.textContent?.includes("提交回执未确认"));
+        assert.equal((await readPrecisionJob(scope, projectId))?.submittingIndex, 1);
+        assert.equal(planningRequests.length, 1);
+
+        await act(async () => precisionRoot.unmount());
+        await savePrecisionJob(scope, projectId, { ...saved, submittingIndex: 1 });
+        const laterReceipt = { ...taskReceipt("recovered-receipt"), clientContext: { batchId: saved.id, batchIndex: 1, batchCount: 2 } };
+        listPage = (options) => (options?.before ? [laterReceipt] : Array.from({ length: 100 }, (_, index) => taskReceipt(`newer-${index}`)));
+        precisionRoot = createRoot(precisionHost);
+        await renderPrecision();
+        await continueSaved();
+        assert.equal(requests.length, 0, "第二页发现已提交的回执时不得重复创建图片");
+        assert.equal(await readPrecisionJob(scope, projectId), null);
+
+        await act(async () => precisionRoot.unmount());
+        await savePrecisionJob(scope, projectId, null);
+        projectId = "draft-project";
+        catalog[0].presets = [{ id: "draft-preset", name: "默认海报", promptTemplate: "默认模板", defaultParameters: { count: 1, size: "1024x1024" } }];
+        initialDraft = {
+            toolId: "product-tool",
+            presetId: "draft-preset",
+            prompt: "第一张主视觉，第二张材质细节",
+            count: 3,
+            parameters: { size: "1024x1536" },
+            references: saved.input.references,
+            skillRefs: [],
+            modelSelection: "test::image",
+            generationOptions: { ...saved.generationOptions, size: "1024x1536", imageParameters: '{"seed":17}' },
+        };
+        const globalBefore = stores.useConfigStore.getState().config;
+        const preferencesBefore = useCreationPreferencesStore.getState().preferences;
+        const historical = Array.from({ length: 101 }, (_, index) => ({
+            ...taskReceipt(`history-${index}`),
+            status: "succeeded" as const,
+            previewUrl: `/api/resources/asset-${index}/file`,
+            resultJson: JSON.stringify({ images: [{ url: `/api/resources/asset-${index}/file`, resourceId: `asset-${index}` }] }),
+        }));
+        listPage = (options) => (options?.projectId === "draft-project" ? (options.before ? historical.slice(100) : historical.slice(0, 100)) : []);
+        listRequests.length = 0;
+        precisionRoot = createRoot(precisionHost);
+        await renderPrecision();
+        assert.equal(currentDraft?.prompt, initialDraft.prompt);
+        assert.equal(currentDraft?.count, 3, "恢复草稿不能被预设默认张数覆盖");
+        assert.equal(currentDraft?.generationOptions.size, "1024x1536");
+        assert.deepEqual(currentDraft?.skillRefs, [], "明确清空 Skills 必须保留");
+        assert.equal(currentDraft?.generationOptions.imageParameters, '{"seed":17}');
+        assert.equal(precisionHost.querySelectorAll(".wb-ref").length, 2);
+        assert.equal(galleryProps.hasMore, true);
+        await act(async () => chooseModel("missing::retired-model"));
+        assert.equal(currentDraft?.modelSelection, "missing::retired-model", "不可用模型保留显式选择，不能悄悄替换");
+        assert.deepEqual(stores.useConfigStore.getState().config, globalBefore, "工具模型选择不写全局配置");
+        assert.deepEqual(useCreationPreferencesStore.getState().preferences, preferencesBefore);
+        await act(async () => chooseModel("test::image"));
+        await act(async () => galleryProps.onExport?.());
+        assert.equal(exported.length, 101, "导出必须包含尚未载入画面的历史作品");
+        assert.ok(listRequests.some((options) => options?.before === "history-99"));
+        await act(async () => galleryProps.onLoadMore?.());
+        assert.equal(galleryProps.hasMore, false);
+        assert.equal(galleryProps.batches.flatMap((batch) => batch.tasks).length, 101);
+        assert.ok(listRequests.every((options) => options?.projectId === "draft-project"));
+        await act(async () => precisionRoot.unmount());
+        initialDraft = {
+            ...initialDraft,
+            toolId: undefined,
+            presetId: undefined,
+            prompt: "保留我自己的描述",
+            references: [
+                { resourceId: "product-front", kind: "image", slotKey: "正面" },
+                { resourceId: "product-front", kind: "image", slotKey: "细节" },
+            ],
+        };
+        precisionRoot = createRoot(precisionHost);
+        await renderPrecision();
+        assert.equal(currentDraft?.toolId, "product-tool", "空工具草稿应接入推荐工具");
+        assert.equal(currentDraft?.prompt, "保留我自己的描述");
+        assert.equal(currentDraft?.count, 3);
+        const removeFirst = precisionHost.querySelector<HTMLButtonElement>(".wb-ref-remove");
+        assert.ok(removeFirst);
+        await act(async () => removeFirst.click());
+        assert.equal(currentDraft?.references.length, 1, "同一素材出现在不同槽位时移除一项不能同时移除其他项");
+    } finally {
+        await act(async () => precisionRoot.unmount());
+        precisionClient.clear();
+        precisionHost.remove();
+    }
     console.log("workbench video submission: passed");
+    console.log("workbench precision submission and recovery: passed");
 } finally {
     dom.happyDOM.abort();
 }

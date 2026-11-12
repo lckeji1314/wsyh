@@ -54,6 +54,8 @@ mock.module("../../src/components/canvas/canvas-viewport", () => ({
     CanvasViewport: ({ children, onCanvasMouseDown }: { children: React.ReactNode; onCanvasMouseDown?: React.PointerEventHandler<HTMLDivElement> }) => React.createElement("div", { "data-canvas-viewport": "", onPointerDown: onCanvasMouseDown }, children),
 }));
 const { createRoot } = await import("react-dom/client");
+const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 const { MemoryRouter, Routes, Route, useNavigate, useLocation } = await import("react-router");
 const { App, message, modal, notification } = await import("antd");
 const { emptyEcommerceDraft } = await import("../../src/services/api/ecommerce");
@@ -140,10 +142,12 @@ function Harness() {
     const location = useLocation();
     route = `${location.pathname}${location.search}`;
     return (
-        <Routes>
-            <Route path="/ecommerce" element={<EcommercePage />} />
-            <Route path="/other" element={<div>其他页面</div>} />
-        </Routes>
+        <QueryClientProvider client={queryClient}>
+            <Routes>
+                <Route path="/ecommerce" element={<EcommercePage />} />
+                <Route path="/other" element={<div>其他页面</div>} />
+            </Routes>
+        </QueryClientProvider>
     );
 }
 async function render(path = "/ecommerce?mode=quick") {
@@ -168,7 +172,7 @@ async function refresh() {
     });
 }
 async function press(text: string) {
-    const button = Array.from(host.querySelectorAll("button")).find((entry) => entry.textContent?.trim() === text);
+    const button = Array.from(host.querySelectorAll("button")).find((entry) => entry.getAttribute("aria-label") === text || entry.textContent?.trim() === text);
     expect(button).toBeDefined();
     await act(async () => {
         button!.click();
@@ -443,6 +447,7 @@ afterEach(async () => {
     await sessions.clearEcommerceWorkspace(scope);
     for (const account of additionalScopes) await sessions.clearEcommerceWorkspace(account);
     localForageValues.clear();
+    queryClient.clear();
     mock.restore();
 });
 afterAll(() => {
@@ -458,6 +463,25 @@ afterAll(() => {
 });
 
 describe("真实电商页面生命周期", () => {
+    test("创作方式切换恢复选中项焦点，连续方向键切换保留两侧输入", async () => {
+        spyOn(workbenchApi, "listWorkbenchTools").mockResolvedValue({ tools: [] });
+        spyOn(workbenchApi, "listWorkbenchTasks").mockResolvedValue([]);
+        await sessions.writeEcommerceWorkspace(scope, { sessionId: crypto.randomUUID(), draft, plan: null, project: null, creationMode: "ai", autoGenerate: false });
+        await render();
+        await press("工具创作");
+        expect(document.activeElement?.textContent).toBe("工具创作");
+        await act(async () => {
+            document.activeElement?.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+        });
+        expect(document.activeElement?.textContent).toBe("方案创作");
+        expect(host.querySelector<HTMLTextAreaElement>('[aria-label="电商创作输入"]')?.value).toBe(draft.instruction);
+        await act(async () => {
+            document.activeElement?.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+        });
+        expect(document.activeElement?.textContent).toBe("工具创作");
+        expect(paidSubmissions).toHaveLength(0);
+    });
+
     test("发送后从对话反复拖图复用原资源，连续导入不清空对话且刷新保留已发送快照", async () => {
         const observer = Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver");
         Object.defineProperty(globalThis, "IntersectionObserver", { value: undefined, configurable: true });
@@ -531,7 +555,7 @@ describe("真实电商页面生命周期", () => {
             expect(errors.filter((error) => !error.startsWith("已添加"))).toEqual([]);
             await act(async () => {
                 Array.from(host.querySelectorAll<HTMLButtonElement>("button"))
-                    .find((button) => button.textContent?.trim() === "保存草稿")!
+                    .find((button) => button.getAttribute("aria-label") === "保存草稿")!
                     .click();
             });
             expect(paidSubmissions).toHaveLength(1);
@@ -767,7 +791,7 @@ describe("真实电商页面生命周期", () => {
         const exporting = spyOn(exportApi, "downloadEcommerceImage")
             .mockResolvedValue({ blob: new Blob(["image-test"], { type: "image/png" }), fileName: "耳机.png" })
             .mockRejectedValueOnce(new Error("下载连接暂时中断"));
-        const exportButton = () => host.querySelector<HTMLButtonElement>('[aria-label^="导出图片"]')!;
+        const exportButton = () => host.querySelector<HTMLButtonElement>('[aria-label^="导出作品"]')!;
         await act(async () => exportButton().click());
         expect(host.querySelector('[role="alert"]')?.textContent).toContain("下载连接暂时中断");
         await act(async () => exportButton().click());
@@ -1177,7 +1201,7 @@ describe("真实电商页面生命周期", () => {
             mainSecondary.click();
         });
         expect(mainSecondary.getAttribute("aria-pressed")).toBe("true");
-        expect(host.querySelector(".ecs-project-line")?.textContent).toContain("主副图");
+        expect(host.querySelector(".ecs-project-line")).toBeNull();
         expect(sessions.peekEcommerceWorkspace(scope)?.draft).toMatchObject({ imageType: "set", count: 2, typeOptions: { distribution: "主图 1 张、副图 1 张" } });
         await act(async () => {
             host.querySelector<HTMLButtonElement>('[aria-label="增加一张"]')!.click();
@@ -1577,7 +1601,7 @@ describe("真实电商页面生命周期", () => {
         projects.set(original.id, original);
         await render(`/ecommerce?project=${original.id}`);
         await uploadModeFile();
-        const save = Array.from(host.querySelectorAll("button")).find((entry) => entry.textContent?.trim() === "保存草稿")!;
+        const save = host.querySelector<HTMLButtonElement>('[aria-label="保存草稿"]')!;
         expect(save.disabled).toBe(true);
         await act(async () => {
             save.click();

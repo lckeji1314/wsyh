@@ -48,18 +48,26 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	if err := s.requireTaskGenerationFeatures(userID, req.ProjectID, taskType, req.Operation, req.workbenchKind, normalizedInput); err != nil {
 		return nil, err
 	}
+	if metadata, ok := normalizedInput["metadata"].(map[string]any); ok && stringValue(metadata["source"]) == "ecommerce-agent" && stringValue(metadata["stage"]) == ecommercePrecisionStage {
+		if taskType != "canvas_text" || stringValue(normalizedInput["mode"]) != "text" {
+			return nil, BadAuthRequest("精准创作策划必须使用文本任务")
+		}
+	}
 	prompt, err = s.prepareEcommerceWorkbenchTask(userID, normalizedInput, prompt)
 	if err != nil {
 		return nil, err
 	}
 	if metadata, ok := normalizedInput["metadata"].(map[string]any); ok && stringValue(metadata["source"]) == "ecommerce-agent" {
 		stage := stringValue(metadata["stage"])
-		if stage == "planning" || stage == "creative-directions" || stage == "product-understanding" {
+		if stage == "planning" || stage == ecommercePrecisionStage || stage == "creative-directions" || stage == "product-understanding" {
 			setting, settingErr := s.EcommerceAgentSetting()
 			if settingErr != nil {
 				return nil, settingErr
 			}
-			if stage == "planning" {
+			if stage == "planning" || stage == ecommercePrecisionStage {
+				if stage == ecommercePrecisionStage && setting.planningRef().LogicalModelID == "" && setting.planningRef().ChannelModelID == "" {
+					return nil, InvalidModelSelection("请先在后台配置支持图片输入的电商策划模型")
+				}
 				if !ecommerceTaskUsesModel(setting.planningRef(), req.LogicalModelID, normalizedInput) {
 					return nil, InvalidModelSelection("电商 Agent 策划模型已由管理员更新，请刷新页面后重试")
 				}
@@ -68,7 +76,7 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 			}
 			// 工作台走通用任务队列，阶段思考意图同模型一样由后台配置决定，不能信任客户端覆盖。
 			thinking := setting.VisionThinkingLevel
-			if stage == "planning" {
+			if stage == "planning" || stage == ecommercePrecisionStage {
 				thinking = setting.ThinkingLevel
 			}
 			options, _ := normalizedInput["textOptions"].(map[string]any)
@@ -102,12 +110,15 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 			toolMode = "image"
 		}
 	}
-	if _, err := s.ResolveToolMentionTokens(userID, toolMode, prompt); err != nil {
-		return nil, err
-	}
-	if inputPrompt, ok := normalizedInput["prompt"].(string); ok && inputPrompt != prompt {
-		if _, err := s.ResolveToolMentionTokens(userID, toolMode, inputPrompt); err != nil {
+	metadata, _ := normalizedInput["metadata"].(map[string]any)
+	if stringValue(metadata["ecommerceAgentAdapter"]) != ecommercePrecisionAdapter {
+		if _, err := s.ResolveToolMentionTokens(userID, toolMode, prompt); err != nil {
 			return nil, err
+		}
+		if inputPrompt, ok := normalizedInput["prompt"].(string); ok && inputPrompt != prompt {
+			if _, err := s.ResolveToolMentionTokens(userID, toolMode, inputPrompt); err != nil {
+				return nil, err
+			}
 		}
 	}
 
@@ -133,6 +144,9 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		if err != nil {
 			return nil, err
 		}
+	}
+	if err := s.validateEcommercePrecisionModel(normalizedInput); err != nil {
+		return nil, err
 	}
 
 	if strings.HasPrefix(taskType, "video_") && !hasExecutableProviderVideoConfig(normalizedInput) {

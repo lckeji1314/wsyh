@@ -1,10 +1,10 @@
-import { Button, Dropdown, Input } from "antd";
-import { ArrowUpRight, CircleAlert, Clapperboard, Copy, Download, Ellipsis, ImageOff, ImagePlus, LoaderCircle, Maximize2, Play, RefreshCw, RotateCcw, Search, SquarePen, X } from "lucide-react";
+import { Button, Dropdown } from "antd";
+import { ArrowUpRight, CircleAlert, Clapperboard, Copy, Download, Ellipsis, ImageOff, ImagePlus, LoaderCircle, Maximize2, Play, RotateCcw, SquarePen, X } from "lucide-react";
 import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { WorkspaceNoResultsState, WorkspaceState } from "@/components/layout/workspace-state";
-import { SegmentedControl } from "@/components/ui/base/segmented-control/segmented-control";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
+import { ArtworkGalleryShell } from "@/components/ui/product/artwork-gallery-shell";
 import { RelativeTime } from "@/components/ui/product/relative-time";
 import { cn } from "@/lib/utils";
 import type { GenerationTask } from "@/services/api/task-center";
@@ -241,7 +241,7 @@ function FailedTile({ task, actions, busy }: { task: GenerationTask; actions: Ga
 const BatchCard = memo(function BatchCard({ batch, kind, actions, busyTaskIds }: { batch: GalleryBatch; kind: WorkbenchKind; actions: GalleryActions; busyTaskIds: ReadonlySet<string> }) {
     const ref = useOnceVisible<HTMLElement>(() => actions.visible(batch.key));
     const { counts } = batch;
-    const style = { "--wb-tile-ratio": batch.ratio ? String(batch.ratio) : "1", "--wb-tile-min": `${tileMinWidth(batch.ratio)}px` } as CSSProperties;
+    const style = { "--wb-tile-ratio": batch.ratio ? String(batch.ratio) : "1", "--artwork-tile-min": `${tileMinWidth(batch.ratio)}px` } as CSSProperties;
     const unit = kind === "image" ? "张" : "条";
     const status =
         batch.submitting && counts.done + counts.failed === 0 && !batch.tasks.length
@@ -258,7 +258,7 @@ const BatchCard = memo(function BatchCard({ batch, kind, actions, busyTaskIds }:
         ...(batch.localOnly && !batch.submitting ? [{ key: "dismiss", label: "移除这组记录" }] : []),
     ];
     return (
-        <article ref={ref} className="wb-batch" aria-label={batch.prompt.slice(0, 60) || "生成批次"}>
+        <article ref={ref} className="artwork-gallery-batch wb-batch" aria-label={batch.prompt.slice(0, 60) || "生成批次"}>
             <header className="wb-batch-head">
                 <div className="wb-batch-meta">
                     <RelativeTime value={batch.createdAt} />
@@ -328,7 +328,7 @@ const BatchCard = memo(function BatchCard({ batch, kind, actions, busyTaskIds }:
                     </Button>
                 </div>
             ) : null}
-            <div className="wb-tiles" style={style}>
+            <div className="artwork-gallery-grid wb-tiles" style={style}>
                 {batch.tiles.map((tile) =>
                     tile.type === "output" ? (
                         <OutputTile key={tile.key} batch={batch} tile={tile} kind={kind} actions={actions} />
@@ -370,6 +370,13 @@ export function WorkbenchGallery({
     onRefresh,
     onOpenLibrary,
     onChooseTool,
+    onExport,
+    exportCount,
+    exportCountUnknown,
+    exportBusy,
+    onLoadMore,
+    hasMore = false,
+    loadingMore = false,
 }: {
     kind: WorkbenchKind;
     batches: GalleryBatch[];
@@ -385,115 +392,109 @@ export function WorkbenchGallery({
     onRefresh: () => void;
     onOpenLibrary: () => void;
     onChooseTool: (tool: WorkbenchTool) => void;
+    onExport?: () => void;
+    exportCount?: number;
+    exportCountUnknown?: boolean;
+    exportBusy?: boolean;
+    onLoadMore?: () => void;
+    hasMore?: boolean;
+    loadingMore?: boolean;
 }) {
     const visible = batches.filter((batch) => galleryBatchMatches(batch, filter, query));
-    // 筛选计数按批次统计，与筛选结果一致；生成中的作品数单独按张 / 条显示。
     const totals = batches.reduce(
         (sum, batch) => ({
             outputs: sum.outputs + batch.outputs.length,
             generating: sum.generating + batch.counts.active,
-            activeBatches: sum.activeBatches + (galleryBatchMatches(batch, "active", "") ? 1 : 0),
-            failedBatches: sum.failedBatches + (galleryBatchMatches(batch, "failed", "") ? 1 : 0),
         }),
-        { outputs: 0, generating: 0, activeBatches: 0, failedBatches: 0 },
+        { outputs: 0, generating: 0 },
     );
     const unit = kind === "image" ? "张" : "条";
     return (
-        <section className="wb-gallery" aria-label="作品">
-            <header className="wb-gallery-head">
-                <div className="wb-gallery-title">
-                    <h2>作品</h2>
-                    <span>
-                        {totals.outputs} {unit}
-                        {totals.generating ? ` · ${totals.generating} ${unit}生成中` : ""}
-                    </span>
-                </div>
-                <div className="wb-gallery-tools">
-                    <SegmentedControl<GalleryFilter>
-                        size="sm"
-                        ariaLabel="按状态筛选"
-                        value={filter}
-                        onChange={onFilterChange}
-                        options={[
-                            { value: "all", label: "全部" },
-                            { value: "active", label: totals.activeBatches ? `进行中 ${totals.activeBatches}` : "进行中" },
-                            { value: "done", label: "已完成" },
-                            { value: "failed", label: totals.failedBatches ? `失败 ${totals.failedBatches}` : "失败" },
-                        ]}
-                    />
-                    <Input className="wb-gallery-search" size="small" allowClear prefix={<Search className="size-3.5" />} placeholder="搜索提示词或场景" aria-label="搜索作品" value={query} onChange={(event) => onQueryChange(event.target.value)} />
-                    <Tooltip title="刷新">
-                        <button type="button" className="wb-icon-button" data-icon-only aria-label="刷新作品列表" onClick={onRefresh}>
-                            <RefreshCw />
-                        </button>
-                    </Tooltip>
-                </div>
-            </header>
-            <div className="wb-gallery-scroll">
-                {loading && !batches.length ? (
-                    <div className="wb-gallery-skeleton" aria-busy="true" aria-label="正在加载作品">
-                        {Array.from({ length: 2 }, (_, index) => (
-                            <div key={index} className="wb-batch is-skeleton">
-                                <span className="wb-skeleton-line is-short" />
-                                <span className="wb-skeleton-line" />
-                                <div className="wb-tiles" style={{ "--wb-tile-ratio": "1", "--wb-tile-min": "200px" } as CSSProperties}>
-                                    {Array.from({ length: 4 }, (_, tile) => (
-                                        <div key={tile} className="wb-tile is-active">
-                                            <span className="wb-tile-shimmer" aria-hidden />
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                ) : !batches.length ? (
-                    <div className="wb-empty">
-                        <WorkspaceState
-                            compact
-                            icon="assets"
-                            title={kind === "image" ? "上传商品图，一次生成整套商品图" : "用一张商品图，批量生成商品视频"}
-                            description={kind === "image" ? "选好出品场景，上传商品原图，设置数量后生成。主图、场景图、模特图按批次保存在这里。" : "选好镜头场景，上传商品首帧，一次可并行生成多条。生成的视频按批次保存在这里。"}
-                            action={
-                                <Button type="primary" onClick={onOpenLibrary}>
-                                    选择出品场景
-                                </Button>
-                            }
-                        />
-                        {quickTools.length ? (
-                            <div className="wb-empty-scenes" role="group" aria-label="常用场景">
-                                {quickTools.slice(0, 3).map((tool) => (
-                                    <button key={tool.id} type="button" className="wb-empty-scene" onClick={() => onChooseTool(tool)}>
-                                        <SceneGlyph tool={tool} kind={kind} />
-                                        <span className="wb-empty-scene-copy">
-                                            <strong>{tool.name}</strong>
-                                            <small>{workbenchToolSubtitle(tool)}</small>
-                                        </span>
-                                        <ArrowUpRight />
-                                    </button>
+        <ArtworkGalleryShell
+            className="wb-gallery"
+            scrollClassName="wb-gallery-scroll"
+            outputCount={totals.outputs}
+            generatingCount={totals.generating}
+            unit={unit}
+            filter={filter}
+            onFilterChange={onFilterChange}
+            search={{ value: query, onChange: onQueryChange }}
+            onRefresh={onRefresh}
+            onExport={onExport}
+            exportCount={exportCount}
+            exportCountUnknown={exportCountUnknown}
+            exportBusy={exportBusy}
+        >
+            {loading && !batches.length ? (
+                <div className="artwork-gallery-batches" aria-busy="true" aria-label="正在加载作品">
+                    {Array.from({ length: 2 }, (_, index) => (
+                        <div key={index} className="artwork-gallery-batch wb-batch is-skeleton">
+                            <span className="wb-skeleton-line is-short" />
+                            <span className="wb-skeleton-line" />
+                            <div className="artwork-gallery-grid wb-tiles" style={{ "--wb-tile-ratio": "1" } as CSSProperties}>
+                                {Array.from({ length: 4 }, (_, tile) => (
+                                    <div key={tile} className="wb-tile is-active">
+                                        <span className="wb-tile-shimmer" aria-hidden />
+                                    </div>
                                 ))}
                             </div>
-                        ) : null}
-                    </div>
-                ) : !visible.length ? (
-                    <WorkspaceNoResultsState
+                        </div>
+                    ))}
+                </div>
+            ) : !batches.length ? (
+                <div className="artwork-gallery-empty">
+                    <WorkspaceState
                         compact
-                        query={query}
-                        title={query.trim() ? undefined : "这个筛选下还没有作品"}
-                        description={query.trim() ? undefined : "切换到“全部”查看所有批次。"}
-                        onClear={() => {
-                            onQueryChange("");
-                            onFilterChange("all");
-                        }}
+                        icon="assets"
+                        title={kind === "image" ? "商品作品会保存在这里" : "用一张商品图，批量生成商品视频"}
+                        description={kind === "image" ? "选好图片工具，添加商品图，设置数量后生成。作品会按批次保存在这里。" : "选好镜头场景，上传商品首帧，一次可并行生成多条。生成的视频按批次保存在这里。"}
+                        action={
+                            <Button type="primary" onClick={onOpenLibrary}>
+                                {kind === "image" ? "选择图片工具" : "选择出品场景"}
+                            </Button>
+                        }
                     />
-                ) : (
-                    <div className="wb-batch-list">
-                        {visible.map((batch) => (
-                            <BatchCard key={batch.key} batch={batch} kind={kind} actions={actions} busyTaskIds={busyTaskIds} />
-                        ))}
-                        {historyCapped ? <p className="wb-gallery-end">这里显示最近 100 个任务，更早的记录可在任务中心查看。</p> : null}
-                    </div>
-                )}
-            </div>
-        </section>
+                    {quickTools.length ? (
+                        <div className="wb-empty-scenes" role="group" aria-label="常用场景">
+                            {quickTools.slice(0, 3).map((tool) => (
+                                <button key={tool.id} type="button" className="wb-empty-scene" onClick={() => onChooseTool(tool)}>
+                                    <SceneGlyph tool={tool} kind={kind} />
+                                    <span className="wb-empty-scene-copy">
+                                        <strong>{tool.name}</strong>
+                                        <small>{workbenchToolSubtitle(tool)}</small>
+                                    </span>
+                                    <ArrowUpRight />
+                                </button>
+                            ))}
+                        </div>
+                    ) : null}
+                </div>
+            ) : !visible.length ? (
+                <WorkspaceNoResultsState
+                    compact
+                    query={query}
+                    title={query.trim() ? undefined : "这个筛选下还没有作品"}
+                    description={query.trim() ? undefined : "切换到“全部”查看所有批次。"}
+                    onClear={() => {
+                        onQueryChange("");
+                        onFilterChange("all");
+                    }}
+                />
+            ) : (
+                <div className="artwork-gallery-batches">
+                    {visible.map((batch) => (
+                        <BatchCard key={batch.key} batch={batch} kind={kind} actions={actions} busyTaskIds={busyTaskIds} />
+                    ))}
+                    {historyCapped && !onLoadMore ? <p className="wb-gallery-end">这里显示最近 100 个任务，更早的记录可在任务中心查看。</p> : null}
+                </div>
+            )}
+            {hasMore && onLoadMore ? (
+                <div className="artwork-gallery-more">
+                    <Button size="small" loading={loadingMore} onClick={onLoadMore}>
+                        加载更早的作品
+                    </Button>
+                </div>
+            ) : null}
+        </ArtworkGalleryShell>
     );
 }

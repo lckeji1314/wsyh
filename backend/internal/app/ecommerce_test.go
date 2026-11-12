@@ -2,11 +2,148 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"gorm.io/gorm"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/workbench"
 )
+
+func TestEcommercePrecisionDraftPersistsIndependentlyAndValidatesReferences(t *testing.T) {
+	svc, db, _, _ := ecommerceCreationTestService(t)
+	project, err := svc.CreateEcommerceProject("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	planJSON := `{"productSummary":"Agent 原方案","images":[{"id":"agent-image"}]}`
+	if err := db.Model(project).Update("plan_json", planJSON).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, resource := range []model.Resource{
+		{ID: "draft-owned", UserID: "user", Kind: "image", Status: model.ResourceStatusReady},
+		{ID: "draft-foreign", UserID: "other", Kind: "image", Status: model.ResourceStatusReady},
+		{ID: "draft-pending", UserID: "user", Kind: "image", Status: "pending"},
+	} {
+		if err := db.Create(&resource).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	draft := EcommerceDraft{ImageCreation: "precision", Precision: &EcommercePrecisionDraft{
+		ToolID: "removed-tool", PresetID: "removed-preset", Count: 2, Prompt: "第一张正面，第二张细节", ModelSelection: "removed-model",
+		Parameters: map[string]any{"size": "1:1"}, References: []workbench.TaskReference{{ResourceID: "draft-owned", Kind: "image", SlotKey: "product"}},
+		GenerationOptions: EcommercePrecisionGenerationOptions{Size: "1:1", ImageResolution: "1k", ImageParameters: `{}`},
+	}}
+	saved, err := svc.SaveEcommerceProject("user", project.ID, SaveEcommerceProjectRequest{Revision: project.Revision, Draft: draft})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.PlanJSON != planJSON {
+		t.Fatalf("precision save replaced Agent plan: %s", saved.PlanJSON)
+	}
+	var restored EcommerceDraft
+	if err := json.Unmarshal([]byte(saved.DraftJSON), &restored); err != nil || restored.Precision == nil || restored.Precision.Prompt != draft.Precision.Prompt || restored.Precision.SkillRefs != nil {
+		t.Fatalf("precision draft not restored: %+v, %v", restored, err)
+	}
+	draft.Precision.SkillRefs = []model.SkillSourceRef{}
+	saved, err = svc.SaveEcommerceProject("user", project.ID, SaveEcommerceProjectRequest{Revision: saved.Revision, Draft: draft})
+	if err != nil || !strings.Contains(saved.DraftJSON, `"skillRefs":[]`) {
+		t.Fatalf("empty skill selection lost: %+v, %v", saved, err)
+	}
+	for _, resourceID := range []string{"draft-foreign", "draft-pending", "missing"} {
+		draft.Precision.References[0].ResourceID = resourceID
+		if _, err := svc.SaveEcommerceProject("user", project.ID, SaveEcommerceProjectRequest{Revision: saved.Revision, Draft: draft}); err == nil {
+			t.Fatalf("invalid reference accepted: %s", resourceID)
+		}
+	}
+	draft.Precision.References[0].ResourceID = "draft-owned"
+	draft.Precision.Parameters["apiKey"] = "not-a-real-key"
+	if _, err := svc.SaveEcommerceProject("user", project.ID, SaveEcommerceProjectRequest{Revision: saved.Revision, Draft: draft}); err == nil {
+		t.Fatal("credential parameter accepted")
+	}
+	delete(draft.Precision.Parameters, "apiKey")
+	draft.Precision.GenerationOptions.ImageParameters = `{"headers":{"Authorization":"not-a-real-key"}}`
+	if _, err := svc.SaveEcommerceProject("user", project.ID, SaveEcommerceProjectRequest{Revision: saved.Revision, Draft: draft}); err == nil {
+		t.Fatal("credential image parameters accepted")
+	}
+	draft.Precision.GenerationOptions.ImageParameters = `{}`
+	if _, err := svc.SaveEcommerceProject("other", project.ID, SaveEcommerceProjectRequest{Revision: saved.Revision, Draft: draft}); err == nil {
+		t.Fatal("foreign precision save accepted")
+	}
+	if _, err := svc.SaveEcommerceProject("user", project.ID, SaveEcommerceProjectRequest{Revision: project.Revision, Draft: draft}); err == nil {
+		t.Fatal("stale precision save accepted")
+	}
+}
+
+func TestEcommerceProjectSummariesIncludeWorkbenchWithoutPerProjectQueries(t *testing.T) {
+	svc, db, _, _ := ecommerceCreationTestService(t)
+	projects := make([]*model.EcommerceProject, 3)
+	for i := range projects {
+		var err error
+		projects[i], err = svc.CreateEcommerceProject("user")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC()
+	for i := 0; i < 6; i++ {
+		task := model.Task{ID: fmt.Sprintf("summary-success-%d", i), UserID: "user", ProjectID: projects[0].ID, Type: "canvas_image", WorkbenchKind: "image", Status: model.TaskStatusSucceeded, InputJSON: `{}`, CreatedAt: now.Add(time.Duration(i) * time.Second)}
+		if err := db.Create(&task).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, task := range []model.Task{
+		{ID: "summary-failed", UserID: "user", ProjectID: projects[0].ID, Type: "canvas_image", WorkbenchKind: "image", Status: model.TaskStatusFailed, InputJSON: `{}`},
+		{ID: "summary-running", UserID: "user", ProjectID: projects[1].ID, Type: "canvas_image", WorkbenchKind: "image", Status: model.TaskStatusRunning, InputJSON: `{}`},
+		{ID: "summary-foreign", UserID: "other", ProjectID: projects[2].ID, Type: "canvas_image", WorkbenchKind: "image", Status: model.TaskStatusSucceeded, InputJSON: `{}`},
+		{ID: "summary-video", UserID: "user", ProjectID: projects[2].ID, Type: "canvas_video", WorkbenchKind: "video", Status: model.TaskStatusSucceeded, InputJSON: `{}`},
+	} {
+		if err := db.Create(&task).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Model(projects[0]).Updates(map[string]any{
+		"draft_json": `{"imageCreation":"precision"}`,
+		"plan_json":  `{"images":[{"id":"one","taskId":"summary-success-0"},{"id":"unsubmitted-agent-plan"}]}`,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	queryCount := 0
+	if err := db.Callback().Query().After("gorm:query").Register("count_ecommerce_summary_queries", func(*gorm.DB) { queryCount++ }); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Query().Remove("count_ecommerce_summary_queries") })
+	items, total, err := svc.EcommerceProjectPage("user", 1, 20)
+	if err != nil || total != 3 {
+		t.Fatalf("list summaries: %v, %d", err, total)
+	}
+	if queryCount > 7 {
+		t.Fatalf("summary query count grows per project: %d", queryCount)
+	}
+	byID := map[string]model.EcommerceProject{}
+	for _, item := range items {
+		byID[item.ID] = item
+	}
+	first := byID[projects[0].ID]
+	if first.Status != "partial_success" || len(first.CoverTaskIDs) != 4 || first.CoverTaskIDs[0] != "summary-success-5" {
+		t.Fatalf("wrong workbench summary: %+v", first)
+	}
+	if byID[projects[1].ID].Status != "running" || byID[projects[2].ID].Status != "draft" || len(byID[projects[2].ID].CoverTaskIDs) != 0 {
+		t.Fatalf("wrong scope or status: %+v", byID)
+	}
+	if err := db.Model(&model.Task{}).Where("id = ?", "summary-failed").Update("status", model.TaskStatusSucceeded).Error; err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := svc.EcommerceProject("user", projects[0].ID)
+	if err != nil || loaded.Status != "completed" {
+		t.Fatalf("duplicate Agent/workbench task changed completion: %+v, %v", loaded, err)
+	}
+	if _, err := svc.WorkbenchTasks("other", "image", projects[0].ID, "", false, 50); err == nil {
+		t.Fatal("foreign project workbench list accepted")
+	}
+}
 
 func TestEcommerceSkillPromptUsesInstalledUserSkill(t *testing.T) {
 	svc, _, _, _ := ecommerceCreationTestService(t)

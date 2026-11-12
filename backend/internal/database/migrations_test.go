@@ -26,6 +26,53 @@ func TestCurrentSchemaVersionMatchesMigrationPlan(t *testing.T) {
 	}
 }
 
+func TestWorkbenchSkillSourcesMigrationPreservesToolsAndScopesInstallations(t *testing.T) {
+	db, err := Open(Config{Driver: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	for _, table := range []string{"workbench_tools", "workbench_presets"} {
+		if err := db.Exec("CREATE TABLE " + table + " (id text PRIMARY KEY, name text)").Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Exec("INSERT INTO " + table + " (id, name) VALUES ('existing', '原数据')").Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, migration := range schemaMigrations {
+		if migration.name != "workbench_skill_sources" {
+			continue
+		}
+		for i := 0; i < 2; i++ {
+			if err := migration.apply(db); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, table := range []string{"workbench_tools", "workbench_presets"} {
+		if !db.Migrator().HasColumn(table, "skill_refs_json") {
+			t.Fatalf("missing skill refs: %s", table)
+		}
+		var name string
+		if err := db.Table(table).Select("name").Where("id = ?", "existing").Scan(&name).Error; err != nil || name != "原数据" {
+			t.Fatal(name, err)
+		}
+	}
+	for _, userID := range []string{"one", "two"} {
+		if err := db.Create(&model.UserEcommerceSkill{UserID: userID, SkillID: "same-managed-skill"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Create(&model.UserEcommerceSkill{UserID: "one", SkillID: "same-managed-skill"}).Error; err == nil {
+		t.Fatal("duplicate installation accepted")
+	}
+}
+
 func TestUserInspirationMigrationCreatesOwnerImportIdentity(t *testing.T) {
 	db, err := Open(Config{Driver: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"})
 	if err != nil {

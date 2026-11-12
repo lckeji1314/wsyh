@@ -13,6 +13,77 @@ import (
 )
 
 func RegisterEcommerceRoutes(r *gin.RouterGroup, svc *service.Service) {
+	r.GET("/ecommerce/skills", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		items, err := svc.EcommerceSkills(user.ID)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Header("Cache-Control", "private, no-store")
+		ok(c, gin.H{"skills": items})
+	})
+	r.POST("/ecommerce/skills/:id/add", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		item, err := svc.AddEcommerceSkill(user.ID, c.Param("id"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"skill": item})
+	})
+	for _, admin := range []bool{false, true} {
+		prefix := "/ecommerce/skills/:id"
+		if admin {
+			prefix = "/admin" + prefix
+		}
+		r.GET(prefix+"/files", func(c *gin.Context) {
+			user, err := currentUser(c, svc)
+			if err != nil {
+				failService(c, err)
+				return
+			}
+			var files []service.SkillPackageFileItem
+			if admin {
+				files, err = svc.AdminEcommerceSkillFiles(user, c.Param("id"))
+			} else {
+				files, err = svc.EcommerceSkillFiles(user.ID, c.Param("id"))
+			}
+			if err != nil {
+				failService(c, err)
+				return
+			}
+			c.Header("Cache-Control", "private, no-store")
+			ok(c, gin.H{"files": files})
+		})
+		r.GET(prefix+"/file", func(c *gin.Context) {
+			user, err := currentUser(c, svc)
+			if err != nil {
+				failService(c, err)
+				return
+			}
+			var file *service.SkillPackageFileContent
+			if admin {
+				file, err = svc.AdminEcommerceSkillFile(user, c.Param("id"), c.Query("path"))
+			} else {
+				file, err = svc.EcommerceSkillFile(user.ID, c.Param("id"), c.Query("path"))
+			}
+			if err != nil {
+				failService(c, err)
+				return
+			}
+			c.Header("Cache-Control", "private, no-store")
+			ok(c, gin.H{"file": file})
+		})
+	}
 	r.POST("/admin/ecommerce/skills/install", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {

@@ -1,10 +1,76 @@
 package workbench
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"path"
 	"strings"
+	"unicode/utf8"
+
+	"yingce/backend/internal/kernel"
+	"yingce/backend/internal/model"
 )
+
+func NormalizeSkillSourceRefs(refs []model.SkillSourceRef) ([]model.SkillSourceRef, error) {
+	if len(refs) > 8 {
+		return nil, kernel.BadAuthRequest("最多选择 8 项技能文件或片段")
+	}
+	result := make([]model.SkillSourceRef, 0, len(refs))
+	for _, ref := range refs {
+		ref.Source, ref.SkillID = strings.TrimSpace(ref.Source), strings.TrimSpace(ref.SkillID)
+		ref.SkillName, ref.Path = strings.TrimSpace(ref.SkillName), strings.TrimSpace(ref.Path)
+		ref.FileSHA256 = strings.ToLower(strings.TrimSpace(ref.FileSHA256))
+		if (ref.Source != "ecommerce" && ref.Source != "library") || ref.SkillID == "" || len(ref.SkillID) > 128 || utf8.RuneCountInString(ref.SkillName) > 120 {
+			return nil, kernel.BadAuthRequest("技能来源或标识无效")
+		}
+		if ref.Path == "" || len(ref.Path) > 500 || path.Clean(ref.Path) != ref.Path || strings.ContainsAny(ref.Path, "\\:\x00") || strings.HasPrefix(ref.Path, "/") || ref.Path == ".." || strings.HasPrefix(ref.Path, "../") {
+			return nil, kernel.BadAuthRequest("技能文件路径无效")
+		}
+		if decoded, err := hex.DecodeString(ref.FileSHA256); err != nil || len(decoded) != 32 {
+			return nil, kernel.BadAuthRequest("请重新读取并选择技能文件")
+		}
+		if len(ref.Excerpt) > 32000 || (ref.Excerpt != "" && strings.TrimSpace(ref.Excerpt) == "") {
+			return nil, kernel.BadAuthRequest("技能片段不能为空或超过 32KB")
+		}
+		result = append(result, ref)
+	}
+	return MergeSkillSourceRefs(result), nil
+}
+
+func MergeSkillSourceRefs(groups ...[]model.SkillSourceRef) []model.SkillSourceRef {
+	result := []model.SkillSourceRef{}
+	positions := map[string]int{}
+	for _, refs := range groups {
+		for _, ref := range refs {
+			key := strings.Join([]string{ref.Source, ref.SkillID, ref.Path, ref.Excerpt}, "\x00")
+			if index, exists := positions[key]; exists {
+				result[index] = ref
+				continue
+			}
+			positions[key] = len(result)
+			result = append(result, ref)
+		}
+	}
+	return result
+}
+
+func skillSourceRefsJSON(refs []model.SkillSourceRef) (string, error) {
+	refs, err := NormalizeSkillSourceRefs(refs)
+	if err != nil {
+		return "", err
+	}
+	encoded, err := json.Marshal(refs)
+	return string(encoded), err
+}
+
+func skillSourceRefsView(raw string) []model.SkillSourceRef {
+	refs := []model.SkillSourceRef{}
+	if strings.TrimSpace(raw) != "" {
+		_ = json.Unmarshal([]byte(raw), &refs)
+	}
+	return refs
+}
 
 // InputContract describes the media and text inputs a workbench tool expects.
 // It is stored inside capability JSON so the catalog and task admission share one contract.

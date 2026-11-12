@@ -1,14 +1,13 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { App, Button, Input } from "antd";
 import type { TextAreaRef } from "antd/es/input/TextArea";
-import { BookMarked, Check, Eye, FileText, PenLine, RotateCcw, Search, TriangleAlert, Blocks } from "lucide-react";
+import { BookMarked, Check, Eye, PenLine, RotateCcw, TriangleAlert, Blocks } from "lucide-react";
 
-import { AppModal } from "@/components/ui/product/app-modal";
+import { SkillSourcePicker } from "@/components/skills/skill-source-picker";
 import { CHARACTER_VARIABLES, renderAssetPrompt, SCENE_VARIABLES, unknownAssetVariables } from "@/lib/drama/asset-prompt";
 import { cn } from "@/lib/utils";
 import { getDramaAssetSchemes, type DramaAssetMode, type DramaAssetSchemeCatalog, type DramaAssetSettings, type DramaModelOption } from "@/services/api/drama";
-import { getSkillFile, listAddedSkills, listSkillFiles } from "@/services/api/skills";
 
 // 角色/场景参考图方案：开工前选定，设置页可改。保存的是全文提示词，预览就是实际发送的内容。
 
@@ -251,10 +250,16 @@ export function AssetSchemePicker({
                     {tab === "character" && scheme ? <small>参考图版式说明：{scheme.frameHint}</small> : null}
                 </div>
             </div>
-            <SkillPromptImportModal
+            <SkillSourcePicker
                 open={importOpen}
                 onClose={() => setImportOpen(false)}
-                onImport={({ text, skillId, skillName, path }) => {
+                sources={["library"]}
+                installedOnly
+                single
+                maxChars={PROMPT_LIMIT}
+                title="从技能导入参考图约束"
+                description="选择技能里的规范文档或资产卡相关段落；导入后仍可编辑，未包含角色变量时会自动补上本角色信息。"
+                onPick={({ skillId, skillName, path }, text) => {
                     const next = /\{\{角色名称\}\}|\{\{角色设定\}\}/.test(text) ? text : `${text.trim()}\n\n【本角色】{{角色名称}}：{{角色设定}}。画风：{{项目画风}}。{{画面规则}}`;
                     onChange({ ...value, mode: value.mode === "custom" ? "custom" : value.mode, characterPrompt: next.slice(0, PROMPT_LIMIT), sourceSkillId: skillId, sourceSkillName: skillName, sourcePath: path });
                     setTab("character");
@@ -263,105 +268,4 @@ export function AssetSchemePicker({
             />
         </section>
     );
-}
-
-/** 从已添加技能里挑一份文本，选中段落导入为角色约束提示词。 */
-function SkillPromptImportModal({ open, onClose, onImport }: { open: boolean; onClose: () => void; onImport: (input: { text: string; skillId: string; skillName: string; path: string }) => void }) {
-    const { message } = App.useApp();
-    const [keyword, setKeyword] = useState("");
-    const [skillId, setSkillId] = useState("");
-    const [path, setPath] = useState("");
-    const contentRef = useRef<HTMLPreElement>(null);
-    const skillsQuery = useQuery({ queryKey: ["skills", "added"], queryFn: listAddedSkills, enabled: open, staleTime: 30_000 });
-    const skills = useMemo(() => (skillsQuery.data?.skills || []).filter((skill) => !keyword.trim() || `${skill.skillName} ${skill.description}`.toLowerCase().includes(keyword.trim().toLowerCase())), [keyword, skillsQuery.data]);
-    const skill = skillsQuery.data?.skills.find((item) => item.skillId === skillId);
-    const filesQuery = useQuery({ queryKey: ["skills", skillId, "files"], queryFn: () => listSkillFiles(skillId), enabled: open && Boolean(skillId), staleTime: 60_000 });
-    const files = (filesQuery.data?.files || []).filter((file) => file.kind === "markdown" || file.kind === "text");
-    const fileQuery = useQuery({ queryKey: ["skills", skillId, "file", path], queryFn: () => getSkillFile(skillId, path), enabled: open && Boolean(skillId && path), staleTime: 60_000 });
-    const content = fileQuery.data?.file.content || "";
-
-    const importText = (whole: boolean) => {
-        const selection = window.getSelection();
-        const selected = selection && contentRef.current && contentRef.current.contains(selection.anchorNode) ? selection.toString() : "";
-        const text = whole ? content : selected;
-        if (!text.trim()) {
-            message.info("先在右侧原文中选中要导入的段落");
-            return;
-        }
-        if (text.length > PROMPT_LIMIT) message.warning(`内容超过 ${PROMPT_LIMIT} 字，已截断；建议只选中资产卡相关的段落`);
-        onImport({ text: text.slice(0, PROMPT_LIMIT), skillId, skillName: skill?.skillName || "", path });
-    };
-
-    return (
-        <AppModal open={open} onCancel={onClose} footer={null} width={1080} flush title={null} centered>
-            <div className="drama-skill-import">
-                <header className="drama-skill-import-head">
-                    <div>
-                        <strong>从技能导入参考图约束</strong>
-                        <span>选择技能里的规范文档，选中资产卡相关段落导入；导入后仍可编辑。</span>
-                    </div>
-                </header>
-                <div className="drama-skill-import-body">
-                    <aside>
-                        <Input size="small" prefix={<Search className="size-3.5" />} allowClear placeholder="搜索已添加的技能" value={keyword} onChange={(event) => setKeyword(event.target.value)} />
-                        <div className="drama-skill-import-list thin-scrollbar">
-                            {skills.map((item) => (
-                                <button
-                                    key={item.skillId}
-                                    type="button"
-                                    aria-pressed={item.skillId === skillId}
-                                    onClick={() => {
-                                        setSkillId(item.skillId);
-                                        setPath("");
-                                    }}
-                                >
-                                    <strong>{item.skillName}</strong>
-                                    <span>{item.description || "—"}</span>
-                                </button>
-                            ))}
-                            {!skillsQuery.isLoading && !skills.length ? <ImportEmpty>还没有添加技能，可在「技能」页面添加后再导入。</ImportEmpty> : null}
-                        </div>
-                    </aside>
-                    <aside>
-                        <div className="drama-skill-import-caption">{skill ? `${skill.skillName} · ${files.length} 份文本` : "文件"}</div>
-                        <div className="drama-skill-import-list thin-scrollbar">
-                            {files.map((file) => (
-                                <button key={file.path} type="button" className="is-file" aria-pressed={file.path === path} onClick={() => setPath(file.path)}>
-                                    <FileText className="size-3.5 shrink-0" />
-                                    <span title={file.path}>{file.path}</span>
-                                </button>
-                            ))}
-                            {skillId && !filesQuery.isLoading && !files.length ? <ImportEmpty>这个技能没有可导入的文本文件。</ImportEmpty> : null}
-                            {!skillId ? <ImportEmpty>先在左侧选择技能</ImportEmpty> : null}
-                        </div>
-                    </aside>
-                    <section>
-                        <div className="drama-skill-import-caption">
-                            {path || "原文"}
-                            {content ? <span>{content.length.toLocaleString("zh-CN")} 字</span> : null}
-                        </div>
-                        <pre ref={contentRef} className="drama-skill-import-content thin-scrollbar">
-                            {fileQuery.isLoading ? "正在读取…" : content || "选择文件后在这里查看原文，用鼠标选中需要的段落。"}
-                        </pre>
-                    </section>
-                </div>
-                <footer className="drama-skill-import-foot">
-                    <span>
-                        未包含 {"{{角色名称}}"} / {"{{角色设定}}"} 时，导入后会在末尾自动补上本角色信息。
-                    </span>
-                    <Button onClick={onClose}>取消</Button>
-                    <Button disabled={!content} onClick={() => importText(true)}>
-                        导入整份文件
-                    </Button>
-                    <Button type="primary" disabled={!content} onClick={() => importText(false)}>
-                        导入选中内容
-                    </Button>
-                </footer>
-            </div>
-        </AppModal>
-    );
-}
-
-function ImportEmpty({ children }: { children: ReactNode }) {
-    return <div className="drama-skill-import-empty">{children}</div>;
 }

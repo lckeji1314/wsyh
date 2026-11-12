@@ -50,6 +50,33 @@ func newWorkbenchTest(t *testing.T) (*Service, *gorm.DB, *allowAdmin) {
 	return New(repository.New(db), admin, resourceAccessStub{}), db, admin
 }
 
+func TestWorkbenchSkillSourceReferencesValidatePathsAndDeduplicateDefaults(t *testing.T) {
+	ref := model.SkillSourceRef{Source: "ecommerce", SkillID: "ecom-photo", Path: "references/detail.md", FileSHA256: strings.Repeat("a", 64), Excerpt: "材质约束"}
+	refs, err := NormalizeSkillSourceRefs(MergeSkillSourceRefs([]model.SkillSourceRef{ref}, []model.SkillSourceRef{ref}))
+	if err != nil || len(refs) != 1 {
+		t.Fatal(refs, err)
+	}
+	updated := ref
+	updated.FileSHA256 = strings.Repeat("b", 64)
+	merged := MergeSkillSourceRefs([]model.SkillSourceRef{ref}, []model.SkillSourceRef{updated})
+	if len(merged) != 1 || merged[0].FileSHA256 != updated.FileSHA256 {
+		t.Fatal("preset reference did not replace the duplicate tool reference", merged)
+	}
+	for _, modify := range []func(*model.SkillSourceRef){
+		func(r *model.SkillSourceRef) { r.Path = "../secret" },
+		func(r *model.SkillSourceRef) { r.Path = "C:/secret" },
+		func(r *model.SkillSourceRef) { r.Path = "x/../secret" },
+		func(r *model.SkillSourceRef) { r.Source = "unknown" },
+		func(r *model.SkillSourceRef) { r.FileSHA256 = "" },
+	} {
+		invalid := ref
+		modify(&invalid)
+		if _, err := NormalizeSkillSourceRefs([]model.SkillSourceRef{invalid}); err == nil {
+			t.Fatalf("invalid reference accepted: %#v", invalid)
+		}
+	}
+}
+
 func TestWorkbenchAdminCRUDAuditsAndPublishesSafeDirectory(t *testing.T) {
 	s, db, audit := newWorkbenchTest(t)
 	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin}

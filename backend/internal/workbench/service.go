@@ -38,18 +38,19 @@ func New(repo *repository.Repository, admin AdminGate, access ResourceAccessIssu
 }
 
 type ToolInput struct {
-	Kind            string             `json:"kind"`
-	CategoryID      string             `json:"categoryId"`
-	Name            string             `json:"name"`
-	Subtitle        string             `json:"subtitle"`
-	Description     string             `json:"description"`
-	IconResourceID  string             `json:"iconResourceId"`
-	CoverResourceID string             `json:"coverResourceId"`
-	SortOrder       int                `json:"sortOrder"`
-	Capability      json.RawMessage    `json:"capability"`
-	Guide           json.RawMessage    `json:"guide"`
-	Enabled         bool               `json:"enabled"`
-	Presets         *[]ToolPresetInput `json:"presets,omitempty"`
+	Kind            string                 `json:"kind"`
+	CategoryID      string                 `json:"categoryId"`
+	Name            string                 `json:"name"`
+	Subtitle        string                 `json:"subtitle"`
+	Description     string                 `json:"description"`
+	IconResourceID  string                 `json:"iconResourceId"`
+	CoverResourceID string                 `json:"coverResourceId"`
+	SortOrder       int                    `json:"sortOrder"`
+	Capability      json.RawMessage        `json:"capability"`
+	Guide           json.RawMessage        `json:"guide"`
+	SkillRefs       []model.SkillSourceRef `json:"skillRefs"`
+	Enabled         bool                   `json:"enabled"`
+	Presets         *[]ToolPresetInput     `json:"presets,omitempty"`
 }
 
 // ToolPresetInput allows the editor to save a tool and its presets atomically.
@@ -59,40 +60,42 @@ type ToolPresetInput struct {
 }
 
 type PresetInput struct {
-	ToolID            string          `json:"toolId"`
-	Name              string          `json:"name"`
-	Summary           string          `json:"summary"`
-	PromptTemplate    string          `json:"promptTemplate"`
-	DefaultParameters json.RawMessage `json:"defaultParameters"`
-	SortOrder         int             `json:"sortOrder"`
-	Enabled           bool            `json:"enabled"`
+	ToolID            string                 `json:"toolId"`
+	Name              string                 `json:"name"`
+	Summary           string                 `json:"summary"`
+	PromptTemplate    string                 `json:"promptTemplate"`
+	DefaultParameters json.RawMessage        `json:"defaultParameters"`
+	SkillRefs         []model.SkillSourceRef `json:"skillRefs"`
+	SortOrder         int                    `json:"sortOrder"`
+	Enabled           bool                   `json:"enabled"`
 }
 
 type ToolView struct {
-	ID                  string            `json:"id"`
-	Kind                string            `json:"kind"`
-	CategoryID          string            `json:"categoryId"`
-	Name                string            `json:"name"`
-	Subtitle            string            `json:"subtitle"`
-	Description         string            `json:"description"`
-	IconResourceID      string            `json:"iconResourceId,omitempty"`
-	CoverResourceID     string            `json:"coverResourceId,omitempty"`
-	IconURL             string            `json:"iconUrl,omitempty"`
-	CoverURL            string            `json:"coverUrl,omitempty"`
-	SortOrder           int               `json:"sortOrder"`
-	Capability          json.RawMessage   `json:"capability,omitempty"`
-	Guide               json.RawMessage   `json:"guide,omitempty"`
-	InputHint           string            `json:"inputHint,omitempty"`
-	SearchKeywords      []string          `json:"searchKeywords,omitempty"`
-	Surfaces            []string          `json:"surfaces,omitempty"`
-	Recommended         bool              `json:"recommended"`
-	RecommendationOrder int               `json:"recommendationOrder"`
-	InputContract       InputContractView `json:"inputContract"`
-	ResultExample       ResultExampleView `json:"resultExample"`
-	Enabled             bool              `json:"enabled"`
-	Version             int               `json:"version"`
-	Presets             []PresetView      `json:"presets"`
-	UpdatedAt           time.Time         `json:"updatedAt"`
+	ID                  string                 `json:"id"`
+	Kind                string                 `json:"kind"`
+	CategoryID          string                 `json:"categoryId"`
+	Name                string                 `json:"name"`
+	Subtitle            string                 `json:"subtitle"`
+	Description         string                 `json:"description"`
+	IconResourceID      string                 `json:"iconResourceId,omitempty"`
+	CoverResourceID     string                 `json:"coverResourceId,omitempty"`
+	IconURL             string                 `json:"iconUrl,omitempty"`
+	CoverURL            string                 `json:"coverUrl,omitempty"`
+	SortOrder           int                    `json:"sortOrder"`
+	Capability          json.RawMessage        `json:"capability,omitempty"`
+	Guide               json.RawMessage        `json:"guide,omitempty"`
+	SkillRefs           []model.SkillSourceRef `json:"skillRefs"`
+	InputHint           string                 `json:"inputHint,omitempty"`
+	SearchKeywords      []string               `json:"searchKeywords,omitempty"`
+	Surfaces            []string               `json:"surfaces,omitempty"`
+	Recommended         bool                   `json:"recommended"`
+	RecommendationOrder int                    `json:"recommendationOrder"`
+	InputContract       InputContractView      `json:"inputContract"`
+	ResultExample       ResultExampleView      `json:"resultExample"`
+	Enabled             bool                   `json:"enabled"`
+	Version             int                    `json:"version"`
+	Presets             []PresetView           `json:"presets"`
+	UpdatedAt           time.Time              `json:"updatedAt"`
 }
 
 type InputContractView struct {
@@ -125,16 +128,17 @@ type ResultExampleView struct {
 }
 
 type PresetView struct {
-	ID                string          `json:"id"`
-	ToolID            string          `json:"toolId"`
-	Name              string          `json:"name"`
-	Summary           string          `json:"summary"`
-	PromptTemplate    string          `json:"promptTemplate"`
-	DefaultParameters json.RawMessage `json:"defaultParameters,omitempty"`
-	SortOrder         int             `json:"sortOrder"`
-	Enabled           bool            `json:"enabled"`
-	Version           int             `json:"version"`
-	UpdatedAt         time.Time       `json:"updatedAt"`
+	ID                string                 `json:"id"`
+	ToolID            string                 `json:"toolId"`
+	Name              string                 `json:"name"`
+	Summary           string                 `json:"summary"`
+	PromptTemplate    string                 `json:"promptTemplate"`
+	DefaultParameters json.RawMessage        `json:"defaultParameters,omitempty"`
+	SkillRefs         []model.SkillSourceRef `json:"skillRefs"`
+	SortOrder         int                    `json:"sortOrder"`
+	Enabled           bool                   `json:"enabled"`
+	Version           int                    `json:"version"`
+	UpdatedAt         time.Time              `json:"updatedAt"`
 }
 
 func (s *Service) PublicTools(kind string) ([]ToolView, error) {
@@ -493,6 +497,10 @@ func normalizeTool(req ToolInput) (*model.WorkbenchTool, error) {
 		return nil, kernel.BadAuthRequest("工具排序值无效")
 	}
 	var err error
+	item.SkillRefsJSON, err = skillSourceRefsJSON(req.SkillRefs)
+	if err != nil {
+		return nil, err
+	}
 	item.CapabilityJSON, err = optionalJSONObject(req.Capability)
 	if err != nil {
 		return nil, fmt.Errorf("capability: %w", err)
@@ -541,6 +549,10 @@ func normalizePreset(req PresetInput) (*model.WorkbenchPreset, error) {
 		return nil, kernel.BadAuthRequest("预设排序值无效")
 	}
 	var err error
+	item.SkillRefsJSON, err = skillSourceRefsJSON(req.SkillRefs)
+	if err != nil {
+		return nil, err
+	}
 	item.DefaultParamsJSON, err = optionalJSONObject(req.DefaultParameters)
 	if err != nil {
 		return nil, fmt.Errorf("defaultParameters: %w", err)
@@ -575,6 +587,7 @@ func toolView(item model.WorkbenchTool, presets []model.WorkbenchPreset) ToolVie
 		ID: item.ID, Kind: item.Kind, CategoryID: item.CategoryID, Name: item.Name, Subtitle: item.Subtitle, Description: item.Description,
 		IconResourceID: item.IconResourceID, CoverResourceID: item.CoverResourceID, SortOrder: item.SortOrder,
 		Capability: json.RawMessage(item.CapabilityJSON), Guide: json.RawMessage(item.GuideJSON), InputHint: config.InputHint,
+		SkillRefs:      skillSourceRefsView(item.SkillRefsJSON),
 		SearchKeywords: config.SearchKeywords, Surfaces: config.Surfaces, Recommended: config.Recommended, RecommendationOrder: config.RecommendationOrder,
 		InputContract: inputContractView(config.InputContract), ResultExample: resultExampleView(config.ResultExample), Enabled: item.Enabled, Version: item.Version, UpdatedAt: item.UpdatedAt,
 		Presets: make([]PresetView, 0, len(presets)),
@@ -599,5 +612,6 @@ func resultExampleView(example ResultExample) ResultExampleView {
 
 func presetView(item model.WorkbenchPreset) PresetView {
 	return PresetView{ID: item.ID, ToolID: item.ToolID, Name: item.Name, Summary: item.Summary, PromptTemplate: item.PromptTemplate,
+		SkillRefs:         skillSourceRefsView(item.SkillRefsJSON),
 		DefaultParameters: json.RawMessage(item.DefaultParamsJSON), SortOrder: item.SortOrder, Enabled: item.Enabled, Version: item.Version, UpdatedAt: item.UpdatedAt}
 }

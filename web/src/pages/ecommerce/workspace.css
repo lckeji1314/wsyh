@@ -6,7 +6,6 @@
     min-height: 0;
     overflow: hidden;
     color: var(--user-ink);
-    padding: 12px clamp(16px, 3vw, 36px) 24px;
     background: var(--user-page-bg, var(--background));
 }
 .ecommerce-toolbar {
@@ -2003,9 +2002,6 @@
     }
 }
 @media (max-width: 720px) {
-    .ecommerce-page {
-        padding: 12px 12px 32px;
-    }
     .ecommerce-toolbar {
         align-items: flex-start;
         flex-direction: column;

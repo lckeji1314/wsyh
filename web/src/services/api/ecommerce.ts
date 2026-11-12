@@ -1,4 +1,17 @@
 import { http } from "@/services/api/request";
+import type { SkillSourceRef } from "@/services/api/skill-sources";
+
+export type EcommercePrecisionDraft = {
+    toolId?: string;
+    presetId?: string;
+    prompt: string;
+    count: number;
+    parameters: Record<string, unknown>;
+    references: Array<{ resourceId: string; kind: "image"; slotKey?: string; role?: "reference" }>;
+    skillRefs: SkillSourceRef[] | null;
+    modelSelection: string;
+    generationOptions: { size: string; quality: string; imageResolution: string; imageParameters: string; transparentBackground: string; systemPrompt: string };
+};
 
 export type EcommerceReferenceRole = "primary" | "detail" | "sku" | "style" | "logo" | "package" | "competitor" | "model";
 export type EcommerceReference = { resourceId: string; role: EcommerceReferenceRole; name?: string; catalogId?: string; width?: number; height?: number };
@@ -32,6 +45,8 @@ export const defaultEcommerceCreativeOptions: EcommerceCreativeOptions = {
     layoutStyle: "auto",
 };
 export type EcommerceDraft = {
+    imageCreation?: "agent" | "precision";
+    precision?: EcommercePrecisionDraft;
     productName: string;
     category: string;
     brand: string;

@@ -1,4 +1,4 @@
-import { Button, Dropdown, Progress, Select, Switch } from "antd";
+import { Button, Dropdown, Image, Progress, Select, Switch } from "antd";
 import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronUp, Clapperboard, FolderOpen, ImagePlus, Images, LayoutGrid, Megaphone, Mic, Palette, PenLine, ScanSearch, ShoppingBag, UserRound, X } from "lucide-react";
 import { useEffect, useState, type DragEvent, type ReactNode } from "react";
 
@@ -68,6 +68,7 @@ export function SceneSection({
     onOpenLibrary,
     onChoose,
     onRetry,
+    precision = false,
 }: {
     kind: WorkbenchKind;
     tool: WorkbenchTool | null;
@@ -77,15 +78,16 @@ export function SceneSection({
     onOpenLibrary: () => void;
     onChoose: (tool: WorkbenchTool | null) => void;
     onRetry: () => void;
+    precision?: boolean;
 }) {
     const subtitle = tool ? workbenchToolSubtitle(tool) : kind === "image" ? "不套用场景模板，直接描述想要的商品画面" : "不套用场景模板，直接描述镜头里发生什么";
     return (
         <ComposerSection
-            title="出品场景"
+            title={precision ? "选择工具" : "出品场景"}
             hint={tool ? undefined : "自动套用模板与素材要求"}
             aside={
                 <Button size="small" type="text" className="wb-text-action" onClick={onOpenLibrary}>
-                    全部场景
+                    {precision ? "全部工具" : "全部场景"}
                     <ArrowRight className="size-3.5" />
                 </Button>
             }
@@ -114,7 +116,7 @@ export function SceneSection({
             ) : quickTools.length ? (
                 <div className="wb-scene-chips" role="group" aria-label="常用场景">
                     {quickTools.map((item) => (
-                        <button key={item.id} type="button" className="wb-chip" aria-pressed={item.id === tool?.id} title={workbenchToolSubtitle(item) || item.name} onClick={() => onChoose(item.id === tool?.id ? null : item)}>
+                        <button key={item.id} type="button" className="wb-chip" aria-pressed={item.id === tool?.id} title={workbenchToolSubtitle(item) || item.name} onClick={() => onChoose(item.id === tool?.id && !precision ? null : item)}>
                             {item.name}
                         </button>
                     ))}
@@ -325,7 +327,8 @@ export function ReferenceSection({
                 {slots.map((slot) => {
                     const items = references.filter((reference) => reference.slotKey === slot.key);
                     const required = slot.required || slot.minCount > 0;
-                    const missing = required && !items.some((item) => item.resourceId && !item.uploading && !item.error);
+                    const minimum = Math.max(slot.minCount, required ? 1 : 0);
+                    const missing = items.filter((item) => item.resourceId && !item.uploading && !item.error).length < minimum;
                     return (
                         <div key={slot.key} className={cn("wb-slot", missing && "is-missing")}>
                             <div className="wb-slot-head">
@@ -333,8 +336,15 @@ export function ReferenceSection({
                                 <span className={cn("wb-badge", required && "is-required")}>{required ? "必填" : "可选"}</span>
                                 <small>
                                     {items.length} / {slot.maxCount}
+                                    {minimum > 1 ? ` · 至少 ${minimum} 个` : ""}
                                 </small>
                             </div>
+                            {slot.sampleUrl || slot.coverUrl ? (
+                                <div className="wb-slot-example">
+                                    <Image src={slot.sampleUrl || slot.coverUrl} alt={`${slot.name}素材示例`} width={56} height={56} />
+                                    <span>素材示例 · 点击查看</span>
+                                </div>
+                            ) : null}
                             {renderGroup(items, { slotKey: slot.key, limit: slot.maxCount, label: `上传${slot.name || "素材"}`, detail: slotRequirementText(slot) })}
                         </div>
                     );
@@ -381,9 +391,23 @@ export function PromptSection({
                 ) : null
             }
         >
-            {tool?.presets.length ? (
+            {tool && tool.presets.length > 5 ? (
+                <Select
+                    className="w-full"
+                    aria-label="提示词预设"
+                    value={preset?.id}
+                    placeholder="选择预设"
+                    showSearch
+                    optionFilterProp="label"
+                    options={tool.presets.map((item) => ({ value: item.id, label: item.name, title: item.summary }))}
+                    onChange={(id) => {
+                        const next = tool.presets.find((item) => item.id === id);
+                        if (next) onChoosePreset(next);
+                    }}
+                />
+            ) : tool?.presets.length ? (
                 <div className="wb-preset-row" role="group" aria-label="场景提示词模板">
-                    {tool.presets.slice(0, 5).map((item) => (
+                    {tool.presets.map((item) => (
                         <button key={item.id} type="button" className="wb-preset" aria-pressed={preset?.id === item.id} title={item.summary || item.name} onClick={() => onChoosePreset(item)}>
                             {preset?.id === item.id ? <Check /> : null}
                             <span>{item.name}</span>
@@ -391,6 +415,7 @@ export function PromptSection({
                     ))}
                 </div>
             ) : null}
+            {preset?.summary ? <p className="wb-muted-note">{preset.summary}</p> : null}
             <div className="wb-prompt">
                 {editor}
                 <div className="wb-prompt-meta">

@@ -12,7 +12,10 @@ import (
 
 func TestEcommerceManagedSkillsHTTPRequiresAdministratorAndPersistsSwitch(t *testing.T) {
 	router, db, dir := newGitHubSkillHTTPTest(t)
-	if err := db.AutoMigrate(&model.SystemSetting{}, &model.AdminAuditEvent{}); err != nil {
+	if err := db.AutoMigrate(&model.SystemSetting{}, &model.AdminAuditEvent{}, &model.UserEcommerceSkill{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.SystemSetting{Key: "ecommerce_agent_planning_model", ValueJSON: `{"channelModelId":"missing-model","channelId":"missing-channel","modelKey":"missing-model"}`}).Error; err != nil {
 		t.Fatal(err)
 	}
 	svc := service.New(repository.New(db), dir)
@@ -26,6 +29,13 @@ func TestEcommerceManagedSkillsHTTPRequiresAdministratorAndPersistsSwitch(t *tes
 	githubSkillHTTPRequest(t, router, http.MethodPost, endpoint+"/install/github", `{"url":"https://github.com/example/repo"}`, true, http.StatusForbidden)
 	githubSkillHTTPRequest(t, router, http.MethodPatch, endpoint+"/unknown/name", `{"name":"test"}`, true, http.StatusForbidden)
 	githubSkillHTTPRequest(t, router, http.MethodPatch, endpoint+"/ecom-copywriting", `{"enabled":false}`, true, http.StatusForbidden)
+	githubSkillHTTPRequest(t, router, http.MethodGet, "/api/ecommerce/skills", "", false, http.StatusUnauthorized)
+	githubSkillHTTPRequest(t, router, http.MethodGet, "/api/ecommerce/skills", "", true, http.StatusOK)
+	githubSkillHTTPRequest(t, router, http.MethodGet, "/api/ecommerce/skills/ecom-copywriting/files", "", true, http.StatusBadRequest)
+	githubSkillHTTPRequest(t, router, http.MethodPost, "/api/ecommerce/skills/ecom-copywriting/add", "", true, http.StatusOK)
+	githubSkillHTTPRequest(t, router, http.MethodGet, "/api/ecommerce/skills/ecom-copywriting/files", "", true, http.StatusOK)
+	githubSkillHTTPRequest(t, router, http.MethodGet, "/api/ecommerce/skills/ecom-copywriting/file?path=SKILL.md", "", true, http.StatusOK)
+	githubSkillHTTPRequest(t, router, http.MethodGet, endpoint+"/ecom-copywriting/files", "", true, http.StatusForbidden)
 	if err := db.Model(&model.User{}).Where("id = ?", "github-owner").Update("role", model.UserRoleAdmin).Error; err != nil {
 		t.Fatal(err)
 	}

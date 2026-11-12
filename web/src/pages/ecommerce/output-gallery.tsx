@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from "react";
 import { Button, Checkbox, Typography } from "antd";
-import { ArrowDownToLine, Clapperboard, Image as ImageIcon, RotateCcw, Trash2 } from "lucide-react";
+import { ArrowDownToLine, Clapperboard, RotateCcw, Trash2 } from "lucide-react";
+import { WorkspaceNoResultsState, WorkspaceState } from "@/components/layout/workspace-state";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
+import { ArtworkGalleryShell, type ArtworkGalleryFilter } from "@/components/ui/product/artwork-gallery-shell";
 import type { GenerationTask } from "@/services/api/task-center";
 import type { EcommerceDraft, EcommercePlan, EcommercePlanImage } from "@/services/api/ecommerce";
 import type { AiConfig } from "@/stores/use-config-store";
@@ -15,14 +17,6 @@ import { SingleImageEditor, imageResultAsset } from "./result-gallery";
 import "./output-gallery.css";
 
 type OutputImage = { image: EcommercePlanImage; index: number; task?: GenerationTask; src?: string; assetId?: string; resourceId?: string };
-
-type OutputFilter = "all" | "active" | "done" | "failed";
-const filters: Array<[OutputFilter, string]> = [
-    ["all", "全部"],
-    ["active", "进行中"],
-    ["done", "已完成"],
-    ["failed", "失败"],
-];
 
 export function EcommerceOutputGallery({
     config,
@@ -88,9 +82,10 @@ export function EcommerceOutputGallery({
 }) {
     const [preview, setPreview] = useState<OutputImage | null>(null);
     const [editing, setEditing] = useState<string | null>(null);
-    const [filter, setFilter] = useState<OutputFilter>("all");
+    const [filter, setFilter] = useState<ArtworkGalleryFilter>("all");
+    const [query, setQuery] = useState("");
     const images = [...(plan?.previousImages || []), ...(plan?.images || [])];
-    const stateOf = (image: EcommercePlanImage, pending: boolean): OutputFilter => {
+    const stateOf = (image: EcommercePlanImage, pending: boolean): ArtworkGalleryFilter => {
         const task = image.taskId ? tasks[image.taskId] : undefined;
         if (task?.status === "succeeded" || (!task && image.deliveryStatus === "delivered")) return "done";
         if (task && ["failed", "cancelled"].includes(task.status)) return "failed";
@@ -105,7 +100,9 @@ export function EcommerceOutputGallery({
         const state = stateOf(image, false);
         if (state !== "all") counts[state] += 1;
     }
-    const visible = (image: EcommercePlanImage, pending: boolean) => filter === "all" || stateOf(image, pending) === filter;
+    const normalizedQuery = query.trim().toLocaleLowerCase();
+    const visible = (image: EcommercePlanImage, pending: boolean) =>
+        (filter === "all" || stateOf(image, pending) === filter) && (!normalizedQuery || [labelOf(imageTypes, image.imageType), image.prompt, image.copy, image.goal, image.theme].filter(Boolean).join(" ").toLocaleLowerCase().includes(normalizedQuery));
     const card = (image: EcommercePlanImage, index: number, pending: boolean) => (
         <OutputCard
             key={image.id}
@@ -131,82 +128,71 @@ export function EcommerceOutputGallery({
     const previous = (plan?.previousImages || []).map((image, index) => ({ image, index })).filter(({ image }) => visible(image, false));
 
     return (
-        <section className="commerce-output-gallery" aria-label="商品作品">
-            <header className="commerce-output-gallery-header">
-                <div className="commerce-output-title">
-                    <h2>方案与作品</h2>
-                    <span>
-                        {counts.done} 张完成{counts.active ? ` · ${counts.active} 张进行中` : ""}
-                        {counts.failed ? ` · ${counts.failed} 张失败` : ""}
-                    </span>
-                </div>
-                <div className="commerce-output-tools">
-                    {images.length ? (
-                        <div className="commerce-output-filters" role="group" aria-label="按状态筛选作品">
-                            {filters.map(([value, label]) => (
-                                <button type="button" key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>
-                                    {label}
-                                    {value !== "all" && counts[value] ? <span>{counts[value]}</span> : null}
-                                </button>
-                            ))}
-                        </div>
-                    ) : null}
-                    {preparedDownload ? (
-                        <Button size="small" href={preparedDownload.url} download={preparedDownload.fileName}>
-                            下载已打包文件
-                        </Button>
-                    ) : null}
-                    {onExport ? (
-                        <Button size="small" icon={<ArrowDownToLine size={14} />} disabled={!exportCount || exportDisabled} onClick={onExport} aria-label={`导出图片，共 ${exportCount} 张`}>
-                            {selected.size ? `导出已选 ${exportCount}` : exportCount > 1 ? `导出全部 ${exportCount}` : "导出"}
-                        </Button>
-                    ) : null}
-                </div>
-            </header>
-            {progress}
-            <div className="commerce-output-scroll" data-canvas-wheel-scroll>
+        <>
+            <ArtworkGalleryShell
+                className="commerce-output-gallery"
+                scrollClassName="commerce-output-scroll"
+                outputCount={counts.done}
+                generatingCount={counts.active}
+                filter={filter}
+                onFilterChange={setFilter}
+                search={{ value: query, onChange: setQuery }}
+                onExport={onExport}
+                exportCount={exportCount}
+                exportDisabled={exportDisabled}
+                selectedCount={selected.size}
+                preparedDownload={preparedDownload}
+                beforeContent={progress}
+            >
                 {stageActive ? <div className="ecs-stage">{stage}</div> : null}
                 {!images.length ? (
                     stageActive ? null : (
-                        <div className="commerce-output-empty" role="status">
-                            <span className="commerce-output-empty-mark" aria-hidden="true">
-                                <ImageIcon size={22} strokeWidth={1.6} />
-                            </span>
-                            <strong>这一轮的方案和作品会出现在这里</strong>
-                            <span>{nextStep || "在右侧选好场景、添加商品图，再描述想要的画面。"}</span>
+                        <div className="artwork-gallery-empty">
+                            <WorkspaceState compact icon="assets" title="商品作品会保存在这里" description={nextStep || "在创作面板选好场景、添加商品图，再描述想要的画面。"} />
                         </div>
                     )
                 ) : (
-                    <div className="commerce-output-batches">
+                    <div className="artwork-gallery-batches">
                         {current.length ? (
-                            <section className="commerce-output-batch" aria-label="当前创作批次">
+                            <section className="artwork-gallery-batch commerce-output-batch" aria-label="当前创作批次">
                                 <header>
                                     <strong>{plan!.images.length > 1 ? "本轮作品" : "本次创作"}</strong>
                                     <span>{plan!.images.length} 张</span>
                                 </header>
-                                <div className="commerce-output-grid">{current.map(({ image, index }) => card(image, index, generationPending))}</div>
+                                <div className="artwork-gallery-grid">{current.map(({ image, index }) => card(image, index, generationPending))}</div>
                             </section>
                         ) : null}
                         {previous.length ? (
-                            <section className="commerce-output-batch" aria-label="之前的商品作品">
+                            <section className="artwork-gallery-batch commerce-output-batch" aria-label="之前的商品作品">
                                 <header>
                                     <strong>之前的作品</strong>
                                     <span>{plan!.previousImages!.length} 张</span>
                                 </header>
-                                <div className="commerce-output-grid">{previous.map(({ image, index }) => card(image, index, false))}</div>
+                                <div className="artwork-gallery-grid">{previous.map(({ image, index }) => card(image, index, false))}</div>
                             </section>
                         ) : null}
                         {historyHasMore && onLoadMoreHistory ? (
-                            <div className="commerce-output-history-more">
+                            <div className="artwork-gallery-more">
                                 <Button size="small" loading={historyLoading} onClick={onLoadMoreHistory}>
                                     加载更早的作品
                                 </Button>
                             </div>
                         ) : null}
-                        {!current.length && !previous.length ? <p className="commerce-output-filter-empty">没有{filters.find(([value]) => value === filter)?.[1]}的作品。</p> : null}
+                        {!current.length && !previous.length ? (
+                            <WorkspaceNoResultsState
+                                compact
+                                query={query}
+                                title={normalizedQuery ? undefined : "这个筛选下还没有作品"}
+                                description={normalizedQuery ? undefined : "切换到“全部”查看所有作品。"}
+                                onClear={() => {
+                                    setQuery("");
+                                    setFilter("all");
+                                }}
+                            />
+                        ) : null}
                     </div>
                 )}
-            </div>
+            </ArtworkGalleryShell>
             {preview ? (
                 <AppModal open onCancel={() => setPreview(null)} footer={null} width="min(1120px, calc(100vw - 32px))" title={`${String(preview.index + 1).padStart(2, "0")} · ${labelOf(imageTypes, preview.image.imageType)}`}>
                     <div className="commerce-output-preview">
@@ -250,7 +236,7 @@ export function EcommerceOutputGallery({
                       );
                   })()
                 : null}
-        </section>
+        </>
     );
 }
 

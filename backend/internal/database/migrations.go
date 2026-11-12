@@ -13,7 +13,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const CurrentSchemaVersion int64 = 101
+const CurrentSchemaVersion int64 = 102
 
 const baselineSchemaChecksum = "sha256:open-ai-canvas-schema-v1-20260830"
 const schemaMigrationAppliedAtIndexChecksum = "sha256:schema-migrations-applied-at-index-v2-20260830"
@@ -347,6 +347,16 @@ var schemaMigrations = []migration{
 	{version: 100, name: "agent_mcp_connections", checksum: "sha256:agent-mcp-connections-v100", apply: migrateAgentMCP},
 	{version: 101, name: "user_inspirations", checksum: "sha256:user-inspirations-v101", apply: func(tx *gorm.DB) error {
 		return tx.AutoMigrate(&model.UserInspiration{})
+	}},
+	{version: 102, name: "workbench_skill_sources", checksum: "sha256:workbench-skill-sources-v102", apply: func(tx *gorm.DB) error {
+		for _, target := range []any{&model.WorkbenchTool{}, &model.WorkbenchPreset{}} {
+			if !tx.Migrator().HasColumn(target, "SkillRefsJSON") {
+				if err := tx.Migrator().AddColumn(target, "SkillRefsJSON"); err != nil {
+					return err
+				}
+			}
+		}
+		return tx.AutoMigrate(&model.UserEcommerceSkill{})
 	}},
 }
 

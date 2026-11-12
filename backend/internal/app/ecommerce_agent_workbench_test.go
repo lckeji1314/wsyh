@@ -15,11 +15,12 @@ import (
 	"yingce/backend/internal/ecommerceagent"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
+	"yingce/backend/internal/workbench"
 )
 
 func TestEcommerceWorkbenchDirectionsWithBuiltinKnowledge(t *testing.T) {
 	svc, db := mockEcommerceAgentService(t)
-	if err := db.AutoMigrate(&model.EcommerceCreativeRecommendation{}); err != nil {
+	if err := db.AutoMigrate(&model.EcommerceCreativeRecommendation{}, &model.Task{}, &model.EcommerceRound{}); err != nil {
 		t.Fatal(err)
 	}
 	project, err := svc.CreateEcommerceProject("owner")
@@ -213,7 +214,7 @@ func TestEcommerceWorkbenchLiveDirectionsUseProductImagesAndCache(t *testing.T) 
 	svc, db := mockEcommerceAgentService(t)
 	t.Setenv("AI_MODE", "live")
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
-	if err := db.AutoMigrate(&model.EcommerceCreativeRecommendation{}, &model.EcommerceKnowledgeSource{}, &model.EcommerceKnowledgeEntry{}); err != nil {
+	if err := db.AutoMigrate(&model.EcommerceCreativeRecommendation{}, &model.EcommerceKnowledgeSource{}, &model.EcommerceKnowledgeEntry{}, &model.Task{}, &model.EcommerceRound{}); err != nil {
 		t.Fatal(err)
 	}
 	calls := 0
@@ -748,5 +749,193 @@ func TestEcommerceDetailDirectionsPromptStaysShortAndPlatformRouted(t *testing.T
 				t.Fatalf("%s directions prompt lacks the platform route %s", platform, route)
 			}
 		}
+	}
+}
+
+func TestEcommercePrecisionAdmissionFreezesEditedIntentAndOwnedReferences(t *testing.T) {
+	svc, db, _, _ := ecommerceCreationTestService(t)
+	project, err := svc.CreateEcommerceProject("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	capability := `{"referenceKinds":["image"],"inputContract":{"slots":[{"key":"subject","name":"商品","mediaTypes":["image"],"minCount":1,"maxCount":2,"required":true}]}}`
+	tool := model.WorkbenchTool{ID: "precision-tool", Kind: "image", Name: "商品创作", CapabilityJSON: capability, GuideJSON: `{}`, SkillRefsJSON: `[{"source":"ecommerce","skillId":"missing","path":"SKILL.md","fileSha256":"` + strings.Repeat("a", 64) + `"}]`, Enabled: true}
+	preset := model.WorkbenchPreset{ID: "precision-preset", ToolID: tool.ID, Name: "预设", PromptTemplate: "原始模板只做白底图", Enabled: true}
+	for _, item := range []any{&tool, &preset,
+		&model.Resource{ID: "product-a", UserID: "user", Kind: "image", Status: model.ResourceStatusReady},
+		&model.Resource{ID: "product-b", UserID: "user", Kind: "image", Status: model.ResourceStatusReady},
+		&model.Resource{ID: "foreign", UserID: "other", Kind: "image", Status: model.ResourceStatusReady},
+		&model.Resource{ID: "unfinished", UserID: "user", Kind: "image", Status: model.ResourceStatus("pending")},
+	} {
+		if err := db.Create(item).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	refs := []workbench.TaskReference{{ResourceID: "product-a", Kind: "image", Role: "reference", SlotKey: "subject"}, {ResourceID: "product-b", Kind: "image", Role: "reference", SlotKey: "subject"}}
+	makeInput := func() map[string]any {
+		return map[string]any{"mode": "text", "textHistory": []any{"stale"}, "referenceImages": []any{"untrusted"}, "metadata": map[string]any{
+			"source": "ecommerce-agent", "stage": ecommercePrecisionStage, "ecommerceProjectId": project.ID,
+			"promptTemplateOperation": "stale-template", "precision": map[string]any{"toolId": tool.ID, "presetId": preset.ID, "prompt": "第一张白底商品图，第二张户外模特场景图", "count": 2, "references": refs, "skillRefs": []model.SkillSourceRef{}},
+		}}
+	}
+	input := makeInput()
+	prompt, err := svc.prepareEcommerceWorkbenchTask("user", input, "untrusted fallback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata := input["metadata"].(map[string]any)
+	snapshot := metadata["precisionSnapshot"].(ecommercePrecisionSnapshot)
+	if !strings.Contains(prompt, "第一张白底商品图，第二张户外模特场景图") || !strings.Contains(prompt, "templateReference") || strings.Contains(prompt, "untrusted") || snapshot.Request.Count != 2 || snapshot.Capability != capability {
+		t.Fatalf("wrong frozen planning content: %s", prompt)
+	}
+	if len(input["referenceImages"].([]any)) != 2 || input["textHistory"] != nil || metadata["promptTemplateOperation"] != nil || input["config"].(map[string]any)["systemPrompt"] != ecommercePrecisionSystemPrompt {
+		t.Fatal("precision did not replace stale media/history/template with its complete snapshot")
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(map[string]any)
+	}{
+		{"foreign reference", func(p map[string]any) {
+			p["references"] = []workbench.TaskReference{{ResourceID: "foreign", Kind: "image", SlotKey: "subject"}}
+		}},
+		{"unready reference", func(p map[string]any) {
+			p["references"] = []workbench.TaskReference{{ResourceID: "unfinished", Kind: "image", SlotKey: "subject"}}
+		}},
+		{"missing slot", func(p map[string]any) { p["references"] = []workbench.TaskReference{} }},
+		{"invalid count", func(p map[string]any) { p["count"] = 21 }},
+		{"foreign preset", func(p map[string]any) { p["presetId"] = "other-tool-preset" }},
+		{"bound missing skill", func(p map[string]any) { delete(p, "skillRefs") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := makeInput()
+			tc.change(candidate["metadata"].(map[string]any)["precision"].(map[string]any))
+			if _, err := svc.prepareEcommerceWorkbenchTask("user", candidate, ""); err == nil {
+				t.Fatal("invalid precision input accepted")
+			}
+		})
+	}
+	if _, err := svc.prepareEcommerceWorkbenchTask("other", makeInput(), ""); err == nil {
+		t.Fatal("cross-owner project accepted")
+	}
+	if err := db.Model(&tool).Update("capability_json", `{"referenceKinds":[]}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	result := map[string]any{"text": `{"images":[{"index":1,"intent":"白底主图","composition":"居中","copy":"","prompt":"白底商品照片","references":[{"resourceId":"product-a","kind":"image","role":"reference","slotKey":"subject"}]},{"index":2,"intent":"户外场景","composition":"模特位于右侧","copy":"","prompt":"户外模特使用商品的照片","references":[{"resourceId":"product-b","kind":"image","role":"reference","slotKey":"subject"}]}]}`}
+	if err := svc.validateEcommerceWorkbenchResult("user", canvasGenerationInput{Metadata: metadata}, result); err != nil {
+		t.Fatalf("execution reread a changed tool rather than frozen capability: %v", err)
+	}
+}
+
+func TestEcommercePrecisionResultRequiresDistinctCompleteImages(t *testing.T) {
+	ref := workbench.TaskReference{ResourceID: "product", Kind: "image", Role: "reference", SlotKey: "subject"}
+	snapshot := ecommercePrecisionSnapshot{Request: ecommercePrecisionRequest{ToolID: "tool", Count: 2, References: []workbench.TaskReference{ref}}, Capability: `{"referenceKinds":["image"],"inputContract":{"slots":[{"key":"subject","name":"商品","mediaTypes":["image"],"required":true,"minCount":1,"maxCount":1}]}}`}
+	input := canvasGenerationInput{Metadata: map[string]any{"ecommerceAgentAdapter": ecommercePrecisionAdapter, "precisionSnapshot": snapshot}}
+	image := func(index int, prompt string) map[string]any {
+		return map[string]any{"index": index, "intent": prompt, "composition": "主体位于画面中心", "copy": "", "prompt": prompt, "references": []workbench.TaskReference{ref}}
+	}
+	for _, tc := range []struct {
+		name   string
+		change func([]map[string]any) []map[string]any
+	}{
+		{"missing image", func(images []map[string]any) []map[string]any { return images[:1] }},
+		{"duplicate index", func(images []map[string]any) []map[string]any { images[1]["index"] = 1; return images }},
+		{"duplicate prompt", func(images []map[string]any) []map[string]any {
+			images[1]["prompt"] = "  WHITE   BACKGROUND "
+			return images
+		}},
+		{"missing copy", func(images []map[string]any) []map[string]any { delete(images[1], "copy"); return images }},
+		{"missing composition", func(images []map[string]any) []map[string]any { images[1]["composition"] = " "; return images }},
+		{"missing references", func(images []map[string]any) []map[string]any { delete(images[1], "references"); return images }},
+		{"missing required slot", func(images []map[string]any) []map[string]any {
+			images[1]["references"] = []workbench.TaskReference{}
+			return images
+		}},
+		{"unknown resource", func(images []map[string]any) []map[string]any {
+			images[1]["references"] = []workbench.TaskReference{{ResourceID: "foreign", Kind: "image", Role: "reference", SlotKey: "subject"}}
+			return images
+		}},
+		{"cross slot", func(images []map[string]any) []map[string]any {
+			images[1]["references"] = []workbench.TaskReference{{ResourceID: "product", Kind: "image", Role: "reference", SlotKey: "other"}}
+			return images
+		}},
+		{"duplicate reference", func(images []map[string]any) []map[string]any {
+			images[1]["references"] = []workbench.TaskReference{ref, ref}
+			return images
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			encoded, _ := json.Marshal(map[string]any{"images": tc.change([]map[string]any{image(1, "white background"), image(2, "outdoor model scene")})})
+			if err := validateEcommercePrecisionResult(input, map[string]any{"text": string(encoded)}); err == nil {
+				t.Fatal("incomplete or duplicated plan accepted")
+			}
+		})
+	}
+	encoded, _ := json.Marshal(map[string]any{"images": []map[string]any{image(2, "outdoor model scene"), image(1, "white background")}})
+	result := map[string]any{"text": string(encoded)}
+	if err := validateEcommercePrecisionResult(input, result); err != nil {
+		t.Fatal(err)
+	}
+	var plan ecommercePrecisionPlan
+	if err := json.Unmarshal([]byte(result["text"].(string)), &plan); err != nil || plan.Images[0].Index != 1 || plan.Images[1].Index != 2 || plan.Images[0].Prompt != "white background" || plan.Images[1].Prompt != "outdoor model scene" {
+		t.Fatalf("mixed image intents were not preserved and sorted: %+v %v", plan, err)
+	}
+}
+
+func TestEcommercePrecisionRequiresConfiguredVisualModelBeforeBilling(t *testing.T) {
+	svc, db, _, _ := ecommerceCreationTestService(t)
+	project, err := svc.CreateEcommerceProject("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"one", "two"} {
+		if err := db.Create(&model.Resource{ID: id, UserID: "user", Kind: "image", Status: model.ResourceStatusReady}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	saveModel := func(id string, maxImages int) {
+		t.Helper()
+		modelKey := "text-test"
+		if id == "different" {
+			modelKey = "new-text-model"
+		}
+		if err := svc.repo.SaveSystemSetting(&model.SystemSetting{Key: ecommerceAgentSettingKey, ValueJSON: `{"channelModelId":"` + id + `","channelId":"channel","modelKey":"` + modelKey + `"}`}); err != nil {
+			t.Fatal(err)
+		}
+		profile := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceChatCompletion), "text-test")
+		profile.Text.References.MaxImages = maxImages
+		if err := db.Model(&model.ChannelModel{}).Where("id = ?", "cm").Update("capability_config_json", mustEncodeModelCapabilityConfig(t, profile)).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	makeRequest := func() CreateTaskRequest {
+		req := creationTextRequest()
+		req.Input["metadata"] = map[string]any{"source": "ecommerce-agent", "stage": ecommercePrecisionStage, "ecommerceProjectId": project.ID, "precision": map[string]any{"prompt": "第一张白底，第二张户外", "count": 2, "references": []workbench.TaskReference{{ResourceID: "one", Kind: "image"}, {ResourceID: "two", Kind: "image"}}}}
+		return req
+	}
+	for _, tc := range []struct {
+		name, settingID, want string
+		maxImages             int
+	}{
+		{"no planning model", "", "后台配置", 2},
+		{"stale planning model", "different", "管理员更新", 2},
+		{"text-only model", "cm", "所选模型不支持当前请求", 0},
+		{"too many references", "cm", "所选模型不支持当前请求", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			saveModel(tc.settingID, tc.maxImages)
+			if _, err := svc.CreateTask("user", makeRequest()); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("admission = %v, want %s", err, tc.want)
+			}
+		})
+	}
+	var tasks, orders int64
+	db.Model(&model.Task{}).Count(&tasks)
+	db.Model(&model.BillingOrder{}).Count(&orders)
+	if tasks != 0 || orders != 0 {
+		t.Fatalf("invalid plans reached persistence/billing: tasks=%d orders=%d", tasks, orders)
+	}
+	saveModel("cm", 2)
+	if _, err := svc.CreateTask("user", makeRequest()); err != nil {
+		t.Fatalf("valid visual planning request rejected: %v", err)
 	}
 }
