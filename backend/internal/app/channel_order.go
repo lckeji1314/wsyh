@@ -39,7 +39,7 @@ func (s *Service) AdminChannelOrder(actor *model.User, channelID string) ([]Chan
 			return nil, err
 		}
 		for _, row := range rows {
-			result = append(result, ChannelOrderItem{row.ID, firstNonEmpty(row.DisplayName, row.ModelKey), row.Enabled})
+			result = append(result, ChannelOrderItem{row.ID, firstNonEmpty(row.ChannelLabel, row.ProviderModelKey, row.ModelKey), row.Enabled})
 		}
 	}
 	return result, nil

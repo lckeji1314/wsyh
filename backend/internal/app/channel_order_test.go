@@ -19,6 +19,9 @@ func TestVisualChannelOrderAtomicSnapshotAndPermissions(t *testing.T) {
 	}
 	original := []string{}
 	for _, row := range rows {
+		if row.Name != row.ID || !row.Enabled {
+			t.Fatalf("unexpected channel order item: %+v", row)
+		}
 		original = append(original, row.ID)
 	}
 	req := ChannelOrderRequest{IDs: []string{"c", "a", "b"}, ExpectedIDs: original}
@@ -58,5 +61,54 @@ func TestVisualChannelOrderAtomicSnapshotAndPermissions(t *testing.T) {
 	}
 	if err := svc.SaveAdminChannelOrder(admin, "b", ChannelOrderRequest{IDs: expected, ExpectedIDs: expected}); err == nil {
 		t.Fatal("cross-channel accepted")
+	}
+}
+
+func TestVisualChannelModelOrderNames(t *testing.T) {
+	svc, db := newChannelModelTestService(t)
+	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin}
+	channel := model.ModelChannel{ID: "kimi", Name: "Kimi channel", Scope: model.ChannelScopeSystem, Enabled: true}
+	if err := db.Create(&channel).Error; err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		id               string
+		channelLabel     string
+		providerModelKey string
+		wantName         string
+		enabled          bool
+	}{
+		{"m1", "kimi-k3", "upstream-k3", "kimi-k3", true},
+		{"m2", "kimi-k3.1", "upstream-k3.1", "kimi-k3.1", true},
+		{"m3", "", "kimi-k3.1-pro", "kimi-k3.1-pro", false},
+		{"m4", "", "", "m4", true},
+	}
+	for i, tc := range cases {
+		item := model.ChannelModel{
+			ID:               tc.id,
+			ChannelID:        channel.ID,
+			ModelKey:         tc.id,
+			ProviderModelKey: tc.providerModelKey,
+			DisplayName:      "Kimi",
+			ChannelLabel:     tc.channelLabel,
+			SortOrder:        i,
+			Enabled:          tc.enabled,
+		}
+		if err := db.Create(&item).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := svc.AdminChannelOrder(admin, channel.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != len(cases) {
+		t.Fatalf("got %d models, want %d", len(rows), len(cases))
+	}
+	for i, tc := range cases {
+		want := ChannelOrderItem{ID: tc.id, Name: tc.wantName, Enabled: tc.enabled}
+		if rows[i] != want {
+			t.Errorf("model %s: got %+v, want %+v", tc.id, rows[i], want)
+		}
 	}
 }
