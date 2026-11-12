@@ -1,4 +1,4 @@
-import { Button, Form, Input, Select } from "antd";
+import { AutoComplete, Button, Form, Input, Select } from "antd";
 
 import { AppModal } from "@/components/ui/product/app-modal";
 import type { CreationInspiration } from "@/lib/inspirations/catalog";
@@ -63,7 +63,7 @@ export function InspirationEditorModal({
             mode: values.mode,
             prompt: values.prompt,
             promptZh: values.promptZh,
-            category: values.category,
+            category: values.category ?? "",
             ratio: values.ratio,
             ...(tags.length ? { tags } : {}),
         });
@@ -122,8 +122,23 @@ export function InspirationEditorModal({
                                 ]}
                             />
                         </Form.Item>
-                        <Form.Item name="category" label="分类">
-                            <Select allowClear showSearch placeholder="选一个或留空" options={categoryOptions} />
+                        <Form.Item
+                            name="category"
+                            label="分类（可选）"
+                            getValueProps={(value) => ({ value: categoryOptions.find((option) => option.value === value)?.label ?? value ?? "" })}
+                            getValueFromEvent={(value: string) => categoryOptions.find((option) => option.label === value)?.value ?? value}
+                        >
+                            <AutoComplete
+                                allowClear
+                                placeholder="选择已有分类或输入新分类"
+                                styles={{ input: { color: "var(--user-ink)", caretColor: "var(--user-ink)" } }}
+                                options={categoryOptions}
+                                filterOption={(input, option) =>
+                                    String(option?.label ?? option?.value ?? "")
+                                        .toLowerCase()
+                                        .includes(input.trim().toLowerCase())
+                                }
+                            />
                         </Form.Item>
                         <Form.Item name="ratio" label="画面比例">
                             <Input placeholder="例如 16:9" maxLength={12} />

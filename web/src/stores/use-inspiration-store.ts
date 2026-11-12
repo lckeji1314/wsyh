@@ -75,7 +75,7 @@ function asStringArray(value: unknown): string[] | undefined {
     return items.length ? items : undefined;
 }
 
-/** 编辑器传来的草稿先按同一套规则收敛，不做「空字符串也写进去」的兜底。 */
+/** 编辑器传来的草稿按同一套规则收敛；分类的空字符串表示用户明确清空。 */
 export function normalizeDraft(input: unknown): InspirationDraft {
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("灵感内容格式不正确");
     const raw = input as Record<string, unknown>;
@@ -87,7 +87,7 @@ export function normalizeDraft(input: unknown): InspirationDraft {
         mode: raw.mode,
         prompt: nonEmpty(raw.prompt, "提示词正文"),
         ...(typeof raw.promptZh === "string" && raw.promptZh.trim() ? { promptZh: raw.promptZh.trim() } : {}),
-        ...(typeof raw.category === "string" && raw.category.trim() ? { category: raw.category.trim() } : {}),
+        ...(typeof raw.category === "string" ? { category: raw.category.trim() } : {}),
         ...(asStringArray(raw.tags) ? { tags: asStringArray(raw.tags) } : {}),
         ...(typeof raw.ratio === "string" && raw.ratio.trim() ? { ratio: raw.ratio.trim() } : {}),
     };
@@ -129,7 +129,7 @@ export const useInspirationStore = create<InspirationStore>()(
 
             updateEntry: (id, patch) => {
                 if (!id) throw new Error("缺少要修改的灵感 ID");
-                const sanitized = Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined && value !== ""));
+                const sanitized = Object.fromEntries(Object.entries(patch).filter(([key, value]) => value !== undefined && (value !== "" || key === "category")));
                 if (!Object.keys(sanitized).length) return;
                 if (isCustomInspiration(id)) {
                     set((state) => ({ custom: state.custom.map((item) => (catalogIdOf(item) === id ? { ...item, ...sanitized } : item)) }));

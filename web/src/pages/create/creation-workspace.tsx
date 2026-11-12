@@ -624,50 +624,6 @@ export function CreationComposer(props: ComposerProps) {
                 </div>
                 <div className="creation-composer-actions">
                     <Popover
-                        open={!interactionBusy && referenceMenuRequest === "skill" && (props.skillLoadStatus !== "ready" || !hasSkills)}
-                        onOpenChange={(open) => {
-                            if (!open) setReferenceMenuRequest(null);
-                        }}
-                        trigger="click"
-                        placement="topRight"
-                        content={
-                            <div className="creation-mention-status" role="status">
-                                {skillsLoading ? (
-                                    <p>
-                                        <LoaderCircle className="animate-spin" aria-hidden />
-                                        正在加载我的技能…
-                                    </p>
-                                ) : props.skillLoadStatus === "error" ? (
-                                    <>
-                                        <p>技能加载失败</p>
-                                        <button type="button" onClick={props.onPromptFocus}>
-                                            重新加载
-                                        </button>
-                                    </>
-                                ) : (
-                                    <>
-                                        <p>还没有可用的技能</p>
-                                        <small>先将需要的技能加入「我的技能」。</small>
-                                        <Link to="/skills">前往技能库</Link>
-                                    </>
-                                )}
-                            </div>
-                        }
-                    >
-                        <button
-                            type="button"
-                            className="creation-chat-control creation-mention-trigger"
-                            disabled={interactionBusy}
-                            aria-label="选择技能"
-                            aria-haspopup="dialog"
-                            onMouseDown={(event) => event.preventDefault()}
-                            onClick={() => openReferenceMenu("skill")}
-                        >
-                            <Blocks aria-hidden />
-                            <span>技能</span>
-                        </button>
-                    </Popover>
-                    <Popover
                         open={!interactionBusy && referenceMenuRequest === "media" && !hasMedia}
                         onOpenChange={(open) => {
                             if (!open) setReferenceMenuRequest(null);
@@ -703,6 +659,50 @@ export function CreationComposer(props: ComposerProps) {
                             onClick={() => openReferenceMenu("media")}
                         >
                             <AtSign aria-hidden />
+                        </button>
+                    </Popover>
+                    <Popover
+                        open={!interactionBusy && referenceMenuRequest === "skill" && (props.skillLoadStatus !== "ready" || !hasSkills)}
+                        onOpenChange={(open) => {
+                            if (!open) setReferenceMenuRequest(null);
+                        }}
+                        trigger="click"
+                        placement="topRight"
+                        content={
+                            <div className="creation-mention-status" role="status">
+                                {skillsLoading ? (
+                                    <p>
+                                        <LoaderCircle className="animate-spin" aria-hidden />
+                                        正在加载我的技能…
+                                    </p>
+                                ) : props.skillLoadStatus === "error" ? (
+                                    <>
+                                        <p>技能加载失败</p>
+                                        <button type="button" onClick={props.onPromptFocus}>
+                                            重新加载
+                                        </button>
+                                    </>
+                                ) : (
+                                    <>
+                                        <p>还没有可用的技能</p>
+                                        <small>先将需要的技能加入「我的技能」。</small>
+                                        <Link to="/skills">前往技能库</Link>
+                                    </>
+                                )}
+                            </div>
+                        }
+                    >
+                        <button
+                            type="button"
+                            className="creation-chat-control creation-mention-trigger is-icon"
+                            disabled={interactionBusy}
+                            aria-label="选择技能"
+                            title="选择技能"
+                            aria-haspopup="dialog"
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={() => openReferenceMenu("skill")}
+                        >
+                            <Blocks aria-hidden />
                         </button>
                     </Popover>
                     <Button

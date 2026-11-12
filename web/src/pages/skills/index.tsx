@@ -33,8 +33,8 @@ import {
     Store,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 
 import { PageHeader, PaginationBar, WorkspacePage } from "@/components/layout/workspace-page";
 import { WorkspaceErrorState, WorkspaceState } from "@/components/layout/workspace-state";
@@ -101,6 +101,8 @@ export default function SkillsPage() {
     const [platformCategory, setPlatformCategory] = useState("");
     const { message, modal } = App.useApp();
     const navigate = useNavigate();
+    const location = useLocation();
+    const [searchParams, setSearchParams] = useSearchParams();
     const [scope, setScope] = useState<SkillScope>("public");
     const [sort, setSort] = useState<SkillSort>("popular");
     const [search, setSearch] = useState("");
@@ -128,6 +130,8 @@ export default function SkillsPage() {
     const [reloadKey, setReloadKey] = useState(0);
     const [activeSkill, setActiveSkill] = useState<Skill | null>(null);
     const [detailLoading, setDetailLoading] = useState(false);
+    const detailRequest = useRef(0);
+    const linkedSkillId = useRef("");
     const [mutatingID, setMutatingID] = useState("");
     const [editorOpen, setEditorOpen] = useState(false);
     const [installOpen, setInstallOpen] = useState(false);
@@ -256,18 +260,67 @@ export default function SkillsPage() {
         setPage(1);
     }, []);
 
-    const openSkill = async (skill: Skill) => {
-        setActiveSkill(skill);
-        setDetailLoading(true);
-        try {
-            const result = await getSkill(skill.skillId);
-            setActiveSkill(result.skill);
-            patchSkill(result.skill);
-        } catch (error) {
-            message.error(error instanceof Error ? error.message : "技能详情加载失败");
+    const patchSkill = useCallback((next: Skill) => {
+        setSkills((items) => items.map((item) => (item.skillId === next.skillId ? { ...item, ...next, instruction: next.instruction || item.instruction } : item)));
+        setActiveSkill((current) => (current?.skillId === next.skillId ? { ...current, ...next, instruction: next.instruction || current.instruction } : current));
+    }, []);
+
+    const openSkill = useCallback(
+        async (skill: Skill | string) => {
+            const request = ++detailRequest.current;
+            setActiveSkill(typeof skill === "string" ? null : skill);
+            setDetailLoading(true);
+            try {
+                const result = await getSkill(typeof skill === "string" ? skill : skill.skillId);
+                if (request !== detailRequest.current) return;
+                setActiveSkill(result.skill);
+                patchSkill(result.skill);
+                return true;
+            } catch (error) {
+                if (request !== detailRequest.current) return;
+                message.error(error instanceof Error ? error.message : "技能详情加载失败");
+                setActiveSkill(null);
+                return false;
+            } finally {
+                if (request === detailRequest.current) setDetailLoading(false);
+            }
+        },
+        [message, patchSkill],
+    );
+
+    useEffect(() => {
+        const skillId = searchParams.get("skillId")?.trim() ?? "";
+        const previousSkillId = linkedSkillId.current;
+        linkedSkillId.current = skillId;
+        if (skillId) {
+            void openSkill(skillId).then((opened) => {
+                if (opened !== false) return;
+                setSearchParams(
+                    (current) => {
+                        const next = new URLSearchParams(current);
+                        if (next.get("skillId")?.trim() === skillId) next.delete("skillId");
+                        return next;
+                    },
+                    { replace: true },
+                );
+            });
+        } else if (previousSkillId) {
             setActiveSkill(null);
-        } finally {
             setDetailLoading(false);
+        }
+        return () => {
+            detailRequest.current += 1;
+        };
+    }, [location.key, openSkill, searchParams, setSearchParams]);
+
+    const closeSkill = () => {
+        detailRequest.current += 1;
+        setActiveSkill(null);
+        setDetailLoading(false);
+        if (searchParams.has("skillId")) {
+            const next = new URLSearchParams(searchParams);
+            next.delete("skillId");
+            setSearchParams(next, { replace: true });
         }
     };
 
@@ -279,7 +332,7 @@ export default function SkillsPage() {
         }
         try {
             const result = skill.instruction ? { skill } : await getSkill(skill.skillId);
-            setActiveSkill(null);
+            closeSkill();
             setEditingSkill(result.skill);
             setEditorOpen(true);
         } catch (error) {
@@ -291,11 +344,6 @@ export default function SkillsPage() {
         if (!skill.isOwner) return;
         setActiveSkill(null);
         navigate(`/skills/${encodeURIComponent(skill.skillId)}/edit`);
-    };
-
-    const patchSkill = (next: Skill) => {
-        setSkills((items) => items.map((item) => (item.skillId === next.skillId ? { ...item, ...next, instruction: next.instruction || item.instruction } : item)));
-        setActiveSkill((current) => (current?.skillId === next.skillId ? { ...current, ...next, instruction: next.instruction || current.instruction } : current));
     };
 
     const toggleAdded = async (skill: Skill) => {
@@ -740,7 +788,7 @@ export default function SkillsPage() {
                 loading={detailLoading}
                 mutating={Boolean(activeSkill && mutatingID === activeSkill.skillId)}
                 categories={categories}
-                onClose={() => setActiveSkill(null)}
+                onClose={closeSkill}
                 onAdd={(skill) => void toggleAdded(skill)}
                 onLike={(skill) => void toggleLiked(skill)}
                 onEdit={(skill) => void openEditor(skill)}

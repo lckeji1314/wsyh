@@ -1376,58 +1376,10 @@
     transition: background var(--user-motion), border-color var(--user-motion), color var(--user-motion), transform var(--user-motion);
 }
 
-.app-user-workspace .creation-launchpad .creation-mode-capsule .creation-chat-control:focus-visible,
-.app-user-workspace .creation-launchpad .suggest-card:focus-visible {
+.app-user-workspace .creation-launchpad .creation-mode-capsule .creation-chat-control:focus-visible {
     outline: 2px solid var(--user-accent);
     outline-offset: 3px;
 }
-
-.app-user-workspace .creation-empty-suggest {
-    display: grid !important;
-    width: 100% !important;
-    margin: 0 0 0 !important;
-    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
-    gap: 8px !important;
-}
-.app-user-workspace .creation-empty-suggest .creation-hero-prompt,
-.app-user-workspace .creation-empty-suggest .suggest-card {
-    position: relative;
-    isolation: isolate;
-    min-height: 80px !important;
-    margin: 0 !important;
-    padding: 12px !important;
-    border: 1px solid transparent !important;
-    border-radius: var(--user-radius-card) !important;
-    background: transparent !important;
-    box-shadow: none !important;
-    color: var(--user-ink) !important;
-    transition: transform var(--user-motion), background var(--user-motion), box-shadow var(--user-motion), border-color var(--user-motion) !important;
-}
-.app-user-workspace .creation-empty-suggest .suggest-card-hover {
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    border-radius: inherit;
-    background: var(--user-surface-hover);
-    pointer-events: none;
-}
-.app-user-workspace .creation-empty-suggest .suggest-card > .suggest-icon,
-.app-user-workspace .creation-empty-suggest .suggest-card > .suggest-copy { position: relative; z-index: 1; }
-.app-user-workspace .creation-empty-suggest .creation-hero-prompt { grid-column: auto !important; }
-.app-user-workspace .creation-empty-suggest .creation-hero-prompt:hover,
-.app-user-workspace .creation-empty-suggest .suggest-card:hover,
-.app-user-workspace .creation-empty-suggest .creation-hero-prompt:focus-visible,
-.app-user-workspace .creation-empty-suggest .suggest-card:focus-visible { transform: none !important; border-color: transparent !important; background: transparent !important; box-shadow: none !important; }
-.app-user-workspace .creation-empty-suggest .suggest-icon { width: 32px !important; height: 32px !important; margin-bottom: 0 !important; flex-shrink: 0; border: 0 !important; border-radius: 12px !important; background: var(--user-surface-muted) !important; color: var(--user-ink-muted) !important; }
-.app-user-workspace .creation-empty-suggest .suggest-copy,
-.app-user-workspace .creation-empty-suggest .creation-hero-prompt-copy { gap: 4px !important; }
-.app-user-workspace .creation-empty-suggest .suggest-copy strong,
-.app-user-workspace .creation-empty-suggest .creation-hero-prompt-copy strong { color: var(--user-ink) !important; font-size: 14px !important; }
-.app-user-workspace .creation-empty-suggest .suggest-copy span,
-.app-user-workspace .creation-empty-suggest .creation-hero-prompt-hint,
-.app-user-workspace .creation-empty-suggest .creation-hero-prompt-text { color: var(--user-ink-muted) !important; font-size: 12px !important; }
-.app-user-workspace .creation-empty-suggest .creation-hero-prompt-spark,
-.app-user-workspace .creation-empty-suggest .creation-hero-prompt-ray { display: none !important; }
 
 /* Featured works are part of the home page rhythm, not an afterthought. */
 .app-user-workspace .creation-featured-works { margin-top: 40px !important; }
@@ -1538,7 +1490,6 @@
 
 @media (max-width: 1100px) {
     .app-user-workspace .creation-home > .creation-empty-workspace { width: min(100% - 40px, 900px) !important; }
-    .app-user-workspace .creation-empty-suggest { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
 }
 @media (max-width: 680px) {
     .app-user-workspace .app-workspace-topbar { padding-inline: 12px !important; gap: 8px; }
@@ -1554,39 +1505,14 @@
     .app-user-workspace .creation-chat-composer.is-empty .creation-chat-writing-surface { min-height: 250px !important; padding: 22px 18px 12px !important; }
     .app-user-workspace .creation-chat-editor textarea,
     .app-user-workspace .creation-chat-mention-editor { min-height: 120px !important; font-size: 17px !important; }
-    .app-user-workspace .creation-empty-suggest { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
-    .app-user-workspace .creation-empty-suggest .creation-hero-prompt,
-    .app-user-workspace .creation-empty-suggest .suggest-card { min-height: 80px !important; }
     .app-user-workspace .creation-featured-works { margin-top: 48px !important; }
 }
 @media (prefers-reduced-motion: reduce) {
     .app-user-workspace .app-workspace-sidebar,
-    .app-user-workspace .creation-empty-suggest .creation-hero-prompt,
-    .app-user-workspace .creation-empty-suggest .suggest-card,
     .app-user-workspace .creation-featured-card { transition: none !important; }
-    .app-user-workspace .creation-empty-suggest .creation-hero-prompt:hover,
-    .app-user-workspace .creation-empty-suggest .suggest-card:hover,
     .app-user-workspace .creation-featured-card:hover { transform: none !important; }
 }
 
-/* Quick actions are four independent tiles, not a nested list. */
-.app-user-workspace .creation-empty-suggest .creation-hero-prompt,
-.app-user-workspace .creation-empty-suggest .suggest-card {
-    display: flex !important;
-    flex-direction: row !important;
-    gap: 12px !important;
-    align-items: flex-start !important;
-    justify-content: flex-start !important;
-    text-align: left !important;
-}
-.app-user-workspace .creation-empty-suggest .creation-hero-prompt-copy,
-.app-user-workspace .creation-empty-suggest .suggest-copy {
-    display: flex !important;
-    min-width: 0 !important;
-    flex-direction: column !important;
-    align-items: flex-start !important;
-}
-.app-user-workspace .creation-empty-suggest .creation-hero-prompt-text { display: block !important; margin-top: 6px !important; }
 
 /* Keep list/detail pages in the same semantic palette in dark mode. */
 .app-user-workspace .library-page,

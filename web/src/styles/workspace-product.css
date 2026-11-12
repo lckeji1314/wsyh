@@ -594,9 +594,9 @@
     .skills-library-category-modal .ant-modal-footer { padding: 0 16px 16px; }
     .skills-library-category-scope-options { grid-template-columns: minmax(0, 1fr); }
 }
-/* 内容库分段筛选：创作历史状态栏与视图、灵感类型共用同一组几何。
+/* 内容库分段筛选：创作历史状态栏与视图共用同一组几何。
    轨道 34px（紧凑 28px）+ 3px 内衬，选中块为卡片表面，计数为弱化等宽数字。 */
-.app-product-workspace :is(.collection-toolbar, .inspiration-hall-toolbar, .task-center-statusbar) .app-segmented {
+.app-product-workspace :is(.collection-toolbar, .task-center-statusbar) .app-segmented {
     width: fit-content;
     max-width: 100%;
     height: var(--user-control-height);
@@ -605,10 +605,10 @@
     background: var(--user-surface-muted);
     padding: 4px;
 }
-.app-product-workspace :is(.collection-toolbar, .inspiration-hall-toolbar, .task-center-statusbar) .app-segmented.is-sm { height: var(--user-control-height-sm); padding: 2px; border-radius: var(--user-radius-button-sm); }
-.app-product-workspace :is(.collection-toolbar, .inspiration-hall-toolbar, .task-center-statusbar) .app-segmented-thumb { inset-block: 4px; border-radius: 4px; background: var(--user-surface); box-shadow: none; }
-.app-product-workspace :is(.collection-toolbar, .inspiration-hall-toolbar, .task-center-statusbar) .app-segmented.is-sm .app-segmented-thumb { inset-block: 2px; border-radius: 4px; }
-.app-product-workspace :is(.collection-toolbar, .inspiration-hall-toolbar, .task-center-statusbar) .app-segmented-item {
+.app-product-workspace :is(.collection-toolbar, .task-center-statusbar) .app-segmented.is-sm { height: var(--user-control-height-sm); padding: 2px; border-radius: var(--user-radius-button-sm); }
+.app-product-workspace :is(.collection-toolbar, .task-center-statusbar) .app-segmented-thumb { inset-block: 4px; border-radius: 4px; background: var(--user-surface); box-shadow: none; }
+.app-product-workspace :is(.collection-toolbar, .task-center-statusbar) .app-segmented.is-sm .app-segmented-thumb { inset-block: 2px; border-radius: 4px; }
+.app-product-workspace :is(.collection-toolbar, .task-center-statusbar) .app-segmented-item {
     min-height: 0;
     gap: 8px;
     border-radius: 8px;
@@ -618,10 +618,10 @@
     font-weight: var(--user-button-font-weight);
     transition: color var(--product-state) var(--product-ease), background var(--product-state) var(--product-ease);
 }
-.app-product-workspace :is(.collection-toolbar, .inspiration-hall-toolbar, .task-center-statusbar) .app-segmented.is-sm .app-segmented-item { padding-inline: 8px; border-radius: 4px; font-size: var(--fs-caption); }
-.app-product-workspace :is(.collection-toolbar, .inspiration-hall-toolbar, .task-center-statusbar) .app-segmented-item svg { width: 14px; height: 14px; stroke-width: var(--user-button-icon-stroke); }
-.app-product-workspace :is(.collection-toolbar, .inspiration-hall-toolbar, .task-center-statusbar) .app-segmented-item:not(:disabled):hover { background: transparent; color: var(--user-ink); }
-.app-product-workspace :is(.collection-toolbar, .inspiration-hall-toolbar, .task-center-statusbar) .app-segmented-item[aria-checked="true"] { background: transparent; color: var(--user-ink); box-shadow: none; }
+.app-product-workspace :is(.collection-toolbar, .task-center-statusbar) .app-segmented.is-sm .app-segmented-item { padding-inline: 8px; border-radius: 4px; font-size: var(--fs-caption); }
+.app-product-workspace :is(.collection-toolbar, .task-center-statusbar) .app-segmented-item svg { width: 14px; height: 14px; stroke-width: var(--user-button-icon-stroke); }
+.app-product-workspace :is(.collection-toolbar, .task-center-statusbar) .app-segmented-item:not(:disabled):hover { background: transparent; color: var(--user-ink); }
+.app-product-workspace :is(.collection-toolbar, .task-center-statusbar) .app-segmented-item[aria-checked="true"] { background: transparent; color: var(--user-ink); box-shadow: none; }
 .app-product-workspace .app-segmented-count {
     min-width: 0;
     padding: 0;

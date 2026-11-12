@@ -2229,73 +2229,6 @@ html:not(.dark) .creation-history-drawer-root {
     .creation-empty-workspace .creation-empty-composer { width: 100%; }
 }
 
-
-.creation-home .creation-empty-suggest {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    width: min(820px, calc(100% - 28px));
-    margin: 24px auto 0;
-}
-
-
-.creation-home .creation-empty-suggest .suggest-card {
-    display: flex;
-    align-items: flex-start;
-    gap: 11px;
-    min-height: 72px;
-    padding: 14px 16px;
-    border: 1px solid var(--creation-border);
-    border-radius: var(--r-lg);
-    background: var(--creation-surface);
-    color: inherit;
-    text-align: left;
-    cursor: pointer;
-    box-shadow: var(--elevation-card);
-    transition: background var(--motion-state) var(--motion-ease-out), border-color var(--motion-state) var(--motion-ease-out), box-shadow var(--motion-state) var(--motion-ease-out), transform var(--motion-state) var(--motion-ease-out);
-}
-
-.creation-home .creation-empty-suggest .suggest-card:hover {
-    border-color: var(--creation-border-strong);
-    transform: translateY(-2px);
-    background: var(--creation-surface-hover);
-    box-shadow: var(--elevation-card-hover);
-}
-
-.creation-home .creation-empty-suggest .suggest-card:focus-visible {
-    outline: 2px solid var(--creation-accent);
-    outline-offset: 2px;
-}
-
-.creation-home .creation-empty-suggest .suggest-icon {
-    width: 34px;
-    height: 34px;
-    border: 1px solid var(--creation-border);
-    border-radius: var(--r-md);
-    background: color-mix(in srgb, var(--creation-surface-muted) 68%, transparent);
-    color: var(--creation-muted);
-}
-.creation-home .creation-empty-suggest .suggest-icon svg { width: 16px; height: 16px; stroke-width: 2; }
-.creation-home .creation-empty-suggest .suggest-card:hover .suggest-icon,
-.creation-home .creation-hero-prompt:hover .suggest-icon { border-color: var(--creation-border-strong); background: var(--creation-surface-hover); color: var(--creation-text); }
-.dark .creation-home .creation-empty-suggest .suggest-icon { border-color: rgba(255, 255, 255, .07); background: rgba(38, 41, 48, .44); }
-
-.creation-home .creation-empty-suggest .suggest-copy strong {
-    display: block;
-    color: var(--creation-text);
-    font-size: var(--fs-body);
-    font-weight: 600;
-    line-height: 1.45;
-    margin-bottom: 2px;
-}
-
-.creation-home .creation-empty-suggest .suggest-copy span {
-    display: block;
-    color: var(--creation-muted);
-    font-size: var(--fs-label);
-    line-height: 1.55;
-}
-
 /* 空态布局收敛：保持图片区、文案和输入区的文档流顺序，内容超高时由主区滚动承载。 */
 .creation-home .creation-empty-workspace {
     justify-content: flex-start;
@@ -2303,8 +2236,7 @@ html:not(.dark) .creation-history-drawer-root {
 
 .creation-home .creation-empty-workspace > .creation-empty-art,
 .creation-home .creation-empty-workspace > .creation-chat-intro,
-.creation-home .creation-empty-workspace > .creation-empty-composer,
-.creation-home .creation-empty-workspace > .creation-empty-suggest {
+.creation-home .creation-empty-workspace > .creation-empty-composer {
     flex: 0 0 auto;
 }
 .creation-empty-workspace > .creation-empty-art {
@@ -2319,15 +2251,12 @@ html:not(.dark) .creation-history-drawer-root {
 
 .creation-empty-workspace .creation-chat-intro { margin: 0 auto 18px; }
 
-.creation-empty-workspace > .creation-empty-suggest { margin: 26px auto 0; }
-
 @media (max-width: 800px) {
     .creation-empty-workspace > .creation-empty-art { height: 168px; margin-bottom: 16px; }
     .creation-empty-workspace .creation-empty-art-frame.is-back { top: 14px; height: 122px; }
     .creation-empty-workspace .creation-empty-art-frame.is-main { top: 0; height: 152px; }
     .creation-empty-workspace .creation-empty-art-frame.is-front { top: 18px; height: 122px; }
     .creation-empty-workspace .creation-chat-intro { margin-top: 0; margin-bottom: 14px; }
-    .creation-empty-workspace > .creation-empty-suggest { margin-top: 20px; }
 }
 
 /* ===== 素材库 · 重构（影策影视资产） =====

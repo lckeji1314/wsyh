@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { createPortal } from "react-dom";
 import { App, Button, Spin } from "antd";
 import { Tooltip } from "@/components/ui/base/tooltip";
-import { Maximize2, PenLine } from "lucide-react";
+import { Film, Image as ImageIcon, Maximize2, MessageSquareText, Orbit, PenLine, Scan } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useNavigate } from "react-router";
 import { Trans, useTranslation } from "react-i18next";
@@ -12,6 +12,7 @@ import { useWorkspaceSidebarExtension } from "@/components/layout/workspace-side
 import { generationErrorCode, generationErrorMessage } from "@/lib/generation-error";
 import { useGenerationBatchLimit } from "@/lib/generation-batch-limit";
 import { isGenerationCostUncertainError } from "@/lib/canvas/canvas-generation-batch";
+import { canvasSkillMentionToken } from "@/lib/canvas/canvas-resource-references";
 import { imageParameterRequest } from "@/lib/image-parameters";
 import { creationResultAssetIds } from "@/lib/canvas/canvas-asset-handoff";
 import { getActiveUserScope } from "@/lib/user-scope";
@@ -87,7 +88,6 @@ import { CreationComposer, CreationEmptySuggest, CreationMessageView, CreationMo
 import { CreationHistorySidebar } from "./creation-workspace-history";
 
 import { fillablePrompt } from "@/lib/inspirations/resolve";
-import { CreationRecentCanvases } from "./creation-recent-canvases";
 import { CreationAgentEntry } from "./creation-agent-entry";
 import { createCreationSubmitGate } from "./creation-submit-gate";
 import { useCreationConversationRoute } from "./use-creation-conversation-route";
@@ -463,7 +463,7 @@ export default function CreatePage() {
     }, [userId]);
 
     const loadAddedSkills = useCallback(() => {
-        if (addedSkillsRequestedRef.current) return;
+        if (!userId || addedSkillsRequestedRef.current) return;
         addedSkillsRequestedRef.current = true;
         setSkillLoadStatus("loading");
         void import("@/services/api/skills")
@@ -479,6 +479,10 @@ export default function CreatePage() {
                 setSkillLoadStatus("error");
             });
     }, [userId]);
+
+    useEffect(() => {
+        if (userSessionHydrated && isEmpty) loadAddedSkills();
+    }, [isEmpty, userSessionHydrated, loadAddedSkills]);
 
     useEffect(() => {
         if (isEmpty || !followLatestMessageRef.current) return;
@@ -1626,12 +1630,16 @@ export default function CreatePage() {
                             ) : null}
                         </AnimatePresence>
                         <main ref={threadScrollRef} onScroll={handleThreadScroll} className="creation-home-scroll creation-scrollbar">
-                            <section ref={launchpadRef} className="creation-launchpad" aria-label={t("create.page.launchpadLabel")}>
+                            <section ref={launchpadRef} className="creation-launchpad" data-active-mode={agentMode ? "agent" : mode} aria-label={t("create.page.launchpadLabel")}>
                                 <header className="creation-start-heading">
                                     <div>
                                         <h1>{themeHomeHeading || <Trans i18nKey="create.page.heading" values={{ brand: brandName }} components={{ accent: <span className="creation-heading-accent" /> }} />}</h1>
                                         <p>{t("create.page.subheading")}</p>
                                     </div>
+                                    <span className="creation-heading-mark" aria-hidden="true">
+                                        <Scan className="creation-heading-frame" />
+                                        {agentMode ? <Orbit /> : mode === "video" ? <Film /> : mode === "image" ? <ImageIcon /> : <MessageSquareText />}
+                                    </span>
                                 </header>
                                 <div className={cn("creation-composer-stage is-home-mode", agentMode && "is-agent-mode")}>
                                     <CreationModeCard
@@ -1652,17 +1660,36 @@ export default function CreatePage() {
                                         )}
                                     </CreationModeCard>
                                 </div>
-                                <CreationEmptySuggest
-                                    onStartPrompt={startPrompt}
-                                    onOpenLibrary={() => {
-                                        if (!requireCreationLogin()) return;
-                                        setAgentMode(false);
-                                        selectMode("image");
-                                        setLibraryOpen(true);
-                                    }}
-                                />
                             </section>
-                            <CreationRecentCanvases onRequireLogin={() => openAuth()} />
+                            <CreationEmptySuggest
+                                key={userId ?? "guest"}
+                                skills={addedSkills}
+                                status={skillLoadStatus}
+                                signedIn={Boolean(userId)}
+                                selectedSkillIds={selectedCreationReferences(prompt, mentionReferences).flatMap((reference) => (reference.skill ? [reference.skill.skillId] : []))}
+                                disabled={busy || referenceReplacementBusy}
+                                onUseSkill={(skill) => {
+                                    if (busy || referenceReplacementBusy || !skill.isAdded || !requireCreationLogin()) return;
+                                    setAgentMode(false);
+                                    setPrompt((current) => {
+                                        if (selectedCreationReferences(current, mentionReferences).some((reference) => reference.skill?.skillId === skill.skillId)) return current;
+                                        return `${current}${current && !/\s$/.test(current) ? " " : ""}${canvasSkillMentionToken(skill.skillId)} `;
+                                    });
+                                    window.requestAnimationFrame(() => composerFocusRef.current?.focus({ preventScroll: true }));
+                                }}
+                                onOpenLibrary={() => {
+                                    if (!requireCreationLogin()) return;
+                                    navigate("/skills");
+                                }}
+                                onOpenSkill={(skillId) => {
+                                    if (!requireCreationLogin()) return;
+                                    navigate(`/skills?skillId=${encodeURIComponent(skillId)}`);
+                                }}
+                                onRetry={loadAddedSkills}
+                                onSignIn={() => {
+                                    requireCreationLogin();
+                                }}
+                            />
                             <Suspense
                                 fallback={
                                     <div className="creation-hall-loading" role="status">

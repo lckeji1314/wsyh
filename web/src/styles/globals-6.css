@@ -393,7 +393,6 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap { box-shadow: 0 
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.creation-home .creation-hero-prompt .suggest-icon { position: relative; flex: 0 0 auto; }
 .creation-home .creation-hero-prompt-spark {
     position: relative;
     flex: 0 0 auto;
@@ -403,10 +402,7 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap { box-shadow: 0 
     height: var(--space-4);
     opacity: .85;
 }
-.creation-home .creation-empty-suggest-grid { display: grid; width: 100%; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); }
-@media (max-width: 760px) {
-    .creation-home .creation-empty-suggest-grid { grid-template-columns: 1fr; }
-}
+
 
 
 /* —— 创建页历史抽屉：新建置顶卡 + 时间分组（吸收 boardui agent-chat-history）—— */
@@ -1471,82 +1467,8 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap { box-shadow: 0 
     border-radius: 9px;
 }
 
-.app-user-workspace .creation-empty-suggest {
-    display: grid;
-    width: min(820px, 100%);
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 8px;
-    margin: 16px auto 0;
-}
-
-.app-user-workspace .creation-empty-suggest-grid {
-    display: contents;
-}
-
-.app-user-workspace .creation-empty-suggest .creation-hero-prompt,
-.app-user-workspace .creation-empty-suggest .suggest-card {
-    display: flex;
-    min-width: 0;
-    min-height: 74px;
-    align-items: flex-start;
-    gap: 9px;
-    padding: 12px;
-    border: 1px solid rgba(0, 0, 0, .07);
-    border-radius: 13px;
-    background: #ffffff;
-    box-shadow: 0 3px 12px rgba(31, 35, 42, .035);
-    text-align: left;
-}
-
-.app-user-workspace .creation-empty-suggest .creation-hero-prompt:hover,
-.app-user-workspace .creation-empty-suggest .suggest-card:hover {
-    border-color: rgba(91, 78, 224, .28);
-    background: #fcfbff;
-    box-shadow: 0 8px 20px rgba(31, 35, 42, .07);
-    transform: translateY(-1px);
-}
-
-.app-user-workspace .creation-empty-suggest .suggest-icon {
-    width: 28px;
-    height: 28px;
-    flex: 0 0 auto;
-    border-radius: 8px;
-    background: var(--user-surface-muted);
-    color: var(--user-ink-muted);
-}
-
-.app-user-workspace .creation-empty-suggest .suggest-copy,
-.app-user-workspace .creation-empty-suggest .creation-hero-prompt-copy {
-    min-width: 0;
-}
-
-.app-user-workspace .creation-empty-suggest .suggest-copy strong,
-.app-user-workspace .creation-empty-suggest .creation-hero-prompt-copy strong {
-    overflow: hidden;
-    font-size: 12px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.app-user-workspace .creation-empty-suggest .suggest-copy span,
-.app-user-workspace .creation-empty-suggest .creation-hero-prompt-hint,
-.app-user-workspace .creation-empty-suggest .creation-hero-prompt-text {
-    display: -webkit-box;
-    overflow: hidden;
-    font-size: 11px;
-    line-height: 1.45;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-}
-
-.app-user-workspace .creation-empty-suggest .creation-hero-prompt-ray,
-.app-user-workspace .creation-empty-suggest .creation-hero-prompt-spark {
-    display: none;
-}
-
 @media (max-width: 900px) {
     .app-user-workspace .app-workspace-topbar-announcement { display: none; }
-    .app-user-workspace .creation-empty-suggest { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 1023px) {
@@ -1568,18 +1490,13 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap { box-shadow: 0 
 @media (max-width: 560px) {
     .app-user-workspace .creation-home-heading { margin-top: 8px; }
     .app-user-workspace .creation-home-heading h1 { font-size: 24px; }
-    .app-user-workspace .creation-empty-suggest { grid-template-columns: 1fr; }
-    .app-user-workspace .creation-empty-suggest .creation-hero-prompt,
-    .app-user-workspace .creation-empty-suggest .suggest-card { min-height: 58px; }
 }
 
 .dark .app-user-workspace .app-workspace-sidebar,
 .dark .app-user-workspace .app-workspace-sidebar-nav { background: #1b1b1d; }
 .dark .app-user-workspace .app-workspace-topbar,
 .dark .app-user-workspace .creation-home,
-.dark .app-user-workspace .creation-composer,
-.dark .app-user-workspace .creation-empty-suggest .creation-hero-prompt,
-.dark .app-user-workspace .creation-empty-suggest .suggest-card { background: #18181a; }
+.dark .app-user-workspace .creation-composer { background: #18181a; }
 .dark .app-user-workspace .app-workspace-sidebar-footer { border-top-color: rgba(255,255,255,.08); }
 .dark .app-user-workspace .app-workspace-topbar-credit-pill { border-color: rgba(255,255,255,.11); background: #202024; color: rgba(255,255,255,.72); }
 .dark .app-user-workspace .app-workspace-topbar-credit-pill strong { color: #fff; }
@@ -1626,18 +1543,13 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap { box-shadow: 0 
 
 .app-user-workspace .creation-home-heading,
 .app-user-workspace .creation-empty-workspace > .creation-mode-capsule,
-.app-user-workspace .creation-empty-composer,
-.app-user-workspace .creation-empty-suggest {
+.app-user-workspace .creation-empty-composer {
     width: min(860px, 100%);
     margin-inline: auto;
 }
 
 .app-user-workspace .creation-home-heading {
     margin-bottom: 20px;
-}
-
-.app-user-workspace .creation-empty-suggest {
-    margin-top: 14px;
 }
 
 .creation-featured-works {
