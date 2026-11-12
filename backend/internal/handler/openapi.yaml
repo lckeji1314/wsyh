@@ -38,7 +38,7 @@ tags:
   - name: referral
     description: 推广中心：推广码、邀请记录与返佣
   - name: inspirations
-    description: 灵感大厅上新（定时同步的上游中文提示词）
+    description: 用户灵感与灵感大厅上新（定时同步的上游中文提示词）
   - name: pose-library
     description: 站点姿势库：浏览、选用，管理员导入与图片同步
 paths:
@@ -2076,6 +2076,62 @@ paths:
           description: 信封 data 仅包含 welcomeEnabled 布尔值，默认 true；Cache-Control 为 no-store
         "500":
           description: 配置读取失败
+  /inspirations:
+    get:
+      tags: [inspirations]
+      summary: 读取本人灵感和其他用户公开的灵感
+      description: 要求登录，按创建时间倒序。data={entries:[UserInspiration]}，仅返回本人所有条目和其他用户 visibility=public 的条目；不受灵感大厅开关控制。Cache-Control 为 no-store。
+      responses:
+        "200": { $ref: "#/components/responses/Envelope" }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [inspirations]
+      summary: 新建用户灵感，默认私有
+      description: 作者由登录身份确定。可选 clientId 用于同一作者重复导入去重；重复提交返回已存在条目，不覆盖内容或可见范围。data 为 UserInspiration；Cache-Control 为 no-store。请求体最多 1 MiB。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserInspirationInput" }
+      responses:
+        "200": { $ref: "#/components/responses/Envelope" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+  /inspirations/{id}:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string } }
+    get:
+      tags: [inspirations]
+      summary: 读取一条可见的用户灵感
+      description: 要求登录。私有条目仅作者可读；其他人的私有条目与不存在的条目均返回 404。data 为 UserInspiration；Cache-Control 为 no-store。
+      responses:
+        "200": { $ref: "#/components/responses/Envelope" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [inspirations]
+      summary: 更新本人灵感和公开范围
+      description: 完整替换可编辑字段；仅作者可操作，管理员没有额外修改权。clientId 不可修改。data 为 UserInspiration；Cache-Control 为 no-store。请求体最多 1 MiB。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserInspirationInput" }
+      responses:
+        "200": { $ref: "#/components/responses/Envelope" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [inspirations]
+      summary: 删除本人灵感
+      description: 仅作者可操作，管理员没有额外删除权。data={ok:true}；Cache-Control 为 no-store。
+      responses:
+        "200": { $ref: "#/components/responses/Envelope" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /public/inspirations/feed:
     get:
       tags: [inspirations]
@@ -5193,6 +5249,35 @@ components:
               properties:
                 quote:
                   $ref: "#/components/schemas/LogicalModelQuote"
+    UserInspirationInput:
+      type: object
+      required: [mode, title, image, prompt]
+      properties:
+        clientId: { type: string, maxLength: 200, description: 仅用于创建时按作者去重的导入标识 }
+        visibility: { type: string, enum: [private, public], default: private, description: 公开条目对其他登录用户可见 }
+        mode: { type: string, enum: [image, video, text] }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, maxLength: 500 }
+        image: { type: string, minLength: 1, maxLength: 2000, description: 公开 HTTP(S) 图片地址或本站 /inspirations/ 静态路径，不支持私有 API 资源、凭据及短期签名地址 }
+        prompt: { type: string, minLength: 1, maxLength: 100000 }
+        promptZh: { type: string, maxLength: 100000 }
+        category: { type: string, maxLength: 80 }
+        ratio: { type: string, maxLength: 32 }
+        tags:
+          type: array
+          maxItems: 30
+          items: { type: string, maxLength: 80 }
+    UserInspiration:
+      allOf:
+        - $ref: "#/components/schemas/UserInspirationInput"
+        - type: object
+          required: [id, ownerId, visibility, createdAt, updatedAt]
+          properties:
+            id: { type: string, description: 服务器生成的 user 前缀标识 }
+            ownerId: { type: string }
+            createdAt: { type: string, format: date-time }
+            updatedAt: { type: string, format: date-time }
+      description: clientId 仅为创建请求字段，响应不会返回。
     AgentMemoryStep:
       type: object
       required: [tool, action]

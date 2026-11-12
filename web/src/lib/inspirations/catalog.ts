@@ -63,6 +63,9 @@ export function inspirationSourceOf(item: CreationInspiration): InspirationSourc
  */
 export type CreationInspiration = {
     id?: string;
+    /** 服务器自建灵感的作者及可见性；外部目录不带这两个字段。 */
+    ownerId?: string;
+    visibility?: "private" | "public";
     title: string;
     description: string;
     image: string;

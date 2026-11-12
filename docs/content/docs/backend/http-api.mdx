@@ -90,6 +90,26 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 使用说明见[渠道、模板与批量配置](/docs/backend/channel-configuration)，迁移见[后端数据库](/docs/backend/backend-database)。
 
+## 用户自建灵感
+
+自建灵感保存在服务器，使用登录 Cookie 和标准业务信封。管理员与普通用户遵循相同的作者权限：私有条目只对作者可见，公开条目可供其他登录用户查看、使用，只有作者可以编辑或删除；匿名访问返回 401。所有接口返回 `Cache-Control: no-store`。
+
+| 接口 | 入参与结果 |
+| --- | --- |
+| `GET /api/inspirations` | 返回 `data={entries}`，包含本人全部条目和其他用户的公开条目，按 `createdAt` 倒序、`id` 升序排列 |
+| `GET /api/inspirations/:id` | 返回一条可见灵感；条目不存在或属于他人的私有条目时返回 404 |
+| `POST /api/inspirations` | 创建灵感，`visibility` 缺省为 `private`；作者取当前登录用户，返回保存后的完整条目 |
+| `PUT /api/inspirations/:id` | 作者全量替换可编辑字段，返回完整条目；省略可选内容字段表示清空，省略 `visibility` 表示私有 |
+| `DELETE /api/inspirations/:id` | 作者删除自己的条目，返回 `data={ok:true}`；不删除封面地址对应的图片 |
+
+创建和更新接收 `title`、`description`、`image`、`mode`、`prompt`、`promptZh`、`category`、`tags`、`ratio`、`visibility`。`title`、`image`、`mode`、`prompt` 必填，`mode` 只接受 `image/video/text`，`visibility` 只接受 `private/public`。请求体上限 1 MiB；标题最多 200 字、描述 500 字、封面地址 2000 字、两种正文各 100000 字、分类 80 字、画幅 32 字；标签最多 30 项，每项最多 80 字，去除空项与重复项。无效参数返回 400；尝试编辑或删除他人公开条目返回 403，私有条目仍返回 404。
+
+响应包含 `id`（`user:` 前缀）、`ownerId`、上述内容及可见性字段、`createdAt` 和 `updatedAt`。创建另可携带最多 200 字的 `clientId`，用于手动导入 JSON 文件时去重：同一作者重复提交同一个 `clientId` 返回已有条目，保留已有正文及公开／私有状态，不覆盖它；不同作者的导入互不影响。`clientId` 不进入响应，更新不改变原导入标识。
+
+封面继续使用图片地址，不上传或托管图片。允许无用户名密码、无片段标识的 HTTP(S) 地址，或规范化的本站 `/inspirations/` 静态路径；拒绝 `/api/` 资源路径、`data:`、`blob:`、凭据及常见临时签名参数，也拒绝 `localhost`、`.localhost` / `.local` 域名及私网、回环、链路本地、未指定的 IP 地址。接口不探测域名解析结果或图片可达性，调用方应填写可直接展示的公开图片地址。私有灵感不会改变外部封面本身的访问权限，也不授予其他用户读取作者私人素材的权限。
+
+前端支持手动导入、导出 JSON 文件；导入直接写入服务器，新建条目默认私有，服务器保存成功后才计为导入成功。收藏、隐藏和外部目录的个人改写仍按浏览器账号隔离保存。后台 `hallEnabled` 只控制外部目录加载，不影响本人灵感与用户主动公开的条目。
+
 ## 灵感上新
 
 后端每 6 小时从 GitHub 拉取 YouMind 提示词库（两个 `README_zh.md`）和 awesome-seedance（`data/cases.json`、`data/case-taxonomy.json`），经出站 SSRF 客户端下载，只收正文已是中文的条目。上次有来源失败时 1 小时后重试；多实例部署通过协调器锁只让一个实例同步。服务器访问 GitHub 需要正常 DNS，必要时配置 `HTTPS_PROXY`。后台可单独关闭灵感大厅：关闭后前台不再加载外部灵感目录，只保留用户自建的灵感。数据表见 [后端数据库](/docs/backend/backend-database)。

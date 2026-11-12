@@ -26,6 +26,50 @@ func TestCurrentSchemaVersionMatchesMigrationPlan(t *testing.T) {
 	}
 }
 
+func TestUserInspirationMigrationCreatesOwnerImportIdentity(t *testing.T) {
+	db, err := Open(Config{Driver: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	var found bool
+	for _, item := range schemaMigrations {
+		if item.name != "user_inspirations" {
+			continue
+		}
+		found = true
+		for attempt := 0; attempt < 2; attempt++ {
+			if err := item.apply(db); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if !found || !db.Migrator().HasTable(&model.UserInspiration{}) || !db.Migrator().HasIndex(&model.UserInspiration{}, "idx_user_inspirations_owner_client") {
+		t.Fatal("user inspirations migration or owner import identity index missing")
+	}
+	clientID := "custom:old-local-entry"
+	first := model.UserInspiration{ID: "first", OwnerID: "owner", ClientID: &clientID, Mode: "image", Title: "title", Image: "/inspirations/a.png", Prompt: "prompt"}
+	if err := db.Create(&first).Error; err != nil {
+		t.Fatal(err)
+	}
+	var stored model.UserInspiration
+	if err := db.First(&stored, "id = ?", first.ID).Error; err != nil || stored.Visibility != "private" {
+		t.Fatalf("migration must default to private: %#v %v", stored, err)
+	}
+	first.ID = "duplicate"
+	if err := db.Create(&first).Error; err == nil {
+		t.Fatal("duplicate import identity must be rejected")
+	}
+	first.ID, first.OwnerID = "other-owner", "other"
+	if err := db.Create(&first).Error; err != nil {
+		t.Fatalf("another owner must have its own import identity: %v", err)
+	}
+}
+
 type channelModelProtocolV58 struct {
 	ID       string `gorm:"primaryKey;size:36"`
 	Protocol string `gorm:"size:32;index"`

@@ -144,6 +144,7 @@ func Models() []any {
 		&model.PoseLibrarySource{},
 		&model.PoseLibraryItem{},
 		&model.InspirationFeedEntry{},
+		&model.UserInspiration{},
 		&model.CanvasShare{},
 		&model.PromptTemplate{},
 		&model.UserPromptCustomization{},

@@ -5,8 +5,7 @@ import { useState } from "react";
 import { Tooltip } from "@/components/ui/base/tooltip";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { MediaPlaceholder } from "@/components/ui/product/media-placeholder";
-import { catalogIdOf, inspirationSourceOf, type CreationInspiration } from "@/lib/inspirations/catalog";
-import { isCustomInspiration } from "@/lib/inspirations/resolve";
+import { inspirationSourceOf, type CreationInspiration } from "@/lib/inspirations/catalog";
 import { modeLabels } from "@/pages/create/creation-types";
 import { useUserStore } from "@/stores/use-user-store";
 
@@ -23,6 +22,11 @@ export function InspirationDetailModal({
     item,
     categoryLabel,
     favorite,
+    canEdit,
+    canManage,
+    canFavorite,
+    owned,
+    busy,
     onClose,
     onUse,
     onEdit,
@@ -33,6 +37,11 @@ export function InspirationDetailModal({
     item: CreationInspiration | null;
     categoryLabel: (item: CreationInspiration) => string;
     favorite: boolean;
+    canEdit: boolean;
+    canManage: boolean;
+    canFavorite: boolean;
+    owned: boolean;
+    busy: boolean;
     onClose: () => void;
     onUse: (item: CreationInspiration) => void;
     onEdit: (item: CreationInspiration) => void;
@@ -43,7 +52,6 @@ export function InspirationDetailModal({
     const showSources = useUserStore((state) => state.features.inspirationSourcesVisible);
     const [usingPrompt, setUsingPrompt] = useState(false);
     const source = item ? inspirationSourceOf(item) : null;
-    const custom = item ? isCustomInspiration(catalogIdOf(item)) : false;
 
     return (
         <AppModal
@@ -72,30 +80,43 @@ export function InspirationDetailModal({
                             </div>
                             <div className="flex shrink-0 items-center gap-2">
                                 <Tooltip title={favorite ? "取消收藏" : "收藏"}>
-                                    <button type="button" data-icon-only className="inspiration-icon-button" aria-label={favorite ? "取消收藏灵感" : "收藏灵感"} aria-pressed={favorite} onClick={() => onToggleFavorite(item)}>
+                                    <button
+                                        type="button"
+                                        data-icon-only
+                                        className="inspiration-icon-button"
+                                        disabled={!canFavorite || busy}
+                                        aria-label={favorite ? "取消收藏灵感" : "收藏灵感"}
+                                        aria-pressed={favorite}
+                                        onClick={() => onToggleFavorite(item)}
+                                    >
                                         <span aria-hidden="true">
                                             <Heart className="size-4" fill={favorite ? "currentColor" : "none"} />
                                         </span>
                                     </button>
                                 </Tooltip>
-                                <Tooltip title="编辑">
-                                    <button type="button" data-icon-only className="inspiration-icon-button" aria-label="编辑灵感" onClick={() => onEdit(item)}>
-                                        <span aria-hidden="true">
-                                            <Pencil className="size-4" />
-                                        </span>
-                                    </button>
-                                </Tooltip>
-                                <Tooltip title={custom ? "删除" : "从库中隐藏"}>
-                                    <button type="button" data-icon-only className="inspiration-icon-button" aria-label={custom ? "删除灵感" : "隐藏灵感"} onClick={() => onDelete(item)}>
-                                        <span aria-hidden="true">
-                                            <Trash2 className="size-4" />
-                                        </span>
-                                    </button>
-                                </Tooltip>
+                                {canEdit ? (
+                                    <Tooltip title="编辑">
+                                        <button type="button" data-icon-only className="inspiration-icon-button" disabled={busy} aria-label="编辑灵感" onClick={() => onEdit(item)}>
+                                            <span aria-hidden="true">
+                                                <Pencil className="size-4" />
+                                            </span>
+                                        </button>
+                                    </Tooltip>
+                                ) : null}
+                                {canManage ? (
+                                    <Tooltip title={owned ? "删除" : "从库中隐藏"}>
+                                        <button type="button" data-icon-only className="inspiration-icon-button" disabled={busy} aria-label={owned ? "删除灵感" : "隐藏灵感"} onClick={() => onDelete(item)}>
+                                            <span aria-hidden="true">
+                                                <Trash2 className="size-4" />
+                                            </span>
+                                        </button>
+                                    </Tooltip>
+                                ) : null}
                             </div>
                         </div>
 
                         <div className="flex flex-col gap-2">
+                            {item.ownerId ? <MetaRow label="可见性">{item.visibility === "public" ? "公开 · 登录用户可见" : "私有 · 仅自己可见"}</MetaRow> : null}
                             {showSources ? (
                                 <MetaRow label="来源">
                                     {source?.name ?? (item.sourceId && item.sourceId !== "original" ? (source?.label ?? "未标注来源") : "原创")}

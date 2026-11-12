@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"yingce/backend/internal/auth"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
 
@@ -37,6 +38,120 @@ func TestUserDataIncrementalRoutesAreRegistered(t *testing.T) {
 			t.Errorf("missing route: %s", route)
 		}
 	}
+}
+
+func TestUserInspirationRoutesRequireLoginAndDisableCaching(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	RegisterUserInspirationRoutes(router.Group("/api"), &service.Service{})
+	for _, route := range []struct{ method, path string }{
+		{"GET", "/api/inspirations"}, {"POST", "/api/inspirations"},
+		{"GET", "/api/inspirations/user:test"}, {"PUT", "/api/inspirations/user:test"}, {"DELETE", "/api/inspirations/user:test"},
+	} {
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest(route.method, route.path, nil))
+		if recorder.Code != 401 || recorder.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s %s: status=%d cache=%q", route.method, route.path, recorder.Code, recorder.Header().Get("Cache-Control"))
+		}
+	}
+}
+
+func TestUserInspirationHTTPPrivatePublicLifecycle(t *testing.T) {
+	t.Setenv("REDIS_URL", "")
+	router, db, ownerCookie := profileHandlerFixture(t)
+	RegisterUserInspirationRoutes(router.Group("/api"), runtimeService)
+	RegisterInspirationFeedRoutes(router.Group("/api"), runtimeService)
+	for _, role := range []model.UserRole{model.UserRoleUser, model.UserRoleAdmin} {
+		id := "inspiration-" + string(role)
+		if err := db.Create(&model.User{ID: id, Username: id, Role: role, Status: model.UserStatusActive}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.AuthSession{ID: id, UserID: id, TokenHash: auth.HashToken("inspiration-http-token"), ExpiresAt: time.Now().Add(time.Hour)}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	readerCookie := "inspiration-user.inspiration-http-token"
+	adminCookie := "inspiration-admin.inspiration-http-token"
+	request := func(method, route, body, cookie string, want int) json.RawMessage {
+		t.Helper()
+		response := profileRequest(router, method, route, body, cookie)
+		var envelope struct {
+			Code int             `json:"code"`
+			Data json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil || response.Code != want || (want < 400) != (envelope.Code == 0) {
+			t.Fatalf("%s %s: status=%d body=%s error=%v", method, route, response.Code, response.Body.String(), err)
+		}
+		if strings.HasPrefix(route, "/api/inspirations") && response.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("user inspiration response must not be cached: %s %s", method, route)
+		}
+		return envelope.Data
+	}
+	list := func(cookie string, wantIDs ...string) {
+		t.Helper()
+		var payload struct {
+			Entries []model.UserInspiration `json:"entries"`
+		}
+		data := request("GET", "/api/inspirations", "", cookie, 200)
+		if err := json.Unmarshal(data, &payload); err != nil {
+			t.Fatal(err)
+		}
+		if len(payload.Entries) != len(wantIDs) {
+			t.Fatalf("list entries=%s, want IDs=%v", data, wantIDs)
+		}
+		for index, id := range wantIDs {
+			if payload.Entries[index].ID != id {
+				t.Fatalf("list entry ID=%s, want %s", payload.Entries[index].ID, id)
+			}
+		}
+	}
+	privateDraft := `{"title":"HTTP 私有灵感","description":"私有正文不得泄露","mode":"image","image":"https://example.com/cover.png","prompt":"仅作者可见","ownerId":"inspiration-user"}`
+	created := request("POST", "/api/inspirations", privateDraft, ownerCookie, 200)
+	var entry model.UserInspiration
+	if err := json.Unmarshal(created, &entry); err != nil || entry.OwnerID != "profile-user" || entry.Visibility != "private" || !strings.HasPrefix(entry.ID, "user:") {
+		t.Fatalf("create contract=%s, error=%v", created, err)
+	}
+	route := "/api/inspirations/" + entry.ID
+	list(ownerCookie, entry.ID)
+	for _, cookie := range []string{readerCookie, adminCookie} {
+		list(cookie)
+		request("GET", route, "", cookie, 404)
+		request("PUT", route, privateDraft, cookie, 404)
+		request("DELETE", route, "", cookie, 404)
+	}
+	publicDraft := strings.TrimSuffix(privateDraft, "}") + `,"visibility":"public"}`
+	request("PUT", route, publicDraft, ownerCookie, 200)
+	request("PATCH", "/api/admin/settings/inspiration-feed", `{"hallEnabled":false,"enabled":false}`, adminCookie, 200)
+	var feed struct {
+		HallEnabled bool              `json:"hallEnabled"`
+		Entries     []json.RawMessage `json:"entries"`
+	}
+	if err := json.Unmarshal(request("GET", "/api/public/inspirations/feed", "", "", 200), &feed); err != nil || feed.HallEnabled || len(feed.Entries) != 0 {
+		t.Fatalf("disabled external feed=%#v, error=%v", feed, err)
+	}
+	for _, cookie := range []string{readerCookie, adminCookie} {
+		list(cookie, entry.ID)
+		data := request("GET", route, "", cookie, 200)
+		if err := json.Unmarshal(data, &entry); err != nil || entry.Visibility != "public" || entry.Prompt != "仅作者可见" {
+			t.Fatalf("public detail=%s, error=%v", data, err)
+		}
+		request("PUT", route, privateDraft, cookie, 403)
+		request("DELETE", route, "", cookie, 403)
+	}
+	request("PUT", route, privateDraft, ownerCookie, 200)
+	for _, cookie := range []string{readerCookie, adminCookie} {
+		list(cookie)
+		request("GET", route, "", cookie, 404)
+	}
+	list(ownerCookie, entry.ID)
+	var deleted struct {
+		OK bool `json:"ok"`
+	}
+	if err := json.Unmarshal(request("DELETE", route, "", ownerCookie, 200), &deleted); err != nil || !deleted.OK {
+		t.Fatalf("delete contract=%#v, error=%v", deleted, err)
+	}
+	list(ownerCookie)
+	request("GET", route, "", ownerCookie, 404)
 }
 
 func TestCanvasProjectResponseETagChangesWithRevisionMetadata(t *testing.T) {

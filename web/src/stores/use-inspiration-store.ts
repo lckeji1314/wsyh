@@ -1,17 +1,17 @@
 /**
- * 灵感库的本地管理状态：用户的增删改、收藏与隐藏。
+ * 灵感库的本地偏好：收藏、隐藏与内置目录改写。
  *
  * 内置目录（public/inspirations 与 lib/inspirations/highlights）始终只读，
  * 这里只保存叠加层，重新导入外部目录后用户的改动仍然对得上 id。
  * 落盘走 localforage 的用户作用域，切换账号不会串数据；理由见 AGENTS 第 4 节。
  */
-import { createClientUUID } from "@/lib/client-id";
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 
-import { catalogIdOf, type CreationInspiration, type InspirationSourceId } from "@/lib/inspirations/catalog";
-import { CUSTOM_ID_PREFIX, isCustomInspiration, type InspirationOverride } from "@/lib/inspirations/resolve";
+import type { CreationInspiration } from "@/lib/inspirations/catalog";
+import type { InspirationOverride } from "@/lib/inspirations/resolve";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
+import { isUserScopedPersistenceSuppressed, withUserScopedPersistenceSuppressed } from "@/lib/user-scope";
 
 export const INSPIRATION_STORE_KEY = "open_ai_canvas:inspirations";
 /** 导入导出文件的格式版本，字段变化时递增并在这里做迁移。 */
@@ -39,29 +39,56 @@ export type InspirationPayload = {
     favorites: string[];
 };
 
-export type InspirationImportResult = {
-    created: number;
-    updated: number;
+export type InspirationImportPayload = {
+    entries: Array<InspirationDraft & { id: string }>;
     skipped: number;
-};
-
-type InspirationStore = {
-    hydrated: boolean;
-    custom: CreationInspiration[];
     overrides: Record<string, InspirationOverride>;
     hidden: string[];
     favorites: string[];
-    createEntry: (draft: InspirationDraft) => string;
+};
+
+type InspirationStore = {
+    scope: string | null;
+    hydrated: boolean;
+    hydrationError: string | null;
+    overrides: Record<string, InspirationOverride>;
+    hidden: string[];
+    favorites: string[];
     updateEntry: (id: string, patch: InspirationOverride) => void;
-    /** 自建条目真删，内置条目转为隐藏——内置数据来自外部目录，删了下次同步还会回来。 */
+    /** 内置条目转为隐藏；自建条目的删除由服务端处理。 */
     removeEntry: (id: string) => void;
     restoreEntry: (id: string) => void;
     toggleFavorite: (id: string) => void;
-    exportPayload: () => string;
-    importPayload: (text: string) => InspirationImportResult;
+    exportPayload: (entries: CreationInspiration[]) => string;
+    importPreferences: (payload: InspirationImportPayload, importedIds: ReadonlyMap<string, string>, expectedScope: string) => void;
     resetCustomizations: () => void;
-    /** 持久化回填完成；页面据此决定要不要显示骨架态。 */
-    markHydrated: () => void;
+};
+
+let inspirationScope: string | null = null;
+let inspirationGeneration = 0;
+let persistenceTail: Promise<void> = Promise.resolve();
+
+// 在发起写入时绑定账号；登录状态变化不能让尚未落盘的内容写进下一个账号。
+const inspirationStorage: StateStorage = {
+    getItem: (name) => (inspirationScope === null ? null : localForageStorageForScope(inspirationScope).getItem(name)),
+    setItem: (name, value) => {
+        const scope = inspirationScope;
+        if (scope === null || isUserScopedPersistenceSuppressed() || useInspirationStore.getState().hydrationError) return;
+        persistenceTail = persistenceTail
+            .then(async () => {
+                await localForageStorageForScope(scope).setItem(name, value);
+            })
+            .catch((error) => console.warn("本地灵感保存失败", error));
+    },
+    removeItem: (name) => {
+        const scope = inspirationScope;
+        if (scope === null || isUserScopedPersistenceSuppressed()) return;
+        persistenceTail = persistenceTail
+            .then(async () => {
+                await localForageStorageForScope(scope).removeItem(name);
+            })
+            .catch((error) => console.warn("本地灵感移除失败", error));
+    },
 };
 
 function nonEmpty(value: unknown, field: string): string {
@@ -93,60 +120,83 @@ export function normalizeDraft(input: unknown): InspirationDraft {
     };
 }
 
-/** 导入的外部条目同样要过一遍校验：来源不明的文件不能直接写进本地库。 */
-function normalizeImportedEntry(input: unknown): CreationInspiration | null {
-    try {
-        const draft = normalizeDraft(input);
-        const raw = input as Record<string, unknown>;
-        const id = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : `${CUSTOM_ID_PREFIX}${createClientUUID()}`;
-        return {
-            ...draft,
-            id: id.startsWith(CUSTOM_ID_PREFIX) ? id : `${CUSTOM_ID_PREFIX}${id}`,
-            sourceId: (typeof raw.sourceId === "string" ? raw.sourceId : "original") as InspirationSourceId,
-            ...(typeof raw.credit === "string" && raw.credit.trim() ? { credit: raw.credit.trim() } : {}),
-            ...(typeof raw.sourceUrl === "string" && raw.sourceUrl.trim() ? { sourceUrl: raw.sourceUrl.trim() } : {}),
-        };
-    } catch {
-        return null;
+function normalizeOverride(input: unknown): InspirationOverride {
+    if (!input || typeof input !== "object" || Array.isArray(input)) return {};
+    const raw = input as Record<string, unknown>;
+    const result: InspirationOverride = {};
+    for (const field of ["title", "description", "image", "prompt", "promptZh", "category", "ratio"] as const) {
+        if (typeof raw[field] === "string" && (raw[field].trim() || field === "category")) result[field] = raw[field].trim();
     }
+    if (raw.mode === "text" || raw.mode === "image" || raw.mode === "video") result.mode = raw.mode;
+    const tags = asStringArray(raw.tags);
+    if (tags) result.tags = tags;
+    return result;
+}
+
+/** 文件只提供内容和个人偏好；作者、来源和可见性由导入请求决定。 */
+export function parseInspirationPayload(text: string): InspirationImportPayload {
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(text);
+    } catch {
+        throw new Error("文件不是合法的 JSON");
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("文件结构不是灵感导出格式");
+    const raw = parsed as Record<string, unknown>;
+    if (raw.version !== INSPIRATION_PAYLOAD_VERSION) throw new Error(`不支持的文件版本：${String(raw.version)}，当前支持 ${INSPIRATION_PAYLOAD_VERSION}`);
+    if (!Array.isArray(raw.custom)) throw new Error("文件缺少 custom 列表");
+
+    const entries: InspirationImportPayload["entries"] = [];
+    const sourceIds = new Set<string>();
+    const acceptedIds = new Set<string>();
+    for (const item of raw.custom) {
+        const id = item && typeof item === "object" && typeof item.id === "string" ? item.id.trim() : "";
+        if (id) sourceIds.add(id);
+        if (!id || id.length > 193 || acceptedIds.has(id)) continue;
+        try {
+            entries.push({ ...normalizeDraft(item), id });
+            acceptedIds.add(id);
+        } catch {
+            // 单条损坏的内容不影响其余有效条目，但其偏好引用也不能导入。
+        }
+    }
+    const keepReference = (id: string) => !sourceIds.has(id) || acceptedIds.has(id);
+    const overrides =
+        raw.overrides && typeof raw.overrides === "object" && !Array.isArray(raw.overrides)
+            ? Object.fromEntries(
+                  Object.entries(raw.overrides)
+                      .filter(([id]) => keepReference(id))
+                      .map(([id, value]) => [id, normalizeOverride(value)]),
+              )
+            : {};
+    return {
+        entries,
+        skipped: raw.custom.length - entries.length,
+        overrides,
+        hidden: [...new Set((asStringArray(raw.hidden) ?? []).filter(keepReference))],
+        favorites: [...new Set((asStringArray(raw.favorites) ?? []).filter(keepReference))],
+    };
 }
 
 export const useInspirationStore = create<InspirationStore>()(
     persist(
         (set, get) => ({
+            scope: null,
             hydrated: false,
-            custom: [],
+            hydrationError: null,
             overrides: {},
             hidden: [],
             favorites: [],
-
-            createEntry: (draft) => {
-                const id = `${CUSTOM_ID_PREFIX}${createClientUUID()}`;
-                const entry: CreationInspiration = { ...normalizeDraft(draft), id, sourceId: "original" };
-                set((state) => ({ custom: [entry, ...state.custom] }));
-                return id;
-            },
 
             updateEntry: (id, patch) => {
                 if (!id) throw new Error("缺少要修改的灵感 ID");
                 const sanitized = Object.fromEntries(Object.entries(patch).filter(([key, value]) => value !== undefined && (value !== "" || key === "category")));
                 if (!Object.keys(sanitized).length) return;
-                if (isCustomInspiration(id)) {
-                    set((state) => ({ custom: state.custom.map((item) => (catalogIdOf(item) === id ? { ...item, ...sanitized } : item)) }));
-                    return;
-                }
                 set((state) => ({ overrides: { ...state.overrides, [id]: { ...state.overrides[id], ...sanitized } } }));
             },
 
             removeEntry: (id) => {
                 if (!id) throw new Error("缺少要删除的灵感 ID");
-                if (isCustomInspiration(id)) {
-                    set((state) => ({
-                        custom: state.custom.filter((item) => catalogIdOf(item) !== id),
-                        favorites: state.favorites.filter((item) => item !== id),
-                    }));
-                    return;
-                }
                 set((state) => ({
                     hidden: state.hidden.includes(id) ? state.hidden : [...state.hidden, id],
                     favorites: state.favorites.filter((item) => item !== id),
@@ -161,12 +211,12 @@ export const useInspirationStore = create<InspirationStore>()(
                 set((state) => ({ favorites: state.favorites.includes(id) ? state.favorites.filter((item) => item !== id) : [id, ...state.favorites] }));
             },
 
-            exportPayload: () => {
+            exportPayload: (entries) => {
                 const state = get();
                 const payload: InspirationPayload = {
                     version: INSPIRATION_PAYLOAD_VERSION,
                     exportedAt: new Date().toISOString(),
-                    custom: state.custom,
+                    custom: entries,
                     overrides: state.overrides,
                     hidden: state.hidden,
                     favorites: state.favorites,
@@ -174,53 +224,69 @@ export const useInspirationStore = create<InspirationStore>()(
                 return JSON.stringify(payload, null, 2);
             },
 
-            importPayload: (text) => {
-                let parsed: unknown;
-                try {
-                    parsed = JSON.parse(text);
-                } catch {
-                    throw new Error("文件不是合法的 JSON");
-                }
-                if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("文件结构不是灵感导出格式");
-                const raw = parsed as Record<string, unknown>;
-                if (raw.version !== INSPIRATION_PAYLOAD_VERSION) throw new Error(`不支持的文件版本：${String(raw.version)}，当前支持 ${INSPIRATION_PAYLOAD_VERSION}`);
-                if (!Array.isArray(raw.custom)) throw new Error("文件缺少 custom 列表");
-
-                const incoming = raw.custom.map(normalizeImportedEntry);
-                const entries = incoming.filter((item): item is CreationInspiration => item !== null);
-                const skipped = incoming.length - entries.length;
-                const existing = new Map(get().custom.map((item) => [catalogIdOf(item), item]));
-                let created = 0;
-                let updated = 0;
-                for (const entry of entries) {
-                    if (existing.has(entry.id!)) updated += 1;
-                    else created += 1;
-                }
-
-                const overrides = raw.overrides && typeof raw.overrides === "object" && !Array.isArray(raw.overrides) ? (raw.overrides as Record<string, InspirationOverride>) : {};
-                const hidden = Array.isArray(raw.hidden) ? raw.hidden.filter((item): item is string => typeof item === "string" && Boolean(item.trim())) : [];
-                const favorites = Array.isArray(raw.favorites) ? raw.favorites.filter((item): item is string => typeof item === "string" && Boolean(item.trim())) : [];
-
+            importPreferences: (payload, importedIds, expectedScope) => {
+                if (get().scope !== expectedScope) return;
+                const entryIds = new Set(payload.entries.map((entry) => entry.id));
+                const resolveId = (id: string) => (entryIds.has(id) ? importedIds.get(id) : id);
+                const references = (ids: string[]) => ids.map(resolveId).filter((id): id is string => Boolean(id));
+                const overrides = Object.fromEntries(
+                    Object.entries(payload.overrides).flatMap(([id, value]) => {
+                        const resolvedId = resolveId(id);
+                        return resolvedId ? [[resolvedId, value]] : [];
+                    }),
+                );
                 set((state) => ({
-                    custom: [...entries, ...state.custom.filter((item) => !entries.some((incomingItem) => incomingItem.id === catalogIdOf(item)))],
                     overrides: { ...state.overrides, ...overrides },
-                    hidden: Array.from(new Set([...state.hidden, ...hidden])),
-                    favorites: Array.from(new Set([...state.favorites, ...favorites])),
+                    hidden: [...new Set([...state.hidden, ...references(payload.hidden)])],
+                    favorites: [...new Set([...state.favorites, ...references(payload.favorites)])],
                 }));
-                return { created, updated, skipped };
             },
 
-            resetCustomizations: () => set({ custom: [], overrides: {}, hidden: [], favorites: [] }),
-
-            markHydrated: () => set({ hydrated: true }),
+            resetCustomizations: () => set({ overrides: {}, hidden: [], favorites: [] }),
         }),
         {
             name: INSPIRATION_STORE_KEY,
-            storage: createJSONStorage(() => localForageStorageForScope()),
-            partialize: (state) => ({ custom: state.custom, overrides: state.overrides, hidden: state.hidden, favorites: state.favorites }),
-            onRehydrateStorage: () => (state) => {
-                state?.markHydrated();
-            },
+            storage: createJSONStorage(() => inspirationStorage),
+            partialize: (state) => ({ overrides: state.overrides, hidden: state.hidden, favorites: state.favorites }),
+            skipHydration: true,
         },
     ),
 );
+
+export async function flushInspirationPersistence() {
+    await persistenceTail;
+}
+
+export function prepareInspirationScope(userId?: string | null) {
+    inspirationScope = userId || "guest";
+    inspirationGeneration += 1;
+    withUserScopedPersistenceSuppressed(() => {
+        useInspirationStore.setState({ scope: inspirationScope, hydrated: false, hydrationError: null, overrides: {}, hidden: [], favorites: [] });
+    });
+}
+
+export async function hydrateInspirationScope(userId?: string | null) {
+    const scope = userId || "guest";
+    const generation = inspirationGeneration;
+    if (scope !== inspirationScope) return;
+    const isCurrent = () => scope === inspirationScope && generation === inspirationGeneration;
+    try {
+        const text = await localForageStorageForScope(scope).getItem(INSPIRATION_STORE_KEY);
+        if (!isCurrent()) return;
+        const stored = text ? JSON.parse(text).state : {};
+        if (!stored || typeof stored !== "object" || Array.isArray(stored)) throw new Error("本地灵感数据格式不正确");
+        if ((stored.hidden !== undefined && !Array.isArray(stored.hidden)) || (stored.favorites !== undefined && !Array.isArray(stored.favorites))) {
+            throw new Error("本地灵感数据格式不正确");
+        }
+        if (stored.overrides !== undefined && (!stored.overrides || typeof stored.overrides !== "object" || Array.isArray(stored.overrides))) throw new Error("本地灵感改写格式不正确");
+        if ([...(stored.hidden ?? []), ...(stored.favorites ?? [])].some((id) => typeof id !== "string")) throw new Error("本地灵感引用格式不正确");
+        withUserScopedPersistenceSuppressed(() => {
+            useInspirationStore.setState({ overrides: stored.overrides ?? {}, hidden: stored.hidden ?? [], favorites: stored.favorites ?? [], hydrated: true, hydrationError: null });
+        });
+    } catch (error) {
+        if (!isCurrent()) return;
+        withUserScopedPersistenceSuppressed(() => {
+            useInspirationStore.setState({ hydrated: true, hydrationError: error instanceof Error ? error.message : "本地灵感读取失败" });
+        });
+    }
+}

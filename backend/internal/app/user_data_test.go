@@ -2,12 +2,115 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	"yingce/backend/internal/canvas"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
+
+func TestUserInspirationsVisibilityOwnershipAndImport(t *testing.T) {
+	db := newSQLiteTestDB(t)
+	if err := db.AutoMigrate(&model.UserInspiration{}, &model.SystemSetting{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.SystemSetting{Key: "inspiration_feed", ValueJSON: `{"hallEnabled":false,"enabled":false}`}).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{repo: repository.New(db)}
+	input := UserInspirationInput{Title: "灵感", Mode: "image", Image: "https://example.com/cover.png", Prompt: "正文", ClientID: "custom:imported"}
+	entry, err := svc.CreateUserInspiration("owner", input)
+	if err != nil || entry.Visibility != "private" || entry.OwnerID != "owner" {
+		t.Fatalf("default private create: entry=%#v err=%v", entry, err)
+	}
+	wantStatus := func(err error, status int) {
+		t.Helper()
+		var appErr *kernel.AppError
+		if !errors.As(err, &appErr) || appErr.Status != status {
+			t.Fatalf("status = %v, want %d", err, status)
+		}
+	}
+	_, err = svc.UserInspirations("")
+	wantStatus(err, 401)
+	_, err = svc.UserInspiration("other", entry.ID)
+	wantStatus(err, 404)
+	_, err = svc.UpdateUserInspiration("other", entry.ID, input)
+	wantStatus(err, 404)
+	wantStatus(svc.DeleteUserInspiration("other", entry.ID), 404)
+	input.Title, input.Visibility = "不应覆盖", "public"
+	retried, err := svc.CreateUserInspiration("owner", input)
+	if err != nil || retried.ID != entry.ID || retried.Visibility != "private" || retried.Title != "灵感" {
+		t.Fatalf("retry changed private import: entry=%#v err=%v", retried, err)
+	}
+	other, err := svc.CreateUserInspiration("other", input)
+	if err != nil || other.ID == entry.ID {
+		t.Fatalf("import identities crossed owners: entry=%#v err=%v", other, err)
+	}
+	visible, err := svc.UserInspirations("owner")
+	if err != nil || len(visible) != 2 {
+		t.Fatalf("hall disabled should retain own and public entries: %#v %v", visible, err)
+	}
+	visible, err = svc.UserInspirations("reader")
+	if err != nil || len(visible) != 1 || visible[0].ID != other.ID {
+		t.Fatalf("private entry leaked into list: %#v %v", visible, err)
+	}
+	_, err = svc.UpdateUserInspiration("reader", other.ID, input)
+	wantStatus(err, 403)
+	wantStatus(svc.DeleteUserInspiration("reader", other.ID), 403)
+	input.Visibility, input.Description, input.Category, input.Tags = "private", "", "", nil
+	if _, err := svc.UpdateUserInspiration("other", other.ID, input); err != nil {
+		t.Fatal(err)
+	}
+	visible, err = svc.UserInspirations("reader")
+	if err != nil || len(visible) != 0 {
+		t.Fatalf("private transition left public entry visible: %#v %v", visible, err)
+	}
+	_, err = svc.UserInspiration("reader", other.ID)
+	wantStatus(err, 404)
+	if err := svc.DeleteUserInspiration("owner", entry.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.UserInspiration("owner", entry.ID)
+	wantStatus(err, 404)
+	input.ClientID = ""
+	first, err := svc.CreateUserInspiration("owner", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := svc.CreateUserInspiration("owner", input)
+	if err != nil || first.ID == second.ID {
+		t.Fatalf("ordinary creates must not deduplicate empty client IDs: %#v %v", second, err)
+	}
+}
+
+func TestUserInspirationsRejectPrivateOrEphemeralCovers(t *testing.T) {
+	db := newSQLiteTestDB(t)
+	if err := db.AutoMigrate(&model.UserInspiration{}); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{repo: repository.New(db)}
+	for _, image := range []string{
+		"data:image/png;base64,aaaa", "blob:https://example.com/id", "/api/resources/private/file",
+		"https://example.com/api/resources/private/file", "https://user:pass@example.com/a.png",
+		"https://example.com/a.png?X-Amz-Signature=secret", "https://example.com/a.png?accessToken=secret",
+		"https://example.com/a.png?sig=secret", "/inspirations/../api/resources/private/file",
+		"//example.com/a.png", "http://localhost/a.png", "http://127.0.0.1/a.png", "http://192.168.1.2/a.png",
+	} {
+		_, err := svc.CreateUserInspiration("owner", UserInspirationInput{Title: "灵感", Mode: "image", Image: image, Prompt: "正文"})
+		var appErr *kernel.AppError
+		if !errors.As(err, &appErr) || appErr.Status != 400 {
+			t.Fatalf("unsafe cover accepted: %q, error=%v", image, err)
+		}
+	}
+	for _, image := range []string{"https://example.com/a.png?width=400", "/inspirations/cover.webp"} {
+		if _, err := svc.CreateUserInspiration("owner", UserInspirationInput{Title: "灵感", Mode: "image", Image: image, Prompt: "正文"}); err != nil {
+			t.Fatalf("public cover rejected: %q, error=%v", image, err)
+		}
+	}
+}
 
 func testUserAssetPayload(kind string, extra map[string]any) map[string]any {
 	payload := map[string]any{

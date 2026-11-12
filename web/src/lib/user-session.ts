@@ -9,6 +9,7 @@ import { CANVAS_HISTORY_STORE_KEY, useCanvasHistoryStore } from "@/stores/canvas
 import { ASSET_STORE_KEY, flushAssetStorePersistence, useAssetStore, withAssetStorePersistenceSuppressed } from "@/stores/use-asset-store";
 import { CONFIG_STORE_KEY, defaultConfig, normalizeConfigSnapshot, useConfigStore, type ModelCapability, type ModelChannel } from "@/stores/use-config-store";
 import { CREATION_PREFERENCES_STORE_KEY, useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
+import { flushInspirationPersistence, hydrateInspirationScope, prepareInspirationScope } from "@/stores/use-inspiration-store";
 import { defaultModelCapabilityConfig, STANDARD_IMAGE_SIZE_VALUES, type ModelCapabilityConfig } from "@/lib/model-capabilities";
 import { isTextWire } from "@/lib/model-protocols";
 import { imageSizeConfigWithPresets } from "@/lib/image-size-presets";
@@ -24,11 +25,12 @@ import { recordDiagnosticEvent } from "@/services/diagnostics/client-diagnostics
 export async function switchUserStorageScope(userId?: string | null) {
     await withGenerationConsumersPaused(async () => {
         await withRemoteUserDataSyncExclusive(async () => {
-            await Promise.all([flushCanvasStorePersistence(), flushAssetStorePersistence()]);
+            await Promise.all([flushCanvasStorePersistence(), flushAssetStorePersistence(), flushInspirationPersistence()]);
             resetRemoteUserDataSync();
             clearResourceAccessCache();
             clearResourceBlobCache();
             setActiveUserScope(userId);
+            prepareInspirationScope(userId);
         });
     });
 }
@@ -99,6 +101,7 @@ async function hydrateUserSessionData(payload: AuthSessionPayload, generation: n
         useConfigStore.persist.rehydrate(),
         usePluginStore.persist.rehydrate(),
         useCreationPreferencesStore.persist.rehydrate(),
+        hydrateInspirationScope(userId),
     ]);
     if (!isCurrentSession(generation, userId)) return;
     // Zustand 在目标 scope 没有快照时会保留旧内存，必须显式恢复该 scope 的空状态。
