@@ -84,6 +84,23 @@ func TestUserGroupChannelVisibilityDiscountAndCurrencyPricing(t *testing.T) {
 	if order.UserGroup != "vip" || order.PriceCurrency != model.PriceCurrencyUSD || order.CurrencyRateMicrocredits != 7*CreditScale || order.UnitPriceMicrocredits != 700 || order.MultiplierBasisPoints != 4_000 || order.AmountMicrocredits != 280 {
 		t.Fatalf("billing snapshot = %+v", order)
 	}
+	var tier model.ChannelModelPriceTier
+	if err := db.First(&tier, "id = ?", "tier").Error; err != nil {
+		t.Fatal(err)
+	}
+	timePrice := int64(60)
+	tier.TokenPriceRulesEnabled = true
+	tier.TokenPriceRules = []model.TokenPriceRule{{Enabled: true, Weekdays: []int{1, 2, 3, 4, 5, 6, 7}, Start: "00:00", End: "24:00", UnitPriceMicrocredits: &timePrice}}
+	if err := db.Save(&tier).Error; err != nil {
+		t.Fatal(err)
+	}
+	if amount, err := quote(); err != nil || amount != 168 {
+		t.Fatalf("time price quote = %d, %v; want 60 x 7 x 0.4 = 168", amount, err)
+	}
+	order, err = s.newBillingOrder("user", "task", "time-group-test", "channel", "text-test", "text", "test", 1, tokenBillingEstimate{})
+	if err != nil || order.UnitPriceMicrocredits != 420 || order.MultiplierBasisPoints != 4_000 || order.AmountMicrocredits != 168 {
+		t.Fatalf("time price snapshot=%+v err=%v", order, err)
+	}
 
 	if err := s.DeleteUserGroup(admin, vip.ID); err == nil {
 		t.Fatal("group with users must not be deletable")

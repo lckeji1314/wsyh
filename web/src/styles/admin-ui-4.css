@@ -1345,6 +1345,10 @@
     gap: 8px;
 }
 
+.admin-token-rule-body[data-billing-mode="fixed_request"] {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+}
+
 .admin-token-rule-pair {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1367,7 +1371,8 @@
 }
 
 @media (max-width: 900px) {
-    .admin-token-rule-body {
+    .admin-token-rule-body,
+    .admin-token-rule-body[data-billing-mode="fixed_request"] {
         grid-template-columns: minmax(0, 1fr);
     }
 }

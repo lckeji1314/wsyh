@@ -735,7 +735,7 @@ func (s *Service) newBillingOrderWithPriceTier(userID string, taskID string, ide
 	return s.newBillingOrderWithPriceTierAt(time.Now(), userID, taskID, idempotencyKey, channelID, modelKey, capability, scene, requestedQuantity, tokenEstimate, priceTierID, intents...)
 }
 
-// newBillingOrderWithPriceTierAt 用 pricedAt 判定分时 Token 规则的时段；新订单传当前时间，
+// newBillingOrderWithPriceTierAt 用 pricedAt 判定分时规则的时段；新订单传当前时间，
 // 同一任务换供应线路时传原订单的创建时间，保证时段在任务创建时锁定。
 func (s *Service) newBillingOrderWithPriceTierAt(pricedAt time.Time, userID string, taskID string, idempotencyKey string, channelID string, modelKey string, capability string, scene string, requestedQuantity int64, tokenEstimate tokenBillingEstimate, priceTierID string, intents ...ModelRequestIntent) (*model.BillingOrder, error) {
 	item, err := s.repo.ChannelModelByKey(channelID, modelKey)
@@ -833,6 +833,7 @@ func (s *Service) newBillingOrderWithPriceTierAt(pricedAt time.Time, userID stri
 	}
 	multiplierBPS := pricing.MultiplierBPS
 	var tokenRules []model.BillingTokenPriceRule
+	timeBasedPricing := false
 	if tier.BillingMode == "token" {
 		// 时段在此锁定：pricedAt 的东八区时间决定哪些规则可用，结算只再按真实输入 Token 选档。
 		tokenRules, err = tokenPriceRuleSnapshot(pricing, item.Capability, tier, pricedAt)
@@ -845,6 +846,25 @@ func (s *Service) newBillingOrderWithPriceTierAt(pricedAt time.Time, userID stri
 		}
 		amount, err = tokenEstimateAmount(&model.ChannelModel{InputTokenPriceMicrocredits: holdPrices.Input, OutputTokenPriceMicrocredits: holdPrices.Output, CachedTokenPriceMicrocredits: holdPrices.Cached, CacheWriteTokenPriceMicrocredits: holdPrices.CacheWrite}, tokenEstimate, multiplierBPS)
 	} else {
+		if tier.BillingMode == "fixed_request" && tier.TokenPriceRulesEnabled {
+			for _, rule := range tier.TokenPriceRules {
+				if !rule.Enabled {
+					continue
+				}
+				timeBasedPricing = true
+				if !rule.MatchesTime(pricedAt) {
+					continue
+				}
+				if rule.UnitPriceMicrocredits == nil {
+					return nil, BadAuthRequest("当前按次分时规则缺少价格")
+				}
+				prices.Unit, err = pricing.convertPrice(*rule.UnitPriceMicrocredits)
+				if err != nil {
+					return nil, err
+				}
+				break
+			}
+		}
 		amount, err = creditAmount(prices.Unit, quantity, multiplierBPS)
 	}
 	if err != nil {
@@ -858,6 +878,8 @@ func (s *Service) newBillingOrderWithPriceTierAt(pricedAt time.Time, userID stri
 		ID: newID(), UserID: userID, IdempotencyKey: idempotencyKey, TaskID: taskID,
 		ChannelID: channelID, ChannelModelID: item.ID, PriceTierID: tier.ID, PriceTierVersion: tier.PriceVersion, PriceSelectorJSON: tier.SelectorJSON, Model: modelKey, Capability: capability,
 		Scene: truncateRunes(scene, 80), BillingMode: tier.BillingMode, PriceVersion: item.PriceVersion,
+		TimeBasedPricing:      timeBasedPricing,
+		CreatedAt:             pricedAt,
 		UnitPriceMicrocredits: prices.Unit, MultiplierBasisPoints: multiplierBPS, Quantity: quantity, AmountMicrocredits: amount,
 		ReservedAmountMicrocredits: amount, InputTokenPriceMicrocredits: prices.Input,
 		OutputTokenPriceMicrocredits: prices.Output, CachedTokenPriceMicrocredits: prices.Cached, CacheWriteTokenPriceMicrocredits: prices.CacheWrite,

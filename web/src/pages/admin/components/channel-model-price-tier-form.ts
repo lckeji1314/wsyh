@@ -5,12 +5,14 @@ import type { ChannelModel, ChannelModelPriceTier, TokenPriceRule } from "@/serv
 
 export type PriceTierMatchMode = "default" | "advanced";
 
-/** 分时与上下文规则的表单值；价格单位与所在价格档的售价单位一致（积分或 USD/CNY）。 */
+/** 按次分时或文本 Token 分时与上下文规则；价格单位与所在价格档一致（积分或 USD/CNY）。 */
 export type TokenPriceRuleFormValues = {
     enabled: boolean;
     weekdays: number[];
     start: string;
     end: string;
+    /** 按次档必填，留空不等于免费。 */
+    unitPrice?: number | null;
     minInputTokens: number;
     /** 留空表示不限上限。 */
     maxInputTokens?: number | null;
@@ -22,12 +24,13 @@ export type TokenPriceRuleFormValues = {
 
 export const ALL_WEEKDAYS = [1, 2, 3, 4, 5, 6, 7];
 
-export function defaultTokenPriceRule(base?: Pick<PriceTierFormValues, "inputTokenPrice" | "outputTokenPrice" | "cachedTokenPrice" | "cacheWriteTokenPrice">): TokenPriceRuleFormValues {
+export function defaultTokenPriceRule(base?: Partial<Pick<PriceTierFormValues, "unitPrice" | "inputTokenPrice" | "outputTokenPrice" | "cachedTokenPrice" | "cacheWriteTokenPrice">>): TokenPriceRuleFormValues {
     return {
         enabled: true,
         weekdays: [...ALL_WEEKDAYS],
         start: "00:00",
         end: "24:00",
+        unitPrice: base?.unitPrice ?? null,
         minInputTokens: 0,
         maxInputTokens: null,
         inputTokenPrice: base?.inputTokenPrice ?? 0,
@@ -43,6 +46,7 @@ function tokenPriceRuleToForm(rule: TokenPriceRule): TokenPriceRuleFormValues {
         weekdays: [...(rule.weekdays || [])],
         start: rule.start,
         end: rule.end,
+        unitPrice: typeof rule.unitPriceMicrocredits === "number" ? rule.unitPriceMicrocredits / 1_000_000 : null,
         minInputTokens: rule.minInputTokens || 0,
         maxInputTokens: rule.maxInputTokens > 0 ? rule.maxInputTokens : null,
         inputTokenPrice: rule.inputTokenPriceMicrocredits / 1_000_000,
@@ -52,18 +56,21 @@ function tokenPriceRuleToForm(rule: TokenPriceRule): TokenPriceRuleFormValues {
     };
 }
 
-function tokenPriceRulePayload(rule: TokenPriceRuleFormValues): TokenPriceRule {
+function tokenPriceRulePayload(rule: TokenPriceRuleFormValues, billingMode: PriceTierFormValues["billingMode"]): TokenPriceRule {
+    const fixedRequest = billingMode === "fixed_request";
+    if (fixedRequest && (typeof rule.unitPrice !== "number" || !Number.isFinite(rule.unitPrice) || rule.unitPrice < 0 || rule.unitPrice > 1_000_000)) throw new Error("每次价格必须是 0 到 1000000 之间的有效数值；空金额不等于免费");
     return {
         enabled: rule.enabled !== false,
         weekdays: [...rule.weekdays].sort((a, b) => a - b),
         start: rule.start.trim(),
         end: rule.end.trim(),
-        minInputTokens: Math.max(0, Math.floor(rule.minInputTokens || 0)),
-        maxInputTokens: rule.maxInputTokens ? Math.floor(rule.maxInputTokens) : 0,
-        inputTokenPriceMicrocredits: Math.round((rule.inputTokenPrice || 0) * 1_000_000),
-        outputTokenPriceMicrocredits: Math.round((rule.outputTokenPrice || 0) * 1_000_000),
-        cachedTokenPriceMicrocredits: Math.round((rule.cachedTokenPrice || 0) * 1_000_000),
-        cacheWriteTokenPriceMicrocredits: Math.round((rule.cacheWriteTokenPrice || 0) * 1_000_000),
+        ...(fixedRequest ? { unitPriceMicrocredits: Math.round(rule.unitPrice! * 1_000_000) } : {}),
+        minInputTokens: fixedRequest ? 0 : Math.max(0, Math.floor(rule.minInputTokens || 0)),
+        maxInputTokens: !fixedRequest && rule.maxInputTokens ? Math.floor(rule.maxInputTokens) : 0,
+        inputTokenPriceMicrocredits: fixedRequest ? 0 : Math.round((rule.inputTokenPrice || 0) * 1_000_000),
+        outputTokenPriceMicrocredits: fixedRequest ? 0 : Math.round((rule.outputTokenPrice || 0) * 1_000_000),
+        cachedTokenPriceMicrocredits: fixedRequest ? 0 : Math.round((rule.cachedTokenPrice || 0) * 1_000_000),
+        cacheWriteTokenPriceMicrocredits: fixedRequest ? 0 : Math.round((rule.cacheWriteTokenPrice || 0) * 1_000_000),
     };
 }
 
@@ -131,7 +138,7 @@ export type PriceTierFormValues = {
     /** 带参考视频的成本价：按秒档为每秒成本，视频 Token 档为 Token 成本；仅模型开启参考视频计费时使用。 */
     costReferenceVideoUnitPrice: number;
     costReferenceVideoOutputTokenPrice: number;
-    /** 文本 Token 档的分时与上下文价格。 */
+    /** 按次分时或文本 Token 分时与上下文价格。 */
     tokenRulesEnabled: boolean;
     tokenRules: TokenPriceRuleFormValues[];
     priceConfigured: boolean;
@@ -284,8 +291,8 @@ export function priceTierVideoSecondsFromForm(capability: ModelCapabilityChoice,
 export function priceTierPayloadFromForm(capability: ModelCapabilityChoice, tier: PriceTierFormValues, upstreamModel: string, capabilityConfig?: ModelCapabilityConfig) {
     if ((tier.priceConfigured !== false || tier.enabled !== false) && !priceTierAmountsComplete(capability, tier)) throw new Error("请填写价格后再启用价格档；空金额不等于免费");
     const videoTokens = capability === "video" && tier.billingMode === "token";
-    // 规则只属于文本 Token 档；切换能力或计费方式后不提交残留规则，后端也会拒绝。
-    const tokenRules = capability === "text" && tier.billingMode === "token" ? (tier.tokenRules || []).map(tokenPriceRulePayload) : [];
+    // 按秒和视频 Token 档不支持规则，切换计费方式后不提交残留字段。
+    const tokenRules = tier.billingMode === "fixed_request" || (capability === "text" && tier.billingMode === "token") ? (tier.tokenRules || []).map((rule) => tokenPriceRulePayload(rule, tier.billingMode)) : [];
     return {
         tokenPriceRulesEnabled: tokenRules.length > 0 && tier.tokenRulesEnabled === true,
         tokenPriceRules: tokenRules,

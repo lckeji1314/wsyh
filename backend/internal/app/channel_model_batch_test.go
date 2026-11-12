@@ -259,6 +259,50 @@ func TestBatchModelPricingJSONRequiresExplicitAmountsAndNoSKU(t *testing.T) {
 	}
 }
 
+func TestBatchModelFixedRequestTimePricingTemplate(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		price     *int64
+		wantError bool
+	}{
+		{name: "missing", wantError: true},
+		{name: "free", price: func() *int64 { v := int64(0); return &v }()},
+		{name: "paid", price: func() *int64 { v := int64(60); return &v }()},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			svc, _, admin := seedBatchUpdates(t)
+			base := batchRequest(t, svc, "a", BatchChannelModelChanges{PricingTemplate: &BatchModelPricingTemplate{
+				PriceCurrency: "credits", PriceTiers: []ChannelModelPriceTierRequest{{
+					Selector: map[string]string{}, BillingMode: "fixed_request", UnitPriceMicrocredits: 100,
+					Enabled: batchBool(true), PriceConfigured: true, TokenPriceRulesEnabled: true,
+					TokenPriceRules: []model.TokenPriceRule{{Enabled: true, Weekdays: []int{1, 2, 3, 4, 5, 6, 7}, Start: "00:00", End: "24:00", UnitPriceMicrocredits: test.price}},
+				}},
+			}})
+			encoded, err := json.Marshal(base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var req BatchChannelModelUpdate
+			if err := json.Unmarshal(encoded, &req); err != nil {
+				t.Fatal(err)
+			}
+			_, err = svc.BatchUpdateAdminAllChannelModels(admin, []BatchChannelModelUpdate{req})
+			if (err != nil) != test.wantError {
+				t.Fatalf("error=%v wantError=%v", err, test.wantError)
+			}
+			if !test.wantError {
+				item, err := svc.repo.ChannelModelByID("channel", "a")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(item.PriceTiers) != 1 || len(item.PriceTiers[0].TokenPriceRules) != 1 || item.PriceTiers[0].TokenPriceRules[0].UnitPriceMicrocredits == nil || *item.PriceTiers[0].TokenPriceRules[0].UnitPriceMicrocredits != *test.price {
+					t.Fatalf("time price did not roundtrip: %+v", item.PriceTiers)
+				}
+			}
+		})
+	}
+}
+
 func TestBatchModelLegacyAvailability(t *testing.T) {
 	for _, amount := range []int64{0, 27} {
 		t.Run(fmt.Sprint(amount), func(t *testing.T) {

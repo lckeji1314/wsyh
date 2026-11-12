@@ -237,7 +237,7 @@ export function validateChannelModelPrices(values: Pick<ChannelModelFormValues, 
                 if (baseCost > 0 && referenceCost === 0) fail("已开启参考视频计费，请填写带参考视频的成本价");
             }
         }
-        if (capability === "text" && tier.billingMode === "token") {
+        if (tier.billingMode === "fixed_request" || (capability === "text" && tier.billingMode === "token")) {
             try {
                 validateTokenPriceRules(tier, tier.tokenRules);
             } catch (error) {
@@ -247,21 +247,26 @@ export function validateChannelModelPrices(values: Pick<ChannelModelFormValues, 
     });
 }
 
-/** 与后端 normalizeTokenPriceRules 同口径；只校验会被提交的文本 Token 档规则。 */
-export function validateTokenPriceRules(tier: Pick<PriceTierFormValues, "tokenRulesEnabled"> | undefined, rules: TokenPriceRuleFormValues[] | undefined) {
+/** 与后端 normalizeTokenPriceRules 同口径；只校验会被提交的按次或文本 Token 档规则。 */
+export function validateTokenPriceRules(tier: Pick<PriceTierFormValues, "tokenRulesEnabled" | "billingMode"> | undefined, rules: TokenPriceRuleFormValues[] | undefined) {
     const list = rules || [];
-    if (tier?.tokenRulesEnabled && !list.length) throw new Error("已启用分时与上下文价格，请至少添加一条规则");
-    if (list.length > 48) throw new Error("每个价格档最多 48 条分时与上下文规则");
+    if (tier?.tokenRulesEnabled && !list.length) throw new Error("已启用分时价格，请至少添加一条规则");
+    if (list.length > 48) throw new Error("每个价格档最多 48 条分时规则");
     list.forEach((rule, index) => {
         const fail = (text: string) => {
             throw new Error(`分时规则 ${index + 1}：${text}`);
         };
         if (!rule?.weekdays?.length) fail("请至少选择一天");
+        if (rule.weekdays.some((day) => !Number.isInteger(day) || day < 1 || day > 7)) fail("星期必须为周一至周日");
         const start = tokenRuleClockMinutes(rule.start);
         const end = tokenRuleClockMinutes(rule.end, true);
         if (start === null) fail("开始时间格式为 HH:MM（00:00–23:59）");
         if (end === null) fail("结束时间格式为 HH:MM，最晚 24:00");
         if (start! >= end!) fail("结束时间必须晚于开始时间；跨零点请拆成两条规则");
+        if (tier?.billingMode === "fixed_request") {
+            if (typeof rule.unitPrice !== "number" || !Number.isFinite(rule.unitPrice) || rule.unitPrice < 0 || rule.unitPrice > 1_000_000) fail("每次价格必须是 0 到 1000000 之间的有效数值；空金额不等于免费");
+            return;
+        }
         const min = rule.minInputTokens ?? 0;
         if (!Number.isInteger(min) || min < 0) fail("输入上下文下限必须是不小于 0 的整数");
         if (rule.maxInputTokens !== null && rule.maxInputTokens !== undefined && (!Number.isInteger(rule.maxInputTokens) || rule.maxInputTokens <= min)) fail("输入上下文上限必须大于下限，或留空表示不限");

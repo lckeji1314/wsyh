@@ -260,7 +260,7 @@ function PricingTemplateEditor({
                             </div>
                         )}
                     </Form.List>
-                    {values.capability === "text" ? <TokenPriceRulesSection form={form} onDirty={() => setError("")} /> : null}
+                    <TokenPriceRulesSection form={form} capability={values.capability} onDirty={() => setError("")} />
                 </Form>
             </div>
         </AdminModal>

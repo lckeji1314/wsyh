@@ -114,7 +114,7 @@ export type ChannelModelPriceTier = {
     outputTokenPriceMicrocredits: number;
     cachedTokenPriceMicrocredits: number;
     cacheWriteTokenPriceMicrocredits: number;
-    /** 文本 Token 档的分时与上下文价格开关；关闭时规则保留但不参与计费。 */
+    /** 按次分时价格或文本 Token 分时与上下文价格开关；关闭时规则保留但不参与计费。 */
     tokenPriceRulesEnabled?: boolean;
     tokenPriceRules?: TokenPriceRule[] | null;
     /** 带参考视频价格：按秒档使用每秒价，视频 Token 档使用 Token 价；模型未开启参考视频计费时不生效。 */
@@ -128,8 +128,8 @@ export type ChannelModelPriceTier = {
 };
 
 /**
- * 分时与上下文 Token 规则：时段按任务创建时的上海时间判定，上下文按上游真实输入 Token 判定；
- * 按顺序取首条命中，全部未命中时使用价格档的基础 Token 单价。
+ * 分时价格规则：时段按任务创建时的上海时间判定；文本 Token 档再按上游真实输入 Token 判断上下文。
+ * 按顺序取首条命中，全部未命中时使用价格档的基础单价。
  */
 export type TokenPriceRule = {
     enabled: boolean;
@@ -139,6 +139,8 @@ export type TokenPriceRule = {
     start: string;
     /** HH:MM，不含；24:00 表示当天结束。 */
     end: string;
+    /** 按次档必填的每次售价，0 表示免费；文本 Token 档不使用。 */
+    unitPriceMicrocredits?: number;
     /** 输入上下文下限（含）。 */
     minInputTokens: number;
     /** 输入上下文上限（不含），0 表示不限。 */

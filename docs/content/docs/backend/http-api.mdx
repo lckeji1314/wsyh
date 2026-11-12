@@ -503,7 +503,11 @@ Token 报价的 `estimated` 为 `true`，`quantity` 是预留 Token 数。`inten
 
 ## 管理员积分成本
 
-同一组接口的 `priceTiers[]` 还接受 `tokenPriceRulesEnabled` 与 `tokenPriceRules`（分时与上下文价格，只用于文本 Token 档）。每条规则为 `{ enabled, weekdays: number[] (1–7), start: "HH:MM", end: "HH:MM" | "24:00", minInputTokens, maxInputTokens (0 不限), inputTokenPriceMicrocredits, outputTokenPriceMicrocredits, cachedTokenPriceMicrocredits, cacheWriteTokenPriceMicrocredits }`，单价单位与价格档售价相同。时段按任务创建时的东八区时间锁定，上下文区间按上游真实输入 Token（含缓存）判定，按顺序取首条命中，未命中用价格档基础单价。非文本 Token 档提交非空规则、开始不早于结束、区间上限不大于下限、超过 48 条时返回 400。`GET /model-catalog` 的系统渠道价格档在启用时返回 `tokenPriceRules`（只含参与计费的规则，单价已按分组换算），报价接口按当前时段与估算输入 Token 选档。账单 `tokenPriceRule` 为结算命中的规则序号，0 为基础价。
+同一组接口的 `priceTiers[]` 还接受 `tokenPriceRulesEnabled` 与 `tokenPriceRules`，支持所有按次档（`fixed_request`，包括生图）和文本 Token 档。每条规则共用 `{ enabled, weekdays: number[] (1–7), start: "HH:MM", end: "HH:MM" | "24:00" }`；星期可多选，时间区间开始包含、结束不包含，`00:00–24:00` 表示全天。按次档必须显式填写 `unitPriceMicrocredits`（可为 0），按星期与时段设置每次价格，不接受非零上下文或 Token 价格。文本 Token 档使用 `{ minInputTokens, maxInputTokens (0 不限), inputTokenPriceMicrocredits, outputTokenPriceMicrocredits, cachedTokenPriceMicrocredits, cacheWriteTokenPriceMicrocredits }`，不接受按次价格字段。所有单价单位与价格档售价相同。
+
+星期与时段按任务创建时的北京时间（东八区）锁定，按顺序取首条命中，未命中用价格档基础单价；任务跨时段完成仍按创建时的价格结算。文本 Token 的上下文区间另按上游真实输入 Token（含缓存）判定。用户重试会创建新订单，按重试时定价；同一任务自动切换供应线路沿用原订单的时间。跨零点须拆成两条规则；开始不早于结束、上下文上限不大于下限、超过 48 条、按次缺少单价，或按秒 / 非文本 Token 档提交非空规则时返回 400。
+
+`GET /model-catalog` 的系统渠道和「跟随渠道」逻辑模型价格档在启用时返回 `tokenPriceRules`（只含参与计费的规则，单价已按分组换算）；模型列表显示分时价格范围，报价接口按询价时的星期、时段及估算输入 Token 选档，实际价格在创建任务时锁定。按次档存在启用规则时，报价返回 `timeBased: true` 和 `estimated: true`，当前未命中而使用基础价时也会标为预估；两者均不代表任务已锁价。「统一价」逻辑模型沿用自身价格。账单 `tokenPriceRule` 仅表示 Token 结算命中的规则序号，0 为基础 Token 价；按次订单将有效单价和金额直接保存在订单快照中。
 
 `GET/POST /admin/channels/:id/models` 与 `PATCH /admin/channels/:id/models/:modelId` 的 `priceTiers[]` 增加 `costPricing`：`configured`、`unitPriceMicrocredits`、`inputTokenPriceMicrocredits`、`outputTokenPriceMicrocredits`、`cachedTokenPriceMicrocredits`、`cacheWriteTokenPriceMicrocredits`。成本沿用该价格档的计费方式；按次/秒使用单位价，文本 Token 按输入/输出/缓存命中/缓存写入分别定价（缓存写入默认 0），视频 Token 只使用输出价。价格档售价同样新增 `cacheWriteTokenPriceMicrocredits`，公开模型目录随价格档返回。价格为整数微积分，范围为 0 到 1000000000000；`configured=false` 表示未配置，`true` 且价格为 0 表示显式零成本。
 

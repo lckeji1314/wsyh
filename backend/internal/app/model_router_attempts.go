@@ -279,7 +279,7 @@ func (s *Service) switchTaskToNextRoute(task *model.Task, attempts []model.Route
 			capability = capabilityFromTaskType(task.Type)
 		}
 		priceTierID, _ := config["priceTierId"].(string)
-		// 换线路仍属于同一次任务：分时 Token 规则沿用原订单创建时的时段。
+		// 换线路仍属于同一次任务：分时规则沿用原订单创建时的时段。
 		current, loadErr := s.repo.BillingOrder(task.BillingOrderID)
 		if loadErr != nil {
 			return nil, loadErr

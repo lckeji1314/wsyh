@@ -9,15 +9,15 @@ import (
 	"time"
 )
 
-// TokenPricingLocation 是分时 Token 价格的判定时区。固定东八区，不依赖宿主机 tzdata。
+// TokenPricingLocation 是分时价格的判定时区。固定东八区，不依赖宿主机 tzdata。
 var TokenPricingLocation = time.FixedZone("Asia/Shanghai", 8*60*60)
 
 // MaxTokenPriceRules 是一个价格档最多配置的分时与上下文规则数。
 const MaxTokenPriceRules = 48
 
-// TokenPriceRule 是文本 Token 价格档上的一条分时与上下文规则。
-// 时段按任务创建时的东八区时间判定，上下文档位按上游返回的真实输入 Token（含缓存命中与写入）判定；
-// 规则按顺序取第一条同时命中的，全部未命中时使用价格档的基础 Token 单价。
+// TokenPriceRule 是按次或文本 Token 价格档上的一条分时规则。
+// 时段按下单时的东八区时间判定；文本 Token 档再按真实输入 Token（含缓存）匹配上下文区间。
+// 规则按顺序取第一条同时命中的，全部未命中时使用价格档的基础单价。
 type TokenPriceRule struct {
 	Enabled bool `json:"enabled"`
 	// Weekdays 取 1（周一）到 7（周日）。
@@ -25,6 +25,8 @@ type TokenPriceRule struct {
 	// Start 含、End 不含，格式 HH:MM；End 可写 24:00 表示到当天结束。不支持跨零点，跨零点请拆成两条。
 	Start string `json:"start"`
 	End   string `json:"end"`
+	// UnitPriceMicrocredits 仅用于按次档；nil 表示未填写，0 表示明确配置免费。
+	UnitPriceMicrocredits *int64 `json:"unitPriceMicrocredits,omitempty"`
 	// MinInputTokens 含、MaxInputTokens 不含；MaxInputTokens 为 0 表示不限上限。
 	MinInputTokens                   int64 `json:"minInputTokens"`
 	MaxInputTokens                   int64 `json:"maxInputTokens"`

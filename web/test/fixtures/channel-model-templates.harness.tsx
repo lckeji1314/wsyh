@@ -652,9 +652,11 @@ function savedModel(values = draft()): ChannelModel {
     };
 }
 
-test("完整模型编辑器：模板实际金额与币种保存，能力及模型身份不变", async () => {
+test("完整模型编辑器：模板实际金额、分时按次价格与币种保存，能力及模型身份不变", async () => {
     const source = { ...draft(), priceCurrency: "CNY" as const };
     source.priceTiers[0].unitPrice = 29;
+    source.priceTiers[0].tokenRulesEnabled = true;
+    source.priceTiers[0].tokenRules = [{ ...defaultTokenPriceRule(), unitPrice: 6 }];
     savePricingTemplate("template-test", "人民币价格", source);
     const editing = savedModel();
     editing.updatedAt = "2026-11-10T01:00:00.000001Z";
@@ -666,6 +668,10 @@ test("完整模型编辑器：模板实际金额与币种保存，能力及模�
         await choose("选择定价模板", "人民币价格");
         await click("应用定价模板");
         expect(fixture.saves).toHaveLength(0);
+        expect(document.querySelector('section[aria-label="分时价格"]')).toBeTruthy();
+        expect(document.querySelector('input[id$="_tokenRules_0_unitPrice"]')).toBeTruthy();
+        expect(document.querySelector('input[aria-label="输入上下文下限（含）"]')).toBeNull();
+        await inputValue('input[id$="_tokenRules_0_unitPrice"]', "0");
         await click("保存修改");
         expect(fixture.saves).toHaveLength(1);
         expect(fixture.saves[0]).toMatchObject({
@@ -675,7 +681,7 @@ test("完整模型编辑器：模板实际金额与币种保存，能力及模�
             protocolSelectionExplicit: false,
             expectedUpdatedAt: editing.updatedAt,
             expectedPriceVersion: 4,
-            priceTiers: [{ unitPriceMicrocredits: 29_000_000, costPricing: { unitPriceMicrocredits: 3_000_000 } }],
+            priceTiers: [{ unitPriceMicrocredits: 29_000_000, tokenPriceRulesEnabled: true, tokenPriceRules: [{ unitPriceMicrocredits: 0 }], costPricing: { unitPriceMicrocredits: 3_000_000 } }],
         });
         expect(fixture.suggestions).toHaveLength(0);
         expect(fixture.closed()).toBe(1);

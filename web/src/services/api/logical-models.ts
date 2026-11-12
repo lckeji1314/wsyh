@@ -64,7 +64,7 @@ export type PublicLogicalModelPriceTier = {
     outputTokenPriceMicrocredits: number;
     cachedTokenPriceMicrocredits: number;
     cacheWriteTokenPriceMicrocredits?: number;
-    /** 仅系统渠道直连的文本 Token 档：启用中的分时与上下文规则，单价已换算为当前分组实扣积分。 */
+    /** 按次分时或文本 Token 分时与上下文规则；仅发布参与计费的规则，单价已换算为当前分组实扣积分。 */
     tokenPriceRules?: TokenPriceRule[];
     referenceVideoUnitPriceMicrocredits?: number;
     referenceVideoOutputTokenPriceMicrocredits?: number;
@@ -140,6 +140,8 @@ export type LogicalModelQuote = {
     quantity: number;
     amountMicrocredits: number;
     estimated: boolean;
+    /** 按次星期/时段报价，实际下单锁价。 */
+    timeBased?: boolean;
     videoTokenEstimate?: {
         formulaTokens: number;
         reservedTokens: number;

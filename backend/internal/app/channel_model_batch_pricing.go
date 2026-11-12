@@ -93,7 +93,7 @@ func validateBatchPricingTemplate(template *BatchModelPricingTemplate, item mode
 			}
 		}
 		for _, rule := range rules {
-			if err := requireBatchAmounts(rule, batchRequiredAmounts("text", "token", false)); err != nil {
+			if err := requireBatchAmounts(rule, batchRequiredAmounts(item.Capability, tier.BillingMode, false)); err != nil {
 				return err
 			}
 		}

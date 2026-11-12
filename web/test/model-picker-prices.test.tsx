@@ -40,6 +40,47 @@ function fixture() {
 
 const requirements: ModelRequirements = { capability: "video", videoSeconds: "5", options: { vquality: "1080p" } };
 
+test("scheduled request prices show weekday and time rules in both themes", () => {
+    const config = fixture();
+    const cost = config.channels[0].modelCosts![0];
+    cost.billingMode = "fixed_request";
+    cost.logicalPriceTiers = [
+        {
+            selector: {},
+            resolution: "*",
+            videoSeconds: 0,
+            billingMode: "fixed_request",
+            unitPriceMicrocredits: 10_000_000,
+            inputTokenPriceMicrocredits: 0,
+            outputTokenPriceMicrocredits: 0,
+            cachedTokenPriceMicrocredits: 0,
+            tokenPriceRules: [
+                {
+                    enabled: true,
+                    weekdays: [6, 7],
+                    start: "00:00",
+                    end: "24:00",
+                    unitPriceMicrocredits: 5_000_000,
+                    minInputTokens: 0,
+                    maxInputTokens: 0,
+                    inputTokenPriceMicrocredits: 0,
+                    outputTokenPriceMicrocredits: 0,
+                    cachedTokenPriceMicrocredits: 0,
+                    cacheWriteTokenPriceMicrocredits: 0,
+                },
+            ],
+        },
+    ];
+    for (const theme of [canvasThemes.light, canvasThemes.dark]) {
+        const markup = renderToStaticMarkup(<ModelLabel config={config} model={config.model} capability="video" theme={theme} creationVariant showPrice showDescription />);
+        expect(markup).toContain("5-10 积分/次 · 分时");
+        expect(markup).toContain("周六、周日 00:00–24:00：5 积分/次");
+        expect(markup).toContain("任务创建时锁定");
+        expect(markup).not.toContain("输入 Token");
+        expect(markup).not.toContain("积分/百万");
+    }
+});
+
 test("candidate rows show their configured prices instead of applying the previous model's specifications", () => {
     const config = fixture();
     for (const theme of [canvasThemes.light, canvasThemes.dark]) {

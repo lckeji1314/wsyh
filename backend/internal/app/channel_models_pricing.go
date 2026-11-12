@@ -180,20 +180,20 @@ func normalizeChannelModelPriceTiersWithIDs(req ChannelModelRequest, capability 
 	return result, nil
 }
 
-// normalizeTokenPriceRules 校验并规范化分时与上下文规则。规则只对文本 Token 档有意义；
+// normalizeTokenPriceRules 校验并规范化按次分时价格与文本 Token 分时及上下文价格；
 // 其他计费方式提交非空规则时直接拒绝，避免管理员误以为规则已生效。
 func normalizeTokenPriceRules(capability string, billingMode string, enabled bool, inputs []model.TokenPriceRule) ([]model.TokenPriceRule, error) {
 	if len(inputs) == 0 {
 		if enabled {
-			return nil, BadAuthRequest("启用分时与上下文价格时至少需要一条规则")
+			return nil, BadAuthRequest("启用分时价格时至少需要一条规则")
 		}
 		return []model.TokenPriceRule{}, nil
 	}
-	if capability != "text" || billingMode != "token" {
-		return nil, BadAuthRequest("分时与上下文价格仅支持文本模型的 Token 计费")
+	if billingMode != "fixed_request" && (capability != "text" || billingMode != "token") {
+		return nil, BadAuthRequest("分时价格仅支持按次计费和文本模型的 Token 计费")
 	}
 	if len(inputs) > model.MaxTokenPriceRules {
-		return nil, BadAuthRequest(fmt.Sprintf("每个价格档最多配置 %d 条分时与上下文规则", model.MaxTokenPriceRules))
+		return nil, BadAuthRequest(fmt.Sprintf("每个价格档最多配置 %d 条分时规则", model.MaxTokenPriceRules))
 	}
 	result := make([]model.TokenPriceRule, 0, len(inputs))
 	for index, input := range inputs {
@@ -226,19 +226,32 @@ func normalizeTokenPriceRules(capability string, billingMode string, enabled boo
 		if start >= end {
 			return nil, fail("结束时间必须晚于开始时间；跨零点请拆成两条规则")
 		}
-		if input.MinInputTokens < 0 || input.MaxInputTokens < 0 {
-			return nil, fail("输入上下文 Token 不能小于 0")
-		}
-		if input.MaxInputTokens > 0 && input.MaxInputTokens <= input.MinInputTokens {
-			return nil, fail("输入上下文上限必须大于下限")
-		}
-		if err := validateTokenPrices(capability, input.InputTokenPriceMicrocredits, input.OutputTokenPriceMicrocredits, input.CachedTokenPriceMicrocredits, input.CacheWriteTokenPriceMicrocredits); err != nil {
-			return nil, fail(err.Error())
+		if billingMode == "fixed_request" {
+			if input.UnitPriceMicrocredits == nil || *input.UnitPriceMicrocredits < 0 || *input.UnitPriceMicrocredits > 1_000_000*CreditScale {
+				return nil, fail("请填写 0 到 1,000,000 之间的按次价格")
+			}
+			if input.MinInputTokens != 0 || input.MaxInputTokens != 0 || input.InputTokenPriceMicrocredits != 0 || input.OutputTokenPriceMicrocredits != 0 || input.CachedTokenPriceMicrocredits != 0 || input.CacheWriteTokenPriceMicrocredits != 0 {
+				return nil, fail("按次规则不能配置 Token 上下文和 Token 单价")
+			}
+		} else {
+			if input.UnitPriceMicrocredits != nil {
+				return nil, fail("Token 规则不能配置按次价格")
+			}
+			if input.MinInputTokens < 0 || input.MaxInputTokens < 0 {
+				return nil, fail("输入上下文 Token 不能小于 0")
+			}
+			if input.MaxInputTokens > 0 && input.MaxInputTokens <= input.MinInputTokens {
+				return nil, fail("输入上下文上限必须大于下限")
+			}
+			if err := validateTokenPrices(capability, input.InputTokenPriceMicrocredits, input.OutputTokenPriceMicrocredits, input.CachedTokenPriceMicrocredits, input.CacheWriteTokenPriceMicrocredits); err != nil {
+				return nil, fail(err.Error())
+			}
 		}
 		result = append(result, model.TokenPriceRule{
 			Enabled: input.Enabled, Weekdays: days,
 			Start: fmt.Sprintf("%02d:%02d", start/60, start%60), End: fmt.Sprintf("%02d:%02d", end/60, end%60),
-			MinInputTokens: input.MinInputTokens, MaxInputTokens: input.MaxInputTokens,
+			UnitPriceMicrocredits: input.UnitPriceMicrocredits,
+			MinInputTokens:        input.MinInputTokens, MaxInputTokens: input.MaxInputTokens,
 			InputTokenPriceMicrocredits: input.InputTokenPriceMicrocredits, OutputTokenPriceMicrocredits: input.OutputTokenPriceMicrocredits,
 			CachedTokenPriceMicrocredits: input.CachedTokenPriceMicrocredits, CacheWriteTokenPriceMicrocredits: input.CacheWriteTokenPriceMicrocredits,
 		})

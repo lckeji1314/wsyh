@@ -11,10 +11,11 @@ import (
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	_ "modernc.org/sqlite"
 )
 
 func TestImageSpecificationQuoteAgreesWithTaskBilling(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + newID() + "?mode=memory&cache=shared"}, &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,10 +30,13 @@ func TestImageSpecificationQuoteAgreesWithTaskBilling(t *testing.T) {
 	for operationIndex, operation := range []string{"text_to_image", "image_to_image"} {
 		for index, quality := range []string{"1k", "2k", "4k"} {
 			selector := fmt.Sprintf(`{"operation":%q,"quality":%q}`, operation, quality)
+			timePrice := int64(index+1+operationIndex*3) * 600_000
 			channelModel.PriceTiers = append(channelModel.PriceTiers, model.ChannelModelPriceTier{
 				ID: operation + "-" + quality, ChannelModelID: channelModel.ID, SelectorKey: selector, SelectorJSON: selector,
 				Resolution: "*", BillingMode: "fixed_request", UnitPriceMicrocredits: int64(index+1+operationIndex*3) * 1_000_000,
 				Enabled: true, PriceConfigured: true,
+				TokenPriceRulesEnabled: true,
+				TokenPriceRules:        []model.TokenPriceRule{{Enabled: true, Weekdays: []int{1, 2, 3, 4, 5, 6, 7}, Start: "00:00", End: "24:00", UnitPriceMicrocredits: &timePrice}},
 			})
 		}
 	}
@@ -67,16 +71,111 @@ func TestImageSpecificationQuoteAgreesWithTaskBilling(t *testing.T) {
 		if err != nil {
 			t.Fatalf("billing %s: %v", tier.ID, err)
 		}
-		if quote.AmountMicrocredits != tier.UnitPriceMicrocredits || order.AmountMicrocredits != quote.AmountMicrocredits || order.PriceTierID != tier.ID {
+		if quote.AmountMicrocredits != *tier.TokenPriceRules[0].UnitPriceMicrocredits || order.AmountMicrocredits != quote.AmountMicrocredits || order.PriceTierID != tier.ID {
 			t.Fatalf("tier %s: quote=%#v order=%#v", tier.ID, quote, order)
+		}
+		if !quote.Estimated || !quote.TimeBased {
+			t.Fatalf("time price quote missing estimate: %+v", quote)
 		}
 	}
 	quote, err := svc.QuoteLogicalModel(testGroupUserID(svc), "logical-image", ModelRequestIntent{Capability: "image"})
-	if err != nil || quote.AmountMicrocredits != 2_000_000 {
+	if err != nil || quote.AmountMicrocredits != 1_200_000 {
 		t.Fatalf("default resolution quote=%#v error=%v", quote, err)
 	}
 	if _, err := svc.QuoteLogicalModel(testGroupUserID(svc), "logical-image", ModelRequestIntent{Capability: "image", Options: map[string]any{"quality": "8k"}}); err == nil {
 		t.Fatal("unconfigured resolution must not be quoted")
+	}
+}
+
+func TestFixedRequestTimePricingSnapshot(t *testing.T) {
+	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + newID() + "?mode=memory&cache=shared"}, &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, db, _, _ := creationTestServiceOnDatabase(t, db)
+	var tier model.ChannelModelPriceTier
+	if err := db.First(&tier, "id = ?", "tier").Error; err != nil {
+		t.Fatal(err)
+	}
+	night, day, free, overlap := int64(60), int64(100), int64(0), int64(999)
+	tier.UnitPriceMicrocredits = 200
+	tier.TokenPriceRulesEnabled = true
+	tier.TokenPriceRules = []model.TokenPriceRule{
+		{Enabled: false, Weekdays: []int{1}, Start: "00:00", End: "24:00", UnitPriceMicrocredits: &overlap},
+		{Enabled: true, Weekdays: []int{1}, Start: "00:00", End: "08:00", UnitPriceMicrocredits: &night},
+		{Enabled: true, Weekdays: []int{1}, Start: "00:00", End: "08:00", UnitPriceMicrocredits: &overlap},
+		{Enabled: true, Weekdays: []int{1}, Start: "08:00", End: "20:00", UnitPriceMicrocredits: &day},
+		{Enabled: true, Weekdays: []int{1}, Start: "20:00", End: "21:00", UnitPriceMicrocredits: &free},
+	}
+	if err := db.Save(&tier).Error; err != nil {
+		t.Fatal(err)
+	}
+	var nightOrder *model.BillingOrder
+	for _, test := range []struct {
+		at   string
+		want int64
+	}{
+		{"2026-11-08T16:00:00Z", 60},
+		{"2026-11-09T07:59:59+08:00", 60},
+		{"2026-11-09T08:00:00+08:00", 100},
+		{"2026-11-09T20:00:00+08:00", 0},
+		{"2026-11-09T21:00:00+08:00", 200},
+		{"2026-11-10T02:00:00+08:00", 200},
+	} {
+		at, err := time.Parse(time.RFC3339, test.at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		order, err := svc.newBillingOrderWithPriceTierAt(at, "user", "", newID(), "channel", "text-test", "text", "test", 9, tokenBillingEstimate{}, tier.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if order.UnitPriceMicrocredits != test.want || order.AmountMicrocredits != test.want || order.Quantity != 1 || order.TokenPriceRulesJSON != "" || !order.CreatedAt.Equal(at) {
+			t.Fatalf("at=%s order=%+v want=%d", test.at, order, test.want)
+		}
+		quote := quoteFromOrder("", order, tokenBillingEstimate{})
+		if !quote.Estimated || !quote.TimeBased {
+			t.Fatalf("time price quote at %s missing estimate: %+v", test.at, quote)
+		}
+		if nightOrder == nil {
+			nightOrder = order
+		}
+	}
+	if err := svc.repo.ReserveBillingOrder(nightOrder); err != nil {
+		t.Fatal(err)
+	}
+	persisted, err := svc.repo.BillingOrder(nightOrder.ID)
+	if err != nil || !persisted.CreatedAt.Equal(nightOrder.CreatedAt) {
+		t.Fatalf("pricing time was replaced on persistence: %+v, %v", persisted, err)
+	}
+	replacement, err := svc.newBillingOrderWithPriceTierAt(persisted.CreatedAt, "user", "", newID(), "channel", "text-test", "text", "route-switch", 1, tokenBillingEstimate{}, tier.ID)
+	if err != nil || replacement.AmountMicrocredits != 60 {
+		t.Fatalf("route replacement lost original pricing time: %+v, %v", replacement, err)
+	}
+	tier.TokenPriceRulesEnabled = false
+	if err := db.Save(&tier).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SettleBilling(nightOrder.ID, "test-provider"); err != nil {
+		t.Fatal(err)
+	}
+	settled, err := svc.repo.BillingOrder(nightOrder.ID)
+	if err != nil || settled.ActualAmountMicrocredits != 60 || settled.Status != model.BillingStatusSettled {
+		t.Fatalf("settlement=%+v err=%v", settled, err)
+	}
+	at := time.Date(2026, 11, 9, 2, 0, 0, 0, model.TokenPricingLocation)
+	order, err := svc.newBillingOrderWithPriceTierAt(at, "user", "", newID(), "channel", "text-test", "text", "test", 1, tokenBillingEstimate{}, tier.ID)
+	if err != nil || order.AmountMicrocredits != 200 {
+		t.Fatalf("disabled rules order=%+v err=%v", order, err)
+	}
+	if quote := quoteFromOrder("", order, tokenBillingEstimate{}); quote.Estimated || quote.TimeBased {
+		t.Fatalf("disabled rules estimated: %+v", quote)
+	}
+	if quote := quoteFromOrder("unified", &model.BillingOrder{BillingMode: "fixed_request", Quantity: 1, AmountMicrocredits: 100}, tokenBillingEstimate{}); quote.Estimated || quote.TimeBased {
+		t.Fatalf("unified fixed price estimated: %+v", quote)
+	}
+	if cloudAgentQuoteHash(nightOrder) == cloudAgentQuoteHash(order) {
+		t.Fatal("changed time price did not invalidate approval quote")
 	}
 }
 

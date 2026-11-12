@@ -4317,7 +4317,7 @@ components:
                         type: array
                         minItems: 1
                         maxItems: 48
-                        description: 完整替换价格档；与模型编辑的 ChannelModelPriceTierRequest 相同。每档必填 billingMode、priceConfigured、enabled，以及对应计费模式的全部金额字段；缺失金额不能视为免费，所有字段拒绝 null。支持 selector、resolution、videoSeconds、providerModelKey、costPricing、Token 规则和参考视频价。
+                        description: 完整替换价格档；与模型编辑的 ChannelModelPriceTierRequest 相同。每档必填 billingMode、priceConfigured、enabled，以及对应计费模式的全部金额字段；缺失金额不能视为免费，所有字段拒绝 null。支持 selector、resolution、videoSeconds、providerModelKey、costPricing、按次或文本 Token 分时规则和参考视频价。tokenPriceRules 的按次规则须显式提供 unitPriceMicrocredits（允许 0），按北京时间匹配 weekdays（1–7）、start 和 end；跨零点须拆两条。
                         items:
                           type: object
                           required: [billingMode, priceConfigured, enabled]
@@ -4550,7 +4550,10 @@ components:
           description: 预估预留微积分，1000000 微积分等于 1 积分；明确配置的免费价格返回 0
         estimated:
           type: boolean
-          description: Token 计费为 true；优先有效上游 usage，视频无有效用量时按提交的公式快照结算，预留不构成费用上限
+          description: Token 计费、按次分时价格或参考视频时长未知时为 true。按次分时价格在创建任务时锁定；Token 优先有效上游 usage，视频无有效用量时按提交的公式快照结算，预留不构成费用上限
+        timeBased:
+          type: boolean
+          description: 按次档存在启用的星期与时段规则时为 true；按询价时的北京时间预估，当前未命中使用基础价也会标记，实际价格在创建任务时锁定
         videoTokenEstimate:
           $ref: "#/components/schemas/VideoTokenEstimate"
         referenceVideo:

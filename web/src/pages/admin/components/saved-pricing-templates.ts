@@ -45,6 +45,7 @@ export function pricingSnapshot(value: PricingSnapshot): PricingSnapshot {
         if (!Array.isArray(tier.tokenRules) || tier.tokenRules.length > 48) throw new Error("模板分时规则无效");
         tier.tokenRules = tier.tokenRules.map((rawRule) => {
             const rule = copyFields(rawRule, defaultTokenPriceRule());
+            if (rule.unitPrice != null && (typeof rule.unitPrice !== "number" || !Number.isFinite(rule.unitPrice))) throw new Error("模板每次价格无效");
             if (!Array.isArray(rule.weekdays) || !rule.weekdays.length || rule.weekdays.some((day) => !Number.isInteger(day) || day < 1 || day > 7)) throw new Error("模板星期设置无效");
             if (rule.maxInputTokens != null && (typeof rule.maxInputTokens !== "number" || !Number.isFinite(rule.maxInputTokens))) throw new Error("模板上下文上限无效");
             return rule;

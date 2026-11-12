@@ -601,14 +601,13 @@ export function ChannelModelEditor({
                                             </Form.List>
                                         </div>
                                     </section>
-                                    {modelCapability === "text" ? (
-                                        <TokenPriceRulesSection
-                                            form={form}
-                                            onDirty={() => {
-                                                dirtyRef.current = true;
-                                            }}
-                                        />
-                                    ) : null}
+                                    <TokenPriceRulesSection
+                                        form={form}
+                                        capability={modelCapability}
+                                        onDirty={() => {
+                                            dirtyRef.current = true;
+                                        }}
+                                    />
                                 </div>
                             ),
                         },

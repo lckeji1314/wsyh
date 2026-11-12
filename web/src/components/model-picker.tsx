@@ -567,12 +567,13 @@ function channelTierPriceSummary(
     capability?: ModelCapability,
 ): Extract<ModelMenuPrice, { kind: "tiers" }> {
     const label = priceTierSummaryLabel(visibleTiers, capability, true);
-    const ruleNotes = allTiers.flatMap((tier) => tier.tokenPriceRules || []).map(tokenPriceRuleDescription);
+    const ruleNotes = allTiers.flatMap((tier) => (tier.tokenPriceRules || []).filter((rule) => rule.enabled).map((rule) => tokenPriceRuleDescription(rule, tier.billingMode)));
+    const hasTokenRules = allTiers.some((tier) => tier.billingMode === "token" && tier.tokenPriceRules?.some((rule) => rule.enabled));
     return {
         kind: "tiers",
         label,
         compactLabel: label,
-        title: `系统规格价格：${allTiers.map((tier) => `${tierSpecificationLabel(tier)} ${priceTierSummaryLabel([tier], capability)}`).join("；")}${allTiers.some((tier) => tier.billingMode === "token") ? (capability === "video" ? "；优先按有效上游用量结算，未返回用量时按视频公式结算" : "；Token 费用为预估，最终按成功任务的实际用量结算") : ""}${ruleNotes.length ? `。分时与上下文价格（上海时间，任务创建时锁定时段，按实际输入 Token 选档，未命中按上述基础价）：${ruleNotes.join("；")}` : ""}`,
+        title: `系统规格价格：${allTiers.map((tier) => `${tierSpecificationLabel(tier)} ${priceTierSummaryLabel([tier], capability)}`).join("；")}${allTiers.some((tier) => tier.billingMode === "token") ? (capability === "video" ? "；优先按有效上游用量结算，未返回用量时按视频公式结算" : "；Token 费用为预估，最终按成功任务的实际用量结算") : ""}${ruleNotes.length ? `。星期与时段价格（北京时间，任务创建时锁定，按顺序取首条命中${hasTokenRules ? "，Token 档还按实际输入 Token 选档" : ""}，未命中按价格档基础价）：${ruleNotes.join("；")}` : ""}`,
     };
 }
 
@@ -606,10 +607,12 @@ function ModelPrice({ price, quote, compact = false }: { price: ModelMenuPrice |
     if (quote) {
         const amount = (quote.amountMicrocredits / 1_000_000).toLocaleString("zh-CN", { maximumFractionDigits: 6 });
         const label = quote.estimated ? `预估:${amount}` : `${amount}`;
+        const description = modelQuoteDescription(quote);
         return (
-            <span className="model-picker-price inline-flex shrink-0 items-center gap-1 text-[var(--fs-tiny)] font-semibold tabular-nums" aria-label={modelQuoteDescription(quote)}>
+            <span className="model-picker-price inline-flex shrink-0 items-center gap-1 text-[var(--fs-tiny)] font-semibold tabular-nums" aria-label={description} title={description}>
                 <Coins className="model-picker-price-icon" aria-hidden="true" />
                 {compact ? label : `${label} 积分`}
+                {quote.timeBased ? " · 分时" : null}
             </span>
         );
     }

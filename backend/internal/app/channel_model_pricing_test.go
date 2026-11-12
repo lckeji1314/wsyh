@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -9,6 +10,61 @@ import (
 
 	"gorm.io/gorm"
 )
+
+func TestNormalizeFixedRequestTimePriceRules(t *testing.T) {
+	price, zero, negative, excessive := int64(6*CreditScale), int64(0), int64(-1), int64(1_000_000*CreditScale+1)
+	valid := model.TokenPriceRule{Enabled: true, Weekdays: []int{7, 1, 1}, Start: "00:00", End: "24:00", UnitPriceMicrocredits: &price}
+	for _, capability := range []string{"image", "text", "video", "audio"} {
+		rules, err := normalizeTokenPriceRules(capability, "fixed_request", true, []model.TokenPriceRule{valid})
+		if err != nil || len(rules) != 1 || *rules[0].UnitPriceMicrocredits != price || len(rules[0].Weekdays) != 2 || rules[0].Weekdays[0] != 1 {
+			t.Fatalf("%s: rules=%+v err=%v", capability, rules, err)
+		}
+	}
+	for _, test := range []struct {
+		name      string
+		change    func(*model.TokenPriceRule)
+		wantError bool
+	}{
+		{"zero", func(r *model.TokenPriceRule) { r.UnitPriceMicrocredits = &zero }, false},
+		{"missing", func(r *model.TokenPriceRule) { r.UnitPriceMicrocredits = nil }, true},
+		{"negative", func(r *model.TokenPriceRule) { r.UnitPriceMicrocredits = &negative }, true},
+		{"excessive", func(r *model.TokenPriceRule) { r.UnitPriceMicrocredits = &excessive }, true},
+		{"context", func(r *model.TokenPriceRule) { r.MaxInputTokens = 100 }, true},
+		{"token-price", func(r *model.TokenPriceRule) { r.InputTokenPriceMicrocredits = 1 }, true},
+		{"cross-midnight", func(r *model.TokenPriceRule) { r.Start, r.End = "20:00", "08:00" }, true},
+		{"empty-period", func(r *model.TokenPriceRule) { r.End = r.Start }, true},
+		{"invalid-weekday", func(r *model.TokenPriceRule) { r.Weekdays = []int{0} }, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			rule := valid
+			test.change(&rule)
+			_, err := normalizeTokenPriceRules("image", "fixed_request", true, []model.TokenPriceRule{rule})
+			if (err != nil) != test.wantError {
+				t.Fatalf("error=%v wantError=%v", err, test.wantError)
+			}
+		})
+	}
+	if _, err := normalizeTokenPriceRules("video", "per_second", true, []model.TokenPriceRule{valid}); err == nil {
+		t.Fatal("per-second rules accepted")
+	}
+	if _, err := normalizeTokenPriceRules("text", "token", true, []model.TokenPriceRule{valid}); err == nil {
+		t.Fatal("token rule accepted a per-request price")
+	}
+	valid.UnitPriceMicrocredits = nil
+	valid.InputTokenPriceMicrocredits = 100
+	if _, err := normalizeTokenPriceRules("text", "token", true, []model.TokenPriceRule{valid}); err != nil {
+		t.Fatalf("existing token rule rejected: %v", err)
+	}
+	for _, raw := range []string{`{}`, `{"unitPriceMicrocredits":null}`, `{"unitPriceMicrocredits":0}`} {
+		var rule model.TokenPriceRule
+		if err := json.Unmarshal([]byte(raw), &rule); err != nil {
+			t.Fatal(err)
+		}
+		if (rule.UnitPriceMicrocredits != nil) != (raw == `{"unitPriceMicrocredits":0}`) {
+			t.Fatalf("missing price became free: %s", raw)
+		}
+	}
+}
 
 func seedRepricingModels(t *testing.T) (*Service, *gorm.DB, *model.User) {
 	t.Helper()

@@ -1,10 +1,78 @@
 import { describe, expect, test } from "bun:test";
 
-import { defaultPriceTier, priceTierPayloadFromForm, priceTierResolutionFromForm, priceTierToForm, priceTierVideoSecondsFromForm, skuSelectorFromForm } from "../src/pages/admin/components/channel-model-price-tier-form";
+import {
+    defaultPriceTier,
+    defaultTokenPriceRule,
+    priceTierPayloadFromForm,
+    priceTierResolutionFromForm,
+    priceTierToForm,
+    priceTierVideoSecondsFromForm,
+    skuSelectorFromForm,
+    tokenRulesMatchingNow,
+} from "../src/pages/admin/components/channel-model-price-tier-form";
 import type { ChannelModelPriceTier } from "../src/services/api/wallet";
-import { validateChannelModelPrices } from "../src/pages/admin/components/channel-model-editor-form";
+import { validateChannelModelPrices, validateTokenPriceRules } from "../src/pages/admin/components/channel-model-editor-form";
 
 describe("channel model price tier defaults", () => {
+    test("按次分时价格保留免费及微积分精度，切换计费方式不提交隐藏字段", () => {
+        const rule = { ...defaultTokenPriceRule(), start: "20:00", end: "24:00", unitPrice: 6.123456, minInputTokens: 100, maxInputTokens: 500, inputTokenPrice: 2 };
+        const tier = { ...defaultPriceTier(), unitPrice: 10, tokenRulesEnabled: true, tokenRules: [rule] };
+        for (const capability of ["text", "image", "video", "audio"] as const) {
+            const payload = priceTierPayloadFromForm(capability, tier, "model");
+            expect(payload.tokenPriceRulesEnabled).toBe(true);
+            expect(payload.tokenPriceRules[0]).toMatchObject({ unitPriceMicrocredits: 6_123_456, minInputTokens: 0, maxInputTokens: 0, inputTokenPriceMicrocredits: 0 });
+            expect(priceTierToForm(payload as ChannelModelPriceTier).tokenRules[0].unitPrice).toBe(6.123456);
+            expect(() => validateChannelModelPrices({ capability, priceTiers: [tier] })).not.toThrow();
+        }
+        const free = priceTierPayloadFromForm("image", { ...tier, tokenRules: [{ ...rule, unitPrice: 0 }] }, "model");
+        expect(free.tokenPriceRules[0].unitPriceMicrocredits).toBe(0);
+        expect(priceTierToForm(free as ChannelModelPriceTier).tokenRules[0].unitPrice).toBe(0);
+        const text = priceTierPayloadFromForm("text", { ...tier, billingMode: "token", tokenRules: [{ ...rule, unitPrice: null }] }, "model");
+        expect(text.tokenPriceRules[0]).not.toHaveProperty("unitPriceMicrocredits");
+        expect(text.tokenPriceRules[0]).toMatchObject({ minInputTokens: 100, maxInputTokens: 500, inputTokenPriceMicrocredits: 2_000_000 });
+        for (const billingMode of ["per_second", "token"] as const) {
+            expect(priceTierPayloadFromForm("video", { ...tier, billingMode }, "model")).toMatchObject({ tokenPriceRulesEnabled: false, tokenPriceRules: [] });
+        }
+    });
+
+    test("按次分时拒绝空金额、非法价格和时段，全天全周及零价格可保存", () => {
+        const tier = { ...defaultPriceTier(), tokenRulesEnabled: true };
+        const rule = { ...defaultTokenPriceRule(), unitPrice: 0 };
+        expect(() => validateTokenPriceRules(tier, [rule])).not.toThrow();
+        expect(() => validateTokenPriceRules(tier, [])).toThrow("至少添加");
+        expect(() =>
+            validateTokenPriceRules(
+                tier,
+                Array.from({ length: 49 }, () => rule),
+            ),
+        ).toThrow("48");
+        for (const unitPrice of [null, undefined, NaN, Infinity, -1, 1_000_001]) {
+            expect(() => validateTokenPriceRules(tier, [{ ...rule, unitPrice }])).toThrow("每次价格");
+            expect(() => priceTierPayloadFromForm("image", { ...tier, tokenRules: [{ ...rule, unitPrice }] }, "model")).toThrow("每次价格");
+        }
+        for (const weekdays of [[], [0], [8], [1.5]]) expect(() => validateTokenPriceRules(tier, [{ ...rule, weekdays }])).toThrow();
+        for (const [start, end] of [
+            ["24:00", "24:00"],
+            ["08:00", "08:00"],
+            ["20:00", "08:00"],
+            ["8:00", "09:00"],
+        ]) {
+            expect(() => validateTokenPriceRules(tier, [{ ...rule, start, end }])).toThrow();
+        }
+    });
+
+    test("分时时段按上海时间左闭右开，跨午夜由相邻两条规则覆盖", () => {
+        const rules = [
+            { ...defaultTokenPriceRule(), weekdays: [1], start: "20:00", end: "24:00", unitPrice: 6 },
+            { ...defaultTokenPriceRule(), weekdays: [2], start: "00:00", end: "08:00", unitPrice: 6 },
+        ];
+        expect(tokenRulesMatchingNow(rules, new Date("2026-11-16T11:59:00Z"))).toEqual([]);
+        expect(tokenRulesMatchingNow(rules, new Date("2026-11-16T12:00:00Z"))).toEqual([0]);
+        expect(tokenRulesMatchingNow(rules, new Date("2026-11-16T16:00:00Z"))).toEqual([1]);
+        expect(tokenRulesMatchingNow(rules, new Date("2026-11-17T00:00:00Z"))).toEqual([]);
+        expect(tokenRulesMatchingNow([{ ...rules[0], enabled: false }], new Date("2026-11-16T12:00:00Z"))).toEqual([]);
+    });
+
     test("cost edit payload preserves independent sale and cost prices including explicit zero", () => {
         const tier = { ...defaultPriceTier(), unitPrice: 0.09, costConfigured: true, costUnitPrice: 0.035678 };
         const payload = priceTierPayloadFromForm("video", tier, "MiniMax-H3");

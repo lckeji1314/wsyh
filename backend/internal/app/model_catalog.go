@@ -100,7 +100,7 @@ type PublicChannelModelPriceTier struct {
 	OutputTokenPriceMicrocredits     int64             `json:"outputTokenPriceMicrocredits"`
 	CachedTokenPriceMicrocredits     int64             `json:"cachedTokenPriceMicrocredits"`
 	CacheWriteTokenPriceMicrocredits int64             `json:"cacheWriteTokenPriceMicrocredits"`
-	// TokenPriceRules 是启用中的分时与上下文规则（东八区），单价与基础价同样已换算为当前分组实扣微积分。
+	// TokenPriceRules 是启用中的按次或文本 Token 分时规则（东八区），单价已换算为当前分组实扣微积分。
 	TokenPriceRules []model.TokenPriceRule `json:"tokenPriceRules,omitempty"`
 	// 带参考视频的价格只在模型开启参考视频计费时发布，否则为 0。
 	ReferenceVideoUnitPriceMicrocredits        int64 `json:"referenceVideoUnitPriceMicrocredits"`
@@ -321,19 +321,8 @@ func (s *Service) applyGroupCatalogPricing(policy CreditPolicy, access *userGrou
 		tier.OutputTokenPriceMicrocredits = effectiveCatalogPrice(prices.Output, pricing.MultiplierBPS)
 		tier.CachedTokenPriceMicrocredits = effectiveCatalogPrice(prices.Cached, pricing.MultiplierBPS)
 		tier.CacheWriteTokenPriceMicrocredits = effectiveCatalogPrice(prices.CacheWrite, pricing.MultiplierBPS)
-		for ruleIndex := range tier.TokenPriceRules {
-			rule := &tier.TokenPriceRules[ruleIndex]
-			_, rulePrices, ruleErr := groupTierPricesWithPolicy(policy, access, cm, &model.ChannelModelPriceTier{
-				InputTokenPriceMicrocredits: rule.InputTokenPriceMicrocredits, OutputTokenPriceMicrocredits: rule.OutputTokenPriceMicrocredits,
-				CachedTokenPriceMicrocredits: rule.CachedTokenPriceMicrocredits, CacheWriteTokenPriceMicrocredits: rule.CacheWriteTokenPriceMicrocredits,
-			}, cm.ModelKey)
-			if ruleErr != nil {
-				return ruleErr
-			}
-			rule.InputTokenPriceMicrocredits = effectiveCatalogPrice(rulePrices.Input, pricing.MultiplierBPS)
-			rule.OutputTokenPriceMicrocredits = effectiveCatalogPrice(rulePrices.Output, pricing.MultiplierBPS)
-			rule.CachedTokenPriceMicrocredits = effectiveCatalogPrice(rulePrices.Cached, pricing.MultiplierBPS)
-			rule.CacheWriteTokenPriceMicrocredits = effectiveCatalogPrice(rulePrices.CacheWrite, pricing.MultiplierBPS)
+		if err := convertCatalogPriceRules(pricing, tier.TokenPriceRules); err != nil {
+			return err
 		}
 	}
 	publicModel.PricingMode, publicModel.DisplayPrice, publicModel.PriceLabel = computeChannelModelPriceDisplay(cm, publicModel.PriceTiers)
@@ -342,13 +331,17 @@ func (s *Service) applyGroupCatalogPricing(policy CreditPolicy, access *userGrou
 
 // publicTokenPriceRules 只发布会参与计费的规则副本，避免后续换算改写仓储快照。
 func publicTokenPriceRules(capability string, tier model.ChannelModelPriceTier) []model.TokenPriceRule {
-	if capability != "text" || tier.BillingMode != "token" || !tier.TokenPriceRulesEnabled {
+	if !tier.TokenPriceRulesEnabled || (tier.BillingMode != "fixed_request" && (capability != "text" || tier.BillingMode != "token")) {
 		return nil
 	}
 	rules := make([]model.TokenPriceRule, 0, len(tier.TokenPriceRules))
 	for _, rule := range tier.TokenPriceRules {
 		if rule.Enabled {
 			rule.Weekdays = append([]int(nil), rule.Weekdays...)
+			if rule.UnitPriceMicrocredits != nil {
+				unit := *rule.UnitPriceMicrocredits
+				rule.UnitPriceMicrocredits = &unit
+			}
 			rules = append(rules, rule)
 		}
 	}
@@ -356,6 +349,28 @@ func publicTokenPriceRules(capability string, tier model.ChannelModelPriceTier) 
 		return nil
 	}
 	return rules
+}
+
+// convertCatalogPriceRules 与基础价使用相同的换算和倍率，供系统渠道及跟随渠道目录共用。
+// rules 必须来自 publicTokenPriceRules 的副本，不能修改仓储或路由缓存中的规则。
+func convertCatalogPriceRules(pricing groupPricing, rules []model.TokenPriceRule) error {
+	for index := range rules {
+		rule := &rules[index]
+		for _, price := range []*int64{rule.UnitPriceMicrocredits, &rule.InputTokenPriceMicrocredits, &rule.OutputTokenPriceMicrocredits, &rule.CachedTokenPriceMicrocredits, &rule.CacheWriteTokenPriceMicrocredits} {
+			if price == nil {
+				continue
+			}
+			converted, err := pricing.convertPrice(*price)
+			if err != nil {
+				return err
+			}
+			*price, err = creditAmount(converted, 1, pricing.MultiplierBPS)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // effectiveCatalogPrice 是展示用单价：价格 × 倍率并向上取整。实际扣费在数量相乘后再取整，误差不超过 1 微积分。

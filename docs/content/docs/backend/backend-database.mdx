@@ -110,18 +110,20 @@ description: 影策后端核心持久化表与状态边界
 
 重新导入只更新元数据和下载地址，已同步的文件不动，`failed` 条目回到 `pending`。删除条目先删记录再清理图片目录；用户已插入画布的姿势图是选用时复制出的用户资源（`resources` 行，按普通上传计入该用户额度），不受删除影响。
 
-## 分时与上下文 Token 价格（Schema 84）
+## 分时价格与 Token 上下文价格（Schema 84）
 
 版本 84 `token_price_rules` 只补列，旧价格档规则为空且关闭，旧订单快照为空串，结算结果不变：
 
 | 表 / 列 | 用途 | 关键边界 |
 | --- | --- | --- |
 | `channel_model_price_tiers.token_price_rules_enabled` | 价格档是否启用分时与上下文价格 | `NOT NULL DEFAULT false`；关闭时规则保留但不参与报价与结算 |
-| `channel_model_price_tiers.token_price_rules` | 规则 JSON 数组，每条含 `enabled`、`weekdays`（1 周一 … 7 周日）、`start`（HH:MM，含）、`end`（HH:MM，不含，可为 24:00）、`minInputTokens`（含）、`maxInputTokens`（不含，0 不限）与四项 Token 单价（输入 / 输出 / 缓存读取 / 缓存写入，单位同价格档售价） | `NOT NULL DEFAULT '[]'`；只允许文本 Token 档，最多 48 条；开始必须早于结束，跨零点拆成两条；单价上限与基础 Token 单价相同 |
+| `channel_model_price_tiers.token_price_rules` | 规则 JSON 数组，每条含 `enabled`、`weekdays`（1 周一 … 7 周日）、`start`（HH:MM，含）、`end`（HH:MM，不含，可为 24:00）；按次档使用 `unitPriceMicrocredits`，文本 Token 档使用 `minInputTokens`（含）、`maxInputTokens`（不含，0 不限）与四项 Token 单价（输入 / 输出 / 缓存读取 / 缓存写入），单位同价格档售价 | `NOT NULL DEFAULT '[]'`；允许所有按次档和文本 Token 档，最多 48 条；开始必须早于结束，跨零点拆成两条；按次单价必填，显式 0 表示免费，单价上限与基础价相同 |
 | `billing_orders.token_price_rules_json` | 下单时所在时段（东八区）启用的候选规则快照，单价已按分组与计价货币换算为微积分 | `NOT NULL DEFAULT ''`；空串表示只按基础单价结算；快照损坏时结算报错，不静默回退基础价 |
 | `billing_orders.token_price_rule` | 结算命中的规则序号（从 1 起），0 表示按基础 Token 单价 | `NOT NULL DEFAULT 0`；命中规则时消费流水备注写明第几条 |
 
 时段在创建任务（含重试，重试会新建订单）时按东八区时间锁定，前台模型换供应线路时沿用原订单创建时的时段；结算按上游返回的真实 `input_tokens`（含缓存命中与缓存写入）在候选规则中取第一条区间命中的，全部未命中时使用订单的基础 Token 单价。预授权按估算输入 Token 选档，实际命中更贵的档位时按 Token 结算规则补扣。前台模型「统一价」策略不读取这些规则；「跟随渠道」策略与系统渠道直连共用同一套下单逻辑。批量调价只改基础售价，不改规则单价。
+
+按次分时价格复用上述规则 JSON，无需新增列或迁移。规则按星期与时段取首条启用且命中的单次价，未命中用基础价；有效单价经过计价货币换算后写入 `billing_orders.unit_price_microcredits`，分组倍率及金额仍按既有订单字段快照保存。按次仍以一次请求为计费单位，完成、退款及跨时段结算都使用原订单金额，不在完成时重新匹配规则。按次规则不使用 `token_price_rules_json` 或 `token_price_rule`，也不修改基础成本价。
 
 ## 技能管理员修改记录（Schema 83）
 

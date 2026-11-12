@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
-import { modelQuoteRequest, systemModelQuoteRequest, normalizeTierResolution, priceTierSummaryLabel, priceTiersForCurrentSelection, requestCreditCost } from "../src/lib/model-pricing";
+import { modelQuoteDescription, modelQuoteRequest, systemModelQuoteRequest, normalizeTierResolution, priceTierSummaryLabel, priceTiersForCurrentSelection, requestCreditCost, tokenPriceRuleDescription } from "../src/lib/model-pricing";
+import type { TokenPriceRule } from "../src/services/api/wallet";
 import { defaultModelCapabilityConfig } from "../src/lib/model-capabilities";
 import type { ModelRequirements } from "../src/lib/model-selection";
 import { createModelChannel, defaultConfig, normalizeConfigSnapshot, resolveModelChannel, type AiConfig } from "../src/stores/use-config-store";
@@ -70,6 +71,68 @@ const textVideoRequirements: ModelRequirements = {
 };
 
 describe("model request pricing", () => {
+    test("explains that a scheduled quote locks its price only when the task is created", () => {
+        const quote = { logicalModelId: "", billingMode: "fixed_request" as const, quantity: 1, amountMicrocredits: 6_000_000, estimated: true, timeBased: true };
+        expect(modelQuoteDescription(quote)).toBe("预计消耗 6 积分；按询价时的北京时间、星期与时段预估，实际价格在任务创建时锁定");
+        expect(modelQuoteDescription({ ...quote, estimated: false, timeBased: false })).toBe("本次消耗 6 积分");
+    });
+
+    const weekdayRule: TokenPriceRule = {
+        enabled: true,
+        weekdays: [1, 2, 3, 4, 5],
+        start: "00:00",
+        end: "08:00",
+        minInputTokens: 0,
+        maxInputTokens: 0,
+        inputTokenPriceMicrocredits: 0,
+        outputTokenPriceMicrocredits: 0,
+        cachedTokenPriceMicrocredits: 0,
+        cacheWriteTokenPriceMicrocredits: 0,
+        unitPriceMicrocredits: 6_000_000,
+    };
+
+    test("includes weekday, weekend and free request rates without presenting Token conditions", () => {
+        const config = systemConfig({ capability: "image", tiers: [{ selector: {}, billingMode: "fixed_request", unitPriceMicrocredits: 10_000_000 }] });
+        const tier = resolveModelChannel(config, config.model).modelCosts![0].logicalPriceTiers![0];
+        const weekendRule = { ...weekdayRule, weekdays: [6, 7], end: "24:00", unitPriceMicrocredits: 5_000_000 };
+        tier.tokenPriceRules = [weekdayRule, weekendRule, { ...weekdayRule, unitPriceMicrocredits: 0 }, { ...weekdayRule, enabled: false, unitPriceMicrocredits: 100_000_000 }];
+        expect(priceTierSummaryLabel([tier], "image")).toBe("0-10 积分/次 · 分时");
+        expect(tokenPriceRuleDescription(weekdayRule, "fixed_request")).toBe("周一至周五 00:00–08:00：6 积分/次");
+        expect(tokenPriceRuleDescription(weekendRule, "fixed_request")).toBe("周六、周日 00:00–24:00：5 积分/次");
+        expect(tokenPriceRuleDescription({ ...weekdayRule, unitPriceMicrocredits: 0 }, "fixed_request")).toContain("0 积分/次");
+    });
+
+    test("uses server quotes for scheduled direct image pricing instead of a stale base price", () => {
+        const config = systemConfig({ capability: "image", tiers: [{ selector: {}, billingMode: "fixed_request", unitPriceMicrocredits: 10_000_000 }] });
+        const cost = resolveModelChannel(config, config.model).modelCosts![0];
+        const priceOptions = { channelMode: "remote", modelCosts: [cost], model: "image-model", capability: "image" as const, config, count: 3 };
+        expect(modelQuoteRequest(config, config.model, "image")).toBeUndefined();
+        cost.logicalPriceTiers![0].tokenPriceRules = [weekdayRule];
+        expect(requestCreditCost(priceOptions)).toBeNull();
+        expect(modelQuoteRequest(config, config.model, "image")).toMatchObject({ channelId: "system-channel", modelKey: "image-model", intent: { capability: "image", options: { count: 1 } } });
+        cost.logicalPriceTiers![0].tokenPriceRules = [{ ...weekdayRule, enabled: false }];
+        expect(requestCreditCost(priceOptions)).toBe(30);
+        expect(modelQuoteRequest(config, config.model, "image")).toBeUndefined();
+        expect(priceTierSummaryLabel(cost.logicalPriceTiers!, "image")).toBe("10 积分");
+    });
+
+    test("keeps unrelated specifications and unified prices independent from channel schedules", () => {
+        const config = systemConfig({
+            capability: "image",
+            tiers: [
+                { selector: {}, billingMode: "fixed_request", unitPriceMicrocredits: 10_000_000 },
+                { selector: { operation: "image_to_image" }, billingMode: "fixed_request", unitPriceMicrocredits: 8_000_000 },
+            ],
+        });
+        const cost = resolveModelChannel(config, config.model).modelCosts![0];
+        cost.logicalPriceTiers![1].tokenPriceRules = [weekdayRule];
+        const priceOptions = { channelMode: "remote", modelCosts: [cost], model: "image-model", capability: "image" as const, config, count: 1 };
+        expect(requestCreditCost(priceOptions)).toBe(10);
+        expect(requestCreditCost({ ...priceOptions, requirements: { capability: "image", input: { textCount: 1, imageCount: 1, videoCount: 0, audioCount: 0, characterCount: 0 } } })).toBeNull();
+        cost.pricePolicy = "unified";
+        expect(requestCreditCost(priceOptions)).toBe(10);
+    });
+
     test("quotes a drama segment with its own duration, screen and audio instead of canvas defaults", () => {
         const config = systemConfig({
             tiers: [{ selector: { videoSeconds: "12", vquality: "768p", videoGenerateAudio: "true" }, billingMode: "per_second", unitPriceMicrocredits: 2_000_000 }],

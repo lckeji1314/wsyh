@@ -59,7 +59,7 @@ type ChannelModelPriceTierRequest struct {
 	OutputTokenPriceMicrocredits     int64             `json:"outputTokenPriceMicrocredits"`
 	CachedTokenPriceMicrocredits     int64             `json:"cachedTokenPriceMicrocredits"`
 	CacheWriteTokenPriceMicrocredits int64             `json:"cacheWriteTokenPriceMicrocredits"`
-	// TokenPriceRules 只用于文本 Token 档：按东八区时段与真实输入 Token 区间覆盖基础单价。
+	// TokenPriceRules 按东八区时段覆盖按次单价；文本 Token 档同时匹配真实输入 Token 区间。
 	TokenPriceRulesEnabled bool                   `json:"tokenPriceRulesEnabled"`
 	TokenPriceRules        []model.TokenPriceRule `json:"tokenPriceRules"`
 	// 带参考视频的价格，仅在模型开启参考视频计费时使用：按秒档用 Unit，Token 档用 OutputToken。
