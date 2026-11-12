@@ -350,6 +350,9 @@ var schemaMigrations = []migration{
 	}},
 	{version: 102, name: "workbench_skill_sources", checksum: "sha256:workbench-skill-sources-v102", apply: func(tx *gorm.DB) error {
 		for _, target := range []any{&model.WorkbenchTool{}, &model.WorkbenchPreset{}} {
+			if !tx.Migrator().HasTable(target) {
+				continue
+			}
 			if !tx.Migrator().HasColumn(target, "SkillRefsJSON") {
 				if err := tx.Migrator().AddColumn(target, "SkillRefsJSON"); err != nil {
 					return err
