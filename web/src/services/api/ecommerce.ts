@@ -13,6 +13,18 @@ export type EcommercePrecisionDraft = {
     generationOptions: { size: string; quality: string; imageResolution: string; imageParameters: string; transparentBackground: string; systemPrompt: string };
 };
 
+export type EcommerceVideoDraft = {
+    toolId?: string;
+    presetId?: string;
+    prompt: string;
+    modelSelection: string;
+    targetSeconds: number;
+    count: number;
+    parameters: Record<string, unknown>;
+    references: Array<{ resourceId: string; kind: "image" | "video" | "audio"; slotKey?: string; role?: "reference" | "first_frame" | "last_frame" }>;
+    skillRefs: SkillSourceRef[] | null;
+};
+
 export type EcommerceReferenceRole = "primary" | "detail" | "sku" | "style" | "logo" | "package" | "competitor" | "model";
 export type EcommerceReference = { resourceId: string; role: EcommerceReferenceRole; name?: string; catalogId?: string; width?: number; height?: number };
 export type EcommerceReferenceMode = "product" | "style" | "detail";
@@ -45,8 +57,10 @@ export const defaultEcommerceCreativeOptions: EcommerceCreativeOptions = {
     layoutStyle: "auto",
 };
 export type EcommerceDraft = {
+    creationKind?: "image" | "video";
     imageCreation?: "agent" | "precision";
     precision?: EcommercePrecisionDraft;
+    video?: EcommerceVideoDraft;
     productName: string;
     category: string;
     brand: string;

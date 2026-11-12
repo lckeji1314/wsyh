@@ -3,6 +3,7 @@ package repository
 import (
 	"time"
 
+	"gorm.io/gorm"
 	"yingce/backend/internal/model"
 )
 
@@ -23,17 +24,22 @@ func (r *Repository) SaveTaskMediaCheckpoint(task *model.Task, encrypted, stage 
 
 // Manual recovery requeues the same task and order, never a new generation.
 func (r *Repository) RequeueTaskMediaRecovery(task *model.Task, encrypted string) error {
-	now := time.Now()
-	result := r.db.Model(&model.Task{}).
-		Where("id = ? AND user_id = ? AND status = ? AND media_recovery_json = ? AND (lease_expires_at IS NULL OR lease_expires_at <= ?)", task.ID, task.UserID, model.TaskStatusFailed, task.MediaRecoveryJSON, now).
-		Updates(map[string]any{"status": model.TaskStatusQueued, "stage": "等待恢复作品保存", "error": "", "completed_at": nil, "next_poll_at": nil, "lease_owner": "", "lease_expires_at": nil, "media_recovery_json": encrypted, "updated_at": now})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected != 1 {
-		return ErrTaskStateConflict
-	}
-	return nil
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := lockEcommerceVideoTaskRun(tx, task); err != nil {
+			return err
+		}
+		now := time.Now()
+		result := tx.Model(&model.Task{}).
+			Where("id = ? AND user_id = ? AND status = ? AND media_recovery_json = ? AND (lease_expires_at IS NULL OR lease_expires_at <= ?)", task.ID, task.UserID, model.TaskStatusFailed, task.MediaRecoveryJSON, now).
+			Updates(map[string]any{"status": model.TaskStatusQueued, "stage": "等待恢复作品保存", "error": "", "completed_at": nil, "next_poll_at": nil, "lease_owner": "", "lease_expires_at": nil, "media_recovery_json": encrypted, "updated_at": now})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrTaskStateConflict
+		}
+		return nil
+	})
 }
 
 // TasksWithPendingMediaCheckpoint 返回作品尚未保存完成、仍可能需要暂存文件的任务。

@@ -19,7 +19,7 @@ func RegisterWorkbenchRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		kind := c.Query("kind")
-		tools, err := svc.PublicWorkbenchTools(kind)
+		tools, err := svc.PublicWorkbenchTools(kind, c.Query("surface"))
 		if err != nil {
 			failService(c, err)
 			return

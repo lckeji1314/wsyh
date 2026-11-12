@@ -213,7 +213,7 @@ export function createEcommerceSession(scope: string, initialProject?: Ecommerce
             workspaceListeners.get(scope)?.forEach((listener) => listener());
         },
         adopt,
-        save(draft: EcommerceDraft, plan: EcommercePlan | null, options?: EcommerceSaveOptions & { draftSection?: "agent" | "precision" | "all" }): Promise<EcommerceProject> {
+        save(draft: EcommerceDraft, plan: EcommercePlan | null, options?: EcommerceSaveOptions & { draftSection?: "agent" | "precision" | "video" | "all" }): Promise<EcommerceProject> {
             const draftSnapshot = copy(draft);
             const planSnapshot = copy(plan);
             const optionsSnapshot = options ? { ...options } : undefined;
@@ -232,12 +232,20 @@ export function createEcommerceSession(scope: string, initialProject?: Ecommerce
                     // Merge within the save queue so a later mode save cannot restore
                     // the other mode's stale draft captured before its last revision.
                     const mergedDraft =
-                        section === "precision"
-                            ? { ...latest, precision: draftSnapshot.precision, imageCreation: draftSnapshot.imageCreation }
-                            : section === "all"
-                              ? draftSnapshot
-                              : { ...draftSnapshot, imageCreation: latest.imageCreation || draftSnapshot.imageCreation, ...(latest.precision ? { precision: latest.precision } : {}) };
-                    const saved = await dependencies.saveProject(state.project!, mergedDraft, section === "precision" ? null : planSnapshot, optionsSnapshot);
+                        section === "video"
+                            ? { ...latest, video: draftSnapshot.video, creationKind: draftSnapshot.creationKind }
+                            : section === "precision"
+                              ? { ...latest, precision: draftSnapshot.precision, imageCreation: draftSnapshot.imageCreation, creationKind: draftSnapshot.creationKind }
+                              : section === "all"
+                                ? draftSnapshot
+                                : {
+                                      ...draftSnapshot,
+                                      creationKind: latest.creationKind || draftSnapshot.creationKind,
+                                      imageCreation: latest.imageCreation || draftSnapshot.imageCreation,
+                                      ...(latest.precision ? { precision: latest.precision } : {}),
+                                      ...(latest.video ? { video: latest.video } : {}),
+                                  };
+                    const saved = await dependencies.saveProject(state.project!, mergedDraft, section === "precision" || section === "video" ? null : planSnapshot, optionsSnapshot);
                     adopt(saved);
                     assertScope();
                     return copy(saved);

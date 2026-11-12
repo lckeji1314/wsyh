@@ -21,7 +21,7 @@ func TestEcommerceAgentSchemaMigration79(t *testing.T) {
 	if err := MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []any{&model.EcommerceAgentAnalysis{}, &model.EcommerceAgentRun{}, &model.EcommerceAgentPage{}, &model.EcommerceAgentCanvasVersion{}} {
+	for _, table := range []any{&model.EcommerceAgentAnalysis{}, &model.EcommerceAgentRun{}, &model.EcommerceAgentPage{}, &model.EcommerceAgentCanvasVersion{}, &model.EcommerceVideoRun{}} {
 		if !db.Migrator().HasTable(table) {
 			t.Fatalf("missing agent table %T", table)
 		}
@@ -31,6 +31,11 @@ func TestEcommerceAgentSchemaMigration79(t *testing.T) {
 	}
 	if !db.Migrator().HasIndex(&model.EcommerceKnowledgeEntry{}, "idx_ecommerce_knowledge_domain") {
 		t.Fatal("missing ecommerce knowledge domain index after schema migration")
+	}
+	for _, index := range []string{"idx_ecommerce_video_idempotency", "idx_ecommerce_video_project", "idx_ecommerce_video_claim"} {
+		if !db.Migrator().HasIndex(&model.EcommerceVideoRun{}, index) {
+			t.Fatalf("missing video execution index %s", index)
+		}
 	}
 	if err := RequireSchemaVersion(db); err != nil {
 		t.Fatal(err)
@@ -66,6 +71,7 @@ func TestEcommerceAgentSchemaUpgradeFrom78PreservesMigrationHistory(t *testing.T
 		&model.EcommerceKnowledgeEntry{}, &model.EcommerceCreativeRecommendation{},
 		&model.EcommerceAgentAnalysis{}, &model.EcommerceAgentRun{},
 		&model.EcommerceAgentPage{}, &model.EcommerceAgentCanvasVersion{},
+		&model.EcommerceVideoRun{},
 	}
 	// The baseline uses current models; remove new tables to restore the v78 schema.
 	if err := db.Migrator().DropTable(ecommerceModels...); err != nil {

@@ -754,6 +754,9 @@ func TestEcommerceDetailDirectionsPromptStaysShortAndPlatformRouted(t *testing.T
 
 func TestEcommercePrecisionAdmissionFreezesEditedIntentAndOwnedReferences(t *testing.T) {
 	svc, db, _, _ := ecommerceCreationTestService(t)
+	features := defaultFeatureAvailability()
+	features.EcommerceEnabled = true
+	saveAdmissionFeatures(t, svc, features)
 	project, err := svc.CreateEcommerceProject("user")
 	if err != nil {
 		t.Fatal(err)

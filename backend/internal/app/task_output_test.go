@@ -98,6 +98,13 @@ func TestTaskMediaPreviewUsesSafeMediaURLs(t *testing.T) {
 }
 
 func TestTaskMediaPreviewSeparatesVideoPoster(t *testing.T) {
+	videoURL, kind, poster := taskMediaPreviewWithPoster(`{"resourceId":"rendered-video","posterUrl":"/api/resources/video-frame/file"}`, model.TaskTypeTimelineRender)
+	if videoURL != "/api/resources/rendered-video/file" || kind != "video" || poster != "/api/resources/video-frame/file" {
+		t.Fatalf("rendered video preview: %q %q %q", videoURL, kind, poster)
+	}
+	if url, _, _ := taskMediaPreviewWithPoster(`{"resourceId":"../private"}`, model.TaskTypeTimelineRender); url != "" {
+		t.Fatalf("unsafe rendered resource accepted: %q", url)
+	}
 	previewURL, previewKind, posterURL := taskMediaPreviewWithPoster(`{"video":{"url":"https://cdn.example.com/output.mp4","posterUrl":"https://cdn.example.com/poster.webp"}}`, "canvas_video")
 	if previewURL != "https://cdn.example.com/output.mp4" || previewKind != "video" || posterURL != "https://cdn.example.com/poster.webp" {
 		t.Fatalf("unexpected video preview: url=%q kind=%q poster=%q", previewURL, previewKind, posterURL)

@@ -377,6 +377,9 @@ export function WorkbenchGallery({
     onLoadMore,
     hasMore = false,
     loadingMore = false,
+    progress,
+    pendingCount = 0,
+    hasPending = false,
 }: {
     kind: WorkbenchKind;
     batches: GalleryBatch[];
@@ -399,6 +402,9 @@ export function WorkbenchGallery({
     onLoadMore?: () => void;
     hasMore?: boolean;
     loadingMore?: boolean;
+    progress?: ReactNode;
+    pendingCount?: number;
+    hasPending?: boolean;
 }) {
     const visible = batches.filter((batch) => galleryBatchMatches(batch, filter, query));
     const totals = batches.reduce(
@@ -414,7 +420,7 @@ export function WorkbenchGallery({
             className="wb-gallery"
             scrollClassName="wb-gallery-scroll"
             outputCount={totals.outputs}
-            generatingCount={totals.generating}
+            generatingCount={totals.generating + pendingCount}
             unit={unit}
             filter={filter}
             onFilterChange={onFilterChange}
@@ -425,6 +431,7 @@ export function WorkbenchGallery({
             exportCountUnknown={exportCountUnknown}
             exportBusy={exportBusy}
         >
+            {progress}
             {loading && !batches.length ? (
                 <div className="artwork-gallery-batches" aria-busy="true" aria-label="正在加载作品">
                     {Array.from({ length: 2 }, (_, index) => (
@@ -441,7 +448,7 @@ export function WorkbenchGallery({
                         </div>
                     ))}
                 </div>
-            ) : !batches.length ? (
+            ) : !batches.length && hasPending ? null : !batches.length ? (
                 <div className="artwork-gallery-empty">
                     <WorkspaceState
                         compact

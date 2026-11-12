@@ -115,6 +115,7 @@ func Models() []any {
 		&model.CharacterVoiceBinding{},
 		&model.Project{},
 		&model.EcommerceProject{},
+		&model.EcommerceVideoRun{},
 		&model.EcommerceKnowledgeSource{},
 		&model.EcommerceKnowledgeEntry{},
 		&model.EcommerceCreativeRecommendation{},

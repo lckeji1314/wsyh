@@ -34,6 +34,8 @@ type EcommerceSku struct {
 }
 
 type EcommerceDraft struct {
+	CreationKind             string                    `json:"creationKind,omitempty"`
+	Video                    *EcommerceVideoDraft      `json:"video,omitempty"`
 	ImageCreation            string                    `json:"imageCreation,omitempty"`
 	Precision                *EcommercePrecisionDraft  `json:"precision,omitempty"`
 	ProductName              string                    `json:"productName"`
@@ -312,6 +314,11 @@ func (s *Service) fillEcommerceProjectMeta(userID string, projects []*model.Ecom
 				project.CoverTaskIDs = append(project.CoverTaskIDs, id)
 			}
 		}
+		if drafts[i].CreationKind == "video" {
+			for _, id := range summary.VideoCoverTaskIDs {
+				addCover(id)
+			}
+		}
 		for _, id := range summary.CoverTaskIDs {
 			addCover(id)
 		}
@@ -323,7 +330,14 @@ func (s *Service) fillEcommerceProjectMeta(userID string, projects []*model.Ecom
 		for _, id := range summary.RoundCoverTaskIDs {
 			addCover(id)
 		}
-		refreshEcommerceStatus(project, drafts[i], plans[i], summary.ImageStatuses, tasks)
+		if drafts[i].CreationKind == "video" {
+			refreshEcommerceStatus(project, EcommerceDraft{ImageCreation: "precision"}, model.EcommercePlan{}, summary.VideoStatuses, nil)
+		} else {
+			for _, id := range summary.VideoCoverTaskIDs {
+				addCover(id)
+			}
+			refreshEcommerceStatus(project, drafts[i], plans[i], summary.ImageStatuses, tasks)
+		}
 	}
 	return nil
 }
@@ -370,11 +384,17 @@ func (s *Service) SaveEcommerceProject(userID, id string, req SaveEcommerceProje
 	if req.Draft.ImageCreation != "" && req.Draft.ImageCreation != "agent" && req.Draft.ImageCreation != "precision" {
 		return nil, BadAuthRequest("商品图片创作方式无效")
 	}
+	if req.Draft.CreationKind != "" && req.Draft.CreationKind != "image" && req.Draft.CreationKind != "video" {
+		return nil, BadAuthRequest("商品创作类型无效")
+	}
+	if err := s.validateEcommerceVideoDraft(userID, req.Draft.Video); err != nil {
+		return nil, err
+	}
 	if err := s.validateEcommercePrecisionDraft(userID, req.Draft.Precision); err != nil {
 		return nil, err
 	}
-	precisionOnly := req.Draft.ImageCreation == "precision" && req.Plan == nil
-	if (req.Draft.Count < 1 && !precisionOnly) || req.Draft.Count < 0 || req.Draft.Count > 30 {
+	toolDraftOnly := (req.Draft.ImageCreation == "precision" || req.Draft.CreationKind == "video") && req.Plan == nil
+	if (req.Draft.Count < 1 && !toolDraftOnly) || req.Draft.Count < 0 || req.Draft.Count > 30 {
 		return nil, BadAuthRequest("生成数量须为1到30张")
 	}
 	if len(req.Draft.References)+len(req.Draft.LayoutReferences) > 24 || len(req.Draft.Skus) > 30 {
@@ -406,7 +426,7 @@ func (s *Service) SaveEcommerceProject(userID, id string, req SaveEcommerceProje
 			return nil, BadAuthRequest("所选创意方向不存在或不属于当前用户")
 		}
 	}
-	if !precisionOnly && (req.Draft.Platform == "" || req.Draft.ImageType == "") {
+	if !toolDraftOnly && (req.Draft.Platform == "" || req.Draft.ImageType == "") {
 		return nil, BadAuthRequest("请选择平台和图片类型")
 	}
 	for _, ref := range append(append([]EcommerceReference{}, req.Draft.References...), req.Draft.LayoutReferences...) {
@@ -549,7 +569,7 @@ func (s *Service) SaveEcommerceProject(userID, id string, req SaveEcommerceProje
 		return nil, err
 	}
 	planJSON := []byte("{}")
-	if precisionOnly {
+	if toolDraftOnly {
 		planJSON = []byte(project.PlanJSON)
 	}
 	if req.Plan != nil {

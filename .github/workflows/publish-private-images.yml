@@ -2,6 +2,12 @@ name: Publish private container images
 
 on:
   workflow_dispatch:
+    inputs:
+      release_version:
+        description: "精确 Release 版本（留空则按 VERSION 加运行编号）"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -27,20 +33,32 @@ jobs:
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION_INPUT: ${{ inputs.release_version }}
         run: |
           python3 - <<'PY'
-          import json, os, pathlib, re, urllib.error, urllib.request
+          import json, os, pathlib, re, subprocess, urllib.error, urllib.request
           base = pathlib.Path('VERSION').read_text().strip()
           if not re.fullmatch(r'v[0-9]+(?:\.[0-9]+){2,3}', base):
               raise SystemExit('Private releases require a stable numeric VERSION')
-          version = base + '.' + os.environ['GITHUB_RUN_NUMBER']
+          requested = os.environ.get('RELEASE_VERSION_INPUT', '').strip()
+          if requested and not re.fullmatch(r'v[0-9]+(?:\.[0-9]+){2,3}', requested):
+              raise SystemExit('精确 Release 版本必须是 v1.2.3 或 v1.2.3.4')
+          version = requested or (base + '.' + os.environ['GITHUB_RUN_NUMBER'])
+          tag = subprocess.run(['git', 'rev-parse', '--verify', 'refs/tags/' + version + '^{commit}'], capture_output=True, text=True)
+          if tag.returncode == 0 and tag.stdout.strip() != os.environ['GITHUB_SHA']:
+              raise SystemExit('目标版本标签已指向其他提交')
           request = urllib.request.Request(
               'https://api.github.com/repos/' + os.environ['GITHUB_REPOSITORY'] + '/releases/tags/' + version,
               headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN'], 'Accept': 'application/vnd.github+json'})
           published = False
           try:
               with urllib.request.urlopen(request, timeout=30) as response:
-                  published = not json.load(response)['draft']
+                  release = json.load(response)
+                  published = not release['draft']
+                  if requested and published:
+                      raise SystemExit('指定版本已发布，请使用更高版本')
+                  if not published and release['target_commitish'] != os.environ['GITHUB_SHA']:
+                      raise SystemExit('目标版本草稿属于其他提交')
           except urllib.error.HTTPError as error:
               if error.code != 404:
                   raise SystemExit('Release lookup failed: HTTP ' + str(error.code))

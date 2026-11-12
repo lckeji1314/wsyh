@@ -63,6 +63,7 @@ import {
     type EcommerceRound,
     type EcommerceDraft,
     type EcommercePrecisionDraft,
+    type EcommerceVideoDraft,
     type EcommercePlan,
     type EcommercePlanImage,
     type EcommerceProject,
@@ -162,17 +163,18 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     const config = useEffectiveConfig();
     const ecommerceEnabled = useUserStore((state) => state.features.ecommerceEnabled);
     const ecommerceVideoEnabled = useUserStore((state) => state.features.ecommerceVideoEnabled);
-    const videoWorkbenchEnabled = useUserStore((state) => state.features.videoWorkbenchEnabled);
-    const productVideoAvailable = ecommerceVideoEnabled && videoWorkbenchEnabled;
+    const productVideoAvailable = ecommerceVideoEnabled;
     const [video, setVideo] = useState<{ active: boolean; reference?: { requestId: string; resourceId: string } } | null>(null);
     const videoActive = productVideoAvailable && Boolean(video?.active);
     const [precisionMounted, setPrecisionMounted] = useState(false);
     const [precisionState, setPrecisionState] = useState({ busy: false, uploading: false, restoring: false });
+    const [videoState, setVideoState] = useState({ busy: false, uploading: false, restoring: false });
     const restoreModeFocus = useRef(false);
     const nickname = useUserStore((state) => state.user?.displayName?.trim() || state.user?.username?.trim() || "创作者");
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
     const requestedProjectId = searchParams.get("project");
+    const requestedKind = searchParams.get("kind");
     const requestedFocusId = searchParams.get("focus");
     const sourceCanvasId = searchParams.get("canvas");
     const sourceAgentNodeId = searchParams.get("agentNode");
@@ -192,6 +194,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             uploadLock.current = false;
             setUploading(false);
             setPrecisionState({ busy: false, uploading: false, restoring: false });
+            setVideoState({ busy: false, uploading: false, restoring: false });
         }
         sessionRef.current = owner;
         setSession(owner);
@@ -433,7 +436,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     };
     const update = <K extends keyof EcommerceDraft>(key: K, value: EcommerceDraft[K]) => updateDraft({ [key]: value });
     const restoreAgentDraft = (source: EcommerceDraft) => {
-        const next = { ...source, imageCreation: draftRef.current.imageCreation, precision: draftRef.current.precision };
+        const next = { ...source, imageCreation: draftRef.current.imageCreation, precision: draftRef.current.precision, video: draftRef.current.video, creationKind: draftRef.current.creationKind };
         draftRef.current = next;
         setDraft(next);
     };
@@ -447,6 +450,15 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         [session, restoring],
     );
     const textModels = useMemo(() => selectableModelsByCapability(config, "text"), [config]);
+    const updateVideoDraft = useCallback(
+        (video: EcommerceVideoDraft) => {
+            if (!isCurrent(session) || restoring || !hydrated.current) return;
+            const next = { ...draftRef.current, video };
+            draftRef.current = next;
+            setDraft(next);
+        },
+        [session, restoring],
+    );
     const imageModels = useMemo(() => selectableModelsByCapability(config, "image"), [config]);
     // Both analysis models are fixed by the administrator and are not shown here.
     // Saved drafts keep the model they were planned with (it is part of the plan
@@ -594,6 +606,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             }
             const useCache = compatibleCache && (orphaned || !saved || (compatibleCache.project?.revision || 0) >= saved.revision);
             let nextDraft = useCache ? compatibleCache.draft : saved ? projectDraft(saved) : emptyEcommerceDraft();
+            if (requestedKind === "video" || requestedKind === "image") nextDraft = { ...nextDraft, creationKind: requestedKind };
             let nextPlan = orphaned ? null : useCache ? compatibleCache.plan : saved ? projectPlan(saved) : null;
             if (!orphaned && roundsMode) {
                 // Archived rounds live only in round rows; the project row holds
@@ -618,6 +631,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             setProject(saved);
             setDraft(mergeCanvasModels(mergeReferences(nextDraft)));
             if (nextDraft.imageCreation === "precision") setPrecisionMounted(true);
+            setVideo(nextDraft.creationKind === "video" ? { active: true } : null);
             setPlan(nextPlan);
             setTasks({});
             setSubmittedDraft(restoreSubmittedCommerceRequest(saved, nextPlan, useCache ? compatibleCache.submittedDraft : undefined));
@@ -729,8 +743,12 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     }, [plan, tasks, session]);
 
     const save = useCallback(
-        async (nextDraft: EcommerceDraft, nextPlan: EcommercePlan | null, owner = session, options?: { advanceRound?: boolean; draftSection?: "agent" | "precision" | "all" }) => {
-            nextDraft = { ...nextDraft, creativeOptions: normalizeCreativeOptions(nextDraft), ...(isCurrent(owner) ? { imageCreation: draftRef.current.imageCreation, precision: draftRef.current.precision } : {}) };
+        async (nextDraft: EcommerceDraft, nextPlan: EcommercePlan | null, owner = session, options?: { advanceRound?: boolean; draftSection?: "agent" | "precision" | "video" | "all" }) => {
+            nextDraft = {
+                ...nextDraft,
+                creativeOptions: normalizeCreativeOptions(nextDraft),
+                ...(isCurrent(owner) ? { imageCreation: draftRef.current.imageCreation, precision: draftRef.current.precision, video: draftRef.current.video, creationKind: draftRef.current.creationKind } : {}),
+            };
             const hasHistory = Boolean(nextPlan?.previousImages?.length);
             // A brand-new session may already know this server supports rounds
             // only after its first save; with no history the first save is safe
@@ -744,7 +762,10 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             const cached = peekEcommerceWorkspace(scope);
             if (cached?.sessionId === owner.id || isCurrent(owner)) {
                 const currentDraft = isCurrent(owner) ? draftRef.current : cached?.draft || nextDraft;
-                const cachedDraft = options?.draftSection === "precision" ? currentDraft : { ...nextDraft, imageCreation: currentDraft.imageCreation, precision: currentDraft.precision };
+                const cachedDraft =
+                    options?.draftSection === "precision" || options?.draftSection === "video"
+                        ? currentDraft
+                        : { ...nextDraft, imageCreation: currentDraft.imageCreation, precision: currentDraft.precision, video: currentDraft.video, creationKind: currentDraft.creationKind };
                 setEcommerceActiveProject(scope, saved.id);
                 void writeEcommerceWorkspace(scope, { sessionId: owner.id, project: saved, draft: cachedDraft, plan: nextPlan, creationMode: cached?.creationMode || creationMode, autoGenerate: cached?.autoGenerate ?? autoGenerate }).catch(() => {
                     if (isCurrent(owner)) setCacheError("服务端已保存，本机草稿缓存失败");
@@ -763,11 +784,30 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     );
 
     const saveDraft = async () => {
-        if (busy || uploading || precisionState.busy || precisionState.uploading || (imageCreation === "precision" && precisionState.restoring) || uploadLock.current || restoring || submissionLock.current || !hydrated.current) return;
+        if (
+            busy ||
+            uploading ||
+            precisionState.busy ||
+            precisionState.uploading ||
+            videoState.busy ||
+            videoState.uploading ||
+            (videoActive && videoState.restoring) ||
+            (imageCreation === "precision" && precisionState.restoring) ||
+            uploadLock.current ||
+            restoring ||
+            submissionLock.current ||
+            !hydrated.current
+        )
+            return;
         const owner = session;
         submissionLock.current = true;
         setBusy(true);
         try {
+            if (videoActive) {
+                await save(draftRef.current, plan, owner, { draftSection: "video" });
+                if (isCurrent(owner)) message.success("商品视频草稿已保存到服务端");
+                return;
+            }
             if (imageCreation === "precision") {
                 await save(draftRef.current, plan, owner, { draftSection: "precision" });
                 if (isCurrent(owner)) message.success("工具创作草稿已保存到服务端");
@@ -1805,7 +1845,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     };
 
     const openProject = (item: EcommerceProject, focusId?: string) => {
-        if (busy || uploading || precisionState.busy || precisionState.uploading || submissionLock.current) {
+        if (busy || uploading || precisionState.busy || precisionState.uploading || videoState.busy || videoState.uploading || submissionLock.current) {
             message.info("请等待当前提交或上传完成");
             return;
         }
@@ -1836,7 +1876,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         navigate(`/ecommerce?project=${encodeURIComponent(item.id)}${focusId ? `&focus=${encodeURIComponent(focusId)}` : ""}`);
     };
     const newProject = () => {
-        if (busy || uploading || precisionState.busy || precisionState.uploading || submissionLock.current) return;
+        if (busy || uploading || precisionState.busy || precisionState.uploading || videoState.busy || videoState.uploading || submissionLock.current) return;
         setCompactHistoryOpen(false);
         setDirectionsStatus("idle");
         setDirectionsTask(undefined);
@@ -1847,7 +1887,8 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         setRestoring(false);
         projectRef.current = null;
         setProject(null);
-        setDraft({ ...mergeCanvasModels(emptyEcommerceDraft()), imageCreation });
+        setDraft({ ...mergeCanvasModels(emptyEcommerceDraft()), imageCreation, creationKind: videoActive ? "video" : "image" });
+        setVideo(videoActive ? { active: true } : null);
         setPlan(null);
         setTasks({});
         setSelectedExportIds(new Set());
@@ -2161,6 +2202,15 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         setHistoryOpen(false);
         setCompactHistoryOpen(false);
         setVideo((current) => ({ ...current, active: true, ...(resourceId ? { reference: { requestId: createClientUUID(), resourceId } } : {}) }));
+        const next = { ...draftRef.current, creationKind: "video" as const };
+        draftRef.current = next;
+        setDraft(next);
+    };
+    const showProductImages = () => {
+        setVideo((current) => current && { ...current, active: false });
+        const next = { ...draftRef.current, creationKind: "image" as const };
+        draftRef.current = next;
+        setDraft(next);
     };
     const firstDeliveredResource = exportItems.find((item) => item.resourceId)?.resourceId;
     const stageActive = Boolean(
@@ -2401,9 +2451,11 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         </>
     );
 
-    const projectOperationBusy = busy || uploading || restoring || precisionState.busy || precisionState.uploading;
+    const projectOperationBusy = busy || uploading || restoring || precisionState.busy || precisionState.uploading || videoState.busy || videoState.uploading;
     const composerHeader = (
         <EcommerceComposerHeader
+            kind={videoActive ? "video" : "image"}
+            onShowImages={showProductImages}
             mode={imageCreation}
             onModeChange={(value) => {
                 const next = { ...draftRef.current, imageCreation: value };
@@ -2415,7 +2467,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             onSave={() => void saveDraft()}
             onHistory={() => setHistoryOpen(true)}
             onNew={newProject}
-            saveDisabled={projectOperationBusy || !hydrated.current || (imageCreation === "precision" && precisionState.restoring)}
+            saveDisabled={projectOperationBusy || !hydrated.current || (videoActive ? videoState.restoring : imageCreation === "precision" && precisionState.restoring)}
             newDisabled={!ecommerceEnabled || projectOperationBusy}
             historyOpen={historyOpen}
             restoreFocus={restoreModeFocus}
@@ -2828,7 +2880,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                     kind="image"
                     embedded={{
                         active: !videoActive && imageCreation === "precision",
-                        onShowImages: () => setVideo((current) => current && { ...current, active: false }),
+                        onShowImages: showProductImages,
                         ...(productVideoAvailable ? { onShowVideos: makeProductVideo } : {}),
                         composerHeader,
                     }}
@@ -2849,7 +2901,26 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                     }}
                 />
             ) : null}
-            {video && productVideoAvailable ? <WorkbenchPage kind="video" embedded={{ active: videoActive, reference: video.reference, onShowImages: () => setVideo((current) => current && { ...current, active: false }) }} /> : null}
+            {video && productVideoAvailable && !restoring ? (
+                <WorkbenchPage
+                    key={`video:${session.id}`}
+                    kind="video"
+                    embedded={{ active: videoActive, reference: video.reference, onShowImages: showProductImages, onShowVideos: makeProductVideo, composerHeader }}
+                    videoCreation={{
+                        scope,
+                        projectId: project?.id,
+                        draft: draft.video,
+                        onDraftChange: updateVideoDraft,
+                        onStateChange: setVideoState,
+                        ensureProject: async (videoDraft) => {
+                            if (restoring || !hydrated.current) throw new Error("正在恢复商品项目，请稍候");
+                            updateVideoDraft(videoDraft);
+                            const saved = await save(draftRef.current, plan, session, { draftSection: "video" });
+                            return saved.id;
+                        },
+                    }}
+                />
+            ) : null}
         </>
     );
 }

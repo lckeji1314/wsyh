@@ -154,9 +154,6 @@ func (s *Service) prepareEcommercePrecisionTask(userID string, input, metadata m
 	if _, err := s.EcommerceProject(userID, strings.TrimSpace(stringValue(metadata["ecommerceProjectId"]))); err != nil {
 		return "", err
 	}
-	if err := s.RequireFeature(FeatureImageWorkbench); err != nil {
-		return "", err
-	}
 	if input["agentRequests"] != nil || isTextReplayTaskRequest(input) {
 		return "", BadAuthRequest("精准创作必须使用服务端文本策划任务")
 	}

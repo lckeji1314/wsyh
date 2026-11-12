@@ -202,6 +202,8 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 ## 工作台工具与预设的技能来源
 
+登录用户通过 `GET /api/workbench/tools?kind=image|video` 读取工具目录，默认按普通图片或视频生成开关校验。电商 Agent 使用 `surface=ecommerce` 查询同一目录，图片只要求电商 Agent 开启，视频还要求商品视频开启；普通生成开关不影响电商目录。其他 `surface` 值返回 400。电商任务提交、执行前检查和重试仍校验当前用户的项目归属与电商开关，不能仅靠目录参数获得生成权限。
+
 图片和视频工具、预设的读写 DTO 均包含顶层 `skillRefs` 数组。每项保留来源和文件身份：
 
 ```json
@@ -275,6 +277,27 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 示例中的空 `references` 仅适用于允许无素材的工具；有必填槽位时每张均须携带所需的已提交引用。服务端要求张数与请求一致、序号从 1 连续且不重复，逐张具备非空的目标、构图和提示词，并明确给出文案（可为空）及引用数组。忽略大小写和空白后相同的提示词会被拒绝；引用只能从本轮素材中选择，不能更改角色或槽位，且每张都要满足冻结的工具合同。
 
 前端直接消费逐张方案，不再显示方向选择步骤：每张使用自己的提示词、构图、文案和参考图，分别提交单张图片任务，并在右侧作品区展示。任务共享批次 ID，但分别准入、计费和执行。浏览器保存策划回执和逐张提交回执以便继续处理；关闭页面后尚未提交的图片不会由服务端自动补交。编号要求通过策划指令约束，结构与重复校验不能替代对实际画面含义和成片像素的验收。
+
+## 商品视频连续生成
+
+电商商品视频复用工具、预设与 Skills 来源引用合同。`draft.creationKind` 标记当前 `image/video` 页面，独立的 `draft.video` 保存 `toolId/presetId/prompt/modelSelection/targetSeconds/count/parameters/references/skillRefs`；不保存密钥或渠道请求头。保存视频草稿时省略 `plan`，保留已有图片方案。`skillRefs=null` 使用工具与预设默认引用，`[]` 明确清空；缺失或未启用的技能必须先安装或调整后才能生成。
+
+| 接口 | 用途 |
+| --- | --- |
+| `POST /api/ecommerce/video/quote` | 校验输入并返回合法分段、策划与视频费用、报价签名 |
+| `POST /api/ecommerce/video/runs` | 创建一条成片的持久生成流程 |
+| `GET /api/ecommerce/video/runs?projectId=项目ID&before=游标&limit=100` | 按项目分页恢复视频流程及成片 |
+| `GET /api/ecommerce/video/runs/:id` | 读取阶段、分段进度与最终作品 |
+| `POST /api/ecommerce/video/runs/:id/retry` | 从失败阶段继续处理，复用已成功片段 |
+| `POST /api/ecommerce/video/runs/:id/stop` | 停止后续阶段；已提交上游的任务仍按原规则完成与结算 |
+
+报价与创建共用输入：`projectId`、`toolId`、`presetId`、用户编辑后的 `prompt`、视频模型 `modelSelection={model,logicalModelId?,channelId?}`、`targetSeconds`、视频 `parameters`、带槽位与角色的 `references`，以及可选 `skillRefs`。报价可省略项目，创建必须提供当前用户的项目、`idempotencyKey` 和 `quoteSignature`；同一幂等键不能对应不同输入。每条成片拥有独立流程，多条成片逐条创建。
+
+`targetSeconds` 是 1–60 的整数，与模型单段 `seconds` 分开。服务端按模型合法档位或范围拆分，报价中的 `segments` 提供 `index/generateSeconds/keepSeconds`，费用按实际请求的生成时长计算。例如 23 秒成片使用 5/10 秒模型时，请求 10、10、5 秒，最后裁去多出的时长。不支持首帧输入或素材容量不足的模型不能续接多段。
+
+后台阶段设置 `video` 为“商品视频策划”，沿用主模型、备用模型和 `thinkingLevel`；模型需支持识图。未配置时拒绝开始生成，客户不能选择或覆盖该文本模型。策划结合素材、预设和经校验的 Skills 正文，为各段生成独立提示词及衔接安排，不让用户再次选择方向。
+
+同一成片的片段严格串行：前段视频保存成功、提取真实尾帧后，才把尾帧作为下一段首帧提交。后台保存执行检查点，关闭页面不会中断流程。所有片段完成后复用时间线渲染任务顺序合成：保留中间段的实际末帧，仅裁最后一段的余量；实际素材不足时返回失败并保留片段，不自动增加付费生成。没有视频理解或模型剪辑指导阶段。最终 `result` 返回视频预览及真实帧封面，`input` 用于复用创作参数。读取和写入均验证用户及项目归属，项目仍有活动视频流程时拒绝删除；历史按成片流程计数，不把中间段当作多条作品。
 
 ## 图片响应格式
 

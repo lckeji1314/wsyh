@@ -32,13 +32,17 @@ export function ecommerceHistoryCovers(project: EcommerceProject, tasks: Record<
         } catch {
             /* A completed task may expose only its persisted preview. */
         }
-        const src = output?.storageKey ? resolveResourceVariantUrl(output.storageKey, "thumbnail") : task.previewKind !== "video" ? task.previewUrl || output?.dataUrl : undefined;
+        const src = task.previewKind === "video" ? task.previewPosterUrl : output?.storageKey ? resolveResourceVariantUrl(output.storageKey, "thumbnail") : task.previewUrl || output?.dataUrl;
         return src ? [src] : [];
     });
     const draft = projectDraft(project);
     const references = draft.references;
     const product = Array.isArray(references) ? references.find((reference) => reference.role === "primary" && reference.resourceId) : undefined;
-    const referenceIds = [product?.resourceId, ...(draft.precision?.references || []).map((reference) => reference.resourceId)].filter((id): id is string => Boolean(id));
+    const referenceIds = [
+        product?.resourceId,
+        ...(draft.precision?.references || []).map((reference) => reference.resourceId),
+        ...(draft.video?.references || []).filter((reference) => reference.kind === "image").map((reference) => reference.resourceId),
+    ].filter((id): id is string => Boolean(id));
     return [...new Set([...generated, ...referenceIds.map((id) => resolveResourceVariantUrl(resourceStorageKey(id), "thumbnail"))])];
 }
 
@@ -89,7 +93,7 @@ function ProjectCard({
                     ) : (
                         <span className="ecommerce-project-cover-empty">
                             <Images size={27} strokeWidth={1.5} />
-                            <span>{candidates.length ? "封面暂不可用" : "暂无商品图片"}</span>
+                            <span>{candidates.length ? "封面暂不可用" : "暂无商品作品"}</span>
                         </span>
                     )}
                 </span>

@@ -13,6 +13,7 @@ import (
 )
 
 func RegisterEcommerceRoutes(r *gin.RouterGroup, svc *service.Service) {
+	registerEcommerceVideoRoutes(r, svc)
 	r.GET("/ecommerce/skills", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {

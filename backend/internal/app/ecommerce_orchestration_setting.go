@@ -35,6 +35,7 @@ type EcommerceOrchestrationSetting struct {
 	Vision    EcommerceOrchestrationRole `json:"vision"`
 	Marketing EcommerceOrchestrationRole `json:"marketing"`
 	Director  EcommerceOrchestrationRole `json:"director"`
+	Video     EcommerceOrchestrationRole `json:"video"`
 }
 
 func (s *Service) EcommerceOrchestrationSetting(actor *model.User) (EcommerceOrchestrationSetting, error) {
@@ -87,6 +88,7 @@ func (s *Service) UpdateEcommerceOrchestrationSetting(actor *model.User, setting
 	}{
 		{"商品识别与视觉方向", &setting.Vision, "", true}, {"整套策划", &setting.Marketing, "", true},
 		{"整套策划", &setting.Director, "marketing", true},
+		{"商品视频策划", &setting.Video, "", true},
 	}
 	for _, item := range roles {
 		role := item.role
@@ -148,10 +150,25 @@ func (s *Service) UpdateEcommerceOrchestrationSetting(actor *model.User, setting
 	if err := s.repo.SaveSystemSetting(&row); err != nil {
 		return EcommerceOrchestrationSetting{}, err
 	}
-	if err := s.appendAdminAudit(actor, "ecommerce_agent.orchestration.update", "system_setting", ecommerceOrchestrationSettingKey, "保存电商 Agent 阶段模型", map[string]any{"version": 1, "vision": setting.Vision.Model, "marketing": setting.Marketing.Model, "director": setting.Director.Model, "directorReuse": setting.Director.Reuse}); err != nil {
+	if err := s.appendAdminAudit(actor, "ecommerce_agent.orchestration.update", "system_setting", ecommerceOrchestrationSettingKey, "保存电商 Agent 阶段模型", map[string]any{"version": 1, "vision": setting.Vision.Model, "marketing": setting.Marketing.Model, "director": setting.Director.Model, "directorReuse": setting.Director.Reuse, "video": setting.Video.Model}); err != nil {
 		return EcommerceOrchestrationSetting{}, err
 	}
 	return setting, nil
+}
+
+func (s *Service) ecommerceVideoPlanningModel() (EcommerceAgentModelRef, string, error) {
+	setting, saved, err := s.storedEcommerceOrchestrationSetting()
+	if err != nil {
+		return EcommerceAgentModelRef{}, "", err
+	}
+	if !saved || emptyOrchestrationModel(setting.Video.Model) {
+		return EcommerceAgentModelRef{}, "", InvalidModelSelection("请联系管理员在电商 Agent 阶段模型中配置商品视频策划模型")
+	}
+	ref, ok := s.ecommerceStageModelRef(setting.Video)
+	if !ok {
+		return EcommerceAgentModelRef{}, "", InvalidModelSelection("后台商品视频策划模型不可用，请联系管理员调整配置")
+	}
+	return ref, setting.Video.ThinkingLevel, nil
 }
 
 func emptyOrchestrationModel(value EcommerceOrchestrationModel) bool {

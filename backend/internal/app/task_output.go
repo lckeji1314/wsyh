@@ -240,6 +240,13 @@ func taskMediaPreviewWithPoster(raw string, taskType string) (string, string, st
 	if json.Unmarshal([]byte(raw), &payload) != nil {
 		return "", "", ""
 	}
+	if taskType == model.TaskTypeTimelineRender {
+		if object, ok := payload.(map[string]any); ok {
+			if id := validCanvasResourceID(stringValue(object["resourceId"])); id != "" {
+				return resourceFileURL(id), "video", findTaskMediaPoster(payload)
+			}
+		}
+	}
 	defaultKind := "image"
 	if strings.Contains(strings.ToLower(taskType), "video") {
 		defaultKind = "video"

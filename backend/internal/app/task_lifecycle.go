@@ -84,6 +84,12 @@ func (w *taskLifecycleCoordinator) retryTask(userID string, id string) (*model.T
 	if err != nil {
 		return nil, err
 	}
+	if metadata, ok := billingInput["metadata"].(map[string]any); ok && stringValue(metadata["source"]) == "ecommerce-video" && billingOrder != nil {
+		if billingOrder.AmountMicrocredits > task.AuthorizedChargeMicrocredits {
+			return nil, BadAuthRequest("当前模型报价已超过原分段报价，请重新创建商品视频")
+		}
+		billingOrder.ChargeLimitSet, billingOrder.ChargeLimitMicrocredits = true, task.AuthorizedChargeMicrocredits
+	}
 	policy, err := s.RuntimePolicy()
 	if err != nil {
 		return nil, err

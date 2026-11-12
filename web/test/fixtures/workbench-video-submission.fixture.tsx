@@ -6,8 +6,10 @@ import type { ModelQuoteRequest } from "../../src/services/api/logical-models";
 import type { GenerationTask } from "../../src/services/api/task-center";
 import type { WorkbenchTool } from "../../src/services/api/workbench";
 import type { PrecisionImagePlan, PrecisionJob } from "../../src/services/ecommerce-precision";
-import type { EcommercePrecisionDraft } from "../../src/services/api/ecommerce";
-import type { GalleryBatch } from "../../src/pages/workbench/workbench-gallery";
+import type { EcommercePrecisionDraft, EcommerceVideoDraft } from "../../src/services/api/ecommerce";
+import type { EcommerceVideoInput, EcommerceVideoQuote, EcommerceVideoRun } from "../../src/services/api/ecommerce-video";
+import type { ReactNode } from "react";
+import type { GalleryActions, GalleryBatch } from "../../src/pages/workbench/workbench-gallery";
 const dom = new Window({ url: "http://localhost/" });
 for (const [key, value] of Object.entries({
     window: dom,
@@ -24,8 +26,15 @@ for (const [key, value] of Object.entries({
 }))
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
 const storedValues = new Map<string, string>();
+let failPendingVideoRead = false;
 const storage = {
-    getItem: async (key: string) => storedValues.get(key) || null,
+    getItem: async (key: string) => {
+        if (failPendingVideoRead && key.startsWith("ecommerce-video-submission:")) {
+            failPendingVideoRead = false;
+            throw new Error("模拟视频提交记录读取失败");
+        }
+        return storedValues.get(key) || null;
+    },
     setItem: async (key: string, value: string) => {
         storedValues.set(key, value);
     },
@@ -49,13 +58,17 @@ const api = await import("../../src/services/api/workbench");
 const requests: Parameters<typeof api.createWorkbenchTask>[0][] = [];
 let precisionTransport = false;
 let catalog: WorkbenchTool[] = [];
+const workbenchDirectorySurfaces: Array<string | undefined> = [];
 const taskReceipt = (id: string, type = "image", prompt = ""): GenerationTask => ({ id, type, status: "queued", prompt, attempts: 0, createdAt: "2026-11-12T00:00:00Z", updatedAt: "2026-11-12T00:00:00Z" });
 const resourceResolutions = new Map<string, (url: string) => void>();
 const listRequests: Array<Parameters<typeof api.listWorkbenchTasks>[4]> = [];
 let listPage: (options: Parameters<typeof api.listWorkbenchTasks>[4]) => GenerationTask[] = () => [];
 mock.module("@/services/api/workbench", () => ({
     ...api,
-    listWorkbenchTools: async () => ({ tools: catalog }),
+    listWorkbenchTools: async (_kind: string, _signal?: AbortSignal, _admin?: boolean, surface?: "ecommerce") => {
+        workbenchDirectorySurfaces.push(surface);
+        return { tools: catalog };
+    },
     listWorkbenchTasks: async (_kind: string, _limit: number, _active: boolean, _signal: AbortSignal, options: Parameters<typeof api.listWorkbenchTasks>[4]) => {
         listRequests.push(options);
         return listPage(options);
@@ -90,11 +103,68 @@ mock.module("@/services/api/generation-task", () => ({
 const taskApi = await import("../../src/services/api/task-center");
 const planningRequests: Parameters<typeof taskApi.createGenerationTask>[0][] = [];
 const queriedReceipts: string[] = [];
-let galleryProps: { batches: GalleryBatch[]; hasMore?: boolean; onLoadMore?: () => void; onExport?: () => void };
+let galleryProps: { batches: GalleryBatch[]; actions: GalleryActions; hasMore?: boolean; onLoadMore?: () => void; onExport?: () => void; progress?: ReactNode };
 mock.module("../../src/pages/workbench/workbench-gallery", () => ({
     WorkbenchGallery: (props: typeof galleryProps) => {
         galleryProps = props;
-        return null;
+        return props.progress || null;
+    },
+}));
+const videoQuotes: EcommerceVideoInput[] = [];
+const videoCreates: Array<EcommerceVideoInput & { projectId: string; idempotencyKey: string; quoteSignature: string }> = [];
+const videoRuns = new Map<string, EcommerceVideoRun>();
+let videoListedRuns: EcommerceVideoRun[] = [];
+let loseVideoReceipt = false;
+const videoQuote: EcommerceVideoQuote = {
+    targetSeconds: 60,
+    segmentCount: 6,
+    segments: Array.from({ length: 6 }, (_, index) => ({ index: index + 1, generateSeconds: 10, keepSeconds: 10 })),
+    videoMicrocredits: 600,
+    textMicrocredits: 100,
+    totalMicrocredits: 700,
+    quoteSignature: "frozen-video-quote",
+};
+let currentVideoQuote = videoQuote;
+mock.module("@/services/api/ecommerce-video", () => ({
+    quoteEcommerceVideo: async (input: EcommerceVideoInput) => {
+        videoQuotes.push(input);
+        return { quote: currentVideoQuote };
+    },
+    listEcommerceVideoRuns: async () => ({ runs: videoListedRuns }),
+    createEcommerceVideoRun: async (input: (typeof videoCreates)[number]) => {
+        videoCreates.push(input);
+        let run = videoRuns.get(input.idempotencyKey);
+        if (!run) {
+            if (input.quoteSignature !== currentVideoQuote.quoteSignature) throw new Error("报价已变化，请确认新报价");
+            run = {
+                id: `video-run-${videoRuns.size + 1}`,
+                idempotencyKey: input.idempotencyKey,
+                projectId: input.projectId,
+                modelSelection: input.modelSelection,
+                prompt: input.prompt,
+                status: "queued",
+                stage: "planning",
+                currentSegment: 0,
+                segmentCount: 6,
+                targetSeconds: 60,
+                segments: videoQuote.segments,
+                canRetry: false,
+                createdAt: "2026-11-13T00:00:00Z",
+                updatedAt: "2026-11-13T00:00:00Z",
+            };
+            videoRuns.set(input.idempotencyKey, run);
+        }
+        if (loseVideoReceipt) {
+            loseVideoReceipt = false;
+            throw new Error("模拟已受理但回执丢失");
+        }
+        return { run };
+    },
+    retryEcommerceVideoRun: async () => {
+        throw new Error("unexpected retry");
+    },
+    stopEcommerceVideoRun: async () => {
+        throw new Error("unexpected stop");
     },
 }));
 let exported: readonly { resourceId?: string }[] = [];
@@ -206,6 +276,7 @@ try {
             );
             assert.ok(setPrompt);
             assert.ok(submit);
+            assert.equal(workbenchDirectorySurfaces.at(-1), undefined, "普通工作台不得使用电商目录身份");
             await act(async () => setPrompt!("测试提示词"));
             await act(async () => submit!());
             const request = requests.pop();
@@ -395,6 +466,8 @@ try {
     let initialDraft: EcommercePrecisionDraft | undefined;
     let currentDraft: EcommercePrecisionDraft | undefined;
     let submittedDraft: EcommercePrecisionDraft | undefined;
+    let productVideoTarget = "";
+    let productVideoEnabled = true;
     const renderPrecision = async () => {
         await act(async () =>
             precisionRoot.render(
@@ -402,6 +475,17 @@ try {
                     <MemoryRouter>
                         <WorkbenchPage
                             kind="image"
+                            embedded={{
+                                active: true,
+                                onShowImages() {},
+                                ...(productVideoEnabled
+                                    ? {
+                                          onShowVideos: (resourceId?: string) => {
+                                              productVideoTarget = resourceId || "";
+                                          },
+                                      }
+                                    : {}),
+                            }}
                             precision={{
                                 scope,
                                 projectId,
@@ -430,6 +514,17 @@ try {
     try {
         errors.length = 0;
         listRequests.length = 0;
+        await renderPrecision();
+        assert.equal(workbenchDirectorySurfaces.at(-1), "ecommerce", "商品图片工具使用电商目录身份");
+        assert.ok(galleryProps.actions.makeVideo, "普通视频关闭时电商成果仍能做成商品视频");
+        await act(async () => galleryProps.actions.makeVideo!({ kind: "image", key: "front", taskId: "front-task", url: "/resources/front", resourceId: "front" }));
+        assert.equal(productVideoTarget, "front");
+        productVideoEnabled = false;
+        await act(async () => useUserStore.setState({ features: { ...useUserStore.getState().features, videoWorkbenchEnabled: true } }));
+        await renderPrecision();
+        assert.equal(galleryProps.actions.makeVideo, undefined, "电商视频关闭时不能回退到普通视频入口");
+        productVideoEnabled = true;
+        await act(async () => useUserStore.setState({ features: { ...useUserStore.getState().features, imageWorkbenchEnabled: false, videoWorkbenchEnabled: false } }));
         await renderPrecision();
         assert.equal(listRequests.length, 0, "未保存项目不得读取账号级作品");
         await act(async () => setPrompt!("为同一商品生成两张有不同卖点的海报"));
@@ -598,6 +693,148 @@ try {
         precisionClient.clear();
         precisionHost.remove();
     }
+    const videoCapability = defaultModelCapabilityConfig("newapi-channel-2");
+    videoCapability.video!.duration = { selection: "enum", values: [5, 10], default: 5 };
+    videoCapability.video!.ratios = ["16:9"];
+    videoCapability.video!.defaultRatio = "16:9";
+    videoCapability.video!.references.maxImages = 2;
+    config = {
+        ...stores.defaultConfig,
+        videoModel: "test::video",
+        model: "test::video",
+        channels: [
+            stores.createModelChannel({
+                id: "test",
+                scope: "system",
+                baseUrl: "/api",
+                models: ["video"],
+                modelCosts: [{ model: "video", capability: "video", protocol: "newapi-channel-2", capabilityConfig: videoCapability, billingMode: "fixed_request", unitPriceMicrocredits: 0 }],
+            }),
+        ],
+    };
+    catalog = [{ id: "video-tool", kind: "video", categoryId: "product", name: "商品视频", subtitle: "", description: "", sortOrder: 0, enabled: true, recommended: true, presets: [], skillRefs: [] }];
+    useCreationPreferencesStore.setState({ hydrated: true, preferences: { video: { seconds: "5", ratio: "16:9", videoQuality: "720" } } });
+    let restoredVideoDraft: EcommerceVideoDraft = {
+        toolId: "video-tool",
+        prompt: "先展示外观，再介绍使用场景",
+        modelSelection: "test::video",
+        targetSeconds: 60,
+        count: 2,
+        parameters: { ratio: "16:9", resolution: "720" },
+        references: [{ resourceId: "product-front", kind: "image", role: "first_frame" }],
+        skillRefs: [],
+    };
+    const videoHost = document.createElement("div");
+    document.body.append(videoHost);
+    let videoRoot = createRoot(videoHost);
+    let videoRestoring = true;
+    const videoClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    function ProductVideo({ saved = false }: { saved?: boolean }) {
+        const [project, setProject] = useState(saved ? "video-project" : undefined);
+        return (
+            <WorkbenchPage
+                kind="video"
+                embedded={{ active: true, onShowImages() {} }}
+                videoCreation={{
+                    scope,
+                    projectId: project,
+                    draft: restoredVideoDraft,
+                    onDraftChange: (draft) => {
+                        restoredVideoDraft = draft;
+                    },
+                    onStateChange: ({ restoring }) => {
+                        videoRestoring = restoring;
+                    },
+                    ensureProject: async () => {
+                        setProject("video-project");
+                        return "video-project";
+                    },
+                }}
+            />
+        );
+    }
+    const renderVideo = async (saved = false) => {
+        await act(async () =>
+            videoRoot.render(
+                <QueryClientProvider client={videoClient}>
+                    <MemoryRouter>
+                        <ProductVideo saved={saved} />
+                    </MemoryRouter>
+                </QueryClientProvider>,
+            ),
+        );
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 450)));
+    };
+    try {
+        await renderVideo();
+        assert.equal(workbenchDirectorySurfaces.at(-1), "ecommerce", "商品视频目录请求必须带电商 surface");
+        assert.equal(restoredVideoDraft.targetSeconds, 60, "成片时长不能被单次模型上限归一");
+        assert.equal(restoredVideoDraft.references[0]?.role, "first_frame", "恢复时保留首帧用途");
+        assert.ok(videoHost.textContent?.includes("分 6 段续接并合成"));
+        assert.equal(videoQuotes.at(-1)?.targetSeconds, 60);
+        assert.equal(videoQuotes.at(-1)?.parameters.seconds, undefined);
+        loseVideoReceipt = true;
+        await act(async () => submit!());
+        assert.equal(videoCreates.length, 1);
+        assert.equal(videoRestoring, false, "首次保存项目不能将恢复状态卡住");
+        const firstKey = videoCreates[0]!.idempotencyKey;
+        assert.equal(videoRuns.size, 1);
+        currentVideoQuote = { ...videoQuote, totalMicrocredits: 900, quoteSignature: "updated-video-quote" };
+        await act(async () => videoRoot.unmount());
+        videoRoot = createRoot(videoHost);
+        await renderVideo(true);
+        assert.equal(videoCreates.length, 1, "刷新不能自动开始付费提交");
+        const resume = Array.from(videoHost.querySelectorAll("button")).find((button) => button.textContent === "继续提交");
+        assert.ok(resume, "回执丢失后从持久队列恢复");
+        await act(async () => resume.click());
+        assert.equal(videoCreates[1]!.idempotencyKey, firstKey, "重试必须复用原幂等键");
+        assert.equal(videoRuns.size, 1, "报价上涨不能自动创建剩余作品");
+        const approvePrice = Array.from(videoHost.querySelectorAll("button")).find((button) => button.textContent === "按新报价继续");
+        assert.ok(approvePrice, "最新报价需要用户再次确认");
+        await act(async () => approvePrice.click());
+        assert.equal(videoRuns.size, 2, "两条作品仅创建两个 run");
+        assert.equal(videoCreates.length, 4);
+        assert.ok(videoCreates.every((input) => input.targetSeconds === 60 && !JSON.stringify(input).includes("apiKey")));
+
+        await act(async () => videoRoot.unmount());
+        config = { ...config, channels: [...config.channels, { ...config.channels[0]!, id: "other" }] };
+        const completed = videoRuns.values().next().value!;
+        videoListedRuns = [
+            {
+                ...completed,
+                status: "completed",
+                stage: "completed",
+                input: { ...videoCreates[0]!, modelSelection: { model: "video", channelId: "other" } },
+                taskId: "finished-video",
+                result: { ...taskReceipt("finished-video", "video"), status: "succeeded", previewUrl: "/resources/finished-video", previewKind: "video" },
+            },
+        ];
+        failPendingVideoRead = true;
+        videoRoot = createRoot(videoHost);
+        await renderVideo(true);
+        assert.equal(videoRestoring, true);
+        assert.ok(videoHost.textContent?.includes("模拟视频提交记录读取失败"), "刷新作品不能吞掉提交记录恢复错误");
+        const reload = Array.from(videoHost.querySelectorAll("button")).find((button) => button.textContent === "重试读取");
+        assert.ok(reload);
+        await act(async () => reload.click());
+        assert.equal(videoRestoring, false, "重试读取应恢复本地提交记录并解除锁定");
+        assert.ok(!videoHost.textContent?.includes("模拟视频提交记录读取失败"));
+        const finishedBatch = galleryProps.batches.find((batch) => batch.tasks.some((task) => task.id === "finished-video"));
+        assert.ok(finishedBatch);
+        await act(async () => galleryProps.actions.reuse(finishedBatch));
+        assert.equal(restoredVideoDraft.modelSelection, "other::video", "复用同名模型必须恢复原渠道身份");
+        assert.equal(restoredVideoDraft.targetSeconds, 60);
+        await act(async () => videoRoot.unmount());
+        restoredVideoDraft = { ...restoredVideoDraft, toolId: "removed-tool", presetId: "removed-preset" };
+        videoRoot = createRoot(videoHost);
+        await renderVideo(true);
+        assert.ok(videoHost.textContent?.includes("草稿所用工具当前不可用"), "视频草稿必须显示失效工具的恢复提示");
+    } finally {
+        await act(async () => videoRoot.unmount());
+        videoClient.clear();
+        videoHost.remove();
+    }
+    console.log("ecommerce video continuation and receipt recovery: passed");
     console.log("workbench video submission: passed");
     console.log("workbench precision submission and recovery: passed");
 } finally {

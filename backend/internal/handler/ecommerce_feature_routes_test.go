@@ -37,6 +37,7 @@ func TestEcommerceFeatureRoutesKeepHistoryAndAdminConfiguration(t *testing.T) {
 		&model.User{ID: "commerce-owner", Username: "commerce-owner", Role: model.UserRoleAdmin, Status: model.UserStatusActive},
 		&model.AuthSession{ID: "commerce-session", UserID: "commerce-owner", TokenHash: auth.HashToken("fixture-token"), ExpiresAt: time.Now().Add(time.Hour)},
 		&model.EcommerceProject{ID: "commerce-project", UserID: "commerce-owner", Name: "history", DraftJSON: "{}", PlanJSON: "{}", Revision: 1},
+		&model.EcommerceVideoRun{ID: "commerce-video", UserID: "commerce-owner", ProjectID: "commerce-project", IdempotencyKey: "video-route-fixture", Status: "running", Stage: "planning", RequestJSON: `{}`, PlanJSON: `[]`, Version: 1},
 	} {
 		if err := db.Create(value).Error; err != nil {
 			t.Fatal(err)
@@ -65,7 +66,20 @@ func TestEcommerceFeatureRoutesKeepHistoryAndAdminConfiguration(t *testing.T) {
 		{method: "POST", path: "/workbench/tasks", body: `{"kind":"image","ecommerceProjectId":"commerce-project","prompt":"test"}`, status: 403},
 		{method: "GET", path: "/ecommerce/projects", status: 200},
 		{method: "GET", path: "/ecommerce/projects/commerce-project", status: 200},
+		{method: "POST", path: "/ecommerce/video/quote", body: `{}`, anonymous: true, status: 401},
+		{method: "POST", path: "/ecommerce/video/quote", body: `{}`, status: 403},
+		{method: "POST", path: "/ecommerce/video/quote", body: `{"unrecognized":true}`, status: 400},
+		{method: "POST", path: "/ecommerce/video/runs", body: `{"projectId":"commerce-project","idempotencyKey":"video-route-submit"}`, status: 403},
+		{method: "GET", path: "/ecommerce/video/runs?projectId=commerce-project", anonymous: true, status: 401},
+		{method: "GET", path: "/ecommerce/video/runs?projectId=commerce-project", status: 200},
+		{method: "GET", path: "/ecommerce/video/runs?projectId=foreign-project", status: 404},
+		{method: "GET", path: "/ecommerce/video/runs/commerce-video", status: 200},
+		{method: "POST", path: "/ecommerce/video/runs/commerce-video/stop", status: 200},
+		{method: "POST", path: "/ecommerce/video/runs/commerce-video/retry", status: 403},
 		{method: "GET", path: "/workbench/tasks?kind=image", status: 200},
+		{method: "GET", path: "/workbench/tools?kind=image&surface=ecommerce", anonymous: true, status: 401},
+		{method: "GET", path: "/workbench/tools?kind=image&surface=ecommerce", status: 403},
+		{method: "GET", path: "/workbench/tools?kind=video&surface=ecommerce", status: 403},
 		{method: "GET", path: "/ecommerce/agent-setting", status: 200},
 		{method: "GET", path: "/admin/ecommerce/skills", status: 200},
 		{method: "GET", path: "/admin/ecommerce/categories", status: 200},
@@ -76,6 +90,30 @@ func TestEcommerceFeatureRoutesKeepHistoryAndAdminConfiguration(t *testing.T) {
 			if !tc.anonymous {
 				req.AddCookie(&http.Cookie{Name: service.SessionCookieName, Value: "commerce-session.fixture-token"})
 			}
+			out := httptest.NewRecorder()
+			router.ServeHTTP(out, req)
+			if out.Code != tc.status {
+				t.Fatalf("status=%d, want=%d: %s", out.Code, tc.status, out.Body.String())
+			}
+		})
+	}
+	if err := db.Save(&model.SystemSetting{Key: "feature_availability", ValueJSON: "{\"imageWorkbenchEnabled\":false,\"videoWorkbenchEnabled\":false,\"ecommerceEnabled\":true,\"ecommerceVideoEnabled\":true}"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, path string
+		status     int
+	}{
+		{name: "ecommerce image catalog", path: "/workbench/tools?kind=image&surface=ecommerce", status: 200},
+		{name: "ecommerce video catalog", path: "/workbench/tools?kind=video&surface=ecommerce", status: 200},
+		{name: "ordinary image remains gated", path: "/workbench/tools?kind=image", status: 403},
+		{name: "ordinary video remains gated", path: "/workbench/tools?kind=video", status: 403},
+		{name: "invalid kind rejected", path: "/workbench/tools?kind=audio&surface=ecommerce", status: 400},
+		{name: "unknown surface rejected", path: "/workbench/tools?kind=image&surface=unknown", status: 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api"+tc.path, nil)
+			req.AddCookie(&http.Cookie{Name: service.SessionCookieName, Value: "commerce-session.fixture-token"})
 			out := httptest.NewRecorder()
 			router.ServeHTTP(out, req)
 			if out.Code != tc.status {

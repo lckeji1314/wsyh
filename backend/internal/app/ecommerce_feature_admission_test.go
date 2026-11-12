@@ -78,17 +78,19 @@ func TestEcommerceTaskAdmissionUsesOwnedProjectAndMediaKind(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name, taskType, mode, projectID, source, metadataProject, want string
-		ecommerce, image, video, ecommerceVideo                        bool
+		name, taskType, mode, projectID, source, metadataProject, kind, want string
+		ecommerce, image, video, ecommerceVideo                              bool
 	}{
 		{name: "project_without_source", taskType: "canvas_text", projectID: project.ID, want: "电商创作"},
 		{name: "untrusted_source", taskType: "canvas_text", source: "ecommerce-agent", ecommerce: true, want: "必须关联"},
 		{name: "foreign_project", taskType: "canvas_image", metadataProject: foreign.ID, ecommerce: true, image: true, want: "项目不存在"},
-		{name: "image_disabled", taskType: "canvas_image", projectID: project.ID, ecommerce: true, want: "生图"},
+		{name: "ordinary_image_disabled", taskType: "canvas_image", kind: WorkbenchKindImage, want: "生图"},
+		{name: "image_disabled", taskType: "canvas_image", projectID: project.ID, ecommerce: true},
 		{name: "image_enabled", taskType: "canvas_image", projectID: project.ID, ecommerce: true, image: true},
 		{name: "video_as_text_type", taskType: "canvas_text", mode: "video", projectID: project.ID, ecommerce: true, video: true, want: "电商视频"},
 		{name: "new_video_disabled", taskType: "canvas_video", projectID: project.ID, ecommerce: true, video: true, want: "电商视频"},
-		{name: "old_video_disabled", taskType: "canvas_video", projectID: project.ID, ecommerce: true, ecommerceVideo: true, want: "视频暂未开放"},
+		{name: "ordinary_video_disabled", taskType: "canvas_video", kind: WorkbenchKindVideo, want: "视频暂未开放"},
+		{name: "old_video_disabled", taskType: "canvas_video", projectID: project.ID, ecommerce: true, ecommerceVideo: true},
 		{name: "video_enabled", taskType: "canvas_video", projectID: project.ID, ecommerce: true, video: true, ecommerceVideo: true},
 		{name: "planning_without_media", taskType: "canvas_text", projectID: project.ID, ecommerce: true},
 	} {
@@ -98,7 +100,7 @@ func TestEcommerceTaskAdmissionUsesOwnedProjectAndMediaKind(t *testing.T) {
 			features.VideoWorkbenchEnabled, features.EcommerceVideoEnabled = tc.video, tc.ecommerceVideo
 			saveAdmissionFeatures(t, s, features)
 			input := map[string]any{"mode": tc.mode, "metadata": map[string]any{"source": tc.source, "ecommerceProjectId": tc.metadataProject}}
-			err := s.requireTaskGenerationFeatures("user", tc.projectID, tc.taskType, "", "", input)
+			err := s.requireTaskGenerationFeatures("user", tc.projectID, tc.taskType, "", tc.kind, input)
 			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 				t.Fatalf("admission = %v, want %q", err, tc.want)
 			}
@@ -200,20 +202,33 @@ func (p *ecommerceQueuedExecutionProbe) processTask(context.Context, model.Task)
 
 func TestEcommerceQueuedFeatureCheckPreservesAcceptedWork(t *testing.T) {
 	for _, tc := range []struct {
-		name, dispatch, requestID string
-		uncertain                 bool
-		wantCalls                 int
+		name, dispatch, requestID, media string
+		ecommerce                        bool
+		uncertain                        bool
+		wantCalls                        int
 	}{
 		{name: "unsent"},
 		{name: "uncertain_billing", uncertain: true},
 		{name: "accepted", dispatch: "accepted", uncertain: true, wantCalls: 1},
 		{name: "unknown", dispatch: "submission_unknown", uncertain: true, wantCalls: 1},
 		{name: "provider_id", requestID: "accepted-request", uncertain: true, wantCalls: 1},
+		{name: "ecommerce_image_without_ordinary_workbench", media: "image", ecommerce: true, uncertain: true, wantCalls: 1},
+		{name: "ecommerce_video_without_ordinary_workbench", media: "video", ecommerce: true, uncertain: true, wantCalls: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, db := newMediaRecoveryTestService(t)
+			if tc.ecommerce {
+				features := defaultFeatureAvailability()
+				features.EcommerceEnabled, features.EcommerceVideoEnabled = true, true
+				saveAdmissionFeatures(t, s, features)
+			}
 			project := &model.EcommerceProject{ID: newID(), UserID: "user", DraftJSON: "{}", PlanJSON: "{}", Revision: 1}
 			task := &model.Task{ID: newID(), UserID: "user", ProjectID: project.ID, Type: "canvas_text", Status: model.TaskStatusQueued, InputJSON: `{"mode":"text","config":{"channelId":"system","model":"test"}}`, RouteRun: 1, ProviderRequestID: tc.requestID}
+			if tc.media != "" {
+				task.Type = "canvas_" + tc.media
+				task.WorkbenchKind = tc.media
+				task.InputJSON = strings.Replace(task.InputJSON, `"mode":"text"`, `"mode":"`+tc.media+`"`, 1)
+			}
 			order := &model.BillingOrder{ID: newID(), UserID: "user", TaskID: task.ID, IdempotencyKey: newID(), Status: model.BillingStatusReserved, AmountMicrocredits: 100, ReservedAmountMicrocredits: 100}
 			if tc.name == "uncertain_billing" {
 				order.Status = model.BillingStatusUncertain

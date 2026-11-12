@@ -1,4 +1,4 @@
-import { App, Button } from "antd";
+import { App, Button, InputNumber } from "antd";
 import { Clapperboard, Image as ImageIcon, RotateCcw } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router";
@@ -13,7 +13,8 @@ import { AppModal } from "@/components/ui/product/app-modal/app-modal";
 import { SkillSourceField } from "@/components/skills/skill-source-field";
 import { mergeSkillSourceRefs, type SkillSourceRef } from "@/services/api/skill-sources";
 import { ApiError } from "@/services/api/request";
-import type { EcommercePrecisionDraft } from "@/services/api/ecommerce";
+import type { EcommercePrecisionDraft, EcommerceVideoDraft } from "@/services/api/ecommerce";
+import type { EcommerceVideoInput } from "@/services/api/ecommerce-video";
 import { exportEcommerceOutputs, startEcommerceDownload } from "@/pages/ecommerce/export";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { planPrecisionImages, precisionImagePrompt, readPrecisionJob, savePrecisionJob, type PrecisionJob } from "@/services/ecommerce-precision";
@@ -34,7 +35,7 @@ import { resourceStorageKey, uploadResourceFile } from "@/services/api/resources
 import { cancelGenerationTask, createGenerationTask, queryGenerationTask, retryGenerationTask, type GenerationTask } from "@/services/api/task-center";
 import { capabilitySupportedModes, createWorkbenchTask, listWorkbenchTasks, listWorkbenchTools, resolveWorkbenchResourceURL, type WorkbenchKind, type WorkbenchPromptPreset, type WorkbenchReferenceSlot, type WorkbenchTool } from "@/services/api/workbench";
 import { useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
-import { logicalModelIDForConfig, modelSelectionLabel, modelOptionName, resolveModelChannel, resolveModelRequestConfig, selectableModelsByCapability, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { encodeChannelModel, logicalModelIDForConfig, modelSelectionLabel, modelOptionName, resolveModelChannel, resolveModelRequestConfig, selectableModelsByCapability, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 
 import {
@@ -56,6 +57,8 @@ import { missingWorkbenchInput, workbenchPromptRequired, workbenchVideoOperation
 import { WORKBENCH_INSPIRATIONS, WORKBENCH_SPEC_TIPS, workbenchQuickTools, workbenchRatioUsage } from "./workbench-presets";
 import { SceneLibraryModal } from "./workbench-scene-library";
 import { WorkbenchViewer } from "./workbench-viewer";
+import { useEcommerceVideo } from "./use-ecommerce-video";
+import { EcommerceVideoProgress } from "./ecommerce-video-progress";
 import "./workbench.css";
 
 export { filterWorkbenchTools } from "./workbench-presets";
@@ -161,6 +164,7 @@ export function WorkbenchPage({
     kind,
     embedded,
     precision,
+    videoCreation,
 }: {
     kind: WorkbenchKind;
     embedded?: { active: boolean; onShowImages: () => void; onShowVideos?: (resourceId?: string) => void; composerHeader?: ReactNode; reference?: { requestId: string; resourceId: string } };
@@ -174,6 +178,14 @@ export function WorkbenchPage({
         onDraftChange: (draft: EcommercePrecisionDraft) => void;
         onStateChange?: (state: { busy: boolean; uploading: boolean; restoring: boolean }) => void;
     };
+    videoCreation?: {
+        scope: string;
+        projectId?: string;
+        draft?: EcommerceVideoDraft;
+        ensureProject: (draft: EcommerceVideoDraft) => Promise<string>;
+        onDraftChange: (draft: EcommerceVideoDraft) => void;
+        onStateChange: (state: { busy: boolean; uploading: boolean; restoring: boolean }) => void;
+    };
 }) {
     const { message, modal } = App.useApp();
     const navigate = useNavigate();
@@ -184,6 +196,7 @@ export function WorkbenchPage({
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
     const features = useUserStore((state) => state.features);
+    const canMakeVideo = kind === "image" && (embedded ? Boolean(embedded.onShowVideos) : features.videoWorkbenchEnabled);
     const creditsEnabled = features.creditsEnabled;
     const activeTaskLimit = useUserStore((state) => state.runtimeLimits.activeTaskLimit);
     const [routeSearchParams, setRouteSearchParams] = useSearchParams();
@@ -205,8 +218,8 @@ export function WorkbenchPage({
     const [preset, setPreset] = useState<WorkbenchPromptPreset | null>(null);
     const [presetPending, setPresetPending] = useState<WorkbenchPromptPreset | null>(null);
     const [prompt, setPrompt] = useState("");
-    const initialPrecisionDraft = useRef(precision?.draft);
-    const [precisionModel, setPrecisionModel] = useState(precision?.draft?.modelSelection || "");
+    const initialPrecisionDraft = useRef(precision?.draft || videoCreation?.draft);
+    const [precisionModel, setPrecisionModel] = useState(precision?.draft?.modelSelection || videoCreation?.draft?.modelSelection || "");
     const [precisionOptions, setPrecisionOptions] = useState(
         () =>
             precision?.draft?.generationOptions || {
@@ -218,7 +231,10 @@ export function WorkbenchPage({
                 systemPrompt: config.systemPrompt,
             },
     );
-    const [precisionDraftReady, setPrecisionDraftReady] = useState(!precision);
+    const [precisionDraftReady, setPrecisionDraftReady] = useState(!precision && !videoCreation);
+    const videoCallbacks = useRef(videoCreation);
+    videoCallbacks.current = videoCreation;
+    const [videoTargetSeconds, setVideoTargetSeconds] = useState(videoCreation?.draft?.targetSeconds || 6);
     const [precisionProjectId, setPrecisionProjectId] = useState(precision?.projectId || "");
     const precisionCallbacks = useRef(precision);
     precisionCallbacks.current = precision;
@@ -241,13 +257,13 @@ export function WorkbenchPage({
         setPrecisionJob(job);
     }, []);
     useEffect(() => {
-        if (!precision) return;
+        if (!precision && !videoCreation) return;
         precisionMounted.current = true;
         return () => {
             precisionMounted.current = false;
             precisionController.current?.abort();
         };
-    }, [precision?.scope]);
+    }, [precision?.scope, videoCreation?.scope]);
     useEffect(() => {
         if (!precision) return;
         let live = true;
@@ -342,11 +358,12 @@ export function WorkbenchPage({
     const capability = kind;
     const configuredModel = precisionModel || (kind === "image" ? config.imageModel || config.model : config.videoModel || config.model);
     // 与创作页同一份可选目录。系统渠道模型通常没有 logicalModelId，不能据此滤成空列表。
-    const models = useMemo(() => selectableModelsByCapability(config, capability), [capability, config]);
-    const selectedModel = precision && precisionModel ? precisionModel : models.includes(configuredModel) ? configuredModel : models[0] || "";
+    const models = useMemo(() => selectableModelsByCapability(config, capability).filter((value) => !videoCreation || resolveModelChannel(config, value).scope === "system"), [capability, config, Boolean(videoCreation)]);
+    const selectedModel = (precision || videoCreation) && precisionModel ? precisionModel : models.includes(configuredModel) ? configuredModel : models[0] || "";
     const profile = useMemo(() => modelCapabilityConfigFor(config, selectedModel), [config, selectedModel]);
     const imageProfile = profile.image;
     const videoProfile = profile.video;
+    const maxVideoSegmentSeconds = videoProfile?.duration.selection === "enum" ? Math.max(videoProfile.duration.default, ...(videoProfile.duration.values || [])) : videoProfile?.duration.max || videoProfile?.duration.default || 6;
     const maxOutputsPerTask = kind === "image" && !precision ? Math.max(1, imageProfile?.maxOutputs || 1) : 1;
     const batchLimit = workbenchBatchLimit(kind, maxOutputsPerTask, activeTaskLimit);
     const requestedCount = Math.min(batchLimit, Math.max(1, Math.floor(count) || 1));
@@ -355,13 +372,13 @@ export function WorkbenchPage({
     const unslottedLimit = kind === "image" ? imageProfile?.references.maxImages || 0 : (videoProfile?.references.maxImages || 0) + (videoProfile?.references.maxVideos || 0) + (videoProfile?.references.maxAudios || 0);
     const quickTools = useMemo(
         () =>
-            precision
+            precision || videoCreation
                 ? tools
                       .filter((item) => item.recommended)
                       .sort((a, b) => (a.recommendationOrder ?? a.sortOrder) - (b.recommendationOrder ?? b.sortOrder) || a.sortOrder - b.sortOrder)
                       .slice(0, 6)
                 : workbenchQuickTools(tools),
-        [tools, Boolean(precision)],
+        [tools, Boolean(precision || videoCreation)],
     );
     const promptRequired = workbenchPromptRequired(tool);
     const missingInput = missingWorkbenchInput(tool, references);
@@ -403,6 +420,38 @@ export function WorkbenchPage({
         [tool, preset, prompt, promptReferences, requestedCount, references, skillOverride, selectedModel, precisionOptions, ratio, quality, imageResolution],
     );
     const precisionDraftJSON = JSON.stringify(precisionDraft);
+    const videoDraft = useMemo<EcommerceVideoDraft>(
+        () => ({
+            ...(tool ? { toolId: tool.id } : {}),
+            ...(preset ? { presetId: preset.id } : {}),
+            prompt: normalizeCanvasNodeMentionTokens(prompt, promptReferences),
+            modelSelection: selectedModel,
+            targetSeconds: videoTargetSeconds,
+            count: requestedCount,
+            parameters: {
+                ratio,
+                resolution: videoQuality,
+                ...(videoProfile?.generateAudio.supported ? { generateAudio: config.videoGenerateAudio === "true" } : {}),
+                ...(videoProfile?.watermark.supported ? { watermark: config.videoWatermark === "true" } : {}),
+            },
+            references: references.flatMap((ref) => (ref.resourceId ? [{ resourceId: ref.resourceId, kind: ref.kind, role: ref.role, ...(ref.slotKey ? { slotKey: ref.slotKey } : {}) }] : [])),
+            skillRefs: skillOverride,
+        }),
+        [tool, preset, prompt, promptReferences, selectedModel, videoTargetSeconds, requestedCount, ratio, videoQuality, videoProfile, config.videoGenerateAudio, config.videoWatermark, references, skillOverride],
+    );
+    const videoDraftJSON = JSON.stringify(videoDraft);
+    useEffect(() => {
+        if (precisionDraftReady) videoCallbacks.current?.onDraftChange(JSON.parse(videoDraftJSON));
+    }, [videoDraftJSON, precisionDraftReady]);
+    const videoInput = useMemo<EcommerceVideoInput | null>(() => {
+        if (!videoCreation || !precisionDraftReady || !selectedModel || !skillsReady || !prompt.trim() || references.some((ref) => ref.uploading || ref.error || !ref.resourceId)) return null;
+        const channel = resolveModelChannel(config, selectedModel);
+        if (channel.scope !== "system") return null;
+        const { count: _count, modelSelection: _selection, skillRefs: _skills, ...input } = videoDraft;
+        const logicalModelId = logicalModelIDForConfig({ ...config, model: selectedModel });
+        return { ...input, modelSelection: { model: modelOptionName(selectedModel), ...(logicalModelId ? { logicalModelId } : { channelId: channel.id }) }, skillRefs: selectedSkills };
+    }, [Boolean(videoCreation), precisionDraftReady, selectedModel, skillsReady, prompt, references, config, videoDraft, selectedSkills]);
+    const videoWorkflow = useEcommerceVideo({ scope: videoCreation?.scope, projectId: videoCreation?.projectId, active, input: videoInput });
     const lastDraftJSON = useRef("");
     useEffect(() => {
         if (!precisionDraftReady || !precisionCallbacks.current || lastDraftJSON.current === precisionDraftJSON) return;
@@ -414,12 +463,21 @@ export function WorkbenchPage({
     useEffect(() => {
         precisionCallbacks.current?.onStateChange?.({ busy, uploading: precisionUploading, restoring: precisionRestoring });
     }, [busy, precisionUploading, precisionRestoring]);
+    useEffect(() => {
+        videoCallbacks.current?.onStateChange({ busy, uploading: precisionUploading, restoring: !precisionDraftReady || !videoWorkflow.pendingReady });
+    }, [busy, precisionUploading, precisionDraftReady, videoWorkflow.pendingReady]);
+    useEffect(() => {
+        if (videoCreation) {
+            setTasks(videoWorkflow.tasks);
+            setTasksLoading(videoWorkflow.loading);
+        }
+    }, [Boolean(videoCreation), videoWorkflow.tasks, videoWorkflow.loading]);
 
     const loadDirectory = useCallback(
         (signal?: AbortSignal) => {
             setDirectoryLoading(true);
             setDirectoryError("");
-            listWorkbenchTools(kind, signal, false)
+            listWorkbenchTools(kind, signal, false, precision || videoCreation ? "ecommerce" : undefined)
                 .then((directory) => {
                     if (signal?.aborted) return;
                     setTools(
@@ -438,7 +496,7 @@ export function WorkbenchPage({
                     if (!signal?.aborted) setDirectoryLoading(false);
                 });
         },
-        [kind],
+        [kind, Boolean(precision || videoCreation)],
     );
     useEffect(() => {
         if (!active) return;
@@ -450,12 +508,24 @@ export function WorkbenchPage({
     // ---------- 设置恢复：保留兼容值，按所选模型自动适配 ----------
     useEffect(() => {
         if (!preferencesHydrated || settingsReady || !imageProfile || !videoProfile) return;
-        if (precision && initialPrecisionDraft.current) {
+        if (precision && initialPrecisionDraft.current && "generationOptions" in initialPrecisionDraft.current) {
             const saved = initialPrecisionDraft.current;
             setRatio(saved.generationOptions.size);
             setQuality(saved.generationOptions.quality);
             setImageResolution(saved.generationOptions.imageResolution);
             setCount(saved.count);
+            setSettingsReady(true);
+            return;
+        }
+        if (videoCreation && initialPrecisionDraft.current && "targetSeconds" in initialPrecisionDraft.current) {
+            const saved = initialPrecisionDraft.current;
+            setRatio(String(saved.parameters.ratio || videoProfile.defaultRatio));
+            setVideoQuality(String(saved.parameters.resolution || videoProfile.defaultResolution).replace(/p$/i, ""));
+            setSeconds(String(videoProfile.duration.default));
+            setVideoTargetSeconds(saved.targetSeconds);
+            setCount(saved.count);
+            if (typeof saved.parameters.generateAudio === "boolean") updateConfig("videoGenerateAudio", String(saved.parameters.generateAudio));
+            if (typeof saved.parameters.watermark === "boolean") updateConfig("videoWatermark", String(saved.parameters.watermark));
             setSettingsReady(true);
             return;
         }
@@ -514,6 +584,10 @@ export function WorkbenchPage({
 
     useEffect(() => {
         if (!settingsReady || kind !== "video" || !videoProfile) return;
+        if (videoCreation) {
+            setSeconds(String(videoProfile.duration.default));
+            return;
+        }
         const saved = useCreationPreferencesStore.getState().preferences.video;
         const normalized = normalizeVideoValue(
             videoProfile,
@@ -554,6 +628,7 @@ export function WorkbenchPage({
     useEffect(() => {
         if (!active) return;
         const setEstimate = (value: Omit<typeof estimateState, "key">) => setEstimateState({ ...value, key: estimateKey });
+        if (videoCreation) return;
         if (!creditsEnabled || !selectedModel || mediaSettingIssues(composerConfig, kind, selectedModel).length) {
             setEstimate({ credits: null, estimated: false, tone: "unavailable" });
             return;
@@ -597,6 +672,10 @@ export function WorkbenchPage({
     // ---------- 任务列表轮询 ----------
     const loadFailedRef = useRef(false);
     const loadTasks = useCallback(async () => {
+        if (videoCreation) {
+            await videoWorkflow.refresh();
+            return [];
+        }
         try {
             if (precision && !precisionProjectId) {
                 setTasks([]);
@@ -621,7 +700,7 @@ export function WorkbenchPage({
         } finally {
             setTasksLoading(false);
         }
-    }, [kind, message, Boolean(precision), precisionProjectId]);
+    }, [kind, message, Boolean(precision), precisionProjectId, Boolean(videoCreation), videoWorkflow.refresh]);
     const loadMoreTasks = async () => {
         if (!precisionProjectId || tasksLoadingMore || !tasksHasMore) return;
         setTasksLoadingMore(true);
@@ -643,7 +722,7 @@ export function WorkbenchPage({
     hasActiveWorkRef.current = hasActiveWork;
     const pollKickRef = useRef<() => void>(() => undefined);
     useEffect(() => {
-        if (!active) return;
+        if (!active || videoCreation) return;
         let stopped = false;
         let timer = 0;
         const schedule = (delay: number) => {
@@ -847,8 +926,16 @@ export function WorkbenchPage({
     // 提示词为空，或仍是当前预设原文（用户没改过），切换时可以直接替换；改过的内容先确认再动。
     const promptReplaceable = () => !prompt.trim() || (preset !== null && prompt.trim() === preset.promptTemplate.trim());
     const applyPresetDefaults = (next: WorkbenchPromptPreset) => {
-        if (!precision) return;
+        if (!precision && !videoCreation) return;
         const defaults = next.defaultParameters || {};
+        if (videoCreation) {
+            if (typeof defaults.ratio === "string") setRatio(defaults.ratio);
+            if (typeof defaults.resolution === "string") setVideoQuality(defaults.resolution.replace(/p$/i, ""));
+            if (typeof defaults.seconds === "number") setVideoTargetSeconds(Math.max(1, Math.min(60, defaults.seconds)));
+            if (typeof defaults.generateAudio === "boolean") updateConfig("videoGenerateAudio", String(defaults.generateAudio));
+            if (typeof defaults.watermark === "boolean") updateConfig("videoWatermark", String(defaults.watermark));
+            return;
+        }
         if (typeof defaults.size === "string") setRatio(defaults.size);
         if (typeof defaults.quality === "string") setQuality(defaults.quality);
         if (typeof defaults.imageResolution === "string") setImageResolution(defaults.imageResolution);
@@ -915,6 +1002,7 @@ export function WorkbenchPage({
 
     const chooseTool = (next: WorkbenchTool | null) => {
         if (busy) return;
+        if (videoCreation) setPrecisionStatus("");
         setSkillOverride(null);
         cancelEmbeddedHandoff();
         reassignReferences(next);
@@ -932,11 +1020,15 @@ export function WorkbenchPage({
 
     const defaultToolChosen = useRef(false);
     useEffect(() => {
-        if (!precision || directoryLoading || directoryError || defaultToolChosen.current || !settingsReady) return;
+        if ((!precision && !videoCreation) || directoryLoading || directoryError || defaultToolChosen.current || !settingsReady) return;
         defaultToolChosen.current = true;
         const saved = initialPrecisionDraft.current;
         if (!saved) {
-            if (tools.length) chooseTool(quickTools[0] || tools[0]);
+            if (tools.length) {
+                const next = quickTools[0] || tools[0];
+                setTool(next);
+                switchToolPrompt(next);
+            }
             setPrecisionModel(selectedModel);
             setPrecisionDraftReady(true);
             return;
@@ -953,10 +1045,10 @@ export function WorkbenchPage({
             saved.references.map(async (ref, index): Promise<WorkbenchReference> => {
                 const id = createClientUUID();
                 try {
-                    const previewUrl = await resolveWorkbenchResourceURL(ref.resourceId, "thumbnail");
-                    return { ...ref, id, name: ref.slotKey || `参考图 ${index + 1}`, role: "reference", previewUrl: previewUrl || "", progress: 100, uploading: false, ...(!previewUrl ? { error: "素材暂不可用，请移除或重新上传" } : {}) };
+                    const previewUrl = await resolveWorkbenchResourceURL(ref.resourceId, ref.kind === "image" ? "thumbnail" : "original");
+                    return { ...ref, id, name: ref.slotKey || `参考素材 ${index + 1}`, role: ref.role || "reference", previewUrl: previewUrl || "", progress: 100, uploading: false, ...(!previewUrl ? { error: "素材暂不可用，请移除或重新上传" } : {}) };
                 } catch {
-                    return { ...ref, id, name: ref.slotKey || `参考图 ${index + 1}`, role: "reference", previewUrl: "", progress: 0, uploading: false, error: "素材暂不可用，请移除或重新上传" };
+                    return { ...ref, id, name: ref.slotKey || `参考素材 ${index + 1}`, role: ref.role || "reference", previewUrl: "", progress: 0, uploading: false, error: "素材暂不可用，请移除或重新上传" };
                 }
             }),
         ).then((restored) => {
@@ -965,7 +1057,7 @@ export function WorkbenchPage({
                 setPrecisionDraftReady(true);
             }
         });
-    }, [Boolean(precision), directoryLoading, directoryError, settingsReady]);
+    }, [Boolean(precision || videoCreation), directoryLoading, directoryError, settingsReady]);
 
     useEffect(() => {
         if (!active) return;
@@ -1141,7 +1233,7 @@ export function WorkbenchPage({
     embeddedHandoffContext.current = { reference: embedded?.reference, appendReferences };
     useEffect(() => {
         const reference = embedded?.reference;
-        if (!active || !reference || kind !== "video" || directoryLoading || consumedEmbeddedHandoff.current === reference.requestId) return;
+        if (!active || !reference || kind !== "video" || directoryLoading || (videoCreation && !precisionDraftReady) || consumedEmbeddedHandoff.current === reference.requestId) return;
         if (!/^[A-Za-z0-9_-]{1,80}$/.test(reference.resourceId)) return;
         consumedEmbeddedHandoff.current = reference.requestId;
         const revision = handoffRevision.current;
@@ -1170,7 +1262,7 @@ export function WorkbenchPage({
                 message.error(errorMessage(error, "商品图片加入首帧失败"));
             });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [active, directoryLoading, embedded?.reference?.requestId, embedded?.reference?.resourceId, kind]);
+    }, [active, directoryLoading, embedded?.reference?.requestId, embedded?.reference?.resourceId, kind, precisionDraftReady]);
 
     // ---------- 参数 ----------
     const updateImageSettings = (size: string, nextQuality?: string, nextResolution?: string) => {
@@ -1222,6 +1314,23 @@ export function WorkbenchPage({
         .join("；");
     const precisionIssue = precision ? (precisionRestoring ? "正在恢复工具创作" : precision.problem || (!tool ? "请选择图片工具" : !skillsReady ? "请安装或调整所选 Skills" : "")) : "";
     const disabledReason =
+        (videoCreation
+            ? !precisionDraftReady || !videoWorkflow.pendingReady
+                ? "正在恢复商品视频"
+                : videoWorkflow.pendingSubmission
+                  ? "请先在作品区继续上次提交"
+                  : !skillsReady
+                    ? "请安装或调整所选 Skills"
+                    : !selectedModel || !models.includes(selectedModel)
+                      ? "请选择可用的系统视频模型"
+                      : !prompt.trim()
+                        ? "请填写画面描述"
+                        : prompt.length > promptMaxChars
+                          ? "描述超过当前模型支持的长度"
+                          : videoTargetSeconds > maxVideoSegmentSeconds && !videoProfile?.operations.includes("image_to_video")
+                            ? "当前模型不支持首帧续接，请缩短时长或更换模型"
+                            : videoWorkflow.quoteError || (videoWorkflow.quoteLoading ? "正在计算分段与费用" : "")
+            : "") ||
         precisionIssue ||
         (settingsError
             ? settingsError
@@ -1504,6 +1613,28 @@ export function WorkbenchPage({
 
     const submit = async () => {
         if (busy || submissionLock.current) return;
+        if (videoCreation) {
+            if (disabledReason || !videoInput || !videoWorkflow.quote) {
+                message.warning(disabledReason || "请填写描述并等待视频方案报价");
+                return;
+            }
+            submissionLock.current = true;
+            setBusy(true);
+            const frozenInput = videoInput;
+            const frozenQuote = videoWorkflow.quote;
+            try {
+                const projectId = await videoCreation.ensureProject(videoDraft);
+                await videoWorkflow.submit(projectId, frozenInput, frozenQuote, requestedCount);
+                message.success("商品视频已开始创作，可在作品区查看进度");
+                setMobileTab("gallery");
+            } catch (cause) {
+                message.error(errorMessage(cause, "商品视频提交失败"));
+            } finally {
+                submissionLock.current = false;
+                setBusy(false);
+            }
+            return;
+        }
         const request = buildBatchRequest();
         if (typeof request === "string") {
             message.warning(request);
@@ -1635,8 +1766,10 @@ export function WorkbenchPage({
         cancelEmbeddedHandoff();
         const first = sourceTask || batch.tasks[0];
         if (!first) return;
+        const videoRun = videoCreation ? videoWorkflow.runs.find((run) => run.taskId === first.id || run.result?.id === first.id) : undefined;
+        const videoSource = videoRun?.input;
         let detail = details[first.id];
-        if (!detail?.inputJson) {
+        if (!videoSource && !detail?.inputJson) {
             try {
                 detail = await queryGenerationTask(first.id);
                 setDetails((current) => ({ ...current, [first.id]: detail! }));
@@ -1645,7 +1778,7 @@ export function WorkbenchPage({
                 return;
             }
         }
-        const snapshot = workbenchTaskSnapshot(detail);
+        const snapshot = videoSource ? { kind: "video" as const, toolId: videoSource.toolId, presetId: videoSource.presetId, parameters: videoSource.parameters, references: videoSource.references } : workbenchTaskSnapshot(detail);
         if (!snapshot || snapshot.kind !== kind) {
             message.warning("这组作品没有可复用的参数");
             return;
@@ -1653,6 +1786,10 @@ export function WorkbenchPage({
         const restoredTool = snapshot.toolId ? tools.find((item) => item.id === snapshot.toolId) || null : null;
         const restoredPreset = restoredTool && snapshot.presetId ? restoredTool.presets.find((item) => item.id === snapshot.presetId) || null : null;
         const parameters = snapshot.parameters;
+        if (videoSource) {
+            setVideoTargetSeconds(videoSource.targetSeconds);
+            setSkillOverride(videoSource.skillRefs || []);
+        }
         if (kind === "image") {
             const restoredRatio = typeof parameters.size === "string" ? parameters.size : ratio;
             const restoredQuality = typeof parameters.quality === "string" ? parameters.quality : quality;
@@ -1668,24 +1805,34 @@ export function WorkbenchPage({
             setSeconds(restoredSeconds);
             setRatio(restoredRatio);
             setVideoQuality(restoredQuality);
-            rememberVideoSettings({ seconds: restoredSeconds, ratio: restoredRatio, videoQuality: restoredQuality });
+            if (!videoCreation) rememberVideoSettings({ seconds: restoredSeconds, ratio: restoredRatio, videoQuality: restoredQuality });
             if (typeof parameters.generateAudio === "boolean") updateConfig("videoGenerateAudio", String(parameters.generateAudio));
             if (typeof parameters.watermark === "boolean") updateConfig("videoWatermark", String(parameters.watermark));
         }
         const total = Math.max(1, batch.counts.total || batch.tasks.length);
         changeCount(Math.min(batchLimit, total));
-        const restoredModel = first.model ? models.find((item) => item === first.model || modelOptionName(item) === first.model) : undefined;
+        const sourceModel = videoSource?.modelSelection;
+        const restoredModel = sourceModel
+            ? models.find((item) =>
+                  sourceModel.logicalModelId ? logicalModelIDForConfig({ ...config, model: item }) === sourceModel.logicalModelId : resolveModelChannel(config, item).id === sourceModel.channelId && modelOptionName(item) === sourceModel.model,
+              )
+            : first.model
+              ? models.find((item) => item === first.model || modelOptionName(item) === first.model)
+              : undefined;
         if (restoredModel) {
-            if (precision) setPrecisionModel(restoredModel);
+            if (precision || videoCreation) setPrecisionModel(restoredModel);
             else {
                 updateConfig(kind === "image" ? "imageModel" : "videoModel", restoredModel);
                 updateConfig("model", restoredModel);
             }
+        } else if (sourceModel) {
+            setPrecisionModel(sourceModel.logicalModelId || encodeChannelModel(sourceModel.channelId || "", sourceModel.model));
+            message.warning("原视频模型当前不可用，请重新选择模型；其他参数已恢复。");
         }
         setTool(restoredTool);
         setPreset(restoredPreset);
         setPresetPending(null);
-        setPrompt(detail.prompt || first.prompt || "");
+        setPrompt(videoSource?.prompt || detail?.prompt || first.prompt || "");
         setUploadSlotKey(undefined);
         referencesRef.current.forEach(revokeReferencePreview);
         const restoredReferences = await Promise.all(
@@ -1827,7 +1974,7 @@ export function WorkbenchPage({
         },
         download: (output, batch) => void downloadOutputs([{ output, ordinal: batch.outputs.findIndex((item) => item.key === output.key) + 1 || 1 }], batch.toolName || ""),
         useAsReference: kind === "image" ? (output) => void useAsReference(output) : undefined,
-        makeVideo: kind === "image" && features.videoWorkbenchEnabled ? makeVideo : undefined,
+        makeVideo: canMakeVideo ? makeVideo : undefined,
         cancelTask: (task) => void cancelTask(task),
         retryTask: (task) => void retryTask(task),
         reuse: (batch) => void restoreBatch(batch),
@@ -1886,7 +2033,7 @@ export function WorkbenchPage({
             openOutput: (...args) => handlersRef.current!.openOutput(...args),
             download: (...args) => handlersRef.current!.download(...args),
             useAsReference: kind === "image" ? (...args) => handlersRef.current!.useAsReference?.(...args) : undefined,
-            makeVideo: kind === "image" && features.videoWorkbenchEnabled ? (...args) => handlersRef.current!.makeVideo?.(...args) : undefined,
+            makeVideo: canMakeVideo ? (...args) => handlersRef.current!.makeVideo?.(...args) : undefined,
             cancelTask: (...args) => handlersRef.current!.cancelTask(...args),
             retryTask: (...args) => handlersRef.current!.retryTask(...args),
             reuse: (...args) => handlersRef.current!.reuse(...args),
@@ -1899,7 +2046,7 @@ export function WorkbenchPage({
             visible: (...args) => handlersRef.current!.visible(...args),
             measure: (...args) => handlersRef.current!.measure(...args),
         }),
-        [features.videoWorkbenchEnabled, kind],
+        [canMakeVideo, kind],
     );
 
     const viewerBatch = viewer ? galleryBatches.find((batch) => batch.key === viewer.batchKey) || null : null;
@@ -1910,24 +2057,32 @@ export function WorkbenchPage({
     const unit = kind === "image" ? "张" : "条";
     const estimateLabel = !creditsEnabled
         ? ""
-        : estimate.credits !== null
-          ? `${estimate.estimated || estimate.tone !== "quote" ? "预估" : "预计"} ${estimate.credits.toLocaleString("zh-CN", { maximumFractionDigits: 6 })} 积分`
-          : estimate.tone === "loading"
-            ? "正在计算积分"
-            : estimate.tone === "usage"
-              ? "按实际用量结算"
-              : "报价暂不可用";
-    const countHint = precision
-        ? "每张独立优化提示词与构图，逐张生成"
-        : kind === "image"
-          ? plan.length > 1
-              ? `模型单次最多 ${maxOutputsPerTask} 张，将拆成 ${plan.length} 个任务并行生成`
-              : requestedCount > 1
-                ? `一个任务一次出 ${requestedCount} 张`
-                : `最多 ${batchLimit} 张`
-          : requestedCount > 1
-            ? `并行提交 ${requestedCount} 个任务，每条独立生成`
-            : `最多 ${batchLimit} 条`;
+        : videoCreation
+          ? videoWorkflow.quote
+              ? `预估 ${((videoWorkflow.quote.totalMicrocredits * requestedCount) / 1_000_000).toLocaleString("zh-CN", { maximumFractionDigits: 3 })} 积分`
+              : videoWorkflow.quoteLoading
+                ? "正在计算积分"
+                : "报价暂不可用"
+          : estimate.credits !== null
+            ? `${estimate.estimated || estimate.tone !== "quote" ? "预估" : "预计"} ${estimate.credits.toLocaleString("zh-CN", { maximumFractionDigits: 6 })} 积分`
+            : estimate.tone === "loading"
+              ? "正在计算积分"
+              : estimate.tone === "usage"
+                ? "按实际用量结算"
+                : "报价暂不可用";
+    const countHint = videoCreation
+        ? "每条独立策划；长视频逐段续接后合成"
+        : precision
+          ? "每张独立优化提示词与构图，逐张生成"
+          : kind === "image"
+            ? plan.length > 1
+                ? `模型单次最多 ${maxOutputsPerTask} 张，将拆成 ${plan.length} 个任务并行生成`
+                : requestedCount > 1
+                  ? `一个任务一次出 ${requestedCount} 张`
+                  : `最多 ${batchLimit} 张`
+            : requestedCount > 1
+              ? `并行提交 ${requestedCount} 个任务，每条独立生成`
+              : `最多 ${batchLimit} 条`;
     const limitHint = requestedCount >= batchLimit && batchLimit < (kind === "image" ? 12 : 8) ? `账号同时最多 ${activeTaskLimit} 个任务` : "";
     const durationOptions = videoProfile
         ? (videoProfile.duration.selection === "enum"
@@ -1956,7 +2111,20 @@ export function WorkbenchPage({
             </>
         ) : videoProfile ? (
             <>
-                {videoProfile.durationSupported !== false && durationOptions.length ? (
+                {videoCreation ? (
+                    <div className="wb-video-duration">
+                        <label htmlFor="ecommerce-video-duration">
+                            成片时长 <span>最长 60 秒</span>
+                        </label>
+                        <InputNumber id="ecommerce-video-duration" min={1} max={60} precision={0} value={videoTargetSeconds} suffix="秒" onChange={(value) => value !== null && setVideoTargetSeconds(value)} />
+                        <p role="status">
+                            {videoTargetSeconds > maxVideoSegmentSeconds && !videoProfile.operations.includes("image_to_video")
+                                ? "当前模型不支持首帧续接，请缩短时长或更换模型"
+                                : videoWorkflow.quoteError ||
+                                  (videoTargetSeconds > maxVideoSegmentSeconds ? `超出单次上限，将分 ${videoWorkflow.quote?.segmentCount || Math.ceil(videoTargetSeconds / maxVideoSegmentSeconds)} 段续接并合成` : "按工具与 Skills 优化镜头提示词")}
+                        </p>
+                    </div>
+                ) : videoProfile.durationSupported !== false && durationOptions.length ? (
                     <ChoiceChips
                         label="时长"
                         value={seconds}
@@ -2055,11 +2223,11 @@ export function WorkbenchPage({
                         </>
                     )}
                     <div className="wb-composer-scroll">
-                        {precision && (precisionJob || precisionStatus) ? (
+                        {(precision || videoCreation) && (precisionJob || precisionStatus) ? (
                             <div className="wb-precision-status" role="status">
-                                <strong>{busy ? "正在创作" : "工具创作进度"}</strong>
+                                <strong>{videoCreation ? "草稿恢复提示" : busy ? "正在创作" : "工具创作进度"}</strong>
                                 <p>{precisionStatus || `“${precisionJob?.toolName}”还有未完成的处理，可从原进度继续。`}</p>
-                                {precisionJob && !busy ? (
+                                {precision && precisionJob && !busy ? (
                                     <div>
                                         <Button size="small" onClick={() => void resumePrecision()}>
                                             继续处理
@@ -2087,7 +2255,7 @@ export function WorkbenchPage({
                                 ) : null}
                             </div>
                         ) : null}
-                        <fieldset disabled={busy || (Boolean(precision) && precisionRestoring)} className="wb-composer-fields">
+                        <fieldset disabled={busy || (Boolean(precision) && precisionRestoring) || (Boolean(videoCreation) && !precisionDraftReady)} className="wb-composer-fields">
                             <SceneSection
                                 kind={kind}
                                 tool={tool}
@@ -2097,7 +2265,7 @@ export function WorkbenchPage({
                                 onOpenLibrary={() => setLibraryOpen(true)}
                                 onChoose={chooseTool}
                                 onRetry={() => loadDirectory()}
-                                precision={Boolean(precision)}
+                                precision={Boolean(precision || videoCreation)}
                             />
                             <ReferenceSection
                                 kind={kind}
@@ -2143,7 +2311,7 @@ export function WorkbenchPage({
                                     />
                                 }
                             />
-                            {precision ? (
+                            {precision || videoCreation ? (
                                 <ComposerSection title="Skills" hint="按当前工具与预设自动配置">
                                     <SkillSourceField label="" value={selectedSkills} defaults={defaultSkills} onChange={setSkillOverride} disabled={busy} onAvailabilityChange={setSkillsReady} />
                                 </ComposerSection>
@@ -2160,8 +2328,9 @@ export function WorkbenchPage({
                                         className="creation-model-picker wb-model-picker"
                                         showSelectedPrice={false}
                                         showOptionPrices
+                                        modelDisabledReason={videoCreation ? (value) => (resolveModelChannel(config, value).scope === "system" ? "" : "连续创作需要使用系统视频模型") : undefined}
                                         onChange={(value) => {
-                                            if (precision) setPrecisionModel(value);
+                                            if (precision || videoCreation) setPrecisionModel(value);
                                             else {
                                                 updateConfig(kind === "image" ? "imageModel" : "videoModel", value);
                                                 updateConfig("model", value);
@@ -2217,7 +2386,7 @@ export function WorkbenchPage({
                         count={requestedCount}
                         taskCount={plan.length}
                         estimate={estimateLabel}
-                        estimateDetail={precision ? "分析费用按实际用量结算" : undefined}
+                        estimateDetail={precision || videoCreation ? "分析费用按实际用量结算" : undefined}
                         busy={busy}
                         disabledReason={disabledReason || (precisionJob ? "请先处理上次创作" : undefined)}
                         onSubmit={() => void submit()}
@@ -2232,10 +2401,32 @@ export function WorkbenchPage({
                     busyTaskIds={busyTaskIds}
                     actions={galleryActions}
                     quickTools={quickTools}
-                    historyCapped={!precision && tasks.length >= 100}
-                    hasMore={Boolean(precision) && tasksHasMore}
-                    loadingMore={tasksLoadingMore}
-                    onLoadMore={precision ? () => void loadMoreTasks() : undefined}
+                    historyCapped={!precision && !videoCreation && tasks.length >= 100}
+                    hasMore={videoCreation ? videoWorkflow.hasMore : Boolean(precision) && tasksHasMore}
+                    loadingMore={videoCreation ? videoWorkflow.loadingMore : tasksLoadingMore}
+                    onLoadMore={videoCreation ? () => void videoWorkflow.loadMore() : precision ? () => void loadMoreTasks() : undefined}
+                    progress={
+                        videoCreation ? (
+                            <EcommerceVideoProgress
+                                runs={videoWorkflow.runs.filter(
+                                    (run) =>
+                                        (filter === "all" || (filter === "active" && (run.status === "queued" || run.status === "running")) || (filter === "failed" && (run.status === "failed" || run.status === "stopped"))) &&
+                                        (!query.trim() || `${run.prompt} ${run.toolName || ""}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())),
+                                )}
+                                error={videoWorkflow.error}
+                                actionId={busy ? "submission" : videoWorkflow.actionId}
+                                pendingSubmission={Boolean(videoWorkflow.pendingSubmission)}
+                                revisedEstimate={
+                                    videoWorkflow.pendingQuote ? `配置或报价已变化：每条预估 ${(videoWorkflow.pendingQuote.totalMicrocredits / 1_000_000).toLocaleString("zh-CN", { maximumFractionDigits: 3 })} 积分。确认后继续剩余作品。` : undefined
+                                }
+                                onResume={() => void videoWorkflow.resume()}
+                                onAction={(run, action) => void videoWorkflow.control(run, action)}
+                                onRefresh={() => void videoWorkflow.reload()}
+                            />
+                        ) : undefined
+                    }
+                    pendingCount={videoCreation ? videoWorkflow.runs.filter((run) => run.status === "running" || run.status === "queued").length : 0}
+                    hasPending={Boolean(videoCreation && (videoWorkflow.pendingSubmission || videoWorkflow.runs.some((run) => run.status !== "completed")))}
                     onExport={precision ? () => void exportProjectWorks() : undefined}
                     exportCount={galleryCount}
                     exportCountUnknown={Boolean(precision) && tasksHasMore}
@@ -2304,7 +2495,7 @@ export function WorkbenchPage({
                 onClose={() => setViewer(null)}
                 onDownload={(output) => viewerBatch && galleryActions.download(output, viewerBatch)}
                 onUseAsReference={kind === "image" ? (output) => void useAsReference(output) : undefined}
-                onMakeVideo={kind === "image" && features.videoWorkbenchEnabled ? makeVideo : undefined}
+                onMakeVideo={canMakeVideo ? makeVideo : undefined}
                 onReuse={(task) => viewerBatch && void restoreBatch(viewerBatch, task)}
                 onCopyPrompt={(text) => void copyText(text)}
             />

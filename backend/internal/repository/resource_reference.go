@@ -292,6 +292,13 @@ func (r *Repository) ResourceReferenceSnapshotExcludingAssets(userID string, exc
 	for _, project := range ecommerceProjects {
 		snapshot.Documents = append(snapshot.Documents, ResourceReferenceDocument{Kind: "电商项目", ID: project.ID, Title: project.Name, PrimaryJSON: project.DraftJSON, SecondaryJSON: project.PlanJSON})
 	}
+	var ecommerceVideos []model.EcommerceVideoRun
+	if err := r.db.Select("id", "request_json", "plan_json").Where("user_id = ?", userID).Find(&ecommerceVideos).Error; err != nil {
+		return snapshot, err
+	}
+	for _, video := range ecommerceVideos {
+		snapshot.Documents = append(snapshot.Documents, ResourceReferenceDocument{Kind: "商品视频", ID: video.ID, Title: "商品视频素材与续接帧", PrimaryJSON: video.RequestJSON, SecondaryJSON: video.PlanJSON})
+	}
 	var styles []model.StyleProfile
 	if err := r.db.Where("user_id = ?", userID).Find(&styles).Error; err != nil {
 		return snapshot, err

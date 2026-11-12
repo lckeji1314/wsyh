@@ -75,6 +75,9 @@ func (r *Repository) DeleteEcommerceProjects(userID string, ids []string, all bo
 	var deleted int64
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		query := tx.Model(&model.EcommerceProject{}).Where("user_id = ?", userID)
+		if tx.Dialector.Name() == "postgres" {
+			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
 		if !all {
 			query = query.Where("id IN ?", ids)
 		}
@@ -85,6 +88,13 @@ func (r *Repository) DeleteEcommerceProjects(userID string, ids []string, all bo
 		if int64(len(matchedIDs)) != expectedTotal {
 			return ErrEcommerceProjectSelectionChanged
 		}
+		var activeVideos int64
+		if err := tx.Model(&model.EcommerceVideoRun{}).Where("user_id = ? AND project_id IN ? AND status IN ?", userID, matchedIDs, []string{"queued", "running"}).Count(&activeVideos).Error; err != nil {
+			return err
+		}
+		if activeVideos > 0 {
+			return kernel.BadAuthRequest("项目仍在生成商品视频，请先停止生成")
+		}
 		result := tx.Where("user_id = ? AND id IN ?", userID, matchedIDs).Delete(&model.EcommerceProject{})
 		if result.Error != nil {
 			return result.Error
@@ -92,9 +102,12 @@ func (r *Repository) DeleteEcommerceProjects(userID string, ids []string, all bo
 		if result.RowsAffected != expectedTotal {
 			return ErrEcommerceProjectSelectionChanged
 		}
-		// Rounds belong to the deleted projects only; tasks and resources keep
+		// Rounds and video runs belong to the deleted projects; tasks and resources keep
 		// their own lifecycle and are never touched here.
 		if err := tx.Where("user_id = ? AND project_id IN ?", userID, matchedIDs).Delete(&model.EcommerceRound{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ? AND project_id IN ?", userID, matchedIDs).Delete(&model.EcommerceVideoRun{}).Error; err != nil {
 			return err
 		}
 		deleted = result.RowsAffected
@@ -500,6 +513,8 @@ func (r *Repository) EcommerceRoundStats(userID, projectID string) (int64, int64
 type EcommerceProjectSummary struct {
 	RoundCount        int64
 	ImageStatuses     map[model.TaskStatus]int64
+	VideoStatuses     map[model.TaskStatus]int64
+	VideoCoverTaskIDs []string
 	CoverTaskIDs      []string
 	RoundCoverTaskIDs []string
 }
@@ -510,7 +525,7 @@ func (r *Repository) EcommerceProjectSummaries(userID string, projectIDs, taskID
 	summaries := make(map[string]*EcommerceProjectSummary, len(projectIDs))
 	tasks := make(map[string]model.Task, len(taskIDs))
 	for _, id := range projectIDs {
-		summaries[id] = &EcommerceProjectSummary{ImageStatuses: make(map[model.TaskStatus]int64)}
+		summaries[id] = &EcommerceProjectSummary{ImageStatuses: make(map[model.TaskStatus]int64), VideoStatuses: make(map[model.TaskStatus]int64)}
 	}
 	if len(projectIDs) == 0 {
 		return summaries, tasks, nil
@@ -539,6 +554,34 @@ func (r *Repository) EcommerceProjectSummaries(userID string, projectIDs, taskID
 	}
 	for _, row := range statuses {
 		summaries[row.ProjectID].ImageStatuses[row.Status] = row.Count
+	}
+	var videoStatuses []struct {
+		ProjectID string
+		Status    string
+		Count     int64
+	}
+	videoQuery := r.db.Model(&model.EcommerceVideoRun{}).Where("user_id = ? AND project_id IN ?", userID, projectIDs)
+	if err := videoQuery.Session(&gorm.Session{}).Select("project_id, status, COUNT(*) AS count").Group("project_id, status").Scan(&videoStatuses).Error; err != nil {
+		return nil, nil, err
+	}
+	for _, row := range videoStatuses {
+		status := model.TaskStatus(row.Status)
+		switch row.Status {
+		case "completed":
+			status = model.TaskStatusSucceeded
+		case "stopped":
+			status = model.TaskStatusCancelled
+		}
+		summaries[row.ProjectID].VideoStatuses[status] += row.Count
+	}
+	var videoCovers []struct{ ProjectID, RenderTaskID string }
+	rankedVideos := videoQuery.Session(&gorm.Session{}).Where("status = ? AND render_task_id <> ''", "completed").
+		Select("project_id, render_task_id, ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY created_at DESC, id DESC) AS cover_rank")
+	if err := r.db.Table("(?) AS ranked_videos", rankedVideos).Select("project_id", "render_task_id").Where("cover_rank <= 4").Order("project_id, cover_rank").Scan(&videoCovers).Error; err != nil {
+		return nil, nil, err
+	}
+	for _, cover := range videoCovers {
+		summaries[cover.ProjectID].VideoCoverTaskIDs = append(summaries[cover.ProjectID].VideoCoverTaskIDs, cover.RenderTaskID)
 	}
 	var covers []model.Task
 	rankedTasks := query.Session(&gorm.Session{}).Where("status = ?", model.TaskStatusSucceeded).

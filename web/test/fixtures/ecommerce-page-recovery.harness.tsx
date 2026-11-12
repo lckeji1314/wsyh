@@ -1191,11 +1191,16 @@ describe("真实电商页面生命周期", () => {
         expect(sessions.peekEcommerceWorkspace(scope)?.draft).toMatchObject({ platform: "amazon", language: "ru", count: 4 });
         expect(paidSubmissions).toHaveLength(0);
     });
-    test("创作场景区分视频灰度项，主副图和张数步进更新真实草稿", async () => {
+    test("商品视频使用独立开关，普通视频关闭时仍能从电商页进入", async () => {
+        useUserStore.setState({ features: { ...useUserStore.getState().features, ecommerceVideoEnabled: true, videoWorkbenchEnabled: false } });
+        spyOn(workbenchApi, "listWorkbenchTools").mockResolvedValue({ tools: [] });
+        spyOn(workbenchApi, "listWorkbenchTasks").mockResolvedValue([]);
         await sessions.writeEcommerceWorkspace(scope, { sessionId: crypto.randomUUID(), draft, plan: null, project: null, creationMode: "ai", autoGenerate: false });
         await render();
-        // 未开放商品视频时不放永远点不了的按钮。
-        expect(host.querySelector(".ecs-kind-switch")?.textContent).not.toContain("商品视频");
+        expect(host.querySelector(".ecs-kind-switch")?.textContent).toContain("商品视频");
+        await press("商品视频");
+        expect(host.querySelector('[aria-label="视频创作面板"]')).not.toBeNull();
+        await press("商品图片");
         const mainSecondary = Array.from(host.querySelectorAll<HTMLButtonElement>(".ecs-scene")).find((button) => button.textContent?.includes("主副图"))!;
         await act(async () => {
             mainSecondary.click();

@@ -461,6 +461,7 @@ func migrations() []tableMigration {
 		migrateTable[model.Project]("projects"),
 		migrateTable[model.StyleProfile]("style_profiles"),
 		migrateTable[model.EcommerceProject]("ecommerce_projects"),
+		migrateTable[model.EcommerceVideoRun]("ecommerce_video_runs"),
 		migrateTable[model.EcommerceRound]("ecommerce_rounds"),
 		migrateTable[model.UserEcommerceSkill]("user_ecommerce_skills"),
 		migrateTable[model.EcommerceKnowledgeSource]("ecommerce_knowledge_sources"),

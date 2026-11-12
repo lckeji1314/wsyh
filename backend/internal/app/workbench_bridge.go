@@ -70,17 +70,30 @@ func (s *Service) EnsureBuiltinWorkbenchCatalog() error {
 	return s.workbenchDomain().EnsureBuiltinCatalog()
 }
 
-func (s *Service) PublicWorkbenchTools(kind string) ([]WorkbenchToolView, error) {
-	if kind == workbench.KindImage {
-		if err := s.RequireFeature(FeatureImageWorkbench); err != nil {
-			return nil, err
-		}
-	} else if kind == workbench.KindVideo {
-		if err := s.RequireFeature(FeatureVideoWorkbench); err != nil {
-			return nil, err
-		}
-	} else {
+func (s *Service) PublicWorkbenchTools(kind, surface string) ([]WorkbenchToolView, error) {
+	if kind != workbench.KindImage && kind != workbench.KindVideo {
 		return nil, BadAuthRequest("工作台类型无效")
+	}
+	switch strings.TrimSpace(surface) {
+	case "":
+		if kind == workbench.KindImage {
+			if err := s.RequireFeature(FeatureImageWorkbench); err != nil {
+				return nil, err
+			}
+		} else if err := s.RequireFeature(FeatureVideoWorkbench); err != nil {
+			return nil, err
+		}
+	case "ecommerce":
+		if err := s.RequireFeature(FeatureEcommerce); err != nil {
+			return nil, err
+		}
+		if kind == workbench.KindVideo {
+			if err := s.RequireFeature(FeatureEcommerceVideo); err != nil {
+				return nil, err
+			}
+		}
+	default:
+		return nil, BadAuthRequest("工作台来源无效")
 	}
 	return s.workbenchDomain().PublicTools(kind)
 }

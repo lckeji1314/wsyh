@@ -445,7 +445,11 @@ Schema 45 新增 `upload_reservations`：`id`、`user_id`、`size`、`day`、`ex
 
 `auth_sessions.reauthenticated_at` 记录当前会话的 Linux.do 重新核验时间，有效 5 分钟；`o_auth_states.reauth_user_id/reauth_session_id` 绑定发起重新核验的账号及会话。重新核验只允许原绑定的第三方身份，不创建账号或新登录会话。`auth_verifications.session_id/credential_hash` 将 `profile_email` 用途的验证码绑定到当前用户、当前会话和密码状态。密码、邮箱修改及旧会话撤销在同一事务提交；登录会话签发同时检查账号凭据，阻止并发旧密码登录在撤销之后再创建会话。升级执行 `migrate-schema up` / `verify`，禁止手工修改既有迁移记录。
 
-当前结构版本为 102。版本 102 新增工作台工具与预设的技能来源绑定及电商技能个人安装关系；版本 101 新增用户自建灵感表；版本 100 新增 MCP 市场模板、个人与平台连接及外部工具执行回执三张表；版本 99 新增匿名网站访问事件表。迁移详情见本页对应节。
+当前结构版本为 103。版本 103 新增商品视频连续生成记录；版本 102 新增工作台工具与预设的技能来源绑定及电商技能个人安装关系；版本 101 新增用户自建灵感表；版本 100 新增 MCP 市场模板、个人与平台连接及外部工具执行回执三张表；版本 99 新增匿名网站访问事件表。迁移详情见本页对应节。
+
+版本 103 的迁移 `ecommerce_video_runs` 新增同名表，保存商品视频的依赖执行链。字段包括 `id/user_id/project_id`、用户范围唯一的 `idempotency_key`、`request_hash`、`status/stage/current_segment/segment_count/target_seconds`、`request_json/plan_json`、`planner_task_id/current_task_id/render_task_id`、`error/version/lease_owner/lease_expires_at` 和创建更新时间。请求与方案 JSON 保存输入快照、合法分段时长、独立提示词及片段/尾帧资源引用，不保存模型密钥。`version` 与租约用于并发抢占和恢复；模型子任务与流程回执在同一事务绑定，继续使用既有任务队列、计费与结果保存，不新增视频子任务表。
+
+商品视频状态为 `queued/running/completed/failed/stopped`，阶段为 `planning/generating/extracting/rendering/completed`。成功的视频和尾帧资源在重试时复用，最终成片由 `render_task_id` 指向现有时间线渲染任务。请求和方案中的资源引用进入删除保护；活动流程所属项目不能直接删除。电商草稿的 `creationKind/video` 和后台阶段设置的 `video` 均扩展现有 JSON，无需新增列。升级前备份数据库，执行 Schema 103 迁移后再启动新后端。
 
 版本 102 的迁移 `workbench_skill_sources` 为 `workbench_tools`、`workbench_presets` 各新增 `skill_refs_json`（text），图片和视频工具共用。每个引用保存 `source`（`ecommerce/library`）、`skillId`、可选展示名 `skillName`、包内 `path`、可选原文片段 `excerpt` 和必填 `fileSha256`；空片段表示全文。迁移保留既有工具和预设，原来没有绑定的记录按空数组读取，不修改其提示词和能力配置。
 

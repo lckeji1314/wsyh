@@ -6,7 +6,7 @@
 
 日常修改在各自聊天中完成专项验证、添加 `.changes/` 更新记录并提交上传，普通推送不会构建镜像或发布版本。多个聊天共用一个工作区时依次提交，且只提交自己的改动；并行开发优先使用独立工作区。记录格式见 [.changes/README.md](../../.changes/README.md)。
 
-需要发版时，在 GitHub 的 Actions 中选择 `Publish private container images` → `Run workflow` → `codex/local-custom`，手动启动 `.github/workflows/publish-private-images.yml`。所选分支的提交在启动时固定，后续推送不混入本轮。工作流生成 `VERSION` 加运行编号的版本，例如 `v1.8.3.4`；普通上传不会消耗发布编号。官方四段版本会生成五段私有版本，不要降低 `VERSION` 或重置运行编号。已发布版本重跑不会覆盖镜像或 Release。原 `publish-images.yml` 的构建任务只在官方仓库执行，不会在私有仓库因推送 main 或版本标签而启动镜像构建。
+需要发版时，在 GitHub 的 Actions 中选择 `Publish private container images` → `Run workflow` → `codex/local-custom`，手动启动 `.github/workflows/publish-private-images.yml`。所选分支的提交在启动时固定，后续推送不混入本轮。默认版本为 `VERSION` 加运行编号，例如 `v1.8.3.4`；需要固定版本时可在 `release_version` 输入 `v1.8.6`，工作流会校验它高于已有正式 Release 且未被占用。普通上传不会消耗发布编号。不要降低 `VERSION` 或重置运行编号。已发布版本重跑不会覆盖镜像或 Release。原 `publish-images.yml` 的构建任务只在官方仓库执行，不会在私有仓库因推送 main 或版本标签而启动镜像构建。
 
 发布前使用 `scripts/collect-release-notes.mjs` 查找上一个已发布正式版本，要求其标签是目标提交的祖先，只收集两者之间新增的记录；首次没有 Release 时收集全部记录。记录分类汇总、去重后作为本轮固定的 Release 正文，前端格式检查也以同一个基准检查累计改动。无新增记录、修改已发布记录、无权限读取 Release 或更新记录不符合格式时停止发布。更新日志只展示功能和使用变化；镜像摘要、提交和平台信息保留在机器可读附件中，不进入更新日志。
 
