@@ -148,16 +148,28 @@ function mergeTaskUpdate(previous: GenerationTask | undefined, next: GenerationT
     return previous ? { ...previous, ...next, clientContext: next.clientContext || previous.clientContext } : next;
 }
 
-export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
+export function WorkbenchPage({ kind, embedded }: { kind: WorkbenchKind; embedded?: { active: boolean; onShowImages: () => void; reference?: { requestId: string; resourceId: string } } }) {
     const { message, modal } = App.useApp();
     const navigate = useNavigate();
+    const active = embedded?.active ?? true;
+    const activeRef = useRef(active);
+    activeRef.current = active;
     const config = useEffectiveConfig();
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
     const features = useUserStore((state) => state.features);
     const creditsEnabled = features.creditsEnabled;
     const activeTaskLimit = useUserStore((state) => state.runtimeLimits.activeTaskLimit);
-    const [searchParams, setSearchParams] = useSearchParams();
+    const [routeSearchParams, setRouteSearchParams] = useSearchParams();
+    const [localSearchParams, setLocalSearchParams] = useState(() => new URLSearchParams());
+    const searchParams = embedded ? localSearchParams : routeSearchParams;
+    const setSearchParams = (params: URLSearchParams, options?: { replace?: boolean }) => (embedded ? setLocalSearchParams(params) : setRouteSearchParams(params, options));
+    const consumedEmbeddedHandoff = useRef("");
+    const handoffRevision = useRef(0);
+    const cancelEmbeddedHandoff = () => {
+        consumedEmbeddedHandoff.current = embedded?.reference?.requestId || "";
+        handoffRevision.current += 1;
+    };
 
     const [tools, setTools] = useState<WorkbenchTool[]>([]);
     const [directoryLoading, setDirectoryLoading] = useState(true);
@@ -174,7 +186,14 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         referencesRef.current = next;
         setReferencesState(next);
     }, []);
-    useEffect(() => () => referencesRef.current.forEach(revokeReferencePreview), []);
+    useEffect(
+        () => () => {
+            handoffRevision.current += 1;
+            consumedEmbeddedHandoff.current = "";
+            referencesRef.current.forEach(revokeReferencePreview);
+        },
+        [],
+    );
     const fileRef = useRef<HTMLInputElement>(null);
     const [uploadSlotKey, setUploadSlotKey] = useState<string | undefined>();
     const [assetPicker, setAssetPicker] = useState<{ slotKey?: string } | null>(null);
@@ -210,10 +229,21 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     const [busy, setBusy] = useState(false);
     const [busyTaskIds, setBusyTaskIds] = useState<ReadonlySet<string>>(() => new Set());
     const [viewer, setViewer] = useState<{ batchKey: string; outputKey: string } | null>(null);
+    const batchConfirm = useRef<ReturnType<typeof modal.confirm> | null>(null);
     const [filter, setFilter] = useState<GalleryFilter>("all");
     const [query, setQuery] = useState("");
     const [mobileTab, setMobileTab] = useState<"compose" | "gallery">("compose");
     const [estimateState, setEstimateState] = useState<{ key?: string; credits: number | null; estimated: boolean; tone: "quote" | "local" | "usage" | "loading" | "unavailable" }>({ credits: null, estimated: false, tone: "unavailable" });
+
+    useEffect(() => {
+        if (active) return;
+        setViewer(null);
+        setLibraryOpen(false);
+        setAssetPicker(null);
+        setPresetPending(null);
+        batchConfirm.current?.destroy();
+        detailQueueRef.current = [];
+    }, [active]);
 
     const capability = kind;
     const configuredModel = kind === "image" ? config.imageModel || config.model : config.videoModel || config.model;
@@ -275,10 +305,11 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         [kind],
     );
     useEffect(() => {
+        if (!active) return;
         const controller = new AbortController();
         loadDirectory(controller.signal);
         return () => controller.abort();
-    }, [loadDirectory]);
+    }, [active, loadDirectory]);
 
     // ---------- 设置恢复：保留兼容值，按所选模型自动适配 ----------
     useEffect(() => {
@@ -376,6 +407,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     const estimate = estimateState.key === estimateKey ? estimateState : { credits: null, estimated: false, tone: "loading" as const };
 
     useEffect(() => {
+        if (!active) return;
         const setEstimate = (value: Omit<typeof estimateState, "key">) => setEstimateState({ ...value, key: estimateKey });
         if (!creditsEnabled || !selectedModel || mediaSettingIssues(composerConfig, kind, selectedModel).length) {
             setEstimate({ credits: null, estimated: false, tone: "unavailable" });
@@ -415,7 +447,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                 setEstimate({ credits: localTotal, estimated: false, tone: localTotal === null ? "unavailable" : "local" });
             });
         return () => controller.abort();
-    }, [capability, composerConfig, config, creditsEnabled, kind, plan, quoteRequirementsFor, seconds, selectedModel, estimateKey]);
+    }, [active, capability, composerConfig, config, creditsEnabled, kind, plan, quoteRequirementsFor, seconds, selectedModel, estimateKey]);
 
     // ---------- 任务列表轮询 ----------
     const loadFailedRef = useRef(false);
@@ -426,7 +458,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
             setTasks(result);
             return result;
         } catch (error) {
-            if (!loadFailedRef.current) message.error(errorMessage(error, "作品列表加载失败"));
+            if (!loadFailedRef.current && activeRef.current) message.error(errorMessage(error, "作品列表加载失败"));
             loadFailedRef.current = true;
             return null;
         } finally {
@@ -439,6 +471,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     hasActiveWorkRef.current = hasActiveWork;
     const pollKickRef = useRef<() => void>(() => undefined);
     useEffect(() => {
+        if (!active) return;
         let stopped = false;
         let timer = 0;
         const schedule = (delay: number) => {
@@ -462,14 +495,14 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
             window.clearTimeout(timer);
             document.removeEventListener("visibilitychange", onVisible);
         };
-    }, [loadTasks]);
+    }, [active, loadTasks]);
     useEffect(() => {
         if (hasActiveWork) pollKickRef.current();
     }, [hasActiveWork]);
 
     // ---------- 任务详情：列表只有首张预览，可见批次再按需取详情 ----------
     const pumpDetails = useCallback(() => {
-        while (detailActiveRef.current < DETAIL_CONCURRENCY && detailQueueRef.current.length) {
+        while (activeRef.current && detailActiveRef.current < DETAIL_CONCURRENCY && detailQueueRef.current.length) {
             const { id, version } = detailQueueRef.current.shift()!;
             detailActiveRef.current += 1;
             detailInflightRef.current.add(id);
@@ -519,6 +552,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     const groups = useMemo(() => groupWorkbenchTasks([...tasks, ...receiptTasks]), [receiptTasks, tasks]);
 
     useEffect(() => {
+        if (!active) return;
         const wanted: Array<{ id: string; version: string }> = [];
         for (const group of groups) {
             if (!visibleBatchKeys.has(group.key)) continue;
@@ -532,7 +566,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
             });
         }
         if (wanted.length) requestDetails(wanted);
-    }, [details, groups, kind, requestDetails, visibleBatchKeys]);
+    }, [active, details, groups, kind, requestDetails, visibleBatchKeys]);
 
     const taskModelLabel = useCallback(
         (task?: GenerationTask) => {
@@ -699,6 +733,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     };
 
     const chooseTool = (next: WorkbenchTool | null) => {
+        cancelEmbeddedHandoff();
         reassignReferences(next);
         setUploadSlotKey(undefined);
         setTool(next);
@@ -713,6 +748,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     };
 
     useEffect(() => {
+        if (!active) return;
         const toolId = searchParams.get("tool");
         if (!toolId || !tools.length) return;
         const next = tools.find((item) => item.id === toolId);
@@ -723,7 +759,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         switchToolPrompt(next, searchParams.get("preset"));
         // 只随地址和目录变化触发；tool 变化不能触发，否则任务恢复在改地址前会被旧地址拉回。
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [searchParams, tools]);
+    }, [active, searchParams, tools]);
 
     const choosePreset = (next: WorkbenchPromptPreset) => {
         if (promptReplaceable()) {
@@ -861,6 +897,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     // “做成视频”从图片页带着资源 ID 过来：放进首帧位置，然后清掉地址参数。
     const handoffRef = useRef(false);
     useEffect(() => {
+        if (embedded) return;
         const resourceId = searchParams.get("ref")?.trim() || "";
         if (!resourceId || kind !== "video" || directoryLoading || handoffRef.current) return;
         if (searchParams.get("tool") && !tool) return;
@@ -874,6 +911,42 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [directoryLoading, kind, searchParams, tool]);
+
+    // 嵌入态不借用电商项目的 URL；新请求、重置或换场景会使旧回包失效。
+    const embeddedHandoffContext = useRef({ reference: embedded?.reference, appendReferences });
+    embeddedHandoffContext.current = { reference: embedded?.reference, appendReferences };
+    useEffect(() => {
+        const reference = embedded?.reference;
+        if (!active || !reference || kind !== "video" || directoryLoading || consumedEmbeddedHandoff.current === reference.requestId) return;
+        if (!/^[A-Za-z0-9_-]{1,80}$/.test(reference.resourceId)) return;
+        consumedEmbeddedHandoff.current = reference.requestId;
+        const revision = handoffRevision.current;
+        const current = () => revision === handoffRevision.current && embeddedHandoffContext.current.reference?.requestId === reference.requestId;
+        void resolveWorkbenchResourceURL(reference.resourceId, "thumbnail")
+            .then((previewUrl) => {
+                if (!current()) return;
+                if (!previewUrl) throw new Error("商品图片已不存在或暂时无法读取，请从作品重新添加");
+                let frame = referencesRef.current.find((item) => item.kind === "image" && item.resourceId === reference.resourceId);
+                const previousFrame = referencesRef.current.find((item) => item.kind === "image" && item.role === "first_frame");
+                if (!frame && previousFrame) {
+                    revokeReferencePreview(previousFrame);
+                    frame = { ...previousFrame, id: createClientUUID(), resourceId: reference.resourceId, name: "商品图", previewUrl, uploading: false, progress: 100, error: undefined };
+                    const replacement = frame;
+                    setReferences((items) => items.map((item) => (item.id === previousFrame.id ? replacement : item)));
+                }
+                frame ||= embeddedHandoffContext.current.appendReferences([{ resourceId: reference.resourceId, kind: "image", name: "商品图", previewUrl }])[0]?.reference;
+                if (!frame) return;
+                const frameId = frame.id;
+                setReferences((items) => withUniqueFrameRole(items, frameId, "first_frame"));
+                setMobileTab("compose");
+                if (activeRef.current) message.success("已放入商品首帧，描述镜头后即可生成视频");
+            })
+            .catch((error) => {
+                if (!current() || !activeRef.current) return;
+                message.error(errorMessage(error, "商品图片加入首帧失败"));
+            });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [active, directoryLoading, embedded?.reference?.requestId, embedded?.reference?.resourceId, kind]);
 
     // ---------- 参数 ----------
     const updateImageSettings = (size: string, nextQuality?: string, nextResolution?: string) => {
@@ -895,6 +968,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     };
 
     const resetComposer = () => {
+        cancelEmbeddedHandoff();
         referencesRef.current.forEach(revokeReferencePreview);
         setReferences([]);
         setUploadSlotKey(undefined);
@@ -1154,6 +1228,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     };
 
     const restoreBatch = async (batch: GalleryBatch, sourceTask?: GenerationTask) => {
+        cancelEmbeddedHandoff();
         const first = sourceTask || batch.tasks[0];
         if (!first) return;
         let detail = details[first.id];
@@ -1300,7 +1375,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         cancelBatch: (batch) => {
             const active = batch.tasks.filter(isActiveWorkbenchTask);
             if (!active.length) return;
-            modal.confirm({
+            batchConfirm.current = modal.confirm({
                 title: `取消这组 ${active.length} 个未完成的任务？`,
                 content: "已完成的作品会保留；未完成的任务停止生成，费用按任务计费规则处理。",
                 okText: "取消任务",
@@ -1458,8 +1533,10 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
             </>
         ) : null;
 
+    if (!active) return null;
+
     return (
-        <WorkspacePage fluid scroll={false} className="wb-page">
+        <WorkspacePage fluid scroll={false} className={embedded ? "wb-page wb-page--embedded" : "wb-page"}>
             <div className="wb-shell" data-kind={kind} data-mobile-tab={mobileTab}>
                 <div className="wb-mobile-tabs">
                     <SegmentedControl<"compose" | "gallery">
@@ -1476,9 +1553,9 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                 <aside className="wb-composer" aria-label={`${kindLabel}创作面板`} onPasteCapture={handlePaste}>
                     <header className="wb-composer-head">
                         <h1 className="sr-only">{kindLabel}生成</h1>
-                        {bothKinds ? (
+                        {embedded || bothKinds ? (
                             <nav className="wb-kind-switch" aria-label="切换生成类型">
-                                <button type="button" aria-pressed={kind === "image"} className={kind === "image" ? "is-active" : ""} onClick={() => kind !== "image" && navigate("/toolbox/image")}>
+                                <button type="button" aria-pressed={kind === "image"} className={kind === "image" ? "is-active" : ""} onClick={() => (embedded ? embedded.onShowImages() : kind !== "image" && navigate("/toolbox/image"))}>
                                     <ImageIcon />
                                     商品图片
                                 </button>

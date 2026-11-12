@@ -1977,6 +1977,25 @@
 }
 
 /* ---------- 响应式 ---------- */
+@media (min-width: 1024px) {
+    .wb-page--embedded .wb-shell {
+        grid-template-columns: minmax(0, 1fr) minmax(380px, 420px);
+        padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+    }
+    .wb-page--embedded .wb-composer {
+        grid-column: 2;
+        grid-row: 1;
+    }
+    .wb-page--embedded .wb-gallery {
+        grid-column: 1;
+        grid-row: 1;
+    }
+}
+@media (min-width: 1024px) and (max-width: 1180px) {
+    .wb-page--embedded .wb-shell {
+        grid-template-columns: minmax(0, 1fr) minmax(340px, 380px);
+    }
+}
 @media (max-width: 1279px) {
     .wb-shell {
         grid-template-columns: minmax(340px, 360px) minmax(0, 1fr);

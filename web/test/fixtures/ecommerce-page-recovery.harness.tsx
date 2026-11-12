@@ -6,6 +6,8 @@ import type { GenerationTask } from "../../src/services/api/task-center";
 import type { RemoteResource } from "../../src/services/api/resources";
 
 const dom = new Window({ url: "http://localhost:3000/ecommerce" });
+// Use Motion's JavaScript fallback; Happy DOM rejects cancelled native animations.
+Reflect.deleteProperty(dom.Element.prototype, "animate");
 const globals = new Map<string, PropertyDescriptor | undefined>();
 for (const [key, value] of Object.entries({
     window: dom,
@@ -1813,6 +1815,9 @@ describe("真实电商页面生命周期", () => {
     });
 
     test("裸入口恢复进行中的项目；配置刷新和重入均不重复提交付费分析", async () => {
+        useUserStore.setState({ features: { ...useUserStore.getState().features, ecommerceVideoEnabled: true, videoWorkbenchEnabled: true } });
+        spyOn(workbenchApi, "listWorkbenchTools").mockResolvedValue({ tools: [] });
+        spyOn(workbenchApi, "listWorkbenchTasks").mockResolvedValue([]);
         const task = runningTask("existing-planning-task");
         tasks.set(task.id, task);
         const saved = project({ ...draft, planningTaskId: task.id });
@@ -1826,6 +1831,16 @@ describe("真实电商页面生命周期", () => {
         config = { ...config };
         await refresh();
         expect(fetched).toEqual([saved.id]);
+        const productRoute = route;
+        await press("商品视频");
+        expect(route).toBe(productRoute);
+        expect(host.querySelector('[aria-label="视频创作面板"]')).not.toBeNull();
+        expect(productInput()).toBeNull();
+        await press("商品图片");
+        expect(route).toBe(productRoute);
+        expect(productInput()?.value).toBe(draft.productName);
+        expect(planningProgress()).not.toBeNull();
+        expect(paidSubmissions).toHaveLength(0);
         await act(async () => {
             navigate("/other");
         });

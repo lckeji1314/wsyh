@@ -34,6 +34,7 @@ import { getRemoteAsset } from "@/services/api/user-data";
 import { useCommerceAdminModels } from "./admin-models";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { useUserStore } from "@/stores/use-user-store";
+import { WorkbenchPage } from "@/pages/workbench/image-workbench-page";
 import {
     createEcommerceSession,
     peekEcommerceWorkspace,
@@ -160,6 +161,9 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     const ecommerceEnabled = useUserStore((state) => state.features.ecommerceEnabled);
     const ecommerceVideoEnabled = useUserStore((state) => state.features.ecommerceVideoEnabled);
     const videoWorkbenchEnabled = useUserStore((state) => state.features.videoWorkbenchEnabled);
+    const productVideoAvailable = ecommerceVideoEnabled && videoWorkbenchEnabled;
+    const [video, setVideo] = useState<{ active: boolean; reference?: { requestId: string; resourceId: string } } | null>(null);
+    const videoActive = productVideoAvailable && Boolean(video?.active);
     const nickname = useUserStore((state) => state.user?.displayName?.trim() || state.user?.username?.trim() || "创作者");
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
@@ -626,10 +630,10 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     }, [scope, requestedProjectId, requestedFocusId, newWorkspaceId, sourceCanvasId, searchParams.getAll("reference").join("|"), incomingImageModel, restoreVersion]);
 
     useEffect(() => {
-        if (!requestedFocusId || !plan?.images.some((image) => image.id === requestedFocusId) || restoring) return;
+        if (videoActive || !requestedFocusId || !plan?.images.some((image) => image.id === requestedFocusId) || restoring) return;
         const frame = requestAnimationFrame(() => document.querySelector(`[data-ecommerce-image-id="${CSS.escape(requestedFocusId)}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" }));
         return () => cancelAnimationFrame(frame);
-    }, [requestedFocusId, plan, restoring]);
+    }, [videoActive, requestedFocusId, plan, restoring]);
 
     useEffect(() => {
         if (!hydrated.current || restoring || !isCurrent(session)) return;
@@ -2119,9 +2123,16 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
           ? `先在右侧添加${scene?.materials.required || "商品图"}，作品会显示在这里。`
           : commerceFlowNextStep(flowSteps);
     const roundDelivered = Boolean(plan && submitted > 0 && completed === total);
-    // 商品视频交给视频生成页：带上一张已完成的作品做首帧。两个开关都开着才出现入口。
-    const productVideoAvailable = ecommerceVideoEnabled && videoWorkbenchEnabled;
-    const makeProductVideo = (resourceId?: string) => navigate(resourceId ? `/toolbox/video?ref=${encodeURIComponent(resourceId)}` : "/toolbox/video");
+    const makeProductVideo = (resourceId?: string) => {
+        if (!productVideoAvailable) return;
+        stylePickerPendingRef.current = false;
+        setStylePickerOpen(false);
+        setConfirmOpen(false);
+        setFlyPanel(null);
+        setHistoryOpen(false);
+        setCompactHistoryOpen(false);
+        setVideo((current) => ({ ...current, active: true, ...(resourceId ? { reference: { requestId: createClientUUID(), resourceId } } : {}) }));
+    };
     const firstDeliveredResource = exportItems.find((item) => item.resourceId)?.resourceId;
     const stageActive = Boolean(
         restoring ||
@@ -2361,7 +2372,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         </>
     );
 
-    return (
+    const imageView = videoActive ? null : (
         <WorkspacePage fluid scroll={false} className="ecs-page ecommerce-page">
             <div className="ecs-shell" data-mobile-view={mobileView}>
                 <div className="ecs-mobile-tabs">
@@ -2419,10 +2430,9 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                                 <ImageIcon size={15} />
                                 商品图片
                             </button>
-                            {/* 没开放商品视频时不放一个永远点不了的按钮；开放后带着已完成的作品去视频生成。 */}
                             {productVideoAvailable ? (
-                                <AntTooltip title={firstDeliveredResource ? "用本轮第一张作品做首帧，去视频生成制作商品视频" : "去视频生成制作商品视频；出图后可在作品上点「做成视频」"}>
-                                    <button type="button" aria-pressed="false" onClick={() => makeProductVideo(firstDeliveredResource)}>
+                                <AntTooltip title="切换到商品视频；也可从作品中选择图片作为首帧">
+                                    <button type="button" aria-pressed="false" onClick={() => makeProductVideo()}>
                                         <Clapperboard size={15} />
                                         商品视频
                                     </button>
@@ -2793,6 +2803,13 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                 </div>
             </AppModal>
         </WorkspacePage>
+    );
+
+    return (
+        <>
+            {imageView}
+            {video && productVideoAvailable ? <WorkbenchPage kind="video" embedded={{ active: videoActive, reference: video.reference, onShowImages: () => setVideo((current) => current && { ...current, active: false }) }} /> : null}
+        </>
     );
 }
 
