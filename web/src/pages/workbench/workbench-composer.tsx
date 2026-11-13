@@ -81,6 +81,8 @@ export function SceneSection({
     precision?: boolean;
 }) {
     const subtitle = tool ? workbenchToolSubtitle(tool) : kind === "image" ? "不套用场景模板，直接描述想要的商品画面" : "不套用场景模板，直接描述镜头里发生什么";
+    const example = tool?.resultExample;
+    const exampleImages = example?.imageUrls?.filter((url) => url.trim()) || [];
     return (
         <ComposerSection
             title={precision ? "选择工具" : "出品场景"}
@@ -100,6 +102,29 @@ export function SceneSection({
                 </span>
                 <span className="wb-scene-current-switch">更换</span>
             </button>
+            {exampleImages.length ? (
+                <section className="wb-result-example" aria-label="效果示例">
+                    <div className="wb-result-example-head">
+                        <h4>{example?.title?.trim() || "效果示例"}</h4>
+                        <span>点击放大</span>
+                    </div>
+                    {example?.description?.trim() ? <p>{example.description}</p> : null}
+                    <Image.PreviewGroup key={tool?.id}>
+                        <div className="wb-result-example-images">
+                            {exampleImages.map((url, index) => (
+                                <Image
+                                    key={`${url}-${index}`}
+                                    src={url}
+                                    alt={`${tool?.name || "工具"}效果示例 ${index + 1}`}
+                                    aria-label={`查看${tool?.name || "工具"}效果示例 ${index + 1}`}
+                                    loading="lazy"
+                                    classNames={{ root: "wb-result-example-image", image: "wb-result-example-picture" }}
+                                />
+                            ))}
+                        </div>
+                    </Image.PreviewGroup>
+                </section>
+            ) : null}
             {error ? (
                 <div className="wb-inline-error" role="alert">
                     <span>{error}</span>
