@@ -196,27 +196,23 @@ func (r *Repository) AdminBillingOrders(status string, keyword string, limit int
 	return items, total, nil
 }
 
-// BillingOrderHasTerminalFailure 只读取该次订单的明确上游失败证据，不借用重试后的任务状态。
-func (r *Repository) BillingOrderHasTerminalFailure(orderID string) (bool, error) {
-	var count int64
-	err := r.db.Model(&model.ApiCallLog{}).
-		Where("billing_order_id = ? AND billable = ? AND request_kind = ? AND status = ? AND error_code IN ?", orderID, true, "create", model.ApiCallStatusFailed, []string{"task_failed", "task_cancelled"}).
-		Count(&count).Error
-	return count > 0, err
+// 只认可本轮最后一次创建请求的终态，先前线路的失败不能释放后来提交不明的请求。
+func (r *Repository) BillingOrderHasTerminalFailure(orderID string, submittedAfter time.Time) (bool, error) {
+	var call model.ApiCallLog
+	err := r.db.Select("status", "error_code", "created_at").
+		Where("billing_order_id = ? AND billable = ? AND request_kind = ?", orderID, true, "create").
+		Order("created_at desc, id desc").First(&call).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	return err == nil && !call.CreatedAt.Before(submittedAfter) && call.Status == model.ApiCallStatusFailed &&
+		(call.ErrorCode == "task_failed" || call.ErrorCode == "task_cancelled"), err
 }
 
 func (r *Repository) BillingOrderHasSuccessfulBillableCall(orderID string) (bool, error) {
 	var count int64
 	err := r.db.Model(&model.ApiCallLog{}).
 		Where("billing_order_id = ? AND billable = ? AND status = ?", orderID, true, model.ApiCallStatusSucceeded).
-		Count(&count).Error
-	return count > 0, err
-}
-
-func (r *Repository) TaskHasSuccessfulBillableCall(taskID string) (bool, error) {
-	var count int64
-	err := r.db.Model(&model.ApiCallLog{}).
-		Where("task_id = ? AND billable = ? AND status = ?", taskID, true, model.ApiCallStatusSucceeded).
 		Count(&count).Error
 	return count > 0, err
 }

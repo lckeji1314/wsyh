@@ -54,12 +54,6 @@ func (w *taskLifecycleCoordinator) retryTask(userID string, id string) (*model.T
 	if task.ProviderCancelStatus == model.ProviderCancelStatusRequested {
 		return nil, BadAuthRequest("上游取消状态仍在确认中，请确认费用结果后再重试")
 	}
-	if err := s.taskBilling().CheckRetryEligibility(task.BillingOrderID); err != nil {
-		if errors.Is(err, errTaskBillingReview) {
-			return nil, BadAuthRequest("上一次调用费用仍在核对中，处理完成前不能重复提交")
-		}
-		return nil, err
-	}
 	if isContentModerationFailure(task.Error) {
 		return nil, BadAuthRequest(contentModerationRetryMessage)
 	}
@@ -135,7 +129,15 @@ func authorizeRetryBillingRelease(repo *repository.Repository, task *model.Task,
 	if diagnostic != nil && !diagnostic.TaskSubmitted && diagnostic.SubmissionOutcome == "not_submitted" && task.ProviderRequestID == "" && order.ProviderRequestID == "" {
 		return nil
 	}
-	terminalFailure, err := repo.BillingOrderHasTerminalFailure(order.ID)
+	attempts, err := repo.RouteAttempts(task.ID, task.RouteRun)
+	if err != nil {
+		return err
+	}
+	submittedAfter := order.CreatedAt
+	if len(attempts) > 0 {
+		submittedAfter = attempts[len(attempts)-1].StartedAt
+	}
+	terminalFailure, err := repo.BillingOrderHasTerminalFailure(order.ID, submittedAfter)
 	if err != nil {
 		return err
 	}

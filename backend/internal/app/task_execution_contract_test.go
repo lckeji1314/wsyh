@@ -3,8 +3,10 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
@@ -86,6 +88,79 @@ func TestOrdinaryFailedAndCancelledTasksKeepRetryIdentity(t *testing.T) {
 	}
 }
 
+func TestDirectMediaRetryCreatesNewSubmission(t *testing.T) {
+	for _, kind := range []string{"image", "video"} {
+		for _, initialRun := range []int{0, 3} {
+			t.Run(fmt.Sprintf("%s/run-%d", kind, initialRun), func(t *testing.T) {
+				s, db, _, _ := creationTestService(t)
+				task := model.Task{ID: "direct-media", UserID: "user", Type: "canvas_" + kind, Operation: kind, Status: model.TaskStatusFailed, InputJSON: `{}`, RouteRun: initialRun, Attempts: 1, ChannelModelID: "direct-channel-model", ProviderRequestID: "previous-provider"}
+				if err := db.Create(&task).Error; err != nil {
+					t.Fatal(err)
+				}
+				var previousAttemptID string
+				var previousKey any
+				for retry := 1; retry <= 2; retry++ {
+					retried, err := s.RetryTask(task.UserID, task.ID)
+					if err != nil || retried.ID != task.ID || retried.Status != model.TaskStatusQueued || retried.RouteRun != initialRun+retry || retried.ProviderRequestID != "" {
+						t.Fatalf("retry %d: task=%+v err=%v", retry, retried, err)
+					}
+					claimed, err := s.repo.ClaimNextTask("worker", time.Minute)
+					if err != nil || claimed == nil || claimed.ID != task.ID {
+						t.Fatalf("claim: task=%+v err=%v", claimed, err)
+					}
+					attempt, err := s.beginTaskRouteAttempt(claimed)
+					if err != nil || attempt == nil {
+						t.Fatalf("authorized retry %d could not dispatch: %v", retry, err)
+					}
+					key := withProviderSubmissionKey(context.Background(), attempt).Value(providerSubmissionKeyContext{})
+					if attempt.DispatchState != "not_sent" || attempt.RouteRun != retried.RouteRun || attempt.ChannelModelID != task.ChannelModelID || claimed.Attempts != retried.Attempts+1 || attempt.ID == previousAttemptID || key == nil || key == previousKey {
+						t.Fatalf("retry did not create a fresh submission: attempt=%+v claims=%d", attempt, claimed.Attempts)
+					}
+					previousAttemptID, previousKey = attempt.ID, key
+					attempts, err := s.repo.RouteAttempts(task.ID, retried.RouteRun)
+					if err != nil || len(attempts) != 1 || attempts[0].ID != attempt.ID {
+						t.Fatalf("retry submission was not persisted: attempts=%+v err=%v", attempts, err)
+					}
+					if err := db.Model(&model.Task{}).Where("id = ?", task.ID).Update("status", model.TaskStatusFailed).Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestDirectTaskReclaimedBeforeSubmissionCreatesAttempt(t *testing.T) {
+	for _, routeRun := range []int{0, 3} {
+		t.Run(fmt.Sprintf("run-%d", routeRun), func(t *testing.T) {
+			s, db, _, _ := creationTestService(t)
+			task := model.Task{ID: "unsubmitted-direct", UserID: "user", Type: "canvas_image", Status: model.TaskStatusQueued, InputJSON: `{}`, RouteRun: routeRun}
+			if err := db.Create(&task).Error; err != nil {
+				t.Fatal(err)
+			}
+			claimed, err := s.repo.ClaimNextTask("first-worker", time.Minute)
+			if err != nil || claimed == nil || claimed.Attempts != 1 {
+				t.Fatalf("first claim: task=%+v err=%v", claimed, err)
+			}
+			if err := db.Model(&model.Task{}).Where("id = ?", task.ID).Update("lease_expires_at", time.Now().Add(-time.Second)).Error; err != nil {
+				t.Fatal(err)
+			}
+			claimed, err = s.repo.ClaimNextTask("recovery-worker", time.Minute)
+			if err != nil || claimed == nil || claimed.Attempts != 2 {
+				t.Fatalf("reclaim: task=%+v err=%v", claimed, err)
+			}
+			attempt, err := s.beginTaskRouteAttempt(claimed)
+			if err != nil || attempt == nil || attempt.DispatchState != "not_sent" {
+				t.Fatalf("unsubmitted task could not create its first attempt: attempt=%+v err=%v", attempt, err)
+			}
+			attempts, err := s.repo.RouteAttempts(task.ID, routeRun)
+			if err != nil || len(attempts) != 1 || attempts[0].ID != attempt.ID {
+				t.Fatalf("first attempt was not persisted: attempts=%+v err=%v", attempts, err)
+			}
+		})
+	}
+}
+
 func TestTaskCancellationPersistsFirstSourceAndDiagnostic(t *testing.T) {
 	s, db, _ := agentMediaFixture(t)
 	task := model.Task{ID: "cancel-child", UserID: "user", AgentRunID: "parent", Status: model.TaskStatusQueued}
@@ -109,8 +184,9 @@ func TestTaskCancellationPersistsFirstSourceAndDiagnostic(t *testing.T) {
 }
 
 func TestRetryTaskReleasesLeftoverReservationBeforeNewSuccess(t *testing.T) {
-	for _, mode := range []string{"not_submitted", "provider_failed", "provider_cancelled", "prior_order_success", "free_retry"} {
+	for _, mode := range []string{"not_submitted", "provider_failed", "provider_cancelled", "uncertain_not_submitted", "uncertain_provider_failed", "uncertain_provider_cancelled", "prior_order_success", "free_retry"} {
 		t.Run(mode, func(t *testing.T) {
+			failureMode := strings.TrimPrefix(mode, "uncertain_")
 			s, db, _, _ := creationTestService(t)
 			task, err := s.CreateTask("user", creationTextRequest())
 			if err != nil || task.BillingOrderID == "" {
@@ -129,7 +205,7 @@ func TestRetryTaskReleasesLeftoverReservationBeforeNewSuccess(t *testing.T) {
 				t.Fatal(err)
 			}
 			failure := errors.New("invalid input")
-			notSubmitted := mode == "not_submitted" || mode == "free_retry" || mode == "prior_order_success"
+			notSubmitted := failureMode == "not_submitted" || mode == "free_retry" || mode == "prior_order_success"
 			if mode == "prior_order_success" {
 				if err := db.Create(&model.ApiCallLog{ID: "prior-success", TaskID: task.ID, BillingOrderID: "prior-settled-order", Billable: true, Status: model.ApiCallStatusSucceeded, RequestKind: "create"}).Error; err != nil {
 					t.Fatal(err)
@@ -137,14 +213,18 @@ func TestRetryTaskReleasesLeftoverReservationBeforeNewSuccess(t *testing.T) {
 			}
 			if !notSubmitted {
 				code, status := "task_failed", protocol.StatusFailed
-				if mode == "provider_cancelled" {
+				if failureMode == "provider_cancelled" {
 					code, status = "task_cancelled", protocol.StatusCancelled
 				}
 				task.ProviderRequestID = "old-provider-request"
 				if err := db.Model(task).Update("provider_request_id", task.ProviderRequestID).Error; err != nil {
 					t.Fatal(err)
 				}
-				if err := db.Create(&model.ApiCallLog{ID: "old-failed-call", TaskID: task.ID, BillingOrderID: oldOrderID, UserID: task.UserID, Billable: true, Status: model.ApiCallStatusFailed, ErrorCode: code, RequestKind: "create"}).Error; err != nil {
+				startedAt := task.CreatedAt
+				if err := db.Create(&model.RouteAttempt{ID: "current-attempt", TaskID: task.ID, RouteRun: task.RouteRun, AttemptNumber: 1, Status: "failed", DispatchState: "accepted", ProviderRequestID: task.ProviderRequestID, StartedAt: startedAt}).Error; err != nil {
+					t.Fatal(err)
+				}
+				if err := db.Create(&model.ApiCallLog{ID: "old-failed-call", TaskID: task.ID, BillingOrderID: oldOrderID, UserID: task.UserID, Billable: true, Status: model.ApiCallStatusFailed, ErrorCode: code, RequestKind: "create", StartedAt: startedAt.Add(time.Second), CreatedAt: startedAt.Add(2 * time.Second)}).Error; err != nil {
 					t.Fatal(err)
 				}
 				failure = providerTaskTerminalError{TaskID: task.ProviderRequestID, Status: status, Message: "upstream timeout"}
@@ -159,6 +239,11 @@ func TestRetryTaskReleasesLeftoverReservationBeforeNewSuccess(t *testing.T) {
 			}
 			if err := db.Exec("DROP TRIGGER reject_refund").Error; err != nil {
 				t.Fatal(err)
+			}
+			if strings.HasPrefix(mode, "uncertain_") {
+				if err := s.repo.MarkBillingUncertain(oldOrderID, "awaiting reconciliation"); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if mode == "free_retry" {
 				if _, err := s.UpdateFeatureAvailability(&model.User{ID: "admin", Role: model.UserRoleAdmin}, FeatureAvailability{TaskCenterEnabled: true, CustomChannelsEnabled: true}); err != nil {
@@ -199,7 +284,7 @@ func TestRetryTaskReleasesLeftoverReservationBeforeNewSuccess(t *testing.T) {
 }
 
 func TestRetryTaskPreservesUnresolvedBillingEvidence(t *testing.T) {
-	for _, mode := range []string{"uncertain", "unknown", "missing_diagnostic", "result_persistence", "recovery", "successful_call", "other_order_failure", "refund_failure", "new_reservation_failure", "settled", "refunded"} {
+	for _, mode := range []string{"uncertain", "unknown", "missing_diagnostic", "result_persistence", "recovery", "successful_call", "other_order_failure", "same_order_prior_failure", "same_order_unlogged_submission", "refund_failure", "new_reservation_failure", "settled", "refunded"} {
 		t.Run(mode, func(t *testing.T) {
 			s, db, _, _ := creationTestService(t)
 			task, err := s.CreateTask("user", creationTextRequest())
@@ -216,8 +301,9 @@ func TestRetryTaskPreservesUnresolvedBillingEvidence(t *testing.T) {
 			recordTaskDiagnostic(task, "execution", "provider_execution_failed", "not_submitted", "correct_input", nil)
 			status := model.BillingStatusRunning
 			switch mode {
-			case "uncertain":
+			case "uncertain", "same_order_prior_failure", "same_order_unlogged_submission":
 				status = model.BillingStatusUncertain
+				fallthrough
 			case "unknown", "other_order_failure":
 				recordTaskDiagnostic(task, "execution", "provider_execution_failed", "unknown", "reconcile_submission", nil)
 			case "missing_diagnostic":
@@ -244,12 +330,29 @@ func TestRetryTaskPreservesUnresolvedBillingEvidence(t *testing.T) {
 				t.Fatal(err)
 			}
 			if mode == "successful_call" || mode == "other_order_failure" {
-				call := model.ApiCallLog{ID: "evidence", TaskID: task.ID, BillingOrderID: oldOrderID, Billable: true, Status: model.ApiCallStatusSucceeded}
+				call := model.ApiCallLog{ID: "evidence", TaskID: task.ID, BillingOrderID: oldOrderID, RequestKind: "create", Billable: true, Status: model.ApiCallStatusSucceeded}
 				if mode == "other_order_failure" {
 					call.BillingOrderID, call.Status, call.ErrorCode = "different-order", model.ApiCallStatusFailed, "task_failed"
 				}
 				if err := db.Create(&call).Error; err != nil {
 					t.Fatal(err)
+				}
+			}
+			if mode == "same_order_prior_failure" || mode == "same_order_unlogged_submission" {
+				startedAt := task.CreatedAt
+				for _, value := range []any{
+					&model.RouteAttempt{ID: "previous-attempt", TaskID: task.ID, RouteRun: task.RouteRun, AttemptNumber: 1, Status: "failed", DispatchState: "rejected_no_job", StartedAt: startedAt},
+					&model.ApiCallLog{ID: "previous-failure", TaskID: task.ID, BillingOrderID: oldOrderID, RequestKind: "create", Billable: true, Status: model.ApiCallStatusFailed, ErrorCode: "task_failed", StartedAt: startedAt, CreatedAt: startedAt.Add(time.Second)},
+					&model.RouteAttempt{ID: "current-attempt", TaskID: task.ID, RouteRun: task.RouteRun, AttemptNumber: 2, Status: "failed", DispatchState: "submission_unknown", StartedAt: startedAt.Add(2 * time.Second)},
+				} {
+					if err := db.Create(value).Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+				if mode == "same_order_prior_failure" {
+					if err := db.Create(&model.ApiCallLog{ID: "current-unknown", TaskID: task.ID, BillingOrderID: oldOrderID, RequestKind: "create", Billable: true, Status: model.ApiCallStatusFailed, ErrorCode: "request_timeout", StartedAt: startedAt.Add(3 * time.Second), CreatedAt: startedAt.Add(4 * time.Second)}).Error; err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
 			if mode == "refund_failure" {

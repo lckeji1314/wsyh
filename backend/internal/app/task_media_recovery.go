@@ -365,9 +365,6 @@ func (s *Service) RecoverTaskMedia(userID, id string) (*model.Task, error) {
 	if _, err := s.mediaTaskProject(task); err != nil {
 		return nil, err
 	}
-	if err := s.taskBilling().CheckRetryEligibility(task.BillingOrderID); err != nil && !errors.Is(err, errTaskBillingReview) {
-		return nil, err
-	}
 	// Never silently restore a refunded order (the old video recovery does that).
 	if task.BillingOrderID != "" {
 		order, err := s.repo.BillingOrder(task.BillingOrderID)

@@ -27,7 +27,7 @@ func TestQueuedCustomChannelRecheck(t *testing.T) {
 		retry, enabled, system, uncertain bool
 		dispatch                          string
 	}{
-		{name: "new"}, {name: "retry", retry: true},
+		{name: "new"}, {name: "retry", retry: true}, {name: "reclaimed before submission"},
 		{name: "enabled", enabled: true}, {name: "system", system: true},
 		{name: "accepted", dispatch: "accepted", uncertain: true},
 		{name: "submission_unknown", dispatch: "submission_unknown", uncertain: true},
@@ -35,6 +35,7 @@ func TestQueuedCustomChannelRecheck(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, db := newMediaRecoveryTestService(t)
+			s.dataDir = channelTestDataDir(t)
 			actor := &model.User{ID: "admin", Role: "admin"}
 			features := FeatureAvailability{CustomChannelsEnabled: true, TaskCenterEnabled: true, CreditsEnabled: true}
 			if _, err := s.UpdateFeatureAvailability(actor, features); err != nil {
@@ -54,6 +55,9 @@ func TestQueuedCustomChannelRecheck(t *testing.T) {
 			task := &model.Task{ID: newID(), UserID: "user", Type: "canvas_text", Status: model.TaskStatusQueued, InputJSON: string(encoded), RouteRun: 1}
 			if tc.retry {
 				task.Status = model.TaskStatusFailed
+				task.Attempts = 1
+			}
+			if tc.name == "reclaimed before submission" {
 				task.Attempts = 1
 			}
 			if err := db.Create(task).Error; err != nil {

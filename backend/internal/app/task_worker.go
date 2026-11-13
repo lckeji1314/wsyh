@@ -220,10 +220,7 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 			}
 			// Submitted work keeps its original polling and result-persistence path.
 			if !submitted {
-				uncertain := s.taskBilling().BillingFailureRequiresReview(task.BillingOrderID, task.ID, featureErr)
-				if len(attempts) == 0 && task.RouteRun <= 1 && task.Attempts > 1 {
-					uncertain = true
-				}
+				uncertain := s.taskBilling().BillingFailureRequiresReview(task.BillingOrderID, featureErr)
 				return terminal.markPreparationFailure(task, "功能暂未开放", featureErr, uncertain, "功能已关闭，上游请求未发出")
 			}
 		}
@@ -232,16 +229,11 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 		// A reclaimed task may already have submitted upstream. Keep the existing
 		// review path for that evidence; only an unsent reservation is refundable.
 		attempts, readErr := s.repo.RouteAttempts(task.ID, task.RouteRun)
-		uncertain := readErr != nil || task.ProviderRequestID != "" || s.taskBilling().BillingFailureRequiresReview(task.BillingOrderID, task.ID, err)
+		uncertain := readErr != nil || task.ProviderRequestID != "" || s.taskBilling().BillingFailureRequiresReview(task.BillingOrderID, err)
 		for _, attempt := range attempts {
 			if attempt.DispatchState == "accepted" || attempt.DispatchState == "submission_unknown" {
 				uncertain = true
 			}
-		}
-		// Legacy tasks without an explicit new retry run retain their conservative
-		// submission handling, as in createDirectTaskAttempt.
-		if len(attempts) == 0 && task.RouteRun <= 1 && task.Attempts > 1 {
-			uncertain = true
 		}
 		return terminal.markPreparationFailure(task, "渠道不可用", errors.Join(err, readErr), uncertain, "自定义渠道已关闭，上游请求未发出")
 	}
@@ -271,7 +263,7 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 		return terminal.markPreparationFailure(task, "路由准备失败", err, isRouteDispatchUncertain(err), "路由准备失败，上游请求未发出")
 	}
 	if err := s.taskBilling().MarkBillingRunning(task.BillingOrderID); err != nil {
-		uncertain := task.ProviderRequestID != "" || s.taskBilling().BillingFailureRequiresReview(task.BillingOrderID, task.ID, err)
+		uncertain := task.ProviderRequestID != "" || s.taskBilling().BillingFailureRequiresReview(task.BillingOrderID, err)
 		if routeAttempt != nil && (routeAttempt.DispatchState == "accepted" || routeAttempt.DispatchState == "submission_unknown") {
 			uncertain = true
 		}

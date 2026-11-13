@@ -79,7 +79,7 @@ func (b *taskTerminalBillingStub) RefundBilling(_ string, reason string) error {
 	return b.refundError
 }
 
-func (b *taskTerminalBillingStub) BillingFailureRequiresReview(string, string, error) bool {
+func (b *taskTerminalBillingStub) BillingFailureRequiresReview(string, error) bool {
 	return b.review
 }
 

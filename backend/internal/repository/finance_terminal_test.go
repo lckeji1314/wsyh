@@ -449,11 +449,14 @@ func TestRetryTaskRejectsUncertainOrderUnderLock(t *testing.T) {
 	db := newBillingTerminalDB(t, "sqlite")
 	order := seedBillingTerminalOrder(t, db, "uncertain-retry", model.BillingStatusUncertain, model.TaskStatusFailed)
 	called := false
-	_, err := New(db).RetryTaskWithBilling(order.UserID, &model.Task{ID: order.TaskID}, nil, 100, func(*Repository, *model.Task, *model.BillingOrder) error {
+	_, err := New(db).RetryTaskWithBilling(order.UserID, &model.Task{ID: order.TaskID}, nil, 100, func(_ *Repository, task *model.Task, previous *model.BillingOrder) error {
 		called = true
-		return nil
+		if task.ID != order.TaskID || previous.ID != order.ID || previous.Status != model.BillingStatusUncertain {
+			t.Fatalf("authorization received wrong execution: task=%+v order=%+v", task, previous)
+		}
+		return ErrTaskBillingReview
 	})
-	if !errors.Is(err, ErrTaskBillingReview) || called {
+	if !errors.Is(err, ErrTaskBillingReview) || !called {
 		t.Fatalf("error=%v authorization called=%v", err, called)
 	}
 	task, err := New(db).Task(order.TaskID)

@@ -50,7 +50,7 @@ func (r *taskBillingRepositoryStub) BillingOrder(string) (*model.BillingOrder, e
 	return r.order, r.orderErr
 }
 
-func (r *taskBillingRepositoryStub) TaskHasSuccessfulBillableCall(string) (bool, error) {
+func (r *taskBillingRepositoryStub) BillingOrderHasSuccessfulBillableCall(string) (bool, error) {
 	return r.hasSuccessfulCall, r.callErr
 }
 
@@ -73,43 +73,11 @@ func TestTaskBillingCoordinatorEmptyOrderIsNoOp(t *testing.T) {
 	if err := billing.MarkBillingUncertain("", "uncertain"); err != nil {
 		t.Fatalf("MarkBillingUncertain() error = %v", err)
 	}
-	if billing.BillingFailureRequiresReview("", "task-1", errors.New("timeout")) {
+	if billing.BillingFailureRequiresReview("", errors.New("timeout")) {
 		t.Fatal("BillingFailureRequiresReview() = true for empty order")
 	}
 	if len(repo.runningCalls)+len(repo.settleCalls)+len(repo.restoreCalls)+len(repo.refundCalls)+len(repo.uncertainCalls) != 0 {
 		t.Fatalf("empty order should not reach repository: %#v", repo)
-	}
-}
-
-func TestTaskBillingCoordinatorRetryEligibility(t *testing.T) {
-	tests := []struct {
-		name       string
-		orderID    string
-		order      *model.BillingOrder
-		orderErr   error
-		wantErr    bool
-		wantReview bool
-	}{
-		{name: "empty order", wantErr: false},
-		{name: "running order", orderID: "order-1", order: &model.BillingOrder{Status: model.BillingStatusRunning}, wantErr: false},
-		{name: "settled order", orderID: "order-1", order: &model.BillingOrder{Status: model.BillingStatusSettled}, wantErr: false},
-		{name: "refunded order", orderID: "order-1", order: &model.BillingOrder{Status: model.BillingStatusRefunded}, wantErr: false},
-		{name: "uncertain order", orderID: "order-1", order: &model.BillingOrder{Status: model.BillingStatusUncertain}, wantErr: true, wantReview: true},
-		{name: "missing order", orderID: "order-1", wantErr: true, wantReview: false},
-		{name: "lookup failure", orderID: "order-1", orderErr: errors.New("database unavailable"), wantErr: true, wantReview: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			billing := newTaskBillingCoordinator(&taskBillingRepositoryStub{order: tt.order, orderErr: tt.orderErr})
-			err := billing.CheckRetryEligibility(tt.orderID)
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("CheckRetryEligibility() error = %v, wantErr %v", err, tt.wantErr)
-			}
-			if errors.Is(err, errTaskBillingReview) != tt.wantReview {
-				t.Fatalf("CheckRetryEligibility() review = %v, wantReview %v, err = %v", errors.Is(err, errTaskBillingReview), tt.wantReview, err)
-			}
-		})
 	}
 }
 
@@ -168,12 +136,16 @@ func TestTaskBillingCoordinatorFailureReviewPolicy(t *testing.T) {
 		{name: "billable call lookup error", stub: taskBillingRepositoryStub{order: &model.BillingOrder{Status: model.BillingStatusRunning}, callErr: errors.New("database unavailable")}, err: errors.New("provider rejected"), want: true},
 		{name: "explicit upstream failure mentioning timeout", stub: taskBillingRepositoryStub{order: &model.BillingOrder{Status: model.BillingStatusRunning}}, err: providerTaskTerminalError{TaskID: "provider-1", Status: protocol.StatusFailed, Message: "upstream generation timeout"}, want: false},
 		{name: "explicit upstream failure with successful billable call", stub: taskBillingRepositoryStub{order: &model.BillingOrder{Status: model.BillingStatusRunning}, hasSuccessfulCall: true}, err: providerTaskTerminalError{TaskID: "provider-1", Status: protocol.StatusFailed, Message: "upstream generation timeout"}, want: true},
+		{name: "explicit failure resolves uncertain order", stub: taskBillingRepositoryStub{order: &model.BillingOrder{Status: model.BillingStatusUncertain}}, err: providerTaskTerminalError{TaskID: "provider-1", Status: protocol.StatusFailed, Message: "reference image missing"}, want: false},
+		{name: "explicit cancellation resolves uncertain order", stub: taskBillingRepositoryStub{order: &model.BillingOrder{Status: model.BillingStatusUncertain}}, err: providerTaskTerminalError{TaskID: "provider-1", Status: protocol.StatusCancelled, Message: "cancelled upstream"}, want: false},
+		{name: "explicit failure preserves uncertain order with successful call", stub: taskBillingRepositoryStub{order: &model.BillingOrder{Status: model.BillingStatusUncertain}, hasSuccessfulCall: true}, err: providerTaskTerminalError{TaskID: "provider-1", Status: protocol.StatusFailed, Message: "reference image missing"}, want: true},
+		{name: "failure text alone cannot resolve uncertain order", stub: taskBillingRepositoryStub{order: &model.BillingOrder{Status: model.BillingStatusUncertain}}, err: errors.New("task_failed: reference image missing"), want: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			billing := newTaskBillingCoordinator(&tt.stub)
-			if got := billing.BillingFailureRequiresReview("order-1", "task-1", tt.err); got != tt.want {
+			if got := billing.BillingFailureRequiresReview("order-1", tt.err); got != tt.want {
 				t.Fatalf("BillingFailureRequiresReview() = %v, want %v", got, tt.want)
 			}
 		})

@@ -1127,8 +1127,8 @@ func (s *Service) MarkBillingUncertain(orderID string, errorText string) error {
 	return s.taskBilling().MarkBillingUncertain(orderID, errorText)
 }
 
-func (s *Service) BillingFailureRequiresReview(orderID string, taskID string, err error) bool {
-	return s.taskBilling().BillingFailureRequiresReview(orderID, taskID, err)
+func (s *Service) BillingFailureRequiresReview(orderID string, err error) bool {
+	return s.taskBilling().BillingFailureRequiresReview(orderID, err)
 }
 
 func newRedeemCode() (string, error) {

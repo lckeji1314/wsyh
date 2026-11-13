@@ -32,7 +32,7 @@ type taskTerminalRepository interface {
 type taskBillingLifecycle interface {
 	MarkBillingUncertain(orderID string, errorText string) error
 	RefundBilling(orderID string, errorText string) error
-	BillingFailureRequiresReview(orderID string, taskID string, err error) bool
+	BillingFailureRequiresReview(orderID string, err error) bool
 	SettleBilling(orderID string, providerRequestID string) error
 }
 
@@ -160,7 +160,7 @@ func (c *taskTerminalCoordinator) handleExecutionFailure(task *model.Task, err e
 	}
 	c.finalizeReplay(task, model.TaskStatusFailed, "文本回放草稿归并失败")
 	var billingErr error
-	if providerSucceeded || (!channelSlotFailedBeforeRequest && c.billing.BillingFailureRequiresReview(task.BillingOrderID, task.ID, err)) {
+	if providerSucceeded || (!channelSlotFailedBeforeRequest && c.billing.BillingFailureRequiresReview(task.BillingOrderID, err)) {
 		billingErr = c.billing.MarkBillingUncertain(task.BillingOrderID, task.Error)
 	} else {
 		billingErr = c.billing.RefundBilling(task.BillingOrderID, task.Error)

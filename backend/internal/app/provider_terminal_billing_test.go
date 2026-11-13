@@ -22,16 +22,18 @@ import (
 func TestProviderTerminalStatusReleasesBillingReservation(t *testing.T) {
 	allowLoopbackProviderTest(t)
 	tests := []struct {
-		name          string
-		mode          string
-		taskType      string
-		interfaceType string
-		adapter       protocol.Adapter
-		createBody    string
-		pollBody      string
-		wantStatus    protocol.Status
-		wantErrorCode string
-		wantLogError  string
+		name                string
+		mode                string
+		taskType            string
+		interfaceType       string
+		adapter             protocol.Adapter
+		createBody          string
+		pollBody            string
+		wantStatus          protocol.Status
+		wantErrorCode       string
+		wantLogError        string
+		priorSuccessfulCall bool
+		initialUncertain    bool
 	}{
 		{
 			// 官方 NewAPI 视频插件 + 中转站真实的失败响应：外层 code=success，终态只在 data.status。
@@ -40,6 +42,7 @@ func TestProviderTerminalStatusReleasesBillingReservation(t *testing.T) {
 			createBody: `{"task_id":"provider-task-1","status":"queued"}`,
 			pollBody:   `{"code":"success","message":"","data":{"task_id":"provider-task-1","action":"generate","status":"FAILURE","fail_reason":"内容审核未通过","progress":"100%"}}`,
 			wantStatus: protocol.StatusFailed, wantErrorCode: "task_failed", wantLogError: "内容审核未通过",
+			priorSuccessfulCall: true,
 		},
 		{
 			// 终态只在 manifest 声明的 output.task_status 里，调用日志侧的通用字段识别看不到它。
@@ -48,6 +51,7 @@ func TestProviderTerminalStatusReleasesBillingReservation(t *testing.T) {
 			createBody: `{"output":{"task_id":"provider-task-1","task_status":"PENDING"}}`,
 			pollBody:   `{"request_id":"req-1","output":{"task_id":"provider-task-1","task_status":"CANCELED","message":"任务已被上游取消"}}`,
 			wantStatus: protocol.StatusCancelled, wantErrorCode: "task_cancelled", wantLogError: "任务已被上游取消",
+			priorSuccessfulCall: true,
 		},
 		{
 			// 音频轮询日志不合并进 create 根日志；失败原因里的 timeout 是上游自述，不能触发待核对。
@@ -56,6 +60,22 @@ func TestProviderTerminalStatusReleasesBillingReservation(t *testing.T) {
 			createBody: `{"output":{"task_id":"provider-task-1","task_status":"PENDING"}}`,
 			pollBody:   `{"output":{"task_id":"provider-task-1","task_status":"FAILED","message":"upstream generation timeout"}}`,
 			wantStatus: protocol.StatusFailed, wantErrorCode: "task_failed", wantLogError: "upstream generation timeout",
+		},
+		{
+			name: "image failure resolves uncertain order", mode: "image", taskType: "canvas_image", interfaceType: "test-terminal-image",
+			adapter:    terminalStatusTestAdapter(t, "test-terminal-image", "image"),
+			createBody: `{"output":{"task_id":"provider-task-1","task_status":"PENDING"}}`,
+			pollBody:   `{"output":{"task_id":"provider-task-1","task_status":"FAILED","message":"reference image missing"}}`,
+			wantStatus: protocol.StatusFailed, wantErrorCode: "task_failed", wantLogError: "reference image missing",
+			initialUncertain: true,
+		},
+		{
+			name: "video cancellation resolves uncertain order", mode: "video", taskType: "canvas_video", interfaceType: "test-terminal-video",
+			adapter:    terminalStatusTestAdapter(t, "test-terminal-video", "video"),
+			createBody: `{"output":{"task_id":"provider-task-1","task_status":"PENDING"}}`,
+			pollBody:   `{"output":{"task_id":"provider-task-1","task_status":"CANCELED","message":"cancelled upstream"}}`,
+			wantStatus: protocol.StatusCancelled, wantErrorCode: "task_cancelled", wantLogError: "cancelled upstream",
+			initialUncertain: true,
 		},
 	}
 	for _, tt := range tests {
@@ -93,10 +113,24 @@ func TestProviderTerminalStatusReleasesBillingReservation(t *testing.T) {
 			expires := time.Now().Add(time.Hour)
 			task := &model.Task{ID: newID(), UserID: "billing-user", Type: tt.taskType, Status: model.TaskStatusRunning, InputJSON: string(encoded), LeaseOwner: "worker-a", LeaseExpiresAt: &expires, RouteRun: 1}
 			order := model.BillingOrder{ID: newID(), UserID: task.UserID, TaskID: task.ID, IdempotencyKey: newID(), Status: model.BillingStatusRunning, AmountMicrocredits: 100, ReservedAmountMicrocredits: 100}
+			if tt.initialUncertain {
+				order.Status = model.BillingStatusUncertain
+			}
 			task.BillingOrderID = order.ID
 			for _, value := range []any{task, &order, &model.CreditAccount{UserID: task.UserID, AvailableMicrocredits: 900, ReservedMicrocredits: 100}} {
 				if err := db.Create(value).Error; err != nil {
 					t.Fatal(err)
+				}
+			}
+			priorLogID := ""
+			if tt.priorSuccessfulCall {
+				past := time.Now().Add(-time.Hour)
+				prior := model.BillingOrder{ID: newID(), UserID: task.UserID, TaskID: task.ID, IdempotencyKey: newID(), Status: model.BillingStatusSettled, CreatedAt: past, UpdatedAt: past}
+				priorLogID = newID()
+				for _, value := range []any{&prior, &model.ApiCallLog{ID: priorLogID, UserID: task.UserID, TaskID: task.ID, BillingOrderID: prior.ID, Capability: tt.mode, RequestKind: "create", Billable: true, Status: model.ApiCallStatusSucceeded, ProviderRequestID: "previous-provider-task", CreatedAt: past}} {
+					if err := db.Create(value).Error; err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
 
@@ -114,11 +148,17 @@ func TestProviderTerminalStatusReleasesBillingReservation(t *testing.T) {
 			}
 
 			var root model.ApiCallLog
-			if err := db.First(&root, "task_id = ? AND request_kind = ? AND billable = ?", task.ID, "create", true).Error; err != nil {
+			if err := db.First(&root, "billing_order_id = ? AND request_kind = ? AND billable = ?", order.ID, "create", true).Error; err != nil {
 				t.Fatal(err)
 			}
 			if root.Status != model.ApiCallStatusFailed || root.ErrorCode != tt.wantErrorCode || !strings.Contains(root.Error, tt.wantLogError) || root.ProviderStatus == "" {
 				t.Fatalf("billable root log = status %q code %q error %q provider status %q, want failed %s with %q", root.Status, root.ErrorCode, root.Error, root.ProviderStatus, tt.wantErrorCode, tt.wantLogError)
+			}
+			if priorLogID != "" {
+				var priorLog model.ApiCallLog
+				if err := db.First(&priorLog, "id = ?", priorLogID).Error; err != nil || priorLog.Status != model.ApiCallStatusSucceeded {
+					t.Fatalf("current failure changed previous order evidence: log=%+v err=%v", priorLog, err)
+				}
 			}
 			var fallbackLogs int64
 			if err := db.Model(&model.ApiCallLog{}).Where("task_id = ? AND method = ?", task.ID, "INTERNAL").Count(&fallbackLogs).Error; err != nil {

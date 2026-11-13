@@ -2,7 +2,6 @@ package app
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 
 	"yingce/backend/internal/model"
@@ -24,13 +23,8 @@ type taskBillingRepository interface {
 	RefundBillingOrder(orderID string, errorText string) error
 	MarkBillingUncertain(orderID string, errorText string) error
 	BillingOrder(orderID string) (*model.BillingOrder, error)
-	TaskHasSuccessfulBillableCall(taskID string) (bool, error)
+	BillingOrderHasSuccessfulBillableCall(orderID string) (bool, error)
 }
-
-var (
-	// errTaskBillingReview 表示订单状态已经不能由重试流程安全推断，必须先完成费用核对。
-	errTaskBillingReview = errors.New("task billing order requires review")
-)
 
 func newTaskBillingCoordinator(repo taskBillingRepository) *taskBillingCoordinator {
 	return &taskBillingCoordinator{repo: repo}
@@ -90,42 +84,22 @@ func (c *taskBillingCoordinator) MarkBillingUncertain(orderID string, errorText 
 	return c.repo.MarkBillingUncertain(orderID, truncateRunes(redactUpstreamAddress(errorText), 1000))
 }
 
-// CheckRetryEligibility 收敛失败/取消任务重试前的计费状态校验。
-//
-// 计费订单读取失败不能被当作“没有待核对订单”继续放行，否则重试可能重复扣费。
-// 只有明确读到订单且订单不是 uncertain 时，才允许进入后续的重新计费流程。
-func (c *taskBillingCoordinator) CheckRetryEligibility(orderID string) error {
-	if strings.TrimSpace(orderID) == "" {
-		return nil
-	}
-	order, err := c.repo.BillingOrder(orderID)
-	if err != nil {
-		return fmt.Errorf("读取任务计费订单失败：%w", err)
-	}
-	if order == nil {
-		return fmt.Errorf("任务计费订单不存在：%s", orderID)
-	}
-	if order.Status == model.BillingStatusUncertain {
-		return errTaskBillingReview
-	}
-	return nil
-}
-
-func (c *taskBillingCoordinator) BillingFailureRequiresReview(orderID string, taskID string, err error) bool {
+func (c *taskBillingCoordinator) BillingFailureRequiresReview(orderID string, err error) bool {
 	if orderID == "" {
 		return false
 	}
 	// 上游已明确返回失败终态时，原因里的 timeout、524 等字样是上游自述，不代表本地连接中断；
 	// 是否仍有成功的计费调用照常由下面的订单和调用日志检查决定。
 	var terminal providerTaskTerminalError
-	if !errors.As(err, &terminal) && billingFailureUncertain(err) {
+	terminalFailure := errors.As(err, &terminal)
+	if !terminalFailure && billingFailureUncertain(err) {
 		return true
 	}
 	order, orderErr := c.repo.BillingOrder(orderID)
-	if orderErr != nil || order == nil || order.Status == model.BillingStatusUncertain {
+	if orderErr != nil || order == nil || (order.Status == model.BillingStatusUncertain && !terminalFailure) {
 		return true
 	}
-	hasSuccessfulCall, logErr := c.repo.TaskHasSuccessfulBillableCall(taskID)
+	hasSuccessfulCall, logErr := c.repo.BillingOrderHasSuccessfulBillableCall(orderID)
 	return logErr != nil || hasSuccessfulCall
 }
 

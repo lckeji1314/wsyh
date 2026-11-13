@@ -298,7 +298,7 @@ func (r *Repository) RetryTaskWithBilling(userID string, prepared *model.Task, o
 			}
 			switch previous.Status {
 			case model.BillingStatusSettled, model.BillingStatusRefunded:
-			case model.BillingStatusReserved, model.BillingStatusRunning:
+			case model.BillingStatusReserved, model.BillingStatusRunning, model.BillingStatusUncertain:
 				if len(authorizeRelease) != 1 || authorizeRelease[0] == nil {
 					return ErrTaskBillingReview
 				}
