@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -387,6 +388,115 @@ func (m *Manager) verifyImages(targetVersion string) (deploymentImages, error) {
 		digests = append(digests, digest)
 	}
 	return deploymentImages{backend: digests[0], web: digests[1], agent: digests[2]}, nil
+}
+
+var dockerImageDigestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+
+func (m *Manager) cleanupOldImages(current deploymentImages) (int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	run := func(args ...string) ([]byte, error) {
+		var output, stderr bytes.Buffer
+		if err := m.runner.Run(ctx, "docker", args, nil, &output, &stderr); err != nil {
+			return nil, fmt.Errorf("docker %s：%w；%s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+		}
+		return output.Bytes(), nil
+	}
+	prefix := "ghcr.io/" + m.config.Repository
+	repositories := []string{prefix + "-backend", prefix + "-web", prefix + "-yingce-agent"}
+	allowed := make(map[string]bool, len(repositories))
+	protected := make(map[string]bool, len(repositories))
+	for index, ref := range []string{current.backend, current.web, current.agent} {
+		repository, digest, ok := strings.Cut(ref, "@")
+		if !ok || repository != repositories[index] || !dockerImageDigestPattern.MatchString(digest) {
+			return 0, errors.New("当前镜像摘要不完整或不属于更新仓库，跳过旧镜像清理")
+		}
+		allowed[repository] = true
+		output, err := run("image", "inspect", ref, "--format", "{{.Id}}")
+		if err != nil {
+			return 0, fmt.Errorf("读取当前镜像 ID：%w", err)
+		}
+		id := strings.TrimSpace(string(output))
+		if !dockerImageDigestPattern.MatchString(id) {
+			return 0, errors.New("当前镜像 ID 无效，跳过旧镜像清理")
+		}
+		// Different release tags can point at the same image used by the new version.
+		protected[id] = true
+	}
+	output, err := run("image", "ls", "--all", "--digests", "--no-trunc", "--format", "{{json .}}")
+	if err != nil {
+		return 0, fmt.Errorf("列出旧镜像：%w", err)
+	}
+	candidates := make(map[string]map[string]bool)
+	decoder := json.NewDecoder(bytes.NewReader(output))
+	for {
+		var item struct {
+			ID         string
+			Repository string
+			Tag        string
+			Digest     string
+		}
+		if err := decoder.Decode(&item); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			return 0, fmt.Errorf("解析镜像列表：%w", err)
+		}
+		if !allowed[item.Repository] {
+			continue
+		}
+		if !dockerImageDigestPattern.MatchString(item.ID) {
+			return 0, errors.New("镜像列表包含无效 ID，跳过旧镜像清理")
+		}
+		if protected[item.ID] {
+			continue
+		}
+		var ref string
+		if item.Tag != "" && item.Tag != "<none>" {
+			ref = item.Repository + ":" + item.Tag
+		} else if dockerImageDigestPattern.MatchString(item.Digest) {
+			ref = item.Repository + "@" + item.Digest
+		} else {
+			continue
+		}
+		if candidates[item.ID] == nil {
+			candidates[item.ID] = make(map[string]bool)
+		}
+		candidates[item.ID][ref] = true
+	}
+	ids := make([]string, 0, len(candidates))
+	for id := range candidates {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	removed := 0
+	var failures []error
+	for _, id := range ids {
+		// Include stopped containers and other deployments before removing any tag.
+		output, err := run("container", "ls", "--all", "--quiet", "--filter", "ancestor="+id)
+		if err != nil {
+			return removed, errors.Join(append(failures, fmt.Errorf("检查镜像容器引用：%w", err))...)
+		}
+		if len(bytes.TrimSpace(output)) > 0 {
+			continue
+		}
+		refs := make([]string, 0, len(candidates[id]))
+		for ref := range candidates[id] {
+			refs = append(refs, ref)
+		}
+		sort.Strings(refs)
+		for _, ref := range refs {
+			// Remove only this repository's references, never force-delete a shared ID.
+			if _, err := run("image", "rm", ref); err != nil {
+				failures = append(failures, err)
+				if ctx.Err() != nil {
+					return removed, errors.Join(failures...)
+				}
+				continue
+			}
+			removed++
+		}
+	}
+	return removed, errors.Join(failures...)
 }
 
 func setDeploymentImages(path, version string, images deploymentImages) error {

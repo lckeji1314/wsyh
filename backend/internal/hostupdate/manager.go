@@ -347,15 +347,19 @@ func (m *Manager) runUpdate(fromVersion, targetVersion string) {
 			return
 		}
 	}
-	// Persist the current rollback backup before removing any older snapshots.
+	// Persist recovery metadata before removing old backups or local images.
 	m.mu.Lock()
 	cleanupErr := m.saveStateLocked()
 	m.mu.Unlock()
 	removedBackups := 0
+	removedImages := 0
+	var imageCleanupErr error
 	if cleanupErr != nil {
+		imageCleanupErr = fmt.Errorf("保存更新状态失败，跳过旧镜像清理：%w", cleanupErr)
 		cleanupErr = fmt.Errorf("保存更新状态失败，跳过旧备份清理：%w", cleanupErr)
 	} else {
 		removedBackups, cleanupErr = m.cleanupOldBackups(backup)
+		removedImages, imageCleanupErr = m.cleanupOldImages(targetImages)
 	}
 	m.mu.Lock()
 	now := time.Now().UTC()
@@ -370,6 +374,11 @@ func (m *Manager) runUpdate(fromVersion, targetVersion string) {
 		m.appendLogLocked(PhaseSucceeded, fmt.Sprintf("应用更新成功，已清理 %d 个旧备份，但备份清理未完成：%s", removedBackups, safeOperationError(cleanupErr)))
 	} else {
 		m.appendLogLocked(PhaseSucceeded, fmt.Sprintf("已清理 %d 个旧备份，仅保留本次备份 %s", removedBackups, backup.ID))
+	}
+	if imageCleanupErr != nil {
+		m.appendLogLocked(PhaseSucceeded, fmt.Sprintf("应用更新成功，已移除 %d 个旧镜像引用，但镜像清理未完成：%s", removedImages, safeOperationError(imageCleanupErr)))
+	} else {
+		m.appendLogLocked(PhaseSucceeded, fmt.Sprintf("已移除 %d 个旧镜像引用，保留当前版本及容器使用中的镜像", removedImages))
 	}
 	_ = m.saveStateLocked()
 	m.mu.Unlock()

@@ -453,17 +453,277 @@ func (run backupRetentionRunner) Run(_ context.Context, _ string, args, _ []stri
 	return run(args, stdout)
 }
 
-func TestRunUpdateCleansBackupsOnlyAfterSuccess(t *testing.T) {
-	for _, scenario := range []string{"success", "backup failure", "migration failure", "state failure", "cleanup failure"} {
+func imageCleanupTestCurrent(repository string) (deploymentImages, map[string]string) {
+	prefix := "ghcr.io/" + repository
+	current := deploymentImages{
+		backend: prefix + "-backend@sha256:" + strings.Repeat("a", 64),
+		web:     prefix + "-web@sha256:" + strings.Repeat("b", 64),
+		agent:   prefix + "-yingce-agent@sha256:" + strings.Repeat("c", 64),
+	}
+	return current, map[string]string{
+		current.backend: "sha256:" + strings.Repeat("d", 64),
+		current.web:     "sha256:" + strings.Repeat("e", 64),
+		current.agent:   "sha256:" + strings.Repeat("f", 64),
+	}
+}
+
+type imageCleanupTestEntry struct {
+	Repository string
+	Tag        string
+	Digest     string
+	ID         string
+}
+
+func TestCleanupOldImagesKeepsCurrentReferencedAndOtherRepositories(t *testing.T) {
+	for _, repository := range []string{"ddcat-ai/open-ai-canvas", "example/open-ai-canvas-private"} {
+		t.Run(repository, func(t *testing.T) {
+			current, currentIDs := imageCleanupTestCurrent(repository)
+			prefix := "ghcr.io/" + repository
+			entries := []imageCleanupTestEntry{
+				{prefix + "-backend", "1.0.0", "1", "1"},
+				{prefix + "-backend", "1.0.0", "1", "1"},
+				{prefix + "-backend", "sha-old", "1", "1"},
+				{prefix + "-web", "1.0.0", "2", "2"},
+				{prefix + "-yingce-agent", "<none>", "3", "3"},
+				{prefix + "-backend", "2.0.0", "a", "d"},
+				{prefix + "-backend", "1.9.0", "a", "d"},
+				{prefix + "-backend", "<none>", "a", "d"},
+				{prefix + "-web", "2.0.0", "b", "e"},
+				{prefix + "-yingce-agent", "2.0.0", "c", "f"},
+				{prefix + "-backend", "running-container", "4", "4"},
+				{prefix + "-web", "stopped-container", "5", "5"},
+				{"postgres", "17-alpine", "6", "6"},
+				{"redis", "7.4-alpine", "7", "7"},
+				{"ghcr.io/another/project-backend", "1.0.0", "1", "1"},
+				{prefix + "-backend-extra", "1.0.0", "8", "8"},
+				{"<none>", "<none>", "<none>", "9"},
+				{prefix + "-backend", "<none>", "<none>", "0"},
+			}
+			for i := range entries {
+				entries[i].ID = "sha256:" + strings.Repeat(entries[i].ID, 64)
+				if entries[i].Digest != "<none>" {
+					entries[i].Digest = "sha256:" + strings.Repeat(entries[i].Digest, 64)
+				}
+			}
+			var removedRefs []string
+			queries := map[string]int{}
+			manager := &Manager{config: Config{Repository: repository, StepTimeout: time.Minute}}
+			manager.runner = backupRetentionRunner(func(args []string, stdout io.Writer) error {
+				switch {
+				case len(args) == 5 && args[0] == "image" && args[1] == "inspect" && args[3] == "--format" && args[4] == "{{.Id}}":
+					id, ok := currentIDs[args[2]]
+					if !ok {
+						t.Fatalf("inspected unexpected current image: %v", args)
+					}
+					_, err := fmt.Fprintln(stdout, id)
+					return err
+				case strings.Join(args, " ") == "image ls --all --digests --no-trunc --format {{json .}}":
+					for _, entry := range entries {
+						if err := json.NewEncoder(stdout).Encode(entry); err != nil {
+							return err
+						}
+					}
+					return nil
+				case len(args) == 6 && strings.Join(args[:5], " ") == "container ls --all --quiet --filter":
+					id := strings.TrimPrefix(args[5], "ancestor=")
+					queries[id]++
+					if id == "sha256:"+strings.Repeat("4", 64) || id == "sha256:"+strings.Repeat("5", 64) {
+						_, err := io.WriteString(stdout, "container-id\n")
+						return err
+					}
+					return nil
+				case len(args) == 3 && args[0] == "image" && args[1] == "rm":
+					removedRefs = append(removedRefs, args[2])
+					return nil
+				default:
+					t.Fatalf("unexpected or unsafe Docker command: %v", args)
+					return nil
+				}
+			})
+			removed, err := manager.cleanupOldImages(current)
+			want := []string{prefix + "-backend:1.0.0", prefix + "-backend:sha-old", prefix + "-web:1.0.0", prefix + "-yingce-agent@sha256:" + strings.Repeat("3", 64)}
+			if err != nil || removed != len(want) || strings.Join(removedRefs, "\n") != strings.Join(want, "\n") {
+				t.Fatalf("removed=%d refs=%v err=%v; want %v", removed, removedRefs, err, want)
+			}
+			if len(queries) != 5 {
+				t.Fatalf("queried protected or unrelated images: %v", queries)
+			}
+			for id, count := range queries {
+				if count != 1 {
+					t.Errorf("image %s queried %d times", id, count)
+				}
+			}
+		})
+	}
+}
+
+func TestCleanupOldImagesContinuesAfterRemovalFailure(t *testing.T) {
+	const repository = "example/private"
+	current, currentIDs := imageCleanupTestCurrent(repository)
+	var attempted []string
+	manager := &Manager{config: Config{Repository: repository, StepTimeout: time.Minute}}
+	manager.runner = backupRetentionRunner(func(args []string, stdout io.Writer) error {
+		switch {
+		case len(args) > 2 && args[0] == "image" && args[1] == "inspect":
+			_, err := fmt.Fprintln(stdout, currentIDs[args[2]])
+			return err
+		case len(args) > 1 && args[0] == "image" && args[1] == "ls":
+			for _, value := range []string{"3", "1", "2"} {
+				entry := imageCleanupTestEntry{Repository: "ghcr.io/" + repository + "-backend", Tag: "1.0." + value, Digest: "<none>", ID: "sha256:" + strings.Repeat(value, 64)}
+				if err := json.NewEncoder(stdout).Encode(entry); err != nil {
+					return err
+				}
+			}
+			return nil
+		case len(args) > 1 && args[0] == "container" && args[1] == "ls":
+			return nil
+		case len(args) == 3 && args[0] == "image" && args[1] == "rm":
+			attempted = append(attempted, args[2])
+			if strings.HasSuffix(args[2], ":1.0.1") || strings.HasSuffix(args[2], ":1.0.3") {
+				return fmt.Errorf("cannot remove %s", args[2])
+			}
+			return nil
+		default:
+			t.Fatalf("unexpected or unsafe Docker command: %v", args)
+			return nil
+		}
+	})
+	removed, err := manager.cleanupOldImages(current)
+	if removed != 1 || err == nil || len(attempted) != 3 {
+		t.Fatalf("removed=%d attempted=%v err=%v", removed, attempted, err)
+	}
+	for i, ref := range attempted {
+		if !strings.HasSuffix(ref, fmt.Sprintf(":1.0.%d", i+1)) {
+			t.Errorf("unexpected removal order: %v", attempted)
+		}
+	}
+	if !strings.Contains(err.Error(), ":1.0.1") || !strings.Contains(err.Error(), ":1.0.3") {
+		t.Fatalf("removal failures were not both reported: %v", err)
+	}
+}
+
+func TestCleanupOldImagesStopsOnUnreliableInventory(t *testing.T) {
+	for _, scenario := range []string{"inspect failure", "empty current ID", "invalid current ID", "list failure", "malformed list", "invalid listed ID", "container failure"} {
+		t.Run(scenario, func(t *testing.T) {
+			const repository = "example/private"
+			current, currentIDs := imageCleanupTestCurrent(repository)
+			removals, queries := 0, 0
+			manager := &Manager{config: Config{Repository: repository, StepTimeout: time.Minute}}
+			manager.runner = backupRetentionRunner(func(args []string, stdout io.Writer) error {
+				switch {
+				case len(args) > 2 && args[0] == "image" && args[1] == "inspect":
+					if args[2] == current.agent {
+						switch scenario {
+						case "inspect failure":
+							return errors.New("image inspect failed")
+						case "empty current ID":
+							return nil
+						case "invalid current ID":
+							_, err := io.WriteString(stdout, "sha256:bad\n")
+							return err
+						}
+					}
+					_, err := fmt.Fprintln(stdout, currentIDs[args[2]])
+					return err
+				case len(args) > 1 && args[0] == "image" && args[1] == "ls":
+					for _, value := range []string{"1", "2"} {
+						entry := imageCleanupTestEntry{Repository: "ghcr.io/" + repository + "-backend", Tag: "1.0." + value, Digest: "<none>", ID: "sha256:" + strings.Repeat(value, 64)}
+						if scenario == "invalid listed ID" && value == "2" {
+							entry.ID = "invalid"
+						}
+						if err := json.NewEncoder(stdout).Encode(entry); err != nil {
+							return err
+						}
+					}
+					if scenario == "list failure" {
+						return errors.New("image list failed")
+					}
+					if scenario == "malformed list" {
+						_, err := io.WriteString(stdout, "{broken JSON\n")
+						return err
+					}
+					return nil
+				case len(args) > 1 && args[0] == "container" && args[1] == "ls":
+					queries++
+					return errors.New("container list failed")
+				case len(args) == 3 && args[0] == "image" && args[1] == "rm":
+					removals++
+					return nil
+				default:
+					t.Fatalf("unexpected or unsafe Docker command: %v", args)
+					return nil
+				}
+			})
+			removed, err := manager.cleanupOldImages(current)
+			if removed != 0 || err == nil || removals != 0 {
+				t.Fatalf("unsafe cleanup removed=%d attempts=%d err=%v", removed, removals, err)
+			}
+			wantQueries := 0
+			if scenario == "container failure" {
+				wantQueries = 1
+			}
+			if queries != wantQueries {
+				t.Fatalf("container queries=%d want=%d", queries, wantQueries)
+			}
+		})
+	}
+}
+
+func TestCleanupOldImagesRejectsInvalidCurrentReferences(t *testing.T) {
+	for _, ref := range []string{"", "ghcr.io/another/project-yingce-agent@sha256:" + strings.Repeat("c", 64), "ghcr.io/example/private-yingce-agent@sha256:bad"} {
+		t.Run(ref, func(t *testing.T) {
+			current, _ := imageCleanupTestCurrent("example/private")
+			current.agent = ref
+			manager := &Manager{config: Config{Repository: "example/private", StepTimeout: time.Minute}}
+			manager.runner = backupRetentionRunner(func(args []string, stdout io.Writer) error {
+				if len(args) > 1 && args[0] == "image" && args[1] == "inspect" {
+					_, err := fmt.Fprintln(stdout, "sha256:"+strings.Repeat("d", 64))
+					return err
+				}
+				t.Fatalf("invalid current references allowed cleanup command: %v", args)
+				return nil
+			})
+			if removed, err := manager.cleanupOldImages(current); removed != 0 || err == nil {
+				t.Fatalf("invalid current reference %q: removed=%d err=%v", ref, removed, err)
+			}
+		})
+	}
+}
+
+func TestRunUpdateCleansBackupsAndImagesOnlyAfterSuccess(t *testing.T) {
+	for _, scenario := range []string{"success", "backup failure", "migration failure", "state failure", "cleanup failure", "image cleanup failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			manager := newBackupRetentionManager(t)
 			oldPath := filepath.Join(manager.config.BackupDir, "backup-20200101-010203.zip")
 			if err := os.WriteFile(oldPath, []byte("old backup"), 0o600); err != nil {
 				t.Fatal(err)
 			}
+			imageLists, imageRemovals := 0, 0
+			healthVerified := false
 			manager.runner = backupRetentionRunner(func(args []string, stdout io.Writer) error {
 				if len(args) > 2 && args[0] == "image" && args[1] == "inspect" {
+					if args[len(args)-1] == "{{.Id}}" {
+						_, err := fmt.Fprintln(stdout, "sha256:"+strings.Repeat("a", 64))
+						return err
+					}
 					return json.NewEncoder(stdout).Encode([]string{strings.Split(args[2], ":")[0] + "@sha256:" + strings.Repeat("a", 64)})
+				}
+				if len(args) > 1 && args[0] == "image" && args[1] == "ls" {
+					imageLists++
+					if !healthVerified {
+						t.Fatal("image cleanup started before health verification")
+					}
+					return json.NewEncoder(stdout).Encode(imageCleanupTestEntry{Repository: "ghcr.io/" + manager.config.Repository + "-backend", Tag: "1.0.0", Digest: "<none>", ID: "sha256:" + strings.Repeat("1", 64)})
+				}
+				if len(args) > 1 && args[0] == "container" && args[1] == "ls" {
+					return nil
+				}
+				if len(args) > 1 && args[0] == "image" && args[1] == "rm" {
+					imageRemovals++
+					if scenario == "image cleanup failure" {
+						return errors.New("injected image removal failure")
+					}
+					return nil
 				}
 				command := strings.Join(args, " ")
 				if (scenario == "backup failure" && strings.Contains(command, "pg_dump")) || (scenario == "migration failure" && strings.Contains(command, "run --rm migrate")) {
@@ -480,8 +740,12 @@ func TestRunUpdateCleansBackupsOnlyAfterSuccess(t *testing.T) {
 				if _, err := os.Stat(oldPath); err != nil {
 					t.Fatalf("old backup removed before health verification completed: %v", err)
 				}
+				if imageLists != 0 || imageRemovals != 0 {
+					t.Fatal("images were cleaned before health verification completed")
+				}
 				if !injected && manager.state.Operation.Phase == PhaseVerifying {
 					injected = true
+					healthVerified = true
 					switch scenario {
 					case "state failure":
 						if err := os.Remove(manager.statePath()); err != nil {
@@ -510,7 +774,7 @@ func TestRunUpdateCleansBackupsOnlyAfterSuccess(t *testing.T) {
 				t.Fatalf("phase=%s want=%s error=%s", manager.state.Operation.Phase, wantPhase, manager.state.Operation.Error)
 			}
 			_, oldErr := os.Stat(oldPath)
-			if scenario == "success" {
+			if scenario == "success" || scenario == "image cleanup failure" {
 				if !errors.Is(oldErr, os.ErrNotExist) {
 					t.Fatalf("old backup was not cleaned: %v", oldErr)
 				}
@@ -525,12 +789,22 @@ func TestRunUpdateCleansBackupsOnlyAfterSuccess(t *testing.T) {
 			} else if oldErr != nil {
 				t.Fatalf("failure deleted old backup: %v", oldErr)
 			}
-			if scenario == "state failure" || scenario == "cleanup failure" {
+			wantImageCleanup := 0
+			if scenario == "success" || scenario == "cleanup failure" || scenario == "image cleanup failure" {
+				wantImageCleanup = 1
+			}
+			if imageLists != wantImageCleanup || imageRemovals != wantImageCleanup {
+				t.Fatalf("image inventories=%d removals=%d want=%d", imageLists, imageRemovals, wantImageCleanup)
+			}
+			if scenario == "state failure" || scenario == "cleanup failure" || scenario == "image cleanup failure" {
 				if manager.state.Operation.AutomaticRollback || manager.state.Operation.Error != "" {
 					t.Fatalf("cleanup problem triggered update failure: %+v", manager.state.Operation)
 				}
 				if !strings.Contains(fmt.Sprint(manager.state.Operation.Logs), "清理") {
 					t.Fatal("cleanup problem was not logged")
+				}
+				if scenario == "image cleanup failure" && !strings.Contains(fmt.Sprint(manager.state.Operation.Logs), "镜像") {
+					t.Fatal("image cleanup problem was not logged")
 				}
 			}
 		})
