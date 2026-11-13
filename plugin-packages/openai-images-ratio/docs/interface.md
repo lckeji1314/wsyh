@@ -17,7 +17,7 @@
 | --- | --- |
 | `model` | 上游模型 ID。 |
 | `prompt` | 图片提示词。 |
-| `images` | 按宿主 order 排序；GPT Image 2.6 带 k、超分和 -x 型号使用 HTTPS 字符串数组，GIF/SVG 和通用兼容型号使用 image_url 对象。有图走 edits。宿主需能签发可访问的引用 URL。 |
+| `images` | 所有型号和输出格式均使用 URL 字符串数组，按宿主 order 排序，排除 mask role；无参考图时省略此字段。有图走 edits。宿主需能签发可访问的引用 URL。 |
 | `mask` | 宿主 mask role；已知 GPT Image 2.6 型号只允许 -x 静图，发送 HTTPS URL，GIF/SVG 拒绝蒙版；通用兼容型号保留对象结构。 |
 | `n` | 由现有生成数量传递，默认 1；已知 GPT Image 2.6 带 k 和超分静图仅允许 1。GIF 的 n 是动图份数。 |
 | `size` | 共享比例列表（`ratioScope: "shared"`），对全部分辨率档位生效。建议项为 auto、1:1、5:4、4:5、7:6、4:3、3:4、3:2、2:3、16:9、9:16、21:9、9:21，默认 1:1；管理员可增删其他合法正整数比例。选择值原样发送，不做约分或改写；空值/auto 不发送。GIF 不发送 size。 |
@@ -72,7 +72,7 @@ error.code 或顶层 code 非成功值会标记失败。结果标记为临时媒
   "apiVersion": "yingce.plugin/v2",
   "id": "openai-images-ratio",
   "name": "OpenAI Images（比例 size）",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "author": "影策",
   "description": "OpenAI Images 比例 size 兼容协议，支持常用及扩展宽高比、GIF 帧参数和异步结果查询。",
   "permissions": [
@@ -248,7 +248,7 @@ error.code 或顶层 code 非成功值会标记失败。结果标记为临时媒
             "type": "media[]",
             "required": false,
             "mapping": "images / mask",
-            "description": "GPT Image 2.6 的带档位、超分、x 型号使用 HTTPS 字符串；GIF/SVG 和通用兼容型号使用 image_url 对象。"
+            "description": "所有型号和输出格式的参考图均使用 URL 字符串数组，按宿主 order 排序；mask role 单独映射为 mask。"
           },
           {
             "name": "imageCount",
@@ -362,34 +362,7 @@ error.code 或顶层 code 非成功值会标记失败。结果标记为临时媒
                     },
                     "as": "media",
                     "in": {
-                      "$if": {
-                        "condition": {
-                          "$in": [
-                            {
-                              "$ref": "request.model"
-                            },
-                            [
-                              "gpt-image-2.6-x",
-                              "gpt-image-2.6-flare",
-                              "gpt-image-2.6-sunburst",
-                              "gpt-image-2.6-flare-1k",
-                              "gpt-image-2.6-flare-2k",
-                              "gpt-image-2.6-flare-4k",
-                              "gpt-image-2.6-sunburst-1k",
-                              "gpt-image-2.6-sunburst-2k",
-                              "gpt-image-2.6-sunburst-4k"
-                            ]
-                          ]
-                        },
-                        "then": {
-                          "$ref": "media.value"
-                        },
-                        "else": {
-                          "image_url": {
-                            "$ref": "media.value"
-                          }
-                        }
-                      }
+                      "$ref": "media.value"
                     }
                   }
                 },

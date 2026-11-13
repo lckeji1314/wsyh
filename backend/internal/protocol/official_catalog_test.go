@@ -86,6 +86,72 @@ func TestOfficialProtocolPackagesAreSelfContainedDeclarativePlugins(t *testing.T
 	}
 }
 
+func TestOpenAIImagesRatioReferencesUseURLStrings(t *testing.T) {
+	adapter := officialPackageAdapter(t, "openai-images-ratio.yingce-plugin", "openai-image-ratio")
+	const firstURL = "https://example.com/first.png"
+	const secondURL = "https://example.com/second.png"
+	const maskURL = "https://example.com/mask.png"
+	references := []MediaReference{
+		{URL: secondURL, Kind: "image", Order: 2},
+		{URL: firstURL, Kind: "image", Order: 1},
+	}
+	tests := []struct {
+		name, model, format string
+		images              []MediaReference
+		wantImages          []any
+		wantMask            string
+	}{
+		{name: "reported 2.5 model", model: "gpt-image-2.5-sunburst-1k", format: "png", images: references, wantImages: []any{firstURL, secondURL}},
+		{name: "2.6 tier model", model: "gpt-image-2.6-sunburst-1k", format: "png", images: references, wantImages: []any{firstURL, secondURL}},
+		{name: "generic model", model: "compatible-image-model", format: "jpeg", images: references, wantImages: []any{firstURL, secondURL}},
+		{name: "gif", model: "gpt-image-2.6", format: "gif", images: references, wantImages: []any{firstURL, secondURL}},
+		{name: "svg", model: "gpt-image-2.6", format: "svg", images: references, wantImages: []any{firstURL, secondURL}},
+		{name: "single reference", model: "gpt-image-2.5-sunburst-1k", format: "webp", images: references[:1], wantImages: []any{secondURL}},
+		{name: "no reference", model: "gpt-image-2.5-sunburst-1k", format: "png"},
+		{
+			name: "mask stays separate", model: "gpt-image-2.6-x", format: "png",
+			images: []MediaReference{
+				{URL: maskURL, Kind: "image", Role: "mask", Order: 1},
+				{URL: firstURL, Kind: "image", Order: 2},
+			},
+			wantImages: []any{firstURL}, wantMask: maskURL,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			spec, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
+				Capability: CapabilityImage, Model: tt.model, Prompt: "Side view of the referenced outfit",
+				Images: tt.images, AspectRatio: "1:1", ImageCount: 1,
+				ImageParameters: map[string]any{"outputFormat": tt.format},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantPath := "/v1/images/generations"
+			if len(tt.images) > 0 {
+				wantPath = "/v1/images/edits"
+			}
+			if spec.Path != wantPath || spec.ContentType != "application/json" {
+				t.Fatalf("request path/content type = %q/%q", spec.Path, spec.ContentType)
+			}
+			body := manifestTestBody(t, spec)
+			if tt.wantImages == nil {
+				if _, exists := body["images"]; exists {
+					t.Fatalf("request without references must omit images, got %#v", body["images"])
+				}
+			} else if !reflect.DeepEqual(body["images"], tt.wantImages) {
+				t.Fatalf("images = %#v, want URL strings in order %#v", body["images"], tt.wantImages)
+			}
+			if tt.wantMask != "" && body["mask"] != tt.wantMask {
+				t.Fatalf("mask = %#v, want %q", body["mask"], tt.wantMask)
+			}
+			if body["output_format"] != tt.format || body["async"] != true || body["response_format"] != "url" {
+				t.Fatalf("output options changed: %#v", body)
+			}
+		})
+	}
+}
+
 func TestOfficialAtlasCloudChatProfile(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "plugin-packages", "atlascloud-chat.yingce-plugin"))
 	if err != nil {
