@@ -260,9 +260,13 @@ export function AssetSchemePicker({
                 title="从技能导入参考图约束"
                 description="选择技能里的规范文档或资产卡相关段落；导入后仍可编辑，未包含角色变量时会自动补上本角色信息。"
                 onPick={({ skillId, skillName, path }, text) => {
-                    const next = /\{\{角色名称\}\}|\{\{角色设定\}\}/.test(text) ? text : `${text.trim()}\n\n【本角色】{{角色名称}}：{{角色设定}}。画风：{{项目画风}}。{{画面规则}}`;
-                    onChange({ ...value, mode: value.mode === "custom" ? "custom" : value.mode, characterPrompt: next.slice(0, PROMPT_LIMIT), sourceSkillId: skillId, sourceSkillName: skillName, sourcePath: path });
-                    setTab("character");
+                    if (tab === "character") {
+                        const next = /\{\{角色名称\}\}|\{\{角色设定\}\}/.test(text) ? text : `${text.trim()}\n\n【本角色】{{角色名称}}：{{角色设定}}。画风：{{项目画风}}。{{画面规则}}`;
+                        onChange({ ...value, mode: value.mode === "custom" ? "custom" : value.mode, characterPrompt: next.slice(0, PROMPT_LIMIT), sourceSkillId: skillId, sourceSkillName: skillName, sourcePath: path });
+                    } else {
+                        const next = /\{\{场景名称\}\}|\{\{场景设定\}\}/.test(text) ? text : `${text.trim()}\n\n【本场景】{{场景名称}}：{{场景设定}}。画风：{{项目画风}}。{{画面规则}}`;
+                        onChange({ ...value, scenePrompt: next.slice(0, PROMPT_LIMIT) });
+                    }
                     setImportOpen(false);
                 }}
             />
