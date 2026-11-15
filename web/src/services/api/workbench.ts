@@ -1,7 +1,6 @@
 import { http } from "@/services/api/request";
 import { getResourceAccess, resolveResourceAccessURL, resourceStorageKey } from "@/services/api/resources";
 import type { GenerationTask } from "@/services/api/task-center";
-import type { SkillSourceRef } from "@/services/api/skill-sources";
 import { observeGenerationTaskStatus, observeGenerationTaskStatuses } from "@/services/generation-completion-tracker";
 
 export type WorkbenchKind = "image" | "video";
@@ -15,7 +14,6 @@ export type WorkbenchPromptPreset = {
     defaultParameters?: Record<string, unknown>;
     requiredVariables?: string[];
     sortOrder?: number;
-    skillRefs?: SkillSourceRef[];
 };
 
 export type WorkbenchReferenceSlot = {
@@ -71,7 +69,6 @@ export type WorkbenchTool = {
     recommendationOrder?: number;
     inputContract?: WorkbenchInputContract;
     resultExample?: WorkbenchResultExample;
-    skillRefs?: SkillSourceRef[];
     presets: WorkbenchPromptPreset[];
 };
 
@@ -103,18 +100,18 @@ export type CreateWorkbenchTaskInput = {
 
 export type WorkbenchTaskBatch = { id: string; index: number; count: number };
 
-export async function listWorkbenchTasks(kind: WorkbenchKind, limit = 100, activeOnly = false, signal?: AbortSignal, options?: { projectId?: string; before?: string }) {
+export async function listWorkbenchTasks(kind: WorkbenchKind, limit = 100, activeOnly = false, signal?: AbortSignal) {
     const pageSize = Number.isFinite(limit) ? Math.max(1, Math.min(100, Math.trunc(limit))) : 100;
     const tasks = await http.get<GenerationTask[]>("/workbench/tasks", {
-        params: { kind, pageSize, activeOnly: activeOnly || undefined, ...options },
+        params: { kind, pageSize, activeOnly: activeOnly || undefined },
         signal,
     });
     observeGenerationTaskStatuses(tasks);
     return tasks;
 }
 
-export async function listWorkbenchTools(kind: WorkbenchKind, signal?: AbortSignal, admin = false, surface?: "ecommerce") {
-    const response = await http.get<{ tools: WorkbenchTool[] }>(admin ? "/admin/workbench/tools" : "/workbench/tools", { params: { kind, surface }, signal });
+export async function listWorkbenchTools(kind: WorkbenchKind, signal?: AbortSignal, admin = false) {
+    const response = await http.get<{ tools: WorkbenchTool[] }>(admin ? "/admin/workbench/tools" : "/workbench/tools", { params: { kind }, signal });
     if (admin) return response;
     const tools = await Promise.all(
         response.tools.map(async (tool) => ({
@@ -175,7 +172,6 @@ export type SaveAdminWorkbenchToolInput = Pick<WorkbenchTool, "kind" | "category
     capability?: Record<string, unknown>;
     guide?: Record<string, unknown>;
     presets?: WorkbenchPromptPreset[];
-    skillRefs?: SkillSourceRef[];
 };
 
 export function saveAdminWorkbenchTool(input: SaveAdminWorkbenchToolInput) {
@@ -194,7 +190,6 @@ export function saveAdminWorkbenchTool(input: SaveAdminWorkbenchToolInput) {
                       enabled: preset.enabled !== false,
                       sortOrder: preset.sortOrder || 0,
                       defaultParameters: preset.defaultParameters || {},
-                      skillRefs: preset.skillRefs || [],
                   })),
               }
             : {}),
@@ -208,7 +203,6 @@ export type SaveAdminWorkbenchPresetInput = {
     summary?: string;
     promptTemplate: string;
     defaultParameters?: Record<string, unknown>;
-    skillRefs?: SkillSourceRef[];
     sortOrder: number;
     enabled: boolean;
 };

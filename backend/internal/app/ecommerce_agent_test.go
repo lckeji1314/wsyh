@@ -30,7 +30,7 @@ func mockEcommerceAgentService(t *testing.T) (*Service, *gorm.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = db.AutoMigrate(&model.SystemSetting{}, &model.ModelChannel{}, &model.ChannelModel{}, &model.Resource{}, &model.CreditAccount{}, &model.CreditLedgerEntry{}, &model.BillingOrder{}, &model.EcommerceProject{}, &model.EcommerceVideoRun{}, &model.EcommerceAgentAnalysis{}, &model.EcommerceAgentRun{}, &model.EcommerceAgentPage{}, &model.EcommerceAgentCanvasVersion{}, &model.User{}, &model.UserGroup{}, &model.UserGroupChannel{}, &model.EcommerceKnowledgeSource{}, &model.EcommerceKnowledgeEntry{}); err != nil {
+	if err = db.AutoMigrate(&model.SystemSetting{}, &model.ModelChannel{}, &model.ChannelModel{}, &model.Resource{}, &model.CreditAccount{}, &model.CreditLedgerEntry{}, &model.BillingOrder{}, &model.EcommerceProject{}, &model.EcommerceAgentAnalysis{}, &model.EcommerceAgentRun{}, &model.EcommerceAgentPage{}, &model.EcommerceAgentCanvasVersion{}, &model.User{}, &model.UserGroup{}, &model.UserGroupChannel{}, &model.EcommerceKnowledgeSource{}, &model.EcommerceKnowledgeEntry{}); err != nil {
 		t.Fatal(err)
 	}
 	if err = db.Create(&model.User{ID: "owner", Username: "owner"}).Error; err != nil {
@@ -39,7 +39,7 @@ func mockEcommerceAgentService(t *testing.T) (*Service, *gorm.DB) {
 	if err = db.Create(&model.CreditAccount{UserID: "owner", AvailableMicrocredits: 1_000_000}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.SystemSetting{Key: featureAvailabilitySettingKey, ValueJSON: `{"ecommerceEnabled":true,"imageWorkbenchEnabled":false}`}).Error; err != nil {
+	if err := db.Create(&model.SystemSetting{Key: featureAvailabilitySettingKey, ValueJSON: `{"ecommerceEnabled":true,"imageWorkbenchEnabled":true}`}).Error; err != nil {
 		t.Fatal(err)
 	}
 	return &Service{repo: repository.New(db), dataDir: t.TempDir(), activeCancels: make(map[string]context.CancelFunc)}, db
@@ -181,9 +181,6 @@ func mockEcommerceRequest() ecommerceagent.Request {
 func TestEcommerceAgentMockFullChainAndReplay(t *testing.T) {
 	svc, _ := mockEcommerceAgentService(t)
 	req := mockEcommerceRequest()
-	if _, err := svc.QuoteEcommerceAgent("owner", req); err != nil {
-		t.Fatalf("quote with ordinary image disabled: %v", err)
-	}
 	events := make([]ecommerceagent.Event, 0)
 	view, err := svc.GenerateEcommerceAgent(context.Background(), "owner", req, func(e ecommerceagent.Event) error { events = append(events, e); return nil })
 	if err != nil {

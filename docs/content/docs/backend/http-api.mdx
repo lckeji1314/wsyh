@@ -54,7 +54,7 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 响应沿用统一信封，管理员权限在服务层复核。匿名入口要求通过全局 CORS 的明确 Origin，接受 UTF-8 `application/json`，请求体最多 16 KiB、每批 1–20 条；拒绝未知字段、额外 JSON 和非法类型。事件、访客、会话 ID 均须为规范随机 UUIDv4。全站每分钟 3000 次、固定 IP 散列桶每分钟 120 次限流，桶碰撞共享额度。`page_view` 不携带操作，`action` 必须使用登记操作键。
 
-页面键登记 13 类：`inspirations/create/canvas_list/canvas/assets/history/ecommerce/ecommerce_pipeline/drama/skills/referral/tools_image/tools_video`；当前路由覆盖其中 11 类，尚无独立 `inspirations` 与 `ecommerce_pipeline` 路由，`/` 和 `/create` 都计为创作页，电商页内图片与视频切换仍计为同一电商页面。登录注册、账号设置、欢迎页和未知路径不采集。七个操作键为 `open_create/new_canvas/open_ecommerce/creation_submit_text/creation_submit_image/creation_submit_video/creation_submit_agent`，`page` 表示操作来源。当前仅在现有侧栏和画布新建入口接入前三项；创作与 Agent 提交动作仅保留登记，零值不能证明没有使用。
+页面键登记 13 类：`inspirations/create/canvas_list/canvas/assets/history/ecommerce/ecommerce_pipeline/drama/skills/referral/tools_image/tools_video`；当前路由覆盖其中 11 类，尚无独立 `inspirations` 与 `ecommerce_pipeline` 路由，`/` 和 `/create` 都计为创作页。登录注册、账号设置、欢迎页和未知路径不采集。七个操作键为 `open_create/new_canvas/open_ecommerce/creation_submit_text/creation_submit_image/creation_submit_video/creation_submit_agent`，`page` 表示操作来源。当前仅在现有侧栏和画布新建入口接入前三项；创作与 Agent 提交动作仅保留登记，零值不能证明没有使用。
 
 统计按 `Asia/Shanghai` 自然日及服务端接收时间计算，保留含今日 365 天；有效窗口为半开区间，截止服务端当前整秒，不含当前秒。概览包含 UV、PV、会话、操作、同长度上期对比、日趋势与明细、页面及功能排行、星期×24 小时热力、操作趋势、页面参与度和访问深度。各 SQL 聚合使用同一截止时间，但不是跨查询冻结快照，不强行把不同聚合的分母互相校正。`availableFrom` 只证明保留事件中最早观测，不证明启用时间或此前完整采集；不可计算的比例为 `null`，空列表为 `[]`。
 
@@ -190,7 +190,7 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 ## 工作台批量生成的批次标识
 
-普通工作台一次生成多张图片或多条视频时，页面把请求拆成多个任务（视频每条一个任务，图片按模型单次张数拆分），逐个调用 `POST /api/workbench/tasks`，每个请求带上同一个批次。电商精准创作先生成逐张方案，再按每张一个任务提交，单个任务的 `count` 固定为 1：
+一次生成多张图片或多条视频时，页面把请求拆成多个任务（视频每条一个任务，图片按模型单次张数拆分），逐个调用 `POST /api/workbench/tasks`，每个请求带上同一个批次：
 
 ```json
 { "batch": { "id": "3f6c…", "index": 0, "count": 3 } }
@@ -199,105 +199,6 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 `id` 为 8–64 位字母、数字、`-` 或 `_`，`count` 为 1–20，`index` 从 0 开始且小于 `count`；字段非法时 `POST /api/workbench/tasks` 返回 400。批次只写入任务输入的 `metadata.workbench.batch`，用于列表分组，不参与调度、准入和计费，每个任务仍各自校验、预占积分与结算。浏览器自定义渠道走 `POST /api/tasks` 时把同样的对象放在 `input.metadata.workbench.batch`；该入口不校验批次，非法批次在列表中按单任务展示。
 
 `GET /api/workbench/tasks` 与 `GET /api/tasks` 的列表项对 `metadata.source=workbench` 且批次合法的任务返回 `clientContext.batchId`、`batchIndex`、`batchCount`（`batchIndex` 为 0 时省略）；任务详情的 `inputJson.workbench.batch` 保留同一批次。旧任务没有批次，页面按单任务展示。
-
-## 工作台工具与预设的技能来源
-
-登录用户通过 `GET /api/workbench/tools?kind=image|video` 读取工具目录，默认按普通图片或视频生成开关校验。电商 Agent 使用 `surface=ecommerce` 查询同一目录，图片只要求电商 Agent 开启，视频还要求商品视频开启；普通生成开关不影响电商目录。其他 `surface` 值返回 400。电商任务提交、执行前检查和重试仍校验当前用户的项目归属与电商开关，不能仅靠目录参数获得生成权限。
-
-图片和视频工具、预设的读写 DTO 均包含顶层 `skillRefs` 数组。每项保留来源和文件身份：
-
-```json
-{
-  "source": "ecommerce",
-  "skillId": "ecom-copywriting",
-  "skillName": "电商文案",
-  "path": "SKILL.md",
-  "excerpt": "从文件中选择的原文片段",
-  "fileSha256": "文件内容的64位SHA256"
-}
-```
-
-`source` 为 `ecommerce`（电商托管技能）或 `library`（普通技能库）；`skillName` 仅用于展示。省略或留空 `excerpt` 表示读取整个文件；片段必须是文件中连续的原文，不能提交改写后的内容。`fileSha256` 必填，保存和运行时均与实际文件比较。每组及合并后的引用最多 8 项，选中文本合计不能超过 32KB。工具与所选预设按来源、技能 ID、路径和片段去重，预设中同身份的引用覆盖工具引用并保留原位置。后台只能绑定启用的电商技能或公开且启用的普通技能；用户实际使用时仍校验本人的安装状态和访问权限。
-
-电商托管技能直接读取内置内容或原安装包，不复制到普通技能库。登录用户通过以下接口浏览并安装：
-
-| 接口 | 成功的 `data` |
-| --- | --- |
-| `GET /api/ecommerce/skills` | `{skills}`，每项含 `skillId/skillName/description/version/contentHash/isAdded/enabled` |
-| `POST /api/ecommerce/skills/:id/add` | `{skill}`，重复安装幂等 |
-| `GET /api/ecommerce/skills/:id/files` | `{files}`，返回技能包中的可读文本文件元数据 |
-| `GET /api/ecommerce/skills/:id/file?path=...` | `{file}`，内层为 `{file: 文件元数据, content, binary}` |
-
-用户读取文件前必须已安装该技能且技能启用；文件路径限定于对应技能包。支持 UTF-8 的 `.md`、`.markdown`、`.txt` 文件，单文件不超过 512KB。文件列表中的 SHA256 可以为空，绑定前必须读取 `/file`，使用内层文件元数据的 `sha256`。管理员使用同路径的 `/api/admin/ecommerce/skills/:id/files` 和 `/file` 查看原文件，无需先个人安装，但必须通过管理员权限校验。目录和文件读取不依赖模型是否可用。普通技能库继续使用现有技能详情、安装与文件接口。
-
-运行引用未安装的技能返回 400，`reason=skill_not_installed`；文件哈希不符或片段已不存在返回 409，`reason=skill_source_changed`，要求重新选择，不静默替换为全文。
-
-## 电商精准创作的逐张策划
-
-电商项目的 `draft.imageCreation` 为 `agent` 或 `precision`；精准创作输入独立保存在 `draft.precision`，包含 `toolId`、`presetId`、`prompt`、`count`、`parameters`、`references`、`skillRefs`、`modelSelection` 和 `generationOptions`。生成选项仅保存 `size/quality/imageResolution/imageParameters/transparentBackground/systemPrompt`，不保存渠道密钥、请求头或完整模型配置。`skillRefs=null` 沿用工具默认技能，`[]` 明确清空。工具或预设下架后仍可读取和编辑草稿，真正生成时重新校验可用性；参考素材保存时必须属于当前用户且为就绪图片。精准模式省略 `plan` 保存时保留已有 Agent 方案，使用同一项目版本号校验，不把精准输入转为 Agent 方案。
-
-`GET /api/workbench/tasks?kind=image&projectId=项目ID&pageSize=50&before=上一页末条任务ID` 可按电商项目读取作品；`projectId` 和 `before` 均可省略。服务端先校验项目归属，结果保持 `data: TaskSummary[]`，按 `created_at DESC, id DESC` 排序。游标必须属于同一用户、项目和任务类型；定位其时间和 ID 后读取更旧任务，避免 UUID 顺序导致遗漏。少于 `pageSize` 条表示已到末尾，满页可继续请求。电商项目历史摘要批量汇总 Agent 与项目工作台图片任务的状态和封面，同一任务不重复计数，封面最多 4 张。
-
-精准创作通过现有 `POST /api/tasks` 创建 `type=canvas_text`、`input.mode=text` 的后台文本任务。`input.metadata` 使用以下结构；外层模型选择仍沿用通用任务合同：
-
-```json
-{
-  "source": "ecommerce-agent",
-  "stage": "precision-planning",
-  "ecommerceProjectId": "当前用户的电商项目ID",
-  "precision": {
-    "toolId": "图片工具ID",
-    "presetId": "预设ID",
-    "prompt": "第一张展示商品正面，第二张展示材质细节",
-    "count": 2,
-    "parameters": {},
-    "references": [
-      { "resourceId": "商品图片ID", "kind": "image", "role": "reference", "slotKey": "product" }
-    ],
-    "skillRefs": []
-  }
-}
-```
-
-`count` 为 1–20，参考图片最多 20 张，用户描述最多 32000 字。工具与预设在服务端合同中可选，指定预设时必须同时指定其所属工具；所选工具必须为启用的图片工具。素材必须是当前用户拥有的就绪图片，并满足工具的必填槽位、媒体类型和数量约束。`skillRefs` 未传时合并工具和预设默认绑定；显式传 `[]` 表示清空本轮技能引用。用户已编辑的 `prompt` 为最终意图，原始预设模板只作为参考，不覆盖当前输入。
-
-服务端在任务准入时冻结工具能力、参数、素材引用与经权限和哈希校验的技能正文，生成 `precisionSnapshot`，执行时不重新读取可变的工具或技能配置。策划使用后台“视觉设计总监”配置的模型及思考等级；`director.reuse=marketing` 时沿用营销模型配置。模型必须支持识图，参考图数量超出其能力时在任务创建和计费前拒绝。
-
-成功任务的 `result.text` 为 JSON 字符串，格式为：
-
-```json
-{
-  "images": [
-    { "index": 1, "intent": "商品正面展示", "composition": "商品居中正面近景", "copy": "", "prompt": "第一张完整的单图执行提示词", "references": [] },
-    { "index": 2, "intent": "材质细节展示", "composition": "表面纹理局部特写", "copy": "", "prompt": "第二张完整的单图执行提示词", "references": [] }
-  ]
-}
-```
-
-示例中的空 `references` 仅适用于允许无素材的工具；有必填槽位时每张均须携带所需的已提交引用。服务端要求张数与请求一致、序号从 1 连续且不重复，逐张具备非空的目标、构图和提示词，并明确给出文案（可为空）及引用数组。忽略大小写和空白后相同的提示词会被拒绝；引用只能从本轮素材中选择，不能更改角色或槽位，且每张都要满足冻结的工具合同。
-
-前端直接消费逐张方案，不再显示方向选择步骤：每张使用自己的提示词、构图、文案和参考图，分别提交单张图片任务，并在右侧作品区展示。任务共享批次 ID，但分别准入、计费和执行。浏览器保存策划回执和逐张提交回执以便继续处理；关闭页面后尚未提交的图片不会由服务端自动补交。编号要求通过策划指令约束，结构与重复校验不能替代对实际画面含义和成片像素的验收。
-
-## 商品视频连续生成
-
-电商商品视频复用工具、预设与 Skills 来源引用合同。`draft.creationKind` 标记当前 `image/video` 页面，独立的 `draft.video` 保存 `toolId/presetId/prompt/modelSelection/targetSeconds/count/parameters/references/skillRefs`；不保存密钥或渠道请求头。保存视频草稿时省略 `plan`，保留已有图片方案。`skillRefs=null` 使用工具与预设默认引用，`[]` 明确清空；缺失或未启用的技能必须先安装或调整后才能生成。
-
-| 接口 | 用途 |
-| --- | --- |
-| `POST /api/ecommerce/video/quote` | 校验输入并返回合法分段、策划与视频费用、报价签名 |
-| `POST /api/ecommerce/video/runs` | 创建一条成片的持久生成流程 |
-| `GET /api/ecommerce/video/runs?projectId=项目ID&before=游标&limit=100` | 按项目分页恢复视频流程及成片 |
-| `GET /api/ecommerce/video/runs/:id` | 读取阶段、分段进度与最终作品 |
-| `POST /api/ecommerce/video/runs/:id/retry` | 从失败阶段继续处理，复用已成功片段 |
-| `POST /api/ecommerce/video/runs/:id/stop` | 停止后续阶段；已提交上游的任务仍按原规则完成与结算 |
-
-报价与创建共用输入：`projectId`、`toolId`、`presetId`、用户编辑后的 `prompt`、视频模型 `modelSelection={model,logicalModelId?,channelId?}`、`targetSeconds`、视频 `parameters`、带槽位与角色的 `references`，以及可选 `skillRefs`。报价可省略项目，创建必须提供当前用户的项目、`idempotencyKey` 和 `quoteSignature`；同一幂等键不能对应不同输入。每条成片拥有独立流程，多条成片逐条创建。
-
-`targetSeconds` 是 1–60 的整数，与模型单段 `seconds` 分开。服务端按模型合法档位或范围拆分，报价中的 `segments` 提供 `index/generateSeconds/keepSeconds`，费用按实际请求的生成时长计算。例如 23 秒成片使用 5/10 秒模型时，请求 10、10、5 秒，最后裁去多出的时长。不支持首帧输入或素材容量不足的模型不能续接多段。
-
-后台阶段设置 `video` 为“商品视频策划”，沿用主模型、备用模型和 `thinkingLevel`；模型需支持识图。未配置时拒绝开始生成，客户不能选择或覆盖该文本模型。策划结合素材、预设和经校验的 Skills 正文，为各段生成独立提示词及衔接安排，不让用户再次选择方向。
-
-同一成片的片段严格串行：前段视频保存成功、提取真实尾帧后，才把尾帧作为下一段首帧提交。后台保存执行检查点，关闭页面不会中断流程。所有片段完成后复用时间线渲染任务顺序合成：保留中间段的实际末帧，仅裁最后一段的余量；实际素材不足时返回失败并保留片段，不自动增加付费生成。没有视频理解或模型剪辑指导阶段。最终 `result` 返回视频预览及真实帧封面，`input` 用于复用创作参数。读取和写入均验证用户及项目归属，项目仍有活动视频流程时拒绝删除；历史按成片流程计数，不把中间段当作多条作品。
 
 ## 图片响应格式
 
@@ -1735,7 +1636,7 @@ install 的 Base URL、协议、能力和成本全部从服务端快照读取，
 
 短剧 `settings.textThinking` 按步骤保存请求意图：`bible`（资产提取）、`plan`（小说自动分集规划）、`script`（分镜拆分）、`prompt`（视频提示词及其自动精简）。创建作品和保存设置时校验；省略某一步或选择 `auto` 都沿用该步实际模型的默认值。分集规划继续使用 `settings.models.text`，其余步骤使用对应覆盖模型，任务写入 `input.textOptions.thinkingLevel`，再按实际路由到的渠道模型能力归一。
 
-电商 Agent 的后台阶段配置 `GET/PUT /ecommerce/knowledge/orchestration` 中，`vision.thinkingLevel` 用于商品识别与视觉方向，`director.thinkingLevel` 用于整套策划与精准创作逐张策划；`director.reuse=marketing` 时沿用 `marketing.thinkingLevel`。主模型不可用而切换备用模型时，保留同一阶段意图，按备用模型能力重新归一。`GET /ecommerce/agent-setting` 返回解析后的 `thinkingLevel` 和 `visionThinkingLevel`。工作台通过通用 `POST /tasks` 提交的文本阶段（`planning`、`product-understanding`、`creative-directions`、`precision-planning`）由服务端覆盖阶段思考意图，客户端不能绕过后台配置；服务端直接执行电商文本请求也使用同一配置。思考等级不新增计价维度。
+电商 Agent 的后台阶段配置 `GET/PUT /ecommerce/knowledge/orchestration` 中，`vision.thinkingLevel` 用于商品识别与视觉方向，`director.thinkingLevel` 用于整套策划；`director.reuse=marketing` 时沿用 `marketing.thinkingLevel`。主模型不可用而切换备用模型时，保留同一阶段意图，按备用模型能力重新归一。`GET /ecommerce/agent-setting` 返回解析后的 `thinkingLevel` 和 `visionThinkingLevel`。工作台通过通用 `POST /tasks` 提交的这三个文本阶段（`planning`、`product-understanding`、`creative-directions`）由服务端覆盖阶段思考意图，客户端不能绕过后台配置；服务端直接执行电商文本请求也使用同一配置。思考等级不新增计价维度。
 
 文本任务的思考档位：`textOptions.thinkingLevel` 取 `off`、`minimal`、`low`、`medium`、`high`、`max`，或意图值 `auto`（模型默认档位）与 `deep`（模型支持的最高档，不含 `max`）；省略等同 `auto`，其他值在创建任务时以 `reason=invalid_argument` 拒绝。旧字段 `textOptions.thinking` 已移除。执行时按渠道模型能力的 `thinking` 声明归一：模型不支持的档位就近取档（等距取低档），不能关闭的模型把 `off` 降到最低档，未声明思考能力时沿用旧开关语义。写入上游的参数随接口格式与声明而定，例如 OpenAI `reasoning_effort` / `reasoning.effort`、Claude `thinking` + `output_config.effort` 或 `budget_tokens`、Gemini `thinkingConfig`、DeepSeek `thinking.type` + `reasoning_effort`、Qwen `enable_thinking`。Agent 带工具调用的多轮会话会把同协议产生的思考内容回传给上游（Chat Completions 的 `reasoning_content`、Claude 带签名的 thinking 块），换协议后丢弃；旧式 Claude 预算思考会话停在一轮没有思考块的工具循环里时，该步关闭思考；adaptive 模型可合法不输出思考块，不因此降低续轮的请求等级。`auto` 只省略显式控制参数，不丢弃同协议推理回传；Chat Completions 普通回答的完整推理正文也保留到下一用户轮，不截断为展示摘要。Gemini 的 `thoughtSignature` 作为不透明协议数据，经 Go/Pi 会话原样回传；并行工具调用及其响应按原顺序组合在对应 model/user 轮次，不能删签名、改函数名或伪造签名。Cloud Agent 的 `reasoningMode` 接受 `off`、`auto`、`deep` 以及明确档位 `minimal`、`low`、`medium`、`high`、`max`；`deep` 仍不含极限，选择极限须传 `max`。首页与 Agent 使用同一离散滑条，默认位置传 `auto`，明确档位原样提交，由服务端最终模型能力归一。系统渠道执行时从服务端模型记录重新加载文本能力，不能信任客户端能力，也不能因任务准入清除了客户端能力而回退成 medium。
 

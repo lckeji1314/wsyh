@@ -11,8 +11,8 @@ import { getSkillSourceFile, installSkillSource, listSkillSourceFiles, listSkill
 
 import "./skill-source.css";
 
-const SOURCE_LABEL: Record<SkillSource, string> = { ecommerce: "电商 Skills", library: "技能库" };
-const SOURCES: SkillSource[] = ["ecommerce", "library"];
+const SOURCE_LABEL: Record<SkillSource, string> = { library: "技能库" };
+const SOURCES: SkillSource[] = ["library"];
 
 function treeNodes(nodes: TreeNode[]): DataNode[] {
     return nodes.map((node) => ({ key: node.path, title: node.name, isLeaf: node.type === "file", icon: node.type === "file" ? <FileText size={14} /> : <Folder size={14} />, ...(node.type === "folder" ? { children: treeNodes(node.children) } : {}) }));
@@ -32,7 +32,7 @@ export type SkillSourcePickerProps = {
     description?: string;
 };
 
-/** Shared by drama imports, tool defaults and per-run overrides; source text stays authoritative. */
+/** Imports original skill text into drama constraints. */
 export function SkillSourcePicker({
     open,
     onClose,
@@ -77,7 +77,7 @@ export function SkillSourcePicker({
     });
     const skills = useMemo(() => [...new Map((directory.data?.pages || []).flatMap((page) => page.skills).map((skill) => [skill.skillId, skill])).values()], [directory.data]);
     const skill = skills.find((item) => item.skillId === skillId);
-    const canRead = Boolean(skill && (admin || source === "library" || skill.isAdded));
+    const canRead = Boolean(skill);
     const filesQuery = useQuery({ queryKey: ["skill-source-files", scope, admin, source, skillId], queryFn: () => listSkillSourceFiles(source, skillId, admin), enabled: open && canRead, staleTime: 30_000 });
     const files = (canRead ? filesQuery.data?.files || [] : []).filter((file) => file.kind === "markdown" || file.kind === "text");
     const activePath = path || files.find((file) => file.path.toLowerCase() === "skill.md")?.path || files[0]?.path || "";

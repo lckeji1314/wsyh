@@ -19,7 +19,7 @@ func RegisterWorkbenchRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		kind := c.Query("kind")
-		tools, err := svc.PublicWorkbenchTools(kind, c.Query("surface"))
+		tools, err := svc.PublicWorkbenchTools(kind)
 		if err != nil {
 			failService(c, err)
 			return
@@ -37,7 +37,7 @@ func RegisterWorkbenchRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		tasks, err := svc.WorkbenchTasks(user.ID, c.Query("kind"), c.Query("projectId"), c.Query("before"), c.Query("activeOnly") == "true", limit)
+		tasks, err := svc.WorkbenchTasks(user.ID, c.Query("kind"), c.Query("activeOnly") == "true", limit)
 		if err != nil {
 			failService(c, err)
 			return

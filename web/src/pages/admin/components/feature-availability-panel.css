@@ -183,6 +183,26 @@
     color: var(--admin-text);
 }
 
+[data-admin-root] .afp-row-copy .afp-row-warning {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 2px;
+    color: var(--admin-status-warning);
+}
+
+[data-admin-root] .afp-dep-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+}
+
 [data-admin-root] .afp-row-control {
     display: flex;
     flex: 0 0 auto;
@@ -224,7 +244,7 @@
     opacity: 0.42;
 }
 
-[data-admin-root] :is(.afp-source button, .afp-link):focus-visible {
+[data-admin-root] :is(.afp-source button, .afp-dep-link, .afp-link):focus-visible {
     outline: 2px solid var(--admin-focus);
     outline-offset: 2px;
 }

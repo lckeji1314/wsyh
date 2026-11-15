@@ -1,4 +1,4 @@
-/* 电商创作页（/ecommerce）：左侧创作面板，右侧方案与作品。
+/* 电商创作页（/ecommerce）：左侧方案与作品，右侧创作面板。
    与 /toolbox/image 同一套面板规则：面板只有一层表面，区块之间用细分隔线，不套卡片；
    字号只用 --fs-label / --fs-caption / --fs-ui / --fs-body / --fs-heading 五档。
    旧 workspace/studio/agent-theme 仍服务历史弹窗、方向卡片与风格库；这里出现的同名类都在 .ecs-* 作用域内覆盖。 */
@@ -17,7 +17,7 @@
 .ecs-shell {
     --ecs-motion: var(--motion-dur-base) var(--motion-ease-out);
     display: grid;
-    grid-template-columns: minmax(380px, 420px) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(380px, 420px);
     gap: var(--space-4);
     width: 100%;
     height: 100%;
@@ -35,7 +35,7 @@
     outline-offset: 2px;
 }
 
-/* ---------- 左侧创作面板 ---------- */
+/* ---------- 右侧创作面板 ---------- */
 .ecs-composer {
     display: flex;
     flex-direction: column;
@@ -48,7 +48,6 @@
 }
 .ecs-composer-head {
     display: flex;
-    flex-shrink: 0;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
@@ -111,18 +110,25 @@
     cursor: not-allowed;
     opacity: 0.42;
 }
-.ecs-creation-mode {
-    flex-shrink: 0;
+.ecs-project-line {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    min-width: 0;
     padding: var(--space-3) var(--space-4) 0;
 }
-.ecs-creation-mode .app-segmented {
-    height: 38px;
+.ecs-project-line strong {
+    overflow: hidden;
+    font-size: var(--fs-heading);
+    font-weight: 600;
+    line-height: var(--lh-heading);
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
-.ecs-creation-mode p {
-    margin: var(--space-2) 0 0;
+.ecs-project-line span {
+    flex: none;
     color: var(--user-ink-soft);
     font-size: var(--fs-caption);
-    line-height: var(--lh-body);
 }
 .ecs-paused {
     margin: var(--space-3) var(--space-4) 0;
@@ -972,11 +978,11 @@
 /* ---------- 窄屏 ---------- */
 @media (max-width: 1180px) {
     .ecs-shell {
-        grid-template-columns: minmax(340px, 380px) minmax(0, 1fr);
+        grid-template-columns: minmax(0, 1fr) minmax(340px, 380px);
         gap: var(--space-3);
     }
 }
-@media (width < 1024px) {
+@media (max-width: 760px) {
     .ecs-shell {
         grid-template-columns: minmax(0, 1fr);
         grid-template-rows: auto minmax(0, 1fr);

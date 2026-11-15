@@ -4,8 +4,6 @@ import { AdminModal } from "@/pages/admin/ui/overlays";
 import type { ColumnsType } from "antd/es/table";
 import { CloudUpload, Edit3, Plus, RefreshCw, Search, Trash2, Shapes } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { SkillSourceField } from "@/components/skills/skill-source-field";
-import type { SkillSourceRef } from "@/services/api/skill-sources";
 
 import { AdminPageFrame } from "@/pages/admin/components/admin-shell";
 import { AdminDataTable, AdminStatusBadge } from "@/pages/admin/components/admin-ui";
@@ -52,7 +50,6 @@ type ToolDraft = {
     guideConfig: Record<string, unknown>;
     inputContract: WorkbenchInputContract;
     resultExample: WorkbenchResultExample;
-    skillRefs: SkillSourceRef[];
     presets: WorkbenchPromptPreset[];
     savedPresetIds: string[];
 };
@@ -79,7 +76,6 @@ const emptyDraft = (kind: WorkbenchKind = "image"): ToolDraft => ({
     guideConfig: {},
     inputContract: { promptRequired: true, minTextReferences: 0, slots: [] },
     resultExample: { imageResourceIds: [], imageUrls: [] },
-    skillRefs: [],
     presets: [],
     savedPresetIds: [],
 });
@@ -112,8 +108,7 @@ function makeDraft(tool: WorkbenchTool): ToolDraft {
         recommendationOrder: tool.recommendationOrder || 0,
         inputContract: { ...contract, slots: contract.slots.map((slot) => ({ ...slot })) },
         resultExample: { ...tool.resultExample, imageResourceIds: tool.resultExample?.imageResourceIds || [] },
-        skillRefs: (tool.skillRefs || []).map((ref) => ({ ...ref })),
-        presets: tool.presets.map((preset) => ({ ...preset, skillRefs: (preset.skillRefs || []).map((ref) => ({ ...ref })) })),
+        presets: tool.presets.map((preset) => ({ ...preset })),
         savedPresetIds: tool.presets.map((preset) => preset.id),
     };
 }
@@ -308,7 +303,6 @@ export default function WorkbenchToolsPage() {
                 coverResourceId: draft.coverResourceId || "",
                 sortOrder: values.sortOrder || 0,
                 enabled: values.enabled,
-                skillRefs: draft.skillRefs,
                 capability: {
                     ...draft.capability,
                     supportedModes: values.supportedModes,
@@ -559,10 +553,6 @@ export default function WorkbenchToolsPage() {
                         </Form.Item>
                     </div>
                     <div className="admin-workbench-section-title">
-                        <SkillSourceField admin disabled={editorBusy} label="工具默认 Skills" value={draft.skillRefs} onChange={(skillRefs) => setDraft((current) => ({ ...current, skillRefs }))} />
-                        <small>可从电商 Skills 或技能库绑定多份文件、片段；选择预设时会一并使用该预设的 Skills。</small>
-                    </div>
-                    <div className="admin-workbench-section-title">
                         <strong>结果示例</strong>
                         <small>上传实际效果图片或视频，帮助用户了解工具用途。</small>
                     </div>
@@ -648,7 +638,6 @@ export default function WorkbenchToolsPage() {
                                         移除
                                     </Button>
                                 )}
-                                <SkillSourceField admin disabled={editorBusy} label={`预设 ${index + 1} 的 Skills`} value={preset.skillRefs || []} onChange={(skillRefs) => updatePreset(preset.id, { skillRefs })} />
                             </div>
                         ))}
                     </section>

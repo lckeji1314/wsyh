@@ -1,10 +1,8 @@
 package app
 
 import (
-	"errors"
 	"strings"
 
-	"gorm.io/gorm"
 	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/workbench"
@@ -70,30 +68,17 @@ func (s *Service) EnsureBuiltinWorkbenchCatalog() error {
 	return s.workbenchDomain().EnsureBuiltinCatalog()
 }
 
-func (s *Service) PublicWorkbenchTools(kind, surface string) ([]WorkbenchToolView, error) {
-	if kind != workbench.KindImage && kind != workbench.KindVideo {
+func (s *Service) PublicWorkbenchTools(kind string) ([]WorkbenchToolView, error) {
+	if kind == workbench.KindImage {
+		if err := s.RequireFeature(FeatureImageWorkbench); err != nil {
+			return nil, err
+		}
+	} else if kind == workbench.KindVideo {
+		if err := s.RequireFeature(FeatureVideoWorkbench); err != nil {
+			return nil, err
+		}
+	} else {
 		return nil, BadAuthRequest("工作台类型无效")
-	}
-	switch strings.TrimSpace(surface) {
-	case "":
-		if kind == workbench.KindImage {
-			if err := s.RequireFeature(FeatureImageWorkbench); err != nil {
-				return nil, err
-			}
-		} else if err := s.RequireFeature(FeatureVideoWorkbench); err != nil {
-			return nil, err
-		}
-	case "ecommerce":
-		if err := s.RequireFeature(FeatureEcommerce); err != nil {
-			return nil, err
-		}
-		if kind == workbench.KindVideo {
-			if err := s.RequireFeature(FeatureEcommerceVideo); err != nil {
-				return nil, err
-			}
-		}
-	default:
-		return nil, BadAuthRequest("工作台来源无效")
 	}
 	return s.workbenchDomain().PublicTools(kind)
 }
@@ -102,30 +87,18 @@ func (s *Service) AdminWorkbenchTools(actor *model.User, kind string) ([]Workben
 	return s.workbenchDomain().AdminTools(actor, kind)
 }
 func (s *Service) CreateWorkbenchTool(actor *model.User, req WorkbenchToolInput) (*WorkbenchToolView, error) {
-	if err := s.validateWorkbenchToolSkills(actor, req); err != nil {
-		return nil, err
-	}
 	return s.workbenchDomain().CreateTool(actor, req)
 }
 func (s *Service) UpdateWorkbenchTool(actor *model.User, id string, req WorkbenchToolInput) (*WorkbenchToolView, error) {
-	if err := s.validateWorkbenchToolSkills(actor, req); err != nil {
-		return nil, err
-	}
 	return s.workbenchDomain().UpdateTool(actor, id, req)
 }
 func (s *Service) SetWorkbenchToolEnabled(actor *model.User, id string, enabled bool) error {
 	return s.workbenchDomain().SetToolEnabled(actor, id, enabled)
 }
 func (s *Service) CreateWorkbenchPreset(actor *model.User, req WorkbenchPresetInput) (*WorkbenchPresetView, error) {
-	if err := s.validateWorkbenchPresetSkills(actor, req); err != nil {
-		return nil, err
-	}
 	return s.workbenchDomain().CreatePreset(actor, req)
 }
 func (s *Service) UpdateWorkbenchPreset(actor *model.User, id string, req WorkbenchPresetInput) (*WorkbenchPresetView, error) {
-	if err := s.validateWorkbenchPresetSkills(actor, req); err != nil {
-		return nil, err
-	}
 	return s.workbenchDomain().UpdatePreset(actor, id, req)
 }
 func (s *Service) SetWorkbenchPresetEnabled(actor *model.User, id string, enabled bool) error {
@@ -160,22 +133,11 @@ func (s *Service) CreateWorkbenchTask(userID string, req WorkbenchTaskInput, tra
 	return s.CreateTask(userID, CreateTaskRequest{ProjectID: projectID, Type: resolved.TaskType, Operation: resolved.Operation, Prompt: resolved.Prompt, Model: resolved.Model, LogicalModelID: resolved.LogicalModelID, Input: resolved.Input, TraceID: traceID, RequestID: requestID, workbenchKind: req.Kind})
 }
 
-func (s *Service) WorkbenchTasks(userID, kind, projectID, before string, activeOnly bool, limit int) ([]TaskSummary, error) {
+func (s *Service) WorkbenchTasks(userID, kind string, activeOnly bool, limit int) ([]TaskSummary, error) {
 	if kind != WorkbenchKindImage && kind != WorkbenchKindVideo {
 		return nil, BadAuthRequest("工作台类型无效")
 	}
-	projectID, before = strings.TrimSpace(projectID), strings.TrimSpace(before)
-	if len(before) > 80 || len(projectID) > 80 {
-		return nil, BadAuthRequest("项目或分页游标无效")
-	}
-	if projectID != "" {
-		if _, err := s.repo.EcommerceProject(userID, projectID); errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, NotFound("电商项目不存在")
-		} else if err != nil {
-			return nil, err
-		}
-	}
-	return s.TasksWithOptions(userID, TaskListOptions{Limit: limit, ProjectID: projectID, Before: before, ActiveOnly: activeOnly, WorkbenchKind: kind})
+	return s.TasksWithOptions(userID, TaskListOptions{Limit: limit, ActiveOnly: activeOnly, WorkbenchKind: kind})
 }
 
 func (s *Service) resolveWorkbenchProviderConfig(userID, kind, operation, modelName, logicalModelID, channelID string, parameters map[string]any, input map[string]any) (map[string]any, error) {

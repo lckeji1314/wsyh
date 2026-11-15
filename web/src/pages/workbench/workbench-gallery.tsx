@@ -370,16 +370,6 @@ export function WorkbenchGallery({
     onRefresh,
     onOpenLibrary,
     onChooseTool,
-    onExport,
-    exportCount,
-    exportCountUnknown,
-    exportBusy,
-    onLoadMore,
-    hasMore = false,
-    loadingMore = false,
-    progress,
-    pendingCount = 0,
-    hasPending = false,
 }: {
     kind: WorkbenchKind;
     batches: GalleryBatch[];
@@ -395,16 +385,6 @@ export function WorkbenchGallery({
     onRefresh: () => void;
     onOpenLibrary: () => void;
     onChooseTool: (tool: WorkbenchTool) => void;
-    onExport?: () => void;
-    exportCount?: number;
-    exportCountUnknown?: boolean;
-    exportBusy?: boolean;
-    onLoadMore?: () => void;
-    hasMore?: boolean;
-    loadingMore?: boolean;
-    progress?: ReactNode;
-    pendingCount?: number;
-    hasPending?: boolean;
 }) {
     const visible = batches.filter((batch) => galleryBatchMatches(batch, filter, query));
     const totals = batches.reduce(
@@ -420,18 +400,13 @@ export function WorkbenchGallery({
             className="wb-gallery"
             scrollClassName="wb-gallery-scroll"
             outputCount={totals.outputs}
-            generatingCount={totals.generating + pendingCount}
+            generatingCount={totals.generating}
             unit={unit}
             filter={filter}
             onFilterChange={onFilterChange}
             search={{ value: query, onChange: onQueryChange }}
             onRefresh={onRefresh}
-            onExport={onExport}
-            exportCount={exportCount}
-            exportCountUnknown={exportCountUnknown}
-            exportBusy={exportBusy}
         >
-            {progress}
             {loading && !batches.length ? (
                 <div className="artwork-gallery-batches" aria-busy="true" aria-label="正在加载作品">
                     {Array.from({ length: 2 }, (_, index) => (
@@ -448,7 +423,7 @@ export function WorkbenchGallery({
                         </div>
                     ))}
                 </div>
-            ) : !batches.length && hasPending ? null : !batches.length ? (
+            ) : !batches.length ? (
                 <div className="artwork-gallery-empty">
                     <WorkspaceState
                         compact
@@ -492,16 +467,9 @@ export function WorkbenchGallery({
                     {visible.map((batch) => (
                         <BatchCard key={batch.key} batch={batch} kind={kind} actions={actions} busyTaskIds={busyTaskIds} />
                     ))}
-                    {historyCapped && !onLoadMore ? <p className="wb-gallery-end">这里显示最近 100 个任务，更早的记录可在任务中心查看。</p> : null}
+                    {historyCapped ? <p className="wb-gallery-end">这里显示最近 100 个任务，更早的记录可在任务中心查看。</p> : null}
                 </div>
             )}
-            {hasMore && onLoadMore ? (
-                <div className="artwork-gallery-more">
-                    <Button size="small" loading={loadingMore} onClick={onLoadMore}>
-                        加载更早的作品
-                    </Button>
-                </div>
-            ) : null}
         </ArtworkGalleryShell>
     );
 }

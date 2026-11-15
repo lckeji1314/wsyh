@@ -14,7 +14,7 @@ func TestImageOnlyDetailPlanningUsesObservedCategoryAndPreservesNinePages(t *tes
 	for _, tc := range []struct{ category, profile string }{{"奶瓶", "母婴"}, {"耳机", "数码"}, {"未知商品", "索引"}} {
 		t.Run(tc.category, func(t *testing.T) {
 			svc, db := mockEcommerceAgentService(t)
-			if err := db.AutoMigrate(&model.EcommerceCreativeRecommendation{}, &model.Task{}, &model.EcommerceRound{}); err != nil {
+			if err := db.AutoMigrate(&model.EcommerceCreativeRecommendation{}); err != nil {
 				t.Fatal(err)
 			}
 			project, err := svc.CreateEcommerceProject("owner")

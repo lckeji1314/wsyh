@@ -11,7 +11,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"gorm.io/gorm"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/inspirations"
@@ -152,7 +151,6 @@ type CreateTaskRequest struct {
 type TaskListOptions struct {
 	Limit         int
 	ProjectID     string
-	Before        string
 	ActiveOnly    bool
 	WorkbenchKind string
 }
@@ -216,7 +214,6 @@ func (s *Service) StartWorker() {
 	s.startBillingAutoRefundWorker()
 	s.startArkPortraitWorker()
 	s.startDramaScheduler()
-	s.startEcommerceVideoScheduler()
 	s.startNovelWorkflowWorker()
 	s.startInspirationFeedWorker()
 	s.startConsumptionReportWorker()
@@ -285,10 +282,7 @@ func (s *Service) Tasks(userID string, limit int) ([]TaskSummary, error) {
 }
 
 func (s *Service) TasksWithOptions(userID string, options TaskListOptions) ([]TaskSummary, error) {
-	tasks, err := s.repo.TasksWithWorkbenchKind(userID, options.Limit, options.ProjectID, options.ActiveOnly, options.WorkbenchKind, options.Before)
-	if errors.Is(err, gorm.ErrRecordNotFound) && options.Before != "" {
-		return nil, BadAuthRequest("分页游标不属于当前任务列表，请重新加载")
-	}
+	tasks, err := s.repo.TasksWithWorkbenchKind(userID, options.Limit, options.ProjectID, options.ActiveOnly, options.WorkbenchKind)
 	if err != nil {
 		return nil, err
 	}

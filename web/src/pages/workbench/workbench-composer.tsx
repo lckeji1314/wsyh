@@ -68,7 +68,6 @@ export function SceneSection({
     onOpenLibrary,
     onChoose,
     onRetry,
-    precision = false,
 }: {
     kind: WorkbenchKind;
     tool: WorkbenchTool | null;
@@ -78,18 +77,17 @@ export function SceneSection({
     onOpenLibrary: () => void;
     onChoose: (tool: WorkbenchTool | null) => void;
     onRetry: () => void;
-    precision?: boolean;
 }) {
     const subtitle = tool ? workbenchToolSubtitle(tool) : kind === "image" ? "不套用场景模板，直接描述想要的商品画面" : "不套用场景模板，直接描述镜头里发生什么";
     const example = tool?.resultExample;
     const exampleImages = example?.imageUrls?.filter((url) => url.trim()) || [];
     return (
         <ComposerSection
-            title={precision ? "选择工具" : "出品场景"}
+            title="出品场景"
             hint={tool ? undefined : "自动套用模板与素材要求"}
             aside={
                 <Button size="small" type="text" className="wb-text-action" onClick={onOpenLibrary}>
-                    {precision ? "全部工具" : "全部场景"}
+                    全部场景
                     <ArrowRight className="size-3.5" />
                 </Button>
             }
@@ -141,7 +139,7 @@ export function SceneSection({
             ) : quickTools.length ? (
                 <div className="wb-scene-chips" role="group" aria-label="常用场景">
                     {quickTools.map((item) => (
-                        <button key={item.id} type="button" className="wb-chip" aria-pressed={item.id === tool?.id} title={workbenchToolSubtitle(item) || item.name} onClick={() => onChoose(item.id === tool?.id && !precision ? null : item)}>
+                        <button key={item.id} type="button" className="wb-chip" aria-pressed={item.id === tool?.id} title={workbenchToolSubtitle(item) || item.name} onClick={() => onChoose(item.id === tool?.id ? null : item)}>
                             {item.name}
                         </button>
                     ))}

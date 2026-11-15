@@ -1,7 +1,7 @@
 import { saveAs } from "file-saver";
 
 import { createZip } from "@/lib/zip";
-import { getResourceBlob, resolveResourceUrl, resourceFileUrl, resourceStorageKey } from "@/services/api/resources";
+import { getResourceBlob, resolveResourceUrl, resourceFileUrl } from "@/services/api/resources";
 import { apiBaseURL } from "@/services/api/request";
 import { createClientUUID } from "@/lib/client-id";
 import { getActiveUserScope } from "@/lib/user-scope";
@@ -11,7 +11,6 @@ import type { EcommercePlanImage } from "@/services/api/ecommerce";
 import { ecommerceOutputSize } from "./output-size";
 
 export type EcommerceExportItem = { image: EcommercePlanImage; assetId: string; index: number; resourceId?: string };
-export type EcommerceOutputExportItem = { resourceId?: string; url?: string; fileName: string };
 export type EcommerceDownload = { blob: Blob; fileName: string };
 
 function deliverDownload(blob: Blob, fileName: string): EcommerceDownload {
@@ -20,7 +19,7 @@ function deliverDownload(blob: Blob, fileName: string): EcommerceDownload {
 }
 
 /** Browser downloads start in the click handler; large ZIPs stream from storage. */
-export function startEcommerceDownload(items: readonly { resourceId?: string }[]): boolean {
+export function startEcommerceDownload(items: EcommerceExportItem[]): boolean {
     if (!items.length || items.some((item) => !item.resourceId)) return false;
     if (items.length > 1) {
         const owner = getActiveUserScope();
@@ -114,43 +113,6 @@ const imageExtension = (blob: Blob) => (blob.type === "image/jpeg" ? "jpg" : blo
 export async function downloadEcommerceImage(item: EcommerceExportItem) {
     const blob = await composedImageBlob(item);
     return deliverDownload(blob, `${String(item.index + 1).padStart(2, "0")}-${safeName(item.image.imageType)}.${imageExtension(blob)}`);
-}
-
-/** 工具创作直接导出原始作品，不需要构造电商方案或先写入资产库。 */
-export async function exportEcommerceOutputs(projectName: string, items: readonly EcommerceOutputExportItem[]): Promise<EcommerceDownload> {
-    if (!items.length) throw new Error("请先选择已完成的图片");
-    const owner = getActiveUserScope();
-    const assertOwner = () => {
-        if (owner !== getActiveUserScope()) throw new Error("账号已切换，请重新打开项目后导出");
-    };
-    const files: Array<{ name: string; data: Blob }> = [];
-    const names = new Set<string>();
-    for (const item of items) {
-        assertOwner();
-        let data: Blob | null = null;
-        if (item.resourceId) {
-            data = await getResourceBlob(resourceStorageKey(item.resourceId), "ecommerce-export");
-        } else if (item.url) {
-            const url = new URL(item.url, window.location.href);
-            const response = await fetch(url, { credentials: url.origin === window.location.origin ? "include" : "omit", signal: AbortSignal.timeout(60_000) });
-            assertOwner();
-            if (!response.ok) throw new Error(`读取图片失败（${response.status}）`);
-            data = await response.blob();
-        }
-        assertOwner();
-        if (!data) throw new Error("图片资源地址不可用");
-        const extension = /\.([a-z0-9]{1,8})$/i.exec(item.fileName)?.[1];
-        const baseName = extension ? `${safeName(item.fileName.slice(0, -extension.length - 1))}.${extension.toLowerCase()}` : `${safeName(item.fileName)}.${imageExtension(data)}`;
-        let name = baseName;
-        let duplicate = 2;
-        while (names.has(name)) name = `${duplicate++}-${baseName}`;
-        names.add(name);
-        files.push({ name, data });
-    }
-    if (files.length === 1) return deliverDownload(files[0].data, files[0].name);
-    const archive = await createZip(files);
-    assertOwner();
-    return deliverDownload(archive, `${safeName(projectName)}-电商图片.zip`);
 }
 
 export async function exportEcommerceZip(projectName: string, items: EcommerceExportItem[]) {

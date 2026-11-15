@@ -11,10 +11,6 @@ const (
 )
 
 type (
-	EcommerceVideoRequest                  = app.EcommerceVideoRequest
-	EcommerceVideoCreateRequest            = app.EcommerceVideoCreateRequest
-	EcommerceVideoRunView                  = app.EcommerceVideoRunView
-	EcommerceVideoQuote                    = app.EcommerceVideoQuote
 	SaveEcommerceProjectRequest            = app.SaveEcommerceProjectRequest
 	EcommerceCreativeDirectionsRequest     = app.EcommerceCreativeDirectionsRequest
 	EcommerceStyleChoice                   = app.EcommerceStyleChoice

@@ -1,73 +1,16 @@
-.skill-source-field,
 .skill-source-browser {
     color: var(--text-primary);
     font-size: var(--fs-ui);
 }
-.skill-source-field-head,
-.skill-source-field-head strong,
 .skill-source-head,
 .skill-source-toolbar,
 .skill-source-caption,
 .skill-source-foot,
-.skill-source-selection,
 .skill-source-install,
 .skill-source-error {
     display: flex;
     align-items: center;
     gap: 8px;
-}
-.skill-source-field-head strong {
-    display: inline-flex;
-    font-weight: 600;
-}
-.skill-source-field-head > span {
-    margin-left: auto;
-    color: var(--text-secondary);
-    font-size: var(--fs-caption);
-}
-.skill-source-field-head > span:first-child {
-    margin-left: 0;
-    margin-right: auto;
-}
-.skill-source-expand {
-    justify-self: start;
-}
-.skill-source-field-note {
-    margin: 4px 0 0;
-    color: var(--text-secondary);
-    font-size: var(--fs-caption);
-    line-height: 1.6;
-}
-.skill-source-selections {
-    display: grid;
-    gap: 8px;
-    margin-top: 8px;
-}
-.skill-source-selection {
-    justify-content: space-between;
-    min-width: 0;
-    padding: 6px 8px;
-    border-radius: var(--radius-md);
-    background: var(--workspace-accent-soft);
-}
-.skill-source-selection > div {
-    min-width: 0;
-}
-.skill-source-selection strong {
-    display: block;
-    font-size: var(--fs-caption);
-    font-weight: 500;
-}
-.skill-source-selection small {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    color: var(--text-secondary);
-    font-size: var(--fs-caption);
-    overflow-wrap: anywhere;
-}
-.skill-source-selection small span {
-    color: var(--text-tertiary);
 }
 .skill-source-browser {
     display: flex;
@@ -249,11 +192,6 @@
 .skill-source-error > span {
     min-width: 0;
     overflow-wrap: anywhere;
-}
-.skill-source-field .skill-source-install,
-.skill-source-field .skill-source-error {
-    margin-top: 8px;
-    border-radius: var(--radius-md);
 }
 .skill-source-foot {
     flex-wrap: wrap;

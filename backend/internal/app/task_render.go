@@ -115,9 +115,6 @@ func (w *taskWorkerCoordinator) processTimelineRender(task *model.Task, ctx cont
 		AIGC:    renderAIGCJSON(plan),
 		Sources: renderSourceRecords(plan),
 	}
-	if input.PosterResourceID != "" {
-		result.PosterURL = resourceFileURL(input.PosterResourceID)
-	}
 	payload, err := json.Marshal(result)
 	if err != nil {
 		return w.failTimelineTask(task, "登记成片结果失败", "成片已保存，但登记结果失败，请联系管理员检查任务记录")
@@ -186,12 +183,11 @@ func renderFailureReasonWithFallback(err error, fallback string) string {
 // 读取方（如短剧成片）仍按 timelineRenderResult 解码，新增字段对其透明。
 type timelineRenderOutput struct {
 	timelineRenderResult
-	PosterURL string               `json:"posterUrl,omitempty"`
-	Width     int                  `json:"width"`
-	Height    int                  `json:"height"`
-	Fit       string               `json:"fit"`
-	AIGC      string               `json:"aigc,omitempty"`
-	Sources   []renderSourceRecord `json:"sources,omitempty"`
+	Width   int                  `json:"width"`
+	Height  int                  `json:"height"`
+	Fit     string               `json:"fit"`
+	AIGC    string               `json:"aigc,omitempty"`
+	Sources []renderSourceRecord `json:"sources,omitempty"`
 }
 
 // renderAIGCTagMaxBytes 限制从来源文件读取的 AIGC 标签长度；超长视为无效，不写入结果。

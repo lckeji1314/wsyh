@@ -37,15 +37,11 @@ func TestOrchestrationSettingSaveIsAdminOnlyAndRequiresImageModels(t *testing.T)
 		t.Fatal(err)
 	}
 	choice := EcommerceOrchestrationModel{ChannelModelID: "cm"}
-	if _, _, err := svc.ecommerceVideoPlanningModel(); err == nil {
-		t.Fatal("video planning must require an administrator-configured model")
-	}
 	setting := EcommerceOrchestrationSetting{
 		Version:   1,
 		Vision:    EcommerceOrchestrationRole{Model: choice, ThinkingLevel: "high"},
 		Marketing: EcommerceOrchestrationRole{Model: choice, ThinkingLevel: "deep"},
 		Director:  EcommerceOrchestrationRole{Reuse: "marketing"},
-		Video:     EcommerceOrchestrationRole{Model: choice, ThinkingLevel: "high"},
 	}
 	if _, err := svc.UpdateEcommerceOrchestrationSetting(ordinary, setting); err == nil {
 		t.Fatal("ordinary user changed configuration")
@@ -59,10 +55,6 @@ func TestOrchestrationSettingSaveIsAdminOnlyAndRequiresImageModels(t *testing.T)
 	stored, err := svc.EcommerceOrchestrationSetting(admin)
 	if err != nil || stored != setting {
 		t.Fatalf("round trip failed: %+v %v", stored, err)
-	}
-	videoRef, videoThinking, err := svc.ecommerceVideoPlanningModel()
-	if err != nil || videoRef.ChannelModelID != "cm" || videoThinking != "high" {
-		t.Fatalf("video stage was not resolved: %+v %q %v", videoRef, videoThinking, err)
 	}
 	setting.Enabled = true
 	if _, err := svc.UpdateEcommerceOrchestrationSetting(admin, setting); err == nil {
@@ -88,11 +80,6 @@ func TestOrchestrationSettingSaveIsAdminOnlyAndRequiresImageModels(t *testing.T)
 	textOnly.Marketing = EcommerceOrchestrationRole{Model: EcommerceOrchestrationModel{ChannelModelID: "cm-text"}}
 	if _, err := svc.UpdateEcommerceOrchestrationSetting(admin, textOnly); err == nil || !strings.Contains(err.Error(), "整套策划") {
 		t.Fatalf("text-only marketing model accepted: %v", err)
-	}
-	textOnlyVideo := setting
-	textOnlyVideo.Video = EcommerceOrchestrationRole{Model: EcommerceOrchestrationModel{ChannelModelID: "cm-text"}}
-	if _, err := svc.UpdateEcommerceOrchestrationSetting(admin, textOnlyVideo); err == nil || !strings.Contains(err.Error(), "商品视频策划") {
-		t.Fatalf("video planner without image understanding accepted: %v", err)
 	}
 	setting.Director = EcommerceOrchestrationRole{Model: choice, Fallback: choice}
 	if _, err := svc.UpdateEcommerceOrchestrationSetting(admin, setting); err == nil {

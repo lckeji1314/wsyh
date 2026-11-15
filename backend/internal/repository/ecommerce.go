@@ -75,9 +75,6 @@ func (r *Repository) DeleteEcommerceProjects(userID string, ids []string, all bo
 	var deleted int64
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		query := tx.Model(&model.EcommerceProject{}).Where("user_id = ?", userID)
-		if tx.Dialector.Name() == "postgres" {
-			query = query.Clauses(clause.Locking{Strength: "UPDATE"})
-		}
 		if !all {
 			query = query.Where("id IN ?", ids)
 		}
@@ -88,13 +85,6 @@ func (r *Repository) DeleteEcommerceProjects(userID string, ids []string, all bo
 		if int64(len(matchedIDs)) != expectedTotal {
 			return ErrEcommerceProjectSelectionChanged
 		}
-		var activeVideos int64
-		if err := tx.Model(&model.EcommerceVideoRun{}).Where("user_id = ? AND project_id IN ? AND status IN ?", userID, matchedIDs, []string{"queued", "running"}).Count(&activeVideos).Error; err != nil {
-			return err
-		}
-		if activeVideos > 0 {
-			return kernel.BadAuthRequest("项目仍在生成商品视频，请先停止生成")
-		}
 		result := tx.Where("user_id = ? AND id IN ?", userID, matchedIDs).Delete(&model.EcommerceProject{})
 		if result.Error != nil {
 			return result.Error
@@ -102,12 +92,9 @@ func (r *Repository) DeleteEcommerceProjects(userID string, ids []string, all bo
 		if result.RowsAffected != expectedTotal {
 			return ErrEcommerceProjectSelectionChanged
 		}
-		// Rounds and video runs belong to the deleted projects; tasks and resources keep
+		// Rounds belong to the deleted projects only; tasks and resources keep
 		// their own lifecycle and are never touched here.
 		if err := tx.Where("user_id = ? AND project_id IN ?", userID, matchedIDs).Delete(&model.EcommerceRound{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("user_id = ? AND project_id IN ?", userID, matchedIDs).Delete(&model.EcommerceVideoRun{}).Error; err != nil {
 			return err
 		}
 		deleted = result.RowsAffected
@@ -510,117 +497,29 @@ func (r *Repository) EcommerceRoundStats(userID, projectID string) (int64, int64
 	return count, images, err
 }
 
-type EcommerceProjectSummary struct {
-	RoundCount        int64
-	ImageStatuses     map[model.TaskStatus]int64
-	VideoStatuses     map[model.TaskStatus]int64
-	VideoCoverTaskIDs []string
-	CoverTaskIDs      []string
-	RoundCoverTaskIDs []string
-}
-
-// Read bounded cover candidates and aggregate counts for the entire page. The
-// explicit plan tasks are excluded from the workbench counts to avoid duplicates.
-func (r *Repository) EcommerceProjectSummaries(userID string, projectIDs, taskIDs []string) (map[string]*EcommerceProjectSummary, map[string]model.Task, error) {
-	summaries := make(map[string]*EcommerceProjectSummary, len(projectIDs))
-	tasks := make(map[string]model.Task, len(taskIDs))
-	for _, id := range projectIDs {
-		summaries[id] = &EcommerceProjectSummary{ImageStatuses: make(map[model.TaskStatus]int64), VideoStatuses: make(map[model.TaskStatus]int64)}
+// EcommerceRoundCoverTaskIDs returns task IDs from the newest rounds only, so
+// project cards can show historical covers without reading the whole history.
+func (r *Repository) EcommerceRoundCoverTaskIDs(userID, projectID string, limit int) ([]string, error) {
+	rounds := make([]model.EcommerceRound, 0, 4)
+	if err := r.db.Where("user_id = ? AND project_id = ?", userID, projectID).Order("ordinal desc").Limit(4).Find(&rounds).Error; err != nil {
+		return nil, err
 	}
-	if len(projectIDs) == 0 {
-		return summaries, tasks, nil
-	}
-	if len(taskIDs) > 0 {
-		var rows []model.Task
-		if err := r.db.Select("id", "type", "status").Where("user_id = ? AND id IN ?", userID, taskIDs).Find(&rows).Error; err != nil {
-			return nil, nil, err
-		}
-		for _, task := range rows {
-			tasks[task.ID] = task
-		}
-	}
-	var statuses []struct {
-		ProjectID string
-		Status    model.TaskStatus
-		Count     int64
-	}
-	query := workbenchTaskKind(r.db.Model(&model.Task{}).Where("user_id = ? AND project_id IN ?", userID, projectIDs), "image")
-	counts := query.Session(&gorm.Session{})
-	if len(taskIDs) > 0 {
-		counts = counts.Where("id NOT IN ?", taskIDs)
-	}
-	if err := counts.Select("project_id, status, COUNT(*) AS count").Group("project_id, status").Scan(&statuses).Error; err != nil {
-		return nil, nil, err
-	}
-	for _, row := range statuses {
-		summaries[row.ProjectID].ImageStatuses[row.Status] = row.Count
-	}
-	var videoStatuses []struct {
-		ProjectID string
-		Status    string
-		Count     int64
-	}
-	videoQuery := r.db.Model(&model.EcommerceVideoRun{}).Where("user_id = ? AND project_id IN ?", userID, projectIDs)
-	if err := videoQuery.Session(&gorm.Session{}).Select("project_id, status, COUNT(*) AS count").Group("project_id, status").Scan(&videoStatuses).Error; err != nil {
-		return nil, nil, err
-	}
-	for _, row := range videoStatuses {
-		status := model.TaskStatus(row.Status)
-		switch row.Status {
-		case "completed":
-			status = model.TaskStatusSucceeded
-		case "stopped":
-			status = model.TaskStatusCancelled
-		}
-		summaries[row.ProjectID].VideoStatuses[status] += row.Count
-	}
-	var videoCovers []struct{ ProjectID, RenderTaskID string }
-	rankedVideos := videoQuery.Session(&gorm.Session{}).Where("status = ? AND render_task_id <> ''", "completed").
-		Select("project_id, render_task_id, ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY created_at DESC, id DESC) AS cover_rank")
-	if err := r.db.Table("(?) AS ranked_videos", rankedVideos).Select("project_id", "render_task_id").Where("cover_rank <= 4").Order("project_id, cover_rank").Scan(&videoCovers).Error; err != nil {
-		return nil, nil, err
-	}
-	for _, cover := range videoCovers {
-		summaries[cover.ProjectID].VideoCoverTaskIDs = append(summaries[cover.ProjectID].VideoCoverTaskIDs, cover.RenderTaskID)
-	}
-	var covers []model.Task
-	rankedTasks := query.Session(&gorm.Session{}).Where("status = ?", model.TaskStatusSucceeded).
-		Select("id, project_id, ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY created_at DESC, id DESC) AS cover_rank")
-	if err := r.db.Table("(?) AS ranked_tasks", rankedTasks).Select("id", "project_id").Where("cover_rank <= 4").Order("project_id, cover_rank").Scan(&covers).Error; err != nil {
-		return nil, nil, err
-	}
-	for _, task := range covers {
-		summaries[task.ProjectID].CoverTaskIDs = append(summaries[task.ProjectID].CoverTaskIDs, task.ID)
-	}
-	var roundCounts []struct {
-		ProjectID string
-		Count     int64
-	}
-	if err := r.db.Model(&model.EcommerceRound{}).Select("project_id, COUNT(*) AS count").Where("user_id = ? AND project_id IN ?", userID, projectIDs).Group("project_id").Scan(&roundCounts).Error; err != nil {
-		return nil, nil, err
-	}
-	for _, row := range roundCounts {
-		summaries[row.ProjectID].RoundCount = row.Count
-	}
-	var rounds []model.EcommerceRound
-	rankedRounds := r.db.Model(&model.EcommerceRound{}).Where("user_id = ? AND project_id IN ?", userID, projectIDs).
-		Select("project_id, plan_json, ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY ordinal DESC) AS cover_rank")
-	if err := r.db.Table("(?) AS ranked_rounds", rankedRounds).Select("project_id", "plan_json").Where("cover_rank <= 4").Order("project_id, cover_rank").Scan(&rounds).Error; err != nil {
-		return nil, nil, err
-	}
+	ids := make([]string, 0, limit)
 	for _, round := range rounds {
-		summary := summaries[round.ProjectID]
 		var plan model.EcommercePlan
-		if len(summary.CoverTaskIDs) >= 4 || len(summary.RoundCoverTaskIDs) >= 4 || json.Unmarshal([]byte(round.PlanJSON), &plan) != nil {
+		if json.Unmarshal([]byte(round.PlanJSON), &plan) != nil {
 			continue
 		}
-		for i := len(plan.Images) - 1; i >= 0 && len(summary.RoundCoverTaskIDs) < 4; i-- {
+		for i := len(plan.Images) - 1; i >= 0 && len(ids) < limit; i-- {
 			if plan.Images[i].TaskID != "" {
-				summary.RoundCoverTaskIDs = append(summary.RoundCoverTaskIDs, plan.Images[i].TaskID)
+				ids = append(ids, plan.Images[i].TaskID)
 			}
 		}
+		if len(ids) >= limit {
+			break
+		}
 	}
-	return summaries, tasks, nil
+	return ids, nil
 }
 
 type EcommerceRoundImageUpdate struct {

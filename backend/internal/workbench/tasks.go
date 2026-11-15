@@ -107,7 +107,7 @@ func (s *Service) ResolveTask(userID string, req TaskInput) (*TaskResolution, er
 			return nil, kernel.BadAuthRequest("所选工具与工作台类型不匹配")
 		}
 	}
-	if strings.TrimSpace(req.Prompt) == "" && (tool == nil || ToolRequiresPrompt(tool)) {
+	if strings.TrimSpace(req.Prompt) == "" && (tool == nil || toolRequiresPrompt(tool)) {
 		return nil, kernel.BadAuthRequest("当前工具需要填写提示词")
 	}
 	modelName, logicalModelID, channelID, providerConfig, err := resolveModelInput(req)
@@ -123,7 +123,7 @@ func (s *Service) ResolveTask(userID string, req TaskInput) (*TaskResolution, er
 	if len(req.References) > 20 {
 		return nil, kernel.BadAuthRequest("参考素材数量超出限制")
 	}
-	parameters, err := NormalizeTaskParameters(req.Kind, req.Parameters)
+	parameters, err := normalizeTaskParameters(req.Kind, req.Parameters)
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +158,11 @@ func (s *Service) ResolveTask(userID string, req TaskInput) (*TaskResolution, er
 		refs = append(refs, TaskReference{ResourceID: resource.ID, Kind: resource.Kind, Role: role, SlotKey: strings.TrimSpace(ref.SlotKey)})
 	}
 	if tool != nil {
-		if err := ValidateToolReferences(tool, refs); err != nil {
+		capability := map[string]any{}
+		if err := json.Unmarshal([]byte(tool.CapabilityJSON), &capability); err != nil {
+			return nil, errors.New("工具能力配置无效")
+		}
+		if err := validateTaskCapabilities(tool.Kind, capability, refs); err != nil {
 			return nil, err
 		}
 	}
@@ -262,7 +266,7 @@ func videoOperation(refs []TaskReference) string {
 	return "text_to_video"
 }
 
-func NormalizeTaskParameters(kind string, params map[string]any) (map[string]any, error) {
+func normalizeTaskParameters(kind string, params map[string]any) (map[string]any, error) {
 	allowed := map[string]map[string]bool{
 		KindImage: {"size": true, "quality": true, "imageResolution": true, "count": true},
 		KindVideo: {"seconds": true, "ratio": true, "resolution": true, "generateAudio": true, "watermark": true},
@@ -454,26 +458,10 @@ func validateTaskCapabilities(kind string, capability map[string]any, refs []Tas
 	return nil
 }
 
-func ToolRequiresPrompt(tool *model.WorkbenchTool) bool {
+func toolRequiresPrompt(tool *model.WorkbenchTool) bool {
 	if tool == nil {
 		return true
 	}
 	config, err := parseCatalogConfig(tool.CapabilityJSON, tool.GuideJSON)
 	return err != nil || config.InputContract.PromptRequired || config.InputContract.MinTextReferences > 0
-}
-
-func ValidateToolReferences(tool *model.WorkbenchTool, refs []TaskReference) error {
-	if tool == nil || !validKind(tool.Kind) {
-		return kernel.BadAuthRequest("工具类型无效")
-	}
-	for _, ref := range refs {
-		if !validReferenceKind(ref.Kind) || !validReferenceRole(tool.Kind, ref.Kind, ref.Role) {
-			return kernel.BadAuthRequest("参考素材类型或角色无效")
-		}
-	}
-	capability := map[string]any{}
-	if err := json.Unmarshal([]byte(tool.CapabilityJSON), &capability); err != nil {
-		return errors.New("工具能力配置无效")
-	}
-	return validateTaskCapabilities(tool.Kind, capability, refs)
 }

@@ -1,6 +1,6 @@
-import { App, Button, InputNumber } from "antd";
+import { App, Button } from "antd";
 import { Clapperboard, Image as ImageIcon, RotateCcw } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import { CanvasResourceMentionTextarea } from "@/components/canvas/canvas-resource-mention-textarea";
@@ -10,14 +10,6 @@ import { ModelPicker } from "@/components/model-picker";
 import { SegmentedControl } from "@/components/ui/base/segmented-control/segmented-control";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
-import { SkillSourceField } from "@/components/skills/skill-source-field";
-import { mergeSkillSourceRefs, type SkillSourceRef } from "@/services/api/skill-sources";
-import { ApiError } from "@/services/api/request";
-import type { EcommercePrecisionDraft, EcommerceVideoDraft } from "@/services/api/ecommerce";
-import type { EcommerceVideoInput } from "@/services/api/ecommerce-video";
-import { exportEcommerceOutputs, startEcommerceDownload } from "@/pages/ecommerce/export";
-import { getActiveUserScope } from "@/lib/user-scope";
-import { planPrecisionImages, precisionImagePrompt, readPrecisionJob, savePrecisionJob, type PrecisionJob } from "@/services/ecommerce-precision";
 import { normalizeCanvasNodeMentionTokens, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { createClientUUID } from "@/lib/client-id";
 import { togglePromptPhrase } from "@/lib/prompt-phrases";
@@ -35,7 +27,7 @@ import { resourceStorageKey, uploadResourceFile } from "@/services/api/resources
 import { cancelGenerationTask, createGenerationTask, queryGenerationTask, retryGenerationTask, type GenerationTask } from "@/services/api/task-center";
 import { capabilitySupportedModes, createWorkbenchTask, listWorkbenchTasks, listWorkbenchTools, resolveWorkbenchResourceURL, type WorkbenchKind, type WorkbenchPromptPreset, type WorkbenchReferenceSlot, type WorkbenchTool } from "@/services/api/workbench";
 import { useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
-import { encodeChannelModel, logicalModelIDForConfig, modelSelectionLabel, modelOptionName, resolveModelChannel, resolveModelRequestConfig, selectableModelsByCapability, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { logicalModelIDForConfig, modelSelectionLabel, modelOptionName, resolveModelChannel, resolveModelRequestConfig, selectableModelsByCapability, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 
 import {
@@ -57,8 +49,6 @@ import { missingWorkbenchInput, workbenchPromptRequired, workbenchVideoOperation
 import { WORKBENCH_INSPIRATIONS, WORKBENCH_SPEC_TIPS, workbenchQuickTools, workbenchRatioUsage } from "./workbench-presets";
 import { SceneLibraryModal } from "./workbench-scene-library";
 import { WorkbenchViewer } from "./workbench-viewer";
-import { useEcommerceVideo } from "./use-ecommerce-video";
-import { EcommerceVideoProgress } from "./ecommerce-video-progress";
 import "./workbench.css";
 
 export { filterWorkbenchTools } from "./workbench-presets";
@@ -86,7 +76,6 @@ type BatchRequest = {
     references: WorkbenchReference[];
     generationConfig: ReturnType<typeof useEffectiveConfig>;
     videoOperation?: string;
-    ecommerceProjectId?: string;
 };
 
 type LocalBatch = {
@@ -103,7 +92,6 @@ type LocalBatch = {
     submitting: boolean;
     error?: string;
     request: BatchRequest;
-    imageRequests?: BatchRequest[];
 };
 
 function revokeReferencePreview(reference: WorkbenchReference) {
@@ -160,55 +148,16 @@ function mergeTaskUpdate(previous: GenerationTask | undefined, next: GenerationT
     return previous ? { ...previous, ...next, clientContext: next.clientContext || previous.clientContext } : next;
 }
 
-export function WorkbenchPage({
-    kind,
-    embedded,
-    precision,
-    videoCreation,
-}: {
-    kind: WorkbenchKind;
-    embedded?: { active: boolean; onShowImages: () => void; onShowVideos?: (resourceId?: string) => void; composerHeader?: ReactNode; reference?: { requestId: string; resourceId: string } };
-    precision?: {
-        scope: string;
-        projectId?: string;
-        draft?: EcommercePrecisionDraft | null;
-        planningModel: string;
-        problem: string;
-        ensureProject: (draft: EcommercePrecisionDraft) => Promise<string>;
-        onDraftChange: (draft: EcommercePrecisionDraft) => void;
-        onStateChange?: (state: { busy: boolean; uploading: boolean; restoring: boolean }) => void;
-    };
-    videoCreation?: {
-        scope: string;
-        projectId?: string;
-        draft?: EcommerceVideoDraft;
-        ensureProject: (draft: EcommerceVideoDraft) => Promise<string>;
-        onDraftChange: (draft: EcommerceVideoDraft) => void;
-        onStateChange: (state: { busy: boolean; uploading: boolean; restoring: boolean }) => void;
-    };
-}) {
+export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     const { message, modal } = App.useApp();
     const navigate = useNavigate();
-    const active = embedded?.active ?? true;
-    const activeRef = useRef(active);
-    activeRef.current = active;
     const config = useEffectiveConfig();
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
     const features = useUserStore((state) => state.features);
-    const canMakeVideo = kind === "image" && (embedded ? Boolean(embedded.onShowVideos) : features.videoWorkbenchEnabled);
     const creditsEnabled = features.creditsEnabled;
     const activeTaskLimit = useUserStore((state) => state.runtimeLimits.activeTaskLimit);
-    const [routeSearchParams, setRouteSearchParams] = useSearchParams();
-    const [localSearchParams, setLocalSearchParams] = useState(() => new URLSearchParams());
-    const searchParams = embedded ? localSearchParams : routeSearchParams;
-    const setSearchParams = (params: URLSearchParams, options?: { replace?: boolean }) => (embedded ? setLocalSearchParams(params) : setRouteSearchParams(params, options));
-    const consumedEmbeddedHandoff = useRef("");
-    const handoffRevision = useRef(0);
-    const cancelEmbeddedHandoff = () => {
-        consumedEmbeddedHandoff.current = embedded?.reference?.requestId || "";
-        handoffRevision.current += 1;
-    };
+    const [searchParams, setSearchParams] = useSearchParams();
 
     const [tools, setTools] = useState<WorkbenchTool[]>([]);
     const [directoryLoading, setDirectoryLoading] = useState(true);
@@ -218,70 +167,6 @@ export function WorkbenchPage({
     const [preset, setPreset] = useState<WorkbenchPromptPreset | null>(null);
     const [presetPending, setPresetPending] = useState<WorkbenchPromptPreset | null>(null);
     const [prompt, setPrompt] = useState("");
-    const initialPrecisionDraft = useRef(precision?.draft || videoCreation?.draft);
-    const [precisionModel, setPrecisionModel] = useState(precision?.draft?.modelSelection || videoCreation?.draft?.modelSelection || "");
-    const [precisionOptions, setPrecisionOptions] = useState(
-        () =>
-            precision?.draft?.generationOptions || {
-                size: config.size,
-                quality: config.quality,
-                imageResolution: config.imageResolution,
-                imageParameters: config.imageParameters || "{}",
-                transparentBackground: config.transparentBackground,
-                systemPrompt: config.systemPrompt,
-            },
-    );
-    const [precisionDraftReady, setPrecisionDraftReady] = useState(!precision && !videoCreation);
-    const videoCallbacks = useRef(videoCreation);
-    videoCallbacks.current = videoCreation;
-    const [videoTargetSeconds, setVideoTargetSeconds] = useState(videoCreation?.draft?.targetSeconds || 6);
-    const [precisionProjectId, setPrecisionProjectId] = useState(precision?.projectId || "");
-    const precisionCallbacks = useRef(precision);
-    precisionCallbacks.current = precision;
-    useEffect(() => {
-        if (precision?.projectId) setPrecisionProjectId(precision.projectId);
-    }, [precision?.projectId]);
-    const [skillOverride, setSkillOverride] = useState<SkillSourceRef[] | null>(null);
-    const defaultSkills = useMemo(() => mergeSkillSourceRefs(tool?.skillRefs, preset?.skillRefs), [tool, preset]);
-    const selectedSkills = skillOverride ?? defaultSkills;
-    const [skillsReady, setSkillsReady] = useState(true);
-    const [precisionJob, setPrecisionJob] = useState<PrecisionJob | null>(null);
-    const precisionJobRef = useRef<PrecisionJob | null>(null);
-    const [precisionStatus, setPrecisionStatus] = useState("");
-    const [precisionReady, setPrecisionReady] = useState(!precision);
-    const precisionController = useRef<AbortController | null>(null);
-    const precisionMounted = useRef(false);
-    const submissionLock = useRef(false);
-    const updatePrecisionJob = useCallback((job: PrecisionJob | null) => {
-        precisionJobRef.current = job;
-        setPrecisionJob(job);
-    }, []);
-    useEffect(() => {
-        if (!precision && !videoCreation) return;
-        precisionMounted.current = true;
-        return () => {
-            precisionMounted.current = false;
-            precisionController.current?.abort();
-        };
-    }, [precision?.scope, videoCreation?.scope]);
-    useEffect(() => {
-        if (!precision) return;
-        let live = true;
-        setPrecisionReady(false);
-        void readPrecisionJob(precision.scope, precisionProjectId)
-            .then((job) => {
-                if (live && precisionJobRef.current?.projectId !== precisionProjectId) updatePrecisionJob(job);
-            })
-            .catch((error) => {
-                if (live) setPrecisionStatus(errorMessage(error, "未完成任务读取失败"));
-            })
-            .finally(() => {
-                if (live) setPrecisionReady(true);
-            });
-        return () => {
-            live = false;
-        };
-    }, [precision?.scope, precisionProjectId, updatePrecisionJob]);
     const [references, setReferencesState] = useState<WorkbenchReference[]>([]);
     const referencesRef = useRef<WorkbenchReference[]>([]);
     const setReferences = useCallback((update: WorkbenchReference[] | ((current: WorkbenchReference[]) => WorkbenchReference[])) => {
@@ -289,23 +174,13 @@ export function WorkbenchPage({
         referencesRef.current = next;
         setReferencesState(next);
     }, []);
-    useEffect(
-        () => () => {
-            handoffRevision.current += 1;
-            consumedEmbeddedHandoff.current = "";
-            referencesRef.current.forEach(revokeReferencePreview);
-        },
-        [],
-    );
+    useEffect(() => () => referencesRef.current.forEach(revokeReferencePreview), []);
     const fileRef = useRef<HTMLInputElement>(null);
     const [uploadSlotKey, setUploadSlotKey] = useState<string | undefined>();
     const [assetPicker, setAssetPicker] = useState<{ slotKey?: string } | null>(null);
 
     const preferencesHydrated = useCreationPreferencesStore((state) => state.hydrated);
-    const saveImagePreferences = useCreationPreferencesStore((state) => state.rememberImageSettings);
-    const rememberImageSettings: typeof saveImagePreferences = (value) => {
-        if (!precision) saveImagePreferences(value);
-    };
+    const rememberImageSettings = useCreationPreferencesStore((state) => state.rememberImageSettings);
     const rememberVideoSettings = useCreationPreferencesStore((state) => state.rememberVideoSettings);
     const [settingsReady, setSettingsReady] = useState(false);
     const [ratio, setRatio] = useState(kind === "image" ? "1:1" : "16:9");
@@ -317,10 +192,6 @@ export function WorkbenchPage({
 
     const [tasks, setTasks] = useState<GenerationTask[]>([]);
     const [tasksLoading, setTasksLoading] = useState(true);
-    const [tasksHasMore, setTasksHasMore] = useState(false);
-    const [tasksLoadingMore, setTasksLoadingMore] = useState(false);
-    const [exportBusy, setExportBusy] = useState(false);
-    const tasksCursor = useRef("");
     const [localBatches, setLocalBatchesState] = useState<LocalBatch[]>([]);
     const localBatchesRef = useRef<LocalBatch[]>([]);
     const setLocalBatches = useCallback((update: (current: LocalBatch[]) => LocalBatch[]) => {
@@ -339,47 +210,26 @@ export function WorkbenchPage({
     const [busy, setBusy] = useState(false);
     const [busyTaskIds, setBusyTaskIds] = useState<ReadonlySet<string>>(() => new Set());
     const [viewer, setViewer] = useState<{ batchKey: string; outputKey: string } | null>(null);
-    const batchConfirm = useRef<ReturnType<typeof modal.confirm> | null>(null);
     const [filter, setFilter] = useState<GalleryFilter>("all");
     const [query, setQuery] = useState("");
     const [mobileTab, setMobileTab] = useState<"compose" | "gallery">("compose");
     const [estimateState, setEstimateState] = useState<{ key?: string; credits: number | null; estimated: boolean; tone: "quote" | "local" | "usage" | "loading" | "unavailable" }>({ credits: null, estimated: false, tone: "unavailable" });
 
-    useEffect(() => {
-        if (active) return;
-        setViewer(null);
-        setLibraryOpen(false);
-        setAssetPicker(null);
-        setPresetPending(null);
-        batchConfirm.current?.destroy();
-        detailQueueRef.current = [];
-    }, [active]);
-
     const capability = kind;
-    const configuredModel = precisionModel || (kind === "image" ? config.imageModel || config.model : config.videoModel || config.model);
+    const configuredModel = kind === "image" ? config.imageModel || config.model : config.videoModel || config.model;
     // 与创作页同一份可选目录。系统渠道模型通常没有 logicalModelId，不能据此滤成空列表。
-    const models = useMemo(() => selectableModelsByCapability(config, capability).filter((value) => !videoCreation || resolveModelChannel(config, value).scope === "system"), [capability, config, Boolean(videoCreation)]);
-    const selectedModel = (precision || videoCreation) && precisionModel ? precisionModel : models.includes(configuredModel) ? configuredModel : models[0] || "";
+    const models = useMemo(() => selectableModelsByCapability(config, capability), [capability, config]);
+    const selectedModel = models.includes(configuredModel) ? configuredModel : models[0] || "";
     const profile = useMemo(() => modelCapabilityConfigFor(config, selectedModel), [config, selectedModel]);
     const imageProfile = profile.image;
     const videoProfile = profile.video;
-    const maxVideoSegmentSeconds = videoProfile?.duration.selection === "enum" ? Math.max(videoProfile.duration.default, ...(videoProfile.duration.values || [])) : videoProfile?.duration.max || videoProfile?.duration.default || 6;
-    const maxOutputsPerTask = kind === "image" && !precision ? Math.max(1, imageProfile?.maxOutputs || 1) : 1;
+    const maxOutputsPerTask = kind === "image" ? Math.max(1, imageProfile?.maxOutputs || 1) : 1;
     const batchLimit = workbenchBatchLimit(kind, maxOutputsPerTask, activeTaskLimit);
     const requestedCount = Math.min(batchLimit, Math.max(1, Math.floor(count) || 1));
     const plan = useMemo(() => planWorkbenchBatch(kind, requestedCount, maxOutputsPerTask), [kind, maxOutputsPerTask, requestedCount]);
     const promptMaxChars = kind === "image" ? imageProfile?.references.promptMaxChars || 32000 : videoProfile?.references.promptMaxChars || 8000;
     const unslottedLimit = kind === "image" ? imageProfile?.references.maxImages || 0 : (videoProfile?.references.maxImages || 0) + (videoProfile?.references.maxVideos || 0) + (videoProfile?.references.maxAudios || 0);
-    const quickTools = useMemo(
-        () =>
-            precision || videoCreation
-                ? tools
-                      .filter((item) => item.recommended)
-                      .sort((a, b) => (a.recommendationOrder ?? a.sortOrder) - (b.recommendationOrder ?? b.sortOrder) || a.sortOrder - b.sortOrder)
-                      .slice(0, 6)
-                : workbenchQuickTools(tools),
-        [tools, Boolean(precision || videoCreation)],
-    );
+    const quickTools = useMemo(() => workbenchQuickTools(tools), [tools]);
     const promptRequired = workbenchPromptRequired(tool);
     const missingInput = missingWorkbenchInput(tool, references);
     const kindLabel = kind === "image" ? "图片" : "视频";
@@ -402,92 +252,18 @@ export function WorkbenchPage({
         () =>
             kind === "video" && selectedModel
                 ? creationVideoConfig(config, selectedModel, { ratio, seconds, videoQuality })
-                : { ...config, ...(precision ? precisionOptions : {}), model: selectedModel, imageModel: selectedModel, size: ratio, quality, imageResolution, count: String(plan[0] || 1) },
-        [config, imageResolution, kind, plan, precision, precisionOptions, quality, ratio, seconds, selectedModel, videoQuality],
+                : { ...config, model: selectedModel, imageModel: selectedModel, size: ratio, quality, imageResolution, count: String(plan[0] || 1) },
+        [config, imageResolution, kind, plan, quality, ratio, seconds, selectedModel, videoQuality],
     );
-    const precisionDraft = useMemo<EcommercePrecisionDraft>(
-        () => ({
-            ...(tool ? { toolId: tool.id } : {}),
-            ...(preset ? { presetId: preset.id } : {}),
-            prompt: normalizeCanvasNodeMentionTokens(prompt, promptReferences),
-            count: requestedCount,
-            parameters: { size: ratio, quality, imageResolution },
-            references: references.flatMap((ref) => (ref.resourceId && ref.kind === "image" ? [{ resourceId: ref.resourceId, kind: "image" as const, role: "reference" as const, ...(ref.slotKey ? { slotKey: ref.slotKey } : {}) }] : [])),
-            skillRefs: skillOverride,
-            modelSelection: selectedModel,
-            generationOptions: { ...precisionOptions, size: ratio, quality, imageResolution },
-        }),
-        [tool, preset, prompt, promptReferences, requestedCount, references, skillOverride, selectedModel, precisionOptions, ratio, quality, imageResolution],
-    );
-    const precisionDraftJSON = JSON.stringify(precisionDraft);
-    const videoDraft = useMemo<EcommerceVideoDraft>(
-        () => ({
-            ...(tool ? { toolId: tool.id } : {}),
-            ...(preset ? { presetId: preset.id } : {}),
-            prompt: normalizeCanvasNodeMentionTokens(prompt, promptReferences),
-            modelSelection: selectedModel,
-            targetSeconds: videoTargetSeconds,
-            count: requestedCount,
-            parameters: {
-                ratio,
-                resolution: videoQuality,
-                ...(videoProfile?.generateAudio.supported ? { generateAudio: config.videoGenerateAudio === "true" } : {}),
-                ...(videoProfile?.watermark.supported ? { watermark: config.videoWatermark === "true" } : {}),
-            },
-            references: references.flatMap((ref) => (ref.resourceId ? [{ resourceId: ref.resourceId, kind: ref.kind, role: ref.role, ...(ref.slotKey ? { slotKey: ref.slotKey } : {}) }] : [])),
-            skillRefs: skillOverride,
-        }),
-        [tool, preset, prompt, promptReferences, selectedModel, videoTargetSeconds, requestedCount, ratio, videoQuality, videoProfile, config.videoGenerateAudio, config.videoWatermark, references, skillOverride],
-    );
-    const videoDraftJSON = JSON.stringify(videoDraft);
-    useEffect(() => {
-        if (precisionDraftReady) videoCallbacks.current?.onDraftChange(JSON.parse(videoDraftJSON));
-    }, [videoDraftJSON, precisionDraftReady]);
-    const videoInput = useMemo<EcommerceVideoInput | null>(() => {
-        if (!videoCreation || !precisionDraftReady || !selectedModel || !skillsReady || !prompt.trim() || references.some((ref) => ref.uploading || ref.error || !ref.resourceId)) return null;
-        const channel = resolveModelChannel(config, selectedModel);
-        if (channel.scope !== "system") return null;
-        const { count: _count, modelSelection: _selection, skillRefs: _skills, ...input } = videoDraft;
-        const logicalModelId = logicalModelIDForConfig({ ...config, model: selectedModel });
-        return { ...input, modelSelection: { model: modelOptionName(selectedModel), ...(logicalModelId ? { logicalModelId } : { channelId: channel.id }) }, skillRefs: selectedSkills };
-    }, [Boolean(videoCreation), precisionDraftReady, selectedModel, skillsReady, prompt, references, config, videoDraft, selectedSkills]);
-    const videoWorkflow = useEcommerceVideo({ scope: videoCreation?.scope, projectId: videoCreation?.projectId, active, input: videoInput });
-    const lastDraftJSON = useRef("");
-    useEffect(() => {
-        if (!precisionDraftReady || !precisionCallbacks.current || lastDraftJSON.current === precisionDraftJSON) return;
-        lastDraftJSON.current = precisionDraftJSON;
-        precisionCallbacks.current.onDraftChange(JSON.parse(precisionDraftJSON));
-    }, [precisionDraftJSON, precisionDraftReady]);
-    const precisionUploading = references.some((ref) => ref.uploading);
-    const precisionRestoring = !precisionReady || !precisionDraftReady;
-    useEffect(() => {
-        precisionCallbacks.current?.onStateChange?.({ busy, uploading: precisionUploading, restoring: precisionRestoring });
-    }, [busy, precisionUploading, precisionRestoring]);
-    useEffect(() => {
-        videoCallbacks.current?.onStateChange({ busy, uploading: precisionUploading, restoring: !precisionDraftReady || !videoWorkflow.pendingReady });
-    }, [busy, precisionUploading, precisionDraftReady, videoWorkflow.pendingReady]);
-    useEffect(() => {
-        if (videoCreation) {
-            setTasks(videoWorkflow.tasks);
-            setTasksLoading(videoWorkflow.loading);
-        }
-    }, [Boolean(videoCreation), videoWorkflow.tasks, videoWorkflow.loading]);
 
     const loadDirectory = useCallback(
         (signal?: AbortSignal) => {
             setDirectoryLoading(true);
             setDirectoryError("");
-            listWorkbenchTools(kind, signal, false, precision || videoCreation ? "ecommerce" : undefined)
+            listWorkbenchTools(kind, signal, false)
                 .then((directory) => {
                     if (signal?.aborted) return;
-                    setTools(
-                        directory.tools
-                            .filter(
-                                (item) =>
-                                    item.kind === kind && item.enabled !== false && (!capabilitySupportedModes(item).length || capabilitySupportedModes(item).includes(kind) || (kind === "image" && capabilitySupportedModes(item).includes("image_edit"))),
-                            )
-                            .sort((a, b) => a.sortOrder - b.sortOrder),
-                    );
+                    setTools(directory.tools.filter((item) => item.kind === kind && item.enabled !== false && (!capabilitySupportedModes(item).length || capabilitySupportedModes(item).includes(kind))).sort((a, b) => a.sortOrder - b.sortOrder));
                 })
                 .catch((error) => {
                     if (!signal?.aborted) setDirectoryError(errorMessage(error, "场景目录加载失败"));
@@ -496,39 +272,17 @@ export function WorkbenchPage({
                     if (!signal?.aborted) setDirectoryLoading(false);
                 });
         },
-        [kind, Boolean(precision || videoCreation)],
+        [kind],
     );
     useEffect(() => {
-        if (!active) return;
         const controller = new AbortController();
         loadDirectory(controller.signal);
         return () => controller.abort();
-    }, [active, loadDirectory]);
+    }, [loadDirectory]);
 
     // ---------- 设置恢复：保留兼容值，按所选模型自动适配 ----------
     useEffect(() => {
         if (!preferencesHydrated || settingsReady || !imageProfile || !videoProfile) return;
-        if (precision && initialPrecisionDraft.current && "generationOptions" in initialPrecisionDraft.current) {
-            const saved = initialPrecisionDraft.current;
-            setRatio(saved.generationOptions.size);
-            setQuality(saved.generationOptions.quality);
-            setImageResolution(saved.generationOptions.imageResolution);
-            setCount(saved.count);
-            setSettingsReady(true);
-            return;
-        }
-        if (videoCreation && initialPrecisionDraft.current && "targetSeconds" in initialPrecisionDraft.current) {
-            const saved = initialPrecisionDraft.current;
-            setRatio(String(saved.parameters.ratio || videoProfile.defaultRatio));
-            setVideoQuality(String(saved.parameters.resolution || videoProfile.defaultResolution).replace(/p$/i, ""));
-            setSeconds(String(videoProfile.duration.default));
-            setVideoTargetSeconds(saved.targetSeconds);
-            setCount(saved.count);
-            if (typeof saved.parameters.generateAudio === "boolean") updateConfig("videoGenerateAudio", String(saved.parameters.generateAudio));
-            if (typeof saved.parameters.watermark === "boolean") updateConfig("videoWatermark", String(saved.parameters.watermark));
-            setSettingsReady(true);
-            return;
-        }
         const saved = useCreationPreferencesStore.getState().preferences;
         if (kind === "image") {
             const normalized = normalizeImageValue(
@@ -564,7 +318,7 @@ export function WorkbenchPage({
     }, [imageProfile, kind, preferencesHydrated, settingsReady, videoProfile]);
 
     useEffect(() => {
-        if (precision || !settingsReady || kind !== "image" || !imageProfile) return;
+        if (!settingsReady || kind !== "image" || !imageProfile) return;
         const saved = useCreationPreferencesStore.getState().preferences.image;
         const normalized = normalizeImageValue(
             imageProfile,
@@ -584,10 +338,6 @@ export function WorkbenchPage({
 
     useEffect(() => {
         if (!settingsReady || kind !== "video" || !videoProfile) return;
-        if (videoCreation) {
-            setSeconds(String(videoProfile.duration.default));
-            return;
-        }
         const saved = useCreationPreferencesStore.getState().preferences.video;
         const normalized = normalizeVideoValue(
             videoProfile,
@@ -626,9 +376,7 @@ export function WorkbenchPage({
     const estimate = estimateState.key === estimateKey ? estimateState : { credits: null, estimated: false, tone: "loading" as const };
 
     useEffect(() => {
-        if (!active) return;
         const setEstimate = (value: Omit<typeof estimateState, "key">) => setEstimateState({ ...value, key: estimateKey });
-        if (videoCreation) return;
         if (!creditsEnabled || !selectedModel || mediaSettingIssues(composerConfig, kind, selectedModel).length) {
             setEstimate({ credits: null, estimated: false, tone: "unavailable" });
             return;
@@ -667,62 +415,30 @@ export function WorkbenchPage({
                 setEstimate({ credits: localTotal, estimated: false, tone: localTotal === null ? "unavailable" : "local" });
             });
         return () => controller.abort();
-    }, [active, capability, composerConfig, config, creditsEnabled, kind, plan, quoteRequirementsFor, seconds, selectedModel, estimateKey]);
+    }, [capability, composerConfig, config, creditsEnabled, kind, plan, quoteRequirementsFor, seconds, selectedModel, estimateKey]);
 
     // ---------- 任务列表轮询 ----------
     const loadFailedRef = useRef(false);
     const loadTasks = useCallback(async () => {
-        if (videoCreation) {
-            await videoWorkflow.refresh();
-            return [];
-        }
         try {
-            if (precision && !precisionProjectId) {
-                setTasks([]);
-                setTasksHasMore(false);
-                return [];
-            }
-            const result = await listWorkbenchTasks(kind, 100, false, undefined, precision ? { projectId: precisionProjectId } : undefined);
-            if (precision && (!precisionMounted.current || getActiveUserScope() !== precision.scope)) return null;
+            const result = await listWorkbenchTasks(kind, 100);
             loadFailedRef.current = false;
-            if (precision) {
-                setTasks((current) => [...result, ...current.filter((item) => !result.some((next) => next.id === item.id))]);
-                if (!tasksCursor.current) {
-                    tasksCursor.current = result.at(-1)?.id || "";
-                    setTasksHasMore(result.length === 100);
-                }
-            } else setTasks(result);
+            setTasks(result);
             return result;
         } catch (error) {
-            if (!loadFailedRef.current && activeRef.current) message.error(errorMessage(error, "作品列表加载失败"));
+            if (!loadFailedRef.current) message.error(errorMessage(error, "作品列表加载失败"));
             loadFailedRef.current = true;
             return null;
         } finally {
             setTasksLoading(false);
         }
-    }, [kind, message, Boolean(precision), precisionProjectId, Boolean(videoCreation), videoWorkflow.refresh]);
-    const loadMoreTasks = async () => {
-        if (!precisionProjectId || tasksLoadingMore || !tasksHasMore) return;
-        setTasksLoadingMore(true);
-        try {
-            const more = await listWorkbenchTasks(kind, 100, false, undefined, { projectId: precisionProjectId, before: tasksCursor.current });
-            if (precision && (!precisionMounted.current || getActiveUserScope() !== precision.scope)) return;
-            setTasks((current) => [...current, ...more.filter((item) => !current.some((known) => known.id === item.id))]);
-            tasksCursor.current = more.at(-1)?.id || tasksCursor.current;
-            setTasksHasMore(more.length === 100);
-        } catch (error) {
-            message.error(errorMessage(error, "历史作品加载失败"));
-        } finally {
-            setTasksLoadingMore(false);
-        }
-    };
+    }, [kind, message]);
     const taskIds = useMemo(() => new Set(tasks.map((task) => task.id)), [tasks]);
     const hasActiveWork = tasks.some(isActiveWorkbenchTask) || localBatches.some((batch) => batch.submitting || Object.values(batch.receipts).some((receipt) => !taskIds.has(receipt.id) && isActiveWorkbenchTask(receipt)));
     const hasActiveWorkRef = useRef(hasActiveWork);
     hasActiveWorkRef.current = hasActiveWork;
     const pollKickRef = useRef<() => void>(() => undefined);
     useEffect(() => {
-        if (!active || videoCreation) return;
         let stopped = false;
         let timer = 0;
         const schedule = (delay: number) => {
@@ -746,14 +462,14 @@ export function WorkbenchPage({
             window.clearTimeout(timer);
             document.removeEventListener("visibilitychange", onVisible);
         };
-    }, [active, loadTasks]);
+    }, [loadTasks]);
     useEffect(() => {
         if (hasActiveWork) pollKickRef.current();
     }, [hasActiveWork]);
 
     // ---------- 任务详情：列表只有首张预览，可见批次再按需取详情 ----------
     const pumpDetails = useCallback(() => {
-        while (activeRef.current && detailActiveRef.current < DETAIL_CONCURRENCY && detailQueueRef.current.length) {
+        while (detailActiveRef.current < DETAIL_CONCURRENCY && detailQueueRef.current.length) {
             const { id, version } = detailQueueRef.current.shift()!;
             detailActiveRef.current += 1;
             detailInflightRef.current.add(id);
@@ -803,7 +519,6 @@ export function WorkbenchPage({
     const groups = useMemo(() => groupWorkbenchTasks([...tasks, ...receiptTasks]), [receiptTasks, tasks]);
 
     useEffect(() => {
-        if (!active) return;
         const wanted: Array<{ id: string; version: string }> = [];
         for (const group of groups) {
             if (!visibleBatchKeys.has(group.key)) continue;
@@ -817,7 +532,7 @@ export function WorkbenchPage({
             });
         }
         if (wanted.length) requestDetails(wanted);
-    }, [active, details, groups, kind, requestDetails, visibleBatchKeys]);
+    }, [details, groups, kind, requestDetails, visibleBatchKeys]);
 
     const taskModelLabel = useCallback(
         (task?: GenerationTask) => {
@@ -925,22 +640,6 @@ export function WorkbenchPage({
     // ---------- 场景与提示词 ----------
     // 提示词为空，或仍是当前预设原文（用户没改过），切换时可以直接替换；改过的内容先确认再动。
     const promptReplaceable = () => !prompt.trim() || (preset !== null && prompt.trim() === preset.promptTemplate.trim());
-    const applyPresetDefaults = (next: WorkbenchPromptPreset) => {
-        if (!precision && !videoCreation) return;
-        const defaults = next.defaultParameters || {};
-        if (videoCreation) {
-            if (typeof defaults.ratio === "string") setRatio(defaults.ratio);
-            if (typeof defaults.resolution === "string") setVideoQuality(defaults.resolution.replace(/p$/i, ""));
-            if (typeof defaults.seconds === "number") setVideoTargetSeconds(Math.max(1, Math.min(60, defaults.seconds)));
-            if (typeof defaults.generateAudio === "boolean") updateConfig("videoGenerateAudio", String(defaults.generateAudio));
-            if (typeof defaults.watermark === "boolean") updateConfig("videoWatermark", String(defaults.watermark));
-            return;
-        }
-        if (typeof defaults.size === "string") setRatio(defaults.size);
-        if (typeof defaults.quality === "string") setQuality(defaults.quality);
-        if (typeof defaults.imageResolution === "string") setImageResolution(defaults.imageResolution);
-        if (typeof defaults.count === "number") setCount(defaults.count);
-    };
 
     // 切换场景后提示词必须跟着新场景走：未改动的模板直接换成新场景的预设（新场景没有预设则清空），
     // 用户改过的内容弹出“替换 / 追加 / 返回”确认，不能静默保留上一个场景的模板。
@@ -956,7 +655,6 @@ export function WorkbenchPage({
         if (replaceable) {
             setPrompt(nextPreset.promptTemplate);
             setPreset(nextPreset);
-            applyPresetDefaults(nextPreset);
             return;
         }
         setPreset(null);
@@ -1001,10 +699,6 @@ export function WorkbenchPage({
     };
 
     const chooseTool = (next: WorkbenchTool | null) => {
-        if (busy) return;
-        if (videoCreation) setPrecisionStatus("");
-        setSkillOverride(null);
-        cancelEmbeddedHandoff();
         reassignReferences(next);
         setUploadSlotKey(undefined);
         setTool(next);
@@ -1018,49 +712,7 @@ export function WorkbenchPage({
         setMobileTab("compose");
     };
 
-    const defaultToolChosen = useRef(false);
     useEffect(() => {
-        if ((!precision && !videoCreation) || directoryLoading || directoryError || defaultToolChosen.current || !settingsReady) return;
-        defaultToolChosen.current = true;
-        const saved = initialPrecisionDraft.current;
-        if (!saved) {
-            if (tools.length) {
-                const next = quickTools[0] || tools[0];
-                setTool(next);
-                switchToolPrompt(next);
-            }
-            setPrecisionModel(selectedModel);
-            setPrecisionDraftReady(true);
-            return;
-        }
-        const restoredTool = saved.toolId ? tools.find((item) => item.id === saved.toolId) || null : quickTools[0] || tools[0] || null;
-        const restoredPreset = restoredTool?.presets.find((item) => item.id === saved.presetId) || (!saved.toolId ? restoredTool?.presets[0] : null) || null;
-        setTool(restoredTool);
-        setPreset(restoredPreset);
-        setPrompt(saved.prompt || (!saved.toolId ? restoredPreset?.promptTemplate || "" : ""));
-        setSkillOverride(saved.skillRefs);
-        if (saved.toolId && !restoredTool) setPrecisionStatus("草稿所用工具当前不可用，请重新选择工具；描述和素材已保留。");
-        else if (saved.presetId && !restoredPreset) setPrecisionStatus("草稿所用预设当前不可用，已保留编辑后的描述。");
-        void Promise.all(
-            saved.references.map(async (ref, index): Promise<WorkbenchReference> => {
-                const id = createClientUUID();
-                try {
-                    const previewUrl = await resolveWorkbenchResourceURL(ref.resourceId, ref.kind === "image" ? "thumbnail" : "original");
-                    return { ...ref, id, name: ref.slotKey || `参考素材 ${index + 1}`, role: ref.role || "reference", previewUrl: previewUrl || "", progress: 100, uploading: false, ...(!previewUrl ? { error: "素材暂不可用，请移除或重新上传" } : {}) };
-                } catch {
-                    return { ...ref, id, name: ref.slotKey || `参考素材 ${index + 1}`, role: ref.role || "reference", previewUrl: "", progress: 0, uploading: false, error: "素材暂不可用，请移除或重新上传" };
-                }
-            }),
-        ).then((restored) => {
-            if (precisionMounted.current) {
-                setReferences(restored);
-                setPrecisionDraftReady(true);
-            }
-        });
-    }, [Boolean(precision || videoCreation), directoryLoading, directoryError, settingsReady]);
-
-    useEffect(() => {
-        if (!active) return;
         const toolId = searchParams.get("tool");
         if (!toolId || !tools.length) return;
         const next = tools.find((item) => item.id === toolId);
@@ -1071,14 +723,12 @@ export function WorkbenchPage({
         switchToolPrompt(next, searchParams.get("preset"));
         // 只随地址和目录变化触发；tool 变化不能触发，否则任务恢复在改地址前会被旧地址拉回。
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [active, searchParams, tools]);
+    }, [searchParams, tools]);
 
     const choosePreset = (next: WorkbenchPromptPreset) => {
         if (promptReplaceable()) {
             setPrompt(next.promptTemplate);
             setPreset(next);
-            applyPresetDefaults(next);
-            setSkillOverride(null);
             return;
         }
         setPresetPending(next);
@@ -1088,8 +738,6 @@ export function WorkbenchPage({
         if (!presetPending) return;
         setPrompt((current) => (mode === "append" ? `${current.trimEnd()}\n${presetPending.promptTemplate}` : presetPending.promptTemplate));
         setPreset(presetPending);
-        applyPresetDefaults(presetPending);
-        setSkillOverride(null);
         setPresetPending(null);
     };
 
@@ -1213,7 +861,6 @@ export function WorkbenchPage({
     // “做成视频”从图片页带着资源 ID 过来：放进首帧位置，然后清掉地址参数。
     const handoffRef = useRef(false);
     useEffect(() => {
-        if (embedded) return;
         const resourceId = searchParams.get("ref")?.trim() || "";
         if (!resourceId || kind !== "video" || directoryLoading || handoffRef.current) return;
         if (searchParams.get("tool") && !tool) return;
@@ -1227,42 +874,6 @@ export function WorkbenchPage({
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [directoryLoading, kind, searchParams, tool]);
-
-    // 嵌入态不借用电商项目的 URL；新请求、重置或换场景会使旧回包失效。
-    const embeddedHandoffContext = useRef({ reference: embedded?.reference, appendReferences });
-    embeddedHandoffContext.current = { reference: embedded?.reference, appendReferences };
-    useEffect(() => {
-        const reference = embedded?.reference;
-        if (!active || !reference || kind !== "video" || directoryLoading || (videoCreation && !precisionDraftReady) || consumedEmbeddedHandoff.current === reference.requestId) return;
-        if (!/^[A-Za-z0-9_-]{1,80}$/.test(reference.resourceId)) return;
-        consumedEmbeddedHandoff.current = reference.requestId;
-        const revision = handoffRevision.current;
-        const current = () => revision === handoffRevision.current && embeddedHandoffContext.current.reference?.requestId === reference.requestId;
-        void resolveWorkbenchResourceURL(reference.resourceId, "thumbnail")
-            .then((previewUrl) => {
-                if (!current()) return;
-                if (!previewUrl) throw new Error("商品图片已不存在或暂时无法读取，请从作品重新添加");
-                let frame = referencesRef.current.find((item) => item.kind === "image" && item.resourceId === reference.resourceId);
-                const previousFrame = referencesRef.current.find((item) => item.kind === "image" && item.role === "first_frame");
-                if (!frame && previousFrame) {
-                    revokeReferencePreview(previousFrame);
-                    frame = { ...previousFrame, id: createClientUUID(), resourceId: reference.resourceId, name: "商品图", previewUrl, uploading: false, progress: 100, error: undefined };
-                    const replacement = frame;
-                    setReferences((items) => items.map((item) => (item.id === previousFrame.id ? replacement : item)));
-                }
-                frame ||= embeddedHandoffContext.current.appendReferences([{ resourceId: reference.resourceId, kind: "image", name: "商品图", previewUrl }])[0]?.reference;
-                if (!frame) return;
-                const frameId = frame.id;
-                setReferences((items) => withUniqueFrameRole(items, frameId, "first_frame"));
-                setMobileTab("compose");
-                if (activeRef.current) message.success("已放入商品首帧，描述镜头后即可生成视频");
-            })
-            .catch((error) => {
-                if (!current() || !activeRef.current) return;
-                message.error(errorMessage(error, "商品图片加入首帧失败"));
-            });
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [active, directoryLoading, embedded?.reference?.requestId, embedded?.reference?.resourceId, kind, precisionDraftReady]);
 
     // ---------- 参数 ----------
     const updateImageSettings = (size: string, nextQuality?: string, nextResolution?: string) => {
@@ -1284,9 +895,6 @@ export function WorkbenchPage({
     };
 
     const resetComposer = () => {
-        if (busy) return;
-        setSkillOverride(null);
-        cancelEmbeddedHandoff();
         referencesRef.current.forEach(revokeReferencePreview);
         setReferences([]);
         setUploadSlotKey(undefined);
@@ -1312,42 +920,21 @@ export function WorkbenchPage({
     const settingsError = mediaSettingIssues(composerConfig, kind, selectedModel)
         .map((item) => item.message)
         .join("；");
-    const precisionIssue = precision ? (precisionRestoring ? "正在恢复工具创作" : precision.problem || (!tool ? "请选择图片工具" : !skillsReady ? "请安装或调整所选 Skills" : "")) : "";
-    const disabledReason =
-        (videoCreation
-            ? !precisionDraftReady || !videoWorkflow.pendingReady
-                ? "正在恢复商品视频"
-                : videoWorkflow.pendingSubmission
-                  ? "请先在作品区继续上次提交"
-                  : !skillsReady
-                    ? "请安装或调整所选 Skills"
-                    : !selectedModel || !models.includes(selectedModel)
-                      ? "请选择可用的系统视频模型"
-                      : !prompt.trim()
-                        ? "请填写画面描述"
-                        : prompt.length > promptMaxChars
-                          ? "描述超过当前模型支持的长度"
-                          : videoTargetSeconds > maxVideoSegmentSeconds && !videoProfile?.operations.includes("image_to_video")
-                            ? "当前模型不支持首帧续接，请缩短时长或更换模型"
-                            : videoWorkflow.quoteError || (videoWorkflow.quoteLoading ? "正在计算分段与费用" : "")
-            : "") ||
-        precisionIssue ||
-        (settingsError
-            ? settingsError
-            : !selectedModel
-              ? `先选择${kindLabel}模型`
-              : missingInput
-                ? `请上传“${missingInput.name || "必填素材"}”`
-                : references.some((reference) => reference.uploading)
-                  ? "素材上传中，请稍候"
-                  : references.some((reference) => reference.error)
-                    ? "请移除上传失败的素材"
-                    : promptRequired && !prompt.trim()
-                      ? "请填写画面描述"
-                      : undefined);
+    const disabledReason = settingsError
+        ? settingsError
+        : !selectedModel
+          ? `先选择${kindLabel}模型`
+          : missingInput
+            ? `请上传“${missingInput.name || "必填素材"}”`
+            : references.some((reference) => reference.uploading)
+              ? "素材上传中，请稍候"
+              : references.some((reference) => reference.error)
+                ? "请移除上传失败的素材"
+                : promptRequired && !prompt.trim()
+                  ? "请填写画面描述"
+                  : undefined;
 
     const buildBatchRequest = (): BatchRequest | string => {
-        if (precisionIssue) return precisionIssue;
         if (settingsError) return settingsError;
         const submittedPrompt = normalizeCanvasNodeMentionTokens(prompt.trim(), promptReferences);
         if (promptRequired && !submittedPrompt) return "请填写画面描述";
@@ -1363,7 +950,7 @@ export function WorkbenchPage({
             kind === "image" && imageProfile
                 ? normalizeImageValue(
                       imageProfile,
-                      { size: ratio, quality, imageResolution, imageParameters: composerConfig.imageParameters, count: "1", transparentBackground: composerConfig.transparentBackground },
+                      { size: ratio, quality, imageResolution, imageParameters: config.imageParameters, count: "1", transparentBackground: config.transparentBackground },
                       resolveModelRequestConfig(config, selectedModel).interfaceType,
                   )
                 : null;
@@ -1403,19 +990,13 @@ export function WorkbenchPage({
         };
     };
 
-    const assertPrecisionActive = () => {
-        if (precision && (!precisionMounted.current || getActiveUserScope() !== precision.scope || precisionController.current?.signal.aborted)) throw new DOMException("已停止当前页面提交，返回后可继续", "AbortError");
-    };
-
-    const createBatchTask = async (request: BatchRequest, batchPlan: number[], index: number, batchId: string, beforeSubmit: () => void) => {
+    const createBatchTask = async (request: BatchRequest, batchPlan: number[], index: number, batchId: string) => {
         const batch = { id: batchId, index, count: batchPlan.length };
         const outputs = batchPlan[index] || 1;
         const parameters = request.kind === "image" ? { ...request.parameters, count: outputs } : request.parameters;
         const referenceSnapshot = request.references.map((reference) => ({ resourceId: reference.resourceId!, kind: reference.kind, role: reference.role, ...(reference.slotKey ? { slotKey: reference.slotKey } : {}) }));
         if (request.route === "workbench") {
-            beforeSubmit();
             const created = await createWorkbenchTask({
-                ...(request.ecommerceProjectId ? { ecommerceProjectId: request.ecommerceProjectId } : {}),
                 kind: request.kind,
                 ...(request.toolId ? { toolId: request.toolId } : {}),
                 ...(request.presetId ? { presetId: request.presetId } : {}),
@@ -1437,7 +1018,6 @@ export function WorkbenchPage({
             ...(reference.slotKey ? { slotKey: reference.slotKey } : {}),
         });
         const taskInput = await prepareBackendGenerationTask({
-            ...(request.ecommerceProjectId ? { projectId: request.ecommerceProjectId } : {}),
             mode: request.kind,
             prompt: request.prompt,
             config: request.kind === "image" ? { ...request.generationConfig, count: String(outputs) } : request.generationConfig,
@@ -1446,7 +1026,6 @@ export function WorkbenchPage({
             referenceAudios: request.references.filter((reference) => reference.kind === "audio").map((reference) => ({ ...mediaReference(reference, "audio/*"), url: "" })),
             metadata: {
                 source: "workbench",
-                ...(request.ecommerceProjectId ? { ecommerceProjectId: request.ecommerceProjectId } : {}),
                 workbenchKind: request.kind,
                 ...(request.videoOperation ? { videoEditOperation: request.videoOperation } : {}),
                 ...Object.fromEntries(
@@ -1457,7 +1036,6 @@ export function WorkbenchPage({
                 workbench: { kind: request.kind, ...(request.toolId ? { toolId: request.toolId } : {}), ...(request.presetId ? { presetId: request.presetId } : {}), parameters, references: referenceSnapshot, batch },
             },
         });
-        beforeSubmit();
         const created = await createGenerationTask({ ...taskInput, ...(request.videoOperation ? { operation: request.videoOperation } : {}) });
         return receiptTask(created, request, batch);
     };
@@ -1473,32 +1051,11 @@ export function WorkbenchPage({
                 const local = localBatchesRef.current.find((batch) => batch.id === batchId);
                 if (!local) return;
                 updateLocalBatch(batchId, (batch) => ({ ...batch, states: batch.states.map((state, itemIndex) => (itemIndex === index ? "submitting" : state)) }));
-                let submitted = false;
                 try {
-                    assertPrecisionActive();
-                    const checkpoint = precisionJobRef.current;
-                    if (precision && checkpoint?.id === batchId) {
-                        const next = { ...checkpoint, submittingIndex: index };
-                        await savePrecisionJob(precision.scope, next.projectId, next);
-                        updatePrecisionJob(next);
-                    }
-                    const task = await createBatchTask(local.imageRequests?.[index] || local.request, local.plan, index, batchId, () => {
-                        assertPrecisionActive();
-                        submitted = true;
-                    });
+                    const task = await createBatchTask(local.request, local.plan, index, batchId);
                     created += 1;
                     updateLocalBatch(batchId, (batch) => ({ ...batch, states: batch.states.map((state, itemIndex) => (itemIndex === index ? "created" : state)), receipts: { ...batch.receipts, [index]: task } }));
-                    if (precision && precisionJobRef.current?.id === batchId) {
-                        const next = { ...precisionJobRef.current, submittingIndex: undefined, receipts: { ...precisionJobRef.current.receipts, [index]: task.id } };
-                        await savePrecisionJob(precision.scope, next.projectId, next);
-                        updatePrecisionJob(next);
-                    }
                 } catch (error) {
-                    if (precision && (!submitted || (error instanceof ApiError && error.status && error.status < 500)) && precisionJobRef.current?.id === batchId) {
-                        const next = { ...precisionJobRef.current, submittingIndex: undefined };
-                        await savePrecisionJob(precision.scope, next.projectId, next);
-                        updatePrecisionJob(next);
-                    }
                     // 一个任务失败（并发上限、积分不足、参数被拒）时后面的大概率同样失败：停下来，交给用户决定是否继续提交。
                     failure = errorMessage(error, "任务提交失败");
                     const remaining = new Set(indices.slice(position));
@@ -1511,183 +1068,17 @@ export function WorkbenchPage({
             setBusy(false);
             pollKickRef.current();
         }
-        if (precision && !failure && precisionJobRef.current?.id === batchId && Object.keys(precisionJobRef.current.receipts).length === precisionJobRef.current.input.count) {
-            await savePrecisionJob(precision.scope, precisionJobRef.current.projectId, null);
-            updatePrecisionJob(null);
-            setPrecisionStatus("");
-        }
         const unit = kind === "image" ? "批" : "条";
         if (created && !failure) message.success(created > 1 ? `已提交 ${created} 个任务，正在生成` : "已提交，正在生成");
         else if (created) message.warning(`已提交 ${created} 个任务，其余未提交：${failure}`);
         else if (failure) message.error(indices.length > 1 ? `这${unit}没有提交成功：${failure}` : failure);
     };
 
-    const continuePrecision = async (pending: PrecisionJob, frozen?: BatchRequest) => {
-        if (!precision) return;
-        const controller = new AbortController();
-        precisionController.current = controller;
-        assertPrecisionActive();
-        setPrecisionStatus("正在准备逐张创作");
-        let job = await planPrecisionImages({ job: pending, scope: precision.scope, config, planningModel: precision.planningModel, signal: controller.signal, onChange: updatePrecisionJob, onStatus: setPrecisionStatus });
-        assertPrecisionActive();
-        if (!models.includes(job.modelSelection)) throw new Error("上次选择的图片模型当前不可用，请结束本次后重新选择");
-        const references: WorkbenchReference[] = job.input.references.map((ref) => ({ ...ref, id: ref.resourceId, name: ref.slotKey || "参考图", previewUrl: "", progress: 100, uploading: false, role: "reference" }));
-        const request: BatchRequest = frozen || {
-            kind: "image",
-            ...job.target,
-            prompt: job.input.prompt,
-            toolId: job.input.toolId,
-            presetId: job.input.presetId,
-            parameters: job.input.parameters,
-            references,
-            generationConfig: {
-                ...config,
-                ...job.generationOptions,
-                model: job.modelSelection,
-                imageModel: job.modelSelection,
-                count: "1",
-            },
-        };
-        request.ecommerceProjectId = job.projectId;
-        const imageRequests = job.images!.map((image) => ({
-            ...request,
-            prompt: precisionImagePrompt(image),
-            references: image.references.map((ref) => references.find((source) => source.resourceId === ref.resourceId && source.slotKey === ref.slotKey)!),
-        }));
-        if (imageRequests.some((item) => item.prompt.length > (modelCapabilityConfigFor(config, job.modelSelection).image?.references.promptMaxChars || 32000))) throw new Error("优化后的提示词超过所选图片模型上限，未提交图片任务");
-        const receipts: Record<number, GenerationTask> = {};
-        let before: string | undefined;
-        while (job.submittingIndex !== undefined) {
-            const existing = await listWorkbenchTasks("image", 100, false, controller.signal, { projectId: job.projectId, before });
-            assertPrecisionActive();
-            for (const task of existing) if (task.clientContext?.batchId === job.id) receipts[task.clientContext.batchIndex ?? 0] = task;
-            const cursor = existing.at(-1)?.id;
-            if (existing.length < 100 || !cursor || cursor === before || (job.submittingIndex !== undefined && receipts[job.submittingIndex])) break;
-            before = cursor;
-        }
-        for (const [index, id] of Object.entries(job.receipts)) if (!receipts[Number(index)]) receipts[Number(index)] = await queryGenerationTask(id);
-        if (job.submittingIndex !== undefined && !receipts[job.submittingIndex]) throw new Error(`第 ${job.submittingIndex + 1} 张的提交回执未确认，请到任务中心核对后再处理，当前不会重复提交`);
-        job = { ...job, submittingIndex: undefined, receipts: Object.fromEntries(Object.entries(receipts).map(([index, task]) => [index, task.id])) };
-        await savePrecisionJob(precision.scope, job.projectId, job);
-        updatePrecisionJob(job);
-        const batchPlan = job.images!.map(() => 1);
-        const local: LocalBatch = {
-            id: job.id,
-            createdAt: job.createdAt,
-            prompt: job.input.prompt,
-            toolName: job.toolName,
-            modelLabel: modelSelectionLabel(config, job.modelSelection),
-            parameters: { ...job.input.parameters, count: job.input.count },
-            ratio: aspectRatioOf(job.input.parameters.size),
-            plan: batchPlan,
-            states: batchPlan.map((_, index) => (receipts[index] ? "created" : "pending")),
-            receipts,
-            submitting: true,
-            request,
-            imageRequests,
-        };
-        setLocalBatches((current) => [local, ...current.filter((item) => item.id !== job.id)]);
-        setFilter("all");
-        setQuery("");
-        setMobileTab("gallery");
-        setPrecisionStatus("逐张方案已完成，正在提交图片");
-        await runBatchSubmission(
-            job.id,
-            batchPlan.flatMap((_, index) => (receipts[index] ? [] : [index])),
-        );
-    };
-
-    const resumePrecision = async () => {
-        if (!precisionJob || busy || submissionLock.current) return;
-        submissionLock.current = true;
-        setBusy(true);
-        try {
-            await continuePrecision(precisionJob);
-        } catch (error) {
-            setPrecisionStatus(errorMessage(error, "工具创作未完成"));
-        } finally {
-            submissionLock.current = false;
-            setBusy(false);
-        }
-    };
-
     const submit = async () => {
-        if (busy || submissionLock.current) return;
-        if (videoCreation) {
-            if (disabledReason || !videoInput || !videoWorkflow.quote) {
-                message.warning(disabledReason || "请填写描述并等待视频方案报价");
-                return;
-            }
-            submissionLock.current = true;
-            setBusy(true);
-            const frozenInput = videoInput;
-            const frozenQuote = videoWorkflow.quote;
-            try {
-                const projectId = await videoCreation.ensureProject(videoDraft);
-                await videoWorkflow.submit(projectId, frozenInput, frozenQuote, requestedCount);
-                message.success("商品视频已开始创作，可在作品区查看进度");
-                setMobileTab("gallery");
-            } catch (cause) {
-                message.error(errorMessage(cause, "商品视频提交失败"));
-            } finally {
-                submissionLock.current = false;
-                setBusy(false);
-            }
-            return;
-        }
+        if (busy) return;
         const request = buildBatchRequest();
         if (typeof request === "string") {
             message.warning(request);
-            return;
-        }
-        if (precision) {
-            if (precisionJob) {
-                message.info("请先继续或结束上次工具创作");
-                return;
-            }
-            submissionLock.current = true;
-            setBusy(true);
-            try {
-                const projectId = await precision.ensureProject(precisionDraft);
-                assertPrecisionActive();
-                if (!projectId) throw new Error("项目尚未保存，未提交生成任务");
-                setPrecisionProjectId(projectId);
-                const job: PrecisionJob = {
-                    id: createClientUUID(),
-                    projectId,
-                    createdAt: new Date().toISOString(),
-                    input: {
-                        toolId: tool!.id,
-                        ...(preset ? { presetId: preset.id } : {}),
-                        prompt: request.prompt,
-                        count: requestedCount,
-                        parameters: request.parameters,
-                        references: request.references.map((ref) => ({ resourceId: ref.resourceId!, kind: "image", role: "reference", ...(ref.slotKey ? { slotKey: ref.slotKey } : {}) })),
-                        skillRefs: selectedSkills,
-                    },
-                    modelSelection: selectedModel,
-                    toolName: tool!.name,
-                    target: { route: request.route, model: request.model, logicalModelId: request.logicalModelId, channelId: request.channelId },
-                    generationOptions: {
-                        size: request.generationConfig.size,
-                        quality: request.generationConfig.quality,
-                        imageResolution: request.generationConfig.imageResolution,
-                        imageParameters: request.generationConfig.imageParameters ?? "{}",
-                        transparentBackground: request.generationConfig.transparentBackground,
-                        systemPrompt: request.generationConfig.systemPrompt,
-                    },
-                    receipts: {},
-                };
-                await savePrecisionJob(precision.scope, job.projectId, job);
-                updatePrecisionJob(job);
-                assertPrecisionActive();
-                await continuePrecision(job, request);
-            } catch (error) {
-                setPrecisionStatus(errorMessage(error, "工具创作未完成"));
-            } finally {
-                submissionLock.current = false;
-                setBusy(false);
-            }
             return;
         }
         const batchPlan = planWorkbenchBatch(kind, requestedCount, maxOutputsPerTask);
@@ -1763,13 +1154,10 @@ export function WorkbenchPage({
     };
 
     const restoreBatch = async (batch: GalleryBatch, sourceTask?: GenerationTask) => {
-        cancelEmbeddedHandoff();
         const first = sourceTask || batch.tasks[0];
         if (!first) return;
-        const videoRun = videoCreation ? videoWorkflow.runs.find((run) => run.taskId === first.id || run.result?.id === first.id) : undefined;
-        const videoSource = videoRun?.input;
         let detail = details[first.id];
-        if (!videoSource && !detail?.inputJson) {
+        if (!detail?.inputJson) {
             try {
                 detail = await queryGenerationTask(first.id);
                 setDetails((current) => ({ ...current, [first.id]: detail! }));
@@ -1778,7 +1166,7 @@ export function WorkbenchPage({
                 return;
             }
         }
-        const snapshot = videoSource ? { kind: "video" as const, toolId: videoSource.toolId, presetId: videoSource.presetId, parameters: videoSource.parameters, references: videoSource.references } : workbenchTaskSnapshot(detail);
+        const snapshot = workbenchTaskSnapshot(detail);
         if (!snapshot || snapshot.kind !== kind) {
             message.warning("这组作品没有可复用的参数");
             return;
@@ -1786,10 +1174,6 @@ export function WorkbenchPage({
         const restoredTool = snapshot.toolId ? tools.find((item) => item.id === snapshot.toolId) || null : null;
         const restoredPreset = restoredTool && snapshot.presetId ? restoredTool.presets.find((item) => item.id === snapshot.presetId) || null : null;
         const parameters = snapshot.parameters;
-        if (videoSource) {
-            setVideoTargetSeconds(videoSource.targetSeconds);
-            setSkillOverride(videoSource.skillRefs || []);
-        }
         if (kind === "image") {
             const restoredRatio = typeof parameters.size === "string" ? parameters.size : ratio;
             const restoredQuality = typeof parameters.quality === "string" ? parameters.quality : quality;
@@ -1805,34 +1189,21 @@ export function WorkbenchPage({
             setSeconds(restoredSeconds);
             setRatio(restoredRatio);
             setVideoQuality(restoredQuality);
-            if (!videoCreation) rememberVideoSettings({ seconds: restoredSeconds, ratio: restoredRatio, videoQuality: restoredQuality });
+            rememberVideoSettings({ seconds: restoredSeconds, ratio: restoredRatio, videoQuality: restoredQuality });
             if (typeof parameters.generateAudio === "boolean") updateConfig("videoGenerateAudio", String(parameters.generateAudio));
             if (typeof parameters.watermark === "boolean") updateConfig("videoWatermark", String(parameters.watermark));
         }
         const total = Math.max(1, batch.counts.total || batch.tasks.length);
         changeCount(Math.min(batchLimit, total));
-        const sourceModel = videoSource?.modelSelection;
-        const restoredModel = sourceModel
-            ? models.find((item) =>
-                  sourceModel.logicalModelId ? logicalModelIDForConfig({ ...config, model: item }) === sourceModel.logicalModelId : resolveModelChannel(config, item).id === sourceModel.channelId && modelOptionName(item) === sourceModel.model,
-              )
-            : first.model
-              ? models.find((item) => item === first.model || modelOptionName(item) === first.model)
-              : undefined;
+        const restoredModel = first.model ? models.find((item) => item === first.model || modelOptionName(item) === first.model) : undefined;
         if (restoredModel) {
-            if (precision || videoCreation) setPrecisionModel(restoredModel);
-            else {
-                updateConfig(kind === "image" ? "imageModel" : "videoModel", restoredModel);
-                updateConfig("model", restoredModel);
-            }
-        } else if (sourceModel) {
-            setPrecisionModel(sourceModel.logicalModelId || encodeChannelModel(sourceModel.channelId || "", sourceModel.model));
-            message.warning("原视频模型当前不可用，请重新选择模型；其他参数已恢复。");
+            updateConfig(kind === "image" ? "imageModel" : "videoModel", restoredModel);
+            updateConfig("model", restoredModel);
         }
         setTool(restoredTool);
         setPreset(restoredPreset);
         setPresetPending(null);
-        setPrompt(videoSource?.prompt || detail?.prompt || first.prompt || "");
+        setPrompt(detail.prompt || first.prompt || "");
         setUploadSlotKey(undefined);
         referencesRef.current.forEach(revokeReferencePreview);
         const restoredReferences = await Promise.all(
@@ -1858,63 +1229,6 @@ export function WorkbenchPage({
         setViewer(null);
         setMobileTab("compose");
         message.success("参数已载入创作面板，确认后点击生成");
-    };
-
-    const exportProjectWorks = async () => {
-        if (!precision || !precisionProjectId || exportBusy) return;
-        const owner = precision.scope;
-        const assertExportActive = () => {
-            if (!precisionMounted.current || getActiveUserScope() !== owner) throw new DOMException("已停止当前项目导出", "AbortError");
-        };
-        setExportBusy(true);
-        try {
-            const outputs: WorkbenchOutput[] = [];
-            const seen = new Set<string>();
-            let before: string | undefined;
-            do {
-                assertExportActive();
-                const page = await listWorkbenchTasks(kind, 100, false, undefined, { projectId: precisionProjectId, before });
-                assertExportActive();
-                const completed = page.filter((task) => task.status === "succeeded");
-                for (let offset = 0; offset < completed.length; offset += DETAIL_CONCURRENCY) {
-                    const entries = await Promise.all(
-                        completed.slice(offset, offset + DETAIL_CONCURRENCY).map(async (task) => {
-                            const detail = details[task.id]?.resultJson ? details[task.id] : task.resultJson ? task : await queryGenerationTask(task.id);
-                            return workbenchTaskOutputs(task, kind, detail);
-                        }),
-                    );
-                    assertExportActive();
-                    for (const output of entries.flat()) {
-                        const key = output.resourceId || output.url || output.key;
-                        if (!seen.has(key)) {
-                            seen.add(key);
-                            outputs.push(output);
-                        }
-                    }
-                    if (outputs.length > 500) throw new Error("单次最多导出 500 张，请按作品批次分别下载");
-                }
-                const cursor = page.at(-1)?.id;
-                if (page.length < 100) break;
-                if (!cursor || cursor === before) throw new Error("历史作品读取未完成，请刷新后重试");
-                before = cursor;
-            } while (true);
-            if (!outputs.length) {
-                message.info("当前项目还没有可导出的作品");
-                return;
-            }
-            assertExportActive();
-            if (!startEcommerceDownload(outputs)) {
-                const now = new Date();
-                await exportEcommerceOutputs(
-                    "商品图片",
-                    outputs.map((output, index) => ({ resourceId: output.resourceId, url: output.url, fileName: workbenchDownloadName(output, "商品图片", index + 1, now) })),
-                );
-            }
-        } catch (error) {
-            if (precisionMounted.current && getActiveUserScope() === owner) message.error(errorMessage(error, "作品导出失败"));
-        } finally {
-            if (precisionMounted.current) setExportBusy(false);
-        }
     };
 
     const downloadOutputs = async (items: Array<{ output: WorkbenchOutput; ordinal: number }>, baseName: string) => {
@@ -1953,8 +1267,7 @@ export function WorkbenchPage({
 
     const makeVideo = (output: WorkbenchOutput) => {
         if (!output.resourceId) return;
-        if (embedded?.onShowVideos) embedded.onShowVideos(output.resourceId);
-        else navigate(`/toolbox/video?ref=${encodeURIComponent(output.resourceId)}`);
+        navigate(`/toolbox/video?ref=${encodeURIComponent(output.resourceId)}`);
     };
 
     const copyText = async (text: string) => {
@@ -1974,7 +1287,7 @@ export function WorkbenchPage({
         },
         download: (output, batch) => void downloadOutputs([{ output, ordinal: batch.outputs.findIndex((item) => item.key === output.key) + 1 || 1 }], batch.toolName || ""),
         useAsReference: kind === "image" ? (output) => void useAsReference(output) : undefined,
-        makeVideo: canMakeVideo ? makeVideo : undefined,
+        makeVideo: kind === "image" && features.videoWorkbenchEnabled ? makeVideo : undefined,
         cancelTask: (task) => void cancelTask(task),
         retryTask: (task) => void retryTask(task),
         reuse: (batch) => void restoreBatch(batch),
@@ -1987,7 +1300,7 @@ export function WorkbenchPage({
         cancelBatch: (batch) => {
             const active = batch.tasks.filter(isActiveWorkbenchTask);
             if (!active.length) return;
-            batchConfirm.current = modal.confirm({
+            modal.confirm({
                 title: `取消这组 ${active.length} 个未完成的任务？`,
                 content: "已完成的作品会保留；未完成的任务停止生成，费用按任务计费规则处理。",
                 okText: "取消任务",
@@ -2009,10 +1322,6 @@ export function WorkbenchPage({
             if (retried) message.success(`已重新提交 ${retried} 个任务`);
         },
         resume: (batch) => {
-            if (precision) {
-                void resumePrecision();
-                return;
-            }
             const local = localBatchesRef.current.find((item) => `batch:${item.id}` === batch.key);
             if (!local || local.submitting || busy) return;
             const indices = local.states.flatMap((state, index) => (state === "failed" || state === "pending" ? [index] : []));
@@ -2033,7 +1342,7 @@ export function WorkbenchPage({
             openOutput: (...args) => handlersRef.current!.openOutput(...args),
             download: (...args) => handlersRef.current!.download(...args),
             useAsReference: kind === "image" ? (...args) => handlersRef.current!.useAsReference?.(...args) : undefined,
-            makeVideo: canMakeVideo ? (...args) => handlersRef.current!.makeVideo?.(...args) : undefined,
+            makeVideo: kind === "image" && features.videoWorkbenchEnabled ? (...args) => handlersRef.current!.makeVideo?.(...args) : undefined,
             cancelTask: (...args) => handlersRef.current!.cancelTask(...args),
             retryTask: (...args) => handlersRef.current!.retryTask(...args),
             reuse: (...args) => handlersRef.current!.reuse(...args),
@@ -2046,7 +1355,7 @@ export function WorkbenchPage({
             visible: (...args) => handlersRef.current!.visible(...args),
             measure: (...args) => handlersRef.current!.measure(...args),
         }),
-        [canMakeVideo, kind],
+        [features.videoWorkbenchEnabled, kind],
     );
 
     const viewerBatch = viewer ? galleryBatches.find((batch) => batch.key === viewer.batchKey) || null : null;
@@ -2057,24 +1366,15 @@ export function WorkbenchPage({
     const unit = kind === "image" ? "张" : "条";
     const estimateLabel = !creditsEnabled
         ? ""
-        : videoCreation
-          ? videoWorkflow.quote
-              ? `预估 ${((videoWorkflow.quote.totalMicrocredits * requestedCount) / 1_000_000).toLocaleString("zh-CN", { maximumFractionDigits: 3 })} 积分`
-              : videoWorkflow.quoteLoading
-                ? "正在计算积分"
-                : "报价暂不可用"
-          : estimate.credits !== null
-            ? `${estimate.estimated || estimate.tone !== "quote" ? "预估" : "预计"} ${estimate.credits.toLocaleString("zh-CN", { maximumFractionDigits: 6 })} 积分`
-            : estimate.tone === "loading"
-              ? "正在计算积分"
-              : estimate.tone === "usage"
-                ? "按实际用量结算"
-                : "报价暂不可用";
-    const countHint = videoCreation
-        ? "每条独立策划；长视频逐段续接后合成"
-        : precision
-          ? "每张独立优化提示词与构图，逐张生成"
-          : kind === "image"
+        : estimate.credits !== null
+          ? `${estimate.estimated || estimate.tone !== "quote" ? "预估" : "预计"} ${estimate.credits.toLocaleString("zh-CN", { maximumFractionDigits: 6 })} 积分`
+          : estimate.tone === "loading"
+            ? "正在计算积分"
+            : estimate.tone === "usage"
+              ? "按实际用量结算"
+              : "报价暂不可用";
+    const countHint =
+        kind === "image"
             ? plan.length > 1
                 ? `模型单次最多 ${maxOutputsPerTask} 张，将拆成 ${plan.length} 个任务并行生成`
                 : requestedCount > 1
@@ -2111,20 +1411,7 @@ export function WorkbenchPage({
             </>
         ) : videoProfile ? (
             <>
-                {videoCreation ? (
-                    <div className="wb-video-duration">
-                        <label htmlFor="ecommerce-video-duration">
-                            成片时长 <span>最长 60 秒</span>
-                        </label>
-                        <InputNumber id="ecommerce-video-duration" min={1} max={60} precision={0} value={videoTargetSeconds} suffix="秒" onChange={(value) => value !== null && setVideoTargetSeconds(value)} />
-                        <p role="status">
-                            {videoTargetSeconds > maxVideoSegmentSeconds && !videoProfile.operations.includes("image_to_video")
-                                ? "当前模型不支持首帧续接，请缩短时长或更换模型"
-                                : videoWorkflow.quoteError ||
-                                  (videoTargetSeconds > maxVideoSegmentSeconds ? `超出单次上限，将分 ${videoWorkflow.quote?.segmentCount || Math.ceil(videoTargetSeconds / maxVideoSegmentSeconds)} 段续接并合成` : "按工具与 Skills 优化镜头提示词")}
-                        </p>
-                    </div>
-                ) : videoProfile.durationSupported !== false && durationOptions.length ? (
+                {videoProfile.durationSupported !== false && durationOptions.length ? (
                     <ChoiceChips
                         label="时长"
                         value={seconds}
@@ -2171,10 +1458,8 @@ export function WorkbenchPage({
             </>
         ) : null;
 
-    if (!active) return null;
-
     return (
-        <WorkspacePage fluid scroll={false} className={embedded ? "wb-page wb-page--embedded" : "wb-page"}>
+        <WorkspacePage fluid scroll={false} className="wb-page">
             <div className="wb-shell" data-kind={kind} data-mobile-tab={mobileTab}>
                 <div className="wb-mobile-tabs">
                     <SegmentedControl<"compose" | "gallery">
@@ -2189,208 +1474,134 @@ export function WorkbenchPage({
                     />
                 </div>
                 <aside className="wb-composer" aria-label={`${kindLabel}创作面板`} onPasteCapture={handlePaste}>
-                    {embedded?.composerHeader ?? (
-                        <>
-                            <header className="wb-composer-head">
-                                <h1 className="sr-only">{kindLabel}生成</h1>
-                                {embedded || bothKinds ? (
-                                    <nav className="wb-kind-switch" aria-label="切换生成类型">
-                                        <button type="button" aria-pressed={kind === "image"} className={kind === "image" ? "is-active" : ""} onClick={() => (embedded ? embedded.onShowImages() : kind !== "image" && navigate("/toolbox/image"))}>
-                                            <ImageIcon />
-                                            商品图片
-                                        </button>
-                                        {!embedded || kind === "video" || embedded.onShowVideos ? (
-                                            <button
-                                                type="button"
-                                                aria-pressed={kind === "video"}
-                                                className={kind === "video" ? "is-active" : ""}
-                                                onClick={() => kind !== "video" && (embedded?.onShowVideos ? embedded.onShowVideos() : navigate("/toolbox/video"))}
-                                            >
-                                                <Clapperboard />
-                                                商品视频
-                                            </button>
-                                        ) : null}
-                                    </nav>
-                                ) : (
-                                    <strong className="wb-composer-title">{kind === "image" ? "商品图片" : "商品视频"}</strong>
-                                )}
-                                <Tooltip title="清空场景、素材、描述和参数（作品不受影响）">
-                                    <button type="button" className="wb-icon-button" data-icon-only aria-label="重置创作面板" onClick={resetComposer}>
-                                        <RotateCcw />
-                                    </button>
-                                </Tooltip>
-                            </header>
-                        </>
-                    )}
+                    <header className="wb-composer-head">
+                        <h1 className="sr-only">{kindLabel}生成</h1>
+                        {bothKinds ? (
+                            <nav className="wb-kind-switch" aria-label="切换生成类型">
+                                <button type="button" aria-pressed={kind === "image"} className={kind === "image" ? "is-active" : ""} onClick={() => kind !== "image" && navigate("/toolbox/image")}>
+                                    <ImageIcon />
+                                    商品图片
+                                </button>
+                                <button type="button" aria-pressed={kind === "video"} className={kind === "video" ? "is-active" : ""} onClick={() => kind !== "video" && navigate("/toolbox/video")}>
+                                    <Clapperboard />
+                                    商品视频
+                                </button>
+                            </nav>
+                        ) : (
+                            <strong className="wb-composer-title">{kind === "image" ? "商品图片" : "商品视频"}</strong>
+                        )}
+                        <Tooltip title="清空场景、素材、描述和参数（作品不受影响）">
+                            <button type="button" className="wb-icon-button" data-icon-only aria-label="重置创作面板" onClick={resetComposer}>
+                                <RotateCcw />
+                            </button>
+                        </Tooltip>
+                    </header>
                     <div className="wb-composer-scroll">
-                        {(precision || videoCreation) && (precisionJob || precisionStatus) ? (
-                            <div className="wb-precision-status" role="status">
-                                <strong>{videoCreation ? "草稿恢复提示" : busy ? "正在创作" : "工具创作进度"}</strong>
-                                <p>{precisionStatus || `“${precisionJob?.toolName}”还有未完成的处理，可从原进度继续。`}</p>
-                                {precision && precisionJob && !busy ? (
-                                    <div>
-                                        <Button size="small" onClick={() => void resumePrecision()}>
-                                            继续处理
-                                        </Button>
-                                        <Button
-                                            size="small"
-                                            type="text"
-                                            onClick={() => {
-                                                batchConfirm.current = modal.confirm({
-                                                    title: "结束这次自动处理？",
-                                                    content: "已经提交的任务仍会继续，并显示在作品或任务中心。结束后不会继续提交剩余图片。",
-                                                    okText: "结束处理",
-                                                    cancelText: "返回",
-                                                    onOk: async () => {
-                                                        await savePrecisionJob(precision.scope, precisionJob.projectId, null);
-                                                        updatePrecisionJob(null);
-                                                        setPrecisionStatus("");
-                                                    },
-                                                });
-                                            }}
-                                        >
-                                            结束处理
-                                        </Button>
-                                    </div>
-                                ) : null}
-                            </div>
-                        ) : null}
-                        <fieldset disabled={busy || (Boolean(precision) && precisionRestoring) || (Boolean(videoCreation) && !precisionDraftReady)} className="wb-composer-fields">
-                            <SceneSection
-                                kind={kind}
-                                tool={tool}
-                                quickTools={quickTools}
-                                loading={directoryLoading}
-                                error={directoryError}
-                                onOpenLibrary={() => setLibraryOpen(true)}
-                                onChoose={chooseTool}
-                                onRetry={() => loadDirectory()}
-                                precision={Boolean(precision || videoCreation)}
-                            />
-                            <ReferenceSection
-                                kind={kind}
-                                tool={tool}
-                                references={references}
-                                unslottedLimit={unslottedLimit}
-                                onPick={(slotKey) => {
-                                    setUploadSlotKey(slotKey);
-                                    window.setTimeout(() => fileRef.current?.click(), 0);
-                                }}
-                                onDropFiles={(files, slotKey) => void addFiles(files, slotKey)}
-                                onOpenLibrary={(slotKey) => setAssetPicker({ slotKey })}
-                                onRemove={removeReference}
-                                onRoleChange={(reference, role) => setReferences((current) => withUniqueFrameRole(current, reference.id, role))}
-                                onClear={clearReferences}
-                            />
-                            <PromptSection
-                                kind={kind}
-                                tool={tool}
-                                preset={preset}
-                                prompt={prompt}
-                                maxChars={promptMaxChars}
-                                inspirations={WORKBENCH_INSPIRATIONS[kind]}
-                                onChoosePreset={choosePreset}
-                                onTogglePhrase={(phrase) => setPrompt((current) => togglePromptPhrase(current, phrase))}
-                                onClear={() => {
-                                    setPrompt("");
-                                    setPreset(null);
-                                }}
-                                editor={
-                                    <CanvasResourceMentionTextarea
-                                        aria-label="画面描述，可输入 @ 引用素材"
-                                        className="wb-prompt-input"
-                                        containerClassName="wb-prompt-editor"
-                                        value={prompt}
-                                        references={promptReferences}
-                                        onChange={setPrompt}
-                                        onSubmit={() => void submit()}
-                                        sendOnEnter={false}
-                                        style={{ color: "var(--wb-ink)" }}
-                                        placeholder={kind === "image" ? "例如：白色陶瓷马克杯放在浅色原木桌面上，清晨自然窗光，背景简洁，商品居中，保留杯身印花与把手细节" : "例如：镜头从商品正面缓慢推近，柔和光线从左向右扫过瓶身，结尾停在完整包装上 1 秒"}
-                                        maxLength={promptMaxChars}
-                                    />
-                                }
-                            />
-                            {precision || videoCreation ? (
-                                <ComposerSection title="Skills" hint="按当前工具与预设自动配置">
-                                    <SkillSourceField label="" value={selectedSkills} defaults={defaultSkills} onChange={setSkillOverride} disabled={busy} onAvailabilityChange={setSkillsReady} />
-                                </ComposerSection>
-                            ) : null}
-                            <ComposerSection title="模型与规格" hint="可选参数随模型变化">
-                                {models.length ? (
-                                    <ModelPicker
-                                        config={config}
-                                        value={selectedModel}
-                                        capability={capability}
-                                        requirements={pickerRequirements}
-                                        variant="creation"
-                                        fullWidth
-                                        className="creation-model-picker wb-model-picker"
-                                        showSelectedPrice={false}
-                                        showOptionPrices
-                                        modelDisabledReason={videoCreation ? (value) => (resolveModelChannel(config, value).scope === "system" ? "" : "连续创作需要使用系统视频模型") : undefined}
-                                        onChange={(value) => {
-                                            if (precision || videoCreation) setPrecisionModel(value);
-                                            else {
-                                                updateConfig(kind === "image" ? "imageModel" : "videoModel", value);
-                                                updateConfig("model", value);
-                                            }
+                        <SceneSection kind={kind} tool={tool} quickTools={quickTools} loading={directoryLoading} error={directoryError} onOpenLibrary={() => setLibraryOpen(true)} onChoose={chooseTool} onRetry={() => loadDirectory()} />
+                        <ReferenceSection
+                            kind={kind}
+                            tool={tool}
+                            references={references}
+                            unslottedLimit={unslottedLimit}
+                            onPick={(slotKey) => {
+                                setUploadSlotKey(slotKey);
+                                window.setTimeout(() => fileRef.current?.click(), 0);
+                            }}
+                            onDropFiles={(files, slotKey) => void addFiles(files, slotKey)}
+                            onOpenLibrary={(slotKey) => setAssetPicker({ slotKey })}
+                            onRemove={removeReference}
+                            onRoleChange={(reference, role) => setReferences((current) => withUniqueFrameRole(current, reference.id, role))}
+                            onClear={clearReferences}
+                        />
+                        <PromptSection
+                            kind={kind}
+                            tool={tool}
+                            preset={preset}
+                            prompt={prompt}
+                            maxChars={promptMaxChars}
+                            inspirations={WORKBENCH_INSPIRATIONS[kind]}
+                            onChoosePreset={choosePreset}
+                            onTogglePhrase={(phrase) => setPrompt((current) => togglePromptPhrase(current, phrase))}
+                            onClear={() => {
+                                setPrompt("");
+                                setPreset(null);
+                            }}
+                            editor={
+                                <CanvasResourceMentionTextarea
+                                    aria-label="画面描述，可输入 @ 引用素材"
+                                    className="wb-prompt-input"
+                                    containerClassName="wb-prompt-editor"
+                                    value={prompt}
+                                    references={promptReferences}
+                                    onChange={setPrompt}
+                                    onSubmit={() => void submit()}
+                                    sendOnEnter={false}
+                                    style={{ color: "var(--wb-ink)" }}
+                                    placeholder={kind === "image" ? "例如：白色陶瓷马克杯放在浅色原木桌面上，清晨自然窗光，背景简洁，商品居中，保留杯身印花与把手细节" : "例如：镜头从商品正面缓慢推近，柔和光线从左向右扫过瓶身，结尾停在完整包装上 1 秒"}
+                                    maxLength={promptMaxChars}
+                                />
+                            }
+                        />
+                        <ComposerSection title="模型与规格" hint="可选参数随模型变化">
+                            {models.length ? (
+                                <ModelPicker
+                                    config={config}
+                                    value={selectedModel}
+                                    capability={capability}
+                                    requirements={pickerRequirements}
+                                    variant="creation"
+                                    fullWidth
+                                    className="creation-model-picker wb-model-picker"
+                                    showSelectedPrice={false}
+                                    showOptionPrices
+                                    onChange={(value) => {
+                                        updateConfig(kind === "image" ? "imageModel" : "videoModel", value);
+                                        updateConfig("model", value);
+                                    }}
+                                    placeholder={`选择${kindLabel}模型`}
+                                />
+                            ) : (
+                                <div className="wb-inline-error">
+                                    <span>暂无可用的{kindLabel}模型</span>
+                                    <a href="/settings?section=models" target="_blank" rel="noreferrer">
+                                        去模型设置
+                                    </a>
+                                </div>
+                            )}
+                            {selectedModel ? (
+                                <>
+                                    <MediaSettingsNotice
+                                        config={composerConfig}
+                                        capability={kind}
+                                        onChange={(field, value) => {
+                                            if (field === "size") {
+                                                setRatio(value);
+                                                kind === "image" ? rememberImageSettings({ ratio: value }) : rememberVideoSettings({ ratio: value });
+                                            } else if (field === "quality") {
+                                                setQuality(value);
+                                                rememberImageSettings({ quality: value });
+                                            } else if (field === "imageResolution") {
+                                                setImageResolution(value);
+                                                rememberImageSettings({ imageResolution: value });
+                                            } else if (field === "videoSeconds") {
+                                                setSeconds(value);
+                                                rememberVideoSettings({ seconds: value });
+                                            } else if (field === "vquality") {
+                                                setVideoQuality(value);
+                                                rememberVideoSettings({ videoQuality: value });
+                                            } else updateConfig(field as keyof typeof config, value);
                                         }}
-                                        placeholder={`选择${kindLabel}模型`}
                                     />
-                                ) : (
-                                    <div className="wb-inline-error">
-                                        <span>暂无可用的{kindLabel}模型</span>
-                                        <a href="/settings?section=models" target="_blank" rel="noreferrer">
-                                            去模型设置
-                                        </a>
-                                    </div>
-                                )}
-                                {selectedModel ? (
-                                    <>
-                                        <MediaSettingsNotice
-                                            config={composerConfig}
-                                            capability={kind}
-                                            onChange={(field, value) => {
-                                                if (field === "size") {
-                                                    setRatio(value);
-                                                    kind === "image" ? rememberImageSettings({ ratio: value }) : rememberVideoSettings({ ratio: value });
-                                                } else if (field === "quality") {
-                                                    setQuality(value);
-                                                    rememberImageSettings({ quality: value });
-                                                } else if (field === "imageResolution") {
-                                                    setImageResolution(value);
-                                                    rememberImageSettings({ imageResolution: value });
-                                                } else if (field === "videoSeconds") {
-                                                    setSeconds(value);
-                                                    rememberVideoSettings({ seconds: value });
-                                                } else if (field === "vquality") {
-                                                    setVideoQuality(value);
-                                                    rememberVideoSettings({ videoQuality: value });
-                                                } else if (precision) setPrecisionOptions((current) => ({ ...current, [field]: value }));
-                                                else updateConfig(field as keyof typeof config, value);
-                                            }}
-                                        />
-                                        {specControls}
-                                    </>
-                                ) : null}
-                                {selectedModel ? <p className="wb-muted-note">{WORKBENCH_SPEC_TIPS[kind]}</p> : null}
-                            </ComposerSection>
-                            <ComposerSection title="生成数量" hint={limitHint ? `${countHint} · ${limitHint}` : countHint}>
-                                <CountStepper kind={kind} value={requestedCount} max={batchLimit} onChange={changeCount} />
-                            </ComposerSection>
-                        </fieldset>
+                                    {specControls}
+                                </>
+                            ) : null}
+                            {selectedModel ? <p className="wb-muted-note">{WORKBENCH_SPEC_TIPS[kind]}</p> : null}
+                        </ComposerSection>
+                        <ComposerSection title="生成数量" hint={limitHint ? `${countHint} · ${limitHint}` : countHint}>
+                            <CountStepper kind={kind} value={requestedCount} max={batchLimit} onChange={changeCount} />
+                        </ComposerSection>
                     </div>
-                    <ComposerFooter
-                        kind={kind}
-                        count={requestedCount}
-                        taskCount={plan.length}
-                        estimate={estimateLabel}
-                        estimateDetail={precision || videoCreation ? "分析费用按实际用量结算" : undefined}
-                        busy={busy}
-                        disabledReason={disabledReason || (precisionJob ? "请先处理上次创作" : undefined)}
-                        onSubmit={() => void submit()}
-                    />
+                    <ComposerFooter kind={kind} count={requestedCount} taskCount={plan.length} estimate={estimateLabel} busy={busy} disabledReason={disabledReason} onSubmit={() => void submit()} />
                 </aside>
                 <WorkbenchGallery
                     kind={kind}
@@ -2401,36 +1612,7 @@ export function WorkbenchPage({
                     busyTaskIds={busyTaskIds}
                     actions={galleryActions}
                     quickTools={quickTools}
-                    historyCapped={!precision && !videoCreation && tasks.length >= 100}
-                    hasMore={videoCreation ? videoWorkflow.hasMore : Boolean(precision) && tasksHasMore}
-                    loadingMore={videoCreation ? videoWorkflow.loadingMore : tasksLoadingMore}
-                    onLoadMore={videoCreation ? () => void videoWorkflow.loadMore() : precision ? () => void loadMoreTasks() : undefined}
-                    progress={
-                        videoCreation ? (
-                            <EcommerceVideoProgress
-                                runs={videoWorkflow.runs.filter(
-                                    (run) =>
-                                        (filter === "all" || (filter === "active" && (run.status === "queued" || run.status === "running")) || (filter === "failed" && (run.status === "failed" || run.status === "stopped"))) &&
-                                        (!query.trim() || `${run.prompt} ${run.toolName || ""}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())),
-                                )}
-                                error={videoWorkflow.error}
-                                actionId={busy ? "submission" : videoWorkflow.actionId}
-                                pendingSubmission={Boolean(videoWorkflow.pendingSubmission)}
-                                revisedEstimate={
-                                    videoWorkflow.pendingQuote ? `配置或报价已变化：每条预估 ${(videoWorkflow.pendingQuote.totalMicrocredits / 1_000_000).toLocaleString("zh-CN", { maximumFractionDigits: 3 })} 积分。确认后继续剩余作品。` : undefined
-                                }
-                                onResume={() => void videoWorkflow.resume()}
-                                onAction={(run, action) => void videoWorkflow.control(run, action)}
-                                onRefresh={() => void videoWorkflow.reload()}
-                            />
-                        ) : undefined
-                    }
-                    pendingCount={videoCreation ? videoWorkflow.runs.filter((run) => run.status === "running" || run.status === "queued").length : 0}
-                    hasPending={Boolean(videoCreation && (videoWorkflow.pendingSubmission || videoWorkflow.runs.some((run) => run.status !== "completed")))}
-                    onExport={precision ? () => void exportProjectWorks() : undefined}
-                    exportCount={galleryCount}
-                    exportCountUnknown={Boolean(precision) && tasksHasMore}
-                    exportBusy={exportBusy}
+                    historyCapped={tasks.length >= 100}
                     onFilterChange={setFilter}
                     onQueryChange={setQuery}
                     onRefresh={() => {
@@ -2469,18 +1651,7 @@ export function WorkbenchPage({
                 }}
             />
 
-            <SceneLibraryModal
-                open={libraryOpen}
-                kind={kind}
-                tools={tools}
-                loading={directoryLoading}
-                error={directoryError}
-                selectedId={tool?.id}
-                onRetry={() => loadDirectory()}
-                onClose={() => setLibraryOpen(false)}
-                onChoose={chooseTool}
-                allowFree={!precision}
-            />
+            <SceneLibraryModal open={libraryOpen} kind={kind} tools={tools} loading={directoryLoading} error={directoryError} selectedId={tool?.id} onRetry={() => loadDirectory()} onClose={() => setLibraryOpen(false)} onChoose={chooseTool} />
 
             <WorkbenchViewer
                 kind={kind}
@@ -2495,7 +1666,7 @@ export function WorkbenchPage({
                 onClose={() => setViewer(null)}
                 onDownload={(output) => viewerBatch && galleryActions.download(output, viewerBatch)}
                 onUseAsReference={kind === "image" ? (output) => void useAsReference(output) : undefined}
-                onMakeVideo={canMakeVideo ? makeVideo : undefined}
+                onMakeVideo={kind === "image" && features.videoWorkbenchEnabled ? makeVideo : undefined}
                 onReuse={(task) => viewerBatch && void restoreBatch(viewerBatch, task)}
                 onCopyPrompt={(text) => void copyText(text)}
             />

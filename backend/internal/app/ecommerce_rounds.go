@@ -118,9 +118,7 @@ func (s *Service) ConvertEcommerceRounds(userID, projectID string, expectedRevis
 		conversion.TotalImages = images
 	}
 	project.RoundCount = conversion.TotalRounds
-	if err := s.fillEcommerceProjectMeta(userID, []*model.EcommerceProject{project}); err != nil {
-		return nil, conversion, err
-	}
+	s.fillEcommerceCoverTasks(userID, project)
 	return project, conversion, nil
 }
 

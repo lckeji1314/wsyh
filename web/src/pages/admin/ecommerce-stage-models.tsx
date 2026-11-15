@@ -10,11 +10,10 @@ import { THINKING_REQUEST_OPTIONS, type ThinkingRequest } from "@/lib/text-think
 import { commerceStageChannelModelId, commerceStageModelConfig, commerceStageModelCounts, commerceStageModelValue, commerceVisionDisabledReason } from "./ecommerce-model-catalog";
 import "./ecommerce-stage-models.css";
 
-// 分析模型由后台固定；图片和视频生成模型由用户选择。
+// 只列真正执行的两个文本阶段；第三步出图用用户在电商页选的生图模型，这里只做说明。
 const stages = [
     { key: "vision", label: "商品识别与视觉方向", hint: "读取商品图，识别商品并推荐 4 套视觉方向" },
     { key: "planning", label: "整套策划", hint: "按选定方向写卖点文案、逐张分镜和生图提示词" },
-    { key: "video", label: "商品视频策划", hint: "读取商品素材，按 Skills 独立规划每段视频提示词" },
 ] as const;
 type StageKey = (typeof stages)[number]["key"];
 type StageChoice = { model: string; fallback: string; thinkingLevel: ThinkingRequest };
@@ -31,7 +30,7 @@ function planningRole(saved: CommerceOrchestrationSetting) {
 }
 
 function draftFromSetting(config: AiConfig, saved: CommerceOrchestrationSetting): { draft: StageDraft; missing: StageMissing } {
-    const roles: Record<StageKey, CommerceOrchestrationRole> = { vision: saved.vision || emptyRole(), planning: planningRole(saved), video: saved.video || emptyRole() };
+    const roles: Record<StageKey, CommerceOrchestrationRole> = { vision: saved.vision || emptyRole(), planning: planningRole(saved) };
     const draft = {} as StageDraft;
     const missing: StageMissing = {};
     for (const { key } of stages) {
@@ -94,7 +93,7 @@ export function EcommerceStageModels({ embedded = false, onSaved }: { embedded?:
         setMissing((current) => ({ ...current, [key]: false }));
         setDirty(true);
     };
-    const incomplete = !draft || stages.some(({ key }) => key !== "video" && !draft[key].model);
+    const incomplete = !draft || stages.some(({ key }) => !draft[key].model);
     async function save() {
         if (!draft || !config) return;
         setSaving(true);
@@ -106,7 +105,6 @@ export function EcommerceStageModels({ embedded = false, onSaved }: { embedded?:
                 // 新配置只写「整套策划」；旧的营销策划阶段清空，运行时不再有两份策划模型。
                 marketing: emptyRole(),
                 director: roleFromChoice(config, draft.planning),
-                video: roleFromChoice(config, draft.video),
             };
             const saved = await updateCommerceOrchestrationSetting(setting);
             const next = draftFromSetting(config, saved);
@@ -127,7 +125,7 @@ export function EcommerceStageModels({ embedded = false, onSaved }: { embedded?:
                 <div>
                     {embedded ? null : <Typography.Text strong>电商 Agent 阶段模型</Typography.Text>}
                     <Typography.Paragraph type="secondary">
-                        策划阶段需要读取商品素材，只有开启了识图的文本模型可选。「图×N」表示最多可读图片数。商品视频策划可单独配置，未配置时商品视频暂停生成。主模型不可用时使用备用模型，备用沿用同一思考等级；「模型默认」不强制提高等级。
+                        两个阶段都要读商品图，只有开启了识图的文本模型可选，列表里的「图×N」是该模型最多能读的图片数。主模型不可用时自动改用备用模型。思考等级表示阶段意图，按实际使用模型的能力归一；备用模型沿用同一意图。「模型默认」不强制提高等级。
                         {config ? ` 当前目录 ${counts.text} 个文本模型，其中 ${counts.vision} 个已开启识图。` : ""}
                     </Typography.Paragraph>
                 </div>

@@ -41,15 +41,12 @@ func TestResourceReferenceFieldsUseExplicitSchema(t *testing.T) {
 		"errorMessage":"failed to load /api/resources/diagnostic-only/file",
 		"artifacts":[{"id":"bare-id"}],
 		"referenceResourceIds":["explicit-id"],
-		"segments":[{"tailFrameResourceId":"explicit-tail"}],
-		"posterResourceId":"explicit-poster",
-		"result":{"posterUrl":"/api/resources/result-poster/file"},
 		"providerArtifactRef":"resource:explicit-artifact"
 	}`
 	if err := collectOwnedAssetDocumentReferences(raw, resources); err != nil {
 		t.Fatal(err)
 	}
-	for _, resourceID := range []string{"explicit-id", "explicit-artifact", "explicit-tail", "explicit-poster", "result-poster"} {
+	for _, resourceID := range []string{"explicit-id", "explicit-artifact"} {
 		if _, exists := resources[resourceID]; !exists {
 			t.Fatalf("explicit resource field %q was not collected: %#v", resourceID, resources)
 		}
@@ -224,38 +221,6 @@ func TestDeleteAssetStillRejectsLiveCanvasResourceReference(t *testing.T) {
 	}
 	if assetCount != 1 || resourceCount != 1 {
 		t.Fatalf("blocked delete changed data: asset=%d resource=%d", assetCount, resourceCount)
-	}
-}
-
-func TestDeleteAssetRejectsEcommerceVideoTailReference(t *testing.T) {
-	svc, db := newTimelineTaskTestService(t)
-	resource := model.Resource{ID: "resource-video-tail", UserID: "user-1", Provider: "local", ObjectKey: "tail.png", Status: model.ResourceStatusReady}
-	asset := model.Asset{ID: "asset-video-tail", UserID: "user-1", Title: "续接帧", PayloadJSON: `{"data":{"storageKey":"resource:resource-video-tail"}}`}
-	run := model.EcommerceVideoRun{
-		ID: "video-run", UserID: "user-1", ProjectID: "ecommerce-project", IdempotencyKey: "video-tail-reference",
-		RequestHash: "hash", Status: "running", Stage: "video", RequestJSON: `{}`,
-		PlanJSON: `[{"index":1,"tailFrameResourceId":"resource-video-tail"}]`,
-	}
-	for _, item := range []any{&resource, &asset, &run} {
-		if err := db.Create(item).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := svc.DeleteUserAsset("user-1", asset.ID); err == nil || !strings.Contains(err.Error(), "商品视频") {
-		t.Fatalf("tail referenced by a video run must remain available: %v", err)
-	}
-	var assetCount, resourceCount, deletionCount int64
-	if err := db.Model(&model.Asset{}).Where("id = ?", asset.ID).Count(&assetCount).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Model(&model.Resource{}).Where("id = ?", resource.ID).Count(&resourceCount).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Model(&model.ResourceDeletionJob{}).Count(&deletionCount).Error; err != nil {
-		t.Fatal(err)
-	}
-	if assetCount != 1 || resourceCount != 1 || deletionCount != 0 {
-		t.Fatalf("blocked tail deletion changed storage: assets=%d resources=%d jobs=%d", assetCount, resourceCount, deletionCount)
 	}
 }
 

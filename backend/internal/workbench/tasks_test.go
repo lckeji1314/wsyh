@@ -113,11 +113,11 @@ func TestValidateTaskCapabilitiesLegacyWithoutSlots(t *testing.T) {
 
 func TestToolRequiresPromptDefaultsAndOverride(t *testing.T) {
 	legacy := &model.WorkbenchTool{CapabilityJSON: `{}`}
-	if !ToolRequiresPrompt(legacy) {
+	if !toolRequiresPrompt(legacy) {
 		t.Fatal("legacy tool must keep requiring a prompt")
 	}
 	optionalPrompt := &model.WorkbenchTool{CapabilityJSON: `{"inputContract":{"promptRequired":false}}`}
-	if ToolRequiresPrompt(optionalPrompt) {
+	if toolRequiresPrompt(optionalPrompt) {
 		t.Fatal("tool configured for optional prompts must allow an empty prompt")
 	}
 }

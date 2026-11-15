@@ -27,6 +27,9 @@ type FeatureKey =
     | "ecommerceEnabled"
     | "ecommerceVideoEnabled";
 
+/** 跨分组的依赖：开关本身可以打开，但缺少这一项时功能只部分可用。 */
+type FeatureRequirement = { key: FeatureKey; effect: string };
+
 type FeatureRow = {
     key: FeatureKey;
     title: string;
@@ -34,6 +37,7 @@ type FeatureRow = {
     location: string;
     description: string;
     icon: ReactNode;
+    requires?: FeatureRequirement[];
     /** 只在上级开启时才有意义的子开关，渲染在上级下方。 */
     children?: FeatureRow[];
     link?: { to: string; label: string };
@@ -89,30 +93,32 @@ const featureGroups: FeatureGroup[] = [
                 key: "imageWorkbenchEnabled",
                 title: "图片生成",
                 location: "侧栏 · 图片生成",
-                description: "控制侧栏图片生成入口，关闭后历史作品保留。",
+                description: "电商 Agent 生成商品图也需要开启。关闭后历史作品保留。",
                 icon: <ImageIcon className="size-4" aria-hidden="true" />,
             },
             {
                 key: "videoWorkbenchEnabled",
                 title: "视频生成",
                 location: "侧栏 · 影视创作",
-                description: "控制侧栏影视创作入口，关闭后历史作品保留。",
+                description: "商品视频也需要开启。关闭后历史作品保留。",
                 icon: <Video className="size-4" aria-hidden="true" />,
             },
             {
                 key: "ecommerceEnabled",
                 title: "电商 Agent",
                 location: "侧栏 · 电商 Agent",
-                description: "控制商品图片和电商项目创作，关闭后已有项目和作品保留。",
+                description: "关闭后隐藏入口且不能新建商品创作，已有项目和作品保留。",
                 icon: <ShoppingBag className="size-4" aria-hidden="true" />,
+                requires: [{ key: "imageWorkbenchEnabled", effect: "用户不能生成商品图" }],
                 link: { to: "/admin/ecommerce/agent", label: "电商 Agent 配置" },
                 children: [
                     {
                         key: "ecommerceVideoEnabled",
                         title: "商品视频",
                         location: "电商 Agent 内",
-                        description: "控制电商 Agent 内的商品视频创作。",
+                        description: "从商品图片制作视频。",
                         icon: <Clapperboard className="size-4" aria-hidden="true" />,
+                        requires: [{ key: "videoWorkbenchEnabled", effect: "商品视频不能生成" }],
                     },
                 ],
             },
@@ -192,13 +198,17 @@ const allFeatureRows = featureGroups.flatMap((group) => group.rows.flatMap((row)
 const featureByKey = new Map(allFeatureRows.map((item) => [item.key, item]));
 const parentByKey = new Map(allFeatureRows.flatMap((row) => (row.children || []).map((child) => [child.key, row.key] as const)));
 
-type RowState = "on" | "off" | "blocked";
+type RowState = "on" | "off" | "partial" | "blocked";
 
 function rowState(features: FeatureAvailability, row: FeatureRow): RowState {
     const parent = parentByKey.get(row.key);
     if (parent && !features[parent]) return "blocked";
     if (!features[row.key]) return "off";
-    return "on";
+    return unmetRequirements(features, row).length ? "partial" : "on";
+}
+
+function unmetRequirements(features: FeatureAvailability, row: FeatureRow) {
+    return (row.requires || []).filter((requirement) => !features[requirement.key]);
 }
 
 function groupRows(group: FeatureGroup) {
@@ -207,6 +217,15 @@ function groupRows(group: FeatureGroup) {
 
 function rowDomId(key: FeatureKey) {
     return `admin-feature-${key}`;
+}
+
+/** 依赖提示里的名称可点：滚到对应开关并聚焦，修改仍只在那一行完成。 */
+function focusFeatureRow(key: FeatureKey) {
+    const row = document.getElementById(rowDomId(key));
+    if (!row) return;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    row.scrollIntoView({ block: "center", behavior: reduceMotion ? "auto" : "smooth" });
+    row.querySelector<HTMLButtonElement>("button[role='switch']")?.focus({ preventScroll: true });
 }
 
 export default function FeatureAvailabilityPanel() {
@@ -347,7 +366,8 @@ export default function FeatureAvailabilityPanel() {
     }
 
     const states = allFeatureRows.map((row) => rowState(draftFeatures, row));
-    const openCount = states.filter((state) => state === "on").length;
+    const openCount = states.filter((state) => state === "on" || state === "partial").length;
+    const partialCount = states.filter((state) => state === "partial").length;
 
     return (
         <div className="admin-settings-stack admin-feature-availability afp">
@@ -355,6 +375,7 @@ export default function FeatureAvailabilityPanel() {
                 <div className="afp-command-copy" aria-live="polite">
                     <strong>{saving ? "正在保存…" : "切换即保存，前台立即生效"}</strong>
                     <AdminStatusBadge label={`${openCount} / ${allFeatureRows.length} 已开放`} tone="neutral" />
+                    {partialCount ? <AdminStatusBadge label={`${partialCount} 项缺少依赖`} tone="warning" /> : null}
                     {!savedFeatures.configured ? <AdminStatusBadge label="系统默认" tone="neutral" /> : null}
                 </div>
                 <Button icon={<RefreshCw className="size-4" />} loading={refreshing} disabled={saving} onClick={() => void load(false, true)}>
@@ -405,7 +426,17 @@ function FeatureRowView({ row, draft, savingKey, onChange, nested = false }: { r
     const state = rowState(draft, row);
     const parentKey = parentByKey.get(row.key);
     const parentTitle = parentKey ? featureByKey.get(parentKey)?.title : "";
-    const badge = state === "on" ? <AdminStatusBadge label="已开放" tone="success" /> : state === "blocked" ? <AdminStatusBadge label={`需先开启${parentTitle}`} tone="neutral" /> : <AdminStatusBadge label="已关闭" tone="neutral" />;
+    const missing = state === "partial" ? unmetRequirements(draft, row) : [];
+    const badge =
+        state === "on" ? (
+            <AdminStatusBadge label="已开放" tone="success" />
+        ) : state === "partial" ? (
+            <AdminStatusBadge label="缺少依赖" tone="warning" />
+        ) : state === "blocked" ? (
+            <AdminStatusBadge label={`需先开启${parentTitle}`} tone="neutral" />
+        ) : (
+            <AdminStatusBadge label="已关闭" tone="neutral" />
+        );
 
     return (
         <article id={rowDomId(row.key)} className={cn("afp-row", nested && "is-nested", state === "off" && "is-off", state === "blocked" && "is-blocked")}>
@@ -426,6 +457,17 @@ function FeatureRowView({ row, draft, savingKey, onChange, nested = false }: { r
                             </Link>
                         ) : null}
                     </p>
+                    {missing.map((requirement) => (
+                        <p key={requirement.key} className="afp-row-warning">
+                            <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+                            <span>
+                                <button type="button" className="afp-dep-link" onClick={() => focusFeatureRow(requirement.key)}>
+                                    {featureByKey.get(requirement.key)?.title}
+                                </button>
+                                未开启，{requirement.effect}
+                            </span>
+                        </p>
+                    ))}
                 </div>
             </div>
             <div className="afp-row-control">

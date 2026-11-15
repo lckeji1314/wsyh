@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { emptyEcommerceDraft, projectDraft, type EcommerceProject, type EcommercePrecisionDraft } from "../src/services/api/ecommerce";
+import { emptyEcommerceDraft, type EcommerceProject } from "../src/services/api/ecommerce";
 import {
     clearEcommercePlanningReceipt,
     clearEcommerceWorkspace,
@@ -55,65 +55,6 @@ function dependencies(scope: string, initial = project()) {
 }
 
 describe("电商项目跨页面恢复", () => {
-    test("视频草稿与两种图片草稿独立保存，后台图片回包不覆盖视频输入", async () => {
-        const scope = crypto.randomUUID();
-        const server = dependencies(scope);
-        const session = createEcommerceSession(scope, null, undefined, server.adapter);
-        const original = { ...emptyEcommerceDraft(), productName: "商品", creationKind: "image" as const };
-        await session.save(original, null);
-        const video = {
-            prompt: "从包装细节转至使用场景",
-            modelSelection: "system-video",
-            targetSeconds: 60,
-            count: 2,
-            parameters: { ratio: "16:9", generateAudio: true },
-            references: [{ resourceId: "frame", kind: "image" as const, role: "first_frame" as const }],
-            skillRefs: null,
-        };
-        const videoSave = session.save({ ...original, creationKind: "video", video }, null, { draftSection: "video" });
-        const imageSave = session.save({ ...original, planningTaskId: "late-image-plan" }, null);
-        await Promise.all([videoSave, imageSave]);
-        const saved = projectDraft(session.project!);
-        expect(saved.video).toEqual(video);
-        expect(saved.creationKind).toBe("video");
-        expect(saved.planningTaskId).toBe("late-image-plan");
-        await session.save({ ...original, creationKind: "video", video: { ...video, targetSeconds: 30 } }, null, { draftSection: "video" });
-        expect(projectDraft(session.project!).planningTaskId).toBe("late-image-plan");
-        expect(projectDraft(session.project!).video?.targetSeconds).toBe(30);
-        expect(server.creates).toBe(1);
-    });
-    test("两种创作串行保存时只更新自己的输入分区，后台方案更新保留工具模式", async () => {
-        const scope = crypto.randomUUID();
-        const server = dependencies(scope);
-        const session = createEcommerceSession(scope, null, undefined, server.adapter);
-        const precision: EcommercePrecisionDraft = {
-            toolId: "product-photo",
-            presetId: "studio",
-            prompt: "第一张正面，第二张侧面",
-            count: 2,
-            parameters: { size: "1:1" },
-            references: [{ resourceId: "photo", kind: "image" }],
-            skillRefs: [],
-            modelSelection: "image-model",
-            generationOptions: { size: "1:1", quality: "auto", imageResolution: "1k", imageParameters: "", transparentBackground: "auto", systemPrompt: "" },
-        };
-        const original = { ...emptyEcommerceDraft(), productName: "商品A", instruction: "方案输入", imageCreation: "agent" as const };
-        await session.save(original, null);
-        const toolSave = session.save({ ...original, imageCreation: "precision", precision }, null, { draftSection: "precision" });
-        const agentSave = session.save({ ...original, planningTaskId: "running-plan" }, null);
-        await Promise.all([toolSave, agentSave]);
-        const saved = projectDraft(session.project!);
-        expect(saved.imageCreation).toBe("precision");
-        expect(saved.precision).toEqual(precision);
-        expect(saved.planningTaskId).toBe("running-plan");
-        await session.save({ ...original, precision: { ...precision, prompt: "已修改工具提示词" }, imageCreation: "precision" }, null, { draftSection: "precision" });
-        expect(projectDraft(session.project!).planningTaskId).toBe("running-plan");
-        expect(projectDraft(session.project!).precision?.prompt).toBe("已修改工具提示词");
-        await session.save({ ...projectDraft(session.project!), imageCreation: "agent" }, null, { draftSection: "all" });
-        expect(projectDraft(session.project!).imageCreation).toBe("agent");
-        expect(server.creates).toBe(1);
-    });
-
     test("已发送消息快照与下一轮输入独立，保存草稿后保留且不串项目", async () => {
         const scope = crypto.randomUUID();
         const sent = { ...emptyEcommerceDraft(), instruction: "已经发送的原需求", references: [{ resourceId: "original", role: "primary" as const }] };

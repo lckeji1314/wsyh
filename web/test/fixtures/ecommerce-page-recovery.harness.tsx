@@ -6,8 +6,6 @@ import type { GenerationTask } from "../../src/services/api/task-center";
 import type { RemoteResource } from "../../src/services/api/resources";
 
 const dom = new Window({ url: "http://localhost:3000/ecommerce" });
-// Use Motion's JavaScript fallback; Happy DOM rejects cancelled native animations.
-Reflect.deleteProperty(dom.Element.prototype, "animate");
 const globals = new Map<string, PropertyDescriptor | undefined>();
 for (const [key, value] of Object.entries({
     window: dom,
@@ -54,8 +52,6 @@ mock.module("../../src/components/canvas/canvas-viewport", () => ({
     CanvasViewport: ({ children, onCanvasMouseDown }: { children: React.ReactNode; onCanvasMouseDown?: React.PointerEventHandler<HTMLDivElement> }) => React.createElement("div", { "data-canvas-viewport": "", onPointerDown: onCanvasMouseDown }, children),
 }));
 const { createRoot } = await import("react-dom/client");
-const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
-const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 const { MemoryRouter, Routes, Route, useNavigate, useLocation } = await import("react-router");
 const { App, message, modal, notification } = await import("antd");
 const { emptyEcommerceDraft } = await import("../../src/services/api/ecommerce");
@@ -142,12 +138,10 @@ function Harness() {
     const location = useLocation();
     route = `${location.pathname}${location.search}`;
     return (
-        <QueryClientProvider client={queryClient}>
-            <Routes>
-                <Route path="/ecommerce" element={<EcommercePage />} />
-                <Route path="/other" element={<div>其他页面</div>} />
-            </Routes>
-        </QueryClientProvider>
+        <Routes>
+            <Route path="/ecommerce" element={<EcommercePage />} />
+            <Route path="/other" element={<div>其他页面</div>} />
+        </Routes>
     );
 }
 async function render(path = "/ecommerce?mode=quick") {
@@ -172,7 +166,7 @@ async function refresh() {
     });
 }
 async function press(text: string) {
-    const button = Array.from(host.querySelectorAll("button")).find((entry) => entry.getAttribute("aria-label") === text || entry.textContent?.trim() === text);
+    const button = Array.from(host.querySelectorAll("button")).find((entry) => entry.textContent?.trim() === text);
     expect(button).toBeDefined();
     await act(async () => {
         button!.click();
@@ -447,7 +441,6 @@ afterEach(async () => {
     await sessions.clearEcommerceWorkspace(scope);
     for (const account of additionalScopes) await sessions.clearEcommerceWorkspace(account);
     localForageValues.clear();
-    queryClient.clear();
     mock.restore();
 });
 afterAll(() => {
@@ -463,25 +456,6 @@ afterAll(() => {
 });
 
 describe("真实电商页面生命周期", () => {
-    test("创作方式切换恢复选中项焦点，连续方向键切换保留两侧输入", async () => {
-        spyOn(workbenchApi, "listWorkbenchTools").mockResolvedValue({ tools: [] });
-        spyOn(workbenchApi, "listWorkbenchTasks").mockResolvedValue([]);
-        await sessions.writeEcommerceWorkspace(scope, { sessionId: crypto.randomUUID(), draft, plan: null, project: null, creationMode: "ai", autoGenerate: false });
-        await render();
-        await press("工具创作");
-        expect(document.activeElement?.textContent).toBe("工具创作");
-        await act(async () => {
-            document.activeElement?.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
-        });
-        expect(document.activeElement?.textContent).toBe("方案创作");
-        expect(host.querySelector<HTMLTextAreaElement>('[aria-label="电商创作输入"]')?.value).toBe(draft.instruction);
-        await act(async () => {
-            document.activeElement?.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-        });
-        expect(document.activeElement?.textContent).toBe("工具创作");
-        expect(paidSubmissions).toHaveLength(0);
-    });
-
     test("发送后从对话反复拖图复用原资源，连续导入不清空对话且刷新保留已发送快照", async () => {
         const observer = Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver");
         Object.defineProperty(globalThis, "IntersectionObserver", { value: undefined, configurable: true });
@@ -555,7 +529,7 @@ describe("真实电商页面生命周期", () => {
             expect(errors.filter((error) => !error.startsWith("已添加"))).toEqual([]);
             await act(async () => {
                 Array.from(host.querySelectorAll<HTMLButtonElement>("button"))
-                    .find((button) => button.getAttribute("aria-label") === "保存草稿")!
+                    .find((button) => button.textContent?.trim() === "保存草稿")!
                     .click();
             });
             expect(paidSubmissions).toHaveLength(1);
@@ -791,7 +765,7 @@ describe("真实电商页面生命周期", () => {
         const exporting = spyOn(exportApi, "downloadEcommerceImage")
             .mockResolvedValue({ blob: new Blob(["image-test"], { type: "image/png" }), fileName: "耳机.png" })
             .mockRejectedValueOnce(new Error("下载连接暂时中断"));
-        const exportButton = () => host.querySelector<HTMLButtonElement>('[aria-label^="导出作品"]')!;
+        const exportButton = () => host.querySelector<HTMLButtonElement>('[aria-label^="导出图片"]')!;
         await act(async () => exportButton().click());
         expect(host.querySelector('[role="alert"]')?.textContent).toContain("下载连接暂时中断");
         await act(async () => exportButton().click());
@@ -1191,22 +1165,17 @@ describe("真实电商页面生命周期", () => {
         expect(sessions.peekEcommerceWorkspace(scope)?.draft).toMatchObject({ platform: "amazon", language: "ru", count: 4 });
         expect(paidSubmissions).toHaveLength(0);
     });
-    test("商品视频使用独立开关，普通视频关闭时仍能从电商页进入", async () => {
-        useUserStore.setState({ features: { ...useUserStore.getState().features, ecommerceVideoEnabled: true, videoWorkbenchEnabled: false } });
-        spyOn(workbenchApi, "listWorkbenchTools").mockResolvedValue({ tools: [] });
-        spyOn(workbenchApi, "listWorkbenchTasks").mockResolvedValue([]);
+    test("创作场景区分视频灰度项，主副图和张数步进更新真实草稿", async () => {
         await sessions.writeEcommerceWorkspace(scope, { sessionId: crypto.randomUUID(), draft, plan: null, project: null, creationMode: "ai", autoGenerate: false });
         await render();
-        expect(host.querySelector(".ecs-kind-switch")?.textContent).toContain("商品视频");
-        await press("商品视频");
-        expect(host.querySelector('[aria-label="视频创作面板"]')).not.toBeNull();
-        await press("商品图片");
+        // 未开放商品视频时不放永远点不了的按钮。
+        expect(host.querySelector(".ecs-kind-switch")?.textContent).not.toContain("商品视频");
         const mainSecondary = Array.from(host.querySelectorAll<HTMLButtonElement>(".ecs-scene")).find((button) => button.textContent?.includes("主副图"))!;
         await act(async () => {
             mainSecondary.click();
         });
         expect(mainSecondary.getAttribute("aria-pressed")).toBe("true");
-        expect(host.querySelector(".ecs-project-line")).toBeNull();
+        expect(host.querySelector(".ecs-project-line")?.textContent).toContain("主副图");
         expect(sessions.peekEcommerceWorkspace(scope)?.draft).toMatchObject({ imageType: "set", count: 2, typeOptions: { distribution: "主图 1 张、副图 1 张" } });
         await act(async () => {
             host.querySelector<HTMLButtonElement>('[aria-label="增加一张"]')!.click();
@@ -1606,7 +1575,7 @@ describe("真实电商页面生命周期", () => {
         projects.set(original.id, original);
         await render(`/ecommerce?project=${original.id}`);
         await uploadModeFile();
-        const save = host.querySelector<HTMLButtonElement>('[aria-label="保存草稿"]')!;
+        const save = Array.from(host.querySelectorAll("button")).find((entry) => entry.textContent?.trim() === "保存草稿")!;
         expect(save.disabled).toBe(true);
         await act(async () => {
             save.click();
@@ -1844,9 +1813,6 @@ describe("真实电商页面生命周期", () => {
     });
 
     test("裸入口恢复进行中的项目；配置刷新和重入均不重复提交付费分析", async () => {
-        useUserStore.setState({ features: { ...useUserStore.getState().features, ecommerceVideoEnabled: true, videoWorkbenchEnabled: true } });
-        spyOn(workbenchApi, "listWorkbenchTools").mockResolvedValue({ tools: [] });
-        spyOn(workbenchApi, "listWorkbenchTasks").mockResolvedValue([]);
         const task = runningTask("existing-planning-task");
         tasks.set(task.id, task);
         const saved = project({ ...draft, planningTaskId: task.id });
@@ -1860,16 +1826,6 @@ describe("真实电商页面生命周期", () => {
         config = { ...config };
         await refresh();
         expect(fetched).toEqual([saved.id]);
-        const productRoute = route;
-        await press("商品视频");
-        expect(route).toBe(productRoute);
-        expect(host.querySelector('[aria-label="视频创作面板"]')).not.toBeNull();
-        expect(productInput()).toBeNull();
-        await press("商品图片");
-        expect(route).toBe(productRoute);
-        expect(productInput()?.value).toBe(draft.productName);
-        expect(planningProgress()).not.toBeNull();
-        expect(paidSubmissions).toHaveLength(0);
         await act(async () => {
             navigate("/other");
         });

@@ -349,7 +349,7 @@ var schemaMigrations = []migration{
 		return tx.AutoMigrate(&model.UserInspiration{})
 	}},
 	{version: 102, name: "workbench_skill_sources", checksum: "sha256:workbench-skill-sources-v102", apply: func(tx *gorm.DB) error {
-		for _, target := range []any{&model.WorkbenchTool{}, &model.WorkbenchPreset{}} {
+		for _, target := range []any{&workbenchToolV102{}, &workbenchPresetV102{}} {
 			if !tx.Migrator().HasTable(target) {
 				continue
 			}
@@ -359,11 +359,12 @@ var schemaMigrations = []migration{
 				}
 			}
 		}
-		return tx.AutoMigrate(&model.UserEcommerceSkill{})
+		return tx.AutoMigrate(&userEcommerceSkillV102{})
 	}},
 	{version: 103, name: "ecommerce_video_runs", checksum: "sha256:ecommerce-video-runs-v103", apply: func(tx *gorm.DB) error {
-		return tx.AutoMigrate(&model.EcommerceVideoRun{})
+		return tx.AutoMigrate(&ecommerceVideoRunV103{})
 	}},
+	{version: 104, name: "retire_workbench_skill_bindings", checksum: "sha256:retire-workbench-skill-bindings-v104", apply: migrateRetireWorkbenchSkillBindings},
 	{version: 105, name: "novel_creation", checksum: "sha256:novel-creation-v105-20261114", apply: func(tx *gorm.DB) error {
 		return tx.AutoMigrate(&model.NovelProject{}, &model.NovelChapter{})
 	}},
@@ -438,6 +439,71 @@ func migrateNovelReferenceStructure(tx *gorm.DB) error {
 		}
 		if err := tx.Model(&model.NovelReferenceEntryVersion{}).Where("entry_id = ? AND (chapter_ids IS NULL OR chapter_ids IN ?)", entry.ID, []string{"", "null", "[]"}).Updates(map[string]any{"chapter_ids": string(encoded), "input_refs": "[]"}).Error; err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// Historical schemas keep released migrations executable after the runtime feature is removed.
+type workbenchToolV102 struct {
+	model.WorkbenchTool
+	SkillRefsJSON string `gorm:"type:text"`
+}
+
+func (workbenchToolV102) TableName() string { return "workbench_tools" }
+
+type workbenchPresetV102 struct {
+	model.WorkbenchPreset
+	SkillRefsJSON string `gorm:"type:text"`
+}
+
+func (workbenchPresetV102) TableName() string { return "workbench_presets" }
+
+type userEcommerceSkillV102 struct {
+	UserID               string `gorm:"primaryKey;size:36"`
+	SkillID              string `gorm:"primaryKey;size:128"`
+	InstalledContentHash string `gorm:"size:64"`
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+}
+
+func (userEcommerceSkillV102) TableName() string { return "user_ecommerce_skills" }
+
+type ecommerceVideoRunV103 struct {
+	ID             string `gorm:"primaryKey;size:36"`
+	UserID         string `gorm:"size:36;not null;uniqueIndex:idx_ecommerce_video_idempotency,priority:1;index:idx_ecommerce_video_project,priority:1"`
+	ProjectID      string `gorm:"size:80;not null;index:idx_ecommerce_video_project,priority:2"`
+	IdempotencyKey string `gorm:"size:80;not null;uniqueIndex:idx_ecommerce_video_idempotency,priority:2"`
+	RequestHash    string `gorm:"size:64;not null"`
+	Status         string `gorm:"size:24;not null;index:idx_ecommerce_video_claim,priority:1"`
+	Stage          string `gorm:"size:24;not null"`
+	CurrentSegment int
+	SegmentCount   int
+	TargetSeconds  int
+	RequestJSON    string     `gorm:"type:text;not null"`
+	PlanJSON       string     `gorm:"type:text;not null"`
+	PlannerTaskID  string     `gorm:"size:36"`
+	CurrentTaskID  string     `gorm:"size:36"`
+	RenderTaskID   string     `gorm:"size:36"`
+	Error          string     `gorm:"type:text"`
+	Version        int64      `gorm:"not null;default:1"`
+	LeaseOwner     string     `gorm:"size:80"`
+	LeaseExpiresAt *time.Time `gorm:"index:idx_ecommerce_video_claim,priority:2"`
+	CreatedAt      time.Time  `gorm:"index:idx_ecommerce_video_project,priority:3"`
+	UpdatedAt      time.Time
+}
+
+func (ecommerceVideoRunV103) TableName() string { return "ecommerce_video_runs" }
+
+func migrateRetireWorkbenchSkillBindings(tx *gorm.DB) error {
+	for _, table := range []string{"workbench_tools", "workbench_presets"} {
+		if !tx.Migrator().HasTable(table) || !tx.Migrator().HasColumn(table, "skill_refs_json") {
+			continue
+		}
+		if err := tx.Table(table).
+			Where("skill_refs_json IS NOT NULL AND TRIM(skill_refs_json) NOT IN ?", []string{"", "[]", "null"}).
+			Updates(map[string]any{"skill_refs_json": "[]", "version": gorm.Expr("version + 1"), "updated_at": time.Now().UTC()}).Error; err != nil {
+			return fmt.Errorf("清理工作台技能绑定 %s：%w", table, err)
 		}
 	}
 	return nil

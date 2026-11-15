@@ -548,12 +548,74 @@ func TestWorkbenchSkillSourcesMigrationPreservesToolsAndScopesInstallations(t *t
 		}
 	}
 	for _, userID := range []string{"one", "two"} {
-		if err := db.Create(&model.UserEcommerceSkill{UserID: userID, SkillID: "same-managed-skill"}).Error; err != nil {
+		if err := db.Create(&userEcommerceSkillV102{UserID: userID, SkillID: "same-managed-skill"}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := db.Create(&model.UserEcommerceSkill{UserID: "one", SkillID: "same-managed-skill"}).Error; err == nil {
+	if err := db.Create(&userEcommerceSkillV102{UserID: "one", SkillID: "same-managed-skill"}).Error; err == nil {
 		t.Fatal("duplicate installation accepted")
+	}
+}
+
+func TestRetireWorkbenchSkillBindingsPreservesCatalogAndMigrationHistory(t *testing.T) {
+	db, err := Open(Config{Driver: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := MigrateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Where("version = ?", 104).Delete(&schemaMigration{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	var history []schemaMigration
+	if err := db.Where("version IN ?", []int64{101, 102, 103}).Order("version").Find(&history).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"workbench_tools", "workbench_presets"} {
+		for _, row := range []map[string]any{
+			{"id": "bound", "name": "保留名称", "skill_refs_json": `[{"source":"library","skillId":"keep-skill"}]`, "version": 7},
+			{"id": "empty", "name": "未绑定", "skill_refs_json": "[]", "version": 3},
+		} {
+			if err := db.Table(table).Create(row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := db.Create(&userEcommerceSkillV102{UserID: "owner", SkillID: "keep-skill"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := MigrateSchema(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, table := range []string{"workbench_tools", "workbench_presets"} {
+		var rows []struct {
+			ID, Name, SkillRefsJSON string
+			Version                 int
+		}
+		if err := db.Table(table).Order("id").Find(&rows).Error; err != nil || len(rows) != 2 {
+			t.Fatalf("catalog rows %s: %+v %v", table, rows, err)
+		}
+		if rows[0].ID != "bound" || rows[0].Name != "保留名称" || rows[0].SkillRefsJSON != "[]" || rows[0].Version != 8 || rows[1].Version != 3 {
+			t.Fatalf("unexpected retirement result %s: %+v", table, rows)
+		}
+	}
+	var installations int64
+	if err := db.Model(&userEcommerceSkillV102{}).Count(&installations).Error; err != nil || installations != 1 {
+		t.Fatalf("skill installation changed: %d %v", installations, err)
+	}
+	for _, before := range history {
+		var after schemaMigration
+		if err := db.First(&after, "version = ?", before.Version).Error; err != nil || after.Name != before.Name || after.Checksum != before.Checksum || !after.AppliedAt.Equal(before.AppliedAt) {
+			t.Fatalf("released migration changed: before=%+v after=%+v err=%v", before, after, err)
+		}
 	}
 }
 

@@ -288,9 +288,6 @@ func (r *Repository) RetryTaskWithBilling(userID string, prepared *model.Task, o
 		if task.Status != model.TaskStatusFailed && task.Status != model.TaskStatusCancelled {
 			return ErrTaskNotRetryable
 		}
-		if err := lockEcommerceVideoTaskRun(tx, &task); err != nil {
-			return err
-		}
 		if task.BillingOrderID != "" {
 			var previous model.BillingOrder
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&previous, "id = ? AND user_id = ? AND task_id = ?", task.BillingOrderID, userID, task.ID).Error; err != nil {

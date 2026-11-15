@@ -192,16 +192,14 @@ func extForMime(mime string) string {
 // Timeline 为前端 TimelineProject 快照（v2：tracks/clips 平铺）。
 // 片段通过 directMedia.storageKey=resource:<id> 引用后端资源。
 type TimelineRenderCreateRequest struct {
-	prepareOnly      bool
-	posterResourceID string
-	ProjectID        string        `json:"projectId"`
-	Timeline         renderProject `json:"timeline"`
+	prepareOnly bool
+	ProjectID   string        `json:"projectId"`
+	Timeline    renderProject `json:"timeline"`
 }
 
 type timelineRenderInput struct {
-	ProjectID        string        `json:"projectId"`
-	Timeline         renderProject `json:"timeline"`
-	PosterResourceID string        `json:"posterResourceId,omitempty"`
+	ProjectID string        `json:"projectId"`
+	Timeline  renderProject `json:"timeline"`
 }
 
 type timelineRenderResult struct {
@@ -227,13 +225,6 @@ func (s *Service) CreateTimelineRenderTask(userID string, req TimelineRenderCrea
 		return nil, err
 	}
 	input := timelineRenderInput{ProjectID: strings.TrimSpace(req.ProjectID), Timeline: req.Timeline}
-	if req.posterResourceID != "" {
-		poster, err := s.repo.ResourceForUser(userID, req.posterResourceID)
-		if err != nil || poster.Kind != "image" || poster.Status != model.ResourceStatusReady {
-			return nil, BadAuthRequest("成片封面不可用")
-		}
-		input.PosterResourceID = poster.ID
-	}
 	inputJSON, _ := json.Marshal(input)
 	task := model.Task{
 		ID: newID(), UserID: userID, ProjectID: strings.TrimSpace(req.ProjectID),
