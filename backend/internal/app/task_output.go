@@ -2,9 +2,13 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
+
+	"gorm.io/gorm"
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -595,4 +599,71 @@ func safeWorkbenchSlotKey(value string) string {
 		return ""
 	}
 	return value
+}
+
+// HandleTaskCompletion 处理任务完成后的业务逻辑
+func (s *Service) HandleTaskCompletion(task model.Task) error {
+	// 检查是否为小说章节任务
+	if task.Type != "canvas_text" {
+		return nil
+	}
+	var input struct {
+		Metadata struct {
+			Source string `json:"source"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal([]byte(task.InputJSON), &input); err != nil {
+		return err
+	}
+	if input.Metadata.Source == "novel_reference" {
+		return s.syncNovelReferenceTask(task.UserID, task.ID, false)
+	}
+	if input.Metadata.Source == "novel_story" {
+		return s.syncNovelStoryTask(task.UserID, task.ID, false)
+	}
+	if input.Metadata.Source == "novel_audit" {
+		return s.syncNovelAuditTask(task.UserID, task.ID, false)
+	}
+	if input.Metadata.Source == "novel_planning" {
+		if _, _, err := s.novelPlanForTask(s.repo, &task); err != nil {
+			return err
+		}
+		var result struct {
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal([]byte(task.ResultJSON), &result); err != nil {
+			return err
+		}
+		return s.OnNovelPlanComplete(task, result.Text)
+	}
+	if input.Metadata.Source != "novel" {
+		return nil
+	}
+
+	_, err := s.novelChapterForTask(s.repo, &task)
+	if err != nil {
+		// 不是小说章节任务，正常返回
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		return err
+	}
+
+	// 提取文本内容
+	var result map[string]interface{}
+	if err := json.Unmarshal([]byte(task.ResultJSON), &result); err != nil {
+		return fmt.Errorf("解析任务结果失败：%w", err)
+	}
+
+	content, ok := result["text"].(string)
+	if !ok || content == "" {
+		return fmt.Errorf("任务结果中缺少文本内容")
+	}
+
+	// 调用章节完成处理
+	if err := s.OnNovelChapterComplete(task.ID, content); err != nil {
+		return fmt.Errorf("章节完成处理失败：%w", err)
+	}
+
+	return nil
 }

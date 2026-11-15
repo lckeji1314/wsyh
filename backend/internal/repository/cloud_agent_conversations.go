@@ -17,14 +17,20 @@ type CloudAgentHistoryCursor struct {
 const cloudAgentConversationIdentity = "COALESCE(NULLIF(conversation_id, ''), id)"
 
 // Only control columns are needed for directory polling; never hydrate journals.
-const cloudAgentHistoryColumns = "id, user_id, conversation_id, parent_id, title, canvas_id, status, revision, cleanup_pending, created_at, updated_at"
+const cloudAgentHistoryColumns = "id, user_id, conversation_id, parent_id, title, canvas_id, novel_project_id, novel_chapter_id, status, revision, cleanup_pending, created_at, updated_at"
 
-func (r *Repository) CloudAgentConversations(userID, canvasID string, before *CloudAgentHistoryCursor, limit int) ([]model.CloudAgentExecution, error) {
+func (r *Repository) CloudAgentConversations(userID, canvasID, novelProjectID string, before *CloudAgentHistoryCursor, limit int) ([]model.CloudAgentExecution, error) {
 	rows := []model.CloudAgentExecution{}
-	query := r.db.Table("cloud_agent_executions e").Select("e.id, e.user_id, e.conversation_id, e.parent_id, e.title, e.canvas_id, e.status, e.revision, e.cleanup_pending, e.created_at, e.updated_at").
-		Where("e.user_id = ?", userID).
-		Where(`EXISTS (SELECT 1 FROM cloud_agent_executions c WHERE c.user_id = e.user_id AND c.canvas_id = ?
-			AND COALESCE(NULLIF(c.conversation_id, ''), c.id) = COALESCE(NULLIF(e.conversation_id, ''), e.id))`, canvasID).
+	query := r.db.Table("cloud_agent_executions e").Select("e.id, e.user_id, e.conversation_id, e.parent_id, e.title, e.canvas_id, e.novel_project_id, e.novel_chapter_id, e.status, e.revision, e.cleanup_pending, e.created_at, e.updated_at").
+		Where("e.user_id = ?", userID)
+	if novelProjectID != "" {
+		query = query.Where(`EXISTS (SELECT 1 FROM cloud_agent_executions c WHERE c.user_id = e.user_id AND c.novel_project_id = ?
+			AND COALESCE(NULLIF(c.conversation_id, ''), c.id) = COALESCE(NULLIF(e.conversation_id, ''), e.id))`, novelProjectID)
+	} else {
+		query = query.Where(`EXISTS (SELECT 1 FROM cloud_agent_executions c WHERE c.user_id = e.user_id AND c.canvas_id = ?
+			AND COALESCE(NULLIF(c.conversation_id, ''), c.id) = COALESCE(NULLIF(e.conversation_id, ''), e.id))`, canvasID)
+	}
+	query = query.
 		Where(`NOT EXISTS (SELECT 1 FROM cloud_agent_executions n WHERE n.user_id = e.user_id
 			AND COALESCE(NULLIF(n.conversation_id, ''), n.id) = COALESCE(NULLIF(e.conversation_id, ''), e.id)
 			AND (n.created_at > e.created_at OR (n.created_at = e.created_at AND n.id > e.id)))`)

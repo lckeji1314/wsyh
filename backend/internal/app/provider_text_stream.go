@@ -17,7 +17,7 @@ func requestTextProvider(ctx context.Context, config providerConfig, path string
 		return postStreamingTextResult(ctx, config, path, body, protocol, onDelta)
 	}
 	var payload map[string]interface{}
-	if err := postJSON(ctx, config, path, body, &payload); err != nil {
+	if err := postJSON(withTextResponseValidation(ctx, protocol, nil, true), config, path, body, &payload); err != nil {
 		return providerTextResult{}, err
 	}
 	parsed, err := parseAgentToolPayload(payload, protocol)
@@ -38,7 +38,7 @@ func postStreamingText(ctx context.Context, config providerConfig, path string, 
 
 func postStreamingTextResult(ctx context.Context, config providerConfig, path string, body map[string]interface{}, protocol string, onDelta func(string)) (providerTextResult, error) {
 	// 文本创作与 Agent 共用同一套 SSE 解析，确保正文、推理摘要和供应商错误语义一致。
-	parsed, err := postStreamingAgent(ctx, config, path, body, protocol, onDelta)
+	parsed, err := postStreamingAgent(ctx, config, path, body, protocol, true, onDelta)
 	if err != nil {
 		return providerTextResult{}, err
 	}

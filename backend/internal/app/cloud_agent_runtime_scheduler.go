@@ -33,6 +33,7 @@ func (s *Service) cloudAgentExecutionOutput(task *model.Task, initial cloudAgent
 		state = cloudAgentRuntime{Request: initial.Request, ParentID: initial.ParentID, CreativeAnchor: initial.CreativeAnchor, Skills: initial.Skills, SkillVersions: initial.SkillVersions, SkillHints: initial.SkillHints, Memory: initial.Memory, Profile: initial.Profile, TaskIDs: []string{task.ID}, Events: []CloudAgentEvent{}}
 	}
 	out := agentRunOutput(task, initial)
+	out.CanvasID, out.NovelProjectID, out.NovelChapterID = run.CanvasID, run.NovelProjectID, run.NovelChapterID
 	out.ConversationID = run.ConversationID
 	if out.ConversationID == "" {
 		out.ConversationID = run.ID
@@ -61,7 +62,7 @@ func (s *Service) cloudAgentExecutionOutput(task *model.Task, initial cloudAgent
 	if !view.FromStart && view.SinceSeq == 0 && len(out.Events) < out.EventCount {
 		out.EventsTruncated = true
 	}
-	out.Approval = state.Approval
+	out.Approval = cloudAgentApprovalOutput(state.Approval)
 	if cloudAgentRunTerminal(run.Status) {
 		out.Approval = nil
 	}

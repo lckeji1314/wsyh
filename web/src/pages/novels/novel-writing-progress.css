@@ -1,0 +1,87 @@
+.novel-writing-progress,
+.novel-writing-progress-section,
+.novel-writing-progress-chapter {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+.novel-writing-progress {
+    gap: var(--space-6);
+    font-size: var(--fs-body);
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+.novel-writing-progress-section {
+    gap: var(--space-3);
+}
+.novel-writing-progress h2,
+.novel-writing-progress h3 {
+    font-size: var(--fs-body);
+    font-weight: 600;
+}
+.novel-writing-progress-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    min-width: 0;
+}
+.novel-writing-progress-note {
+    color: var(--muted-foreground);
+    font-size: var(--fs-caption);
+}
+.novel-writing-progress-number,
+.novel-writing-progress-counts dd {
+    font-variant-numeric: tabular-nums;
+}
+.novel-writing-progress-counts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-4) var(--space-6);
+    padding-block: var(--space-3);
+    border-block: 1px solid var(--workspace-border);
+}
+.novel-writing-progress-counts dt {
+    color: var(--muted-foreground);
+    font-size: var(--fs-caption);
+}
+.novel-writing-progress-filters,
+.novel-writing-progress-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    min-width: 0;
+}
+.novel-writing-progress-filters .novel-field {
+    min-width: 0;
+}
+.novel-writing-progress-filters .ant-select {
+    width: 100%;
+}
+.novel-writing-progress-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.novel-writing-progress-row {
+    align-items: center;
+    padding-block: var(--space-4);
+    border-bottom: 1px solid var(--workspace-border);
+}
+.novel-writing-progress-chapter {
+    gap: var(--space-1);
+}
+@media (min-width: 600px) {
+    .novel-writing-progress-filters {
+        grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    }
+    .novel-writing-progress-row {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .novel-writing-progress .ant-progress-bg {
+        transition: none;
+    }
+}

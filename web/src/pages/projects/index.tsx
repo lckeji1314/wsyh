@@ -102,6 +102,9 @@ export default function DramaListPage() {
 
     const actions = (
         <div className="collection-header-actions">
+            <Button icon={<BookOpenText />} onClick={() => navigate("/projects/new?novel=1")}>
+                读取本站小说
+            </Button>
             <Button icon={<ClipboardPaste />} onClick={() => navigate("/projects/new?paste=1")}>
                 粘贴正文
             </Button>
@@ -144,7 +147,7 @@ export default function DramaListPage() {
                 </div>
 
                 {!total ? (
-                    <UploadHero onPick={() => fileRef.current?.click()} onPaste={() => navigate("/projects/new?paste=1")} />
+                    <UploadHero onPick={() => fileRef.current?.click()} onPaste={() => navigate("/projects/new?paste=1")} onReadNovel={() => navigate("/projects/new?novel=1")} />
                 ) : data?.items.length ? (
                     <>
                         <div className={`drama-library-grid ${query.isPlaceholderData ? "is-stale" : ""}`}>
@@ -202,7 +205,7 @@ export default function DramaListPage() {
 }
 
 /** 还没有作品时的上传引导；有作品后整页都可拖入，不再常驻占位。 */
-function UploadHero({ onPick, onPaste }: { onPick: () => void; onPaste: () => void }) {
+function UploadHero({ onPick, onPaste, onReadNovel }: { onPick: () => void; onPaste: () => void; onReadNovel: () => void }) {
     return (
         <div className="drama-drop drama-library-hero">
             <span className="drama-drop-icon">
@@ -216,6 +219,9 @@ function UploadHero({ onPick, onPaste }: { onPick: () => void; onPaste: () => vo
                 </Button>
                 <Button size="large" icon={<ClipboardPaste className="size-4" />} onClick={onPaste}>
                     粘贴正文
+                </Button>
+                <Button size="large" icon={<BookOpenText className="size-4" />} onClick={onReadNovel}>
+                    读取本站小说
                 </Button>
             </div>
             <div className="drama-drop-steps">

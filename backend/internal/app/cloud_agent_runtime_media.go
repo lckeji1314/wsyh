@@ -280,6 +280,9 @@ func (s *Service) cloudAgentMediaError(run *model.CloudAgentExecution, state *cl
 }
 
 func (s *Service) advanceCloudAgentMedia(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) error {
+	if isCloudAgentNovelGenerationTool(call.Function.Name) {
+		return s.completeCloudAgentNovel(run, state, call)
+	}
 	if state.MediaTaskID != "" {
 		task, err := s.repo.TaskForUser(run.UserID, state.MediaTaskID)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -391,17 +394,21 @@ func (s *Service) advanceCloudAgentMedia(run *model.CloudAgentExecution, state *
 }
 
 func (s *Service) DecideCloudAgentApproval(userID, id, approvalID, decision, reason string, mediaSettings ...*CloudAgentMediaSettings) error {
+	if len(mediaSettings) > 1 {
+		return BadAuthRequest("只能提交一组生成参数")
+	}
+	var settings *CloudAgentMediaSettings
+	if len(mediaSettings) == 1 {
+		settings = mediaSettings[0]
+	}
+	return s.decideCloudAgentApproval(userID, id, approvalID, decision, reason, settings, nil)
+}
+
+func (s *Service) decideCloudAgentApproval(userID, id, approvalID, decision, reason string, settings *CloudAgentMediaSettings, novelSettings *CloudAgentNovelDecision) error {
 	// Resource leases are a protection mechanism only. Expiry cleanup is safe to
 	// run on the control-plane path and never changes the approval decision.
 	if err := s.repo.ReleaseExpiredCloudAgentResourceLeases(time.Now().UTC()); err != nil {
 		return err
-	}
-	var settings *CloudAgentMediaSettings
-	if len(mediaSettings) > 1 {
-		return BadAuthRequest("只能提交一组生成参数")
-	}
-	if len(mediaSettings) == 1 {
-		settings = mediaSettings[0]
 	}
 	if settings != nil && decision != "approve" {
 		return BadAuthRequest("仅批准生成时可修改生成参数")
@@ -424,13 +431,19 @@ func (s *Service) DecideCloudAgentApproval(userID, id, approvalID, decision, rea
 		return err
 	}
 	if previous, ok := state.Decisions[approvalID]; ok {
-		if previous == decision && (settings == nil || state.DecisionSettings[approvalID] == creationHash(settings)) {
+		if previous == decision && (settings == nil || state.DecisionSettings[approvalID] == creationHash(settings)) && (novelSettings == nil || state.DecisionPreparedHashes[approvalID] == novelSettings.PreparedHash) {
 			return nil
 		}
 		return cloudAgentDecisionConflict(previous)
 	}
 	if run.Status != "waiting_approval" || state.Approval == nil || state.Approval.ID != approvalID {
 		return creationConflict("审批不存在或已过期")
+	}
+	if err := validateCloudAgentNovelDecision(&state, decision, novelSettings); err != nil {
+		return err
+	}
+	if settings != nil && isCloudAgentNovelGenerationTool(state.Approval.Call.Function.Name) {
+		return BadAuthRequest("小说审批不接受媒体参数")
 	}
 	// 批准后的收尾由本请求负责，先登记再落库：决定一落库运行就是 running，Pi 会话据登记
 	// 让出执行权，不会抢在收尾前用原始提示词另起一轮。同一审批的并发请求只有一个能登记，
@@ -457,7 +470,7 @@ func (s *Service) DecideCloudAgentApproval(userID, id, approvalID, decision, rea
 				return err
 			}
 			if previous, ok := state.Decisions[approvalID]; ok {
-				if previous == decision && (settings == nil || state.DecisionSettings[approvalID] == creationHash(settings)) {
+				if previous == decision && (settings == nil || state.DecisionSettings[approvalID] == creationHash(settings)) && (novelSettings == nil || state.DecisionPreparedHashes[approvalID] == novelSettings.PreparedHash) {
 					// 并发的同一决定已经先落库：决定不再重写，收尾仍由登记方完成。
 					err = nil
 					break
@@ -470,6 +483,9 @@ func (s *Service) DecideCloudAgentApproval(userID, id, approvalID, decision, rea
 		}
 		s.storageMu.Lock()
 		err = s.repo.MutateCloudAgent(userID, id, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+			if err := validateCloudAgentNovelDecision(&state, decision, novelSettings); err != nil {
+				return err
+			}
 			if settings != nil {
 				if err := s.updateCloudAgentMediaApproval(repo, run, &state, *settings); err != nil {
 					return err
@@ -490,6 +506,12 @@ func (s *Service) DecideCloudAgentApproval(userID, id, approvalID, decision, rea
 				}
 				state.DecisionPreparedHashes[approvalID] = state.Approval.Prepared.Hash
 			}
+			if decision == "approve" && state.Approval.PreparedNovel != nil {
+				if state.DecisionPreparedHashes == nil {
+					state.DecisionPreparedHashes = map[string]string{}
+				}
+				state.DecisionPreparedHashes[approvalID] = state.Approval.PreparedNovel.Hash
+			}
 			if decision == "reject" {
 				// Rejection is a user control-plane decision, not a failed tool
 				// invocation. Make it terminal before the scheduler can advance the
@@ -500,6 +522,9 @@ func (s *Service) DecideCloudAgentApproval(userID, id, approvalID, decision, rea
 				if state.Approval != nil && cloudAgentMediaTool(state.Approval.Call.Function.Name) {
 					rejectionText = "已拒绝本次生成，草稿节点仍保留在画布中；未提交任务、未产生扣费。你可以继续编辑后重新申请。"
 					rejectionEndText = "本轮已结束：已拒绝本次生成"
+				}
+				if isCloudAgentNovelGenerationTool(state.Approval.Call.Function.Name) {
+					rejectionText = "已拒绝本次小说操作，未提交业务任务或产生生成扣费。"
 				}
 				current.Status = "rejected"
 				current.FailureMessage = ""
@@ -525,6 +550,11 @@ func (s *Service) DecideCloudAgentApproval(userID, id, approvalID, decision, rea
 			if state.Approval.Prepared != nil {
 				payload["preparedHash"] = state.Approval.Prepared.Hash
 				payload["generationId"] = state.Approval.Prepared.GenerationID
+			}
+			if state.Approval.PreparedNovel != nil {
+				payload["preparedHash"] = state.Approval.PreparedNovel.Hash
+				payload["generationId"] = state.Approval.PreparedNovel.GenerationID
+				payload["preparedNovel"] = state.Approval.PreparedNovel.publicView()
 			}
 			state.event(id, "approval_decided", payload)
 			return cloudAgentSave(current, &state)
@@ -560,12 +590,18 @@ func (s *Service) finishApprovedCloudAgentMedia(ctx context.Context, userID, id,
 	if err != nil {
 		return err
 	}
+	if cloudAgentRunTerminal(latest.Status) {
+		return nil
+	}
 	state, err := cloudAgentDecode(latest)
 	if err != nil {
 		return err
 	}
 	if mediaTask.Status != model.TaskStatusSucceeded {
 		state.PiResumePrompt = "用户已批准该操作，但媒体任务未成功完成。请根据工具结果告知用户，不要重复提交该操作。"
+		if state.Request.NovelProjectID != "" {
+			state.PiResumePrompt = "用户已批准章节创作，但候选任务未成功完成。请根据工具结果告知用户，不要重复提交；已保存正文未修改。"
+		}
 	}
 	return s.resumeCloudAgentAfterApproval(userID, id, &state)
 }
@@ -729,6 +765,9 @@ func (s *Service) saveCloudAgentPiResumePrompt(userID, id, prompt string) error 
 			return err
 		}
 		err = s.repo.MutateCloudAgent(userID, id, run.Revision, func(current *model.CloudAgentExecution, _ *repository.Repository) error {
+			if cloudAgentRunTerminal(current.Status) {
+				return nil
+			}
 			fresh, err := cloudAgentDecode(current)
 			if err != nil {
 				return err
@@ -800,6 +839,9 @@ func (s *Service) CancelCloudAgent(ctx context.Context, userID, id string) error
 				current.CanvasID, current.ActiveTaskID, current.MediaTaskID = state.Request.CanvasID, state.ActiveTaskID, state.MediaTaskID
 				if firstCancellation {
 					text := "已停止本轮，正在取消尚未提交的任务"
+					if state.Request.NovelProjectID != "" {
+						text = "已停止本轮，并请求停止当前章节候选任务；实际任务状态和费用以任务详情为准"
+					}
 					if mediaContinues {
 						text = "已停止本轮，Agent 不再继续操作；已提交的生成任务已开始计费，会继续完成并回写画布"
 					}

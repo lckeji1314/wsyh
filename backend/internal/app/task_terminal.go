@@ -46,6 +46,7 @@ type taskLifecycleLogger interface {
 
 type taskOutputLifecycle interface {
 	RegisterTaskOutputFromTask(task model.Task) error
+	HandleTaskCompletion(task model.Task) error
 }
 
 type audioDurationTaskBilling interface {
@@ -245,6 +246,11 @@ func (c *taskTerminalCoordinator) handleSuccessWithSettlement(task *model.Task, 
 			// 任务成功与产物登记分开记账；登记失败保持步骤异常，允许项目页幂等补登记。
 			_ = c.logger.log(task.UserID, task.ID, "error", "任务成功但项目产物登记失败", registerErr.Error())
 			completionErr = fmt.Errorf("任务成功后的项目产物登记失败：%w", registerErr)
+		}
+		// 处理任务完成后的业务逻辑（如小说章节完成后触发下一章）
+		if handleErr := c.outputs.HandleTaskCompletion(*completedTask); handleErr != nil {
+			_ = c.logger.log(task.UserID, task.ID, "error", "任务完成后的业务处理失败", handleErr.Error())
+			completionErr = errors.Join(completionErr, fmt.Errorf("任务完成后的业务处理失败：%w", handleErr))
 		}
 	}
 	settleBilling := func() error {

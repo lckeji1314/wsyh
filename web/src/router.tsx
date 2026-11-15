@@ -73,6 +73,9 @@ const TasksPage = workspaceRoutePages.tasks;
 const ProjectsPage = workspaceRoutePages.projects;
 const ProjectDetailPage = workspaceRoutePages.projectDetail;
 const ProjectCreatePage = workspaceRoutePages.projectCreate;
+const NovelsPage = workspaceRoutePages.novels;
+const NovelCreatePage = workspaceRoutePages.novelCreate;
+const NovelDetailPage = workspaceRoutePages.novelDetail;
 const SettingsPage = workspaceRoutePages.settings;
 const ReferralPage = workspaceRoutePages.referral;
 const AdminReferralPage = lazyAdminPage(() => import("@/pages/admin/referral/referral-admin-page"));
@@ -223,6 +226,30 @@ export const router = createBrowserRouter([
                 ),
             },
             { path: "/projects/:projectId/*", element: <Navigate to=".." relative="path" replace /> },
+            {
+                path: "/novels",
+                element: (
+                    <RequireAuth>
+                        <RequireFeature feature="novelEnabled">{deferred(<NovelsPage />)}</RequireFeature>
+                    </RequireAuth>
+                ),
+            },
+            {
+                path: "/novels/new",
+                element: (
+                    <RequireAuth>
+                        <RequireFeature feature="novelEnabled">{deferred(<NovelCreatePage />)}</RequireFeature>
+                    </RequireAuth>
+                ),
+            },
+            {
+                path: "/novels/:projectId",
+                element: (
+                    <RequireAuth>
+                        <RequireFeature feature="novelEnabled">{deferred(<NovelDetailPage />)}</RequireFeature>
+                    </RequireAuth>
+                ),
+            },
             { path: "/canvas", element: <RequireAuth>{deferred(<CanvasPage />)}</RequireAuth> },
             {
                 path: "/canvas/:id",

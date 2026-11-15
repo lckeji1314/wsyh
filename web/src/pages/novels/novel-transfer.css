@@ -1,0 +1,5 @@
+.novel-transfer-trigger:focus-visible,
+.novel-transfer-modal button:focus-visible {
+    outline: var(--focus-ring-width) solid var(--control-focus-ring) !important;
+    outline-offset: 2px;
+}

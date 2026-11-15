@@ -1,0 +1,79 @@
+.novel-task-history,
+.novel-task-history-section,
+.novel-task-history-record {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: var(--space-3);
+}
+.novel-task-history {
+    font-size: var(--fs-body);
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+.novel-task-history-trigger:focus-visible,
+.novel-task-history button:focus-visible,
+.novel-task-history-drawer .ant-drawer-close:focus-visible {
+    outline: var(--focus-ring-width) solid var(--control-focus-ring) !important;
+    outline-offset: 2px;
+}
+.novel-task-history h2,
+.novel-task-history h3 {
+    font-size: var(--fs-body);
+    font-weight: 600;
+    min-width: 0;
+}
+.novel-task-history-heading,
+.novel-task-history-pagination {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    min-width: 0;
+    gap: var(--space-3);
+}
+.novel-task-history-note,
+.novel-task-history dt {
+    color: var(--muted-foreground);
+    font-size: var(--fs-caption);
+}
+.novel-task-history-amounts,
+.novel-task-history-counts,
+.novel-task-history-details {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3) var(--space-5);
+    min-width: 0;
+}
+.novel-task-history dd {
+    font-variant-numeric: tabular-nums;
+}
+.novel-task-history-counts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-block: 1px solid var(--workspace-border);
+    padding-block: var(--space-4);
+}
+.novel-task-history-section {
+    margin-top: var(--space-3);
+}
+.novel-task-history-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+.novel-task-history-record {
+    padding-block: var(--space-4);
+    border-bottom: 1px solid var(--workspace-border);
+}
+.novel-task-history-id {
+    grid-column: 1 / -1;
+}
+@media (min-width: 600px) {
+    .novel-task-history-amounts,
+    .novel-task-history-counts {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .novel-task-history-details {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}

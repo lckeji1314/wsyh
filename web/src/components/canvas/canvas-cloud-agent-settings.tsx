@@ -18,7 +18,7 @@ const MCPManager = lazy(() => import("@/components/mcp/mcp-manager"));
 /** 对话固定的技能上限；与技能商店弹窗一致，后端另有含点名在内的 16 个硬上限。 */
 export const AGENT_PINNED_SKILL_LIMIT = 8;
 
-export type AgentContextKey = "canvas" | "resources" | "generation_history" | "skills" | "project";
+export type AgentContextKey = "canvas" | "novel" | "resources" | "generation_history" | "skills" | "project";
 export type SettingsSection = "home" | "profile" | "memories" | "skills" | "mcp" | "context" | "budget";
 export type AgentMCPSettingsTab = "connections" | "market";
 
@@ -36,6 +36,8 @@ type AgentSettingsProps = {
     projectId?: string;
     /** 空字符串表示当前未绑定画布。 */
     canvasId: string;
+    novelProjectId?: string;
+    novelTitle?: string;
     onReloadProfile: () => Promise<void>;
     onSaveProfile: (input: { scope: AgentProfileScope; projectId?: string; canvasId?: string; content: string; revision: number }) => Promise<AgentProfileView>;
     contextScope: AgentContextKey[];
@@ -146,39 +148,49 @@ function SettingsHome({ props, theme, onOpen }: { props: AgentSettingsProps; the
             </section>
             <section>
                 <SettingLabel label="执行权限" hint="新运行生效" />
-                <div className="canvas-agent-permissions">
-                    {permissionOptions.map((option) => {
-                        const Icon = option.icon;
-                        const active = option.value === props.permissionMode;
-                        return (
-                            <button
-                                key={option.value}
-                                type="button"
-                                className="flex min-w-0 flex-col gap-2 rounded-xl p-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/30"
-                                style={{ background: theme.node.fill, color: theme.node.text, boxShadow: active ? `inset 0 0 0 1px ${theme.node.muted}` : "none" }}
-                                onClick={() => props.onPermissionChange(option.value)}
-                                aria-pressed={active}
-                            >
-                                <span className="flex w-full items-center gap-2 text-xs font-medium">
-                                    <Icon className="size-3.5 shrink-0" style={{ color: option.color }} />
-                                    <span>{option.label}</span>
-                                    {active ? <Check className="ml-auto size-3 shrink-0" /> : null}
-                                </span>
-                                <span className="text-[var(--fs-label)] leading-4" style={{ color: theme.node.muted }}>
-                                    {option.description}
-                                </span>
-                            </button>
-                        );
-                    })}
+                <div className="canvas-agent-permissions" style={props.novelProjectId ? { gridTemplateColumns: "repeat(2, minmax(0, 1fr))" } : undefined}>
+                    {permissionOptions
+                        .filter((option) => !props.novelProjectId || option.value !== "auto")
+                        .map((option) => {
+                            const Icon = option.icon;
+                            const active = option.value === props.permissionMode;
+                            return (
+                                <button
+                                    key={option.value}
+                                    type="button"
+                                    className="flex min-w-0 flex-col gap-2 rounded-xl p-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current/30"
+                                    style={{ background: theme.node.fill, color: theme.node.text, boxShadow: active ? `inset 0 0 0 1px ${theme.node.muted}` : "none" }}
+                                    onClick={() => props.onPermissionChange(option.value)}
+                                    aria-pressed={active}
+                                >
+                                    <span className="flex w-full items-center gap-2 text-xs font-medium">
+                                        <Icon className="size-3.5 shrink-0" style={{ color: option.color }} />
+                                        <span>{option.label}</span>
+                                        {active ? <Check className="ml-auto size-3 shrink-0" /> : null}
+                                    </span>
+                                    <span className="text-[var(--fs-label)] leading-4" style={{ color: theme.node.muted }}>
+                                        {option.description}
+                                    </span>
+                                </button>
+                            );
+                        })}
                 </div>
                 <p className="mt-2 text-xs leading-5" style={{ color: theme.node.muted }}>
-                    默认逐项审批。自动模式可修改已授权的画布内容；图片、视频始终先创建草稿，再经独立审批才提交生成任务。
+                    {props.novelProjectId
+                        ? "只读模式仅分析已保存内容；审批模式支持生成大纲与设定候选、修改正文、审校章节和提取故事记录，每轮最多执行一次任务，先确认模型和费用。结果由你核对、采用。"
+                        : "默认逐项审批。自动模式可修改已授权的画布内容；图片、视频始终先创建草稿，再经独立审批才提交生成任务。"}
                 </p>
             </section>
             <section>
                 <SettingLabel label="能力与范围" />
                 <div className="space-y-1">
-                    <SettingRow theme={theme} icon={<Cpu className="size-4" />} title="上下文" summary={props.nodeCount === null ? "未绑定画布" : `${props.nodeCount} 个节点 · ${props.contextScope.length} 个范围`} onClick={() => onOpen("context")} />
+                    <SettingRow
+                        theme={theme}
+                        icon={<Cpu className="size-4" />}
+                        title="上下文"
+                        summary={props.novelProjectId ? `${props.novelTitle || "当前作品"} · 已保存内容` : props.nodeCount === null ? "未绑定画布" : `${props.nodeCount} 个节点 · ${props.contextScope.length} 个范围`}
+                        onClick={() => onOpen("context")}
+                    />
                     <SettingRow theme={theme} icon={<BookMarked className="size-4" />} title="长期偏好" summary={profileSummary(props.profileView)} onClick={() => onOpen("profile")} />
                     <SettingRow theme={theme} icon={<BookMarked className="size-4" />} title="个人记忆" summary="Agent 在对话中自己记住和改写，可随时撤销；只属于你" onClick={() => onOpen("memories")} />
                     <SettingRow theme={theme} icon={<Blocks className="size-4" />} title="Skills · 用户技能库" summary={skillsSummary(props.installedSkills, props.selectedSkillIds)} onClick={() => onOpen("skills")} />
@@ -352,7 +364,7 @@ function ProfileWorkspace({ props, theme }: { props: AgentSettingsProps; theme: 
             </div>
             <div className="mt-4 flex gap-1 rounded-xl p-1" style={{ background: theme.node.fill }}>
                 <TabButton theme={theme} active={scope === "user"} label="用户" onClick={() => setScope("user")} />
-                <TabButton theme={theme} active={scope === "project"} label="项目" onClick={() => setScope("project")} />
+                {!props.novelProjectId ? <TabButton theme={theme} active={scope === "project"} label="项目" onClick={() => setScope("project")} /> : null}
                 {props.canvasId ? <TabButton theme={theme} active={scope === "canvas"} label="画布" onClick={() => setScope("canvas")} /> : null}
             </div>
             {scope === "project" && !props.projectId ? (
@@ -507,6 +519,14 @@ function McpWorkspace({ tab, onTabChange }: { tab: AgentMCPSettingsTab; onTabCha
 }
 
 function ContextWorkspace({ props, theme }: { props: AgentSettingsProps; theme: CanvasTheme }) {
+    if (props.novelProjectId)
+        return (
+            <div className="thin-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-5">
+                <h3 className="text-body font-semibold">{props.novelTitle || "当前作品"}</h3>
+                <p className="text-body">助手按问题读取本作品的已保存章节、大纲与设定、故事记录、审校结果与参考资料。</p>
+                <p className="text-caption text-muted-foreground">编辑器中未保存的修改不包含在内。回答中的来源可打开核对；只读模式提供分析与建议，审批模式可在逐次确认后生成正文候选，由你对照采用。</p>
+            </div>
+        );
     return (
         <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-5 py-5">
             <div className="rounded-xl p-4" style={{ background: theme.node.fill }}>
@@ -545,11 +565,19 @@ function BudgetWorkspace({ props, theme }: { props: AgentSettingsProps; theme: C
         <div className="thin-scrollbar min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5">
             <div className="rounded-xl p-4" style={{ background: theme.node.fill }}>
                 <div className="text-sm font-semibold">本轮累计预算</div>
-                <p className="mt-2 text-xs opacity-60">积分预算用于费用保护；生成任务和视频秒数填 0 表示不设该项上限。模型循环由预算和运行状态控制，不再用固定次数截断。</p>
+                <p className="mt-2 text-xs opacity-60">
+                    {props.novelProjectId
+                        ? "本轮预算包含对话与平台小说任务的累计费用。单次任务预算不能突破本轮剩余额度；审批模式每轮最多一次任务，只读模式不生成。"
+                        : "积分预算用于费用保护；生成任务和视频秒数填 0 表示不设该项上限。模型循环由预算和运行状态控制，不再用固定次数截断。"}
+                </p>
             </div>
             <BudgetInput label="积分上限" hint="必填且大于 0；所有步骤累计" value={props.maxCredits} onChange={props.onMaxCreditsChange} theme={theme} />
-            <BudgetInput label="生成任务上限" hint="0 表示不限；只读模式不执行生成" value={props.maxGenerationTasks} onChange={props.onMaxGenerationTasksChange} theme={theme} />
-            <BudgetInput label="视频秒数上限" hint="0 表示不限；按请求时长累计" value={props.maxVideoSeconds} onChange={props.onMaxVideoSecondsChange} theme={theme} />
+            {!props.novelProjectId ? (
+                <>
+                    <BudgetInput label="生成任务上限" hint="0 表示不限；只读模式不执行生成" value={props.maxGenerationTasks} onChange={props.onMaxGenerationTasksChange} theme={theme} />
+                    <BudgetInput label="视频秒数上限" hint="0 表示不限；按请求时长累计" value={props.maxVideoSeconds} onChange={props.onMaxVideoSecondsChange} theme={theme} />
+                </>
+            ) : null}
         </div>
     );
 }

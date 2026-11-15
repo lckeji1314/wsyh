@@ -919,6 +919,71 @@ data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
 	}
 }
 
+func TestTextOutputTerminationAcrossWires(t *testing.T) {
+	for _, tc := range []struct {
+		wire, stream, payload string
+	}{
+		{"chat-completion", "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n", `{"choices":[{"message":{"content":"partial"},"finish_reason":"length"}]}`},
+		{"responses", "event: response.output_text.delta\ndata: {\"delta\":\"partial\"}\n\nevent: response.incomplete\ndata: {\"response\":{\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}\n\n", `{"status":"incomplete","output_text":"partial","incomplete_details":{"reason":"max_output_tokens"}}`},
+		{"claude-api", "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"partial\"}}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n", `{"content":[{"type":"text","text":"partial"}],"stop_reason":"max_tokens"}`},
+	} {
+		t.Run(tc.wire, func(t *testing.T) {
+			parser := newStreamingAgentParser(tc.wire, nil)
+			parser.consume("text/event-stream", []byte(tc.stream))
+			parser.flush()
+			_, streamErr := parser.result()
+			var payload map[string]interface{}
+			if err := json.Unmarshal([]byte(tc.payload), &payload); err != nil {
+				t.Fatal(err)
+			}
+			_, jsonErr := parseAgentToolPayload(payload, tc.wire)
+			for _, err := range []error{streamErr, jsonErr} {
+				var responseErr providerTextResponseError
+				if !errors.As(err, &responseErr) || responseErr.code != "text_output_limit" {
+					t.Fatalf("partial output must not succeed: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestTextValidationPreservesAgentToolsAndRecovery(t *testing.T) {
+	valid := `{"choices":[{"message":{"tool_calls":[{"id":"call-1","function":{"name":"read","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`
+	for _, requireText := range []bool{false, true} {
+		ctx := withTextResponseValidation(context.Background(), "chat-completion", nil, requireText)
+		validate := ctx.Value(providerResponseValidationKey{}).(func([]byte, string) error)
+		err := validate([]byte(valid), "application/json")
+		if (err != nil) != requireText {
+			t.Fatalf("tool-only requireText=%v: %v", requireText, err)
+		}
+	}
+	parser := newStreamingAgentParser("chat-completion", nil)
+	parser.consume("text/event-stream", []byte("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\"}}]},\"finish_reason\":\"length\"}]}\n\ndata: [DONE]\n\n"))
+	parser.flush()
+	_, err := parser.result()
+	if err == nil || !strings.Contains(err.Error(), "工具参数不是完整 JSON") {
+		t.Fatalf("existing Agent repair marker lost: %v", err)
+	}
+	if !cloudAgentEmptyModelOutput(&model.Task{Status: model.TaskStatusFailed, Error: textEmptyOutputError(true).Error()}) {
+		t.Fatal("existing Agent empty-output recovery marker lost")
+	}
+	ctx := withTextResponseValidation(context.Background(), "chat-completion", nil, true)
+	validate := ctx.Value(providerResponseValidationKey{}).(func([]byte, string) error)
+	err = validate([]byte(`{"error":{"code":"invalid_api_key","message":"Unauthorized"}}`), "application/json")
+	var rejected providerPayloadError
+	if !errors.As(err, &rejected) || billingFailureUncertain(err) {
+		t.Fatalf("explicit provider rejection must retain existing billing handling: %v", err)
+	}
+	responses := newStreamingAgentParser("responses", nil)
+	responses.consume("text/event-stream", []byte("event: response.reasoning_summary_text.delta\ndata: {\"delta\":\"analysis\"}\n\nevent: response.completed\ndata: {\"response\":{}}\n\n"))
+	responses.flush()
+	_, err = responses.result()
+	var responseErr providerTextResponseError
+	if !errors.As(err, &responseErr) || responseErr.code != "text_reasoning_only" {
+		t.Fatalf("reasoning deltas must survive an empty completed envelope: %v", err)
+	}
+}
+
 func TestProviderHTTPErrorWarnsAboutUncertain524Billing(t *testing.T) {
 	message := (providerHTTPError{StatusCode: 524, Status: "524 A Timeout Occurred"}).Error()
 	if !strings.Contains(message, "可能仍在服务端执行并产生费用") || !strings.Contains(message, "请勿立即重试") {

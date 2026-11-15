@@ -41,9 +41,22 @@ func executeProtocolCreateRequest(ctx context.Context, input canvasGenerationInp
 		thinkingWire = textThinkingWire(ctx, input.Config.InterfaceType, false)
 	}
 	if wire == "" {
-		// 插件自定义线格式（如 Gemini generateContent）的请求和响应仍由插件映射，宿主只补思考参数。
+		// 插件自定义线格式的请求和响应仍由插件映射，宿主补齐已知协议的思考参数和输出上限。
 		if thinkingWire != "" {
 			if body := protocolBodyObject(spec.Body); body != nil {
+				if thinkingWire == thinkingWireGemini && input.MaxOutputTokens > 0 {
+					config, ok := body["generationConfig"].(map[string]any)
+					if !ok && body["generationConfig"] != nil {
+						return nil, nil, errors.New("Gemini generationConfig 必须是 JSON 对象")
+					}
+					if config == nil {
+						config = make(map[string]any)
+					}
+					if existing := intFromAny(config["maxOutputTokens"]); existing <= 0 || existing > input.MaxOutputTokens {
+						config["maxOutputTokens"] = input.MaxOutputTokens
+					}
+					body["generationConfig"] = config
+				}
 				applyTextThinking(body, input, thinkingWire)
 				spec.Body = body
 			}
@@ -58,7 +71,7 @@ func executeProtocolCreateRequest(ctx context.Context, input canvasGenerationInp
 	applyTextThinking(body, input, wire)
 	spec.Body = body
 	if !input.StreamText {
-		data, err := executeProtocolRequest(ctx, input.Config, spec)
+		data, err := executeProtocolRequest(withTextResponseValidation(ctx, wire, nil, true), input.Config, spec)
 		return data, nil, err
 	}
 	body["stream"] = true
@@ -67,7 +80,7 @@ func executeProtocolCreateRequest(ctx context.Context, input canvasGenerationInp
 			return nil, nil, err
 		}
 	}
-	data, mimeType, parser, err := executeTextWireStream(ctx, input.Config, spec, body, wire, func() *streamingAgentParser {
+	data, mimeType, parser, err := executeTextWireStream(ctx, input.Config, spec, body, wire, true, func() *streamingAgentParser {
 		parser := newStreamingAgentParser(wire, input.OnTextDelta)
 		parser.emitReasoning = input.OnReasoningDelta
 		return parser

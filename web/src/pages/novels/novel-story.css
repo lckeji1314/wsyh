@@ -1,0 +1,136 @@
+.novel-story-workspace {
+    display: grid;
+    grid-template-columns: 208px minmax(0, 1fr);
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    color: var(--foreground);
+}
+.novel-story-sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    padding: var(--space-3);
+    border-right: 1px solid var(--workspace-border);
+    overflow-y: auto;
+    background: var(--novel-sidebar, var(--bg-secondary));
+}
+.novel-story-main {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    min-width: 0;
+    overflow-y: auto;
+    padding: var(--space-4);
+    background: var(--novel-paper, var(--workspace-surface-strong));
+}
+.novel-story-form,
+.novel-story-records,
+.novel-story-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    min-width: 0;
+}
+.novel-story-heading,
+.novel-story-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+}
+.novel-story-heading {
+    justify-content: space-between;
+}
+.novel-story-heading > div {
+    min-width: 0;
+}
+.novel-story-workspace h2,
+.novel-story-form h3,
+.novel-story-form h4 {
+    font-size: var(--fs-body);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+.novel-story-main > .novel-story-form > .novel-story-heading h3,
+.novel-story-generation h2 {
+    font-size: var(--fs-section);
+}
+.novel-story-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-4);
+}
+.novel-story-note {
+    font-size: var(--fs-caption);
+    color: var(--muted-foreground);
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+.novel-story-prose {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.8;
+    font-size: var(--fs-body);
+}
+.novel-story-record {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    border: 1px solid var(--novel-border, var(--workspace-border));
+    border-radius: var(--radius-md);
+    background: var(--novel-sidebar, var(--bg-secondary));
+    scroll-margin-block: var(--space-4);
+}
+.novel-story-record:focus-visible {
+    outline: var(--focus-ring-width) solid var(--ring);
+    outline-offset: var(--space-1);
+}
+.novel-story-generation {
+    padding: var(--space-4);
+    border: 1px solid var(--novel-border, var(--workspace-border));
+    border-radius: var(--radius-md);
+    background: var(--novel-sidebar, var(--bg-secondary));
+}
+.novel-story-main .novel-story-note {
+    font-size: var(--fs-body);
+}
+.novel-story-form textarea.ant-input {
+    padding: var(--space-3);
+    font-size: var(--fs-body);
+    line-height: 1.8;
+}
+.novel-story-mobile {
+    display: none;
+}
+@media (max-width: 900px) {
+    .novel-story-workspace {
+        display: flex;
+        flex-direction: column;
+        overflow-y: auto;
+    }
+    .novel-story-sidebar {
+        overflow: visible;
+        border-right: 0;
+        border-bottom: 1px solid var(--workspace-border);
+    }
+    .novel-story-chapters {
+        display: none;
+    }
+    .novel-story-mobile {
+        display: flex;
+    }
+    .novel-story-main {
+        overflow: visible;
+        flex-shrink: 0;
+        padding: var(--space-3);
+    }
+    .novel-story-generation,
+    .novel-story-record {
+        padding: var(--space-3);
+    }
+    .novel-story-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

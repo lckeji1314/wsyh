@@ -45,6 +45,9 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	if err != nil {
 		return nil, err
 	}
+	if metadata, ok := normalizedInput["metadata"].(map[string]any); ok && isNovelTaskSource(stringValue(metadata["source"])) && req.creationPrepare == nil {
+		return nil, BadAuthRequest("小说任务必须通过小说工作区创建")
+	}
 	if err := s.requireTaskGenerationFeatures(userID, req.ProjectID, taskType, req.Operation, req.workbenchKind, normalizedInput); err != nil {
 		return nil, err
 	}
@@ -160,6 +163,9 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		return s.createTextReplayTask(userID, req, normalizedInput)
 	}
 	if err := s.requireCustomChannelsForTaskInput(normalizedInput); err != nil {
+		return nil, err
+	}
+	if err := s.normalizeNovelTextTaskInput(normalizedInput); err != nil {
 		return nil, err
 	}
 	if err := s.ValidateTaskCapability(normalizedInput); err != nil {

@@ -10,6 +10,7 @@ import { agentToolRetry, type AgentToolRetry } from "./agent-tool-retry";
  */
 export const AGENT_TOOL_NAMES = [
     "agent_profile_read",
+    "audit_novel_chapter",
     "ask_user",
     "canvas_apply_ops",
     "canvas_arrange_nodes",
@@ -26,9 +27,14 @@ export const AGENT_TOOL_NAMES = [
     "canvas_read_storyboard",
     "drama_adopt_canvas_media",
     "drama_get_context",
+    "extract_novel_story_state",
     "finish_run",
     "generate_media",
     "generate_media_batch",
+    "generate_novel_chapter_candidate",
+    "generate_novel_plan_candidate",
+    "get_novel_overview",
+    "get_novel_review",
     "image_annotation_render",
     "image_layer_split",
     "image_text_detect",
@@ -39,6 +45,10 @@ export const AGENT_TOOL_NAMES = [
     "memory_update",
     "model_list",
     "plan_update",
+    "read_novel_chapter",
+    "read_novel_planning",
+    "revise_novel_chapter_candidate",
+    "search_novel_references",
     "skill_market_search",
     "skill_read_file",
     "skill_recommend",
@@ -55,6 +65,19 @@ export type AgentToolMetadataEntry = {
 };
 
 export const AGENT_TOOL_METADATA: Record<string, AgentToolMetadataEntry> = {
+    generate_novel_plan_candidate: { summary: ({ pending, detail }) => (pending ? "准备生成规划候选" : field(field(detail, "result"), "status") === "ready" ? "规划候选已生成，等待对照采用" : "规划候选任务已提交"), failureMessage: "规划候选生成未完成" },
+    revise_novel_chapter_candidate: { summary: ({ pending, detail }) => (pending ? "准备修改选中正文" : field(field(detail, "result"), "status") === "ready" ? "选区候选已生成，等待对照采用" : "选区修改任务已提交"), failureMessage: "选区修改未完成" },
+    audit_novel_chapter: { summary: ({ pending, detail }) => (pending ? "准备审校章节" : field(field(detail, "result"), "status") === "ready" ? "章节审校已完成，等待核对" : "章节审校任务已提交"), failureMessage: "章节审校未完成" },
+    extract_novel_story_state: { summary: ({ pending, detail }) => (pending ? "准备提取故事记录" : field(field(detail, "result"), "status") === "ready" ? "故事记录已提取，等待核对" : "故事记录提取任务已提交"), failureMessage: "故事记录提取未完成" },
+    generate_novel_chapter_candidate: {
+        summary: ({ pending, detail }) => (pending ? "准备生成正文候选" : field(field(detail, "result"), "status") === "ready" ? "正文候选已生成，等待对照采用" : "正文候选任务已提交"),
+        failureMessage: "正文候选生成未完成",
+    },
+    get_novel_overview: { summary: ({ pending }) => (pending ? "正在读取作品概况" : "已读取作品概况"), failureMessage: "读取作品概况失败" },
+    read_novel_chapter: { summary: ({ pending }) => (pending ? "正在读取已保存章节" : "已读取已保存章节"), failureMessage: "读取章节失败" },
+    read_novel_planning: { summary: ({ pending }) => (pending ? "正在读取大纲与设定" : "已读取大纲与设定"), failureMessage: "读取大纲与设定失败" },
+    search_novel_references: { summary: ({ pending }) => (pending ? "正在检索参考资料" : "已检索参考资料"), failureMessage: "检索参考资料失败" },
+    get_novel_review: { summary: ({ pending }) => (pending ? "正在读取核对结果" : "已读取核对结果"), failureMessage: "读取核对结果失败" },
     canvas_list_node_types: { summary: "已读取可用节点类型", failureMessage: "获取可用节点类型失败" },
     // 清单 ≠ 画面：这个工具只读到节点存在/类型/标题/规模。说成"已读取当前画布"会被读成看过图。
     canvas_get_state: { summary: "已读取画布清单（未查看画面）", failureMessage: "获取画布清单失败" },
@@ -148,9 +171,38 @@ export const AGENT_TOOL_METADATA: Record<string, AgentToolMetadataEntry> = {
 /** 画布上"读到清单"的只读工具：无像素，chip 必须是存在式。 */
 const AGENT_CANVAS_READ_TOOLS = new Set(["canvas_get_state", "canvas_list_node_types", "canvas_read_storyboard", "canvas_read_batch_table"]);
 /** 非画布信息的只读工具（模型、任务、技能、偏好）。`skills_load` 是历史事件名，保留兼容。 */
-const AGENT_INFO_READ_TOOLS = new Set(["model_list", "task_get", "skill_search", "skill_market_search", "skill_read_file", "skills_load", "agent_profile_read", "drama_get_context", "canvas_preflight", "memory_search", "mcp_list_tools"]);
+const AGENT_INFO_READ_TOOLS = new Set([
+    "model_list",
+    "task_get",
+    "skill_search",
+    "skill_market_search",
+    "skill_read_file",
+    "skills_load",
+    "agent_profile_read",
+    "drama_get_context",
+    "canvas_preflight",
+    "memory_search",
+    "mcp_list_tools",
+    "get_novel_overview",
+    "read_novel_chapter",
+    "read_novel_planning",
+    "search_novel_references",
+    "get_novel_review",
+]);
 const AGENT_VISION_TOOLS = new Set(["canvas_inspect_image"]);
-const AGENT_CREATE_TOOLS = new Set(["generate_media", "generate_media_batch", "canvas_build_board", "canvas_create_storyboard", "canvas_create_character", "image_annotation_render"]);
+const AGENT_CREATE_TOOLS = new Set([
+    "generate_media",
+    "generate_media_batch",
+    "generate_novel_chapter_candidate",
+    "generate_novel_plan_candidate",
+    "revise_novel_chapter_candidate",
+    "audit_novel_chapter",
+    "extract_novel_story_state",
+    "canvas_build_board",
+    "canvas_create_storyboard",
+    "canvas_create_character",
+    "image_annotation_render",
+]);
 const AGENT_OPERATE_TOOLS = new Set(["canvas_apply_ops", "canvas_arrange_nodes", "canvas_edit_storyboard", "canvas_edit_batch_table", "image_layer_split", "image_text_detect", "media_batch_control"]);
 
 export type AgentToolCategory = "read" | "vision" | "create" | "operate" | "other";
@@ -198,6 +250,9 @@ export function isAgentCanvasReadTool(toolName: string): boolean {
 }
 
 export function agentToolCategoryLabel(toolName: string, category: AgentToolCategory): string {
+    if (["generate_novel_chapter_candidate", "generate_novel_plan_candidate", "revise_novel_chapter_candidate"].includes(toolName)) return "生成候选";
+    if (toolName === "audit_novel_chapter") return "审校章节";
+    if (toolName === "extract_novel_story_state") return "提取故事记录";
     if (category === "vision") return "查看画面";
     if (category === "read") return AGENT_CANVAS_READ_TOOLS.has(toolName) ? "读取清单" : "读取信息";
     if (category === "create") return "创建节点";

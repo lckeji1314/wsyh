@@ -65,6 +65,9 @@ func (w *taskLifecycleCoordinator) retryTask(userID string, id string) (*model.T
 	if err := json.Unmarshal([]byte(decryptedInput), &billingInput); err != nil {
 		return nil, err
 	}
+	if metadata, ok := billingInput["metadata"].(map[string]any); ok && isNovelTaskSource(stringValue(metadata["source"])) {
+		return nil, BadAuthRequest("请回到小说工作区重新生成候选")
+	}
 	if err := s.requireTaskGenerationFeatures(userID, task.ProjectID, task.Type, task.Operation, task.WorkbenchKind, billingInput); err != nil {
 		return nil, err
 	}
@@ -172,10 +175,11 @@ func (w *taskLifecycleCoordinator) cancelTaskWithIntent(_ context.Context, userI
 	// 先从账单和请求日志补齐上游 ID，再做条件更新。取消与 worker 完成之间
 	// 以数据库终态为准，避免“用户已取消但迟到结果又把任务写成成功”。
 	s.hydrateTaskProviderRequestID(task)
-	// 用户一旦看到任务进入上游提交/生成阶段，即使 request ID 尚未来得及写回，
-	// 也必须按“可能已经产生上游费用”处理。父任务失败和 worker context 属于
-	// 内部协调，仍需继续走下面的上游取消/对账流程，不能被这条 UI 规则截断。
-	if intent.Source == model.TaskCancellationUserRequest && taskUpstreamSubmitted(task) {
+	// 小说文本可以中断正在读取的上游连接，费用仍按已提交处理；
+	// 图片、视频等异步任务继续遵守供应商取消能力约束。
+	interruptibleNovel := taskAllowsNovelTextInterruption(task)
+	submitted := taskUpstreamSubmitted(task)
+	if intent.Source == model.TaskCancellationUserRequest && submitted && !interruptibleNovel {
 		return nil, BadAuthRequest("第三方请求已提交，任务不可取消")
 	}
 	originalStatus := task.Status
@@ -235,6 +239,13 @@ func (w *taskLifecycleCoordinator) cancelTaskWithIntent(_ context.Context, userI
 			}
 			cancel()
 		}
+	} else if interruptibleNovel && submitted {
+		if err := s.requestProviderCancellation(context.Background(), task); err != nil {
+			_ = s.log(task.UserID, task.ID, "error", "已中断文本请求，取消费用状态记录失败", err.Error())
+		}
+		if latest, err := s.repo.Task(task.ID); err == nil {
+			task = latest
+		}
 	} else {
 		var billingErr error
 		if originalStatus == model.TaskStatusQueued {
@@ -250,6 +261,18 @@ func (w *taskLifecycleCoordinator) cancelTaskWithIntent(_ context.Context, userI
 	}
 
 	return taskForOutput(*task), nil
+}
+
+func taskAllowsNovelTextInterruption(task *model.Task) bool {
+	if task.Type != "canvas_text" || task.MediaStage != "" {
+		return false
+	}
+	var input struct {
+		Metadata struct {
+			Source string `json:"source"`
+		} `json:"metadata"`
+	}
+	return json.Unmarshal([]byte(task.InputJSON), &input) == nil && isNovelTaskSource(input.Metadata.Source)
 }
 
 // taskUpstreamSubmitted 表示任务已进入上游提交/生成阶段，可能已经产生上游费用。

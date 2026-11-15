@@ -96,7 +96,9 @@ func (s *Service) enrichAPICallLogPayload(log *model.ApiCallLog, payload map[str
 	}
 	if log.Status == model.ApiCallStatusFailed {
 		errorCode, errorMessage := providerFailureDetails(payload)
-		log.ErrorCode = errorCode
+		if errorCode != "" {
+			log.ErrorCode = errorCode
+		}
 		if errorMessage != "" {
 			log.Error = errorMessage
 		}

@@ -217,6 +217,7 @@ func (s *Service) StartWorker() {
 	s.startArkPortraitWorker()
 	s.startDramaScheduler()
 	s.startEcommerceVideoScheduler()
+	s.startNovelWorkflowWorker()
 	s.startInspirationFeedWorker()
 	s.startConsumptionReportWorker()
 	s.startFeishuFeedbackWorker()

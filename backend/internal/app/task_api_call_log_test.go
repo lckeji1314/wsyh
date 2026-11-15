@@ -3,12 +3,16 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/platform"
 	"yingce/backend/internal/repository"
 
 	"gorm.io/driver/sqlite"
@@ -244,4 +248,83 @@ func recordLoggedProviderRequest(t *testing.T, service *Service, taskID string, 
 		Service: service, UserID: "user-1", TaskID: taskID, ChannelID: "channel-1", Capability: "audio", Model: "seed-tts-2.0", RequestKind: "create",
 	}))
 	recordProviderRequest(request, time.Now(), statusCode, body, requestErr)
+}
+
+func TestTextOutputValidationLogsOneUpstreamAttempt(t *testing.T) {
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
+	for _, implementation := range []string{"native", "declarative"} {
+		for _, scenario := range []struct {
+			name, delta, finish, code string
+		}{
+			{"reasoning_limit", `"reasoning_content":"analysis"`, "length", "text_output_limit"},
+			{"partial_text_limit", `"content":"incomplete"`, "length", "text_output_limit"},
+			{"reasoning_only", `"reasoning_content":"analysis"`, "stop", "text_reasoning_only"},
+			{"empty", `"content":""`, "stop", "text_empty_output"},
+			{"tools_without_text", `"tool_calls":[{"index":0,"id":"call-1","function":{"name":"read","arguments":"{}"}}]`, "tool_calls", "text_empty_output"},
+			{"complete", `"content":"complete"`, "stop", ""},
+		} {
+			t.Run(implementation+"/"+scenario.name, func(t *testing.T) {
+				db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				sqlDB, err := db.DB()
+				if err != nil {
+					t.Fatal(err)
+				}
+				sqlDB.SetMaxOpenConns(1)
+				t.Cleanup(func() { _ = sqlDB.Close() })
+				if err := db.AutoMigrate(&model.SystemSetting{}, &model.Asset{}, &model.CanvasProject{}, &model.Task{}, &model.TaskLog{}, &model.Result{}, &model.ApiCallLog{}, &model.TaskTextDelta{}, &model.ModelPricing{}); err != nil {
+					t.Fatal(err)
+				}
+				coordinator, err := platform.NewCoordinator("sqlite")
+				if err != nil {
+					t.Fatal(err)
+				}
+				service := &Service{repo: repository.New(db), coordinator: coordinator}
+				startedAt := time.Now()
+				task := model.Task{ID: "text-task", UserID: "user", Type: "canvas_text", StartedAt: &startedAt}
+				if err := db.Create(&task).Error; err != nil {
+					t.Fatal(err)
+				}
+				var requests atomic.Int32
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					requests.Add(1)
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprintf(w, "data: {\"id\":\"response-1\",\"choices\":[{\"delta\":{%s},\"finish_reason\":%q}]}\n\n", scenario.delta, scenario.finish)
+					fmt.Fprint(w, "data: {\"id\":\"response-1\",\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":4096,\"total_tokens\":4116}}\n\ndata: [DONE]\n\n")
+				}))
+				defer server.Close()
+				ctx := context.WithValue(context.Background(), providerAnalyticsKey{}, providerAnalyticsContext{Service: service, UserID: task.UserID, TaskID: task.ID, Capability: "text", Model: "test-model"})
+				input := canvasGenerationInput{Mode: "text", Prompt: "extract story", StreamText: true, Config: providerConfig{BaseURL: server.URL, Model: "test-model", InterfaceType: "chat-completion"}}
+				if implementation == "native" {
+					_, err = runChatCompletionsTextTask(ctx, input)
+				} else {
+					_, err = runTextTask(withProtocolRegistry(ctx, loadOfficialFallbackRegistry()), input)
+				}
+				service.ensureFailedProviderAttemptLogged(task, err)
+				var logs []model.ApiCallLog
+				if dbErr := db.Find(&logs).Error; dbErr != nil {
+					t.Fatal(dbErr)
+				}
+				if requests.Load() != 1 || len(logs) != 1 {
+					t.Fatalf("one upstream request must yield one log: requests=%d logs=%d error=%v", requests.Load(), len(logs), err)
+				}
+				logged := logs[0]
+				if logged.Method != http.MethodPost || logged.StatusCode != http.StatusOK || logged.OutputTokens != 4096 || !logged.UsageAvailable || !logged.Billable {
+					t.Fatalf("HTTP and usage evidence lost: %+v", logged)
+				}
+				if scenario.code == "" {
+					if err != nil || logged.Status != model.ApiCallStatusSucceeded {
+						t.Fatalf("complete response failed: %v; log=%+v", err, logged)
+					}
+				} else if err == nil || logged.Status != model.ApiCallStatusFailed || logged.ErrorCode != scenario.code {
+					t.Fatalf("expected %s; error=%v status=%s code=%s", scenario.code, err, logged.Status, logged.ErrorCode)
+				}
+				if err != nil && !billingFailureUncertain(err) {
+					t.Fatal("HTTP 200 with unusable output must preserve billing review")
+				}
+			})
+		}
+	}
 }

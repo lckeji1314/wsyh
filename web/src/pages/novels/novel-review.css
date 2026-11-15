@@ -1,0 +1,176 @@
+.novel-review-workspace {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--space-4);
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--space-4);
+    background: var(--novel-stage, var(--bg-tertiary));
+    color: var(--foreground);
+}
+
+.novel-review-heading,
+.novel-review-summary,
+.novel-review-states {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+}
+
+.novel-review-heading,
+.novel-review-summary {
+    justify-content: space-between;
+}
+
+.novel-review-heading > div {
+    min-width: 0;
+    flex: 1;
+}
+
+.novel-review-heading h2,
+.novel-review-heading h3 {
+    font-size: var(--fs-body);
+    font-weight: 600;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+.novel-review-workspace > .novel-review-heading h2 {
+    font-size: var(--fs-section);
+}
+
+.novel-review-note {
+    color: var(--muted-foreground);
+    font-size: var(--fs-caption);
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+
+.novel-review-heading > div > p {
+    margin-top: var(--space-1);
+}
+
+.novel-review-filters {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+    gap: var(--space-3);
+    padding: var(--space-4);
+    border: 1px solid var(--novel-border, var(--workspace-border));
+    border-radius: var(--radius-md);
+    background: var(--novel-paper, var(--workspace-surface-strong));
+}
+
+.novel-review-filters .novel-field {
+    min-width: 0;
+}
+
+.novel-review-summary {
+    font-size: var(--fs-body);
+    color: var(--foreground);
+    font-variant-numeric: tabular-nums;
+}
+
+.novel-review-list {
+    border: 1px solid var(--novel-border, var(--workspace-border));
+    border-radius: var(--radius-md);
+    background: var(--novel-paper, var(--workspace-surface-strong));
+}
+
+.novel-review-item {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    border-bottom: 1px solid var(--workspace-border);
+    scroll-margin-block: var(--space-4);
+}
+.novel-review-item:last-child {
+    border-bottom: 0;
+}
+
+.novel-review-item:focus-visible,
+.novel-review-heading h2:focus-visible,
+.novel-review-records summary:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+
+.novel-review-reasons {
+    font-size: var(--fs-body);
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+
+.novel-review-records summary {
+    width: fit-content;
+    padding: var(--space-2);
+    margin-left: calc(-1 * var(--space-2));
+    cursor: pointer;
+    border-radius: var(--radius-md);
+    font-size: var(--fs-body);
+}
+
+.novel-review-records summary:hover {
+    background: var(--surface-hover);
+}
+
+.novel-review-records ul {
+    list-style: none;
+    margin-top: var(--space-2);
+    padding: 0;
+}
+
+.novel-review-records li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding-block: var(--space-3);
+    border-top: 1px solid var(--workspace-border);
+}
+
+.novel-review-records li > div {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+    font-size: var(--fs-body);
+    overflow-wrap: anywhere;
+}
+
+.novel-review-pagination {
+    align-self: flex-end;
+    padding-bottom: var(--space-2);
+}
+
+@media (max-width: 900px) {
+    .novel-review-filters {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 540px) {
+    .novel-review-workspace {
+        padding: var(--space-3);
+    }
+    .novel-review-filters {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .novel-review-filters,
+    .novel-review-item {
+        padding: var(--space-3);
+    }
+    .novel-review-item > .novel-review-heading,
+    .novel-review-records li {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+    .novel-review-item .ant-btn {
+        min-height: 44px;
+    }
+    .novel-review-records summary {
+        min-height: 44px;
+    }
+}

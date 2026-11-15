@@ -116,6 +116,10 @@ func (o *taskTerminalOutputStub) RegisterTaskOutputFromTask(model.Task) error {
 	return o.err
 }
 
+func (o *taskTerminalOutputStub) HandleTaskCompletion(model.Task) error {
+	return nil
+}
+
 func newTaskTerminalCoordinatorForTest(repo taskTerminalRepository, billing *taskTerminalBillingStub, replay *taskTerminalReplayStub, logger *taskTerminalLoggerStub, outputs *taskTerminalOutputStub) *taskTerminalCoordinator {
 	return &taskTerminalCoordinator{
 		repo:              repo,
@@ -149,6 +153,28 @@ func TestTaskTerminalCoordinatorHandlesCancellation(t *testing.T) {
 	}
 	if len(logger.messages) != 1 || repo.terminalCalls != 1 {
 		t.Fatalf("expected cancellation side effects, replay=%v logs=%v terminalCalls=%d", replay.statuses, logger.messages, repo.terminalCalls)
+	}
+}
+
+func TestTaskTerminalPreservesUserCancellationAfterLateResult(t *testing.T) {
+	stored := &model.Task{ID: "novel-task", UserID: "user", Status: model.TaskStatusCancelled, BillingOrderID: "order", CancellationSource: model.TaskCancellationUserRequest}
+	repo := &taskTerminalRepositoryStub{task: stored}
+	billing, replay := &taskTerminalBillingStub{}, &taskTerminalReplayStub{}
+	coordinator := newTaskTerminalCoordinatorForTest(repo, billing, replay, &taskTerminalLoggerStub{}, &taskTerminalOutputStub{})
+	running := *stored
+	running.Status = model.TaskStatusRunning
+	if err := coordinator.handleExecutionFailure(&running, context.Canceled, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(billing.uncertain) != 0 || len(billing.refund) != 0 || repo.terminalCalls != 0 {
+		t.Fatal("worker repeated billing or terminal changes after user cancellation")
+	}
+	handled, err := coordinator.handleResultPersistenceFailure(&running, repository.ErrTaskStateConflict)
+	if !handled || err != nil || stored.Status != model.TaskStatusCancelled || stored.CancellationSource != model.TaskCancellationUserRequest || repo.terminalCalls != 0 {
+		t.Fatalf("late result overwrote cancellation: handled=%t err=%v task=%#v", handled, err, stored)
+	}
+	if len(billing.uncertain) != 1 || len(billing.refund) != 0 || billing.settleCalls != 0 {
+		t.Fatal("late result must preserve uncertain cost without refund or duplicate settlement")
 	}
 }
 

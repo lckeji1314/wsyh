@@ -1,5 +1,5 @@
 // label 是中文源文案（用于搜索与兜底），界面显示用 labelKey 经 i18n 翻译。
-import { Blocks, CircleDollarSign, Clapperboard, Images, LibraryBig, ListTodo, PanelsTopLeft, Settings, PenTool } from "lucide-react";
+import { Blocks, BookOpenText, CircleDollarSign, Clapperboard, Images, LibraryBig, ListTodo, PanelsTopLeft, Settings, PenTool } from "lucide-react";
 
 export const navigationTools = [
     {
@@ -14,6 +14,13 @@ export const navigationTools = [
         label: "短剧工作室",
         labelKey: "nav.tools.projects",
         icon: Clapperboard,
+        section: "创作空间",
+    },
+    {
+        slug: "novels",
+        label: "小说创作",
+        labelKey: "nav.tools.novels",
+        icon: BookOpenText,
         section: "创作空间",
     },
     {

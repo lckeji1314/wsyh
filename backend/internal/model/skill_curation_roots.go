@@ -19,6 +19,7 @@ type SkillCurationRootAssignment struct {
 func DefaultSkillCurationRoots() []SkillCurationRoot {
 	return []SkillCurationRoot{
 		{ID: "drama", Name: "短剧影视", NormalizedName: "短剧影视", IconKey: "film", SortOrder: 10, Enabled: true},
+		{ID: "novel", Name: "小说创作", NormalizedName: "小说创作", IconKey: "shapes", SortOrder: 15, Enabled: true},
 		{ID: "ecommerce", Name: "电商营销", NormalizedName: "电商营销", IconKey: "shopping-bag", SortOrder: 20, Enabled: true},
 		{ID: "creative", Name: "创意设计", NormalizedName: "创意设计", IconKey: "palette", SortOrder: 30, Enabled: true},
 		{ID: "social", Name: "社媒内容", NormalizedName: "社媒内容", IconKey: "users", SortOrder: 40, Enabled: true},

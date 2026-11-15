@@ -299,8 +299,8 @@ func buildCloudAgentSkillHints(prompt string, pinned []skills.AgentSkillCatalogE
 }
 
 // cloudAgentBuildSkillPool 冻结本轮可用的技能范围，并生成目录与动态提示。
-// 范围 = 允许自动使用的已安装技能 ∪ 本轮固定的技能；固定的技能必须已安装且启用。
-func (s *Service) cloudAgentBuildSkillPool(userID, prompt string, pinnedIDs []string, budget cloudAgentContextBudget) (cloudAgentSkillPool, error) {
+// 自动发现关闭时仅保留本轮固定技能；固定的技能必须已安装且启用。
+func (s *Service) cloudAgentBuildSkillPool(userID, prompt string, pinnedIDs []string, budget cloudAgentContextBudget, includeAutomatic bool) (cloudAgentSkillPool, error) {
 	if len(pinnedIDs) > cloudAgentSkillPinnedMax {
 		return cloudAgentSkillPool{}, BadAuthRequest(fmt.Sprintf("每轮最多固定 %d 个技能", cloudAgentSkillPinnedMax))
 	}
@@ -327,6 +327,10 @@ func (s *Service) cloudAgentBuildSkillPool(userID, prompt string, pinnedIDs []st
 		pinnedEntries = append(pinnedEntries, entry)
 		pool.Pinned = append(pool.Pinned, cloudAgentSkill{ID: entry.SkillID, Name: entry.Name, Description: cloudAgentTruncateRunes(entry.Description, cloudAgentSkillPinnedDescRunes), Version: entry.VersionID, Hash: entry.ContentHash})
 		pool.Versions[entry.SkillID] = entry.VersionID
+	}
+	if !includeAutomatic {
+		pool.Hints = buildCloudAgentSkillHints(prompt, pinnedEntries, nil, cloudAgentSkillCatalog{})
+		return pool, nil
 	}
 	catalogEntries := make([]skills.AgentSkillCatalogEntry, 0, len(entries))
 	for _, entry := range cloudAgentRankSkillCatalog(entries) {

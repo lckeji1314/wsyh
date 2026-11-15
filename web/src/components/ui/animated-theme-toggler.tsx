@@ -154,7 +154,7 @@ export const AnimatedThemeToggler = ({ children, className, duration = 400, vari
         const next = targetTheme ?? oppositeTheme(current);
         if (next === current) return;
 
-        const point = originPoint(button, fromCenter);
+        const point = next === "light" && variant === "circle" && !fromCenter ? { x: 0, y: window.visualViewport?.height ?? window.innerHeight } : originPoint(button, fromCenter);
         const root = document.documentElement;
         const canvasOpen = root.querySelector("[data-canvas-world-layer]") !== null;
         const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;

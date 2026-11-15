@@ -39,9 +39,16 @@ func TestSkillCurationRootsLifecycle(t *testing.T) {
 	}
 	enabled := true
 	update(SkillCurationUpdate{Enabled: &enabled})
+	if err := db.Create(&model.Skill{ID: "novel-writing", Name: "Novel writing", Tag: "novel", Status: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
+	novels, err := svc.Skills(actor.ID, SkillListRequest{PlatformRootID: "novel"})
+	if err != nil || novels.TotalCount != 1 || novels.Skills[0].SkillID != "novel-writing" {
+		t.Fatalf("novel fallback root: %#v %v", novels, err)
+	}
 	state = update(SkillCurationUpdate{Root: &model.SkillCurationRoot{Name: "New root", IconKey: "landmark", SortOrder: -10, Enabled: true}})
 	root := state.Roots[0]
-	if len(state.Roots) != 6 || root.Name != "New root" {
+	if len(state.Roots) != len(defaults)+1 || root.Name != "New root" {
 		t.Fatalf("root creation/order: %#v", state.Roots)
 	}
 	state = update(SkillCurationUpdate{Category: &model.SkillCurationCategory{Name: "Child", RootTag: root.ID, Enabled: true}})
@@ -52,7 +59,7 @@ func TestSkillCurationRootsLifecycle(t *testing.T) {
 		}
 	}
 	state = update(SkillCurationUpdate{Assignment: &SkillCurationAssignmentInput{SkillID: "assigned", RootID: &root.ID, CategoryIDs: []string{child.ID}}})
-	for _, req := range []SkillListRequest{{PlatformRootID: root.ID}, {PlatformCategoryID: child.ID}, {PlatformRootID: repository.UnassignedSkillRoot}} {
+	for _, req := range []SkillListRequest{{PlatformRootID: root.ID}, {PlatformCategoryID: child.ID}, {PlatformRootID: "novel"}, {PlatformRootID: repository.UnassignedSkillRoot}} {
 		list, err := svc.Skills(actor.ID, req)
 		if err != nil || list.TotalCount != 1 {
 			t.Fatalf("root/child/default list: %#v %v", list, err)

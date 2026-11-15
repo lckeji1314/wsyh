@@ -5,7 +5,9 @@
 // 停止、失败、拒绝、Agent 提问、刷新页面后整条队列暂停，必须由用户点「继续发送」恢复：
 // 每条排队消息都是一轮新的计费，不能在用户没看着的时候自动续发。
 
-import type { AgentPermissionMode, AgentReasoningMode, AgentRun } from "@/services/api/agent";
+import type { AgentNovelRunContext, AgentPermissionMode, AgentReasoningMode, AgentRun } from "@/services/api/agent";
+import { isNovelAgentRunContext, novelAgentContextKey } from "@/lib/novel-agent-context";
+import { agentScopeKey, type AgentScope } from "@/lib/agent-scope";
 import { canvasResourceMentionToken, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 
 export const AGENT_OUTBOX_MAX_ITEMS = 5;
@@ -42,6 +44,9 @@ export type AgentOutboxItem = {
     requiresVision?: boolean;
     /** 入队时所在画布，空串表示平台级对话。 */
     canvasId: string;
+    novelProjectId?: string;
+    novelChapterId?: string;
+    novelContext?: AgentNovelRunContext;
     /** 入队时的选区快照，最多 8 个。 */
     focusNodeIds: string[];
     focusNodeOmittedCount: number;
@@ -166,10 +171,18 @@ export function clearAgentOutboxPause(outbox: AgentOutbox, reason: AgentOutboxPa
 }
 
 /** 「在此页面发送」：把条目改绑到当前页面，旧画布的选区不再带上。 */
-export function rebindAgentOutboxItem(outbox: AgentOutbox, id: string, canvasId: string): AgentOutbox {
+export function rebindAgentOutboxItem(outbox: AgentOutbox, id: string, canvasId: string, novelProjectId?: string, novelChapterId?: string, novelContext?: AgentNovelRunContext): AgentOutbox {
     const item = outbox.items.find((entry) => entry.id === id);
-    if (!item || item.canvasId === canvasId) return outbox;
-    return updateAgentOutboxItem(outbox, id, { canvasId, focusNodeIds: [], focusNodeOmittedCount: 0 });
+    if (!item || agentScopeKey(item) === agentScopeKey({ canvasId, novelProjectId })) return outbox;
+    return updateAgentOutboxItem(outbox, id, {
+        canvasId,
+        novelProjectId,
+        novelChapterId,
+        novelContext,
+        focusNodeIds: [],
+        focusNodeOmittedCount: 0,
+        settings: { ...item.settings, permissionMode: novelProjectId ? "read_only" : item.settings.permissionMode, contextScope: novelProjectId ? ["novel"] : canvasId ? ["canvas"] : [] },
+    });
 }
 
 /**
@@ -208,6 +221,7 @@ export type AgentOutboxDispatchContext = {
     canvasBusy: boolean;
     /** 当前页面所在画布，空串表示不在画布。 */
     canvasId: string;
+    novelProjectId?: string;
     /** 在画布上时，云端对话已同步。 */
     canvasReady: boolean;
     /** 「立即发送」：只对这一条忽略暂停。 */
@@ -223,18 +237,18 @@ export function agentOutboxDispatchBlocker(outbox: AgentOutbox, ctx: AgentOutbox
     if (outbox.paused && ctx.forceItemId !== head.id) return "paused";
     // 编辑中、插话中都要等它结束，不能跳过，保证发送顺序。
     if (head.status !== "queued") return "item_busy";
-    if (!ctx.ready || (ctx.canvasId && !ctx.canvasReady)) return "not_ready";
+    if (!ctx.ready || ((ctx.canvasId || ctx.novelProjectId) && !ctx.canvasReady)) return "not_ready";
     if (ctx.requestInFlight) return "request";
     if (ctx.run && (!agentRunTerminal(ctx.run.status) || ctx.run.cleanupPending)) return "run_active";
     if (!ctx.connected) return "offline";
     if (ctx.canvasBusy) return "canvas_busy";
     // 离开了入队时的画布：回到原画布自动继续，或由用户对单条选择「在此页面发送」。
-    if (head.canvasId !== ctx.canvasId) return "scope_changed";
+    if (agentScopeKey(head) !== agentScopeKey(ctx)) return "scope_changed";
     return null;
 }
 
 export type AgentOutboxInterjectContext = {
-    run: (RunState & { canvasId?: string }) | null;
+    run: (RunState & AgentScope & { novelContext?: AgentNovelRunContext }) | null;
     connected: boolean;
     stopping: boolean;
     canvasBusy: boolean;
@@ -242,9 +256,11 @@ export type AgentOutboxInterjectContext = {
 };
 
 /** 这一条现在能不能插进当前轮；返回不能的原因，用于按钮提示。 */
-export function agentOutboxInterjectBlocker(item: Pick<AgentOutboxItem, "text" | "status" | "requiresVision"> & { canvasId?: string }, ctx: AgentOutboxInterjectContext): string | null {
+export function agentOutboxInterjectBlocker(item: Pick<AgentOutboxItem, "text" | "status" | "requiresVision" | "novelContext"> & AgentScope, ctx: AgentOutboxInterjectContext): string | null {
     if (ctx.stopping) return "正在停止本轮";
     if (!agentRunAcceptsInterjection(ctx.run)) return "本轮已结束，可作为下一轮发送";
+    if ((item.novelProjectId || ctx.run?.novelProjectId) && agentScopeKey(item) !== agentScopeKey(ctx.run)) return "这条消息属于另一个创作范围；请回到原作品插话，或在当前页面作为下一轮发送";
+    if (item.novelProjectId && novelAgentContextKey(item.novelContext) !== novelAgentContextKey(ctx.run?.novelContext)) return "这条消息的章节、选区或生成引用与本轮不同，请作为下一轮发送";
     // 在画布 B 写的消息不能插进画布 A 正在运行的这一轮，否则会改动另一个画布（#881）。
     if (item.canvasId && ctx.run?.canvasId && item.canvasId !== ctx.run.canvasId) return "这条写在另一个画布上，不能插进原画布正在运行的这一轮；回到原画布插话，或等本轮结束后在此页面发送";
     if (ctx.canvasBusy) return "画布上有别的 Agent 在运行";
@@ -332,6 +348,9 @@ function isOutboxItem(value: unknown): value is AgentOutboxItem {
         item.id.length <= 120 &&
         typeof item.text === "string" &&
         typeof item.canvasId === "string" &&
+        (item.novelProjectId === undefined || (typeof item.novelProjectId === "string" && !item.canvasId)) &&
+        (item.novelChapterId === undefined || (typeof item.novelChapterId === "string" && Boolean(item.novelProjectId))) &&
+        (item.novelContext === undefined || (Boolean(item.novelProjectId) && isNovelAgentRunContext(item.novelContext) && item.novelContext.chapterId === item.novelChapterId)) &&
         stringArray(item.focusNodeIds) &&
         typeof item.focusNodeOmittedCount === "number" &&
         isRunSettings(item.settings) &&

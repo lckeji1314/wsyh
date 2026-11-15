@@ -5,6 +5,207 @@ description: 影策后端核心持久化表与状态边界
 
 # 后端数据库
 
+## 小说连续写作流程（Schema 120）
+
+迁移 120 `novel_workflows` 新增 `novel_workflows`、`novel_workflow_steps`，并为 `novel_audit_reports` 增加 `source_candidate_id`、`source_candidate_revision`、`source_content`。旧正式正文审校的新增字段分别为空、0、空字符串，不回填候选、不改变旧报告或作者意见。迁移不生成任务、不改写正文，新表加入统一模型注册和 SQLite → PostgreSQL 迁移清单。
+
+| 表或字段 | 持久化边界 |
+| --- | --- |
+| `novel_workflows` | 用户与作品归属、唯一 `(project_id, request_id)`、完整请求哈希、版本锁、状态/阶段、冻结章节 ID 范围及各章基准版本/章序、当前进度、任务和产物 ID、作者暂停及停止点、总预算、资料与模型目录摘要 |
+| 执行配置 | `options_json` 保存模型选择、检查项和写作上下文；模型执行配置单独加密存入 `encrypted_config`。配置、内部哈希及各章基准版本不进入公开流程 JSON |
+| `novel_workflow_steps` | 每次尝试的任务和产物 ID、来源版本/哈希、估价及授权费用上限、结果状态；`(workflow_id, chapter_id, phase, attempt)` 与 `task_id` 分别唯一 |
+| 候选审校快照 | `source_candidate_id` 与 `source_candidate_revision` 指明实际审校候选，`source_content` 冻结完整文字；原 `source_revision` 仍为准备时正式章节版本，`source_content_hash` 为实际候选文字哈希 |
+| 审校覆盖确认 | 内部 `accepted_audit_revision` 绑定作者经预览接受的有限覆盖报告版本；有未处理高关注问题仍阻塞，不代替作者的审校问题处理记录 |
+| 前章故事引用 | 内部 JSON `previous_story_ref` 保存相邻前章已核对分析的 ID 与精确版本；后台只使用该引用。前章改稿后，作者须重新提取、核对，并经控制预览及确认才能重新绑定有效分析，不能自动替换来源 |
+
+流程状态与任务状态分开：流程持久化 `running`、`waiting_author`、`paused`、`blocked`、`completed` 或 `cancelled`，阶段为整章生成、候选审校、等待采用、正式正文故事提取、等待核对及进入下一章。每步产物、通用文本任务、计费预留、步骤记录及流程任务指针在项目锁事务中提交；恢复读取已存在的任务和步骤，不能把响应丢失当作重新生成授权。采用候选与核对故事记录仍使用原有作者操作，流程不能自动更新这些确认状态。
+
+总预算不复制成独立余额。查询按该流程所有尝试的真实账单计算已结算费用与仍占用的授权额度，退款账单释放占用；取消申请、结算待定不等于免费。调整后的预算不得低于已结算与占用之和，也不能将既有平台计费流程改为零预算或将外部计费流程改为平台预算。每次派发先扣除已有费用和占用，并将剩余额度写成当前任务费用上限。暂停阻止下一步派发，终止保留产物并请求当前任务取消，待其收尾才清除当前任务指针。
+
+候选快照不出现在普通报告对象中，详情通过 `sourceContent` 返回；项目包导出包含该快照、来源候选身份及证据，导入重新映射候选 ID。未经编辑的原候选直接采用，且正式正文保持该采用版本与内容时，旧审校仍有效；候选编辑、舍弃或采用后正文变化会使其过期。候选审校不能授权正式正文的局部替换。
+
+## 小说共创助手范围（Schema 119）
+
+迁移 119 在现有 `cloud_agent_executions` 增加 `novel_project_id`、`novel_chapter_id`，并建立 `(user_id, novel_project_id, conversation_id)` 索引。不新增表，不改写小说正文、候选和历史版本。旧运行的两个新字段为空，继续使用原画布或平台范围。
+
+作品与章节身份同时写入请求快照、运行控制列及历史视图；恢复、续轮和幂等重放沿用原轮次身份。小说作品与画布绑定互斥，章节必须属于该作品；每次读取还需验证当前用户与作品归属。小说运行不占用画布锁，不能将小说 ID 写入任务的画布 `project_id`。
+
+小说工具直接读取已保存资料，不调用会同步生成任务结果的工作区查询。分页绑定资料版本，资料变化后须重新读取，不能混合不同版本正文。
+
+## 小说项目包导入（Schema 118）
+
+迁移 118 `novel_project_import` 新增 `novel_project_import_receipts`，并将正文候选、规划候选、参考拆解、故事分析和审校报告的 `task_id` 改为可空。已有真实任务关联与唯一索引保留；导入记录使用 SQL `NULL`，不会创建占位任务。Go/API 中没有关联任务仍表现为空字符串。
+
+回执包含 `id`、`user_id`、`request_id`、`payload_hash`、`project_id`、`project_name`、`created_at`。`(user_id, request_id)` 唯一，哈希绑定本次资料包与新作品名称。回执先占用唯一请求标识，与新作品及全部资料在同一事务提交；任一写入失败全部回滚。同请求同内容返回原作品，同请求异内容返回冲突。作品删除后保留回执，旧请求重试返回作品已删除，不会重新创建作品。
+
+导入为当前用户的新作品，为持久记录及嵌套引用生成新 ID，保留正文、历史修订号、冻结来源与证据位置。生成中的资料转换为终止状态，不恢复任务、账务或批次执行。引用缺失或过期仍按原业务规则限制后续使用，不以当前版本替换历史依据。
+
+新表加入统一模型注册及 SQLite → PostgreSQL 数据迁移清单。读取及编辑导入资料时，空任务关联不触发任务查询；非空任务关联继续严格校验归属及错误。此次迁移不删除作品或改写已保存正文。
+
+## 小说整章多模型批次（Schema 117）
+
+迁移 117 `novel_chapter_batches` 新增同名批次表，并为 `novel_chapter_candidates` 增加 `batch_id`、`batch_index`。既有单候选没有批次 ID，成员索引从零开始且只在所属批次内有效；迁移不改写正文、候选内容或历史版本。
+
+批次记录 `id`、`project_id`、`chapter_id`、`request_id` / `request_hash`、`base_revision`、`candidate_count`、`budget_microcredits`、可空的 `estimated_microcredits` 和 `created_at`。`(project_id, request_id)` 唯一，完整请求哈希约束重试；章节批次、规划批次和单候选分别使用自己的请求命名空间。成员请求标识由服务端独立生成，不由公开批次标识拼接。批次不保存模型密钥、执行配置或提示词，任务继续按既有机制保护凭据。
+
+回执、2–3 份候选、任务与计费订单同事务创建。全批共用一次读取的正文版本、写作要求和引用材料，候选仍记录自身 `operation`、参考学习与故事状态来源；只有整章创作进入批次，局部写作和候选细化沿用原合同。任务完成仅更新对应候选，正式正文和采用历史继续受作者操作及版本校验保护。
+
+批次状态与计数读取时从候选及任务投影，不增加持久状态机。章节 `task_id` 保留一个任务关联，不代表全批运行状态；生成准入、取消待确认和项目删除检查全部成员。核对中心同时统计同章多个活动候选，单个成员完成不会使其他成员消失。失败或取消的候选被舍弃后仍保留其任务结果，不将舍弃误算为生成成功。
+
+新表加入统一模型注册及 SQLite → PostgreSQL 迁移清单。删除作品时，同事务清理其章节批次与候选；存在活动成员时继续拒绝删除。批次提交时的估价仅供追溯，实际扣费和退款由各任务原有账务维护。
+
+## 小说规划多模型批次（Schema 116）
+
+迁移 116 `novel_plan_batches` 新增 `novel_plan_batches` 表，并为 `novel_plan_candidates` 增加 `batch_id`、`batch_index`。单模型候选没有批次 ID，从零开始的成员索引只在所属批次内有意义；迁移不改写已有规划、正文或候选内容。
+
+批次表记录 `id`、`project_id`、`node_id`、`request_id` / `request_hash`、`base_revision`、`candidate_count`、`budget_microcredits`、可空的 `estimated_microcredits` 和 `created_at`。`(project_id, request_id)` 唯一，用完整请求哈希约束重试；生成响应丢失后可读取同一批次及全部成员。模型密钥、执行配置和提示词不复制到批次，凭据仍由通用任务加密保存。
+
+批次与 2–3 份候选、任务及计费订单在同一事务创建，任一模型校验、版本校验、配额或计费准入失败时全部回滚。每份候选保留自身任务、模型、范围及规划和参考学习快照，采用仍走原有版本与依赖保护。全批使用同一已保存规划和资料，不自动采用或继续生成正文。
+
+批次运行状态及活动、完成、失败、取消计数在读取时根据已有候选和任务计算，不建立第二套持久状态机。成员可独立失败或停止，其他结果保留；取消申请与取消完成分开处理。提交时估价仅用于展示预算依据，实际费用由任务账务提供。
+
+新表加入统一模型注册与 SQLite → PostgreSQL 数据迁移清单。删除作品前沿用全部规划候选的活动任务检查，删除时在同一事务清理所属批次与候选；不因增加批次绕过原有删除保护。
+
+## 小说整章正文候选细化（Schema 115）
+
+迁移 115 `novel_chapter_refinement` 为 `novel_chapter_candidates` 增加可空的 JSON 文本列 `refinement`；不新增表，不改写已有候选或正式正文。普通候选不保存细化快照。
+
+快照与新候选、任务和计费订单同事务创建，冻结来源候选 ID、精确版本、基础章节版本、原始全文及其 UTF-8 SHA-256 `contentHash`、原 `operation`、模型展示名、来源创建时间、原参考学习与故事状态来源，以及本轮细化要求。只保存直接来源，不递归复制祖先快照。来源正文保持原样，细化意见去除首尾空白。
+
+`refinement.operation` 与其中资料是历史来源信息；新候选的 `operation`、`reference_sources` 和 `story_sources` 记录本轮明确选择的操作和引用。细化不自动复现来源的完整上下文。后续来源编辑、候选保存、任务完成和采用均不改写快照，正文采用继续复用章节版本及历史记录保护；仅生成细化候选不更新正式正文。
+
+## 小说规划候选细化（Schema 114）
+
+迁移 114 `novel_plan_refinement` 为 `novel_plan_candidates` 增加可空的 JSON 文本列 `refinement`；不新增候选表，不改写已有候选内容。普通生成的候选不保存细化快照。
+
+快照在创建细化任务和新候选的同一事务中冻结来源候选 ID、精确版本、节点基准版本、名称、字段、生成范围、模型展示名、来源创建时间、规划与参考学习引用，以及本轮细化要求。`contentHash` 为来源名称、字段和范围稳定 JSON 的 SHA-256；不递归复制来源自身的细化历史。细化候选从来源内容初始化，仅合并原范围内的生成结果。
+
+后续候选编辑、任务完成和采用均不修改 `refinement`，来源候选继续编辑也不影响既有快照。候选保存仍递增自身 `revision`；细化不更新节点草稿或来源候选，也不绕过原有版本、依赖、幂等和计费保护。
+
+## 小说章节审校（Schema 113）
+
+迁移 113 `novel_chapter_audit` 新增 `novel_audit_reports`，模型注册及 SQLite → PostgreSQL 复制共用清单包含该表；不改写既有正文、候选、规划或故事分析。审校结论与故事事实分开持久化，不新增一套模型配置或修订候选表。
+
+| 字段或对象 | 持久化边界 |
+| --- | --- |
+| 报告身份 | `project_id`、`chapter_id`、唯一 `task_id`、`request_id` / `request_hash`；`(project_id, request_id)` 唯一，重试不重复创建任务或扣费 |
+| 正文来源 | `source_revision`、`source_content_hash`、`source_chapter_number`；正式正文由当前章或对应 `novel_chapter_versions` 读取；候选正文快照见 Schema 120 |
+| 资料快照 | JSON `checks`、直接 `plan_node_ids`、展开依赖后的 `plan_sources`、`story_sources`、`coverage`；全部在创建时冻结 |
+| 输出及处理 | `revision`、`status`、`error`、`model_label`、JSON `issues`；问题正文与证据在完成后固定，作者仅能按报告版本更新处理状态和备注 |
+| 既有候选 `operation.auditRef` | 保存报告 ID 和问题 ID，复用原正文候选及采用流程；不新增候选列或独立修订 API |
+
+正文内容哈希为原始 UTF-8 字节的 SHA-256。`stale`、`staleReasons`、问题数量与任务状态为读取时计算的投影，不落表；检查当前章哈希及章序、确认规划的完整传递依赖、前章故事分析版本及其正文哈希/章序。章节标题或摘要仅作展示，不因其单独变化将报告过期。报告目录将 `issues` 置为 `[]`，`issueCount` 保留实际数量。
+
+审校任务来源为 `novel_audit`，正文版本/哈希/章序及资料快照摘要写入受保护任务元数据。预览返回 `sourcesHash`，生成须回传并匹配当前正文、章序、检查及资料快照，防止预览后来源变化。任务、报告和计费订单同事务创建，提交前在项目锁内重检全部来源；完成时再次校验任务归属与冻结快照，旧正文从章节历史读取，取消或作者已处理的 `ready` 报告不能被迟到结果覆盖。`generating` 结果同步与 `invalid` 重解析不创建新任务，重新审校则保留旧报告并新建记录。
+
+问题处理按 `revision` 和 `ready` 状态做条件更新，作者 `open` / `addressed` / `dismissed` 与备注不会改变证据或自动确认结论。修订提交同时校验报告版本，采用前再次核对来源与问题仍开放，正文仍使用既有候选版本及选区保护。采用后不自动解决审校问题；正文变化使旧报告成为历史依据。项目删除检查活动审校任务，并在同事务清理所属报告；通用任务创建和重试不得绕过审校入口。
+
+## 小说故事状态（Schema 112）
+
+迁移 112 `novel_story_state` 新增 `novel_story_analyses` 与 `novel_story_analysis_versions`，并为 `novel_chapter_candidates` 增加 JSON `story_sources`。模型注册及 SQLite → PostgreSQL 复制清单包含两张新表；迁移不分析或改写既有正文、摘要、规划、参考资料及作者稿件。
+
+| 表或 JSON 对象 | 持久化边界 |
+| --- | --- |
+| `novel_story_analyses` | `project_id`、`chapter_id`、唯一 `task_id`、`request_id` / `request_hash`、`revision` / `reviewed_revision`、`source_revision` / `source_content_hash`、`items`、`status`、`error`、`model_label`；`(project_id, request_id)` 唯一，每次重新分析新建一项 |
+| `novel_story_analysis_versions` | `analysis_id`、作者编辑前的 `revision`、`reviewed_revision` 与 `items`；`(analysis_id, revision)` 唯一，只供查看，不覆盖当前分析或其他重做结果 |
+| 分析 `items` | 稳定条目 ID、分类、标题、内容、事实/推断、AI/作者来源及证据；证据匹配与 UTF-16 位置由服务端按冻结正文计算 |
+| 正文候选/任务 `storySources` | 冻结分析版本、来源章及正文版本/哈希、实际选择的条目，后续修改不追溯覆盖 |
+
+分析来源正文不在新表重复保存。`source_content_hash` 为原始正文 UTF-8 字节的 SHA-256。任务完成、条目编辑和历史对照先检查当前章哈希，相同可直接读取；不同则按冻结 `sourceRevision` 读取 `novel_chapter_versions` 的对应版本并校验哈希，晚到回调不能使用已修改的当前正文为旧结论补证据。读取时按当前正文哈希计算 `stale`，不因仅标题、章纲、摘要或章节顺序变化而失效；来源内容变化后保留旧分析，但不能核对或进入新生成。`stale`、`itemCount`、当前章号/标题及任务状态均为响应投影，不持久化；目录将 `items` 设为 `[]`，保留实际 `itemCount`。
+
+生成复用通用文本任务、计费预留和取消流程，任务与分析同事务创建。完成回写只更新对应分析，项目锁内重新读取任务终态，取消或作者已保存的结果不能被迟到回调覆盖。作者保存按 `revision` 乐观锁写入历史、递增版本并清除核对标记；只有实际新增或改变的条目标为 `author`，核对本身不改变 `ai` 来源或将 `inference` 升格为 `fact`。
+
+正文显式选择最多 20 份已核对、未过期的当前分析，每个来源章最多一份。准入及提交事务依据当前章节顺序禁止未来章，校验来源正文哈希、分析精确版本和条目快照；章节重排不会仅凭历史章号继续引用未来内容。故事分析任务纳入小说任务来源保护、项目删除活动任务检查及所属数据清理，不通过通用重试绕过业务准入。
+
+## 小说跨章参考结构（Schema 111）
+
+迁移 111 `novel_reference_structure` 扩展既有参考表，不新增业务表。模型和 SQLite → PostgreSQL 复制继续使用原有五张参考表。迁移为存量单章条目及其历史补齐已有来源章节 ID，保留正文、分析字段、作者修改及核对版本，不伪造新增结构字段。
+
+| 表或 JSON 对象 | 增量合同 |
+| --- | --- |
+| `novel_reference_runs` | 新增 `stage`，区分 `chapter` 与 `structure`，存量批次设为 `chapter`；`chapter_ids` 表示本批实际覆盖的来源章节，任务计数独立于覆盖章数 |
+| `novel_reference_entries` | 新增 JSON `chapter_ids` 与 `input_refs`；跨章 `kind` 为 `unit`、`volume`、`book`、`characters`，单章的 `chapter_id` / `chapter_number` 继续使用，跨章不冒充一个具体章节 |
+| `novel_reference_entry_versions` | 新增 JSON `chapter_ids` 与 `input_refs`，作者编辑时与原字段和核对状态一起保存；存量历史从原条目补齐单章归属 |
+| 条目 `evidence` | 每个引文增加可选 `chapterId`，跨章依据按所属的不可变来源章节逐字核对，不通过拼接文本制造匹配 |
+| 条目 `coverage` | `full` 表示直接读取完整单章；`derived` 表示读取已核对条目，输入字符数取条目快照 JSON 长度，来源总字数按覆盖章节去重计算 |
+| 规划节点/历史的 `draft`、`confirmed` | 增加 `referenceRefs`，保存本节点选定的参考条目、精确版本、用途及用途说明；不增加表列或保存第二套临时选择 |
+| 候选及任务 `referenceSources` | 增加 `kind`、`chapterIds`、`inputRefs`、`purpose`、服务端 `targetKind`，字段仅保存当前用途实际投影；来源元信息不自动进入创作提示词 |
+
+跨章分析仍使用通用 `novel_reference` 任务，每次一项结构对应一个任务与新条目，预算及幂等沿用既有批次事务。`input_refs` 记录直接依赖的 `{ entryId, revision }`，依赖限制在同一本参考书、同一层级且已核对的当前版本。单元/分卷要求原始章号连续，重叠覆盖拒绝；`book` 覆盖全部已导入章，不将部分导入称为整部原著。`source_hash` 在章级仍表示原文哈希，跨章表示排序后的输入条目快照哈希。
+
+`stale` 为读取时递归计算的字段，不持久化。任一依赖缺失、版本变化、未核对或依赖链过期会使当前结构过期；中间节点未改版也不能切断影响传播。任务完成只保存自身结果；来源在执行期间变化时保留结果，但该结果不能被核对、进入下一层或用于创作。重拆新建条目，作者编辑沿用 CAS 和历史，既有版本不被后台覆盖。
+
+用途 `method`、`style`、`rhythm`、`structure`、`character` 由服务端统一投影字段；生成准备和提交事务用同一投影检查版本，避免把未选择的事实字段带入上下文。结构主来源最多一项且与实际规划/正文层级匹配，其他用途可跨参考书组合。规划只读取当前节点持久选择，正文仅采用本轮明确选择，不继承父级或关联章纲的参考学习配置。来源变化不会自动重写既有候选、正文和规划。
+
+## 小说参考学习库（Schema 110）
+
+迁移 110 `novel_reference_learning` 新增五张参考学习表，并为正文候选和规划候选增加 JSON 字段 `reference_sources`。模型注册及 SQLite → PostgreSQL 复制清单包含所有新增表；迁移不改写既有作者正文、规划或候选内容。
+
+| 表 | 关键字段与边界 |
+| --- | --- |
+| `novel_reference_books` | `project_id`、`request_id`、`request_hash`、`title`、`file_name`、`revision`、`chapter_count`；`(project_id, request_id)` 唯一，导入内容与幂等键绑定 |
+| `novel_reference_chapters` | `project_id`、`book_id`、原始 `number`、`title`、`content`、`content_hash`、`revision`、`word_count`；`(book_id, number)` 唯一；来源章节导入后不可变，筛选范围不重编号 |
+| `novel_reference_runs` | `project_id`、`book_id`、`request_id`、`request_hash`、`chapter_ids`、`kinds`、`task_ids`、`mode`、`budget_microcredits`、`estimated_microcredits`；`(project_id, request_id)` 唯一；状态与完成/失败/取消计数由关联任务和条目计算，不持久化虚假的整体完成标记 |
+| `novel_reference_entries` | 书、章、批次及任务 ID；`chapter_number`、`kind`、`title`、`fields`、`evidence`、`revision`、`reviewed_revision`、`source_revision`、`source_hash`、`coverage`、`status`、`error`、`model_label`；`(task_id, kind)` 唯一，每次重拆新增独立条目 |
+| `novel_reference_entry_versions` | `project_id`、`entry_id`、`revision`、`title`、`fields`、`evidence`、`reviewed_revision`；`(entry_id, revision)` 唯一，保存作者编辑前的条目快照 |
+
+参考书与来源章节同事务导入；分析批次、逐章任务、积分订单和初始条目同事务创建，失败整体回滚。任务来源为 `novel_reference`，执行凭据由通用任务保护，不写入来源、条目或历史。草稿作品首次提交分析时在该事务内进入 `planning`。逐章回写以项目锁及条目 `revision` / `status` 条件更新，迟到回调不能覆盖已保存条目或恢复已取消任务。
+
+作者保存仅允许 `ready` / `invalid` 条目，递增版本并清空 `reviewed_revision`，同时保存旧版本。核对要求当前 `ready` 版本且无 `missing` 引文，将 `reviewed_revision` 设为当前版本；不改变字段或递增内容版本。重拆产生新条目，补做跳过已有 `ready` 的章节类型，重新解析仅处理未回写或 `invalid` 结果，不覆盖已核对/修改条目。
+
+`fields` 按章卡、写法卡、文风分开存储。`evidence` 的引文匹配由保存的来源正文计算，区分逐字匹配、推断及找不到的引文；`coverage` 记录实际来源长度。本阶段逐章使用完整原文，不以截断结果冒充完整分析。批次部分成功与条目格式无效分别保留，恢复只补缺失部分，不清理已有成果。
+
+总预算先与本批全部报价比较，再分配为逐任务授权上限，分配之和等于本批预算；复用通用计费订单的 `charge_limit_set` / `charge_limit_microcredits` 与任务授权金额。未设置预算及非平台计费不声称具有批次积分上限保证。
+
+`reference_sources` 与任务元数据保存同一份不可变引用快照：条目 ID/版本/用途、来源书章身份、原文版本/哈希以及所选字段。引用准入检查已核对版本，后续 Schema 111 扩展用途与依赖校验；提示词只取对应用途字段，不自动读取原文或证据。旧候选保留当次快照，后续作者编辑不会追溯改写旧任务或稿件。项目删除先检查正文、规划和参考分析活动任务，再同事务删除五张参考表的项目数据。
+
+## 小说分阶段规划（Schema 109）
+
+迁移 109 `novel_planning` 为分阶段规划新增独立的节点、候选和版本表。规划不复用正文章节存储，迁移不改写已有正文、章纲、摘要或项目设置。模型注册与 SQLite → PostgreSQL 复制清单均包含这三张表。
+
+| 表 | 关键字段与边界 |
+| --- | --- |
+| `novel_plan_nodes` | 稳定 `id`、`project_id`、`kind`、`revision`、`confirmed_revision`；`draft` 与 `confirmed` 分别保存可编辑草稿和已确认快照，均为 JSON 文本；`upstream_refs`、`confirmed_upstream_refs` 分别保存所用依赖的节点 ID、版本和来源 |
+| `novel_plan_versions` | `project_id`、`node_id`、`revision`、`draft`、`upstream_refs`、`reason`；`(node_id, revision)` 唯一，保存被替换的草稿版本，恢复写入新版本 |
+| `novel_plan_candidates` | `project_id`、`node_id`、`task_id`、`request_id`、`request_hash`、`base_revision`、`revision`、`title`、`fields`、`scope`、`upstream_refs`、`status`、`error`、`model_label`；`task_id` 唯一，`(project_id, request_id)` 唯一，网络重试不重复提交任务或积分预留 |
+
+`draft` 包含标题、字段文本、父节点 ID、引用 ID、可选关联章节 ID、写作策略与指导。节点类型和字段由服务端 schema 校验，父子层级、引用、关联章节必须属于同一作品，引用不得形成循环。人物、地点、组织和关系与其他规划一样使用稳定节点 ID，修改名称不改变引用身份。
+
+保存草稿、采用候选和恢复历史均通过事务和 `revision` 条件更新；确认单独维护 `confirmed` 快照与依赖，不把未确认编辑当作正式依据。草稿作品创建首个规划节点时，在同一事务中将项目状态从 `draft` 更新为 `planning`，其他项目状态保持不变。上游更新后保留旧确认内容，按实际依赖计算影响。读取返回的 `issues` 是计算字段，不作为数据库持久状态；生成默认拒绝未确认或过期引用，作者的草稿许可与精确版本绑定。
+
+规划任务沿用通用任务和计费表，以 `novel_planning` 来源标识并由候选绑定任务归属。完成回调只更新候选；无效输出保留失败说明，不能直接覆盖规划或正文。候选、版本和节点不保存执行凭据。项目删除先检查正文和规划的活动任务，再在事务中清理所属规划数据。
+
+章纲确认与正文保存是不同操作。显式“应用到章节”只将确认章纲整理写入 `novel_chapters.outline`，同时核对章纲与章节版本并保存原章节历史；不改正文、摘要和字数，不调用模型。正文生成引用当前关联章纲时仍校验其确认状态和依赖版本。
+
+## 小说边写边改（Schema 108）
+
+迁移 108 `novel_writing_operations` 扩展既有小说表，不创建重复的任务或稿件存储。
+
+| 表 | 新增字段与边界 |
+| --- | --- |
+| `novel_chapters` | `summary`、`summary_revision`。摘要与正文共同进行版本校验；摘要来源等于当前 `revision` 才可作为有效前文引用。正文改变时保留摘要并使其过期，单改标题或顺序保持原有有效状态 |
+| `novel_chapter_versions` | `summary`、`summary_revision`，随章节保存摘要快照；恢复历史时将有效摘要绑定恢复后的新版本，陈旧摘要继续标为过期 |
+| `novel_chapter_candidates` | `operation`，JSON 文本保存操作类型、应用范围、原文选区、作者要求、上下文引用与输出 Token 上限；不保存模型凭据 |
+
+选区索引采用 UTF-16 代码单元，服务端验证 Unicode 字符边界和原文逐字一致。局部替换、光标插入、末尾追加和摘要候选必须使用未变化的基准版本，不能通过 `acceptStale` 强制写入。全章候选保留作者确认覆盖的行为。采用摘要仅改变摘要字段，正式正文不被摘要替换。
+
+任务 `prompt` 固化实际使用的前文及摘要版本、角色、设定和片段内容。预览与生成使用同一组装方法。积分预算复用计费订单的 `charge_limit_set` / `charge_limit_microcredits` 与任务授权金额，报价超限时不创建任务、不预留积分；实际结算及路由切换继续受现有计费上限约束。个人渠道和未启用积分时不提供平台限费保证。
+
+## 小说正文工作台（Schema 107）
+
+迁移 107 `novel_chapter_workspace` 扩展章节表，并增加候选稿、历史版本两张表。既有正文保持不变，旧章节的 `revision` 初始化为 1；不重跑历史任务、不预建空章。模型注册与 SQLite → PostgreSQL 迁移清单均包含小说项目、章节、候选和版本四张表。
+
+| 表 | 关键字段与边界 |
+| --- | --- |
+| `novel_projects` | 既有项目归属、名称、题材、简介及 `settings_json`；语言、写作技能、模型身份沿用现有设置 |
+| `novel_chapters` | `project_id`、`number`、`title`、`outline`、`content`、`word_count`、`revision`；`outline` 为手写简纲，`revision` 用于原子并发校验 |
+| `novel_chapter_candidates` | `project_id`、`chapter_id`、`task_id`、`request_id`、`request_hash`、`base_revision`、`revision`、`content`、`status`、`model_label`、`adopted_revision`；`task_id` 唯一，`(project_id, request_id)` 唯一，生成请求重试不会新建任务 |
+| `novel_chapter_versions` | `project_id`、`chapter_id`、`revision`、`number`、`title`、`outline`、`content`、`word_count`、`reason`、`created_at`；`(chapter_id, revision)` 唯一，保存被替换的正文快照 |
+
+正文保存、采用候选和恢复历史均在事务内执行条件更新和快照写入；并发客户端只有一个能使用同一旧版本成功写入。恢复生成新的版本号，不倒退当前版本；同一候选重复采用不重复写入。生成过程中，候选内容与正式正文分别保存，任务完成不直接覆盖作者修改，也不自动继续排下一章。
+
+候选中不保存 API Key、上游地址、请求头或完整执行配置，通用任务继续承担凭据加密、积分预留、执行与取消。查询候选时结合关联任务状态显示失败或取消，监听中断不修改服务端任务状态。项目删除时在同一事务清理其章节、候选和历史记录，仍须先检查活跃任务与项目归属。
+
 ## 用户自建灵感（Schema 101）
 
 版本 101 `user_inspirations` 新增 `user_inspirations` 表，独立于外部同步的 `inspiration_feed_entries`。迁移只建表，不改写原有业务数据；模型清单及 SQLite → PostgreSQL 复制清单均登记此表。
@@ -445,7 +646,7 @@ Schema 45 新增 `upload_reservations`：`id`、`user_id`、`size`、`day`、`ex
 
 `auth_sessions.reauthenticated_at` 记录当前会话的 Linux.do 重新核验时间，有效 5 分钟；`o_auth_states.reauth_user_id/reauth_session_id` 绑定发起重新核验的账号及会话。重新核验只允许原绑定的第三方身份，不创建账号或新登录会话。`auth_verifications.session_id/credential_hash` 将 `profile_email` 用途的验证码绑定到当前用户、当前会话和密码状态。密码、邮箱修改及旧会话撤销在同一事务提交；登录会话签发同时检查账号凭据，阻止并发旧密码登录在撤销之后再创建会话。升级执行 `migrate-schema up` / `verify`，禁止手工修改既有迁移记录。
 
-当前结构版本为 103。版本 103 新增商品视频连续生成记录；版本 102 新增工作台工具与预设的技能来源绑定及电商技能个人安装关系；版本 101 新增用户自建灵感表；版本 100 新增 MCP 市场模板、个人与平台连接及外部工具执行回执三张表；版本 99 新增匿名网站访问事件表。迁移详情见本页对应节。
+当前结构版本为 120。版本 120 新增受控自动写作流程；版本 119 增加小说 Agent 绑定；版本 118 增加小说项目导入；版本 116、117 增加规划与章节批量候选；版本 114、115 增加规划与正文候选细化；版本 107–113 依次增加小说正文工作台、边写边改、分阶段规划、参考学习库、跨章参考结构、本书故事状态与章节审校；版本 106 补充小说创作技能分类，版本 105 新增小说项目与章节表。版本 103 新增商品视频连续生成记录；版本 102 新增工作台工具与预设的技能来源绑定及电商技能个人安装关系；版本 101 新增用户自建灵感表；版本 100 新增 MCP 市场模板、个人与平台连接及外部工具执行回执三张表；版本 99 新增匿名网站访问事件表。迁移详情见本页对应节。
 
 版本 103 的迁移 `ecommerce_video_runs` 新增同名表，保存商品视频的依赖执行链。字段包括 `id/user_id/project_id`、用户范围唯一的 `idempotency_key`、`request_hash`、`status/stage/current_segment/segment_count/target_seconds`、`request_json/plan_json`、`planner_task_id/current_task_id/render_task_id`、`error/version/lease_owner/lease_expires_at` 和创建更新时间。请求与方案 JSON 保存输入快照、合法分段时长、独立提示词及片段/尾帧资源引用，不保存模型密钥。`version` 与租约用于并发抢占和恢复；模型子任务与流程回执在同一事务绑定，继续使用既有任务队列、计费与结果保存，不新增视频子任务表。
 
@@ -756,7 +957,11 @@ Schema 32 为 `channel_models` 新增 `tags`（TEXT、NOT NULL、默认 `'[]'`�
 
 迁移 46 新增 skill_curation_settings、skill_curation_categories、skill_curation_assignments；默认关闭，不导入技能内容。表结构与事务规则见 [平台技能策展](./skill-curation)。
 
-迁移 47 依赖 46，新增 skill_curation_roots 与 skill_curation_root_assignments；保留原五个根 ID，根停用时使用派生默认桶，根表为空回落固定五类。
+迁移 47 依赖 46，新增 skill_curation_roots 与 skill_curation_root_assignments；保留原五个根 ID，根停用时使用派生默认桶。
+
+迁移 106 `novel_skill_category` 在现有根目录中幂等补充 `novel / 小说创作`，不新增表或列，不恢复其他被删除的分类。已有规范 ID 保留原配置；同名自定义根在保留显示配置的同时规范 ID，并更新 `skill_curation_categories.root_tag` 和 `skill_curation_root_assignments.root_id` 引用。目录变化递增策展 revision。当前根表为空时回落包含小说创作的六类。
+
+小说输出语言和写作技能引用保存在已有 `novel_projects.settings_json` 中，分别为 `language` 和 `writingSkill`；模型执行凭据不进入该字段，仍由通用任务输入的加密机制保存。
 
 ### 参考素材发送策略
 

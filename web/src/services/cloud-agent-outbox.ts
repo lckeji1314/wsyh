@@ -14,6 +14,8 @@ function outboxStorageKey(conversationId: string) {
 /** 读出某个对话的排队消息；没有记录返回 null。记录损坏时抛错，由调用方提示，不当成空队列静默吞掉。 */
 export async function loadCloudAgentOutbox(conversationId: string, scope = getActiveUserScope()): Promise<AgentOutbox | null> {
     if (!conversationId) return null;
+    // 切换作品后立即返回时，先等原会话的排队快照写入完成。
+    await outboxWrites.get(`${scope}\u0000${conversationId}`);
     const value = await localForageStorageForScope(scope).getItem(outboxStorageKey(conversationId));
     if (value === null || value === undefined) return null;
     let parsed: unknown;

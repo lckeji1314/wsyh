@@ -654,6 +654,7 @@ export const zhCN = {
     },
     skills: {
         category: {
+            novel: "小说创作",
             drama: "短剧影视",
             ecommerce: "电商营销",
             creative: "创意设计",

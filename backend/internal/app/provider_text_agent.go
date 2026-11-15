@@ -101,11 +101,11 @@ func runAgentToolTask(ctx context.Context, input canvasGenerationInput) (map[str
 
 func postAgentRequest(ctx context.Context, input canvasGenerationInput, path string, body map[string]interface{}, protocol string) (map[string]interface{}, error) {
 	if input.StreamText {
-		return postStreamingAgent(ctx, input.Config, path, body, protocol, input.OnTextDelta, input.OnReasoningDelta)
+		return postStreamingAgent(ctx, input.Config, path, body, protocol, false, input.OnTextDelta, input.OnReasoningDelta)
 	}
 	delete(body, "stream")
 	var payload map[string]interface{}
-	if err := postJSON(ctx, input.Config, path, body, &payload); err != nil {
+	if err := postJSON(withTextResponseValidation(ctx, protocol, nil, false), input.Config, path, body, &payload); err != nil {
 		return nil, err
 	}
 	return parseAgentToolPayload(payload, protocol)
@@ -187,7 +187,7 @@ func runDeclarativeAgentTask(ctx context.Context, input canvasGenerationInput, a
 					return nil, err
 				}
 			}
-			data, mime, parser, err := executeTextWireStream(ctx, input.Config, spec, body, wire, func() *streamingAgentParser {
+			data, mime, parser, err := executeTextWireStream(ctx, input.Config, spec, body, wire, false, func() *streamingAgentParser {
 				parser := newStreamingAgentParser(wire, input.OnTextDelta)
 				parser.emitReasoning = input.OnReasoningDelta
 				return parser
@@ -205,6 +205,7 @@ func runDeclarativeAgentTask(ctx context.Context, input canvasGenerationInput, a
 			}
 			return parseAgentToolPayload(payload, wire)
 		}
+		ctx = withTextResponseValidation(ctx, wire, nil, false)
 	}
 	if thinkingWire := textThinkingWire(ctx, input.Config.InterfaceType, true); thinkingWire != "" {
 		// Gemini generateContent 等插件自定义线格式：请求体由插件映射，宿主只补思考参数。
@@ -447,8 +448,14 @@ func parseAgentToolPayload(payload map[string]interface{}, protocol string) (map
 			calls = append(calls, call)
 		}
 		result["toolCalls"] = calls
-		markAgentReasoningWire(result, protocol)
-		return result, nil
+		reason := ""
+		if stringField(payload, "status") == "incomplete" {
+			reason = "incomplete"
+			if details, _ := payload["incomplete_details"].(map[string]interface{}); stringField(details, "reason") == "max_output_tokens" {
+				reason = "max_output_tokens"
+			}
+		}
+		return completeAgentTextResult(result, protocol, reason)
 	}
 	if protocol == "claude-api" {
 		content := interfaceSlice(payload["content"])
@@ -476,11 +483,7 @@ func parseAgentToolPayload(payload map[string]interface{}, protocol string) (map
 		if len(blocks) > 0 {
 			result["reasoningBlocks"] = blocks
 		}
-		markAgentReasoningWire(result, protocol)
-		if result["text"] == "" && len(calls) == 0 {
-			return nil, errors.New("Claude Agent 接口没有返回内容")
-		}
-		return result, nil
+		return completeAgentTextResult(result, protocol, stringField(payload, "stop_reason"))
 	}
 	choices := interfaceSlice(payload["choices"])
 	if len(choices) == 0 {
@@ -499,6 +502,18 @@ func parseAgentToolPayload(payload map[string]interface{}, protocol string) (map
 		calls = append(calls, map[string]interface{}{"id": stringField(item, "id"), "type": "function", "function": map[string]interface{}{"name": stringField(function, "name"), "arguments": stringField(function, "arguments")}})
 	}
 	result["toolCalls"] = calls
-	markAgentReasoningWire(result, protocol)
+	return completeAgentTextResult(result, protocol, stringField(choice, "finish_reason"))
+}
+
+func completeAgentTextResult(result map[string]interface{}, wire, finishReason string) (map[string]interface{}, error) {
+	noOutput := strings.TrimSpace(stringField(result, "text")) == "" && len(interfaceSlice(result["toolCalls"])) == 0
+	hasReasoning := stringField(result, "reasoning") != "" || len(interfaceSlice(result["reasoningBlocks"])) > 0
+	if err := textCompletionError(finishReason, noOutput && hasReasoning); err != nil {
+		return nil, err
+	}
+	if noOutput {
+		return nil, textEmptyOutputError(hasReasoning)
+	}
+	markAgentReasoningWire(result, wire)
 	return result, nil
 }

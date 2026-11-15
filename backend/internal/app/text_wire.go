@@ -66,14 +66,14 @@ func StreamUsageOptionRejectedResponse(statusCode int, body []byte) bool {
 
 // executeTextWireStream 执行宿主已知线格式的声明式流式请求。Chat Completions 上游明确拒收
 // stream_options 时去掉该字段重试一次；body 必须就是 spec.Body 指向的同一个对象。
-func executeTextWireStream(ctx context.Context, config providerConfig, spec protocol.RequestSpec, body map[string]any, wire string, newParser func() *streamingAgentParser) ([]byte, string, *streamingAgentParser, error) {
+func executeTextWireStream(ctx context.Context, config providerConfig, spec protocol.RequestSpec, body map[string]any, wire string, requireText bool, newParser func() *streamingAgentParser) ([]byte, string, *streamingAgentParser, error) {
 	parser := newParser()
-	data, mimeType, err := executeProtocolBinaryRequestWithConsumer(ctx, config, spec, parser.consume)
+	data, mimeType, err := executeProtocolBinaryRequestWithConsumer(withTextResponseValidation(ctx, wire, parser, requireText), config, spec, parser.consume)
 	if err == nil || wire != protocol.TextWireChatCompletion || !streamUsageOptionRejected(err) {
 		return data, mimeType, parser, err
 	}
 	delete(body, "stream_options")
 	parser = newParser()
-	data, mimeType, err = executeProtocolBinaryRequestWithConsumer(ctx, config, spec, parser.consume)
+	data, mimeType, err = executeProtocolBinaryRequestWithConsumer(withTextResponseValidation(ctx, wire, parser, requireText), config, spec, parser.consume)
 	return data, mimeType, parser, err
 }

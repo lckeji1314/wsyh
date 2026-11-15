@@ -1,6 +1,7 @@
 import { localForageStorageForScope } from "@/lib/localforage-storage";
 import { markdownPlainText } from "@/lib/markdown-plain-text";
 import { getActiveUserScope } from "@/lib/user-scope";
+import { isNovelAgentRunContext } from "@/lib/novel-agent-context";
 import type { AgentPermissionMode, AgentRun } from "@/services/api/agent";
 
 export type CloudAgentMessagePresentation = {
@@ -39,6 +40,8 @@ export type CloudAgentConversation = {
     draft?: string;
     localNewCanvasId?: string;
     localSelectedCanvasId?: string;
+    localNewNovelProjectId?: string;
+    localSelectedNovelProjectId?: string;
     title: string;
     messages: CloudAgentConversationMessage[];
     run: AgentRun | null;
@@ -67,6 +70,7 @@ const CLOUD_AGENT_CONVERSATIONS_KEY = "cloud-agent-conversations-v2";
 
 // 平台只有一个 Agent：对话按账号保存，不再按画布分桶。每轮绑定哪个画布由发送时所在页面决定。
 export async function loadCloudAgentConversations(scope = getActiveUserScope()): Promise<CloudAgentConversationDocument> {
+    await documentWrites.get(scope);
     const value = await localForageStorageForScope(scope).getItem(storageKey());
     if (!value) return emptyDocument();
 
@@ -112,6 +116,10 @@ export async function loadCloudAgentPendingSubmission(conversationId: string, sc
         const parsed = JSON.parse(value) as Partial<CloudAgentPendingSubmission> | null;
         if (!parsed || typeof parsed.fingerprint !== "string" || typeof parsed.key !== "string" || parsed.key.length < 8) throw new Error("invalid identity");
         if (parsed.request !== undefined && (!parsed.request || parsed.request.idempotencyKey !== parsed.key || typeof parsed.request.canvasId !== "string" || typeof parsed.request.prompt !== "string")) throw new Error("invalid request");
+        if (parsed.request?.novelProjectId !== undefined && (typeof parsed.request.novelProjectId !== "string" || parsed.request.canvasId)) throw new Error("invalid novel scope");
+        if (parsed.request?.novelChapterId !== undefined && (typeof parsed.request.novelChapterId !== "string" || !parsed.request.novelProjectId)) throw new Error("invalid novel chapter");
+        if (parsed.request?.novelContext !== undefined && (!parsed.request.novelProjectId || !isNovelAgentRunContext(parsed.request.novelContext) || parsed.request.novelContext.chapterId !== parsed.request.novelChapterId))
+            throw new Error("invalid novel context");
         if (parsed.parentRunId !== undefined && typeof parsed.parentRunId !== "string") throw new Error("invalid parent");
         if (parsed.messageId !== undefined && typeof parsed.messageId !== "string") throw new Error("invalid message");
         return {

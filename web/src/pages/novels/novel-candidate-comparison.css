@@ -1,0 +1,138 @@
+.novel-comparison {
+    container-type: inline-size;
+    container-name: novel-comparison;
+    min-width: 0;
+    color: var(--foreground);
+    font-size: var(--fs-body);
+}
+
+.novel-comparison-toolbar,
+.novel-comparison-field-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+}
+
+.novel-comparison-toolbar {
+    margin-bottom: var(--space-3);
+}
+
+.novel-comparison-toolbar h2,
+.novel-comparison-field-heading h3 {
+    font-size: var(--fs-body);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.novel-comparison-toolbar h2:focus-visible {
+    outline: var(--focus-ring-width) solid var(--ring);
+    outline-offset: 2px;
+}
+
+.novel-comparison-summary,
+.novel-comparison-meta,
+.novel-comparison-notice,
+.novel-comparison-field-heading > span,
+.novel-comparison-text[data-empty="true"] {
+    color: var(--muted-foreground);
+    line-height: 1.6;
+}
+
+.novel-comparison-summary {
+    margin-block: var(--space-3);
+}
+
+.novel-comparison-switch {
+    display: none;
+    margin-bottom: var(--space-4);
+}
+
+.novel-comparison-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.novel-comparison-cell {
+    min-width: 0;
+    padding-block: var(--space-4);
+    padding-inline-end: var(--space-4);
+    overflow-wrap: anywhere;
+}
+
+.novel-comparison-cell[data-side="right"] {
+    border-inline-start: 1px solid var(--workspace-border);
+    padding-inline-start: var(--space-4);
+    padding-inline-end: 0;
+}
+
+.novel-comparison-head {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-3);
+}
+
+.novel-comparison-head > label {
+    font-weight: 500;
+}
+
+.novel-comparison-head > .ant-select {
+    width: 100%;
+    min-width: 0;
+}
+
+.novel-comparison-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-3);
+    font-variant-numeric: tabular-nums;
+}
+
+.novel-comparison-sources,
+.novel-comparison-notice {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    max-width: 100%;
+    min-width: 0;
+}
+
+.novel-comparison-unsaved {
+    font-weight: 500;
+}
+
+.novel-comparison-field-row {
+    border-top: 1px solid var(--workspace-border);
+}
+
+.novel-comparison-field-heading {
+    align-items: baseline;
+    margin-bottom: var(--space-3);
+}
+
+.novel-comparison-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.8;
+    max-width: 75ch;
+}
+
+@container novel-comparison (max-width: 700px) {
+    .novel-comparison-switch {
+        display: block;
+    }
+    .novel-comparison-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .novel-comparison-cell,
+    .novel-comparison-cell[data-side="right"] {
+        padding-inline: 0;
+        border-inline-start: 0;
+    }
+    .novel-comparison[data-side="left"] .novel-comparison-cell[data-side="right"],
+    .novel-comparison[data-side="right"] .novel-comparison-cell[data-side="left"] {
+        display: none;
+    }
+}

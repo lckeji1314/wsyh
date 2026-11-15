@@ -151,6 +151,55 @@
     padding: 0;
 }
 
+.drama-novel-picker {
+    display: grid;
+    gap: var(--space-4);
+    padding-block: var(--space-2);
+}
+.drama-novel-picker-description,
+.drama-novel-picker-meta {
+    color: var(--text-secondary);
+    font-size: var(--fs-ui);
+    line-height: var(--lh-body);
+}
+.drama-novel-picker-options {
+    display: grid;
+    gap: var(--space-1);
+    max-height: min(440px, 50dvh);
+    overflow-y: auto;
+    padding: var(--space-1);
+}
+.drama-novel-picker-option.ant-radio-wrapper {
+    display: flex;
+    align-items: center;
+    min-height: 64px;
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-lg);
+}
+.drama-novel-picker-option:not(.ant-radio-wrapper-disabled):hover {
+    background: var(--surface-hover);
+}
+.drama-novel-picker-option.is-selected {
+    background: var(--control-selected-bg);
+    color: var(--control-selected-fg);
+}
+.drama-novel-picker-option > span:last-child {
+    min-width: 0;
+}
+.drama-novel-picker-name,
+.drama-novel-picker-meta {
+    display: block;
+    overflow-wrap: anywhere;
+}
+.drama-novel-picker-name {
+    font-weight: 600;
+}
+.drama-novel-picker-error {
+    color: var(--status-error);
+    line-height: var(--lh-body);
+}
+
 .drama-drop {
     position: relative;
     flex: 1;

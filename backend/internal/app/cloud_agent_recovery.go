@@ -174,6 +174,11 @@ func (s *Service) cloudAgentMediaContinuesAfterStop(run *model.CloudAgentExecuti
 	if run == nil || task == nil || run.Status != "cancelled" {
 		return false
 	}
+	// Text candidates use the same durable child-task slot, but stop requests
+	// must cancel them instead of applying the media continue-after-stop policy.
+	if task.Operation == "text" && task.AgentRunID != "" {
+		return false
+	}
 	if task.Status != model.TaskStatusQueued && task.Status != model.TaskStatusRunning {
 		return false
 	}

@@ -655,6 +655,7 @@ export const koKR: DeepStringRecord<typeof zhCN> = {
     },
     skills: {
         category: {
+            novel: "소설 창작",
             drama: "숏드라마·영상",
             ecommerce: "이커머스 마케팅",
             creative: "크리에이티브 디자인",

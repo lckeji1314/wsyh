@@ -1,8 +1,10 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +19,159 @@ func finishConversationTestRun(t *testing.T, db *gorm.DB, runID string) {
 	}
 	if err := db.Model(&model.CloudAgentExecution{}).Where("id = ?", runID).Update("status", "completed").Error; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCloudAgentNovelConversationScopeAndRecovery(t *testing.T) {
+	s, db, _, _ := creationTestService(t)
+	for _, item := range []any{
+		&model.SystemSetting{Key: "feature_availability", ValueJSON: `{"novelEnabled":true}`},
+		&model.NovelProject{ID: "novel-a", UserID: "user", Name: "小说甲", SettingsJSON: `{"language":"zh-CN"}`},
+		&model.NovelProject{ID: "novel-b", UserID: "user", Name: "小说乙", SettingsJSON: `{"language":"en-US"}`},
+		&model.NovelChapter{ID: "chapter-a", ProjectID: "novel-a", Number: 1, Content: "只应按需读取的正文"},
+		&model.NovelChapter{ID: "chapter-a2", ProjectID: "novel-a", Number: 2},
+		&model.NovelChapter{ID: "chapter-b", ProjectID: "novel-b", Number: 1},
+	} {
+		if err := db.Create(item).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := agentTestRequest()
+	req.CanvasID, req.NovelProjectID, req.NovelChapterID = "", "novel-a", "chapter-a"
+	req.ContextScope = []string{"novel"}
+	if _, err := s.CreateCloudAgentRun("other", req, ""); err == nil {
+		t.Fatal("foreign novel was admitted")
+	}
+	invalid := req
+	invalid.NovelChapterID = "chapter-b"
+	if _, err := s.CreateCloudAgentRun("user", invalid, ""); err == nil {
+		t.Fatal("chapter from another novel was admitted")
+	}
+	root, err := s.CreateCloudAgentRun("user", req, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if root.CanvasID != "" || root.NovelProjectID != req.NovelProjectID || root.NovelChapterID != req.NovelChapterID {
+		t.Fatalf("run lost its novel scope: %+v", root)
+	}
+	execution, err := s.repo.CloudAgent("user", root.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := cloudAgentDecode(execution)
+	if err != nil || state.Request.NovelChapterID != req.NovelChapterID || state.Memory.Mode != model.AgentMemoryDocumentModeOff || state.Memory.Text != "" || state.Memory.WorkText != "" {
+		t.Fatalf("checkpoint lost novel scope or imported global memory: %+v %v", state.Request, err)
+	}
+	encoded, err := json.Marshal(state.Canonical.Messages)
+	if err != nil || !strings.Contains(string(encoded), "novel_binding") || strings.Contains(string(encoded), "只应按需读取的正文") {
+		t.Fatalf("binding should contain a locator without preloading chapters: %s %v", encoded, err)
+	}
+	var task model.Task
+	if err := db.First(&task, "id = ?", root.ID).Error; err != nil || task.ProjectID != "" {
+		t.Fatalf("novel run must not reserve a canvas lock: %q %v", task.ProjectID, err)
+	}
+	replayed, err := s.CreateCloudAgentRun("user", req, "")
+	if err != nil || replayed.ID != root.ID {
+		t.Fatalf("novel retry was not idempotent: %+v %v", replayed, err)
+	}
+	changed := req
+	changed.NovelChapterID = "chapter-a2"
+	if _, err := s.CreateCloudAgentRun("user", changed, ""); err == nil {
+		t.Fatal("idempotency key admitted a different novel chapter")
+	}
+	latest := root
+	for index, next := range []CloudAgentRequest{changed, func() CloudAgentRequest { r := changed; r.ContextScope = nil; return r }(), changed} {
+		finishConversationTestRun(t, db, latest.ID)
+		if err := db.Model(&model.Task{}).Where("id = ?", latest.ID).Update("result_json", `{"text":"旧上下文专属正文"}`).Error; err != nil {
+			t.Fatal(err)
+		}
+		execution, err = s.repo.CloudAgent("user", latest.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state, err = cloudAgentDecode(execution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state.Plan = []cloudAgentPlanItem{{ID: "old-plan", Title: "上一范围的计划", Status: "pending"}}
+		if err := cloudAgentSave(execution, &state); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Model(&model.CloudAgentExecution{}).Where("id = ?", latest.ID).Update("state_json", execution.StateJSON).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := s.repo.SaveCloudAgentPiSession(&model.CloudAgentPiSession{RunID: latest.ID, UserID: "user", SessionJSONL: inheritableSessionJSONL, UpdatedAt: time.Now()}, 0); err != nil {
+			t.Fatal(err)
+		}
+		next.IdempotencyKey = fmt.Sprintf("novel-scope-next-%d", index)
+		latest, err = s.CreateCloudAgentRun("user", next, latest.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var child model.Task
+		if err := db.First(&child, "id = ?", latest.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		var input struct {
+			PiSessionJSONL string                `json:"piSessionJSONL"`
+			Agent          cloudAgentState       `json:"cloudAgent"`
+			TextHistory    []providerTextMessage `json:"textHistory"`
+		}
+		if err := json.Unmarshal([]byte(child.InputJSON), &input); err != nil {
+			t.Fatal(err)
+		}
+		if input.PiSessionJSONL != "" || len(input.Agent.Plan) != 0 {
+			t.Fatal("changed chapter/context/workspace inherited the old runtime plan or session")
+		}
+		if len(next.ContextScope) == 0 && strings.Contains(child.InputJSON, "旧上下文专属正文") {
+			t.Fatal("disabling novel context retained retrieved facts in model input")
+		}
+		notice := false
+		for _, message := range input.TextHistory {
+			notice = notice || strings.Contains(message.Content, `"kind":"scope_change"`)
+		}
+		if !notice {
+			t.Fatal("scope change notice missing from continuation")
+		}
+	}
+	page, err := s.CloudAgentConversations("user", "", "novel-a", "", 100)
+	if err != nil || len(page.Items) != 1 || page.Items[0].LatestRunID != latest.ID || page.Items[0].NovelProjectID != "novel-a" || page.Items[0].NovelChapterID != "chapter-a2" {
+		t.Fatalf("novel directory did not return the latest turn: %+v %v", page, err)
+	}
+	empty, err := s.CloudAgentConversations("user", "", "novel-b", "", 100)
+	if err != nil || len(empty.Items) != 0 {
+		t.Fatalf("another novel received this conversation: %+v %v", empty, err)
+	}
+	finishConversationTestRun(t, db, latest.ID)
+	other := req
+	other.NovelProjectID, other.NovelChapterID, other.IdempotencyKey = "novel-b", "chapter-b", "cross-novel-continuation"
+	if _, err := s.CreateCloudAgentRun("user", other, latest.ID); err == nil {
+		t.Fatal("conversation crossed novels and inherited another work's history")
+	}
+	if _, err := s.CloudAgentConversations("other", "", "novel-a", "", 100); err == nil {
+		t.Fatal("foreign novel history was exposed")
+	}
+	if _, err := s.CloudAgentConversations("user", "canvas", "novel-a", "", 100); err == nil {
+		t.Fatal("mixed history scope was accepted")
+	}
+	execution, err = s.repo.CloudAgent("user", latest.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execution.NovelProjectID = "novel-b"
+	if _, err := cloudAgentDecode(execution); err == nil {
+		t.Fatal("checkpoint accepted a different persisted novel identity")
+	}
+	finishConversationTestRun(t, db, latest.ID)
+	if err := db.Model(&model.Task{}).Where("id = ?", latest.ID).Update("input_json", "{}").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.CloudAgentExecution{}).Where("id = ?", latest.ID).Update("state_json", "{broken").Error; err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := s.CloudAgentRun("user", latest.ID)
+	if err != nil || recovered.NovelProjectID != "novel-a" || recovered.NovelChapterID != "chapter-a2" || recovered.Approval != nil || recovered.PermissionMode != "" {
+		t.Fatalf("damaged terminal record lost control identity or invented authority: %+v %v", recovered, err)
 	}
 }
 
@@ -37,7 +192,7 @@ func TestCloudAgentConversationHistoryRestoresTurnsAndOwnership(t *testing.T) {
 		t.Fatalf("run lost restore identity: %+v", child)
 	}
 	for _, canvasID := range []string{"agent-canvas", "other-canvas"} {
-		page, err := s.CloudAgentConversations("user", canvasID, "", 100)
+		page, err := s.CloudAgentConversations("user", canvasID, "", "", 100)
 		if err != nil || len(page.Items) != 1 {
 			t.Fatalf("directory for %s: %+v %v", canvasID, page, err)
 		}
@@ -63,7 +218,7 @@ func TestCloudAgentConversationHistoryRestoresTurnsAndOwnership(t *testing.T) {
 		t.Fatalf("conversation summary used a stale turn: %+v %v", latest, err)
 	}
 	for _, query := range []func() error{
-		func() error { _, err := s.CloudAgentConversations("other", "agent-canvas", "", 100); return err },
+		func() error { _, err := s.CloudAgentConversations("other", "agent-canvas", "", "", 100); return err },
 		func() error { _, err := s.CloudAgentConversationRuns("other", root.ID, "", 100); return err },
 		func() error { _, err := s.CloudAgentConversationRuns("user", "missing-run", "", 100); return err },
 		func() error { _, err := s.CloudAgentConversationSummaryByID("other", root.ID); return err },
@@ -98,7 +253,7 @@ func TestCloudAgentConversationDirectoryKeysetAndValidation(t *testing.T) {
 	seen := map[string]bool{}
 	cursor := ""
 	for range 3 {
-		page, err := s.CloudAgentConversations("user", "agent-canvas", cursor, 1)
+		page, err := s.CloudAgentConversations("user", "agent-canvas", "", cursor, 1)
 		if err != nil || len(page.Items) != 1 || seen[page.Items[0].ID] {
 			t.Fatalf("directory page duplicated or skipped rows: %+v %v", page, err)
 		}
@@ -114,7 +269,7 @@ func TestCloudAgentConversationDirectoryKeysetAndValidation(t *testing.T) {
 	}{
 		{"", "", 100}, {"agent-canvas", "not-a-cursor", 100}, {"agent-canvas", "", 0}, {"agent-canvas", "", 101},
 	} {
-		if _, err := s.CloudAgentConversations("user", args.canvas, args.cursor, args.limit); err == nil {
+		if _, err := s.CloudAgentConversations("user", args.canvas, "", args.cursor, args.limit); err == nil {
 			t.Fatalf("invalid directory input accepted: %+v", args)
 		}
 	}

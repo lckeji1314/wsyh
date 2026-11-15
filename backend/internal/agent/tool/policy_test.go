@@ -2,6 +2,7 @@ package tool
 
 import (
 	"reflect"
+	"slices"
 	"sort"
 	"testing"
 )
@@ -38,9 +39,9 @@ func TestRegistryMatchesLegacyClassification(t *testing.T) {
 		want []string
 		pred func(Policy) bool
 	}{
-		{"write", append(append([]string{}, legacyWrite...), MCPCallTool), Policy.Write},
+		{"write", append(append([]string{}, legacyWrite...), MCPCallTool, GenerateNovelChapterCandidate, GenerateNovelPlanCandidate, ReviseNovelChapterCandidate, AuditNovelChapter, ExtractNovelStoryState), Policy.Write},
 		{"cacheable", legacyCacheable, func(p Policy) bool { return p.Cacheable }},
-		{"readOnly", append(append([]string{}, legacyReadOnly...), MemorySearch, MCPListTools), Policy.ReadOnly},
+		{"readOnly", append(append([]string{}, legacyReadOnly...), MemorySearch, MCPListTools, GetNovelOverview, ReadNovelChapter, ReadNovelPlanning, SearchNovelReferences, GetNovelReview), Policy.ReadOnly},
 		{"canvasRevision", legacyCanvasRev, func(p Policy) bool { return p.CacheScope == CacheCanvasRevision }},
 		{"offsetDefaults", legacyOffsetNorm, func(p Policy) bool { return len(p.OffsetDefaults) > 0 }},
 		{"media", legacyMedia, Policy.Media},
@@ -58,5 +59,55 @@ func TestCacheableToolsAreReadOnly(t *testing.T) {
 		if p.Cacheable && !p.ReadOnly() {
 			t.Errorf("%s 可缓存但不是只读工具", name)
 		}
+	}
+}
+
+func TestNovelScopeOnlyAllowsSelectedReadCapabilities(t *testing.T) {
+	scope := Scope{NovelSession: true, Novel: true, Skills: true, ReadOnly: true, IncludeProfile: true, Canvas: true, Memory: true, Drama: true, Vision: true}
+	want := []string{AgentProfileRead, AskUser, PlanUpdate, SkillReadFile, SkillSearch, GetNovelOverview, ReadNovelChapter, ReadNovelPlanning, SearchNovelReferences, GetNovelReview}
+	for _, name := range Names() {
+		policy := Of(name)
+		if got := policy.Allowed(scope); got != slices.Contains(want, name) {
+			t.Errorf("novel tool %s allowed=%v", name, got)
+		}
+		if policy.RequiresNovel {
+			if policy.ReadOnly() && (policy.Write() || policy.Media() || policy.Cacheable || !policy.OutsideTransaction) {
+				t.Errorf("novel tool %s must read fresh persisted data without writes", name)
+			}
+			closed := scope
+			closed.Novel = false
+			if policy.Allowed(closed) || policy.Allowed(Scope{Canvas: true}) {
+				t.Errorf("novel tool %s leaked outside novel context", name)
+			}
+		}
+	}
+	closed := scope
+	closed.Skills = false
+	if Of(SkillReadFile).Allowed(closed) || Of(SkillSearch).Allowed(closed) {
+		t.Fatal("novel without selected skills must hide skill tools")
+	}
+}
+
+func TestNovelGenerationRequiresNovelScopeAndApproval(t *testing.T) {
+	for _, name := range []string{GenerateNovelChapterCandidate, GenerateNovelPlanCandidate, ReviseNovelChapterCandidate, AuditNovelChapter, ExtractNovelStoryState} {
+		t.Run(name, func(t *testing.T) {
+			policy := Of(name)
+			if policy.Kind != KindGeneration || !policy.Write() || policy.Media() || policy.ReadOnly() || policy.OutsideTransaction || policy.Cacheable {
+				t.Fatal("novel generation must use its transactional approval pipeline")
+			}
+			for _, mode := range []string{"read_only", "request_approval", "auto"} {
+				if !policy.ApprovalRequired(mode) {
+					t.Fatalf("novel generation bypasses approval in %s", mode)
+				}
+			}
+			for _, scope := range []Scope{{}, {Canvas: true}, {NovelSession: true}, {NovelSession: true, Novel: true, ReadOnly: true}} {
+				if policy.Allowed(scope) {
+					t.Fatalf("novel generation leaked into scope %+v", scope)
+				}
+			}
+			if !policy.Allowed(Scope{NovelSession: true, Novel: true}) {
+				t.Fatal("approved novel scope cannot prepare a generation")
+			}
+		})
 	}
 }

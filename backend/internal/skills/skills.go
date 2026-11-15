@@ -26,6 +26,7 @@ var ErrNotBuiltinSkill = errors.New("target is not a builtin skill")
 
 var skillCategoryLabels = map[string]string{
 	"drama":     "短剧影视",
+	"novel":     "小说创作",
 	"ecommerce": "电商营销",
 	"creative":  "创意设计",
 	"social":    "社媒内容",
@@ -560,6 +561,7 @@ func validSkillURL(value string) bool {
 func skillCategories() []SkillCategory {
 	return []SkillCategory{
 		{Value: "drama", Label: skillCategoryLabels["drama"]},
+		{Value: "novel", Label: skillCategoryLabels["novel"]},
 		{Value: "ecommerce", Label: skillCategoryLabels["ecommerce"]},
 		{Value: "creative", Label: skillCategoryLabels["creative"]},
 		{Value: "social", Label: skillCategoryLabels["social"]},

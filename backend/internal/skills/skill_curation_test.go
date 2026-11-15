@@ -14,6 +14,17 @@ func TestSkillCurationManagementAvailable(t *testing.T) {
 	}
 }
 
+func TestNovelSkillCategoryAccepted(t *testing.T) {
+	request := SkillMutationRequest{SkillName: "小说写作", Description: "长篇小说写作", Instruction: "根据故事设定创作章节。", Tag: "novel"}
+	normalized, _, err := normalizeSkillMutationRequest(request, true)
+	if err != nil || normalized.Tag != "novel" {
+		t.Fatalf("novel skill rejected: %#v %v", normalized, err)
+	}
+	if request := normalizeSkillListRequest(SkillListRequest{Tag: "novel"}); request.Tag != "novel" {
+		t.Fatalf("novel category filter was removed: %#v", request)
+	}
+}
+
 func newCurationTest(t *testing.T) (*Service, *gorm.DB, *model.User) {
 	t.Helper()
 	svc, db := newSkillLibraryCategoryTestService(t)
@@ -36,7 +47,7 @@ func newCurationTest(t *testing.T) (*Service, *gorm.DB, *model.User) {
 func TestSkillCurationDisabledSnapshot(t *testing.T) {
 	svc, db, actor := newCurationTest(t)
 	// Snapshot of the original empty /skills data and fixed category order.
-	const original = `{"skills":[],"totalCount":0,"hasMore":false,"nextOffset":0,"page":1,"pageSize":20,"categories":[{"value":"drama","label":"短剧影视"},{"value":"ecommerce","label":"电商营销"},{"value":"creative","label":"创意设计"},{"value":"social","label":"社媒内容"},{"value":"others","label":"其他"}]}`
+	const original = `{"skills":[],"totalCount":0,"hasMore":false,"nextOffset":0,"page":1,"pageSize":20,"categories":[{"value":"drama","label":"短剧影视"},{"value":"novel","label":"小说创作"},{"value":"ecommerce","label":"电商营销"},{"value":"creative","label":"创意设计"},{"value":"social","label":"社媒内容"},{"value":"others","label":"其他"}]}`
 	if err := db.Create(&model.SkillCurationCategory{ID: "hidden", RootTag: "drama", Name: "Hidden", NormalizedName: "hidden", Enabled: true}).Error; err != nil {
 		t.Fatal(err)
 	}

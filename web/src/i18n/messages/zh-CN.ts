@@ -21,6 +21,7 @@ export const zhCN = {
     },
     nav: {
         tools: {
+            novels: "小说创作",
             create: "创作",
             projects: "短剧工作室",
             canvas: "画布",
@@ -36,6 +37,7 @@ export const zhCN = {
             manage: "工作台管理",
         },
         sidebar: {
+            novels: "小说创作",
             conversations: "对话",
             canvases: "画布",
             newConversation: "新建对话",

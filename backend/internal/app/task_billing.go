@@ -107,6 +107,11 @@ func billingFailureUncertain(err error) bool {
 	if err == nil {
 		return false
 	}
+	// HTTP 成功后内容校验失败仍可能产生供应商费用，不能因日志标为失败而直接退款。
+	var textResponse providerTextResponseError
+	if errors.As(err, &textResponse) {
+		return true
+	}
 	message := strings.ToLower(err.Error())
 	for _, marker := range []string{"524", "timeout", "超时", "deadline exceeded", "context canceled", "connection reset", "unexpected eof", "broken pipe"} {
 		if strings.Contains(message, marker) {

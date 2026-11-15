@@ -24,6 +24,8 @@ const (
 	KindMedia
 	// KindPrepare 生成临时资源或请求，不修改画布也不收费（如标注图、白模预览）。
 	KindPrepare
+	// KindGeneration 提交非媒体生成任务，必须经过独立审批。
+	KindGeneration
 )
 
 // CacheScope 说明只读结果的缓存键需要绑定哪种外部版本。
@@ -58,6 +60,9 @@ type Policy struct {
 	RequiresMemory bool
 	// RequiresDrama 只在画布关联了当前用户的短剧作品时暴露。
 	RequiresDrama bool
+	// Novel tools require the bound novel context; unrelated tools stay hidden in novel sessions.
+	RequiresNovel       bool
+	NovelSessionAllowed bool
 	// AlwaysApprove 让写入在 auto 模式下也先审批：写入会改变画布以外的业务对象（如短剧版本）。
 	AlwaysApprove bool
 	// OutsideTransaction performs storage IO before the checkpoint transaction.
@@ -66,6 +71,8 @@ type Policy struct {
 
 // Scope contains server-derived capabilities for this run, never model claims.
 type Scope struct {
+	Novel          bool
+	NovelSession   bool
 	Canvas         bool
 	Skills         bool
 	Vision         bool
@@ -79,6 +86,8 @@ type Scope struct {
 
 func (p Policy) Allowed(scope Scope) bool {
 	return p.Name != "" &&
+		(!scope.NovelSession || p.NovelSessionAllowed) &&
+		(!p.RequiresNovel || scope.Novel) &&
 		(!p.RequiresCanvas || scope.Canvas) &&
 		(!p.RequiresSkills || scope.Skills) &&
 		(!p.RequiresMemory || scope.Memory) &&
@@ -89,7 +98,9 @@ func (p Policy) Allowed(scope Scope) bool {
 }
 
 // Write 表示该工具会产生画布写入或收费任务。
-func (p Policy) Write() bool { return p.Kind == KindWrite || p.Kind == KindMedia }
+func (p Policy) Write() bool {
+	return p.Kind == KindWrite || p.Kind == KindMedia || p.Kind == KindGeneration
+}
 
 // ReadOnly 表示该工具计入只读循环预算。
 func (p Policy) ReadOnly() bool { return p.Kind == KindRead }
@@ -98,50 +109,60 @@ func (p Policy) ReadOnly() bool { return p.Kind == KindRead }
 func (p Policy) Media() bool { return p.Kind == KindMedia }
 
 func (p Policy) ApprovalRequired(permissionMode string) bool {
-	return p.Media() || (p.Write() && (p.AlwaysApprove || permissionMode == "request_approval"))
+	return p.Media() || p.Kind == KindGeneration || (p.Write() && (p.AlwaysApprove || permissionMode == "request_approval"))
 }
 
 // 工具名常量。业务包引用这些常量而不是字符串字面量。
 const (
-	AgentProfileRead       = "agent_profile_read"
-	PlanUpdate             = "plan_update"
-	AskUser                = "ask_user"
-	PrevisSceneRead        = "previs_scene_read"
-	PrevisPreview          = "previs_preview"
-	PrevisSceneCreate      = "previs_scene_create"
-	PrevisApplyPatch       = "previs_apply_patch"
-	CanvasListNodeTypes    = "canvas_list_node_types"
-	CanvasGetState         = "canvas_get_state"
-	CanvasReadText         = "canvas_read_text"
-	CanvasReadBatchTable   = "canvas_read_batch_table"
-	CanvasReadStoryboard   = "canvas_read_storyboard"
-	ImageTextDetect        = "image_text_detect"
-	ImageAnnotationRender  = "image_annotation_render"
-	SkillReadFile          = "skill_read_file"
-	SkillSearch            = "skill_search"
-	SkillMarketSearch      = "skill_market_search"
-	SkillRecommend         = "skill_recommend"
-	TaskGet                = "task_get"
-	CanvasInspectImage     = "canvas_inspect_image"
-	MemoryUpdate           = "memory_update"
-	MemorySearch           = "memory_search"
-	MCPListTools           = "mcp_list_tools"
-	MCPCallTool            = "mcp_call_tool"
-	ImageLayerSplit        = "image_layer_split"
-	ModelList              = "model_list"
-	CanvasCreateStoryboard = "canvas_create_storyboard"
-	CanvasEditStoryboard   = "canvas_edit_storyboard"
-	CanvasCreateCharacter  = "canvas_create_character"
-	CanvasEditBatchTable   = "canvas_edit_batch_table"
-	CanvasApplyOps         = "canvas_apply_ops"
-	CanvasArrangeNodes     = "canvas_arrange_nodes"
-	GenerateMedia          = "generate_media"
-	GenerateMediaBatch     = "generate_media_batch"
-	MediaBatchControl      = "media_batch_control"
-	CanvasBuildBoard       = "canvas_build_board"
-	CanvasPreflight        = "canvas_preflight"
-	DramaGetContext        = "drama_get_context"
-	DramaAdoptCanvasMedia  = "drama_adopt_canvas_media"
+	AgentProfileRead              = "agent_profile_read"
+	PlanUpdate                    = "plan_update"
+	AskUser                       = "ask_user"
+	PrevisSceneRead               = "previs_scene_read"
+	PrevisPreview                 = "previs_preview"
+	PrevisSceneCreate             = "previs_scene_create"
+	PrevisApplyPatch              = "previs_apply_patch"
+	CanvasListNodeTypes           = "canvas_list_node_types"
+	CanvasGetState                = "canvas_get_state"
+	CanvasReadText                = "canvas_read_text"
+	CanvasReadBatchTable          = "canvas_read_batch_table"
+	CanvasReadStoryboard          = "canvas_read_storyboard"
+	ImageTextDetect               = "image_text_detect"
+	ImageAnnotationRender         = "image_annotation_render"
+	SkillReadFile                 = "skill_read_file"
+	SkillSearch                   = "skill_search"
+	SkillMarketSearch             = "skill_market_search"
+	SkillRecommend                = "skill_recommend"
+	TaskGet                       = "task_get"
+	CanvasInspectImage            = "canvas_inspect_image"
+	MemoryUpdate                  = "memory_update"
+	MemorySearch                  = "memory_search"
+	MCPListTools                  = "mcp_list_tools"
+	MCPCallTool                   = "mcp_call_tool"
+	ImageLayerSplit               = "image_layer_split"
+	ModelList                     = "model_list"
+	CanvasCreateStoryboard        = "canvas_create_storyboard"
+	CanvasEditStoryboard          = "canvas_edit_storyboard"
+	CanvasCreateCharacter         = "canvas_create_character"
+	CanvasEditBatchTable          = "canvas_edit_batch_table"
+	CanvasApplyOps                = "canvas_apply_ops"
+	CanvasArrangeNodes            = "canvas_arrange_nodes"
+	GenerateMedia                 = "generate_media"
+	GenerateMediaBatch            = "generate_media_batch"
+	MediaBatchControl             = "media_batch_control"
+	CanvasBuildBoard              = "canvas_build_board"
+	CanvasPreflight               = "canvas_preflight"
+	DramaGetContext               = "drama_get_context"
+	DramaAdoptCanvasMedia         = "drama_adopt_canvas_media"
+	GetNovelOverview              = "get_novel_overview"
+	ReadNovelChapter              = "read_novel_chapter"
+	ReadNovelPlanning             = "read_novel_planning"
+	SearchNovelReferences         = "search_novel_references"
+	GetNovelReview                = "get_novel_review"
+	GenerateNovelChapterCandidate = "generate_novel_chapter_candidate"
+	GenerateNovelPlanCandidate    = "generate_novel_plan_candidate"
+	ReviseNovelChapterCandidate   = "revise_novel_chapter_candidate"
+	AuditNovelChapter             = "audit_novel_chapter"
+	ExtractNovelStoryState        = "extract_novel_story_state"
 )
 
 var offsets = []string{"offset", "connectionOffset", "storyboardOffset"}
@@ -163,12 +184,22 @@ func init() {
 
 func policies() []Policy {
 	return []Policy{
-		{Name: AgentProfileRead, Kind: KindRead, Cacheable: true},
+		{Name: AgentProfileRead, Kind: KindRead, Cacheable: true, NovelSessionAllowed: true},
 		{Name: MemorySearch, Kind: KindRead, RequiresMemory: true, OutsideTransaction: true},
 		{Name: MCPListTools, Kind: KindRead, OutsideTransaction: true},
 		{Name: MCPCallTool, Kind: KindWrite, AlwaysApprove: true, OutsideTransaction: true},
-		{Name: PlanUpdate, Kind: KindControl},
-		{Name: AskUser, Kind: KindControl},
+		{Name: PlanUpdate, Kind: KindControl, NovelSessionAllowed: true},
+		{Name: AskUser, Kind: KindControl, NovelSessionAllowed: true},
+		{Name: GetNovelOverview, Kind: KindRead, RequiresNovel: true, NovelSessionAllowed: true, OutsideTransaction: true},
+		{Name: ReadNovelChapter, Kind: KindRead, RequiresNovel: true, NovelSessionAllowed: true, OutsideTransaction: true},
+		{Name: ReadNovelPlanning, Kind: KindRead, RequiresNovel: true, NovelSessionAllowed: true, OutsideTransaction: true},
+		{Name: SearchNovelReferences, Kind: KindRead, RequiresNovel: true, NovelSessionAllowed: true, OutsideTransaction: true},
+		{Name: GetNovelReview, Kind: KindRead, RequiresNovel: true, NovelSessionAllowed: true, OutsideTransaction: true},
+		{Name: GenerateNovelChapterCandidate, Kind: KindGeneration, RequiresNovel: true, NovelSessionAllowed: true},
+		{Name: GenerateNovelPlanCandidate, Kind: KindGeneration, RequiresNovel: true, NovelSessionAllowed: true},
+		{Name: ReviseNovelChapterCandidate, Kind: KindGeneration, RequiresNovel: true, NovelSessionAllowed: true},
+		{Name: AuditNovelChapter, Kind: KindGeneration, RequiresNovel: true, NovelSessionAllowed: true},
+		{Name: ExtractNovelStoryState, Kind: KindGeneration, RequiresNovel: true, NovelSessionAllowed: true},
 		{Name: PrevisSceneRead, Kind: KindRead, Cacheable: true, CacheScope: CacheCanvasRevision, RequiresCanvas: true},
 		{Name: PrevisPreview, Kind: KindPrepare, RequiresCanvas: true, RequiresWriteMode: true},
 		{Name: PrevisSceneCreate, Kind: KindWrite, RequiresCanvas: true},
@@ -180,8 +211,8 @@ func policies() []Policy {
 		{Name: CanvasReadStoryboard, Kind: KindRead, Cacheable: true, CacheScope: CacheCanvasRevision, OffsetDefaults: offsets, RequiresCanvas: true},
 		{Name: ImageTextDetect, Kind: KindPrepare, RequiresCanvas: true},
 		{Name: ImageAnnotationRender, Kind: KindPrepare, RequiresCanvas: true, OutsideTransaction: true},
-		{Name: SkillReadFile, Kind: KindRead, Cacheable: true, CacheScope: CacheSkillVersion, OffsetDefaults: offsets, RequiresSkills: true, OutsideTransaction: true},
-		{Name: SkillSearch, Kind: KindRead, RequiresSkills: true, OutsideTransaction: true},
+		{Name: SkillReadFile, Kind: KindRead, Cacheable: true, CacheScope: CacheSkillVersion, OffsetDefaults: offsets, RequiresSkills: true, NovelSessionAllowed: true, OutsideTransaction: true},
+		{Name: SkillSearch, Kind: KindRead, RequiresSkills: true, NovelSessionAllowed: true, OutsideTransaction: true},
 		{Name: SkillMarketSearch, Kind: KindRead, OutsideTransaction: true},
 		{Name: SkillRecommend, Kind: KindControl},
 		{Name: TaskGet, Kind: KindRead},

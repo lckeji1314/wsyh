@@ -1,4 +1,5 @@
 import { createClientUUID } from "@/lib/client-id";
+import { agentScopeKey } from "@/lib/agent-scope";
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent as ReactDragEvent } from "react";
 import { App, Button } from "antd";
 import { appQueryClient } from "@/lib/query-client";
@@ -53,7 +54,9 @@ import {
 import { agentApprovalMatchesSettings, agentApprovalTargetGenerating } from "@/lib/canvas/agent-media-approval";
 import { appendAgentPromptPrefill } from "@/lib/canvas/agent-prompt-prefill";
 import type { CanvasNodeData } from "@/types/canvas";
-import type { AgentMediaSettings } from "@/services/api/agent";
+import type { AgentMediaSettings, AgentNovelSettings } from "@/services/api/agent";
+import { isNovelAgentApproval, isNovelAgentTool, novelAgentApprovalBlockedReason, novelAgentApprovalTarget, preparedNovelApproval } from "@/lib/novel-agent-approval";
+import { snapshotNovelAgentContext } from "@/lib/novel-agent-context";
 import { addSkill, listAddedSkills, listSkillLibraryCategories, listSkills, listSkillPresets, setSkillAgentMode, type Skill, type SkillAgentMode, type SkillCategory, type SkillLibraryCategory, type SkillPreset } from "@/services/api/skills";
 import { SkillRecommendationsModal } from "@/components/skills/skill-recommendations-modal";
 import { reconcileSkillSelection } from "@/services/skill-runtime";
@@ -167,21 +170,38 @@ const CONVERSATION_AUTOSAVE_DELAY_MS = 600;
 const CONVERSATION_AUTOSAVE_MAX_WAIT_MS = 3000;
 const EMPTY_REFERENCES: CanvasResourceReference[] = [];
 
+function conversationMatchesNovel(conversation: CloudAgentConversation, novelProjectId?: string) {
+    const owner = conversation.run?.novelProjectId || conversation.localNewNovelProjectId || conversation.localSelectedNovelProjectId || conversation.runs?.find((item) => item.novelProjectId)?.novelProjectId;
+    return (owner || "") === (novelProjectId || "");
+}
+
 /**
  * 平台唯一的 Agent 面板，挂在用户布局上，所有页面共用同一份对话。
  * 画布编辑器通过 useGlobalAgentStore 发布当前画布；发送时有画布就绑定该画布，
  * 离开画布后下一轮不再携带画布 ID（后端只开放无画布工具）。
  */
 export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
+    const novelProjectId = useGlobalAgentStore((state) => state.novel?.projectId);
+    // 小说按作品隔离观察与发送状态；同一作品切换章节仍保留当前对话。
+    return <CanvasCloudAgentPanelBody key={novelProjectId ? `novel:${novelProjectId}` : "global"} novelProjectId={novelProjectId} />;
+});
+
+const CanvasCloudAgentPanelBody = memo(function CanvasCloudAgentPanelBody({ novelProjectId }: { novelProjectId?: string }) {
     // 只订阅渲染要用的字段。画布每次选中、拖动或编辑都会重发上下文；订阅整份会让面板和全部消息跟着重渲染。
     // 选中节点只在发送时读取，审批目标节点状态只在有审批时订阅（见 approvalTargetGenerating）。
-    const canvasId = useGlobalAgentStore((state) => state.canvas?.canvasId ?? "");
-    const domainProjectId = useGlobalAgentStore((state) => state.canvas?.domainProjectId);
+    const canvasId = useGlobalAgentStore((state) => (novelProjectId ? "" : (state.canvas?.canvasId ?? "")));
+    const domainProjectId = useGlobalAgentStore((state) => (novelProjectId ? undefined : state.canvas?.domainProjectId));
+    const novelTitle = useGlobalAgentStore((state) => (state.novel?.projectId === novelProjectId ? state.novel?.title : undefined));
+    const novelPlanTitle = useGlobalAgentStore((state) => (state.novel?.projectId === novelProjectId ? state.novel?.planState?.title : undefined));
+    const novelSelectionLength = useGlobalAgentStore((state) => (state.novel?.projectId === novelProjectId ? (state.novel?.chapterState?.selection?.text.length ?? 0) : 0));
+    const openNovelContext = useGlobalAgentStore((state) => (state.novel?.projectId === novelProjectId ? state.novel?.onOpenContext : undefined));
+    const workspaceScope = agentScopeKey({ canvasId, novelProjectId });
+    const boundWorkspace = Boolean(canvasId || novelProjectId);
     const nodeCount = useGlobalAgentStore((state) => state.canvas?.nodeCount ?? 0);
-    const references = useGlobalAgentStore((state) => state.canvas?.references ?? EMPTY_REFERENCES);
-    const prefillRequest = useGlobalAgentStore((state) => state.canvas?.prefillRequest ?? null);
-    const onFocusNode = useGlobalAgentStore((state) => state.canvas?.onFocusNode);
-    const insertAgentMarkdown = useGlobalAgentStore((state) => state.canvas?.insertAgentMarkdown);
+    const references = useGlobalAgentStore((state) => (novelProjectId ? EMPTY_REFERENCES : (state.canvas?.references ?? EMPTY_REFERENCES)));
+    const prefillRequest = useGlobalAgentStore((state) => (novelProjectId ? null : (state.canvas?.prefillRequest ?? null)));
+    const onFocusNode = useGlobalAgentStore((state) => (novelProjectId ? undefined : state.canvas?.onFocusNode));
+    const insertAgentMarkdown = useGlobalAgentStore((state) => (novelProjectId ? undefined : state.canvas?.insertAgentMarkdown));
     const open = useGlobalAgentStore((state) => state.open);
     const onOpen = useGlobalAgentStore((state) => state.openAgent);
     const onCollapse = useGlobalAgentStore((state) => state.closeAgent);
@@ -189,7 +209,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
     const dock = useAgentPanelDock();
     const userId = useUserStore((state) => state.user?.id);
     const accountScope = getActiveUserScope();
-    const accountIsCurrent = () => getActiveUserScope() === accountScope && useUserStore.getState().user?.id === userId;
+    const accountIsCurrent = () => getActiveUserScope() === accountScope && useUserStore.getState().user?.id === userId && (useGlobalAgentStore.getState().novel?.projectId || "") === (novelProjectId || "");
     const theme = canvasThemes[useActiveTheme()];
     const config = useEffectiveConfig();
     const updateConfig = useConfigStore((state) => state.updateConfig);
@@ -257,8 +277,10 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
     const approvalDetail = approval?.detail;
     // 选择器返回节点对象本身：没有审批或目标节点没变时引用不变，不会触发重渲染。
     const approvalTargetGenerating = useGlobalAgentStore((state) => (approvalDetail ? agentApprovalTargetGenerating(approvalDetail, state.canvas?.canvasNodes, state.canvas?.runningNodeId) : undefined));
-    const [permissionMode, setPermissionMode] = useState<AgentPermissionMode>("request_approval");
-    const [contextScope, setContextScope] = useState<AgentContextKey[]>(["canvas"]);
+    const [storedPermissionMode, setPermissionMode] = useState<AgentPermissionMode>("request_approval");
+    const permissionMode = novelProjectId && storedPermissionMode === "auto" ? "request_approval" : storedPermissionMode;
+    const [storedContextScope, setContextScope] = useState<AgentContextKey[]>(["canvas"]);
+    const contextScope: AgentContextKey[] = novelProjectId ? ["novel"] : storedContextScope;
     const [maxCredits, setMaxCredits] = useState("200");
     const [maxGenerationTasks, setMaxGenerationTasks] = useState("0");
     const [maxVideoSeconds, setMaxVideoSeconds] = useState("0");
@@ -425,9 +447,9 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         () => null,
     );
     const otherAgentRunning = Boolean(canvasAgent && canvasAgent.runId !== run?.id);
-    const cloudLiveState = useRef({ activeConversationId, run, prompt, messages, busy, running, approvalSubmitting, canvasId, pendingHydrated, outboxCount: outbox.items.length });
-    cloudLiveState.current = { activeConversationId, run, prompt, messages, busy, running, approvalSubmitting, canvasId, pendingHydrated, outboxCount: outbox.items.length };
-    const canvasCloudConversation = useMemo(() => canvasCloudAgentConversation(conversations, canvasId, canvasAgent?.runId), [conversations, canvasId, canvasAgent?.runId]);
+    const cloudLiveState = useRef({ activeConversationId, run, prompt, messages, busy, running, approvalSubmitting, canvasId, workspaceScope, pendingHydrated, outboxCount: outbox.items.length });
+    cloudLiveState.current = { activeConversationId, run, prompt, messages, busy, running, approvalSubmitting, canvasId, workspaceScope, pendingHydrated, outboxCount: outbox.items.length };
+    const canvasCloudConversation = useMemo(() => canvasCloudAgentConversation(conversations, canvasId, canvasAgent?.runId, novelProjectId), [conversations, canvasId, canvasAgent?.runId, novelProjectId]);
     const canvasCloudConversationIsCurrent = Boolean(canvasCloudConversation && (canvasCloudConversation.id === activeConversationId || cloudAgentConversationServerId(canvasCloudConversation) === run?.conversationId));
     const restoredModelResolution = useMemo(() => (restoredModel ? resolveCloudAgentModel(restoredModel, selectableModelsByCapability(config, "text")) : null), [config, restoredModel]);
     const modelRestoreError = restoredModelResolution?.problem === "ambiguous" ? "原会话模型对应多个渠道，请先手动选择模型后继续。" : restoredModelResolution?.problem === "unavailable" ? "原会话模型当前不可用，请先手动选择模型后继续。" : "";
@@ -810,7 +832,8 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         void waitForCanvasSync(loadCloudAgentConversations(accountScope))
             .then(async (document) => {
                 if (!active) return;
-                const current = document.conversations.find((conversation) => conversation.id === document.activeId) || document.conversations[0];
+                const matching = document.conversations.filter((conversation) => conversationMatchesNovel(conversation, novelProjectId));
+                const current = matching.find((conversation) => conversation.id === document.activeId) || matching[0];
                 let initialSkillIds = current?.skillIds || [];
                 if (!document.conversations.length) {
                     initialSkillIds = [];
@@ -845,17 +868,19 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                         messages: [],
                         run: null,
                         model: selectedModel || undefined,
+                        ...(novelProjectId ? { localNewNovelProjectId: novelProjectId } : { localNewCanvasId: canvasId || "global" }),
                         permissionMode,
                         skillIds: initialSkillIds,
                         createdAt: now,
                         updatedAt: now,
                     };
                     setActiveConversationId(initialConversationId);
-                    setConversations([initialConversation]);
+                    const next = [initialConversation, ...document.conversations];
+                    setConversations(next);
                     setSelectedSkillIds(initialSkillIds);
                     pendingSubmission.current = null;
                     cancelConversationAutosave();
-                    await saveCloudAgentConversations(initialConversationId, [initialConversation], accountScope);
+                    await saveCloudAgentConversations(initialConversationId, next, accountScope);
                 }
                 if (active) setPendingHydrated(true);
             })
@@ -890,8 +915,8 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                 const cache = conversationSnapshots.current;
                 const selected = cache.find((item) => item.id === cloudLiveState.current.activeConversationId);
                 const selectedId = selected ? cloudAgentConversationServerId(selected) : undefined;
-                const remote = await refreshCloudAgentConversations({ canvasId: canvasId || undefined, observedConversationIds: selectedId ? [selectedId] : [], existing: cache, scope: accountScope, signal: controller.signal });
-                if (!active || !accountIsCurrent() || cloudLiveState.current.canvasId !== canvasId) return;
+                const remote = await refreshCloudAgentConversations({ canvasId: canvasId || undefined, novelProjectId, observedConversationIds: selectedId ? [selectedId] : [], existing: cache, scope: accountScope, signal: controller.signal });
+                if (!active || !accountIsCurrent() || cloudLiveState.current.workspaceScope !== workspaceScope) return;
                 const live = cloudLiveState.current;
                 const updates = remote.filter((item) => !cache.includes(item));
                 const merged = updates.length ? mergeCloudAgentConversations(conversationSnapshots.current, updates) : conversationSnapshots.current;
@@ -903,10 +928,10 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                 const current = { ...existing, run: live.run, messages: live.messages, draft: live.prompt };
                 const currentId = cloudAgentConversationServerId(existing);
                 const currentCloud = currentId ? merged.find((item) => cloudAgentConversationServerId(item) === currentId) : undefined;
-                const latestCanvasCandidate = canvasCloudAgentConversation(merged, canvasId, canvasId ? canvasEditLeases.agent(canvasId)?.runId : undefined);
+                const latestCanvasCandidate = canvasCloudAgentConversation(merged, canvasId, canvasId ? canvasEditLeases.agent(canvasId)?.runId : undefined, novelProjectId);
                 const candidate = currentCloud?.run?.id !== live.run?.id ? currentCloud || latestCanvasCandidate : latestCanvasCandidate || currentCloud;
                 const blocked = live.busy || live.approvalSubmitting || submissionRequestRef.current || Boolean(pendingSubmission.current) || Boolean(cloudOpeningRef.current) || !live.pendingHydrated;
-                const followDecision = cloudAgentFollowDecision({ current, candidate, canvasId, blocked });
+                const followDecision = cloudAgentFollowDecision({ current, candidate, canvasId, novelProjectId, blocked });
                 // 有排队消息时不切到别的对话：队列属于当前对话，切走会让它停在看不见的地方。同一对话的更新照常跟随。
                 const decision = followDecision === "switch" && live.outboxCount > 0 ? "offer" : followDecision;
                 if (!candidate?.run || (decision !== "current" && decision !== "switch")) return;
@@ -923,7 +948,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                     submissionRequestRef.current ||
                     pendingSubmission.current ||
                     cloudOpeningRef.current ||
-                    cloudLiveState.current.canvasId !== canvasId
+                    cloudLiveState.current.workspaceScope !== workspaceScope
                 )
                     return;
                 const sameConversation = decision === "current";
@@ -982,7 +1007,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
             window.removeEventListener("online", wake);
             document.removeEventListener("visibilitychange", wake);
         };
-    }, [historyHydrated, pendingHydrated, userId, accountScope, canvasId, cloudRefreshEpoch]);
+    }, [historyHydrated, pendingHydrated, userId, accountScope, canvasId, novelProjectId, workspaceScope, cloudRefreshEpoch]);
 
     useEffect(() => {
         if (!historyHydrated || !pendingHydrated || hydratedAccount.current !== `${userId}:${accountScope}`) return;
@@ -1119,6 +1144,17 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                 canvasSyncRef.current?.receive(event);
                 // 采用到短剧改的是短剧数据而不是画布：刷新短剧侧栏、过期标记与制作台缓存。
                 if (event.type === "tool_completed" && event.payload?.toolName === "drama_adopt_canvas_media") void appQueryClient.invalidateQueries({ queryKey: ["drama"] });
+                if (
+                    run.novelProjectId &&
+                    run.novelProjectId === novelProjectId &&
+                    (event.type === "generation_task_created" || event.type === "run_completed" || (["tool_completed", "tool_failed"].includes(event.type) && isNovelAgentTool(event.payload.toolName)))
+                ) {
+                    if (run.novelChapterId) void appQueryClient.invalidateQueries({ queryKey: ["novel-chapter", userId, novelProjectId, run.novelChapterId] });
+                    if (run.novelContext?.planNodeId) void appQueryClient.invalidateQueries({ queryKey: ["novel-plan-node", userId, novelProjectId, run.novelContext.planNodeId] });
+                    for (const key of ["novel-planning", "novel-story", "novel-story-analysis", "novel-audits", "novel-audit-report"]) void appQueryClient.invalidateQueries({ queryKey: [key, userId, novelProjectId] });
+                    void appQueryClient.invalidateQueries({ queryKey: ["novel-review", userId, novelProjectId] });
+                    void appQueryClient.invalidateQueries({ queryKey: ["novel-task-history", userId, novelProjectId] });
+                }
             },
             {
                 after,
@@ -1160,6 +1196,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
 
     // ---- 本机发送队列：读写、入队、插话 ----
     const updateOutbox = (conversationId: string, updater: (current: AgentOutbox) => AgentOutbox) => {
+        if (!accountIsCurrent() || currentScope.current !== conversationId) return null;
         const store = outboxStoreRef.current;
         if (!store || store.conversationId !== conversationId) return null;
         const next = updater(store.outbox);
@@ -1190,6 +1227,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
     };
     const outboxItemFromDraft = (text: string, presentation?: CloudAgentMessagePresentation & { requiresVision?: boolean }, extras?: ComposerExtras): AgentOutboxItem => {
         const attachmentIds = extras?.attachmentNodeIds ?? EMPTY_IDS;
+        const novelContext = novelProjectId ? snapshotNovelAgentContext(useGlobalAgentStore.getState().novel) : undefined;
         return {
             id: createClientUUID(),
             text: appendAgentNodeReferences(text, attachmentIds),
@@ -1197,6 +1235,9 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
             ...(presentation?.canvasReferenceNodeId ? { canvasReferenceNodeId: presentation.canvasReferenceNodeId } : {}),
             ...(presentation?.requiresVision ? { requiresVision: true } : {}),
             canvasId,
+            novelProjectId,
+            novelChapterId: novelContext?.chapterId,
+            novelContext,
             ...liveFocusSnapshot(extras),
             settings: currentRunSettings(),
             status: "queued",
@@ -1246,7 +1287,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         const value = item.text;
         const messageId = agentOutboxMessageId(item.id);
         // 请求发出即显示气泡；服务端回显后变为「等待送达」，送到模型后变为「已送达」。
-        setMessages((current) => appendUniqueMessage(current, { id: messageId, role: "user", text: value, interjection: "sending" }));
+        setMessages((current) => appendUniqueMessage(current, { id: messageId, role: "user", text: value, interjection: "sending", detail: { runId: activeRun.id } }));
         let failure: unknown;
         for (let attempt = 0; attempt < 3; attempt += 1) {
             try {
@@ -1333,7 +1374,8 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
             return;
         }
         updateOutbox(conversationScope, (current) => {
-            let next = rebindAgentOutboxItem(moveAgentOutboxItemToHead(current, item.id), item.id, canvasId);
+            const novelContext = novelProjectId ? snapshotNovelAgentContext(useGlobalAgentStore.getState().novel) : undefined;
+            let next = rebindAgentOutboxItem(moveAgentOutboxItemToHead(current, item.id), item.id, canvasId, novelProjectId, novelContext?.chapterId, novelContext);
             if (item.status === "failed") next = updateAgentOutboxItem(next, item.id, { status: "queued", error: undefined });
             return next;
         });
@@ -1344,6 +1386,17 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         const original = messages.find((entry) => entry.id === messageId);
         if (!original || original.interjection !== "undelivered" || !original.text.trim()) return;
         const item = outboxItemFromDraft(original.text);
+        if (novelProjectId) {
+            const detail = original.detail && typeof original.detail === "object" ? (original.detail as { runId?: unknown }) : undefined;
+            const conversation = conversationSnapshots.current.find((entry) => entry.id === activeConversationId);
+            const owner = [run, ...(conversation?.runs ?? [])].find((entry) => entry?.id === detail?.runId);
+            if (!owner || owner.novelProjectId !== novelProjectId) {
+                void appMessage.warning("原插话的小说上下文尚未恢复，请重新打开这段对话后再发送。");
+                return;
+            }
+            item.novelChapterId = owner.novelChapterId;
+            item.novelContext = owner.novelContext ? structuredClone(owner.novelContext) : undefined;
+        }
         if (!enqueueOutboxItem(item, { atHead: true, ignoreLimit: true })) return;
         setMessages((current) => current.map((entry) => (entry.id === messageId ? { ...entry, interjection: "requeued" as const } : entry)));
         if (mode === "edit") startOutboxEdit(item);
@@ -1363,7 +1416,14 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
             if (!accountIsCurrent() || currentScope.current !== scope) return;
             // SSE 也会推送撤回事件；这里先落本地状态，断线时界面也与服务端一致。
             setMessages((current) => current.map((item) => (item.id === messageId ? { ...item, interjection: "withdrawn" as const } : item)));
-            if (original.trim()) enqueueOutboxItem(outboxItemFromDraft(original), { atHead: true, ignoreLimit: true });
+            if (original.trim()) {
+                const item = outboxItemFromDraft(original);
+                if (activeRun.novelProjectId) {
+                    item.novelChapterId = activeRun.novelChapterId;
+                    item.novelContext = activeRun.novelContext ? structuredClone(activeRun.novelContext) : undefined;
+                }
+                enqueueOutboxItem(item, { atHead: true, ignoreLimit: true });
+            }
         } catch (cause) {
             if (!accountIsCurrent() || currentScope.current !== scope) return;
             if ((cause as { reason?: string }).reason === "agent_interjection_already_delivered") {
@@ -1381,12 +1441,19 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
     // 队列项带着入队时的设置快照，幂等键就是队列项 ID；其余入口用当前设置。
     const submit = async (override?: string, options?: CloudAgentMessagePresentation & { requiresVision?: boolean; outboxItem?: AgentOutboxItem; composerExtras?: ComposerExtras }): Promise<"sent" | "skipped" | "failed"> => {
         const outboxItem = options?.outboxItem;
+        const novelContext = outboxItem ? outboxItem.novelContext : novelProjectId ? snapshotNovelAgentContext(useGlobalAgentStore.getState().novel) : undefined;
         const composerExtras = outboxItem ? undefined : options?.composerExtras;
-        if (!accountIsCurrent() || cloudOpeningRef.current || (canvasId && !cloudHistoryReady && !pendingSubmission.current?.request) || (modelRestoreError && !pendingSubmission.current?.request && !outboxItem)) return "skipped";
+        if (!accountIsCurrent() || cloudOpeningRef.current || (boundWorkspace && !cloudHistoryReady && !pendingSubmission.current?.request) || (modelRestoreError && !pendingSubmission.current?.request && !outboxItem)) return "skipped";
+        if (outboxItem && agentScopeKey(outboxItem) !== workspaceScope) return "skipped";
         const activity = canvasId ? canvasEditLeases.agent(canvasId) : null;
         if (activity && activity.runId !== run?.id && !pendingSubmission.current?.request) return "skipped";
         const draft = (outboxItem ? outboxItem.text : (override ?? prompt)).trim();
         const pendingRequest = pendingSubmission.current;
+        if (pendingRequest?.request && (novelProjectId || pendingRequest.request.novelProjectId) && agentScopeKey(pendingRequest.request) !== workspaceScope) {
+            void appMessage.warning("上一条提交属于另一部作品，请回到原作品核对结果后重试。");
+            return "skipped";
+        }
+        if (run && (novelProjectId || run.novelProjectId) && agentScopeKey(run) !== workspaceScope) return "skipped";
         // 待确认的提交优先：它没核对完之前，队列不能越过它发出新一轮。
         if (outboxItem && pendingRequest?.request) return "skipped";
         const prefilled = outboxItem ? null : prefilledSubmissionRef.current;
@@ -1428,7 +1495,10 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         // 队列项交给待确认提交之后就由它持有（不再留在队列里），失败时按它的结果处理。
         let outboxReleased = false;
         let bubbleId: string | undefined;
-        const settings = outboxItem ? outboxItem.settings : currentRunSettings();
+        const originalSettings = outboxItem ? outboxItem.settings : currentRunSettings();
+        const settings: AgentRunSettings = novelProjectId
+            ? { ...originalSettings, permissionMode: originalSettings.permissionMode === "read_only" ? "read_only" : "request_approval", contextScope: ["novel"], maxGenerationTasks: "1", maxVideoSeconds: "0" }
+            : originalSettings;
         try {
             const effectiveModel = options?.requiresVision ? selectImageInspectionModel(config, settings.model) : settings.model;
             if (options?.requiresVision && !effectiveModel) throw new Error("当前没有配置支持图片输入的文本模型，请在模型能力设置中为一个文本模型开启图片输入后重试");
@@ -1454,6 +1524,9 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                 const focus = outboxItem ? outboxFocus(outboxItem) : liveFocusSnapshot(composerExtras);
                 const input = {
                     canvasId,
+                    novelProjectId,
+                    novelChapterId: outboxItem ? outboxItem.novelChapterId : novelContext?.chapterId,
+                    novelContext,
                     prompt: value,
                     reasoningMode: settings.reasoningMode,
                     profileRevision: profileView.revision,
@@ -1463,7 +1536,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                     focusNodeIds: canvasId ? focus.focusNodeIds : [],
                     focusNodeOmittedCount: canvasId ? focus.focusNodeOmittedCount : 0,
                     permissionMode: settings.permissionMode,
-                    contextScope: canvasId ? settings.contextScope : [],
+                    contextScope: boundWorkspace ? settings.contextScope : [],
                     budget: {
                         maxCredits: positiveNumber(settings.maxCredits),
                         maxGenerationTasks: settings.permissionMode === "read_only" ? 0 : Number(settings.maxGenerationTasks),
@@ -1546,6 +1619,8 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                 // 回答了 Agent 的提问：因提问暂停的队列自动恢复，在这一轮结束后继续发送。
                 updateOutbox(scope, (current) => clearAgentOutboxPause(current, "question"));
             }
+            // 已离开作品的响应交给恢复流程核对，不能清掉新面板后来提交的幂等记录。
+            if (!accountIsCurrent() || currentScope.current !== scope) return "sent";
             await waitForCanvasSync(clearCloudAgentPendingSubmission(activeConversationId, accountScope));
             if (accountIsCurrent() && currentScope.current === scope) pendingSubmission.current = null;
             return "sent";
@@ -1600,7 +1675,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                         setPrompt(restoredDraft);
                         if (matchesPrefill) prefilledSubmissionRef.current = prefilled;
                     } else {
-                        requeue({ ...outboxItemFromDraft(value, options), settings });
+                        requeue({ ...outboxItemFromDraft(value, options), settings, ...(novelProjectId ? { novelContext, novelChapterId: novelContext?.chapterId } : {}) });
                     }
                 }
                 if (reason === "agent_conversation_stale_parent") {
@@ -1656,7 +1731,8 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         connected: online && (!run || connectionStatus === "connected"),
         canvasBusy: otherAgentRunning,
         canvasId,
-        canvasReady: !canvasId || cloudHistoryReady,
+        novelProjectId,
+        canvasReady: !boundWorkspace || cloudHistoryReady,
         forceItemId: forceDispatchId,
     });
     useEffect(() => {
@@ -1742,8 +1818,17 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
     // 连接断开时没有请求在路上，转圈会让人以为审批卡死了。
     const approvalBlockedReason = otherAgentRunning ? "画布上有别的 Agent 在运行，它结束后才能确认" : connectionStatus === "disconnected" ? "连接已断开，重新连接后才能确认" : connectionStatus !== "connected" ? "正在连接服务端，连上后即可确认" : undefined;
 
-    const submitApproval = async (decision: "approve" | "reject", mediaSettings?: AgentMediaSettings) => {
+    const submitApproval = async (decision: "approve" | "reject", mediaSettings?: AgentMediaSettings, novelSettings?: AgentNovelSettings) => {
         if (!run || !approval || approvalBlockedReason || approvalRequestRef.current === approval.approvalId) return;
+        if (decision === "approve" && isNovelAgentApproval(approval.detail)) {
+            const target = novelAgentApprovalTarget(approval.detail);
+            const prepared = preparedNovelApproval(approval.detail);
+            const problem = novelAgentApprovalBlockedReason(useGlobalAgentStore.getState().novel, run, target, prepared);
+            if (problem || !prepared || prepared.projectId !== run.novelProjectId || prepared.hash !== novelSettings?.preparedHash || !(Date.parse(prepared.quote.expiresAt) > Date.now())) {
+                void appMessage.warning(problem || "请重新预览本次任务的模型和费用后确认。");
+                return;
+            }
+        }
         const runId = run.id;
         const approvalId = approval.approvalId;
         const scope = conversationScope;
@@ -1757,7 +1842,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                 if (!accountIsCurrent() || currentScope.current !== scope) return;
             }
             if (!accountIsCurrent() || currentScope.current !== scope) return;
-            await decideAgentApproval(runId, approvalId, decision, approval.reason, AbortSignal.timeout(15_000), mediaSettings);
+            await decideAgentApproval(runId, approvalId, decision, approval.reason, AbortSignal.timeout(15_000), mediaSettings, novelSettings);
             if (accountIsCurrent() && currentScope.current === scope) {
                 setApproval((current) => (current?.approvalId === approvalId ? null : current));
                 setRun((current) =>
@@ -1879,14 +1964,14 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                 messages: [],
                 run: null,
                 draft: "",
-                localNewCanvasId: canvasId || "global",
+                ...(novelProjectId ? { localNewNovelProjectId: novelProjectId } : { localNewCanvasId: canvasId || "global" }),
                 model: selectedModel || undefined,
                 permissionMode,
                 skillIds: inheritedSkillIds,
                 createdAt: now,
                 updatedAt: now,
             },
-            ...current.filter((conversation) => conversation.messages.length > 0 || conversation.run || conversation.draft?.trim()),
+            ...current.filter((conversation) => !conversationMatchesNovel(conversation, novelProjectId) || conversation.messages.length > 0 || conversation.run || conversation.draft?.trim()),
         ]);
         setView("chat");
     };
@@ -1934,17 +2019,17 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
             });
     };
     const openConversation = async (conversation: CloudAgentConversation) => {
-        if (!canSwitchConversation()) return;
+        if (!canSwitchConversation() || !conversationMatchesNovel(conversation, novelProjectId)) return;
         const id = cloudAgentConversationServerId(conversation);
         if (!id) {
-            const selected = { ...conversation, localSelectedCanvasId: canvasId || "global" };
+            const selected = { ...conversation, ...(novelProjectId ? { localSelectedNovelProjectId: novelProjectId } : { localSelectedCanvasId: canvasId || "global" }) };
             setConversations((current) => current.map((item) => (item.id === selected.id ? selected : item)));
             restoreConversation(selected);
             return;
         }
         const token = createClientUUID();
         const openingScope = currentScope.current;
-        const openingCanvas = canvasId;
+        const openingWorkspace = workspaceScope;
         const controller = new AbortController();
         conversationLoadControllerRef.current?.abort();
         conversationLoadControllerRef.current = controller;
@@ -1952,11 +2037,12 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         setCloudOpeningId(conversation.id);
         try {
             const loaded = await loadCloudAgentConversation(id, { signal: controller.signal, scope: accountScope, existing: conversation });
-            if (!accountIsCurrent() || cloudOpeningRef.current !== token || currentScope.current !== openingScope || cloudLiveState.current.canvasId !== openingCanvas) return;
+            if (!accountIsCurrent() || cloudOpeningRef.current !== token || currentScope.current !== openingScope || cloudLiveState.current.workspaceScope !== openingWorkspace) return;
+            if (!conversationMatchesNovel(loaded, novelProjectId)) throw new Error("对话不属于当前作品，无法在这里接续。");
             const next = mergeCloudAgentConversations(conversationSnapshots.current, [loaded]);
             const matching = next.find((item) => cloudAgentConversationServerId(item) === id);
             if (!matching) throw new Error("云端对话尚未确认，请刷新后重试");
-            const restored = { ...matching, localSelectedCanvasId: openingCanvas || "global" };
+            const restored = { ...matching, ...(novelProjectId ? { localSelectedNovelProjectId: novelProjectId } : { localSelectedCanvasId: canvasId || "global" }) };
             setConversations(next.map((item) => (item.id === restored.id ? restored : item)));
             restoreConversation(restored);
         } catch (cause) {
@@ -1996,7 +2082,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         canvasBusy: otherAgentRunning,
         // 离线时也先排队：只写本机，联网后自动发出。
         disconnected: Boolean(run && connectionStatus !== "connected") || !online,
-        canvasSyncing: Boolean(canvasId && !cloudHistoryReady),
+        canvasSyncing: boundWorkspace && !cloudHistoryReady,
     });
     // 只拦「发送新一轮」的条件（连接、画布占用、云端同步）在排队时不适用：排队只写本机，条件恢复后自动发出。
     const composerSubmitDisabled =
@@ -2005,12 +2091,12 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
               Boolean(run && connectionStatus !== "connected" && !pendingNow?.request) ||
               !historyHydrated ||
               !pendingHydrated ||
-              Boolean(canvasId && !cloudHistoryReady && !pendingNow?.request) ||
+              Boolean(boundWorkspace && !cloudHistoryReady && !pendingNow?.request) ||
               Boolean(cloudOpeningId) ||
               Boolean(modelRestoreError && !pendingNow?.request)
             : !historyHydrated || !pendingHydrated || !outboxReady || Boolean(cloudOpeningId) || (composerSubmitMode === "queue" && Boolean(modelRestoreError));
     const outboxIsFull = agentOutboxFull(outbox);
-    const interjectable = agentRunAcceptsInterjection(run) && connectionStatus === "connected" && !otherAgentRunning && !stopping;
+    const interjectable = agentRunAcceptsInterjection(run) && (!(novelProjectId || run?.novelProjectId) || agentScopeKey(run) === workspaceScope) && connectionStatus === "connected" && !otherAgentRunning && !stopping;
 
     // ---- 输入框附件：图片、素材、长文本都先放到画布上，再以节点引用随消息发出 ----
     const composerAttachments: CloudAgentChatAttachment[] = draftAttachments.map((item) => {
@@ -2029,7 +2115,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
           ? "有附件没传到服务器或已从画布删除，Agent 看不到；移除它再发送"
           : null;
     const currentComposerExtras = (): ComposerExtras => ({ attachmentNodeIds: readyAttachmentIds, excludeSelection: selectionExcluded });
-    const notOnCanvasReason = "进入画布后可以添加图片和素材：它们会先放到画布上，再引用给 Agent";
+    const notOnCanvasReason = novelProjectId ? "小说助手直接查阅当前作品的已保存内容，可在消息中说明要分析的章节或设定。" : "进入画布后可以添加图片和素材：它们会先放到画布上，再引用给 Agent";
     const appendDraftAttachments = (added: readonly AgentDraftAttachment[]) => {
         if (!added.length) return;
         draftAttachmentsRef.current = [...draftAttachmentsRef.current, ...added];
@@ -2156,8 +2242,16 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
     const visionMissing = composerAttachments.some((item) => item.kind === "image") && Boolean(selectedModel) && !modelSupportsImageInspection(config, selectedModel);
     const visionCandidate = visionMissing ? selectImageInspectionModel(config, selectedModel) : "";
     const contextBar =
-        (canvasId && selectionCount > 0) || visionMissing || longTextVisible ? (
+        (canvasId && selectionCount > 0) || visionMissing || longTextVisible || openNovelContext ? (
             <>
+                {openNovelContext ? (
+                    <>
+                        <Button onClick={openNovelContext}>引用资料</Button>
+                        {novelPlanTitle || novelSelectionLength > 0 ? (
+                            <AgentContextChip icon={<FileText className="size-3.5 shrink-0" aria-hidden="true" />}>{novelPlanTitle ? `当前规划：${novelPlanTitle}` : `已选正文 ${novelSelectionLength} 字`}</AgentContextChip>
+                        ) : null}
+                    </>
+                ) : null}
                 {canvasId && selectionCount > 0 ? (
                     <AgentContextChip
                         tone={selectionExcluded ? "off" : "default"}
@@ -2360,7 +2454,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
     const outboxPrimaryAction = (item: AgentOutboxItem): AgentOutboxPrimaryAction => {
         if (agentRunAcceptsInterjection(run) || stopping) return { kind: "interject", label: "插话", disabledReason: agentOutboxInterjectBlocker(item, outboxInterjectContext()) };
         const kind = pendingQuestion ? "answer" : "send";
-        const label = pendingQuestion ? "作为回答发送" : item.canvasId !== canvasId ? "在此页面发送" : item.status === "failed" ? "重试" : "立即发送";
+        const label = pendingQuestion ? "作为回答发送" : agentScopeKey(item) !== workspaceScope ? "在此页面发送" : item.status === "failed" ? "重试" : "立即发送";
         const disabledReason = running
             ? "本轮收尾中，结束后再发"
             : busy || pendingNow?.request
@@ -2379,7 +2473,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
 
     const outboxItemMeta = (item: AgentOutboxItem) => {
         const parts: string[] = [];
-        if (item.canvasId !== canvasId) parts.push(item.canvasId ? "排在另一个画布" : "排在画布外");
+        if (agentScopeKey(item) !== workspaceScope) parts.push(item.novelProjectId ? "排在另一部作品" : item.canvasId ? "排在另一个画布" : "排在全局对话");
         if (item.settings.model && item.settings.model !== selectedModel) parts.push(`模型：${modelSelectionLabel(config, item.settings.model)}`);
         if (item.settings.permissionMode !== permissionMode) parts.push(agentPermissionLabel(item.settings.permissionMode));
         if (item.focusNodeIds.length && item.canvasId === canvasId) parts.push(`带 ${item.focusNodeIds.length} 个选中节点${item.focusNodeOmittedCount ? `（另 ${item.focusNodeOmittedCount} 个超出上限）` : ""}`);
@@ -2407,7 +2501,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
 
     return (
         <>
-            <AgentLauncher theme={theme} statusColor={statusColor} approvalPending={Boolean(approval)} reducedMotion={Boolean(reducedMotion)} status={status} hidden={open} onOpen={onOpen} />
+            <AgentLauncher theme={theme} statusColor={statusColor} approvalPending={Boolean(approval)} reducedMotion={Boolean(reducedMotion)} status={status} hidden={open || Boolean(novelProjectId)} onOpen={onOpen} />
             <AnimatePresence>
                 {open ? (
                     <motion.aside
@@ -2496,9 +2590,13 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                                         profileError={profileError}
                                         projectId={domainProjectId}
                                         canvasId={canvasId}
+                                        novelProjectId={novelProjectId}
+                                        novelTitle={novelTitle}
                                         onReloadProfile={reloadProfile}
                                         onSaveProfile={saveProfile}
-                                        onContextToggle={(value) => setContextScope((current) => (current.includes(value) ? current.filter((item) => item !== value) : [...current, value]))}
+                                        onContextToggle={(value) => {
+                                            if (!novelProjectId) setContextScope((current) => (current.includes(value) ? current.filter((item) => item !== value) : [...current, value]));
+                                        }}
                                         onSkillSearch={setSkillSearch}
                                         onSkillToggle={(id) => setSelectedSkillIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]))}
                                         onSkillInstall={installSkill}
@@ -2513,7 +2611,8 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                             ) : view === "history" ? (
                                 <motion.div key="history" className="flex min-h-0 flex-1" initial={{ opacity: 0, x: 18 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 18 }} transition={{ duration: reducedMotion ? 0 : 0.18 }}>
                                     <AgentHistory
-                                        conversations={conversations}
+                                        conversations={conversations.filter((conversation) => conversationMatchesNovel(conversation, novelProjectId))}
+                                        novelTitle={novelTitle}
                                         activeConversationId={activeConversationId}
                                         theme={theme}
                                         onBack={() => setView("chat")}
@@ -2567,9 +2666,17 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                                         onToggleDock={dock.available ? () => setDocked(!dock.active) : undefined}
                                         onCollapse={onCollapse}
                                     />
-                                    {cloudHistoryError || (canvasId && !cloudHistoryReady) ? (
+                                    {novelProjectId ? (
+                                        <div className="flex min-w-0 items-center gap-2 px-5 py-2 text-caption text-muted-foreground" role="status">
+                                            <span className="min-w-0 flex-1 truncate" title={novelTitle || "当前作品"}>
+                                                {novelTitle || "当前作品"}
+                                            </span>
+                                            <span className="shrink-0">{permissionMode === "read_only" ? "只读分析" : "生成前确认"}</span>
+                                        </div>
+                                    ) : null}
+                                    {cloudHistoryError || (boundWorkspace && !cloudHistoryReady) ? (
                                         <div role="status" className="flex items-center justify-between gap-2 px-5 py-2 text-xs" style={{ color: theme.node.muted }}>
-                                            <span>{cloudHistoryError ? "云端对话暂时未同步，本机草稿已保留。" : "正在同步此画布的云端对话…"}</span>
+                                            <span>{cloudHistoryError ? "云端对话暂时未同步，本机草稿已保留。" : novelProjectId ? "正在同步此作品的云端对话…" : "正在同步此画布的云端对话…"}</span>
                                             {cloudHistoryError ? (
                                                 <Button size="small" loading={cloudHistoryLoading} onClick={() => setCloudRefreshEpoch((value) => value + 1)}>
                                                     重新同步
@@ -2591,9 +2698,10 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                                         key={activeConversationId}
                                         theme={theme}
                                         messages={messages}
+                                        novelTitle={novelProjectId ? novelTitle || "当前作品" : undefined}
                                         nodeCount={canvasId ? nodeCount : null}
                                         onChooseSkill={() => setSkillsOpen(true)}
-                                        onDraftPrompt={historyHydrated && pendingHydrated && !cloudOpeningId && (!canvasId || cloudHistoryReady) ? (draft) => setPrompt((current) => (current.trim() ? `${current}\n\n${draft}` : draft)) : undefined}
+                                        onDraftPrompt={historyHydrated && pendingHydrated && !cloudOpeningId && (!boundWorkspace || cloudHistoryReady) ? (draft) => setPrompt((current) => (current.trim() ? `${current}\n\n${draft}` : draft)) : undefined}
                                         onFocusNode={onFocusNode}
                                         onUndo={busy || running || otherAgentRunning ? undefined : (target) => void undoCanvasStep(target)}
                                         undoStates={undoStates}
@@ -2601,11 +2709,13 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                                         busy={busy || running}
                                         activity={stopping ? "stopping" : busy ? "submitting" : status === "queued" ? "queued" : "running"}
                                         approval={approval}
+                                        approvalRun={run}
+                                        onNovelPrepared={(next) => setApproval((current) => (current?.approvalId === next.approvalId ? { ...current, detail: next } : current))}
                                         approvalTargetGenerating={approvalTargetGenerating}
                                         approvalSubmitting={approvalSubmitting}
                                         approvalBlockedReason={approvalBlockedReason}
                                         onApprovalReasonChange={(reason) => setApproval((current) => (current ? { ...current, reason } : current))}
-                                        onApprove={(settings) => void submitApproval("approve", settings)}
+                                        onApprove={(settings, novelSettings) => void submitApproval("approve", settings, novelSettings)}
                                         onReject={() => void submitApproval("reject")}
                                         onWithdrawInterjection={running && !otherAgentRunning && connectionStatus === "connected" ? (messageId) => void withdrawInterjection(messageId) : undefined}
                                         withdrawingInterjectionId={withdrawingInterjectionId}
@@ -2621,21 +2731,23 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                                             Boolean(run && connectionStatus !== "connected") ||
                                             !historyHydrated ||
                                             !pendingHydrated ||
-                                            Boolean(canvasId && !cloudHistoryReady) ||
+                                            Boolean(boundWorkspace && !cloudHistoryReady) ||
                                             Boolean(cloudOpeningId) ||
                                             Boolean(modelRestoreError)
                                         }
                                     />
                                     {canvasCloudConversation && !canvasCloudConversationIsCurrent ? (
                                         <div role="status" className="flex items-center justify-between gap-2 px-5 py-2 text-xs" style={{ color: theme.node.muted }}>
-                                            <span>此画布有可接续的云端对话。{prompt.trim() ? "未发送内容会保留在原对话。" : "手机、电脑可查看同一进度。"}</span>
+                                            <span>
+                                                {novelProjectId ? "此作品" : "此画布"}有可接续的云端对话。{prompt.trim() ? "未发送内容会保留在原对话。" : "手机、电脑可查看同一进度。"}
+                                            </span>
                                             <Button
                                                 size="small"
                                                 loading={cloudOpeningId === canvasCloudConversation.id}
                                                 disabled={busy || running || !pendingHydrated || Boolean(pendingSubmission.current) || Boolean(cloudOpeningId)}
                                                 onClick={() => void openConversation(canvasCloudConversation)}
                                             >
-                                                接续此画布对话
+                                                {novelProjectId ? "接续此作品对话" : "接续此画布对话"}
                                             </Button>
                                         </div>
                                     ) : otherAgentRunning ? (
@@ -2667,7 +2779,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                                     ) : null}
                                     {historyHydrated && !pendingHydrated ? (
                                         <div className="flex items-center gap-2 px-5 py-2 text-xs" role="status">
-                                            <span>提交记录尚未确认，输入保留；画布可继续编辑。</span>
+                                            <span>提交记录尚未确认，输入保留；{novelProjectId ? "作品" : "画布"}可继续编辑。</span>
                                             <Button size="small" onClick={() => setHistoryRestoreAttempt((attempt) => attempt + 1)}>
                                                 重新读取记录
                                             </Button>
@@ -2685,7 +2797,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                                         primaryDisabled={composerSubmitMode === "queue" && outboxIsFull}
                                         sending={busy}
                                         running={running}
-                                        placeholder={canvasId ? "说说要做什么，@ 引用节点，/ 或 、 引用技能，可粘贴图片" : "说说要做什么，/ 或 、 引用技能；进入画布后可引用节点和图片"}
+                                        placeholder={novelProjectId ? "询问情节、人物或修改建议，/ 或 、 引用写作技能" : canvasId ? "说说要做什么，@ 引用节点，/ 或 、 引用技能，可粘贴图片" : "说说要做什么，/ 或 、 引用技能；进入画布后可引用节点和图片"}
                                         theme={theme}
                                         onPromptChange={setPrompt}
                                         onSubmit={handleComposerSubmit}
@@ -2725,6 +2837,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                                                 config={config}
                                                 selectedModel={selectedModel}
                                                 permissionMode={permissionMode}
+                                                novelMode={Boolean(novelProjectId)}
                                                 theme={theme}
                                                 onModelChange={setModel}
                                                 onPermissionChange={setPermissionMode}

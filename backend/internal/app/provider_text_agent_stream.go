@@ -14,7 +14,69 @@ import (
 	"strings"
 )
 
-func postStreamingAgent(ctx context.Context, config providerConfig, path string, body map[string]interface{}, protocol string, onDelta func(string), onReasoning ...func(string)) (map[string]interface{}, error) {
+type providerTextResponseError struct {
+	code  string
+	cause error
+}
+
+func (e providerTextResponseError) Error() string { return e.cause.Error() }
+func (e providerTextResponseError) Unwrap() error { return e.cause }
+
+func textCompletionError(reason string, reasoningOnly bool) error {
+	switch reason {
+	case "length", "max_tokens", "max_output_tokens":
+		message := "模型输出达到 Token 上限，结果不完整；请在模型允许范围内提高输出上限或缩小本次任务范围"
+		if reasoningOnly {
+			message = "模型没有返回内容：思考已耗尽输出额度，尚未生成正文；请关闭或降低思考强度，或在模型允许范围内提高输出上限"
+		}
+		return providerTextResponseError{code: "text_output_limit", cause: errors.New(message)}
+	case "incomplete":
+		return providerTextResponseError{code: "text_incomplete_output", cause: errors.New("模型返回的结果不完整，请检查模型配置后重试")}
+	}
+	return nil
+}
+
+func textEmptyOutputError(reasoning bool) error {
+	if reasoning {
+		return providerTextResponseError{code: "text_reasoning_only", cause: errors.New("模型没有返回内容：仅返回了思考内容，未生成正文；请关闭或降低思考强度后重试")}
+	}
+	return providerTextResponseError{code: "text_empty_output", cause: errors.New("模型接口没有返回内容，请检查模型配置后重试")}
+}
+
+// 校验在 HTTP 响应读完（包括 usage 尾帧）后、记录请求结果前执行。
+// 已发生的调用保留 HTTP 状态和用量，不再补写一条误似第二次请求的失败记录。
+func withTextResponseValidation(ctx context.Context, wire string, parser *streamingAgentParser, requireText bool) context.Context {
+	validate := func(data []byte, mimeType string) error {
+		var result map[string]interface{}
+		var err error
+		if parser != nil && strings.Contains(strings.ToLower(mimeType), "event-stream") {
+			parser.flush()
+			result, err = parser.result()
+		} else {
+			var payload map[string]interface{}
+			if err = json.Unmarshal(data, &payload); err == nil {
+				result, err = parseAgentToolPayload(payload, wire)
+			}
+		}
+		if err == nil && requireText && strings.TrimSpace(stringField(result, "text")) == "" {
+			err = textEmptyOutputError(stringField(result, "reasoning") != "")
+		}
+		if err != nil {
+			var rejected providerPayloadError
+			if errors.As(err, &rejected) {
+				return err
+			}
+			var responseError providerTextResponseError
+			if !errors.As(err, &responseError) {
+				return providerTextResponseError{code: "text_invalid_response", cause: err}
+			}
+		}
+		return err
+	}
+	return context.WithValue(ctx, providerResponseValidationKey{}, validate)
+}
+
+func postStreamingAgent(ctx context.Context, config providerConfig, path string, body map[string]interface{}, protocol string, requireText bool, onDelta func(string), onReasoning ...func(string)) (map[string]interface{}, error) {
 	body["stream"] = true
 	if protocol == "chat-completion" {
 		if err := ensureChatCompletionStreamUsage(body); err != nil {
@@ -29,12 +91,12 @@ func postStreamingAgent(ctx context.Context, config providerConfig, path string,
 		return parser
 	}
 	parser := newParser()
-	data, mimeType, err := postStreamingBinary(ctx, config, path, body, parser.consume)
+	data, mimeType, err := postStreamingBinary(withTextResponseValidation(ctx, protocol, parser, requireText), config, path, body, parser.consume)
 	if err != nil && protocol == "chat-completion" && streamUsageOptionRejected(err) {
 		// 宿主补的 stream_options 被严格 schema 的上游拒收：去掉后重试一次，见 streamUsageOptionRejected。
 		delete(body, "stream_options")
 		parser = newParser()
-		data, mimeType, err = postStreamingBinary(ctx, config, path, body, parser.consume)
+		data, mimeType, err = postStreamingBinary(withTextResponseValidation(ctx, protocol, parser, requireText), config, path, body, parser.consume)
 	}
 	if err != nil {
 		return nil, err
@@ -66,6 +128,7 @@ type streamingAgentParser struct {
 	toolCallByID  map[string]int
 	completed     map[string]interface{}
 	terminal      bool
+	finishReason  string
 	err           error
 	emit          func(string)
 	emitReasoning func(string)
@@ -157,11 +220,18 @@ func (p *streamingAgentParser) consumeResponsesEvent(eventName string, payload m
 		p.completed, _ = payload["response"].(map[string]interface{})
 	case "response.incomplete":
 		p.terminal = true
+		response, _ := payload["response"].(map[string]interface{})
+		details, _ := response["incomplete_details"].(map[string]interface{})
+		p.finishReason = "incomplete"
+		if stringField(details, "reason") == "max_output_tokens" {
+			p.finishReason = "max_output_tokens"
+		}
 	case "response.failed":
 		p.terminal = true
 		response, _ := payload["response"].(map[string]interface{})
 		errorValue, _ := response["error"].(map[string]interface{})
-		p.err = errors.New(defaultString(stringField(errorValue, "message"), "Responses 上游返回失败"))
+		message := defaultString(stringField(errorValue, "message"), "Responses 上游返回失败")
+		p.err = providerPayloadError{raw: message, message: providerPayloadErrorMessage(message)}
 	case "response.output_item.added":
 		item, _ := payload["item"].(map[string]interface{})
 		if stringField(item, "type") == "function_call" {
@@ -193,6 +263,7 @@ func (p *streamingAgentParser) consumeChatCompletionEvent(payload map[string]int
 		choice, _ := value.(map[string]interface{})
 		if stringField(choice, "finish_reason") != "" {
 			p.terminal = true
+			p.finishReason = stringField(choice, "finish_reason")
 		}
 		delta, _ := choice["delta"].(map[string]interface{})
 		p.appendText(streamContentText(delta["content"]))
@@ -263,6 +334,7 @@ func (p *streamingAgentParser) consumeClaudeEvent(payload map[string]interface{}
 		delta, _ := payload["delta"].(map[string]interface{})
 		if stringField(delta, "stop_reason") != "" {
 			p.terminal = true
+			p.finishReason = stringField(delta, "stop_reason")
 		}
 	case "message_stop":
 		p.terminal = true
@@ -353,8 +425,16 @@ func (p *streamingAgentParser) result() (map[string]interface{}, error) {
 		return nil, errors.New("上游流式响应提前中断：未收到结束标记")
 	}
 	if p.completed != nil {
-		result, err := parseAgentToolPayload(p.completed, p.protocol)
+		completed := cloneStringAnyMap(p.completed)
+		if p.text.Len() > 0 {
+			completed["output_text"] = p.text.String()
+		}
+		result, err := parseAgentToolPayload(completed, p.protocol)
 		if err != nil {
+			var responseErr providerTextResponseError
+			if p.reasoning.Len() > 0 && errors.As(err, &responseErr) && responseErr.code == "text_empty_output" {
+				return nil, textEmptyOutputError(true)
+			}
 			return nil, err
 		}
 		if p.text.Len() > 0 {
@@ -400,8 +480,11 @@ func (p *streamingAgentParser) result() (map[string]interface{}, error) {
 		calls = append(calls, mapped)
 	}
 	result["toolCalls"] = calls
+	if err := textCompletionError(p.finishReason, p.text.Len() == 0 && len(calls) == 0 && p.reasoning.Len() > 0); err != nil {
+		return nil, err
+	}
 	if p.text.Len() == 0 && len(calls) == 0 {
-		return nil, errors.New("画布 Agent 接口没有返回内容")
+		return nil, textEmptyOutputError(p.reasoning.Len() > 0)
 	}
 	return result, nil
 }

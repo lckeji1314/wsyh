@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	cloudAgentCompilerVersion  = "cloud-agent-policy-compiler/v6"
+	cloudAgentCompilerVersion  = "cloud-agent-policy-compiler/v9"
 	cloudAgentDefaultReasoning = "off"
 )
 
@@ -127,7 +127,9 @@ func compileCloudAgentPolicies(req CloudAgentRequest, agentName string, skillCat
 	var b strings.Builder
 	b.WriteString(system.Text)
 	b.WriteString("\n\n")
-	b.WriteString(cloudAgentCapabilityGuide())
+	if req.NovelProjectID == "" {
+		b.WriteString(cloudAgentCapabilityGuide())
+	}
 	// Behavior belongs to versioned policies; the compiler only projects facts.
 	context := map[string]any{
 		"source": "server_snapshot", "permissionMode": req.PermissionMode,
@@ -139,7 +141,11 @@ func compileCloudAgentPolicies(req CloudAgentRequest, agentName string, skillCat
 		},
 		"maxToolCalls": cloudAgentMaxToolCalls, "maxOutputBytes": cloudAgentMaxOutputBytes,
 	}
-	if strings.TrimSpace(canvasSummary) != "" {
+	if req.NovelProjectID != "" {
+		context["workspaceKind"] = "novel"
+		context["novelContextEnabled"] = cloudAgentNovelContextEnabled(req)
+	}
+	if req.NovelProjectID == "" && strings.TrimSpace(canvasSummary) != "" {
 		// Callers may provide a catalog for policy-contract tests or other
 		// isolated compilation paths. The production run path deliberately
 		// passes an empty value and places the catalog in canonical messages so

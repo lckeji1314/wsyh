@@ -101,14 +101,14 @@ func TestSkillPoolUsesInstalledSkillsAndHonorsManualMode(t *testing.T) {
 	if _, err := s.SetSkillAgentMode("user", ids[2], "manual"); err != nil {
 		t.Fatal(err)
 	}
-	pool, err := s.cloudAgentBuildSkillPool("user", "写个故事", nil, defaultCloudAgentContextBudget())
+	pool, err := s.cloudAgentBuildSkillPool("user", "写个故事", nil, defaultCloudAgentContextBudget(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if pool.Versions[ids[0]] == "" || pool.Versions[ids[1]] == "" || pool.Versions[ids[2]] != "" || pool.Catalog.Installed != 2 {
 		t.Fatalf("manual skills must stay out of auto discovery: versions=%v catalog=%+v", pool.Versions, pool.Catalog)
 	}
-	pinned, err := s.cloudAgentBuildSkillPool("user", "@[skill:"+ids[2]+"] 按手册写", []string{ids[2]}, defaultCloudAgentContextBudget())
+	pinned, err := s.cloudAgentBuildSkillPool("user", "@[skill:"+ids[2]+"] 按手册写", []string{ids[2]}, defaultCloudAgentContextBudget(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,15 @@ func TestSkillPoolUsesInstalledSkillsAndHonorsManualMode(t *testing.T) {
 	if strings.Contains(pinned.Catalog.Text, "私房手册") {
 		t.Fatal("pinning must not add a manual skill to the cached catalog")
 	}
-	if _, err := s.cloudAgentBuildSkillPool("other-user", "x", []string{ids[0]}, defaultCloudAgentContextBudget()); err == nil {
+	selected, err := s.cloudAgentBuildSkillPool("user", "故事结构与分镜拆解", []string{ids[2]}, defaultCloudAgentContextBudget(), false)
+	if err != nil || len(selected.Versions) != 1 || selected.Versions[ids[2]] == "" || selected.Catalog.Text != "" || !strings.Contains(selected.Hints, "私房手册") || strings.Contains(selected.Hints, "故事结构") || strings.Contains(selected.Hints, "分镜拆解") {
+		t.Fatalf("explicit selection must not discover unselected skills: %+v %v", selected, err)
+	}
+	empty, err := s.cloudAgentBuildSkillPool("user", "故事结构与分镜拆解", nil, defaultCloudAgentContextBudget(), false)
+	if err != nil || len(empty.Versions) != 0 || empty.Hints != "" || empty.Catalog.Text != "" {
+		t.Fatalf("empty explicit selection exposed the installed library: %+v %v", empty, err)
+	}
+	if _, err := s.cloudAgentBuildSkillPool("other-user", "x", []string{ids[0]}, defaultCloudAgentContextBudget(), true); err == nil {
 		t.Fatal("pinning a skill outside the user's library must fail")
 	}
 }

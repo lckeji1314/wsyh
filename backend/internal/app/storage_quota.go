@@ -113,6 +113,10 @@ func (s *Service) saveTaskCompletionWithinStorageQuota(task *model.Task, resultJ
 		return err
 	}
 	publicInputJSON := publicTaskInputJSON(task.InputJSON)
+	publicInputJSON, err = s.novelCompletionInput(task, publicInputJSON)
+	if err != nil {
+		return err
+	}
 	taskDelta := int64(len(resultJSON) + len(publicInputJSON) - len(task.ResultJSON) - len(task.InputJSON))
 
 	results := make([]model.Result, 0, 2)

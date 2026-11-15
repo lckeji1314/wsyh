@@ -611,7 +611,7 @@ test("等待能力校验时切换账号，旧账号的请求不得以新账号�
     }
 });
 
-test("旧账号 POST 的迟到响应不覆盖新账号面板，清理也只使用原账号范围", async () => {
+test("旧账号 POST 的迟到响应不覆盖新账号面板，原请求保留以便幂等核对", async () => {
     const initial = chat("original", makeRun("first"));
     const mounted = await mount(initial, [initial]);
     let release: ((value: { run: AgentRun }) => void) | undefined;
@@ -629,6 +629,7 @@ test("旧账号 POST 的迟到响应不覆盖新账号面板，清理也只使�
         });
         expect(sent).toEqual(["first"]);
         expect(release).toBeDefined();
+        const originalPending = structuredClone(pending);
         await act(async () => {
             setActiveUserScope("other-user");
             useUserStore.setState({ user: { id: "other-user", username: "other", displayName: "other", role: "user", status: "active" } });
@@ -639,7 +640,10 @@ test("旧账号 POST 的迟到响应不覆盖新账号面板，清理也只使�
         expect(subscriptions.some((item) => item.id === "original-late-child")).toBe(false);
         expect(conversationUI.messages).toHaveLength(0);
         expect(composer.prompt).toBe("");
-        expect(pending).toBeNull();
+        // 离开原范围后不清理幂等记录，防止迟到响应清掉后来提交的请求。
+        expect(pending).toEqual(originalPending);
+        expect(pending?.request?.prompt).toBe("原账号已提交的输入");
+        expect(sent).toEqual(["first"]);
         expect(generated).toBe(0);
     } finally {
         release?.({ run: makeRun("original-late-child") });

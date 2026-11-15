@@ -237,6 +237,8 @@ func doJSON(req *http.Request, target interface{}) error {
 
 type providerProxyURLKey struct{}
 
+type providerResponseValidationKey struct{}
+
 func doBinary(req *http.Request) ([]byte, string, error) {
 	return doBinaryWithConsumer(req, nil)
 }
@@ -362,11 +364,15 @@ func doBinaryWithConsumer(req *http.Request, onChunk func(string, []byte)) ([]by
 		recordProviderRequest(req, startedAt, resp.StatusCode, data, httpErr)
 		return nil, "", httpErr
 	}
-	recordProviderRequest(req, startedAt, resp.StatusCode, data, nil)
+	var responseErr error
+	if validate, ok := req.Context().Value(providerResponseValidationKey{}).(func([]byte, string) error); ok {
+		responseErr = validate(data, mimeType)
+	}
+	recordProviderRequest(req, startedAt, resp.StatusCode, data, responseErr)
 	if runtimeService != nil && !cacheManagementRequest {
 		_ = runtimeService.RecordChannelResult(req.Context(), channelID, false)
 	}
-	return data, mimeType, nil
+	return data, mimeType, responseErr
 }
 
 func providerRequestKindFromContext(ctx context.Context) string {
@@ -484,6 +490,10 @@ func providerRequestIsBillable(method, requestKind string) bool {
 func providerRequestErrorDetails(err error) (string, string) {
 	if err == nil {
 		return "", ""
+	}
+	var textErr providerTextResponseError
+	if errors.As(err, &textErr) {
+		return textErr.code, safeProviderLogError(err)
 	}
 	if errors.Is(err, context.Canceled) {
 		return "request_cancelled", "任务取消，中断上游请求"

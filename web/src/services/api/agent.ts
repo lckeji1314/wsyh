@@ -1,6 +1,46 @@
 import { http, apiBaseURL } from "@/services/api/request";
 import { consumeTaskTextStream, createTaskTextStreamParser } from "@/services/api/task-text-stream";
 import { getActiveUserScope } from "@/lib/user-scope";
+import type { NovelAuditCheck, NovelAuditCoverage, NovelModelChoice, NovelWritingContext, NovelWritingOperation, NovelWritingPreview } from "./novel";
+import type { AiConfig } from "@/stores/use-config-store";
+import { backendProviderConfig } from "./generation-task";
+
+export type AgentNovelSettings = { preparedHash: string };
+export type AgentNovelRunContext = {
+    view?: string;
+    chapterId?: string;
+    chapterRevision?: number;
+    planNodeId?: string;
+    planRevision?: number;
+    selection?: NovelWritingOperation["selection"];
+    writingContext?: NovelWritingContext;
+};
+export type AgentNovelToolName = "generate_novel_chapter_candidate" | "generate_novel_plan_candidate" | "revise_novel_chapter_candidate" | "audit_novel_chapter" | "extract_novel_story_state";
+export type AgentPreparedNovel = {
+    version: 2;
+    toolName: AgentNovelToolName;
+    hash: string;
+    generationId: string;
+    projectId: string;
+    chapterId?: string;
+    chapterTitle?: string;
+    nodeId?: string;
+    nodeTitle?: string;
+    selection?: NovelWritingOperation["selection"];
+    scope?: string[];
+    checks?: NovelAuditCheck[];
+    coverage?: NovelAuditCoverage[];
+    sourcesHash?: string;
+    revision: number;
+    instruction: string;
+    maxOutputTokens: number;
+    model: NovelModelChoice;
+    budgetMicrocredits: number;
+    inputCharacters: number;
+    references: NovelWritingPreview["references"];
+    budgetSupported: boolean;
+    quote: { id: string; amountMicrocredits: number; billingMode: string; priceVersion: number; priceTierVersion: number; expiresAt: string };
+};
 
 export type AgentPermissionMode = "read_only" | "auto" | "request_approval";
 export type AgentReasoningMode = import("@/lib/text-thinking").ThinkingRequest;
@@ -35,7 +75,7 @@ export type AgentProfileView = {
 };
 
 export type AgentApprovalPreviewOperation =
-    "add_node" | "update_node" | "connect_nodes" | "arrange_nodes" | "generate_media" | "generate_media_item" | "build_board" | "create_storyboard" | "edit_storyboard" | "create_character" | "plan_step" | "adopt_drama_media";
+    "add_node" | "update_node" | "connect_nodes" | "arrange_nodes" | "generate_media" | "generate_media_item" | "build_board" | "create_storyboard" | "edit_storyboard" | "create_character" | "plan_step" | "adopt_drama_media" | AgentNovelToolName;
 
 export type AgentApprovalPreviewItem = {
     operation: AgentApprovalPreviewOperation;
@@ -60,6 +100,7 @@ export type AgentApprovalPreview = {
 };
 
 export type AgentApproval = {
+    preparedNovel?: AgentPreparedNovel;
     modelName?: string;
     approvalId: string;
     call: { id: string; function: { name: string; arguments: string } };
@@ -76,6 +117,9 @@ export type AgentRun = {
     userPrompt?: string;
     idempotencyKey?: string;
     canvasId: string;
+    novelProjectId?: string;
+    novelChapterId?: string;
+    novelContext?: AgentNovelRunContext;
     status: "queued" | "running" | "waiting_approval" | "completed" | "failed" | "cancelled" | "rejected";
     permissionMode: AgentPermissionMode;
     revision?: number;
@@ -98,6 +142,8 @@ export type AgentRun = {
 export type AgentConversationSummary = {
     id: string;
     canvasId: string;
+    novelProjectId?: string;
+    novelChapterId?: string;
     title: string;
     latestRunId: string;
     status: AgentRun["status"];
@@ -132,8 +178,11 @@ export class AgentStreamError extends Error {
 export type CreateAgentRunInput = {
     reasoningMode?: AgentReasoningMode;
     profileRevision?: string;
-    /** 空字符串 = 平台级对话（未进入画布），后端不开放画布工具。 */
+    /** 小说范围不使用画布 ID；两个绑定不能同时设置。 */
     canvasId: string;
+    novelProjectId?: string;
+    novelChapterId?: string;
+    novelContext?: AgentNovelRunContext;
     prompt: string;
     model?: string;
     logicalModelId?: string;
@@ -210,7 +259,7 @@ export function getAgentRun(runId: string, signal?: AbortSignal, options: { sinc
     return http.get<{ run: AgentRun }>(`/agent/runs/${encodeURIComponent(runId)}`, { signal, params: options });
 }
 
-export function listAgentConversations(options: { canvasId: string; before?: string; limit?: number; signal?: AbortSignal }) {
+export function listAgentConversations(options: { canvasId?: string; novelProjectId?: string; before?: string; limit?: number; signal?: AbortSignal }) {
     const { signal, ...params } = options;
     return http.get<{ items: AgentConversationSummary[]; nextCursor?: string }>("/agent/conversations", { signal, params });
 }
@@ -233,8 +282,22 @@ export function undoAgentCanvasRun(runId: string, input: { stepId?: string; expe
     return http.post<{ accepted: boolean; snapshotHash: string }>(`/agent/runs/${encodeURIComponent(runId)}/undo`, input, { signal });
 }
 
-export async function decideAgentApproval(runId: string, approvalId: string, decision: "approve" | "reject", reason?: string, signal?: AbortSignal, mediaSettings?: AgentMediaSettings) {
-    return http.post<{ accepted: boolean }>(`/agent/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}/decision`, { decision, reason: reason?.trim() || undefined, ...(mediaSettings ? { mediaSettings } : {}) }, { signal });
+export function previewAgentNovelApproval(runId: string, approvalId: string, input: { model: NovelModelChoice; budgetMicrocredits: number }, config: AiConfig, signal?: AbortSignal) {
+    return http.post<{ approval: AgentApproval; preview: NovelWritingPreview }>(
+        `/agent/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}/novel-preview`,
+        {
+            novelSettings: { ...input, config: backendProviderConfig({ ...config, taskWorkflowProvider: "model" }, "text") },
+        },
+        { signal },
+    );
+}
+
+export async function decideAgentApproval(runId: string, approvalId: string, decision: "approve" | "reject", reason?: string, signal?: AbortSignal, mediaSettings?: AgentMediaSettings, novelSettings?: AgentNovelSettings) {
+    return http.post<{ accepted: boolean }>(
+        `/agent/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}/decision`,
+        { decision, reason: reason?.trim() || undefined, ...(mediaSettings ? { mediaSettings } : {}), ...(novelSettings ? { novelSettings } : {}) },
+        { signal },
+    );
 }
 
 export function subscribeAgentEvents(

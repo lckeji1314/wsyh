@@ -655,6 +655,7 @@ export const enUS: DeepStringRecord<typeof zhCN> = {
     },
     skills: {
         category: {
+            novel: "Novel writing",
             drama: "Drama & film",
             ecommerce: "E-commerce marketing",
             creative: "Creative design",
