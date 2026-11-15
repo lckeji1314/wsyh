@@ -37,6 +37,13 @@ func agentMCPMigrationFixture(t *testing.T) (*gorm.DB, migration, []schemaMigrat
 	if err := db.AutoMigrate(&schemaMigration{}); err != nil {
 		t.Fatal(err)
 	}
+	// Later migrations rely on the curation schema recorded in the v99 ledger.
+	if err := db.Transaction(migrateSkillCuration); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Transaction(migrateSkillCurationRoots); err != nil {
+		t.Fatal(err)
+	}
 	// Record the published v99 ledger without rerunning unrelated historical
 	// business conversions. No MCP table exists before this upgrade.
 	stamp := time.Date(2026, 11, 10, 12, 30, 45, 123456000, time.UTC)

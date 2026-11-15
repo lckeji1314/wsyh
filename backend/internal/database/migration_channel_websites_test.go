@@ -92,6 +92,13 @@ func TestChannelWebsiteMigrationUpgradesVersion96(t *testing.T) {
 	if err := db.AutoMigrate(&schemaMigration{}, &model.ModelChannel{}); err != nil {
 		t.Fatal(err)
 	}
+	// Later migrations rely on the curation schema recorded in the v96 ledger.
+	if err := db.Transaction(migrateSkillCuration); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Transaction(migrateSkillCurationRoots); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Migrator().DropColumn(&model.ModelChannel{}, "WebsiteID"); err != nil {
 		t.Fatal(err)
 	}

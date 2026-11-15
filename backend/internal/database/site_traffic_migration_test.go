@@ -44,6 +44,13 @@ func TestSiteTrafficMigration99IsAdditiveAndPreservesPublishedLedger(t *testing.
 	if err := db.AutoMigrate(&schemaMigration{}); err != nil {
 		t.Fatal(err)
 	}
+	// Later migrations rely on the curation schema recorded in the v98 ledger.
+	if err := db.Transaction(migrateSkillCuration); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Transaction(migrateSkillCurationRoots); err != nil {
+		t.Fatal(err)
+	}
 	// 仅登记上游截至 v98 的真实迁移身份，隔离验证 v99，不重跑历史业务转换。
 	records := make([]schemaMigration, 0, trafficIndex)
 	for _, item := range schemaMigrations[:trafficIndex] {
