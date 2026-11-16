@@ -9,6 +9,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 
 import type { CreationInspiration } from "@/lib/inspirations/catalog";
+import { normalizeInspirationReferences } from "@/lib/inspirations/references";
 import type { InspirationOverride } from "@/lib/inspirations/resolve";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
 import { isUserScopedPersistenceSuppressed, withUserScopedPersistenceSuppressed } from "@/lib/user-scope";
@@ -28,6 +29,7 @@ export type InspirationDraft = {
     category?: string;
     tags?: string[];
     ratio?: string;
+    references?: CreationInspiration["references"];
 };
 
 export type InspirationPayload = {
@@ -117,6 +119,7 @@ export function normalizeDraft(input: unknown): InspirationDraft {
         ...(typeof raw.category === "string" ? { category: raw.category.trim() } : {}),
         ...(asStringArray(raw.tags) ? { tags: asStringArray(raw.tags) } : {}),
         ...(typeof raw.ratio === "string" && raw.ratio.trim() ? { ratio: raw.ratio.trim() } : {}),
+        ...(raw.references !== undefined ? { references: normalizeInspirationReferences(raw.references) } : {}),
     };
 }
 
@@ -130,6 +133,7 @@ function normalizeOverride(input: unknown): InspirationOverride {
     if (raw.mode === "text" || raw.mode === "image" || raw.mode === "video") result.mode = raw.mode;
     const tags = asStringArray(raw.tags);
     if (tags) result.tags = tags;
+    if (raw.references !== undefined) result.references = normalizeInspirationReferences(raw.references);
     return result;
 }
 

@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import localforage from "localforage";
-import { creationFeaturedWorks, inspirationSource } from "../src/pages/create/creation-inspirations";
+import { creationFeaturedWorks, inspirationSource, creationInspirationAttachments } from "../src/pages/create/creation-inspirations";
+import { normalizeInspirationReferences, normalizeInspirationReferenceUrl } from "../src/lib/inspirations/references";
 import { resolveInspirations } from "../src/lib/inspirations/resolve";
 import { flushInspirationPersistence, hydrateInspirationScope, INSPIRATION_STORE_KEY, normalizeDraft, parseInspirationPayload, prepareInspirationScope, useInspirationStore } from "../src/stores/use-inspiration-store";
 import { withUserScopedPersistenceSuppressed } from "../src/lib/user-scope";
@@ -68,6 +69,59 @@ describe("inspiration category editing", () => {
         } finally {
             useInspirationStore.setState(previous);
         }
+    });
+});
+
+describe("inspiration reference links", () => {
+    const draft = { title: "多素材灵感", description: "", image: "/inspirations/cover.webp", mode: "video" as const, prompt: "参考图片与视频制作短片" };
+    const references = [
+        { kind: "image" as const, url: "https://example.com/one.png" },
+        { kind: "video" as const, url: "https://example.com/clip.mp4" },
+        { kind: "image" as const, url: "/api/resources/image-two/file" },
+        { kind: "audio" as const, url: "https://example.com/music.mp3" },
+    ];
+
+    test("multiple kinds survive saving, exporting, importing and clearing an override", () => {
+        const previous = useInspirationStore.getState();
+        try {
+            const entry = { ...normalizeDraft({ ...draft, references }), id: "user:references" };
+            expect(entry.references).toEqual(references);
+            const imported = parseInspirationPayload(useInspirationStore.getState().exportPayload([entry]));
+            expect(imported.entries[0].references).toEqual(references);
+            useInspirationStore.getState().updateEntry(entry.id, { references: [] });
+            expect(resolveInspirations([entry], useInspirationStore.getState())[0].references).toEqual([]);
+            const exported = parseInspirationPayload(useInspirationStore.getState().exportPayload([]));
+            expect(exported.overrides[entry.id].references).toEqual([]);
+        } finally {
+            useInspirationStore.setState(previous);
+        }
+    });
+
+    test("creation receives every link in order and keeps platform resource identity", () => {
+        const attachments = creationInspirationAttachments({ ...draft, references });
+        expect(attachments.map((item) => item.url)).toEqual(references.map((item) => item.url));
+        expect(attachments.map((item) => item.name)).toEqual(["参考图片 1", "参考视频 1", "参考图片 2", "参考音频 1"]);
+        expect(attachments[2].storageKey).toBe("resource:image-two");
+        expect(attachments[0].storageKey).toBeUndefined();
+        expect(new Set(attachments.map((item) => item.id)).size).toBe(4);
+    });
+
+    test("platform signed links become stable while unsafe and duplicate links are rejected", () => {
+        expect(normalizeInspirationReferenceUrl(" /api/public/resources/my-image/file?signature=temporary&expires=1 ")).toBe("/api/resources/my-image/file");
+        for (const url of [
+            "javascript:alert(1)",
+            "data:image/png;base64,abcd",
+            "blob:https://example.com/a",
+            "//example.com/a.png",
+            "https://user:pass@example.com/a",
+            "https://example.com/a?token=secret",
+            "/api/users/current",
+            "/inspirations/../api/resources/id/file",
+        ]) {
+            expect(() => normalizeInspirationReferenceUrl(url)).toThrow();
+        }
+        expect(() => normalizeInspirationReferences([references[0], references[0]])).toThrow("重复");
+        expect(() => normalizeInspirationReferences(Array.from({ length: 31 }, (_, index) => ({ kind: "image", url: `https://example.com/${index}.png` })))).toThrow("30");
     });
 });
 

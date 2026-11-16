@@ -16,10 +16,14 @@ func (s *Service) UserInspiration(userID, id string) (*model.UserInspiration, er
 }
 
 func (s *Service) CreateUserInspiration(userID string, input UserInspirationInput) (*model.UserInspiration, error) {
+	s.storageMu.Lock()
+	defer s.storageMu.Unlock()
 	return s.inspirationFeedDomain().CreateUserEntry(userID, input)
 }
 
 func (s *Service) UpdateUserInspiration(userID, id string, input UserInspirationInput) (*model.UserInspiration, error) {
+	s.storageMu.Lock()
+	defer s.storageMu.Unlock()
 	return s.inspirationFeedDomain().UpdateUserEntry(userID, id, input)
 }
 

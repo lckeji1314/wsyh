@@ -442,6 +442,105 @@
 }
 
 /* 提示词正文保留原始换行，长内容只在区域内部滚动。 */
+.inspiration-reference-section,
+.inspiration-reference-editor {
+    display: grid;
+    min-width: 0;
+    gap: var(--space-3);
+}
+.inspiration-reference-section h3 {
+    color: var(--user-ink);
+    font-size: var(--fs-body);
+    font-weight: 600;
+}
+.inspiration-reference-row {
+    display: grid;
+    grid-template-columns: minmax(100px, 1fr) minmax(0, 3fr) auto;
+    align-items: start;
+    gap: var(--space-2);
+}
+.inspiration-reference-row .ant-form-item {
+    min-width: 0;
+    margin-bottom: 0;
+}
+.inspiration-reference-remove {
+    margin-top: var(--space-8);
+}
+.inspiration-reference-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-4);
+}
+.inspiration-reference-preview {
+    min-width: 0;
+    margin: 0;
+}
+.inspiration-reference-preview figcaption {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin-bottom: var(--space-2);
+    color: var(--user-ink);
+    font-size: var(--fs-caption);
+}
+.inspiration-reference-preview a {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: var(--space-8);
+    color: var(--user-ink);
+    text-decoration: underline;
+    text-underline-offset: var(--space-1);
+}
+.inspiration-reference-preview a:focus-visible {
+    outline: var(--stroke-2) solid var(--control-focus-ring);
+    outline-offset: var(--space-half);
+}
+.inspiration-reference-media {
+    display: grid;
+    width: 100%;
+    min-width: 0;
+    aspect-ratio: 16 / 10;
+    align-items: center;
+    overflow: hidden;
+    border-radius: var(--user-radius-card);
+    background: var(--library-cover-surface);
+}
+.inspiration-reference-media :is(.ant-image, img, video) {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    object-fit: contain;
+}
+.inspiration-reference-media audio {
+    width: 100%;
+    min-width: 0;
+}
+.inspiration-reference-error {
+    padding: var(--space-4);
+    color: var(--user-ink);
+    background: var(--user-surface-muted);
+    border-radius: var(--user-radius-card);
+    font-size: var(--fs-caption);
+}
+@media (max-width: 540px) {
+    .inspiration-reference-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .inspiration-reference-row {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+    .inspiration-reference-row .ant-form-item:nth-child(2) {
+        grid-column: 1 / -1;
+        grid-row: 2;
+    }
+    .inspiration-reference-preview a,
+    .inspiration-reference-remove {
+        min-height: 44px;
+    }
+}
+
 .inspiration-prompt-block {
     position: relative;
     max-height: 320px;

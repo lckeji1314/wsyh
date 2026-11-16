@@ -65,7 +65,7 @@ export function useUserInspirations(userId: string | undefined, enabled: boolean
             if (!item?.ownerId) {
                 const fields = ["title", "description", "image", "mode", "prompt", "promptZh", "category", "ratio"] as const;
                 const changed = fields.some((key) => (entry[key] ?? "") !== (input[key] ?? "").trim()) || entry.visibility !== (input.visibility ?? "private") || JSON.stringify(entry.tags ?? []) !== JSON.stringify([...new Set(input.tags ?? [])]);
-                if (changed) {
+                if (changed || JSON.stringify(entry.references ?? []) !== JSON.stringify(input.references ?? [])) {
                     entry = await updateUserInspiration(entry.id, input);
                     assertCurrent();
                 }

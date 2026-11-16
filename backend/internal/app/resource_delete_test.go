@@ -224,6 +224,31 @@ func TestDeleteAssetStillRejectsLiveCanvasResourceReference(t *testing.T) {
 	}
 }
 
+func TestDeleteAssetRejectsInspirationReference(t *testing.T) {
+	db := newInspirationReferenceTestDB(t)
+	if err := database.MigrateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(repository.New(db), t.TempDir())
+	resource := model.Resource{ID: "inspiration-ref", UserID: "user-1", Provider: "local", ObjectKey: "users/user-1/image/reference.png", Status: model.ResourceStatusReady}
+	asset := model.Asset{ID: "inspiration-asset", UserID: "user-1", Title: "参考图", PayloadJSON: `{"data":{"storageKey":"resource:inspiration-ref"}}`}
+	entry := model.UserInspiration{ID: "user:reference", OwnerID: "user-1", Mode: "image", Title: "正在使用的灵感", Image: "https://example.com/cover.png", Prompt: "正文", References: []model.InspirationReference{{Kind: "image", URL: resourceFileURL(resource.ID)}}}
+	for _, item := range []any{&resource, &asset, &entry} {
+		if err := db.Create(item).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := svc.DeleteUserAsset("user-1", asset.ID); err == nil || !strings.Contains(err.Error(), "灵感") {
+		t.Fatalf("inspiration reference was not protected: %v", err)
+	}
+	if err := svc.DeleteUserInspiration("user-1", entry.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeleteUserAsset("user-1", asset.ID); err != nil {
+		t.Fatalf("removed inspiration still blocks deletion: %v", err)
+	}
+}
+
 func TestDeleteGeneratedAssetTaskReferences(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

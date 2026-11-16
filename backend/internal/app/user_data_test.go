@@ -6,6 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	_ "modernc.org/sqlite"
+
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -110,6 +114,81 @@ func TestUserInspirationsRejectPrivateOrEphemeralCovers(t *testing.T) {
 			t.Fatalf("public cover rejected: %q, error=%v", image, err)
 		}
 	}
+}
+
+func TestUserInspirationReferenceLinksPersistAndValidate(t *testing.T) {
+	db := newInspirationReferenceTestDB(t)
+	if err := db.AutoMigrate(&model.UserInspiration{}, &model.Resource{}); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{repo: repository.New(db)}
+	resource := model.Resource{ID: "inspiration-image", UserID: "owner", Kind: "image", Status: model.ResourceStatusReady}
+	if err := db.Create(&resource).Error; err != nil {
+		t.Fatal(err)
+	}
+	input := UserInspirationInput{Title: "多参考素材", Mode: "video", Image: "https://example.com/cover.png", Prompt: "正文", References: []model.InspirationReference{
+		{Kind: "image", URL: "https://example.com/one.png"},
+		{Kind: "video", URL: "https://example.com/clip.mp4"},
+		{Kind: "image", URL: "/api/resources/inspiration-image/file"},
+		{Kind: "audio", URL: "https://example.com/music.mp3"},
+	}}
+	entry, err := svc.CreateUserInspiration("owner", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := svc.UserInspiration("owner", entry.ID)
+	if err != nil || len(stored.References) != 4 || stored.References[2].URL != input.References[2].URL {
+		t.Fatalf("references lost: %#v %v", stored, err)
+	}
+	if _, err := svc.UserInspiration("reader", entry.ID); err == nil {
+		t.Fatal("private reference leaked")
+	}
+	for _, invalid := range []struct{ kind, url, visibility string }{
+		{"video", resourceFileURL(resource.ID), "private"},
+		{"image", "/api/resources/not-owned/file", "private"},
+		{"image", resourceFileURL(resource.ID), "public"},
+		{"file", "https://example.com/a.pdf", "private"},
+		{"image", "javascript:alert(1)", "private"},
+		{"image", "https://example.com/a?signature=temporary", "private"},
+	} {
+		bad := input
+		bad.Visibility = invalid.visibility
+		bad.References = []model.InspirationReference{{Kind: invalid.kind, URL: invalid.url}}
+		if _, err := svc.UpdateUserInspiration("owner", entry.ID, bad); err == nil {
+			t.Fatalf("invalid reference accepted: %s", invalid.kind)
+		}
+	}
+	input.References = input.References[:2]
+	input.Visibility = "public"
+	if _, err := svc.UpdateUserInspiration("owner", entry.ID, input); err != nil {
+		t.Fatal(err)
+	}
+	stored, err = svc.UserInspiration("reader", entry.ID)
+	if err != nil || len(stored.References) != 2 {
+		t.Fatalf("public links lost: %#v %v", stored, err)
+	}
+	input.References = []model.InspirationReference{}
+	if _, err := svc.UpdateUserInspiration("owner", entry.ID, input); err != nil {
+		t.Fatal(err)
+	}
+	stored, err = svc.UserInspiration("owner", entry.ID)
+	if err != nil || len(stored.References) != 0 {
+		t.Fatalf("references not cleared: %#v %v", stored, err)
+	}
+}
+
+func newInspirationReferenceTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"}, &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	return db
 }
 
 func testUserAssetPayload(kind string, extra map[string]any) map[string]any {

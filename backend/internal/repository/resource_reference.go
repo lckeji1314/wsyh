@@ -151,6 +151,17 @@ func (r *Repository) ResourceReferenceSnapshotExcludingAssets(userID string, exc
 		return snapshot, err
 	}
 	snapshot.Direct = append(snapshot.Direct, logReferences...)
+	var inspirations []model.UserInspiration
+	if err := r.db.Where("owner_id = ?", userID).Find(&inspirations).Error; err != nil {
+		return snapshot, err
+	}
+	for _, entry := range inspirations {
+		payload, err := json.Marshal(entry.References)
+		if err != nil {
+			return snapshot, err
+		}
+		snapshot.Documents = append(snapshot.Documents, ResourceReferenceDocument{Kind: "灵感", ID: entry.ID, Title: entry.Title, PrimaryJSON: string(payload)})
+	}
 	var leases []model.CloudAgentResourceLease
 	if err := r.db.Where("user_id = ? AND resource_id IN ? AND expires_at > ?", userID, resourceIDs, time.Now()).Find(&leases).Error; err != nil {
 		return snapshot, err

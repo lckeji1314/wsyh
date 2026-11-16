@@ -8,7 +8,9 @@ import (
 
 	"yingce/backend/internal/model"
 
+	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	_ "modernc.org/sqlite"
 )
 
 func TestCurrentSchemaVersionMatchesMigrationPlan(t *testing.T) {
@@ -717,6 +719,53 @@ func TestUserInspirationMigrationCreatesOwnerImportIdentity(t *testing.T) {
 	first.ID, first.OwnerID = "other-owner", "other"
 	if err := db.Create(&first).Error; err != nil {
 		t.Fatalf("another owner must have its own import identity: %v", err)
+	}
+}
+
+func TestUserInspirationReferencesMigrationPreservesExistingRows(t *testing.T) {
+	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"}, &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&model.UserInspiration{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrator().DropColumn(&model.UserInspiration{}, "References"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO user_inspirations (id, owner_id, mode, title, image, prompt) VALUES (?, ?, ?, ?, ?, ?)", "old", "owner", "image", "保留旧灵感", "/inspirations/cover.webp", "正文").Error; err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, migration := range schemaMigrations {
+		if migration.name != "user_inspiration_references" {
+			continue
+		}
+		found = true
+		for attempt := 0; attempt < 2; attempt++ {
+			if err := migration.apply(db); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	var stored model.UserInspiration
+	if !found || !db.Migrator().HasColumn(&model.UserInspiration{}, "References") {
+		t.Fatal("references migration missing")
+	}
+	if err := db.First(&stored, "id = ?", "old").Error; err != nil || stored.Title != "保留旧灵感" || len(stored.References) != 0 {
+		t.Fatalf("existing inspiration changed: %#v %v", stored, err)
+	}
+	stored.References = []model.InspirationReference{{Kind: "image", URL: "https://example.com/ref.png"}}
+	if err := db.Save(&stored).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&stored, "id = ?", "old").Error; err != nil || len(stored.References) != 1 {
+		t.Fatalf("reference not persisted: %#v %v", stored, err)
 	}
 }
 

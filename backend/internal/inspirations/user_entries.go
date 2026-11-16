@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"yingce/backend/internal/assets"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 
@@ -15,17 +16,18 @@ import (
 )
 
 type UserEntryInput struct {
-	ClientID    string   `json:"clientId"`
-	Visibility  string   `json:"visibility"`
-	Mode        string   `json:"mode"`
-	Title       string   `json:"title"`
-	Description string   `json:"description"`
-	Image       string   `json:"image"`
-	Prompt      string   `json:"prompt"`
-	PromptZh    string   `json:"promptZh"`
-	Category    string   `json:"category"`
-	Tags        []string `json:"tags"`
-	Ratio       string   `json:"ratio"`
+	ClientID    string                       `json:"clientId"`
+	Visibility  string                       `json:"visibility"`
+	Mode        string                       `json:"mode"`
+	Title       string                       `json:"title"`
+	Description string                       `json:"description"`
+	Image       string                       `json:"image"`
+	Prompt      string                       `json:"prompt"`
+	PromptZh    string                       `json:"promptZh"`
+	Category    string                       `json:"category"`
+	Tags        []string                     `json:"tags"`
+	Ratio       string                       `json:"ratio"`
+	References  []model.InspirationReference `json:"references"`
 }
 
 func (s *Service) UserEntries(userID string) ([]model.UserInspiration, error) {
@@ -62,6 +64,9 @@ func (s *Service) CreateUserEntry(userID string, input UserEntryInput) (*model.U
 	}
 	entry.ID = "user:" + kernel.NewID()
 	entry.OwnerID = userID
+	if err := s.validateUserEntryResources(entry); err != nil {
+		return nil, err
+	}
 	entry.CreatedAt, entry.UpdatedAt = s.now(), s.now()
 	return s.repo.CreateUserInspiration(entry)
 }
@@ -76,6 +81,9 @@ func (s *Service) UpdateUserEntry(userID, id string, input UserEntryInput) (*mod
 		return nil, err
 	}
 	entry.ID, entry.OwnerID, entry.ClientID = existing.ID, existing.OwnerID, existing.ClientID
+	if err := s.validateUserEntryResources(entry); err != nil {
+		return nil, err
+	}
 	entry.CreatedAt, entry.UpdatedAt = existing.CreatedAt, s.now()
 	if err := s.repo.UpdateUserInspiration(entry); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -159,7 +167,54 @@ func normalizeUserEntry(input UserEntryInput) (*model.UserInspiration, error) {
 	if clientID := strings.TrimSpace(input.ClientID); clientID != "" {
 		entry.ClientID = &clientID
 	}
+	if len(input.References) > 30 {
+		return nil, kernel.BadAuthRequest("参考素材最多 30 条")
+	}
+	entry.References = []model.InspirationReference{}
+	seenReferences := map[string]bool{}
+	for _, reference := range input.References {
+		reference.URL = strings.TrimSpace(reference.URL)
+		if reference.Kind != "image" && reference.Kind != "video" && reference.Kind != "audio" {
+			return nil, kernel.BadAuthRequest("参考素材类型只能是图片、视频或音频")
+		}
+		if utf8.RuneCountInString(reference.URL) > 2000 || reference.URL == "" {
+			return nil, kernel.BadAuthRequest("参考素材链接为空或超过 2000 字符")
+		}
+		resourceID := assets.ResourceID(reference.URL)
+		if resourceID != "" && reference.URL == assets.FileURL(resourceID) {
+			if entry.Visibility != "private" {
+				return nil, kernel.BadAuthRequest("本站私人素材仅可用于私有灵感；公开灵感请使用公开素材链接")
+			}
+		} else if !validUserEntryImage(reference.URL) {
+			return nil, kernel.BadAuthRequest("参考素材须使用公开 HTTP(S) 链接或本站资源文件链接，不支持临时授权或本地地址")
+		}
+		if seenReferences[reference.URL] {
+			return nil, kernel.BadAuthRequest("参考素材链接重复，请删除重复项")
+		}
+		seenReferences[reference.URL] = true
+		entry.References = append(entry.References, reference)
+	}
 	return entry, nil
+}
+
+func (s *Service) validateUserEntryResources(entry *model.UserInspiration) error {
+	for _, reference := range entry.References {
+		id := assets.ResourceID(reference.URL)
+		if id == "" {
+			continue
+		}
+		resource, err := s.repo.ResourceForUser(entry.OwnerID, id)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return kernel.BadAuthRequest("参考素材不存在或不属于当前账号")
+		}
+		if err != nil {
+			return err
+		}
+		if resource.Status != "ready" || resource.Kind != reference.Kind {
+			return kernel.BadAuthRequest("参考素材不可用或与所选类型不符")
+		}
+	}
+	return nil
 }
 
 // 本功能不授予素材访问权，也不保存短期签名；封面只引用可直接展示的公开地址。

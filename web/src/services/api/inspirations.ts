@@ -2,6 +2,11 @@ import { http } from "./request";
 
 export type InspirationVisibility = "private" | "public";
 
+export type InspirationReference = {
+    kind: "image" | "video" | "audio";
+    url: string;
+};
+
 export type UserInspirationInput = {
     title: string;
     description: string;
@@ -12,6 +17,7 @@ export type UserInspirationInput = {
     category?: string;
     tags?: string[];
     ratio?: string;
+    references?: InspirationReference[];
     visibility?: InspirationVisibility;
     /** 同一作者创建或导入条目的稳定标识，用于重试去重。 */
     clientId?: string;

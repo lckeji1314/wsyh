@@ -1,4 +1,6 @@
 import type { CreationMode } from "@/lib/creation-mode";
+import type { InspirationReference } from "@/services/api/inspirations";
+export type { InspirationReference } from "@/services/api/inspirations";
 import { HIGHLIGHT_REVISIONS } from "./source-revisions";
 
 export type InspirationSourceId = "original" | "chatgpt-prompts" | "seedance" | "haohaoxue" | "youmind";
@@ -78,6 +80,7 @@ export type CreationInspiration = {
     tags?: string[];
     /** 画面比例，例如 "4:5"；上游有才带。 */
     ratio?: string;
+    references?: InspirationReference[];
     featured?: boolean;
     /** 来源归属；缺省视为本项目原创。 */
     sourceId?: InspirationSourceId;

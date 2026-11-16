@@ -88,6 +88,7 @@ import { CreationComposer, CreationEmptySuggest, CreationMessageView, CreationMo
 import { CreationHistorySidebar } from "./creation-workspace-history";
 
 import { fillablePrompt } from "@/lib/inspirations/resolve";
+import { creationInspirationAttachments } from "./creation-inspirations";
 import { CreationAgentEntry } from "./creation-agent-entry";
 import { createCreationSubmitGate } from "./creation-submit-gate";
 import { useCreationConversationRoute } from "./use-creation-conversation-route";
@@ -1525,7 +1526,21 @@ export default function CreatePage() {
     };
 
     const generationActive = activeConversation.messages.some((message) => message.role === "assistant" && message.status === "pending");
-    const startPrompt = (nextMode: CreationMode, nextPrompt: string) => {
+    const startPrompt = (nextMode: CreationMode, nextPrompt: string, nextAttachments?: CreationAttachment[]) => {
+        if (nextAttachments) {
+            const models = selectableModelsByCapability(config, nextMode);
+            const preferred = nextMode === "image" ? config.imageModel : nextMode === "video" ? config.videoModel : config.textModel;
+            const targetModel = models.includes(preferred) ? preferred : models[0] || preferred;
+            const limits =
+                nextMode === "video" ? modelGroupReferenceLimits(config, targetModel, "video") : nextMode === "image" ? { maxImages: modelCapabilityConfigFor(config, targetModel).image!.references.maxImages, maxVideos: 0, maxAudios: 0 } : undefined;
+            const reconciled = limits ? reconcileCreationAttachmentLimits(nextAttachments, [], limits) : reconcileCreationAttachmentLimit(nextAttachments, [], nextMode === "text" ? 6 : 0);
+            if (reconciled.attachments.length !== nextAttachments.length) {
+                toast.error("当前模型无法接收这条灵感的全部参考素材，请先选择支持相应类型和数量的模型，再使用灵感。");
+                return;
+            }
+            setAttachments(nextAttachments);
+            setDraftReferences([]);
+        }
         setAgentMode(false);
         selectMode(nextMode);
         setPrompt(nextPrompt);
@@ -1706,7 +1721,15 @@ export default function CreatePage() {
                                     </div>
                                 }
                             >
-                                <InspirationHall onUse={(item) => startPrompt(item.mode, fillablePrompt(item))} />
+                                <InspirationHall
+                                    onUse={(item) => {
+                                        try {
+                                            startPrompt(item.mode, fillablePrompt(item), creationInspirationAttachments(item));
+                                        } catch (error) {
+                                            toast.error(error instanceof Error ? error.message : "参考素材链接无效，请编辑后重试");
+                                        }
+                                    }}
+                                />
                             </Suspense>
                         </main>
                     </>

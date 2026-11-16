@@ -1,11 +1,12 @@
-import { Button } from "antd";
+import { Button, Image } from "antd";
 import { Copy, ExternalLink, Heart, Pencil, Trash2, ArrowUpRight } from "lucide-react";
 import { useState } from "react";
 
 import { Tooltip } from "@/components/ui/base/tooltip";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { MediaPlaceholder } from "@/components/ui/product/media-placeholder";
-import { inspirationSourceOf, type CreationInspiration } from "@/lib/inspirations/catalog";
+import { inspirationSourceOf, type CreationInspiration, type InspirationReference } from "@/lib/inspirations/catalog";
+import { inspirationReferenceLabels, inspirationReferenceUrl } from "@/lib/inspirations/references";
 import { modeLabels } from "@/pages/create/creation-types";
 import { useUserStore } from "@/stores/use-user-store";
 
@@ -148,6 +149,16 @@ export function InspirationDetailModal({
                             ) : null}
                         </div>
 
+                        {item.references?.length ? (
+                            <section className="inspiration-reference-section">
+                                <h3>参考素材 · {item.references.length}</h3>
+                                <div className="inspiration-reference-grid">
+                                    {item.references.map((reference, index) => (
+                                        <InspirationReferencePreview key={`${reference.kind}:${reference.url}`} reference={reference} index={index} />
+                                    ))}
+                                </div>
+                            </section>
+                        ) : null}
                         <PromptSection label={item.promptZh ? "提示词 · 中文" : "提示词"} text={item.promptZh || item.prompt} onCopy={onCopy} />
                         {item.promptZh && item.prompt !== item.promptZh ? <PromptSection label="提示词 · 原文" text={item.prompt} onCopy={onCopy} /> : null}
                     </div>
@@ -175,6 +186,45 @@ export function InspirationDetailModal({
 export function InspirationCover({ image }: { image: string }) {
     const [failed, setFailed] = useState(false);
     return failed ? <MediaPlaceholder failed /> : <img src={image} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
+}
+
+export function InspirationReferencePreview({ reference, index }: { reference: InspirationReference; index: number }) {
+    const [failed, setFailed] = useState(false);
+    const label = `${inspirationReferenceLabels[reference.kind] ?? "参考素材"} ${index + 1}`;
+    let url = "";
+    try {
+        url = inspirationReferenceUrl(reference);
+    } catch {
+        /* 导入或旧缓存中的无效链接不能作为媒体地址渲染。 */
+    }
+    return (
+        <figure className="inspiration-reference-preview">
+            <figcaption>
+                <span>{label}</span>
+                {url ? (
+                    <a href={url} target="_blank" rel="noreferrer" aria-label={`打开${label}`}>
+                        <ExternalLink className="size-4" aria-hidden="true" />
+                        <span>打开</span>
+                    </a>
+                ) : null}
+            </figcaption>
+            {!url || failed ? (
+                <p className="inspiration-reference-error" role="status">
+                    无法预览，请检查链接、素材类型或访问权限。
+                </p>
+            ) : (
+                <div className="inspiration-reference-media" data-kind={reference.kind}>
+                    {reference.kind === "image" ? (
+                        <Image src={url} alt={label} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+                    ) : reference.kind === "video" ? (
+                        <video src={url} controls playsInline preload="none" aria-label={label} onError={() => setFailed(true)} />
+                    ) : (
+                        <audio src={url} controls preload="none" aria-label={label} onError={() => setFailed(true)} />
+                    )}
+                </div>
+            )}
+        </figure>
+    );
 }
 
 function PromptSection({ label, text, onCopy }: { label: string; text: string; onCopy: (text: string, label: string) => void }) {

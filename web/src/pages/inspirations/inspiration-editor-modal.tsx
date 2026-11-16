@@ -1,9 +1,12 @@
 import { Alert, AutoComplete, Button, Form, Input, Radio, Select } from "antd";
 import { useRef, useState } from "react";
+import { Plus, Trash2 } from "lucide-react";
 
 import { AppModal } from "@/components/ui/product/app-modal";
 import type { CreationInspiration } from "@/lib/inspirations/catalog";
+import { MAX_INSPIRATION_REFERENCES, inspirationReferenceLabels, normalizeInspirationReferences, normalizeInspirationReferenceUrl } from "@/lib/inspirations/references";
 import { normalizeDraft, type InspirationDraft } from "@/stores/use-inspiration-store";
+import { InspirationReferencePreview } from "./inspiration-detail-modal";
 
 export type InspirationCategoryChoice = { label: string; value: string };
 
@@ -19,6 +22,7 @@ type FormValues = {
     ratio?: string;
     prompt: string;
     promptZh?: string;
+    references: NonNullable<CreationInspiration["references"]>;
 };
 
 function toFormValues(item: CreationInspiration | null): FormValues {
@@ -33,6 +37,7 @@ function toFormValues(item: CreationInspiration | null): FormValues {
         ratio: item?.ratio ?? "",
         prompt: item?.prompt ?? "",
         promptZh: item?.promptZh ?? "",
+        references: item?.references?.map((reference) => ({ ...reference })) ?? [],
     };
 }
 
@@ -55,6 +60,9 @@ export function InspirationEditorModal({
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState("");
     const submitting = useRef(false);
+    const currentMode = Form.useWatch("mode", form);
+    const references = Form.useWatch("references", form);
+    const [previewReferences, setPreviewReferences] = useState<FormValues["references"]>([]);
 
     const handleOk = async () => {
         if (submitting.current) return;
@@ -81,6 +89,7 @@ export function InspirationEditorModal({
                 promptZh: values.promptZh,
                 category: values.category ?? "",
                 ratio: values.ratio,
+                references: values.references ?? [],
                 ...(tags.length ? { tags } : {}),
             });
             await onSubmit(draft, values.visibility);
@@ -110,6 +119,7 @@ export function InspirationEditorModal({
                 if (visible) {
                     form.setFieldsValue(toFormValues(item));
                     setError("");
+                    setPreviewReferences([]);
                 }
             }}
             footer={
@@ -134,7 +144,7 @@ export function InspirationEditorModal({
                     <Alert type="error" showIcon title={error} />
                 </div>
             ) : null}
-            <Form form={form} layout="vertical" initialValues={toFormValues(item)} preserve={false} disabled={saving}>
+            <Form form={form} layout="vertical" initialValues={toFormValues(item)} preserve={false} disabled={saving} onValuesChange={() => setPreviewReferences([])}>
                 {/* 字段较多，不限高的话底部按钮会被顶出视口，提交就点不到了。 */}
                 <div className="max-h-[64vh] overflow-y-auto pr-1">
                     {serverSave ? (
@@ -196,6 +206,81 @@ export function InspirationEditorModal({
                             <Input placeholder="例如 16:9" maxLength={12} />
                         </Form.Item>
                     </div>
+                    {currentMode !== "text" || references?.length ? (
+                        <Form.Item label="参考素材（可选）" extra="粘贴资产库素材链接，可添加多张图片、多段视频或音频。本站私人素材仅用于私有灵感。">
+                            <Form.List
+                                name="references"
+                                rules={[
+                                    {
+                                        validator: async (_, value) => {
+                                            normalizeInspirationReferences(value);
+                                        },
+                                    },
+                                ]}
+                            >
+                                {(fields, { add, remove }, { errors }) => (
+                                    <div className="inspiration-reference-editor">
+                                        {fields.map((field, index) => (
+                                            <div key={field.key} className="inspiration-reference-row">
+                                                <Form.Item name={[field.name, "kind"]} label={`素材 ${index + 1} 类型`} rules={[{ required: true, message: "请选择类型" }]}>
+                                                    <Select options={Object.entries(inspirationReferenceLabels).map(([value, label]) => ({ value, label }))} />
+                                                </Form.Item>
+                                                <Form.Item
+                                                    name={[field.name, "url"]}
+                                                    label={`素材 ${index + 1} 链接`}
+                                                    rules={[
+                                                        {
+                                                            validator: async (_, value) => {
+                                                                normalizeInspirationReferenceUrl(value || "");
+                                                            },
+                                                        },
+                                                    ]}
+                                                >
+                                                    <Input placeholder="https://… 或 /api/resources/…/file" maxLength={2000} />
+                                                </Form.Item>
+                                                <Button
+                                                    className="inspiration-reference-remove"
+                                                    aria-label={`移除素材 ${index + 1}`}
+                                                    icon={<Trash2 className="size-4" />}
+                                                    onClick={() => {
+                                                        remove(field.name);
+                                                        setPreviewReferences([]);
+                                                    }}
+                                                />
+                                            </div>
+                                        ))}
+                                        <Form.ErrorList errors={errors} />
+                                        <div className="flex flex-wrap gap-2">
+                                            <Button icon={<Plus className="size-4" />} disabled={saving || fields.length >= MAX_INSPIRATION_REFERENCES} onClick={() => add({ kind: "image", url: "" })}>
+                                                添加参考素材
+                                            </Button>
+                                            {fields.length ? (
+                                                <Button
+                                                    onClick={async () => {
+                                                        try {
+                                                            await form.validateFields([["references"]], { recursive: true });
+                                                            setPreviewReferences(normalizeInspirationReferences(form.getFieldValue("references")));
+                                                        } catch {
+                                                            /* 表单在对应素材旁显示校验结果。 */
+                                                        }
+                                                    }}
+                                                >
+                                                    预览参考素材
+                                                </Button>
+                                            ) : null}
+                                        </div>
+                                        {previewReferences.length ? (
+                                            <div className="inspiration-reference-grid">
+                                                {previewReferences.map((reference, index) => (
+                                                    <InspirationReferencePreview key={`${reference.kind}:${reference.url}`} reference={reference} index={index} />
+                                                ))}
+                                            </div>
+                                        ) : null}
+                                    </div>
+                                )}
+                            </Form.List>
+                        </Form.Item>
+                    ) : null}
                     <Form.Item name="tags" label="标签" extra="用逗号分隔，最多六个">
                         <Input placeholder="电商产品，海报排版" maxLength={120} />
                     </Form.Item>

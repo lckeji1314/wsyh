@@ -38,7 +38,7 @@ func (r *Repository) CreateUserInspiration(entry *model.UserInspiration) (*model
 
 func (r *Repository) UpdateUserInspiration(entry *model.UserInspiration) error {
 	result := r.db.Model(&model.UserInspiration{}).Where("id = ? AND owner_id = ?", entry.ID, entry.OwnerID).
-		Select("visibility", "mode", "title", "description", "image", "prompt", "prompt_zh", "category", "tags", "ratio", "updated_at").Updates(entry)
+		Select("visibility", "mode", "title", "description", "image", "prompt", "prompt_zh", "category", "tags", "ratio", "references", "updated_at").Updates(entry)
 	if result.Error == nil && result.RowsAffected == 0 {
 		return gorm.ErrRecordNotFound
 	}

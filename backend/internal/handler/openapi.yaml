@@ -8190,6 +8190,16 @@ components:
         promptZh: { type: string, maxLength: 100000 }
         category: { type: string, maxLength: 80 }
         ratio: { type: string, maxLength: 32 }
+        references:
+          type: array
+          maxItems: 30
+          description: 按顺序保存的参考素材链接；空数组或省略表示清空。本站私人资源仅可用于私有灵感，须属于作者且状态及类型正确。
+          items:
+            type: object
+            required: [kind, url]
+            properties:
+              kind: { type: string, enum: [image, video, audio] }
+              url: { type: string, minLength: 1, maxLength: 2000, description: 公开 HTTP(S) 固定链接、本站 /inspirations/ 静态路径，或 /api/resources/资源ID/file。拒绝重复、凭据和临时签名。 }
         tags:
           type: array
           maxItems: 30
