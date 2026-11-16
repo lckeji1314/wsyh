@@ -3,10 +3,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
-	"slices"
 	"testing"
-
-	agenttool "yingce/backend/internal/agent/tool"
 )
 
 // 工具 schema 是每一步都要发出去（并且是前缀缓存的第一段）的固定开销，因此值得钉住体积：
@@ -21,79 +18,6 @@ func platformToolSchema(t *testing.T) ([]map[string]any, []byte) {
 		t.Fatal(err)
 	}
 	return tools, raw
-}
-
-func TestCloudAgentNovelToolSchemasKeepFrozenContextOutOfArguments(t *testing.T) {
-	fields := map[string][]string{
-		agenttool.GenerateNovelChapterCandidate: {"chapterId", "revision", "instruction", "maxOutputTokens"},
-		agenttool.GenerateNovelPlanCandidate:    {"nodeId", "revision", "instruction", "scope", "maxOutputTokens"},
-		agenttool.ReviseNovelChapterCandidate:   {"chapterId", "revision", "kind", "instruction", "maxOutputTokens", "auditRef"},
-		agenttool.AuditNovelChapter:             {"chapterId", "revision", "checks", "maxOutputTokens"},
-		agenttool.ExtractNovelStoryState:        {"chapterId", "revision", "maxOutputTokens"},
-	}
-	for name, allowed := range fields {
-		t.Run(name, func(t *testing.T) {
-			binding, exists := cloudAgentRegistry().Lookup(name)
-			if !exists || binding.Handler.Pipeline != cloudAgentToolNovel {
-				t.Fatal("novel tool must use the shared approval pipeline")
-			}
-			var schema struct {
-				Properties           map[string]map[string]any `json:"properties"`
-				Required             []string                  `json:"required"`
-				AdditionalProperties bool                      `json:"additionalProperties"`
-			}
-			if err := json.Unmarshal(binding.Definition.Parameters, &schema); err != nil {
-				t.Fatal(err)
-			}
-			if schema.AdditionalProperties || len(schema.Properties) != len(allowed) {
-				t.Fatalf("novel arguments permit an unapproved context override: %s", binding.Definition.Parameters)
-			}
-			for key := range schema.Properties {
-				if !slices.Contains(allowed, key) {
-					t.Fatalf("model can override frozen %s", key)
-				}
-			}
-			target := "chapterId"
-			if name == agenttool.GenerateNovelPlanCandidate {
-				target = "nodeId"
-			}
-			if !slices.Contains(schema.Required, target) || !slices.Contains(schema.Required, "revision") || schema.Properties["revision"]["minimum"] != float64(1) {
-				t.Fatal("generation lost its saved target and version boundary")
-			}
-			if limit := schema.Properties["maxOutputTokens"]; limit["minimum"] != float64(64) || limit["maximum"] != float64(1000000) {
-				t.Fatal("generation lost its output limit boundary")
-			}
-			if name == agenttool.ReviseNovelChapterCandidate {
-				kinds, _ := schema.Properties["kind"]["enum"].([]any)
-				if !slices.Contains(schema.Required, "kind") || len(kinds) != 3 {
-					t.Fatal("local revision requires one of the allowed operations")
-				}
-				for _, value := range kinds {
-					kind, _ := value.(string)
-					if !slices.Contains([]string{"rewrite", "expand", "shorten"}, kind) || novelWritingKinds[kind] == "" {
-						t.Fatalf("local revision advertised an unsupported operation %q", kind)
-					}
-				}
-				if schema.Properties["auditRef"]["additionalProperties"] != false {
-					t.Fatal("audit reference must not accept model supplied evidence or coordinates")
-				}
-			}
-			if name == agenttool.AuditNovelChapter {
-				checks := schema.Properties["checks"]
-				items, _ := checks["items"].(map[string]any)
-				values, _ := items["enum"].([]any)
-				if checks["uniqueItems"] != true || checks["minItems"] != float64(1) || len(values) != len(novelAuditChecks) {
-					t.Fatal("audit checks lost their bounded supported scope")
-				}
-				for _, value := range values {
-					check, _ := value.(string)
-					if novelAuditChecks[check] == "" {
-						t.Fatalf("unsupported audit check %q", check)
-					}
-				}
-			}
-		})
-	}
 }
 
 func TestCloudAgentToolSchemaStaysCompact(t *testing.T) {

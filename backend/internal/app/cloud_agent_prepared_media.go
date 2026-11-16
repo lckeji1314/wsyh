@@ -53,7 +53,6 @@ func cloudAgentApprovalOutput(approval *cloudAgentApproval) *cloudAgentApproval 
 	}
 	copy := *approval
 	copy.Prepared = approval.Prepared.publicView()
-	copy.PreparedNovel = approval.PreparedNovel.publicView()
 	return &copy
 }
 

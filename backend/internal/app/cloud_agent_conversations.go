@@ -15,8 +15,6 @@ import (
 type CloudAgentConversation struct {
 	ID             string    `json:"id"`
 	CanvasID       string    `json:"canvasId"`
-	NovelProjectID string    `json:"novelProjectId,omitempty"`
-	NovelChapterID string    `json:"novelChapterId,omitempty"`
 	Title          string    `json:"title"`
 	LatestRunID    string    `json:"latestRunId"`
 	Status         string    `json:"status"`
@@ -61,36 +59,24 @@ func encodeCloudAgentHistoryCursor(run model.CloudAgentExecution) string {
 
 // Workspace ownership is checked before lookup, including empty results.
 // A conversation that visited this workspace retains its global latest turn.
-func (s *Service) CloudAgentConversations(userID, canvasID, novelProjectID, before string, limit int) (*CloudAgentConversationPage, error) {
+func (s *Service) CloudAgentConversations(userID, canvasID, before string, limit int) (*CloudAgentConversationPage, error) {
 	if userID == "" {
 		return nil, kernel.Unauthorized("请先登录")
 	}
-	if (canvasID == "") == (novelProjectID == "") {
-		return nil, BadAuthRequest("需要且只能提供一个画布或小说作品 ID")
-	}
-	if canvasID != "" && validateCloudAgentID(canvasID, "画布 ID", 80) != nil {
+	if validateCloudAgentID(canvasID, "画布 ID", 80) != nil {
 		return nil, BadAuthRequest("需要有效的画布 ID")
-	}
-	if novelProjectID != "" && validateCloudAgentID(novelProjectID, "小说作品 ID", 80) != nil {
-		return nil, BadAuthRequest("需要有效的小说作品 ID")
 	}
 	cursor, err := cloudAgentHistoryCursor(before, limit)
 	if err != nil {
 		return nil, err
 	}
-	if novelProjectID != "" {
-		if _, err := s.ownedNovelProject(userID, novelProjectID); err != nil {
-			return nil, err
+	if _, err := s.repo.CanvasProjectMetadataForUser(userID, canvasID); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, kernel.NotFound("画布不存在")
 		}
-	} else {
-		if _, err := s.repo.CanvasProjectMetadataForUser(userID, canvasID); err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil, kernel.NotFound("画布不存在")
-			}
-			return nil, err
-		}
+		return nil, err
 	}
-	rows, err := s.repo.CloudAgentConversations(userID, canvasID, novelProjectID, cursor, limit+1)
+	rows, err := s.repo.CloudAgentConversations(userID, canvasID, cursor, limit+1)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +98,6 @@ func cloudAgentConversationSummary(run model.CloudAgentExecution) CloudAgentConv
 	}
 	return CloudAgentConversation{
 		ID: id, CanvasID: run.CanvasID, Title: run.Title, LatestRunID: run.ID,
-		NovelProjectID: run.NovelProjectID, NovelChapterID: run.NovelChapterID,
 		Status: run.Status, Revision: run.Revision, CleanupPending: run.CleanupPending,
 		CreatedAt: run.CreatedAt, UpdatedAt: run.UpdatedAt,
 	}

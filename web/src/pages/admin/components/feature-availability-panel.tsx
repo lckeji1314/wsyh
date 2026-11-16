@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { App, Button, Skeleton } from "antd";
 import { Switch } from "@/pages/admin/ui/controls";
-import { AlertTriangle, ArrowUpRight, BookOpenText, Boxes, Clapperboard, Coins, CornerDownRight, History, ImageIcon, MonitorCog, PlugZap, Quote, RadioTower, RefreshCw, ShieldCheck, ShoppingBag, SlidersHorizontal, Video, Wallet } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, Boxes, Clapperboard, Coins, CornerDownRight, History, ImageIcon, MonitorCog, PlugZap, Quote, RadioTower, RefreshCw, ShieldCheck, ShoppingBag, SlidersHorizontal, Video, Wallet } from "lucide-react";
 
 import { Link } from "react-router";
 
@@ -23,7 +23,6 @@ type FeatureKey =
     | "systemPluginsVisibleToUsers"
     | "imageWorkbenchEnabled"
     | "videoWorkbenchEnabled"
-    | "novelEnabled"
     | "ecommerceEnabled"
     | "ecommerceVideoEnabled";
 
@@ -59,7 +58,6 @@ const editableFeatureKeys: FeatureKey[] = [
     "inspirationSourcesVisible",
     "imageWorkbenchEnabled",
     "videoWorkbenchEnabled",
-    "novelEnabled",
     "ecommerceEnabled",
     "ecommerceVideoEnabled",
     "frontendModelsEnabled",
@@ -80,14 +78,6 @@ const featureGroups: FeatureGroup[] = [
                 location: "侧栏 · 短剧工作室",
                 description: "关闭后隐藏入口，已有项目保留。",
                 icon: <Clapperboard className="size-4" aria-hidden="true" />,
-            },
-            {
-                key: "novelEnabled",
-                title: "小说创作",
-                location: "小说页面 · /novels",
-                description: "开放小说设定页面。保存与生成需接入小说服务。",
-                icon: <BookOpenText className="size-4" aria-hidden="true" />,
-                link: { to: "/novels/new", label: "打开小说创建页" },
             },
             {
                 key: "imageWorkbenchEnabled",
@@ -540,7 +530,6 @@ function toEditablePayload(features: FeatureAvailability) {
         inspirationSourcesVisible: features.inspirationSourcesVisible,
         imageWorkbenchEnabled: features.imageWorkbenchEnabled,
         videoWorkbenchEnabled: features.videoWorkbenchEnabled,
-        novelEnabled: features.novelEnabled,
         ecommerceEnabled: features.ecommerceEnabled,
         ecommerceVideoEnabled: features.ecommerceVideoEnabled,
         frontendModelsEnabled: features.frontendModelsEnabled,
@@ -568,7 +557,6 @@ function parseFeatureAvailability(value: unknown): FeatureAvailability {
         inspirationSourcesVisible: record.inspirationSourcesVisible as boolean,
         imageWorkbenchEnabled: record.imageWorkbenchEnabled as boolean,
         videoWorkbenchEnabled: record.videoWorkbenchEnabled as boolean,
-        novelEnabled: record.novelEnabled as boolean,
         ecommerceEnabled: record.ecommerceEnabled as boolean,
         ecommerceVideoEnabled: record.ecommerceVideoEnabled as boolean,
         frontendModelsEnabled: record.frontendModelsEnabled as boolean,

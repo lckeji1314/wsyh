@@ -15,7 +15,6 @@ writeFileSync(
     join(dir, "agent.ts"),
     readFileSync(new URL("services/api/agent.ts", root), "utf8")
         .replace('"@/services/api/request"', JSON.stringify(requestPath))
-        .replace('"./generation-task"', JSON.stringify(fileURLToPath(new URL("services/api/generation-task.ts", root))))
         .replace('"@/lib/user-scope"', JSON.stringify(fileURLToPath(new URL("lib/user-scope.ts", root))))
         .replace('"@/services/api/task-text-stream"', JSON.stringify(fileURLToPath(new URL("services/api/task-text-stream.ts", root)))),
 );
@@ -29,7 +28,6 @@ writeFileSync(
     readFileSync(new URL("services/cloud-agent-conversations.ts", root), "utf8")
         .replace('"@/lib/localforage-storage"', JSON.stringify(storagePath))
         .replace('"@/lib/user-scope"', JSON.stringify(join(dir, "scope.ts")))
-        .replace('"@/lib/novel-agent-context"', JSON.stringify(fileURLToPath(new URL("lib/novel-agent-context.ts", root))))
         .replace('"@/lib/markdown-plain-text"', JSON.stringify(fileURLToPath(new URL("lib/markdown-plain-text.ts", root)))),
 );
 const conversations: typeof import("../src/services/cloud-agent-conversations") = await import(join(dir, "conversations.ts"));
@@ -252,32 +250,6 @@ describe("Agent admission replay and durable pending records", () => {
         expect(await conversations.loadCloudAgentPendingSubmission("other")).toBeNull();
         await conversations.clearCloudAgentPendingSubmission("conversation");
         expect(await conversations.loadCloudAgentPendingSubmission("conversation")).toBeNull();
-    });
-
-    it("restores the original novel selection and references without adopting subsequent edits", async () => {
-        const novelContext = {
-            view: "body",
-            chapterId: "chapter-1",
-            chapterRevision: 3,
-            selection: { from: 1, to: 4, text: "中🙂" },
-            writingContext: { currentChapter: true, previousChapterIds: ["chapter-0"], summaryChapterIds: [], characterIds: [], worldFields: [], snippets: [], storyRefs: [{ analysisId: "story-1", revision: 2 }] },
-        };
-        const request = { ...input, canvasId: "", novelProjectId: "novel-1", novelChapterId: "chapter-1", novelContext };
-        const pending = { fingerprint: "novel-fingerprint", key: input.idempotencyKey, request };
-        const original = structuredClone(pending);
-        await conversations.saveCloudAgentPendingSubmission("novel", pending);
-        novelContext.selection.text = "新正文";
-        novelContext.writingContext.previousChapterIds.length = 0;
-        expect(await conversations.loadCloudAgentPendingSubmission("novel")).toEqual(original);
-    });
-
-    it.each([
-        { chapterId: "wrong-chapter", chapterRevision: 3 },
-        { chapterId: "chapter-1", chapterRevision: 3, selection: { from: 0, to: 2, text: "三个字" } },
-        { chapterId: "chapter-1", writingContext: { previousChapterIds: ["chapter-0"] } },
-    ])("fails closed on invalid novel snapshots", async (novelContext) => {
-        await conversations.saveCloudAgentPendingSubmission("novel", { fingerprint: "f", key: input.idempotencyKey, request: { ...input, canvasId: "", novelProjectId: "novel-1", novelChapterId: "chapter-1", novelContext } });
-        await expect(conversations.loadCloudAgentPendingSubmission("novel")).rejects.toThrow("已暂停本对话发送");
     });
 
     it.each(["{broken", "null", "{}", JSON.stringify({ fingerprint: "f", key: input.idempotencyKey, request: { ...input, idempotencyKey: "wrong-key" } })])("fails closed on corrupt pending recovery data", async (raw) => {

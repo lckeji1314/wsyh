@@ -532,7 +532,6 @@ export function updateAdminFeatureAvailability(
             | "inspirationSourcesVisible"
             | "imageWorkbenchEnabled"
             | "videoWorkbenchEnabled"
-            | "novelEnabled"
             | "ecommerceEnabled"
             | "ecommerceVideoEnabled"
         >

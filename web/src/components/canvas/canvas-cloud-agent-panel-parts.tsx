@@ -26,15 +26,12 @@ import { AgentChatMessage, AgentOperationFeed, AgentReasoningFeed, AgentWorkingM
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { AgentCanvasUndoState, AgentCanvasUndoTarget } from "@/lib/canvas/agent-canvas-undo";
-import type { AgentApproval, AgentMediaSettings, AgentNovelSettings, AgentPermissionMode, AgentReasoningMode, AgentRun } from "@/services/api/agent";
-import { isNovelAgentApproval } from "@/lib/novel-agent-approval";
-import { CanvasAgentNovelApproval } from "./canvas-agent-novel-approval";
+import type { AgentMediaSettings, AgentPermissionMode, AgentReasoningMode } from "@/services/api/agent";
 import { buildAgentFeedSegments } from "@/lib/canvas/agent-operation-feed";
 import { AgentWelcome } from "./canvas-agent-welcome";
 import { useEffectiveConfig } from "@/stores/use-config-store";
 import { agentPermissionLabel, agentPermissionMenuItems, agentPermissionShortLabel, agentPermissionVisual } from "./canvas-cloud-agent-settings";
 import { Kbd } from "@/components/ui/base/kbd";
-import { EmptyState } from "@/components/ui/product/empty-state";
 import { ModelPicker } from "@/components/model-picker";
 import { ThinkingLevelSlider } from "@/components/thinking-level-slider";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
@@ -439,7 +436,6 @@ export function AgentContextRing({ view, theme }: { view: AgentContextUsageView;
 
 export function AgentHistory({
     conversations,
-    novelTitle,
     activeConversationId,
     theme,
     onBack,
@@ -453,7 +449,6 @@ export function AgentHistory({
     onCollapse,
 }: {
     conversations: CloudAgentConversation[];
-    novelTitle?: string;
     activeConversationId: string;
     theme: CanvasTheme;
     onBack: () => void;
@@ -473,9 +468,7 @@ export function AgentHistory({
                 <Button type="text" shape="circle" icon={<ArrowLeft className="size-4" />} onClick={onBack} aria-label="返回对话" />
                 <div className="min-w-0 flex-1">
                     <div className="text-sm font-semibold">历史对话</div>
-                    <div className="mt-0.5 truncate text-[var(--fs-label)] opacity-40" title={novelTitle}>
-                        {novelTitle ? `${novelTitle} · 云端对话与本机历史` : "当前画布云端对话与本机历史"}
-                    </div>
+                    <div className="mt-0.5 text-[var(--fs-label)] opacity-40">当前画布云端对话与本机历史</div>
                 </div>
                 {onRefresh ? <Button type="text" shape="circle" loading={loading} icon={<RefreshCw className="size-4" />} onClick={onRefresh} aria-label="刷新云端对话" title="刷新云端对话" /> : null}
                 <Button type="text" shape="circle" icon={<MessageSquarePlus className="size-4" />} onClick={onNew} aria-label="新建对话" title="新建对话" />
@@ -597,12 +590,9 @@ export function AgentConversation({
     busy,
     activity = "running",
     nodeCount = null,
-    novelTitle,
     onChooseSkill,
     onDraftPrompt,
     approval,
-    approvalRun,
-    onNovelPrepared,
     approvalTargetGenerating,
     approvalSubmitting,
     approvalBlockedReason,
@@ -627,13 +617,10 @@ export function AgentConversation({
     busy: boolean;
     activity?: "submitting" | "queued" | "running" | "stopping";
     nodeCount?: number | null;
-    novelTitle?: string;
     onChooseSkill?: () => void;
     /** 欢迎页的创作入口只填草稿；历史恢复完成前不提供。 */
     onDraftPrompt?: (prompt: string) => void;
     approval: ApprovalState | null;
-    approvalRun?: AgentRun | null;
-    onNovelPrepared?: (approval: AgentApproval) => void;
     approvalTargetGenerating?: CanvasNodeData;
     approvalSubmitting: boolean;
     /** 审批卡暂时不能提交的原因；见 ApprovalCard.blockedReason。 */
@@ -642,7 +629,7 @@ export function AgentConversation({
     onUndo?: (target: AgentCanvasUndoTarget) => void;
     undoStates?: Record<string, AgentCanvasUndoState>;
     onApprovalReasonChange: (reason: string) => void;
-    onApprove: (settings?: AgentMediaSettings, novelSettings?: AgentNovelSettings) => void;
+    onApprove: (settings?: AgentMediaSettings) => void;
     onReject: () => void;
     onWithdrawInterjection?: (messageId: string) => void;
     withdrawingInterjectionId?: string | null;
@@ -738,11 +725,7 @@ export function AgentConversation({
                     if (following) setUnseenCount(0);
                 }}
             >
-                {showWelcome && novelTitle ? (
-                    <EmptyState icon={MessageSquarePlus} title="一起梳理这部作品" description="可询问情节、人物关系、伏笔与修改建议。助手查阅已保存内容，回答中的来源可打开核对。" className="px-5" />
-                ) : showWelcome && onDraftPrompt && onChooseSkill ? (
-                    <AgentWelcome appearance={appearance} nodeCount={nodeCount} onChooseSkill={onChooseSkill} onDraftPrompt={onDraftPrompt} />
-                ) : null}
+                {showWelcome && onDraftPrompt && onChooseSkill ? <AgentWelcome appearance={appearance} nodeCount={nodeCount} onChooseSkill={onChooseSkill} onDraftPrompt={onDraftPrompt} /> : null}
                 <div ref={contentRef} className="agent-conversation-messages">
                     {startIndex > 0 ? (
                         <button type="button" className="agent-load-earlier" onClick={() => setVisibleCount((count) => count + 80)}>
@@ -786,19 +769,7 @@ export function AgentConversation({
                             />
                         );
                     })}
-                    {approval && isNovelAgentApproval(approval.detail) ? (
-                        <CanvasAgentNovelApproval
-                            key={approval.approvalId}
-                            approval={approval}
-                            run={approvalRun}
-                            submitting={approvalSubmitting}
-                            blockedReason={approvalBlockedReason}
-                            onPrepared={(next) => onNovelPrepared?.(next)}
-                            onApprove={(settings) => onApprove(undefined, settings)}
-                            onReject={onReject}
-                            onReasonChange={onApprovalReasonChange}
-                        />
-                    ) : approval ? (
+                    {approval ? (
                         <ApprovalCard
                             key={approval.approvalId}
                             approval={approval}
@@ -842,7 +813,6 @@ export function ComposerControls({
     config,
     selectedModel,
     permissionMode,
-    novelMode = false,
     theme,
     onModelChange,
     onPermissionChange,
@@ -855,7 +825,6 @@ export function ComposerControls({
     config: ReturnType<typeof useEffectiveConfig>;
     selectedModel: string;
     permissionMode: AgentPermissionMode;
-    novelMode?: boolean;
     theme: CanvasTheme;
     onModelChange: (model: string) => void;
     onPermissionChange: (mode: AgentPermissionMode) => void;
@@ -908,7 +877,7 @@ export function ComposerControls({
                 </Popover>
             ) : null}
             {/* 权限常显文字：只读 / 审批 / 自动，面板窄时只留图标。图标形状和颜色同时区分三种权限。 */}
-            <Dropdown trigger={["click"]} placement="topLeft" menu={{ items: agentPermissionMenuItems(permissionMode, onPermissionChange).filter((item) => !novelMode || item.key !== "auto") }}>
+            <Dropdown trigger={["click"]} placement="topLeft" menu={{ items: agentPermissionMenuItems(permissionMode, onPermissionChange) }}>
                 <button
                     type="button"
                     className="agent-permission-trigger"

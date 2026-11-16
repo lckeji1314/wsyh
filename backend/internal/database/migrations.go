@@ -365,53 +365,6 @@ var schemaMigrations = []migration{
 		return tx.AutoMigrate(&ecommerceVideoRunV103{})
 	}},
 	{version: 104, name: "retire_workbench_skill_bindings", checksum: "sha256:retire-workbench-skill-bindings-v104", apply: migrateRetireWorkbenchSkillBindings},
-	{version: 105, name: "novel_creation", checksum: "sha256:novel-creation-v105-20261114", apply: func(tx *gorm.DB) error {
-		return tx.AutoMigrate(&model.NovelProject{}, &model.NovelChapter{})
-	}},
-	{version: 106, name: "novel_skill_category", checksum: "sha256:novel-skill-category-v106-20261114", apply: migrateNovelSkillCurationRoot},
-	{version: 107, name: "novel_chapter_workspace", checksum: "sha256:novel-chapter-workspace-v107-20261114", apply: func(tx *gorm.DB) error {
-		if err := tx.AutoMigrate(&model.NovelChapter{}, &model.NovelChapterCandidate{}, &model.NovelChapterVersion{}); err != nil {
-			return err
-		}
-		return tx.Model(&model.NovelChapter{}).Where("revision IS NULL OR revision < ?", 1).UpdateColumn("revision", 1).Error
-	}},
-	{version: 108, name: "novel_writing_operations", checksum: "sha256:novel-writing-operations-v108-20261115", apply: func(tx *gorm.DB) error {
-		return tx.AutoMigrate(&model.NovelChapter{}, &model.NovelChapterCandidate{}, &model.NovelChapterVersion{})
-	}},
-	{version: 109, name: "novel_planning", checksum: "sha256:novel-planning-v109-20261115", apply: func(tx *gorm.DB) error {
-		return tx.AutoMigrate(&model.NovelPlanNode{}, &model.NovelPlanVersion{}, &model.NovelPlanCandidate{})
-	}},
-	{version: 110, name: "novel_reference_learning", checksum: "sha256:novel-reference-learning-v110-20261115", apply: func(tx *gorm.DB) error {
-		return tx.AutoMigrate(&model.NovelReferenceBook{}, &model.NovelReferenceChapter{}, &model.NovelReferenceRun{}, &model.NovelReferenceEntry{}, &model.NovelReferenceEntryVersion{}, &model.NovelChapterCandidate{}, &model.NovelPlanCandidate{})
-	}},
-	{version: 111, name: "novel_reference_structure", checksum: "sha256:novel-reference-structure-v111-20261115", apply: migrateNovelReferenceStructure},
-	{version: 112, name: "novel_story_state", checksum: "sha256:novel-story-state-v112-20261115", apply: func(tx *gorm.DB) error {
-		return tx.AutoMigrate(&model.NovelStoryAnalysis{}, &model.NovelStoryAnalysisVersion{}, &model.NovelChapterCandidate{})
-	}},
-	{version: 113, name: "novel_chapter_audit", checksum: "sha256:novel-chapter-audit-v113-20261115", apply: func(tx *gorm.DB) error {
-		return tx.AutoMigrate(&model.NovelAuditReport{})
-	}},
-	{version: 114, name: "novel_plan_refinement", checksum: "sha256:novel-plan-refinement-v114-20261115", apply: func(tx *gorm.DB) error {
-		return tx.AutoMigrate(&model.NovelPlanCandidate{})
-	}},
-	{version: 115, name: "novel_chapter_refinement", checksum: "sha256:novel-chapter-refinement-v115-20261115", apply: func(tx *gorm.DB) error {
-		return tx.AutoMigrate(&model.NovelChapterCandidate{})
-	}},
-	{version: 116, name: "novel_plan_batches", checksum: "sha256:novel-plan-batches-v116-20261115", apply: func(tx *gorm.DB) error {
-		return tx.AutoMigrate(&model.NovelPlanBatch{}, &model.NovelPlanCandidate{})
-	}},
-	{version: 117, name: "novel_chapter_batches", checksum: "sha256:novel-chapter-batches-v117-20261115", apply: func(tx *gorm.DB) error {
-		return tx.AutoMigrate(&model.NovelChapterBatch{}, &model.NovelChapterCandidate{})
-	}},
-	{version: 118, name: "novel_project_import", checksum: "sha256:novel-project-import-v118-20261115", apply: func(tx *gorm.DB) error {
-		return tx.AutoMigrate(&model.NovelProjectImportReceipt{}, &model.NovelChapterCandidate{}, &model.NovelPlanCandidate{}, &model.NovelReferenceEntry{}, &model.NovelStoryAnalysis{}, &model.NovelAuditReport{})
-	}},
-	{version: 119, name: "cloud_agent_novel_scope", checksum: "sha256:cloud-agent-novel-scope-v119-20261115", apply: func(tx *gorm.DB) error {
-		return tx.AutoMigrate(&model.CloudAgentExecution{})
-	}},
-	{version: 120, name: "novel_workflows", checksum: "sha256:novel-workflows-v120-20261115", apply: func(tx *gorm.DB) error {
-		return tx.AutoMigrate(&model.NovelWorkflow{}, &model.NovelWorkflowStep{}, &model.NovelAuditReport{})
-	}},
 	{version: 121, name: "video_prompt_optimization_pricing", checksum: "sha256:video-prompt-optimization-pricing-v121", apply: func(tx *gorm.DB) error {
 		return tx.AutoMigrate(&model.ChannelModelPriceTier{}, &model.LogicalModel{}, &model.BillingOrder{})
 	}},
@@ -420,34 +373,24 @@ var schemaMigrations = []migration{
 	}},
 }
 
-func migrateNovelReferenceStructure(tx *gorm.DB) error {
-	if err := tx.AutoMigrate(&model.NovelReferenceRun{}, &model.NovelReferenceEntry{}, &model.NovelReferenceEntryVersion{}); err != nil {
-		return err
-	}
-	if err := tx.Model(&model.NovelReferenceRun{}).Where("stage IS NULL OR stage = ?", "").UpdateColumn("stage", "chapter").Error; err != nil {
-		return err
-	}
-	var entries []model.NovelReferenceEntry
-	if err := tx.Select("id", "chapter_id", "chapter_ids", "input_refs").Where("chapter_id <> ?", "").Find(&entries).Error; err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if len(entry.ChapterIDs) == 0 {
-			entry.ChapterIDs = []string{entry.ChapterID}
-			entry.InputRefs = []model.NovelReferenceInputRef{}
-			if err := tx.Model(&entry).Select("chapter_ids", "input_refs").Updates(&entry).Error; err != nil {
-				return err
-			}
-		}
-		encoded, err := json.Marshal(entry.ChapterIDs)
-		if err != nil {
-			return err
-		}
-		if err := tx.Model(&model.NovelReferenceEntryVersion{}).Where("entry_id = ? AND (chapter_ids IS NULL OR chapter_ids IN ?)", entry.ID, []string{"", "null", "[]"}).Updates(map[string]any{"chapter_ids": string(encoded), "input_refs": "[]"}).Error; err != nil {
-			return err
-		}
-	}
-	return nil
+// Retired migrations remain verifiable for existing databases; new databases do not execute or record them.
+var retiredSchemaMigrations = []migration{
+	{version: 105, name: "novel_creation", checksum: "sha256:novel-creation-v105-20261114"},
+	{version: 106, name: "novel_skill_category", checksum: "sha256:novel-skill-category-v106-20261114"},
+	{version: 107, name: "novel_chapter_workspace", checksum: "sha256:novel-chapter-workspace-v107-20261114"},
+	{version: 108, name: "novel_writing_operations", checksum: "sha256:novel-writing-operations-v108-20261115"},
+	{version: 109, name: "novel_planning", checksum: "sha256:novel-planning-v109-20261115"},
+	{version: 110, name: "novel_reference_learning", checksum: "sha256:novel-reference-learning-v110-20261115"},
+	{version: 111, name: "novel_reference_structure", checksum: "sha256:novel-reference-structure-v111-20261115"},
+	{version: 112, name: "novel_story_state", checksum: "sha256:novel-story-state-v112-20261115"},
+	{version: 113, name: "novel_chapter_audit", checksum: "sha256:novel-chapter-audit-v113-20261115"},
+	{version: 114, name: "novel_plan_refinement", checksum: "sha256:novel-plan-refinement-v114-20261115"},
+	{version: 115, name: "novel_chapter_refinement", checksum: "sha256:novel-chapter-refinement-v115-20261115"},
+	{version: 116, name: "novel_plan_batches", checksum: "sha256:novel-plan-batches-v116-20261115"},
+	{version: 117, name: "novel_chapter_batches", checksum: "sha256:novel-chapter-batches-v117-20261115"},
+	{version: 118, name: "novel_project_import", checksum: "sha256:novel-project-import-v118-20261115"},
+	{version: 119, name: "cloud_agent_novel_scope", checksum: "sha256:cloud-agent-novel-scope-v119-20261115"},
+	{version: 120, name: "novel_workflows", checksum: "sha256:novel-workflows-v120-20261115"},
 }
 
 // Historical schemas keep released migrations executable after the runtime feature is removed.
@@ -1386,6 +1329,9 @@ func MigrateSchema(db *gorm.DB) error {
 		if err := normalizeLegacyWorkbenchMigration(tx); err != nil {
 			return err
 		}
+		if err := validateRetiredMigrationRecords(tx); err != nil {
+			return err
+		}
 		plan, err := migrationsForDatabase(tx)
 		if err != nil {
 			return err
@@ -1433,6 +1379,9 @@ func ReadSchemaStatus(db *gorm.DB) (SchemaStatus, error) {
 }
 
 func validateMigrationRecords(db *gorm.DB) error {
+	if err := validateRetiredMigrationRecords(db); err != nil {
+		return err
+	}
 	plan, err := migrationsForDatabase(db)
 	if err != nil {
 		return err
@@ -1446,6 +1395,25 @@ func validateMigrationRecords(db *gorm.DB) error {
 			return fmt.Errorf("读取数据库迁移 %d：%w", item.version, err)
 		}
 		if err := validateMigrationRecord(applied, item); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateRetiredMigrationRecords(db *gorm.DB) error {
+	versions := make([]int64, 0, len(retiredSchemaMigrations))
+	expected := make(map[int64]migration, len(retiredSchemaMigrations))
+	for _, item := range retiredSchemaMigrations {
+		versions = append(versions, item.version)
+		expected[item.version] = item
+	}
+	var records []schemaMigration
+	if err := db.Where("version IN ?", versions).Find(&records).Error; err != nil {
+		return fmt.Errorf("读取已退场数据库迁移：%w", err)
+	}
+	for _, applied := range records {
+		if err := validateMigrationRecord(applied, expected[applied.Version]); err != nil {
 			return err
 		}
 	}

@@ -112,7 +112,7 @@ func cloudAgentReadToolCached(repo *repository.Repository, userID string, state 
 	if state == nil {
 		return nil, errors.New("Agent 只读工具缺少运行时状态")
 	}
-	if !cloudAgentReadToolCacheable(call.Function.Name) || state.Request.NovelProjectID != "" {
+	if !cloudAgentReadToolCacheable(call.Function.Name) {
 		if state.ReadToolCalls >= cloudAgentMaxReadToolCallsPerRun {
 			return nil, &cloudAgentReadLoopError{ToolName: call.Function.Name, Count: state.ReadToolCalls + 1, Budget: true, ReasonCode: "read_budget_exceeded"}
 		}
@@ -196,9 +196,6 @@ func cloudAgentReadToolCached(repo *repository.Repository, userID string, state 
 }
 
 func cloudAgentReadTool(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, services ...*Service) (any, error) {
-	if state != nil && state.Request.NovelProjectID != "" && !cloudAgentToolAllowed(state.Request, call.Function.Name) {
-		return nil, BadAuthRequest("工具不在当前小说会话的只读范围内")
-	}
 	binding, known := cloudAgentRegistry().Lookup(call.Function.Name)
 	if !known || binding.Handler.Read == nil {
 		return nil, BadAuthRequest("未知或不可读取的工具")

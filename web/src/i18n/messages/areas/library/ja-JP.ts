@@ -655,7 +655,6 @@ export const jaJP: DeepStringRecord<typeof zhCN> = {
     },
     skills: {
         category: {
-            novel: "小説執筆",
             drama: "ショートドラマ・映像",
             ecommerce: "EC マーケティング",
             creative: "クリエイティブデザイン",

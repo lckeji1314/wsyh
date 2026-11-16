@@ -19,7 +19,6 @@ export const enUS: Messages = {
     },
     nav: {
         tools: {
-            novels: "Novel Writing",
             create: "Create",
             projects: "Short Drama Studio",
             canvas: "Canvas",
@@ -35,7 +34,6 @@ export const enUS: Messages = {
             manage: "Workspace",
         },
         sidebar: {
-            novels: "Novel Writing",
             conversations: "Conversations",
             canvases: "Canvases",
             newConversation: "New conversation",

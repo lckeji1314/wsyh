@@ -4,7 +4,6 @@ import { App, Button, Dropdown, Input } from "antd";
 import { Tooltip } from "@/components/ui/base/tooltip";
 
 import {
-    BookOpen,
     Boxes,
     Check,
     ChevronDown,
@@ -80,7 +79,6 @@ const scopeOptions: { label: string; value: SkillScope; icon: LucideIcon }[] = [
 /* 分类图标映射：左侧导航里的分类图标，未知分类回退 Boxes。 */
 const categoryIcons: Record<string, LucideIcon> = {
     drama: Clapperboard,
-    novel: BookOpen,
     ecommerce: ShoppingBag,
     creative: Palette,
     social: Megaphone,

@@ -2,8 +2,6 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AgentChatMessage, rewriteAgentNodeLinks, type CloudAgentChatMessage } from "@/components/canvas/canvas-cloud-agent-chat-ui";
 import { canvasThemes } from "@/lib/canvas-theme";
-import { novelAgentSourceParams, rewriteNovelAgentSourceLinks, type NovelAgentSource } from "@/lib/novel-agent-source";
-import { useGlobalAgentStore } from "@/stores/use-global-agent-store";
 
 const videoReference = {
     id: "video-1790385749473-q4157",
@@ -76,42 +74,4 @@ test("labels character cards by resource kind instead of the underlying text typ
     const reference = { id: nodeId, nodeId, kind: "character" as const, label: "李莫愁", title: "李莫愁", sourceType: "text" as const };
 
     expect(rewriteAgentNodeLinks(nodeId, [reference])).toContain(`[角色卡 · 李莫愁](#agent-node:${nodeId})`);
-});
-
-const novelSource: NovelAgentSource = { projectId: "novel-1", kind: "story", id: "analysis-1", revision: 2, target: { view: "story", chapterId: "chapter-1", analysisId: "analysis-1" } };
-const novelSourceURL = novelAgentSourceParams(new URLSearchParams(), novelSource).get("agentSource")!;
-
-test("turns bare, code-wrapped and encoded-label novel citations into readable links", () => {
-    for (const value of [novelSourceURL, `\`${novelSourceURL}\``, `<${novelSourceURL}>`, `[${novelSourceURL}](${novelSourceURL})`, `[\`${novelSourceURL}\`](${novelSourceURL})`]) {
-        expect(rewriteNovelAgentSourceLinks(`来源：${value}`)).toBe(`来源：[故事账本](${novelSourceURL})`);
-    }
-    const titled = `[第一章的故事状态](${novelSourceURL})`;
-    expect(rewriteNovelAgentSourceLinks(titled)).toBe(titled);
-    const code = `\`\`\`text\n${novelSourceURL}\n\`\`\``;
-    expect(rewriteNovelAgentSourceLinks(code)).toBe(code);
-});
-
-test("novel citations show a semantic label and version in the current work", () => {
-    const original = useGlobalAgentStore.getInitialState();
-    const previousNovel = original.novel;
-    original.novel = { projectId: "novel-1", title: "验收作品", onOpenSource: () => {} };
-    try {
-        const html = renderToStaticMarkup(<AgentChatMessage item={assistantMessage(novelSourceURL)} theme={canvasThemes.dark} />);
-        const visibleText = html.replace(/<[^>]+>/gu, "");
-        expect(html).toContain('class="ai-message-markdown-link"');
-        expect(visibleText).toContain("故事账本（版本 2）");
-        expect(visibleText).not.toContain("#novel-source:");
-        const titled = renderToStaticMarkup(<AgentChatMessage item={assistantMessage(`[第一章线索](${novelSourceURL})`)} theme={canvasThemes.light} />);
-        expect(titled).toContain("第一章线索");
-    } finally {
-        original.novel = previousNovel;
-    }
-});
-
-test("foreign and malformed novel sources cannot navigate or expose encoded receipts", () => {
-    for (const source of [novelSourceURL, "#novel-source:invalid"]) {
-        const html = renderToStaticMarkup(<AgentChatMessage item={assistantMessage(source)} theme={canvasThemes.dark} />);
-        expect(html.replace(/<[^>]+>/gu, "")).not.toContain("#novel-source:");
-        expect(html).not.toContain('class="ai-message-markdown-link"');
-    }
 });

@@ -658,7 +658,6 @@ export const deDE: DeepStringRecord<typeof zhCN> = {
     },
     skills: {
         category: {
-            novel: "Romane schreiben",
             drama: "Kurzdrama & Film",
             ecommerce: "E-Commerce-Marketing",
             creative: "Kreatives Design",

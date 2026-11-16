@@ -202,8 +202,6 @@ export function mergeCloudAgentConversation(local: CloudAgentConversation, remot
         draft: local.draft,
         localNewCanvasId: local.localNewCanvasId,
         localSelectedCanvasId: local.localSelectedCanvasId,
-        localNewNovelProjectId: local.localNewNovelProjectId,
-        localSelectedNovelProjectId: local.localSelectedNovelProjectId,
         permissionMode: local.permissionMode,
         model: local.model || remote.model,
         skillIds: local.skillIds || remote.skillIds,
@@ -227,16 +225,16 @@ function unchanged(summary: AgentConversationSummary, cached: CloudAgentConversa
     return run?.id === summary.latestRunId && (run.revision || 0) === summary.revision && run.status === summary.status && Boolean(run.cleanupPending) === Boolean(summary.cleanupPending);
 }
 
-export async function refreshCloudAgentConversations(options: HistoryOptions & { canvasId?: string; novelProjectId?: string; existing?: CloudAgentConversation[]; observedConversationIds?: string[] } = {}): Promise<CloudAgentConversation[]> {
+export async function refreshCloudAgentConversations(options: HistoryOptions & { canvasId?: string; existing?: CloudAgentConversation[]; observedConversationIds?: string[] } = {}): Promise<CloudAgentConversation[]> {
     const scope = options.scope || getActiveUserScope();
     const client = options.client || defaultClient;
     const summaries: AgentConversationSummary[] = [];
     const cursors = new Set<string>();
     let before: string | undefined;
-    if (options.canvasId || options.novelProjectId)
+    if (options.canvasId)
         do {
             checkRequest(options, scope);
-            const page = await client.listConversations({ canvasId: options.canvasId, novelProjectId: options.novelProjectId, before, limit: 100, signal: options.signal });
+            const page = await client.listConversations({ canvasId: options.canvasId, before, limit: 100, signal: options.signal });
             checkRequest(options, scope);
             summaries.push(...page.items);
             before = page.nextCursor;

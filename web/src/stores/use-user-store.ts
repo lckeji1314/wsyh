@@ -43,7 +43,6 @@ export type FeatureAvailability = {
     inspirationSourcesVisible: boolean;
     imageWorkbenchEnabled: boolean;
     videoWorkbenchEnabled: boolean;
-    novelEnabled: boolean;
     ecommerceEnabled: boolean;
     ecommerceVideoEnabled: boolean;
     configured?: boolean;
@@ -63,7 +62,6 @@ export const defaultFeatureAvailability: FeatureAvailability = {
     inspirationSourcesVisible: true,
     imageWorkbenchEnabled: false,
     videoWorkbenchEnabled: false,
-    novelEnabled: false,
     ecommerceEnabled: false,
     ecommerceVideoEnabled: false,
 };

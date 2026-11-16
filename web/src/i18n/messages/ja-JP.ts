@@ -20,7 +20,6 @@ export const jaJP: Messages = {
     },
     nav: {
         tools: {
-            novels: "小説執筆",
             create: "作成",
             projects: "ショートドラマスタジオ",
             canvas: "キャンバス",
@@ -36,7 +35,6 @@ export const jaJP: Messages = {
             manage: "ワークスペース",
         },
         sidebar: {
-            novels: "小説執筆",
             conversations: "会話",
             canvases: "キャンバス",
             newConversation: "新しい会話",

@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -30,9 +29,6 @@ func cloudAgentDecode(run *model.CloudAgentExecution) (cloudAgentRuntime, error)
 	}
 	if err := json.Unmarshal([]byte(run.StateJSON), &state); err != nil {
 		return state, fmt.Errorf("decode Agent runtime state: %w", err)
-	}
-	if run.NovelProjectID != state.Request.NovelProjectID || run.NovelChapterID != state.Request.NovelChapterID || (run.NovelProjectID != "" && (run.CanvasID != "" || state.Request.CanvasID != "")) {
-		return state, errors.New("Agent execution novel scope does not match its checkpoint")
 	}
 	state.RuntimeRunID = run.ID
 	if run.CheckpointVersion >= 2 {
@@ -246,7 +242,7 @@ func validateCloudAgentRuntime(run *model.CloudAgentExecution, state *cloudAgent
 		return errors.New("Agent runtime active task is not in task history")
 	}
 	if state.MediaTaskID != "" {
-		if !cloudAgentContainsString(state.TaskIDs, state.MediaTaskID) || state.CallIndex >= len(state.Calls) || (state.Calls[state.CallIndex].Function.Name != "generate_media" && state.Calls[state.CallIndex].Function.Name != "image_layer_split" && !isCloudAgentNovelGenerationTool(state.Calls[state.CallIndex].Function.Name)) {
+		if !cloudAgentContainsString(state.TaskIDs, state.MediaTaskID) || state.CallIndex >= len(state.Calls) || (state.Calls[state.CallIndex].Function.Name != "generate_media" && state.Calls[state.CallIndex].Function.Name != "image_layer_split") {
 			return errors.New("Agent runtime media task is not attached to current call")
 		}
 	}
@@ -309,12 +305,6 @@ func validateCloudAgentRuntime(run *model.CloudAgentExecution, state *cloudAgent
 		}
 		if state.Approval.Decision != "" && state.Approval.Decision != "approve" && state.Approval.Decision != "reject" {
 			return errors.New("Agent runtime approval decision is invalid")
-		}
-		if p := state.Approval.PreparedNovel; p != nil {
-			args, err := cloudAgentNovelArgs(state, current)
-			if err != nil || p.Version != 2 || p.ToolName != current.Function.Name || p.ProjectID != state.Request.NovelProjectID || p.ChapterID != args.ChapterID || p.NodeID != args.NodeID || p.Revision != args.Revision || p.Instruction != args.Instruction || p.MaxOutputTokens != args.MaxOutputTokens || !slices.Equal(p.Scope, args.Scope) || !slices.Equal(p.Checks, args.Checks) || p.EncryptedConfig == "" || p.GenerationID == "" || p.Quote.ExpiresAt.IsZero() || p.Hash != cloudAgentPreparedNovelHash(p) {
-				return errors.New("Agent runtime novel preparation is invalid")
-			}
 		}
 	}
 	if state.CallIndex == len(state.Calls) && state.Approval != nil {
@@ -529,7 +519,6 @@ func cloudAgentSave(run *model.CloudAgentExecution, state *cloudAgentRuntime) er
 		return cloudAgentCheckpointFailure("state size", fmt.Errorf("Agent 状态超过 512KB 上限（%d bytes）", len(raw)))
 	}
 	run.CanvasID, run.ActiveTaskID, run.MediaTaskID = state.Request.CanvasID, state.ActiveTaskID, state.MediaTaskID
-	run.NovelProjectID, run.NovelChapterID = state.Request.NovelProjectID, state.Request.NovelChapterID
 	run.ParentID = state.ParentID
 	if run.Title == "" {
 		run.Title = truncateRunes(state.Request.Prompt, 80)

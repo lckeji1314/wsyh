@@ -85,8 +85,8 @@ func TestPromptOptimizationMigrationPreservesExistingPrices(t *testing.T) {
 	}
 }
 
-func TestCloudAgentNovelScopeMigrationPreservesCanvasHistory(t *testing.T) {
-	db, err := Open(Config{Driver: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"})
+func TestRetiredMigrationsPreserveExistingLedgerAndSkipNewInstallations(t *testing.T) {
+	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"}, &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,477 +95,77 @@ func TestCloudAgentNovelScopeMigrationPreservesCanvasHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.Exec(`CREATE TABLE cloud_agent_executions (id TEXT PRIMARY KEY, user_id TEXT, conversation_id TEXT, canvas_id TEXT, title TEXT, state_json TEXT)`).Error; err != nil {
+	if err := MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec(`INSERT INTO cloud_agent_executions (id, user_id, conversation_id, canvas_id, title, state_json) VALUES (?, ?, ?, ?, ?, ?)`, "existing-run", "owner", "conversation", "canvas", "Existing", `{"request":{"canvasId":"canvas"}}`).Error; err != nil {
-		t.Fatal(err)
-	}
-	for _, item := range schemaMigrations {
-		if item.version == 119 {
-			for range 2 {
-				if err := item.apply(db); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
-	}
-	var run model.CloudAgentExecution
-	if err := db.First(&run, "id = ?", "existing-run").Error; err != nil {
-		t.Fatal(err)
-	}
-	if run.CanvasID != "canvas" || run.ConversationID != "conversation" || run.Title != "Existing" || run.StateJSON != `{"request":{"canvasId":"canvas"}}` || run.NovelProjectID != "" || run.NovelChapterID != "" {
-		t.Fatalf("migration changed canvas history: %+v", run)
-	}
-	if !db.Migrator().HasColumn(&model.CloudAgentExecution{}, "novel_project_id") || !db.Migrator().HasColumn(&model.CloudAgentExecution{}, "novel_chapter_id") || !db.Migrator().HasIndex(&model.CloudAgentExecution{}, "idx_cloud_agent_novel_history") {
-		t.Fatal("novel history columns or composite index missing")
-	}
-}
-
-func TestNovelWorkflowMigrationPreservesManuscriptsAndAudits(t *testing.T) {
-	db, err := Open(Config{Driver: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.NovelProject{}, &model.NovelChapter{}, &model.NovelAuditReport{}); err != nil {
-		t.Fatal(err)
-	}
-	project := model.NovelProject{ID: "existing-project", UserID: "owner", Name: "Existing", SettingsJSON: `{"language":"zh-CN"}`}
-	chapter := model.NovelChapter{ID: "existing-chapter", ProjectID: project.ID, Number: 3, Content: "Existing manuscript", Outline: "Existing outline", Revision: 7}
-	report := model.NovelAuditReport{
-		ID: "existing-audit", ProjectID: project.ID, ChapterID: chapter.ID, TaskID: "existing-task",
-		RequestID: "existing-request", RequestHash: strings.Repeat("a", 64), SourceRevision: 7,
-		SourceContentHash: strings.Repeat("b", 64), SourceChapterNumber: 3, Revision: 4, Status: "ready",
-		Checks: []string{"style"}, Issues: []model.NovelAuditIssue{{ID: "existing-issue", Check: "style", Title: "Existing finding", Status: "dismissed", Note: "Author decision"}},
-	}
-	for _, row := range []any{&project, &chapter, &report} {
-		if err := db.Create(row).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, column := range []string{"source_candidate_id", "source_candidate_revision", "source_content"} {
-		if err := db.Migrator().DropColumn(&model.NovelAuditReport{}, column); err != nil {
-			t.Fatal(err)
-		}
-	}
-	found := false
-	for _, migration := range schemaMigrations {
-		if migration.version != 120 {
-			continue
-		}
-		found = true
-		for range 2 {
-			if err := migration.apply(db); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	if !found {
-		t.Fatal("missing novel workflow migration")
-	}
-	for _, row := range []any{&model.NovelWorkflow{}, &model.NovelWorkflowStep{}} {
-		if !db.Migrator().HasTable(row) {
-			t.Fatalf("missing workflow table for %T", row)
-		}
-		var count int64
-		if err := db.Model(row).Count(&count).Error; err != nil || count != 0 {
-			t.Fatalf("migration created unsolicited workflow records: %T %d %v", row, count, err)
-		}
-	}
-	if !db.Migrator().HasIndex(&model.NovelWorkflow{}, "idx_novel_workflow_request") || !db.Migrator().HasIndex(&model.NovelWorkflowStep{}, "idx_novel_workflow_step") {
-		t.Fatal("workflow request or step identity index missing")
-	}
-	for _, column := range []string{"source_candidate_id", "source_candidate_revision", "source_content"} {
-		if !db.Migrator().HasColumn(&model.NovelAuditReport{}, column) {
-			t.Fatalf("candidate audit column missing: %s", column)
-		}
-	}
-	var saved model.NovelChapter
-	var savedProject model.NovelProject
-	var savedReport model.NovelAuditReport
-	if err := db.First(&saved, "id = ?", chapter.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.First(&savedProject, "id = ?", project.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.First(&savedReport, "id = ?", report.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if saved.Content != chapter.Content || saved.Outline != chapter.Outline || saved.Revision != chapter.Revision || savedProject.SettingsJSON != project.SettingsJSON {
-		t.Fatal("workflow migration changed existing manuscript or settings")
-	}
-	if savedReport.TaskID != report.TaskID || savedReport.RequestHash != report.RequestHash || savedReport.SourceRevision != report.SourceRevision || savedReport.SourceContentHash != report.SourceContentHash || savedReport.SourceChapterNumber != report.SourceChapterNumber || savedReport.Revision != report.Revision || savedReport.Status != "ready" || len(savedReport.Checks) != 1 || savedReport.Checks[0] != "style" || len(savedReport.Issues) != 1 || savedReport.Issues[0].Status != "dismissed" || savedReport.Issues[0].Note != "Author decision" {
-		t.Fatalf("workflow migration changed existing formal audit: %+v", savedReport)
-	}
-	if savedReport.SourceCandidateID != "" || savedReport.SourceCandidateRevision != 0 || savedReport.SourceContent != "" {
-		t.Fatal("formal audit incorrectly acquired a candidate snapshot")
-	}
-}
-
-func TestNovelPlanningMigrationPreservesExistingWork(t *testing.T) {
-	db, err := Open(Config{Driver: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.NovelProject{}, &model.NovelChapter{}); err != nil {
-		t.Fatal(err)
-	}
-	project := model.NovelProject{ID: "existing-project", UserID: "owner", Name: "Existing", SettingsJSON: `{"language":"en-US","characters":[{"id":"old-character","name":"Original"}]}`}
-	chapter := model.NovelChapter{ID: "existing-chapter", ProjectID: project.ID, Number: 1, Content: "Existing manuscript", Outline: "Existing outline", Revision: 7}
-	if err := db.Create(&project).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&chapter).Error; err != nil {
-		t.Fatal(err)
-	}
-	for _, migration := range schemaMigrations {
-		if migration.version >= 109 && migration.version <= 113 {
-			for range 2 {
-				if err := migration.apply(db); err != nil {
-					t.Fatal(err)
-				}
-			}
-		}
-	}
-	for _, item := range []any{&model.NovelPlanNode{}, &model.NovelPlanCandidate{}, &model.NovelPlanVersion{}, &model.NovelReferenceBook{}, &model.NovelReferenceChapter{}, &model.NovelReferenceRun{}, &model.NovelReferenceEntry{}, &model.NovelReferenceEntryVersion{}, &model.NovelStoryAnalysis{}, &model.NovelStoryAnalysisVersion{}, &model.NovelAuditReport{}} {
-		if !db.Migrator().HasTable(item) {
-			t.Fatalf("missing table for %T", item)
-		}
-		var count int64
-		if err := db.Model(item).Count(&count).Error; err != nil || count != 0 {
-			t.Fatalf("migration seeded unrequested planning: %T %d %v", item, count, err)
-		}
-	}
-	var saved model.NovelChapter
-	var savedProject model.NovelProject
-	if err := db.First(&saved, "id = ?", chapter.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.First(&savedProject, "id = ?", project.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if saved.Content != chapter.Content || saved.Outline != chapter.Outline || saved.Revision != chapter.Revision || savedProject.SettingsJSON != project.SettingsJSON {
-		t.Fatal("planning migration changed existing work")
-	}
-	if !db.Migrator().HasColumn(&model.NovelChapterCandidate{}, "story_sources") {
-		t.Fatal("story migration did not add frozen writing sources")
-	}
-}
-
-func TestNovelPlanBatchMigrationPreservesSingleCandidates(t *testing.T) {
-	db, err := Open(Config{Driver: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.NovelPlanCandidate{}); err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range []string{"first", "second"} {
-		item := &model.NovelPlanCandidate{ID: id, ProjectID: "project", NodeID: "node", TaskID: "task-" + id, RequestID: "request-" + id, RequestHash: "hash", BaseRevision: 4, Revision: 2, Title: id, Fields: map[string]string{"premise": "Existing " + id}, Status: "ready"}
-		if err := db.Create(item).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, column := range []string{"batch_id", "batch_index"} {
-		if err := db.Migrator().DropColumn(&model.NovelPlanCandidate{}, column); err != nil {
-			t.Fatal(err)
-		}
-	}
-	found := false
-	for _, migration := range schemaMigrations {
-		if migration.name != "novel_plan_batches" {
-			continue
-		}
-		found = true
-		for range 2 {
-			if err := migration.apply(db); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	if !found || !db.Migrator().HasTable(&model.NovelPlanBatch{}) || !db.Migrator().HasColumn(&model.NovelPlanCandidate{}, "batch_index") {
-		t.Fatal("missing batch schema")
-	}
-	var candidates []model.NovelPlanCandidate
-	if err := db.Find(&candidates).Error; err != nil || len(candidates) != 2 {
-		t.Fatal("migration changed candidate count", err)
-	}
-	for _, item := range candidates {
-		if item.BatchID != "" || item.BatchIndex != 0 || item.BaseRevision != 4 || item.Revision != 2 || item.Fields["premise"] != "Existing "+item.ID || item.Status != "ready" {
-			t.Fatal("migration changed existing single candidate")
-		}
-	}
-	var count int64
-	if err := db.Model(&model.NovelPlanBatch{}).Count(&count).Error; err != nil || count != 0 {
-		t.Fatal("migration created unsolicited batches", err)
-	}
-}
-
-func TestNovelChapterBatchMigrationPreservesSingleCandidates(t *testing.T) {
-	db, err := Open(Config{Driver: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.NovelChapterCandidate{}); err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range []string{"first", "second"} {
-		item := &model.NovelChapterCandidate{ID: id, ProjectID: "project", ChapterID: "chapter", TaskID: "task-" + id, RequestID: "request-" + id, RequestHash: "hash", BaseRevision: 4, Revision: 2, Content: "Existing " + id, Status: "ready"}
-		if err := db.Create(item).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, column := range []string{"batch_id", "batch_index"} {
-		if err := db.Migrator().DropColumn(&model.NovelChapterCandidate{}, column); err != nil {
-			t.Fatal(err)
-		}
-	}
-	found := false
-	for _, migration := range schemaMigrations {
-		if migration.name != "novel_chapter_batches" {
-			continue
-		}
-		found = true
-		for range 2 {
-			if err := migration.apply(db); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	if !found || !db.Migrator().HasTable(&model.NovelChapterBatch{}) || !db.Migrator().HasColumn(&model.NovelChapterCandidate{}, "batch_index") {
-		t.Fatal("missing batch schema")
-	}
-	var candidates []model.NovelChapterCandidate
-	if err := db.Find(&candidates).Error; err != nil || len(candidates) != 2 {
-		t.Fatal("migration changed candidate count", err)
-	}
-	for _, item := range candidates {
-		if item.BatchID != "" || item.BatchIndex != 0 || item.BaseRevision != 4 || item.Revision != 2 || item.Content != "Existing "+item.ID || item.Status != "ready" {
-			t.Fatal("migration changed existing single candidate")
-		}
-	}
-	var count int64
-	if err := db.Model(&model.NovelChapterBatch{}).Count(&count).Error; err != nil || count != 0 {
-		t.Fatal("migration created unsolicited batches", err)
-	}
-}
-
-func TestNovelPlanRefinementMigrationPreservesCandidates(t *testing.T) {
-	db, err := Open(Config{Driver: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.NovelPlanCandidate{}); err != nil {
-		t.Fatal(err)
-	}
-	before := model.NovelPlanCandidate{ID: "existing-candidate", ProjectID: "project", NodeID: "plan", TaskID: "task", RequestID: "request", RequestHash: "hash", BaseRevision: 4, Revision: 7, Title: "Existing title", Fields: map[string]string{"premise": "Existing candidate"}, Scope: []string{"premise"}, Status: "ready"}
-	if err := db.Create(&before).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Migrator().DropColumn(&model.NovelPlanCandidate{}, "refinement"); err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, migration := range schemaMigrations {
-		if migration.name != "novel_plan_refinement" {
-			continue
-		}
-		found = true
-		for range 2 {
-			if err := migration.apply(db); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	if !found || !db.Migrator().HasColumn(&model.NovelPlanCandidate{}, "refinement") {
-		t.Fatal("missing refinement migration/column")
-	}
-	var after model.NovelPlanCandidate
-	if err := db.First(&after, "id = ?", before.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if after.Title != before.Title || after.Fields["premise"] != before.Fields["premise"] || len(after.Scope) != 1 || after.Scope[0] != "premise" || after.Revision != before.Revision || after.BaseRevision != before.BaseRevision || after.Status != before.Status || after.TaskID != before.TaskID || after.Refinement != nil {
-		t.Fatal("refinement migration changed an existing candidate")
-	}
-	var count int64
-	if err := db.Model(&model.NovelPlanCandidate{}).Count(&count).Error; err != nil || count != 1 {
-		t.Fatalf("migration created extra candidates: %d %v", count, err)
-	}
-}
-
-func TestNovelChapterRefinementMigrationPreservesCandidates(t *testing.T) {
-	db, err := Open(Config{Driver: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.NovelChapterCandidate{}); err != nil {
-		t.Fatal(err)
-	}
-	before := model.NovelChapterCandidate{ID: "existing-chapter-candidate", ProjectID: "project", ChapterID: "chapter", TaskID: "task", RequestID: "request", RequestHash: "hash", BaseRevision: 4, Revision: 7, Content: "Existing candidate", Status: "ready", Operation: &model.NovelWritingOperation{Kind: "rewrite", ApplicationMode: "replace_chapter", Instruction: "Original requirement"}}
-	if err := db.Create(&before).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Migrator().DropColumn(&model.NovelChapterCandidate{}, "refinement"); err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, migration := range schemaMigrations {
-		if migration.name != "novel_chapter_refinement" {
-			continue
-		}
-		found = true
-		for range 2 {
-			if err := migration.apply(db); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	if !found || !db.Migrator().HasColumn(&model.NovelChapterCandidate{}, "refinement") {
-		t.Fatal("missing chapter refinement migration/column")
-	}
-	var after model.NovelChapterCandidate
-	if err := db.First(&after, "id = ?", before.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if after.Content != before.Content || after.Revision != before.Revision || after.BaseRevision != before.BaseRevision || after.Status != before.Status || after.TaskID != before.TaskID || after.Refinement != nil || after.Operation == nil || after.Operation.Instruction != before.Operation.Instruction {
-		t.Fatal("chapter refinement migration changed an existing candidate")
-	}
-	var count int64
-	if err := db.Model(&model.NovelChapterCandidate{}).Count(&count).Error; err != nil || count != 1 {
-		t.Fatalf("migration created extra candidates: %d %v", count, err)
-	}
-}
-
-func TestNovelReferenceStructureMigrationPreservesSourceVersions(t *testing.T) {
-	db, err := Open(Config{Driver: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.NovelReferenceRun{}, &model.NovelReferenceEntry{}, &model.NovelReferenceEntryVersion{}); err != nil {
-		t.Fatal(err)
-	}
-	for _, column := range []struct {
-		row  any
-		name string
-	}{
-		{&model.NovelReferenceRun{}, "stage"},
-		{&model.NovelReferenceEntry{}, "chapter_ids"}, {&model.NovelReferenceEntry{}, "input_refs"},
-		{&model.NovelReferenceEntryVersion{}, "chapter_ids"}, {&model.NovelReferenceEntryVersion{}, "input_refs"},
+	for _, table := range []string{
+		"novel_projects", "novel_workflows", "novel_workflow_steps", "novel_project_import_receipts",
+		"novel_chapters", "novel_chapter_candidates", "novel_chapter_batches", "novel_chapter_versions",
+		"novel_plan_nodes", "novel_plan_versions", "novel_plan_candidates", "novel_plan_batches",
+		"novel_reference_books", "novel_reference_chapters", "novel_reference_runs", "novel_reference_entries",
+		"novel_reference_entry_versions", "novel_story_analyses", "novel_story_analysis_versions", "novel_audit_reports",
 	} {
-		if err := db.Migrator().DropColumn(column.row, column.name); err != nil {
+		if db.Migrator().HasTable(table) {
+			t.Fatalf("new installation created retired table %s", table)
+		}
+	}
+	var retiredCount int64
+	if err := db.Model(&schemaMigration{}).Where("version BETWEEN ? AND ?", 105, 120).Count(&retiredCount).Error; err != nil || retiredCount != 0 {
+		t.Fatalf("new installation fabricated retired migration records: %d, %v", retiredCount, err)
+	}
+	var roots int64
+	if err := db.Model(&model.SkillCurationRoot{}).Where("id = ?", "novel").Count(&roots).Error; err != nil || roots != 0 {
+		t.Fatalf("retired skill category was seeded: %d, %v", roots, err)
+	}
+	for _, column := range []string{"novel_project_id", "novel_chapter_id"} {
+		if db.Migrator().HasColumn(&model.CloudAgentExecution{}, column) {
+			t.Fatalf("retired Agent column was created: %s", column)
+		}
+	}
+	appliedAt := time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC)
+	for _, item := range retiredSchemaMigrations {
+		record := schemaMigration{Version: item.version, Name: item.name, Checksum: item.checksum, AppliedAt: appliedAt}
+		if err := db.Create(&record).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, statement := range []string{
-		`INSERT INTO novel_reference_runs (id,project_id,book_id,request_id,request_hash) VALUES ('run','project','book','request','hash')`,
-		`INSERT INTO novel_reference_entries (id,project_id,book_id,chapter_id,run_id,task_id,kind,title,revision,reviewed_revision,fields,source_hash) VALUES ('entry','project','book','chapter','run','task','chapter','Author title',4,4,'{"summary":"Author summary"}','original-source')`,
-		`INSERT INTO novel_reference_entry_versions (id,project_id,entry_id,revision,title,fields) VALUES ('version','project','entry',3,'Previous title','{"summary":"Previous summary"}')`,
-	} {
-		if err := db.Exec(statement).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	for range 2 {
-		if err := migrateNovelReferenceStructure(db); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var entry model.NovelReferenceEntry
-	var version model.NovelReferenceEntryVersion
-	var run model.NovelReferenceRun
-	for _, row := range []any{&entry, &version, &run} {
-		if err := db.First(row).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	if len(entry.ChapterIDs) != 1 || entry.ChapterIDs[0] != "chapter" || entry.InputRefs == nil || entry.Revision != 4 || entry.ReviewedRevision != 4 || entry.Fields["summary"] != "Author summary" || entry.SourceHash != "original-source" {
-		t.Fatalf("migration changed author/source data: %#v", entry)
-	}
-	if len(version.ChapterIDs) != 1 || version.ChapterIDs[0] != "chapter" || version.InputRefs == nil || version.Fields["summary"] != "Previous summary" || run.Stage != "chapter" {
-		t.Fatalf("migration lost version coverage or stage: %#v %#v", version, run)
-	}
-}
-
-func TestNovelWritingMigrationPreservesManuscripts(t *testing.T) {
-	db, err := Open(Config{Driver: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"})
-	if err != nil {
+	// Existing data is removed by the operator's explicit cleanup, never during startup.
+	if err := db.Exec("CREATE TABLE novel_projects (id TEXT PRIMARY KEY, name TEXT)").Error; err != nil {
 		t.Fatal(err)
 	}
-	// Reproduce the previous column layout so the test exercises an upgrade,
-	// rather than creating the current Go structs with new columns already set.
-	for _, statement := range []string{
-		`CREATE TABLE novel_chapters (id text primary key, project_id text not null, number integer not null, title text, content text, outline text, revision integer not null default 1, word_count integer not null default 0, status text not null default 'draft', task_id text, created_at datetime, updated_at datetime)`,
-		`CREATE TABLE novel_chapter_candidates (id text primary key, project_id text not null, chapter_id text not null, task_id text not null, request_id text not null, request_hash text not null, base_revision integer not null, revision integer not null default 1, content text, word_count integer not null default 0, status text not null default 'generating', model_label text, adopted_revision integer, created_at datetime, updated_at datetime)`,
-		`CREATE TABLE novel_chapter_versions (id text primary key, project_id text not null, chapter_id text not null, revision integer not null, number integer, title text, outline text, content text, word_count integer, reason text, created_at datetime)`,
-		`INSERT INTO novel_chapters (id,project_id,number,content,revision) VALUES ('chapter','project',1,'Existing manuscript',7)`,
-		`INSERT INTO novel_chapter_candidates (id,project_id,chapter_id,task_id,request_id,request_hash,base_revision,content) VALUES ('candidate','project','chapter','task','request','hash',7,'Existing candidate')`,
-	} {
-		if err := db.Exec(statement).Error; err != nil {
+	if err := db.Exec("INSERT INTO novel_projects (id, name) VALUES ('existing', 'Keep until cleanup')").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := MigrateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range retiredSchemaMigrations {
+		var actual schemaMigration
+		if err := db.First(&actual, "version = ?", item.version).Error; err != nil {
 			t.Fatal(err)
 		}
-	}
-	for _, migration := range schemaMigrations {
-		if migration.version == 108 {
-			if err := migration.apply(db); err != nil {
-				t.Fatal(err)
-			}
-			if err := migration.apply(db); err != nil {
-				t.Fatalf("migration is not repeatable: %v", err)
-			}
+		if err := validateMigrationRecord(actual, item); err != nil || !actual.AppliedAt.Equal(appliedAt) {
+			t.Fatalf("published migration was rewritten: %+v, %v", actual, err)
 		}
 	}
-	var chapter model.NovelChapter
-	if err := db.First(&chapter, "id = ?", "chapter").Error; err != nil {
-		t.Fatal(err)
+	var names []string
+	if err := db.Table("novel_projects").Pluck("name", &names).Error; err != nil || len(names) != 1 || names[0] != "Keep until cleanup" {
+		t.Fatalf("startup modified retired user data: %v, %v", names, err)
 	}
-	if chapter.Content != "Existing manuscript" || chapter.Revision != 7 || chapter.Summary != "" || chapter.SummaryRevision != 0 {
-		t.Fatalf("migration changed manuscript: %#v", chapter)
-	}
-	var candidate model.NovelChapterCandidate
-	if err := db.First(&candidate, "id = ?", "candidate").Error; err != nil {
-		t.Fatal(err)
-	}
-	if candidate.Content != "Existing candidate" || candidate.Operation != nil {
-		t.Fatalf("migration changed candidate: %#v", candidate)
-	}
-	if !db.Migrator().HasColumn(&model.NovelChapterVersion{}, "SummaryRevision") {
-		t.Fatal("history summary schema missing")
+	for _, field := range []string{"checksum", "name"} {
+		original := retiredSchemaMigrations[0]
+		if err := db.Model(&schemaMigration{}).Where("version = ?", original.version).Update(field, "modified").Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := MigrateSchema(db); err == nil {
+			t.Fatalf("accepted changed retired migration %s", field)
+		}
+		if _, err := ReadSchemaStatus(db); err == nil {
+			t.Fatalf("schema readiness accepted changed retired migration %s", field)
+		}
+		if err := db.Model(&schemaMigration{}).Where("version = ?", original.version).Updates(map[string]any{"name": original.name, "checksum": original.checksum}).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

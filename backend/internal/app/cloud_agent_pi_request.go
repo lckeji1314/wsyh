@@ -119,26 +119,14 @@ func (s *Service) buildFeaturesConfig(state *cloudAgentRuntime) map[string]any {
 // Ownership alone never enables tools excluded by read_only or context scope.
 func (s *Service) buildPermissionsConfig(userID string, req CloudAgentRequest) map[string]any {
 	allowed := false
-	if req.NovelProjectID == "" && req.CanvasID != "" && len(req.ContextScope) > 0 {
+	if req.CanvasID != "" && len(req.ContextScope) > 0 {
 		_, err := s.repo.CanvasProjectForUser(userID, req.CanvasID)
 		allowed = err == nil
 	}
 	writable := allowed && req.PermissionMode != "read_only"
-	novelAllowed := false
-	if cloudAgentNovelContextEnabled(req) {
-		_, err := s.ownedNovelProject(userID, req.NovelProjectID)
-		if err == nil && req.NovelChapterID != "" {
-			_, err = s.repo.GetNovelChapterByID(req.NovelProjectID, req.NovelChapterID)
-		}
-		if err == nil && req.NovelContext != nil && req.NovelContext.PlanNodeID != "" {
-			_, err = s.repo.NovelPlanNode(req.NovelProjectID, req.NovelContext.PlanNodeID)
-		}
-		novelAllowed = err == nil
-	}
 	budget := s.cloudAgentContextBudgetForRequest(req)
 	return map[string]any{
 		"canReadCanvas": allowed, "canWriteCanvas": writable,
-		"canReadNovel": novelAllowed, "canWriteNovel": novelAllowed && cloudAgentNovelHasTarget(req) && req.PermissionMode == "request_approval",
 		"canCreateNodes": writable, "canMoveNodes": writable, "canManageRelations": writable,
 		"canDeleteNodes": false, "canDuplicateNodes": false,
 		"canInviteUsers": false, "canExportCanvas": false,

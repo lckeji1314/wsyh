@@ -6,10 +6,10 @@ const panelSource = readFileSync(new URL("../src/components/canvas/canvas-cloud-
 const partsSource = readFileSync(new URL("../src/components/canvas/canvas-cloud-agent-panel-parts.tsx", import.meta.url), "utf8");
 const avatarSource = readFileSync(new URL("../src/components/canvas/live2d-avatar.tsx", import.meta.url), "utf8");
 
-test("Live2D launcher remains mounted while hidden by the Agent panel or novel workspace", () => {
+test("Live2D launcher remains mounted while hidden by the Agent panel", () => {
     expect(panelSource).toContain("<AgentLauncher");
-    // 小说工作区隐藏全局入口，和面板展开一样只隐藏而不卸载形象。
-    expect(panelSource).toContain("hidden={open || Boolean(novelProjectId)}");
+    // 面板展开时只隐藏入口，不卸载形象。
+    expect(panelSource).toContain("hidden={open}");
     expect(panelSource).not.toContain("{!open ? <AgentLauncher");
     expect(partsSource).toContain("hidden = false");
     expect(partsSource).toContain('display: "none"');

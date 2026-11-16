@@ -328,44 +328,6 @@ func TestCloudAgentValidationNormalizesFocusNodeIDs(t *testing.T) {
 	}
 }
 
-func TestCloudAgentNovelScopeValidation(t *testing.T) {
-	base := agentTestRequest()
-	base.CanvasID, base.NovelProjectID, base.NovelChapterID = "", "novel", "chapter"
-	base.ContextScope = []string{"novel"}
-	for _, context := range [][]string{nil, {"novel"}} {
-		req := base
-		req.ContextScope = context
-		if err := validateCloudAgentRequest(&req); err != nil {
-			t.Fatalf("valid novel binding rejected: %v", err)
-		}
-	}
-	approved := base
-	approved.PermissionMode = "request_approval"
-	approved.Budget.MaxGenerationTasks = 1
-	if err := validateCloudAgentRequest(&approved); err != nil {
-		t.Fatalf("single approved novel candidate scope rejected: %v", err)
-	}
-	for name, mutate := range map[string]func(*CloudAgentRequest){
-		"mixed workspaces":   func(r *CloudAgentRequest) { r.CanvasID = "canvas" },
-		"unbound chapter":    func(r *CloudAgentRequest) { r.NovelProjectID = "" },
-		"automatic writes":   func(r *CloudAgentRequest) { r.PermissionMode = "auto" },
-		"unbounded approval": func(r *CloudAgentRequest) { r.PermissionMode = "request_approval" },
-		"batch approval":     func(r *CloudAgentRequest) { r.PermissionMode = "request_approval"; r.Budget.MaxGenerationTasks = 2 },
-		"canvas context":     func(r *CloudAgentRequest) { r.ContextScope = []string{"canvas"} },
-		"two contexts":       func(r *CloudAgentRequest) { r.ContextScope = []string{"novel", "canvas"} },
-		"canvas focus":       func(r *CloudAgentRequest) { r.FocusNodeIDs = []string{"node"} },
-		"generation budget":  func(r *CloudAgentRequest) { r.Budget.MaxGenerationTasks = 1 },
-	} {
-		t.Run(name, func(t *testing.T) {
-			req := base
-			mutate(&req)
-			if err := validateCloudAgentRequest(&req); err == nil {
-				t.Fatal("invalid novel scope accepted")
-			}
-		})
-	}
-}
-
 func TestCloudAgentAdmissionAndContinuation(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
 	canvas := model.CanvasProject{ID: "agent-canvas", UserID: "user", Title: "test", PayloadJSON: `{"nodes":[{"id":"n","type":"text","metadata":{"content":"剧情片段","secret":"do-not-send"}}]}`}

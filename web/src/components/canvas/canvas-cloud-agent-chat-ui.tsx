@@ -22,13 +22,6 @@ import { agentErrorContent } from "@/lib/canvas/agent-error-presentation";
 import { agentCanvasUndoKey, agentCanvasUndoTarget, type AgentCanvasUndoState, type AgentCanvasUndoTarget } from "@/lib/canvas/agent-canvas-undo";
 import type { CloudAgentMediaBatchProgress } from "@/lib/canvas/cloud-agent-media-batch";
 import { AgentImagePreview } from "./canvas-cloud-agent-composer";
-import { useGlobalAgentStore } from "@/stores/use-global-agent-store";
-import { NOVEL_AGENT_SOURCE_PREFIX, novelAgentSourceLabel, novelAgentSources, parseNovelAgentSource, rewriteNovelAgentSourceLinks, type NovelAgentSource } from "@/lib/novel-agent-source";
-
-function openNovelAgentSource(source: NovelAgentSource) {
-    const novel = useGlobalAgentStore.getState().novel;
-    if (novel?.projectId === source.projectId) novel.onOpenSource(source);
-}
 
 // 输入区已拆到 canvas-cloud-agent-composer.tsx；附件类型与引用转换在 canvas-cloud-agent-attachments.ts。
 // 这里保留再导出，既有 import 路径保持可用。
@@ -369,30 +362,10 @@ function agentNodeIdFromHref(href?: string) {
     }
 }
 
-function createAgentMessageMarkdownComponents(references: CanvasResourceReference[], onFocusNode?: (nodeId: string) => void, novelProjectId?: string): Components {
+function createAgentMessageMarkdownComponents(references: CanvasResourceReference[], onFocusNode?: (nodeId: string) => void): Components {
     const referenceByNodeId = new Map(references.filter((reference) => reference.nodeId).map((reference) => [reference.nodeId, reference]));
     return {
         a: ({ children, href, className, ...props }) => {
-            if (href?.startsWith(NOVEL_AGENT_SOURCE_PREFIX)) {
-                const source = parseNovelAgentSource(href);
-                if (!source) return <span>小说资料来源（不可用）</span>;
-                const label = String(children).includes(NOVEL_AGENT_SOURCE_PREFIX) ? novelAgentSourceLabel(source) : children;
-                if (source.projectId !== novelProjectId) return <span title="请在来源所属作品中查看">{label}（其他作品）</span>;
-                return (
-                    <a
-                        {...props}
-                        href={href}
-                        className="ai-message-markdown-link"
-                        title={`查看来源，引用版本 ${source.revision}`}
-                        onClick={(event) => {
-                            event.preventDefault();
-                            openNovelAgentSource(source);
-                        }}
-                    >
-                        {label}（版本 {source.revision}）
-                    </a>
-                );
-            }
             const nodeId = agentNodeIdFromHref(href);
             if (!nodeId) {
                 return (
@@ -480,10 +453,9 @@ export const AgentChatMessage = memo(function AgentChatMessage({
     const isSystem = item.role === "system";
     const displayedText = useTypewriterText(item.text, item.role === "assistant" && isStreaming);
     const formAnswer = item.formAnswer ?? (isUser ? parseCloudAgentFormAnswer(item.text) : undefined);
-    const novelProjectId = useGlobalAgentStore((state) => state.novel?.projectId);
-    const markdownComponents = useMemo(() => createAgentMessageMarkdownComponents(references, onFocusNode, novelProjectId), [onFocusNode, references, novelProjectId]);
+    const markdownComponents = useMemo(() => createAgentMessageMarkdownComponents(references, onFocusNode), [onFocusNode, references]);
     const showReplyOptions = Boolean(replyOptions && onReplyOption && item.role === "assistant" && !isStreaming);
-    const agentMarkdownText = rewriteNovelAgentSourceLinks(rewriteAgentNodeLinks(showReplyOptions && replyOptions ? replyOptions.body : displayedText, references));
+    const agentMarkdownText = rewriteAgentNodeLinks(showReplyOptions && replyOptions ? replyOptions.body : displayedText, references);
     const canvasReference = item.canvasReferenceNodeId ? references.find((reference) => reference.nodeId === item.canvasReferenceNodeId) : undefined;
     const userCanvasMarkdown = canvasReference ? item.text.replace("此图", createAgentNodeLink(canvasReference.nodeId, canvasReference)) : item.text;
     const errorTone = item.errorSeverity === "warning" ? "warning" : "error";
@@ -628,14 +600,14 @@ export const AgentChatMessage = memo(function AgentChatMessage({
                     {item.role === "assistant" ? (
                         <>
                             {agentMarkdownText ? (
-                                <AIMessageMarkdown key={novelProjectId ?? "global"} className="text-left" isStreaming={isStreaming} streamingAnimation="none" components={markdownComponents}>
+                                <AIMessageMarkdown className="text-left" isStreaming={isStreaming} streamingAnimation="none" components={markdownComponents}>
                                     {agentMarkdownText}
                                 </AIMessageMarkdown>
                             ) : null}
                             {showReplyOptions && replyOptions && onReplyOption ? <AgentReplyOptionCards options={replyOptions.options} disabled={replyOptionsDisabled} onSelect={(option) => onReplyOption(option.text)} /> : null}
                         </>
                     ) : isUser && canvasReference ? (
-                        <AIMessageMarkdown key={novelProjectId ?? "global"} className="text-left" components={markdownComponents}>
+                        <AIMessageMarkdown className="text-left" components={markdownComponents}>
                             {userCanvasMarkdown}
                         </AIMessageMarkdown>
                     ) : formAnswer ? (
@@ -1004,15 +976,13 @@ export function AgentToolCard({
     const categoryLabel = agentToolCategoryLabel(toolName, category);
     const summary = friendlyAgentToolSummary(toolName, text, detail);
     const actions = agentCanvasActions(toolName, detail, references);
-    const sources = novelAgentSources(objectField(detail, "result"));
-    const novelProjectId = useGlobalAgentStore((state) => state.novel?.projectId);
     const undoTarget = agentCanvasUndoTarget(detail);
     const undoState: AgentCanvasUndoState | undefined = objectField(detail, "undoStatus") === "undone" ? { status: "done" } : undoTarget ? undoStates?.[agentCanvasUndoKey(undoTarget)] : undefined;
     const isNodeRead = toolName === "canvas_get_state" && category === "read";
     const [readExpanded, setReadExpanded] = useState(false);
     const visibleActions = actions.slice(0, isNodeRead && !readExpanded ? 1 : 8);
     const collapsedReadNodeCount = isNodeRead ? Math.max(0, actions.length - visibleActions.length) : 0;
-    const isPlain = !actions.length && !sources.length && !state.isError;
+    const isPlain = !actions.length && !state.isError;
     const conciseError = text.length > 180 ? `${text.slice(0, 180)}…` : text;
     const retry = agentToolRetry(detail);
     const categoryIcon = agentToolCategoryIcon(toolName, category, Boolean(retry));
@@ -1053,16 +1023,6 @@ export function AgentToolCard({
                 {state.label !== "已完成" ? <span className="agent-tool-label">{state.label}</span> : null}
             </div>
             <div className="agent-tool-extra min-w-0 break-words">
-                {sources.length ? (
-                    <div className="flex flex-wrap gap-2 py-1" aria-label="小说资料来源">
-                        {sources.map(({ source, sourceUrl, title: sourceTitle }) => (
-                            <Button key={sourceUrl} className="!h-auto !max-w-full !whitespace-normal !text-left" disabled={source.projectId !== novelProjectId} onClick={() => openNovelAgentSource(source)}>
-                                {source.kind === "chapter_candidate" || source.kind === "plan_candidate" ? "打开候选 · " : source.kind === "audit" ? "打开审校 · " : source.kind === "story" ? "打开故事记录 · " : ""}
-                                {sourceTitle} · 版本 {source.revision}
-                            </Button>
-                        ))}
-                    </div>
-                ) : null}
                 {actions.length ? (
                     <div className="agent-tool-action-list">
                         {visibleActions.map((action) => (

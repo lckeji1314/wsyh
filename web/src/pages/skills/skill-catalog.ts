@@ -9,12 +9,6 @@ export const fallbackSkillCategories: SkillCategory[] = [
         },
     },
     {
-        value: "novel",
-        get label() {
-            return translate("library.skills.category.novel");
-        },
-    },
-    {
         value: "ecommerce",
         get label() {
             return translate("library.skills.category.ecommerce");
@@ -52,7 +46,7 @@ export function groupSkills(skills: Skill[], categories: SkillCategory[]) {
 /** 技能卡识别色：内置分类固定映射，自定义分类（平台策展根分类）按 id 稳定散列到同一组 accent token。 */
 export const skillAccentNames = ["blue", "orange", "pink", "green", "violet", "cyan"] as const;
 export type SkillAccent = (typeof skillAccentNames)[number];
-const fixedSkillAccents: Record<string, SkillAccent> = { drama: "blue", novel: "cyan", ecommerce: "orange", creative: "pink", social: "green", others: "violet" };
+const fixedSkillAccents: Record<string, SkillAccent> = { drama: "blue", ecommerce: "orange", creative: "pink", social: "green", others: "violet" };
 
 export function skillAccent(category: string | undefined) {
     const key = (category || "").trim();

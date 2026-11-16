@@ -16,7 +16,6 @@ const featureAvailabilitySettingKey = "feature_availability"
 
 const (
 	FeatureShortDrama            = "shortDrama"
-	FeatureNovel                 = "novel"
 	FeatureTaskCenter            = "taskCenter"
 	FeatureCredits               = "credits"
 	FeatureCustomChannels        = "customChannels"
@@ -34,7 +33,6 @@ const (
 type FeatureAvailability struct {
 	WelcomeEnabled               bool `json:"welcomeEnabled"`
 	ShortDramaEnabled            bool `json:"shortDramaEnabled"`
-	NovelEnabled                 bool `json:"novelEnabled"`
 	TaskCenterEnabled            bool `json:"taskCenterEnabled"`
 	CreditsEnabled               bool `json:"creditsEnabled"`
 	CustomChannelsEnabled        bool `json:"customChannelsEnabled"`
@@ -61,7 +59,6 @@ func DefaultFeatureAvailability() FeatureAvailability {
 	return FeatureAvailability{
 		WelcomeEnabled:               true,
 		ShortDramaEnabled:            true,
-		NovelEnabled:                 false,
 		TaskCenterEnabled:            true,
 		CreditsEnabled:               true,
 		CustomChannelsEnabled:        true,
@@ -125,8 +122,6 @@ func (s *Service) FeatureEnabled(feature string) (bool, error) {
 	switch feature {
 	case FeatureShortDrama:
 		return value.ShortDramaEnabled, nil
-	case FeatureNovel:
-		return value.NovelEnabled, nil
 	case FeatureTaskCenter:
 		return value.TaskCenterEnabled, nil
 	case FeatureCredits:
@@ -167,8 +162,6 @@ func (s *Service) RequireFeature(feature string) error {
 	switch feature {
 	case FeatureShortDrama:
 		return kernel.Forbidden("短剧创作暂未开放")
-	case FeatureNovel:
-		return kernel.Forbidden("小说创作暂未开放")
 	case FeatureTaskCenter:
 		return kernel.Forbidden("任务中心暂未开放")
 	case FeatureCredits:

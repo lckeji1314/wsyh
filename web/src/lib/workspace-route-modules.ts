@@ -13,9 +13,6 @@ export const workspaceRoutePages = {
     projects: preloadableLazy(() => import("@/pages/projects")),
     projectDetail: preloadableLazy(() => import("@/pages/projects/detail")),
     projectCreate: preloadableLazy(() => import("@/pages/projects/create")),
-    novels: preloadableLazy(() => import("@/pages/novels")),
-    novelCreate: preloadableLazy(() => import("@/pages/novels/create")),
-    novelDetail: preloadableLazy(() => import("@/pages/novels/detail")),
     skills: preloadableLazy(() => import("@/pages/skills")),
     skillWorkbench: preloadableLazy(() => import("@/pages/skills/skill-workbench-route")),
     plugins: preloadableLazy(() => import("@/pages/plugins")),
@@ -32,7 +29,6 @@ const workspaceRouteSlugs: Record<string, keyof typeof workspaceRoutePages> = {
     canvas: "canvas",
     assets: "assets",
     projects: "projects",
-    novels: "novels",
     tasks: "tasks",
     skills: "skills",
     plugins: "plugins",
@@ -54,10 +50,6 @@ export function preloadWorkspaceRoute(pathnameOrSlug: string) {
     if (slug === "canvas" && segments.length > 1) return;
     if (slug === "projects" && segments.length > 1) {
         warm(segments[1] === "new" ? "projectCreate" : "projectDetail");
-        return;
-    }
-    if (slug === "novels" && segments.length > 1) {
-        warm(segments[1] === "new" ? "novelCreate" : "novelDetail");
         return;
     }
     if (slug === "skills" && segments[2] === "edit") {

@@ -172,7 +172,7 @@ func TestCloudAgentSkillsLoadOnDemandAndPage(t *testing.T) {
 		}
 		ids = append(ids, skill.SkillID)
 	}
-	pool, err := s.cloudAgentBuildSkillPool("user", "写一个故事", nil, defaultCloudAgentContextBudget(), true)
+	pool, err := s.cloudAgentBuildSkillPool("user", "写一个故事", nil, defaultCloudAgentContextBudget())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -52,12 +52,7 @@ function operation(value: unknown): AgentApprovalPreviewOperation | null {
         value === "edit_storyboard" ||
         value === "create_character" ||
         value === "plan_step" ||
-        value === "adopt_drama_media" ||
-        value === "generate_novel_chapter_candidate" ||
-        value === "generate_novel_plan_candidate" ||
-        value === "revise_novel_chapter_candidate" ||
-        value === "audit_novel_chapter" ||
-        value === "extract_novel_story_state"
+        value === "adopt_drama_media"
         ? value
         : null;
 }

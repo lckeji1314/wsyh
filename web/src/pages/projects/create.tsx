@@ -41,7 +41,6 @@ import { DramaAssetImageModels, DramaTextSteps, VideoResolutionField } from "./s
 import { EpisodeDurationInput, StoryboardRules } from "./storyboard-rules";
 import { DramaStylePicker } from "./style-picker";
 import { ChapterPickList } from "./chapter-pick-list";
-import { NovelProjectPicker } from "./novel-project-picker";
 import "./drama.css";
 
 const MAX_FILE_BYTES = 40 * 1024 * 1024;
@@ -72,10 +71,9 @@ export default function DramaCreatePage() {
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [dragOver, setDragOver] = useState(false);
     const location = useLocation();
-    const [searchParams, setSearchParams] = useSearchParams();
+    const [searchParams] = useSearchParams();
     const [pasteMode, setPasteMode] = useState(searchParams.get("paste") === "1");
     const [pasteText, setPasteText] = useState("");
-    const [novelPickerOpen, setNovelPickerOpen] = useState(searchParams.get("novel") === "1" && !searchParams.has("draft"));
     // ?draft=<作品 ID>：回到创建页继续编辑草稿，保存时整体替换这个草稿而不是新建作品。
     const draftId = searchParams.get("draft") || "";
     const [sourceText, setSourceText] = useState("");
@@ -206,21 +204,12 @@ export default function DramaCreatePage() {
         const result = analyzeNovel(text, { perEpisode });
         if (!result.chapters.length) {
             message.error("没有读取到正文，请检查文件内容");
-            return false;
+            return;
         }
         setSourceText(text);
         setBudgetCredits(null);
         if (fileName && !name) setName(titleFromFileName(fileName));
         if (!fileName && !name) setName(result.chapters[0]?.title.slice(0, 20) || "未命名短剧");
-        return true;
-    };
-    const closeNovelPicker = () => {
-        setNovelPickerOpen(false);
-        if (searchParams.has("novel")) {
-            const next = new URLSearchParams(searchParams);
-            next.delete("novel");
-            setSearchParams(next, { replace: true });
-        }
     };
     const loadFile = async (file: File) => {
         if (!/\.(txt|md|markdown)$/i.test(file.name)) {
@@ -432,14 +421,9 @@ export default function DramaCreatePage() {
                                     TXT 或 Markdown，自动识别 GBK / UTF-8 编码与“第 N 章 / 第 N 集”标题。可以只放第 1 集，做完再在制作台追加下一集；
                                     {sourceFormat === "novel" ? "引号里的对白会逐字保留为台词。" : "台词逐字保留，不会被改写。"}
                                 </p>
-                                <div className="flex flex-wrap justify-center gap-2">
-                                    <Button type="primary" size="large" icon={<FileUp className="size-4" />} onClick={() => fileInputRef.current?.click()}>
-                                        选择{SOURCE_FORMAT_LABEL[sourceFormat].title}文件
-                                    </Button>
-                                    <Button size="large" icon={<BookOpenText className="size-4" />} onClick={() => setNovelPickerOpen(true)}>
-                                        读取本站小说
-                                    </Button>
-                                </div>
+                                <Button type="primary" size="large" icon={<FileUp className="size-4" />} onClick={() => fileInputRef.current?.click()}>
+                                    选择{SOURCE_FORMAT_LABEL[sourceFormat].title}文件
+                                </Button>
                                 <button type="button" className="drama-link inline-flex items-center gap-1" onClick={() => setPasteMode(true)}>
                                     <ClipboardPaste className="size-3.5" />
                                     没有文件？直接粘贴
@@ -467,19 +451,6 @@ export default function DramaCreatePage() {
                         )}
                     </div>
                 </div>
-                {novelPickerOpen ? (
-                    <NovelProjectPicker
-                        onClose={closeNovelPicker}
-                        onRead={(novelName, text) => {
-                            if (!loadText(text)) return;
-                            setSourceFormat("novel");
-                            if (!name) setName(novelName.trim().slice(0, 80) || "未命名短剧");
-                            setPasteText("");
-                            setPasteMode(false);
-                            closeNovelPicker();
-                        }}
-                    />
-                ) : null}
             </WorkspacePage>
         );
     }

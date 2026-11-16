@@ -20,7 +20,6 @@ export const koKR: Messages = {
     },
     nav: {
         tools: {
-            novels: "소설 창작",
             create: "창작",
             projects: "숏드라마 스튜디오",
             canvas: "캔버스",
@@ -36,7 +35,6 @@ export const koKR: Messages = {
             manage: "워크스페이스",
         },
         sidebar: {
-            novels: "소설 창작",
             conversations: "대화",
             canvases: "캔버스",
             newConversation: "새 대화",

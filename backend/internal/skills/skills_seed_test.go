@@ -99,27 +99,7 @@ func TestBuiltinMarkdownPackagesPreserveHistoryAndUserState(t *testing.T) {
 	if skill.CurrentVersionID == "" || skill.FileCount < 1 {
 		t.Fatalf("history skill package not initialized: %#v", skill)
 	}
-	installed, err := svc.SetSkillAdded("test-user", "yingce-novel-writing", true)
-	if err != nil || installed == nil || !installed.IsAdded || installed.Tag != "novel" {
-		t.Fatalf("novel builtin cannot be installed in the novel category: %#v %v", installed, err)
-	}
-	entry, err := svc.SkillPackageFile("test-user", installed.SkillID, "SKILL.md")
-	if err != nil || entry.Binary || len(entry.Content) == 0 || len(entry.Content) > 128000 {
-		t.Fatalf("novel builtin entry is not readable within the writing limit: %v", err)
-	}
-	added, err := svc.AddedSkills("test-user")
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, item := range added {
-		if item.SkillID == installed.SkillID && item.Tag == "novel" && item.IsAdded && item.VersionID != "" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("installed novel builtin is missing from the writing skill picker catalog")
-	}
+
 }
 
 func TestBuiltinSkillPackageMetadataParser(t *testing.T) {

@@ -20,7 +20,6 @@ export const deDE: Messages = {
     },
     nav: {
         tools: {
-            novels: "Romane schreiben",
             create: "Erstellen",
             projects: "Kurzserienstudio",
             canvas: "Canvas",
@@ -36,7 +35,6 @@ export const deDE: Messages = {
             manage: "Arbeitsbereich",
         },
         sidebar: {
-            novels: "Romane schreiben",
             conversations: "Unterhaltungen",
             canvases: "Canvases",
             newConversation: "Neue Unterhaltung",

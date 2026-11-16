@@ -20,7 +20,6 @@ export const frFR: Messages = {
     },
     nav: {
         tools: {
-            novels: "Écriture de romans",
             create: "Créer",
             projects: "Studio de courts métrages",
             canvas: "Canevas",
@@ -36,7 +35,6 @@ export const frFR: Messages = {
             manage: "Espace de travail",
         },
         sidebar: {
-            novels: "Écriture de romans",
             conversations: "Conversations",
             canvases: "Canevas",
             newConversation: "Nouvelle conversation",

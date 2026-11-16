@@ -60,7 +60,6 @@ function buildNav(features: FeatureAvailability, isGuest: boolean, t: TFunction)
             items: [
                 { ...toolItem("create", "/", t), id: "home", title: t("nav.sidebar.home") },
                 ...(features.shortDramaEnabled ? [{ ...toolItem("projects", "/projects", t), title: t("nav.sidebar.projects"), isNew: true }] : []),
-                ...(features.novelEnabled ? [{ ...toolItem("novels", "/novels", t), title: t("nav.sidebar.novels"), isNew: true }] : []),
                 { ...toolItem("canvas", "/canvas", t), title: t("nav.sidebar.canvas") },
             ],
         },

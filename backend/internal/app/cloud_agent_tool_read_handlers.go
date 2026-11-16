@@ -2,7 +2,6 @@ package app
 
 import (
 	"io"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -35,9 +34,6 @@ func cloudAgentHandleAgentProfileRead(repo *repository.Repository, userID string
 	if args.Scope != model.AgentProfileScopeUser && args.Scope != model.AgentProfileScopeProject && args.Scope != model.AgentProfileScopeCanvas {
 		return nil, BadAuthRequest("长期偏好作用域无效")
 	}
-	if state.Request.NovelProjectID != "" && args.Scope != model.AgentProfileScopeUser {
-		return nil, BadAuthRequest("小说会话不能读取其他项目或画布的偏好")
-	}
 	if state.ProfileReads == nil {
 		state.ProfileReads = map[string]bool{}
 	}
@@ -63,15 +59,6 @@ func cloudAgentHandlePlanUpdate(repo *repository.Repository, userID string, stat
 }
 
 func cloudAgentHandleAskUser(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, services ...*Service) (any, error) {
-	if state.Request.NovelProjectID != "" {
-		var args map[string]any
-		if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
-			return nil, cloudAgentJSONArgumentError(err)
-		}
-		if args["recordDecision"] == true {
-			return nil, BadAuthRequest("小说只读会话不能保存决策确认单")
-		}
-	}
 	return cloudAgentAskUser(call, state)
 }
 
@@ -348,11 +335,6 @@ func cloudAgentHandleSkillSearch(repo *repository.Repository, userID string, sta
 	if err != nil {
 		return nil, err
 	}
-	if state.Request.NovelProjectID != "" {
-		skills = slices.DeleteFunc(skills, func(skill cloudAgentSkill) bool {
-			return !slices.Contains(state.Request.PinnedSkillIDs, skill.ID)
-		})
-	}
 	return cloudAgentSearchSkills(skills, args.Keyword, args.Limit)
 }
 
@@ -368,9 +350,6 @@ func cloudAgentHandleSkillReadFile(repo *repository.Repository, userID string, s
 	if args.Offset < 0 || (args.Path == "" && args.Offset != 0) {
 		return nil, BadAuthRequest("技能读取偏移无效")
 	}
-	if state.Request.NovelProjectID != "" && !slices.Contains(state.Request.PinnedSkillIDs, args.SkillID) {
-		return nil, BadAuthRequest("小说会话只能读取本轮明确选择的技能")
-	}
 	if service == nil {
 		return nil, BadAuthRequest("技能服务不可用")
 	}
@@ -378,9 +357,6 @@ func cloudAgentHandleSkillReadFile(repo *repository.Repository, userID string, s
 }
 
 func cloudAgentHandleTaskGet(repo *repository.Repository, userID string, state *cloudAgentRuntime, call cloudAgentCall, services ...*Service) (any, error) {
-	if state.Request.NovelProjectID != "" {
-		return nil, BadAuthRequest("小说会话请通过核对工具读取当前作品的状态")
-	}
 	var args agenttool.TaskGetArgs
 	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)

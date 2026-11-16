@@ -145,7 +145,7 @@ func TestCloudAgentSkillSearchToleratesStraySkillIDArgument(t *testing.T) {
 		}
 		ids[skill.ID] = created.SkillID
 	}
-	pool, err := s.cloudAgentBuildSkillPool("u1", "", nil, defaultCloudAgentContextBudget(), true)
+	pool, err := s.cloudAgentBuildSkillPool("u1", "", nil, defaultCloudAgentContextBudget())
 	if err != nil {
 		t.Fatal(err)
 	}

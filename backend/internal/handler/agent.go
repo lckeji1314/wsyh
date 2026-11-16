@@ -24,7 +24,7 @@ func RegisterAgentRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		capabilities := service.CloudAgentCapabilitySetInfo()
-		ok(c, gin.H{"version": 2, "permissionModes": []string{"read_only", "request_approval", "auto"}, "contextScopes": []string{"canvas", "novel"}, "skills": true, "writeTools": true, "billing": "fixed_request", "maxHistoryPairs": 10, "maxHistoryBytes": 64000, "maxSteps": 0, "tools": service.CloudAgentSupportedToolNames(), "capabilitySetVersion": capabilities.Version, "capabilitySetHash": capabilities.Hash, "nodeTypes": capabilities.Nodes})
+		ok(c, gin.H{"version": 2, "permissionModes": []string{"read_only", "request_approval", "auto"}, "contextScopes": []string{"canvas"}, "skills": true, "writeTools": true, "billing": "fixed_request", "maxHistoryPairs": 10, "maxHistoryBytes": 64000, "maxSteps": 0, "tools": service.CloudAgentSupportedToolNames(), "capabilitySetVersion": capabilities.Version, "capabilitySetHash": capabilities.Hash, "nodeTypes": capabilities.Nodes})
 	})
 	// Skill usage is derived from the caller's own journal receipts, so it stays
 	// read-only and never exposes another user's runs.
@@ -52,7 +52,7 @@ func RegisterAgentRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		page, err := svc.CloudAgentConversations(user.ID, c.Query("canvasId"), c.Query("novelProjectId"), c.Query("before"), limit)
+		page, err := svc.CloudAgentConversations(user.ID, c.Query("canvasId"), c.Query("before"), limit)
 		if err != nil {
 			failService(c, err)
 			return
@@ -322,33 +322,6 @@ func RegisterAgentRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, result)
 	})
-	r.POST("/agent/runs/:id/approvals/:approvalId/novel-preview", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 128<<10)
-		var req struct {
-			NovelSettings service.CloudAgentNovelSettings `json:"novelSettings"`
-		}
-		decoder := json.NewDecoder(c.Request.Body)
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
-			return
-		}
-		if err := decoder.Decode(&struct{}{}); err != io.EOF {
-			fail(c, http.StatusBadRequest, errors.New("请求必须只包含一个 JSON 对象"))
-			return
-		}
-		preview, err := svc.PreviewCloudAgentNovelApproval(user.ID, c.Param("id"), c.Param("approvalId"), req.NovelSettings)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, preview)
-	})
 	r.POST("/agent/runs/:id/approvals/:approvalId/decision", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -364,7 +337,6 @@ func RegisterAgentRoutes(r *gin.RouterGroup, svc *service.Service) {
 			Decision      string                           `json:"decision"`
 			Reason        string                           `json:"reason"`
 			MediaSettings *service.CloudAgentMediaSettings `json:"mediaSettings,omitempty"`
-			NovelSettings *service.CloudAgentNovelDecision `json:"novelSettings,omitempty"`
 		}
 		decoder := json.NewDecoder(c.Request.Body)
 		decoder.DisallowUnknownFields()
@@ -384,15 +356,7 @@ func RegisterAgentRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, errors.New("请求必须只包含一个 JSON 对象"))
 			return
 		}
-		if req.NovelSettings != nil && req.MediaSettings != nil {
-			fail(c, http.StatusBadRequest, errors.New("不能同时提交小说和媒体审批参数"))
-			return
-		}
-		if req.NovelSettings != nil {
-			err = svc.DecideCloudAgentNovelApproval(user.ID, c.Param("id"), c.Param("approvalId"), req.Decision, req.Reason, req.NovelSettings)
-		} else {
-			err = svc.DecideCloudAgentApproval(user.ID, c.Param("id"), c.Param("approvalId"), req.Decision, req.Reason, req.MediaSettings)
-		}
+		err = svc.DecideCloudAgentApproval(user.ID, c.Param("id"), c.Param("approvalId"), req.Decision, req.Reason, req.MediaSettings)
 		if err != nil {
 			failService(c, err)
 			return

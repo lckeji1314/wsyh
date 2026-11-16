@@ -177,9 +177,6 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 	}
 	s.registerActiveTask(task.ID, cancel)
 	defer s.unregisterActiveTask(task.ID)
-	if taskAllowsNovelTextInterruption(task) {
-		go s.watchNovelTaskCancellation(ctx, task.ID, cancel)
-	}
 	// 取消请求可能在任务领取和注册 worker context 之间到达；再次读取终态
 	// 可以避免这种极窄窗口仍然向上游发起调用。
 	if latest, latestErr := s.repo.Task(task.ID); latestErr == nil && latest.Status == model.TaskStatusCancelled {
@@ -388,27 +385,6 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 	}
 	s.noteAgentMemoryCompactTask(*task, result, nil)
 	return terminal.handleSuccess(task)
-}
-
-// HTTP 取消可能由另一实例处理；短轮询传递已落库的停止意图，
-// 不必等 15 秒租约续期才中断正在读取的文本连接。
-func (s *Service) watchNovelTaskCancellation(ctx context.Context, taskID string, cancel context.CancelFunc) {
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			readCtx, cancelRead := context.WithTimeout(ctx, 2*time.Second)
-			task, err := s.repo.WithContext(readCtx).Task(taskID)
-			cancelRead()
-			if err == nil && task.Status == model.TaskStatusCancelled {
-				cancel()
-				return
-			}
-		}
-	}
 }
 
 func taskUsesUpstreamReportedProgress(taskType string) bool {

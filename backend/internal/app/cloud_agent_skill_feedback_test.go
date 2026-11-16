@@ -41,7 +41,7 @@ func skillFeedbackFixture(t *testing.T, packs map[string]map[string]string) (*Se
 		}
 		ids[name] = created.SkillID
 	}
-	pool, err := s.cloudAgentBuildSkillPool("user", "", nil, defaultCloudAgentContextBudget(), true)
+	pool, err := s.cloudAgentBuildSkillPool("user", "", nil, defaultCloudAgentContextBudget())
 	if err != nil {
 		t.Fatal(err)
 	}

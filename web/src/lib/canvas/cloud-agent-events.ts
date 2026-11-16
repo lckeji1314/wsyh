@@ -11,7 +11,6 @@ import { AGENT_APPROVAL_SUPERSEDED_BY_NODE } from "@/lib/canvas/agent-media-appr
 import { agentToolRetry, mergeAgentToolRetry } from "@/lib/canvas/agent-tool-retry";
 import { agentErrorPresentation } from "@/lib/canvas/agent-error-presentation";
 import { mergeAgentMediaBatchProgress } from "@/lib/canvas/cloud-agent-media-batch";
-import { isNovelAgentTool, novelAgentToolLabels } from "@/lib/novel-agent-approval";
 
 /** 待用户处理的 Agent 审批（面板状态与事件归约共用）。 */
 export type ApprovalState = { approvalId: string; detail: Record<string, unknown>; reason: string };
@@ -111,7 +110,7 @@ export function applyAgentEvent(
                 appendUniqueMessage(current, {
                     id: event.eventId,
                     role: "system",
-                    text: text || (isNovelAgentTool(payload.toolName) ? "已拒绝本次小说任务。你可以告诉助手修改方向后重新申请。" : "已拒绝本次操作，未写入画布。你可以告诉 Agent 修改方向后重新申请。"),
+                    text: text || "已拒绝本次操作，未写入画布。你可以告诉 Agent 修改方向后重新申请。",
                 }),
             );
         }
@@ -322,10 +321,6 @@ export function applyAgentEvent(
         setApproval((current) => ({ approvalId, detail: payload, reason: current?.approvalId === approvalId ? current.reason : "" }));
         return;
     }
-    if (event.type === "approval_updated") {
-        setApproval((current) => (current && current.approvalId === payload.approvalId ? { ...current, detail: { ...current.detail, preparedNovel: payload.preparedNovel } } : current));
-        return;
-    }
     if (event.type === "memory_updated") {
         const revisionId = String(payload.revisionId || "");
         const changes = Array.isArray(payload.changes)
@@ -403,11 +398,6 @@ export function applyAgentEvent(
         return;
     }
     if (event.type === "generation_task_created") {
-        if (isNovelAgentTool(payload.toolName)) {
-            const message: CloudAgentChatMessage = { id: event.eventId, role: "tool", title: payload.toolName, text: text || `${novelAgentToolLabels[payload.toolName]}任务已提交`, detail: { ...payload, eventType: event.type, result: payload } };
-            setMessages((current) => appendUniqueMessage(current, message));
-            return;
-        }
         const message: CloudAgentChatMessage = { id: event.eventId, role: "tool", title: "generate_media", text: text || event.type, detail: { ...payload, eventType: event.type } };
         setMessages((current) => upsertMediaToolTrace(current, message));
         return;

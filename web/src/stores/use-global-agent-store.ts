@@ -4,23 +4,6 @@ import type { InsertAssetPayload } from "@/components/canvas/asset-picker-modal"
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import type { CloudAgentMessagePresentation } from "@/services/cloud-agent-conversations";
 import type { CanvasNodeData } from "@/types/canvas";
-import type { NovelAgentSource } from "@/lib/novel-agent-source";
-import type { NovelPlanSchema, NovelWritingContext, NovelWritingOperation } from "@/services/api/novel";
-
-export type AgentNovelChapterState = { chapterId: string; revision: number; dirty: boolean; saving: boolean; selection?: NovelWritingOperation["selection"] };
-export type AgentNovelPlanState = { nodeId: string; title: string; revision: number; dirty: boolean; saving: boolean; fields: NovelPlanSchema["fields"]; referenceRefs: NonNullable<NovelWritingContext["referenceRefs"]> };
-
-export type AgentNovelContext = {
-    projectId: string;
-    title: string;
-    view?: "body" | "planning" | "references" | "story" | "review";
-    chapterId?: string;
-    chapterState?: AgentNovelChapterState;
-    planState?: AgentNovelPlanState;
-    writingContext?: NovelWritingContext;
-    onOpenContext?: () => void;
-    onOpenSource: (source: NovelAgentSource) => void;
-};
 
 export type AgentPrefillRequest = CloudAgentMessagePresentation & { id: number; text: string; autoSubmit?: boolean; requiresVision?: boolean };
 /** 画布为 Agent 输入框新建的节点，输入框据此显示附件卡片。 */
@@ -61,13 +44,11 @@ type GlobalAgentStore = {
     /** 平台唯一 Agent 面板的开合状态，跨路由保持。 */
     open: boolean;
     canvas: AgentCanvasContext | null;
-    novel: AgentNovelContext | null;
     /** 本机 UI 偏好：在画布里是否停靠到右侧，以及停靠宽度。账号切换不影响。 */
     dock: AgentPanelDockPreference;
     openAgent: () => void;
     closeAgent: () => void;
     setCanvas: (canvas: AgentCanvasContext | null) => void;
-    setNovel: (novel: AgentNovelContext | null) => void;
     setDocked: (docked: boolean) => void;
     setDockWidth: (width: number) => void;
     reset: () => void;
@@ -134,7 +115,6 @@ function persistDockPreference(dock: AgentPanelDockPreference) {
 export const useGlobalAgentStore = create<GlobalAgentStore>()((set, get) => ({
     open: false,
     canvas: null,
-    novel: null,
     dock: readDockPreference(),
     openAgent: () => set({ open: true }),
     closeAgent: () => set({ open: false }),
@@ -142,9 +122,8 @@ export const useGlobalAgentStore = create<GlobalAgentStore>()((set, get) => ({
         set((state) => {
             const next = stabilizeCanvasContext(state.canvas, canvas);
             // 返回同一个 state 时 zustand 不通知订阅者。
-            return next === state.canvas && (!canvas || !state.novel) ? state : { canvas: next, ...(canvas ? { novel: null } : {}) };
+            return next === state.canvas ? state : { canvas: next };
         }),
-    setNovel: (novel) => set((state) => (novel === state.novel ? state : { novel, ...(novel ? { canvas: null } : {}) })),
     setDocked: (docked) => {
         const dock = { ...get().dock, docked };
         set({ dock });
@@ -156,5 +135,5 @@ export const useGlobalAgentStore = create<GlobalAgentStore>()((set, get) => ({
         set({ dock });
         persistDockPreference(dock);
     },
-    reset: () => set({ open: false, canvas: null, novel: null }),
+    reset: () => set({ open: false, canvas: null }),
 }));

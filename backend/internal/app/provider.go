@@ -180,9 +180,6 @@ func (s *Service) processCanvasGenerationTask(ctx context.Context, userID string
 	}
 	if input.Mode == "text" {
 		input.MaxOutputTokens = agentStepOutputLimit(input)
-		if err := validateNovelWritingOutputLimit(ctx, input); err != nil {
-			return nil, err
-		}
 	}
 	var textPublisher *taskTextStreamPublisher
 	if input.Mode == "text" && strings.HasPrefix(taskType, "canvas_text") {

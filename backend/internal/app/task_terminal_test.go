@@ -116,10 +116,6 @@ func (o *taskTerminalOutputStub) RegisterTaskOutputFromTask(model.Task) error {
 	return o.err
 }
 
-func (o *taskTerminalOutputStub) HandleTaskCompletion(model.Task) error {
-	return nil
-}
-
 func newTaskTerminalCoordinatorForTest(repo taskTerminalRepository, billing *taskTerminalBillingStub, replay *taskTerminalReplayStub, logger *taskTerminalLoggerStub, outputs *taskTerminalOutputStub) *taskTerminalCoordinator {
 	return &taskTerminalCoordinator{
 		repo:              repo,
