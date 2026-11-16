@@ -6,6 +6,8 @@
 
 服务地址 `https://byy.jj.link`，使用 `Authorization: Bearer <API Key>`。
 
+创建和查询操作均声明 `originPath: true`，直接使用渠道域名下的绝对路径，跳过默认 `/v1` 前缀。此配置仅控制宿主地址拼接，不加入上游请求体。
+
 创建：`POST /api/h3/v2/video_generation`，JSON 请求体。
 
 | 字段 | 映射 |
@@ -45,7 +47,7 @@
   "apiVersion": "yingce.plugin/v2",
   "id": "bby-h3",
   "name": "BBY H3插件",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": "影策",
   "description": "接入 BYY H3 视频接口，支持文本、混合参考素材与首尾帧生成。",
   "permissions": [
@@ -219,6 +221,7 @@
         "create": {
           "method": "POST",
           "path": "/api/h3/v2/video_generation",
+          "originPath": true,
           "contentType": "application/json",
           "body": {
             "model": {
@@ -359,7 +362,8 @@
         },
         "poll": {
           "method": "GET",
-          "path": "/api/h3/v2/query/video_generation/{{taskId}}"
+          "path": "/api/h3/v2/query/video_generation/{{taskId}}",
+          "originPath": true
         },
         "response": {
           "taskId": {

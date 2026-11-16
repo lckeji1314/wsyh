@@ -1,8 +1,10 @@
 # BBY H3插件
 
-接入 [BYY 开发者 API](https://byy.jj.link/developers) 的 H3 视频接口，版本 `1.0.1`。
+接入 [BYY 开发者 API](https://byy.jj.link/developers) 的 H3 视频接口，版本 `1.0.2`。
 
 在影策插件管理导入 `bby-h3.yingce-plugin` 并启用，在视频渠道选择「BBY H3插件」。服务地址填写 `https://byy.jj.link`，填入该站工作区的 API Key。不要在服务地址重复添加 `/api/h3`。
+
+创建和查询请求固定使用域名根路径下的 `/api/h3/v2/`，不自动添加 `/v1`。已安装旧版时，重新导入此版本插件包即可更新，无需升级宿主。
 
 模型可填写 `MiniMax-H3`、`h3-video-flex`、`h3-video-prism` 或首尾帧模型 `h3-video-frames`；实际可用模型与参数组合以携带密钥查询 `/api/open/v1/models` 的结果为准。插件没有模型白名单。
 
