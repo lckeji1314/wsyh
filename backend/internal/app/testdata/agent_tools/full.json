@@ -2052,7 +2052,7 @@
   },
   {
     "function": {
-      "description": "创作媒体：给出提示词和真实参考，执行器创建草稿、连线、解析默认并报价审批，批准后提交。无需先建节点。规格默认继承；用户要求改变时用 configurationChange，勿为构图或风格擅改规格。已有任务/成品不可覆盖。sourceNodeId=文本，referenceNodeIds=媒体；角色卡同时取设定和三视图，仅取设定用 sourceNodeId，勿重复。临时参考只用工具ID。提交前按回执有界纠正；已提交失败不得自动重提或换模型。 模型：logicalModelId 或 channelId+channelModelKey，互斥且完整，不传 null/空白。generate_media 可继承草稿或本轮同条件唯一候选，多候选不代选。",
+      "description": "传提示词和真实参考，执行器建草稿、连线、解析默认、报价审批，批准后提交，无需预建节点。规格默认继承，仅用户要求改变时用 configurationChange，勿因构图/风格擅改。已有任务/成品不可覆盖。sourceNodeId=文本，referenceNodeIds=媒体；角色卡含设定和三视图，仅取设定用 sourceNodeId，勿重复。临时参考仅工具ID。提交前按回执有界纠正；已提交失败不得自动重提或换模型。 模型：logicalModelId 或 channelId+channelModelKey，互斥且完整，不传 null/空白。generate_media 可继承草稿或本轮同条件唯一候选，多候选不代选。",
       "name": "generate_media",
       "parameters": {
         "additionalProperties": false,
@@ -2154,7 +2154,7 @@
           },
           "configurationChange": {
             "additionalProperties": false,
-            "description": "用户要求改规格时传；值填顶层，其余继承，仍须审批。",
+            "description": "用户改规格时传；值在顶层，其余继承，仍须审批",
             "properties": {
               "fields": {
                 "items": {
@@ -2164,11 +2164,12 @@
                     "quality",
                     "imageResolution",
                     "durationSeconds",
-                    "videoGenerateAudio"
+                    "videoGenerateAudio",
+                    "videoPromptOptimization"
                   ],
                   "type": "string"
                 },
-                "maxItems": 6,
+                "maxItems": 7,
                 "minItems": 1,
                 "type": "array",
                 "uniqueItems": true
@@ -2205,20 +2206,20 @@
             "type": "string"
           },
           "nodeId": {
-            "description": "续用草稿时填真实ID；新建可省略，由执行器生成稳定ID",
+            "description": "续用草稿填真实ID；新建可省略，执行器生成稳定ID",
             "type": "string"
           },
           "prompt": {
-            "description": "完整提示词；媒体按 referenceNodeIds 各类型分别编号 @图片1/@视频1/@音频1，文本来源不计数。漏标签由服务端补齐，不推断用途",
+            "description": "完整提示词；referenceNodeIds 媒体分类编号 @图片1/@视频1/@音频1，文本不计数；服务端补漏标签，不推断用途",
             "type": "string"
           },
           "quality": {
-            "description": "按本回合 model_list 返回的 image.quality 或 video.resolutions 取值；视频输出分辨率保持目录返回的大小写",
+            "description": "取本轮 model_list 的 image.quality/video.resolutions；视频分辨率保持大小写",
             "type": "string"
           },
           "referenceNodeIds": {
             "items": {
-              "description": "真实媒体参考ID，按引用顺序；无参考传[]",
+              "description": "真实媒体ID，按引用顺序；无参考传[]",
               "type": "string"
             },
             "maxItems": 16,
@@ -2237,7 +2238,7 @@
             "type": "string"
           },
           "snapshotHash": {
-            "description": "可省略；执行器取当前快照",
+            "description": "省略取当前快照",
             "type": "string"
           },
           "sourceNodeId": {
@@ -2245,19 +2246,23 @@
             "type": "string"
           },
           "title": {
-            "description": "可省略；草稿保留原名，新节点使用默认名",
+            "description": "省略时草稿保留原名，新节点用默认名",
             "type": "string"
           },
           "videoEndFrameNodeId": {
-            "description": "视频尾帧图片ID，须在 referenceNodeIds 中",
+            "description": "尾帧图片ID，须在 referenceNodeIds",
             "type": "string"
           },
           "videoGenerateAudio": {
             "description": "是否生成音频，仅视频可用",
             "type": "boolean"
           },
+          "videoPromptOptimization": {
+            "description": "视频提示词优化，须模型支持；省略用默认",
+            "type": "boolean"
+          },
           "videoStartFrameNodeId": {
-            "description": "视频首帧图片ID，须在 referenceNodeIds 中",
+            "description": "首帧图片ID，须在 referenceNodeIds",
             "type": "string"
           }
         },
@@ -2273,7 +2278,7 @@
   },
   {
     "function": {
-      "description": "一次审批批量生成同一模式的占位节点：items 传节点ID，提示词与参考连线取自节点。一张审批卡列明细、合计积分、并发与重试额度；批准后后台并发提交、逐条回写，结束后回执交回你。先用相同参数调 canvas_preflight；视频依赖关键帧时先跑关键帧批次。 模型：logicalModelId 或 channelId+channelModelKey，互斥且完整，不传 null/空白。generate_media 可继承草稿或本轮同条件唯一候选，多候选不代选。",
+      "description": "一次审批批量生成同模式占位节点：items 传节点ID，提示词/参考连线取节点。审批卡列明细、总积分、并发及重试额度；批准后后台并发提交、逐条回写，结束交回回执。先同参调 canvas_preflight；视频依赖关键帧时先跑关键帧批次。 模型：logicalModelId 或 channelId+channelModelKey，互斥且完整，不传 null/空白。generate_media 可继承草稿或本轮同条件唯一候选，多候选不代选。",
       "name": "generate_media_batch",
       "parameters": {
         "additionalProperties": false,
@@ -2423,6 +2428,9 @@
             "type": "string"
           },
           "videoGenerateAudio": {
+            "type": "boolean"
+          },
+          "videoPromptOptimization": {
             "type": "boolean"
           }
         },
@@ -2592,7 +2600,7 @@
   },
   {
     "function": {
-      "description": "批量生成前只读体检，参数同 generate_media_batch：检查节点能否提交、提示词、参考就绪与 @标签；带模型时再做无扣费准入，核对能力、报价和剩余预算。返回失败/警告数与逐条问题。",
+      "description": "批量生成只读预检，同 generate_media_batch 参数：检查节点可提交性、提示词、参考就绪与 @标签；带模型时无扣费检查能力、报价和剩余预算。返回失败/警告数及逐条问题。",
       "name": "canvas_preflight",
       "parameters": {
         "additionalProperties": false,
@@ -2660,6 +2668,9 @@
             "type": "string"
           },
           "videoGenerateAudio": {
+            "type": "boolean"
+          },
+          "videoPromptOptimization": {
             "type": "boolean"
           }
         },

@@ -814,12 +814,12 @@ test("完整模型编辑器：迟到的协议建议保留已应用模板能力�
     }
 });
 
-test("完整模型编辑器：先应用或撤销模板再发起协议建议也保留能力", async () => {
-    const values = draft();
-    values.capabilityConfig!.image!.references.maxImageBytes = 7 * 1024 * 1024;
-    saveCapabilityTemplate("template-test", "先设能力", values);
-    for (const loading of [false, true]) {
-        for (const undo of [false, true]) {
+for (const loading of [false, true]) {
+    for (const undo of [false, true]) {
+        test(`完整模型编辑器：${loading ? "等待协议加载" : "协议已加载"}时${undo ? "撤销" : "应用"}模板再发起协议建议也保留能力`, async () => {
+            const values = draft();
+            values.capabilityConfig!.image!.references.maxImageBytes = 7 * 1024 * 1024;
+            saveCapabilityTemplate("template-test", "先设能力", values);
             const initial = { ...draft(), protocol: "", modelKey: "", providerModelKey: "" };
             initial.capabilityConfig!.image!.references.maxImageBytes = 11 * 1024 * 1024;
             const fixture = await mountEditor(null, protocols, initial, loading);
@@ -843,9 +843,9 @@ test("完整模型编辑器：先应用或撤销模板再发起协议建议也�
             } finally {
                 await fixture.close();
             }
-        }
+        });
     }
-});
+}
 
 test("完整模型编辑器：未操作保存保留参考视频计价及独立成本", async () => {
     const values = { ...draft(), capability: "video" as const, protocol: "video-test", referenceVideoBilling: true, capabilityConfig: defaultModelCapabilityConfig("video-test") };
