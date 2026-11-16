@@ -193,6 +193,7 @@ export default function CreatePage() {
     const [imageResolution, setImageResolution] = useState("auto");
     const [imageParameters, setImageParameters] = useState("{}");
     const [videoQuality, setVideoQuality] = useState(config.vquality || "720");
+    const [videoPromptOptimization, setVideoPromptOptimization] = useState<string | undefined>();
     const [count, setCount] = useState(String(Math.max(1, Math.min(4, Number(config.count) || 1))));
     const [textStreaming, setTextStreaming] = useState(() => readComposerPref(TEXT_STREAMING_PREF_KEY, true));
     const [textThinkingPrefs, setTextThinkingPrefs] = useState(readThinkingLevelPrefs);
@@ -261,20 +262,20 @@ export default function CreatePage() {
                           transparentBackground: config.transparentBackground === "true",
                       })
                     : mode === "video"
-                      ? { size: ratio, videoSeconds: Number(seconds), vquality: videoQuality }
+                      ? { size: ratio, videoSeconds: Number(seconds), vquality: videoQuality, ...(videoPromptOptimization !== undefined ? { videoPromptOptimization: videoPromptOptimization === "true" } : {}) }
                       : {},
         }),
-        [attachments, config, preferredModel, count, hasPrompt, imageResolution, imageParameters, mode, quality, ratio, seconds, videoQuality],
+        [attachments, config, preferredModel, count, hasPrompt, imageResolution, imageParameters, mode, quality, ratio, seconds, videoQuality, videoPromptOptimization],
     );
     const selectedModel = resolveCompatibleModel(config, preferredModel, modelRequirements) || preferredModel;
     const generationConfig = useMemo(
         () =>
             mode === "video"
-                ? creationVideoConfig(config, selectedModel, { ratio, seconds, videoQuality })
+                ? creationVideoConfig(config, selectedModel, { ratio, seconds, videoQuality, videoPromptOptimization })
                 : mode === "image"
                   ? { ...config, model: selectedModel, imageModel: selectedModel, size: ratio, quality, imageResolution, imageParameters, count }
                   : config,
-        [config, mode, ratio, seconds, selectedModel, videoQuality, quality, imageResolution, imageParameters, count],
+        [config, mode, ratio, seconds, selectedModel, videoQuality, videoPromptOptimization, quality, imageResolution, imageParameters, count],
     );
     const imageProfile = useMemo(() => modelCapabilityConfigFor(config, selectedModel).image!, [config, selectedModel]);
     const videoProfile = useMemo(() => modelCapabilityConfigFor(config, selectedModel).video!, [config, selectedModel]);
@@ -342,6 +343,7 @@ export default function CreatePage() {
             if (saved.video.ratio) setRatio(saved.video.ratio);
             if (saved.video.seconds) setSeconds(saved.video.seconds);
             if (saved.video.videoQuality) setVideoQuality(saved.video.videoQuality);
+            setVideoPromptOptimization(saved.video.videoPromptOptimization);
         }
         setComposerPreferencesInitialized(true);
     }, [composerPreferencesHydrated, composerPreferencesInitialized]);
@@ -377,6 +379,7 @@ export default function CreatePage() {
         setSeconds(normalized.seconds);
         setRatio(normalized.ratio);
         setVideoQuality(normalized.videoQuality);
+        setVideoPromptOptimization(normalized.videoPromptOptimization);
     }, [composerPreferencesHydrated, composerPreferencesInitialized, mode, selectedModel, videoProfile]);
 
     useEffect(() => {
@@ -709,6 +712,10 @@ export default function CreatePage() {
         setVideoQuality(value);
         if (mode === "video") rememberVideoSettings({ videoQuality: value });
     };
+    const setComposerVideoPromptOptimization = (value: string) => {
+        setVideoPromptOptimization(value);
+        if (mode === "video") rememberVideoSettings({ videoPromptOptimization: value });
+    };
     const setComposerCount = (value: string) => {
         setCount(value);
         if (mode === "image") rememberImageSettings({ count: value });
@@ -929,7 +936,7 @@ export default function CreatePage() {
             releaseSubmitGate();
             return;
         }
-        const settings = { ratio, seconds, quality, videoQuality, count };
+        const settings = { ratio, seconds, quality, videoQuality, videoPromptOptimization: generationConfig.videoPromptOptimization, count };
         const references = selectedCreationReferences(text, mentionReferences);
         // 后端对图片和视频使用不同的参考字段；这里先拆分，避免媒体类型在写入任务时被误判。
         const { referenceImages, referenceVideos, referenceAudios } = splitCreationAttachments(attachments);
@@ -1410,9 +1417,10 @@ export default function CreatePage() {
         setSeconds(nextSettings.seconds);
         setQuality(nextSettings.quality);
         setVideoQuality(nextSettings.videoQuality);
+        setVideoPromptOptimization(nextSettings.videoPromptOptimization);
         setCount(nextSettings.count);
         if (nextMode === "image") rememberImageSettings({ ratio: nextSettings.ratio, quality: nextSettings.quality, count: nextSettings.count });
-        if (nextMode === "video") rememberVideoSettings({ ratio: nextSettings.ratio, seconds: nextSettings.seconds, videoQuality: nextSettings.videoQuality });
+        if (nextMode === "video") rememberVideoSettings({ ratio: nextSettings.ratio, seconds: nextSettings.seconds, videoQuality: nextSettings.videoQuality, videoPromptOptimization: nextSettings.videoPromptOptimization });
     };
 
     const retryFailedMessage = async (item: CreationMessage, index: number) => {
@@ -1566,6 +1574,7 @@ export default function CreatePage() {
         setTransparentBackground: (value: string) => useConfigStore.getState().updateConfig("transparentBackground", value),
         videoQuality,
         setVideoQuality: setComposerVideoQuality,
+        setVideoPromptOptimization: setComposerVideoPromptOptimization,
         count,
         setCount: setComposerCount,
         textStreaming,

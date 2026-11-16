@@ -23,6 +23,7 @@ export function agentMediaSettings(value: AgentMediaSettings): AgentMediaSetting
         durationSeconds: value.durationSeconds,
         videoGenerateAudio: value.videoGenerateAudio,
         videoWatermark: value.videoWatermark,
+        videoPromptOptimization: value.videoPromptOptimization,
         videoArkPrivateAssetUpload: value.videoArkPrivateAssetUpload,
     };
 }
@@ -58,6 +59,7 @@ export function agentVideoApproval(detail: Record<string, unknown>): AgentVideoA
             durationSeconds: typeof args.durationSeconds === "number" && args.durationSeconds > 0 ? args.durationSeconds : undefined,
             videoGenerateAudio: typeof args.videoGenerateAudio === "boolean" ? args.videoGenerateAudio : undefined,
             videoWatermark: typeof args.videoWatermark === "boolean" ? args.videoWatermark : undefined,
+            videoPromptOptimization: typeof args.videoPromptOptimization === "boolean" ? args.videoPromptOptimization : undefined,
             videoArkPrivateAssetUpload: typeof args.videoArkPrivateAssetUpload === "boolean" ? args.videoArkPrivateAssetUpload : undefined,
             prompt: args.prompt,
             referenceNodeIds: Array.isArray(args.referenceNodeIds) ? args.referenceNodeIds.filter((id: unknown): id is string => typeof id === "string") : [],
@@ -109,7 +111,7 @@ export function agentApprovalMatchesSettings(argumentsValue: unknown, settings: 
     const detail = { toolName: batch ? "generate_media_batch" : "generate_media", arguments: args };
     const approved = agentImageApproval(detail) || agentVideoApproval(detail);
     if (!approved) return false;
-    return (["logicalModelId", "channelId", "channelModelKey", "size", "quality", "durationSeconds", "videoGenerateAudio", "videoWatermark", "videoArkPrivateAssetUpload"] as const).every((key) => {
+    return (["logicalModelId", "channelId", "channelModelKey", "size", "quality", "durationSeconds", "videoGenerateAudio", "videoWatermark", "videoPromptOptimization", "videoArkPrivateAssetUpload"] as const).every((key) => {
         const left = approved[key];
         const right = settings[key];
         return (left === undefined ? "" : left) === (right === undefined ? "" : right);

@@ -219,6 +219,7 @@ export function validateChannelModelPrices(values: Pick<ChannelModelFormValues, 
         const prices =
             tier.billingMode !== "token" ? [tier.unitPrice] : capability === "video" ? [tier.outputTokenPrice] : [tier.inputTokenPrice, tier.outputTokenPrice, tier.cachedTokenPrice, tier.cacheWriteTokenPrice === undefined ? 0 : tier.cacheWriteTokenPrice];
         const unconfigured = tier.priceConfigured === false && tier.enabled === false;
+        if (capability === "video") prices.push(tier.promptOptimizationPrice === undefined ? 0 : tier.promptOptimizationPrice);
         if (prices.some((price) => !(unconfigured && (price === null || price === undefined)) && (typeof price !== "number" || !Number.isFinite(price) || price < 0 || price > 1_000_000)))
             fail("积分价格必须是 0 到 1000000 之间的有效数值；空金额未配置，不能启用");
         if (referenceVideoBilling && tier.priceConfigured !== false && tier.enabled !== false && (tier.billingMode === "per_second" || tier.billingMode === "token")) {

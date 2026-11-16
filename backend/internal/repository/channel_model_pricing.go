@@ -43,6 +43,7 @@ func (r *Repository) UpdateChannelModelSalePrices(items []model.ChannelModel) er
 						"output_token_price_microcredits":                 tier.OutputTokenPriceMicrocredits,
 						"cached_token_price_microcredits":                 tier.CachedTokenPriceMicrocredits,
 						"cache_write_token_price_microcredits":            tier.CacheWriteTokenPriceMicrocredits,
+						"prompt_optimization_price_microcredits":          tier.PromptOptimizationPriceMicrocredits,
 						"reference_video_unit_price_microcredits":         tier.ReferenceVideoUnitPriceMicrocredits,
 						"reference_video_output_token_price_microcredits": tier.ReferenceVideoOutputTokenPriceMicrocredits,
 						"price_version":                                   tier.PriceVersion + 1,

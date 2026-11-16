@@ -119,6 +119,17 @@ func ModelRequestIntentFromTaskInput(input map[string]any, taskType string, oper
 
 func normalizeModelRequestOption(name string, value any) any {
 	canonicalName := canonicalCapabilityOptionName(name)
+	if canonicalName == "videoPromptOptimization" {
+		if text, ok := value.(string); ok {
+			switch strings.TrimSpace(text) {
+			case "true":
+				return true
+			case "false":
+				return false
+			}
+		}
+		return value
+	}
 	if canonicalName == "quality" || canonicalName == "size" || canonicalName == "imageResolution" {
 		if text, ok := value.(string); ok {
 			return strings.ToLower(strings.TrimSpace(text))
@@ -404,6 +415,11 @@ func MatchCapability(spec CapabilitySpec, intent ModelRequestIntent) CapabilityM
 // resolveModelRequestIntent 产出匹配、计价与线路选择共用的唯一公开生成意图。
 func resolveModelRequestIntent(spec CapabilitySpec, intent ModelRequestIntent, defaults map[string]any) ModelRequestIntent {
 	intent.Options = mergeIntentDefaults(intent.Options, defaults)
+	if normalizeCapability(intent.Capability) == "video" {
+		if value, exists := intent.Options["videoPromptOptimization"]; exists {
+			intent.Options["videoPromptOptimization"] = normalizeModelRequestOption("videoPromptOptimization", value)
+		}
+	}
 	return normalizeImageSizeIntent(spec, intent)
 }
 
@@ -531,6 +547,8 @@ func capabilityOptionLabel(name string) string {
 		return "输出分辨率"
 	case "videoGenerateAudio":
 		return "同步音频"
+	case "videoPromptOptimization":
+		return "提示词优化"
 	case "videoWatermark":
 		return "水印设置"
 	case "audioVoice":
@@ -666,7 +684,7 @@ func isCapabilityOptionFor(capability string, name string) bool {
 	case "image":
 		return name == "size" || name == "quality" || name == "imageResolution" || name == "transparentBackground" || name == "count"
 	case "video":
-		return name == "size" || name == "videoSeconds" || name == "vquality" || name == "videoGenerateAudio" || name == "videoWatermark" || name == "fpsBand"
+		return name == "size" || name == "videoSeconds" || name == "vquality" || name == "videoGenerateAudio" || name == "videoPromptOptimization" || name == "videoWatermark" || name == "fpsBand"
 	case "audio":
 		return name == "audioVoice" || name == "audioFormat" || name == "audioSpeed" || name == "audioInstructions"
 	case "text":

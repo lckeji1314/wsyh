@@ -152,8 +152,7 @@ func (s *Service) QuoteLogicalModel(userID string, logicalModelID string, intent
 	if capability == "" {
 		return nil, BadAuthRequest("报价请求缺少模型能力类型")
 	}
-	resolvedIntent := intent
-	resolvedIntent.Options = mergeIntentDefaults(intent.Options, routed.Defaults)
+	resolvedIntent := routed.Intent
 	input := quoteInput(resolvedIntent, routed.ChannelModel.ModelKey)
 	providerModelKey := routed.ChannelModel.ProviderModelKey
 	if routed.PriceTier != nil {
@@ -228,6 +227,11 @@ func (s *Service) QuoteLogicalModel(userID string, logicalModelID string, intent
 		AmountMicrocredits: amount,
 		Estimated:          routed.LogicalModel.BillingMode == "token",
 	}
+	order := &model.BillingOrder{Capability: capability, AmountMicrocredits: amount, MultiplierBasisPoints: groupBPS}
+	if err := applyPromptOptimizationCharge(order, routed.LogicalModel.PromptOptimizationPriceMicrocredits, resolvedIntent); err != nil {
+		return nil, err
+	}
+	quote.AmountMicrocredits = order.AmountMicrocredits
 	if quote.Estimated && capability == "video" {
 		quote.VideoTokenEstimate = tokenEstimate.Video
 	}

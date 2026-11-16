@@ -81,6 +81,7 @@ const shapes: Record<SavedCapabilityTemplate["capability"], Shape> = {
         ...screen,
         fixedScreenSpec: screen,
         generateAudio: toggle,
+        promptOptimization: toggle,
         watermark: toggle,
         operations: strings,
         defaultOperation: "string",

@@ -18,6 +18,7 @@ export type CreationVideoPreferences = {
     ratio?: string;
     seconds?: string;
     videoQuality?: string;
+    videoPromptOptimization?: string;
 };
 
 export type CreationComposerPreferences = {
@@ -61,6 +62,7 @@ function normalizeVideoPreferences(value: unknown): CreationVideoPreferences | u
         ...(nonEmptyString(raw.ratio) ? { ratio: raw.ratio } : {}),
         ...(nonEmptyString(raw.seconds) ? { seconds: raw.seconds } : {}),
         ...(nonEmptyString(raw.videoQuality) ? { videoQuality: raw.videoQuality } : {}),
+        ...(raw.videoPromptOptimization === "true" || raw.videoPromptOptimization === "false" ? { videoPromptOptimization: raw.videoPromptOptimization } : {}),
     };
     return Object.keys(preferences).length ? preferences : undefined;
 }

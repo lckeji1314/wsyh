@@ -13,6 +13,7 @@ type ModelCreditCost = {
     pricePolicy?: "channel" | "unified";
     billingMode: "fixed_request" | "per_second" | "token";
     unitPriceMicrocredits: number;
+    promptOptimizationPriceMicrocredits?: number;
     logicalPriceTiers?: ModelPriceTier[];
 };
 
@@ -20,6 +21,9 @@ export function requestCreditCost(options: { channelMode: string; modelCosts?: M
     if (options.channelMode !== "remote") return null;
     const cost = options.modelCosts?.find((item) => item.model === options.model) || null;
     if (!cost) return null;
+    const promptOptimizationEnabled =
+        options.capability === "video" && options.config ? modelRequestOptions(requestPricingConfig(options.config, options.config.model || options.config.videoModel, "video", options.requirements), "video").videoPromptOptimization === true : false;
+    const optimizationFee = (price: number | undefined) => (promptOptimizationEnabled ? (price || 0) / 1_000_000 : 0);
     if (cost.pricePolicy === "channel") {
         if (!options.config) return null;
         const tiers = priceTiersForCurrentSelection(cost.logicalPriceTiers || [], options.capability, options.config, options.requirements);
@@ -29,12 +33,17 @@ export function requestCreditCost(options: { channelMode: string; modelCosts?: M
         // 分时按次价格由服务端报价，不能把目录基础价当作本次实际价格。
         if (hasFixedRequestTimePricing(tiers)) return null;
         // 同一精确规格可能来自多个逻辑路由；只有价格一致时才可在客户端安全展示。
-        if (tiers.some((tier) => tier.billingMode !== first.billingMode || tier.unitPriceMicrocredits !== first.unitPriceMicrocredits)) return null;
-        return creditAmount(first.billingMode, first.unitPriceMicrocredits, options.count, options.seconds);
+        if (
+            tiers.some(
+                (tier) => tier.billingMode !== first.billingMode || tier.unitPriceMicrocredits !== first.unitPriceMicrocredits || optimizationFee(tier.promptOptimizationPriceMicrocredits) !== optimizationFee(first.promptOptimizationPriceMicrocredits),
+            )
+        )
+            return null;
+        return creditAmount(first.billingMode, first.unitPriceMicrocredits, options.count, options.seconds) + optimizationFee(first.promptOptimizationPriceMicrocredits);
     }
     // Token 订单由服务端按请求体预授权并在 usage 返回后结算，前端不展示无依据的固定价格。
     if (cost.billingMode === "token") return null;
-    return creditAmount(cost.billingMode, cost.unitPriceMicrocredits, options.count, options.seconds);
+    return creditAmount(cost.billingMode, cost.unitPriceMicrocredits, options.count, options.seconds) + optimizationFee(cost.promptOptimizationPriceMicrocredits);
 }
 
 export function priceTiersForCurrentSelection(tiers: ModelPriceTier[], capability: ModelCapability | undefined, config: AiConfig, requirements?: ModelRequirements) {
@@ -174,7 +183,7 @@ export function systemModelQuoteRequest(config: AiConfig, value: string, capabil
 function requestPricingConfig(config: AiConfig, value: string, capability: ModelCapability, requirements?: ModelRequirements) {
     const requestedOptions = Object.fromEntries(
         Object.entries(requirements?.options || {})
-            .filter(([key, item]) => ["size", "quality", "imageResolution", "count", "videoSeconds", "vquality", "videoGenerateAudio", "videoWatermark", "transparentBackground"].includes(key) && item !== undefined)
+            .filter(([key, item]) => ["size", "quality", "imageResolution", "count", "videoSeconds", "vquality", "videoGenerateAudio", "videoWatermark", "videoPromptOptimization", "transparentBackground"].includes(key) && item !== undefined)
             .map(([key, item]) => [key, String(item)]),
     );
     if (capability === "image" && requirements?.options) {

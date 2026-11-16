@@ -48,6 +48,7 @@ export function PriceTierFields({
     const resolutionOptions = Array.from(new Set([...(video?.resolutions || []), ...(protocol === "autodl-comfyui" ? video?.fixedScreenSpec?.resolutions || [] : [])]));
     const tokenEnabled = modelProtocolSupportsTokenBilling(capability, protocol);
     const isVideo = capability === "video";
+    const promptOptimizationSupported = isVideo && (protocol === "minimax-video" || protocol === "bby-h3");
     const isAudio = capability === "audio";
     const isDurationPriced = isVideo || isAudio;
     const isImage = capability === "image";
@@ -236,6 +237,13 @@ export function PriceTierFields({
                                     tooltip={billingMode === "token" ? "挂参考视频的请求按含参考视频时长的 Token 用量乘以此价格；不挂参考视频仍用上方价格。" : "挂参考视频的请求按（生成秒数 + 后端实测参考视频秒数）乘以此价格；不挂参考视频仍用上方价格。"}
                                     rules={[{ required: requirePrice, message: "请输入带参考视频的价格" }]}
                                 >
+                                    <InputNumber className="w-full" min={0} max={1_000_000} precision={6} step={0.1} />
+                                </Form.Item>
+                            </div>
+                        ) : null}
+                        {promptOptimizationSupported ? (
+                            <div className="admin-price-tier-billing-grid">
+                                <Form.Item className="admin-price-tier-unit-price mb-0" name={[index, "promptOptimizationPrice"]} label={`提示词优化（${priceUnit} / 次）`} rules={[{ required: requirePrice, message: "请输入提示词优化价格" }]}>
                                     <InputNumber className="w-full" min={0} max={1_000_000} precision={6} step={0.1} />
                                 </Form.Item>
                             </div>

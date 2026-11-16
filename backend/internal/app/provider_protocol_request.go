@@ -64,6 +64,16 @@ func protocolRequestFromInput(input canvasGenerationInput) protocol.GenerationRe
 			"count":             input.Config.Count,
 		},
 	}
+	if input.Mode == "video" {
+		value := strings.TrimSpace(input.Config.VideoPromptOptimization)
+		if value != "" {
+			enabled := parseBool(value, false)
+			request.PromptOptimization = &enabled
+		} else if input.VideoCapability != nil {
+			enabled := input.VideoCapability.PromptOptimization.Supported && input.VideoCapability.PromptOptimization.Default
+			request.PromptOptimization = &enabled
+		}
+	}
 	for _, message := range input.TextHistory {
 		role := strings.ToLower(strings.TrimSpace(message.Role))
 		if role != "user" && role != "assistant" && role != "system" {

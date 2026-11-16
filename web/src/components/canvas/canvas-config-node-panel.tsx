@@ -120,6 +120,7 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, onConfigC
                 vquality: node.metadata?.vquality || globalConfig.vquality,
                 videoGenerateAudio: node.metadata?.generateAudio ?? globalConfig.videoGenerateAudio,
                 videoWatermark: node.metadata?.watermark ?? globalConfig.videoWatermark,
+                videoPromptOptimization: node.metadata?.promptOptimization ?? globalConfig.videoPromptOptimization,
                 audioVoice: node.metadata?.audioVoice ?? globalConfig.audioVoice,
                 audioFormat: node.metadata?.audioFormat || globalConfig.audioFormat,
                 audioSpeed: node.metadata?.audioSpeed || globalConfig.audioSpeed,
@@ -666,6 +667,7 @@ function buildNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mode: Can
         vquality: String(node.metadata?.vquality || globalConfig.vquality || defaultConfig.vquality),
         videoGenerateAudio: videoProfile?.generateAudio.supported ? (node.metadata?.generateAudio ?? globalConfig.videoGenerateAudio ?? String(videoProfile.generateAudio.default)) : "false",
         videoWatermark: videoProfile?.watermark.supported ? (node.metadata?.watermark ?? globalConfig.videoWatermark ?? String(videoProfile.watermark.default)) : "false",
+        videoPromptOptimization: videoProfile?.promptOptimization?.supported ? (node.metadata?.promptOptimization ?? globalConfig.videoPromptOptimization ?? String(videoProfile.promptOptimization.default)) : undefined,
         audioVoice: node.metadata?.audioVoice ?? globalConfig.audioVoice ?? defaultConfig.audioVoice,
         audioFormat: node.metadata?.audioFormat || globalConfig.audioFormat || defaultConfig.audioFormat,
         audioSpeed: node.metadata?.audioSpeed || globalConfig.audioSpeed || defaultConfig.audioSpeed,
@@ -712,6 +714,7 @@ function buildModelNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mode
                   vquality: node.metadata?.vquality,
                   videoGenerateAudio: node.metadata?.generateAudio,
                   videoWatermark: node.metadata?.watermark,
+                  videoPromptOptimization: node.metadata?.promptOptimization,
               },
         {
             size: globalConfig.size || defaultConfig.size,
@@ -724,6 +727,7 @@ function buildModelNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mode
             vquality: globalConfig.vquality || defaultConfig.vquality,
             videoGenerateAudio: globalConfig.videoGenerateAudio || defaultConfig.videoGenerateAudio,
             videoWatermark: globalConfig.videoWatermark || defaultConfig.videoWatermark,
+            videoPromptOptimization: globalConfig.videoPromptOptimization,
         },
     );
     const videoProfile = mode === "video" ? modelCapabilityConfigFor(globalConfig, model).video! : undefined;
@@ -740,6 +744,7 @@ function buildModelNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mode
         vquality: generationDefaults.vquality ?? normalizeVideoResolution(globalConfig.vquality || defaultConfig.vquality),
         videoGenerateAudio: videoProfile?.generateAudio.supported ? (generationDefaults.videoGenerateAudio ?? String(videoProfile.generateAudio.default)) : "false",
         videoWatermark: videoProfile?.watermark.supported ? (generationDefaults.videoWatermark ?? String(videoProfile.watermark.default)) : "false",
+        videoPromptOptimization: generationDefaults.videoPromptOptimization,
         audioVoice: node.metadata?.audioVoice ?? globalConfig.audioVoice ?? defaultConfig.audioVoice,
         audioFormat: node.metadata?.audioFormat || globalConfig.audioFormat || defaultConfig.audioFormat,
         audioSpeed: node.metadata?.audioSpeed || globalConfig.audioSpeed || defaultConfig.audioSpeed,
@@ -765,6 +770,7 @@ function videoConfigPatch(key: keyof AiConfig, value: string) {
     if (key === "videoSeconds") return { seconds: value };
     if (key === "videoGenerateAudio") return { generateAudio: value };
     if (key === "videoWatermark") return { watermark: value };
+    if (key === "videoPromptOptimization") return { promptOptimization: value };
     if (key === "videoArkPrivateAssetUpload") return { arkPrivateAssetUpload: value };
     return { [key]: value };
 }

@@ -316,3 +316,20 @@ test("视频音轨与水印适配不改模型，不支持的字段省略", () =>
     expect(options).not.toHaveProperty("videoGenerateAudio");
     expect(taskConfig.videoGenerateAudio).toBeUndefined();
 });
+
+test("画布提示词优化默认值、显式关闭及生成元数据保持一致", () => {
+    const config = fixture(defaultModelCapabilityConfig());
+    const cost = config.channels[0].modelCosts![0];
+    cost.capability = "video";
+    cost.protocol = "minimax-video";
+    cost.capabilityConfig!.video!.promptOptimization = { supported: true, default: true };
+    config.videoModel = config.model;
+    const node: CanvasNodeData = { id: "prompt-optimization", type: CanvasNodeType.Video, title: "视频", content: "海边漫步", x: 0, y: 0, width: 300, height: 200, metadata: { model: config.model, promptOptimization: "false" } };
+    const nodeConfig = buildNodeConfig(config, node, "video", { capability: "video" });
+    expect(nodeConfig.videoPromptOptimization).toBe("false");
+    expect(backendProviderConfig(nodeConfig, "video").videoPromptOptimization).toBe("false");
+    const spec = specFromConfig("video", node.content, nodeConfig);
+    expect(generationSpecMetadata(spec).promptOptimization).toBe("false");
+    delete node.metadata!.promptOptimization;
+    expect(buildNodeConfig(config, node, "video", { capability: "video" }).videoPromptOptimization).toBe("true");
+});

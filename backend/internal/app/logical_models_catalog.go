@@ -80,6 +80,7 @@ func (s *Service) groupLogicalModel(policy CreditPolicy, access *userGroupAccess
 				tiers[index].OutputTokenPriceMicrocredits = effectiveCatalogPrice(prices.Output, pricing.MultiplierBPS)
 				tiers[index].CachedTokenPriceMicrocredits = effectiveCatalogPrice(prices.Cached, pricing.MultiplierBPS)
 				tiers[index].CacheWriteTokenPriceMicrocredits = effectiveCatalogPrice(prices.CacheWrite, pricing.MultiplierBPS)
+				tiers[index].PromptOptimizationPriceMicrocredits = effectiveCatalogPrice(prices.PromptOptimization, pricing.MultiplierBPS)
 				tiers[index].TokenPriceRules = publicTokenPriceRules(channelModel.Capability, tiers[index])
 				if err := convertCatalogPriceRules(pricing, tiers[index].TokenPriceRules); err != nil {
 					skip = true
@@ -109,6 +110,7 @@ func (s *Service) groupLogicalModel(policy CreditPolicy, access *userGroupAccess
 		item.OutputPriceMicrocredits = effectiveCatalogPrice(item.OutputPriceMicrocredits, pricing.MultiplierBPS)
 		item.CachedPriceMicrocredits = effectiveCatalogPrice(item.CachedPriceMicrocredits, pricing.MultiplierBPS)
 		item.CacheWritePriceMicrocredits = effectiveCatalogPrice(item.CacheWritePriceMicrocredits, pricing.MultiplierBPS)
+		item.PromptOptimizationPriceMicrocredits = effectiveCatalogPrice(item.PromptOptimizationPriceMicrocredits, pricing.MultiplierBPS)
 		cached.Model = item
 	}
 	return cached, true, nil
@@ -138,12 +140,13 @@ func publicLogicalModel(cached cachedLogicalModel, available bool) PublicLogical
 		Description: item.Description, Capability: item.Capability, SortOrder: item.SortOrder,
 		PricePolicy: item.PricePolicy, PricingMode: pricingMode, DisplayPrice: displayPrice,
 		PriceLabel: priceLabel, BillingMode: item.BillingMode,
-		UnitPriceMicrocredits:       item.UnitPriceMicrocredits,
-		InputPriceMicrocredits:      item.InputPriceMicrocredits,
-		OutputPriceMicrocredits:     item.OutputPriceMicrocredits,
-		CachedPriceMicrocredits:     item.CachedPriceMicrocredits,
-		CacheWritePriceMicrocredits: item.CacheWritePriceMicrocredits,
-		PriceTiers:                  priceTiers, LegacyModelIDs: decodeLegacyModelIDs(item.LegacyModelIDsJSON),
+		UnitPriceMicrocredits:               item.UnitPriceMicrocredits,
+		InputPriceMicrocredits:              item.InputPriceMicrocredits,
+		OutputPriceMicrocredits:             item.OutputPriceMicrocredits,
+		CachedPriceMicrocredits:             item.CachedPriceMicrocredits,
+		CacheWritePriceMicrocredits:         item.CacheWritePriceMicrocredits,
+		PromptOptimizationPriceMicrocredits: item.PromptOptimizationPriceMicrocredits,
+		PriceTiers:                          priceTiers, LegacyModelIDs: decodeLegacyModelIDs(item.LegacyModelIDsJSON),
 		CapabilitySpec: productSpec, CapabilityProfiles: profiles,
 		DefaultOptions: cached.Defaults, Available: available,
 	}
@@ -176,12 +179,12 @@ func publicLogicalModelPriceTiers(cached cachedLogicalModel) []PublicLogicalMode
 			}
 			rules := publicTokenPriceRules(route.ChannelModel.Capability, tier)
 			rulesJSON, _ := json.Marshal(rules)
-			key := fmt.Sprintf("%s:%s:%d:%d:%d:%d:%d:%s", selectorKey, tier.BillingMode, tier.UnitPriceMicrocredits, tier.InputTokenPriceMicrocredits, tier.OutputTokenPriceMicrocredits, tier.CachedTokenPriceMicrocredits, tier.CacheWriteTokenPriceMicrocredits, rulesJSON)
+			key := fmt.Sprintf("%s:%s:%d:%d:%d:%d:%d:%d:%s", selectorKey, tier.BillingMode, tier.UnitPriceMicrocredits, tier.InputTokenPriceMicrocredits, tier.OutputTokenPriceMicrocredits, tier.CachedTokenPriceMicrocredits, tier.CacheWriteTokenPriceMicrocredits, tier.PromptOptimizationPriceMicrocredits, rulesJSON)
 			if seen[key] {
 				continue
 			}
 			seen[key] = true
-			result = append(result, PublicLogicalModelPriceTier{Selector: selector, Resolution: normalizeChannelModelTierResolution(tier.Resolution), VideoSeconds: tier.VideoSeconds, BillingMode: tier.BillingMode, UnitPriceMicrocredits: tier.UnitPriceMicrocredits, InputTokenPriceMicrocredits: tier.InputTokenPriceMicrocredits, OutputTokenPriceMicrocredits: tier.OutputTokenPriceMicrocredits, CachedTokenPriceMicrocredits: tier.CachedTokenPriceMicrocredits, CacheWriteTokenPriceMicrocredits: tier.CacheWriteTokenPriceMicrocredits, TokenPriceRules: rules})
+			result = append(result, PublicLogicalModelPriceTier{Selector: selector, Resolution: normalizeChannelModelTierResolution(tier.Resolution), VideoSeconds: tier.VideoSeconds, BillingMode: tier.BillingMode, UnitPriceMicrocredits: tier.UnitPriceMicrocredits, InputTokenPriceMicrocredits: tier.InputTokenPriceMicrocredits, OutputTokenPriceMicrocredits: tier.OutputTokenPriceMicrocredits, CachedTokenPriceMicrocredits: tier.CachedTokenPriceMicrocredits, CacheWriteTokenPriceMicrocredits: tier.CacheWriteTokenPriceMicrocredits, PromptOptimizationPriceMicrocredits: tier.PromptOptimizationPriceMicrocredits, TokenPriceRules: rules})
 		}
 	}
 	return result

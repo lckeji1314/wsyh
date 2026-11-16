@@ -7,6 +7,7 @@ import { Button, Popover } from "antd";
 import { Link } from "react-router";
 import { useWorkspaceTopBarMount } from "@/components/layout/workspace-top-bar-extension";
 import { Tooltip } from "@/components/ui/base/tooltip";
+import { Switch } from "@/components/ui/base/switch";
 import { Reorder, LayoutGroup, motion, useReducedMotion } from "motion/react";
 import type { Transition } from "motion/react";
 import { type ThinkingLevel, type ThinkingRequest } from "@/lib/text-thinking";
@@ -203,6 +204,7 @@ type ComposerProps = {
     setTransparentBackground: (value: string) => void;
     videoQuality: string;
     setVideoQuality: (value: string) => void;
+    setVideoPromptOptimization: (value: string) => void;
     count: string;
     setCount: (value: string) => void;
     textStreaming: boolean;
@@ -947,17 +949,25 @@ function GenerationSettingsMenu(props: ComposerProps) {
                     </button>
                 ) : null}
                 {props.mode === "video" ? (
-                    videoResolutionSupported ? (
-                        <SettingSection title="清晰度" value={videoResolutionLabel(props.videoQuality)}>
-                            <div className="creation-choice-grid is-resolution">
-                                {resolutions.map((option) => (
-                                    <button key={option.value} type="button" aria-pressed={option.value === props.videoQuality} className={option.value === props.videoQuality ? "is-selected" : ""} onClick={() => props.setVideoQuality(option.value)}>
-                                        {option.label}
-                                    </button>
-                                ))}
-                            </div>
-                        </SettingSection>
-                    ) : null
+                    <>
+                        {videoResolutionSupported ? (
+                            <SettingSection title="清晰度" value={videoResolutionLabel(props.videoQuality)}>
+                                <div className="creation-choice-grid is-resolution">
+                                    {resolutions.map((option) => (
+                                        <button key={option.value} type="button" aria-pressed={option.value === props.videoQuality} className={option.value === props.videoQuality ? "is-selected" : ""} onClick={() => props.setVideoQuality(option.value)}>
+                                            {option.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            </SettingSection>
+                        ) : null}
+                        {props.videoProfile.promptOptimization?.supported ? (
+                            <label className="flex items-center justify-between gap-3 text-[var(--fs-sm)]">
+                                <span>提示词优化</span>
+                                <Switch aria-label="提示词优化" checked={props.config.videoPromptOptimization === "true"} onChange={(checked) => props.setVideoPromptOptimization(String(checked))} />
+                            </label>
+                        ) : null}
+                    </>
                 ) : (
                     <>
                         {props.imageProfile.quality.supported && !imageResolutionUsesQuality(mergedProfile) ? (

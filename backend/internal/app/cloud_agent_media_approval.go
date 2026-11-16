@@ -24,6 +24,7 @@ type CloudAgentMediaSettings struct {
 	Quality                    string `json:"quality"`
 	DurationSeconds            *int   `json:"durationSeconds,omitempty"`
 	VideoGenerateAudio         *bool  `json:"videoGenerateAudio,omitempty"`
+	VideoPromptOptimization    *bool  `json:"videoPromptOptimization,omitempty"`
 	VideoWatermark             *bool  `json:"videoWatermark,omitempty"`
 	VideoArkPrivateAssetUpload *bool  `json:"videoArkPrivateAssetUpload,omitempty"`
 }
@@ -120,10 +121,11 @@ func applyCloudAgentMediaApprovalSettings(args *cloudAgentMediaArgs, settings Cl
 			args.Duration = *settings.DurationSeconds
 		}
 		args.VideoGenerateAudio = settings.VideoGenerateAudio
+		args.VideoPromptOptimization = settings.VideoPromptOptimization
 		args.VideoWatermark = settings.VideoWatermark
 		args.VideoArkPrivateAssetUpload = settings.VideoArkPrivateAssetUpload
 	}
-	if args.Mode == "image" && (settings.DurationSeconds != nil || settings.VideoGenerateAudio != nil || settings.VideoWatermark != nil || settings.VideoArkPrivateAssetUpload != nil) {
+	if args.Mode == "image" && (settings.DurationSeconds != nil || settings.VideoGenerateAudio != nil || settings.VideoPromptOptimization != nil || settings.VideoWatermark != nil || settings.VideoArkPrivateAssetUpload != nil) {
 		return BadAuthRequest("视频参数仅适用于视频生成审批")
 	}
 	return nil
@@ -251,6 +253,7 @@ func (s *Service) updateCloudAgentMediaBatchApproval(repo *repository.Repository
 			args.LogicalModelID, args.ChannelID, args.ChannelModelKey = stored.LogicalModelID, stored.ChannelID, stored.ChannelModelKey
 			args.Size, args.Quality, args.ImageResolution, args.ImageParameters = stored.Size, stored.Quality, stored.ImageResolution, stored.ImageParameters
 			args.VideoGenerateAudio, args.VideoWatermark, args.VideoArkPrivateAssetUpload = stored.VideoGenerateAudio, stored.VideoWatermark, stored.VideoArkPrivateAssetUpload
+			args.VideoPromptOptimization = stored.VideoPromptOptimization
 		}
 		// An explicit duration applies to the whole batch, including items
 		// that previously had individual overrides. Omission preserves them.
@@ -341,7 +344,7 @@ func validateCloudAgentResolvedMediaOptions(requested, resolvedInput map[string]
 			}
 		}
 	}
-	for _, key := range []string{"size", "imageResolution", "videoSeconds", "vquality", "quality", "count", "videoGenerateAudio", "videoWatermark", "videoArkPrivateAssetUpload"} {
+	for _, key := range []string{"size", "imageResolution", "videoSeconds", "vquality", "quality", "count", "videoGenerateAudio", "videoPromptOptimization", "videoWatermark", "videoArkPrivateAssetUpload"} {
 		requestedValue := stringValue(requested[key])
 		if stringValue(resolvedInput["mode"]) == "image" && (key == "quality" || key == "imageResolution") && inactiveCapabilityOptionValue(key, requestedValue) {
 			continue
@@ -415,7 +418,7 @@ var cloudAgentMediaSpecArgument = map[string]string{"videoSeconds": "durationSec
 
 var cloudAgentMediaSpecLabel = map[string]string{
 	"size": "画幅/尺寸", "imageResolution": "图片分辨率", "quality": "质量", "vquality": "视频清晰度", "videoSeconds": "视频时长",
-	"count": "生成数量", "videoGenerateAudio": "同步生成音频", "videoWatermark": "水印", "videoArkPrivateAssetUpload": "参考图同步",
+	"count": "生成数量", "videoGenerateAudio": "同步生成音频", "videoPromptOptimization": "提示词优化", "videoWatermark": "水印", "videoArkPrivateAssetUpload": "参考图同步",
 }
 
 // cloudAgentMediaSpecMismatch 说明具体哪一项被模型目录改写：此时还没有提交收费任务，

@@ -131,6 +131,7 @@ export type VideoCapabilityConfig = {
     fixedScreenSpec?: VideoScreenSpecConfig;
     generateAudio: { supported: boolean; default: boolean };
     watermark: { supported: boolean; default: boolean };
+    promptOptimization?: { supported: boolean; default: boolean };
     operations: string[];
     defaultOperation: string;
     /** 仅 kind=processing 的视频处理模型（如画质增强）配置；生成模型为空。 */
@@ -210,6 +211,7 @@ export function normalizeModelCapabilityConfig(config: ModelCapabilityConfig): M
         video: config.video
             ? resolveWorkflowVideoScreenSpec({
                   ...config.video,
+                  promptOptimization: config.video.promptOptimization ?? { supported: false, default: false },
                   ratios: normalizeCapabilityStrings(config.video.ratios),
                   defaultRatio: normalizeCapabilityString(config.video.defaultRatio),
                   resolutions: normalizeCapabilityStrings(config.video.resolutions),
@@ -472,6 +474,7 @@ export function defaultModelCapabilityConfig(protocol?: ModelProtocol, model = "
         defaultResolution: "720p",
         generateAudio: { supported: false, default: false },
         watermark: { supported: false, default: false },
+        promptOptimization: { supported: protocol === "minimax-video" || protocol === "bby-h3", default: protocol === "minimax-video" },
         operations: ["text_to_video", "image_to_video"],
         defaultOperation: "text_to_video",
     };
@@ -569,13 +572,16 @@ export function pluginWorkflowCapabilityConfig(protocol: ModelProtocol, workflow
     return { ...fallback, video: workflowVideoCapabilityConfig(fields, fallback.video!) };
 }
 
-export function modelCapabilityConfigFor(config: { channels: Array<{ id: string; models: string[]; modelCosts?: Array<{ model: string; capabilityConfig?: ModelCapabilityConfig; protocol?: ModelProtocol }> }> }, model: string) {
+export function modelCapabilityConfigFor(
+    config: { channels: Array<{ id: string; models: string[]; interfaceType?: ModelProtocol; modelCosts?: Array<{ model: string; capabilityConfig?: ModelCapabilityConfig; protocol?: ModelProtocol }> }> },
+    model: string,
+) {
     const separator = model.indexOf("::");
     const channelId = separator >= 0 ? model.slice(0, separator) : "";
     const modelName = separator >= 0 ? model.slice(separator + 2) : model;
     const channel = config.channels.find((item) => item.id === channelId) || config.channels.find((item) => item.models.includes(modelName));
     const cost = channel?.modelCosts?.find((item) => item.model === modelName);
-    const fallback = defaultModelCapabilityConfig(cost?.protocol, modelName);
+    const fallback = defaultModelCapabilityConfig(cost?.protocol || channel?.interfaceType, modelName);
     if (!cost?.capabilityConfig) return fallback;
     const capabilityConfig = normalizeModelCapabilityConfig(cost.capabilityConfig);
     const text = capabilityConfig.text ? { ...fallback.text!, ...capabilityConfig.text, references: { ...fallback.text!.references, ...capabilityConfig.text.references } } : fallback.text;

@@ -32,6 +32,7 @@ export type ModelRequestIntent = {
 };
 
 export type PublicLogicalModel = {
+    promptOptimizationPriceMicrocredits?: number;
     id: string;
     code: string;
     name: string;
@@ -55,6 +56,7 @@ export type PublicLogicalModel = {
 };
 
 export type PublicLogicalModelPriceTier = {
+    promptOptimizationPriceMicrocredits?: number;
     selector: Record<string, string>;
     resolution: string;
     videoSeconds: number;
@@ -109,6 +111,7 @@ export function normalizeAdminLogicalModel(model: AdminLogicalModel): AdminLogic
 }
 
 export type LogicalModelMutation = {
+    promptOptimizationPriceMicrocredits?: number;
     code: string;
     name: string;
     icon: string;
@@ -226,6 +229,7 @@ export type PublicChannelModelAvailabilityDay = {
 };
 
 export type PublicChannelModelPriceTier = {
+    promptOptimizationPriceMicrocredits?: number;
     id: string;
     selector?: Record<string, string>;
     resolution: string;

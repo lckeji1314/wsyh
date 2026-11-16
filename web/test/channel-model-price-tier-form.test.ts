@@ -14,6 +14,25 @@ import type { ChannelModelPriceTier } from "../src/services/api/wallet";
 import { validateChannelModelPrices, validateTokenPriceRules } from "../src/pages/admin/components/channel-model-editor-form";
 
 describe("channel model price tier defaults", () => {
+    test("提示词优化费独立保留精度、显式零和每次价格", () => {
+        expect(defaultPriceTier().promptOptimizationPrice).toBe(0);
+        for (const billingMode of ["fixed_request", "per_second", "token"] as const) {
+            const tier = { ...defaultPriceTier(), billingMode, unitPrice: 1, outputTokenPrice: 2, promptOptimizationPrice: 0.512345, videoSeconds: 10 };
+            const payload = priceTierPayloadFromForm("video", tier, "MiniMax-H3");
+            expect(payload.promptOptimizationPriceMicrocredits).toBe(512_345);
+            expect(payload.unitPriceMicrocredits).toBe(1_000_000);
+            expect(payload.outputTokenPriceMicrocredits).toBe(2_000_000);
+            expect(priceTierToForm(payload as ChannelModelPriceTier).promptOptimizationPrice).toBe(0.512345);
+            expect(priceTierPayloadFromForm("video", { ...tier, promptOptimizationPrice: 0 }, "MiniMax-H3").promptOptimizationPriceMicrocredits).toBe(0);
+        }
+        for (const promptOptimizationPrice of [null, NaN, Infinity, -1, 1_000_001]) {
+            const tier = { ...defaultPriceTier(), promptOptimizationPrice };
+            expect(() => validateChannelModelPrices({ capability: "video", protocol: "minimax-video", priceTiers: [tier] })).toThrow();
+            expect(() => priceTierPayloadFromForm("video", tier, "MiniMax-H3")).toThrow();
+        }
+        expect(priceTierPayloadFromForm("image", { ...defaultPriceTier(), promptOptimizationPrice: 1 }, "image").promptOptimizationPriceMicrocredits).toBe(0);
+    });
+
     test("按次分时价格保留免费及微积分精度，切换计费方式不提交隐藏字段", () => {
         const rule = { ...defaultTokenPriceRule(), start: "20:00", end: "24:00", unitPrice: 6.123456, minInputTokens: 100, maxInputTokens: 500, inputTokenPrice: 2 };
         const tier = { ...defaultPriceTier(), unitPrice: 10, tokenRulesEnabled: true, tokenRules: [rule] };

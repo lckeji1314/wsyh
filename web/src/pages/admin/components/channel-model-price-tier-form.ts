@@ -106,6 +106,7 @@ export function normalizeUpstreamModelKey(value: unknown): string {
 }
 
 export type PriceTierFormValues = {
+    promptOptimizationPrice?: number | null;
     imageSelector?: Record<string, string>;
     matchMode: PriceTierMatchMode;
     operation: string;
@@ -147,6 +148,7 @@ export type PriceTierFormValues = {
 
 export function defaultPriceTier(matchMode: PriceTierMatchMode = "default"): PriceTierFormValues {
     return {
+        promptOptimizationPrice: 0,
         matchMode,
         operation: "*",
         imageResolution: "*",
@@ -196,6 +198,7 @@ export function priceTierToForm(tier: ChannelModelPriceTier, image?: ImageCapabi
     const candidates = image?.parameters ? Object.values(selector) : [selector.operation, selector.imageResolution, selector.quality, selector.resolution, selector.size, selector.fpsBand];
     const hasSpecificMatch = candidates.some((value) => value && value !== "*") || (tier.resolution && tier.resolution !== "*");
     return {
+        promptOptimizationPrice: (tier.promptOptimizationPriceMicrocredits ?? 0) / 1_000_000,
         matchMode: hasSpecificMatch ? "advanced" : "default",
         operation: selector.operation || "*",
         imageSelector: Object.fromEntries(Object.entries(selector).filter(([name]) => name !== "operation")),
@@ -302,6 +305,7 @@ export function priceTierPayloadFromForm(capability: ModelCapabilityChoice, tier
         providerModelKey: tier.providerModelKey?.trim() || upstreamModel,
         billingMode: tier.billingMode,
         unitPriceMicrocredits: Math.round((tier.unitPrice || 0) * 1_000_000),
+        promptOptimizationPriceMicrocredits: capability === "video" ? Math.round((tier.promptOptimizationPrice ?? 0) * 1_000_000) : 0,
         inputTokenPriceMicrocredits: videoTokens ? 0 : Math.round((tier.inputTokenPrice || 0) * 1_000_000),
         outputTokenPriceMicrocredits: Math.round((tier.outputTokenPrice || 0) * 1_000_000),
         cachedTokenPriceMicrocredits: videoTokens ? 0 : Math.round((tier.cachedTokenPrice || 0) * 1_000_000),
@@ -326,6 +330,7 @@ export function priceTierPayloadFromForm(capability: ModelCapabilityChoice, tier
 
 export function priceTierAmountsComplete(capability: ModelCapabilityChoice | undefined, tier: PriceTierFormValues, referenceVideoBilling = false) {
     const prices = tier.billingMode !== "token" ? [tier.unitPrice] : capability === "video" ? [tier.outputTokenPrice] : [tier.inputTokenPrice, tier.outputTokenPrice, tier.cachedTokenPrice, tier.cacheWriteTokenPrice];
+    if (capability === "video") prices.push(tier.promptOptimizationPrice === undefined ? 0 : tier.promptOptimizationPrice);
     if (capability === "video" && referenceVideoBilling && tier.billingMode !== "fixed_request") prices.push(tier.billingMode === "token" ? tier.referenceVideoOutputTokenPrice : tier.referenceVideoUnitPrice);
     return prices.every((price) => typeof price === "number" && Number.isFinite(price) && price >= 0 && price <= 1_000_000);
 }

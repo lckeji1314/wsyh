@@ -65,6 +65,7 @@ func cloudAgentMediaDraftConfiguration(a cloudAgentMediaArgs, doc map[string]any
 			config[key] = meta[key]
 		}
 		config["videoSeconds"], config["videoGenerateAudio"], config["videoWatermark"] = meta["seconds"], meta["generateAudio"], meta["watermark"]
+		config["videoPromptOptimization"] = meta["promptOptimization"]
 		options, err = contract.OptionsFromTaskConfig(a.Mode, config)
 		if err != nil {
 			return nil, options, BadAuthRequest("草稿生成配置无效，未提交生成任务")
@@ -103,6 +104,9 @@ func applyCloudAgentMediaDraftOptions(a *cloudAgentMediaArgs, options contract.O
 	}
 	if options.GenerateAudio != nil && !a.ConfigurationChange.includes("videoGenerateAudio") {
 		a.VideoGenerateAudio = options.GenerateAudio
+	}
+	if options.PromptOptimization != nil && !a.ConfigurationChange.includes("videoPromptOptimization") {
+		a.VideoPromptOptimization = options.PromptOptimization
 	}
 	if options.Watermark != nil {
 		a.VideoWatermark = options.Watermark

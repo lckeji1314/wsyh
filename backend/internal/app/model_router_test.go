@@ -3,9 +3,62 @@ package app
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"yingce/backend/internal/model"
 )
+
+func TestResolveLogicalModelFreezesPromptOptimizationBeforeBilling(t *testing.T) {
+	profile := DefaultModelCapabilityConfigForModel("minimax-video", "MiniMax-H3")
+	svc, _, _, channel := createSystemChannelSelectionFixture(t, "video", model.ChannelInterfaceMiniMaxVideo, profile, nil)
+	routeSpec, err := CapabilitySpecFromModelCapabilityConfig(profile, "video")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		expose bool
+		choice any
+		want   bool
+	}{
+		{"channel default", true, nil, true},
+		{"explicit false", true, false, false},
+		{"explicit string false", true, "false", false},
+		{"unexposed option", false, nil, false},
+		{"unexposed false", false, "false", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			productSpec := routeSpec
+			if !tc.expose {
+				productSpec.Options = map[string]OptionConstraint{}
+			}
+			svc.routeCatalogTTL = time.Hour
+			svc.routeCatalog = &routeCatalogSnapshot{
+				LoadedAt: time.Now(), Models: map[string]cachedLogicalModel{"logical": {
+					Model:       model.LogicalModel{ID: "logical", Capability: "video", PricePolicy: "unified"},
+					ProductSpec: productSpec, Routes: []cachedLogicalRoute{{
+						Route: model.LogicalModelRoute{ID: "route", Enabled: true, Weight: 1}, CapabilitySpec: routeSpec, ChannelModel: channel,
+					}},
+				}},
+			}
+			input := map[string]any{"mode": "video", "config": map[string]any{"videoPromptOptimization": tc.choice}}
+			routed, resolved, err := svc.resolveTaskModelSelection(testGroupUserID(svc), input, "logical", "canvas_video", "text_to_video", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := routed.Intent.Options["videoPromptOptimization"]; got != tc.want {
+				t.Fatalf("billing intent = %#v, want %v", got, tc.want)
+			}
+			billingIntent := ModelRequestIntentFromTaskInput(resolved, "canvas_video", "text_to_video")
+			if got := billingIntent.Options["videoPromptOptimization"]; got != tc.want {
+				t.Fatalf("persisted billing intent = %#v, want %v", got, tc.want)
+			}
+			if got := resolved["config"].(map[string]any)["videoPromptOptimization"]; got != fmt.Sprint(tc.want) {
+				t.Fatalf("provider choice = %#v, want %v", got, tc.want)
+			}
+		})
+	}
+}
 
 func TestImagePriceTiersMatchResolutionAndActualReferences(t *testing.T) {
 	channelModel := model.ChannelModel{}

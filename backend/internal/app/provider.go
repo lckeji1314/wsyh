@@ -64,44 +64,45 @@ type providerTextMessage struct {
 }
 
 type providerConfig struct {
-	mediaTransport        ReferenceMediaTransport // resolved from administrator settings; never deserialized from task input
-	ChannelID             string                  `json:"channelId"`
-	ChannelModelKey       string                  `json:"channelModelKey,omitempty"`
-	PriceTierID           string                  `json:"priceTierId,omitempty"`
-	ProviderModelKey      string                  `json:"providerModelKey,omitempty"`
-	APIFormat             string                  `json:"apiFormat"`
-	InterfaceType         string                  `json:"interfaceType"`
-	BaseURL               string                  `json:"baseUrl"`
-	APIKey                string                  `json:"apiKey"`
-	SecretKey             string                  `json:"secretKey"`
-	Headers               []OutboundHeader        `json:"headers"`
-	Model                 string                  `json:"model"`
-	Size                  string                  `json:"size"`
-	Quality               string                  `json:"quality"`
-	ImageResolution       string                  `json:"imageResolution"`
-	ImageParameters       map[string]any          `json:"imageParameters,omitempty"`
-	TransparentBackground string                  `json:"transparentBackground"`
-	Count                 string                  `json:"count"`
-	VideoSeconds          string                  `json:"videoSeconds"`
-	VQuality              string                  `json:"vquality"`
-	VideoGenerateAudio    string                  `json:"videoGenerateAudio"`
-	VideoWatermark        string                  `json:"videoWatermark"`
-	ArkPrivateAssetUpload string                  `json:"videoArkPrivateAssetUpload"`
-	AudioVoice            string                  `json:"audioVoice"`
-	AudioFormat           string                  `json:"audioFormat"`
-	AudioSpeed            string                  `json:"audioSpeed"`
-	AudioInstructions     string                  `json:"audioInstructions"`
-	AudioLanguage         string                  `json:"audioLanguage"`
-	AudioDialect          string                  `json:"audioDialect"`
-	SystemPrompt          string                  `json:"systemPrompt"`
-	CapabilityConfig      *ModelCapabilityConfig  `json:"capabilityConfig"`
-	WorkflowID            string                  `json:"workflowId"`
-	WebappID              string                  `json:"webappId"`
-	WorkflowJSON          map[string]interface{}  `json:"workflowJson"`
-	WorkflowFields        []WorkflowField         `json:"workflowFields"`
-	RunningHubUseWallet   bool                    `json:"runningHubUseWallet"`
-	RunningHubWalletKey   string                  `json:"runningHubWalletApiKey"`
-	RunningHubUploadKey   string                  `json:"runningHubUploadApiKey"`
+	mediaTransport          ReferenceMediaTransport // resolved from administrator settings; never deserialized from task input
+	ChannelID               string                  `json:"channelId"`
+	ChannelModelKey         string                  `json:"channelModelKey,omitempty"`
+	PriceTierID             string                  `json:"priceTierId,omitempty"`
+	ProviderModelKey        string                  `json:"providerModelKey,omitempty"`
+	APIFormat               string                  `json:"apiFormat"`
+	InterfaceType           string                  `json:"interfaceType"`
+	BaseURL                 string                  `json:"baseUrl"`
+	APIKey                  string                  `json:"apiKey"`
+	SecretKey               string                  `json:"secretKey"`
+	Headers                 []OutboundHeader        `json:"headers"`
+	Model                   string                  `json:"model"`
+	Size                    string                  `json:"size"`
+	Quality                 string                  `json:"quality"`
+	ImageResolution         string                  `json:"imageResolution"`
+	ImageParameters         map[string]any          `json:"imageParameters,omitempty"`
+	TransparentBackground   string                  `json:"transparentBackground"`
+	Count                   string                  `json:"count"`
+	VideoSeconds            string                  `json:"videoSeconds"`
+	VQuality                string                  `json:"vquality"`
+	VideoGenerateAudio      string                  `json:"videoGenerateAudio"`
+	VideoPromptOptimization string                  `json:"videoPromptOptimization"`
+	VideoWatermark          string                  `json:"videoWatermark"`
+	ArkPrivateAssetUpload   string                  `json:"videoArkPrivateAssetUpload"`
+	AudioVoice              string                  `json:"audioVoice"`
+	AudioFormat             string                  `json:"audioFormat"`
+	AudioSpeed              string                  `json:"audioSpeed"`
+	AudioInstructions       string                  `json:"audioInstructions"`
+	AudioLanguage           string                  `json:"audioLanguage"`
+	AudioDialect            string                  `json:"audioDialect"`
+	SystemPrompt            string                  `json:"systemPrompt"`
+	CapabilityConfig        *ModelCapabilityConfig  `json:"capabilityConfig"`
+	WorkflowID              string                  `json:"workflowId"`
+	WebappID                string                  `json:"webappId"`
+	WorkflowJSON            map[string]interface{}  `json:"workflowJson"`
+	WorkflowFields          []WorkflowField         `json:"workflowFields"`
+	RunningHubUseWallet     bool                    `json:"runningHubUseWallet"`
+	RunningHubWalletKey     string                  `json:"runningHubWalletApiKey"`
+	RunningHubUploadKey     string                  `json:"runningHubUploadApiKey"`
 }
 
 const providerHTTPTimeout = 5 * time.Minute

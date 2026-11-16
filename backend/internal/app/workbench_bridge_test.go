@@ -129,14 +129,14 @@ func TestResolveWorkbenchProviderConfigMapsWorkbenchParameters(t *testing.T) {
 	}
 
 	video, err := service.resolveWorkbenchProviderConfig(testGroupUserID(service), WorkbenchKindVideo, "text_to_video", "video-model", "logical-video", "", map[string]any{
-		"seconds": 8, "ratio": "9:16", "resolution": "1080P", "generateAudio": true, "watermark": false,
+		"seconds": 8, "ratio": "9:16", "resolution": "1080P", "generateAudio": true, "watermark": false, "promptOptimization": false,
 	}, map[string]any{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for key, want := range map[string]any{
 		"model": "video-model", "videoSeconds": "8", "size": "9:16", "vquality": "1080P",
-		"videoGenerateAudio": "true", "videoWatermark": "false",
+		"videoGenerateAudio": "true", "videoWatermark": "false", "videoPromptOptimization": "false",
 	} {
 		if video[key] != want {
 			t.Errorf("video config[%q] = %#v, want %#v", key, video[key], want)

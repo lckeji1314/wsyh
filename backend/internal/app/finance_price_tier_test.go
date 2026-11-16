@@ -1,7 +1,9 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +15,111 @@ import (
 	"gorm.io/gorm"
 	_ "modernc.org/sqlite"
 )
+
+func TestPromptOptimizationQuoteAgreesWithTaskBilling(t *testing.T) {
+	for _, policy := range []string{"direct", "channel", "unified"} {
+		for _, billingMode := range []string{"per_second", "fixed_request"} {
+			for _, enabled := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s/%s/%t", policy, billingMode, enabled), func(t *testing.T) {
+					profile := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceMiniMaxVideo), "MiniMax-H3")
+					profile.Video.PromptOptimization.Default = true
+					tier := newSelectionPriceTier("optimization-tier", `{}`, "MiniMax-H3", billingMode)
+					tier.UnitPriceMicrocredits = 1_000_000
+					tier.PromptOptimizationPriceMicrocredits = 500_000
+					svc, db, channel, channelModel := createSystemChannelSelectionFixture(t, "video", model.ChannelInterfaceMiniMaxVideo, profile, []model.ChannelModelPriceTier{tier})
+					if err := db.AutoMigrate(&model.SystemSetting{}); err != nil {
+						t.Fatal(err)
+					}
+					ensureTestUsers(t, db, "optimization-user")
+					intent := ModelRequestIntent{Capability: "video", Options: map[string]any{}}
+					if !enabled {
+						intent.Options["videoPromptOptimization"] = false
+					}
+					input := quoteInput(intent, channelModel.ModelKey)
+					input["config"].(map[string]any)["channelId"] = channel.ID
+					task := &model.Task{ID: "optimization-task", Type: "canvas_video"}
+					var quote *LogicalModelQuote
+					var err error
+					if policy == "direct" {
+						quote, err = svc.QuoteChannelModel("optimization-user", ChannelModelQuoteRequest{ChannelID: channel.ID, ModelKey: channelModel.ModelKey, Intent: intent})
+						if err != nil {
+							t.Fatal(err)
+						}
+						input, err = svc.resolveSystemChannelModelSelection(testGroupAccess(svc), input, task.Type, "")
+					} else {
+						delete(input["config"].(map[string]any), "channelId")
+						spec, specErr := CapabilitySpecFromModelCapabilityConfig(profile, "video")
+						if specErr != nil {
+							t.Fatal(specErr)
+						}
+						specJSON, _ := json.Marshal(spec)
+						logical := model.LogicalModel{ID: "optimization-logical", Code: "optimization-video", Capability: "video", Enabled: true, ActiveRevisionID: "optimization-revision", PricePolicy: policy, BillingMode: billingMode, UnitPriceMicrocredits: tier.UnitPriceMicrocredits, PromptOptimizationPriceMicrocredits: tier.PromptOptimizationPriceMicrocredits}
+						defaultsJSON, _ := json.Marshal(map[string]any{"videoSeconds": profile.Video.Duration.Default, "vquality": profile.Video.DefaultResolution, "size": profile.Video.DefaultRatio})
+						revision := model.LogicalModelRevision{ID: logical.ActiveRevisionID, LogicalModelID: logical.ID, Version: 1, CapabilitySpecJSON: string(specJSON), DefaultOptionsJSON: string(defaultsJSON)}
+						route := model.LogicalModelRoute{ID: "optimization-route", LogicalModelRevisionID: revision.ID, ChannelModelID: channelModel.ID, Enabled: true, Weight: 1}
+						for _, row := range []any{&logical, &revision, &route} {
+							if err := db.Create(row).Error; err != nil {
+								t.Fatal(err)
+							}
+						}
+						quote, err = svc.QuoteLogicalModel("optimization-user", logical.ID, intent)
+						if err != nil {
+							t.Fatal(err)
+						}
+						_, input, err = svc.resolveTaskModelSelection("optimization-user", input, logical.ID, task.Type, "", true)
+						task.LogicalModelID, task.LogicalModelRevisionID, task.RouteID, task.ChannelModelID = logical.ID, revision.ID, route.ID, channelModel.ID
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					order, err := svc.taskBillingOrder("optimization-user", task, input)
+					if err != nil {
+						t.Fatal(err)
+					}
+					quantity := int64(1)
+					if billingMode == "per_second" {
+						quantity = int64(profile.Video.Duration.Default)
+					}
+					fee := int64(0)
+					if enabled {
+						fee = 500_000
+					}
+					want := quantity*1_000_000 + fee
+					if order == nil || quote.AmountMicrocredits != want || order.AmountMicrocredits != want || order.ReservedAmountMicrocredits != want || order.PromptOptimizationFeeMicrocredits != fee || order.PromptOptimizationEnabled != enabled {
+						t.Fatalf("want %d, quote=%+v order=%+v", want, quote, order)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestPromptOptimizationTokenReservationAndCurrencyConversion(t *testing.T) {
+	svc, db, channel, channelModel, _ := newVideoTokenQuoteFixture(t)
+	if err := db.Model(&model.ChannelModelPriceTier{}).Where("id = ?", "video-audio").Update("prompt_optimization_price_microcredits", 500_000).Error; err != nil {
+		t.Fatal(err)
+	}
+	order, err := svc.newBillingOrderWithPriceTierAt(time.Now(), "quote-user", "task", "optimization-token", channel.ID, channelModel.ModelKey, "video", "video", 5, tokenBillingEstimate{OutputTokens: 100_000}, "video-audio", ModelRequestIntent{Capability: "video", Options: map[string]any{"videoPromptOptimization": true, "videoGenerateAudio": true}})
+	if err != nil || order.AmountMicrocredits != 2_100_000 || order.PromptOptimizationFeeMicrocredits != 500_000 {
+		t.Fatalf("order=%+v err=%v", order, err)
+	}
+	access := &userGroupAccess{group: &resolvedUserGroup{UserGroup: model.UserGroup{Code: "vip", RatioBasisPoints: 8_000, PointsPerCNY: 2 * CreditScale}}}
+	pricing, prices, err := groupTierPricesWithPolicy(CreditPolicy{DefaultMultiplierBPS: 5_000}, access, &model.ChannelModel{PriceCurrency: model.PriceCurrencyCNY}, &model.ChannelModelPriceTier{PromptOptimizationPriceMicrocredits: 500_000}, "video")
+	if err != nil {
+		t.Fatal(err)
+	}
+	converted := &model.BillingOrder{Capability: "video", AmountMicrocredits: 2_000_000, MultiplierBasisPoints: pricing.MultiplierBPS}
+	if err := applyPromptOptimizationCharge(converted, prices.PromptOptimization, ModelRequestIntent{Options: map[string]any{"videoPromptOptimization": "true"}}); err != nil {
+		t.Fatal(err)
+	}
+	if converted.AmountMicrocredits != 2_400_000 || converted.PromptOptimizationFeeMicrocredits != 400_000 {
+		t.Fatalf("currency/multiplier applied incorrectly: %+v", converted)
+	}
+	converted.AmountMicrocredits = math.MaxInt64
+	if err := applyPromptOptimizationCharge(converted, 1, ModelRequestIntent{Options: map[string]any{"videoPromptOptimization": true}}); err == nil {
+		t.Fatal("overflow accepted")
+	}
+}
 
 func TestImageSpecificationQuoteAgreesWithTaskBilling(t *testing.T) {
 	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + newID() + "?mode=memory&cache=shared"}, &gorm.Config{})

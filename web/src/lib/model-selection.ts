@@ -210,6 +210,7 @@ export function modelRequestOptions(config: AiConfig, capability: ModelCapabilit
                 ...(video.durationSupported !== false ? { videoSeconds: Number(config.videoSeconds) } : {}),
                 ...(video.resolutions.length ? { vquality: config.vquality } : {}),
                 ...(video.generateAudio.supported ? { videoGenerateAudio: config.videoGenerateAudio === "true" } : {}),
+                ...(video.promptOptimization?.supported ? { videoPromptOptimization: config.videoPromptOptimization === "true" } : {}),
                 ...(video.watermark.supported ? { videoWatermark: config.videoWatermark === "true" } : {}),
             };
         }
@@ -297,6 +298,7 @@ function logicalOptionError(name: string) {
         videoSeconds: "时长",
         vquality: "分辨率",
         videoGenerateAudio: "同步音频",
+        videoPromptOptimization: "提示词优化",
         videoWatermark: "水印设置",
         audioVoice: "音色",
         audioFormat: "音频格式",
@@ -364,9 +366,9 @@ export function defaultImageParamsForModel(config: AiConfig, model: string): Pic
     };
 }
 
-export type ModelGenerationDefaults = Pick<AiConfig, "size" | "imageResolution" | "quality" | "transparentBackground" | "count" | "imageParameters" | "videoSeconds" | "vquality" | "videoGenerateAudio" | "videoWatermark">;
+export type ModelGenerationDefaults = Pick<AiConfig, "size" | "imageResolution" | "quality" | "transparentBackground" | "count" | "imageParameters" | "videoSeconds" | "vquality" | "videoGenerateAudio" | "videoWatermark" | "videoPromptOptimization">;
 
-type ModelVideoBooleanOptions = Pick<AiConfig, "videoGenerateAudio" | "videoWatermark">;
+type ModelVideoBooleanOptions = Pick<AiConfig, "videoGenerateAudio" | "videoWatermark" | "videoPromptOptimization">;
 
 export function resolveModelGenerationDefaults(
     config: AiConfig,
@@ -424,6 +426,7 @@ export function resolveModelGenerationDefaults(
             vquality: normalized.resolution.replace(/p$/i, ""),
             videoGenerateAudio: preserveVideoBoolean(profile.video.generateAudio.supported, profile.video.generateAudio.default, source("videoGenerateAudio")),
             videoWatermark: preserveVideoBoolean(profile.video.watermark.supported, profile.video.watermark.default, source("videoWatermark")),
+            videoPromptOptimization: profile.video.promptOptimization?.supported ? preserveVideoBoolean(true, profile.video.promptOptimization.default, source("videoPromptOptimization")) : undefined,
         };
     }
 
@@ -436,6 +439,7 @@ export function resolveModelVideoBooleanOptions(config: AiConfig, model: string,
     return {
         videoGenerateAudio: defaults.videoGenerateAudio ?? String(profile.generateAudio.supported && profile.generateAudio.default),
         videoWatermark: defaults.videoWatermark ?? String(profile.watermark.supported && profile.watermark.default),
+        videoPromptOptimization: defaults.videoPromptOptimization,
     };
 }
 

@@ -28,6 +28,9 @@ func batchRequiredAmounts(capability, billingMode string, referenceVideoBilling 
 }
 
 func batchTierAmountsComplete(item model.ChannelModel, tier model.ChannelModelPriceTier) bool {
+	if tier.PromptOptimizationPriceMicrocredits < 0 || tier.PromptOptimizationPriceMicrocredits > 9_007_199_254_740_991 || (item.Capability != "video" && tier.PromptOptimizationPriceMicrocredits != 0) {
+		return false
+	}
 	amounts := map[string]int64{
 		"unitPriceMicrocredits": tier.UnitPriceMicrocredits, "inputTokenPriceMicrocredits": tier.InputTokenPriceMicrocredits,
 		"outputTokenPriceMicrocredits": tier.OutputTokenPriceMicrocredits, "cachedTokenPriceMicrocredits": tier.CachedTokenPriceMicrocredits,
@@ -110,8 +113,9 @@ func batchTierRequest(tier model.ChannelModelPriceTier) ChannelModelPriceTierReq
 		ProviderModelKey: tier.ProviderModelKey, BillingMode: tier.BillingMode,
 		UnitPriceMicrocredits: tier.UnitPriceMicrocredits, InputTokenPriceMicrocredits: tier.InputTokenPriceMicrocredits,
 		OutputTokenPriceMicrocredits: tier.OutputTokenPriceMicrocredits, CachedTokenPriceMicrocredits: tier.CachedTokenPriceMicrocredits,
-		CacheWriteTokenPriceMicrocredits: tier.CacheWriteTokenPriceMicrocredits,
-		TokenPriceRulesEnabled:           tier.TokenPriceRulesEnabled, TokenPriceRules: tier.TokenPriceRules,
+		CacheWriteTokenPriceMicrocredits:    tier.CacheWriteTokenPriceMicrocredits,
+		PromptOptimizationPriceMicrocredits: tier.PromptOptimizationPriceMicrocredits,
+		TokenPriceRulesEnabled:              tier.TokenPriceRulesEnabled, TokenPriceRules: tier.TokenPriceRules,
 		ReferenceVideoUnitPriceMicrocredits: tier.ReferenceVideoUnitPriceMicrocredits, ReferenceVideoOutputTokenPriceMicrocredits: tier.ReferenceVideoOutputTokenPriceMicrocredits,
 		PriceConfigured: tier.PriceConfigured, Enabled: &enabled,
 	}

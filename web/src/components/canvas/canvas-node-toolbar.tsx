@@ -940,6 +940,7 @@ function nodeGenerationRows(node: CanvasNodeData, producedModelText: string) {
     add("分辨率", metadata.vquality || metadata.quality);
     add("秒数", metadata.seconds ? `${metadata.seconds} 秒` : undefined);
     add("生成声音", metadata.generateAudio === undefined ? undefined : metadata.generateAudio === "true" ? "开启" : "关闭");
+    add("提示词优化", metadata.promptOptimization === undefined ? undefined : metadata.promptOptimization === "true" ? "开启" : "关闭");
     add("水印", metadata.watermark === undefined ? undefined : metadata.watermark === "true" ? "开启" : "关闭");
     if (metadata.references?.length) {
         const referenceNames = metadata.references

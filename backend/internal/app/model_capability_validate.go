@@ -459,6 +459,14 @@ func validateVideoTask(profile *VideoCapabilityConfig, input canvasGenerationInp
 	if profile == nil {
 		return BadAuthRequest("当前视频模型能力参数无效")
 	}
+	if value := strings.TrimSpace(input.Config.VideoPromptOptimization); value != "" {
+		if value != "true" && value != "false" {
+			return newModelCapabilityArgumentError("videoPromptOptimization", "invalid_value", BadAuthRequest("提示词优化必须为开启或关闭"))
+		}
+		if value == "true" && !profile.PromptOptimization.Supported {
+			return newModelCapabilityArgumentError("videoPromptOptimization", "unsupported_value", BadAuthRequest("当前视频模型不支持提示词优化"))
+		}
+	}
 	if err := validateModelPromptLength("视频", input.Prompt, profile.References.PromptMaxChars); err != nil {
 		return err
 	}

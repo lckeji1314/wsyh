@@ -2,11 +2,81 @@ package repository
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"yingce/backend/internal/model"
 )
+
+func TestPromptOptimizationSettlesOnceAndRefundsWithTask(t *testing.T) {
+	for _, billingMode := range []string{"fixed_request", "per_second", "token"} {
+		for _, freeBase := range []bool{false, true} {
+			for _, restore := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/free=%t/restore=%t", billingMode, freeBase, restore), func(t *testing.T) {
+					repo, db := newRefundedBillingRecoveryRepository(t)
+					order := model.BillingOrder{ID: "order", UserID: "user", IdempotencyKey: "task", Capability: "video", BillingMode: billingMode, Quantity: 6, MultiplierBasisPoints: 10_000, Status: model.BillingStatusRunning, PromptOptimizationEnabled: true, PromptOptimizationFeeMicrocredits: 500_000}
+					base := int64(0)
+					if !freeBase {
+						order.UnitPriceMicrocredits = 1_000_000
+						base = 1_000_000
+						if billingMode == "per_second" {
+							base = 6_000_000
+						}
+						if billingMode == "token" {
+							order.OutputTokenPriceMicrocredits, order.VideoFormulaTokens = 16_000_000, 100_000
+							base = 1_600_000
+						}
+					}
+					want := base + 500_000
+					order.AmountMicrocredits, order.ReservedAmountMicrocredits = want, want
+					if err := db.Create(&order).Error; err != nil {
+						t.Fatal(err)
+					}
+					if err := db.Create(&model.CreditAccount{UserID: "user", AvailableMicrocredits: 10_000_000 - want, ReservedMicrocredits: want}).Error; err != nil {
+						t.Fatal(err)
+					}
+					settle := repo.SettleBillingOrder
+					if restore {
+						if err := repo.RefundBillingOrder(order.ID, "failed"); err != nil {
+							t.Fatal(err)
+						}
+						var refunded model.CreditAccount
+						if err := db.First(&refunded, "user_id = ?", "user").Error; err != nil {
+							t.Fatal(err)
+						}
+						if refunded.AvailableMicrocredits != 10_000_000 || refunded.ReservedMicrocredits != 0 {
+							t.Fatalf("fee was not refunded: %+v", refunded)
+						}
+						settle = repo.RestoreRefundedBillingOrder
+					}
+					for range 2 {
+						if err := settle(order.ID, "provider"); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if err := db.First(&order, "id = ?", order.ID).Error; err != nil {
+						t.Fatal(err)
+					}
+					var account model.CreditAccount
+					if err := db.First(&account, "user_id = ?", "user").Error; err != nil {
+						t.Fatal(err)
+					}
+					if order.ActualAmountMicrocredits != want || account.AvailableMicrocredits != 10_000_000-want || account.ReservedMicrocredits != 0 {
+						t.Fatalf("fee settlement mismatch: order=%+v account=%+v", order, account)
+					}
+					var entries int64
+					if err := db.Model(&model.CreditLedgerEntry{}).Where("billing_order_id = ? AND type = ?", order.ID, model.CreditLedgerConsume).Count(&entries).Error; err != nil {
+						t.Fatal(err)
+					}
+					if entries != 1 {
+						t.Fatalf("consumed %d times", entries)
+					}
+				})
+			}
+		}
+	}
+}
 
 func TestVideoTokenSettlementChoosesProviderOrFormulaSnapshot(t *testing.T) {
 	for _, restore := range []bool{false, true} {

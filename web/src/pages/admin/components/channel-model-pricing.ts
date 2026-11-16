@@ -133,6 +133,11 @@ export function modelRepricePayload(items: ChannelModel[], rows: ModelRepriceRow
                     const reference = tier.billingMode === "token" ? prices.referenceVideoOutputTokenPriceMicrocredits : prices.referenceVideoUnitPriceMicrocredits;
                     if ((tier.billingMode === "token" || tier.billingMode === "per_second") && (base ?? 0) > 0 && !reference) throw new Error(`${item.displayName || item.modelKey}：请配置带参考视频的销售价`);
                 }
+                if (item.capability === "video" && (item.protocol === "minimax-video" || item.protocol === "bby-h3" || tier.promptOptimizationPriceMicrocredits)) {
+                    const fee = tier.promptOptimizationPriceMicrocredits ?? 0;
+                    if (!validPrice(fee) || fee > 1_000_000_000_000) throw new Error(`${item.displayName || item.modelKey}：提示词优化价格无效`);
+                    prices.promptOptimizationPriceMicrocredits = fee;
+                }
                 return { id: tier.id, priceVersion: tier.priceVersion, prices };
             }),
         };

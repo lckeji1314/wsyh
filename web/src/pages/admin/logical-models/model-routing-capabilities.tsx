@@ -53,6 +53,7 @@ const optionDefinitions: Record<CapabilityKind, Array<{ name: string; label: str
         { name: "videoSeconds", label: "视频时长", unit: "秒" },
         { name: "vquality", label: "输出分辨率" },
         { name: "videoGenerateAudio", label: "同步生成音频" },
+        { name: "videoPromptOptimization", label: "提示词优化" },
         { name: "videoWatermark", label: "输出水印" },
     ],
     audio: [
@@ -145,6 +146,7 @@ export function capabilitySpecFromChannelModel(item?: ChannelModel): CapabilityS
                 size: { values: video.ratios },
                 vquality: video.resolutions.length ? { values: video.resolutions } : undefined,
                 videoGenerateAudio: { values: video.generateAudio.supported ? [false, true] : [false] },
+                ...(video.promptOptimization?.supported ? { videoPromptOptimization: { values: [false, true] } } : {}),
                 videoWatermark: { values: video.watermark.supported ? [false, true] : [false] },
             }),
         };

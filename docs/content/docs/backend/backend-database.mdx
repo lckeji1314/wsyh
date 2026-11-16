@@ -5,6 +5,23 @@ description: 影策后端核心持久化表与状态边界
 
 # 后端数据库
 
+## 视频提示词优化费用（Schema 121）
+
+迁移 `121`（`video_prompt_optimization_pricing`）为现有价格和订单表增加以下非空字段，不新增业务表。
+
+| 表 | 字段 | 类型与默认值 | 含义 |
+| --- | --- | --- | --- |
+| `channel_model_price_tiers` | `prompt_optimization_price_microcredits` | `int64`，0 | 每次优化售价；币种沿用渠道模型价格配置 |
+| `logical_models` | `prompt_optimization_price_microcredits` | `int64`，0 | 逻辑模型统一定价时的每次优化售价 |
+| `billing_orders` | `prompt_optimization_enabled` | `bool`，false | 下单时解析后的提示词优化开关 |
+| `billing_orders` | `prompt_optimization_fee_microcredits` | `int64`，0 | 下单时完成货币换算及倍率计算的单次优化费快照 |
+
+模型开关与默认值保存在现有能力 JSON 的 `video.promptOptimization` 中，逻辑模型默认参数使用 `videoPromptOptimization`，无需单独增加列。
+
+优化费与基础视频价格分开保存，订单总额在基础费用上叠加一次。按秒或 Token 结算只重算基础费用；退款、重复结算和恢复处理沿用订单快照。历史订单新增字段保持 0 / false，不补扣历史费用。新价格默认 0，由管理员填写，不导入供应商报价。
+
+请求字段和接口语义见 [HTTP API](./http-api#视频提示词优化)。
+
 ## 小说连续写作流程（Schema 120）
 
 迁移 120 `novel_workflows` 新增 `novel_workflows`、`novel_workflow_steps`，并为 `novel_audit_reports` 增加 `source_candidate_id`、`source_candidate_revision`、`source_content`。旧正式正文审校的新增字段分别为空、0、空字符串，不回填候选、不改变旧报告或作者意见。迁移不生成任务、不改写正文，新表加入统一模型注册和 SQLite → PostgreSQL 迁移清单。

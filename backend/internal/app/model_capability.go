@@ -98,18 +98,19 @@ type ParameterSupport struct {
 }
 
 type VideoCapabilityConfig struct {
-	References        VideoReferenceConfig   `json:"references"`
-	Duration          VideoDurationConfig    `json:"duration"`
-	DurationSupported *bool                  `json:"durationSupported,omitempty"`
-	Ratios            []string               `json:"ratios"`
-	DefaultRatio      string                 `json:"defaultRatio"`
-	Resolutions       []string               `json:"resolutions"`
-	DefaultResolution string                 `json:"defaultResolution"`
-	FixedScreenSpec   *VideoScreenSpecConfig `json:"fixedScreenSpec,omitempty"`
-	GenerateAudio     VideoBooleanConfig     `json:"generateAudio"`
-	Watermark         VideoBooleanConfig     `json:"watermark"`
-	Operations        []string               `json:"operations"`
-	DefaultOperation  string                 `json:"defaultOperation"`
+	References         VideoReferenceConfig   `json:"references"`
+	Duration           VideoDurationConfig    `json:"duration"`
+	DurationSupported  *bool                  `json:"durationSupported,omitempty"`
+	Ratios             []string               `json:"ratios"`
+	DefaultRatio       string                 `json:"defaultRatio"`
+	Resolutions        []string               `json:"resolutions"`
+	DefaultResolution  string                 `json:"defaultResolution"`
+	FixedScreenSpec    *VideoScreenSpecConfig `json:"fixedScreenSpec,omitempty"`
+	GenerateAudio      VideoBooleanConfig     `json:"generateAudio"`
+	PromptOptimization VideoBooleanConfig     `json:"promptOptimization"`
+	Watermark          VideoBooleanConfig     `json:"watermark"`
+	Operations         []string               `json:"operations"`
+	DefaultOperation   string                 `json:"defaultOperation"`
 	// Processing 只用于 kind=processing 的视频处理 provider（如画质增强），
 	// 生成类模型保持 nil。
 	Processing *VideoProcessingConfig `json:"processing,omitempty"`
@@ -292,6 +293,12 @@ func NormalizeModelCapabilityConfigForModel(capability string, protocol string, 
 	}
 	// 已保存和提交的能力由管理员决定；型号建议只用于构造默认配置。
 	video := input.Video
+	if strings.TrimSpace(protocol) != string(model.ChannelInterfaceMiniMaxVideo) && strings.TrimSpace(protocol) != "bby-h3" {
+		video.PromptOptimization = VideoBooleanConfig{}
+	}
+	if !video.PromptOptimization.Supported {
+		video.PromptOptimization.Default = false
+	}
 	if strings.TrimSpace(protocol) == "autodl-comfyui" {
 		var err error
 		video, err = normalizeAutoDLVideoScreenSpec(video, modelName)
@@ -512,6 +519,7 @@ func CapabilitySpecFromModelCapabilityConfig(config *ModelCapabilityConfig, capa
 		} else {
 			spec.Options["videoWatermark"] = boolValues(false)
 		}
+		spec.Options["videoPromptOptimization"] = boolValues(video.PromptOptimization.Supported)
 	default:
 		return spec, BadAuthRequest("未知模型能力类型")
 	}

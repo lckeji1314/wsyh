@@ -30,6 +30,7 @@ export function CanvasAgentVideoApprovalSettings({ initial, value, theme, disabl
             videoSeconds: duration,
             ...(settings.videoGenerateAudio === undefined ? {} : { videoGenerateAudio: settings.videoGenerateAudio }),
             ...(settings.videoWatermark === undefined ? {} : { videoWatermark: settings.videoWatermark }),
+            ...(settings.videoPromptOptimization === undefined ? {} : { videoPromptOptimization: settings.videoPromptOptimization }),
             ...(settings.videoArkPrivateAssetUpload === undefined ? {} : { videoArkPrivateAssetUpload: settings.videoArkPrivateAssetUpload }),
         },
     };
@@ -46,11 +47,12 @@ export function CanvasAgentVideoApprovalSettings({ initial, value, theme, disabl
             durationSeconds: Number(normalized.seconds),
             videoGenerateAudio: settings.videoGenerateAudio,
             videoWatermark: settings.videoWatermark,
+            videoPromptOptimization: settings.videoPromptOptimization,
             videoArkPrivateAssetUpload: settings.videoArkPrivateAssetUpload,
         });
     };
 
-    const changeOption = (key: "vquality" | "size" | "videoSeconds" | "videoGenerateAudio" | "videoWatermark" | "videoArkPrivateAssetUpload", next: string) => {
+    const changeOption = (key: "vquality" | "size" | "videoSeconds" | "videoGenerateAudio" | "videoWatermark" | "videoPromptOptimization" | "videoArkPrivateAssetUpload", next: string) => {
         if (disabled) return;
         const nextSettings: AgentMediaSettings = {
             ...settings,
@@ -59,6 +61,7 @@ export function CanvasAgentVideoApprovalSettings({ initial, value, theme, disabl
             durationSeconds: key === "videoSeconds" ? Number(next) : settings.durationSeconds,
             videoGenerateAudio: key === "videoGenerateAudio" ? next === "true" : settings.videoGenerateAudio,
             videoWatermark: key === "videoWatermark" ? next === "true" : settings.videoWatermark,
+            videoPromptOptimization: key === "videoPromptOptimization" ? next === "true" : settings.videoPromptOptimization,
             videoArkPrivateAssetUpload: key === "videoArkPrivateAssetUpload" ? next === "true" : settings.videoArkPrivateAssetUpload,
         };
         const selected = resolveCompatibleModel(config, model, {
@@ -70,6 +73,7 @@ export function CanvasAgentVideoApprovalSettings({ initial, value, theme, disabl
                 videoSeconds: String(nextSettings.durationSeconds || ""),
                 ...(nextSettings.videoGenerateAudio === undefined ? {} : { videoGenerateAudio: nextSettings.videoGenerateAudio }),
                 ...(nextSettings.videoWatermark === undefined ? {} : { videoWatermark: nextSettings.videoWatermark }),
+                ...(nextSettings.videoPromptOptimization === undefined ? {} : { videoPromptOptimization: nextSettings.videoPromptOptimization }),
                 ...(nextSettings.videoArkPrivateAssetUpload === undefined ? {} : { videoArkPrivateAssetUpload: nextSettings.videoArkPrivateAssetUpload }),
             },
         });
@@ -98,7 +102,17 @@ export function CanvasAgentVideoApprovalSettings({ initial, value, theme, disabl
             </div>
             {model ? (
                 <VideoSettingsPanel
-                    config={{ ...config, model, size: settings.size, videoSeconds: duration, vquality: settings.quality, videoGenerateAudio: audio, videoWatermark: watermark, videoArkPrivateAssetUpload: privateAssetUpload }}
+                    config={{
+                        ...config,
+                        model,
+                        size: settings.size,
+                        videoSeconds: duration,
+                        vquality: settings.quality,
+                        videoGenerateAudio: audio,
+                        videoWatermark: watermark,
+                        videoPromptOptimization: settings.videoPromptOptimization === undefined ? undefined : String(settings.videoPromptOptimization),
+                        videoArkPrivateAssetUpload: privateAssetUpload,
+                    }}
                     onConfigChange={changeOption}
                     theme={theme}
                     showTitle={false}

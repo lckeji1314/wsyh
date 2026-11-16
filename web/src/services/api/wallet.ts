@@ -99,6 +99,7 @@ export type ChannelModel = {
 };
 
 export type ChannelModelPriceTier = {
+    promptOptimizationPriceMicrocredits?: number;
     /** 仅管理员模型编辑接口返回，不能复制到用户模型目录。 */
     costPricing?: CreditCostPricing;
     id: string;
@@ -280,6 +281,8 @@ export type AdminRedeemCodePage = {
 };
 
 export type BillingOrder = {
+    promptOptimizationEnabled?: boolean;
+    promptOptimizationFeeMicrocredits?: number;
     id: string;
     userId: string;
     /** 仅管理端计费核对列表返回。 */
@@ -487,6 +490,7 @@ export type ChannelModelRepriceInput = {
                 | "cachedTokenPriceMicrocredits"
                 | "cacheWriteTokenPriceMicrocredits"
                 | "referenceVideoUnitPriceMicrocredits"
+                | "promptOptimizationPriceMicrocredits"
                 | "referenceVideoOutputTokenPriceMicrocredits",
                 number
             >

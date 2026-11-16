@@ -230,5 +230,10 @@ func DefaultModelCapabilityConfigForModel(protocol string, modelName string) *Mo
 		video.Operations, video.DefaultOperation = []string{VideoProcessingOperationEnhance}, VideoProcessingOperationEnhance
 		video.Processing = &VideoProcessingConfig{FPSPolicy: VideoProcessingFPSKeepSource, MaxSourceSeconds: DefaultVideoProcessingMaxSourceSeconds}
 	}
+	if protocol == string(model.ChannelInterfaceMiniMaxVideo) {
+		video.PromptOptimization = VideoBooleanConfig{Supported: true, Default: true}
+	} else if protocol == "bby-h3" {
+		video.PromptOptimization = VideoBooleanConfig{Supported: true, Default: false}
+	}
 	return &ModelCapabilityConfig{Version: 1, Text: text, Image: DefaultImageCapabilityConfig(protocol, modelName), Video: video}
 }

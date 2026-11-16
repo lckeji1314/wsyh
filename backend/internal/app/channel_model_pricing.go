@@ -176,6 +176,9 @@ func applyChannelModelTierPrices(tier *model.ChannelModelPriceTier, capability s
 			fields["referenceVideoOutputTokenPriceMicrocredits"] = &tier.ReferenceVideoOutputTokenPriceMicrocredits
 		}
 	}
+	if capability == "video" && (string(protocol) == "minimax-video" || string(protocol) == "bby-h3" || tier.PromptOptimizationPriceMicrocredits != 0) {
+		fields["promptOptimizationPriceMicrocredits"] = &tier.PromptOptimizationPriceMicrocredits
+	}
 	if len(prices) != len(fields) {
 		return BadAuthRequest("必须提交当前计费方式的全部销售价，且不能包含其他字段")
 	}
@@ -192,5 +195,6 @@ func applyChannelModelTierPrices(tier *model.ChannelModelPriceTier, capability s
 		CachedTokenPriceMicrocredits: tier.CachedTokenPriceMicrocredits, CacheWriteTokenPriceMicrocredits: tier.CacheWriteTokenPriceMicrocredits,
 		ReferenceVideoUnitPriceMicrocredits:        tier.ReferenceVideoUnitPriceMicrocredits,
 		ReferenceVideoOutputTokenPriceMicrocredits: tier.ReferenceVideoOutputTokenPriceMicrocredits,
+		PromptOptimizationPriceMicrocredits:        tier.PromptOptimizationPriceMicrocredits,
 	})
 }

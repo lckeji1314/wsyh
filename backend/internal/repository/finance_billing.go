@@ -8,6 +8,7 @@ package repository
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -464,6 +465,10 @@ func (r *Repository) settleBillingOrder(id string, providerRequestID string, aud
 			if err != nil {
 				return err
 			}
+			actual, err = withPromptOptimizationFee(order, actual)
+			if err != nil {
+				return err
+			}
 			if billingChargeLimitApplies(order) && actual > order.ChargeLimitMicrocredits {
 				return errors.New(mediaLabel + "实际费用超过本次授权上限，需人工核对")
 			}
@@ -633,7 +638,11 @@ func (r *Repository) RestoreRefundedBillingOrder(id string, providerRequestID st
 		priceRule := 0
 		if order.BillingMode == "token" {
 			if zeroPricedTokenOrder(order) {
-				actual = 0
+				var err error
+				actual, err = withPromptOptimizationFee(order, 0)
+				if err != nil {
+					return err
+				}
 			} else {
 				var err error
 				usage, usageSource, err = tokenSettlementUsage(tx, order)
@@ -889,5 +898,17 @@ func tokenUsageAmount(order model.BillingOrder, usage *BillingUsage) (int64, int
 	if err != nil {
 		return 0, 0, errors.New("invalid token usage amount")
 	}
-	return amount, rule, nil
+	amount, err = withPromptOptimizationFee(order, amount)
+	return amount, rule, err
+}
+
+func withPromptOptimizationFee(order model.BillingOrder, amount int64) (int64, error) {
+	fee := order.PromptOptimizationFeeMicrocredits
+	if fee < 0 || amount < 0 || fee > math.MaxInt64-amount {
+		return 0, errors.New("invalid prompt optimization billing amount")
+	}
+	if !order.PromptOptimizationEnabled {
+		return amount, nil
+	}
+	return amount + fee, nil
 }

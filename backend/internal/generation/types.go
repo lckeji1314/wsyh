@@ -55,39 +55,40 @@ type TextMessage struct {
 }
 
 type Config struct {
-	ChannelID             string                    `json:"channelId"`
-	ChannelModelKey       string                    `json:"channelModelKey,omitempty"`
-	PriceTierID           string                    `json:"priceTierId,omitempty"`
-	ProviderModelKey      string                    `json:"providerModelKey,omitempty"`
-	APIFormat             string                    `json:"apiFormat"`
-	InterfaceType         string                    `json:"interfaceType"`
-	BaseURL               string                    `json:"baseUrl"`
-	APIKey                string                    `json:"apiKey"`
-	SecretKey             string                    `json:"secretKey"`
-	Headers               []outbound.OutboundHeader `json:"headers"`
-	Model                 string                    `json:"model"`
-	Size                  string                    `json:"size"`
-	Quality               string                    `json:"quality"`
-	TransparentBackground string                    `json:"transparentBackground"`
-	Count                 string                    `json:"count"`
-	VideoSeconds          string                    `json:"videoSeconds"`
-	VQuality              string                    `json:"vquality"`
-	VideoGenerateAudio    string                    `json:"videoGenerateAudio"`
-	VideoWatermark        string                    `json:"videoWatermark"`
-	ArkPrivateAssetUpload string                    `json:"videoArkPrivateAssetUpload"`
-	AudioVoice            string                    `json:"audioVoice"`
-	AudioFormat           string                    `json:"audioFormat"`
-	AudioSpeed            string                    `json:"audioSpeed"`
-	AudioInstructions     string                    `json:"audioInstructions"`
-	SystemPrompt          string                    `json:"systemPrompt"`
-	CapabilityConfig      *ModelCapabilityConfig    `json:"capabilityConfig"`
-	WorkflowID            string                    `json:"workflowId"`
-	WebappID              string                    `json:"webappId"`
-	WorkflowJSON          map[string]interface{}    `json:"workflowJson"`
-	WorkflowFields        []WorkflowField           `json:"workflowFields"`
-	RunningHubUseWallet   bool                      `json:"runningHubUseWallet"`
-	RunningHubWalletKey   string                    `json:"runningHubWalletApiKey"`
-	RunningHubUploadKey   string                    `json:"runningHubUploadApiKey"`
+	ChannelID               string                    `json:"channelId"`
+	ChannelModelKey         string                    `json:"channelModelKey,omitempty"`
+	PriceTierID             string                    `json:"priceTierId,omitempty"`
+	ProviderModelKey        string                    `json:"providerModelKey,omitempty"`
+	APIFormat               string                    `json:"apiFormat"`
+	InterfaceType           string                    `json:"interfaceType"`
+	BaseURL                 string                    `json:"baseUrl"`
+	APIKey                  string                    `json:"apiKey"`
+	SecretKey               string                    `json:"secretKey"`
+	Headers                 []outbound.OutboundHeader `json:"headers"`
+	Model                   string                    `json:"model"`
+	Size                    string                    `json:"size"`
+	Quality                 string                    `json:"quality"`
+	TransparentBackground   string                    `json:"transparentBackground"`
+	Count                   string                    `json:"count"`
+	VideoSeconds            string                    `json:"videoSeconds"`
+	VQuality                string                    `json:"vquality"`
+	VideoGenerateAudio      string                    `json:"videoGenerateAudio"`
+	VideoPromptOptimization string                    `json:"videoPromptOptimization"`
+	VideoWatermark          string                    `json:"videoWatermark"`
+	ArkPrivateAssetUpload   string                    `json:"videoArkPrivateAssetUpload"`
+	AudioVoice              string                    `json:"audioVoice"`
+	AudioFormat             string                    `json:"audioFormat"`
+	AudioSpeed              string                    `json:"audioSpeed"`
+	AudioInstructions       string                    `json:"audioInstructions"`
+	SystemPrompt            string                    `json:"systemPrompt"`
+	CapabilityConfig        *ModelCapabilityConfig    `json:"capabilityConfig"`
+	WorkflowID              string                    `json:"workflowId"`
+	WebappID                string                    `json:"webappId"`
+	WorkflowJSON            map[string]interface{}    `json:"workflowJson"`
+	WorkflowFields          []WorkflowField           `json:"workflowFields"`
+	RunningHubUseWallet     bool                      `json:"runningHubUseWallet"`
+	RunningHubWalletKey     string                    `json:"runningHubWalletApiKey"`
+	RunningHubUploadKey     string                    `json:"runningHubUploadApiKey"`
 }
 
 type Media struct {
@@ -208,17 +209,18 @@ type ParameterSupport struct {
 }
 
 type VideoCapabilityConfig struct {
-	References        VideoReferenceConfig `json:"references"`
-	Duration          VideoDurationConfig  `json:"duration"`
-	DurationSupported *bool                `json:"durationSupported,omitempty"`
-	Ratios            []string             `json:"ratios"`
-	DefaultRatio      string               `json:"defaultRatio"`
-	Resolutions       []string             `json:"resolutions"`
-	DefaultResolution string               `json:"defaultResolution"`
-	GenerateAudio     VideoBooleanConfig   `json:"generateAudio"`
-	Watermark         VideoBooleanConfig   `json:"watermark"`
-	Operations        []string             `json:"operations"`
-	DefaultOperation  string               `json:"defaultOperation"`
+	References         VideoReferenceConfig `json:"references"`
+	Duration           VideoDurationConfig  `json:"duration"`
+	DurationSupported  *bool                `json:"durationSupported,omitempty"`
+	Ratios             []string             `json:"ratios"`
+	DefaultRatio       string               `json:"defaultRatio"`
+	Resolutions        []string             `json:"resolutions"`
+	DefaultResolution  string               `json:"defaultResolution"`
+	GenerateAudio      VideoBooleanConfig   `json:"generateAudio"`
+	PromptOptimization VideoBooleanConfig   `json:"promptOptimization"`
+	Watermark          VideoBooleanConfig   `json:"watermark"`
+	Operations         []string             `json:"operations"`
+	DefaultOperation   string               `json:"defaultOperation"`
 }
 
 type VideoReferenceConfig struct {

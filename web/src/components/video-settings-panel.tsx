@@ -22,7 +22,7 @@ const sizeOptions = [
 
 type VideoSettingsPanelProps = {
     config: AiConfig;
-    onConfigChange: (key: "vquality" | "size" | "videoSeconds" | "videoGenerateAudio" | "videoWatermark" | "videoArkPrivateAssetUpload", value: string) => void;
+    onConfigChange: (key: "vquality" | "size" | "videoSeconds" | "videoGenerateAudio" | "videoWatermark" | "videoPromptOptimization" | "videoArkPrivateAssetUpload", value: string) => void;
     theme: CanvasTheme;
     showTitle?: boolean;
     className?: string;
@@ -104,11 +104,14 @@ function VideoSettingsControls({ config, onConfigChange, theme, showTitle = true
                 <SettingGroup title="秒数" color={theme.node.muted}>
                     <VideoDurationControl profile={profile} value={Number(seconds)} theme={theme} disabled={(value) => !hasPriceTierForVideoSelection(priceTiers, resolution, value)} onChange={(value) => onConfigChange("videoSeconds", String(value))} />
                 </SettingGroup>
-                {profile.generateAudio.supported || profile.watermark.supported ? (
+                {profile.generateAudio.supported || profile.watermark.supported || profile.promptOptimization?.supported ? (
                     <SettingGroup title="输出" color={theme.node.muted}>
                         <div className="grid grid-cols-2 gap-3 rounded-md px-2" style={{ background: theme.toolbar.itemHover }}>
                             {profile.generateAudio.supported ? <SwitchRow label="生成声音" checked={generateAudio} theme={theme} onChange={(checked) => onConfigChange("videoGenerateAudio", String(checked))} /> : null}
                             {profile.watermark.supported ? <SwitchRow label="添加水印" checked={watermark} theme={theme} onChange={(checked) => onConfigChange("videoWatermark", String(checked))} /> : null}
+                            {profile.promptOptimization?.supported ? (
+                                <SwitchRow label="提示词优化" checked={boolConfig(config.videoPromptOptimization, profile.promptOptimization.default)} theme={theme} onChange={(checked) => onConfigChange("videoPromptOptimization", String(checked))} />
+                            ) : null}
                         </div>
                     </SettingGroup>
                 ) : null}
@@ -196,6 +199,9 @@ function SeedanceVideoSettingsPanel({ config, profile, priceTiers, onConfigChang
                     <div className="grid grid-cols-2 gap-3 rounded-md px-2" style={{ background: theme.toolbar.itemHover }}>
                         {profile.generateAudio.supported ? <SwitchRow label="生成声音" checked={generateAudio} theme={theme} onChange={(checked) => onConfigChange("videoGenerateAudio", String(checked))} /> : null}
                         {profile.watermark.supported ? <SwitchRow label="添加水印" checked={watermark} theme={theme} onChange={(checked) => onConfigChange("videoWatermark", String(checked))} /> : null}
+                        {profile.promptOptimization?.supported ? (
+                            <SwitchRow label="提示词优化" checked={boolConfig(config.videoPromptOptimization, profile.promptOptimization.default)} theme={theme} onChange={(checked) => onConfigChange("videoPromptOptimization", String(checked))} />
+                        ) : null}
                     </div>
                 </SettingGroup>
                 {isArkSeedance ? (

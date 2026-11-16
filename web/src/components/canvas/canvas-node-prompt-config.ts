@@ -51,6 +51,7 @@ export function buildNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mo
                   vquality: node.metadata?.vquality,
                   videoGenerateAudio: node.metadata?.generateAudio,
                   videoWatermark: node.metadata?.watermark,
+                  videoPromptOptimization: node.metadata?.promptOptimization,
               },
         {
             size: globalConfig.size || defaultConfig.size,
@@ -63,6 +64,7 @@ export function buildNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mo
             vquality: globalConfig.vquality || defaultConfig.vquality,
             videoGenerateAudio: globalConfig.videoGenerateAudio || defaultConfig.videoGenerateAudio,
             videoWatermark: globalConfig.videoWatermark || defaultConfig.videoWatermark,
+            videoPromptOptimization: globalConfig.videoPromptOptimization,
         },
     );
     const result: AiConfig = {
@@ -77,6 +79,7 @@ export function buildNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mo
         vquality: defaults.vquality ?? normalizeVideoResolution(globalConfig.vquality || defaultConfig.vquality),
         videoGenerateAudio: defaults.videoGenerateAudio ?? globalConfig.videoGenerateAudio ?? defaultConfig.videoGenerateAudio,
         videoWatermark: defaults.videoWatermark ?? globalConfig.videoWatermark ?? defaultConfig.videoWatermark,
+        videoPromptOptimization: defaults.videoPromptOptimization,
         videoArkPrivateAssetUpload: node.metadata?.arkPrivateAssetUpload ?? globalConfig.videoArkPrivateAssetUpload ?? defaultConfig.videoArkPrivateAssetUpload,
         audioVoice: node.metadata?.audioVoice ?? globalConfig.audioVoice ?? defaultConfig.audioVoice,
         audioFormat: node.metadata?.audioFormat || globalConfig.audioFormat || defaultConfig.audioFormat,
@@ -110,6 +113,7 @@ export function videoConfigPatch(key: keyof AiConfig, value: string) {
     if (key === "videoSeconds") return { seconds: value };
     if (key === "videoGenerateAudio") return { generateAudio: value };
     if (key === "videoWatermark") return { watermark: value };
+    if (key === "videoPromptOptimization") return { promptOptimization: value };
     if (key === "videoArkPrivateAssetUpload") return { arkPrivateAssetUpload: value };
     return { [key]: value };
 }

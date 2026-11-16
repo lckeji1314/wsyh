@@ -122,6 +122,7 @@ export type ModelChannel = {
         pricePolicy?: "channel" | "unified";
         billingMode: "fixed_request" | "per_second" | "token";
         unitPriceMicrocredits: number;
+        promptOptimizationPriceMicrocredits?: number;
         inputTokenPriceMicrocredits?: number;
         outputTokenPriceMicrocredits?: number;
         cachedTokenPriceMicrocredits?: number;
@@ -177,6 +178,7 @@ export type AiConfig = {
     vquality: string;
     videoGenerateAudio: string;
     videoWatermark: string;
+    videoPromptOptimization?: string;
     videoArkPrivateAssetUpload: string;
     systemPrompt: string;
     models: string[];

@@ -458,6 +458,7 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
                 : String(node?.metadata?.vquality ?? workflowParameterValue("vquality") ?? config.vquality ?? defaultConfig.vquality),
         videoGenerateAudio: node?.metadata?.generateAudio ?? config.videoGenerateAudio ?? defaultConfig.videoGenerateAudio,
         videoWatermark: node?.metadata?.watermark ?? config.videoWatermark ?? defaultConfig.videoWatermark,
+        videoPromptOptimization: node?.metadata?.promptOptimization ?? config.videoPromptOptimization,
         videoArkPrivateAssetUpload: node?.metadata?.arkPrivateAssetUpload ?? config.videoArkPrivateAssetUpload ?? defaultConfig.videoArkPrivateAssetUpload,
         audioVoice: node?.metadata?.audioVoice ?? config.audioVoice ?? defaultConfig.audioVoice,
         audioFormat: node?.metadata?.audioFormat ?? config.audioFormat ?? defaultConfig.audioFormat,
@@ -493,6 +494,7 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
                             vquality: node?.metadata?.vquality,
                             videoGenerateAudio: node?.metadata?.generateAudio,
                             videoWatermark: node?.metadata?.watermark,
+                            videoPromptOptimization: node?.metadata?.promptOptimization,
                         },
                   {
                       size: requestedConfig.size,
@@ -505,6 +507,7 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
                       vquality: requestedConfig.vquality,
                       videoGenerateAudio: requestedConfig.videoGenerateAudio,
                       videoWatermark: requestedConfig.videoWatermark,
+                      videoPromptOptimization: requestedConfig.videoPromptOptimization,
                   },
               )
             : {};
@@ -539,6 +542,7 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
         vquality: generationDefaults.vquality ?? requestedConfig.vquality,
         videoGenerateAudio: generationDefaults.videoGenerateAudio ?? requestedConfig.videoGenerateAudio,
         videoWatermark: generationDefaults.videoWatermark ?? requestedConfig.videoWatermark,
+        videoPromptOptimization: generationDefaults.videoPromptOptimization,
         videoArkPrivateAssetUpload: requestedConfig.videoArkPrivateAssetUpload,
         count: generationDefaults.count || requestedConfig.count,
     };

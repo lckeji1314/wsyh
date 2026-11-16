@@ -431,6 +431,7 @@ export function backendProviderConfig(config: AiConfig, mode: BackendGenerationM
         vquality: mode === "video" && !profile.video?.resolutions.length ? undefined : config.vquality,
         videoGenerateAudio: mode === "video" && !profile.video?.generateAudio.supported ? undefined : config.videoGenerateAudio,
         videoWatermark: mode === "video" && !profile.video?.watermark.supported ? undefined : config.videoWatermark,
+        videoPromptOptimization: mode === "video" && profile.video?.promptOptimization?.supported ? config.videoPromptOptimization : undefined,
         videoArkPrivateAssetUpload: config.videoArkPrivateAssetUpload,
         audioVoice: normalizeAudioVoiceForConfig(config, config.audioVoice),
         audioFormat: normalizeAudioFormatForConfig(config, config.audioFormat),
@@ -516,7 +517,14 @@ function logicalCapabilityOptions(config: AiConfig, mode: BackendGenerationMode)
         mode === "image"
             ? { size: config.size, quality: omittedImageQuality(config.quality), transparentBackground: config.transparentBackground === "true", count: Number(config.count) }
             : mode === "video"
-              ? { size: config.size, videoSeconds: Number(config.videoSeconds), vquality: config.vquality, videoGenerateAudio: config.videoGenerateAudio === "true", videoWatermark: config.videoWatermark === "true" }
+              ? {
+                    size: config.size,
+                    videoSeconds: Number(config.videoSeconds),
+                    vquality: config.vquality,
+                    videoGenerateAudio: config.videoGenerateAudio === "true",
+                    videoWatermark: config.videoWatermark === "true",
+                    ...(config.videoPromptOptimization === undefined ? {} : { videoPromptOptimization: config.videoPromptOptimization === "true" }),
+                }
               : mode === "audio"
                 ? { audioVoice: config.audioVoice, audioFormat: config.audioFormat, audioSpeed: Number(config.audioSpeed), audioLanguage: config.audioLanguage, audioDialect: config.audioDialect }
                 : {};

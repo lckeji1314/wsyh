@@ -986,6 +986,7 @@ export function ApprovalCard({
                       vquality: currentSettings.quality,
                       videoSeconds: String(currentSettings.durationSeconds || ""),
                       videoGenerateAudio: currentSettings.videoGenerateAudio === undefined ? "" : String(currentSettings.videoGenerateAudio),
+                      videoPromptOptimization: currentSettings.videoPromptOptimization === undefined ? undefined : String(currentSettings.videoPromptOptimization),
                       videoWatermark: currentSettings.videoWatermark === undefined ? "" : String(currentSettings.videoWatermark),
                   },
                   mediaMode,

@@ -373,6 +373,8 @@ func (r *Repository) SwitchTaskLogicalRoute(taskID string, expectedRouteID strin
 			updates["quantity"] = replacement.Quantity
 			updates["amount_microcredits"] = replacement.AmountMicrocredits
 			updates["reserved_amount_microcredits"] = replacement.AmountMicrocredits
+			updates["prompt_optimization_enabled"] = replacement.PromptOptimizationEnabled
+			updates["prompt_optimization_fee_microcredits"] = replacement.PromptOptimizationFeeMicrocredits
 			updates["input_token_price_microcredits"] = replacement.InputTokenPriceMicrocredits
 			updates["output_token_price_microcredits"] = replacement.OutputTokenPriceMicrocredits
 			updates["cached_token_price_microcredits"] = replacement.CachedTokenPriceMicrocredits
@@ -406,23 +408,24 @@ func (r *Repository) SaveLogicalModelBundle(item *model.LogicalModel, revision *
 			}
 		} else {
 			result := tx.Model(&model.LogicalModel{}).Where("id = ?", item.ID).Updates(map[string]any{
-				"code":                           item.Code,
-				"name":                           item.Name,
-				"icon":                           item.Icon,
-				"description":                    item.Description,
-				"capability":                     item.Capability,
-				"enabled":                        item.Enabled,
-				"sort_order":                     item.SortOrder,
-				"source_channel_model_id":        item.SourceChannelModelID,
-				"price_policy":                   item.PricePolicy,
-				"billing_mode":                   item.BillingMode,
-				"unit_price_microcredits":        item.UnitPriceMicrocredits,
-				"input_price_microcredits":       item.InputPriceMicrocredits,
-				"output_price_microcredits":      item.OutputPriceMicrocredits,
-				"cached_price_microcredits":      item.CachedPriceMicrocredits,
-				"cache_write_price_microcredits": item.CacheWritePriceMicrocredits,
-				"legacy_model_ids_json":          item.LegacyModelIDsJSON,
-				"updated_at":                     item.UpdatedAt,
+				"code":                                   item.Code,
+				"name":                                   item.Name,
+				"icon":                                   item.Icon,
+				"description":                            item.Description,
+				"capability":                             item.Capability,
+				"enabled":                                item.Enabled,
+				"sort_order":                             item.SortOrder,
+				"source_channel_model_id":                item.SourceChannelModelID,
+				"price_policy":                           item.PricePolicy,
+				"billing_mode":                           item.BillingMode,
+				"unit_price_microcredits":                item.UnitPriceMicrocredits,
+				"input_price_microcredits":               item.InputPriceMicrocredits,
+				"output_price_microcredits":              item.OutputPriceMicrocredits,
+				"cached_price_microcredits":              item.CachedPriceMicrocredits,
+				"cache_write_price_microcredits":         item.CacheWritePriceMicrocredits,
+				"prompt_optimization_price_microcredits": item.PromptOptimizationPriceMicrocredits,
+				"legacy_model_ids_json":                  item.LegacyModelIDsJSON,
+				"updated_at":                             item.UpdatedAt,
 			})
 			if result.Error != nil {
 				return result.Error

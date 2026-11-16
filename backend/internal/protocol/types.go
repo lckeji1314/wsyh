@@ -76,26 +76,27 @@ type Message struct {
 // GenerationRequest is the platform contract shared by canvas, creation and agent.
 // Provider-specific fields belong in Extra and are never interpreted by the host.
 type GenerationRequest struct {
-	Capability      Capability                `json:"capability,omitempty"`
-	Model           string                    `json:"model"`
-	Prompt          string                    `json:"prompt,omitempty"`
-	Instructions    string                    `json:"instructions,omitempty"`
-	Messages        []Message                 `json:"messages,omitempty"`
-	Inputs          []MediaReference          `json:"inputs,omitempty"`
-	Images          []MediaReference          `json:"images,omitempty"`
-	Videos          []MediaReference          `json:"videos,omitempty"`
-	Audios          []MediaReference          `json:"audios,omitempty"`
-	Duration        int                       `json:"duration,omitempty"`
-	AspectRatio     string                    `json:"aspectRatio,omitempty"`
-	Resolution      string                    `json:"resolution,omitempty"`
-	Quality         string                    `json:"quality,omitempty"`
-	GenerateAudio   bool                      `json:"generateAudio,omitempty"`
-	Watermark       bool                      `json:"watermark,omitempty"`
-	ImageCount      int                       `json:"imageCount,omitempty"`
-	Operation       string                    `json:"operation,omitempty"`
-	Output          OutputOptions             `json:"output,omitempty"`
-	ProviderOptions map[string]map[string]any `json:"providerOptions,omitempty"`
-	ImageParameters map[string]any            `json:"imageParameters,omitempty"`
+	Capability         Capability                `json:"capability,omitempty"`
+	Model              string                    `json:"model"`
+	Prompt             string                    `json:"prompt,omitempty"`
+	Instructions       string                    `json:"instructions,omitempty"`
+	Messages           []Message                 `json:"messages,omitempty"`
+	Inputs             []MediaReference          `json:"inputs,omitempty"`
+	Images             []MediaReference          `json:"images,omitempty"`
+	Videos             []MediaReference          `json:"videos,omitempty"`
+	Audios             []MediaReference          `json:"audios,omitempty"`
+	Duration           int                       `json:"duration,omitempty"`
+	AspectRatio        string                    `json:"aspectRatio,omitempty"`
+	Resolution         string                    `json:"resolution,omitempty"`
+	Quality            string                    `json:"quality,omitempty"`
+	GenerateAudio      bool                      `json:"generateAudio,omitempty"`
+	PromptOptimization *bool                     `json:"promptOptimization,omitempty"`
+	Watermark          bool                      `json:"watermark,omitempty"`
+	ImageCount         int                       `json:"imageCount,omitempty"`
+	Operation          string                    `json:"operation,omitempty"`
+	Output             OutputOptions             `json:"output,omitempty"`
+	ProviderOptions    map[string]map[string]any `json:"providerOptions,omitempty"`
+	ImageParameters    map[string]any            `json:"imageParameters,omitempty"`
 	// InterfaceType 是宿主解析后的协议接口（如 claude-api、chat-completion），
 	// 不是供应商字段。宿主用它对参考素材做协议适配（如 Anthropic 线用 image 块），
 	// 插件模板不应读取它。

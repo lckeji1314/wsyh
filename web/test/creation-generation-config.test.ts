@@ -99,3 +99,41 @@ for (const protocol of ["newapi", "openai-video", "newapi-channel-2", "volcengin
         });
     }
 }
+
+test.each(["minimax-video", "bby-h3"])("提示词优化在 %s 使用管理员默认值并保留显式关闭和重试设置", async (protocol) => {
+    const config = videoConfig({ supported: false, default: false });
+    const model = config.channels[0].modelCosts![0];
+    model.protocol = protocol;
+    model.capabilityConfig!.video!.promptOptimization = { supported: true, default: true };
+    const settings = { ratio: "16:9", seconds: "6", videoQuality: "480" };
+    const defaultRequest = creationVideoConfig(config, config.videoModel, settings);
+    expect(defaultRequest.videoPromptOptimization).toBe("true");
+    expect(modelQuoteRequest(defaultRequest, config.videoModel, "video")?.intent.options?.videoPromptOptimization).toBe(true);
+    const saved = normalizeCreationComposerPreferences({ video: { ...settings, videoPromptOptimization: "false" } }).video;
+    const restored = creationVideoSettings(config, config.videoModel, saved);
+    const explicitRequest = creationVideoConfig(config, config.videoModel, restored);
+    expect(explicitRequest.videoPromptOptimization).toBe("false");
+    expect(modelQuoteRequest(explicitRequest, config.videoModel, "video")?.intent.options?.videoPromptOptimization).toBe(false);
+    for (const retryOf of [undefined, "retry-video"]) {
+        const task = await prepareBackendGenerationTask({ mode: "video", prompt: "海边漫步", config: explicitRequest, retryOf });
+        expect(task.input.config.videoPromptOptimization).toBe("false");
+    }
+    model.capabilityConfig!.video!.promptOptimization.default = false;
+    expect(creationVideoConfig(config, config.videoModel, settings).videoPromptOptimization).toBe("false");
+    model.capabilityConfig!.video!.promptOptimization.supported = false;
+    expect(creationVideoConfig(config, config.videoModel, { ...settings, videoPromptOptimization: "true" }).videoPromptOptimization).toBeUndefined();
+});
+
+test("旧自定义模型缺少提示词优化能力时保持关闭，新插件配置使用各自默认", async () => {
+    const config = videoConfig({ supported: false, default: false });
+    config.channels[0].scope = "custom";
+    const cost = config.channels[0].modelCosts![0];
+    cost.protocol = "minimax-video";
+    delete cost.capabilityConfig!.video!.promptOptimization;
+    const request = creationVideoConfig(config, config.videoModel, { ratio: "16:9", seconds: "6", videoQuality: "480", videoPromptOptimization: "true" });
+    expect(request.videoPromptOptimization).toBeUndefined();
+    const task = await prepareBackendGenerationTask({ mode: "video", prompt: "海边漫步", config: request });
+    expect(task.input.config.videoPromptOptimization).toBeUndefined();
+    expect(defaultModelCapabilityConfig("minimax-video").video!.promptOptimization).toEqual({ supported: true, default: true });
+    expect(defaultModelCapabilityConfig("bby-h3").video!.promptOptimization).toEqual({ supported: true, default: false });
+});

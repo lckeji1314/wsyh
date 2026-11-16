@@ -81,3 +81,61 @@ func TestMiniMaxVideoFailureMessages(t *testing.T) {
 		})
 	}
 }
+
+func TestH3VideoPromptOptimizationWire(t *testing.T) {
+	enabled, disabled := true, false
+	for _, provider := range []struct {
+		id, packageName string
+		defaultEnabled  bool
+	}{
+		{"minimax-video", "minimax-hailuo-video-v2.yingce-plugin", true},
+		{"bby-h3", "bby-h3.yingce-plugin", false},
+	} {
+		t.Run(provider.id, func(t *testing.T) {
+			adapter := officialPackageAdapter(t, provider.packageName, provider.id)
+			for _, tc := range []struct {
+				name  string
+				value *bool
+				want  bool
+			}{
+				{"default", nil, provider.defaultEnabled},
+				{"enabled", &enabled, true},
+				{"disabled", &disabled, false},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					spec, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
+						Model: "MiniMax-H3", Prompt: "a clip", Duration: 5, PromptOptimization: tc.value,
+						ProviderOptions: map[string]map[string]any{provider.id: {
+							"prompt_optimizer": !tc.want, "context_ir_enabled": !tc.want,
+							"extra": map[string]any{"prompt_expansion_mode": "quality"},
+						}},
+					}})
+					if err != nil {
+						t.Fatal(err)
+					}
+					body := manifestTestBody(t, spec)
+					if _, exists := body["prompt_optimizer"]; exists {
+						t.Fatal("legacy prompt_optimizer must not override the public toggle")
+					}
+					if provider.id == "minimax-video" {
+						if got := body["context_ir_enabled"]; got != tc.want {
+							t.Fatalf("context_ir_enabled = %#v, want %v", got, tc.want)
+						}
+						return
+					}
+					extra, ok := body["extra"].(map[string]any)
+					if !ok {
+						t.Fatalf("extra = %#v", body["extra"])
+					}
+					wantMode := "disabled"
+					if tc.want {
+						wantMode = "balanced"
+					}
+					if got := extra["prompt_expansion_mode"]; got != wantMode {
+						t.Fatalf("prompt_expansion_mode = %#v, want %s", got, wantMode)
+					}
+				})
+			}
+		})
+	}
+}

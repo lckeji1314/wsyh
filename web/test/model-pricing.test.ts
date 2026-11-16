@@ -416,3 +416,22 @@ describe("model request pricing", () => {
         expect(modelQuoteRequest(config, config.model, "image", requirements)).toBeUndefined();
     });
 });
+
+test("视频提示词优化在基础秒价之上按任务加收，并随显式开关重新询价", () => {
+    const config = systemConfig({ tiers: [{ selector: {}, billingMode: "per_second", unitPriceMicrocredits: 1_000_000 }] });
+    const cost = config.channels[0].modelCosts![0];
+    cost.protocol = "minimax-video";
+    cost.capabilityConfig = defaultModelCapabilityConfig();
+    cost.capabilityConfig.video!.promptOptimization = { supported: true, default: true };
+    cost.logicalPriceTiers![0].promptOptimizationPriceMicrocredits = 500_000;
+    const options = { channelMode: "remote", modelCosts: [cost], model: cost.model, count: 1, seconds: 5, capability: "video" as const, config };
+    expect(requestCreditCost(options)).toBe(5.5);
+    expect(requestCreditCost({ ...options, seconds: 10 })).toBe(10.5);
+    const disabled = { ...textVideoRequirements, options: { ...textVideoRequirements.options, videoPromptOptimization: false } };
+    expect(requestCreditCost({ ...options, requirements: disabled })).toBe(5);
+    expect(modelQuoteRequest(config, config.model, "video", disabled)?.intent.options?.videoPromptOptimization).toBe(false);
+    expect(modelQuoteRequest(config, config.model, "video")?.intent.options?.videoPromptOptimization).toBe(true);
+    cost.logicalPriceTiers!.push({ ...cost.logicalPriceTiers![0], promptOptimizationPriceMicrocredits: 750_000 });
+    expect(requestCreditCost(options)).toBeNull();
+    expect(requestCreditCost({ ...options, requirements: disabled })).toBe(5);
+});

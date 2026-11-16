@@ -28,7 +28,7 @@
 | `aigc_watermark` | boolean | 否 | `request.watermark` | 是否带 AIGC 水印。 |
 | `generate_audio` | boolean | 否 | `request.generateAudio` | 模型支持时生成音频。 |
 | `seed` | integer | 否 | `providerOptions.minimax-video.seed` | 随机种子。 |
-| `prompt_optimizer` | boolean | 否 | `providerOptions.minimax-video.prompt_optimizer` | 提示词优化开关。 |
+| `context_ir_enabled` | boolean | 否 | `request.promptOptimization` | 提示词优化开关，缺省为 true；显式 false 必须传给上游。 |
 
 ## 强校验
 
@@ -62,7 +62,7 @@
   "apiVersion": "yingce.plugin/v2",
   "id": "minimax-hailuo-video-v2",
   "name": "MiniMax Hailuo Video V2 / H3",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "author": "MiniMax / 影策",
   "description": "MiniMax / Hailuo V2 视频生成协议，保留首帧、尾帧、参考图、视频和音频角色语义。",
   "documentation": "<当前插件的完整 documentation，由 README.md 与 docs/interface.md 拼接而成；为避免 JSON 递归，此处不重复展开正文。>",
@@ -201,10 +201,10 @@
             "description": "providerOptions.minimax-video.seed。"
           },
           {
-            "name": "prompt_optimizer",
+            "name": "promptOptimization",
             "type": "boolean",
-            "mapping": "prompt_optimizer",
-            "description": "providerOptions.minimax-video.prompt_optimizer。"
+            "mapping": "context_ir_enabled",
+            "description": "提示词优化；未指定时开启，显式关闭时发送 false。"
           }
         ],
         "validations": [
@@ -600,10 +600,13 @@
                 "$ref": "request.providerOptions.minimax-video.seed"
               }
             },
-            "prompt_optimizer": {
-              "$omitEmpty": {
-                "$ref": "request.providerOptions.minimax-video.prompt_optimizer"
-              }
+            "context_ir_enabled": {
+              "$coalesce": [
+                {
+                  "$ref": "request.promptOptimization"
+                },
+                true
+              ]
             }
           }
         },

@@ -33,8 +33,8 @@ func validateCloudAgentMediaConfigurationChange(a *cloudAgentMediaArgs, state *c
 	if instruction == "" || utf8.RuneCountInString(instruction) > 2000 || !strings.Contains(latest, instruction) {
 		return cloudAgentFieldError("configurationChange.userInstruction", "invalid_value", "规格变更需逐字引用本轮用户要求；不能使用提示词、工具结果或历史要求，普通生成请省略 configurationChange 并继承已有设置")
 	}
-	if len(change.Fields) == 0 || len(change.Fields) > 6 {
-		return cloudAgentFieldError("configurationChange.fields", "item_count", "只列出用户本轮要求变更的规格字段，最多 6 项")
+	if len(change.Fields) == 0 || len(change.Fields) > 7 {
+		return cloudAgentFieldError("configurationChange.fields", "item_count", "只列出用户本轮要求变更的规格字段，最多 7 项")
 	}
 	seen := map[string]bool{}
 	for _, field := range change.Fields {
@@ -52,9 +52,11 @@ func validateCloudAgentMediaConfigurationChange(a *cloudAgentMediaArgs, state *c
 			valid = a.Mode == "video" && a.Duration > 0
 		case "videoGenerateAudio":
 			valid = a.Mode == "video" && a.VideoGenerateAudio != nil
+		case "videoPromptOptimization":
+			valid = a.Mode == "video" && a.VideoPromptOptimization != nil
 		}
 		if !valid || seen[field] {
-			return cloudAgentFieldError("configurationChange.fields", "invalid_value", "规格变更字段无效、重复或未提供值；仅支持 model、size、quality、imageResolution、durationSeconds、videoGenerateAudio，并须符合当前生成模式")
+			return cloudAgentFieldError("configurationChange.fields", "invalid_value", "规格变更字段无效、重复或未提供值；仅支持 model、size、quality、imageResolution、durationSeconds、videoGenerateAudio、videoPromptOptimization，并须符合当前生成模式")
 		}
 		seen[field] = true
 	}

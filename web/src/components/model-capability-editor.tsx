@@ -151,6 +151,9 @@ export function ModelCapabilityEditor({ value, onChange, protocol, capability = 
                     <ReferenceCard title="通用限制" description="所有视频请求共用的基础约束">
                         <NumberField label="提示词最大字符数" value={profile.references.promptMaxChars} min={1} disabled={disabled} onChange={(value) => updateReferences({ promptMaxChars: value || 1 })} />
                         <BooleanField label="水印" value={profile.watermark} disabled={disabled} onChange={(watermark) => update({ watermark })} />
+                        {protocol === "minimax-video" || protocol === "bby-h3" ? (
+                            <BooleanField label="提示词优化" value={profile.promptOptimization ?? defaultModelCapabilityConfig(protocol).video!.promptOptimization!} disabled={disabled} onChange={(promptOptimization) => update({ promptOptimization })} />
+                        ) : null}
                     </ReferenceCard>
                 </div>
             </div>
@@ -424,6 +427,14 @@ export function ModelCapabilityEditor({ value, onChange, protocol, capability = 
                         <div className="grid gap-3 sm:grid-cols-2">
                             <NumberField label="提示词最大字符数" value={profile.references.promptMaxChars} min={1} disabled={disabled} onChange={(value) => updateReferences({ promptMaxChars: value || 1 })} />
                             <BooleanField label="水印" value={profile.watermark} disabled={disabled} onChange={(watermark) => update({ watermark })} />
+                            {protocol === "minimax-video" || protocol === "bby-h3" ? (
+                                <BooleanField
+                                    label="提示词优化"
+                                    value={profile.promptOptimization ?? defaultModelCapabilityConfig(protocol).video!.promptOptimization!}
+                                    disabled={disabled}
+                                    onChange={(promptOptimization) => update({ promptOptimization })}
+                                />
+                            ) : null}
                         </div>
                     </CapabilityGroup>
                 </>

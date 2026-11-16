@@ -337,6 +337,24 @@ func TestRepriceTierFieldValidation(t *testing.T) {
 	}
 }
 
+func TestRepricePromptOptimizationIsIndependentPrice(t *testing.T) {
+	for _, protocol := range []model.ChannelInterfaceType{model.ChannelInterfaceMiniMaxVideo, model.ChannelInterfaceType("bby-h3")} {
+		tier := model.ChannelModelPriceTier{ID: "t", BillingMode: "per_second", PriceConfigured: true, CostPricing: model.CreditCostPricing{Configured: true}, PromptOptimizationPriceMicrocredits: 500_000}
+		base, fee := int64(1_000_000), int64(500_000)
+		prices := map[string]*int64{"unitPriceMicrocredits": &base, "promptOptimizationPriceMicrocredits": &fee}
+		if err := applyChannelModelTierPrices(&tier, "video", protocol, false, prices); err != nil {
+			t.Fatal(err)
+		}
+		if tier.UnitPriceMicrocredits != base || tier.PromptOptimizationPriceMicrocredits != fee || batchTierRequest(tier).PromptOptimizationPriceMicrocredits != fee {
+			t.Fatalf("independent fee lost: %+v", tier)
+		}
+		delete(prices, "promptOptimizationPriceMicrocredits")
+		if err := applyChannelModelTierPrices(&tier, "video", protocol, false, prices); err == nil {
+			t.Fatal("incomplete repricing accepted")
+		}
+	}
+}
+
 func TestNormalizeChannelModelTierSelectorAcceptsLegacyTypoWithoutCollidingWithPixelTier(t *testing.T) {
 	for _, key := range []string{"resoluton"} {
 		t.Run(key, func(t *testing.T) {

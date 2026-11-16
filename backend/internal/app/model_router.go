@@ -215,6 +215,27 @@ func (s *Service) ResolveLogicalModel(access *userGroupAccess, logicalModelID st
 		return nil, BadAuthRequest("当前模型暂时无法满足这组输入和参数")
 	}
 	selected := weightedRoute(eligible)
+	if normalizeCapability(intent.Capability) == "video" {
+		value, exists := intent.Options["videoPromptOptimization"]
+		if !exists || value == nil || strings.TrimSpace(fmt.Sprint(value)) == "" {
+			// Resolve the optional surcharge before quoting or creating a task. A
+			// product that has not exposed the option must not enable it implicitly.
+			enabled := false
+			if constraint, declared := cached.ProductSpec.Options["videoPromptOptimization"]; declared {
+				profile, profileErr := normalizedChannelModelCapability(&selected.ChannelModel, s.protocolRegistry())
+				if profileErr != nil {
+					return nil, profileErr
+				}
+				if profile != nil && profile.Video != nil {
+					enabled = profile.Video.PromptOptimization.Supported && profile.Video.PromptOptimization.Default
+				}
+				if !matchOptionConstraint("videoPromptOptimization", constraint, enabled) {
+					return nil, BadAuthRequest("提示词优化默认值不在前台模型能力范围内")
+				}
+			}
+			intent.Options["videoPromptOptimization"] = enabled
+		}
+	}
 	var priceTier *model.ChannelModelPriceTier
 	if cached.Model.PricePolicy == "channel" {
 		priceTier = channelModelPriceTierForIntent(selected.ChannelModel, intent, selected.CapabilitySpec)

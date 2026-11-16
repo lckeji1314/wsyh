@@ -4,13 +4,13 @@ import { resolveModelVideoBooleanOptions } from "@/lib/model-selection";
 import { resolveModelRequestConfig, type AiConfig } from "@/stores/use-config-store";
 import type { CreationSettings } from "./creation-types";
 
-type VideoSettings = Pick<CreationSettings, "ratio" | "seconds" | "videoQuality">;
+type VideoSettings = Pick<CreationSettings, "ratio" | "seconds" | "videoQuality" | "videoPromptOptimization">;
 
 // 偏好/旧消息恢复与最终提交共用目标协议，auto 的省略语义不能在恢复时丢失。
 export function creationVideoSettings(config: AiConfig, model: string, settings: Partial<VideoSettings> = {}): VideoSettings {
     const profile = modelCapabilityConfigFor(config, model).video!;
     const normalized = normalizeVideoValue(profile, { ratio: settings.ratio, seconds: settings.seconds, resolution: settings.videoQuality }, resolveModelRequestConfig(config, model).interfaceType);
-    return { ratio: normalized.ratio, seconds: normalized.seconds, videoQuality: normalized.resolution.replace(/p$/i, "") };
+    return { ratio: normalized.ratio, seconds: normalized.seconds, videoQuality: normalized.resolution.replace(/p$/i, ""), videoPromptOptimization: profile.promptOptimization?.supported ? settings.videoPromptOptimization : undefined };
 }
 
 // 报价与提交共用目标模型适配结果，兼容的已有音轨设置继续保留。
@@ -26,6 +26,7 @@ export function creationVideoConfig(config: AiConfig, model: string, settings: V
         ...resolveModelVideoBooleanOptions(config, model, {
             videoGenerateAudio: config.videoGenerateAudio,
             videoWatermark: config.videoWatermark,
+            videoPromptOptimization: settings.videoPromptOptimization,
         }),
     };
 }

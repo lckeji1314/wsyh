@@ -78,6 +78,7 @@ func cloudAgentMediaOptions(a cloudAgentMediaArgs) contract.Options {
 			options.DurationSeconds = &a.Duration
 		}
 		options.GenerateAudio = a.VideoGenerateAudio
+		options.PromptOptimization = a.VideoPromptOptimization
 		options.Watermark = a.VideoWatermark
 		if a.Quality != "" {
 			options.Resolution = &a.Quality

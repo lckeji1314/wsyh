@@ -690,6 +690,9 @@ func (s *Service) newLogicalModelBillingOrder(userID string, task *model.Task, i
 		Status:                           model.BillingStatusReserved,
 	}
 	intent := ModelRequestIntentFromTaskInput(input, task.Type, task.Operation)
+	if err := applyPromptOptimizationCharge(order, logicalModel.PromptOptimizationPriceMicrocredits, intent); err != nil {
+		return nil, err
+	}
 	priceTierID, _ := config["priceTierId"].(string)
 	costTier, err := s.channelModelPriceTierForBilling(*channelModel, priceTierID, capability, intent)
 	if err != nil {
@@ -893,6 +896,9 @@ func (s *Service) newBillingOrderWithPriceTierAt(pricedAt time.Time, userID stri
 	if order.TokenPriceRulesJSON, err = model.EncodeBillingTokenPriceRules(tokenRules); err != nil {
 		return nil, err
 	}
+	if err := applyPromptOptimizationCharge(order, prices.PromptOptimization, intents...); err != nil {
+		return nil, err
+	}
 	snapshotCreditCost(order, tier, requestedQuantity, costEstimate)
 	return order, nil
 }
@@ -932,6 +938,36 @@ func tokenPriceRuleSnapshot(pricing groupPricing, capability string, tier *model
 // tierCreditPrices 是换算为微积分后的价格档单价。
 type tierCreditPrices struct {
 	Unit, Input, Output, Cached, CacheWrite int64
+	PromptOptimization                      int64
+}
+
+// 提示词优化是每个成功任务的一次性费用；单价与时长继续独立保留，结算读取此快照。
+func applyPromptOptimizationCharge(order *model.BillingOrder, price int64, intents ...ModelRequestIntent) error {
+	if order.Capability != "video" || len(intents) == 0 {
+		return nil
+	}
+	enabled := false
+	switch value := intents[0].Options["videoPromptOptimization"].(type) {
+	case bool:
+		enabled = value
+	case string:
+		enabled = strings.TrimSpace(value) == "true"
+	}
+	if !enabled {
+		return nil
+	}
+	fee, err := creditAmount(price, 1, order.MultiplierBasisPoints)
+	if err != nil {
+		return err
+	}
+	if fee < 0 || order.AmountMicrocredits < 0 || fee > math.MaxInt64-order.AmountMicrocredits {
+		return BadAuthRequest("提示词优化费用超出计费范围")
+	}
+	order.PromptOptimizationEnabled = true
+	order.PromptOptimizationFeeMicrocredits = fee
+	order.AmountMicrocredits += fee
+	order.ReservedAmountMicrocredits = order.AmountMicrocredits
+	return nil
 }
 
 // groupTierPrices 把价格档按模型计价货币和用户分组换算成微积分，并合成全局积分策略倍率与分组倍率。
@@ -964,6 +1000,7 @@ func groupTierPricesWithPolicy(policy CreditPolicy, access *userGroupAccess, ite
 		{tier.OutputTokenPriceMicrocredits, &prices.Output},
 		{tier.CachedTokenPriceMicrocredits, &prices.Cached},
 		{tier.CacheWriteTokenPriceMicrocredits, &prices.CacheWrite},
+		{tier.PromptOptimizationPriceMicrocredits, &prices.PromptOptimization},
 	} {
 		converted, convertErr := pricing.convertPrice(pair.source)
 		if convertErr != nil {

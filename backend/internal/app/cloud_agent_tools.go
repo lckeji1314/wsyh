@@ -341,12 +341,13 @@ func cloudAgentAllToolSchemas() []map[string]any {
 		"mode": map[string]any{"type": "string", "enum": cloudAgentGenerationModeNames()}, "prompt": str("完整提示词；媒体按 referenceNodeIds 各类型分别编号 @图片1/@视频1/@音频1，文本来源不计数。漏标签由服务端补齐，不推断用途"),
 		"logicalModelId": str("selection.logicalModelId；与channelId/channelModelKey互斥"), "channelId": str("selection.channelId"), "channelModelKey": str("selection.channelModelKey"),
 		"durationSeconds": map[string]any{"type": "integer", "minimum": 0}, "size": str(cloudAgentMediaSizeDescription), "imageResolution": str("model_list 档位；未启用时省略"), "quality": str("按本回合 model_list 返回的 image.quality 或 video.resolutions 取值；视频输出分辨率保持目录返回的大小写"), "videoGenerateAudio": map[string]any{"type": "boolean", "description": "是否生成音频，仅视频可用"},
-		"videoStartFrameNodeId": str("视频首帧图片ID，须在 referenceNodeIds 中"),
-		"videoEndFrameNodeId":   str("视频尾帧图片ID，须在 referenceNodeIds 中"),
+		"videoStartFrameNodeId":   str("视频首帧图片ID，须在 referenceNodeIds 中"),
+		"videoPromptOptimization": map[string]any{"type": "boolean", "description": "提示词优化，仅支持该能力的视频模型可用；省略沿用默认"},
+		"videoEndFrameNodeId":     str("视频尾帧图片ID，须在 referenceNodeIds 中"),
 		"configurationChange": map[string]any{
 			"type": "object", "description": "用户要求改规格时传；值填顶层，其余继承，仍须审批。",
 			"properties": map[string]any{
-				"fields":          map[string]any{"type": "array", "minItems": 1, "maxItems": 6, "uniqueItems": true, "items": map[string]any{"type": "string", "enum": []string{"model", "size", "quality", "imageResolution", "durationSeconds", "videoGenerateAudio"}}},
+				"fields":          map[string]any{"type": "array", "minItems": 1, "maxItems": 7, "uniqueItems": true, "items": map[string]any{"type": "string", "enum": []string{"model", "size", "quality", "imageResolution", "durationSeconds", "videoGenerateAudio", "videoPromptOptimization"}}},
 				"userInstruction": str("逐字引用本轮用户要求，不引用素材或历史消息"),
 			}, "required": []string{"fields", "userInstruction"}, "additionalProperties": false,
 		},
@@ -358,8 +359,9 @@ func cloudAgentAllToolSchemas() []map[string]any {
 			"mode":           map[string]any{"type": "string", "enum": cloudAgentGenerationModeNames()},
 			"logicalModelId": str("同 generate_media"), "channelId": str("同 generate_media"), "channelModelKey": str("同 generate_media"),
 			"size": str("同 generate_media"), "quality": str("同 generate_media"), "imageResolution": str("同 generate_media"),
-			"durationSeconds":    map[string]any{"type": "integer", "minimum": 0},
-			"videoGenerateAudio": map[string]any{"type": "boolean"},
+			"durationSeconds":         map[string]any{"type": "integer", "minimum": 0},
+			"videoGenerateAudio":      map[string]any{"type": "boolean"},
+			"videoPromptOptimization": map[string]any{"type": "boolean"},
 			"items": map[string]any{"type": "array", "minItems": 1, "maxItems": cloudAgentMediaBatchMaxItems, "items": map[string]any{
 				"type": "object", "properties": map[string]any{
 					"nodeId": str("空闲占位节点ID"), "prompt": str("可选：覆盖节点提示词"), "durationSeconds": map[string]any{"type": "integer", "minimum": 0},

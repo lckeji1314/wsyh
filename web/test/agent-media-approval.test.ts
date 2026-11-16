@@ -66,7 +66,7 @@ describe("video generation approval settings", () => {
 });
 
 describe("approval media settings sent back to the backend", () => {
-    const mediaKeys = ["channelId", "channelModelKey", "durationSeconds", "imageParameters", "imageResolution", "logicalModelId", "quality", "size", "videoArkPrivateAssetUpload", "videoGenerateAudio", "videoWatermark"];
+    const mediaKeys = ["channelId", "channelModelKey", "durationSeconds", "imageParameters", "imageResolution", "logicalModelId", "quality", "size", "videoArkPrivateAssetUpload", "videoGenerateAudio", "videoPromptOptimization", "videoWatermark"];
 
     it("drops prompt and reference nodes that the decision API rejects", () => {
         const approval = agentVideoApproval({
@@ -150,4 +150,15 @@ describe("batch generation approval settings", () => {
         expect(agentImageApproval({ toolName: "generate_media_batch", arguments: { mode: "image", items: [] } })).toBeNull();
         expect(agentVideoApproval({ toolName: "generate_media_batch", arguments: { mode: "audio", items: [{ nodeId: "a" }] } })).toBeNull();
     });
+});
+
+it("preserves explicit disabled prompt optimization in video approval and retry matching", () => {
+    const args = { mode: "video", prompt: "镜头运动", size: "16:9", quality: "768P", videoPromptOptimization: false };
+    const approval = agentVideoApproval({ toolName: "generate_media", arguments: args })!;
+    expect(approval.videoPromptOptimization).toBe(false);
+    const settings = agentMediaSettings(approval);
+    expect(JSON.parse(JSON.stringify(settings)).videoPromptOptimization).toBe(false);
+    expect(agentApprovalMatchesSettings(args, settings)).toBe(true);
+    expect(agentApprovalMatchesSettings(args, { ...settings, videoPromptOptimization: true })).toBe(false);
+    expect(agentApprovalMatchesSettings(args, { ...settings, videoPromptOptimization: undefined })).toBe(false);
 });

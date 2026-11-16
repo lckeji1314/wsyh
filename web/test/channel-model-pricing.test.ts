@@ -30,6 +30,18 @@ test("20% markup uses cost × 1.2 and leaves inputs unchanged", () => {
     expect(result[0]!.priceTiers[0]!.costPricing).toEqual(item.priceTiers[0]!.costPricing);
 });
 
+test("批量基础价加价保留独立的提示词优化费", () => {
+    for (const protocol of ["minimax-video", "bby-h3"]) {
+        for (const promptOptimizationPriceMicrocredits of [0, 512_345]) {
+            const video = { ...item, capability: "video" as const, protocol, priceTiers: [{ ...item.priceTiers[0]!, billingMode: "per_second" as const, promptOptimizationPriceMicrocredits }] };
+            const preview = previewModelRepricing([video], 20);
+            expect(preview[0]!.priceTiers[0]!.promptOptimizationPriceMicrocredits).toBe(promptOptimizationPriceMicrocredits);
+            const prices = modelRepricePayload([video], modelRepriceRows(preview))[0]!.priceTiers[0]!.prices;
+            expect(prices).toEqual({ unitPriceMicrocredits: 1_200_000, promptOptimizationPriceMicrocredits });
+        }
+    }
+});
+
 test("token prices are independent and zero costs remain free", () => {
     const token = { ...item, priceTiers: [{ ...item.priceTiers[0]!, billingMode: "token" as const }] };
     const tier = previewModelRepricing([token], 20)[0]!.priceTiers[0]!;

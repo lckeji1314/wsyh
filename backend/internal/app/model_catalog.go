@@ -90,16 +90,17 @@ type PublicChannelModel struct {
 
 // PublicChannelModelPriceTier 公开的渠道模型价格档（脱敏）
 type PublicChannelModelPriceTier struct {
-	ID                               string            `json:"id"`
-	Selector                         map[string]string `json:"selector,omitempty"`
-	Resolution                       string            `json:"resolution"`
-	VideoSeconds                     int               `json:"videoSeconds"`
-	BillingMode                      string            `json:"billingMode"`
-	UnitPriceMicrocredits            int64             `json:"unitPriceMicrocredits"`
-	InputTokenPriceMicrocredits      int64             `json:"inputTokenPriceMicrocredits"`
-	OutputTokenPriceMicrocredits     int64             `json:"outputTokenPriceMicrocredits"`
-	CachedTokenPriceMicrocredits     int64             `json:"cachedTokenPriceMicrocredits"`
-	CacheWriteTokenPriceMicrocredits int64             `json:"cacheWriteTokenPriceMicrocredits"`
+	PromptOptimizationPriceMicrocredits int64             `json:"promptOptimizationPriceMicrocredits"`
+	ID                                  string            `json:"id"`
+	Selector                            map[string]string `json:"selector,omitempty"`
+	Resolution                          string            `json:"resolution"`
+	VideoSeconds                        int               `json:"videoSeconds"`
+	BillingMode                         string            `json:"billingMode"`
+	UnitPriceMicrocredits               int64             `json:"unitPriceMicrocredits"`
+	InputTokenPriceMicrocredits         int64             `json:"inputTokenPriceMicrocredits"`
+	OutputTokenPriceMicrocredits        int64             `json:"outputTokenPriceMicrocredits"`
+	CachedTokenPriceMicrocredits        int64             `json:"cachedTokenPriceMicrocredits"`
+	CacheWriteTokenPriceMicrocredits    int64             `json:"cacheWriteTokenPriceMicrocredits"`
 	// TokenPriceRules 是启用中的按次或文本 Token 分时规则（东八区），单价已换算为当前分组实扣微积分。
 	TokenPriceRules []model.TokenPriceRule `json:"tokenPriceRules,omitempty"`
 	// 带参考视频的价格只在模型开启参考视频计费时发布，否则为 0。
@@ -230,17 +231,18 @@ func (s *Service) sanitizeChannelModel(cm *model.ChannelModel) (PublicChannelMod
 			}
 		}
 		publicTiers = append(publicTiers, PublicChannelModelPriceTier{
-			ID:                               tier.ID,
-			Selector:                         model.DecodeSKUSelector(tier.SelectorJSON),
-			Resolution:                       tier.Resolution,
-			VideoSeconds:                     tier.VideoSeconds,
-			BillingMode:                      tier.BillingMode,
-			UnitPriceMicrocredits:            tier.UnitPriceMicrocredits,
-			InputTokenPriceMicrocredits:      tier.InputTokenPriceMicrocredits,
-			OutputTokenPriceMicrocredits:     tier.OutputTokenPriceMicrocredits,
-			CachedTokenPriceMicrocredits:     tier.CachedTokenPriceMicrocredits,
-			CacheWriteTokenPriceMicrocredits: tier.CacheWriteTokenPriceMicrocredits,
-			TokenPriceRules:                  publicTokenPriceRules(cm.Capability, tier),
+			ID:                                  tier.ID,
+			Selector:                            model.DecodeSKUSelector(tier.SelectorJSON),
+			Resolution:                          tier.Resolution,
+			VideoSeconds:                        tier.VideoSeconds,
+			BillingMode:                         tier.BillingMode,
+			UnitPriceMicrocredits:               tier.UnitPriceMicrocredits,
+			InputTokenPriceMicrocredits:         tier.InputTokenPriceMicrocredits,
+			OutputTokenPriceMicrocredits:        tier.OutputTokenPriceMicrocredits,
+			CachedTokenPriceMicrocredits:        tier.CachedTokenPriceMicrocredits,
+			CacheWriteTokenPriceMicrocredits:    tier.CacheWriteTokenPriceMicrocredits,
+			PromptOptimizationPriceMicrocredits: tier.PromptOptimizationPriceMicrocredits,
+			TokenPriceRules:                     publicTokenPriceRules(cm.Capability, tier),
 		})
 		if referenceVideoBilling {
 			publicTiers[len(publicTiers)-1].ReferenceVideoUnitPriceMicrocredits = tier.ReferenceVideoUnitPriceMicrocredits
@@ -302,7 +304,8 @@ func (s *Service) applyGroupCatalogPricing(policy CreditPolicy, access *userGrou
 		pricing, prices, err := groupTierPricesWithPolicy(policy, access, cm, &model.ChannelModelPriceTier{
 			UnitPriceMicrocredits: tier.UnitPriceMicrocredits, InputTokenPriceMicrocredits: tier.InputTokenPriceMicrocredits,
 			OutputTokenPriceMicrocredits: tier.OutputTokenPriceMicrocredits, CachedTokenPriceMicrocredits: tier.CachedTokenPriceMicrocredits,
-			CacheWriteTokenPriceMicrocredits: tier.CacheWriteTokenPriceMicrocredits,
+			CacheWriteTokenPriceMicrocredits:    tier.CacheWriteTokenPriceMicrocredits,
+			PromptOptimizationPriceMicrocredits: tier.PromptOptimizationPriceMicrocredits,
 		}, cm.ModelKey)
 		if err != nil {
 			return err
@@ -321,6 +324,7 @@ func (s *Service) applyGroupCatalogPricing(policy CreditPolicy, access *userGrou
 		tier.OutputTokenPriceMicrocredits = effectiveCatalogPrice(prices.Output, pricing.MultiplierBPS)
 		tier.CachedTokenPriceMicrocredits = effectiveCatalogPrice(prices.Cached, pricing.MultiplierBPS)
 		tier.CacheWriteTokenPriceMicrocredits = effectiveCatalogPrice(prices.CacheWrite, pricing.MultiplierBPS)
+		tier.PromptOptimizationPriceMicrocredits = effectiveCatalogPrice(prices.PromptOptimization, pricing.MultiplierBPS)
 		if err := convertCatalogPriceRules(pricing, tier.TokenPriceRules); err != nil {
 			return err
 		}

@@ -164,6 +164,7 @@ func normalizeChannelModelPriceTiersWithIDs(req ChannelModelRequest, capability 
 			ProviderModelKey:                    strings.TrimPrefix(strings.TrimSpace(firstNonEmpty(input.ProviderModelKey, fallbackProviderModelKey)), "models/"),
 			BillingMode:                         billingMode,
 			UnitPriceMicrocredits:               input.UnitPriceMicrocredits,
+			PromptOptimizationPriceMicrocredits: input.PromptOptimizationPriceMicrocredits,
 			InputTokenPriceMicrocredits:         input.InputTokenPriceMicrocredits,
 			OutputTokenPriceMicrocredits:        input.OutputTokenPriceMicrocredits,
 			CachedTokenPriceMicrocredits:        input.CachedTokenPriceMicrocredits,
@@ -401,6 +402,9 @@ func normalizeChannelModelTierSelector(capability string, input ChannelModelPric
 }
 
 func validateChannelModelTierPricing(capability string, protocol model.ChannelInterfaceType, billingMode string, input ChannelModelPriceTierRequest) error {
+	if input.PromptOptimizationPriceMicrocredits < 0 || input.PromptOptimizationPriceMicrocredits > 9_007_199_254_740_991 || (capability != "video" && input.PromptOptimizationPriceMicrocredits != 0) {
+		return BadAuthRequest("提示词优化按次价格必须为有效的非负视频价格")
+	}
 	if err := validateCreditCostPricing(capability, billingMode, input.CostPricing); err != nil {
 		return err
 	}

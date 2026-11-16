@@ -266,7 +266,7 @@ func TestCloudAgentVideoApprovalEditsAreValidatedAndApplied(t *testing.T) {
 	seconds := 8
 	audio := false
 	watermark := false
-	settings := CloudAgentMediaSettings{ChannelID: args.ChannelID, ChannelModelKey: args.ChannelModelKey, Size: args.Size, Quality: args.Quality, DurationSeconds: &seconds, VideoGenerateAudio: &audio, VideoWatermark: &watermark}
+	settings := CloudAgentMediaSettings{ChannelID: args.ChannelID, ChannelModelKey: args.ChannelModelKey, Size: args.Size, Quality: args.Quality, DurationSeconds: &seconds, VideoGenerateAudio: &audio, VideoPromptOptimization: &audio, VideoWatermark: &watermark}
 	if err := s.DecideCloudAgentApproval("user", run.ID, state.Approval.ID, "approve", "", &settings); err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +289,7 @@ func TestCloudAgentVideoApprovalEditsAreValidatedAndApplied(t *testing.T) {
 	if err := json.Unmarshal([]byte(task.InputJSON), &input); err != nil {
 		t.Fatal(err)
 	}
-	if input.Config.VideoSeconds != "8" || input.Config.VideoGenerateAudio != "false" || input.Config.VideoWatermark != "false" {
+	if input.Config.VideoSeconds != "8" || input.Config.VideoGenerateAudio != "false" || input.Config.VideoPromptOptimization != "false" || input.Config.VideoWatermark != "false" {
 		t.Fatalf("approved video options were not applied: %+v", input.Config)
 	}
 	var count int64

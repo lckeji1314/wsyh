@@ -55,6 +55,7 @@ export type AgentMediaSettings = {
     durationSeconds?: number;
     videoGenerateAudio?: boolean;
     videoWatermark?: boolean;
+    videoPromptOptimization?: boolean;
     videoArkPrivateAssetUpload?: boolean;
 };
 export type AgentProfileScope = "user" | "project" | "canvas";

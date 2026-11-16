@@ -352,7 +352,7 @@ func (s *Service) resolveTaskModelSelection(userID string, input map[string]any,
 		if err != nil {
 			return nil, input, err
 		}
-		if normalizeCapability(routed.Intent.Capability) == "image" && routed.Intent.Options != nil {
+		if capability := normalizeCapability(routed.Intent.Capability); (capability == "image" || capability == "video") && routed.Intent.Options != nil {
 			input["capabilityOptions"] = maps.Clone(routed.Intent.Options)
 		}
 		return routed, applyRoutedProviderSelection(input, routed), nil
@@ -786,6 +786,7 @@ func applyChannelCapabilityDefaults(config map[string]any, capability string, pr
 		setDefault("size", profile.Video.DefaultRatio)
 		setDefault("vquality", profile.Video.DefaultResolution)
 		setDefault("videoGenerateAudio", profile.Video.GenerateAudio.Default)
+		setDefault("videoPromptOptimization", profile.Video.PromptOptimization.Supported && profile.Video.PromptOptimization.Default)
 		setDefault("videoWatermark", profile.Video.Watermark.Default)
 	}
 }

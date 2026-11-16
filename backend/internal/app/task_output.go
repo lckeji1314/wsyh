@@ -455,6 +455,9 @@ func publicWorkbenchParameters(kind string, snapshot, input map[string]any) map[
 	if value, ok := workbenchBoolean(firstWorkbenchValue(parameters["generateAudio"], config["videoGenerateAudio"])); ok {
 		result["generateAudio"] = value
 	}
+	if value, ok := workbenchBoolean(firstWorkbenchValue(parameters["promptOptimization"], config["videoPromptOptimization"])); ok {
+		result["promptOptimization"] = value
+	}
 	if value, ok := workbenchBoolean(firstWorkbenchValue(parameters["watermark"], config["videoWatermark"])); ok {
 		result["watermark"] = value
 	}

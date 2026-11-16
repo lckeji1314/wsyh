@@ -26,6 +26,63 @@ func TestCurrentSchemaVersionMatchesMigrationPlan(t *testing.T) {
 	}
 }
 
+func TestPromptOptimizationMigrationPreservesExistingPrices(t *testing.T) {
+	db, err := Open(Config{Driver: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&model.ChannelModelPriceTier{}, &model.LogicalModel{}, &model.BillingOrder{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []any{
+		&model.ChannelModelPriceTier{ID: "tier", ChannelModelID: "channel-model", SelectorKey: "{}", UnitPriceMicrocredits: 123},
+		&model.LogicalModel{ID: "logical", Code: "video", UnitPriceMicrocredits: 456},
+		&model.BillingOrder{ID: "order", IdempotencyKey: "existing", AmountMicrocredits: 789},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, column := range []struct {
+		row  any
+		name string
+	}{
+		{&model.ChannelModelPriceTier{}, "prompt_optimization_price_microcredits"},
+		{&model.LogicalModel{}, "prompt_optimization_price_microcredits"},
+		{&model.BillingOrder{}, "prompt_optimization_enabled"},
+		{&model.BillingOrder{}, "prompt_optimization_fee_microcredits"},
+	} {
+		if err := db.Migrator().DropColumn(column.row, column.name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, item := range schemaMigrations {
+		if item.version == 121 {
+			for range 2 {
+				if err := item.apply(db); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	var tier model.ChannelModelPriceTier
+	var logical model.LogicalModel
+	var order model.BillingOrder
+	for _, row := range []any{&tier, &logical, &order} {
+		if err := db.First(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if tier.UnitPriceMicrocredits != 123 || logical.UnitPriceMicrocredits != 456 || order.AmountMicrocredits != 789 || tier.PromptOptimizationPriceMicrocredits != 0 || logical.PromptOptimizationPriceMicrocredits != 0 || order.PromptOptimizationEnabled || order.PromptOptimizationFeeMicrocredits != 0 {
+		t.Fatalf("existing pricing changed: tier=%+v logical=%+v order=%+v", tier, logical, order)
+	}
+}
+
 func TestCloudAgentNovelScopeMigrationPreservesCanvasHistory(t *testing.T) {
 	db, err := Open(Config{Driver: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"})
 	if err != nil {

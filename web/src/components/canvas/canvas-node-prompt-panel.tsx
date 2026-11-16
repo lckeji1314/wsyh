@@ -198,6 +198,7 @@ export function CanvasNodePromptPanel({
                 vquality: node.metadata?.vquality || globalConfig.vquality,
                 videoGenerateAudio: node.metadata?.generateAudio ?? globalConfig.videoGenerateAudio,
                 videoWatermark: node.metadata?.watermark ?? globalConfig.videoWatermark,
+                videoPromptOptimization: node.metadata?.promptOptimization ?? globalConfig.videoPromptOptimization,
                 audioVoice: node.metadata?.audioVoice ?? globalConfig.audioVoice,
                 audioFormat: node.metadata?.audioFormat || globalConfig.audioFormat,
                 audioSpeed: node.metadata?.audioSpeed || globalConfig.audioSpeed,

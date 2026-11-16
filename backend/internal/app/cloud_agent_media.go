@@ -138,6 +138,7 @@ type cloudAgentMediaArgs struct {
 	ImageParameters            string                              `json:"imageParameters,omitempty"`
 	Quality                    string                              `json:"quality"`
 	VideoGenerateAudio         *bool                               `json:"videoGenerateAudio"`
+	VideoPromptOptimization    *bool                               `json:"videoPromptOptimization,omitempty"`
 	VideoWatermark             *bool                               `json:"videoWatermark"`
 	VideoArkPrivateAssetUpload *bool                               `json:"videoArkPrivateAssetUpload"`
 	VideoStartFrameNodeID      string                              `json:"videoStartFrameNodeId"`
@@ -585,7 +586,7 @@ func validateCloudAgentMediaShape(a cloudAgentMediaArgs, state *cloudAgentRuntim
 		if a.Duration != 0 {
 			return cloudAgentFieldError("durationSeconds", "invalid_value", "只有视频生成允许设置 durationSeconds；图片或音频生成请省略该字段")
 		}
-		if a.VideoGenerateAudio != nil || a.VideoWatermark != nil || a.VideoArkPrivateAssetUpload != nil {
+		if a.VideoGenerateAudio != nil || a.VideoPromptOptimization != nil || a.VideoWatermark != nil || a.VideoArkPrivateAssetUpload != nil {
 			return cloudAgentFieldError("videoGenerateAudio", "invalid_value", "视频参数仅适用于视频生成；图片或音频生成请省略该字段")
 		}
 	}
@@ -906,6 +907,13 @@ func applyCloudAgentResolvedMediaDefaults(req *CreateTaskRequest, plan *cloudAge
 				return BadAuthRequest("模型目录返回的默认音频参数无效，未提交生成任务")
 			}
 			plan.Args.VideoGenerateAudio = &audio
+		}
+		if raw := stringValue(config["videoPromptOptimization"]); raw != "" {
+			optimization, err := strconv.ParseBool(raw)
+			if err != nil {
+				return BadAuthRequest("模型目录返回的提示词优化参数无效，未提交生成任务")
+			}
+			plan.Args.VideoPromptOptimization = &optimization
 		}
 		if raw := stringValue(config["videoWatermark"]); raw != "" {
 			watermark, err := strconv.ParseBool(raw)

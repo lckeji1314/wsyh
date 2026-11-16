@@ -216,6 +216,7 @@ export function systemChannelModelChannels(channels: PublicChannelCatalog[]): Mo
                     videoSeconds: tier.videoSeconds || 0,
                     billingMode: tier.billingMode as "fixed_request" | "per_second" | "token",
                     unitPriceMicrocredits: tier.unitPriceMicrocredits || 0,
+                    promptOptimizationPriceMicrocredits: tier.promptOptimizationPriceMicrocredits || 0,
                     inputTokenPriceMicrocredits: tier.inputTokenPriceMicrocredits || 0,
                     outputTokenPriceMicrocredits: tier.outputTokenPriceMicrocredits || 0,
                     cachedTokenPriceMicrocredits: tier.cachedTokenPriceMicrocredits || 0,
@@ -238,6 +239,7 @@ export function systemChannelModelChannels(channels: PublicChannelCatalog[]): Mo
                     pricePolicy: "channel" as const,
                     billingMode: billingMode as any,
                     unitPriceMicrocredits: unitPrice,
+                    promptOptimizationPriceMicrocredits: firstTier?.promptOptimizationPriceMicrocredits || 0,
                     inputTokenPriceMicrocredits: inputPrice,
                     outputTokenPriceMicrocredits: outputPrice,
                     cachedTokenPriceMicrocredits: cachedPrice,
@@ -303,6 +305,7 @@ export function projectLogicalCapability(spec: CapabilitySpec, defaults: Record<
         projected.video.defaultResolution = String(defaults.vquality ?? projected.video.resolutions[0] ?? "");
         projected.video.generateAudio = booleanOption(spec.options?.videoGenerateAudio, defaults.videoGenerateAudio);
         projected.video.watermark = booleanOption(spec.options?.videoWatermark, defaults.videoWatermark);
+        projected.video.promptOptimization = booleanOption(spec.options?.videoPromptOptimization, defaults.videoPromptOptimization);
     }
     return projected;
 }

@@ -7,6 +7,66 @@ import (
 	"testing"
 )
 
+func TestVideoPromptOptimizationCapability(t *testing.T) {
+	for _, tc := range []struct {
+		protocol                  string
+		supported, defaultEnabled bool
+	}{
+		{"minimax-video", true, true},
+		{"bby-h3", true, false},
+		{"metaso-h3", false, false},
+		{"seedance-videos-compatible", false, false},
+	} {
+		t.Run(tc.protocol, func(t *testing.T) {
+			profile := DefaultModelCapabilityConfigForModel(tc.protocol, "video")
+			if got := profile.Video.PromptOptimization; got.Supported != tc.supported || got.Default != tc.defaultEnabled {
+				t.Fatalf("prompt optimization capability = %#v", got)
+			}
+			spec, err := CapabilitySpecFromModelCapabilityConfig(profile, "video")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := matchOptionConstraint("videoPromptOptimization", spec.Options["videoPromptOptimization"], true); got != tc.supported {
+				t.Fatalf("allows prompt optimization = %v, want %v", got, tc.supported)
+			}
+			config := map[string]any{}
+			applyChannelCapabilityDefaults(config, "video", profile)
+			if got := config["videoPromptOptimization"]; got != fmt.Sprint(tc.defaultEnabled) {
+				t.Fatalf("default prompt optimization = %#v, want %v", got, tc.defaultEnabled)
+			}
+			config["videoPromptOptimization"] = "false"
+			applyChannelCapabilityDefaults(config, "video", profile)
+			if config["videoPromptOptimization"] != "false" {
+				t.Fatal("an explicit disabled choice was overwritten by the default")
+			}
+		})
+	}
+}
+
+func TestValidateVideoPromptOptimization(t *testing.T) {
+	for _, tc := range []struct {
+		name, value          string
+		supported, wantError bool
+	}{
+		{"enabled", "true", true, false},
+		{"disabled", "false", true, false},
+		{"unsupported disabled", "false", false, false},
+		{"unsupported enabled", "true", false, true},
+		{"invalid boolean", "balanced", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			profile := DefaultModelCapabilityConfigForModel("minimax-video", "MiniMax-H3").Video
+			profile.PromptOptimization.Supported = tc.supported
+			err := validateVideoTask(profile, canvasGenerationInput{Mode: "video", Config: providerConfig{
+				VideoSeconds: "5", Size: "16:9", VQuality: "768P", VideoPromptOptimization: tc.value,
+			}})
+			if (err != nil) != tc.wantError {
+				t.Fatalf("validateVideoTask() error = %v, want error %v", err, tc.wantError)
+			}
+		})
+	}
+}
+
 func TestValidateImageTaskRejectsOversizedGrokPromptByUTF8Bytes(t *testing.T) {
 	prompt := strings.Repeat("中", 4001)
 	input := canvasGenerationInput{

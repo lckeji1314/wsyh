@@ -248,7 +248,7 @@ export function imageSettingIssues(profile: ImageCapabilityConfig, input: ImageS
     return issues;
 }
 
-export function videoSettingIssues(profile: VideoCapabilityConfig, input: VideoSettings & { generateAudio?: string; watermark?: string }, protocol?: ModelProtocol): MediaSettingIssue[] {
+export function videoSettingIssues(profile: VideoCapabilityConfig, input: VideoSettings & { generateAudio?: string; watermark?: string; promptOptimization?: string }, protocol?: ModelProtocol): MediaSettingIssue[] {
     const value = preserveVideoSettings(profile, input, protocol);
     const issues: MediaSettingIssue[] = [];
     if (profile.durationSupported !== false && !videoDurationAllowed(profile, Number(value.seconds)))
@@ -266,6 +266,7 @@ export function videoSettingIssues(profile: VideoCapabilityConfig, input: VideoS
     for (const [field, raw] of [
         ["videoGenerateAudio", input.generateAudio],
         ["videoWatermark", input.watermark],
+        ["videoPromptOptimization", input.promptOptimization],
     ])
         if (present(raw) && raw !== "true" && raw !== "false") issues.push(issue(field!, "布尔参数", raw, ["true", "false"]));
     return issues;
@@ -281,7 +282,7 @@ export function mediaSettingIssues(config: AiConfig, capability: string, model =
             : capability === "video" && profile.video
               ? videoSettingIssues(
                     profile.video,
-                    { seconds: config.videoSeconds, ratio: config.size, resolution: config.vquality, generateAudio: config.videoGenerateAudio, watermark: config.videoWatermark },
+                    { seconds: config.videoSeconds, ratio: config.size, resolution: config.vquality, generateAudio: config.videoGenerateAudio, watermark: config.videoWatermark, promptOptimization: config.videoPromptOptimization },
                     resolveModelRequestConfig(config, model).interfaceType,
                 )
               : [];
@@ -308,6 +309,7 @@ export function resolvedMediaConfig(config: AiConfig, capability: string, model 
             vquality: value.resolution,
             videoGenerateAudio: preserveVideoBoolean(profile.video.generateAudio.supported, profile.video.generateAudio.default, config.videoGenerateAudio),
             videoWatermark: preserveVideoBoolean(profile.video.watermark.supported, profile.video.watermark.default, config.videoWatermark),
+            videoPromptOptimization: profile.video.promptOptimization?.supported ? preserveVideoBoolean(true, profile.video.promptOptimization.default, config.videoPromptOptimization) : undefined,
         };
     }
     return config;

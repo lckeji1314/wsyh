@@ -277,6 +277,7 @@ export function workflowVideoCapabilityConfig(fields: readonly WorkflowVideoFiel
     profile.defaultRatio = "";
     profile.duration = { selection: "enum", values: [], default: fallback.duration.default };
     profile.generateAudio = { supported: false, default: false };
+    profile.promptOptimization = { supported: false, default: false };
     profile.watermark = { supported: false, default: false };
     const resolutionField = fields.find((field) => workflowVideoFieldMatches(field, "vquality"));
     const durationField = fields.find((field) => workflowVideoFieldMatches(field, "videoseconds"));

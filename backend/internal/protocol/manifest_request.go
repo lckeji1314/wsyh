@@ -314,6 +314,7 @@ func manifestRequestValues(request GenerationRequest) map[string]any {
 	output.Watermark = output.Watermark || request.Watermark
 	outputValue, _ := requestAsManifestValue(output)
 	providerOptionsValue, _ := requestAsManifestValue(request.ProviderOptions)
+	promptOptimizationValue, _ := requestAsManifestValue(request.PromptOptimization)
 	if providerOptionsValue == nil {
 		providerOptionsValue = map[string]any{}
 	}
@@ -324,28 +325,29 @@ func manifestRequestValues(request GenerationRequest) map[string]any {
 		textMessages, textInput = manifestTextValues(messages, request)
 	}
 	return map[string]any{
-		"textMessages":    textMessages,
-		"textInput":       textInput,
-		"capability":      request.Capability,
-		"model":           request.Model,
-		"prompt":          request.Prompt,
-		"instructions":    request.Instructions,
-		"messages":        messages,
-		"inputs":          manifestMediaValues(inputs),
-		"images":          manifestMediaValues(request.Images),
-		"videos":          manifestMediaValues(request.Videos),
-		"audios":          manifestMediaValues(request.Audios),
-		"imageCount":      request.ImageCount,
-		"duration":        request.Duration,
-		"aspectRatio":     request.AspectRatio,
-		"resolution":      request.Resolution,
-		"quality":         request.Quality,
-		"generateAudio":   request.GenerateAudio,
-		"watermark":       request.Watermark,
-		"operation":       request.Operation,
-		"output":          outputValue,
-		"providerOptions": providerOptionsValue,
-		"extra":           request.Extra,
+		"textMessages":       textMessages,
+		"textInput":          textInput,
+		"capability":         request.Capability,
+		"model":              request.Model,
+		"prompt":             request.Prompt,
+		"instructions":       request.Instructions,
+		"messages":           messages,
+		"inputs":             manifestMediaValues(inputs),
+		"images":             manifestMediaValues(request.Images),
+		"videos":             manifestMediaValues(request.Videos),
+		"audios":             manifestMediaValues(request.Audios),
+		"imageCount":         request.ImageCount,
+		"duration":           request.Duration,
+		"aspectRatio":        request.AspectRatio,
+		"resolution":         request.Resolution,
+		"quality":            request.Quality,
+		"generateAudio":      request.GenerateAudio,
+		"promptOptimization": promptOptimizationValue,
+		"watermark":          request.Watermark,
+		"operation":          request.Operation,
+		"output":             outputValue,
+		"providerOptions":    providerOptionsValue,
+		"extra":              request.Extra,
 	}
 }
 

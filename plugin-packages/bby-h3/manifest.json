@@ -1,0 +1,383 @@
+{
+  "apiVersion": "yingce.plugin/v2",
+  "id": "bby-h3",
+  "name": "BBY H3插件",
+  "version": "1.0.1",
+  "author": "影策",
+  "description": "接入 BYY H3 视频接口，支持文本、混合参考素材与首尾帧生成。",
+  "permissions": [
+    "generation.run",
+    "media.read"
+  ],
+  "configuration": {
+    "fields": [
+      {
+        "name": "apiKey",
+        "type": "secret",
+        "label": "API Key",
+        "required": true
+      }
+    ]
+  },
+  "contributes": {
+    "providers": [
+      {
+        "id": "bby-h3",
+        "label": "BBY H3插件",
+        "capabilities": [
+          "video"
+        ],
+        "scopes": [
+          "admin.system-channel",
+          "user.custom-channel",
+          "canvas",
+          "creation",
+          "agent"
+        ],
+        "baseUrl": "https://byy.jj.link",
+        "requiresPublicMediaUrls": true,
+        "auth": {
+          "type": "bearer",
+          "field": "apiKey"
+        },
+        "parameters": [
+          {
+            "name": "model",
+            "type": "string",
+            "required": true,
+            "mapping": "model",
+            "description": "填写工作区已开通的 H3 模型 ID。"
+          },
+          {
+            "name": "prompt",
+            "type": "string",
+            "required": true,
+            "mapping": "content[type=text].text",
+            "description": "视频提示词，保持素材引用原文。"
+          },
+          {
+            "name": "images",
+            "type": "media[]",
+            "mapping": "content[type=image_url]",
+            "description": "公网 HTTPS 图片；保留首帧与尾帧角色，其余作为参考图。"
+          },
+          {
+            "name": "videos",
+            "type": "media[]",
+            "mapping": "content[type=video_url]",
+            "description": "公网 HTTPS 参考视频。"
+          },
+          {
+            "name": "audios",
+            "type": "media[]",
+            "mapping": "content[type=audio_url]",
+            "description": "公网 HTTPS 参考音频。"
+          },
+          {
+            "name": "duration",
+            "type": "integer",
+            "mapping": "duration",
+            "description": "生成秒数，按所选模型能力配置；未设置时使用上游默认值。"
+          },
+          {
+            "name": "resolution",
+            "type": "string",
+            "mapping": "resolution",
+            "description": "按模型选择 480P、720P、768P、960P 或 1080P。"
+          },
+          {
+            "name": "promptOptimization",
+            "type": "boolean",
+            "mapping": "extra.prompt_expansion_mode",
+            "description": "提示词优化；开启为 balanced，关闭为 disabled，默认关闭。"
+          },
+          {
+            "name": "aspectRatio",
+            "type": "string",
+            "mapping": "ratio",
+            "description": "按所选模型能力配置画幅比例。"
+          }
+        ],
+        "validations": [
+          {
+            "assert": {
+              "$gt": [
+                {
+                  "$len": {
+                    "$trim": {
+                      "$ref": "request.model"
+                    }
+                  }
+                },
+                0
+              ]
+            },
+            "message": "请填写已开通的 H3 模型 ID。"
+          },
+          {
+            "assert": {
+              "$gt": [
+                {
+                  "$len": {
+                    "$trim": {
+                      "$ref": "request.prompt"
+                    }
+                  }
+                },
+                0
+              ]
+            },
+            "message": "H3 视频提示词不能为空。"
+          },
+          {
+            "assert": {
+              "$eq": [
+                {
+                  "$len": {
+                    "$filter": {
+                      "from": {
+                        "$concatArrays": [
+                          {
+                            "$ref": "request.images"
+                          },
+                          {
+                            "$ref": "request.videos"
+                          },
+                          {
+                            "$ref": "request.audios"
+                          }
+                        ]
+                      },
+                      "as": "media",
+                      "where": {
+                        "$ne": [
+                          {
+                            "$first": {
+                              "$split": [
+                                {
+                                  "$ref": "media.value"
+                                },
+                                "://"
+                              ]
+                            }
+                          },
+                          "https"
+                        ]
+                      }
+                    }
+                  }
+                },
+                0
+              ]
+            },
+            "message": "H3 参考素材必须为上游可访问的公网 HTTPS 地址。"
+          }
+        ],
+        "create": {
+          "method": "POST",
+          "path": "/api/h3/v2/video_generation",
+          "contentType": "application/json",
+          "body": {
+            "model": {
+              "$trim": {
+                "$ref": "request.model"
+              }
+            },
+            "content": {
+              "$concatArrays": [
+                [
+                  {
+                    "type": "text",
+                    "text": {
+                      "$ref": "request.prompt"
+                    }
+                  }
+                ],
+                {
+                  "$map": {
+                    "from": {
+                      "$sortByOrder": {
+                        "$ref": "request.images"
+                      }
+                    },
+                    "as": "media",
+                    "in": {
+                      "type": "image_url",
+                      "image_url": {
+                        "url": {
+                          "$ref": "media.value"
+                        }
+                      },
+                      "role": {
+                        "$if": {
+                          "condition": {
+                            "$in": [
+                              {
+                                "$ref": "media.role"
+                              },
+                              [
+                                "first_frame",
+                                "last_frame"
+                              ]
+                            ]
+                          },
+                          "then": {
+                            "$ref": "media.role"
+                          },
+                          "else": "reference_image"
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "$map": {
+                    "from": {
+                      "$sortByOrder": {
+                        "$ref": "request.videos"
+                      }
+                    },
+                    "as": "media",
+                    "in": {
+                      "type": "video_url",
+                      "url": {
+                        "$ref": "media.value"
+                      },
+                      "role": "reference_video"
+                    }
+                  }
+                },
+                {
+                  "$map": {
+                    "from": {
+                      "$sortByOrder": {
+                        "$ref": "request.audios"
+                      }
+                    },
+                    "as": "media",
+                    "in": {
+                      "type": "audio_url",
+                      "audio_url": {
+                        "url": {
+                          "$ref": "media.value"
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "duration": {
+              "$omitEmpty": {
+                "$if": {
+                  "condition": {
+                    "$gt": [
+                      {
+                        "$ref": "request.duration"
+                      },
+                      0
+                    ]
+                  },
+                  "then": {
+                    "$ref": "request.duration"
+                  },
+                  "else": null
+                }
+              }
+            },
+            "resolution": {
+              "$omitEmpty": {
+                "$upper": {
+                  "$trim": {
+                    "$ref": "request.resolution"
+                  }
+                }
+              }
+            },
+            "extra": {
+              "prompt_expansion_mode": {
+                "$if": {
+                  "condition": {
+                    "$ref": "request.promptOptimization"
+                  },
+                  "then": "balanced",
+                  "else": "disabled"
+                }
+              }
+            },
+            "ratio": {
+              "$omitEmpty": {
+                "$trim": {
+                  "$ref": "request.aspectRatio"
+                }
+              }
+            }
+          }
+        },
+        "poll": {
+          "method": "GET",
+          "path": "/api/h3/v2/query/video_generation/{{taskId}}"
+        },
+        "response": {
+          "taskId": {
+            "$coalesce": [
+              {
+                "$ref": "response.task_id"
+              },
+              {
+                "$ref": "response.task.id"
+              },
+              {
+                "$ref": "taskId"
+              }
+            ]
+          },
+          "status": {
+            "$coalesce": [
+              {
+                "$ref": "response.task.status"
+              },
+              "pending"
+            ]
+          },
+          "message": {
+            "$coalesce": [
+              {
+                "$ref": "response.task.error.message"
+              },
+              {
+                "$ref": "response.error.message"
+              }
+            ]
+          },
+          "videos": {
+            "$if": {
+              "condition": {
+                "$eq": [
+                  {
+                    "$ref": "response.task.status"
+                  },
+                  "succeeded"
+                ]
+              },
+              "then": {
+                "$ref": "response.task.content.url"
+              },
+              "else": null
+            }
+          },
+          "errorPaths": [
+            "error.code",
+            "error.type"
+          ],
+          "messagePaths": [
+            "task.error.message",
+            "error.message"
+          ],
+          "resultEphemeral": true
+        }
+      }
+    ]
+  },
+  "documentation": "# BBY H3插件\n\n接入 [BYY 开发者 API](https://byy.jj.link/developers) 的 H3 视频接口，版本 `1.0.1`。\n\n在影策插件管理导入 `bby-h3.yingce-plugin` 并启用，在视频渠道选择「BBY H3插件」。服务地址填写 `https://byy.jj.link`，填入该站工作区的 API Key。不要在服务地址重复添加 `/api/h3`。\n\n模型可填写 `MiniMax-H3`、`h3-video-flex`、`h3-video-prism` 或首尾帧模型 `h3-video-frames`；实际可用模型与参数组合以携带密钥查询 `/api/open/v1/models` 的结果为准。插件没有模型白名单。\n\n支持文生视频和模型允许的图片、视频、音频参考。素材必须先发布为上游可读取的公网 HTTPS 地址。首尾帧使用 `h3-video-frames`，至少提供一帧，可仅首帧、仅尾帧或同时提供；不能混入普通参考图、参考视频或音频。各模型数量、时长和分辨率组合由渠道模型能力与上游校验。\n\n请求包含 `model`、`content`、`duration`、`resolution`、`ratio`，未填写的可选参数省略。「提示词优化」通过 `extra.prompt_expansion_mode` 传递：开启为 `balanced`，关闭为 `disabled`，默认关闭。管理员可设置默认值和每次优化的附加价格，开启且视频任务成功时在基础视频费用之外加收一次。按需使用 `@图片1`、`@视频1`、`@音频1` 引用素材，插件不改写提示词。未提供忽略视频原声开关，音频编号遵循上游实际素材映射。\n\n成功结果交给影策转存，不能把上游临时链接当作永久素材地址。完整字段与响应规则见 [接口说明](docs/interface.md)。\n\n重新打包：\n\n```powershell\nnode plugin-packages/embed-documentation.mjs bby-h3\n& ./plugin-packages/package-selected.ps1 bby-h3\n```\n\n---\n\n# BBY H3 接口说明\n\n来源：https://byy.jj.link/developers\n\n## 鉴权与请求\n\n服务地址 `https://byy.jj.link`，使用 `Authorization: Bearer <API Key>`。\n\n创建：`POST /api/h3/v2/video_generation`，JSON 请求体。\n\n| 字段 | 映射 |\n| --- | --- |\n| `model` | 用户配置的模型 ID，去除首尾空白 |\n| `content` | 提示词 text、图片 image_url、视频 video_url、音频 audio_url |\n| `duration` | 秒数，未填写时省略，由上游决定默认值 |\n| `resolution` | 去除空白并转大写，空值省略 |\n| `ratio` | 画幅比例，空值省略 |\n| `extra.prompt_expansion_mode` | 提示词优化：开启为 balanced，关闭为 disabled，默认关闭 |\n\n图片和音频使用嵌套地址 `image_url.url` / `audio_url.url`；视频使用文档指定的平铺 `url` 和 `role=reference_video`。图片保留显式 `first_frame` / `last_frame`，其他图片使用 `reference_image`。每种媒体按 order 排序，依次合并文本、图片、视频、音频。模型能力限制由渠道配置和上游校验，不把某一模型的规则应用于所有模型。\n\n除提示词优化外，插件不发送回调、metadata、水印、音频开关、已有素材 ID 等扩展字段。不调用独立提示词优化接口；不使用会改变路由策略的 quality 模式。可选参数未填写时使用上游默认行为。\n\n插件拒绝空模型、空提示词和非 HTTPS 参考素材。宿主负责将本地素材发布为公网 URL；真实可达性、媒体格式和大小仍须满足上游要求。\n\n## 查询与结果\n\n创建响应读取 `task_id`。查询使用 `GET /api/h3/v2/query/video_generation/{taskId}`，由宿主编码任务 ID，复用 Bearer 鉴权。\n\n查询读取 `task.status`：`queued` 等待，`running` 运行中，`succeeded` 成功，`failed` 失败，`cancelled` 取消。仅成功时提取 `task.content.url`，错误读取 `task.error.code/message` 或顶层 `error`。查询缺少 ID 时保留现有任务 ID。\n\n结果标记为临时资源，由影策执行转存。查询链接不会延长上游文件保留期限；轮询周期与超时由宿主调度控制。本插件不注册 Webhook、不自行重复创建任务。\n\n## 验证边界\n\n本地协议验证不等于上游实测。交付前检查真实插件包加载、请求字段和媒体映射、查询与响应解析。未提供真实密钥，不执行付费生成。\n\n<!-- YINGCE_MANIFEST_CONTRACT_START -->\n## Manifest 完整接口定义\n\n以下 JSON 与插件包内实际 `manifest.json` 逐字段一致，覆盖插件身份、权限、配置、鉴权、参数、校验、创建、Agent、查询、取消、结果下载、响应和 Agent 响应映射。`documentation` 字段的值就是当前完整文档；为避免文档在自身内部无限递归，JSON 中仅用等义占位文本表示正文。\n\n```json\n{\n  \"apiVersion\": \"yingce.plugin/v2\",\n  \"id\": \"bby-h3\",\n  \"name\": \"BBY H3插件\",\n  \"version\": \"1.0.1\",\n  \"author\": \"影策\",\n  \"description\": \"接入 BYY H3 视频接口，支持文本、混合参考素材与首尾帧生成。\",\n  \"permissions\": [\n    \"generation.run\",\n    \"media.read\"\n  ],\n  \"configuration\": {\n    \"fields\": [\n      {\n        \"name\": \"apiKey\",\n        \"type\": \"secret\",\n        \"label\": \"API Key\",\n        \"required\": true\n      }\n    ]\n  },\n  \"contributes\": {\n    \"providers\": [\n      {\n        \"id\": \"bby-h3\",\n        \"label\": \"BBY H3插件\",\n        \"capabilities\": [\n          \"video\"\n        ],\n        \"scopes\": [\n          \"admin.system-channel\",\n          \"user.custom-channel\",\n          \"canvas\",\n          \"creation\",\n          \"agent\"\n        ],\n        \"baseUrl\": \"https://byy.jj.link\",\n        \"requiresPublicMediaUrls\": true,\n        \"auth\": {\n          \"type\": \"bearer\",\n          \"field\": \"apiKey\"\n        },\n        \"parameters\": [\n          {\n            \"name\": \"model\",\n            \"type\": \"string\",\n            \"required\": true,\n            \"mapping\": \"model\",\n            \"description\": \"填写工作区已开通的 H3 模型 ID。\"\n          },\n          {\n            \"name\": \"prompt\",\n            \"type\": \"string\",\n            \"required\": true,\n            \"mapping\": \"content[type=text].text\",\n            \"description\": \"视频提示词，保持素材引用原文。\"\n          },\n          {\n            \"name\": \"images\",\n            \"type\": \"media[]\",\n            \"mapping\": \"content[type=image_url]\",\n            \"description\": \"公网 HTTPS 图片；保留首帧与尾帧角色，其余作为参考图。\"\n          },\n          {\n            \"name\": \"videos\",\n            \"type\": \"media[]\",\n            \"mapping\": \"content[type=video_url]\",\n            \"description\": \"公网 HTTPS 参考视频。\"\n          },\n          {\n            \"name\": \"audios\",\n            \"type\": \"media[]\",\n            \"mapping\": \"content[type=audio_url]\",\n            \"description\": \"公网 HTTPS 参考音频。\"\n          },\n          {\n            \"name\": \"duration\",\n            \"type\": \"integer\",\n            \"mapping\": \"duration\",\n            \"description\": \"生成秒数，按所选模型能力配置；未设置时使用上游默认值。\"\n          },\n          {\n            \"name\": \"resolution\",\n            \"type\": \"string\",\n            \"mapping\": \"resolution\",\n            \"description\": \"按模型选择 480P、720P、768P、960P 或 1080P。\"\n          },\n          {\n            \"name\": \"promptOptimization\",\n            \"type\": \"boolean\",\n            \"mapping\": \"extra.prompt_expansion_mode\",\n            \"description\": \"提示词优化；开启为 balanced，关闭为 disabled，默认关闭。\"\n          },\n          {\n            \"name\": \"aspectRatio\",\n            \"type\": \"string\",\n            \"mapping\": \"ratio\",\n            \"description\": \"按所选模型能力配置画幅比例。\"\n          }\n        ],\n        \"validations\": [\n          {\n            \"assert\": {\n              \"$gt\": [\n                {\n                  \"$len\": {\n                    \"$trim\": {\n                      \"$ref\": \"request.model\"\n                    }\n                  }\n                },\n                0\n              ]\n            },\n            \"message\": \"请填写已开通的 H3 模型 ID。\"\n          },\n          {\n            \"assert\": {\n              \"$gt\": [\n                {\n                  \"$len\": {\n                    \"$trim\": {\n                      \"$ref\": \"request.prompt\"\n                    }\n                  }\n                },\n                0\n              ]\n            },\n            \"message\": \"H3 视频提示词不能为空。\"\n          },\n          {\n            \"assert\": {\n              \"$eq\": [\n                {\n                  \"$len\": {\n                    \"$filter\": {\n                      \"from\": {\n                        \"$concatArrays\": [\n                          {\n                            \"$ref\": \"request.images\"\n                          },\n                          {\n                            \"$ref\": \"request.videos\"\n                          },\n                          {\n                            \"$ref\": \"request.audios\"\n                          }\n                        ]\n                      },\n                      \"as\": \"media\",\n                      \"where\": {\n                        \"$ne\": [\n                          {\n                            \"$first\": {\n                              \"$split\": [\n                                {\n                                  \"$ref\": \"media.value\"\n                                },\n                                \"://\"\n                              ]\n                            }\n                          },\n                          \"https\"\n                        ]\n                      }\n                    }\n                  }\n                },\n                0\n              ]\n            },\n            \"message\": \"H3 参考素材必须为上游可访问的公网 HTTPS 地址。\"\n          }\n        ],\n        \"create\": {\n          \"method\": \"POST\",\n          \"path\": \"/api/h3/v2/video_generation\",\n          \"contentType\": \"application/json\",\n          \"body\": {\n            \"model\": {\n              \"$trim\": {\n                \"$ref\": \"request.model\"\n              }\n            },\n            \"content\": {\n              \"$concatArrays\": [\n                [\n                  {\n                    \"type\": \"text\",\n                    \"text\": {\n                      \"$ref\": \"request.prompt\"\n                    }\n                  }\n                ],\n                {\n                  \"$map\": {\n                    \"from\": {\n                      \"$sortByOrder\": {\n                        \"$ref\": \"request.images\"\n                      }\n                    },\n                    \"as\": \"media\",\n                    \"in\": {\n                      \"type\": \"image_url\",\n                      \"image_url\": {\n                        \"url\": {\n                          \"$ref\": \"media.value\"\n                        }\n                      },\n                      \"role\": {\n                        \"$if\": {\n                          \"condition\": {\n                            \"$in\": [\n                              {\n                                \"$ref\": \"media.role\"\n                              },\n                              [\n                                \"first_frame\",\n                                \"last_frame\"\n                              ]\n                            ]\n                          },\n                          \"then\": {\n                            \"$ref\": \"media.role\"\n                          },\n                          \"else\": \"reference_image\"\n                        }\n                      }\n                    }\n                  }\n                },\n                {\n                  \"$map\": {\n                    \"from\": {\n                      \"$sortByOrder\": {\n                        \"$ref\": \"request.videos\"\n                      }\n                    },\n                    \"as\": \"media\",\n                    \"in\": {\n                      \"type\": \"video_url\",\n                      \"url\": {\n                        \"$ref\": \"media.value\"\n                      },\n                      \"role\": \"reference_video\"\n                    }\n                  }\n                },\n                {\n                  \"$map\": {\n                    \"from\": {\n                      \"$sortByOrder\": {\n                        \"$ref\": \"request.audios\"\n                      }\n                    },\n                    \"as\": \"media\",\n                    \"in\": {\n                      \"type\": \"audio_url\",\n                      \"audio_url\": {\n                        \"url\": {\n                          \"$ref\": \"media.value\"\n                        }\n                      }\n                    }\n                  }\n                }\n              ]\n            },\n            \"duration\": {\n              \"$omitEmpty\": {\n                \"$if\": {\n                  \"condition\": {\n                    \"$gt\": [\n                      {\n                        \"$ref\": \"request.duration\"\n                      },\n                      0\n                    ]\n                  },\n                  \"then\": {\n                    \"$ref\": \"request.duration\"\n                  },\n                  \"else\": null\n                }\n              }\n            },\n            \"resolution\": {\n              \"$omitEmpty\": {\n                \"$upper\": {\n                  \"$trim\": {\n                    \"$ref\": \"request.resolution\"\n                  }\n                }\n              }\n            },\n            \"extra\": {\n              \"prompt_expansion_mode\": {\n                \"$if\": {\n                  \"condition\": {\n                    \"$ref\": \"request.promptOptimization\"\n                  },\n                  \"then\": \"balanced\",\n                  \"else\": \"disabled\"\n                }\n              }\n            },\n            \"ratio\": {\n              \"$omitEmpty\": {\n                \"$trim\": {\n                  \"$ref\": \"request.aspectRatio\"\n                }\n              }\n            }\n          }\n        },\n        \"poll\": {\n          \"method\": \"GET\",\n          \"path\": \"/api/h3/v2/query/video_generation/{{taskId}}\"\n        },\n        \"response\": {\n          \"taskId\": {\n            \"$coalesce\": [\n              {\n                \"$ref\": \"response.task_id\"\n              },\n              {\n                \"$ref\": \"response.task.id\"\n              },\n              {\n                \"$ref\": \"taskId\"\n              }\n            ]\n          },\n          \"status\": {\n            \"$coalesce\": [\n              {\n                \"$ref\": \"response.task.status\"\n              },\n              \"pending\"\n            ]\n          },\n          \"message\": {\n            \"$coalesce\": [\n              {\n                \"$ref\": \"response.task.error.message\"\n              },\n              {\n                \"$ref\": \"response.error.message\"\n              }\n            ]\n          },\n          \"videos\": {\n            \"$if\": {\n              \"condition\": {\n                \"$eq\": [\n                  {\n                    \"$ref\": \"response.task.status\"\n                  },\n                  \"succeeded\"\n                ]\n              },\n              \"then\": {\n                \"$ref\": \"response.task.content.url\"\n              },\n              \"else\": null\n            }\n          },\n          \"errorPaths\": [\n            \"error.code\",\n            \"error.type\"\n          ],\n          \"messagePaths\": [\n            \"task.error.message\",\n            \"error.message\"\n          ],\n          \"resultEphemeral\": true\n        }\n      }\n    ]\n  },\n  \"documentation\": \"<当前插件的完整 documentation，由 README.md 与 docs/interface.md 拼接而成；为避免 JSON 递归，此处不重复展开正文。>\"\n}\n```\n<!-- YINGCE_MANIFEST_CONTRACT_END -->\n"
+}

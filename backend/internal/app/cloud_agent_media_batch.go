@@ -140,6 +140,7 @@ type cloudAgentMediaBatchArgs struct {
 	ImageResolution            string `json:"imageResolution"`
 	Duration                   int    `json:"durationSeconds"`
 	VideoGenerateAudio         *bool  `json:"videoGenerateAudio"`
+	VideoPromptOptimization    *bool  `json:"videoPromptOptimization,omitempty"`
 	ImageParameters            string `json:"imageParameters,omitempty"`
 	VideoWatermark             *bool  `json:"videoWatermark,omitempty"`
 	VideoArkPrivateAssetUpload *bool  `json:"videoArkPrivateAssetUpload,omitempty"`
@@ -248,6 +249,7 @@ func cloudAgentMediaBatchItemArgs(doc map[string]any, args cloudAgentMediaBatchA
 			a.Duration = item.Duration
 		}
 		a.VideoGenerateAudio = args.VideoGenerateAudio
+		a.VideoPromptOptimization = args.VideoPromptOptimization
 		a.VideoWatermark = args.VideoWatermark
 		a.VideoArkPrivateAssetUpload = args.VideoArkPrivateAssetUpload
 	}
