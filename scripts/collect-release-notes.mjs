@@ -15,6 +15,17 @@ function git(cwd, args) {
     return result.stdout;
 }
 
+function isAncestor(cwd, base, head) {
+    const result = spawnSync("git", ["merge-base", "--is-ancestor", `${base}^{commit}`, `${head}^{commit}`], {
+        cwd,
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 15000,
+        maxBuffer: 4 * 1024 * 1024,
+    });
+    return !result.error && result.status === 0;
+}
+
 export function parseChangeRecord(text, filename) {
     if (Buffer.byteLength(text, "utf8") > 32 * 1024) throw new Error(`更新记录过大：${filename}`);
     const entries = [];
@@ -80,11 +91,12 @@ function compareVersions(left, right) {
     return 0;
 }
 
-export async function findReleaseBase({ repository, version, token, request = fetch }) {
+export async function findReleaseBase({ cwd = ROOT, repository, version, token, head = "HEAD", request = fetch }) {
     if (!/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(repository || "") || !VERSION.test(version || "")) {
         throw new Error("需要有效的仓库和目标版本。");
     }
     if (!token) throw new Error("读取私有 Release 需要 GitHub 凭据。");
+    const headSha = git(cwd, ["rev-parse", "--verify", "--end-of-options", `${head}^{commit}`]).trim();
     const tags = [];
     for (let page = 1; page <= 100; page++) {
         let response;
@@ -103,6 +115,8 @@ export async function findReleaseBase({ repository, version, token, request = fe
         for (const release of releases) {
             if (release.draft || release.prerelease || !VERSION.test(release.tag_name)) continue;
             if (compareVersions(release.tag_name, version) >= 0) throw new Error("目标版本必须高于所有已发布版本。");
+            // A rollback branch may be behind newer releases; use the newest reachable release as its base.
+            if (!isAncestor(cwd, release.tag_name, headSha)) continue;
             tags.push(release.tag_name);
         }
         if (releases.length < 100) return tags.sort((a, b) => compareVersions(b, a))[0] || null;
@@ -125,7 +139,7 @@ async function main() {
     if (options.github && options.base) throw new Error("--github 与 --base 不能同时使用。");
     if (!options.github && !options.base) throw new Error("请指定 --base <上次发布标签> 或 --github --version <目标版本>。");
     const base = options.github
-        ? await findReleaseBase({ repository: process.env.GITHUB_REPOSITORY, version: options.version, token: process.env.GH_TOKEN })
+        ? await findReleaseBase({ cwd: ROOT, repository: process.env.GITHUB_REPOSITORY, version: options.version, token: process.env.GH_TOKEN, head: options.head })
         : options.base;
     const result = collectReleaseNotes({ base, head: options.head });
     if (options.output) {
