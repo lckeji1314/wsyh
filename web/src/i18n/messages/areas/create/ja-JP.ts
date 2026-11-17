@@ -210,7 +210,7 @@ export const jaJP: DeepStringRecord<typeof zhCN> = {
         quickEditPlaceholder: "アイデアの説明を続ける…",
         expandComposer: "作成エリアを全体表示",
         launchpadLabel: "作成を始める",
-        heading: "{{brand}}とアイデアについて話そう",
+        heading: "今日は何を作ろう？",
         subheading: "ひとつの場面、キャラクター、または一言から始めましょう。",
         viewHistory: "履歴を表示",
         hallLoading: "インスピレーションホールを準備中…",

@@ -95,8 +95,9 @@
 .agent-panel-resize-corner::before,
 .agent-panel-resize-corner::after {
     position: absolute;
-    border-top: 2px solid currentColor;
-    border-left: 2px solid currentColor;
+    border: 2px solid transparent;
+    border-top-color: currentColor;
+    border-left-color: currentColor;
     content: "";
     pointer-events: none;
 }
