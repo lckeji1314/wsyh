@@ -15,6 +15,18 @@ function git(cwd, args) {
     return result.stdout;
 }
 
+function isAncestor(cwd, base, head) {
+    const result = spawnSync("git", ["merge-base", "--is-ancestor", `${base}^{commit}`, `${head}^{commit}`], {
+        cwd,
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 15000,
+        maxBuffer: 4 * 1024 * 1024,
+    });
+    if (result.error || ![0, 1].includes(result.status)) throw new Error("Git 操作失败：merge-base");
+    return result.status === 0;
+}
+
 export function parseChangeRecord(text, filename) {
     if (Buffer.byteLength(text, "utf8") > 32 * 1024) throw new Error(`更新记录过大：${filename}`);
     const entries = [];
@@ -36,10 +48,44 @@ export function parseChangeRecord(text, filename) {
     return entries;
 }
 
-export function collectReleaseNotes({ cwd = ROOT, base = null, head = "HEAD" } = {}) {
+function schemaVersion(cwd, ref) {
+    const source = git(cwd, ["show", `${ref}:backend/internal/database/migrations.go`]);
+    const match = source.match(/^\s*const\s+CurrentSchemaVersion\s+int64\s*=\s*(\d+)\s*$/m);
+    if (!match) throw new Error(`无法读取 ${ref} 的数据库结构版本。`);
+    return Number(match[1]);
+}
+
+function changeRecordBlobs(cwd, refs) {
+    const records = new Map();
+    for (const value of refs || []) {
+        const ref = typeof value === "string" ? value : value?.ref;
+        if (!ref) continue;
+        const entries = git(cwd, ["ls-tree", "-r", "-z", ref, "--", ".changes/"])
+            .split("\0")
+            .filter(Boolean);
+        for (const entry of entries) {
+            const [metadata, filename] = entry.split("\t");
+            if (!filename || filename === ".changes/README.md" || !RECORD.test(filename)) continue;
+            const parts = metadata.split(" ");
+            const blob = parts[2];
+            if (!blob) continue;
+            const previous = records.get(filename);
+            if (previous && previous !== blob) throw new Error(`已发布的更新记录内容不一致：${filename}`);
+            records.set(filename, blob);
+        }
+    }
+    return records;
+}
+
+export function collectReleaseNotes({ cwd = ROOT, base = null, head = "HEAD", publishedRefs = [] } = {}) {
     const headSha = git(cwd, ["rev-parse", "--verify", "--end-of-options", `${head}^{commit}`]).trim();
     const baseSha = base ? git(cwd, ["rev-parse", "--verify", "--end-of-options", `${base}^{commit}`]).trim() : null;
     if (baseSha) git(cwd, ["merge-base", "--is-ancestor", baseSha, headSha]);
+    const publishedBlobs = changeRecordBlobs(cwd, publishedRefs);
+    const currentBlobs = changeRecordBlobs(cwd, [headSha]);
+    for (const [filename, blob] of publishedBlobs) {
+        if (currentBlobs.get(filename) !== blob) throw new Error(`已发布的更新记录不能修改或删除：${filename}`);
+    }
     const changes = baseSha
         ? git(cwd, ["diff", "--no-renames", "--name-status", "-z", baseSha, headSha, "--", ".changes/"]).split("\0").filter(Boolean)
         : git(cwd, ["ls-tree", "-r", "--name-only", "-z", headSha, "--", ".changes/"]).split("\0").filter(Boolean).flatMap((file) => ["A", file]);
@@ -49,6 +95,7 @@ export function collectReleaseNotes({ cwd = ROOT, base = null, head = "HEAD" } =
         if (filename === ".changes/README.md") continue;
         if (!RECORD.test(filename)) throw new Error(`更新记录路径无效：${filename}`);
         if (status !== "A") throw new Error(`已发布的更新记录只能保留，请新增更正记录：${filename}`);
+        if (publishedBlobs.has(filename)) continue;
         files.push(filename);
     }
     if (!files.length) throw new Error("没有新增更新记录，停止发布；请先在 .changes/ 中记录本次功能变化。");
@@ -80,12 +127,15 @@ function compareVersions(left, right) {
     return 0;
 }
 
-export async function findReleaseBase({ repository, version, token, request = fetch }) {
+export async function findReleaseBase({ cwd = ROOT, repository, version, token, head = "HEAD", request = fetch }) {
     if (!/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(repository || "") || !VERSION.test(version || "")) {
         throw new Error("需要有效的仓库和目标版本。");
     }
     if (!token) throw new Error("读取私有 Release 需要 GitHub 凭据。");
-    const tags = [];
+    const headSha = git(cwd, ["rev-parse", "--verify", "--end-of-options", `${head}^{commit}`]).trim();
+    const headSchema = schemaVersion(cwd, headSha);
+    const releases = [];
+    let complete = false;
     for (let page = 1; page <= 100; page++) {
         let response;
         try {
@@ -98,16 +148,34 @@ export async function findReleaseBase({ repository, version, token, request = fe
             throw new Error("读取 GitHub Release 失败，请检查网络和凭据。");
         }
         if (!response.ok) throw new Error(`GitHub Release 返回 HTTP ${response.status}`);
-        const releases = await response.json();
-        if (!Array.isArray(releases)) throw new Error("GitHub Release 响应格式无效。");
-        for (const release of releases) {
+        const responseReleases = await response.json();
+        if (!Array.isArray(responseReleases)) throw new Error("GitHub Release 响应格式无效。");
+        for (const release of responseReleases) {
             if (release.draft || release.prerelease || !VERSION.test(release.tag_name)) continue;
             if (compareVersions(release.tag_name, version) >= 0) throw new Error("目标版本必须高于所有已发布版本。");
-            tags.push(release.tag_name);
+            releases.push(release);
         }
-        if (releases.length < 100) return tags.sort((a, b) => compareVersions(b, a))[0] || null;
+        if (responseReleases.length < 100) {
+            complete = true;
+            break;
+        }
     }
-    throw new Error("Release 数量超出查询上限，未生成更新说明。");
+    if (!complete) throw new Error("Release 数量超出查询上限，未生成更新说明。");
+
+    const published = releases.map((release) => ({ ref: release.tag_name, schema: schemaVersion(cwd, release.tag_name) }));
+    const highestPublished = published.reduce((highest, release) => (!highest || release.schema > highest.schema ? release : highest), null);
+    if (highestPublished && headSchema < highestPublished.schema) {
+        throw new Error(`目标提交支持的数据库结构版本 ${headSchema} 低于已发布版本 ${highestPublished.ref} 的 ${highestPublished.schema}。`);
+    }
+
+    const reachable = published
+        .filter((release) => isAncestor(cwd, release.ref, headSha))
+        .sort((left, right) => right.schema - left.schema || compareVersions(right.ref, left.ref));
+    if (published.length && !reachable.length) throw new Error("已发布版本均不是目标提交的祖先，停止发布。");
+    return {
+        base: reachable[0]?.ref || null,
+        publishedRefs: published.map((release) => release.ref),
+    };
 }
 
 async function main() {
@@ -124,10 +192,19 @@ async function main() {
     }
     if (options.github && options.base) throw new Error("--github 与 --base 不能同时使用。");
     if (!options.github && !options.base) throw new Error("请指定 --base <上次发布标签> 或 --github --version <目标版本>。");
-    const base = options.github
-        ? await findReleaseBase({ repository: process.env.GITHUB_REPOSITORY, version: options.version, token: process.env.GH_TOKEN })
-        : options.base;
-    const result = collectReleaseNotes({ base, head: options.head });
+    let base = options.base;
+    let publishedRefs = [];
+    if (options.github) {
+        const release = await findReleaseBase({
+            repository: process.env.GITHUB_REPOSITORY,
+            version: options.version,
+            token: process.env.GH_TOKEN,
+            head: options.head,
+        });
+        base = release.base;
+        publishedRefs = release.publishedRefs;
+    }
+    const result = collectReleaseNotes({ base, head: options.head, publishedRefs });
     if (options.output) {
         const output = path.resolve(options.output);
         mkdirSync(path.dirname(output), { recursive: true });
