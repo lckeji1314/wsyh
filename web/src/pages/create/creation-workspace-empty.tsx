@@ -86,10 +86,9 @@ type CreationEmptySuggestProps = {
     onOpenSkill: (skillId: string) => void;
     onOpenLibrary: () => void;
     onRetry: () => void;
-    onSignIn: () => void;
 };
 
-export function CreationEmptySuggest({ skills, status, signedIn, selectedSkillIds, disabled = false, onUseSkill, onOpenSkill, onOpenLibrary, onRetry, onSignIn }: CreationEmptySuggestProps) {
+export function CreationEmptySuggest({ skills, status, signedIn, selectedSkillIds, disabled = false, onUseSkill, onOpenSkill, onOpenLibrary, onRetry }: CreationEmptySuggestProps) {
     const { t } = useTranslation();
     const availableSkills = useMemo(() => {
         const unique = new Map<string, Skill>();
@@ -123,14 +122,7 @@ export function CreationEmptySuggest({ skills, status, signedIn, selectedSkillId
             <h2 id="creation-skills-title" className="sr-only">
                 {t("create.empty.skills.title")}
             </h2>
-            {!signedIn ? (
-                <div className="creation-skill-state">
-                    <span>{t("create.empty.skills.guest")}</span>
-                    <button type="button" onClick={onSignIn} disabled={disabled}>
-                        {t("create.empty.skills.signIn")}
-                    </button>
-                </div>
-            ) : loading ? (
+            {!signedIn ? null : loading ? (
                 <div className="creation-skill-state" role="status">
                     {t("create.empty.skills.loading")}
                 </div>

@@ -1710,9 +1710,6 @@ export default function CreatePage() {
                                     navigate(`/skills?skillId=${encodeURIComponent(skillId)}`);
                                 }}
                                 onRetry={loadAddedSkills}
-                                onSignIn={() => {
-                                    requireCreationLogin();
-                                }}
                             />
                             <Suspense
                                 fallback={
