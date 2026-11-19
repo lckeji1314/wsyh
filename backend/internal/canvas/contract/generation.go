@@ -44,6 +44,7 @@ type Options struct {
 	PromptOptimization    *bool   `json:"promptOptimization,omitempty" node:"promptOptimization" task:"videoPromptOptimization" modes:"video"`
 	Watermark             *bool   `json:"watermark,omitempty" node:"watermark" task:"videoWatermark" modes:"video"`
 	AudioVoice            *string `json:"audioVoice,omitempty" node:"audioVoice" task:"audioVoice" modes:"audio"`
+	AudioMode             *string `json:"audioMode,omitempty" node:"audioMode" task:"audioMode" modes:"audio"`
 	AudioFormat           *string `json:"audioFormat,omitempty" node:"audioFormat" task:"audioFormat" modes:"audio"`
 	AudioSpeed            *string `json:"audioSpeed,omitempty" node:"audioSpeed" task:"audioSpeed" modes:"audio"`
 	AudioLanguage         *string `json:"audioLanguage,omitempty" node:"audioLanguage" task:"audioLanguage" modes:"audio"`

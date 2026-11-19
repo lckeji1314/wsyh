@@ -215,7 +215,7 @@ func (s DramaSettings) normalized() DramaSettings {
 	switch s.ReviewMode {
 	case DramaReviewSample, DramaReviewEvery, DramaReviewAuto:
 	default:
-		s.ReviewMode = DramaReviewSample
+		s.ReviewMode = DramaReviewEvery
 	}
 	if s.MediaMode != DramaMediaManual {
 		// 早于该设置创建的作品一直是全自动，保持原行为；新建作品由 CreateDrama 默认 manual。
@@ -379,6 +379,13 @@ type AdoptDramaSegmentVideoRequest struct {
 	ExpectedRevision *int64 `json:"expectedRevision"`
 }
 
+// RestoreDramaSegmentTakeRequest 把本段已有的视频版本设为当前播放版本；不新建版本记录，也不级联后续段。
+type RestoreDramaSegmentTakeRequest struct {
+	TakeID string `json:"takeId"`
+	// ExpectedRevision 是客户端看到的剧情段版本；版本已变时拒绝，避免覆盖刚发生的修改。
+	ExpectedRevision *int64 `json:"expectedRevision"`
+}
+
 // DramaCanvasAssetsRequest 为投送到画布的短剧媒体登记素材记录：画布媒体节点必须由当前用户的素材引用资源。
 type DramaCanvasAssetsRequest struct {
 	Resources []DramaCanvasAssetInput `json:"resources"`
@@ -403,6 +410,8 @@ type DramaTakeView struct {
 	Source     string `json:"source"`
 	Current    bool   `json:"current"`
 	CreatedAt  string `json:"createdAt"`
+	// Model 是产出该版本的任务模型标识（若能关联到任务）；仅用于展示。
+	Model string `json:"model,omitempty"`
 }
 
 // DramaDialogueCheck 是原文台词与镜头台词的逐句核对结果；Missing 是被删掉或改写的原文台词（最多展示 30 句）。
@@ -557,7 +566,10 @@ type DramaSummary struct {
 	Episodes   []DramaEpisodeRow   `json:"episodes"`
 	JobCounts  map[string]int64    `json:"jobCounts"`
 	Inbox      []DramaInboxItem    `json:"inbox"`
-	CastCount  int                 `json:"castCount"`
+	// InboxCount 是待处理条目的真实总数（含未列入列表的失败剧情段）；InboxFailureCount 是其中的失败项总数。
+	InboxCount        int `json:"inboxCount"`
+	InboxFailureCount int `json:"inboxFailureCount"`
+	CastCount         int `json:"castCount"`
 }
 
 type DramaChapterRef struct {
@@ -596,7 +608,7 @@ type DramaSegmentView struct {
 	VideoPrompt string `json:"videoPrompt"`
 	Generated   string `json:"generated"`
 	Custom      bool   `json:"custom"`
-	// PromptStatus：none 无记录、queued 待撰写、running 撰写中、ready 完成、stale 镜头已改动、failed 失败。
+	// PromptStatus：none 无记录、queued 待撰写、running 撰写中、ready 完成、stale 过期、failed 失败、conflict 待核对、review AI 新稿待采用。
 	PromptStatus string `json:"promptStatus"`
 	PromptError  string `json:"promptError,omitempty"`
 	// VideoStatus：空串待生成、running、ready、stale（提示词或上一段已变）、failed。
@@ -639,7 +651,7 @@ type DramaSegmentRequest struct {
 	FirstFrameResourceID string                  `json:"firstFrameResourceId,omitempty"`
 	FirstFramePending    bool                    `json:"firstFramePending"`
 	References           []DramaSegmentReference `json:"references"`
-	// ReferenceCapacity 是本段最多随请求发送的参考图张数（已扣除首帧，并受每段上限约束）；ModelMaxImages 是视频模型声明的图片上限。
+	// ReferenceCapacity 扣除首帧并受每段上限约束，ModelMaxImages 是所选模型、工作流和生成方式共同允许的图片上限。
 	ReferenceCapacity int `json:"referenceCapacity"`
 	ModelMaxImages    int `json:"modelMaxImages"`
 	// ReferenceLimited 表示有参考图因“每段最多参考图”设置而未发送（而不是模型上限）。
