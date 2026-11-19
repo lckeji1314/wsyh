@@ -131,6 +131,7 @@ import { useAgentReasoningPreference } from "./use-agent-reasoning-preference";
 import "./canvas-cloud-agent.css";
 import { appendAgentError, appendUniqueMessage, applyAgentEvent, positiveNumber, type ApprovalState } from "./canvas-cloud-agent-events";
 import { AgentContextRing, AgentConversation, AgentHeader, AgentHistory, AgentLauncher, ComposerControls } from "./canvas-cloud-agent-panel-parts";
+import { ModelPicker } from "@/components/model-picker";
 import { useGlobalAgentStore, type AgentInsertedNode, type AgentPrefillRequest } from "@/stores/use-global-agent-store";
 
 type AgentPanelView = "chat" | "history" | "settings";
@@ -2722,7 +2723,27 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                                         references={conversationReferences}
                                         slashSkills={installedSkills}
                                         includeAssetLibrary={false}
-                                        submitAccessory={<AgentContextRing view={presentAgentContextUsage(contextUsage)} theme={theme} />}
+                                        submitAccessory={
+                                            <>
+                                                <ModelPicker
+                                                    config={config}
+                                                    value={selectedModel}
+                                                    capability="text"
+                                                    onChange={setModel}
+                                                    variant="creation"
+                                                    fullWidth
+                                                    adaptiveTrigger
+                                                    // 不要加 !w-full / !max-w-full：它们编译成 max-width:100%!important，
+                                                    // 会盖掉图标档对 pill 的收口（图标被裁），也让宽度不可控。
+                                                    className="agent-composer-model-trigger !h-8 !min-w-0 !border-0 !shadow-none"
+                                                    popoverClassName="agent-model-picker-popover"
+                                                    showSelectedPrice={false}
+                                                    showOptionPrices
+                                                    placeholder="选择文本模型"
+                                                />
+                                                <AgentContextRing view={presentAgentContextUsage(contextUsage)} theme={theme} />
+                                            </>
+                                        }
                                         left={
                                             <ComposerControls
                                                 config={config}
