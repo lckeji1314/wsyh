@@ -8,12 +8,17 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
+	"yingce/backend/internal/protocol"
+	"yingce/backend/internal/repository"
 )
 
 func TestModelReleaseSurvivesUpgradeAndRestart(t *testing.T) {
@@ -187,5 +192,254 @@ func TestModelReleaseSurvivesUpgradeAndRestart(t *testing.T) {
 	}
 	if _, err := newPluginRuntime(svc.dataDir); err == nil || !strings.Contains(err.Error(), "摘要校验失败") {
 		t.Fatalf("corrupt archive: %v", err)
+	}
+}
+
+func newLegacyModelProtocolBindingFixture(t *testing.T) (*gorm.DB, *repository.Repository, string, string) {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "binding.db")+"?_busy_timeout=5000&_journal_mode=WAL"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(4)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&model.SystemSetting{}, &model.ChannelModel{}); err != nil {
+		t.Fatal(err)
+	}
+	dataDir := t.TempDir()
+	packageDir := filepath.Join(dataDir, "plugin-packages")
+	if err := os.MkdirAll(packageDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data := testPluginPackage(t, []byte(`{"apiVersion":"yingce.plugin/v2","id":"legacy-package","version":"1.0.0","name":"Legacy","author":"Test","documentation":"# Original","contributes":{"providers":[{"id":"legacy-video","label":"Original video","capabilities":["video"],"scopes":["admin.system-channel","canvas"],"create":{"method":"POST","path":"/old/jobs","body":{"model":{"$ref":"request.model"}}},"response":{"taskIdPaths":["id"],"statusPaths":["status"]}}]}}`))
+	digest := pluginHash(data)
+	if err := os.WriteFile(filepath.Join(packageDir, digest+".yingce-plugin"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := protocol.InspectPluginPackage(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	center := &pluginRuntime{registryPath: filepath.Join(dataDir, "plugin_registry.json")}
+	if err := center.writeRegistry([]pluginRegistryRecord{{ID: pkg.Manifest.Metadata.ID, Raw: pkg.ManifestRaw, Source: PluginOriginOfficial, PackagePath: digest + ".yingce-plugin", PackageSHA256: digest}}); err != nil {
+		t.Fatal(err)
+	}
+	return db, repository.New(db), dataDir, digest
+}
+
+func TestLegacyModelProtocolBindingPreservesExistingConfiguration(t *testing.T) {
+	db, repo, dataDir, digest := newLegacyModelProtocolBindingFixture(t)
+	items := []model.ChannelModel{
+		{ID: "null", ChannelID: "channel", ModelKey: "original", ProviderModelKey: "upstream", Protocol: "legacy-video", Capability: "video", Enabled: true, PriceConfigured: true, UnitPriceMicrocredits: 123, PriceVersion: 7, CapabilityVersion: 9, CapabilityConfigJSON: `{"video":{"custom":"keep"}}`},
+		{ID: "empty", ChannelID: "channel", ModelKey: "disabled", Protocol: "legacy-video", Enabled: false},
+		{ID: "pinned", ChannelID: "channel", ModelKey: "pinned", Protocol: "legacy-video", ProtocolRelease: strings.Repeat("a", 64)},
+		{ID: "unconfigured", ChannelID: "channel", ModelKey: "unconfigured"},
+	}
+	if err := db.Create(&items).Error; err != nil {
+		t.Fatal(err)
+	}
+	// PostgreSQL AddColumn leaves existing protocol_release cells as SQL NULL.
+	if err := db.Model(&model.ChannelModel{}).Where("id = ?", "null").UpdateColumn("protocol_release", nil).Error; err != nil {
+		t.Fatal(err)
+	}
+	var before []model.ChannelModel
+	if err := db.Order("id").Find(&before).Error; err != nil {
+		t.Fatal(err)
+	}
+	registryPath := filepath.Join(dataDir, "plugin_registry.json")
+	registryBefore, err := os.ReadFile(registryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := BindLegacyChannelModelProtocolReleases(repo, dataDir); err != nil {
+		t.Fatal(err)
+	}
+	var after []model.ChannelModel
+	if err := db.Order("id").Find(&after).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := range before {
+		if before[i].ID == "null" || before[i].ID == "empty" {
+			before[i].ProtocolRelease = digest
+		}
+	}
+	if !reflect.DeepEqual(before, after) {
+		t.Fatal("migration changed configuration beyond the two missing release bindings")
+	}
+	registryAfter, err := os.ReadFile(registryPath)
+	if err != nil || string(registryAfter) != string(registryBefore) {
+		t.Fatalf("migration changed the source registry: %v", err)
+	}
+	archive, err := os.ReadFile(filepath.Join(dataDir, "plugin-packages", digest+".yingce-plugin"))
+	if err != nil || pluginHash(archive) != digest {
+		t.Fatalf("migration changed the original archive: %v", err)
+	}
+}
+
+func TestLegacyModelProtocolBindingRejectsUnverifiableSourceAndRetries(t *testing.T) {
+	for _, scenario := range []string{"missing_archive", "corrupt_archive", "wrong_version", "wrong_provider", "ambiguous_provider"} {
+		t.Run(scenario, func(t *testing.T) {
+			db, repo, dataDir, digest := newLegacyModelProtocolBindingFixture(t)
+			row := model.ChannelModel{ID: "legacy", ChannelID: "channel", ModelKey: "legacy", Protocol: "legacy-video"}
+			if err := db.Create(&row).Error; err != nil {
+				t.Fatal(err)
+			}
+			center := &pluginRuntime{registryPath: filepath.Join(dataDir, "plugin_registry.json")}
+			records, err := center.readRegistry()
+			if err != nil {
+				t.Fatal(err)
+			}
+			originalRaw := append([]byte(nil), records[0].Raw...)
+			archivePath := filepath.Join(dataDir, "plugin-packages", digest+".yingce-plugin")
+			originalArchive, err := os.ReadFile(archivePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch scenario {
+			case "missing_archive":
+				err = os.Remove(archivePath)
+			case "corrupt_archive":
+				err = os.WriteFile(archivePath, []byte("corrupt"), 0o600)
+			case "wrong_version", "wrong_provider":
+				var changed protocol.Manifest
+				if err := json.Unmarshal(originalRaw, &changed); err != nil {
+					t.Fatal(err)
+				}
+				if scenario == "wrong_version" {
+					changed.Metadata.Version = "9.0.0"
+				} else {
+					changed.Contributes.Providers[0].ID = "other-video"
+					if err := db.Model(&row).UpdateColumn("protocol", "other-video").Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+				records[0].Raw, err = json.Marshal(changed)
+				if err == nil {
+					err = center.writeRegistry(records)
+				}
+			case "ambiguous_provider":
+				err = center.writeRegistry(append(records, records[0]))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantError := map[string]string{
+				"missing_archive": "读取请求插件", "corrupt_archive": "摘要校验失败", "wrong_version": "与原包清单不符",
+				"wrong_provider": "registry 协议与原包不一致", "ambiguous_provider": "对应多个当前插件包",
+			}[scenario]
+			if err := BindLegacyChannelModelProtocolReleases(repo, dataDir); err == nil || !strings.Contains(err.Error(), wantError) {
+				t.Fatalf("unverifiable original package: want %q, got %v", wantError, err)
+			}
+			var markers int64
+			if err := db.Model(&model.SystemSetting{}).Count(&markers).Error; err != nil || markers != 0 {
+				t.Fatalf("failed migration left a completion record: %d %v", markers, err)
+			}
+			var stored model.ChannelModel
+			if err := db.First(&stored, "id = ?", row.ID).Error; err != nil || stored.ProtocolRelease != "" {
+				t.Fatalf("failed migration changed the model: %v", err)
+			}
+			records[0].Raw = originalRaw
+			if err := center.writeRegistry(records[:1]); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(archivePath, originalArchive, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Model(&row).UpdateColumn("protocol", "legacy-video").Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := BindLegacyChannelModelProtocolReleases(repo, dataDir); err != nil {
+				t.Fatalf("repairing the original source did not allow retry: %v", err)
+			}
+		})
+	}
+}
+
+func TestLegacyModelProtocolBindingRollsBackAllRows(t *testing.T) {
+	db, repo, dataDir, digest := newLegacyModelProtocolBindingFixture(t)
+	items := []model.ChannelModel{{ID: "a", ChannelID: "channel", ModelKey: "a", Protocol: "legacy-video"}, {ID: "b", ChannelID: "channel", ModelKey: "b", Protocol: "legacy-video"}}
+	if err := db.Create(&items).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`CREATE TRIGGER reject_second_binding BEFORE UPDATE OF protocol_release ON channel_models WHEN NEW.id = 'b' BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := BindLegacyChannelModelProtocolReleases(repo, dataDir); err == nil {
+		t.Fatal("database write failure was swallowed")
+	}
+	var bound, markers int64
+	if err := db.Model(&model.ChannelModel{}).Where("protocol_release <> ''").Count(&bound).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.SystemSetting{}).Count(&markers).Error; err != nil || bound != 0 || markers != 0 {
+		t.Fatalf("migration was only partially rolled back: bound=%d markers=%d err=%v", bound, markers, err)
+	}
+	if err := db.Exec("DROP TRIGGER reject_second_binding").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := BindLegacyChannelModelProtocolReleases(repo, dataDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.ChannelModel{}).Where("protocol_release = ?", digest).Count(&bound).Error; err != nil || bound != 2 {
+		t.Fatalf("retry did not bind both original models: %d %v", bound, err)
+	}
+}
+
+func TestLegacyModelProtocolBindingCompletesEmptyAndRunsOnce(t *testing.T) {
+	db, repo, dataDir, _ := newLegacyModelProtocolBindingFixture(t)
+	if err := os.WriteFile(filepath.Join(dataDir, "plugin_registry.json"), []byte("unreadable registry"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := BindLegacyChannelModelProtocolReleases(repo, dataDir); err != nil {
+		t.Fatalf("empty first installation read the registry: %v", err)
+	}
+	item := model.ChannelModel{ID: "new", ChannelID: "channel", ModelKey: "new", Protocol: "legacy-video"}
+	if err := db.Create(&item).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := BindLegacyChannelModelProtocolReleases(repo, dataDir); err != nil {
+		t.Fatalf("completed migration read the registry again: %v", err)
+	}
+	if err := db.First(&item, "id = ?", item.ID).Error; err != nil || item.ProtocolRelease != "" {
+		t.Fatalf("restart silently bound a newly created model: %v", err)
+	}
+	if err := db.Model(&model.SystemSetting{}).Where("key = ?", "legacy_channel_model_protocol_binding_v1").UpdateColumn("value_json", `{"version":1,"complete":false}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := BindLegacyChannelModelProtocolReleases(repo, dataDir); err == nil || !strings.Contains(err.Error(), "绑定记录无效") {
+		t.Fatalf("invalid receipt was treated as permission to choose a new package: %v", err)
+	}
+}
+
+func TestLegacyModelProtocolBindingConcurrentClaim(t *testing.T) {
+	db, repo, dataDir, digest := newLegacyModelProtocolBindingFixture(t)
+	item := model.ChannelModel{ID: "legacy", ChannelID: "channel", ModelKey: "legacy", Protocol: "legacy-video"}
+	if err := db.Create(&item).Error; err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			<-start
+			results <- BindLegacyChannelModelProtocolReleases(repo, dataDir)
+		}()
+	}
+	close(start)
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.First(&item, "id = ?", item.ID).Error; err != nil || item.ProtocolRelease != digest {
+		t.Fatalf("concurrent startup lost the original binding: %v", err)
+	}
+	var receipt model.SystemSetting
+	if err := db.First(&receipt, "key = ?", "legacy_channel_model_protocol_binding_v1").Error; err != nil || !strings.Contains(receipt.ValueJSON, `"bound":1`) {
+		t.Fatalf("concurrent startup replaced the successful receipt: %s %v", receipt.ValueJSON, err)
 	}
 }

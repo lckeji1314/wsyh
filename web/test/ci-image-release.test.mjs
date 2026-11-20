@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { findReleaseBase } from "../../scripts/collect-release-notes.mjs";
+import { collectReleaseNotes, findReleaseBase } from "../../scripts/collect-release-notes.mjs";
 
 const scripts = fileURLToPath(new URL("../../.github/scripts/", import.meta.url));
 const temporaryDirectories = [];
@@ -142,6 +142,42 @@ function releaseSchemaFixture() {
         },
     };
 }
+
+describe("request package release versions", () => {
+    for (const requestPackage of [true, false]) {
+        test(requestPackage ? "blocks changed request archives until their version changes" : "allows rebuilt payment archives without a request provider", () => {
+            const root = mkdtempSync(path.join(os.tmpdir(), "canvas-release-plugin-"));
+            temporaryDirectories.push(root);
+            const runGit = (...args) => {
+                const result = spawnSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: root, encoding: "utf8", windowsHide: true, timeout: 15000 });
+                if (result.status !== 0) throw new Error(result.stderr || String(result.error));
+            };
+            runGit("init", "--quiet");
+            mkdirSync(path.join(root, "plugin-packages", "sample"), { recursive: true });
+            mkdirSync(path.join(root, ".changes"));
+            const manifestPath = path.join(root, "plugin-packages", "sample", "manifest.json");
+            const manifest = { id: "sample", version: "1.0.0", contributes: requestPackage ? { providers: [{ id: "sample-video" }] } : { paymentProviders: [{ id: "sample-payment" }] } };
+            writeFileSync(manifestPath, JSON.stringify(manifest));
+            const archivePath = path.join(root, "plugin-packages", "sample.yingce-plugin");
+            writeFileSync(archivePath, "published archive bytes");
+            runGit("add", ".");
+            runGit("commit", "--quiet", "-m", "published");
+            runGit("tag", "published");
+            writeFileSync(archivePath, "changed archive bytes");
+            writeFileSync(path.join(root, ".changes", "plugin-update.md"), "## 修复\n\n- 修复请求插件升级。\n");
+            runGit("add", ".");
+            runGit("commit", "--quiet", "-m", "changed package");
+            const collect = () => collectReleaseNotes({ cwd: root, base: "published" });
+            if (requestPackage) expect(collect).toThrow("内容已改变但版本号未递增");
+            else expect(collect().files).toHaveLength(1);
+            manifest.version = "1.0.1";
+            writeFileSync(manifestPath, JSON.stringify(manifest));
+            runGit("add", ".");
+            runGit("commit", "--quiet", "-m", "version changed");
+            expect(collect().files).toHaveLength(1);
+        });
+    }
+});
 
 function legacyReleaseSchema(version, local = true) {
     const migrations = [];

@@ -8,6 +8,7 @@ package repository
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,72 @@ func (r *Repository) ChannelModels(channelID string, includeDisabled bool) ([]mo
 		pointers[index] = &items[index]
 	}
 	return items, r.attachChannelModelPriceTiers(pointers)
+}
+
+// Claiming the receipt before reading avoids concurrent startup migrations and
+// lets SQLite acquire its write lock before taking a read snapshot.
+func (r *Repository) BindLegacyChannelModelProtocolReleases(resolve func([]string) (map[string]string, error)) error {
+	const receiptKey = "legacy_channel_model_protocol_binding_v1"
+	type receipt struct {
+		Version  int  `json:"version"`
+		Complete bool `json:"complete"`
+		Bound    int  `json:"bound"`
+	}
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		claim := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "key"}}, DoNothing: true}).Create(&model.SystemSetting{Key: receiptKey, ValueJSON: `{"version":1,"complete":false}`})
+		if claim.Error != nil {
+			return claim.Error
+		}
+		if claim.RowsAffected == 0 {
+			var stored model.SystemSetting
+			if err := tx.First(&stored, "key = ?", receiptKey).Error; err != nil {
+				return err
+			}
+			var previous receipt
+			if err := json.Unmarshal([]byte(stored.ValueJSON), &previous); err != nil || previous.Version != 1 || !previous.Complete || previous.Bound < 0 {
+				return fmt.Errorf("模型协议发行版绑定记录无效；请核查一次性迁移记录，不可重新选择当前插件包")
+			}
+			return nil
+		}
+		var items []model.ChannelModel
+		if err := tx.Select("id", "protocol").Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("TRIM(protocol) <> '' AND (protocol_release IS NULL OR protocol_release = '')").Order("id").Find(&items).Error; err != nil {
+			return err
+		}
+		if len(items) > 0 {
+			protocolIDs := make([]string, 0)
+			seen := make(map[string]bool)
+			for _, item := range items {
+				id := string(item.Protocol)
+				if !seen[id] {
+					protocolIDs = append(protocolIDs, id)
+					seen[id] = true
+				}
+			}
+			bindings, err := resolve(protocolIDs)
+			if err != nil {
+				return err
+			}
+			for _, item := range items {
+				digest := bindings[string(item.Protocol)]
+				if digest == "" {
+					return fmt.Errorf("模型 %s 的协议 %s 未解析到原发行包", item.ID, item.Protocol)
+				}
+				result := tx.Model(&model.ChannelModel{}).Where("id = ? AND protocol = ? AND (protocol_release IS NULL OR protocol_release = '')", item.ID, item.Protocol).UpdateColumn("protocol_release", digest)
+				if result.Error != nil {
+					return result.Error
+				}
+				if result.RowsAffected != 1 {
+					return fmt.Errorf("绑定模型 %s 原发行包时配置已变化，请重试", item.ID)
+				}
+			}
+		}
+		encoded, err := json.Marshal(receipt{Version: 1, Complete: true, Bound: len(items)})
+		if err != nil {
+			return err
+		}
+		return tx.Model(&model.SystemSetting{}).Where("key = ?", receiptKey).UpdateColumn("value_json", string(encoded)).Error
+	})
 }
 
 func (r *Repository) ChannelModelReferences(channelIDs []string) ([]model.ChannelModel, error) {

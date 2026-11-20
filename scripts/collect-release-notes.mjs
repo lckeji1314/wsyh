@@ -107,6 +107,17 @@ export function collectReleaseNotes({ cwd = ROOT, base = null, head = "HEAD", pu
     const headSha = git(cwd, ["rev-parse", "--verify", "--end-of-options", `${head}^{commit}`]).trim();
     const baseSha = base ? git(cwd, ["rev-parse", "--verify", "--end-of-options", `${base}^{commit}`]).trim() : null;
     if (baseSha) git(cwd, ["merge-base", "--is-ancestor", baseSha, headSha]);
+    if (baseSha) {
+        const packages = git(cwd, ["diff", "--no-renames", "--diff-filter=M", "--name-only", "-z", baseSha, headSha, "--", "plugin-packages/*.yingce-plugin"]).split("\0").filter(Boolean);
+        for (const filename of packages) {
+            const manifestPath = filename.replace(/\.yingce-plugin$/, "/manifest.json");
+            const previous = JSON.parse(git(cwd, ["show", `${baseSha}:${manifestPath}`]));
+            const next = JSON.parse(git(cwd, ["show", `${headSha}:${manifestPath}`]));
+            if (previous.contributes?.providers?.length && previous.id === next.id && previous.version === next.version) {
+                throw new Error(`请求插件 ${next.id}@${next.version} 内容已改变但版本号未递增，旧站点将拒绝升级；请更新插件版本并重新打包。`);
+            }
+        }
+    }
     const publishedBlobs = changeRecordBlobs(cwd, publishedRefs);
     const currentBlobs = changeRecordBlobs(cwd, [headSha]);
     for (const [filename, blob] of publishedBlobs) {

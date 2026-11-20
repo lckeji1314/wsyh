@@ -3,6 +3,7 @@ package service
 import "yingce/backend/internal/app"
 
 var (
+	BindLegacyChannelModelProtocolReleases     = app.BindLegacyChannelModelProtocolReleases
 	ErrPlaybackNotReady                        = app.ErrPlaybackNotReady
 	ErrNotBuiltinSkill                         = app.ErrNotBuiltinSkill
 	AllowedPrivateUpstreamHost                 = app.AllowedPrivateUpstreamHost

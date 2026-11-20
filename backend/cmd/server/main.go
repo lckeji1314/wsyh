@@ -74,6 +74,9 @@ func run(ctx context.Context) error {
 	}
 
 	repo := repository.New(db)
+	if err := service.BindLegacyChannelModelProtocolReleases(repo, dataDir); err != nil {
+		return fmt.Errorf("绑定升级前模型协议发行版：%w", err)
+	}
 	addr := env("CANVAS_BACKEND_ADDR", ":8080")
 	svc := service.New(repo, dataDir)
 	if updaterToken := strings.TrimSpace(os.Getenv("CANVAS_UPDATER_TOKEN")); updaterToken != "" {
