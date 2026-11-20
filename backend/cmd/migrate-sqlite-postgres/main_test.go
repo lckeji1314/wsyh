@@ -37,6 +37,23 @@ func TestMigrationListCoversSchemaModels(t *testing.T) {
 	}
 }
 
+func TestTargetTablesAllowIndependentMigrationLedgers(t *testing.T) {
+	var tables []string
+	for _, migration := range migrations() {
+		tables = append(tables, migration.name)
+	}
+	tables = append(tables, "schema_migrations", "yingce_schema_migrations", "custom_schema_migrations")
+	if err := validateTargetTableNames(tables); err != nil {
+		t.Fatalf("recognized migration ledgers rejected: %v", err)
+	}
+	if err := validateTargetTableNames(append(tables, "unknown_schema_migrations")); err == nil {
+		t.Fatal("unknown system table accepted")
+	}
+	if err := validateTargetTableNames(tables[1:]); err == nil {
+		t.Fatal("missing business table accepted")
+	}
+}
+
 func TestCanvasHistoryCompositeKeyMigration(t *testing.T) {
 	source, err := database.Open(database.Config{Driver: "sqlite", DSN: "file:history-migration-source?mode=memory&cache=shared"})
 	if err != nil {

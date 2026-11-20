@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -133,6 +134,10 @@ func TestTaskBillingCoordinatorFailureReviewPolicy(t *testing.T) {
 		{name: "uncertain order", stub: taskBillingRepositoryStub{order: &model.BillingOrder{Status: model.BillingStatusUncertain}}, err: errors.New("provider rejected"), want: true},
 		{name: "successful billable call", stub: taskBillingRepositoryStub{order: &model.BillingOrder{Status: model.BillingStatusRunning}, hasSuccessfulCall: true}, err: errors.New("provider rejected"), want: true},
 		{name: "normal failed call", stub: taskBillingRepositoryStub{order: &model.BillingOrder{Status: model.BillingStatusRunning}}, err: errors.New("provider rejected"), want: false},
+		{name: "image usage HTTP failure requires review", stub: taskBillingRepositoryStub{order: &model.BillingOrder{Status: model.BillingStatusRunning, BillingMode: "image_usage"}}, err: providerHTTPError{StatusCode: 500, Body: "provider rejected"}, want: true},
+		{name: "wrapped image usage HTTP failure requires review", stub: taskBillingRepositoryStub{order: &model.BillingOrder{Status: model.BillingStatusRunning, BillingMode: "image_usage"}}, err: fmt.Errorf("image generation failed: %w", providerHTTPError{StatusCode: 400, Body: "provider rejected"}), want: true},
+		{name: "fixed price HTTP failure releases reservation", stub: taskBillingRepositoryStub{order: &model.BillingOrder{Status: model.BillingStatusRunning, BillingMode: "per_call"}}, err: providerHTTPError{StatusCode: 400, Body: "provider rejected"}, want: false},
+		{name: "image usage explicit terminal failure releases reservation", stub: taskBillingRepositoryStub{order: &model.BillingOrder{Status: model.BillingStatusRunning, BillingMode: "image_usage"}}, err: providerTaskTerminalError{TaskID: "provider-1", Status: protocol.StatusFailed, Message: "reference image missing"}, want: false},
 		{name: "billable call lookup error", stub: taskBillingRepositoryStub{order: &model.BillingOrder{Status: model.BillingStatusRunning}, callErr: errors.New("database unavailable")}, err: errors.New("provider rejected"), want: true},
 		{name: "explicit upstream failure mentioning timeout", stub: taskBillingRepositoryStub{order: &model.BillingOrder{Status: model.BillingStatusRunning}}, err: providerTaskTerminalError{TaskID: "provider-1", Status: protocol.StatusFailed, Message: "upstream generation timeout"}, want: false},
 		{name: "explicit upstream failure with successful billable call", stub: taskBillingRepositoryStub{order: &model.BillingOrder{Status: model.BillingStatusRunning}, hasSuccessfulCall: true}, err: providerTaskTerminalError{TaskID: "provider-1", Status: protocol.StatusFailed, Message: "upstream generation timeout"}, want: true},

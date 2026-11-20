@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { findReleaseBase } from "../../scripts/collect-release-notes.mjs";
 
 const scripts = fileURLToPath(new URL("../../.github/scripts/", import.meta.url));
 const temporaryDirectories = [];
@@ -106,4 +107,102 @@ describe("digest promotion", () => {
         expect(repo.run("promote-image.sh").status).not.toBe(0);
         expect(repo.call()).toBe("");
     });
+});
+
+function releaseSchemaFixture() {
+    const root = mkdtempSync(path.join(os.tmpdir(), "canvas-release-schema-"));
+    temporaryDirectories.push(root);
+    const databaseDirectory = path.join(root, "backend", "internal", "database");
+    mkdirSync(databaseDirectory, { recursive: true });
+    const runGit = (...args) => {
+        const result = spawnSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args], {
+            cwd: root,
+            encoding: "utf8",
+            windowsHide: true,
+            timeout: 15000,
+        });
+        if (result.status !== 0) throw new Error(result.stderr || String(result.error));
+    };
+    runGit("init", "--quiet");
+    return {
+        commit(source, tag) {
+            writeFileSync(path.join(databaseDirectory, "migrations.go"), source);
+            runGit("add", "backend/internal/database/migrations.go");
+            runGit("commit", "--quiet", "--allow-empty", "-m", "schema");
+            if (tag) runGit("tag", tag);
+        },
+        find(tags) {
+            return findReleaseBase({
+                cwd: root,
+                repository: "fixture/repo",
+                version: "v2.0.0",
+                token: "fixture-token",
+                request: async () => ({ ok: true, json: async () => tags.map((tag_name) => ({ tag_name })) }),
+            });
+        },
+    };
+}
+
+function legacyReleaseSchema(version, local = true) {
+    const migrations = [];
+    if (local && version >= 101) migrations.push('{version: 101, name: "user_inspirations"}');
+    const officialNames = ["creation_conversation_history", "wechat_oauth", "mcp_tenant_boundaries", "agent_storage_limits", "image_usage_billing", "team_workspaces", "company_workgroups", "shared_workspace_content"];
+    const start = local ? 123 : 101;
+    for (const [index, name] of officialNames.entries()) {
+        if (start + index <= version) migrations.push(`{version: ${start + index}, name: "${name}"}`);
+    }
+    return `package database\nconst CurrentSchemaVersion int64 = ${version}\nvar schemaMigrations = []migration{\n${migrations.join(",\n")}\n}\n`;
+}
+
+function splitReleaseSchema(official = 108, custom = 122, format = 2) {
+    return `package database\nconst CurrentSchemaVersion int64 = ${official}\nconst CurrentCustomSchemaVersion int64 = ${custom}\nconst SchemaLedgerFormat int64 = ${format}\n`;
+}
+
+describe("release schema ledgers", () => {
+    test("accepts the old local and merged releases after splitting and selects the latest reachable release", async () => {
+        const repo = releaseSchemaFixture();
+        repo.commit(legacyReleaseSchema(122), "v1.0.0");
+        repo.commit(legacyReleaseSchema(130), "v1.0.1");
+        repo.commit(splitReleaseSchema(), "v1.0.2");
+        repo.commit(splitReleaseSchema(109, 123));
+        const result = await repo.find(["v1.0.1", "v1.0.0", "v1.0.2"]);
+        expect(result.base).toBe("v1.0.2");
+        expect(result.publishedRefs).toEqual(["v1.0.1", "v1.0.0", "v1.0.2"]);
+    });
+
+    for (const [name, previous, next, error] of [
+        ["official", splitReleaseSchema(109, 122), splitReleaseSchema(108, 123), "官方结构版本"],
+        ["custom", splitReleaseSchema(108, 123), splitReleaseSchema(109, 122), "定制结构版本"],
+        ["format", splitReleaseSchema(), legacyReleaseSchema(130), "账本格式版本"],
+        ["legacy official", legacyReleaseSchema(130), splitReleaseSchema(107, 122), "官方结构版本"],
+        ["legacy custom", legacyReleaseSchema(122), splitReleaseSchema(108, 121), "定制结构版本"],
+    ]) {
+        test(`rejects ${name} downgrade even when another version increases`, async () => {
+            const repo = releaseSchemaFixture();
+            repo.commit(previous, "v1.0.0");
+            repo.commit(next);
+            await expect(repo.find(["v1.0.0"])).rejects.toThrow(error);
+        });
+    }
+
+    test("distinguishes the official version 108 from custom version 108", async () => {
+        const repo = releaseSchemaFixture();
+        repo.commit(legacyReleaseSchema(108, false), "v1.0.0");
+        repo.commit(splitReleaseSchema());
+        expect((await repo.find(["v1.0.0"])).base).toBe("v1.0.0");
+    });
+
+    for (const [name, source] of [
+        ["unknown legacy version", legacyReleaseSchema(131)],
+        ["unknown ledger format", splitReleaseSchema(108, 122, 3)],
+        ["missing custom version", "package database\nconst CurrentSchemaVersion int64 = 108\nconst SchemaLedgerFormat int64 = 2\n"],
+        ["changed legacy identity", legacyReleaseSchema(130).replace("team_workspaces", "unknown_migration")],
+    ]) {
+        test(`rejects ${name}`, async () => {
+            const repo = releaseSchemaFixture();
+            repo.commit(source, "v1.0.0");
+            repo.commit(splitReleaseSchema());
+            await expect(repo.find(["v1.0.0"])).rejects.toThrow();
+        });
+    }
 });

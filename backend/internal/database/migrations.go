@@ -13,7 +13,9 @@ import (
 	"gorm.io/gorm"
 )
 
-const CurrentSchemaVersion int64 = 130
+const CurrentSchemaVersion int64 = 108
+const SchemaLedgerFormat int64 = 2
+const CurrentCustomSchemaVersion int64 = 122
 
 const baselineSchemaChecksum = "sha256:open-ai-canvas-schema-v1-20260830"
 const schemaMigrationAppliedAtIndexChecksum = "sha256:schema-migrations-applied-at-index-v2-20260830"
@@ -38,8 +40,11 @@ const legacyWorkbenchToolsMigrationChecksum = "sha256:workbench-tools-presets-v5
 const postgresSchemaMigrationLockID int64 = 73123910420260830
 
 type SchemaStatus struct {
+	LedgerFormat   int64 `json:"ledgerFormat"`
 	Current        int64 `json:"current"`
 	Expected       int64 `json:"expected"`
+	CustomCurrent  int64 `json:"customCurrent"`
+	CustomExpected int64 `json:"customExpected"`
 	YingceCurrent  int64 `json:"yingceCurrent"`
 	YingceExpected int64 `json:"yingceExpected"`
 	Ready          bool  `json:"ready"`
@@ -351,36 +356,10 @@ var schemaMigrations = []migration{
 		return tx.AutoMigrate(&model.SiteTrafficEvent{})
 	}},
 	{version: 100, name: "agent_mcp_connections", checksum: "sha256:agent-mcp-connections-v100", apply: migrateAgentMCP},
-	{version: 101, name: "user_inspirations", checksum: "sha256:user-inspirations-v101", apply: func(tx *gorm.DB) error {
-		return tx.AutoMigrate(&model.UserInspiration{})
-	}},
-	{version: 102, name: "workbench_skill_sources", checksum: "sha256:workbench-skill-sources-v102", apply: func(tx *gorm.DB) error {
-		for _, target := range []any{&workbenchToolV102{}, &workbenchPresetV102{}} {
-			if !tx.Migrator().HasTable(target) {
-				continue
-			}
-			if !tx.Migrator().HasColumn(target, "SkillRefsJSON") {
-				if err := tx.Migrator().AddColumn(target, "SkillRefsJSON"); err != nil {
-					return err
-				}
-			}
-		}
-		return tx.AutoMigrate(&userEcommerceSkillV102{})
-	}},
-	{version: 103, name: "ecommerce_video_runs", checksum: "sha256:ecommerce-video-runs-v103", apply: func(tx *gorm.DB) error {
-		return tx.AutoMigrate(&ecommerceVideoRunV103{})
-	}},
-	{version: 104, name: "retire_workbench_skill_bindings", checksum: "sha256:retire-workbench-skill-bindings-v104", apply: migrateRetireWorkbenchSkillBindings},
-	{version: 121, name: "video_prompt_optimization_pricing", checksum: "sha256:video-prompt-optimization-pricing-v121", apply: func(tx *gorm.DB) error {
-		return tx.AutoMigrate(&model.ChannelModelPriceTier{}, &model.LogicalModel{}, &model.BillingOrder{})
-	}},
-	{version: 122, name: "user_inspiration_references", checksum: "sha256:user-inspiration-references-v122", apply: func(tx *gorm.DB) error {
-		return tx.AutoMigrate(&model.UserInspiration{})
-	}},
-	{version: 123, name: "creation_conversation_history", checksum: "sha256:creation-conversation-history-v101", apply: func(tx *gorm.DB) error {
+	{version: 101, name: "creation_conversation_history", checksum: "sha256:creation-conversation-history-v101", apply: func(tx *gorm.DB) error {
 		return tx.AutoMigrate(&model.CreationConversation{}, &model.CreationConversationMessage{}, &model.CreationConversationResource{})
 	}},
-	{version: 124, name: "wechat_oauth", checksum: "sha256:wechat-oauth-v102", apply: func(tx *gorm.DB) error {
+	{version: 102, name: "wechat_oauth", checksum: "sha256:wechat-oauth-v102", apply: func(tx *gorm.DB) error {
 		if !tx.Migrator().HasTable(&model.OAuthState{}) {
 			return nil
 		}
@@ -394,14 +373,14 @@ var schemaMigrations = []migration{
 		}
 		return nil
 	}},
-	{version: 125, name: "mcp_tenant_boundaries", checksum: "sha256:mcp-tenant-boundaries-v103", apply: migrateMCPTenantBoundaries},
-	{version: 126, name: "agent_storage_limits", checksum: "sha256:agent-storage-limits-v104", apply: migrateAgentStorageLimits},
-	{version: 127, name: "image_usage_billing", checksum: "sha256:image-usage-billing-v105", apply: migrateImageUsageBilling},
-	{version: 128, name: "team_workspaces", checksum: "sha256:team-workspaces-v106", apply: migrateTeamWorkspaces},
-	{version: 129, name: "company_workgroups", checksum: "sha256:company-workgroups-v107", apply: func(tx *gorm.DB) error {
+	{version: 103, name: "mcp_tenant_boundaries", checksum: "sha256:mcp-tenant-boundaries-v103", apply: migrateMCPTenantBoundaries},
+	{version: 104, name: "agent_storage_limits", checksum: "sha256:agent-storage-limits-v104", apply: migrateAgentStorageLimits},
+	{version: 105, name: "image_usage_billing", checksum: "sha256:image-usage-billing-v105", apply: migrateImageUsageBilling},
+	{version: 106, name: "team_workspaces", checksum: "sha256:team-workspaces-v106", apply: migrateTeamWorkspaces},
+	{version: 107, name: "company_workgroups", checksum: "sha256:company-workgroups-v107", apply: func(tx *gorm.DB) error {
 		return tx.AutoMigrate(&model.Team{})
 	}},
-	{version: 130, name: "shared_workspace_content", checksum: "sha256:shared-workspace-content-v108", apply: migrateSharedWorkspaceContent},
+	{version: 108, name: "shared_workspace_content", checksum: "sha256:shared-workspace-content-v108", apply: migrateSharedWorkspaceContent},
 }
 
 var yingceSchemaMigrations = []migration{
@@ -417,91 +396,6 @@ var yingceSchemaMigrations = []migration{
 	{version: 4, name: "official_recommendation_consent", checksum: "sha256:official-recommendation-consent-v64-20261031", apply: func(tx *gorm.DB) error {
 		return tx.AutoMigrate(&model.OfficialAssetRecommendation{})
 	}},
-}
-
-// Retired migrations remain verifiable for existing databases; new databases do not execute or record them.
-var retiredSchemaMigrations = []migration{
-	{version: 105, name: "novel_creation", checksum: "sha256:novel-creation-v105-20261114"},
-	{version: 106, name: "novel_skill_category", checksum: "sha256:novel-skill-category-v106-20261114"},
-	{version: 107, name: "novel_chapter_workspace", checksum: "sha256:novel-chapter-workspace-v107-20261114"},
-	{version: 108, name: "novel_writing_operations", checksum: "sha256:novel-writing-operations-v108-20261115"},
-	{version: 109, name: "novel_planning", checksum: "sha256:novel-planning-v109-20261115"},
-	{version: 110, name: "novel_reference_learning", checksum: "sha256:novel-reference-learning-v110-20261115"},
-	{version: 111, name: "novel_reference_structure", checksum: "sha256:novel-reference-structure-v111-20261115"},
-	{version: 112, name: "novel_story_state", checksum: "sha256:novel-story-state-v112-20261115"},
-	{version: 113, name: "novel_chapter_audit", checksum: "sha256:novel-chapter-audit-v113-20261115"},
-	{version: 114, name: "novel_plan_refinement", checksum: "sha256:novel-plan-refinement-v114-20261115"},
-	{version: 115, name: "novel_chapter_refinement", checksum: "sha256:novel-chapter-refinement-v115-20261115"},
-	{version: 116, name: "novel_plan_batches", checksum: "sha256:novel-plan-batches-v116-20261115"},
-	{version: 117, name: "novel_chapter_batches", checksum: "sha256:novel-chapter-batches-v117-20261115"},
-	{version: 118, name: "novel_project_import", checksum: "sha256:novel-project-import-v118-20261115"},
-	{version: 119, name: "cloud_agent_novel_scope", checksum: "sha256:cloud-agent-novel-scope-v119-20261115"},
-	{version: 120, name: "novel_workflows", checksum: "sha256:novel-workflows-v120-20261115"},
-}
-
-// Historical schemas keep released migrations executable after the runtime feature is removed.
-type workbenchToolV102 struct {
-	model.WorkbenchTool
-	SkillRefsJSON string `gorm:"type:text"`
-}
-
-func (workbenchToolV102) TableName() string { return "workbench_tools" }
-
-type workbenchPresetV102 struct {
-	model.WorkbenchPreset
-	SkillRefsJSON string `gorm:"type:text"`
-}
-
-func (workbenchPresetV102) TableName() string { return "workbench_presets" }
-
-type userEcommerceSkillV102 struct {
-	UserID               string `gorm:"primaryKey;size:36"`
-	SkillID              string `gorm:"primaryKey;size:128"`
-	InstalledContentHash string `gorm:"size:64"`
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
-}
-
-func (userEcommerceSkillV102) TableName() string { return "user_ecommerce_skills" }
-
-type ecommerceVideoRunV103 struct {
-	ID             string `gorm:"primaryKey;size:36"`
-	UserID         string `gorm:"size:36;not null;uniqueIndex:idx_ecommerce_video_idempotency,priority:1;index:idx_ecommerce_video_project,priority:1"`
-	ProjectID      string `gorm:"size:80;not null;index:idx_ecommerce_video_project,priority:2"`
-	IdempotencyKey string `gorm:"size:80;not null;uniqueIndex:idx_ecommerce_video_idempotency,priority:2"`
-	RequestHash    string `gorm:"size:64;not null"`
-	Status         string `gorm:"size:24;not null;index:idx_ecommerce_video_claim,priority:1"`
-	Stage          string `gorm:"size:24;not null"`
-	CurrentSegment int
-	SegmentCount   int
-	TargetSeconds  int
-	RequestJSON    string     `gorm:"type:text;not null"`
-	PlanJSON       string     `gorm:"type:text;not null"`
-	PlannerTaskID  string     `gorm:"size:36"`
-	CurrentTaskID  string     `gorm:"size:36"`
-	RenderTaskID   string     `gorm:"size:36"`
-	Error          string     `gorm:"type:text"`
-	Version        int64      `gorm:"not null;default:1"`
-	LeaseOwner     string     `gorm:"size:80"`
-	LeaseExpiresAt *time.Time `gorm:"index:idx_ecommerce_video_claim,priority:2"`
-	CreatedAt      time.Time  `gorm:"index:idx_ecommerce_video_project,priority:3"`
-	UpdatedAt      time.Time
-}
-
-func (ecommerceVideoRunV103) TableName() string { return "ecommerce_video_runs" }
-
-func migrateRetireWorkbenchSkillBindings(tx *gorm.DB) error {
-	for _, table := range []string{"workbench_tools", "workbench_presets"} {
-		if !tx.Migrator().HasTable(table) || !tx.Migrator().HasColumn(table, "skill_refs_json") {
-			continue
-		}
-		if err := tx.Table(table).
-			Where("skill_refs_json IS NOT NULL AND TRIM(skill_refs_json) NOT IN ?", []string{"", "[]", "null"}).
-			Updates(map[string]any{"skill_refs_json": "[]", "version": gorm.Expr("version + 1"), "updated_at": time.Now().UTC()}).Error; err != nil {
-			return fmt.Errorf("清理工作台技能绑定 %s：%w", table, err)
-		}
-	}
-	return nil
 }
 
 func migrateAPILogGenerationContent(tx *gorm.DB) error {
@@ -1375,20 +1269,41 @@ func MigrateSchema(db *gorm.DB) error {
 		if err := tx.AutoMigrate(&yingceSchemaMigration{}); err != nil {
 			return fmt.Errorf("初始化官方迁移记录：%w", err)
 		}
+		if err := tx.AutoMigrate(&customSchemaMigration{}); err != nil {
+			return fmt.Errorf("初始化定制迁移记录：%w", err)
+		}
 		if err := relocateLegacyOfficialMigrations(tx); err != nil {
 			return err
 		}
-		if err := normalizeLegacyWorkbenchMigration(tx); err != nil {
+		if err := normalizeCustomMigrationLedger(tx); err != nil {
 			return err
 		}
-		if err := validateRetiredMigrationRecords(tx); err != nil {
+		if err := normalizeLegacyWorkbenchMigration(tx); err != nil {
 			return err
 		}
 		plan, err := migrationsForDatabase(tx)
 		if err != nil {
 			return err
 		}
+		if err := validateLedgerRecords(tx, "schema_migrations", plan, nil, false); err != nil {
+			return err
+		}
+		if err := validateLedgerRecords(tx, "custom_schema_migrations", customSchemaMigrations, retiredCustomSchemaMigrations, false); err != nil {
+			return err
+		}
+		if err := validateLedgerRecords(tx, "yingce_schema_migrations", yingceSchemaMigrations, nil, false); err != nil {
+			return err
+		}
+		customBaselineApplied := false
 		for _, item := range plan {
+			// The original custom migrations followed upstream 100. Preserve
+			// that order; later custom additions run after the upstream plan.
+			if !customBaselineApplied && item.version > 100 {
+				if err := migrateCustomSchema(tx, 0, 122); err != nil {
+					return err
+				}
+				customBaselineApplied = true
+			}
 			var applied schemaMigration
 			err := tx.First(&applied, "version = ?", item.version).Error
 			if err == nil {
@@ -1407,6 +1322,14 @@ func MigrateSchema(db *gorm.DB) error {
 			if err := tx.Create(&record).Error; err != nil {
 				return fmt.Errorf("记录数据库迁移 %d：%w", item.version, err)
 			}
+		}
+		if !customBaselineApplied {
+			if err := migrateCustomSchema(tx, 0, 122); err != nil {
+				return err
+			}
+		}
+		if err := migrateCustomSchema(tx, 122, 0); err != nil {
+			return err
 		}
 		for _, item := range yingceSchemaMigrations {
 			var record yingceSchemaMigration
@@ -1499,17 +1422,24 @@ func relocateLegacyOfficialMigrations(tx *gorm.DB) error {
 }
 
 func ReadSchemaStatus(db *gorm.DB) (SchemaStatus, error) {
-	status := SchemaStatus{Expected: CurrentSchemaVersion, YingceExpected: int64(len(yingceSchemaMigrations))}
+	status := SchemaStatus{LedgerFormat: 1, Expected: CurrentSchemaVersion, CustomExpected: CurrentCustomSchemaVersion, YingceExpected: int64(len(yingceSchemaMigrations))}
 	if !db.Migrator().HasTable(&schemaMigration{}) {
 		return status, nil
 	}
 	if err := db.Model(&schemaMigration{}).Select("COALESCE(MAX(version), 0)").Scan(&status.Current).Error; err != nil {
 		return status, fmt.Errorf("读取数据库结构版本：%w", err)
 	}
+	hasCustomMigrations := db.Migrator().HasTable(&customSchemaMigration{})
+	if hasCustomMigrations {
+		status.LedgerFormat = SchemaLedgerFormat
+		if err := db.Model(&customSchemaMigration{}).Select("COALESCE(MAX(version), 0)").Scan(&status.CustomCurrent).Error; err != nil {
+			return status, fmt.Errorf("读取定制数据库结构版本：%w", err)
+		}
+	}
 	hasYingceMigrations := db.Migrator().HasTable(&yingceSchemaMigration{})
 	if hasYingceMigrations {
 		if err := db.Model(&yingceSchemaMigration{}).Select("COALESCE(MAX(version), 0)").Scan(&status.YingceCurrent).Error; err != nil {
-			return status, fmt.Errorf("读取官方数据库结构版本：%w", err)
+			return status, fmt.Errorf("读取官方素材数据库结构版本：%w", err)
 		}
 	}
 	if status.Current != status.Expected {
@@ -1518,69 +1448,25 @@ func ReadSchemaStatus(db *gorm.DB) (SchemaStatus, error) {
 	if err := validateMigrationRecords(db); err != nil {
 		return status, err
 	}
-	if !hasYingceMigrations {
+	if !hasCustomMigrations || !hasYingceMigrations {
 		return status, nil
 	}
-	var count int64
-	if err := db.Model(&yingceSchemaMigration{}).Count(&count).Error; err != nil {
+	if err := validateLedgerRecords(db, "custom_schema_migrations", customSchemaMigrations, retiredCustomSchemaMigrations, true); err != nil {
 		return status, err
 	}
-	if count != int64(len(yingceSchemaMigrations)) {
-		return status, nil
+	if err := validateLedgerRecords(db, "yingce_schema_migrations", yingceSchemaMigrations, nil, true); err != nil {
+		return status, err
 	}
-	for _, item := range yingceSchemaMigrations {
-		var row yingceSchemaMigration
-		if err := db.First(&row, "version = ?", item.version).Error; err != nil {
-			return status, err
-		}
-		if err := validateMigrationRecord(schemaMigration(row), item); err != nil {
-			return status, err
-		}
-	}
-	status.Ready = true
+	status.Ready = status.CustomCurrent == status.CustomExpected && status.YingceCurrent == status.YingceExpected
 	return status, nil
 }
 
 func validateMigrationRecords(db *gorm.DB) error {
-	if err := validateRetiredMigrationRecords(db); err != nil {
-		return err
-	}
 	plan, err := migrationsForDatabase(db)
 	if err != nil {
 		return err
 	}
-	for _, item := range plan {
-		var applied schemaMigration
-		if err := db.First(&applied, "version = ?", item.version).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return fmt.Errorf("数据库缺少迁移记录 %d（%s）", item.version, item.name)
-			}
-			return fmt.Errorf("读取数据库迁移 %d：%w", item.version, err)
-		}
-		if err := validateMigrationRecord(applied, item); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func validateRetiredMigrationRecords(db *gorm.DB) error {
-	versions := make([]int64, 0, len(retiredSchemaMigrations))
-	expected := make(map[int64]migration, len(retiredSchemaMigrations))
-	for _, item := range retiredSchemaMigrations {
-		versions = append(versions, item.version)
-		expected[item.version] = item
-	}
-	var records []schemaMigration
-	if err := db.Where("version IN ?", versions).Find(&records).Error; err != nil {
-		return fmt.Errorf("读取已退场数据库迁移：%w", err)
-	}
-	for _, applied := range records {
-		if err := validateMigrationRecord(applied, expected[applied.Version]); err != nil {
-			return err
-		}
-	}
-	return nil
+	return validateLedgerRecords(db, "schema_migrations", plan, nil, true)
 }
 
 func validateMigrationRecord(applied schemaMigration, expected migration) error {
@@ -1604,8 +1490,11 @@ func RequireSchemaVersion(db *gorm.DB) error {
 	if status.Current > status.Expected {
 		return fmt.Errorf("数据库结构版本 %d 高于程序支持的 %d，拒绝使用旧程序连接新数据库", status.Current, status.Expected)
 	}
+	if status.CustomCurrent > status.CustomExpected {
+		return fmt.Errorf("定制数据库结构版本 %d 高于程序支持的 %d，拒绝使用旧程序连接新数据库", status.CustomCurrent, status.CustomExpected)
+	}
 	if !status.Ready {
-		return fmt.Errorf("官方数据库迁移尚未完成，请先执行 migrate-schema up")
+		return fmt.Errorf("官方或定制数据库迁移尚未完成，请先执行 migrate-schema up")
 	}
 	return nil
 }

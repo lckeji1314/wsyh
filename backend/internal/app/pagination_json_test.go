@@ -88,8 +88,8 @@ func TestWalletEntryKeepsActualChargeSeparateFromAuthorization(t *testing.T) {
 
 func TestWalletEntryKeepsIndependentIncome(t *testing.T) {
 	ledger := model.CreditLedgerEntry{ID: "topup-1", Type: model.CreditLedgerPaymentTopup, AmountMicrocredits: 1234567}
-	entry := walletEntry(repository.WalletActivity{Entry: &ledger, Note: "充值到账"})
-	if entry.ID != ledger.ID || entry.Type != "payment_topup" || entry.AmountMicrocredits != 1234567 || entry.Billing != nil {
+	entry := walletEntry(repository.WalletActivity{Entry: &ledger, Note: "充值到账", PaymentProviderID: "wechat-native"})
+	if entry.ID != ledger.ID || entry.Type != "payment_topup" || entry.AmountMicrocredits != 1234567 || entry.Billing != nil || entry.PaymentProviderID != "wechat-native" {
 		t.Fatalf("income entry = %+v", entry)
 	}
 	body, err := json.Marshal(WalletSummary{Entries: []WalletEntry{entry}, Total: 1, Page: 1, Limit: 20})
@@ -104,5 +104,8 @@ func TestWalletEntryKeepsIndependentIncome(t *testing.T) {
 	}
 	if _, exists := response.Entries[0]["billing"]; exists {
 		t.Fatalf("independent income acquired billing details: %s", body)
+	}
+	if string(response.Entries[0]["paymentProviderId"]) != `"wechat-native"` {
+		t.Fatalf("payment source is missing from wallet response: %s", body)
 	}
 }

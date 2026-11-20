@@ -164,6 +164,17 @@
     font-weight: 500;
 }
 
+.agent-panel-mark {
+    display: grid;
+    width: 28px;
+    height: 28px;
+    flex: none;
+    place-items: center;
+    border-radius: var(--r-md);
+    background: color-mix(in srgb, var(--palette-node-image) 24%, var(--agent-material-solid));
+    color: color-mix(in srgb, var(--palette-node-image) 35%, var(--agent-ink));
+}
+
 .agent-panel-status {
     font-size: var(--fs-label);
 }
@@ -689,6 +700,11 @@
     background: var(--agent-surface-hover);
 }
 
+.agent-load-earlier:focus-visible {
+    outline: var(--focus-ring-width) solid var(--agent-focus-ring);
+    outline-offset: -2px;
+}
+
 /* 状态行的图标只是语义标记，不应把正文向右推成另一条内容轴。 */
 .agent-status-message {
     min-width: 0;
@@ -973,13 +989,13 @@
 }
 
 .agent-question-bar {
+    display: grid;
+    grid-template-rows: auto minmax(40px, 1fr) auto;
+    min-height: 8rem;
+    max-height: 60%;
+    overflow-y: auto;
     border: 0;
     background: var(--agent-surface-raised, var(--background));
-}
-
-.agent-question-choices {
-    max-height: min(280px, 36vh);
-    overflow-y: auto;
 }
 
 /* 可点击的回复选项：Agent 回复末尾的编号选项与 ask_user 单选共用。 */
@@ -1104,19 +1120,6 @@
     }
 }
 
-.agent-question-form {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    max-height: min(420px, 48dvh);
-    overflow: hidden;
-}
-
-/* 只有字段区滚动，标题和操作始终可见，避免嵌套滚动吞掉滚轮。 */
-.agent-question-form > :not(.agent-question-scroll) {
-    flex-shrink: 0;
-}
-
 .agent-question-scroll {
     min-height: 0;
     overflow-y: auto;
@@ -1133,15 +1136,9 @@
 
 .agent-question-scroll-controls {
     display: flex;
+    flex: none;
     align-items: center;
     gap: var(--space-1);
-    padding: var(--space-1) var(--space-3);
-    color: var(--agent-caption);
-    font-size: var(--fs-label);
-}
-
-.agent-question-scroll-controls span {
-    flex: 1;
 }
 
 .agent-question-scroll-controls button {
@@ -1159,10 +1156,6 @@
 .agent-question-scroll-controls button:disabled {
     opacity: 0.35;
     cursor: default;
-}
-
-.agent-question-form .agent-question-actions {
-    padding-top: var(--space-2);
 }
 
 .agent-question-section {
@@ -1249,8 +1242,11 @@
 
 .agent-question-actions {
     display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     justify-content: flex-end;
-    gap: 8px;
+    gap: var(--space-2);
+    padding-block-start: var(--space-1);
 }
 
 .agent-question-default,
@@ -1488,17 +1484,119 @@
     max-width: 100%;
 }
 
-/* 历史对话行：每一层都显式允许收缩，长预览只出省略号，时间和删除按钮必须留在面板内。 */
-.canvas-agent-history-item {
-    min-width: 0;
-    max-width: 100%;
+.canvas-agent-history-heading {
+    margin: 0;
+    font-size: var(--fs-heading);
+    font-weight: 600;
 }
 
-.canvas-agent-history-open,
-.canvas-agent-history-text {
+.canvas-agent-history-count,
+.canvas-agent-history-current {
+    flex: none;
+    padding-inline: var(--space-1);
+    border-radius: var(--r-xs);
+    background: var(--agent-surface-hover);
+    color: var(--agent-caption);
+    font-size: var(--fs-label);
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+}
+
+.canvas-agent-history-toolbar {
+    padding: 0 var(--space-4) var(--space-3);
+}
+
+.canvas-agent-history-search.ant-input-affix-wrapper {
+    min-height: 34px;
+    gap: var(--space-1);
+    border-color: var(--user-border);
+    border-radius: var(--r-md);
+    background: transparent;
+    color: var(--agent-caption);
+}
+
+.canvas-agent-history-search.ant-input-affix-wrapper:focus-within {
+    border-color: var(--agent-focus-ring);
+}
+
+.canvas-agent-history-scroll {
+    padding: 0 var(--space-3) var(--space-4);
+}
+
+.canvas-agent-history-notice {
+    display: flex;
+    align-items: start;
+    gap: var(--space-2);
+    margin: var(--space-2) var(--space-1);
+    color: var(--agent-caption);
+    font-size: var(--fs-caption);
+    overflow-wrap: anywhere;
+}
+
+.canvas-agent-history-group + .canvas-agent-history-group {
+    margin-top: var(--space-4);
+}
+
+.canvas-agent-history-group h3 {
+    margin: 0;
+    padding: var(--space-2);
+    color: var(--agent-caption);
+    font-size: var(--fs-caption);
+    font-weight: 500;
+}
+
+.canvas-agent-history-group ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.canvas-agent-history-item {
+    position: relative;
+    display: flex;
     min-width: 0;
-    flex: 1 1 0%;
-    max-width: 100%;
+    align-items: center;
+    padding-inline: var(--space-2);
+    border-radius: var(--r-md);
+    transition: background-color var(--motion-state);
+}
+
+.canvas-agent-history-item:hover,
+.canvas-agent-history-item:focus-within {
+    background: var(--agent-surface-soft);
+}
+
+.canvas-agent-history-item[data-current] {
+    background: var(--agent-surface-hover);
+}
+
+.canvas-agent-history-open {
+    display: grid;
+    min-width: 0;
+    flex: 1;
+    gap: var(--space-1);
+    padding-block: var(--space-3);
+    background: transparent;
+    text-align: start;
+    cursor: pointer;
+}
+
+.canvas-agent-history-open:focus-visible {
+    outline: var(--focus-ring-width) solid var(--agent-focus-ring);
+    outline-offset: 0;
+    border-radius: var(--r-md);
+}
+
+.canvas-agent-history-open:disabled {
+    cursor: default;
+}
+
+.canvas-agent-history-headline,
+.canvas-agent-history-subline {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    gap: var(--space-2);
 }
 
 .canvas-agent-history-title,
@@ -1508,9 +1606,118 @@
     white-space: nowrap;
 }
 
-.canvas-agent-history-time,
-.canvas-agent-history-delete {
-    flex: 0 0 auto;
+.canvas-agent-history-title {
+    color: var(--agent-ink);
+    font-size: var(--fs-body);
+    font-weight: 500;
+}
+
+.canvas-agent-history-subline,
+.canvas-agent-history-headline time {
+    color: var(--agent-caption);
+    font-size: var(--fs-caption);
+}
+
+.canvas-agent-history-headline time {
+    flex: none;
+    margin-inline-start: auto;
+    font-size: var(--fs-label);
+    font-variant-numeric: tabular-nums;
+}
+
+.canvas-agent-history-source svg {
+    width: 14px;
+    height: 14px;
+}
+.canvas-agent-history-source {
+    flex: none;
+}
+
+.canvas-agent-history-item mark {
+    background: var(--control-selected-bg);
+    color: var(--agent-ink);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.canvas-agent-history-delete.ant-btn {
+    position: absolute;
+    inset-inline-end: var(--space-1);
+    bottom: var(--space-2);
+    color: var(--agent-caption);
+}
+
+.canvas-agent-history-item:has(.canvas-agent-history-delete) .canvas-agent-history-subline {
+    padding-inline-end: var(--space-7);
+}
+
+@media (hover: hover) {
+    .canvas-agent-history-item:not(:hover):not(:focus-within) .canvas-agent-history-delete {
+        opacity: 0;
+    }
+}
+
+.agent-message-footer {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
+}
+
+.agent-answer-signature {
+    overflow: hidden;
+    color: var(--agent-caption);
+    font-size: var(--fs-label);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.agent-answer-prose {
+    font-size: var(--fs-body);
+    line-height: 1.75;
+}
+
+.agent-answer-prose > *,
+.agent-answer-prose > [dir] > * {
+    margin-block: 0;
+}
+
+.agent-answer-prose > * + *,
+.agent-answer-prose > [dir] + [dir] > :first-child,
+.agent-answer-prose > [dir] > * + * {
+    margin-block-start: var(--space-3);
+}
+
+.agent-answer-prose .ai-message-markdown-table-wrap {
+    border-radius: var(--r-lg);
+    background: var(--agent-surface-soft);
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+}
+
+.agent-answer-prose .ai-message-markdown-table {
+    font-size: var(--fs-ui);
+    line-height: var(--lh-body);
+}
+
+.agent-answer-prose .ai-message-markdown-table-cell {
+    padding: var(--space-2) var(--space-3);
+    border: 0;
+    overflow-wrap: normal;
+}
+
+.agent-answer-prose .ai-message-markdown-table-header {
+    background: var(--agent-surface-soft);
+    color: var(--agent-caption);
+    font-size: var(--fs-caption);
+    font-weight: 500;
+    word-break: keep-all;
+}
+
+.agent-answer-prose tbody tr + tr > td {
+    border-top: 1px solid var(--agent-surface-hover);
 }
 
 .canvas-agent-settings-scroll {
@@ -1795,6 +2002,12 @@
         transform 200ms var(--ease-product-enter);
 }
 
+.agent-activity-failures {
+    flex: none;
+    color: color-mix(in srgb, var(--status-error) 75%, var(--agent-activity-ink));
+    font-size: var(--fs-label);
+}
+
 .agent-activity[open] > .agent-activity-row .agent-activity-chevron,
 .agent-activity.is-open > .agent-activity-row .agent-activity-chevron,
 .agent-tool-retry[open] > summary .agent-activity-chevron {
@@ -1821,24 +2034,6 @@
     }
 }
 
-.agent-activity-body {
-    position: relative;
-    min-width: 0;
-    padding: 2px 0 6px 28px;
-}
-
-/* 细导线落在 20px 图标块的中线上（行左侧 -6px 外扩 + 6px 内边距 = 0）。 */
-.agent-activity-body::before {
-    position: absolute;
-    top: 0;
-    bottom: 6px;
-    left: 9.5px;
-    width: 1px;
-    border-radius: 1px;
-    background: color-mix(in srgb, var(--agent-activity-ink) 10%, transparent);
-    content: "";
-}
-
 /* ---- 思考过程 ---- */
 
 .agent-reasoning[open] .agent-reasoning-preview {
@@ -1859,6 +2054,11 @@
     scrollbar-width: thin;
 }
 
+.agent-thought-label {
+    color: var(--agent-ink);
+    font-weight: 500;
+}
+
 /* ---- 操作记录 ---- */
 
 .agent-operation-feed.is-failed > .agent-activity-row {
@@ -1870,8 +2070,14 @@
     color: color-mix(in srgb, var(--status-error) 85%, var(--agent-activity-ink));
 }
 
-.agent-operation-list > * + * {
-    margin-top: 2px;
+.agent-operation-list {
+    display: grid;
+    min-width: 0;
+    gap: var(--space-2);
+    margin: 0 var(--space-3);
+    border-top: 1px solid var(--user-border);
+    padding: var(--space-2) 0 var(--space-3);
+    list-style: none;
 }
 
 /* 高于创作页 creative-agent-cards.css 的同名全局规则，避免带入分隔线和内边距。 */
@@ -3056,6 +3262,33 @@ summary.agent-tool-step:hover {
     color: color-mix(in srgb, var(--foreground) 62%, transparent);
     font-size: 11px;
     line-height: 15px;
+}
+
+.canvas-agent-approval-shot-details {
+    color: var(--foreground);
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.canvas-agent-approval-shot-details > summary {
+    cursor: pointer;
+    width: fit-content;
+}
+
+.canvas-agent-approval-shot-details > summary:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+
+.canvas-agent-approval-shot-details > div {
+    max-height: min(44dvh, 360px);
+    overflow: auto;
+    overflow-wrap: anywhere;
+}
+
+.canvas-agent-approval-shot-details p {
+    margin-block: 8px;
+    white-space: pre-wrap;
 }
 
 .canvas-agent-approval-field-list,

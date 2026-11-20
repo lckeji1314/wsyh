@@ -26,6 +26,17 @@ func TestCurrentSchemaVersionMatchesMigrationPlan(t *testing.T) {
 	if CurrentSchemaVersion != latest {
 		t.Fatalf("supported schema version %d does not match latest migration %d", CurrentSchemaVersion, latest)
 	}
+	if len(customSchemaMigrations) == 0 {
+		t.Fatal("custom migration plan is empty")
+	}
+	for index, item := range customSchemaMigrations {
+		if index > 0 && item.version <= customSchemaMigrations[index-1].version {
+			t.Fatalf("custom migration versions must be strictly increasing: %d after %d", item.version, customSchemaMigrations[index-1].version)
+		}
+	}
+	if latest := customSchemaMigrations[len(customSchemaMigrations)-1].version; CurrentCustomSchemaVersion != latest {
+		t.Fatalf("supported custom schema version %d does not match latest migration %d", CurrentCustomSchemaVersion, latest)
+	}
 }
 
 func TestPromptOptimizationMigrationPreservesExistingPrices(t *testing.T) {
@@ -63,14 +74,19 @@ func TestPromptOptimizationMigrationPreservesExistingPrices(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, item := range schemaMigrations {
+	found := false
+	for _, item := range customSchemaMigrations {
 		if item.version == 121 {
+			found = true
 			for range 2 {
 				if err := item.apply(db); err != nil {
 					t.Fatal(err)
 				}
 			}
 		}
+	}
+	if !found {
+		t.Fatal("prompt optimization migration missing")
 	}
 	var tier model.ChannelModelPriceTier
 	var logical model.LogicalModel
@@ -110,7 +126,7 @@ func TestRetiredMigrationsPreserveExistingLedgerAndSkipNewInstallations(t *testi
 		}
 	}
 	var retiredCount int64
-	if err := db.Model(&schemaMigration{}).Where("version BETWEEN ? AND ?", 105, 120).Count(&retiredCount).Error; err != nil || retiredCount != 0 {
+	if err := db.Model(&customSchemaMigration{}).Where("version BETWEEN ? AND ?", 105, 120).Count(&retiredCount).Error; err != nil || retiredCount != 0 {
 		t.Fatalf("new installation fabricated retired migration records: %d, %v", retiredCount, err)
 	}
 	var roots int64
@@ -123,8 +139,8 @@ func TestRetiredMigrationsPreserveExistingLedgerAndSkipNewInstallations(t *testi
 		}
 	}
 	appliedAt := time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC)
-	for _, item := range retiredSchemaMigrations {
-		record := schemaMigration{Version: item.version, Name: item.name, Checksum: item.checksum, AppliedAt: appliedAt}
+	for _, item := range retiredCustomSchemaMigrations {
+		record := customSchemaMigration{Version: item.version, Name: item.name, Checksum: item.checksum, AppliedAt: appliedAt}
 		if err := db.Create(&record).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -139,12 +155,12 @@ func TestRetiredMigrationsPreserveExistingLedgerAndSkipNewInstallations(t *testi
 	if err := MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	for _, item := range retiredSchemaMigrations {
-		var actual schemaMigration
+	for _, item := range retiredCustomSchemaMigrations {
+		var actual customSchemaMigration
 		if err := db.First(&actual, "version = ?", item.version).Error; err != nil {
 			t.Fatal(err)
 		}
-		if err := validateMigrationRecord(actual, item); err != nil || !actual.AppliedAt.Equal(appliedAt) {
+		if err := validateMigrationRecord(schemaMigration(actual), item); err != nil || !actual.AppliedAt.Equal(appliedAt) {
 			t.Fatalf("published migration was rewritten: %+v, %v", actual, err)
 		}
 	}
@@ -153,8 +169,8 @@ func TestRetiredMigrationsPreserveExistingLedgerAndSkipNewInstallations(t *testi
 		t.Fatalf("startup modified retired user data: %v, %v", names, err)
 	}
 	for _, field := range []string{"checksum", "name"} {
-		original := retiredSchemaMigrations[0]
-		if err := db.Model(&schemaMigration{}).Where("version = ?", original.version).Update(field, "modified").Error; err != nil {
+		original := retiredCustomSchemaMigrations[0]
+		if err := db.Model(&customSchemaMigration{}).Where("version = ?", original.version).Update(field, "modified").Error; err != nil {
 			t.Fatal(err)
 		}
 		if err := MigrateSchema(db); err == nil {
@@ -163,7 +179,7 @@ func TestRetiredMigrationsPreserveExistingLedgerAndSkipNewInstallations(t *testi
 		if _, err := ReadSchemaStatus(db); err == nil {
 			t.Fatalf("schema readiness accepted changed retired migration %s", field)
 		}
-		if err := db.Model(&schemaMigration{}).Where("version = ?", original.version).Updates(map[string]any{"name": original.name, "checksum": original.checksum}).Error; err != nil {
+		if err := db.Model(&customSchemaMigration{}).Where("version = ?", original.version).Updates(map[string]any{"name": original.name, "checksum": original.checksum}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -187,7 +203,7 @@ func TestWorkbenchSkillSourcesMigrationPreservesToolsAndScopesInstallations(t *t
 			t.Fatal(err)
 		}
 	}
-	for _, migration := range schemaMigrations {
+	for _, migration := range customSchemaMigrations {
 		if migration.name != "workbench_skill_sources" {
 			continue
 		}
@@ -229,10 +245,10 @@ func TestRetireWorkbenchSkillBindingsPreservesCatalogAndMigrationHistory(t *test
 	if err := MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Where("version = ?", 104).Delete(&schemaMigration{}).Error; err != nil {
+	if err := db.Where("version = ?", 104).Delete(&customSchemaMigration{}).Error; err != nil {
 		t.Fatal(err)
 	}
-	var history []schemaMigration
+	var history []customSchemaMigration
 	if err := db.Where("version IN ?", []int64{101, 102, 103}).Order("version").Find(&history).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +287,7 @@ func TestRetireWorkbenchSkillBindingsPreservesCatalogAndMigrationHistory(t *test
 		t.Fatalf("skill installation changed: %d %v", installations, err)
 	}
 	for _, before := range history {
-		var after schemaMigration
+		var after customSchemaMigration
 		if err := db.First(&after, "version = ?", before.Version).Error; err != nil || after.Name != before.Name || after.Checksum != before.Checksum || !after.AppliedAt.Equal(before.AppliedAt) {
 			t.Fatalf("released migration changed: before=%+v after=%+v err=%v", before, after, err)
 		}
@@ -289,7 +305,7 @@ func TestUserInspirationMigrationCreatesOwnerImportIdentity(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	var found bool
-	for _, item := range schemaMigrations {
+	for _, item := range customSchemaMigrations {
 		if item.name != "user_inspirations" {
 			continue
 		}
@@ -342,7 +358,7 @@ func TestUserInspirationReferencesMigrationPreservesExistingRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	found := false
-	for _, migration := range schemaMigrations {
+	for _, migration := range customSchemaMigrations {
 		if migration.name != "user_inspiration_references" {
 			continue
 		}

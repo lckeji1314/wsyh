@@ -41,6 +41,7 @@ function fieldLabel(key: string, nodeType: string): string {
 }
 
 function operation(value: unknown): AgentApprovalPreviewOperation | null {
+    if (value === "update_drama_shot") return value;
     return value === "add_node" ||
         value === "update_node" ||
         value === "connect_nodes" ||
@@ -85,7 +86,7 @@ function normalizeServerPreview(value: unknown): AgentApprovalPresentation | nul
                 : undefined,
             details: Array.isArray(item.details)
                 ? item.details
-                      .map((detail) => text(detail, 180))
+                      .map((detail) => text(detail, op === "update_drama_shot" ? 8400 : 180))
                       .filter(Boolean)
                       .slice(0, 12)
                 : undefined,

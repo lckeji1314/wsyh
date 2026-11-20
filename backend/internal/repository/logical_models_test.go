@@ -2,6 +2,7 @@ package repository
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -215,5 +216,108 @@ func TestSwitchTaskLogicalRouteCarriesReferenceVideoSnapshot(t *testing.T) {
 	}
 	if !saved.ReferenceVideoBilled || saved.ReferenceVideoCount != 1 || saved.ReferenceVideoMillis != 7_200 || saved.VideoFormulaTokens != 432_000 || saved.Quantity != 13 || saved.UnitPriceMicrocredits != 2_000_000 {
 		t.Fatalf("route switch dropped the reference video snapshot: %#v", saved)
+	}
+}
+
+func TestSaveLogicalModelBundlePersistsImagePricingOnUpdate(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.LogicalModel{}, &model.LogicalModelRevision{}, &model.LogicalModelRoute{}); err != nil {
+		t.Fatal(err)
+	}
+	repo := New(db)
+	item := &model.LogicalModel{ID: "image-model", Code: "image-model", Capability: "image", PricePolicy: "unified", BillingMode: "image_usage", ImagePricing: &model.ImagePricing{InputPriceMicrocredits: 10, OutputTiers: []model.ImagePriceTier{{MaxPixels: 0, UnitPriceMicrocredits: 100}}}}
+	first := &model.LogicalModelRevision{ID: "image-revision-1", LogicalModelID: item.ID, CapabilitySpecJSON: `{}`, DefaultOptionsJSON: `{}`}
+	if err := repo.SaveLogicalModelBundle(item, first, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	item.ImagePricing = &model.ImagePricing{InputPriceMicrocredits: 25, FreeInputImages: 1, OutputTiers: []model.ImagePriceTier{{MaxPixels: 1_000_000, UnitPriceMicrocredits: 150}, {MaxPixels: 0, UnitPriceMicrocredits: 300}}}
+	second := &model.LogicalModelRevision{ID: "image-revision-2", LogicalModelID: item.ID, CapabilitySpecJSON: `{}`, DefaultOptionsJSON: `{}`}
+	if err := repo.SaveLogicalModelBundle(item, second, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	var saved model.LogicalModel
+	if err := db.First(&saved, "id = ?", item.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(saved.ImagePricing, item.ImagePricing) || saved.ActiveRevisionID != second.ID || saved.RevisionSequence != 2 {
+		t.Fatalf("updated image pricing or revision was not persisted: %+v", saved)
+	}
+}
+
+func TestSwitchTaskLogicalRouteCarriesImagePricingSnapshots(t *testing.T) {
+	repo, db := imageBillingTestRepo(t)
+	if err := db.AutoMigrate(&model.Task{}); err != nil {
+		t.Fatal(err)
+	}
+	task := model.Task{ID: "image-route-task", UserID: "image-user", Status: model.TaskStatusRunning, RouteID: "old-image-route"}
+	if err := db.Create(&task).Error; err != nil {
+		t.Fatal(err)
+	}
+	order := imageTestOrder()
+	order.TaskID = task.ID
+	order.CostPricing = model.CreditCostPricing{Configured: true, ImagePricing: order.ImagePricing}
+	order.CostBillingMode, order.CostQuantity = "image_usage", 10
+	if err := repo.ReserveBillingOrder(order); err != nil {
+		t.Fatal(err)
+	}
+	replacement := *order
+	replacement.ImagePricing = &model.ImagePricing{InputPriceMicrocredits: 30_000, FreeInputImages: 1, OutputTiers: []model.ImagePriceTier{{MaxPixels: 0, UnitPriceMicrocredits: 150_000}}}
+	replacement.ImageInputImages, replacement.ImageMaxOutputImages, replacement.Quantity = 2, 3, 3
+	replacement.AmountMicrocredits = 480_000
+	cost := model.BillingCostSnapshot{CostPricing: model.CreditCostPricing{Configured: true, ImagePricing: &model.ImagePricing{InputPriceMicrocredits: 10_000, OutputTiers: []model.ImagePriceTier{{MaxPixels: 0, UnitPriceMicrocredits: 50_000}}}}, CostBillingMode: "image_usage", CostQuantity: 3}
+	if err := repo.SwitchTaskLogicalRoute(task.ID, task.RouteID, "new-image-route", "{}", order.ID, "new-image-channel", "new-image-model", &replacement, cost); err != nil {
+		t.Fatal(err)
+	}
+	var saved model.BillingOrder
+	if err := db.First(&saved, "id = ?", order.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(saved.ImagePricing, replacement.ImagePricing) || !reflect.DeepEqual(saved.BillingCostSnapshot, cost) || saved.ImageInputImages != 2 || saved.ImageMaxOutputImages != 3 || saved.Quantity != 3 || saved.AmountMicrocredits != replacement.AmountMicrocredits || saved.ReservedAmountMicrocredits != replacement.AmountMicrocredits {
+		t.Fatalf("image route switch kept stale sales, costs or quantity: %+v", saved)
+	}
+}
+
+func TestSwitchTaskLogicalRouteKeepsTeamCreditsInTeamAccount(t *testing.T) {
+	repo, db := newTeamWalletTestRepo(t)
+	if err := db.AutoMigrate(&model.Task{}); err != nil {
+		t.Fatal(err)
+	}
+	accountID := model.TeamMemberCreditAccountID("member-1")
+	if err := db.Model(&model.CreditAccount{}).Where("id = ?", accountID).Updates(map[string]any{"available_microcredits": 700, "reserved_microcredits": 300}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.CreditAccount{}).Where("id = ?", model.PersonalCreditAccountID("member")).Update("reserved_microcredits", 250).Error; err != nil {
+		t.Fatal(err)
+	}
+	before, err := repo.CreditAccount("member")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := model.Task{ID: "team-route-task", UserID: model.TeamContentKey("team"), Status: model.TaskStatusRunning, RouteID: "old-team-route"}
+	order := model.BillingOrder{ID: "team-route-order", IdempotencyKey: "team-route-order", TaskID: task.ID, UserID: "member", TeamID: "team", MembershipID: "member-1", BillingAccountID: accountID, Status: model.BillingStatusRunning, Capability: "text", BillingMode: "fixed_request", Scene: "team_text", AmountMicrocredits: 300, ReservedAmountMicrocredits: 300, ChargeLimitSet: true, ChargeLimitMicrocredits: 300}
+	for _, value := range []any{&task, &order} {
+		if err := db.Create(value).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	replacement := order
+	replacement.AmountMicrocredits = 200
+	if err := repo.SwitchTaskLogicalRoute(task.ID, task.RouteID, "new-team-route", "{}", order.ID, "new-channel", "new-model", &replacement, model.BillingCostSnapshot{}); err != nil {
+		t.Fatal(err)
+	}
+	requireTeamBalance(t, repo, accountID, 800, 200)
+	after, err := repo.CreditAccount("member")
+	if err != nil || !reflect.DeepEqual(before, after) {
+		t.Fatalf("team route switch changed personal account: before=%+v after=%+v err=%v", before, after, err)
+	}
+	var entries []model.CreditLedgerEntry
+	if err := db.Where("billing_order_id = ?", order.ID).Find(&entries).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].AccountID != accountID || entries[0].TeamID != "team" || entries[0].MembershipID != "member-1" || entries[0].Type != model.CreditLedgerRefund || entries[0].AvailableDeltaMicrocredits != 100 || entries[0].ReservedDeltaMicrocredits != -100 {
+		t.Fatalf("team route ledger lost its ownership or amount: %+v", entries)
 	}
 }

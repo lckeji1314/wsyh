@@ -65,11 +65,12 @@ func TestPrivateGitHubDownloadsKeepCredentialsOnAPI(t *testing.T) {
 			return nil, nil
 		}
 	})}
-	release, err := manager.latestRelease(context.Background())
+	sources := Sources{GitHubSource: "direct", ImageSource: "ghcr"}
+	release, err := manager.latestRelease(context.Background(), sources)
 	if err != nil || release.Version != version {
 		t.Fatalf("release=%v err=%v", release, err)
 	}
-	compose, err := manager.prepareTargetCompose(version)
+	compose, err := manager.prepareTargetCompose(version, sources)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +78,7 @@ func TestPrivateGitHubDownloadsKeepCredentialsOnAPI(t *testing.T) {
 	if err != nil || string(data) != "services: {}\n" {
 		t.Fatalf("Compose=%q err=%v", data, err)
 	}
-	data, err = manager.downloadReleaseAsset(version, "SHA256SUMS", 100)
+	data, err = manager.downloadReleaseAssetForSources(version, "SHA256SUMS", 100, sources)
 	if err != nil || string(data) != "checksum fixture" {
 		t.Fatalf("asset=%q err=%v", data, err)
 	}
@@ -127,7 +128,7 @@ func TestPrivateReleaseRequiresRequestedAsset(t *testing.T) {
 		manager := &Manager{config: Config{Repository: "example/private"}, httpClient: &http.Client{Transport: githubTestTransport(func(request *http.Request) (*http.Response, error) {
 			return githubTestResponse(request, 200, body), nil
 		})}}
-		if _, err := manager.downloadReleaseAsset("v1.8.3.2", "SHA256SUMS", 100); err == nil {
+		if _, err := manager.downloadReleaseAssetForSources("v1.8.3.2", "SHA256SUMS", 100, Sources{GitHubSource: "direct", ImageSource: "ghcr"}); err == nil {
 			t.Fatalf("accepted unavailable asset: %s", body)
 		}
 	}
@@ -762,7 +763,7 @@ func TestRunUpdateCleansBackupsAndImagesOnlyAfterSuccess(t *testing.T) {
 				}
 				return githubTestResponse(request, 200, `{"code":0,"data":{}}`), nil
 			})}
-			manager.runUpdate("v1.0.0", "v1.1.0")
+			manager.runUpdate("v1.0.0", "v1.1.0", Sources{GitHubSource: "direct", ImageSource: "ghcr"})
 			wantPhase := PhaseSucceeded
 			if scenario == "backup failure" {
 				wantPhase = PhaseFailed

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"yingce/backend/internal/imagebilling"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -31,15 +32,17 @@ type WalletSummary struct {
 }
 
 type WalletEntry struct {
-	ID                 string              `json:"id"`
-	Type               string              `json:"type"`
-	AmountMicrocredits int64               `json:"amountMicrocredits"`
-	BillingOrderID     string              `json:"billingOrderId,omitempty"`
-	Model              string              `json:"model,omitempty"`
-	Scene              string              `json:"scene,omitempty"`
-	Note               string              `json:"note,omitempty"`
-	CreatedAt          time.Time           `json:"createdAt"`
-	Billing            *WalletEntryBilling `json:"billing,omitempty"`
+	ID                  string              `json:"id"`
+	Type                string              `json:"type"`
+	AmountMicrocredits  int64               `json:"amountMicrocredits"`
+	BillingOrderID      string              `json:"billingOrderId,omitempty"`
+	PaymentProviderID   string              `json:"paymentProviderId,omitempty"`
+	PaymentProviderName string              `json:"paymentProviderName,omitempty"`
+	Model               string              `json:"model,omitempty"`
+	Scene               string              `json:"scene,omitempty"`
+	Note                string              `json:"note,omitempty"`
+	CreatedAt           time.Time           `json:"createdAt"`
+	Billing             *WalletEntryBilling `json:"billing,omitempty"`
 }
 
 type WalletEntryBilling struct {
@@ -166,7 +169,11 @@ func (s *Service) Wallet(user *model.User, entryType string, page int, limit int
 	}
 	entries := make([]WalletEntry, 0, len(activities))
 	for _, activity := range activities {
-		entries = append(entries, walletEntry(activity))
+		entry := walletEntry(activity)
+		if entry.PaymentProviderID != "" {
+			entry.PaymentProviderName = s.paymentProviderDisplayName(entry.PaymentProviderID)
+		}
+		entries = append(entries, entry)
 	}
 	policy, err := s.publicCreditPolicy(user.ID)
 	if err != nil {
@@ -203,6 +210,7 @@ func walletEntry(activity repository.WalletActivity) WalletEntry {
 		}
 	} else if ledger := activity.Entry; ledger != nil {
 		entry.ID, entry.Type = ledger.ID, string(ledger.Type)
+		entry.PaymentProviderID = activity.PaymentProviderID
 		entry.AmountMicrocredits = ledger.AmountMicrocredits
 		entry.BillingOrderID, entry.Model, entry.Scene = ledger.BillingOrderID, ledger.Model, ledger.Scene
 		entry.CreatedAt = ledger.CreatedAt
@@ -642,6 +650,13 @@ func (s *Service) newLogicalModelBillingOrder(userID string, task *model.Task, i
 	tokenEstimate := estimateTaskBillingTokens(input, capability)
 	amount := int64(0)
 	switch logicalModel.BillingMode {
+	case imagebilling.Mode:
+		intent := ModelRequestIntentFromTaskInput(input, task.Type, task.Operation)
+		imageInputs, imageOutputs, imageErr := imageBillingReservation(intent)
+		if imageErr != nil {
+			return nil, imageErr
+		}
+		amount, err = imagebilling.Reserve(logicalModel.ImagePricing, imageInputs, imageOutputs, groupBPS)
 	case "fixed_request":
 		amount, err = creditAmount(logicalModel.UnitPriceMicrocredits, 1, groupBPS)
 	case "per_second":
@@ -689,6 +704,14 @@ func (s *Service) newLogicalModelBillingOrder(userID string, task *model.Task, i
 		VideoFormulaTokens:               videoFormulaTokens,
 		Status:                           model.BillingStatusReserved,
 	}
+	if logicalModel.BillingMode == imagebilling.Mode {
+		order.ImagePricing = logicalModel.ImagePricing
+		order.ImageInputImages, order.ImageMaxOutputImages, err = imageBillingReservation(ModelRequestIntentFromTaskInput(input, task.Type, task.Operation))
+		if err != nil {
+			return nil, err
+		}
+		order.Quantity = order.ImageMaxOutputImages
+	}
 	intent := ModelRequestIntentFromTaskInput(input, task.Type, task.Operation)
 	if err := applyPromptOptimizationCharge(order, logicalModel.PromptOptimizationPriceMicrocredits, intent); err != nil {
 		return nil, err
@@ -699,6 +722,12 @@ func (s *Service) newLogicalModelBillingOrder(userID string, task *model.Task, i
 		return nil, err
 	}
 	snapshotCreditCost(order, costTier, requestedBillingQuantity(capability, config), tokenEstimate)
+	if order.CostBillingMode == imagebilling.Mode && order.BillingMode != imagebilling.Mode {
+		order.ImageInputImages, order.ImageMaxOutputImages, err = imageBillingReservation(intent)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return order, nil
 }
 
@@ -717,7 +746,15 @@ func (s *Service) ReserveProxyBillingWithBody(userID string, channelID string, m
 	if strings.TrimSpace(idempotencyKey) == "" {
 		idempotencyKey = newID()
 	}
-	order, err := s.newBillingOrder(userID, "", "proxy:"+idempotencyKey, channelID, modelKey, capability, firstNonEmpty(strings.TrimSpace(scene), "system_proxy"), quantity, estimateProxyTokens(requestBody))
+	var intents []ModelRequestIntent
+	if capability == "image" && json.Valid(requestBody) {
+		intent, parseErr := imageProxyIntent(requestBody)
+		if parseErr != nil {
+			return nil, BadAuthRequest("无法解析图片计费请求")
+		}
+		intents = append(intents, intent)
+	}
+	order, err := s.newBillingOrderWithPriceTier(userID, "", "proxy:"+idempotencyKey, channelID, modelKey, capability, firstNonEmpty(strings.TrimSpace(scene), "system_proxy"), quantity, estimateProxyTokens(requestBody), "", intents...)
 	if err != nil {
 		return nil, err
 	}
@@ -771,6 +808,10 @@ func (s *Service) newBillingOrderWithPriceTierAt(pricedAt time.Time, userID stri
 		referenceMillis = references.RecordedMillis
 	}
 	switch tier.BillingMode {
+	case imagebilling.Mode:
+		if capability != "image" || item.Capability != "image" || len(intents) == 0 {
+			return nil, BadAuthRequest("图片用量计费缺少图片请求规格")
+		}
 	case "fixed_request":
 	case "per_second":
 		if (item.Capability != "video" && item.Capability != "audio") || capability != item.Capability {
@@ -835,9 +876,20 @@ func (s *Service) newBillingOrderWithPriceTierAt(pricedAt time.Time, userID stri
 		return nil, err
 	}
 	multiplierBPS := pricing.MultiplierBPS
+	var imagePricing *model.ImagePricing
+	var imageInputs, imageOutputs int64
 	var tokenRules []model.BillingTokenPriceRule
 	timeBasedPricing := false
-	if tier.BillingMode == "token" {
+	if tier.BillingMode == imagebilling.Mode {
+		imagePricing, err = imagePricingSnapshot(tier.ImagePricing, pricing)
+		if err == nil {
+			imageInputs, imageOutputs, err = imageBillingReservation(intents[0])
+		}
+		if err == nil {
+			amount, err = imagebilling.Reserve(imagePricing, imageInputs, imageOutputs, multiplierBPS)
+		}
+		quantity = imageOutputs
+	} else if tier.BillingMode == "token" {
 		// 时段在此锁定：pricedAt 的东八区时间决定哪些规则可用，结算只再按真实输入 Token 选档。
 		tokenRules, err = tokenPriceRuleSnapshot(pricing, item.Capability, tier, pricedAt)
 		if err != nil {
@@ -879,6 +931,7 @@ func (s *Service) newBillingOrderWithPriceTierAt(pricedAt time.Time, userID stri
 	}
 	order := &model.BillingOrder{
 		ID: newID(), UserID: userID, IdempotencyKey: idempotencyKey, TaskID: taskID,
+		ImagePricing: imagePricing, ImageInputImages: imageInputs, ImageMaxOutputImages: imageOutputs,
 		ChannelID: channelID, ChannelModelID: item.ID, PriceTierID: tier.ID, PriceTierVersion: tier.PriceVersion, PriceSelectorJSON: tier.SelectorJSON, Model: modelKey, Capability: capability,
 		Scene: truncateRunes(scene, 80), BillingMode: tier.BillingMode, PriceVersion: item.PriceVersion,
 		TimeBasedPricing:      timeBasedPricing,
@@ -900,6 +953,15 @@ func (s *Service) newBillingOrderWithPriceTierAt(pricedAt time.Time, userID stri
 		return nil, err
 	}
 	snapshotCreditCost(order, tier, requestedQuantity, costEstimate)
+	if order.CostBillingMode == imagebilling.Mode && order.BillingMode != imagebilling.Mode {
+		if len(intents) == 0 {
+			return nil, BadAuthRequest("图片用量成本缺少实际请求规格")
+		}
+		order.ImageInputImages, order.ImageMaxOutputImages, err = imageBillingReservation(intents[0])
+		if err != nil {
+			return nil, err
+		}
+	}
 	return order, nil
 }
 

@@ -50,9 +50,35 @@ export function parseChangeRecord(text, filename) {
 
 function schemaVersion(cwd, ref) {
     const source = git(cwd, ["show", `${ref}:backend/internal/database/migrations.go`]);
-    const match = source.match(/^\s*const\s+CurrentSchemaVersion\s+int64\s*=\s*(\d+)\s*$/m);
-    if (!match) throw new Error(`无法读取 ${ref} 的数据库结构版本。`);
-    return Number(match[1]);
+    const readVersion = (name, fallback) => {
+        const match = source.match(new RegExp(`^\\s*const\\s+${name}\\s+int64\\s*=\\s*(\\d+)\\s*$`, "m"));
+        if (!match) {
+            if (fallback !== undefined && !new RegExp(`\\bconst\\s+${name}\\b`).test(source)) return fallback;
+            throw new Error(`无法读取 ${ref} 的 ${name}。`);
+        }
+        const value = Number(match[1]);
+        if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${ref} 的 ${name} 无效。`);
+        return value;
+    };
+    const version = readVersion("CurrentSchemaVersion");
+    const format = readVersion("SchemaLedgerFormat", 1);
+    if (format === 2) return { format, official: version, custom: readVersion("CurrentCustomSchemaVersion") };
+    if (format !== 1 || version > 130) throw new Error(`${ref} 使用未识别的数据库账本格式或历史版本，不能自动判断升级关系。`);
+    if (version <= 100) return { format, official: version, custom: 0 };
+
+    const hasMigration = (number, name) => new RegExp(`\\{\\s*version:\\s*${number},\\s*name:\\s*"${name}"`).test(source);
+    if (!hasMigration(101, "user_inspirations")) {
+        if (version <= 108 && hasMigration(101, "creation_conversation_history")) return { format, official: version, custom: 0 };
+        throw new Error(`${ref} 的历史迁移身份未知，不能自动判断升级关系。`);
+    }
+    if (version <= 122) return { format, official: 100, custom: version };
+
+    // Only the released mixed ledger used this exact block of relocated upstream migrations.
+    const relocated = ["creation_conversation_history", "wechat_oauth", "mcp_tenant_boundaries", "agent_storage_limits", "image_usage_billing", "team_workspaces", "company_workgroups", "shared_workspace_content"];
+    if (!relocated.slice(0, version - 122).every((name, index) => hasMigration(123 + index, name))) {
+        throw new Error(`${ref} 的历史官方迁移身份未知，不能自动判断升级关系。`);
+    }
+    return { format, official: version - 22, custom: 122 };
 }
 
 function changeRecordBlobs(cwd, refs) {
@@ -163,14 +189,17 @@ export async function findReleaseBase({ cwd = ROOT, repository, version, token, 
     if (!complete) throw new Error("Release 数量超出查询上限，未生成更新说明。");
 
     const published = releases.map((release) => ({ ref: release.tag_name, schema: schemaVersion(cwd, release.tag_name) }));
-    const highestPublished = published.reduce((highest, release) => (!highest || release.schema > highest.schema ? release : highest), null);
-    if (highestPublished && headSchema < highestPublished.schema) {
-        throw new Error(`目标提交支持的数据库结构版本 ${headSchema} 低于已发布版本 ${highestPublished.ref} 的 ${highestPublished.schema}。`);
+    for (const release of published) {
+        for (const [key, label] of [["format", "账本格式"], ["official", "官方结构"], ["custom", "定制结构"]]) {
+            if (headSchema[key] < release.schema[key]) {
+                throw new Error(`目标提交支持的数据库${label}版本 ${headSchema[key]} 低于已发布版本 ${release.ref} 的 ${release.schema[key]}。`);
+            }
+        }
     }
 
     const reachable = published
         .filter((release) => isAncestor(cwd, release.ref, headSha))
-        .sort((left, right) => right.schema - left.schema || compareVersions(right.ref, left.ref));
+        .sort((left, right) => compareVersions(right.ref, left.ref));
     if (published.length && !reachable.length) throw new Error("已发布版本均不是目标提交的祖先，停止发布。");
     return {
         base: reachable[0]?.ref || null,

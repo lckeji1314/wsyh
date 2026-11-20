@@ -1,10 +1,11 @@
+import { workspaceTeamId } from "@/lib/workspace-routes";
+import { hasCreationReferenceDrop, readCreationReferenceDrop, type CreationReferenceDrop } from "./creation-reference-drop";
 import { ImageSizePicker } from "@/components/image-size-picker";
 import { ImageParameterFields } from "@/components/image-parameter-fields";
 import { imageResolutionUsesQuality, imageSizePresets } from "@/lib/image-size-presets";
 import { createPortal } from "react-dom";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { Button, Popover } from "antd";
-import { Link } from "react-router";
 import { useWorkspaceTopBarMount } from "@/components/layout/workspace-top-bar-extension";
 import { Tooltip } from "@/components/ui/base/tooltip";
 import { Switch } from "@/components/ui/base/switch";
@@ -12,33 +13,11 @@ import { Reorder, LayoutGroup, motion, useReducedMotion } from "motion/react";
 import type { Transition } from "motion/react";
 import { type ThinkingLevel, type ThinkingRequest } from "@/lib/text-thinking";
 import { ThinkingLevelSlider } from "@/components/thinking-level-slider";
-import {
-    ArrowUp,
-    AtSign,
-    Blocks,
-    ChevronDown,
-    ChevronLeft,
-    ChevronRight,
-    Clapperboard,
-    Clock3,
-    Film,
-    Image as ImageIcon,
-    LoaderCircle,
-    Maximize2,
-    MessageSquareText,
-    Minimize2,
-    Plus,
-    SlidersHorizontal,
-    Trash2,
-    Waves,
-    X,
-    Orbit,
-    PenLine,
-} from "lucide-react";
+import { ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Clock3, Film, Image as ImageIcon, LoaderCircle, Maximize2, MessageSquareText, Minimize2, Plus, SlidersHorizontal, Trash2, Waves, X, Orbit, PenLine } from "lucide-react";
 
 import { WorkingGlow } from "@/components/ai/working-indicator";
 import { formatVideoResolutionLabel as videoResolutionLabel } from "@/lib/video-generation-options";
-import { CanvasResourceMentionTextarea, type CanvasResourceMentionTextareaActions } from "@/components/canvas/canvas-resource-mention-textarea";
+import { CanvasResourceMentionTextarea } from "@/components/canvas/canvas-resource-mention-textarea";
 import { VoiceRecordingButton } from "@/components/conversation/voice-recording-button";
 import { HoverBorderGradient } from "@/components/ui/aceternity/hover-border-gradient";
 import { SpotlightSurface } from "@/components/ui/aceternity/spotlight-surface";
@@ -173,6 +152,8 @@ type ComposerProps = {
     busy: boolean;
     generationActive: boolean;
     referenceReplacementBusy: boolean;
+    referenceDropBusy: boolean;
+    onReferenceDrop: (drop: CreationReferenceDrop) => void;
     attachments: CreationAttachment[];
     referenceImageSize?: { width: number; height: number };
     maxReferences: number;
@@ -218,8 +199,6 @@ type ComposerProps = {
     promptOptimizerProvider: PromptOptimizerProvider | null;
     composerFocusRef: RefObject<HTMLTextAreaElement | null>;
     onPromptFocus: () => void;
-    skillLoadStatus: "idle" | "loading" | "ready" | "error";
-    placeholderOverride?: string;
     onSubmit: () => void;
 };
 
@@ -233,11 +212,10 @@ function clampCreationPromptHeight(height: number) {
 }
 
 export function CreationComposer(props: ComposerProps) {
+    const [referenceDragOver, setReferenceDragOver] = useState(false);
     const [previewUrl, setPreviewUrl] = useState("");
     const [previewType, setPreviewType] = useState<"image" | "video">("image");
     const [promptOptimizerOpen, setPromptOptimizerOpen] = useState(false);
-    const [referenceMenuRequest, setReferenceMenuRequest] = useState<"skill" | "media" | null>(null);
-    const editorActionsRef = useRef<CanvasResourceMentionTextareaActions | null>(null);
     const [promptHeight, setPromptHeight] = useState(CREATION_PROMPT_MIN_HEIGHT);
     const [referenceFilter, setReferenceFilter] = useState<CreationReferenceFilter>("all");
     const [canDragReferences, setCanDragReferences] = useState(false);
@@ -247,30 +225,7 @@ export function CreationComposer(props: ComposerProps) {
     const suppressAttachmentClickRef = useRef(false);
     const [trackState, setTrackState] = useState({ canScrollLeft: false, canScrollRight: false, isExpanded: true, isDragging: false });
     const previousAttachmentCountRef = useRef(0);
-    const interactionBusy = props.busy || props.referenceReplacementBusy;
-    const skillsLoading = props.skillLoadStatus === "idle" || props.skillLoadStatus === "loading";
-    const hasSkills = props.references.some((reference) => reference.active && reference.kind === "skill");
-    const hasMedia = props.references.some((reference) => reference.active && reference.kind !== "skill");
-    useEffect(() => {
-        if (interactionBusy) {
-            setReferenceMenuRequest(null);
-            return;
-        }
-        if (!referenceMenuRequest) return;
-        if (referenceMenuRequest === "skill" && props.skillLoadStatus !== "ready") return;
-        const frame = requestAnimationFrame(() => {
-            if (editorActionsRef.current?.openMentionMenu({ kind: referenceMenuRequest })) setReferenceMenuRequest(null);
-        });
-        return () => cancelAnimationFrame(frame);
-    }, [referenceMenuRequest, props.skillLoadStatus, props.references, interactionBusy]);
-    const openReferenceMenu = (kind: "skill" | "media") => {
-        if (kind === "skill") props.onPromptFocus();
-        if ((kind === "media" || props.skillLoadStatus === "ready") && editorActionsRef.current?.openMentionMenu({ kind })) {
-            setReferenceMenuRequest(null);
-            return;
-        }
-        setReferenceMenuRequest(kind);
-    };
+    const interactionBusy = props.busy || props.referenceReplacementBusy || props.referenceDropBusy;
     // 创作页张数等于拆单数，上限按账号同时任务数，硬上限仍为 15。
     const imageBatchLimit = Math.min(15, useGenerationBatchLimit());
     const settingsError = mediaSettingIssues(props.config, props.mode, props.model)
@@ -278,6 +233,7 @@ export function CreationComposer(props: ComposerProps) {
         .join("；");
     const canSubmit = Boolean(props.prompt.trim()) && !interactionBusy && !settingsError;
     const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
+    const userId = useUserStore((state) => state.user?.id);
     const priceChannel = resolveModelChannel(props.config, props.model);
     // 实际提交单数与 index.tsx 的 taskCount 同样 clamp。
     const imageTaskCount = Math.max(1, Math.min(imageBatchLimit, Math.floor(Number(props.count)) || 1));
@@ -298,7 +254,7 @@ export function CreationComposer(props: ComposerProps) {
         requirements: props.modelRequirements,
     });
     useEffect(() => {
-        if (!creditsEnabled || !quoteRequest) {
+        if (!userId || !creditsEnabled || !quoteRequest) {
             setRouteQuote(null);
             return;
         }
@@ -310,19 +266,17 @@ export function CreationComposer(props: ComposerProps) {
                 if (!controller.signal.aborted) setRouteQuote(null);
             });
         return () => controller.abort();
-    }, [creditsEnabled, quoteRequest]);
+    }, [creditsEnabled, quoteRequest, userId]);
     const generationCredits = routeQuote ? batchQuoteTotal(routeQuote.amountMicrocredits, props.mode === "image" ? imageTaskCount : 1) : credits;
     const showCost = creditsEnabled && generationCredits !== null && generationCredits !== undefined;
     const formattedCredits = generationCredits?.toLocaleString("zh-CN", { maximumFractionDigits: 6 });
-    const actionLabel = props.referenceReplacementBusy ? "正在替换参考图" : interactionBusy || (props.generationActive && !canSubmit) ? "生成中" : showCost ? `${routeQuote?.estimated ? "预估" : "消耗"} ${formattedCredits} 积分，发送` : "发送";
+    const actionLabel = props.referenceReplacementBusy ? "正在替换参考图" : interactionBusy || (props.generationActive && !canSubmit) ? "生成中" : showCost ? `${!userId || routeQuote?.estimated ? "预估" : "消耗"} ${formattedCredits} 积分，发送` : "发送";
     // Send-button working state must span the WHOLE generation (not just the
     // submit-lock window): spinner + glow stay while a message is pending and
     // the composer is empty; typing a next prompt returns the arrow so the
     // user knows a new send is possible.
     const showWorkingSpinner = interactionBusy || (props.generationActive && !canSubmit);
     const showWorkingGlow = props.generationActive && !canSubmit;
-    const placeholder = props.mode === "text" ? "描述你的故事、角色或想继续讨论的创意" : props.mode === "image" ? "描述画面、人物、场景、构图与风格" : "描述镜头内容、运动、光线与节奏";
-    const emptyPlaceholder = "输入你的镜头、画面或故事。也可以添加参考图开始创作";
     const imageReferencesSupported = props.imageProfile.references.maxImages > 0;
     const referencesSupported = props.mode === "image" ? imageReferencesSupported : props.mode !== "video" || props.maxReferences > 0;
     const canAddMoreReferences = referencesSupported && props.attachments.length < props.maxReferences;
@@ -441,13 +395,45 @@ export function CreationComposer(props: ComposerProps) {
     // 否则高光停在页签下沿，会把选中页签和内容面切成两块。
     const embedded = props.variant === "empty";
     const surface = (
-        <SpotlightSurface className={`creation-chat-composer is-${props.variant}`} contentClassName="contents" spotlightColor={embedded ? "transparent" : "color-mix(in srgb, var(--user-ink) 12%, transparent)"} spotlightRadius={280}>
+        <SpotlightSurface
+            className={`creation-chat-composer is-${props.variant}${referenceDragOver ? " is-reference-drag-over" : ""}`}
+            contentClassName="contents"
+            spotlightColor={embedded ? "transparent" : "color-mix(in srgb, var(--user-ink) 12%, transparent)"}
+            spotlightRadius={280}
+            onDragOver={(event) => {
+                if (!hasCreationReferenceDrop(event.dataTransfer)) return;
+                if (event.defaultPrevented) {
+                    setReferenceDragOver(false);
+                    return;
+                }
+                event.preventDefault();
+                event.dataTransfer.dropEffect = interactionBusy ? "none" : "copy";
+                setReferenceDragOver(!interactionBusy);
+            }}
+            onDragLeave={(event) => {
+                if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setReferenceDragOver(false);
+            }}
+            onDrop={(event) => {
+                setReferenceDragOver(false);
+                // 引用标签已处理的文件替换不能再追加一遍。
+                if (event.defaultPrevented || !hasCreationReferenceDrop(event.dataTransfer)) return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (interactionBusy) return;
+                const drop = readCreationReferenceDrop(event.dataTransfer);
+                if (drop) props.onReferenceDrop(drop);
+            }}
+        >
+            {referenceDragOver || props.referenceDropBusy ? (
+                <div className="creation-reference-drop-hint" role="status">
+                    {props.referenceDropBusy ? "正在添加参考图…" : "松开添加参考图"}
+                </div>
+            ) : null}
             <div className="creation-chat-writing-surface">
                 <div className="creation-chat-editor">
                     <div className="creation-chat-editor-input" style={props.variant === "empty" ? { height: promptHeight } : undefined}>
                         <CanvasResourceMentionTextarea
                             ref={props.composerFocusRef}
-                            actionsRef={editorActionsRef}
                             value={props.prompt}
                             references={props.references}
                             mentionMenuWidth={400}
@@ -460,7 +446,7 @@ export function CreationComposer(props: ComposerProps) {
                             containerClassName={`creation-chat-mention-container${props.variant === "empty" ? " h-full" : ""}`}
                             className="creation-chat-mention-editor creation-scrollbar"
                             style={{ color: "var(--creation-text)" }}
-                            placeholder={props.placeholderOverride || (props.variant === "empty" ? emptyPlaceholder : placeholder)}
+                            placeholder="输入创作想法，使用 @ 添加技能和参考内容"
                             aria-label="创作提示词，可使用 @ 引用当前参考内容或技能；回车发送，Shift+回车换行"
                             spellCheck
                             disabled={interactionBusy}
@@ -586,7 +572,7 @@ export function CreationComposer(props: ComposerProps) {
             </div>
             <footer className="creation-chat-dock">
                 <div className="creation-chat-controls">
-                    {props.variant === "thread" ? <ModePicker mode={props.mode} onModeChange={props.onModeChange} /> : null}
+                    {props.variant === "thread" && !workspaceTeamId ? <ModePicker mode={props.mode} onModeChange={props.onModeChange} /> : null}
                     {referencesSupported && !props.attachments.length ? (
                         <Tooltip title={addReferenceLabel}>
                             <button type="button" className="creation-chat-control" onClick={props.onOpenLibrary} disabled={interactionBusy || !canAddMoreReferences} aria-label={addReferenceLabel}>
@@ -640,88 +626,6 @@ export function CreationComposer(props: ComposerProps) {
                     ) : null}
                 </div>
                 <div className="creation-composer-actions">
-                    <Popover
-                        open={!interactionBusy && referenceMenuRequest === "media" && !hasMedia}
-                        onOpenChange={(open) => {
-                            if (!open) setReferenceMenuRequest(null);
-                        }}
-                        trigger="click"
-                        placement="topRight"
-                        content={
-                            <div className="creation-mention-status" role="status">
-                                <p>还没有参考内容</p>
-                                <small>{referencesSupported ? "添加素材后，可以在输入框中引用它。" : "先选择支持参考素材的模型，再添加素材。"}</small>
-                                {referencesSupported ? (
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setReferenceMenuRequest(null);
-                                            props.onOpenLibrary();
-                                        }}
-                                    >
-                                        添加参考内容
-                                    </button>
-                                ) : null}
-                            </div>
-                        }
-                    >
-                        <button
-                            type="button"
-                            className="creation-chat-control creation-mention-trigger is-icon"
-                            disabled={interactionBusy}
-                            aria-label="引用参考内容"
-                            title="引用参考内容"
-                            aria-haspopup="dialog"
-                            onMouseDown={(event) => event.preventDefault()}
-                            onClick={() => openReferenceMenu("media")}
-                        >
-                            <AtSign aria-hidden />
-                        </button>
-                    </Popover>
-                    <Popover
-                        open={!interactionBusy && referenceMenuRequest === "skill" && (props.skillLoadStatus !== "ready" || !hasSkills)}
-                        onOpenChange={(open) => {
-                            if (!open) setReferenceMenuRequest(null);
-                        }}
-                        trigger="click"
-                        placement="topRight"
-                        content={
-                            <div className="creation-mention-status" role="status">
-                                {skillsLoading ? (
-                                    <p>
-                                        <LoaderCircle className="animate-spin" aria-hidden />
-                                        正在加载我的技能…
-                                    </p>
-                                ) : props.skillLoadStatus === "error" ? (
-                                    <>
-                                        <p>技能加载失败</p>
-                                        <button type="button" onClick={props.onPromptFocus}>
-                                            重新加载
-                                        </button>
-                                    </>
-                                ) : (
-                                    <>
-                                        <p>还没有可用的技能</p>
-                                        <small>先将需要的技能加入「我的技能」。</small>
-                                        <Link to="/skills">前往技能库</Link>
-                                    </>
-                                )}
-                            </div>
-                        }
-                    >
-                        <button
-                            type="button"
-                            className="creation-chat-control creation-mention-trigger is-icon"
-                            disabled={interactionBusy}
-                            aria-label="选择技能"
-                            title="选择技能"
-                            aria-haspopup="dialog"
-                            onMouseDown={(event) => event.preventDefault()}
-                            onClick={() => openReferenceMenu("skill")}
-                        >
-                            <Blocks aria-hidden />
-                        </button>
-                    </Popover>
                     <Button
                         type="text"
                         className={`creation-submit ${showCost ? "has-cost" : ""}`}
@@ -814,7 +718,8 @@ const folderTabTrailingSpring = { type: "spring", stiffness: 280, damping: 32, m
 /** 首页创作卡：顶部文件夹页签切换视频 / 图片 / 文本 / Agent，选中页签与下方内容面同色相连。 */
 export function CreationModeCard({ mode, agentActive, onModeChange, onAgentSelect, children }: { mode: CreationMode; agentActive: boolean; onModeChange: (mode: CreationMode) => void; onAgentSelect: () => void; children: ReactNode }) {
     const reducedMotion = useReducedMotion();
-    const keys: CreationModeKey[] = [...creationModeItems.map((item) => item.mode), "agent"];
+    const modes = workspaceTeamId ? creationModeItems.filter((item) => item.mode === "text") : creationModeItems;
+    const keys: CreationModeKey[] = workspaceTeamId ? ["text"] : [...modes.map((item) => item.mode), "agent"];
     const activeKey: CreationModeKey = agentActive ? "agent" : mode;
     const activeIndex = Math.max(0, keys.indexOf(activeKey));
     // 记住上一次的位置来判断滑动方向；在渲染期调整状态，切换当帧就拿到新方向。
@@ -834,17 +739,19 @@ export function CreationModeCard({ mode, agentActive, onModeChange, onAgentSelec
                     <CreationModeFolderWing side="start" />
                     <CreationModeFolderWing side="end" />
                 </motion.span>
-                {creationModeItems.map((item) => (
+                {modes.map((item) => (
                     <button key={item.mode} type="button" className="creation-mode-folder-button" data-mode={item.mode} aria-pressed={activeKey === item.mode} aria-label={`${item.label}生成`} onClick={() => onModeChange(item.mode)}>
                         {item.icon}
                         <span>{item.label}</span>
                     </button>
                 ))}
-                <button type="button" className="creation-mode-folder-button" data-mode="agent" aria-pressed={agentActive} onClick={onAgentSelect}>
-                    <Orbit />
-                    <span>Agent</span>
-                    <i className="creation-mode-spark" aria-hidden />
-                </button>
+                {!workspaceTeamId && (
+                    <button type="button" className="creation-mode-folder-button" data-mode="agent" aria-pressed={agentActive} onClick={onAgentSelect}>
+                        <Orbit />
+                        <span>Agent</span>
+                        <i className="creation-mode-spark" aria-hidden />
+                    </button>
+                )}
             </div>
             <div className="creation-mode-panel">{children}</div>
         </HoverBorderGradient>

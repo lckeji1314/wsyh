@@ -161,6 +161,8 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 管理员 `GET /api/admin/users/:id/ledger` 继续返回原始流水结构。钱包查询不修改价格、账户余额、预授权、结算或退款事务，也不重写历史流水。
 
+`payment_topup` 账单通过本人充值订单返回可选的 `paymentProviderId` 和 `paymentProviderName`，用于展示充值渠道。订单缺失或不属于当前用户时保留账单、不返回渠道来源；不从其他用户的订单补充来源信息。
+
 ## 注册与签到积分策略
 
 `GET /api/admin/settings/credits` 和 `PATCH /api/admin/settings/credits` 均要求管理员，返回 `data={policy}`。PATCH 提交完整策略：`signupBonusMicrocredits`、`checkinBonusMicrocredits`、`defaultMultiplierBasisPoints`、`modelMultiplierBasisPoints`；停止赠送只将前两项设为 0，保留倍率。金额为微积分（1000000 = 1 积分），倍率为万分比（10000 = 1 倍）。
@@ -574,6 +576,8 @@ Token 报价的 `estimated` 为 `true`，`quantity` 是预留 Token 数。`inten
 MiniMax 插件发送顶层 `context_ir_enabled`；BBY 插件开启时发送 `extra.prompt_expansion_mode: "balanced"`，关闭时为 `"disabled"`。开关不启用 `quality` 路由。
 
 Agent 的 `generate_media`、`generate_media_batch` 和媒体审批设置使用可选布尔值 `videoPromptOptimization`，草稿生成配置为 `options.promptOptimization`。`configurationChange.fields` 接受 `videoPromptOptimization`，字段数量上限为 7；仍须引用本轮用户要求并走原有收费审批。
+
+创作历史消息的 `settings.videoPromptOptimization` 沿用 `"true"` / `"false"`，随历史同步并在恢复消息参数时保留。历史参数仍按白名单保存，不接收 API Key 或渠道配置。
 
 价格档增加 `promptOptimizationPriceMicrocredits`，按所在价格档的币种填写每次费用，默认 0；逻辑模型统一定价使用同名字段。公开目录中的该价格已按用户分组换算为微积分。任务开启优化时，报价和预占在基本视频费用之外叠加一次优化费；成功结算按同一快照收取，失败沿用原有退款策略。按秒或 Token 重新结算时只重算基础费用，优化费不乘时长或 Token 数，不根据 `optimized_prompt` 返回内容决定是否收费。
 

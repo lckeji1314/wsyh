@@ -50,8 +50,8 @@ export function buildNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mo
                   videoSeconds: node.metadata?.seconds,
                   vquality: node.metadata?.vquality,
                   videoGenerateAudio: node.metadata?.generateAudio,
-                  videoWatermark: node.metadata?.watermark,
                   videoPromptOptimization: node.metadata?.promptOptimization,
+                  videoWatermark: node.metadata?.watermark,
               },
         {
             size: globalConfig.size || defaultConfig.size,
@@ -63,8 +63,8 @@ export function buildNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mo
             videoSeconds: globalConfig.videoSeconds || defaultConfig.videoSeconds,
             vquality: globalConfig.vquality || defaultConfig.vquality,
             videoGenerateAudio: globalConfig.videoGenerateAudio || defaultConfig.videoGenerateAudio,
-            videoWatermark: globalConfig.videoWatermark || defaultConfig.videoWatermark,
             videoPromptOptimization: globalConfig.videoPromptOptimization,
+            videoWatermark: globalConfig.videoWatermark || defaultConfig.videoWatermark,
         },
     );
     const result: AiConfig = {
@@ -78,8 +78,9 @@ export function buildNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mo
         videoSeconds: defaults.videoSeconds ?? normalizeVideoDuration(globalConfig.videoSeconds ?? defaultConfig.videoSeconds),
         vquality: defaults.vquality ?? normalizeVideoResolution(globalConfig.vquality || defaultConfig.vquality),
         videoGenerateAudio: defaults.videoGenerateAudio ?? globalConfig.videoGenerateAudio ?? defaultConfig.videoGenerateAudio,
-        videoWatermark: defaults.videoWatermark ?? globalConfig.videoWatermark ?? defaultConfig.videoWatermark,
         videoPromptOptimization: defaults.videoPromptOptimization,
+        videoWatermark: defaults.videoWatermark ?? globalConfig.videoWatermark ?? defaultConfig.videoWatermark,
+        audioMode: node.metadata?.audioMode || "auto",
         videoArkPrivateAssetUpload: node.metadata?.arkPrivateAssetUpload ?? globalConfig.videoArkPrivateAssetUpload ?? defaultConfig.videoArkPrivateAssetUpload,
         audioVoice: node.metadata?.audioVoice ?? globalConfig.audioVoice ?? defaultConfig.audioVoice,
         audioFormat: node.metadata?.audioFormat || globalConfig.audioFormat || defaultConfig.audioFormat,
@@ -119,6 +120,7 @@ export function videoConfigPatch(key: keyof AiConfig, value: string) {
 }
 
 export function audioConfigPatch(key: CanvasAudioSettingKey, value: string) {
+    if (key === "audioMode") return { audioMode: value };
     if (key === "audioVoice") return { audioVoice: value };
     if (key === "audioFormat") return { audioFormat: value };
     if (key === "audioSpeed") return { audioSpeed: value };

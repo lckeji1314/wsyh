@@ -203,6 +203,8 @@ export class CreationHistorySync {
         } else if (!this.cache.deleted.includes(detail.id)) {
             const remote = conversationFromHistory(detail);
             if (local) {
+                // Pinning is a local sidebar preference, outside the cloud metadata contract.
+                remote.pinnedAt = local.pinnedAt;
                 if (conflicts.size) this.backup(detail.id, local);
                 const acknowledged = sent || (base ? conversationFromHistory(base) : undefined);
                 const sameMetadata = acknowledged && fingerprint(historyMetadata(local)) === fingerprint(historyMetadata(acknowledged));

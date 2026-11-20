@@ -1,0 +1,403 @@
+package database
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"yingce/backend/internal/model"
+
+	"gorm.io/gorm"
+)
+
+type customSchemaMigration schemaMigration
+
+func (customSchemaMigration) TableName() string { return "custom_schema_migrations" }
+
+// Custom versions never consume an upstream migration number.
+var customSchemaMigrations = []migration{
+	{version: 101, name: "user_inspirations", checksum: "sha256:user-inspirations-v101", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.UserInspiration{})
+	}},
+	{version: 102, name: "workbench_skill_sources", checksum: "sha256:workbench-skill-sources-v102", apply: func(tx *gorm.DB) error {
+		for _, target := range []any{&workbenchToolV102{}, &workbenchPresetV102{}} {
+			if !tx.Migrator().HasTable(target) {
+				continue
+			}
+			if !tx.Migrator().HasColumn(target, "SkillRefsJSON") {
+				if err := tx.Migrator().AddColumn(target, "SkillRefsJSON"); err != nil {
+					return err
+				}
+			}
+		}
+		return tx.AutoMigrate(&userEcommerceSkillV102{})
+	}},
+	{version: 103, name: "ecommerce_video_runs", checksum: "sha256:ecommerce-video-runs-v103", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&ecommerceVideoRunV103{})
+	}},
+	{version: 104, name: "retire_workbench_skill_bindings", checksum: "sha256:retire-workbench-skill-bindings-v104", apply: migrateRetireWorkbenchSkillBindings},
+	{version: 121, name: "video_prompt_optimization_pricing", checksum: "sha256:video-prompt-optimization-pricing-v121", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.ChannelModelPriceTier{}, &model.LogicalModel{}, &model.BillingOrder{})
+	}},
+	{version: 122, name: "user_inspiration_references", checksum: "sha256:user-inspiration-references-v122", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.UserInspiration{})
+	}},
+}
+
+// Retired migrations remain verifiable for existing databases; new databases do not execute or record them.
+var retiredCustomSchemaMigrations = []migration{
+	{version: 105, name: "novel_creation", checksum: "sha256:novel-creation-v105-20261114"},
+	{version: 106, name: "novel_skill_category", checksum: "sha256:novel-skill-category-v106-20261114"},
+	{version: 107, name: "novel_chapter_workspace", checksum: "sha256:novel-chapter-workspace-v107-20261114"},
+	{version: 108, name: "novel_writing_operations", checksum: "sha256:novel-writing-operations-v108-20261115"},
+	{version: 109, name: "novel_planning", checksum: "sha256:novel-planning-v109-20261115"},
+	{version: 110, name: "novel_reference_learning", checksum: "sha256:novel-reference-learning-v110-20261115"},
+	{version: 111, name: "novel_reference_structure", checksum: "sha256:novel-reference-structure-v111-20261115"},
+	{version: 112, name: "novel_story_state", checksum: "sha256:novel-story-state-v112-20261115"},
+	{version: 113, name: "novel_chapter_audit", checksum: "sha256:novel-chapter-audit-v113-20261115"},
+	{version: 114, name: "novel_plan_refinement", checksum: "sha256:novel-plan-refinement-v114-20261115"},
+	{version: 115, name: "novel_chapter_refinement", checksum: "sha256:novel-chapter-refinement-v115-20261115"},
+	{version: 116, name: "novel_plan_batches", checksum: "sha256:novel-plan-batches-v116-20261115"},
+	{version: 117, name: "novel_chapter_batches", checksum: "sha256:novel-chapter-batches-v117-20261115"},
+	{version: 118, name: "novel_project_import", checksum: "sha256:novel-project-import-v118-20261115"},
+	{version: 119, name: "cloud_agent_novel_scope", checksum: "sha256:cloud-agent-novel-scope-v119-20261115"},
+	{version: 120, name: "novel_workflows", checksum: "sha256:novel-workflows-v120-20261115"},
+}
+
+// Historical schemas keep released migrations executable after the runtime feature is removed.
+type workbenchToolV102 struct {
+	model.WorkbenchTool
+	SkillRefsJSON string `gorm:"type:text"`
+}
+
+func (workbenchToolV102) TableName() string { return "workbench_tools" }
+
+type workbenchPresetV102 struct {
+	model.WorkbenchPreset
+	SkillRefsJSON string `gorm:"type:text"`
+}
+
+func (workbenchPresetV102) TableName() string { return "workbench_presets" }
+
+type userEcommerceSkillV102 struct {
+	UserID               string `gorm:"primaryKey;size:36"`
+	SkillID              string `gorm:"primaryKey;size:128"`
+	InstalledContentHash string `gorm:"size:64"`
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+}
+
+func (userEcommerceSkillV102) TableName() string { return "user_ecommerce_skills" }
+
+type ecommerceVideoRunV103 struct {
+	ID             string `gorm:"primaryKey;size:36"`
+	UserID         string `gorm:"size:36;not null;uniqueIndex:idx_ecommerce_video_idempotency,priority:1;index:idx_ecommerce_video_project,priority:1"`
+	ProjectID      string `gorm:"size:80;not null;index:idx_ecommerce_video_project,priority:2"`
+	IdempotencyKey string `gorm:"size:80;not null;uniqueIndex:idx_ecommerce_video_idempotency,priority:2"`
+	RequestHash    string `gorm:"size:64;not null"`
+	Status         string `gorm:"size:24;not null;index:idx_ecommerce_video_claim,priority:1"`
+	Stage          string `gorm:"size:24;not null"`
+	CurrentSegment int
+	SegmentCount   int
+	TargetSeconds  int
+	RequestJSON    string     `gorm:"type:text;not null"`
+	PlanJSON       string     `gorm:"type:text;not null"`
+	PlannerTaskID  string     `gorm:"size:36"`
+	CurrentTaskID  string     `gorm:"size:36"`
+	RenderTaskID   string     `gorm:"size:36"`
+	Error          string     `gorm:"type:text"`
+	Version        int64      `gorm:"not null;default:1"`
+	LeaseOwner     string     `gorm:"size:80"`
+	LeaseExpiresAt *time.Time `gorm:"index:idx_ecommerce_video_claim,priority:2"`
+	CreatedAt      time.Time  `gorm:"index:idx_ecommerce_video_project,priority:3"`
+	UpdatedAt      time.Time
+}
+
+func (ecommerceVideoRunV103) TableName() string { return "ecommerce_video_runs" }
+
+func migrateRetireWorkbenchSkillBindings(tx *gorm.DB) error {
+	for _, table := range []string{"workbench_tools", "workbench_presets"} {
+		if !tx.Migrator().HasTable(table) || !tx.Migrator().HasColumn(table, "skill_refs_json") {
+			continue
+		}
+		if err := tx.Table(table).
+			Where("skill_refs_json IS NOT NULL AND TRIM(skill_refs_json) NOT IN ?", []string{"", "[]", "null"}).
+			Updates(map[string]any{"skill_refs_json": "[]", "version": gorm.Expr("version + 1"), "updated_at": time.Now().UTC()}).Error; err != nil {
+			return fmt.Errorf("清理工作台技能绑定 %s：%w", table, err)
+		}
+	}
+	return nil
+}
+
+// These are the identities actually shipped by the mixed-ledger branch.
+// They are accepted only while converting that history, never by normal validation.
+var mixedOfficialMigrations = []struct {
+	version                       int64
+	target                        int64
+	name, checksum, localChecksum string
+}{
+	{123, 101, "creation_conversation_history", "sha256:creation-conversation-history-v101", "sha256:creation-conversation-history-v123"},
+	{124, 102, "wechat_oauth", "sha256:wechat-oauth-v102", "sha256:wechat-oauth-v124"},
+	{125, 103, "mcp_tenant_boundaries", "sha256:mcp-tenant-boundaries-v103", "sha256:mcp-tenant-boundaries-v125"},
+	{126, 104, "agent_storage_limits", "sha256:agent-storage-limits-v104", "sha256:agent-storage-limits-v126"},
+	{127, 105, "image_usage_billing", "sha256:image-usage-billing-v105", "sha256:image-usage-billing-v127"},
+	{128, 106, "team_workspaces", "sha256:team-workspaces-v106", ""},
+	{129, 107, "company_workgroups", "sha256:company-workgroups-v107", ""},
+	{130, 108, "shared_workspace_content", "sha256:shared-workspace-content-v108", ""},
+}
+
+// normalizeCustomMigrationLedger runs under MigrateSchema's transaction and lock.
+// It moves only fully identified history; it never replays business migrations.
+func normalizeCustomMigrationLedger(tx *gorm.DB) error {
+	var rows []schemaMigration
+	if err := tx.Where("version >= ?", 101).Order("version").Find(&rows).Error; err != nil {
+		return fmt.Errorf("读取旧定制迁移账本：%w", err)
+	}
+	custom := make(map[int64]migration)
+	for _, items := range [][]migration{customSchemaMigrations, retiredCustomSchemaMigrations} {
+		for _, item := range items {
+			if item.version <= 122 {
+				custom[item.version] = item
+			}
+		}
+	}
+	official := make(map[int64]migration, len(schemaMigrations))
+	for _, item := range schemaMigrations {
+		official[item.version] = item
+	}
+	legacy := false
+	for _, row := range rows {
+		// A future upstream migration may reuse an old custom name or number.
+		// Its full current identity takes precedence over historical detection.
+		if item, ok := official[row.Version]; ok && row.Name == item.name && row.Checksum == item.checksum {
+			continue
+		}
+		if item, ok := custom[row.Version]; ok && row.Name == item.name {
+			legacy = true
+		}
+		for _, item := range mixedOfficialMigrations {
+			if row.Version == item.version && row.Name == item.name {
+				legacy = true
+			}
+		}
+	}
+	if !legacy {
+		return nil
+	}
+	var targets int64
+	if err := tx.Model(&customSchemaMigration{}).Count(&targets).Error; err != nil {
+		return err
+	}
+	if targets != 0 {
+		return fmt.Errorf("定制迁移目标账本已有记录，拒绝覆盖旧迁移历史")
+	}
+	type relocation struct {
+		source schemaMigration
+		target schemaMigration
+		custom bool
+	}
+	moves := make([]relocation, 0, len(rows))
+	seen := make(map[int64]bool)
+	var last int64
+	for _, row := range rows {
+		last = row.Version
+		seen[row.Version] = true
+		if item, ok := custom[row.Version]; ok {
+			if err := validateMigrationRecord(row, item); err != nil {
+				return err
+			}
+			if err := validateMixedMigrationStructure(tx, row.Name); err != nil {
+				return fmt.Errorf("旧定制迁移 %d 结构不完整：%w", row.Version, err)
+			}
+			moves = append(moves, relocation{source: row, target: row, custom: true})
+			continue
+		}
+		found := false
+		for _, item := range mixedOfficialMigrations {
+			if row.Version != item.version {
+				continue
+			}
+			found = true
+			if row.Name != item.name || (row.Checksum != item.checksum && (item.localChecksum == "" || row.Checksum != item.localChecksum)) {
+				return fmt.Errorf("旧官方迁移 %d 名称或校验和不匹配", row.Version)
+			}
+			if err := validateMixedMigrationStructure(tx, row.Name); err != nil {
+				return fmt.Errorf("旧官方迁移 %d 结构不完整：%w", row.Version, err)
+			}
+			target := row
+			target.Version, target.Checksum = item.target, item.checksum
+			moves = append(moves, relocation{source: row, target: target})
+			break
+		}
+		if !found {
+			return fmt.Errorf("旧混合账本含未知迁移 %d（%s），拒绝转换", row.Version, row.Name)
+		}
+	}
+	for _, item := range customSchemaMigrations {
+		if item.version <= 122 && item.version <= last && !seen[item.version] {
+			return fmt.Errorf("旧定制账本缺少迁移 %d（%s）", item.version, item.name)
+		}
+	}
+	for _, item := range mixedOfficialMigrations {
+		if item.version <= last && !seen[item.version] {
+			return fmt.Errorf("旧官方账本缺少迁移 %d（%s）", item.version, item.name)
+		}
+	}
+	// Validate every source before removing any row. The enclosing transaction
+	// restores both ledgers if a later insert, migration, or verification fails.
+	for _, move := range moves {
+		result := tx.Where("version = ? AND name = ? AND checksum = ?", move.source.Version, move.source.Name, move.source.Checksum).Delete(&schemaMigration{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return fmt.Errorf("旧迁移 %d 转换影响 %d 行", move.source.Version, result.RowsAffected)
+		}
+	}
+	for _, move := range moves {
+		table := "schema_migrations"
+		if move.custom {
+			table = "custom_schema_migrations"
+		}
+		if err := tx.Table(table).Create(&move.target).Error; err != nil {
+			return fmt.Errorf("写入 %s 迁移 %d：%w", table, move.target.Version, err)
+		}
+	}
+	return nil
+}
+
+func validateMixedMigrationStructure(tx *gorm.DB, name string) error {
+	type columnCheck struct {
+		entity   any
+		columns  []string
+		optional bool
+	}
+	var tables []any
+	var columns []columnCheck
+	switch name {
+	case "user_inspirations":
+		tables = []any{&model.UserInspiration{}}
+		columns = []columnCheck{{&model.UserInspiration{}, []string{"owner_id", "client_id"}, false}}
+	case "workbench_skill_sources":
+		tables = []any{&userEcommerceSkillV102{}}
+		columns = []columnCheck{{&workbenchToolV102{}, []string{"skill_refs_json"}, true}, {&workbenchPresetV102{}, []string{"skill_refs_json"}, true}}
+	case "ecommerce_video_runs":
+		tables = []any{&ecommerceVideoRunV103{}}
+	case "video_prompt_optimization_pricing":
+		columns = []columnCheck{
+			{&model.ChannelModelPriceTier{}, []string{"prompt_optimization_price_microcredits"}, false},
+			{&model.LogicalModel{}, []string{"prompt_optimization_price_microcredits"}, false},
+			{&model.BillingOrder{}, []string{"prompt_optimization_enabled", "prompt_optimization_fee_microcredits"}, false},
+		}
+	case "user_inspiration_references":
+		columns = []columnCheck{{&model.UserInspiration{}, []string{"references"}, false}}
+	case "creation_conversation_history":
+		tables = []any{&model.CreationConversation{}, &model.CreationConversationMessage{}, &model.CreationConversationResource{}}
+	case "wechat_oauth":
+		columns = []columnCheck{{&model.OAuthState{}, []string{"purpose", "client_id", "profile_json"}, true}}
+	case "mcp_tenant_boundaries":
+		tables = []any{&model.MCPConnection{}, &model.MCPConnectionGrant{}, &model.MCPStorageUsage{}}
+		columns = []columnCheck{{&model.MCPConnection{}, []string{"tools_summary_json", "tool_policies_json", "revision"}, false}}
+	case "agent_storage_limits":
+		tables = []any{&model.AgentStorageUsage{}}
+	case "image_usage_billing":
+		columns = []columnCheck{
+			{&imageBillingChannelModelPriceTierColumns{}, []string{"image_pricing", "cost_image_pricing"}, true},
+			{&imageBillingOrderColumns{}, []string{"image_pricing", "cost_image_pricing", "image_usage", "image_input_images", "image_max_output_images"}, true},
+			{&imageBillingLogicalModelColumns{}, []string{"image_pricing"}, true},
+		}
+	case "team_workspaces":
+		tables = teamModels()
+		columns = []columnCheck{
+			{&model.CreditAccount{}, []string{"id", "kind"}, false},
+			{&model.CreditLedgerEntry{}, []string{"account_id"}, true},
+			{&model.BillingOrder{}, []string{"billing_account_id"}, true},
+		}
+	case "company_workgroups":
+		columns = []columnCheck{{&model.Team{}, []string{"parent_id"}, false}}
+	case "shared_workspace_content":
+		tables = []any{&model.Task{}, &model.Asset{}}
+		if tx.Migrator().HasTable("team_canvases") {
+			return fmt.Errorf("共享工作区旧表尚未完成转换")
+		}
+	}
+	for _, entity := range tables {
+		if !tx.Migrator().HasTable(entity) {
+			return fmt.Errorf("缺少迁移结果表 %T", entity)
+		}
+	}
+	for _, check := range columns {
+		if check.optional && !tx.Migrator().HasTable(check.entity) {
+			continue
+		}
+		for _, column := range check.columns {
+			if !tx.Migrator().HasColumn(check.entity, column) {
+				return fmt.Errorf("缺少迁移结果字段 %T.%s", check.entity, column)
+			}
+		}
+	}
+	return nil
+}
+
+func migrateCustomSchema(tx *gorm.DB, after, through int64) error {
+	for _, item := range customSchemaMigrations {
+		if item.version <= after || (through > 0 && item.version > through) {
+			continue
+		}
+		var row customSchemaMigration
+		err := tx.First(&row, "version = ?", item.version).Error
+		if err == nil {
+			if err := validateMigrationRecord(schemaMigration(row), item); err != nil {
+				return err
+			}
+			continue
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("读取定制迁移 %d：%w", item.version, err)
+		}
+		if err := item.apply(tx); err != nil {
+			return fmt.Errorf("执行定制迁移 %d（%s）：%w", item.version, item.name, err)
+		}
+		if err := tx.Create(&customSchemaMigration{Version: item.version, Name: item.name, Checksum: item.checksum, AppliedAt: time.Now().UTC()}).Error; err != nil {
+			return fmt.Errorf("记录定制迁移 %d：%w", item.version, err)
+		}
+	}
+	return nil
+}
+
+// All ledgers reject unknown identities, including retired and future entries.
+// A migration run may fill missing entries; readiness requires the whole plan.
+func validateLedgerRecords(db *gorm.DB, table string, required, retired []migration, complete bool) error {
+	expected := make(map[int64]migration, len(required)+len(retired))
+	for _, items := range [][]migration{required, retired} {
+		for _, item := range items {
+			if _, exists := expected[item.version]; exists {
+				return fmt.Errorf("%s 迁移编号 %d 重复", table, item.version)
+			}
+			expected[item.version] = item
+		}
+	}
+	var rows []schemaMigration
+	if err := db.Table(table).Order("version").Find(&rows).Error; err != nil {
+		return fmt.Errorf("读取 %s：%w", table, err)
+	}
+	seen := make(map[int64]bool, len(rows))
+	for _, row := range rows {
+		item, ok := expected[row.Version]
+		if !ok {
+			return fmt.Errorf("%s 包含未知迁移 %d（%s）", table, row.Version, row.Name)
+		}
+		if err := validateMigrationRecord(row, item); err != nil {
+			return fmt.Errorf("%s：%w", table, err)
+		}
+		seen[row.Version] = true
+	}
+	if complete {
+		for _, item := range required {
+			if !seen[item.version] {
+				return fmt.Errorf("%s 缺少迁移记录 %d（%s）", table, item.version, item.name)
+			}
+		}
+	}
+	return nil
+}

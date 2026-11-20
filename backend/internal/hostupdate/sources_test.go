@@ -215,13 +215,62 @@ func TestSourcesDirectRedirectDoesNotLeakAPIToken(t *testing.T) {
 }
 
 func TestSourcesRejectInvalidChecksumAndOversizedAsset(t *testing.T) {
-	if _, err := releaseChecksum([]byte(strings.Repeat("z", 64)+"  binary"), "binary"); err == nil {
-		t.Fatal("non-hex checksum accepted")
+	for _, digest := range []string{strings.Repeat("z", 64), strings.Repeat("a", 62)} {
+		if _, err := releaseChecksum([]byte(digest+"  binary"), "binary"); err == nil {
+			t.Fatalf("invalid checksum accepted: %q", digest)
+		}
+	}
+	for _, filename := range []string{"binary", "*binary"} {
+		digest, err := releaseChecksum([]byte(strings.Repeat("AB", 32)+"  "+filename+"\n"), "binary")
+		if err != nil || digest != strings.Repeat("ab", 32) {
+			t.Fatalf("valid checksum %q was not normalized: digest=%q err=%v", filename, digest, err)
+		}
 	}
 	m := sourceManager(t)
 	m.httpClient.Transport = sourceTransport(func(*http.Request) (*http.Response, error) { return sourceResponse(200, "oversized"), nil })
 	if _, err := m.downloadReleaseAsset("https://github.com/ddcat-ai/open-ai-canvas/releases/download/v2.0.0/file", 3, Sources{"gh_proxy", "nju"}); err == nil {
 		t.Fatal("oversized download accepted")
+	}
+}
+
+func TestSourcesImageDigestValidation(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		candidates []string
+		wantValid  bool
+	}{
+		{name: "non-hex digest", candidates: []string{strings.Repeat("z", 64)}},
+		{name: "short digest", candidates: []string{strings.Repeat("a", 62)}},
+		{name: "valid candidate after invalid entries", candidates: []string{strings.Repeat("z", 64), strings.Repeat("a", 62), strings.Repeat("b", 64)}, wantValid: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			m := sourceManager(t)
+			images := (Sources{"direct", "nju"}).images(m.config.Repository, "v2.0.0")
+			m.runner = sourceRunner(func(_ context.Context, _ string, args, _ []string, out, _ io.Writer) error {
+				repository := strings.Split(args[2], ":")[0]
+				candidates := make([]string, 0, len(test.candidates))
+				for _, digest := range test.candidates {
+					candidates = append(candidates, repository+"@sha256:"+digest)
+				}
+				return json.NewEncoder(out).Encode(candidates)
+			})
+			digests, err := m.verifyImages(images)
+			if !test.wantValid {
+				if err == nil || digests != (deploymentImages{}) {
+					t.Fatalf("invalid image digest accepted: images=%+v err=%v", digests, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			for index, digest := range []string{digests.backend, digests.web, digests.agent} {
+				repository := strings.Split([]string{images.backend, images.web, images.agent}[index], ":")[0]
+				if digest != repository+"@sha256:"+strings.Repeat("b", 64) {
+					t.Fatalf("valid later candidate was not selected: %q", digest)
+				}
+			}
+		})
 	}
 }
 

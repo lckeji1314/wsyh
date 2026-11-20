@@ -1,7 +1,9 @@
+import { hasSkillLibraryAccess, useSkillLibraryAccess } from "@/lib/skill-access";
 import { createClientUUID } from "@/lib/client-id";
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent as ReactDragEvent } from "react";
 import { App, Button } from "antd";
 import { appQueryClient } from "@/lib/query-client";
+import { sameAgentRequestTarget, type AgentRequestTarget } from "@/lib/agent-page-context";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { EyeOff, FileText, ImagePlus, SquareDashedMousePointer, X } from "lucide-react";
 import { canvasNodeMentionToken } from "@/lib/canvas/canvas-resource-references";
@@ -51,7 +53,7 @@ import {
     type AgentRun,
 } from "@/services/api/agent";
 import { agentApprovalMatchesSettings, agentApprovalTargetGenerating } from "@/lib/canvas/agent-media-approval";
-import { appendAgentPromptPrefill } from "@/lib/canvas/agent-prompt-prefill";
+import { appendAgentPromptPrefill, resolveAgentPromptPrefill } from "@/lib/canvas/agent-prompt-prefill";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { AgentMediaSettings } from "@/services/api/agent";
 import { addSkill, listAddedSkills, listSkillLibraryCategories, listSkills, listSkillPresets, setSkillAgentMode, type Skill, type SkillAgentMode, type SkillCategory, type SkillLibraryCategory, type SkillPreset } from "@/services/api/skills";
@@ -67,6 +69,7 @@ import {
     saveCloudAgentConversations,
     saveCloudAgentPendingSubmission,
     type CloudAgentConversation,
+    type CloudAgentDraftPrefill,
     type CloudAgentPendingSubmission,
     type CloudAgentMessagePresentation,
 } from "@/services/cloud-agent-conversations";
@@ -132,7 +135,7 @@ import "./canvas-cloud-agent.css";
 import { appendAgentError, appendUniqueMessage, applyAgentEvent, positiveNumber, type ApprovalState } from "./canvas-cloud-agent-events";
 import { AgentContextRing, AgentConversation, AgentHeader, AgentHistory, AgentLauncher, ComposerControls } from "./canvas-cloud-agent-panel-parts";
 import { ModelPicker } from "@/components/model-picker";
-import { useGlobalAgentStore, type AgentInsertedNode, type AgentPrefillRequest } from "@/stores/use-global-agent-store";
+import { useGlobalAgentStore, type AgentInsertedNode } from "@/stores/use-global-agent-store";
 
 type AgentPanelView = "chat" | "history" | "settings";
 // 素材库弹窗只在用户点「从素材库选择」时加载，不进面板首包。
@@ -156,6 +159,12 @@ type AgentDraftAttachment = {
 };
 /** 来自输入框的消息额外带上的内容：附件节点引用（排在选区前作为重点），以及是否不带选区。 */
 type ComposerExtras = { attachmentNodeIds: string[]; excludeSelection: boolean };
+type AgentDraftPresentation = CloudAgentMessagePresentation & { requiresVision?: boolean; target?: AgentRequestTarget };
+
+function currentAgentTarget(): AgentRequestTarget {
+    const { canvas, page } = useGlobalAgentStore.getState();
+    return canvas ? { canvasId: canvas.canvasId } : { canvasId: "", ...(page ? { pageContext: { ...page.context } } : {}) };
+}
 
 function approvalStateFromRun(nextRun: AgentRun | null): ApprovalState | null {
     const approval = nextRun?.approval;
@@ -170,8 +179,7 @@ const EMPTY_REFERENCES: CanvasResourceReference[] = [];
 
 /**
  * 平台唯一的 Agent 面板，挂在用户布局上，所有页面共用同一份对话。
- * 画布编辑器通过 useGlobalAgentStore 发布当前画布；发送时有画布就绑定该画布，
- * 离开画布后下一轮不再携带画布 ID（后端只开放无画布工具）。
+ * 页面通过 useGlobalAgentStore 发布画布或短剧上下文，发送时冻结当前目标。
  */
 export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
     // 只订阅渲染要用的字段。画布每次选中、拖动或编辑都会重发上下文；订阅整份会让面板和全部消息跟着重渲染。
@@ -180,7 +188,11 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
     const domainProjectId = useGlobalAgentStore((state) => state.canvas?.domainProjectId);
     const nodeCount = useGlobalAgentStore((state) => state.canvas?.nodeCount ?? 0);
     const references = useGlobalAgentStore((state) => state.canvas?.references ?? EMPTY_REFERENCES);
-    const prefillRequest = useGlobalAgentStore((state) => state.canvas?.prefillRequest ?? null);
+    const canvasPrefillRequest = useGlobalAgentStore((state) => state.canvas?.prefillRequest ?? null);
+    const pageContext = useGlobalAgentStore((state) => (state.canvas ? undefined : state.page?.context));
+    const pageLabel = useGlobalAgentStore((state) => (state.canvas ? "" : state.page?.label || ""));
+    const globalPrefillRequest = useGlobalAgentStore((state) => state.prefillRequest);
+    const clearGlobalPrefill = useGlobalAgentStore((state) => state.clearPrefill);
     const onFocusNode = useGlobalAgentStore((state) => state.canvas?.onFocusNode);
     const insertAgentMarkdown = useGlobalAgentStore((state) => state.canvas?.insertAgentMarkdown);
     const open = useGlobalAgentStore((state) => state.open);
@@ -189,6 +201,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
     const setDocked = useGlobalAgentStore((state) => state.setDocked);
     const dock = useAgentPanelDock();
     const userId = useUserStore((state) => state.user?.id);
+    const canUseSkills = useSkillLibraryAccess();
     const accountScope = getActiveUserScope();
     const accountIsCurrent = () => getActiveUserScope() === accountScope && useUserStore.getState().user?.id === userId;
     const theme = canvasThemes[useActiveTheme()];
@@ -205,8 +218,9 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
     const [messages, setMessages] = useState<CloudAgentChatMessage[]>([]);
     const [prompt, setPrompt] = useState("");
     const [restoredModel, setRestoredModel] = useState<string | null>(null);
-    const lastPrefillIdRef = useRef(0);
-    const prefilledSubmissionRef = useRef<AgentPrefillRequest | null>(null);
+    const lastCanvasPrefillRef = useRef("");
+    const lastGlobalPrefillIdRef = useRef(0);
+    const prefilledSubmissionRef = useRef<CloudAgentDraftPrefill | null>(null);
     // 本机发送队列（排队 / 插话），按对话保存。owner 不是当前对话时视为还没读到，不能写也不能发。
     // 异步流程读写都走 outboxStoreRef，避免拿到旧闭包里的队列。
     const [outboxStore, setOutboxStore] = useState<{ conversationId: string; outbox: AgentOutbox } | null>(null);
@@ -440,12 +454,24 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
     }, [config, restoredModelResolution]);
     const thinking = useMemo(() => modelCapabilityConfigFor(config, selectedModel).text?.thinking || LEGACY_TEXT_THINKING_CONFIG, [config, selectedModel]);
     const [reasoningMode, setReasoningMode] = useAgentReasoningPreference(userId, selectedModel, thinking);
-    const installedSkills = useMemo(() => skills.filter((skill) => skill.isAdded), [skills]);
+    const installedSkills = useMemo(() => (canUseSkills ? skills.filter((skill) => skill.isAdded) : []), [skills, canUseSkills]);
     // 消息和输入框共用的引用表：每次渲染都新建会让全部消息重新解析 Markdown。
-    const conversationReferences = useMemo(() => [...references, ...buildSkillMentionReferences(installedSkills)], [references, installedSkills]);
+    const conversationReferences = useMemo(() => [...references.filter((reference) => canUseSkills || reference.kind !== "skill"), ...buildSkillMentionReferences(installedSkills)], [references, installedSkills, canUseSkills]);
     const installedSkillIds = useMemo(() => new Set(installedSkills.map((skill) => skill.skillId)), [installedSkills]);
 
     const [createdSkills, setCreatedSkills] = useState<Skill[]>([]);
+    useEffect(() => {
+        setSkills([]);
+        setMarketSkills([]);
+        setCreatedSkills([]);
+        setScenePresets([]);
+        setSkillCategories([]);
+        setLibraryCategories([]);
+        setSelectedSkillIds([]);
+        setSkillsOpen(false);
+        setSkillRecommendationsOpen(false);
+        setSkillCatalogReady(!canUseSkills);
+    }, [canUseSkills, userId]);
 
     // 用户切换后重新加载，旧请求不得把其他账号的数据写回当前面板。
     useEffect(() => {
@@ -453,6 +479,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         presetApplyingRef.current = null;
         setPresetApplyingId("");
         setScenePresets([]);
+        if (!canUseSkills) return;
         listSkillPresets()
             .then((result) => {
                 if (active) setScenePresets(result.presets || []);
@@ -463,12 +490,13 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         return () => {
             active = false;
         };
-    }, [userId]);
+    }, [userId, canUseSkills]);
 
     // 用户自建技能也要能出现在推荐里：官方种子库与剧典走「已装」，自建走 scope=created。
     useEffect(() => {
         let active = true;
         setCreatedSkills([]);
+        if (!canUseSkills) return;
         listSkills({ scope: "created", pageSize: 50 })
             .then((result) => {
                 if (active) setCreatedSkills(result.skills || []);
@@ -479,11 +507,12 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         return () => {
             active = false;
         };
-    }, [userId]);
+    }, [userId, canUseSkills]);
 
     // 场景分桶：把「常用 / 推荐配方 / 场景技能」收进同一个维度，一级只显示分类。
     // 常用度：自建 > 已收藏 > 已装，同级按市场热度降序。
     const sceneBuckets = useMemo<AgentSceneBucket[]>(() => {
+        if (!canUseSkills) return [];
         const merged = new Map<string, Skill>();
         for (const skill of [...installedSkills, ...createdSkills]) {
             if (!merged.has(skill.skillId)) merged.set(skill.skillId, skill);
@@ -498,11 +527,11 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
             presets: definition.key === "frequent" ? [] : scenePresets.filter((preset) => preset.scene === definition.key),
             skills: definition.key === "frequent" ? frequent.slice(0, 8) : pool.filter((skill) => sceneOf(skill) === definition.key),
         }));
-    }, [installedSkills, createdSkills, scenePresets]);
+    }, [installedSkills, createdSkills, scenePresets, canUseSkills]);
 
     const applyScenePreset = useCallback(
         async (preset: SkillPreset) => {
-            if (running || busy || presetApplyingRef.current || !historyHydrated || !pendingHydrated) return;
+            if (!hasSkillLibraryAccess() || running || busy || presetApplyingRef.current || !historyHydrated || !pendingHydrated) return;
             const scope = conversationScope;
             const account = getActiveUserScope();
             const token = createClientUUID();
@@ -546,7 +575,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
     // 单个技能（含用户自建）挂载到本会话；未装的先补装，已挂的不重复追加。
     const applySingleSkill = useCallback(
         async (skill: Skill) => {
-            if (running || busy || presetApplyingRef.current || !historyHydrated || !pendingHydrated) return;
+            if (!hasSkillLibraryAccess() || running || busy || presetApplyingRef.current || !historyHydrated || !pendingHydrated) return;
             const scope = conversationScope;
             const account = getActiveUserScope();
             const token = createClientUUID();
@@ -607,29 +636,36 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
     const statusColor = status === "failed" ? "var(--status-error)" : status === "waiting_approval" ? "var(--status-warning)" : status === "running" || status === "queued" ? "var(--status-success)" : theme.node.muted;
 
     useEffect(() => {
-        // 画布页卸载后预填撤回；新画布页的编号从 1 重新开始，不能被上一页的编号挡住。
-        if (!prefillRequest) {
-            lastPrefillIdRef.current = 0;
-            return;
-        }
-        if (prefillRequest.id === lastPrefillIdRef.current) return;
-        lastPrefillIdRef.current = prefillRequest.id;
+        if (!canvasPrefillRequest) lastCanvasPrefillRef.current = "";
+        if (!historyHydrated || !pendingHydrated || cloudOpeningId) return;
+        const fromGlobal = Boolean(globalPrefillRequest && globalPrefillRequest.id !== lastGlobalPrefillIdRef.current);
+        const prefillRequest = fromGlobal ? globalPrefillRequest : canvasPrefillRequest;
+        const canvasPrefillKey = JSON.stringify([canvasId, canvasPrefillRequest?.id]);
+        if (!prefillRequest || (!fromGlobal && canvasPrefillKey === lastCanvasPrefillRef.current)) return;
+        if (fromGlobal) {
+            lastGlobalPrefillIdRef.current = prefillRequest.id;
+            clearGlobalPrefill(prefillRequest.id);
+        } else lastCanvasPrefillRef.current = canvasPrefillKey;
         if (!prefillRequest.text.trim()) return;
         setView("chat");
+        const prepared = { ...prefillRequest, target: prefillRequest.target || currentAgentTarget() };
         // 自动发送的预填直接进入队列：空闲时立即发出，运行中排在队尾，可见、可删，只发一次。
         if (prefillRequest.autoSubmit) {
-            if (enqueueOutboxItem(outboxItemFromDraft(prefillRequest.text, prefillRequest))) return;
+            if (enqueueOutboxItem(outboxItemFromDraft(prepared.text, prepared))) return;
             void appMessage.warning(`排队消息已满 ${AGENT_OUTBOX_MAX_ITEMS} 条，这条已放进输入框`);
         }
-        setPrompt((current) => appendAgentPromptPrefill(current, prefillRequest.displayText || prefillRequest.text));
-        prefilledSubmissionRef.current = prefillRequest;
-    }, [prefillRequest]);
+        setPrompt((current) => {
+            const shown = appendAgentPromptPrefill(current, prepared.displayText || prepared.text);
+            prefilledSubmissionRef.current = { ...prepared, text: appendAgentPromptPrefill(current, prepared.text), displayText: shown };
+            return shown;
+        });
+    }, [clearGlobalPrefill, globalPrefillRequest, canvasPrefillRequest, canvasId, historyHydrated, pendingHydrated, cloudOpeningId]);
 
     useEffect(() => {
         if (!open || view !== "chat") setSkillsOpen(false);
     }, [open, view]);
 
-    const reloadProfile = useCallback(async () => {
+    const fetchProfile = useCallback(async () => {
         const requestId = ++profileRequestRef.current;
         setProfileLoading(true);
         setProfileError(undefined);
@@ -637,12 +673,18 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         try {
             const result = await getAgentProfile({ projectId: domainProjectId, canvasId });
             if (profileRequestRef.current === requestId) setProfileView(result);
+            return result;
         } catch (cause) {
             if (profileRequestRef.current === requestId) setProfileError(cause instanceof Error ? cause.message : String(cause));
+            throw cause;
         } finally {
             if (profileRequestRef.current === requestId) setProfileLoading(false);
         }
     }, [canvasId, domainProjectId]);
+
+    const reloadProfile = useCallback(async () => {
+        await fetchProfile().catch(() => undefined);
+    }, [fetchProfile]);
 
     useEffect(() => {
         void reloadProfile();
@@ -668,8 +710,10 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
     useEffect(() => {
         let active = true;
         setSkills([]);
-        setSkillCatalogReady(false);
+        setSkillCatalogReady(!canUseSkills);
+        if (!canUseSkills) return;
         const refresh = () => {
+            if (!hasSkillLibraryAccess()) return;
             void listAddedSkills()
                 .then((result) => {
                     if (!active) return;
@@ -691,19 +735,19 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
             window.removeEventListener("canvas-skills-changed", refresh);
             window.removeEventListener("focus", refresh);
         };
-    }, [open, userId]);
+    }, [open, userId, canUseSkills]);
 
     // 本地对话会留着已删除技能的 ID，按当前技能库剔除，避免发送时整轮被拒。
     useEffect(() => {
-        if (!skillCatalogReady) return;
+        if (!canUseSkills || !skillCatalogReady) return;
         const reconciled = reconcileSkillSelection(selectedSkillIds, skills);
         if (!reconciled.removedSkillIds.length) return;
         setSelectedSkillIds(reconciled.skillIds);
         void appMessage.warning(`已取消 ${reconciled.removedSkillIds.length} 个已失效的技能：该技能已被删除或取消安装`);
-    }, [appMessage, selectedSkillIds, skillCatalogReady, skills]);
+    }, [appMessage, selectedSkillIds, skillCatalogReady, skills, canUseSkills]);
 
     useEffect(() => {
-        if (view !== "settings" && !skillsOpen) return;
+        if (!canUseSkills || (view !== "settings" && !skillsOpen)) return;
         let active = true;
         setSkillsLoading(true);
         void listSkills({
@@ -731,10 +775,10 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         return () => {
             active = false;
         };
-    }, [view, skillsOpen, debouncedSkillSearch, skillTag, curationState.curation, platformCategory]);
+    }, [view, skillsOpen, debouncedSkillSearch, skillTag, curationState.curation, platformCategory, canUseSkills, userId]);
 
     useEffect(() => {
-        if (view !== "settings" && !skillsOpen) return;
+        if (!canUseSkills || (view !== "settings" && !skillsOpen)) return;
         let active = true;
         void listSkillLibraryCategories("mine")
             .then((result) => {
@@ -746,9 +790,10 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         return () => {
             active = false;
         };
-    }, [skillsOpen, userId, view]);
+    }, [skillsOpen, userId, view, canUseSkills]);
 
     const loadMoreSkills = async () => {
+        if (!hasSkillLibraryAccess()) return;
         const requestKey = skillBrowseKeyRef.current;
         if (skillsLoading || skillPageRequestRef.current || !skillHasMore || skillSearch.trim() !== debouncedSkillSearch) return;
         skillPageRequestRef.current = true;
@@ -788,6 +833,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         replayCursorRef.current = { runId: "", seq: 0 };
         setRestoredModel(null);
         pendingSubmission.current = null;
+        prefilledSubmissionRef.current = null;
         setBusy(false);
         presetApplyingRef.current = null;
         setPresetApplyingId("");
@@ -812,7 +858,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
             .then(async (document) => {
                 if (!active) return;
                 const current = document.conversations.find((conversation) => conversation.id === document.activeId) || document.conversations[0];
-                let initialSkillIds = current?.skillIds || [];
+                let initialSkillIds = hasSkillLibraryAccess() ? current?.skillIds || [] : [];
                 if (!document.conversations.length) {
                     initialSkillIds = [];
                 }
@@ -824,6 +870,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                     replayCursorRef.current = { runId: current.run?.id || "", seq: current.lastEventSeq || 0 };
                     setApproval(approvalStateFromRun(current.run));
                     setPrompt(current.draft || "");
+                    prefilledSubmissionRef.current = current.draftPrefill || null;
                     setPermissionMode(current.permissionMode);
                     setSelectedSkillIds(initialSkillIds);
                     setRestoredModel(current.model || null);
@@ -949,9 +996,10 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                     setConnectionStatus("connecting");
                 }
                 if (!sameConversation) {
+                    prefilledSubmissionRef.current = candidate.draftPrefill || null;
                     setPrompt(pending?.request ? pending.displayText || pending.request.prompt : candidate.draft || "");
                     setPermissionMode(candidate.permissionMode);
-                    setSelectedSkillIds(candidate.skillIds || []);
+                    setSelectedSkillIds(hasSkillLibraryAccess() ? candidate.skillIds || [] : []);
                     setRestoredModel(candidate.model || null);
                 }
             } catch (cause) {
@@ -999,9 +1047,10 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                 lastEventSeq: run?.id === replayCursorRef.current.runId ? replayCursorRef.current.seq : existing?.lastEventSeq,
                 // 编辑排队消息时输入框里是那条消息，草稿是暂存的原输入。
                 draft: (outboxEdit ? outboxEdit.stash : prompt) || undefined,
+                draftPrefill: resolveAgentPromptPrefill(outboxEdit ? outboxEdit.stash : prompt, prefilledSubmissionRef.current) || undefined,
                 model: restoredModel || selectedModel || undefined,
                 permissionMode,
-                skillIds: selectedSkillIds,
+                skillIds: hasSkillLibraryAccess() ? selectedSkillIds : [],
                 createdAt: existing?.createdAt || now,
                 updatedAt: now,
             };
@@ -1119,7 +1168,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                 applyAgentEvent(event, setMessages, setRun, setApproval);
                 canvasSyncRef.current?.receive(event);
                 // 采用到短剧改的是短剧数据而不是画布：刷新短剧侧栏、过期标记与制作台缓存。
-                if (event.type === "tool_completed" && event.payload?.toolName === "drama_adopt_canvas_media") void appQueryClient.invalidateQueries({ queryKey: ["drama"] });
+                if (event.type === "tool_completed" && (event.payload?.toolName === "drama_adopt_canvas_media" || event.payload?.toolName === "drama_shot_update")) void appQueryClient.invalidateQueries({ queryKey: ["drama"] });
             },
             {
                 after,
@@ -1175,7 +1224,16 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         return next;
     };
     const pauseOutbox = (reason: AgentOutboxPauseReason, detail?: string) => updateOutbox(conversationScope, (current) => pauseAgentOutbox(current, reason, detail));
-    const currentRunSettings = (): AgentRunSettings => ({ model: selectedModel, permissionMode, reasoningMode, skillIds: [...selectedSkillIds], contextScope: [...contextScope], maxCredits, maxGenerationTasks, maxVideoSeconds });
+    const currentRunSettings = (): AgentRunSettings => ({
+        model: selectedModel,
+        permissionMode,
+        reasoningMode,
+        skillIds: hasSkillLibraryAccess() ? [...selectedSkillIds] : [],
+        contextScope: [...contextScope],
+        maxCredits,
+        maxGenerationTasks,
+        maxVideoSeconds,
+    });
     // 发送时才读当前选中节点：面板只订阅选中数量，点选节点不会让对话重渲染。排队时在入队那一刻读。
     // 来自输入框的消息：附件节点排在选区前面；用户点了「不带选区」时只带附件。
     const liveFocusSnapshot = (extras?: ComposerExtras) => {
@@ -1190,16 +1248,17 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         const existing = nodes ? new Set(nodes.map((node) => node.id)) : null;
         return { focusNodeIds: existing ? item.focusNodeIds.filter((id) => existing.has(id)) : item.focusNodeIds, focusNodeOmittedCount: item.focusNodeOmittedCount };
     };
-    const outboxItemFromDraft = (text: string, presentation?: CloudAgentMessagePresentation & { requiresVision?: boolean }, extras?: ComposerExtras): AgentOutboxItem => {
+    const outboxItemFromDraft = (text: string, presentation?: AgentDraftPresentation, extras?: ComposerExtras): AgentOutboxItem => {
         const attachmentIds = extras?.attachmentNodeIds ?? EMPTY_IDS;
+        const target = presentation?.target || currentAgentTarget();
         return {
             id: createClientUUID(),
             text: appendAgentNodeReferences(text, attachmentIds),
             ...(presentation?.displayText ? { displayText: appendAgentNodeReferences(presentation.displayText, attachmentIds) } : {}),
             ...(presentation?.canvasReferenceNodeId ? { canvasReferenceNodeId: presentation.canvasReferenceNodeId } : {}),
             ...(presentation?.requiresVision ? { requiresVision: true } : {}),
-            canvasId,
-            ...liveFocusSnapshot(extras),
+            ...target,
+            ...(target.canvasId === canvasId ? liveFocusSnapshot(extras) : { focusNodeIds: [], focusNodeOmittedCount: 0 }),
             settings: currentRunSettings(),
             status: "queued",
             createdAt: new Date().toISOString(),
@@ -1335,7 +1394,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
             return;
         }
         updateOutbox(conversationScope, (current) => {
-            let next = rebindAgentOutboxItem(moveAgentOutboxItemToHead(current, item.id), item.id, canvasId);
+            let next = rebindAgentOutboxItem(moveAgentOutboxItemToHead(current, item.id), item.id, canvasId, pageContext);
             if (item.status === "failed") next = updateAgentOutboxItem(next, item.id, { status: "queued", error: undefined });
             return next;
         });
@@ -1381,7 +1440,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
 
     // 发起新一轮：输入框发送、回答提问、点选项卡片、重试待确认请求，以及队列出队都走这里。
     // 队列项带着入队时的设置快照，幂等键就是队列项 ID；其余入口用当前设置。
-    const submit = async (override?: string, options?: CloudAgentMessagePresentation & { requiresVision?: boolean; outboxItem?: AgentOutboxItem; composerExtras?: ComposerExtras }): Promise<"sent" | "skipped" | "failed"> => {
+    const submit = async (override?: string, options?: AgentDraftPresentation & { outboxItem?: AgentOutboxItem; composerExtras?: ComposerExtras }): Promise<"sent" | "skipped" | "failed"> => {
         const outboxItem = options?.outboxItem;
         const composerExtras = outboxItem ? undefined : options?.composerExtras;
         if (!accountIsCurrent() || cloudOpeningRef.current || (canvasId && !cloudHistoryReady && !pendingSubmission.current?.request) || (modelRestoreError && !pendingSubmission.current?.request && !outboxItem)) return "skipped";
@@ -1391,9 +1450,14 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         const pendingRequest = pendingSubmission.current;
         // 待确认的提交优先：它没核对完之前，队列不能越过它发出新一轮。
         if (outboxItem && pendingRequest?.request) return "skipped";
-        const prefilled = outboxItem ? null : prefilledSubmissionRef.current;
+        const prefilled = outboxItem ? null : resolveAgentPromptPrefill(draft, prefilledSubmissionRef.current);
         const matchesPending = !outboxItem && Boolean(pendingRequest?.request) && (pendingRequest!.displayText?.trim() || pendingRequest!.request!.prompt) === draft;
-        const matchesPrefill = !outboxItem && !matchesPending && Boolean(prefilled?.displayText) && prefilled!.displayText!.trim() === draft;
+        const matchesPrefill = !outboxItem && !matchesPending && Boolean(prefilled);
+        const target: AgentRequestTarget = outboxItem ? { canvasId: outboxItem.canvasId, pageContext: outboxItem.pageContext } : (matchesPrefill ? prefilled?.target : options?.target) || currentAgentTarget();
+        if (!matchesPending && !sameAgentRequestTarget(target, currentAgentTarget())) {
+            void appMessage.warning("这条消息针对的页面或分镜已变化，请回到原目标后发送，或编辑输入内容后重新提交");
+            return "skipped";
+        }
         let value = matchesPending ? pendingRequest!.request!.prompt : matchesPrefill ? prefilled!.text : draft;
         options = outboxItem
             ? { displayText: outboxItem.displayText, canvasReferenceNodeId: outboxItem.canvasReferenceNodeId, requiresVision: outboxItem.requiresVision, outboxItem }
@@ -1436,36 +1500,38 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
             if (options?.requiresVision && !effectiveModel) throw new Error("当前没有配置支持图片输入的文本模型，请在模型能力设置中为一个文本模型开启图片输入后重试");
             const pending = pendingSubmission.current;
             // 目录已读到就以技能库为准，防止刷新与发送之间带出失效 ID。
-            const usableSkillIds = skillCatalogReady ? reconcileSkillSelection(settings.skillIds, installedSkills).skillIds : settings.skillIds;
+            const usableSkillIds = hasSkillLibraryAccess() ? (skillCatalogReady ? reconcileSkillSelection(settings.skillIds, installedSkills).skillIds : settings.skillIds) : [];
             // An ambiguous previous POST owns its body/key until reconciled.
             // Editing model settings or prompt must not silently create a new charge.
             if (pending?.request && pending.request.prompt !== value) throw new Error("上一条请求结果待确认，请先原样重试上一条消息，再发送新要求");
             if (!pending?.request) {
-                if (profileLoading) throw new Error("正在确认长期偏好快照，请稍后再发送");
-                if (!profileView || profileError) throw new Error("长期偏好快照尚未确认，请重新读取后再发送");
                 const capabilities = await getAgentCapabilities();
                 if (!accountIsCurrent() || currentScope.current !== scope) return "skipped";
                 if (!capabilities.permissionModes.includes(settings.permissionMode)) throw new Error("当前后端不支持所选 Agent 权限，请更新后端");
-                if (settings.skillIds.length && !capabilities.skills) throw new Error("当前后端尚未接入技能库");
-                // 只有当前页面是画布时才绑定画布；其他页面发出的是平台级对话轮次。
-                if (canvasId) await prepareCanvasForCloudAction(canvasId);
+                if (usableSkillIds.length && !capabilities.skills) throw new Error("当前后端尚未接入技能库");
+                // 请求使用点击发送时的目标；等待同步期间切页不能改变已确认的对象。
+                if (target.canvasId) await prepareCanvasForCloudAction(target.canvasId);
+                if (!accountIsCurrent() || currentScope.current !== scope) return "skipped";
+                // 新建画布在首次保存前只是浏览器草稿，服务端读不到它的偏好；所以偏好在画布落库之后读取，
+                // 打开面板时的预读失败（草稿画布）不能挡住发送。
+                const profile = profileView && !profileError && !profileLoading ? profileView : await fetchProfile();
                 if (!accountIsCurrent() || currentScope.current !== scope) return "skipped";
                 const agentConfig = { ...config, model: effectiveModel };
                 const requestConfig = resolveModelRequestConfig(agentConfig, effectiveModel);
                 const logicalModelId = logicalModelIDForConfig(agentConfig);
                 const focus = outboxItem ? outboxFocus(outboxItem) : liveFocusSnapshot(composerExtras);
                 const input = {
-                    canvasId,
+                    ...target,
                     prompt: value,
                     reasoningMode: settings.reasoningMode,
-                    profileRevision: profileView.revision,
+                    profileRevision: profile.revision,
                     model: modelOptionName(effectiveModel) || undefined,
                     ...(logicalModelId ? { logicalModelId } : requestConfig.channelId ? { channelId: requestConfig.channelId, channelModelKey: modelOptionName(effectiveModel) || undefined } : {}),
-                    pinnedSkillIds: [...new Set([...usableSkillIds, ...resolveSkillMentions(value, installedSkills).map((skill) => skill.skillId)])].slice(0, 16),
-                    focusNodeIds: canvasId ? focus.focusNodeIds : [],
-                    focusNodeOmittedCount: canvasId ? focus.focusNodeOmittedCount : 0,
+                    pinnedSkillIds: hasSkillLibraryAccess() ? [...new Set([...usableSkillIds, ...resolveSkillMentions(value, installedSkills).map((skill) => skill.skillId)])].slice(0, 16) : [],
+                    focusNodeIds: target.canvasId ? focus.focusNodeIds : [],
+                    focusNodeOmittedCount: target.canvasId ? focus.focusNodeOmittedCount : 0,
                     permissionMode: settings.permissionMode,
-                    contextScope: canvasId ? settings.contextScope : [],
+                    contextScope: target.canvasId ? settings.contextScope : [],
                     budget: {
                         maxCredits: positiveNumber(settings.maxCredits),
                         maxGenerationTasks: settings.permissionMode === "read_only" ? 0 : Number(settings.maxGenerationTasks),
@@ -1604,7 +1670,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                         setPrompt(restoredDraft);
                         if (matchesPrefill) prefilledSubmissionRef.current = prefilled;
                     } else {
-                        requeue({ ...outboxItemFromDraft(value, options), settings });
+                        requeue({ ...outboxItemFromDraft(value, { ...options, target }), settings });
                     }
                 }
                 if (reason === "agent_conversation_stale_parent") {
@@ -1652,7 +1718,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
             outboxDispatchRef.current = false;
         }
     };
-    const outboxDispatchReady = historyHydrated && pendingHydrated && outboxReady && !cloudOpeningId && Boolean(profileView) && !profileLoading && !profileError;
+    const outboxDispatchReady = historyHydrated && pendingHydrated && outboxReady && !cloudOpeningId && !profileLoading;
     const outboxDispatchBlocker = agentOutboxDispatchBlocker(outbox, {
         ready: outboxDispatchReady,
         requestInFlight: busy || Boolean(pendingSubmission.current?.request),
@@ -1660,6 +1726,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         connected: online && (!run || connectionStatus === "connected"),
         canvasBusy: otherAgentRunning,
         canvasId,
+        pageContext,
         canvasReady: !canvasId || cloudHistoryReady,
         forceItemId: forceDispatchId,
     });
@@ -1847,7 +1914,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         else setRestoredModel(null);
         const id = nanoid();
         const now = new Date().toISOString();
-        const inheritedSkillIds = [...selectedSkillIds];
+        const inheritedSkillIds = hasSkillLibraryAccess() ? [...selectedSkillIds] : [];
         currentScope.current = id;
         presetApplyingRef.current = null;
         setPresetApplyingId("");
@@ -1870,6 +1937,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         // starting a fresh conversation so the skill picker does not appear to
         // lose the skills the user just enabled.
         setSelectedSkillIds(inheritedSkillIds);
+        prefilledSubmissionRef.current = null;
         setPrompt("");
         setApproval(null);
         lastSeqRef.current = 0;
@@ -1915,8 +1983,9 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         setUndoStates({});
         setMessages(conversation.messages);
         setPermissionMode(conversation.permissionMode);
-        setSelectedSkillIds(conversation.skillIds || []);
+        setSelectedSkillIds(hasSkillLibraryAccess() ? conversation.skillIds || [] : []);
         setApproval(approvalStateFromRun(conversation.run));
+        prefilledSubmissionRef.current = conversation.draftPrefill || null;
         setPrompt(conversation.draft || "");
         setRestoredModel(conversation.model || null);
         setView("chat");
@@ -2160,8 +2229,18 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
     const visionMissing = composerAttachments.some((item) => item.kind === "image") && Boolean(selectedModel) && !modelSupportsImageInspection(config, selectedModel);
     const visionCandidate = visionMissing ? selectImageInspectionModel(config, selectedModel) : "";
     const contextBar =
-        (canvasId && selectionCount > 0) || visionMissing || longTextVisible ? (
+        pageContext || (canvasId && selectionCount > 0) || visionMissing || longTextVisible || (running && run && !sameAgentRequestTarget({ canvasId, pageContext }, run)) ? (
             <>
+                {pageContext ? (
+                    <AgentContextChip icon={<FileText className="size-3.5 shrink-0" aria-hidden="true" />} title="小影会读取当前页面的最新分镜，修改前展示审批预览">
+                        {pageLabel || "当前短剧制作台"}
+                    </AgentContextChip>
+                ) : null}
+                {running && run && !sameAgentRequestTarget({ canvasId, pageContext }, run) ? (
+                    <AgentContextChip tone="warning" icon={<FileText className="size-3.5 shrink-0" aria-hidden="true" />}>
+                        本轮仍在处理发起时的页面，下一条消息使用当前页面
+                    </AgentContextChip>
+                ) : null}
                 {canvasId && selectionCount > 0 ? (
                     <AgentContextChip
                         tone={selectionExcluded ? "off" : "default"}
@@ -2261,6 +2340,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         setRetryingRun(true);
         try {
             await submit(failed.userPrompt, {
+                target: { canvasId: failed.canvasId, pageContext: failed.pageContext },
                 ...(original && original.text !== failed.userPrompt && !original.formAnswer ? { displayText: original.text } : {}),
                 ...(original?.canvasReferenceNodeId ? { canvasReferenceNodeId: original.canvasReferenceNodeId } : {}),
             });
@@ -2283,8 +2363,8 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
             return;
         }
         if (!outboxReady) return;
-        const prefilled = prefilledSubmissionRef.current;
-        const matchesPrefill = Boolean(prefilled?.displayText) && prefilled!.displayText!.trim() === draft;
+        const prefilled = resolveAgentPromptPrefill(draft, prefilledSubmissionRef.current);
+        const matchesPrefill = Boolean(prefilled);
         const item = matchesPrefill ? outboxItemFromDraft(prefilled!.text, prefilled!, extras) : outboxItemFromDraft(draft, undefined, extras);
         if (agentTextLength(item.text) > AGENT_PROMPT_MAX_CHARS) {
             void appMessage.warning(`单条消息最多 ${AGENT_PROMPT_MAX_CHARS} 字`);
@@ -2364,33 +2444,38 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
     const outboxPrimaryAction = (item: AgentOutboxItem): AgentOutboxPrimaryAction => {
         if (agentRunAcceptsInterjection(run) || stopping) return { kind: "interject", label: "插话", disabledReason: agentOutboxInterjectBlocker(item, outboxInterjectContext()) };
         const kind = pendingQuestion ? "answer" : "send";
-        const label = pendingQuestion ? "作为回答发送" : item.canvasId !== canvasId ? "在此页面发送" : item.status === "failed" ? "重试" : "立即发送";
+        const differentTarget = !sameAgentRequestTarget(item, { canvasId, pageContext });
+        const fixedTarget = differentTarget && Boolean(item.displayText && item.displayText !== item.text);
+        const label = fixedTarget ? "回到原页面后发送" : differentTarget ? "在此页面发送" : pendingQuestion ? "作为回答发送" : item.status === "failed" ? "重试" : "立即发送";
         const disabledReason = running
             ? "本轮收尾中，结束后再发"
-            : busy || pendingNow?.request
-              ? "上一条消息确认后再发"
-              : run && connectionStatus !== "connected"
-                ? "连接断开，恢复后再发"
-                : otherAgentRunning
-                  ? "画布上有别的 Agent 在运行"
-                  : !outboxDispatchReady
-                    ? "正在准备…"
-                    : item.status !== "queued" && item.status !== "failed"
-                      ? "正在处理"
-                      : null;
+            : fixedTarget
+              ? "这条消息绑定了原分镜，请回到原页面及镜头后发送"
+              : busy || pendingNow?.request
+                ? "上一条消息确认后再发"
+                : run && connectionStatus !== "connected"
+                  ? "连接断开，恢复后再发"
+                  : otherAgentRunning
+                    ? "画布上有别的 Agent 在运行"
+                    : !outboxDispatchReady
+                      ? "正在准备…"
+                      : item.status !== "queued" && item.status !== "failed"
+                        ? "正在处理"
+                        : null;
         return { kind, label, disabledReason };
     };
 
     const outboxItemMeta = (item: AgentOutboxItem) => {
         const parts: string[] = [];
         if (item.canvasId !== canvasId) parts.push(item.canvasId ? "排在另一个画布" : "排在画布外");
+        else if (!sameAgentRequestTarget(item, { canvasId, pageContext })) parts.push("针对另一个页面或分镜");
         if (item.settings.model && item.settings.model !== selectedModel) parts.push(`模型：${modelSelectionLabel(config, item.settings.model)}`);
         if (item.settings.permissionMode !== permissionMode) parts.push(agentPermissionLabel(item.settings.permissionMode));
         if (item.focusNodeIds.length && item.canvasId === canvasId) parts.push(`带 ${item.focusNodeIds.length} 个选中节点${item.focusNodeOmittedCount ? `（另 ${item.focusNodeOmittedCount} 个超出上限）` : ""}`);
         return parts.join(" · ");
     };
 
-    const showPendingRetry = Boolean(pendingRetryText) && !retryingPending;
+    const showPendingRetry = !busy && Boolean(pendingRetryText) && !retryingPending;
     const outboxTray =
         outbox.items.length || showPendingRetry ? (
             <AgentOutboxTray
@@ -2399,7 +2484,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                 subtitle={outboxSubtitle}
                 primaryAction={outboxPrimaryAction}
                 itemMeta={outboxItemMeta}
-                pendingRetry={showPendingRetry ? { text: pendingRetryText, disabled: busy || !historyHydrated || !pendingHydrated, onRetry: () => void submit(pendingRetryText) } : null}
+                pendingRetry={showPendingRetry ? { text: pendingRetryText, disabled: !historyHydrated || !pendingHydrated, onRetry: () => void submit(pendingRetryText) } : null}
                 onPrimary={runOutboxPrimary}
                 onEdit={startOutboxEdit}
                 onRemove={removeOutboxItem}
@@ -2519,7 +2604,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                                     <AgentHistory
                                         conversations={conversations}
                                         activeConversationId={activeConversationId}
-                                        theme={theme}
+                                        disabledReason={canSwitchConversation() ? undefined : running || busy ? "本轮结束后可切换对话" : cloudOpeningId ? "正在打开对话…" : "当前对话尚未就绪，暂时无法切换"}
                                         onBack={() => setView("chat")}
                                         onNew={newConversation}
                                         onOpen={(conversation) => void openConversation(conversation)}
@@ -2532,7 +2617,14 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                                     />
                                 </motion.div>
                             ) : (
-                                <motion.div key="chat" className="flex min-h-0 flex-1 flex-col" initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -12 }} transition={{ duration: reducedMotion ? 0 : 0.18 }}>
+                                <motion.div
+                                    key="chat"
+                                    className={`flex min-h-0 flex-1 flex-col${pendingQuestion ? " overflow-y-auto overscroll-contain" : ""}`}
+                                    initial={{ opacity: 0, x: -12 }}
+                                    animate={{ opacity: 1, x: 0 }}
+                                    exit={{ opacity: 0, x: -12 }}
+                                    transition={{ duration: reducedMotion ? 0 : 0.18 }}
+                                >
                                     <AgentHeader
                                         theme={theme}
                                         hasMessages={messages.length > 0}
@@ -2689,9 +2781,12 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                                         primaryDisabled={composerSubmitMode === "queue" && outboxIsFull}
                                         sending={busy}
                                         running={running}
-                                        placeholder={canvasId ? "说说要做什么，@ 引用节点，/ 或 、 引用技能，可粘贴图片" : "说说要做什么，/ 或 、 引用技能；进入画布后可引用节点和图片"}
+                                        placeholder={!canvasId && pageContext ? "想调整哪个镜头？也可以先读本集分镜" : ["说说你的创作想法", canvasId && "@ 引用节点", canUseSkills && "/ 或 、 引用技能"].filter(Boolean).join("，")}
                                         theme={theme}
-                                        onPromptChange={setPrompt}
+                                        onPromptChange={(value) => {
+                                            if (!outboxEdit && !resolveAgentPromptPrefill(value, prefilledSubmissionRef.current)) prefilledSubmissionRef.current = null;
+                                            setPrompt(value);
+                                        }}
                                         onSubmit={handleComposerSubmit}
                                         onEscape={handleComposerEscape}
                                         tray={outboxTray}
@@ -2750,7 +2845,6 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                                                 selectedModel={selectedModel}
                                                 permissionMode={permissionMode}
                                                 theme={theme}
-                                                onModelChange={setModel}
                                                 onPermissionChange={setPermissionMode}
                                                 reasoningMode={reasoningMode}
                                                 onReasoningModeChange={setReasoningMode}
@@ -2771,52 +2865,54 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                     <AgentAssetPickerModal open multiple onInsert={pickAssets} onClose={() => setAssetPickerOpen(false)} />
                 </Suspense>
             ) : null}
-            <CanvasAgentSkillLibraryModal
-                curationState={curationState}
-                platformCategory={platformCategory}
-                onPlatformCategoryChange={(value) => {
-                    setPlatformCategory(value);
-                    setSkillTag("all");
-                }}
-                open={skillsOpen}
-                theme={theme}
-                presets={
-                    skillsOpen && sceneBuckets.some((bucket) => bucket.presets.length || bucket.skills.length) ? (
-                        <div className="agent-skill-presets" style={{ "--agent-ink": theme.node.text, "--agent-caption": theme.node.muted, "--agent-focus-ring": theme.accent.primary } as CSSProperties}>
-                            <AgentSceneCapsules
-                                buckets={sceneBuckets}
-                                installedIds={installedSkillIds}
-                                theme={theme}
-                                disabled={otherAgentRunning || busy || running || !historyHydrated || !pendingHydrated || Boolean(presetApplyingId)}
-                                onPick={(preset) => void applyScenePreset(preset)}
-                                onPickSkill={(skill) => void applySingleSkill(skill)}
-                            />
-                        </div>
-                    ) : null
-                }
-                installedSkills={installedSkills}
-                marketSkills={marketSkills}
-                selectedSkillIds={selectedSkillIds}
-                categories={skillCategories}
-                libraryCategories={libraryCategories}
-                category={skillTag}
-                search={skillSearch}
-                loading={skillsLoading}
-                hasMore={skillHasMore}
-                onClose={() => setSkillsOpen(false)}
-                onCategoryChange={setSkillTag}
-                onSearch={setSkillSearch}
-                onToggle={(id) =>
-                    setSelectedSkillIds((current) => {
-                        if (current.includes(id)) return current.filter((item) => item !== id);
-                        return [...current, id];
-                    })
-                }
-                onInstall={installSkill}
-                onLoadMore={loadMoreSkills}
-            />
+            {canUseSkills && (
+                <CanvasAgentSkillLibraryModal
+                    curationState={curationState}
+                    platformCategory={platformCategory}
+                    onPlatformCategoryChange={(value) => {
+                        setPlatformCategory(value);
+                        setSkillTag("all");
+                    }}
+                    open={skillsOpen}
+                    theme={theme}
+                    presets={
+                        skillsOpen && sceneBuckets.some((bucket) => bucket.presets.length || bucket.skills.length) ? (
+                            <div className="agent-skill-presets" style={{ "--agent-ink": theme.node.text, "--agent-caption": theme.node.muted, "--agent-focus-ring": theme.accent.primary } as CSSProperties}>
+                                <AgentSceneCapsules
+                                    buckets={sceneBuckets}
+                                    installedIds={installedSkillIds}
+                                    theme={theme}
+                                    disabled={otherAgentRunning || busy || running || !historyHydrated || !pendingHydrated || Boolean(presetApplyingId)}
+                                    onPick={(preset) => void applyScenePreset(preset)}
+                                    onPickSkill={(skill) => void applySingleSkill(skill)}
+                                />
+                            </div>
+                        ) : null
+                    }
+                    installedSkills={installedSkills}
+                    marketSkills={marketSkills}
+                    selectedSkillIds={selectedSkillIds}
+                    categories={skillCategories}
+                    libraryCategories={libraryCategories}
+                    category={skillTag}
+                    search={skillSearch}
+                    loading={skillsLoading}
+                    hasMore={skillHasMore}
+                    onClose={() => setSkillsOpen(false)}
+                    onCategoryChange={setSkillTag}
+                    onSearch={setSkillSearch}
+                    onToggle={(id) =>
+                        setSelectedSkillIds((current) => {
+                            if (current.includes(id)) return current.filter((item) => item !== id);
+                            return [...current, id];
+                        })
+                    }
+                    onInstall={installSkill}
+                    onLoadMore={loadMoreSkills}
+                />
+            )}
             {/* 安装结果通过 canvas-skills-changed 事件刷新技能库，这里不重复拉取。 */}
-            <SkillRecommendationsModal open={skillRecommendationsOpen} onClose={() => setSkillRecommendationsOpen(false)} />
+            <SkillRecommendationsModal open={canUseSkills && skillRecommendationsOpen} onClose={() => setSkillRecommendationsOpen(false)} />
         </>
     );
 });

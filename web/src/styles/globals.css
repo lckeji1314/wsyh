@@ -11769,6 +11769,7 @@
 
     .canvas-node-composer {
         position: relative;
+        container-type: inline-size;
         overflow: hidden;
         border: 0;
         border-radius: var(--canvas-composer-radius);
@@ -12852,8 +12853,36 @@
         display: flex;
         min-width: 0;
         align-items: center;
-        gap: var(--space-1);
-        min-height: 28px;
+        gap: var(--space-2);
+        min-height: var(--space-8);
+    }
+
+    .canvas-node-composer-header-tools,
+    .canvas-node-composer-window-tools,
+    .canvas-node-composer-output-tools,
+    .canvas-node-composer-send-tools {
+        display: flex;
+        min-width: 0;
+        align-items: center;
+        gap: var(--space-half);
+    }
+
+    .canvas-node-composer-header-tools {
+        flex: 1;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+    }
+
+    .canvas-node-composer-window-tools {
+        flex: none;
+    }
+
+    .canvas-node-composer-header-tools:not(:empty) + .canvas-node-composer-window-tools::before {
+        content: "";
+        width: var(--stroke-1);
+        height: var(--space-4);
+        margin-inline-end: var(--space-2);
+        background: var(--canvas-composer-edge);
     }
 
     .canvas-node-composer-mode {
@@ -12884,6 +12913,41 @@
         font-size: var(--fs-caption);
         font-weight: 600;
         line-height: 1;
+    }
+
+    .canvas-node-composer-mode:has(.canvas-video-reference-switch) {
+        height: auto;
+        flex-wrap: wrap;
+    }
+
+    .canvas-video-reference-switch {
+        max-width: 100%;
+        height: auto;
+        flex: none;
+        border-radius: var(--r-full);
+        background: var(--canvas-composer-control-surface);
+    }
+
+    .canvas-video-reference-switch :is(.app-segmented-item, .app-segmented-thumb) {
+        border-radius: var(--r-full);
+    }
+
+    .canvas-video-reference-switch .app-segmented-item {
+        min-height: var(--space-6);
+        padding-inline: var(--space-2);
+        font-size: var(--fs-caption);
+    }
+
+    .canvas-video-reference-switch .app-segmented-thumb {
+        background: var(--canvas-composer-control-hover);
+    }
+
+    .canvas-video-reference-switch .app-segmented-item:not([aria-checked="true"]) {
+        color: var(--cn-muted);
+    }
+
+    .canvas-video-reference-switch .app-segmented-item:disabled {
+        opacity: var(--button-disabled-opacity);
     }
 
     .canvas-node-composer-header-action {
@@ -13089,6 +13153,34 @@
         opacity: 0.58;
     }
 
+    .canvas-node-reference-add {
+        display: grid;
+        width: var(--canvas-reference-chip-size);
+        height: var(--canvas-reference-chip-size);
+        flex: none;
+        place-items: center;
+        border-radius: var(--r-md);
+        background: var(--canvas-composer-control-surface);
+        color: color-mix(in srgb, var(--cn-text) 65%, transparent);
+        transition: background-color var(--motion-instant) ease-out;
+    }
+
+    .canvas-node-reference-add > svg {
+        width: var(--space-5);
+        height: var(--space-5);
+    }
+
+    .canvas-node-reference-add:hover {
+        background: var(--canvas-composer-control-hover);
+    }
+
+    .canvas-node-reference-add:focus-visible,
+    .canvas-node-reference-chip[data-drop-target="true"] {
+        outline: var(--stroke-2) solid var(--control-focus-ring);
+        outline-offset: calc(-1 * var(--stroke-2));
+        z-index: 1;
+    }
+
     /* 抓手常态弱化，悬停芯片时再显形；不再用竖线把芯片切成三段。 */
     .canvas-node-reference-drag-handle {
         display: grid;
@@ -13245,10 +13337,62 @@
         padding-top: var(--space-1);
     }
 
+    .canvas-video-frame-pair {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+        align-items: center;
+        gap: var(--space-1);
+    }
+
+    .canvas-video-frame-trigger,
+    .canvas-video-frame-swap {
+        display: inline-flex;
+        min-width: 0;
+        min-height: var(--space-8);
+        align-items: center;
+        gap: var(--space-2);
+        padding-inline: var(--space-2);
+        border: 0;
+        border-radius: var(--r-md);
+        background: transparent;
+        color: var(--cn-muted);
+        cursor: pointer;
+    }
+
+    .canvas-video-frame-swap svg {
+        width: var(--space-4);
+        height: var(--space-4);
+    }
+
+    .canvas-video-frame-label {
+        margin-inline-end: var(--space-2);
+        color: var(--cn-muted);
+    }
+
+    .canvas-video-frame-pair button:disabled {
+        cursor: default;
+        opacity: var(--button-disabled-opacity);
+    }
+
+    .canvas-video-frame-pair button:not(:disabled):hover {
+        background: var(--canvas-composer-control-surface);
+    }
+
+    .canvas-video-frame-pair button:focus-visible {
+        outline: var(--stroke-2) solid var(--control-focus-ring);
+    }
+
+    .canvas-video-reference-issue {
+        padding-inline: var(--space-2);
+        color: var(--cn-muted);
+        font-size: var(--fs-caption);
+    }
+
     .canvas-node-composer-footer {
         display: flex;
         min-width: 0;
         align-items: center;
+        flex-wrap: wrap;
         justify-content: space-between;
         gap: var(--space-1);
         margin-top: var(--space-1);
@@ -13256,9 +13400,18 @@
     }
 
     .canvas-node-composer-model {
-        min-width: 148px;
-        max-width: 220px;
-        flex: 1 1 220px;
+        min-width: 0;
+        max-width: min(220px, 100%);
+        flex: 0 1 auto;
+    }
+
+    .canvas-node-composer-output-tools {
+        flex-wrap: wrap;
+    }
+
+    .canvas-node-composer-send-tools,
+    .canvas-node-composer-footer > .canvas-node-composer-reference-tools-trigger {
+        margin-inline-start: auto;
     }
 
     /* 底栏控件统一 32px、8px 圆角（docs/ui-design-system.md §3.0）：模型与参数是浅底按钮，
@@ -13271,6 +13424,7 @@
     .canvas-node-composer-settings-trigger {
         height: var(--space-8) !important;
         width: var(--canvas-composer-settings-width) !important;
+        max-width: 100%;
         justify-content: flex-start !important;
         border: 0 !important;
         border-radius: var(--button-radius) !important;
@@ -13306,6 +13460,96 @@
 
     .canvas-reference-tools-popover .ant-popover-inner-content {
         padding: 0 !important;
+    }
+
+    .canvas-node-generate,
+    .canvas-node-generate-cost,
+    .canvas-node-generate-button {
+        display: inline-flex;
+        align-items: center;
+        white-space: nowrap;
+    }
+
+    .canvas-node-generate {
+        gap: var(--space-2);
+    }
+
+    .canvas-node-generate-cost {
+        gap: var(--space-1);
+        color: var(--cn-muted);
+        font-size: var(--fs-caption);
+        font-variant-numeric: tabular-nums;
+    }
+
+    .canvas-node-generate-button {
+        width: var(--space-8);
+        height: var(--space-8);
+        flex-shrink: 0;
+        align-items: center;
+        justify-content: center;
+        padding: 0;
+        border: 0;
+        border-radius: var(--r-full);
+        background: var(--button-primary-bg);
+        color: var(--button-primary-fg) !important;
+        cursor: pointer;
+        transition:
+            background-color var(--button-motion),
+            color var(--button-motion);
+    }
+
+    .canvas-node-generate-button > svg {
+        width: var(--space-5);
+        height: var(--space-5);
+    }
+
+    .canvas-node-generate-button:not(:disabled):hover {
+        background: var(--button-primary-hover-bg);
+    }
+
+    .canvas-node-generate-button:focus-visible {
+        outline: var(--stroke-2) solid var(--control-focus-ring);
+        outline-offset: 2px;
+    }
+
+    .canvas-node-generate-button:disabled {
+        cursor: default;
+        background: var(--canvas-composer-control-hover);
+        color: var(--cn-muted) !important;
+    }
+
+    @container (570px < width <= 760px) {
+        .canvas-node-composer-header:has(.canvas-video-reference-switch) .canvas-preset-picker-trigger {
+            width: var(--space-7);
+            padding-inline: 0;
+        }
+
+        .canvas-node-composer-header:has(.canvas-video-reference-switch) .canvas-preset-picker-trigger > span {
+            display: none;
+        }
+    }
+
+    @container (max-width: 570px) {
+        .canvas-node-composer-header {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+        }
+
+        .canvas-node-composer-header-tools:not(:empty) {
+            grid-column: 1 / -1;
+            grid-row: 2;
+            justify-content: flex-start;
+        }
+
+        .canvas-node-composer-header-tools:empty,
+        .canvas-node-composer-header-tools + .canvas-node-composer-window-tools::before {
+            display: none;
+        }
+
+        .canvas-node-composer-window-tools {
+            grid-column: 2;
+            grid-row: 1;
+        }
     }
 
     .canvas-node-composer-submit {
@@ -15170,6 +15414,42 @@
 ::view-transition-new(root) {
     animation: none;
     mix-blend-mode: normal;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    html:not([data-magicui-theme-vt]) .workspace-route-content {
+        view-transition-name: workspace-page;
+    }
+    ::view-transition-group(workspace-page) {
+        animation-duration: var(--motion-dur-fast);
+    }
+    ::view-transition-old(workspace-page) {
+        animation: workspace-page-leave var(--motion-dur-fast) ease-out both;
+    }
+    ::view-transition-new(workspace-page) {
+        animation: workspace-page-enter var(--motion-dur-fast) var(--motion-ease-out) both;
+    }
+    @keyframes workspace-page-leave {
+        to {
+            opacity: 0;
+        }
+    }
+    @keyframes workspace-page-enter {
+        from {
+            opacity: 0;
+            transform: translateY(4px);
+        }
+    }
+    @supports not (view-transition-name: workspace-page) {
+        .workspace-route-content > :first-child {
+            animation: workspace-page-enter var(--motion-dur-fast) var(--motion-ease-out);
+        }
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    ::view-transition-group(root) {
+        animation-duration: 0s;
+    }
 }
 
 html[data-theme-switching="true"] :where(.canvas-node-shell, .aceternity-comet-card, .aceternity-floating-panel, .canvas-connection-comet, .canvas-connection-draft) {
@@ -20588,14 +20868,53 @@ html:not(.dark) .creation-custom-value {
 /* ===== 素材库 · 重构（影策影视资产） =====
    与画布库共用 studio-band 毛玻璃页头与 frame 外壳；类型化封面、accent 反白筛选、
    批量操作条、banner+欢迎卡空态、资产档案抽屉。全局保持黑白单色。 */
-/* 页头右侧一行：紧凑容量计量 + 命令组。容量是只读信息，不画成控件外框。 */
-.assets-header-actions {
+.assets-library-header {
+    display: grid;
+    gap: var(--space-4);
+    padding-bottom: var(--space-4);
+    margin-bottom: var(--space-4);
+    border-bottom: var(--stroke-1) solid var(--user-border);
+}
+.assets-header-main,
+.assets-header-title-row {
     display: flex;
-    max-width: 100%;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: flex-end;
-    gap: var(--space-2) var(--space-4);
+    gap: var(--space-2) var(--space-3);
+}
+.assets-header-main {
+    justify-content: space-between;
+}
+.assets-header-identity {
+    min-width: 0;
+}
+.assets-header-title-row h1 {
+    margin: 0;
+    color: var(--user-ink);
+    font-size: var(--fs-title);
+    font-weight: 600;
+    line-height: var(--lh-heading);
+    letter-spacing: var(--ls-title);
+}
+.assets-header-title-row > span,
+.assets-header-identity > p {
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+}
+.assets-header-title-row > span {
+    font-variant-numeric: tabular-nums;
+}
+.assets-header-identity > p {
+    margin: var(--space-1) 0 0;
+}
+.app-product-workspace .assets-library-header .collection-toolbar {
+    margin: 0;
+}
+.assets-library-header .collection-toolbar-actions {
+    flex-wrap: wrap;
+}
+.assets-density-select {
+    width: 8rem;
 }
 .assets-header-action-buttons {
     display: flex;
@@ -20607,7 +20926,9 @@ html:not(.dark) .creation-custom-value {
 .assets-storage-usage {
     display: inline-flex;
     min-width: 0;
-    height: var(--user-control-height, 34px);
+    max-width: 100%;
+    flex-wrap: wrap;
+    margin-top: var(--space-2);
     align-items: center;
     gap: var(--space-2);
     color: var(--user-ink-muted, color-mix(in srgb, var(--foreground) 56%, transparent));
@@ -20669,7 +20990,7 @@ html:not(.dark) .creation-custom-value {
     min-width: 0;
 }
 .assets-storage-usage-status button {
-    margin-left: 8px;
+    margin-inline-start: var(--space-2);
     color: var(--foreground);
     text-decoration: underline;
     text-underline-offset: 2px;
@@ -20679,10 +21000,6 @@ html:not(.dark) .creation-custom-value {
     outline-offset: 2px;
 }
 @media (max-width: 639px) {
-    .assets-header-actions {
-        width: 100%;
-        justify-content: space-between;
-    }
     .assets-header-action-buttons {
         justify-content: flex-start;
     }
@@ -23391,6 +23708,9 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     flex: 1 1 auto;
     align-items: center;
 }
+.app-user-workspace .app-workspace-topbar-extension:empty {
+    display: none;
+}
 .app-user-workspace .app-workspace-topbar-extension .creation-thread-toolbar {
     width: 100%;
     min-height: 0;
@@ -23410,6 +23730,12 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 }
 
 .app-user-workspace .app-workspace-topbar-actions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: var(--space-2);
+}
+.app-workspace-secondary-actions {
     display: flex;
     align-items: center;
     gap: var(--space-2);
@@ -25666,6 +25992,64 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     text-align: right;
     font-variant-numeric: tabular-nums;
 }
+@media (max-width: 1199px) {
+    .app-user-workspace .app-workspace-topbar:has(.app-workspace-topbar-extension:not(:empty)) {
+        height: auto !important;
+        flex-wrap: wrap;
+        padding-block: var(--space-2);
+        row-gap: var(--space-2);
+    }
+    .app-user-workspace .app-workspace-topbar-extension:not(:empty) {
+        order: 3;
+        flex: 0 0 100%;
+    }
+    .app-user-workspace .app-workspace-topbar-extension .creation-thread-toolbar {
+        min-height: 44px;
+        white-space: nowrap;
+    }
+}
+@media (max-width: 991px) {
+    .app-user-workspace .app-workspace-topbar-breadcrumb {
+        display: none;
+    }
+    .app-user-workspace .app-workspace-topbar-actions {
+        margin-inline-start: auto;
+        gap: var(--space-half);
+    }
+    .app-user-workspace .app-workspace-secondary-actions {
+        gap: var(--space-half);
+    }
+    .app-user-workspace .app-workspace-topbar .app-workspace-topbar-icon-button {
+        width: 32px;
+        height: 44px;
+    }
+    .app-user-workspace .app-workspace-topbar-credit-pill {
+        height: 44px;
+        padding-inline: var(--space-2);
+    }
+    .app-user-workspace .app-workspace-credit-label {
+        display: none;
+    }
+    .app-user-workspace .app-workspace-topbar-credit-pill strong {
+        max-width: 88px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+}
+@media (max-width: 359px) {
+    .app-user-workspace .app-workspace-topbar .app-workspace-topbar-icon-button {
+        width: 28px;
+    }
+    .app-user-workspace .app-workspace-topbar-credit-pill {
+        padding-inline: var(--space-1);
+    }
+    .app-user-workspace .app-workspace-topbar-credit-pill .app-workspace-credit-gift {
+        display: none;
+    }
+    .app-user-workspace .app-workspace-topbar-credit-pill strong {
+        max-width: 40px;
+    }
+}
 /* 游客登录入口：与积分键同尺度、同圆角，但用墨色实底作为顶栏唯一的主操作。暗色主题随 --user-ink 反相。 */
 .app-user-workspace .app-workspace-topbar-login-pill {
     display: inline-flex;
@@ -26197,7 +26581,7 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 @media (max-width: 680px) {
     .app-user-workspace .app-workspace-topbar {
         padding-inline: 12px !important;
-        gap: 8px;
+        gap: var(--space-1);
     }
     .app-user-workspace .app-workspace-topbar-breadcrumb > a,
     .app-user-workspace .app-workspace-topbar-breadcrumb > span[aria-hidden] {

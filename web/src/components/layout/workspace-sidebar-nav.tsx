@@ -1,5 +1,5 @@
 import { ShoppingBag } from "lucide-react";
-import { ChevronRight, Image as ImageIcon, PanelLeftClose, PanelLeftOpen, Video } from "lucide-react";
+import { ChevronRight, Image as ImageIcon, PanelLeftClose, PanelLeftOpen, Users, Video, Wallet } from "lucide-react";
 import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
@@ -19,6 +19,8 @@ import { WorkspaceSidebarCheckin } from "./workspace-sidebar-checkin";
 import { WorkspaceSidebarExtensionSlot } from "./workspace-sidebar-extension";
 import { trackSiteTrafficAction } from "@/services/site-traffic";
 import { WorkspaceSidebarHistory } from "./workspace-sidebar-history";
+import { TeamSpaceSwitcher } from "./team-space-switcher";
+import { teamIdFromPath } from "@/lib/team-query-keys";
 import "./workspace-sidebar-history.css";
 
 export type WorkspaceNavItem = {
@@ -61,12 +63,13 @@ function buildNav(features: FeatureAvailability, isGuest: boolean, t: TFunction)
                 { ...toolItem("create", "/", t), id: "home", title: t("nav.sidebar.home") },
                 ...(features.shortDramaEnabled ? [{ ...toolItem("projects", "/projects", t), title: t("nav.sidebar.projects"), isNew: true }] : []),
                 { ...toolItem("canvas", "/canvas", t), title: t("nav.sidebar.canvas") },
+                ...(features.ecommerceEnabled || isGuest ? [{ id: "ecommerce", title: t("nav.sidebar.ecommerce"), icon: ShoppingBag, to: "/ecommerce", isNew: true }] : []),
             ],
         },
         {
             heading: t("nav.sidebar.headingTools"),
             items: [
-                ...(features.ecommerceEnabled || isGuest ? [{ id: "ecommerce", title: t("nav.sidebar.ecommerce"), icon: ShoppingBag, to: "/ecommerce", isNew: true }] : []),
+                ...(!isGuest && features.teamsEnabled ? [{ id: "teams", title: "公司与团队", icon: Users, to: "/teams" }] : []),
                 ...(features.imageWorkbenchEnabled ? [{ id: "toolbox-image", title: t("nav.sidebar.toolboxImage"), icon: ImageIcon, to: "/toolbox/image" }] : []),
                 ...(features.videoWorkbenchEnabled || isGuest ? [{ id: "toolbox-video", title: t("nav.sidebar.toolboxVideo"), icon: Video, to: "/toolbox/video" }] : []),
                 { ...toolItem("skills", "/skills", t), title: t("nav.sidebar.skills") },
@@ -81,6 +84,8 @@ function buildNav(features: FeatureAvailability, isGuest: boolean, t: TFunction)
 function WorkspaceSwitcher({ collapsed, onNavigate, onExpand, onCollapse }: { collapsed: boolean; onNavigate: () => void; onExpand: () => void; onCollapse: () => void }) {
     const appearance = useAppearanceStore((state) => state.appearance);
     const { t } = useTranslation();
+    const user = useUserStore((state) => state.user);
+    const teamsEnabled = useUserStore((state) => state.features.teamsEnabled);
     // 未上传自定义 Logo 时用内置取景框字形（与欢迎页、登录框、加载页同一个 /logo.svg），放在墨色实底方块里；
     // 自定义 Logo 的配色不可预知，改用中性浅底方块承托。
     const mark = (
@@ -93,10 +98,14 @@ function WorkspaceSwitcher({ collapsed, onNavigate, onExpand, onCollapse }: { co
     );
     return (
         <div className={cn("app-workspace-sidebar-brand-row relative shrink-0", collapsed && "is-collapsed")}>
-            <Link to="/" onClick={onNavigate} className="app-workspace-sidebar-brand-button group" aria-label={t("shell.brandHome", { brand: appearance.brandName })}>
-                {mark}
-                {!collapsed ? <span className="app-workspace-brand-wordmark truncate">{appearance.brandName}</span> : null}
-            </Link>
+            {user && teamsEnabled ? (
+                <TeamSpaceSwitcher collapsed={collapsed} onNavigate={onNavigate} />
+            ) : (
+                <Link to="/" onClick={onNavigate} className="app-workspace-sidebar-brand-button group" aria-label={t("shell.brandHome", { brand: appearance.brandName })}>
+                    {mark}
+                    {!collapsed ? <span className="app-workspace-brand-wordmark truncate">{appearance.brandName}</span> : null}
+                </Link>
+            )}
             <button
                 type="button"
                 className="app-workspace-sidebar-collapse-toggle"
@@ -294,9 +303,29 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
     const user = useUserStore((state) => state.user);
     const { handleLogout } = useWorkspaceLogout();
     const { t, i18n } = useTranslation();
-    const groups = useMemo(() => buildNav(features, !user, t), [features, user, t, i18n.language]);
-
-    const activeId = workspaceNavActiveId(pathname, searchParams.get("section"));
+    const personalGroups = useMemo(() => buildNav(features, !user, t), [features, user, t, i18n.language]);
+    const teamId = features.teamsEnabled ? teamIdFromPath(pathname) : undefined;
+    const base = teamId ? `/teams/${encodeURIComponent(teamId)}` : "";
+    const groups = useMemo<WorkspaceNavGroup[]>(
+        () =>
+            teamId
+                ? [
+                      {
+                          items: [
+                              ...personalGroups
+                                  .flatMap((group) => group.items)
+                                  .filter((item) => item.id === "canvas" || item.id === "assets" || (features.creditsEnabled && item.id === "home"))
+                                  .map((item) => ({ ...item, to: `${base}${item.id === "home" ? "/create" : item.to}` })),
+                              { id: "team-members", title: "成员与邀请", icon: Users, to: `${base}/members` },
+                              ...(features.creditsEnabled ? [{ id: "team-wallet", title: "团队积分", icon: Wallet, to: `${base}/wallet` }] : []),
+                          ],
+                      },
+                  ]
+                : personalGroups,
+        [base, features.creditsEnabled, personalGroups, teamId],
+    );
+    const section = pathname.slice(base.length).split("/")[1];
+    const activeId = teamId && (section === "members" || section === "wallet") ? `team-${section}` : pathname === "/teams" ? "teams" : workspaceNavActiveId(pathname.slice(base.length) || "/canvas", searchParams.get("section"));
 
     const scrollRef = useRef<HTMLDivElement>(null);
     const sectionsRef = useRef<HTMLDivElement>(null);
@@ -347,15 +376,13 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
                                 <NavGroup key={index} group={group} activeId={activeId} onNavigate={onNavigate} onOpenSearch={onOpenSearch} onLogout={() => void handleLogout()} collapsed={collapsed} />
                             ))}
                         </nav>
-                        {activeId === "home" ? <WorkspaceSidebarExtensionSlot /> : null}
-                        {!collapsed && user && activeId !== "home" ? <WorkspaceSidebarHistory key={user.id} userId={user.id} onNavigate={onNavigate} /> : null}
+                        {!teamId && activeId === "home" ? <WorkspaceSidebarExtensionSlot /> : null}
+                        {!collapsed && user && !teamId && activeId !== "home" ? <WorkspaceSidebarHistory key={user.id} userId={user.id} onNavigate={onNavigate} /> : null}
                     </div>
                 </div>
             </LayoutGroup>
 
-            <div className="app-workspace-sidebar-footer shrink-0 px-3 py-3">
-                <WorkspaceSidebarCheckin collapsed={collapsed} />
-            </div>
+            <div className="app-workspace-sidebar-footer shrink-0 px-3 py-3">{!teamId ? <WorkspaceSidebarCheckin collapsed={collapsed} /> : null}</div>
         </div>
     );
 }

@@ -355,7 +355,7 @@ func newWalletActivitiesRepository(t *testing.T) *Repository {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.CreditAccount{}, &model.BillingOrder{}, &model.CreditLedgerEntry{}, &model.ApiCallLog{}); err != nil {
+	if err := db.AutoMigrate(&model.CreditAccount{}, &model.BillingOrder{}, &model.CreditLedgerEntry{}, &model.ApiCallLog{}, &model.PaymentOrder{}); err != nil {
 		t.Fatal(err)
 	}
 	return &Repository{db: db}
@@ -532,5 +532,90 @@ func TestWalletActivitiesPaginateOrdersWithIndependentLedgerAndUserScope(t *test
 	items, total, err := repo.WalletActivities("owner", "all", 2, 10)
 	if err != nil || total != 5 || len(items) != 0 {
 		t.Fatalf("empty page: items=%d total=%d err=%v", len(items), total, err)
+	}
+}
+
+func TestWalletActivitiesIncomeKeepsPersonalAccountScope(t *testing.T) {
+	repo := newWalletActivitiesRepository(t)
+	personalID := model.PersonalCreditAccountID("owner")
+	teamID := model.TeamMemberCreditAccountID("member")
+	entries := []model.CreditLedgerEntry{
+		{ID: "topup", UserID: "owner", Type: model.CreditLedgerPaymentTopup, AmountMicrocredits: 1000},
+		{ID: "referral", UserID: "owner", Type: model.CreditLedgerReferral, AmountMicrocredits: 100},
+		{ID: "transfer-in", UserID: "owner", Type: model.CreditLedgerTeamTransfer, AmountMicrocredits: 300},
+		{ID: "transfer-out", UserID: "owner", Type: model.CreditLedgerTeamTransfer, AmountMicrocredits: -200},
+		{ID: "team-income", UserID: "owner", AccountID: teamID, Type: model.CreditLedgerTeamTransfer, AmountMicrocredits: 200},
+	}
+	if err := repo.db.Create(&entries).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, order := range []model.BillingOrder{
+		{ID: "personal", UserID: "owner", BillingAccountID: personalID, IdempotencyKey: "personal", Status: model.BillingStatusSettled},
+		{ID: "team", UserID: "owner", BillingAccountID: teamID, IdempotencyKey: "team", Status: model.BillingStatusSettled},
+	} {
+		if err := repo.db.Create(&order).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for filter, expected := range map[string]map[string]bool{
+		"income": {"topup": true, "referral": true, "transfer-in": true},
+		"all":    {"topup": true, "referral": true, "transfer-in": true, "transfer-out": true, "personal": true},
+	} {
+		items, total, err := repo.WalletActivities("owner", filter, 20, 0)
+		if err != nil || int(total) != len(expected) || len(items) != len(expected) {
+			t.Fatalf("%s total=%d items=%d err=%v", filter, total, len(items), err)
+		}
+		for _, item := range items {
+			var id, accountID string
+			if item.Order != nil {
+				id, accountID = item.Order.ID, item.Order.BillingAccountID
+			} else {
+				id, accountID = item.Entry.ID, item.Entry.AccountID
+			}
+			if !expected[id] || accountID != personalID {
+				t.Fatalf("%s returned unexpected entry %s from account %s", filter, id, accountID)
+			}
+			delete(expected, id)
+		}
+	}
+}
+
+func TestWalletActivitiesPaymentSourcesUseOwnedOrders(t *testing.T) {
+	repo := newWalletActivitiesRepository(t)
+	for _, order := range []model.PaymentOrder{
+		{ID: "paid-owner", UserID: "owner", IdempotencyKey: "paid-owner", MerchantOrderNo: "paid-owner", ProviderID: "wechat-native", Status: model.PaymentOrderCredited},
+		{ID: "paid-other", UserID: "other", IdempotencyKey: "paid-other", MerchantOrderNo: "paid-other", ProviderID: "other-provider", Status: model.PaymentOrderCredited},
+	} {
+		if err := repo.db.Create(&order).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, entry := range []model.CreditLedgerEntry{
+		{ID: "owned", UserID: "owner", Type: model.CreditLedgerPaymentTopup, PaymentOrderID: "paid-owner", AmountMicrocredits: 1000},
+		{ID: "foreign-link", UserID: "owner", Type: model.CreditLedgerPaymentTopup, PaymentOrderID: "paid-other", AmountMicrocredits: 200},
+		{ID: "missing-order", UserID: "owner", Type: model.CreditLedgerPaymentTopup, PaymentOrderID: "deleted-order", AmountMicrocredits: 300},
+		{ID: "redeem", UserID: "owner", Type: model.CreditLedgerRedeem, AmountMicrocredits: 400},
+		{ID: "foreign-entry", UserID: "other", Type: model.CreditLedgerPaymentTopup, PaymentOrderID: "paid-other", AmountMicrocredits: 500},
+	} {
+		if err := repo.db.Create(&entry).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := map[string]string{"owned": "wechat-native", "foreign-link": "", "missing-order": "", "redeem": ""}
+	seen := make(map[string]bool)
+	for offset := range 4 {
+		items, total, err := repo.WalletActivities("owner", "income", 1, offset)
+		if err != nil || total != 4 || len(items) != 1 {
+			t.Fatalf("source page %d: total=%d items=%+v err=%v", offset, total, items, err)
+		}
+		item := items[0]
+		if item.Order != nil || item.Entry == nil {
+			t.Fatalf("income is not a standalone ledger entry: %+v", item)
+		}
+		provider, exists := want[item.Entry.ID]
+		if !exists || seen[item.Entry.ID] || item.PaymentProviderID != provider || item.Entry.UserID != "owner" {
+			t.Fatalf("unexpected payment source: %+v ledger=%+v", item, item.Entry)
+		}
+		seen[item.Entry.ID] = true
 	}
 }

@@ -111,25 +111,30 @@ func (r *Repository) CreditLedger(userID string, entryType string, limit int, of
 }
 
 type WalletActivity struct {
-	Order *model.BillingOrder
-	Entry *model.CreditLedgerEntry
-	Note  string
+	Order             *model.BillingOrder
+	Entry             *model.CreditLedgerEntry
+	Note              string
+	PaymentProviderID string
 }
 
 // WalletActivities 按订单分页，原始冻结、结算和差额退回流水只作为订单详情来源。
 // 无法关联当前用户订单的流水仍单独保留，不能因关联缺失吞掉资金记录。
 func (r *Repository) WalletActivities(userID string, entryType string, limit int, offset int) ([]WalletActivity, int64, error) {
+	accountID := model.PersonalCreditAccountID(userID)
 	orders := r.db.Model(&model.BillingOrder{}).
 		Select("id AS item_id, 'billing' AS item_kind, CASE WHEN status = 'settled' THEN COALESCE(settled_at, created_at) WHEN status = 'refunded' THEN COALESCE(refunded_at, created_at) ELSE created_at END AS event_at").
-		Where("user_id = ?", userID)
+		Where("billing_account_id = ?", accountID)
 	ledger := r.db.Model(&model.CreditLedgerEntry{}).
 		Select("id AS item_id, 'ledger' AS item_kind, created_at AS event_at").
-		Where("user_id = ? AND type <> ?", userID, model.CreditLedgerReserve).
-		Where("NOT EXISTS (SELECT 1 FROM billing_orders b WHERE b.id = credit_ledger_entries.billing_order_id AND b.user_id = credit_ledger_entries.user_id)")
+		Where("account_id = ? AND type <> ?", accountID, model.CreditLedgerReserve).
+		Where("NOT EXISTS (SELECT 1 FROM billing_orders b WHERE b.id = credit_ledger_entries.billing_order_id AND b.billing_account_id = credit_ledger_entries.account_id)")
 	switch entryType {
 	case "income":
 		orders = orders.Where("1 = 0")
-		ledger = ledger.Where("type IN ?", []model.CreditLedgerType{model.CreditLedgerRedeem, model.CreditLedgerAdminGrant, model.CreditLedgerAdminAdjust, model.CreditLedgerSignupBonus, model.CreditLedgerCheckinBonus})
+		ledger = ledger.Where("(type IN ? OR (type = ? AND amount_microcredits > 0))", []model.CreditLedgerType{
+			model.CreditLedgerRedeem, model.CreditLedgerPaymentTopup, model.CreditLedgerAdminGrant,
+			model.CreditLedgerAdminAdjust, model.CreditLedgerSignupBonus, model.CreditLedgerCheckinBonus, model.CreditLedgerReferral,
+		}, model.CreditLedgerTeamTransfer)
 	case "consume":
 		orders = orders.Where("status = ?", model.BillingStatusSettled)
 		ledger = ledger.Where("type = ?", model.CreditLedgerConsume)
@@ -168,7 +173,7 @@ func (r *Repository) WalletActivities(userID string, entryType string, limit int
 	noteByOrderID := make(map[string]string, len(orderIDs))
 	if len(orderIDs) > 0 {
 		var selectedOrders []model.BillingOrder
-		if err := r.db.Where("user_id = ? AND id IN ?", userID, orderIDs).Find(&selectedOrders).Error; err != nil {
+		if err := r.db.Where("billing_account_id = ? AND id IN ?", accountID, orderIDs).Find(&selectedOrders).Error; err != nil {
 			return nil, 0, err
 		}
 		for index := range selectedOrders {
@@ -176,7 +181,7 @@ func (r *Repository) WalletActivities(userID string, entryType string, limit int
 		}
 		var notes []model.CreditLedgerEntry
 		if err := r.db.Select("billing_order_id", "type", "note").
-			Where("user_id = ? AND billing_order_id IN ? AND note <> ''", userID, orderIDs).
+			Where("account_id = ? AND billing_order_id IN ? AND note <> ''", accountID, orderIDs).
 			Order("created_at DESC, id DESC").Find(&notes).Error; err != nil {
 			return nil, 0, err
 		}
@@ -197,13 +202,22 @@ func (r *Repository) WalletActivities(userID string, entryType string, limit int
 		}
 	}
 	entryByID := make(map[string]*model.CreditLedgerEntry, len(entryIDs))
+	providerByEntryID := make(map[string]string, len(entryIDs))
 	if len(entryIDs) > 0 {
-		var selectedEntries []model.CreditLedgerEntry
-		if err := r.db.Where("user_id = ? AND id IN ?", userID, entryIDs).Find(&selectedEntries).Error; err != nil {
+		var selectedEntries []struct {
+			model.CreditLedgerEntry
+			PaymentProviderID string
+		}
+		if err := r.db.Model(&model.CreditLedgerEntry{}).
+			Select("credit_ledger_entries.*, COALESCE(payment_orders.provider_id, '') AS payment_provider_id").
+			Joins("LEFT JOIN payment_orders ON payment_orders.id = credit_ledger_entries.payment_order_id AND payment_orders.user_id = credit_ledger_entries.user_id").
+			Where("credit_ledger_entries.account_id = ? AND credit_ledger_entries.id IN ?", accountID, entryIDs).
+			Find(&selectedEntries).Error; err != nil {
 			return nil, 0, err
 		}
 		for index := range selectedEntries {
-			entryByID[selectedEntries[index].ID] = &selectedEntries[index]
+			entryByID[selectedEntries[index].ID] = &selectedEntries[index].CreditLedgerEntry
+			providerByEntryID[selectedEntries[index].ID] = selectedEntries[index].PaymentProviderID
 		}
 	}
 	for _, key := range keys {
@@ -212,7 +226,7 @@ func (r *Repository) WalletActivities(userID string, entryType string, limit int
 				items = append(items, WalletActivity{Order: order, Note: noteByOrderID[key.ItemID]})
 			}
 		} else if entry := entryByID[key.ItemID]; entry != nil {
-			items = append(items, WalletActivity{Entry: entry, Note: entry.Note})
+			items = append(items, WalletActivity{Entry: entry, Note: entry.Note, PaymentProviderID: providerByEntryID[key.ItemID]})
 		}
 	}
 	return items, total, nil

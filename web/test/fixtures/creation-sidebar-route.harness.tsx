@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { Window } from "happy-dom";
 import type { CreationConversation } from "@/pages/create/creation-types";
 import type { CreationSidebarHistorySource } from "@/hooks/use-creation-sidebar-history";
+import type { HistoryDetail, HistoryMutation } from "@/services/api/creation-history";
 
 const dom = new Window({ url: "http://localhost/" });
 for (const [key, value] of Object.entries({
@@ -31,8 +32,43 @@ const save = mock(async (_conversations: CreationConversation[]) => {
     if (saveGate) await saveGate;
     if (saveFailure) throw saveFailure;
 });
-const { removeCreationConversationSnapshot, updateCreationConversationSnapshot } = await import("@/services/creation-conversation-store");
-mock.module("@/services/creation-conversation-store", () => ({ loadCreationConversations: () => load(), saveCreationConversations: save, removeCreationConversationSnapshot, updateCreationConversationSnapshot }));
+let syncCache: string | null = null;
+const remoteRows = new Map<string, HistoryDetail>();
+const { removeCreationConversationSnapshot, updateCreationConversationSnapshot, persistableCreationConversations } = await import("@/services/creation-conversation-store");
+mock.module("@/services/creation-conversation-store", () => ({ loadCreationConversations: () => load(), saveCreationConversations: save, removeCreationConversationSnapshot, updateCreationConversationSnapshot, persistableCreationConversations }));
+mock.module("@/lib/localforage-storage", () => ({
+    localForageStorageForScope: () => ({
+        getItem: async () => syncCache || JSON.stringify({ version: 1, conversations: await load(), bases: {}, deleted: [], removedMessages: {}, conflicts: [] }),
+        setItem: async (_key: string, value: string) => {
+            await save(JSON.parse(value).conversations);
+            syncCache = value;
+        },
+    }),
+}));
+mock.module("@/services/creation-history-media", () => ({
+    creationHistoryMedia: () => async (message: unknown) => message,
+    restoreHistoryMedia: (message: unknown) => message,
+}));
+mock.module("@/services/api/creation-history", () => ({
+    creationHistoryAPI: () => ({
+        list: async () => ({ items: [...remoteRows.values()], next: "" }),
+        get: async (id: string) => structuredClone(remoteRows.get(id)),
+        sync: async (id: string, mutation: HistoryMutation) => {
+            const existing = (await load())?.find((item) => item.id === id);
+            const row = structuredClone(remoteRows.get(id) || { id, title: existing?.title || id, updatedAt: existing?.updatedAt || "2026-11-10T00:00:00Z", revision: 0, metadataRevision: 0, deleted: false, messages: [], conflicts: [] });
+            if (mutation.metadata) {
+                row.title = mutation.metadata.title;
+                row.canvasId = mutation.metadata.canvasId;
+                row.metadataRevision++;
+            }
+            if (mutation.delete) row.deleted = true;
+            for (const message of mutation.messages || []) row.messages = [...row.messages.filter((item) => item.id !== message.id), { ...message, revision: message.revision + 1 }];
+            row.revision++;
+            remoteRows.set(id, row);
+            return structuredClone(row);
+        },
+    }),
+}));
 const { act, useState } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { App, ConfigProvider } = await import("antd");
@@ -136,6 +172,8 @@ beforeEach(() => {
     save.mockClear();
     saveFailure = null;
     saveGate = null;
+    syncCache = null;
+    remoteRows.clear();
     load = async () => [text, video];
     host = document.createElement("div");
     document.body.append(host);
@@ -262,13 +300,14 @@ test("跨页重命名与置顶串行保存最新快照，保留消息与更新�
     await act(async () => {
         await Promise.all([history.rename("video", "海边分镜"), history.togglePin("video")]);
     });
-    expect(save).toHaveBeenCalledTimes(2);
+    expect(save.mock.calls.length).toBeGreaterThanOrEqual(2);
     const saved = readCreationConversationSnapshot<CreationConversation>("user-a")!.find((conversation) => conversation.id === "video")!;
     expect(saved.title).toBe("海边分镜");
     expect(saved.pinnedAt).toBeDefined();
     expect(saved.messages).toEqual(video.messages);
     expect(saved.updatedAt).toBe(video.updatedAt);
-    expect(save.mock.calls[1][0].find((conversation) => conversation.id === "video")).toEqual(saved);
+    expect(save.mock.calls.at(-1)![0].find((conversation) => conversation.id === "video")).toEqual(saved);
+    expect(remoteRows.get("video")?.title).toBe("海边分镜");
 });
 
 test("保存失败不发布成功快照，后续重试可以恢复", async () => {

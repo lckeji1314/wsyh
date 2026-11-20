@@ -8,6 +8,28 @@ const copy = <T>(value: T): T => structuredClone(value);
 const message = (id: string, content = id): CreationMessage => ({ id, content, role: "assistant", status: "done", createdAt: "2026-10-24T01:00:00Z" });
 const conversation = (id: string, messages = [message("m1")]): CreationConversation => ({ id, title: id, updatedAt: "2026-10-24T01:00:00Z", messages });
 
+test("云端历史合并保留本机置顶，取消置顶不会被远端旧内容恢复", async () => {
+    const remote = server();
+    const pinnedAt = "2026-11-20T00:00:00Z";
+    const first = device(remote, [{ ...conversation("pinned"), pinnedAt }]);
+    await first.load();
+    await first.sync.sync();
+    expect(first.value()[0].pinnedAt).toBe(pinnedAt);
+    const second = device(remote);
+    await second.load();
+    await second.sync.sync();
+    await second.save(second.value().map((item) => ({ ...item, title: "另一设备改名" })));
+    await second.sync.sync();
+    await first.sync.sync();
+    expect(first.value()[0]).toMatchObject({ title: "另一设备改名", pinnedAt });
+    await first.save(first.value().map((item) => ({ ...item, pinnedAt: undefined })));
+    await first.sync.sync();
+    expect(first.value()[0].pinnedAt).toBeUndefined();
+    const restored = device(remote, [], { initial: first.disk() });
+    await restored.load();
+    expect(restored.value()[0].pinnedAt).toBeUndefined();
+});
+
 // Protocol fixture for client queue races. Actual HTTP/database behavior is tested in Go.
 function server() {
     const rows = new Map<string, HistoryDetail>();
@@ -548,6 +570,27 @@ describe("创作历史离线队列与修订合并", () => {
         await b.load();
         await b.sync.sync();
         expect(b.value()).toHaveLength(0);
+    });
+
+    test("视频提示词优化设置跨设备保留，额外密钥字段仍被过滤", async () => {
+        const remote = server();
+        const settings = { ratio: "16:9", seconds: "6", quality: "auto", videoQuality: "720", count: "1", videoPromptOptimization: "false", apiKey: "must-not-persist" };
+        const original: CreationMessage = { ...message("video-settings"), mode: "video", settings };
+        const first = device(remote, [conversation("video-history", [original])]);
+        await first.load();
+        await first.sync.sync();
+        expect(JSON.stringify(remote.rows.get("video-history"))).not.toContain("apiKey");
+        expect(JSON.stringify(remote.rows.get("video-history"))).not.toContain("must-not-persist");
+
+        const second = device(remote);
+        await second.load();
+        await second.sync.sync();
+        expect(second.value()[0].messages[0].settings).toMatchObject({ videoPromptOptimization: "false", videoQuality: "720" });
+        await second.save(second.value().map((item) => ({ ...item, messages: item.messages.map((entry) => ({ ...entry, settings: { ...entry.settings!, videoPromptOptimization: "true" } })) })));
+        await second.sync.sync();
+        await first.sync.sync();
+        expect(first.value()[0].messages[0].settings?.videoPromptOptimization).toBe("true");
+        expect(first.status().phase).toBe("synced");
     });
 
     test("云端 payload 不包含临时地址、嵌套配置或渠道密钥", () => {

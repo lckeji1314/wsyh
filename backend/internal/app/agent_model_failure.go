@@ -52,6 +52,13 @@ func agentModelErrorReason(err error) agentModelFailureReason {
 	if errors.As(err, &appErr) && appErr.Reason == ReasonUpstreamDNSFailed {
 		return agentModelFailureDNS
 	}
+	var textResponseErr providerTextResponseError
+	if errors.As(err, &textResponseErr) {
+		switch textResponseErr.code {
+		case "text_empty_output", "text_reasoning_only":
+			return agentModelFailureEmpty
+		}
+	}
 	var dns *net.DNSError
 	if errors.As(err, &dns) {
 		return agentModelFailureDNS

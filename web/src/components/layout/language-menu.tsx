@@ -13,7 +13,7 @@ import "./language-menu.css";
  * 界面语言入口。顶栏用图标，登录页显示当前语言。
  * 选项显示各语言自称 + 英文名，切换后整页刷新（见 switchLocale）。
  */
-export function LanguageMenu({ variant = "topbar", className }: { variant?: "topbar" | "auth"; className?: string }) {
+export function LanguageMenu({ variant = "topbar" }: { variant?: "topbar" | "auth" }) {
     const { t } = useTranslation();
     const locale = useLocaleStore((state) => state.locale);
     const current = SUPPORTED_LOCALES.find((item) => item.code === locale) ?? SUPPORTED_LOCALES[0];
@@ -39,12 +39,7 @@ export function LanguageMenu({ variant = "topbar", className }: { variant?: "top
                 onClick: ({ key }) => switchLocale(key as AppLocale),
             }}
         >
-            <button
-                type="button"
-                className={cn(variant === "topbar" ? "app-workspace-topbar-icon-button" : "auth-scene-return language-menu-auth-trigger", "language-menu-trigger", className)}
-                aria-label={t("language.selectLabel")}
-                title={t("language.selectLabel")}
-            >
+            <button type="button" className={cn(variant === "topbar" ? "app-workspace-topbar-icon-button" : "auth-scene-return language-menu-auth-trigger", "language-menu-trigger")} aria-label={t("language.selectLabel")} title={t("language.selectLabel")}>
                 <Languages aria-hidden />
                 {variant === "auth" ? (
                     <>

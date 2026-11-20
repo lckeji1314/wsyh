@@ -99,6 +99,12 @@ func (c *taskBillingCoordinator) BillingFailureRequiresReview(orderID string, er
 	if orderErr != nil || order == nil || (order.Status == model.BillingStatusUncertain && !terminalFailure) {
 		return true
 	}
+	if order.BillingMode == "image_usage" {
+		var upstream providerHTTPError
+		if errors.As(err, &upstream) {
+			return true
+		}
+	}
 	hasSuccessfulCall, logErr := c.repo.BillingOrderHasSuccessfulBillableCall(orderID)
 	return logErr != nil || hasSuccessfulCall
 }

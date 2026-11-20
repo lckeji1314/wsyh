@@ -46,6 +46,7 @@ const maxAdminChannelModelBatchDeleteCount = 100
 // ChannelModelPriceTierRequest 是系统渠道内某个规格的上游 SKU 与结算价格。
 // Resolution="*"、VideoSeconds=0 分别表示任意分辨率和任意时长。
 type ChannelModelPriceTierRequest struct {
+	ImagePricing                        *model.ImagePricing     `json:"imagePricing,omitempty"`
 	PromptOptimizationPriceMicrocredits int64                   `json:"promptOptimizationPriceMicrocredits"`
 	CostPricing                         model.CreditCostPricing `json:"costPricing"`
 	// Selector 是 SKU 的规范匹配条件。支持 operation、quality、size、vquality、videoSeconds、imageCount、videoGenerateAudio；

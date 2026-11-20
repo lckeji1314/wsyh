@@ -471,7 +471,7 @@ func (p *streamingAgentParser) result() (map[string]interface{}, error) {
 		}
 		var parsed interface{}
 		if err := json.Unmarshal([]byte(arguments), &parsed); err != nil {
-			return nil, fmt.Errorf("Agent 工具参数不是完整 JSON：%w", err)
+			return nil, agentModelFailure(agentModelFailureArguments, fmt.Errorf("Agent 工具参数不是完整 JSON：%w", err))
 		}
 		mapped := map[string]interface{}{"id": call.id, "type": "function", "function": map[string]interface{}{"name": call.name, "arguments": arguments}}
 		if call.itemID != "" {

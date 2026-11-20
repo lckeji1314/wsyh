@@ -50,6 +50,7 @@ const { AgentChatComposer, AgentQuestionBar, AgentSceneCapsules } = await import
 const { CanvasAgentSkillLibraryModal } = await import("@/components/canvas/canvas-agent-skill-library-modal");
 const { useAgentPanelDock } = await import("@/components/canvas/use-agent-panel-dock");
 const { useGlobalAgentStore } = await import("@/stores/use-global-agent-store");
+const { useUserStore } = await import("@/stores/use-user-store");
 const { restoreAgentPanelDock } = await import("@/lib/canvas/agent-panel-dock");
 const { defaultConfig } = await import("@/stores/use-config-store");
 const { canvasThemes } = await import("@/lib/canvas-theme");
@@ -94,6 +95,7 @@ let sent: string[];
 let chosenPresets: string[];
 
 beforeEach(() => {
+    useUserStore.setState({ hydrated: true, user: { id: "sidebar-user", username: "sidebar-user", role: "user", status: "active" } as NonNullable<ReturnType<typeof useUserStore.getState>["user"]> });
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
     useGlobalAgentStore.setState({ open: true, canvas, dock: { ...initialDock } });
     host = document.createElement("div");

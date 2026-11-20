@@ -88,6 +88,10 @@ export function replaceCreationAttachmentReference(prompt: string, attachments: 
     };
 }
 
+export function displayCreationPrompt(prompt: string, references: CreationReference[]) {
+    return references.reduce((value, reference) => value.split(canvasResourceMentionToken(reference)).join(`@${reference.label}`), prompt);
+}
+
 export function expandCreationPrompt(prompt: string, references: CreationReference[], attachments: CreationAttachment[] = []) {
     const visiblePrompt = displayCanvasResourceMentions(prompt, references).trim();
     if (!references.length) return visiblePrompt;

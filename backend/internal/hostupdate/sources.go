@@ -129,7 +129,7 @@ func (m *Manager) githubGet(ctx context.Context, original string, sources Source
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return nil, err
+		return nil, errors.New("GitHub 更新请求失败，请检查网络和来源配置")
 	}
 	if response.StatusCode != http.StatusOK {
 		response.Body.Close()

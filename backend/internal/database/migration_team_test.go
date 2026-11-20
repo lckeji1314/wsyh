@@ -81,12 +81,17 @@ func TestTeamMigrationKeepsExistingSpaceAsRoot(t *testing.T) {
 	if err := db.Exec(`INSERT INTO teams (id,name,owner_user_id,status) VALUES ('existing','原工作室','owner','active')`).Error; err != nil {
 		t.Fatal(err)
 	}
+	found := false
 	for _, step := range schemaMigrations {
-		if step.version == 129 {
+		if step.version == 107 && step.name == "company_workgroups" {
+			found = true
 			if err := db.Transaction(step.apply); err != nil {
 				t.Fatal(err)
 			}
 		}
+	}
+	if !found {
+		t.Fatal("company workgroups migration absent")
 	}
 	var roots int64
 	if err := db.Model(&model.Team{}).Where("id = ? AND owner_user_id = ? AND name = ? AND parent_id = ''", "existing", "owner", "原工作室").Count(&roots).Error; err != nil || roots != 1 {

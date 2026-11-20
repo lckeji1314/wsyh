@@ -109,7 +109,7 @@ export function InspirationEditorModal({
             title={item ? "编辑灵感" : "新建灵感"}
             width={720}
             closable={!saving}
-            maskClosable={!saving}
+            mask={{ closable: !saving }}
             keyboard={!saving}
             onCancel={() => {
                 form.resetFields();

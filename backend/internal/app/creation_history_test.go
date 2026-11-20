@@ -221,6 +221,28 @@ func TestCreationHistoryMediaTaskOwnershipAndNoCascade(t *testing.T) {
 	}
 }
 
+func TestCreationHistoryPreservesVideoPromptOptimization(t *testing.T) {
+	s, _ := historyTestService(t)
+	for _, enabled := range []string{"false", "true"} {
+		message := historyMessage("video-settings-"+enabled, "video settings", 0)
+		message.Data["mode"] = "video"
+		message.Data["settings"] = map[string]any{"videoPromptOptimization": enabled, "videoQuality": "720"}
+		syncHistory(t, s, "video-history-"+enabled, CreationHistoryMutation{Messages: []CreationHistoryMessage{message}})
+		reloaded, err := s.GetCreationHistory("u1", "video-history-"+enabled)
+		if err != nil || len(reloaded.Messages) != 1 {
+			t.Fatalf("history reload failed: %v", err)
+		}
+		settings, ok := reloaded.Messages[0].Data["settings"].(map[string]any)
+		if !ok || settings["videoPromptOptimization"] != enabled {
+			t.Fatalf("video prompt optimization was lost: %#v", settings)
+		}
+		message.Data["settings"].(map[string]any)["apiKey"] = "must-not-persist"
+		if _, err := s.SyncCreationHistory("u1", "credential-settings-"+enabled, CreationHistoryMutation{Messages: []CreationHistoryMessage{message}}); err == nil {
+			t.Fatal("credential setting accepted")
+		}
+	}
+}
+
 func TestCreationHistoryRejectsTransientAndCredentialPayloads(t *testing.T) {
 	s, _ := historyTestService(t)
 	for _, bad := range []map[string]any{{"resultUrls": []any{"blob:local"}}, {"config": map[string]any{"apiKey": "test-only"}}, {"attachments": []any{map[string]any{"storageKey": "image:local", "url": "data:image/png;base64,AA=="}}}, {"references": []any{map[string]any{"storageKey": "resource:r1", "skill": map[string]any{"config": "x"}}}}} {

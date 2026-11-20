@@ -682,63 +682,6 @@
     max-width: 100%;
     margin-left: auto;
 }
-.creation-chat-control.creation-mention-trigger {
-    --button-tonal-bg: transparent;
-    height: var(--button-height);
-    flex: 0 0 auto;
-    justify-content: center;
-    gap: var(--button-gap);
-    padding-inline: var(--space-2);
-    font-size: var(--button-font-size-sm);
-    white-space: nowrap;
-}
-.creation-chat-control.creation-mention-trigger.is-icon {
-    width: var(--button-height);
-    padding-inline: 0;
-}
-.creation-composer-actions .creation-mention-trigger > svg {
-    width: var(--button-icon-size);
-    height: var(--button-icon-size);
-    stroke-width: var(--button-icon-stroke);
-    flex: none;
-    color: currentColor;
-}
-.creation-mention-trigger:focus-visible,
-.creation-mention-status :is(a, button):focus-visible {
-    outline: var(--stroke-2) solid var(--control-focus-ring);
-    outline-offset: var(--space-half);
-}
-.creation-mention-status {
-    display: grid;
-    width: min(240px, calc(100vw - var(--space-16)));
-    gap: var(--space-2);
-    color: var(--user-ink);
-    font-size: var(--fs-body);
-    line-height: 1.6;
-}
-.creation-mention-status p {
-    margin: 0;
-}
-.creation-mention-status small {
-    color: var(--user-ink-muted);
-    font-size: var(--fs-caption);
-}
-.creation-mention-status :is(a, button) {
-    display: inline-flex;
-    min-height: var(--button-height);
-    align-items: center;
-    justify-self: start;
-    border: 0;
-    border-radius: var(--button-radius);
-    padding-inline: var(--space-3);
-    background: var(--button-tonal-bg);
-    color: var(--button-ghost-fg);
-    cursor: pointer;
-}
-.creation-mention-status :is(a, button):hover {
-    background: var(--button-tonal-hover-bg);
-    color: var(--button-ghost-hover-fg);
-}
 .creation-submit {
     flex: 0 0 auto;
     display: inline-flex;

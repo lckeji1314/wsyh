@@ -1,11 +1,37 @@
 import { currentLocale, translate } from "@/i18n";
 import { displayCanvasResourceMentions } from "@/lib/canvas/canvas-resource-references";
 import { getActiveUserScope } from "@/lib/user-scope";
+import { localForageStorageForScope } from "@/lib/localforage-storage";
 import type { CreationConversation, CreationMode } from "@/pages/create/creation-types";
 import { readCreationConversationNavigation, readCreationConversationSnapshot, writeCreationConversationSnapshot } from "./creation-conversation-snapshot";
-import { saveCreationConversations } from "./creation-conversation-store";
+import { loadCreationConversations } from "./creation-conversation-store";
+import { creationHistoryAPI } from "./api/creation-history";
+import { CreationHistorySync, CREATION_HISTORY_SYNC_KEY, type HistorySyncStatus } from "./creation-history-sync";
+import { creationHistoryMedia, restoreHistoryMedia } from "./creation-history-media";
 
 const pendingWrites = new Map<string, Promise<void>>();
+const cacheWrites = new Map<string, Promise<void>>();
+
+export async function readCreationHistoryCache(scope: string) {
+    await cacheWrites.get(scope)?.catch(() => undefined);
+    return await localForageStorageForScope(scope).getItem(CREATION_HISTORY_SYNC_KEY);
+}
+
+export function writeCreationHistoryCache(scope: string, value: string) {
+    const operation = (cacheWrites.get(scope) || Promise.resolve())
+        .catch(() => undefined)
+        .then(async () => {
+            if (getActiveUserScope() !== scope) throw new DOMException("账号已切换", "AbortError");
+            await localForageStorageForScope(scope).setItem(CREATION_HISTORY_SYNC_KEY, value);
+        });
+    cacheWrites.set(scope, operation);
+    void operation
+        .finally(() => {
+            if (cacheWrites.get(scope) === operation) cacheWrites.delete(scope);
+        })
+        .catch(() => undefined);
+    return operation;
+}
 
 export function persistCreationHistoryChange(scope: string, update: (conversations: CreationConversation[]) => CreationConversation[]) {
     // 所有跨页操作顺序读取最新快照，避免两次整表保存互相覆盖。
@@ -15,11 +41,45 @@ export function persistCreationHistoryChange(scope: string, update: (conversatio
             if (getActiveUserScope() !== scope || readCreationConversationNavigation(scope)) throw new Error("对话状态已变化，请重新操作");
             const current = readCreationConversationSnapshot<CreationConversation>(scope);
             if (!current) throw new Error("创作对话尚未加载");
-            const next = update(current);
-            await saveCreationConversations(next);
-            if (getActiveUserScope() !== scope) return;
-            if (readCreationConversationSnapshot(scope) !== current) throw new Error("对话状态已变化，请重新操作");
-            writeCreationConversationSnapshot(scope, next);
+            const controller = new AbortController();
+            const active = () => getActiveUserScope() === scope;
+            let status: HistorySyncStatus = { phase: "local" };
+            const display = (items: CreationConversation[]) => {
+                if (active())
+                    writeCreationConversationSnapshot(
+                        scope,
+                        items.map((item) => ({ ...item, messages: item.messages.map(restoreHistoryMedia) })),
+                    );
+            };
+            const session = new CreationHistorySync({
+                read: () => readCreationHistoryCache(scope),
+                readLegacy: () => loadCreationConversations<CreationConversation>(scope),
+                write: (value) => writeCreationHistoryCache(scope, value),
+                api: creationHistoryAPI(scope, controller.signal),
+                prepare: creationHistoryMedia(scope, controller.signal, active),
+                cloud: true,
+                active,
+                onChange: display,
+                onStatus: (next) => {
+                    status = next;
+                },
+            });
+            try {
+                const loaded = await session.load();
+                if (!active() || readCreationConversationNavigation(scope) || readCreationConversationSnapshot(scope) !== current) throw new Error("对话状态已变化，请重新操作");
+                const next = update(loaded);
+                const removed = loaded.filter((item) => !next.some((candidate) => candidate.id === item.id));
+                for (const item of removed) await session.remove(item.id, next);
+                if (!removed.length) await session.save(next);
+                display(next);
+                // A newly mounted page waits for this write and takes over cloud synchronization.
+                if (!readCreationConversationNavigation(scope)) await session.sync();
+                const finished: HistorySyncStatus = status;
+                if (finished.phase === "error" || finished.phase === "conflict") throw new Error(finished.message || "创作历史尚未同步，请回到创作页查看同步状态");
+            } finally {
+                controller.abort();
+                session.dispose();
+            }
         });
     pendingWrites.set(scope, operation);
     void operation
@@ -36,6 +96,7 @@ export async function waitForCreationHistoryWrites(scope: string) {
         await pending.catch(() => undefined);
         pending = pendingWrites.get(scope);
     }
+    await cacheWrites.get(scope)?.catch(() => undefined);
 }
 
 function formatConversationTime(value: string) {
