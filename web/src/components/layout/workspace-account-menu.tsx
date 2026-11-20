@@ -9,6 +9,7 @@ import { AppChangelogButton } from "@/components/layout/app-changelog-modal";
 import { WorkspaceAccountCard } from "./workspace-account-card";
 import { UserAvatar } from "./user-avatar";
 import { UserGroupAvatarRing } from "./user-group-badge";
+import { openWorkspaceWallet } from "@/lib/workspace-wallet";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
 
@@ -35,7 +36,13 @@ export function WorkspaceAccountMenu() {
                 onOpenChange={setMenuOpen}
                 content={
                     <div className="workspace-topbar-account-menu">
-                        <WorkspaceAccountCard onNavigate={() => setMenuOpen(false)} />
+                        <WorkspaceAccountCard
+                            onNavigate={() => setMenuOpen(false)}
+                            onWallet={() => {
+                                setMenuOpen(false);
+                                openWorkspaceWallet();
+                            }}
+                        />
 
                         <div className="workspace-topbar-account-section">
                             <AppChangelogButton

@@ -31,7 +31,7 @@ func TestSwitchTaskLogicalRouteUpdatesCostWithoutChangingUnifiedSales(t *testing
 	}
 	repo := New(db)
 	cost := model.BillingCostSnapshot{CostPricing: model.CreditCostPricing{Configured: true, UnitPriceMicrocredits: 123_456}, CostBillingMode: "per_second", CostQuantity: 15}
-	if err := repo.SwitchTaskLogicalRoute(task.ID, "old-route", "new-route", "{}", order.ID, "new-channel", "new-model", nil, cost); err != nil {
+	if err := repo.SwitchTaskLogicalRoute(task.ID, "old-route", "new-route", "{}", order.ID, "new-channel", "new-model", nil, cost, ""); err != nil {
 		t.Fatal(err)
 	}
 	var saved model.BillingOrder
@@ -42,7 +42,7 @@ func TestSwitchTaskLogicalRouteUpdatesCostWithoutChangingUnifiedSales(t *testing
 		t.Fatalf("wrong route snapshot: %#v", saved)
 	}
 	// A route without configured costs must clear the previous route's snapshot.
-	if err := repo.SwitchTaskLogicalRoute(task.ID, "new-route", "unknown-cost-route", "{}", order.ID, "third-channel", "third-model", nil, model.BillingCostSnapshot{}); err != nil {
+	if err := repo.SwitchTaskLogicalRoute(task.ID, "new-route", "unknown-cost-route", "{}", order.ID, "third-channel", "third-model", nil, model.BillingCostSnapshot{}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.First(&saved, "id = ?", order.ID).Error; err != nil {
@@ -207,7 +207,7 @@ func TestSwitchTaskLogicalRouteCarriesReferenceVideoSnapshot(t *testing.T) {
 	replacement := order
 	replacement.UnitPriceMicrocredits, replacement.Quantity, replacement.AmountMicrocredits = 2_000_000, 13, 26_000_000
 	replacement.ReferenceVideoBilled, replacement.VideoFormulaTokens = true, 432_000
-	if err := repo.SwitchTaskLogicalRoute(task.ID, "off-route", "on-route", "{}", order.ID, "channel", "model", &replacement, model.BillingCostSnapshot{}); err != nil {
+	if err := repo.SwitchTaskLogicalRoute(task.ID, "off-route", "on-route", "{}", order.ID, "channel", "model", &replacement, model.BillingCostSnapshot{}, ""); err != nil {
 		t.Fatal(err)
 	}
 	var saved model.BillingOrder
@@ -268,8 +268,16 @@ func TestSwitchTaskLogicalRouteCarriesImagePricingSnapshots(t *testing.T) {
 	replacement.ImageInputImages, replacement.ImageMaxOutputImages, replacement.Quantity = 2, 3, 3
 	replacement.AmountMicrocredits = 480_000
 	cost := model.BillingCostSnapshot{CostPricing: model.CreditCostPricing{Configured: true, ImagePricing: &model.ImagePricing{InputPriceMicrocredits: 10_000, OutputTiers: []model.ImagePriceTier{{MaxPixels: 0, UnitPriceMicrocredits: 50_000}}}}, CostBillingMode: "image_usage", CostQuantity: 3}
-	if err := repo.SwitchTaskLogicalRoute(task.ID, task.RouteID, "new-image-route", "{}", order.ID, "new-image-channel", "new-image-model", &replacement, cost); err != nil {
+	const binding = `{"pluginId":"image-plugin","packageSHA256":"image-package-digest","providerId":"image-provider","channelId":"new-image-channel","channelModelId":"new-image-model","upstreamModel":"image-model","capability":"image"}`
+	if err := repo.SwitchTaskLogicalRoute(task.ID, task.RouteID, "new-image-route", "{}", order.ID, "new-image-channel", "new-image-model", &replacement, cost, binding); err != nil {
 		t.Fatal(err)
+	}
+	var savedTask model.Task
+	if err := db.First(&savedTask, "id = ?", task.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if savedTask.RouteID != "new-image-route" || savedTask.ProtocolBindingJSON != binding {
+		t.Fatalf("image route switch did not persist its protocol binding: %+v", savedTask)
 	}
 	var saved model.BillingOrder
 	if err := db.First(&saved, "id = ?", order.ID).Error; err != nil {
@@ -305,8 +313,16 @@ func TestSwitchTaskLogicalRouteKeepsTeamCreditsInTeamAccount(t *testing.T) {
 	}
 	replacement := order
 	replacement.AmountMicrocredits = 200
-	if err := repo.SwitchTaskLogicalRoute(task.ID, task.RouteID, "new-team-route", "{}", order.ID, "new-channel", "new-model", &replacement, model.BillingCostSnapshot{}); err != nil {
+	const binding = `{"pluginId":"text-plugin","packageSHA256":"text-package-digest","providerId":"text-provider","channelId":"new-channel","channelModelId":"new-model","upstreamModel":"text-model","capability":"text"}`
+	if err := repo.SwitchTaskLogicalRoute(task.ID, task.RouteID, "new-team-route", "{}", order.ID, "new-channel", "new-model", &replacement, model.BillingCostSnapshot{}, binding); err != nil {
 		t.Fatal(err)
+	}
+	var savedTask model.Task
+	if err := db.First(&savedTask, "id = ?", task.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if savedTask.RouteID != "new-team-route" || savedTask.ProtocolBindingJSON != binding {
+		t.Fatalf("team route switch did not persist its protocol binding: %+v", savedTask)
 	}
 	requireTeamBalance(t, repo, accountID, 800, 200)
 	after, err := repo.CreditAccount("member")

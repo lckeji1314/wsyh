@@ -1,5 +1,6 @@
-import { Alert, App, Button, Dropdown, Input } from "antd";
-import { ArrowUpRight, ChevronDown, Download, Eye, EyeOff, Film, Heart, Image as ImageIcon, Import, MessageSquareText, MoreHorizontal, Pencil, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
+import { Alert, App, Button, Dropdown } from "antd";
+import { ArrowUpRight, ChevronDown, Download, Eye, EyeOff, Film, Heart, Image as ImageIcon, Import, MessageSquareText, MoreHorizontal, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { ListSearchInput } from "@/components/ui/base/list-search-input";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { PaginationBar } from "@/components/layout/workspace-page";
@@ -385,7 +386,7 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
                     </Dropdown>
                 </div>
                 <div className="inspiration-hall-secondary">
-                    <Input size="small" allowClear prefix={<Search className="size-3.5" />} placeholder="搜索灵感" aria-label="搜索灵感" value={search} onChange={(event) => setSearch(event.target.value)} className="inspiration-hall-search" />
+                    <ListSearchInput size="small" placeholder="搜索灵感" aria-label="搜索灵感" value={search} onValueChange={setSearch} className="inspiration-hall-search" />
                     <ToolButton
                         size="sm"
                         variant="ghost"

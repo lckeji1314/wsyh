@@ -5,7 +5,15 @@ description: 影策后端核心持久化表与状态边界
 
 # 后端数据库
 
-## 视频提示词优化费用（Schema 121）
+## 模型请求插件发行版（Schema 109）
+
+`model_protocol_releases` 增加 `channel_models.protocol_release` 及索引，保存模型绑定的请求包 SHA-256。`tasks.protocol_binding_json` 和 `route_attempts.protocol_binding_json` 在新任务入队、路由尝试时记录版本、上游型号、能力与报价修订，以及渠道连接的 HMAC。快照仅在服务端使用。历史记录的新增列保持空值。
+
+升级历史库时，迁移只为库中已有的这三张表补列，并在渠道模型表存在时补索引。
+
+升级前备份数据库和后端数据目录中的 `plugin_registry.json`、`plugin-packages/` 与 `.settings-key`，运行新版 `migrate-schema up` 和 `migrate-schema verify`。回滚需一并恢复同一时间点的数据库、归档与密钥。
+
+## 视频提示词优化费用（定制迁移 121）
 
 迁移 `121`（`video_prompt_optimization_pricing`）为现有价格和订单表增加以下非空字段，不新增业务表。
 
@@ -392,7 +400,7 @@ SQL 清理不涉及浏览器本机的对话缓存，也不删除其他业务共�
 | `drama_shots` | 镜头脚本：剧情段 `segment_index` / `segment_title`、场景与场景设定 `scene_cast_id`、出场角色 `cast_ids_json`、关键道具 `prop_ids_json`、说话人、台词、动作、景别、运镜、转场 `transition`、时长、起幅画面 `image_prompt`、运动描述 `video_prompt`、原文出处 | 镜头只是撰写段提示词的素材，不产出媒体；修改后所在段的提示词与视频标记过期 |
 | `drama_segments` | 剧情段：模型撰写的完整视频提示词 `video_prompt`、撰写状态 `prompt_status`（空串待撰写、`running`、`ready`、`stale`、`failed`）与 `prompt_error`、撰写时的秒数 `prompt_seconds`、用户改写 `video_prompt_override`、按段视频模型 `video_model_json`、用户指定的参考图 `reference_cast_ids_json`（Schema 74）、视频状态 `video_status`、`video_resource_id`、`video_seconds`、`video_error`、本段视频最后一帧 `tail_frame_resource_id`、`revision` | `(episode_id, segment_index)` 唯一；剧本写入时建行，重新改编时重建；结果按 `revision` 条件写入，过期结果作废；某段视频变化会让后续已生成的段过期（它们承接的是旧最后一帧） |
 | `drama_takes` | 历史版本：设定参考图（`cast`）、剧情段视频（`video`，`owner_id` 为段 ID）与单集成片（`final`） | `(owner_id, kind)` 内递增 `version`；版本始终入库 |
-| `drama_jobs` | 调度队列：类型（bible/plan/cast_image/script/segment_prompt/segment_video/render）、目标、优先级、关联任务、重试次数、历次提交 `attempts_json`、错误、实际花费 | 任务在派发时才创建；`segment_prompt` / `segment_video` 的 `shot_id` 存放 `drama_segments.id` |
+| `drama_jobs` | 调度队列：类型（bible/plan/cast_image/script/segment_prompt/segment_video/render/compose）、目标、优先级、关联任务、重试次数、历次提交 `attempts_json`、错误、实际花费 | 任务在派发时才创建；`segment_prompt` / `segment_video` 的 `shot_id` 存放 `drama_segments.id`；手动合成 `compose` 的 `payload_json` 固定提交时的时间线与剧集版本，不同于全段就绪后自动排队的 `render` |
 
 参考图方案 `settings_json.assets` 新增可选的 `resolution`（`1k` / `1.5k` / `2k` / `4k`，空串按图片模型默认档位），不改表结构；旧作品没有该字段，按模型默认档位处理。
 
@@ -486,7 +494,7 @@ Schema 45 新增 `upload_reservations`：`id`、`user_id`、`size`、`day`、`ex
 
 `auth_sessions.reauthenticated_at` 记录当前会话的 Linux.do 重新核验时间，有效 5 分钟；`o_auth_states.reauth_user_id/reauth_session_id` 绑定发起重新核验的账号及会话。重新核验只允许原绑定的第三方身份，不创建账号或新登录会话。`auth_verifications.session_id/credential_hash` 将 `profile_email` 用途的验证码绑定到当前用户、当前会话和密码状态。密码、邮箱修改及旧会话撤销在同一事务提交；登录会话签发同时检查账号凭据，阻止并发旧密码登录在撤销之后再创建会话。升级执行 `migrate-schema up` / `verify`，禁止手工修改既有迁移记录。
 
-迁移账本格式为 2：`schema_migrations` 跟随官方编号，当前版本 108；`custom_schema_migrations` 独立保存定制迁移，当前版本 122。官方 101–108 对应创作对话历史、微信 OAuth、MCP 租户边界、Agent 存储限制、图片用量计费、团队工作区、公司小组和共享工作区内容。定制账本的 101–104、121–122 保留原编号与校验值；已退场的定制 105–120 仅验证既有记录，新库不执行也不伪造这些历史。后续官方更新保留官方编号，新增定制迁移只追加到定制账本，不能再占用官方编号或修改已执行迁移的校验值。
+迁移账本格式为 2：`schema_migrations` 跟随官方编号，当前版本 109；`custom_schema_migrations` 独立保存定制迁移，当前版本 122。官方 101–108 对应创作对话历史、微信 OAuth、MCP 租户边界、Agent 存储限制、图片用量计费、团队工作区、公司小组和共享工作区内容；109 保存模型请求插件发行版绑定。定制账本的 101–104、121–122 保留原编号与校验值；已退场的定制 105–120 仅验证既有记录，新库不执行也不伪造这些历史。后续官方更新保留官方编号，新增定制迁移只追加到定制账本，不能再占用官方编号或修改已执行迁移的校验值。
 
 旧混合账本通过 `migrate-schema up` 一次性转换：先核对迁移名称、校验值、相关结构和目标记录冲突，将本地记录移入定制账本，再把已执行的官方 123–130 归位为 101–108。记录的执行时间保留，已执行的业务迁移不重跑；123–127 的两套已知历史校验值仅在转换时识别，转换后按官方身份严格校验。整个过程位于同一事务内，PostgreSQL 同时持有迁移锁；遇到未知记录、校验不符或冲突即回滚。`migrate-schema verify` 和就绪检查同时校验全部账本，不以单个最大版本号代替完整校验。状态中的 `current/expected` 表示官方版本，`customCurrent/customExpected` 表示定制版本，`ledgerFormat` 表示账本格式。
 
