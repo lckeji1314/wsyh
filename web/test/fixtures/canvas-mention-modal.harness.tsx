@@ -87,12 +87,12 @@ test("参考栏加号复用引用菜单，取消不写入，选择时插入到�
         const editor = host.querySelector<HTMLElement>('[role="textbox"]')!;
         editor.focus();
         setEditableSelection(editor, 2);
-        await act(async () => actions.current!.openReferencePicker());
+        await act(async () => actions.current!.openMentionMenu());
         expect(document.querySelector("[data-canvas-resource-mention-menu]")).not.toBeNull();
         await act(async () => editor.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
         expect(document.querySelector("[data-canvas-resource-mention-menu]")).toBeNull();
         expect(writes).toEqual([]);
-        await act(async () => actions.current!.openReferencePicker());
+        await act(async () => actions.current!.openMentionMenu());
         await act(async () => editor.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
         expect(writes).toEqual([`前景 ${canvasResourceMentionToken(reference)} 远景`]);
         expect(document.querySelector("[data-canvas-resource-mention-menu]")).toBeNull();

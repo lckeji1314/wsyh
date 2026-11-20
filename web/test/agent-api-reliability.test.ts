@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentEvent, CreateAgentRunInput } from "../src/services/api/agent";
+import { getActiveUserScope, setActiveUserScope } from "../src/lib/user-scope";
+import { useUserStore } from "../src/stores/use-user-store";
 
 // Exercise the production protocol, isolating only transport/storage dependencies.
 // Temporary modules avoid mock.module leaking into unrelated Bun test suites.
@@ -15,6 +17,7 @@ writeFileSync(
     join(dir, "agent.ts"),
     readFileSync(new URL("services/api/agent.ts", root), "utf8")
         .replace('"@/services/api/request"', JSON.stringify(requestPath))
+        .replace('"@/lib/skill-access"', JSON.stringify(fileURLToPath(new URL("lib/skill-access.ts", root))))
         .replace('"@/lib/user-scope"', JSON.stringify(fileURLToPath(new URL("lib/user-scope.ts", root))))
         .replace('"@/services/api/task-text-stream"', JSON.stringify(fileURLToPath(new URL("services/api/task-text-stream.ts", root)))),
 );
@@ -28,15 +31,20 @@ writeFileSync(
     readFileSync(new URL("services/cloud-agent-conversations.ts", root), "utf8")
         .replace('"@/lib/localforage-storage"', JSON.stringify(storagePath))
         .replace('"@/lib/user-scope"', JSON.stringify(join(dir, "scope.ts")))
+        .replace('"@/lib/agent-page-context"', JSON.stringify(fileURLToPath(new URL("lib/agent-page-context.ts", root))))
         .replace('"@/lib/markdown-plain-text"', JSON.stringify(fileURLToPath(new URL("lib/markdown-plain-text.ts", root)))),
 );
 const conversations: typeof import("../src/services/cloud-agent-conversations") = await import(join(dir, "conversations.ts"));
 const storage = await import(storagePath);
 const nativeFetch = globalThis.fetch;
 const nativeTimer = globalThis.setTimeout;
+const originalUserState = useUserStore.getState();
+const originalScope = getActiveUserScope();
 let delays: number[] = [];
 let stops: Array<() => void> = [];
 beforeEach(() => {
+    setActiveUserScope("test-user");
+    useUserStore.setState({ hydrated: true, user: { id: "test-user", username: "test-user", displayName: "Test User", role: "user", status: "active" } });
     delays = [];
     storage.data.clear();
     // Retain watchdog semantics; accelerate only retry waits, recording real delays.
@@ -50,6 +58,8 @@ afterEach(() => {
     stops = [];
     globalThis.fetch = nativeFetch;
     globalThis.setTimeout = nativeTimer;
+    setActiveUserScope(originalScope);
+    useUserStore.setState(originalUserState);
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const frame = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -227,7 +237,19 @@ describe("Agent admission replay and durable pending records", () => {
     it("does not retry an original account's POST with the next account's cookies", async () => {
         const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
         let scope = "original-account";
-        Object.defineProperty(globalThis, "window", { configurable: true, value: { localStorage: { getItem: () => scope } } });
+        Object.defineProperty(globalThis, "window", {
+            configurable: true,
+            value: {
+                localStorage: {
+                    getItem: () => scope,
+                    setItem: (_key: string, value: string) => {
+                        scope = value;
+                    },
+                },
+            },
+        });
+        setActiveUserScope(scope);
+        useUserStore.setState({ user: { id: scope, username: scope, displayName: "Original Account", role: "user", status: "active" } });
         let attempts = 0;
         transport.http.post = async () => {
             attempts++;

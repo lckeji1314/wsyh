@@ -51,6 +51,11 @@ function resourceCacheBrowser(scope: string) {
         value: {
             localStorage,
             addEventListener: (name: string, listener: (event: { key: string | null }) => void) => listeners.set(name, [...(listeners.get(name) || []), listener]),
+            removeEventListener: (name: string, listener: (event: { key: string | null }) => void) =>
+                listeners.set(
+                    name,
+                    (listeners.get(name) || []).filter((registered) => registered !== listener),
+                ),
         },
     });
     return {
