@@ -596,10 +596,16 @@ describe("site traffic explicit production wiring", () => {
         expect(await source("lib/site-traffic.ts")).not.toMatch(/from ["'].*services/);
     });
 
-    test("creation keeps shared button and keyboard submission without collecting submit actions", async () => {
+    test("composer intent is wired once at the shared button/keyboard submit rather than automatic tasks", async () => {
         const create = await source("pages/create/index.tsx");
-        expect(create).toContain("onSubmit: () => void submit()");
-        expect(create).not.toContain("trackSiteTrafficAction");
+        const onSubmit = create.slice(create.indexOf("        onSubmit: () => {"), create.indexOf("    };", create.indexOf("        onSubmit: () => {")));
+        expect(onSubmit.match(/trackSiteTrafficAction\(/g)).toHaveLength(1);
+        for (const mode of ["text", "image", "video"]) expect(onSubmit).toContain(`creation_submit_${mode}`);
+        expect(create).not.toContain("creation_submit_agent");
+        expect(onSubmit).toContain("prompt.trim()");
+        expect(onSubmit).toContain("referenceReplacementBusy");
+        expect(onSubmit).not.toContain("isEmpty");
+        expect(create.match(/trackSiteTrafficAction\(/g)).toHaveLength(1);
         const composer = await source("pages/create/creation-workspace.tsx");
         expect(composer).toContain("onSubmit={props.onSubmit}");
         expect(composer).toContain("onClick={interactionBusy ? undefined : props.onSubmit}");
@@ -610,7 +616,7 @@ describe("site traffic explicit production wiring", () => {
         expect(canvas).toMatch(/const createAndEnter = \(\) => \{\s*trackSiteTrafficAction\("new_canvas"\);/);
         expect(canvas.match(/trackSiteTrafficAction\(/g)).toHaveLength(1);
         expect(await source("pages/canvas/use-canvas-project-lifecycle.ts")).toMatch(/const createAndOpenProject = useCallback\(\(\) => \{\s*trackSiteTrafficAction\("new_canvas"\);/);
-        await expect(source("pages/create/creation-recent-canvases.tsx")).rejects.toMatchObject({ code: "ENOENT" });
+        expect(await source("pages/create/creation-recent-canvases.tsx")).toContain('trackSiteTrafficAction("new_canvas")');
         expect(await source("pages/inspirations/index.tsx")).not.toContain("trackSiteTrafficAction");
         expect(await source("pages/create/creation-agent-entry.tsx")).not.toContain("trackSiteTrafficAction");
         const sidebar = await source("components/layout/workspace-sidebar-nav.tsx");
