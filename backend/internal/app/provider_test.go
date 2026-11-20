@@ -964,7 +964,10 @@ func TestTextValidationPreservesAgentToolsAndRecovery(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "工具参数不是完整 JSON") {
 		t.Fatalf("existing Agent repair marker lost: %v", err)
 	}
-	if !cloudAgentEmptyModelOutput(&model.Task{Status: model.TaskStatusFailed, Error: textEmptyOutputError(true).Error()}) {
+	emptyOutput := textEmptyOutputError(true)
+	emptyTask := &model.Task{Operation: cloudAgentStepOperation, Status: model.TaskStatusFailed, Error: emptyOutput.Error()}
+	recordTaskDiagnostic(emptyTask, "execution", "provider_execution_failed", "unknown", "reconcile_submission", emptyOutput)
+	if !cloudAgentEmptyModelOutput(emptyTask) {
 		t.Fatal("existing Agent empty-output recovery marker lost")
 	}
 	ctx := withTextResponseValidation(context.Background(), "chat-completion", nil, true)

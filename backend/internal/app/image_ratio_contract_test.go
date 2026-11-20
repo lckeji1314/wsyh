@@ -133,6 +133,7 @@ func TestSharedImageRatioContractKeepsOneListAcrossResolutions(t *testing.T) {
 	if err := resolveImageCapabilityParameters(&image, definitions, "gpt-image-2.6", "/v1/images/generations"); err != nil {
 		t.Fatal(err)
 	}
+	projectImageParameters(&image)
 	if len(image.Size.Values) != 13 || image.Size.Values[0] != "auto" || image.Size.Values[12] != "9:21" {
 		t.Fatalf("unexpected shared ratio list: %#v", image.Size.Values)
 	}
@@ -152,6 +153,7 @@ func TestSharedImageRatioContractKeepsOneListAcrossResolutions(t *testing.T) {
 	if err := resolveImageCapabilityParameters(&image, definitions, "gpt-image-2.6", "/v1/images/generations"); err != nil {
 		t.Fatal(err)
 	}
+	projectImageParameters(&image)
 	if len(image.Size.Values) != 4 || image.Size.Values[2] != "17:11" || image.Size.Values[3] != "9:21" {
 		t.Fatalf("admin ratio list was rewritten: %#v", image.Size.Values)
 	}
@@ -179,6 +181,7 @@ func TestSharedImageRatioContractKeepsOneListAcrossResolutions(t *testing.T) {
 	if err := resolveImageCapabilityParameters(&legacy, definitions, "gpt-image-2.6", "/v1/images/generations"); err != nil {
 		t.Fatal(err)
 	}
+	projectImageParameters(&legacy)
 	if len(legacy.Size.Values) != 2 || legacy.Size.Values[0] != "5:4" || legacy.Size.Values[1] != "17:11" || legacy.Size.Default != "17:11" {
 		t.Fatalf("legacy presets were not converted: %#v", legacy.Size)
 	}

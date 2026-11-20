@@ -264,7 +264,7 @@ func TestTextOutputValidationLogsOneUpstreamAttempt(t *testing.T) {
 				}
 				sqlDB.SetMaxOpenConns(1)
 				t.Cleanup(func() { _ = sqlDB.Close() })
-				if err := db.AutoMigrate(&model.SystemSetting{}, &model.Asset{}, &model.CanvasProject{}, &model.Task{}, &model.TaskLog{}, &model.Result{}, &model.ApiCallLog{}, &model.TaskTextDelta{}, &model.ModelPricing{}); err != nil {
+				if err := db.AutoMigrate(append(storageQuotaTestModels(), &model.ModelPricing{})...); err != nil {
 					t.Fatal(err)
 				}
 				coordinator, err := platform.NewCoordinator("sqlite")
