@@ -55,6 +55,8 @@ export const useCanvasStore = createStore((set, get) => ({
 }));
 export const useAssetStore = createStore(() => ({ assets: [] }));
 export const getActiveUserScope = () => fixture.scope;
+export const captureUserSession = () => ({ scope: fixture.scope, userId: fixture.scope, signal: new AbortController().signal });
+export const assertCurrentUserSession = snapshot => { if (snapshot.scope !== fixture.scope || snapshot.signal.aborted) throw new DOMException("账号已切换", "AbortError"); };
 export const localForageStorageForScope = () => ({ getItem: async key => fixture.data.get(key) ?? null, setItem: async (key, value) => { await fixture.saveHook?.(key, value); if (fixture.setError) throw fixture.setError; fixture.data.set(key, value); }, removeItem: async key => { fixture.data.delete(key); } });
 export async function flushCanvasStorePersistence() { fixture.flushes++; const hook = fixture.beforeFlush; fixture.beforeFlush = undefined; hook?.(); if (fixture.flushError) throw fixture.flushError; }
 export const flushAssetStorePersistence = async () => {};
