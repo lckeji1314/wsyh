@@ -257,26 +257,30 @@ describe("Agent admission replay and durable pending records", () => {
     it("does not retry an original account's POST with the next account's cookies", async () => {
         const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
         let scope = "original-account";
-        Object.defineProperty(globalThis, "window", {
-            configurable: true,
-            value: {
-                localStorage: {
-                    getItem: () => scope,
-                    setItem: (_key: string, value: string) => {
-                        scope = value;
+        const events = new EventTarget();
+        try {
+            Object.defineProperty(globalThis, "window", {
+                configurable: true,
+                value: {
+                    addEventListener: events.addEventListener.bind(events),
+                    removeEventListener: events.removeEventListener.bind(events),
+                    dispatchEvent: events.dispatchEvent.bind(events),
+                    localStorage: {
+                        getItem: () => scope,
+                        setItem: (_key: string, value: string) => {
+                            scope = value;
+                        },
                     },
                 },
-            },
-        });
-        setActiveUserScope(scope);
-        useUserStore.setState({ user: { id: scope, username: scope, displayName: "Original Account", role: "user", status: "active" } });
-        let attempts = 0;
-        transport.http.post = async () => {
-            attempts++;
-            scope = "next-account";
-            throw { retryable: true };
-        };
-        try {
+            });
+            setActiveUserScope(scope);
+            useUserStore.setState({ user: { id: scope, username: scope, displayName: "Original Account", role: "user", status: "active" } });
+            let attempts = 0;
+            transport.http.post = async () => {
+                attempts++;
+                scope = "next-account";
+                throw { retryable: true };
+            };
             await expect(api.sendAgentMessage("parent", input)).rejects.toMatchObject({ name: "AbortError" });
             expect(attempts).toBe(1);
         } finally {
