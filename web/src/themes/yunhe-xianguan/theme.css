@@ -199,7 +199,7 @@
     background: rgba(59, 116, 132, 0.08);
     color: inherit;
 }
-:root[data-skin="yunhe-xianguan"].dark .app-user-workspace .creation-home {
+:root[data-skin="yunhe-xianguan"].dark .app-user-workspace :is(.creation-home, .creation-empty-suggest .creation-hero-prompt, .creation-empty-suggest .suggest-card) {
     background-color: #0c1317;
 }
 :root[data-skin="yunhe-xianguan"].dark .app-user-workspace .creation-composer {
@@ -376,7 +376,7 @@
 }
 
 /* 区块标题前一粒鹤顶红圆点 */
-:root[data-skin="yunhe-xianguan"] .app-user-workspace .app-page-header-title::before {
+:root[data-skin="yunhe-xianguan"] .app-user-workspace :is(#inspiration-hall-title, .app-page-header-title)::before {
     display: inline-block;
     width: 0.36em;
     height: 0.36em;

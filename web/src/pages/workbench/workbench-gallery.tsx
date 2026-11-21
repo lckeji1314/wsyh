@@ -387,12 +387,15 @@ export function WorkbenchGallery({
     onChooseTool: (tool: WorkbenchTool) => void;
 }) {
     const visible = batches.filter((batch) => galleryBatchMatches(batch, filter, query));
+    // 筛选计数按批次统计，与筛选结果一致；生成中的作品数单独按张 / 条显示。
     const totals = batches.reduce(
         (sum, batch) => ({
             outputs: sum.outputs + batch.outputs.length,
             generating: sum.generating + batch.counts.active,
+            activeBatches: sum.activeBatches + (galleryBatchMatches(batch, "active", "") ? 1 : 0),
+            failedBatches: sum.failedBatches + (galleryBatchMatches(batch, "failed", "") ? 1 : 0),
         }),
-        { outputs: 0, generating: 0 },
+        { outputs: 0, generating: 0, activeBatches: 0, failedBatches: 0 },
     );
     const unit = kind === "image" ? "张" : "条";
     return (
@@ -401,6 +404,8 @@ export function WorkbenchGallery({
             scrollClassName="wb-gallery-scroll"
             outputCount={totals.outputs}
             generatingCount={totals.generating}
+            activeBatches={totals.activeBatches}
+            failedBatches={totals.failedBatches}
             unit={unit}
             filter={filter}
             onFilterChange={onFilterChange}

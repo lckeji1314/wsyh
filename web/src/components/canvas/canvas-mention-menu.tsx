@@ -55,8 +55,6 @@ export function MentionMenu({
     cursorOffset,
     preferredWidth,
     keyboardRef,
-    autoFocusSearch = false,
-    onReturnFocus,
     onQueryChange,
     onClose,
     onSelect,
@@ -73,15 +71,12 @@ export function MentionMenu({
     preferredWidth: number;
     /** 编辑器按键入口：方向键、Enter/Tab、Esc 按菜单当前显示的候选处理。 */
     keyboardRef?: { current: MentionMenuKeyboard | null };
-    autoFocusSearch?: boolean;
-    onReturnFocus?: () => void;
     onQueryChange: (query: string) => void;
     onClose: () => void;
     onSelect: (reference: CanvasResourceReference) => void;
 }) {
     const { t } = useTranslation();
     const menuRef = useRef<HTMLDivElement | null>(null);
-    const searchRef = useRef<HTMLInputElement | null>(null);
     const scrollRef = useRef<HTMLDivElement | null>(null);
     const activeElementRef = useRef<HTMLButtonElement | null>(null);
     const gridElementsRef = useRef(new Map<string, HTMLElement>());
@@ -89,10 +84,6 @@ export function MentionMenu({
     const [category, setCategory] = useState<AssetCategory | null>(null);
     const [active, setActive] = useState<MentionMenuActive | null>(null);
     const [position, setPosition] = useState(() => mentionMenuPosition(anchor, cursorOffset, preferredWidth));
-
-    useLayoutEffect(() => {
-        if (autoFocusSearch) searchRef.current?.focus({ preventScroll: true });
-    }, [autoFocusSearch]);
 
     useLayoutEffect(() => {
         let frame = 0;
@@ -292,7 +283,6 @@ export function MentionMenu({
             <div className="canvas-resource-mention-search">
                 <Search aria-hidden />
                 <input
-                    ref={searchRef}
                     value={query}
                     placeholder={labels?.search ?? t("canvasB.mention.searchPlaceholder")}
                     aria-label={t("canvasB.mention.searchLabel")}
@@ -304,10 +294,7 @@ export function MentionMenu({
                         if (!handleKeyDown(event)) return;
                         event.preventDefault();
                         event.stopPropagation();
-                        if (closing) {
-                            if (onReturnFocus) onReturnFocus();
-                            else anchor.focus();
-                        }
+                        if (closing) anchor.focus();
                     }}
                 />
             </div>

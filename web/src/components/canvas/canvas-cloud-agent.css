@@ -841,6 +841,7 @@
 .agent-message-user {
     border-radius: var(--agent-radius-surface) var(--agent-radius-surface) var(--space-2) var(--agent-radius-surface);
     background: var(--agent-surface-hover, color-mix(in srgb, var(--foreground) 7%, transparent));
+    overflow-wrap: anywhere;
 }
 
 .agent-form-answer-card {
@@ -1016,6 +1017,7 @@
     align-items: center;
     gap: var(--space-3);
     padding: var(--space-2) var(--space-3);
+    min-height: 40px;
     border: 1px solid color-mix(in srgb, var(--agent-ink) 9%, transparent);
     border-radius: var(--agent-radius-surface);
     background: var(--agent-surface-soft);
@@ -2347,6 +2349,12 @@ summary.agent-tool-step:hover {
     max-height: 100%;
 }
 
+.agent-composer-prompt-scroll [data-placeholder]::after,
+.agent-composer-prompt-scroll textarea::placeholder {
+    color: var(--agent-caption);
+    opacity: 1;
+}
+
 .agent-composer-resize-handle {
     display: grid;
     width: 100%;
@@ -3179,6 +3187,11 @@ summary.agent-tool-step:hover {
 .canvas-agent-approval-operation-plan_step {
     background: color-mix(in srgb, var(--foreground) 8%, transparent);
     color: color-mix(in srgb, var(--foreground) 62%, transparent);
+}
+.canvas-agent-approval-operation-previs_scene_create,
+.canvas-agent-approval-operation-previs_apply_patch {
+    background: #e0e7ff;
+    color: #3730a3;
 }
 
 /* 计划步骤是确认卡里的高频信息，压成一行，避免重复标签占满对话区。 */
@@ -4065,6 +4078,13 @@ summary.agent-tool-step:hover {
     opacity: 0.5;
 }
 
+.agent-composer-canvas-selection {
+    display: flex;
+    min-width: 0;
+    height: var(--space-6);
+    margin-bottom: var(--space-2);
+}
+
 .agent-composer-context {
     display: flex;
     flex-wrap: wrap;
@@ -4289,6 +4309,7 @@ summary.agent-tool-step:hover {
 }
 
 .agent-composer-count {
+    text-align: right;
     flex: none;
     color: var(--agent-caption);
     font-size: var(--fs-label);
@@ -4327,6 +4348,7 @@ summary.agent-tool-step:hover {
     min-height: 0;
     flex: 1 1 0%;
     flex-direction: column;
+    overflow: clip;
 }
 
 .agent-scroll-latest {
@@ -4437,14 +4459,20 @@ summary.agent-tool-step:hover {
     outline-offset: 2px;
 }
 
-/* 面板窄于 420px 时权限只留图标，文字在悬停提示里。 */
-@container (max-width: 419px) {
-    .agent-permission-trigger {
+@container (max-width: 519px) {
+    .agent-permission-trigger,
+    .agent-thinking-trigger {
         width: 28px;
         justify-content: center;
         padding: 0;
     }
+    .agent-skills-trigger {
+        min-width: 28px;
+        justify-content: center;
+        padding-inline: var(--space-1);
+    }
     .agent-permission-label,
+    .agent-thinking-label,
     .agent-skills-label {
         display: none;
     }

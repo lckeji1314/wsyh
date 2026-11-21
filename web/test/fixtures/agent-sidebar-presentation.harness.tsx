@@ -307,6 +307,61 @@ test("空会话显示助手头像、居中欢迎文案和三个入口，输入�
     expect(sent).toEqual(["保留我的短片草稿"]);
 });
 
+test("普通用户欢迎页保留三个入口，可打开技能库且不丢失创作草稿", async () => {
+    useUserStore.setState({ user: { id: "sidebar-user", username: "sidebar-user", displayName: "侧栏用户", role: "user", status: "active" } });
+    await render(<SidebarFixture />);
+    expect(host.querySelectorAll(".agent-welcome-actions button")).toHaveLength(3);
+    expect(button("打开 Skills 技能库").disabled).toBe(false);
+    expect(host.textContent).toContain("选择技能，开始创作");
+    await type("普通用户的短片草稿");
+    await click("选择技能，开始创作");
+    await eventually(() => expect(document.querySelector('[role="dialog"] .agent-scene-capsules')).not.toBeNull());
+    await act(async () => document.querySelector<HTMLButtonElement>(".canvas-agent-skill-library-close")!.click());
+    await eventually(() => expect(document.querySelector(".agent-scene-capsules")).toBeNull());
+    expect(editorText()).toBe("普通用户的短片草稿");
+    await click("发送");
+    expect(sent).toEqual(["普通用户的短片草稿"]);
+});
+
+test("画布选择状态固定占一行，切换选区保留输入与其他上下文", async () => {
+    let toggles = 0;
+    const composer = (count: number, excluded = false) => (
+        <AgentChatComposer
+            prompt="保留我的草稿"
+            theme={theme}
+            placeholder="描述创作想法"
+            onPromptChange={noop}
+            onSubmit={noop}
+            includeAssetLibrary={false}
+            canvasSelection={{ count, excluded, onToggle: () => toggles++ }}
+            contextBar={<span>当前模型不能看图</span>}
+        />
+    );
+    await render(composer(0));
+    const row = host.querySelector(".agent-composer-canvas-selection");
+    const input = host.querySelector('[aria-label="Agent 输入"]');
+    const surface = host.querySelector(".agent-composer-surface");
+    const childCount = surface?.childElementCount;
+    expect(row?.textContent).toBe("未选中节点");
+    for (const count of [1, 24, 0]) {
+        await render(composer(count));
+        expect(host.querySelector(".agent-composer-canvas-selection")).toBe(row);
+        expect(host.querySelector('[aria-label="Agent 输入"]')).toBe(input);
+        expect(surface?.childElementCount).toBe(childCount);
+        expect(host.querySelector(".agent-composer-context")?.textContent).toBe("当前模型不能看图");
+        expect(input?.textContent).toBe("保留我的草稿");
+        if (count) {
+            expect(row?.textContent).toContain(`已选 ${count} 个节点`);
+            await click("这条消息不带选中的节点");
+        } else expect(row?.querySelector("button")).toBeNull();
+    }
+    expect(toggles).toBe(2);
+    await render(composer(2, true));
+    expect(row?.textContent).toContain("这条不带选中的 2 个节点");
+    await click("这条消息带上选中的节点");
+    expect(toggles).toBe(3);
+});
+
 test("原欢迎页创作入口只填草稿、保留已有输入，发送后收起", async () => {
     await render(<SidebarFixture />);
     await type("我的短片是都市题材");
@@ -420,6 +475,28 @@ test("执行工具时只保留过程行状态，展开可查看真实操作，�
     await render(conversation({ messages: [mutation, { id: "answer", role: "assistant", text: "镜头标题已调整。" }] }));
     expect(liveIndicators()).toHaveLength(0);
     expect(host.textContent).toContain("镜头标题已调整。");
+});
+
+test("思考和工具交替时只有一份记录，追加步骤保留展开和焦点", async () => {
+    const thought: CloudAgentChatMessage = { id: "think-1", role: "assistant", reasoning: true, text: "先整理镜头顺序" };
+    const failure: CloudAgentChatMessage = { id: "tool-fail", role: "tool", title: "canvas_inspect_image", text: "无法读取", detail: { eventType: "tool_failed" } };
+    await render(conversation({ busy: true, messages: [thought] }));
+    const toggle = host.querySelector<HTMLButtonElement>(".agent-operation-toggle")!;
+    await act(async () => {
+        toggle.focus();
+        toggle.click();
+    });
+    await render(conversation({ busy: true, messages: [thought, failure, mutation] }));
+    expect(host.querySelectorAll(".agent-activity")).toHaveLength(1);
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.textContent).toContain("2 步操作 · 1 段思考");
+    expect(toggle.textContent).toContain("1 步未完成");
+    const steps = Array.from(host.querySelectorAll(".agent-operation-list > li"), (row) => row.textContent);
+    expect(steps).toHaveLength(3);
+    expect(steps[0]).toContain(thought.text);
+    expect(steps[1]).toContain("未完成");
+    expect(steps[2]).toContain("已完成");
 });
 
 test("流式思考与流式正文各自承担唯一工作状态", async () => {

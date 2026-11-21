@@ -27,31 +27,31 @@ export type CreditLedgerEntry = {
     createdAt: string;
 };
 
-export type WalletEntry = {
+export type WalletBillingEntry = {
     id: string;
-    type: "billing" | CreditLedgerEntry["type"];
-    amountMicrocredits: number;
-    billingOrderId?: string;
-    paymentProviderId?: string;
-    paymentProviderName?: string;
+    type: "billing";
+    billingOrderId: string;
+    billingStatus: "reserved" | "running" | "settled" | "refunded" | "uncertain";
+    reservedMicrocredits: number;
+    chargedMicrocredits: number;
+    refundedMicrocredits: number;
     model?: string;
     scene?: string;
     note?: string;
     createdAt: string;
-    billing?: {
-        status: "reserved" | "running" | "uncertain" | "settled" | "refunded";
-        reservedMicrocredits: number;
-        chargedMicrocredits: number;
-        refundedMicrocredits: number;
-        supplementMicrocredits: number;
-    };
 };
 
-export type WalletHistoryType = "all" | "income" | "consume" | "refund";
+export type WalletCreditEntry = Pick<CreditLedgerEntry, "id" | "type" | "amountMicrocredits" | "model" | "scene" | "note" | "createdAt"> & {
+    paymentProviderId?: string;
+    paymentProviderName?: string;
+};
+
+export type WalletHistoryEntry = WalletBillingEntry | WalletCreditEntry;
+export type WalletHistoryType = "all" | "income" | "expenses" | "consume" | "refund";
 
 export type WalletSummary = {
     account: CreditAccount;
-    entries: WalletEntry[];
+    entries: WalletHistoryEntry[];
     total: number;
     page: number;
     pageSize: number;

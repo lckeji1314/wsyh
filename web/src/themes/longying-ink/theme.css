@@ -140,7 +140,7 @@
 :root[data-skin="longying-ink"].dark .app-user-workspace .app-workspace-nav-link:hover:not(.is-active) {
     background: rgba(236, 229, 214, 0.06);
 }
-:root[data-skin="longying-ink"].dark .app-user-workspace :is(.creation-home, .creation-composer) {
+:root[data-skin="longying-ink"].dark .app-user-workspace :is(.creation-home, .creation-composer, .creation-empty-suggest .creation-hero-prompt, .creation-empty-suggest .suggest-card) {
     background-color: #12110e;
 }
 :root[data-skin="longying-ink"].dark .app-user-workspace .creation-composer {
@@ -323,7 +323,7 @@
 }
 
 /* 区块标题前一方小朱印 */
-:root[data-skin="longying-ink"] .app-user-workspace .app-page-header-title::before {
+:root[data-skin="longying-ink"] .app-user-workspace :is(#inspiration-hall-title, .app-page-header-title)::before {
     content: "";
     display: inline-block;
     width: 0.42em;

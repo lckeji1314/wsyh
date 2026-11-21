@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import type { WalletEntry, WalletHistoryType, WalletSummary } from "../../src/services/api/wallet";
+import type { WalletHistoryEntry, WalletHistoryType, WalletSummary } from "../../src/services/api/wallet";
 
 const dom = new Window({ url: "https://canvas.example/" });
 for (const [key, value] of Object.entries({
@@ -33,28 +33,26 @@ afterAll(() => dom.happyDOM.abort());
 type WalletRequest = {
     type: WalletHistoryType;
     page: number;
-    reply: (entries: WalletEntry[], total?: number) => void;
+    reply: (entries: WalletHistoryEntry[], total?: number) => void;
     fail: (message: string) => void;
 };
 const createdAt = "2026-11-17T10:47:32+08:00";
-const billing: WalletEntry = {
+const billing: WalletHistoryEntry = {
     id: "billing",
     type: "billing",
     billingOrderId: "billing",
-    amountMicrocredits: -3_904,
-    billing: {
-        status: "settled",
-        reservedMicrocredits: 11_666,
-        chargedMicrocredits: 3_904,
-        refundedMicrocredits: 7_762,
-        supplementMicrocredits: 0,
-    },
+    billingStatus: "settled",
+    reservedMicrocredits: 11_666,
+    chargedMicrocredits: 3_904,
+    refundedMicrocredits: 7_762,
     createdAt,
 };
-const income: WalletEntry = {
+const income: WalletHistoryEntry = {
     id: "income",
     type: "payment_topup",
     amountMicrocredits: 1_000_000,
+    paymentProviderId: "wechat-native",
+    paymentProviderName: "微信支付",
     createdAt,
 };
 
@@ -134,27 +132,26 @@ async function clickButton(label: string) {
     await act(async () => button!.click());
 }
 
-test("income sits before all history, paginates separately and ignores late responses from the other tab", async () => {
+test("income sits before expenses, paginates separately and ignores late responses from the other tab", async () => {
     const modal = await renderWallet();
     try {
         const labels = [...document.querySelectorAll('[role="tab"]')].map((item) => item.textContent);
         expect(labels.indexOf("充值记录") + 1).toBe(labels.indexOf("积分消耗历史"));
-        expect(modal.requests[0]).toMatchObject({ type: "all", page: 1 });
+        expect(modal.requests[0]).toMatchObject({ type: "expenses", page: 1 });
         await act(async () => modal.requests[0]!.reply([billing], 21));
-        expect(document.body.textContent).toContain("实际消费");
-        expect(document.body.textContent).toContain("0.003904");
+        expect(document.body.textContent).toContain("实际消耗 0.003904 积分");
         await clickButton("下一页");
-        expect(modal.requests[1]).toMatchObject({ type: "all", page: 2 });
+        expect(modal.requests[1]).toMatchObject({ type: "expenses", page: 2 });
 
         await clickButton("充值记录");
         expect(modal.requests[2]).toMatchObject({ type: "income", page: 1 });
-        expect(document.body.textContent).not.toContain("0.003904");
+        expect(document.body.textContent).not.toContain("实际消耗 0.003904 积分");
         await act(async () => modal.requests[2]!.reply([income], 21));
-        expect(document.body.textContent).toContain("在线充值");
+        expect(document.body.textContent).toContain("充值渠道：微信支付");
         expect(document.body.textContent).toContain("第 1 / 2 页");
         await act(async () => modal.requests[1]!.reply([{ ...billing, note: "过期消费响应" }], 41));
         expect(document.body.textContent).not.toContain("过期消费响应");
-        expect(document.body.textContent).toContain("在线充值");
+        expect(document.body.textContent).toContain("充值渠道：微信支付");
 
         await clickButton("下一页");
         expect(modal.requests[3]).toMatchObject({ type: "income", page: 2 });
@@ -163,10 +160,10 @@ test("income sits before all history, paginates separately and ignores late resp
         expect(document.body.textContent).toContain("第 2 / 2 页");
 
         await clickButton("积分消耗历史");
-        expect(modal.requests[4]).toMatchObject({ type: "all", page: 1 });
+        expect(modal.requests[4]).toMatchObject({ type: "expenses", page: 1 });
         expect(document.body.textContent).not.toContain("兑换码充值");
         await act(async () => modal.requests[4]!.reply([]));
-        expect(document.body.textContent).toContain("完成充值、兑换或生成任务后，记录会显示在这里。");
+        expect(document.body.textContent).toContain("提交生成任务后，消费与结算记录会显示在这里。");
         expect(document.body.textContent).not.toContain("还没有充值记录");
     } finally {
         await modal.close();
@@ -186,7 +183,7 @@ test("opening income directly uses its own empty state and retry filter", async 
         await act(async () => modal.requests[1]!.reply([]));
         expect(document.body.textContent).toContain("还没有充值记录");
         expect(document.body.textContent).not.toContain("充值历史暂时无法读取");
-        expect(document.body.textContent).not.toContain("完成充值、兑换或生成任务后，记录会显示在这里。");
+        expect(document.body.textContent).not.toContain("提交生成任务后，消费与结算记录会显示在这里。");
     } finally {
         await modal.close();
     }

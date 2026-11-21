@@ -15,6 +15,8 @@ export function ArtworkGalleryShell({
     scrollClassName,
     outputCount,
     generatingCount = 0,
+    activeBatches = 0,
+    failedBatches = 0,
     unit = "张",
     filter,
     onFilterChange,
@@ -34,6 +36,8 @@ export function ArtworkGalleryShell({
     scrollClassName?: string;
     outputCount: number;
     generatingCount?: number;
+    activeBatches?: number;
+    failedBatches?: number;
     unit?: string;
     filter: ArtworkGalleryFilter;
     onFilterChange: (filter: ArtworkGalleryFilter) => void;
@@ -88,9 +92,9 @@ export function ArtworkGalleryShell({
                         onChange={onFilterChange}
                         options={[
                             { value: "all", label: "全部" },
-                            { value: "active", label: "进行中" },
+                            { value: "active", label: activeBatches ? `进行中 ${activeBatches}` : "进行中" },
                             { value: "done", label: "已完成" },
-                            { value: "failed", label: "失败" },
+                            { value: "failed", label: failedBatches ? `失败 ${failedBatches}` : "失败" },
                         ]}
                     />
                     <div className="artwork-gallery-search-tools">

@@ -136,7 +136,8 @@
         },
         "videoReferences": {
           "layout": "input-image-media",
-          "token": "参考图{n}"
+          "token": "参考图{n}",
+          "dramaTailFrame": "reference-image"
         },
         "parameters": [
           {

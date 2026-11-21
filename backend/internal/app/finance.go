@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"yingce/backend/internal/imagebilling"
 	"yingce/backend/internal/kernel"
@@ -23,34 +24,21 @@ import (
 const CreditScale int64 = 1_000_000
 
 type WalletSummary struct {
-	Account model.CreditAccount `json:"account"`
-	Entries []WalletEntry       `json:"entries"`
-	Total   int64               `json:"total"`
-	Page    int                 `json:"page"`
-	Limit   int                 `json:"pageSize"`
-	Policy  PublicCreditPolicy  `json:"policy"`
+	Account model.CreditAccount       `json:"account"`
+	Entries []model.CreditLedgerEntry `json:"entries"`
+	Total   int64                     `json:"total"`
+	Page    int                       `json:"page"`
+	Limit   int                       `json:"pageSize"`
+	Policy  PublicCreditPolicy        `json:"policy"`
 }
 
-type WalletEntry struct {
-	ID                  string              `json:"id"`
-	Type                string              `json:"type"`
-	AmountMicrocredits  int64               `json:"amountMicrocredits"`
-	BillingOrderID      string              `json:"billingOrderId,omitempty"`
-	PaymentProviderID   string              `json:"paymentProviderId,omitempty"`
-	PaymentProviderName string              `json:"paymentProviderName,omitempty"`
-	Model               string              `json:"model,omitempty"`
-	Scene               string              `json:"scene,omitempty"`
-	Note                string              `json:"note,omitempty"`
-	CreatedAt           time.Time           `json:"createdAt"`
-	Billing             *WalletEntryBilling `json:"billing,omitempty"`
-}
-
-type WalletEntryBilling struct {
-	Status                 model.BillingStatus `json:"status"`
-	ReservedMicrocredits   int64               `json:"reservedMicrocredits"`
-	ChargedMicrocredits    int64               `json:"chargedMicrocredits"`
-	RefundedMicrocredits   int64               `json:"refundedMicrocredits"`
-	SupplementMicrocredits int64               `json:"supplementMicrocredits"`
+type WalletHistorySummary struct {
+	Account model.CreditAccount             `json:"account"`
+	Entries []repository.WalletHistoryEntry `json:"entries"`
+	Total   int64                           `json:"total"`
+	Page    int                             `json:"page"`
+	Limit   int                             `json:"pageSize"`
+	Policy  PublicCreditPolicy              `json:"policy"`
 }
 
 type RedeemBatchPage struct {
@@ -146,7 +134,7 @@ type tokenBillingEstimate struct {
 	Err             error
 }
 
-func (s *Service) Wallet(user *model.User, entryType string, page int, limit int) (*WalletSummary, error) {
+func (s *Service) Wallet(user *model.User, entryType string, page int, limit int) (*WalletHistorySummary, error) {
 	if user == nil {
 		return nil, Unauthorized("请先登录")
 	}
@@ -163,62 +151,23 @@ func (s *Service) Wallet(user *model.User, entryType string, page int, limit int
 	if err != nil {
 		return nil, err
 	}
-	activities, total, err := s.repo.WalletActivities(user.ID, strings.TrimSpace(entryType), limit, (page-1)*limit)
+	entries, total, err := s.repo.WalletHistory(user.ID, strings.TrimSpace(entryType), limit, (page-1)*limit)
 	if err != nil {
 		return nil, err
 	}
-	entries := make([]WalletEntry, 0, len(activities))
-	for _, activity := range activities {
-		entry := walletEntry(activity)
-		if entry.PaymentProviderID != "" {
-			entry.PaymentProviderName = s.paymentProviderDisplayName(entry.PaymentProviderID)
+	for index := range entries {
+		if strings.TrimSpace(entries[index].Note) != "" {
+			entries[index].Note = userFacingTaskError(entries[index].Note)
 		}
-		entries = append(entries, entry)
+		if entries[index].PaymentProviderID != "" {
+			entries[index].PaymentProviderName = s.paymentProviderDisplayName(entries[index].PaymentProviderID)
+		}
 	}
 	policy, err := s.publicCreditPolicy(user.ID)
 	if err != nil {
 		return nil, err
 	}
-	return &WalletSummary{Account: *account, Entries: entries, Total: total, Page: page, Limit: limit, Policy: policy}, nil
-}
-
-func walletEntry(activity repository.WalletActivity) WalletEntry {
-	entry := WalletEntry{Note: activity.Note}
-	if order := activity.Order; order != nil {
-		reserved := order.ReservedAmountMicrocredits
-		if reserved <= 0 {
-			reserved = order.AmountMicrocredits
-		}
-		entry.ID, entry.Type = "billing:"+order.ID, "billing"
-		entry.BillingOrderID, entry.Model, entry.Scene = order.ID, order.Model, order.Scene
-		entry.CreatedAt = order.CreatedAt
-		entry.Billing = &WalletEntryBilling{Status: order.Status, ReservedMicrocredits: reserved}
-		switch order.Status {
-		case model.BillingStatusSettled:
-			entry.AmountMicrocredits = -order.ActualAmountMicrocredits
-			entry.Billing.ChargedMicrocredits = order.ActualAmountMicrocredits
-			entry.Billing.RefundedMicrocredits = order.RefundedAmountMicrocredits
-			entry.Billing.SupplementMicrocredits = max(order.ActualAmountMicrocredits-reserved, int64(0))
-			if order.SettledAt != nil {
-				entry.CreatedAt = *order.SettledAt
-			}
-		case model.BillingStatusRefunded:
-			entry.Billing.RefundedMicrocredits = order.RefundedAmountMicrocredits
-			if order.RefundedAt != nil {
-				entry.CreatedAt = *order.RefundedAt
-			}
-		}
-	} else if ledger := activity.Entry; ledger != nil {
-		entry.ID, entry.Type = ledger.ID, string(ledger.Type)
-		entry.PaymentProviderID = activity.PaymentProviderID
-		entry.AmountMicrocredits = ledger.AmountMicrocredits
-		entry.BillingOrderID, entry.Model, entry.Scene = ledger.BillingOrderID, ledger.Model, ledger.Scene
-		entry.CreatedAt = ledger.CreatedAt
-	}
-	if strings.TrimSpace(entry.Note) != "" {
-		entry.Note = userFacingTaskError(entry.Note)
-	}
-	return entry
+	return &WalletHistorySummary{Account: *account, Entries: entries, Total: total, Page: page, Limit: limit, Policy: policy}, nil
 }
 
 func (s *Service) RedeemCredits(user *model.User, code string, redeemedIP string) (*model.CreditAccount, error) {
@@ -1121,6 +1070,13 @@ func estimateTaskBillingTokens(input map[string]any, capability string) tokenBil
 		estimate := estimateArkVideoTokens(input)
 		estimate.ReferenceVideos = referenceVideoUsageFromInput(input)
 		return estimate
+	}
+	if capability == "audio" {
+		// Qwen TTS settles from provider usage. Reserve conservatively from the
+		// spoken text so an audio task does not inherit the text model's fixed
+		// 4096 output-token estimate regardless of its length.
+		chars := int64(utf8.RuneCountInString(stringValue(input["prompt"])))
+		return tokenBillingEstimate{InputTokens: max(1, (chars*6+4)/5), OutputTokens: max(64, chars*6)}
 	}
 	return estimateTaskTokens(input)
 }

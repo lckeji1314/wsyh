@@ -119,7 +119,7 @@ export function WorkspaceWalletModal({
     const selectedProduct = useMemo(() => products.find((item) => item.id === selectedProductId), [products, selectedProductId]);
     const selectedOption = useMemo(() => paymentOptions.find((item) => item.key === selectedOptionKey), [paymentOptions, selectedOptionKey]);
     const activeTab: WalletModalTab = creditsEnabled || tab === "orders" ? tab : "topup";
-    const historyType = activeTab === "income" ? "income" : "all";
+    const historyType = activeTab === "income" ? "income" : "expenses";
     const wallet = walletResult?.data;
     const historyWallet = walletResult?.type === historyType ? wallet : undefined;
 
@@ -141,7 +141,7 @@ export function WorkspaceWalletModal({
     const openHistory = (nextTab: "income" | "history") => {
         setTab(nextTab);
         setPage(1);
-        void reloadWallet(1, nextTab === "income" ? "income" : "all");
+        void reloadWallet(1, nextTab === "income" ? "income" : "expenses");
     };
 
     useEffect(() => {
@@ -149,7 +149,7 @@ export function WorkspaceWalletModal({
         setTab(initialTab || "topup");
         setFocusKind(initialCategory && initialCategory !== "all" ? initialCategory : undefined);
         setPage(1);
-        void reloadWallet(1, initialTab === "income" ? "income" : "all");
+        void reloadWallet(1, initialTab === "income" ? "income" : "expenses");
         setPaymentsLoading(true);
         Promise.all([listTopupProducts(), listPaymentProviders(), getPaymentSettings()])
             .then(([productResult, providerResult, settingsResult]) => {
