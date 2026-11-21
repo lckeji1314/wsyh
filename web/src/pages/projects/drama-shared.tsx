@@ -4,7 +4,7 @@ import { AlertTriangle } from "lucide-react";
 
 import { CachedResourceImage } from "@/components/cached-resource-image";
 import { getResourceAccess, resolveResourceAccessURL, resourceFileUrl, type ResourceAccessVariant } from "@/services/api/resources";
-import { useResourceAccessRevision } from "@/hooks/use-resource-access-revision";
+import { useResourceDisplayUrl } from "@/hooks/use-cached-resource-url";
 import type { DramaEpisodeRow, DramaEpisodeStage, DramaMediaMode, DramaMediaStatus, DramaSourceFormat, DramaVideoContinuity } from "@/services/api/drama";
 
 export const PIPELINE_STEPS: Array<{ key: Exclude<DramaEpisodeStage, "queued" | "review" | "done">; label: string }> = [
@@ -237,26 +237,8 @@ export function srtToVtt(srt: string) {
 }
 
 /** 解析资源的授权播放地址；视频优先使用浏览器兼容的播放副本。 */
-export function useResourceMediaUrl(resourceId: string | undefined, variant: ResourceAccessVariant = "original") {
-    const accessRevision = useResourceAccessRevision();
-    const identity = `${resourceId || ""}:${variant}`;
-    const [resolved, setResolved] = useState<{ identity: string; url: string } | null>(null);
-    useEffect(() => {
-        if (!resourceId) return;
-        let active = true;
-        void getResourceAccess(`resource:${resourceId}`, "display", variant)
-            .catch(() => getResourceAccess(`resource:${resourceId}`, "display", "original"))
-            .then((access) => {
-                if (active) setResolved({ identity, url: resolveResourceAccessURL(access.url) });
-            })
-            .catch(() => {
-                if (active) setResolved({ identity, url: resourceUrl(resourceId) });
-            });
-        return () => {
-            active = false;
-        };
-    }, [accessRevision, identity, resourceId, variant]);
-    return resolved?.identity === identity ? resolved.url : "";
+export function useResourceMediaSource(resourceId: string | undefined, variant: ResourceAccessVariant = "original") {
+    return useResourceDisplayUrl(resourceId ? `resource:${resourceId}` : undefined, resourceId ? resourceUrl(resourceId) : "", variant);
 }
 
 export async function downloadResource(resourceId: string, fileName: string) {

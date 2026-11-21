@@ -17,7 +17,7 @@ import (
 )
 
 func TestUserInspirationsVisibilityOwnershipAndImport(t *testing.T) {
-	db := newSQLiteTestDB(t)
+	db := newInspirationReferenceTestDB(t)
 	if err := db.AutoMigrate(&model.UserInspiration{}, &model.SystemSetting{}); err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,18 @@ func TestUserInspirationsVisibilityOwnershipAndImport(t *testing.T) {
 			t.Fatalf("status = %v, want %d", err, status)
 		}
 	}
-	_, err = svc.UserInspirations("")
+	if err := db.Create(&model.UserInspiration{ID: "orphan-private", OwnerID: "", Visibility: "private", Mode: "image", Title: "孤立私有内容", Image: "https://example.com/private.png", Prompt: "不得公开"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	guestEntries, err := svc.UserInspirations("")
+	if err != nil || len(guestEntries) != 0 {
+		t.Fatalf("guest received private entries: %#v %v", guestEntries, err)
+	}
+	_, err = svc.UserInspiration("", entry.ID)
+	wantStatus(err, 404)
+	_, err = svc.UserInspiration("", "orphan-private")
+	wantStatus(err, 404)
+	_, err = svc.CreateUserInspiration("", input)
 	wantStatus(err, 401)
 	_, err = svc.UserInspiration("other", entry.ID)
 	wantStatus(err, 404)
@@ -61,6 +72,17 @@ func TestUserInspirationsVisibilityOwnershipAndImport(t *testing.T) {
 	if err != nil || len(visible) != 1 || visible[0].ID != other.ID {
 		t.Fatalf("private entry leaked into list: %#v %v", visible, err)
 	}
+	guestEntries, err = svc.UserInspirations("")
+	if err != nil || len(guestEntries) != 1 || guestEntries[0].ID != other.ID {
+		t.Fatalf("guest list must include only public entries: %#v %v", guestEntries, err)
+	}
+	guestEntry, err := svc.UserInspiration("", other.ID)
+	if err != nil || guestEntry.ID != other.ID {
+		t.Fatalf("guest could not read public entry: %#v %v", guestEntry, err)
+	}
+	_, err = svc.UpdateUserInspiration("", other.ID, input)
+	wantStatus(err, 401)
+	wantStatus(svc.DeleteUserInspiration("", other.ID), 401)
 	_, err = svc.UpdateUserInspiration("reader", other.ID, input)
 	wantStatus(err, 403)
 	wantStatus(svc.DeleteUserInspiration("reader", other.ID), 403)
@@ -73,6 +95,12 @@ func TestUserInspirationsVisibilityOwnershipAndImport(t *testing.T) {
 		t.Fatalf("private transition left public entry visible: %#v %v", visible, err)
 	}
 	_, err = svc.UserInspiration("reader", other.ID)
+	wantStatus(err, 404)
+	guestEntries, err = svc.UserInspirations("")
+	if err != nil || len(guestEntries) != 0 {
+		t.Fatalf("private transition left public entry visible to guests: %#v %v", guestEntries, err)
+	}
+	_, err = svc.UserInspiration("", other.ID)
 	wantStatus(err, 404)
 	if err := svc.DeleteUserInspiration("owner", entry.ID); err != nil {
 		t.Fatal(err)
@@ -91,7 +119,7 @@ func TestUserInspirationsVisibilityOwnershipAndImport(t *testing.T) {
 }
 
 func TestUserInspirationsRejectPrivateOrEphemeralCovers(t *testing.T) {
-	db := newSQLiteTestDB(t)
+	db := newInspirationReferenceTestDB(t)
 	if err := db.AutoMigrate(&model.UserInspiration{}); err != nil {
 		t.Fatal(err)
 	}

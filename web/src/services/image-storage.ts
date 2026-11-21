@@ -58,7 +58,6 @@ export async function uploadImage(input: string | Blob, onProgress?: (uploadedBy
         try {
             const resource = await uploadResourceFile(blob, "image", { width: meta.width, height: meta.height, fileName: input instanceof File ? input.name : undefined, idempotencyKey: storageKey }, onProgress);
             assertLocalMediaSession(session);
-            await primeResourceBlobCache(resourceStorageKey(resource.id), blob).catch(() => "");
             return {
                 url: resource.publicUrl || resourceFileUrl(resource.id),
                 storageKey: resourceStorageKey(resource.id),

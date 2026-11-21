@@ -2,6 +2,8 @@
 
 面向 AI 的短索引。详细文档维护规则见 [AGENTS.md](../AGENTS.md) 第 9 节「文档与交付」。
 
+- [本地定制清单与官方同步约定](design/local-customizations.md)：本地功能修改、官方合并与冲突处理的必读入口；维护当前有效行为、退场记录和全仓同步覆盖证据。
+
 ## 部署与更新入口
 
 用户要求部署服务器时，默认使用官方 Release 镜像、`docker-compose.deploy.yml` 和 Host Updater。本地 SQLite 构建与自定义 Compose 不属于后台在线更新管理范围。

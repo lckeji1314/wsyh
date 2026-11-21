@@ -5,7 +5,7 @@ import { Clapperboard, Download, Film } from "lucide-react";
 
 import type { DramaEpisodeDetail } from "@/services/api/drama";
 
-import { aspectRatioValue, downloadResource, formatDuration, MediaThumb, STAGE_LABEL, useResourceMediaUrl } from "../drama-shared";
+import { aspectRatioValue, downloadResource, formatDuration, MediaThumb, STAGE_LABEL, useResourceMediaSource } from "../drama-shared";
 import { JianyingDraftModal } from "./asset-transfer";
 import { secondsLabel } from "./segment-parts";
 
@@ -34,7 +34,7 @@ export function FinalView({
     const [exportingDraft, setExportingDraft] = useState(false);
     const videoRef = useRef<HTMLVideoElement>(null);
     useResourceMediaRefresh(() => videoRef.current, episode.finalResourceId || episode.id);
-    const url = useResourceMediaUrl(episode.finalResourceId, "playback");
+    const { url, onError } = useResourceMediaSource(episode.finalResourceId, "playback");
     const available = segments.filter((segment) => segment.videoResourceId && (segment.videoStatus === "ready" || segment.videoStatus === "stale"));
     const missing = segments.length - available.length;
     const stale = available.filter((segment) => segment.videoStatus === "stale").length;
@@ -54,7 +54,7 @@ export function FinalView({
             <div className="drama-finalv-stage">
                 <div className="drama-finalv-player" style={{ aspectRatio: aspectRatioValue(aspectRatio) }}>
                     {url ? (
-                        <video ref={videoRef} src={url} controls playsInline />
+                        <video ref={videoRef} src={url} onError={onError} controls playsInline />
                     ) : (
                         <div className="drama-finalv-empty">
                             <Film className="size-6" aria-hidden />

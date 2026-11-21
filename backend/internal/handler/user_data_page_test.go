@@ -40,13 +40,12 @@ func TestUserDataIncrementalRoutesAreRegistered(t *testing.T) {
 	}
 }
 
-func TestUserInspirationRoutesRequireLoginAndDisableCaching(t *testing.T) {
+func TestUserInspirationWriteRoutesRequireLoginAndDisableCaching(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	RegisterUserInspirationRoutes(router.Group("/api"), &service.Service{})
 	for _, route := range []struct{ method, path string }{
-		{"GET", "/api/inspirations"}, {"POST", "/api/inspirations"},
-		{"GET", "/api/inspirations/user:test"}, {"PUT", "/api/inspirations/user:test"}, {"DELETE", "/api/inspirations/user:test"},
+		{"POST", "/api/inspirations"}, {"PUT", "/api/inspirations/user:test"}, {"DELETE", "/api/inspirations/user:test"},
 	} {
 		recorder := httptest.NewRecorder()
 		router.ServeHTTP(recorder, httptest.NewRequest(route.method, route.path, nil))
@@ -58,7 +57,7 @@ func TestUserInspirationRoutesRequireLoginAndDisableCaching(t *testing.T) {
 
 func TestUserInspirationHTTPPrivatePublicLifecycle(t *testing.T) {
 	t.Setenv("REDIS_URL", "")
-	router, db, ownerCookie := profileHandlerFixture(t)
+	router, db, ownerCookie := profileHandlerFixture(t, "sqlite")
 	RegisterUserInspirationRoutes(router.Group("/api"), runtimeService)
 	RegisterInspirationFeedRoutes(router.Group("/api"), runtimeService)
 	for _, role := range []model.UserRole{model.UserRoleUser, model.UserRoleAdmin} {
@@ -113,6 +112,8 @@ func TestUserInspirationHTTPPrivatePublicLifecycle(t *testing.T) {
 	}
 	route := "/api/inspirations/" + entry.ID
 	list(ownerCookie, entry.ID)
+	list("")
+	request("GET", route, "", "", 404)
 	for _, cookie := range []string{readerCookie, adminCookie} {
 		list(cookie)
 		request("GET", route, "", cookie, 404)
@@ -121,6 +122,25 @@ func TestUserInspirationHTTPPrivatePublicLifecycle(t *testing.T) {
 	}
 	publicDraft := strings.TrimSuffix(privateDraft, "}") + `,"visibility":"public"}`
 	request("PUT", route, publicDraft, ownerCookie, 200)
+	list("", entry.ID)
+	request("GET", route, "", "", 200)
+	request("POST", "/api/inspirations", publicDraft, "", 401)
+	request("PUT", route, privateDraft, "", 401)
+	request("DELETE", route, "", "", 401)
+	request("GET", route, "", "invalid-session", 401)
+	for _, expectedUser := range []string{"guest", "another-account"} {
+		response := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", route, nil)
+		req.Header.Set("X-Canvas-Expected-User", expectedUser)
+		router.ServeHTTP(response, req)
+		wantStatus := 200
+		if expectedUser != "guest" {
+			wantStatus = 401
+		}
+		if response.Code != wantStatus {
+			t.Fatalf("guest read with expected user %q: status=%d body=%s", expectedUser, response.Code, response.Body.String())
+		}
+	}
 	request("PATCH", "/api/admin/settings/inspiration-feed", `{"hallEnabled":false,"enabled":false}`, adminCookie, 200)
 	var feed struct {
 		HallEnabled bool              `json:"hallEnabled"`
@@ -139,6 +159,8 @@ func TestUserInspirationHTTPPrivatePublicLifecycle(t *testing.T) {
 		request("DELETE", route, "", cookie, 403)
 	}
 	request("PUT", route, privateDraft, ownerCookie, 200)
+	list("")
+	request("GET", route, "", "", 404)
 	for _, cookie := range []string{readerCookie, adminCookie} {
 		list(cookie)
 		request("GET", route, "", cookie, 404)
@@ -152,6 +174,7 @@ func TestUserInspirationHTTPPrivatePublicLifecycle(t *testing.T) {
 	}
 	list(ownerCookie)
 	request("GET", route, "", ownerCookie, 404)
+	request("GET", route, "", "", 404)
 }
 
 func TestCanvasProjectResponseETagChangesWithRevisionMetadata(t *testing.T) {

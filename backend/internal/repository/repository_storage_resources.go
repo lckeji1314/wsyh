@@ -287,8 +287,8 @@ func (r *Repository) ResourceCleanupCandidates(incompleteBefore time.Time, ready
 	}
 	err := r.db.Where(
 		"(status IN ? AND updated_at <= ?) OR (status = ? AND created_at <= ?)",
-		[]model.ResourceStatus{model.ResourceStatusPending, model.ResourceStatusFailed}, incompleteBefore,
+		[]model.ResourceStatus{model.ResourceStatusPending, model.ResourceStatusFailed, model.ResourceStatusDirectPending, model.ResourceStatusDirectFallback, model.ResourceStatusDirectUploading, model.ResourceStatusDirectFinalizing, model.ResourceStatusDirectCancelled}, incompleteBefore,
 		model.ResourceStatusReady, readyBefore,
-	).Order("created_at asc, id asc").Limit(limit).Find(&resources).Error
+	).Where("NOT EXISTS (SELECT 1 FROM upload_reservations WHERE upload_reservations.id = resources.id AND upload_reservations.user_id = resources.user_id AND upload_reservations.expires_at > ?)", time.Now()).Order("created_at asc, id asc").Limit(limit).Find(&resources).Error
 	return resources, err
 }

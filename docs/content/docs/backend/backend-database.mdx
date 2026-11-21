@@ -143,7 +143,7 @@ SQL 清理不涉及浏览器本机的对话缓存，也不删除其他业务共�
 | `id` | 主键，`user:` 前缀加随机标识，由服务器生成 |
 | `owner_id` | 作者用户 ID，非空，带普通索引；创建时取登录身份，更新不能改变作者 |
 | `client_id` | 可空、最长 200 字的创建或导入标识；与 `owner_id` 组成唯一索引 `idx_user_inspirations_owner_client`，同一作者使用相同标识重试返回原条目；未提供标识时保存 NULL |
-| `visibility` | 非空，默认 `private`，仅接受 `private/public`，带普通索引；公开仅表示其他登录用户可读 |
+| `visibility` | 非空，默认 `private`，仅接受 `private/public`，带普通索引；公开条目所有人（含游客）可读，私有条目仅作者可读；写操作继续校验登录和作者归属 |
 | `mode` / `title` / `description` | 创作类型及标题、描述；类型为 `image/video/text`，标题必填且最多 200 字，描述最多 500 字 |
 | `image` | 必填封面地址，最多 2000 字；只保存地址，不下载图片，不建立私人素材授权 |
 | `prompt` / `prompt_zh` | 提示词与可选中文正文，文本列，各最多 100000 字；`prompt` 必填 |
@@ -546,6 +546,8 @@ Schema 45 新增 `upload_reservations`：`id`、`user_id`、`size`、`day`、`ex
 资源变为 ready 与删除对应预留在同一事务中提交；普通资源上传及生成结果的容量提交也使用同一锁，并计入分片预留。沿用 `UserStoredFileBytes` 的 ready 物理对象去重口径，不改变容量配置。跨 UTC 日期完成时重新预留当天日额度并释放原日额度，失败则整体回滚。
 
 预留有效期 90 分钟。失败或会话删除时释放原日额度；再次创建该账号会话时清理已到期预留。进程重启不批量删除其他实例的预留。分片文件与路由会话仍在本机，需要粘性路由；崩溃后的残片需要部署侧临时目录清理策略，未增加跨实例文件恢复或启动时全局清扫。
+
+S3 浏览器直传复用 `resources` 与 `upload_reservations`，不增加表或列：预留 ID 等于资源 ID，资源 `upload_key` 保持账号内幂等，存储位置在开始时固定。新增内部状态 `direct_pending/direct_fallback/direct_uploading/direct_finalizing/direct_cancelled`，区分直传会话、服务器兜底、完成核验的独占阶段和取消；对前端上传状态映射为 `pending/ready/failed`，既有普通上传的 pending/failed 重试合同不变。操作领取使用 `updated_at` 作为有界租约令牌，过期按条件恢复，迟到操作不能完成或重置新的领取；各次领取使用独立最终对象键，失败的孤立对象延迟清理。ready 登记、对应清理任务移除和预留消耗在同一容量锁事务内提交。临时对象通过既有 `resource_deletion_jobs` 延迟清理，活跃预留不进入普通过期资源清理。
 
 ## 更新公告配置
 

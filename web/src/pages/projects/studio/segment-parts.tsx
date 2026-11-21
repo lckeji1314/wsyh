@@ -5,7 +5,7 @@ import { useResourceMediaRefresh } from "@/hooks/use-resource-access-revision";
 
 import type { DramaCast, DramaSegment } from "@/services/api/drama";
 
-import { aspectRatioValue, CAST_KIND_LABEL, mediaBusy, MediaThumb, useResourceMediaUrl } from "../drama-shared";
+import { aspectRatioValue, CAST_KIND_LABEL, mediaBusy, MediaThumb, useResourceMediaSource } from "../drama-shared";
 
 // 剧情段的共用展示：状态、视频、生成依据（首帧 + 参考图）。分镜卡片与镜头弹窗共用，保证两处说法一致。
 
@@ -75,12 +75,12 @@ export function SegmentVideo({ segment, aspectRatio, className = "", previewReso
     const viewable = segment.videoStatus === "ready" || segment.videoStatus === "stale" || segment.videoStatus === "failed";
     const resourceId = previewResourceId || (viewable ? segment.videoResourceId : undefined);
     useResourceMediaRefresh(() => mediaRef.current, resourceId || segment.id);
-    const url = useResourceMediaUrl(resourceId, "playback");
+    const { url, onError } = useResourceMediaSource(resourceId, "playback");
     const state = segmentState(segment);
     return (
         <div className={`drama-sg-video ${className}${previewResourceId ? " is-preview" : ""}`} style={{ aspectRatio: aspectRatioValue(aspectRatio) }}>
             {url ? (
-                <video key={url} ref={mediaRef} src={url} controls playsInline preload="metadata" />
+                <video ref={mediaRef} src={url} onError={onError} controls playsInline preload="metadata" />
             ) : (
                 <span className={`drama-sg-video-empty ${state.tone === "busy" ? "is-busy" : ""}`}>
                     <Film className="size-5" aria-hidden />

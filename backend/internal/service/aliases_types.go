@@ -2,6 +2,10 @@ package service
 
 import "yingce/backend/internal/app"
 
+type DirectUploadInput = app.DirectUploadInput
+type DirectUploadReply = app.DirectUploadReply
+type DirectUploadState = app.DirectUploadState
+
 type AgentAvatarBundleManifest = app.AgentAvatarBundleManifest
 type AgentAvatarBundleImport = app.AgentAvatarBundleImport
 type Live2DImport = app.Live2DImport

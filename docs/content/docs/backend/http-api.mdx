@@ -174,12 +174,12 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 ## 用户自建灵感
 
-自建灵感保存在服务器，使用登录 Cookie 和标准业务信封。管理员与普通用户遵循相同的作者权限：私有条目只对作者可见，公开条目可供其他登录用户查看、使用，只有作者可以编辑或删除；匿名访问返回 401。所有接口返回 `Cache-Control: no-store`。
+自建灵感保存在服务器，使用标准业务信封。列表和详情支持匿名读取公开条目；登录用户还可读取自己的私有条目。管理员与普通用户遵循相同的作者权限，只有作者可以编辑或删除。没有会话 Cookie 且预期账号为空或 `guest` 才按游客处理；无效 Cookie 或账号不匹配仍返回认证错误。所有接口返回 `Cache-Control: no-store`。
 
 | 接口 | 入参与结果 |
 | --- | --- |
-| `GET /api/inspirations` | 返回 `data={entries}`，包含本人全部条目和其他用户的公开条目，按 `createdAt` 倒序、`id` 升序排列 |
-| `GET /api/inspirations/:id` | 返回一条可见灵感；条目不存在或属于他人的私有条目时返回 404 |
+| `GET /api/inspirations` | 返回 `data={entries}`；游客只返回公开条目，登录用户包含本人全部条目和其他用户公开条目，按 `createdAt` 倒序、`id` 升序排列 |
+| `GET /api/inspirations/:id` | 返回一条可见灵感；游客访问私有条目、条目不存在或属于他人的私有条目时返回 404 |
 | `POST /api/inspirations` | 创建灵感，`visibility` 缺省为 `private`；作者取当前登录用户，返回保存后的完整条目 |
 | `PUT /api/inspirations/:id` | 作者全量替换可编辑字段，返回完整条目；省略可选内容字段表示清空，省略 `visibility` 表示私有 |
 | `DELETE /api/inspirations/:id` | 作者删除自己的条目，返回 `data={ok:true}`；不删除封面地址对应的图片 |
@@ -460,6 +460,30 @@ handle 放错端点、格式错误或行 ID 不存在时，工具错误回执提
 按秒计价保留独立 `depth` 操作，按源时长向上取整预扣，成功后按输出资源探测时长或 `usage.outputDurationSeconds` 结算，缺少输出时长进入待核对。HEVC 临时结果由现有任务媒体流程下载并保存，沿用任务归属、配额、取消与失败恢复。官方分辨率、播放和真实账单边界见[相对深度视频](/docs/backend/video-depth)。
 
 ## 资源访问与 OSS/CDN 分发
+
+### S3 浏览器上传
+
+普通文件上传先由后端选择当前用户或平台已保存的存储配置，沿用凭据解密、归属和容量限制。仅 `provider=s3` 使用浏览器短期签名 PUT；其他存储返回 `transport=server`，继续原上传流程。签名固定使用配置的 S3 API Endpoint，展示/CDN 自定义域名不作为上传地址，也不在运行时尝试域名/源站两套地址。Logo、Live2D、助手 ZIP、远程 URL 导入和后台生成作品沿用各自既有路径。
+
+| 接口 | 合同 |
+| --- | --- |
+| `POST /api/resources/direct-uploads` | 请求头 `X-Idempotency-Key` 必填；正文含 `fileName/kind/size/mimeType` 和可选尺寸/时长。返回 `transport=direct` 的固定对象 PUT URL、必要 headers、`uploadId/expiresAt`，或 `transport=server`（可带复用的 `uploadId`），或已完成的 `transport=complete,resource` |
+| `GET /api/resources/direct-uploads/:id` | 返回 `pending/ready/failed`；ready 附资源。失败/过期不会授权重新写入其他对象 |
+| `POST /api/resources/direct-uploads/:id/complete` | 后端 HEAD 核对实际大小，条件 Range 读取文件头识别类型，按 ETag 条件复制到最终对象，再原子登记 ready 并消耗配额预留 |
+| `POST /api/resources/direct-uploads/:id/fallback` | 原子切换同一上传会话到服务器通道；若已完成则返回原资源。普通 `/resources` 表单及分片开始正文均传该 `uploadId`，沿用原幂等键和存储位置 |
+| `DELETE /api/resources/direct-uploads/:id` | 取消未完成会话、释放预留并安排对象清理；已完成资源保持有效 |
+
+团队空间使用对应 `/api/teams/:teamId/workspace/resources/direct-uploads` 路由，权限和归属由服务器确定。上传 URL 仅用于传文件，浏览器不携带本站 Cookie/Authorization；长期 OSS Secret 不返回前端。对象上传成功与资源登记完成是两个阶段，传输进度 100% 不代表已保存。
+
+直传网络失败或完成响应丢失后，先核验/查询原会话，ready 时直接返回；仍未完成才申请服务器兜底。`direct_upload_incomplete` 表示对象尚未完成，`direct_upload_busy` 表示另一请求正在处理。权限、配额、内容校验拒绝、主动取消和账号切换不通过兜底绕过。服务器兜底仍上传到同一 OSS，不代表 OSS 故障时自动转成本地存储。
+
+上传签名最长 15 分钟，会话预留 90 分钟；服务端上传最长 15 分钟，独占操作租约 16 分钟。短期授权到期可重新申请，已过期的会话在同一用户容量锁下释放旧预留和逻辑身份，再以原幂等键申请新会话；主动取消的身份保持关闭，不自动恢复。上传与清理竞争时，已被领取的清理任务会阻止对应对象登记 ready，迟到请求不会覆盖新会话产物。
+
+### 本机媒体副本
+
+显示入口优先使用当前账号在本机已有的内存或 IndexedDB 副本，未命中、读取/解码失败或浏览器不支持原格式时使用远端资源访问合同；视频保持原有播放副本选择。读取本机副本不额外下载整份远端视频，缓存容量不足不改变已完成的上传状态。缓存按站点、设备和账号隔离，浏览器清理缓存或换设备后自然回到远端。
+
+`blob:` 仅用于当前组件显示，卸载或切账号释放。持久化、复制链接、跨设备同步及模型输入仍使用资源 ID 和对应远端地址；需要网络访问时继续执行 CDN/OSS 分发策略。
 
 普通上传、分片合并及 URL 导入按内容签名识别 MIME，不以客户端声明或文件扩展名决定媒体类型；无法识别的内容仍可作为附件上传。上传标识对应的 ready/failed 重试均先读取内容，并核对检测后的 MIME、资源类型与大小；不一致返回 409，不覆盖原对象。这是内容判型与元数据一致性校验，不是完整格式解码或内容摘要去重。
 

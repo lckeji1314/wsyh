@@ -31,16 +31,11 @@ type UserEntryInput struct {
 }
 
 func (s *Service) UserEntries(userID string) ([]model.UserInspiration, error) {
-	if strings.TrimSpace(userID) == "" {
-		return nil, kernel.Unauthorized("请先登录")
-	}
-	return s.repo.VisibleUserInspirations(userID)
+	return s.repo.VisibleUserInspirations(strings.TrimSpace(userID))
 }
 
 func (s *Service) UserEntry(userID, id string) (*model.UserInspiration, error) {
-	if strings.TrimSpace(userID) == "" {
-		return nil, kernel.Unauthorized("请先登录")
-	}
+	userID = strings.TrimSpace(userID)
 	entry, err := s.repo.UserInspiration(strings.TrimSpace(id))
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, kernel.NotFound("灵感不存在或不可见")
@@ -48,7 +43,7 @@ func (s *Service) UserEntry(userID, id string) (*model.UserInspiration, error) {
 	if err != nil {
 		return nil, err
 	}
-	if entry.OwnerID != userID && entry.Visibility != "public" {
+	if entry.Visibility != "public" && (userID == "" || entry.OwnerID != userID) {
 		return nil, kernel.NotFound("灵感不存在或不可见")
 	}
 	return entry, nil
@@ -107,6 +102,9 @@ func (s *Service) DeleteUserEntry(userID, id string) error {
 }
 
 func (s *Service) ownedUserEntry(userID, id string) (*model.UserInspiration, error) {
+	if strings.TrimSpace(userID) == "" {
+		return nil, kernel.Unauthorized("请先登录")
+	}
 	entry, err := s.UserEntry(userID, id)
 	if err != nil {
 		return nil, err

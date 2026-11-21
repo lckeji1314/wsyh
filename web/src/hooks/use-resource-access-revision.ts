@@ -8,54 +8,51 @@ export function useResourceAccessRevision() {
     return useSyncExternalStore(subscribeResourceAccessInvalidation, getResourceAccessInvalidationSnapshot, serverSnapshot);
 }
 
-/** Preserve a mounted media element while its resource address is refreshed. */
+/** Preserve playback state when a cached source falls back or a signed address refreshes. */
 export function useResourceMediaRefresh(getMedia: () => HTMLMediaElement | null, identity: string) {
-    const getMediaRef = useRef(getMedia);
+    const snapshot = useRef({ identity, url: "", position: 0, paused: true });
+    const pendingResume = useRef<boolean | undefined>(undefined);
     useLayoutEffect(() => {
-        getMediaRef.current = getMedia;
-    });
-    useLayoutEffect(() => {
-        let stopTracking: (() => void) | undefined;
-        const unsubscribe = subscribeResourceAccessInvalidation(() => {
-            stopTracking?.();
-            const media = getMediaRef.current();
-            if (!media || !identity || media.readyState === 0) return;
-            const previousURL = media.currentSrc || media.src;
-            let position = media.currentTime;
-            let paused = media.paused;
-            const track = () => {
-                if (media.readyState > 0 && (media.currentSrc || media.src) === previousURL) {
-                    position = media.currentTime;
-                    paused = media.paused;
-                }
-            };
-            const restore = () => {
-                if ((media.currentSrc || media.src) === previousURL) return;
-                if (Number.isFinite(position)) media.currentTime = Math.min(position, Number.isFinite(media.duration) ? media.duration : position);
-            };
-            const resume = () => {
-                if ((media.currentSrc || media.src) === previousURL) return;
-                stopTracking?.();
-                if (paused) media.pause();
-                else void media.play().catch(() => undefined);
-            };
-            media.addEventListener("timeupdate", track);
-            media.addEventListener("play", track);
-            media.addEventListener("pause", track);
-            media.addEventListener("loadedmetadata", restore);
-            media.addEventListener("canplay", resume);
-            stopTracking = () => {
-                media.removeEventListener("timeupdate", track);
-                media.removeEventListener("play", track);
-                media.removeEventListener("pause", track);
-                media.removeEventListener("loadedmetadata", restore);
-                media.removeEventListener("canplay", resume);
-                stopTracking = undefined;
-            };
-        });
-        return () => {
-            unsubscribe();
-            stopTracking?.();
+        if (snapshot.current.identity !== identity) {
+            snapshot.current = { identity, url: "", position: 0, paused: true };
+            pendingResume.current = undefined;
+        }
+        const media = getMedia();
+        if (!media || !identity) return;
+        const source = () => media.currentSrc || media.src;
+        const track = () => {
+            const url = source();
+            if (media.readyState === 0 || !url || (snapshot.current.url && url !== snapshot.current.url)) return;
+            snapshot.current = { identity, url, position: media.currentTime, paused: media.paused };
         };
-    }, [identity]);
+        const restore = () => {
+            const url = source();
+            const previous = snapshot.current;
+            if (previous.url && url && previous.url !== url) {
+                if (Number.isFinite(previous.position)) media.currentTime = Math.min(previous.position, Number.isFinite(media.duration) ? media.duration : previous.position);
+                pendingResume.current = previous.paused;
+            }
+            snapshot.current = { identity, url, position: media.currentTime, paused: pendingResume.current ?? media.paused };
+        };
+        const resume = () => {
+            if (pendingResume.current === undefined) return;
+            const paused = pendingResume.current;
+            pendingResume.current = undefined;
+            if (paused) media.pause();
+            else void media.play().catch(() => undefined);
+        };
+        track();
+        media.addEventListener("timeupdate", track);
+        media.addEventListener("play", track);
+        media.addEventListener("pause", track);
+        media.addEventListener("loadedmetadata", restore);
+        media.addEventListener("canplay", resume);
+        return () => {
+            media.removeEventListener("timeupdate", track);
+            media.removeEventListener("play", track);
+            media.removeEventListener("pause", track);
+            media.removeEventListener("loadedmetadata", restore);
+            media.removeEventListener("canplay", resume);
+        };
+    });
 }

@@ -5,6 +5,7 @@ import { getActiveUserScope } from "@/lib/user-scope";
 import { resolveImageUrl } from "@/services/image-storage";
 import { prepareCanvasImage } from "@/services/canvas-image-loader";
 import { useResourceAccessRevision } from "@/hooks/use-resource-access-revision";
+import { useCachedResourceDisplay } from "@/hooks/use-cached-resource-url";
 
 type CachedResourceImageProps = Omit<ImgHTMLAttributes<HTMLImageElement>, "src"> & {
     storageKey?: string;
@@ -15,11 +16,7 @@ type CachedResourceImageProps = Omit<ImgHTMLAttributes<HTMLImageElement>, "src">
     variant?: ResourceAccessVariant;
 };
 
-/**
- * 远程资源图片统一使用 OSS/CDN 授权地址。
- * Blob 缓存仍可用于导出、抽帧等字节处理，但不作为媒体展示 src，避免把
- * `blob:http(s)://...` 泄露到节点、素材库和浏览器媒体链路中。
- */
+/** 本机已有原图优先显示；Blob 地址仅由此组件持有，不写回素材或节点。 */
 export function CachedResourceImage({ storageKey, src = "", fallback = null, loadingFallback = fallback, eager = false, variant = "original", onError, ...props }: CachedResourceImageProps) {
     const accessRevision = useResourceAccessRevision();
     const resourceId = resourceIdFromStorageKey(storageKey);
@@ -29,6 +26,7 @@ export function CachedResourceImage({ storageKey, src = "", fallback = null, loa
     const identity = `${scope}:${resourceId || storageKey || src}:${remoteResource ? accessRevision : 0}`;
     const targetRef = useRef<HTMLSpanElement>(null);
     const [nearViewport, setNearViewport] = useState(eager || !remoteResource);
+    const local = useCachedResourceDisplay(storageKey, nearViewport || eager);
     const [displayed, setDisplayed] = useState<{ identity: string; src: string } | null>(null);
     const displayedRef = useRef(displayed);
     displayedRef.current = displayed;
@@ -59,13 +57,13 @@ export function CachedResourceImage({ storageKey, src = "", fallback = null, loa
     }, [eager, remoteResource]);
 
     useEffect(() => {
-        if (remoteResource && !nearViewport) return;
+        if ((remoteResource && !nearViewport) || local.loading) return;
         const controller = new AbortController();
         let cancelled = false;
         const isCurrent = () => !cancelled && !controller.signal.aborted && getActiveUserScope() === scope;
         const load = async () => {
-            let candidate = src;
-            if (remoteResource && resourceId) {
+            let candidate = local.url || src;
+            if (remoteResource && resourceId && !local.url) {
                 try {
                     const access = await getResourceAccess(storageKey, "display", variant);
                     candidate = resolveResourceAccessURL(access.url);
@@ -81,9 +79,15 @@ export function CachedResourceImage({ storageKey, src = "", fallback = null, loa
             try {
                 await prepareCanvasImage(candidate, controller.signal);
             } catch (error) {
+                if (local.url) {
+                    if (isCurrent()) local.reject();
+                    return;
+                }
                 if (!remoteResource || variant !== "thumbnail") {
-                    if (candidate !== src && src) await prepareCanvasImage(src, controller.signal);
-                    else throw error;
+                    if (candidate !== src && src) {
+                        await prepareCanvasImage(src, controller.signal);
+                        candidate = src;
+                    } else throw error;
                 } else {
                     const access = await getResourceAccess(storageKey, "display", "original");
                     const originalURL = resolveResourceAccessURL(access.url);
@@ -104,9 +108,14 @@ export function CachedResourceImage({ storageKey, src = "", fallback = null, loa
             cancelled = true;
             controller.abort();
         };
-    }, [identity, localImageResource, nearViewport, remoteResource, resourceId, scope, src, storageKey, variant]);
+    }, [identity, local.loading, local.reject, local.url, localImageResource, nearViewport, remoteResource, resourceId, scope, src, storageKey, variant]);
 
     const handleImgError = (e: React.SyntheticEvent<HTMLImageElement, Event>) => {
+        if (local.url && cachedSrc === local.url) {
+            local.reject();
+            setDisplayed(null);
+            return;
+        }
         if (localImageResource && storageKey && cachedSrc.startsWith("blob:")) {
             void resolveImageUrl(storageKey)
                 .then((url) => {

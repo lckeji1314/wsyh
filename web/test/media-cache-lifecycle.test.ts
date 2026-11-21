@@ -12,6 +12,9 @@ const scenarios = [
     ["local-scope", "会话清理只回收本地URL，迟到读取不能跨账号发布"],
     ["upload-errors", "图片永久失败和本地保存失败会回收预览，瞬时失败保留可恢复原件"],
     ["hook-lifecycle", "真实图片lease hook重渲染和减少可见度不破坏旧图，卸载释放"],
+    ["disk-display", "显示先读本机磁盘且不下载文件，解码失败只回退远端一次"],
+    ["large-persist", "超过64MiB的媒体可独占写入磁盘，闲置内存和队列仍有界"],
+    ["playback-source", "本地源失效切远端后保持同一媒体的播放位置与播放状态"],
 ] as const;
 
 for (const [scenario, title] of scenarios) {

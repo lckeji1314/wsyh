@@ -6,10 +6,10 @@ import { createUserInspiration, deleteUserInspiration, getUserInspiration, listU
 import { parseInspirationPayload, useInspirationStore } from "@/stores/use-inspiration-store";
 import { useUserStore } from "@/stores/use-user-store";
 
-/** 服务端内容仅留在当前账号的查询缓存。 */
+/** 服务端内容只留在当前账号或游客的查询缓存。 */
 export function useUserInspirations(userId: string | undefined, enabled: boolean) {
     const queryClient = useQueryClient();
-    const queryKey = ["user-inspirations", userId] as const;
+    const queryKey = ["user-inspirations", userId ?? "guest"] as const;
     const mounted = useRef(true);
     const inFlight = useRef(false);
     const [busy, setBusy] = useState(false);
@@ -23,14 +23,19 @@ export function useUserInspirations(userId: string | undefined, enabled: boolean
     const query = useQuery({
         queryKey,
         queryFn: ({ signal }) => listUserInspirations(signal),
-        enabled: enabled && Boolean(userId),
+        enabled,
         staleTime: 0,
         gcTime: 0,
         refetchOnWindowFocus: "always",
     });
 
+    function assertCurrentReader() {
+        if (!isCurrent()) throw new Error("登录状态已变化，请重新打开灵感后操作");
+    }
+
     function assertCurrent() {
-        if (!userId || !isCurrent()) throw new Error("登录状态已变化，请重新打开灵感后操作");
+        assertCurrentReader();
+        if (!userId) throw new Error("请先登录后再保存灵感");
         return userId;
     }
 
@@ -85,9 +90,9 @@ export function useUserInspirations(userId: string | undefined, enabled: boolean
 
     async function detail(item: CreationInspiration) {
         if (!item.ownerId) return item;
-        assertCurrent();
+        assertCurrentReader();
         const entry = await getUserInspiration(catalogIdOf(item));
-        assertCurrent();
+        assertCurrentReader();
         remember(entry);
         return entry;
     }

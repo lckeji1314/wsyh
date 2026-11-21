@@ -1,6 +1,9 @@
 package storage
 
 import (
+	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,6 +12,72 @@ import (
 	"testing"
 	"time"
 )
+
+func TestS3DirectUploadSignsOneObjectAndVerifiesBeforeCopy(t *testing.T) {
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
+	var calls []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		if strings.HasSuffix(r.URL.Path, "/missing") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		switch r.Method {
+		case http.MethodHead:
+			w.Header().Set("ETag", `"original-etag"`)
+			w.Header().Set("Content-Length", "7")
+		case http.MethodGet:
+			if r.Header.Get("Range") != "bytes=0-4095" || r.Header.Get("If-Match") != `"original-etag"` {
+				t.Error("inspection must pin the ranged read to its HEAD object")
+			}
+			w.Header().Set("ETag", `"original-etag"`)
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = io.WriteString(w, "payload")
+		case http.MethodPut:
+			source, _ := url.PathUnescape(r.Header.Get("X-Amz-Copy-Source"))
+			if source != "bucket/stage/file.bin" || r.Header.Get("X-Amz-Copy-Source-If-Match") != `"original-etag"` {
+				t.Error("copy must require the inspected source checksum")
+			}
+			if r.Header.Get("X-Amz-Metadata-Directive") != "REPLACE" || r.Header.Get("Content-Type") != "text/plain" {
+				t.Error("copy must publish the verified content type")
+			}
+			w.Header().Set("Content-Type", "application/xml")
+			_, _ = io.WriteString(w, `<CopyObjectResult><ETag>"copied-etag"</ETag></CopyObjectResult>`)
+		}
+	}))
+	defer server.Close()
+	setting := Settings{Provider: s3Provider, Region: "cn-nb2", Endpoint: server.URL, Bucket: "bucket", AccessKeyID: "access-id", AccessKeySecret: "secret-value"}
+	value, headers, err := SignedS3UploadURL(setting, "stage/file.bin", "application/octet-stream", 7, time.Now().Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Path != "/bucket/stage/file.bin" || parsed.Query().Get("X-Amz-Signature") == "" {
+		t.Fatal("upload URL is not signed for the requested object")
+	}
+	if headers["Content-Type"] != "application/octet-stream" || strings.Contains(value, "secret-value") || len(calls) != 0 {
+		t.Fatal("signing changed transport or leaked credentials")
+	}
+	other := setting
+	other.Provider = volcengineTOSProvider
+	if _, _, err := SignedS3UploadURL(other, "stage/file.bin", "text/plain", 7, time.Now().Add(time.Minute)); err == nil {
+		t.Fatal("TOS was enabled without requesting that provider")
+	}
+	object, err := InspectS3Upload(context.Background(), setting, "stage/file.bin")
+	if err != nil || object.Size != 7 || string(object.Prefix) != "payload" {
+		t.Fatalf("inspection=%+v err=%v", object, err)
+	}
+	etag, err := CommitS3Upload(context.Background(), setting, "stage/file.bin", "final/file.bin", object.ETag, "text/plain")
+	if err != nil || etag != "copied-etag" {
+		t.Fatalf("copy=%s err=%v", etag, err)
+	}
+	if _, err := InspectS3Upload(context.Background(), setting, "missing"); !errors.Is(err, ErrS3UploadMissing) {
+		t.Fatalf("missing object: %v", err)
+	}
+	if strings.Join(calls, ",") != "HEAD /bucket/stage/file.bin,GET /bucket/stage/file.bin,PUT /bucket/final/file.bin,HEAD /bucket/missing" {
+		t.Fatalf("calls=%v", calls)
+	}
+}
 
 // 展示地址的签名时间由调用方对齐；同一时间窗内重复签发必须得到逐字节相同的 URL，
 // 否则浏览器 HTTP 缓存（以完整 URL 为键）在每次刷新画布时都会失效并重新下载对象。

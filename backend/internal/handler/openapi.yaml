@@ -75,7 +75,8 @@ paths:
     get:
       tags: [inspirations]
       summary: 读取本人灵感和其他用户公开的灵感
-      description: 要求登录，按创建时间倒序。data={entries:[UserInspiration]}，仅返回本人所有条目和其他用户 visibility=public 的条目；不受灵感大厅开关控制。Cache-Control 为 no-store。
+      security: [{}, { sessionCookie: [] }]
+      description: 游客仅返回 visibility=public 的条目，登录用户另包含本人私有条目，按创建时间倒序。data={entries:[UserInspiration]}；无效会话和预期账号不匹配仍拒绝，不受灵感大厅开关控制。Cache-Control 为 no-store。
       responses:
         "200": { $ref: "#/components/responses/Envelope" }
         "401": { $ref: "#/components/responses/Error" }
@@ -98,7 +99,8 @@ paths:
     get:
       tags: [inspirations]
       summary: 读取一条可见的用户灵感
-      description: 要求登录。私有条目仅作者可读；其他人的私有条目与不存在的条目均返回 404。data 为 UserInspiration；Cache-Control 为 no-store。
+      security: [{}, { sessionCookie: [] }]
+      description: 公开条目允许游客读取，私有条目仅登录作者可读；不可见与不存在的条目均返回 404。无效会话仍拒绝。data 为 UserInspiration；Cache-Control 为 no-store。
       responses:
         "200": { $ref: "#/components/responses/Envelope" }
         "401": { $ref: "#/components/responses/Error" }
@@ -4599,6 +4601,84 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+  /resources/direct-uploads:
+    servers: *workspaceContentServers
+    post:
+      tags: [resources]
+      summary: 申请 S3 浏览器上传或选择原服务器通道
+      description: 复用用户或平台存储配置，先鉴权并预留容量；仅 S3 签发固定临时对象的短期 PUT。返回 transport=direct（uploadId/method/url/headers/expiresAt）、server（可选 uploadId）或 complete（resource）。长期密钥不返回。相同幂等身份复用存储位置和资源。
+      parameters:
+        - { in: header, name: X-Idempotency-Key, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fileName, kind, size]
+              properties:
+                fileName: { type: string, minLength: 1, maxLength: 255 }
+                kind: { type: string, enum: [image, video, audio, file] }
+                size: { type: integer, format: int64, minimum: 1 }
+                mimeType: { type: string, maxLength: 120 }
+                width: { type: integer }
+                height: { type: integer }
+                durationMs: { type: integer, format: int64 }
+      responses:
+        "200": { $ref: "#/components/responses/Envelope" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /resources/direct-uploads/{id}:
+    servers: *workspaceContentServers
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string } }
+    get:
+      tags: [resources]
+      summary: 查询本人上传会话状态
+      description: data.status 为 pending/ready/failed，ready 附 resource；失败可含 error/reason。团队空间由有效成员身份确定归属。
+      responses:
+        "200": { $ref: "#/components/responses/Envelope" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [resources]
+      summary: 取消未完成上传并释放预留
+      description: 已 ready 的资源保持有效；取消的临时对象延迟清理。data 为空对象。
+      responses:
+        "200": { $ref: "#/components/responses/Envelope" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /resources/direct-uploads/{id}/complete:
+    servers: *workspaceContentServers
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string } }
+    post:
+      tags: [resources]
+      summary: 核验 S3 对象并完成资源登记
+      description: 后端以 HEAD/条件 Range 核验实际大小与类型，以条件 Copy 固化最终对象，原子登记 ready 并消耗预留；重复完成返回原资源。409 direct_upload_incomplete 表示对象未完成，direct_upload_busy 表示正在处理；内容不符返回400，不允许兜底绕过。
+      responses:
+        "200": { description: "data={resource}" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+  /resources/direct-uploads/{id}/fallback:
+    servers: *workspaceContentServers
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string } }
+    post:
+      tags: [resources]
+      summary: 将未完成的直传会话转到服务器上传
+      description: 原子切换，不与完成核验同时写。返回 transport=server,uploadId 或已经完成的 transport=complete,resource；后续原资源表单/分片请求携带 uploadId 与相同 X-Idempotency-Key，复用原资源、位置和预留。
+      responses:
+        "200": { $ref: "#/components/responses/Envelope" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /resources/access:
     servers: *workspaceContentServers
     post:
@@ -5085,7 +5165,7 @@ components:
       required: [mode, title, image, prompt]
       properties:
         clientId: { type: string, maxLength: 200, description: 仅用于创建时按作者去重的导入标识 }
-        visibility: { type: string, enum: [private, public], default: private, description: 公开条目对其他登录用户可见 }
+        visibility: { type: string, enum: [private, public], default: private, description: 公开条目所有人含游客可见，私有条目仅作者可见 }
         mode: { type: string, enum: [image, video, text] }
         title: { type: string, minLength: 1, maxLength: 200 }
         description: { type: string, maxLength: 500 }

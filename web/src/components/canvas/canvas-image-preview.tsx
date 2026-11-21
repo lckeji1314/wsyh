@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { resolveImageUrl } from "@/services/image-storage";
 import { useResourceAccessRevision } from "@/hooks/use-resource-access-revision";
-import { useCachedResourceUrl } from "@/hooks/use-cached-resource-url";
+import { useCachedResourceDisplay } from "@/hooks/use-cached-resource-url";
 
 type CanvasImagePreviewProps = {
     src?: string;
@@ -22,7 +22,8 @@ export function CanvasImagePreview({ src = "", storageKey, alt: altProp, onClose
     const accessRevision = useResourceAccessRevision();
     const { t } = useTranslation();
     const alt = altProp ?? t("canvasB.common.image");
-    const cachedUrl = useCachedResourceUrl(storageKey);
+    const local = useCachedResourceDisplay(storageKey);
+    const cachedUrl = local.url;
     const [resolvedSrc, setResolvedSrc] = useState(storageKey ? "" : src);
     const [loading, setLoading] = useState(Boolean(src || storageKey));
     const [error, setError] = useState(false);
@@ -76,7 +77,7 @@ export function CanvasImagePreview({ src = "", storageKey, alt: altProp, onClose
         setZoom(INITIAL_ZOOM);
         dragRef.current = null;
         setDragging(false);
-        if (localSrc || (!src && !storageKey))
+        if (localSrc || local.loading || (!src && !storageKey))
             return () => {
                 cancelled = true;
             };
@@ -99,7 +100,7 @@ export function CanvasImagePreview({ src = "", storageKey, alt: altProp, onClose
         return () => {
             cancelled = true;
         };
-    }, [accessRevision, src, storageKey, cachedUrl]);
+    }, [accessRevision, src, storageKey, cachedUrl, local.loading]);
 
     if (!src && !storageKey) return null;
 
@@ -224,6 +225,10 @@ export function CanvasImagePreview({ src = "", storageKey, alt: altProp, onClose
                                 setError(false);
                             }}
                             onError={() => {
+                                if (local.url && resolvedSrc === local.url) {
+                                    local.reject();
+                                    return;
+                                }
                                 setLoading(false);
                                 setError(true);
                             }}

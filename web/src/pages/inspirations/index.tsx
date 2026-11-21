@@ -473,7 +473,7 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
                 {loadError ? <WorkspaceErrorState compact title="外部灵感目录加载失败" description={loadError} onRetry={() => setReloadKey((key) => key + 1)} /> : null}
                 {!shouldLoadCatalog ? (
                     <div className="inspiration-hall-deferred" aria-hidden="true" />
-                ) : (!catalog && !loadError) || !hydrated || (Boolean(userId) && remote.query.isPending) ? (
+                ) : (!catalog && !loadError) || !hydrated || remote.query.isPending ? (
                     <WorkspaceLoadingState label="正在准备灵感" rows={3} />
                 ) : paged.length ? (
                     <>
@@ -519,9 +519,7 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
                             view === "favorites"
                                 ? "点卡片右上角的爱心，把喜欢的创意留在这里。"
                                 : view === "public"
-                                  ? userId
-                                      ? "还没有用户公开的灵感。新建时选择公开，即可分享给其他登录用户。"
-                                      : "登录后可以查看用户公开的灵感。"
+                                  ? "还没有用户公开的灵感。新建时选择公开，即可分享给所有人，无需登录即可浏览。"
                                   : view === "mine"
                                     ? "点右上角「新建灵感」，保存自己的创意。"
                                     : catalog?.hallEnabled === false && !hasFilters

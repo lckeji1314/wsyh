@@ -3,15 +3,17 @@ let stopCurrentPreview: (() => void) | undefined;
 export const VIDEO_HOVER_DELAY_MS = 350;
 export const VIDEO_HOVER_PREVIEW_MS = 3000;
 
-export function bindCanvasVideoHoverPreview(element: HTMLElement, resolveSource: () => Promise<string>) {
+export type CanvasVideoHoverSource = { url: string; release?: () => void; fallback?: () => Promise<string> };
+
+export function bindCanvasVideoHoverPreview(element: HTMLElement, resolveSource: () => Promise<CanvasVideoHoverSource>) {
     let stop: (() => void) | undefined;
     const enter = (event: PointerEvent) => {
-        if (event.pointerType !== "mouse" || event.buttons || document.hidden
-            || window.matchMedia("(prefers-reduced-motion: reduce)").matches
-            || element.closest('[data-canvas-viewport-interacting="true"]')) return;
+        if (event.pointerType !== "mouse" || event.buttons || document.hidden || window.matchMedia("(prefers-reduced-motion: reduce)").matches || element.closest('[data-canvas-viewport-interacting="true"]')) return;
         stopCurrentPreview?.();
         let disposed = false;
         let video: HTMLVideoElement | undefined;
+        let source: CanvasVideoHoverSource | undefined;
+        let fallbackStarted = false;
         let playbackTimer: ReturnType<typeof setTimeout> | undefined;
         const listeners = new AbortController();
         const viewport = element.closest("[data-canvas-viewport]");
@@ -36,6 +38,8 @@ export function bindCanvasVideoHoverPreview(element: HTMLElement, resolveSource:
                 video.load();
                 video.remove();
             }
+            source?.release?.();
+            source = undefined;
             if (stopCurrentPreview === cancel) stopCurrentPreview = undefined;
             if (stop === cancel) stop = undefined;
         };
@@ -45,28 +49,70 @@ export function bindCanvasVideoHoverPreview(element: HTMLElement, resolveSource:
                 cancel();
                 return;
             }
-            void resolveSource().then((src) => {
-                if (disposed) return;
-                if (!src || !element.isConnected || document.hidden) { cancel(); return; }
-                video = document.createElement("video");
-                video.muted = true;
-                video.playsInline = true;
-                video.preload = "metadata";
-                video.className = "pointer-events-none absolute inset-0 size-full rounded-[var(--node-radius)] bg-black object-contain";
-                video.setAttribute("aria-hidden", "true");
-                video.dataset.canvasHoverPreview = "true";
-                video.addEventListener("ended", cancel, { signal: listeners.signal });
-                video.addEventListener("error", cancel, { signal: listeners.signal });
-                video.addEventListener("timeupdate", () => {
-                    if (video && video.currentTime >= VIDEO_HOVER_PREVIEW_MS / 1000) cancel();
-                }, { signal: listeners.signal });
-                video.addEventListener("playing", () => {
-                    if (!playbackTimer) playbackTimer = setTimeout(cancel, VIDEO_HOVER_PREVIEW_MS);
-                }, { signal: listeners.signal });
-                video.src = src;
-                element.appendChild(video);
-                void video.play().catch(cancel);
-            }).catch(cancel);
+            void resolveSource()
+                .then((resolved) => {
+                    if (disposed) {
+                        resolved.release?.();
+                        return;
+                    }
+                    source = resolved;
+                    if (!source.url || !element.isConnected || document.hidden) {
+                        cancel();
+                        return;
+                    }
+                    const recover = () => {
+                        if (disposed || fallbackStarted) return;
+                        if (!source?.fallback) {
+                            cancel();
+                            return;
+                        }
+                        fallbackStarted = true;
+                        void source
+                            .fallback()
+                            .then((url) => {
+                                if (disposed || !video) return;
+                                if (!url) {
+                                    cancel();
+                                    return;
+                                }
+                                video.src = url;
+                                source?.release?.();
+                                source = { url };
+                                void video.play().catch(cancel);
+                            })
+                            .catch(cancel);
+                    };
+                    video = document.createElement("video");
+                    video.muted = true;
+                    video.playsInline = true;
+                    video.preload = "metadata";
+                    video.className = "pointer-events-none absolute inset-0 size-full rounded-[var(--node-radius)] bg-black object-contain";
+                    video.setAttribute("aria-hidden", "true");
+                    video.dataset.canvasHoverPreview = "true";
+                    video.addEventListener("ended", cancel, { signal: listeners.signal });
+                    video.addEventListener("error", () => (fallbackStarted ? cancel() : recover()), { signal: listeners.signal });
+                    video.addEventListener(
+                        "timeupdate",
+                        () => {
+                            if (video && video.currentTime >= VIDEO_HOVER_PREVIEW_MS / 1000) cancel();
+                        },
+                        { signal: listeners.signal },
+                    );
+                    video.addEventListener(
+                        "playing",
+                        () => {
+                            if (!playbackTimer) playbackTimer = setTimeout(cancel, VIDEO_HOVER_PREVIEW_MS);
+                        },
+                        { signal: listeners.signal },
+                    );
+                    video.src = source.url;
+                    element.appendChild(video);
+                    void video.play().catch((error) => {
+                        if (error instanceof Error && error.name === "NotSupportedError") recover();
+                        else cancel();
+                    });
+                })
+                .catch(cancel);
         }, VIDEO_HOVER_DELAY_MS);
         // Bound stalled network/decoder sessions as well as actual playback.
         const deadline = setTimeout(cancel, 8000);
@@ -78,7 +124,13 @@ export function bindCanvasVideoHoverPreview(element: HTMLElement, resolveSource:
             window.addEventListener(type, cancel, { capture: true, passive: true, signal: listeners.signal });
         }
         document.addEventListener("visibilitychange", cancel, { signal: listeners.signal });
-        document.addEventListener("play", (event) => { if (event.target !== video) cancel(); }, { capture: true, signal: listeners.signal });
+        document.addEventListener(
+            "play",
+            (event) => {
+                if (event.target !== video) cancel();
+            },
+            { capture: true, signal: listeners.signal },
+        );
     };
     const leave = () => stop?.();
     element.addEventListener("pointerenter", enter);

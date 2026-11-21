@@ -1,4 +1,4 @@
-import { getActiveUserScope } from "@/lib/user-scope";
+import { assertCurrentUserSession, captureUserSession, getActiveUserScope } from "@/lib/user-scope";
 import { workspaceApiPath } from "@/lib/workspace-routes";
 import { localForageStorageForScope, removeScopedStorageByPrefix } from "@/lib/localforage-storage";
 import { http, apiBaseURL, ApiError } from "@/services/api/request";
@@ -467,44 +467,133 @@ export function isResourceUrl(url?: string) {
 const CHUNK_UPLOAD_THRESHOLD = 50 << 20;
 const CHUNK_UPLOAD_RETRIES = 2;
 
+type ResourceUploadTicket = { transport: "server"; uploadId?: string } | { transport: "complete"; resource: RemoteResource } | { transport: "direct"; uploadId: string; method: "PUT"; url: string; headers: Record<string, string>; expiresAt: string };
+
 export async function uploadResourceFile(file: Blob, kind: "image" | "video" | "audio" | "file", meta?: ResourceUploadMeta, onProgress?: (uploadedBytes: number, totalBytes: number) => void): Promise<RemoteResource> {
     const name = meta?.fileName || (file instanceof File ? file.name : `${kind}.${extensionFromMime(file.type, kind)}`);
-    // 分片与 multipart 两条路径的失败都要归一成 ResourceUploadError，
-    // 否则调用方只能靠文案猜测该重试还是该报错。
+    const session = captureUserSession();
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    session.signal.addEventListener("abort", abort, { once: true });
+    meta?.signal?.addEventListener("abort", abort, { once: true });
+    if (session.signal.aborted || meta?.signal?.aborted) controller.abort();
+    const uploadMeta: ResourceUploadMeta = { ...meta, expectedUserId: meta?.expectedUserId || session.scope, idempotencyKey: meta?.idempotencyKey || crypto.randomUUID(), signal: controller.signal };
+    let directUploadId: string | undefined;
     try {
-        if (file.size > CHUNK_UPLOAD_THRESHOLD) {
-            const resource = await uploadFileInChunks(file, name, kind, meta, onProgress);
-            resourceCache.set(resourceCacheKey(resource.id), resource);
-            return resource;
+        const ticket = await http.post<ResourceUploadTicket>(
+            "/resources/direct-uploads",
+            { fileName: name, kind, size: file.size, mimeType: file.type || "application/octet-stream", width: meta?.width, height: meta?.height, durationMs: meta?.durationMs },
+            scopedUploadConfig(uploadMeta, uploadRequestConfig(uploadMeta.idempotencyKey)),
+        );
+        let resource: RemoteResource;
+        if (ticket.transport === "complete") resource = ticket.resource;
+        else if (ticket.transport === "server") {
+            directUploadId = ticket.uploadId;
+            resource = await uploadResourceViaServer(file, name, kind, uploadMeta, onProgress, ticket.uploadId);
+        } else {
+            directUploadId = ticket.uploadId;
+            try {
+                await putResourceDirectly(ticket, file, uploadMeta.signal!, onProgress);
+            } catch (error) {
+                if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) throw error;
+                // PUT 响应可能丢失。先由服务端核验对象，避免重传已成功的文件。
+            }
+            const path = `/resources/direct-uploads/${encodeURIComponent(ticket.uploadId)}`;
+            try {
+                resource = (await http.post<{ resource: RemoteResource }>(`${path}/complete`, undefined, scopedUploadConfig(uploadMeta, uploadRequestConfig(undefined, file.size)))).resource;
+            } catch (error) {
+                if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) throw error;
+                if (error instanceof ApiError && !error.retryable && error.reason !== "direct_upload_incomplete") throw error;
+                const state = await http.get<{ status: "pending" | "ready" | "failed"; resource?: RemoteResource }>(path, scopedUploadConfig(uploadMeta, uploadRequestConfig()));
+                if (state.status === "ready" && state.resource) resource = state.resource;
+                else {
+                    if (state.status !== "pending") throw new ResourceUploadError("上传会话已结束，请重新上传", { permanent: true });
+                    const fallback = await http.post<{ transport: "server"; uploadId: string } | { transport: "complete"; resource: RemoteResource }>(`${path}/fallback`, undefined, scopedUploadConfig(uploadMeta, uploadRequestConfig()));
+                    resource = fallback.transport === "complete" ? fallback.resource : await uploadResourceViaServer(file, name, kind, uploadMeta, onProgress, fallback.uploadId);
+                }
+            }
         }
-        const formData = new FormData();
-        formData.append("kind", kind);
-        formData.append("file", file, name);
-        if (meta?.width) formData.append("width", String(Math.round(meta.width)));
-        if (meta?.height) formData.append("height", String(Math.round(meta.height)));
-        if (meta?.durationMs) formData.append("durationMs", String(Math.round(meta.durationMs)));
-        const data = await http.post<{ resource: RemoteResource }>("/resources", formData, {
-            ...scopedUploadConfig(meta, uploadRequestConfig(meta?.idempotencyKey, file.size)),
-            onUploadProgress: onProgress
-                ? ({ loaded, total }) => {
-                      if (total && total > 0) onProgress(Math.min(file.size, (file.size * loaded) / total), file.size);
-                  }
-                : undefined,
-        });
-        resourceCache.set(resourceCacheKey(data.resource.id), data.resource);
-        return data.resource;
+        assertCurrentUserSession(session);
+        scopedUploadConfig(uploadMeta);
+        resourceCache.set(resourceCacheKey(resource.id), resource);
+        // 上传者已经持有原文件；缓存失败不能把已完成的服务端保存变成上传失败。
+        await import("@/services/resource-blob-cache")
+            .then(({ primeResourceBlobCache }) => {
+                assertCurrentUserSession(session);
+                return primeResourceBlobCache(resourceStorageKey(resource.id), file);
+            })
+            .catch(() => undefined);
+        assertCurrentUserSession(session);
+        return resource;
     } catch (error) {
+        if (controller.signal.aborted && directUploadId && session.scope === getActiveUserScope() && !session.signal.aborted) {
+            await http.delete(`/resources/direct-uploads/${encodeURIComponent(directUploadId)}`, scopedUploadConfig({ ...uploadMeta, signal: undefined }, uploadRequestConfig())).catch(() => undefined);
+        }
+        if (controller.signal.aborted) throw new DOMException("上传已取消", "AbortError");
         throw normalizeUploadError(error);
+    } finally {
+        session.signal.removeEventListener("abort", abort);
+        meta?.signal?.removeEventListener("abort", abort);
     }
+}
+
+function putResourceDirectly(ticket: Extract<ResourceUploadTicket, { transport: "direct" }>, file: Blob, signal: AbortSignal, onProgress?: (uploadedBytes: number, totalBytes: number) => void) {
+    return new Promise<void>((resolve, reject) => {
+        if (signal.aborted) return reject(new DOMException("上传已取消", "AbortError"));
+        const xhr = new XMLHttpRequest();
+        const abort = () => xhr.abort();
+        const finish = (error?: Error) => {
+            signal.removeEventListener("abort", abort);
+            xhr.onload = xhr.onerror = xhr.ontimeout = xhr.onabort = null;
+            xhr.upload.onprogress = null;
+            if (error) reject(error);
+            else resolve();
+        };
+        xhr.open(ticket.method, ticket.url);
+        xhr.withCredentials = false;
+        xhr.timeout = uploadTimeoutMs(file.size);
+        for (const [key, value] of Object.entries(ticket.headers)) xhr.setRequestHeader(key, value);
+        xhr.upload.onprogress = ({ loaded }) => onProgress?.(Math.min(loaded, file.size), file.size);
+        xhr.onload = () => finish(xhr.status >= 200 && xhr.status < 300 ? undefined : new Error(`对象存储上传失败（HTTP ${xhr.status}）`));
+        xhr.onerror = () => finish(new Error("无法连接对象存储"));
+        xhr.ontimeout = () => finish(new Error("对象存储上传超时"));
+        xhr.onabort = () => finish(new DOMException("上传已取消", "AbortError"));
+        signal.addEventListener("abort", abort, { once: true });
+        try {
+            xhr.send(file);
+        } catch {
+            finish(new Error("无法开始对象存储上传"));
+        }
+    });
+}
+
+async function uploadResourceViaServer(file: Blob, name: string, kind: "image" | "video" | "audio" | "file", meta: ResourceUploadMeta, onProgress?: (uploadedBytes: number, totalBytes: number) => void, uploadId?: string) {
+    if (file.size > CHUNK_UPLOAD_THRESHOLD) return uploadFileInChunks(file, name, kind, meta, onProgress, uploadId);
+    const formData = new FormData();
+    formData.append("kind", kind);
+    formData.append("file", file, name);
+    if (uploadId) formData.append("uploadId", uploadId);
+    if (meta.width) formData.append("width", String(Math.round(meta.width)));
+    if (meta.height) formData.append("height", String(Math.round(meta.height)));
+    if (meta.durationMs) formData.append("durationMs", String(Math.round(meta.durationMs)));
+    const data = await http.post<{ resource: RemoteResource }>("/resources", formData, {
+        ...scopedUploadConfig(meta, uploadRequestConfig(meta.idempotencyKey, file.size)),
+        onUploadProgress: onProgress
+            ? ({ loaded, total }) => {
+                  if (total && total > 0) onProgress(Math.min(file.size, (file.size * loaded) / total), file.size);
+              }
+            : undefined,
+    });
+    return data.resource;
 }
 
 // 分片上传：POST 开始会话 → 逐片 PUT 原始二进制（每片 8MB）→ POST 合并落库。
 // 单请求体积小、可断点续传/失败重试；单文件不再受 50MB 限制（仅日/总量配额约束）。
-async function uploadFileInChunks(file: Blob, name: string, kind: "image" | "video" | "audio" | "file", meta: ResourceUploadMeta | undefined, onProgress?: (uploadedBytes: number, totalBytes: number) => void) {
+async function uploadFileInChunks(file: Blob, name: string, kind: "image" | "video" | "audio" | "file", meta: ResourceUploadMeta | undefined, onProgress?: (uploadedBytes: number, totalBytes: number) => void, uploadId?: string) {
     // 片级失败通常意味着会话过期/网络抖动：整体重开一次会话重传（整传重试）。
     for (let attempt = 0; attempt < CHUNK_UPLOAD_RETRIES; attempt++) {
         try {
-            return await runChunkedUpload(file, name, kind, meta, onProgress);
+            return await runChunkedUpload(file, name, kind, meta, onProgress, uploadId);
         } catch (error) {
             if (meta?.signal?.aborted || (meta?.expectedUserId && meta.expectedUserId !== getActiveUserScope())) throw error;
             if (attempt === CHUNK_UPLOAD_RETRIES - 1) throw error;
@@ -513,10 +602,10 @@ async function uploadFileInChunks(file: Blob, name: string, kind: "image" | "vid
     throw new Error("上传失败");
 }
 
-async function runChunkedUpload(file: Blob, name: string, kind: "image" | "video" | "audio" | "file", meta: ResourceUploadMeta | undefined, onProgress?: (uploadedBytes: number, totalBytes: number) => void) {
+async function runChunkedUpload(file: Blob, name: string, kind: "image" | "video" | "audio" | "file", meta: ResourceUploadMeta | undefined, onProgress?: (uploadedBytes: number, totalBytes: number) => void, uploadId?: string) {
     const session = await http.post<{ uploadId: string; chunkSize: number; chunkCount: number }>(
         "/resources/uploads",
-        { fileName: name, kind, size: file.size, width: meta?.width, height: meta?.height, durationMs: meta?.durationMs },
+        { fileName: name, kind, size: file.size, width: meta?.width, height: meta?.height, durationMs: meta?.durationMs, uploadId, idempotencyKey: meta?.idempotencyKey },
         scopedUploadConfig(meta, uploadRequestConfig(meta?.idempotencyKey)),
     );
     for (let index = 0; index < session.chunkCount; index++) {
@@ -547,7 +636,7 @@ function normalizeUploadError(error: unknown): ResourceUploadError {
     if (error instanceof DOMException && error.name === "AbortError") throw error;
     if (error instanceof ApiError) {
         const status = error.status;
-        const permanent = status !== undefined && !error.retryable;
+        const permanent = status !== undefined && !error.retryable && error.reason !== "direct_upload_busy";
         // 即使误超 50MB multipart 上限（后端 http.MaxBytesError），也给出可读中文而非英文裸错。
         if (status === 400 && /body too large|MaxBytes/i.test(error.message)) {
             return new ResourceUploadError("文件过大，请使用小于 50MB 的文件或稍后重试", { status, permanent: true, cause: error });

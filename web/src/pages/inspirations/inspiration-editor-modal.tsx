@@ -153,7 +153,7 @@ export function InspirationEditorModal({
                                 className="flex flex-wrap gap-y-2"
                                 options={[
                                     { label: "私有 · 仅自己可见", value: "private" },
-                                    { label: "公开 · 登录用户可见", value: "public" },
+                                    { label: "公开 · 所有人可见", value: "public" },
                                 ]}
                             />
                         </Form.Item>

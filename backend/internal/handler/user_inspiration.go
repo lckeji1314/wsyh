@@ -15,12 +15,12 @@ func RegisterUserInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
 		c.Next()
 	})
 	group.GET("", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		userID, err := userInspirationReaderID(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		entries, err := svc.UserInspirations(user.ID)
+		entries, err := svc.UserInspirations(userID)
 		if err != nil {
 			failService(c, err)
 			return
@@ -28,12 +28,12 @@ func RegisterUserInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"entries": entries})
 	})
 	group.GET("/:id", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
+		userID, err := userInspirationReaderID(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		entry, err := svc.UserInspiration(user.ID, c.Param("id"))
+		entry, err := svc.UserInspiration(userID, c.Param("id"))
 		if err != nil {
 			failService(c, err)
 			return
@@ -90,4 +90,16 @@ func RegisterUserInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, gin.H{"ok": true})
 	})
+}
+
+func userInspirationReaderID(c *gin.Context, svc *service.Service) (string, error) {
+	expectedUser := c.GetHeader("X-Canvas-Expected-User")
+	if sessionCookie(c) == "" && (expectedUser == "" || expectedUser == "guest") {
+		return "", nil
+	}
+	user, err := currentUser(c, svc)
+	if err != nil {
+		return "", err
+	}
+	return user.ID, nil
 }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
 )
 
@@ -42,6 +43,7 @@ type chunkedUploadSession struct {
 	Height         int
 	DurationMs     int64
 	IdempotencyKey string
+	DirectUploadID string
 	ChunkCount     int
 	Dir            string
 	CreatedAt      time.Time
@@ -149,6 +151,7 @@ func RegisterChunkedUploadRoutes(r *gin.RouterGroup, svc *service.Service) {
 			Height         int    `json:"height"`
 			DurationMs     int64  `json:"durationMs"`
 			IdempotencyKey string `json:"idempotencyKey"`
+			UploadID       string `json:"uploadId"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
 			fail(c, http.StatusBadRequest, err)
@@ -162,13 +165,50 @@ func RegisterChunkedUploadRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, fmt.Errorf("文件大小必须大于 0"))
 			return
 		}
+		if identity := c.GetHeader("X-Idempotency-Key"); identity != "" {
+			if req.IdempotencyKey != "" && req.IdempotencyKey != identity {
+				failService(c, service.BadAuthRequest("上传幂等标识不一致"))
+				return
+			}
+			req.IdempotencyKey = identity
+		}
 		removeExpiredChunkSessions()
 		id, createdAt := newUploadSessionID(), time.Now()
-		if err := svc.ReserveChunkUploadSession(ownerKey, id, req.Size, createdAt.Add(chunkUploadTTL), chunkUploadMaxPerUser); err != nil {
-			failService(c, err)
+		var reserveErr error
+		if req.UploadID != "" {
+			reserveErr = svc.ValidateDirectUploadFallback(ownerKey, req.UploadID, req.IdempotencyKey, req.Size)
+		} else {
+			reserveErr = svc.ReserveChunkUploadSession(ownerKey, id, req.Size, createdAt.Add(chunkUploadTTL), chunkUploadMaxPerUser)
+		}
+		if reserveErr != nil {
+			failService(c, reserveErr)
 			return
 		}
-		release := func() error { return svc.ReleaseChunkUploadSession(ownerKey, id) }
+		release := func() error {
+			if req.UploadID != "" {
+				return nil
+			}
+			return svc.ReleaseChunkUploadSession(ownerKey, id)
+		}
+		chunkUploadSessions.Lock()
+		defer chunkUploadSessions.Unlock()
+		if req.UploadID != "" {
+			active := 0
+			for _, existing := range chunkUploadSessions.m {
+				if existing.UserID != ownerKey {
+					continue
+				}
+				active++
+				if existing.DirectUploadID == req.UploadID {
+					ok(c, gin.H{"uploadId": existing.ID, "chunkSize": chunkUploadChunkSize, "chunkCount": existing.ChunkCount})
+					return
+				}
+			}
+			if active >= chunkUploadMaxPerUser {
+				fail(c, http.StatusTooManyRequests, fmt.Errorf("同时进行中的上传过多，请稍后重试"))
+				return
+			}
+		}
 		dir, err := os.MkdirTemp("", "canvas-chunk-upload-*")
 		if err != nil {
 			if releaseErr := release(); releaseErr != nil {
@@ -188,13 +228,12 @@ func RegisterChunkedUploadRoutes(r *gin.RouterGroup, svc *service.Service) {
 			Height:         req.Height,
 			DurationMs:     req.DurationMs,
 			IdempotencyKey: req.IdempotencyKey,
+			DirectUploadID: req.UploadID,
 			ChunkCount:     int((req.Size + chunkUploadChunkSize - 1) / chunkUploadChunkSize),
 			Dir:            dir,
 			CreatedAt:      createdAt,
 		}
-		chunkUploadSessions.Lock()
 		chunkUploadSessions.m[session.ID] = session
-		chunkUploadSessions.Unlock()
 		ok(c, gin.H{"uploadId": session.ID, "chunkSize": chunkUploadChunkSize, "chunkCount": session.ChunkCount})
 	})
 
@@ -310,7 +349,13 @@ func RegisterChunkedUploadRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		defer fh.Close()
-		resource, svcErr := svc.UploadReservedResourceFile(ownerKey, session.ID, session.FileName, session.Size, session.Kind, session.Width, session.Height, session.DurationMs, fh, session.IdempotencyKey)
+		var resource *model.Resource
+		var svcErr error
+		if session.DirectUploadID != "" {
+			resource, svcErr = svc.UploadDirectFallbackFile(c.Request.Context(), ownerKey, session.DirectUploadID, session.IdempotencyKey, session.Size, fh)
+		} else {
+			resource, svcErr = svc.UploadReservedResourceFile(ownerKey, session.ID, session.FileName, session.Size, session.Kind, session.Width, session.Height, session.DurationMs, fh, session.IdempotencyKey)
+		}
 		// 无论成败都结束会话：失败时前端会整传重试，不需要保留残片。
 		dropChunkSession(id)
 		if svcErr != nil {

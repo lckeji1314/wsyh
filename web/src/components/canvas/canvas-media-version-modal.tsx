@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { useResourceAccessRevision, useResourceMediaRefresh } from "@/hooks/use-resource-access-revision";
+import { useResourceMediaRefresh } from "@/hooks/use-resource-access-revision";
+import { useResourceDisplayUrl } from "@/hooks/use-cached-resource-url";
 import { Button, Popconfirm } from "antd";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
 import { Check, Copy, ImageOff, LoaderCircle, Maximize2, SquareArrowOutUpRight, Trash2, X } from "lucide-react";
@@ -16,7 +17,6 @@ import { SegmentedControl } from "@/components/ui/base/segmented-control";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { currentMediaVersion, listMediaVersions, MEDIA_VERSION_LIMIT, mediaVersionAdoptBlock, mediaVersionPreviewNode } from "@/lib/canvas/canvas-media-versions";
 import { formatAbsoluteDateTime, formatRelativeTime } from "@/lib/relative-time";
-import { resolveMediaUrl } from "@/services/file-storage";
 import { currentLocale, translate } from "@/i18n";
 import { CanvasNodeType, type CanvasMediaVersion, type CanvasNodeData } from "@/types/canvas";
 
@@ -295,32 +295,13 @@ function StageVideo({ node }: { node: CanvasNodeData }) {
 function StageAudio({ node }: { node: CanvasNodeData }) {
     const mediaRef = useRef<HTMLAudioElement>(null);
     useResourceMediaRefresh(() => mediaRef.current, node.metadata?.storageKey || node.id);
-    const url = useResolvedMediaUrl(node.metadata?.storageKey, node.metadata?.content || "");
+    const { url, onError } = useResourceDisplayUrl(node.metadata?.storageKey, node.metadata?.content || "", "playback");
     return (
         <div className="flex size-full flex-col items-center justify-center gap-6 px-10">
             <Waveform peaks={node.metadata?.waveform} seed={node.id} className="h-24 w-full" />
-            {url ? <audio ref={mediaRef} src={url} controls preload="metadata" className="w-full max-w-md" /> : <MediaUnavailable />}
+            {url ? <audio ref={mediaRef} src={url} onError={onError} controls preload="metadata" className="w-full max-w-md" /> : <MediaUnavailable />}
         </div>
     );
-}
-
-function useResolvedMediaUrl(storageKey: string | undefined, fallback: string) {
-    const accessRevision = useResourceAccessRevision();
-    const [url, setUrl] = useState("");
-    useEffect(() => {
-        let cancelled = false;
-        void resolveMediaUrl(storageKey, fallback)
-            .then((resolved) => {
-                if (!cancelled) setUrl(resolved);
-            })
-            .catch(() => {
-                if (!cancelled) setUrl(fallback);
-            });
-        return () => {
-            cancelled = true;
-        };
-    }, [accessRevision, fallback, storageKey]);
-    return url;
 }
 
 /** 左侧为预览版本、右侧为当前版本，拖动分隔线比较同一位置的差异。 */

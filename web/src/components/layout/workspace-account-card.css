@@ -65,7 +65,7 @@
 }
 
 .workspace-account-card-meta,
-.workspace-account-card-wallet-label {
+.workspace-account-card-storage-label {
     color: var(--user-ink-muted);
     font-size: var(--fs-caption);
 }
@@ -80,96 +80,17 @@
 }
 .workspace-account-card-storage {
     display: grid;
-    margin-bottom: var(--space-3);
-    border-radius: var(--user-radius-card);
-    background: var(--user-surface-muted);
-}
-.workspace-account-card-storage-link {
-    display: grid;
-    gap: var(--space-2);
-    padding: var(--space-4);
-    border-radius: inherit;
-    color: inherit;
-}
-.workspace-account-card-storage-link:hover {
-    background: var(--user-surface-hover);
-    color: inherit;
-}
-.workspace-account-card-storage-link:focus-visible {
-    outline: 2px solid var(--control-focus-ring);
-    outline-offset: 2px;
-}
-.workspace-account-card-storage-retry {
-    justify-self: start;
-    margin: 0 var(--space-4) var(--space-4);
-}
-.workspace-account-card-storage-label {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    font-size: var(--fs-caption);
-    color: var(--user-ink-muted);
-}
-.workspace-account-card-storage-value {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: var(--space-1);
-    font-size: var(--fs-heading);
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-}
-.workspace-account-card-storage-value > span {
-    white-space: nowrap;
-}
-.workspace-account-card-storage-track {
-    display: block;
-    height: var(--space-1);
-    overflow: hidden;
-    border-radius: var(--r-full);
-    background: var(--user-border);
-}
-.workspace-account-card-storage-track > span {
-    display: block;
-    height: 100%;
-    border-radius: inherit;
-    background: var(--progress-bar-fill);
-}
-.workspace-account-card-storage-track[data-tone="warn"] > span {
-    background: var(--status-warning);
-}
-.workspace-account-card-storage-track[data-tone="critical"] > span {
-    background: var(--progress-bar-fill-error);
-}
-.workspace-account-card-storage-status {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-    font-size: var(--fs-caption);
-    color: var(--user-ink-muted);
-}
-
-.workspace-account-card-storage svg {
-    width: 17px;
-    height: 17px;
-    flex-shrink: 0;
-    stroke-width: 1.7;
-}
-
-.workspace-account-card-wallet {
-    display: grid;
     gap: var(--space-2);
     padding: var(--space-3) var(--space-2);
     border-bottom: 1px solid var(--user-border);
 }
 
-.workspace-account-card-wallet-label {
+.workspace-account-card-storage-label {
     padding-inline: var(--space-2);
     font-weight: 500;
 }
 
-.workspace-account-card-wallet > button {
+.workspace-account-card-storage-link {
     display: flex;
     width: 100%;
     min-width: 0;
@@ -185,12 +106,13 @@
         border-color var(--user-motion);
 }
 
-.workspace-account-card-wallet > button:not(:disabled):hover {
+.workspace-account-card-storage-link:not(:disabled):hover {
     border-color: var(--user-ink-muted);
     background: var(--user-surface-muted);
+    color: var(--user-ink);
 }
 
-.workspace-account-card-wallet-icon {
+.workspace-account-card-storage-icon {
     display: grid;
     width: var(--space-8);
     height: var(--space-8);
@@ -201,13 +123,14 @@
     color: var(--user-surface-raised);
 }
 
-.workspace-account-card-balance {
+.workspace-account-card-storage-value {
     font-size: var(--fs-body);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
 }
 
-.workspace-account-card-wallet svg,
+.workspace-account-card-storage svg,
 .workspace-account-card-actions svg {
     width: var(--user-icon-size);
     height: var(--user-icon-size);
@@ -215,7 +138,7 @@
     stroke-width: var(--user-button-icon-stroke);
 }
 
-.workspace-account-card-wallet > button > svg {
+.workspace-account-card-storage-link > svg {
     margin-inline-start: auto;
     color: var(--user-ink-muted);
 }
@@ -278,7 +201,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .workspace-account-card-wallet > button,
+    .workspace-account-card-storage-link,
     .workspace-account-card-actions > :is(a, button) {
         transition: none;
     }

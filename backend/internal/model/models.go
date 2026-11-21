@@ -91,10 +91,15 @@ const (
 	ApiCallStatusSucceeded ApiCallStatus = "succeeded"
 	ApiCallStatusFailed    ApiCallStatus = "failed"
 
-	ResourceStatusPending ResourceStatus = "pending"
-	ResourceStatusReady   ResourceStatus = "ready"
-	ResourceStatusFailed  ResourceStatus = "failed"
-	ResourceStatusDeleted ResourceStatus = "deleted"
+	ResourceStatusPending          ResourceStatus = "pending"
+	ResourceStatusReady            ResourceStatus = "ready"
+	ResourceStatusFailed           ResourceStatus = "failed"
+	ResourceStatusDeleted          ResourceStatus = "deleted"
+	ResourceStatusDirectFallback   ResourceStatus = "direct_fallback"
+	ResourceStatusDirectPending    ResourceStatus = "direct_pending"
+	ResourceStatusDirectCancelled  ResourceStatus = "direct_cancelled"
+	ResourceStatusDirectUploading  ResourceStatus = "direct_uploading"
+	ResourceStatusDirectFinalizing ResourceStatus = "direct_finalizing"
 
 	// 播放副本转码状态：空串/"none" = 无需转码（H.264 等可直接播放）。
 	PlaybackStatusNone       = "none"

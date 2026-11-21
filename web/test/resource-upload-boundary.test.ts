@@ -11,6 +11,7 @@ async function uploadWith(result: AdapterResult | Error) {
     const previous = apiClient.defaults.adapter;
     apiClient.defaults.adapter = async (config) => {
         if (result instanceof Error) throw result;
+        if (config.url === "/resources/direct-uploads" && result.status < 400) return { data: { code: 0, data: { transport: "server" } }, status: 200, statusText: "OK", headers: {}, config };
         if (result.status >= 400) {
             throw new axios.AxiosError(`Request failed with status code ${result.status}`, "ERR_BAD_REQUEST", config, undefined, {
                 data: result.body,
@@ -77,5 +78,131 @@ describe("资源直传失败分类", () => {
             body: { code: 0, msg: "", data: { resource: { id: "res-1", kind: "image", status: "ready", publicUrl: "", size: 1 } } },
         });
         expect(resource.id).toBe("res-1");
+    });
+});
+
+describe("S3 浏览器上传与服务器兜底", () => {
+    async function scenario(mode: "direct" | "cors" | "lost-complete" | "invalid" | "cancel") {
+        const adapter = apiClient.defaults.adapter;
+        const previousXHR = Object.getOwnPropertyDescriptor(globalThis, "XMLHttpRequest");
+        const controller = new AbortController();
+        const requests: Array<{ path: string; key: unknown; uploadId?: unknown }> = [];
+        const transfers: Array<{ method: string; url: string; credentials: boolean; headers: Record<string, string>; size: number }> = [];
+        let deleted = false;
+        const resource = { id: "s3-upload-result", status: "ready" };
+        class UploadXHR {
+            upload: { onprogress: ((event: { loaded: number }) => void) | null } = { onprogress: null };
+            onload: (() => void) | null = null;
+            onerror: (() => void) | null = null;
+            onabort: (() => void) | null = null;
+            ontimeout: (() => void) | null = null;
+            status = 200;
+            withCredentials = true;
+            timeout = 0;
+            method = "";
+            url = "";
+            headers: Record<string, string> = {};
+            open(method: string, url: string) {
+                this.method = method;
+                this.url = url;
+            }
+            setRequestHeader(key: string, value: string) {
+                this.headers[key] = value;
+            }
+            abort() {
+                this.onabort?.();
+            }
+            send(body: Blob) {
+                transfers.push({ method: this.method, url: this.url, credentials: this.withCredentials, headers: this.headers, size: body.size });
+                queueMicrotask(() => {
+                    if (mode === "cancel") controller.abort();
+                    else if (mode === "cors") this.onerror?.();
+                    else {
+                        this.upload.onprogress?.({ loaded: body.size });
+                        this.onload?.();
+                    }
+                });
+            }
+        }
+        Object.defineProperty(globalThis, "XMLHttpRequest", { configurable: true, writable: true, value: UploadXHR });
+        apiClient.defaults.adapter = async (config) => {
+            const path = config.url || "";
+            const body = config.data instanceof FormData ? config.data : undefined;
+            requests.push({ path, key: config.headers.get("X-Idempotency-Key"), uploadId: body?.get("uploadId") });
+            let data: unknown;
+            if (path === "/resources/direct-uploads")
+                data = { transport: "direct", uploadId: "upload-1", method: "PUT", url: "https://objects.example/upload?signature=temporary", headers: { "Content-Type": "image/png" }, expiresAt: "2099-01-01T00:00:00Z" };
+            else if (config.method === "delete") {
+                deleted = true;
+                data = {};
+            } else if (path.endsWith("/complete")) {
+                if (mode === "lost-complete") throw new Error("response lost");
+                if (mode === "cors" || mode === "invalid") {
+                    const status = mode === "cors" ? 409 : 400;
+                    throw new axios.AxiosError("rejected", "ERR_BAD_REQUEST", config, undefined, {
+                        status,
+                        statusText: "Error",
+                        headers: {},
+                        config,
+                        data: { code: status, reason: mode === "cors" ? "direct_upload_incomplete" : "invalid_upload", msg: "文件核验未通过" },
+                    });
+                }
+                data = { resource };
+            } else if (path.endsWith("/fallback")) data = { transport: "server", uploadId: "upload-1" };
+            else if (path === "/resources") data = { resource };
+            else data = mode === "lost-complete" ? { status: "ready", resource } : { status: "pending" };
+            return { status: 200, statusText: "OK", headers: {}, config, data: { code: 0, data } };
+        };
+        try {
+            let value: unknown;
+            let error: unknown;
+            try {
+                value = await uploadResourceFile(new Blob(["png"], { type: "image/png" }), "image", { idempotencyKey: "same-logical-upload", signal: controller.signal });
+            } catch (caught) {
+                error = caught;
+            }
+            return { value, error, requests, transfers, deleted };
+        } finally {
+            apiClient.defaults.adapter = adapter;
+            if (previousXHR) Object.defineProperty(globalThis, "XMLHttpRequest", previousXHR);
+            else Reflect.deleteProperty(globalThis, "XMLHttpRequest");
+        }
+    }
+
+    test("文件直达签名地址，不携带本站凭据，完成核验后返回资源", async () => {
+        const result = await scenario("direct");
+        expect(result.error).toBeUndefined();
+        expect(result.value).toMatchObject({ id: "s3-upload-result" });
+        expect(result.transfers).toEqual([{ method: "PUT", url: "https://objects.example/upload?signature=temporary", credentials: false, headers: { "Content-Type": "image/png" }, size: 3 }]);
+        expect(result.requests.map((r) => r.path)).toEqual(["/resources/direct-uploads", "/resources/direct-uploads/upload-1/complete"]);
+    });
+
+    test("浏览器失败先核验，再以同一身份与会话走原服务器上传", async () => {
+        const result = await scenario("cors");
+        expect(result.error).toBeUndefined();
+        expect(result.requests.map((r) => r.path)).toEqual(["/resources/direct-uploads", "/resources/direct-uploads/upload-1/complete", "/resources/direct-uploads/upload-1", "/resources/direct-uploads/upload-1/fallback", "/resources"]);
+        expect(result.requests[0]?.key).toBe("same-logical-upload");
+        expect(result.requests.at(-1)).toMatchObject({ key: "same-logical-upload", uploadId: "upload-1" });
+    });
+
+    test("完成响应丢失但状态已ready时不重复上传", async () => {
+        const result = await scenario("lost-complete");
+        expect(result.error).toBeUndefined();
+        expect(result.value).toMatchObject({ id: "s3-upload-result" });
+        expect(result.requests.some((r) => r.path.endsWith("/fallback") || r.path === "/resources")).toBe(false);
+    });
+
+    test("内容核验拒绝不能借兜底绕过", async () => {
+        const result = await scenario("invalid");
+        expect(result.error).toBeInstanceOf(ResourceUploadError);
+        expect((result.error as ResourceUploadError).permanent).toBe(true);
+        expect(result.requests.some((r) => r.path.endsWith("/fallback"))).toBe(false);
+    });
+
+    test("主动取消中止直传并清理会话，不转服务器重传", async () => {
+        const result = await scenario("cancel");
+        expect(result.error).toMatchObject({ name: "AbortError" });
+        expect(result.deleted).toBe(true);
+        expect(result.requests.some((r) => r.path.endsWith("/fallback") || r.path.endsWith("/complete"))).toBe(false);
     });
 });

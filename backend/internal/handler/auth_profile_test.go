@@ -17,6 +17,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	_ "modernc.org/sqlite"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
@@ -24,11 +25,15 @@ import (
 	"yingce/backend/internal/service"
 )
 
-func profileHandlerFixture(t *testing.T) (*gin.Engine, *gorm.DB, string) {
+func profileHandlerFixture(t *testing.T, drivers ...string) (*gin.Engine, *gorm.DB, string) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	dir := t.TempDir()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(dir, "fixture.db")), &gorm.Config{})
+	driver := "sqlite3"
+	if len(drivers) > 0 {
+		driver = drivers[0]
+	}
+	db, err := gorm.Open(sqlite.Dialector{DriverName: driver, DSN: filepath.Join(dir, "fixture.db")}, &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}

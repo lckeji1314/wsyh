@@ -286,6 +286,21 @@ func registerWorkspaceResourceFiles(r *gin.RouterGroup, svc *service.Service) {
 		width, _ := strconv.Atoi(c.PostForm("width"))
 		height, _ := strconv.Atoi(c.PostForm("height"))
 		durationMs, _ := strconv.ParseInt(c.PostForm("durationMs"), 10, 64)
+		if uploadID := c.PostForm("uploadId"); uploadID != "" {
+			body, err := file.Open()
+			if err != nil {
+				failService(c, err)
+				return
+			}
+			defer body.Close()
+			resource, err := svc.UploadDirectFallbackFile(c.Request.Context(), ownerKey, uploadID, c.GetHeader("X-Idempotency-Key"), file.Size, body)
+			if err != nil {
+				failService(c, err)
+				return
+			}
+			ok(c, gin.H{"resource": resource})
+			return
+		}
 		resource, err := svc.UploadResource(ownerKey, file, c.PostForm("kind"), width, height, durationMs, c.GetHeader("X-Idempotency-Key"))
 		if err != nil {
 			failService(c, err)

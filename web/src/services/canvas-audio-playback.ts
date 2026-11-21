@@ -1,4 +1,6 @@
 import { getResourceAccess, resolveResourceAccessURL, resourceIdFromStorageKey, subscribeResourceAccessInvalidation } from "@/services/api/resources";
+import { getActiveUserScope } from "@/lib/user-scope";
+import { loadCachedResourceObjectUrl, type ResourceObjectUrlLease } from "@/services/resource-blob-cache";
 
 export type CanvasAudioSource = {
     nodeId: string;
@@ -33,6 +35,8 @@ class CanvasAudioPlaybackController {
     private generation = 0;
     private pendingSeekMs: number | null = null;
     private autoplayToken: number | null = null;
+    private localLease: ResourceObjectUrlLease | null = null;
+    private activeScope = "";
     private readonly snapshots = new Map<string, CanvasAudioPlaybackSnapshot>();
     private readonly listeners = new Map<string, Set<Listener>>();
 
@@ -89,6 +93,11 @@ class CanvasAudioPlaybackController {
     async refreshAccess() {
         const source = this.activeSource;
         const audio = this.audio;
+        if (this.activeScope !== getActiveUserScope()) {
+            this.stop();
+            return;
+        }
+        if (this.localLease) return;
         if (!source?.storageKey || !resourceIdFromStorageKey(source.storageKey) || !audio?.src) return;
         const token = ++this.generation;
         try {
@@ -119,6 +128,8 @@ class CanvasAudioPlaybackController {
             this.audio.removeAttribute("src");
             this.audio.load();
         }
+        this.localLease?.release();
+        this.localLease = null;
         const previousSnapshot = this.getSnapshot(previous.nodeId);
         this.update(previous.nodeId, {
             phase: "idle",
@@ -158,6 +169,7 @@ class CanvasAudioPlaybackController {
     private async begin(source: CanvasAudioSource, autoplay = true, seekTimeMs?: number) {
         const token = ++this.generation;
         this.activeSource = source;
+        this.activeScope = getActiveUserScope();
         this.pendingSeekMs = seekTimeMs == null ? null : Math.max(0, seekTimeMs);
         this.autoplayToken = autoplay ? token : null;
         this.update(source.nodeId, {
@@ -167,7 +179,13 @@ class CanvasAudioPlaybackController {
             error: undefined,
         });
 
-        const url = await resolveAudioSource(source);
+        const lease = source.storageKey ? await loadCachedResourceObjectUrl(source.storageKey).catch(() => null) : null;
+        if (!this.isCurrent(source, token)) {
+            lease?.release();
+            return;
+        }
+        this.localLease = lease;
+        const url = lease?.url || (await resolveAudioSource(source));
         if (!this.isCurrent(source, token)) return;
         if (!url) {
             this.update(source.nodeId, { phase: "error", error: "音频资源不可用" });
@@ -188,6 +206,10 @@ class CanvasAudioPlaybackController {
             await this.audio.play();
             if (this.activeSource?.nodeId === nodeId && token === this.generation) this.update(nodeId, { phase: "playing", error: undefined });
         } catch (error) {
+            if (this.localLease && this.activeSource?.nodeId === nodeId && token === this.generation && error instanceof Error && error.name === "NotSupportedError") {
+                await this.fallbackToRemote();
+                return;
+            }
             if (this.activeSource?.nodeId === nodeId && token === this.generation) this.update(nodeId, { phase: "error", error: mediaErrorMessage(error) });
         }
     }
@@ -258,6 +280,10 @@ class CanvasAudioPlaybackController {
         });
         audio.addEventListener("error", () => {
             const active = this.activeSource;
+            if (this.localLease) {
+                void this.fallbackToRemote();
+                return;
+            }
             if (active) this.update(active.nodeId, { phase: "error", error: "音频加载失败" });
         });
         this.audio = audio;
@@ -265,7 +291,31 @@ class CanvasAudioPlaybackController {
     }
 
     private isCurrent(source: CanvasAudioSource, token: number) {
-        return token === this.generation && this.activeSource?.nodeId === source.nodeId && sameSource(this.activeSource, source);
+        return token === this.generation && this.activeScope === getActiveUserScope() && this.activeSource?.nodeId === source.nodeId && sameSource(this.activeSource, source);
+    }
+
+    private async fallbackToRemote() {
+        const source = this.activeSource;
+        const lease = this.localLease;
+        if (!source || !lease) return;
+        const token = this.generation;
+        const autoplay = this.autoplayToken === token || Boolean(this.audio && !this.audio.paused);
+        this.pendingSeekMs = this.getCurrentTimeMs(source.nodeId);
+        this.localLease = null;
+        this.update(source.nodeId, { phase: "loading", error: undefined });
+        try {
+            const url = await resolveAudioSource(source);
+            if (!this.isCurrent(source, token)) return;
+            if (!url) throw new Error("音频资源不可用");
+            const audio = this.ensureAudio();
+            audio.src = url;
+            audio.load();
+            if (autoplay) await this.playActive(source.nodeId, token);
+        } catch (error) {
+            if (this.isCurrent(source, token)) this.update(source.nodeId, { phase: "error", error: mediaErrorMessage(error) });
+        } finally {
+            lease.release();
+        }
     }
 
     private update(nodeId: string, patch: Partial<CanvasAudioPlaybackSnapshot>) {

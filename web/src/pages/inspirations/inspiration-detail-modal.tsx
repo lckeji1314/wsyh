@@ -118,7 +118,7 @@ export function InspirationDetailModal({
                             </div>
 
                             <div className="flex flex-col gap-2">
-                                {item.ownerId ? <MetaRow label="可见性">{item.visibility === "public" ? "公开 · 登录用户可见" : "私有 · 仅自己可见"}</MetaRow> : null}
+                                {item.ownerId ? <MetaRow label="可见性">{item.visibility === "public" ? "公开 · 所有人可见" : "私有 · 仅自己可见"}</MetaRow> : null}
                                 {showSources ? (
                                     <MetaRow label="来源">
                                         {source?.name ?? (item.sourceId && item.sourceId !== "original" ? (source?.label ?? "未标注来源") : "原创")}

@@ -15,7 +15,7 @@ import { generationErrorMessage } from "@/lib/generation-error";
 import { isGenerationCostUncertainError } from "@/lib/canvas/canvas-generation-batch";
 import { generationPhaseHint, generationPhaseLabel, generationPhaseStep, generationTaskPhase, generationTaskSavingState, generationTaskShowsProgress, type GenerationPhase } from "@/lib/generation-task-display";
 import { useTaskElapsed } from "@/hooks/use-task-elapsed";
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ImgHTMLAttributes, type ReactNode, type VideoHTMLAttributes } from "react";
 import { useCopyText } from "@/hooks/use-copy-text";
 import { displayCanvasResourceMentions } from "@/lib/canvas/canvas-resource-references";
 import type { CreationReference } from "./creation-references";
@@ -33,7 +33,8 @@ import { CanvasImagePreview } from "@/components/canvas/canvas-image-preview";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { creationResultEntries } from "./creation-result-urls";
 import { CREATION_IMAGE_DRAG_TYPE } from "./creation-reference-drop";
-import { useResourceAccessRevision } from "@/hooks/use-resource-access-revision";
+import { useResourceAccessRevision, useResourceMediaRefresh } from "@/hooks/use-resource-access-revision";
+import { useResourceDisplayUrl } from "@/hooks/use-cached-resource-url";
 
 export function CreationMessageView({
     item,
@@ -182,6 +183,7 @@ function CreationSyncNotice({ refreshing, onRefresh, onRetry }: { refreshing: bo
 
 export function CreationUserMessage({ item, shotNumber, onEditUserMessage }: { item: CreationMessage; shotNumber: number; onEditUserMessage: (text: string) => void }) {
     const [previewUrl, setPreviewUrl] = useState("");
+    const [previewStorageKey, setPreviewStorageKey] = useState<string | undefined>();
     const [previewType, setPreviewType] = useState<"image" | "video">("image");
     const copyText = useCopyText();
     const visiblePrompt = displayCanvasResourceMentions(item.content, item.references || []);
@@ -220,13 +222,14 @@ export function CreationUserMessage({ item, shotNumber, onEditUserMessage }: { i
                                 onClick={() => {
                                     if (!previewable) return;
                                     setPreviewType(kind === "video" ? "video" : "image");
+                                    setPreviewStorageKey(attachment.storageKey);
                                     setPreviewUrl(kind === "video" ? attachment.url || "" : previewUrl);
                                 }}
                                 aria-label={previewable ? `预览 ${attachment.name || "附件"}` : attachment.name || "附件"}
                                 disabled={previewable && !previewUrl}
                             >
                                 {kind === "video" ? (
-                                    <video src={attachment.url || ""} poster={url !== attachment.url ? url : undefined} muted playsInline preload="metadata" />
+                                    <CreationDisplayVideo storageKey={attachment.storageKey} src={attachment.url || ""} poster={url !== attachment.url ? url : undefined} muted playsInline preload="metadata" />
                                 ) : kind === "image" ? (
                                     <CachedResourceImage storageKey={attachment.storageKey} src={imageUrl} alt={attachment.name || "附件"} width={44} height={44} loading="lazy" decoding="async" />
                                 ) : kind === "audio" ? (
@@ -256,7 +259,7 @@ export function CreationUserMessage({ item, shotNumber, onEditUserMessage }: { i
                     </button>
                 </Tooltip>
             </div>
-            <CreationMediaPreviewModal url={previewUrl} type={previewType} onClose={() => setPreviewUrl("")} />
+            <CreationMediaPreviewModal url={previewUrl} storageKey={previewStorageKey} type={previewType} onClose={() => setPreviewUrl("")} />
         </article>
     );
 }
@@ -281,6 +284,7 @@ export function MediaResult({
     openingCanvas: boolean;
 }) {
     const [previewUrl, setPreviewUrl] = useState("");
+    const [previewStorageKey, setPreviewStorageKey] = useState<string | undefined>();
     const [previewType, setPreviewType] = useState<"image" | "video">("image");
     const assets = useAssetStore((state) => state.assets);
     const accessRevision = useResourceAccessRevision();
@@ -403,12 +407,21 @@ export function MediaResult({
                         if (videoState === "error") return retryResultMedia(videoKey);
                         if (!displayResultUrls[0]) return;
                         setPreviewType("video");
+                        setPreviewStorageKey(resultEntries[0]?.key);
                         setPreviewUrl(displayResultUrls[0]);
                     }}
                     aria-label={videoState === "error" ? "视频加载失败，点击重新加载" : "预览生成视频"}
                 >
                     {displayResultUrls[0] ? (
-                        <video key={`${videoKey}:${mediaAttempts[videoKey] || 0}`} muted preload="metadata" src={displayResultUrls[0]} onLoadedMetadata={() => markResultMedia(videoKey, "loaded")} onError={() => markResultMedia(videoKey, "error")} />
+                        <CreationDisplayVideo
+                            key={`${videoKey}:${mediaAttempts[videoKey] || 0}`}
+                            storageKey={videoKey}
+                            muted
+                            preload="metadata"
+                            src={displayResultUrls[0]}
+                            onLoadedMetadata={() => markResultMedia(videoKey, "loaded")}
+                            onError={() => markResultMedia(videoKey, "error")}
+                        />
                     ) : null}
                     {videoState === "error" ? <CreationResultMediaError label="视频加载失败，点击重试" /> : null}
                     <span>
@@ -429,13 +442,15 @@ export function MediaResult({
                                 if (mediaStates[key] === "error") return retryResultMedia(key);
                                 if (mediaStates[key] !== "loaded") return;
                                 setPreviewType("image");
+                                setPreviewStorageKey(key);
                                 setPreviewUrl(url);
                             }}
                             aria-label={mediaStates[key] === "error" ? "图片加载失败，点击重新加载" : mediaStates[key] === "loaded" ? "预览生成图片" : "图片加载中"}
                             aria-busy={mediaStates[key] === "loaded" || mediaStates[key] === "error" ? undefined : true}
                         >
-                            <img
+                            <CreationDisplayImage
                                 key={`${key}:${mediaAttempts[key] || 0}`}
+                                storageKey={key}
                                 src={url}
                                 alt="生成结果"
                                 draggable={mediaStates[key] === "loaded"}
@@ -484,7 +499,7 @@ export function MediaResult({
                     </a>
                 ))}
             </div>
-            <CreationMediaPreviewModal url={previewUrl} type={previewType} onClose={() => setPreviewUrl("")} />
+            <CreationMediaPreviewModal url={previewUrl} storageKey={previewStorageKey} type={previewType} onClose={() => setPreviewUrl("")} />
         </div>
     );
 }
@@ -703,7 +718,7 @@ export function CreationMessageReferences({ references }: { references: Creation
                 return (
                     <span key={reference.id} className="creation-user-message-reference">
                         {imageUrl && reference.kind === "video" ? (
-                            <video src={imageUrl} muted playsInline preload="metadata" aria-label={reference.label} />
+                            <CreationDisplayVideo storageKey={reference.storageKey} src={imageUrl} muted playsInline preload="metadata" aria-label={reference.label} />
                         ) : imageUrl && reference.kind === "image" ? (
                             <CachedResourceImage storageKey={reference.storageKey} src={imageUrl} alt="" loading="lazy" decoding="async" />
                         ) : (
@@ -717,13 +732,42 @@ export function CreationMessageReferences({ references }: { references: Creation
     );
 }
 
-export function CreationMediaPreviewModal({ url, type, onClose }: { url: string; type: "image" | "video"; onClose: () => void }) {
-    if (type === "image") return <CanvasImagePreview src={url} alt="媒体预览" onClose={onClose} />;
+export function CreationMediaPreviewModal({ url, storageKey, type, onClose }: { url: string; storageKey?: string; type: "image" | "video"; onClose: () => void }) {
+    if (type === "image") return <CanvasImagePreview src={url} storageKey={url ? storageKey : undefined} alt="媒体预览" onClose={onClose} />;
 
     return (
         <AppModal flush open={Boolean(url)} title={null} footer={null} centered destroyOnHidden width="min(1160px, calc(100vw - 32px))" onCancel={onClose} className="creation-media-preview-modal">
-            {url ? <video controls autoPlay className="creation-media-preview-video" src={url} /> : null}
+            {url ? <CreationDisplayVideo storageKey={storageKey} controls autoPlay className="creation-media-preview-video" src={url} /> : null}
         </AppModal>
+    );
+}
+
+function CreationDisplayImage({ storageKey, src = "", onError, ...props }: ImgHTMLAttributes<HTMLImageElement> & { storageKey?: string }) {
+    const display = useResourceDisplayUrl(storageKey, src);
+    return (
+        <img
+            {...props}
+            src={display.url || undefined}
+            onError={(event) => {
+                if (!display.onError()) onError?.(event);
+            }}
+        />
+    );
+}
+
+function CreationDisplayVideo({ storageKey, src = "", onError, ...props }: VideoHTMLAttributes<HTMLVideoElement> & { storageKey?: string }) {
+    const mediaRef = useRef<HTMLVideoElement>(null);
+    const display = useResourceDisplayUrl(storageKey, src, "playback");
+    useResourceMediaRefresh(() => mediaRef.current, storageKey || src);
+    return (
+        <video
+            {...props}
+            ref={mediaRef}
+            src={display.url || undefined}
+            onError={(event) => {
+                if (!display.onError()) onError?.(event);
+            }}
+        />
     );
 }
 

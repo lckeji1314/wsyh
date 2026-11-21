@@ -9,7 +9,11 @@ import (
 
 func (r *Repository) VisibleUserInspirations(ownerID string) ([]model.UserInspiration, error) {
 	entries := []model.UserInspiration{}
-	err := r.db.Where("owner_id = ? OR visibility = ?", ownerID, "public").Order("created_at desc, id asc").Find(&entries).Error
+	query := r.db.Where("visibility = ?", "public")
+	if ownerID != "" {
+		query = r.db.Where("owner_id = ? OR visibility = ?", ownerID, "public")
+	}
+	err := query.Order("created_at desc, id asc").Find(&entries).Error
 	return entries, err
 }
 

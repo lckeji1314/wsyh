@@ -8,7 +8,7 @@ import { AlertCircle, CheckCircle2, Clock3, Copy, Crosshair, Loader2, XCircle } 
 import { AppModal } from "@/components/ui/product/app-modal";
 import { getDramaJob, type DramaJob, type DramaJobAttempt, type DramaJobTask } from "@/services/api/drama";
 
-import { formatCredits, MediaThumb, useResourceMediaUrl } from "../drama-shared";
+import { formatCredits, MediaThumb, useResourceMediaSource } from "../drama-shared";
 
 export const JOB_KIND_LABEL: Record<DramaJob["kind"], string> = {
     bible: "作品圣经",
@@ -244,6 +244,6 @@ function AttemptResult({ task }: { task: DramaJobTask }) {
 function ResultVideo({ id }: { id: string }) {
     const mediaRef = useRef<HTMLVideoElement>(null);
     useResourceMediaRefresh(() => mediaRef.current, id);
-    const url = useResourceMediaUrl(id, "playback");
-    return <div className="drama-jobd-thumb is-video">{url ? <video ref={mediaRef} src={url} controls playsInline preload="metadata" /> : null}</div>;
+    const { url, onError } = useResourceMediaSource(id, "playback");
+    return <div className="drama-jobd-thumb is-video">{url ? <video ref={mediaRef} src={url} onError={onError} controls playsInline preload="metadata" /> : null}</div>;
 }

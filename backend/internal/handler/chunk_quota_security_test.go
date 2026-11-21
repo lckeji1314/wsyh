@@ -2,6 +2,8 @@ package handler
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	_ "modernc.org/sqlite"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/platform"
@@ -21,7 +24,7 @@ import (
 )
 
 func TestChunkAdmissionReservesBeforeBody(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: ":memory:"}, &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,5 +107,33 @@ func TestChunkAdmissionReservesBeforeBody(t *testing.T) {
 	w = call("POST", fmt.Sprintf("/api/resources/uploads/%s/complete", id), "")
 	if w.Code != 404 {
 		t.Fatalf("duplicate completion status=%d", w.Code)
+	}
+	digest := sha256.Sum256([]byte("direct-key"))
+	identity := hex.EncodeToString(digest[:])
+	if err := db.Create(&model.Resource{ID: "direct-session", UserID: "chunk-user", Provider: "s3", UploadKey: &identity, Size: 7, Status: model.ResourceStatusDirectFallback}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.UploadReservation{ID: "direct-session", UserID: "chunk-user", Size: 7, ExpiresAt: time.Now().Add(time.Hour)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	var firstID string
+	for attempt := 0; attempt < 3; attempt++ {
+		w = call("POST", "/api/resources/uploads", `{"fileName":"test.txt","size":7,"uploadId":"direct-session","idempotencyKey":"direct-key"}`)
+		if w.Code != 200 {
+			t.Fatalf("fallback session status=%d body=%s", w.Code, w.Body.String())
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		if firstID == "" {
+			firstID = response.Data.UploadID
+		} else if firstID != response.Data.UploadID {
+			t.Fatal("duplicate fallback created multiple temporary upload sessions")
+		}
+	}
+	if sess := takeChunkSession(firstID); sess != nil {
+		sess.mu.Lock()
+		dropChunkSession(firstID)
+		sess.mu.Unlock()
 	}
 }

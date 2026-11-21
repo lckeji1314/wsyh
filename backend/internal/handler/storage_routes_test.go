@@ -14,9 +14,15 @@ func TestStorageConnectionTestRoutesAreRegistered(t *testing.T) {
 	group := router.Group("/api")
 	RegisterAdminRoutes(group, &service.Service{})
 	RegisterUserDataRoutes(group, &service.Service{})
+	RegisterDirectUploadRoutes(group, &service.Service{})
 	wanted := map[string]bool{
-		"POST /api/admin/settings/oss/test": false,
-		"POST /api/settings/oss/test":       false,
+		"POST /api/admin/settings/oss/test":               false,
+		"POST /api/settings/oss/test":                     false,
+		"POST /api/resources/direct-uploads":              false,
+		"GET /api/resources/direct-uploads/:id":           false,
+		"POST /api/resources/direct-uploads/:id/complete": false,
+		"POST /api/resources/direct-uploads/:id/fallback": false,
+		"DELETE /api/resources/direct-uploads/:id":        false,
 	}
 	for _, route := range router.Routes() {
 		key := route.Method + " " + route.Path
