@@ -23,9 +23,14 @@ import (
 	"yingce/backend/internal/repository"
 )
 
-func newMediaRecoveryTestService(t *testing.T) (*Service, *gorm.DB) {
+func newMediaRecoveryTestService(t *testing.T, databases ...*gorm.DB) (*Service, *gorm.DB) {
 	t.Helper()
-	db := newSQLiteTestDB(t)
+	var db *gorm.DB
+	if len(databases) > 0 {
+		db = databases[0]
+	} else {
+		db = newSQLiteTestDB(t)
+	}
 	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}

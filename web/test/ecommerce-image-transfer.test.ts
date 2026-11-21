@@ -126,6 +126,7 @@ test("same-app resource URL reuses the ownership-checked resource; external URL 
 test("successful files survive a later failure and the remaining capacity stops further uploads", async () => {
     let calls = 0;
     apiClient.defaults.adapter = async (config) => {
+        if (config.url === "/resources/direct-uploads") return { data: { code: 0, data: { transport: "server" } }, status: 200, statusText: "OK", headers: {}, config };
         calls++;
         return { data: { code: 0, data: { resource: resource(`res-${calls}`) } }, status: 200, statusText: "OK", headers: {}, config };
     };
@@ -151,6 +152,7 @@ test("account switch during upload discards the result and stops the batch", asy
     setActiveUserScope("before");
     let calls = 0;
     apiClient.defaults.adapter = async (config) => {
+        if (config.url === "/resources/direct-uploads") return { data: { code: 0, data: { transport: "server" } }, status: 200, statusText: "OK", headers: {}, config };
         calls++;
         setActiveUserScope("after");
         return { data: { code: 0, data: { resource: resource() } }, status: 200, statusText: "OK", headers: {}, config };

@@ -291,6 +291,7 @@ describe("ecommerce long reference media", () => {
             const url = config.url || "";
             requests.push(url);
             const respond = (data: unknown, code = 0, msg = "ok") => ({ data: { code, data, msg }, status: code || 200, statusText: "OK", headers: {}, config });
+            if (config.method === "post" && url === "/resources/direct-uploads") return respond({ transport: "server" });
             if (config.method === "get" && url.startsWith("/resources/")) {
                 const id = url.slice("/resources/".length);
                 return denied.has(id) ? respond(null, 403, "无权访问参考资源") : respond({ resource: resource(id) });

@@ -247,7 +247,10 @@ func (r *Repository) RetryTaskWithBilling(userID string, prepared *model.Task, o
 		if err := tx.Delete(&model.TaskTextDelta{}, "user_id = ? AND task_id = ?", userID, taskID).Error; err != nil {
 			return err
 		}
-		return tx.First(&task, "id = ? AND user_id = ?", taskID, userID).Error
+		if err := tx.First(&task, "id = ? AND user_id = ?", taskID, userID).Error; err != nil {
+			return err
+		}
+		return New(tx).prepareUnsentDirectTaskAttempt(&task)
 	})
 	return &task, err
 }

@@ -99,7 +99,14 @@ func (r *Repository) ClaimNextTask(owner string, leaseDuration time.Duration) (*
 			task = model.Task{}
 			return nil
 		}
-		return tx.First(&task, "id = ?", task.ID).Error
+		firstClaim := task.Status == model.TaskStatusQueued && task.Attempts == 0 && task.PollStage != "accepted" && task.PollStage != "poll"
+		if err := tx.First(&task, "id = ?", task.ID).Error; err != nil {
+			return err
+		}
+		if firstClaim {
+			return New(tx).prepareUnsentDirectTaskAttempt(&task)
+		}
+		return nil
 	})
 	if err != nil || task.ID == "" {
 		return nil, err

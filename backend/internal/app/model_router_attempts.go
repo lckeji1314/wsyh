@@ -48,6 +48,11 @@ func (s *Service) beginTaskRouteAttempt(task *model.Task) (*model.RouteAttempt, 
 		existing := &attempts[len(attempts)-1]
 		switch existing.DispatchState {
 		case "not_sent":
+			if task.LogicalModelID == "" && task.ProtocolBindingJSON != "" {
+				if err := bindDirectTaskAttempt(task, existing); err != nil {
+					return nil, err
+				}
+			}
 			return existing, nil
 		case "accepted":
 			if existing.ProviderRequestID != "" || task.ProviderRequestID != "" {

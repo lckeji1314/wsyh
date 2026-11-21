@@ -526,6 +526,7 @@ export async function uploadResourceFile(file: Blob, kind: "image" | "video" | "
         assertCurrentUserSession(session);
         return resource;
     } catch (error) {
+        assertCurrentUserSession(session);
         if (controller.signal.aborted && directUploadId && session.scope === getActiveUserScope() && !session.signal.aborted) {
             await http.delete(`/resources/direct-uploads/${encodeURIComponent(directUploadId)}`, scopedUploadConfig({ ...uploadMeta, signal: undefined }, uploadRequestConfig())).catch(() => undefined);
         }

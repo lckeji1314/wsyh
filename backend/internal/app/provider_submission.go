@@ -29,13 +29,8 @@ func (s *Service) createDirectTaskAttempt(task *model.Task) (*model.RouteAttempt
 		return nil, err
 	}
 	attempt := &model.RouteAttempt{ID: id, TaskID: task.ID, RouteRun: task.RouteRun, AttemptNumber: 1, ChannelModelID: task.ChannelModelID, Status: "selected", DispatchState: "not_sent", StartedAt: time.Now()}
-	attempt.ProtocolBindingJSON = task.ProtocolBindingJSON
-	if task.ProtocolBindingJSON != "" {
-		binding, err := decodeTaskProtocolBinding(task.ProtocolBindingJSON)
-		if err != nil {
-			return nil, err
-		}
-		attempt.ChannelID, attempt.ChannelModelID = binding.ChannelID, binding.ChannelModelID
+	if err := bindDirectTaskAttempt(task, attempt); err != nil {
+		return nil, err
 	}
 	if task.ProviderRequestID != "" {
 		attempt.ProviderRequestID, attempt.DispatchState = task.ProviderRequestID, "accepted"
@@ -44,4 +39,16 @@ func (s *Service) createDirectTaskAttempt(task *model.Task) (*model.RouteAttempt
 		return nil, err
 	}
 	return attempt, nil
+}
+
+func bindDirectTaskAttempt(task *model.Task, attempt *model.RouteAttempt) error {
+	attempt.ProtocolBindingJSON = task.ProtocolBindingJSON
+	if task.ProtocolBindingJSON != "" {
+		binding, err := decodeTaskProtocolBinding(task.ProtocolBindingJSON)
+		if err != nil {
+			return err
+		}
+		attempt.ChannelID, attempt.ChannelModelID = binding.ChannelID, binding.ChannelModelID
+	}
+	return nil
 }

@@ -28,13 +28,14 @@ func TestQueuedCustomChannelRecheck(t *testing.T) {
 		dispatch                          string
 	}{
 		{name: "new"}, {name: "retry", retry: true}, {name: "reclaimed before submission"},
+		{name: "legacy missing submission record", uncertain: true},
 		{name: "enabled", enabled: true}, {name: "system", system: true},
 		{name: "accepted", dispatch: "accepted", uncertain: true},
 		{name: "submission_unknown", dispatch: "submission_unknown", uncertain: true},
 		{name: "billing_review", uncertain: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, db := newMediaRecoveryTestService(t)
+			s, db := newMediaRecoveryTestService(t, newInspirationReferenceTestDB(t))
 			s.dataDir = channelTestDataDir(t)
 			actor := &model.User{ID: "admin", Role: "admin"}
 			features := FeatureAvailability{CustomChannelsEnabled: true, TaskCenterEnabled: true, CreditsEnabled: true}
@@ -57,7 +58,7 @@ func TestQueuedCustomChannelRecheck(t *testing.T) {
 				task.Status = model.TaskStatusFailed
 				task.Attempts = 1
 			}
-			if tc.name == "reclaimed before submission" {
+			if tc.name == "legacy missing submission record" {
 				task.Attempts = 1
 			}
 			if err := db.Create(task).Error; err != nil {
@@ -87,6 +88,15 @@ func TestQueuedCustomChannelRecheck(t *testing.T) {
 			}
 			if err := db.Model(task).Update("billing_order_id", order.ID).Error; err != nil {
 				t.Fatal(err)
+			}
+			if tc.name == "reclaimed before submission" {
+				first, err := s.repo.ClaimNextTask("first-worker", time.Minute)
+				if err != nil || first == nil || first.ID != task.ID {
+					t.Fatalf("first claim: %+v %v", first, err)
+				}
+				if err := db.Model(task).Update("lease_expires_at", time.Now().Add(-time.Second)).Error; err != nil {
+					t.Fatal(err)
+				}
 			}
 			features.CustomChannelsEnabled = tc.enabled
 			if _, err := s.UpdateFeatureAvailability(actor, features); err != nil {

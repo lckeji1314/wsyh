@@ -50,7 +50,7 @@
 | 待核对账单手动重试 | 事务锁定任务与账单；依据当前账单及最近提交证据决定是否能退款重试；证据不足或读取失败仍拒绝 | `backend/internal/app/task_lifecycle.go`、`task_billing.go`、`backend/internal/repository/finance.go`、`finance_billing.go` |
 | 文本响应及错误日志 | 空正文、仅思考、输出达到上限、响应不完整/非法明确失败；保留上游状态和用量；可能计费的响应校验失败进入核对；Gemini 输出上限传递 | `backend/internal/app/provider_text.go`、`provider_text_agent_stream.go`、`provider_text_stream.go`、`text_wire.go`、`provider_http_client.go`、`agent_model_failure.go`、`analytics_enrich.go`、`task_billing.go` |
 
-当前官方防重发条件 `Attempts > 1 && ProviderRequestID == ""` 与部分本地直连重试/重新领取合同冲突。手动重试定制仍存在，不等于全调用链已经通过回归；在用户明确授权处理前保留这一风险记录。
+直连任务首次领取及用户授权重试在数据库事务内写入 `not_sent` 尝试记录，崩溃接管和新一轮重试使用明确证据。旧无记录任务仍受 `Attempts > 1 && ProviderRequestID == ""` 保护，`submission_unknown` 或已接受却无恢复 ID 的请求继续阻断；不能仅凭 RouteRun 数字、清空 Attempts 或删除历史记录判定安全。主要入口为 `backend/internal/repository/repository_tasks.go`、`logical_models.go`、`finance.go` 和 `backend/internal/app/model_router_attempts.go`、`provider_submission.go`、`task_worker.go`。
 
 ### 插件、存储与交付
 
@@ -110,3 +110,10 @@
 - 前端构建、lint、上传 13 项、灵感/账户相关 24 项及媒体相关 93 项专项通过。真实前端以受控 API 检查 12 组主题/明暗/宽窄屏、游客公开详情、存储卡成功/加载/重试/满容量；这不等于真实后端或真实 OSS 联调。
 - 后端生产 app/handler 编译通过；S3 签名、对象核验/复制、会话/配额/取消/租约/清理竞争、完整直传与中转、分片复用、路由注册及游客公开/私有/写权限专项通过。受影响 SQLite 测试复用已有 modernc 驱动执行，未增加依赖；未运行真实 PostgreSQL、多实例或供应商桶联调。
 - 用户随后确认自定义域名不用于上传：固定读取已配置的 S3 API Endpoint，展示/CDN 域名继续只用于原分发用途，不硬编码或自动轮换两个地址。真实供应商链路未由本机凭据实测，不把受控对象存储测试写成线上验证。已知旧站两个插件包版本冲突仍独立记录，未通过此次功能修改绕过。
+
+### 2026-11-22：本地发布与升级阻断修复
+
+- 用户明确授权本机完成与私有发布工作流相同的检查、三组件镜像和更新器产物，再上传 GitHub/GHCR；本次不 dispatch Actions。常规私有发版规则仍按根 AGENTS 执行。
+- `dashscope-minimax-video` 发行版本改为 `2.0.2`、`metaso-h3` 改为 `1.0.4` 并重新打包，除发行版本和内嵌文档外保持官方协议内容；旧包归档和摘要校验继续保留。
+- 修复前述直连重试冲突，采用同事务持久化未提交证据，保留旧任务与不确定请求的重复扣费保护；5 个任务专项通过，完整发版检查另行执行。
+- 新上传接口的两个电商测试夹具同步申请阶段，原媒体和幂等断言保留；上传账号切换继续抛出身份变化 AbortError。

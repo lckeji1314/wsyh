@@ -226,7 +226,7 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 			// Submitted work keeps its original polling and result-persistence path.
 			if !submitted {
 				uncertain := s.taskBilling().BillingFailureRequiresReview(task.BillingOrderID, featureErr)
-				if len(attempts) == 0 && task.RouteRun <= 1 && task.Attempts > 1 {
+				if len(attempts) == 0 && task.Attempts > 1 && (task.LogicalModelID == "" || task.RouteRun <= 1) {
 					uncertain = true
 				}
 				return terminal.markPreparationFailure(task, "功能暂未开放", featureErr, uncertain, "功能已关闭，上游请求未发出")
@@ -243,9 +243,9 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 				uncertain = true
 			}
 		}
-		// Legacy tasks without an explicit new retry run retain their conservative
-		// submission handling, as in createDirectTaskAttempt.
-		if len(attempts) == 0 && task.RouteRun <= 1 && task.Attempts > 1 {
+		// Direct retries now carry not_sent evidence; a run number alone cannot
+		// prove that a legacy direct task never reached its upstream.
+		if len(attempts) == 0 && task.Attempts > 1 && (task.LogicalModelID == "" || task.RouteRun <= 1) {
 			uncertain = true
 		}
 		return terminal.markPreparationFailure(task, "渠道不可用", errors.Join(err, readErr), uncertain, "自定义渠道已关闭，上游请求未发出")

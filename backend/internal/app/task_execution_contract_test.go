@@ -92,7 +92,7 @@ func TestDirectMediaRetryCreatesNewSubmission(t *testing.T) {
 	for _, kind := range []string{"image", "video"} {
 		for _, initialRun := range []int{0, 3} {
 			t.Run(fmt.Sprintf("%s/run-%d", kind, initialRun), func(t *testing.T) {
-				s, db, _, _ := creationTestService(t)
+				s, db, _, _ := creationTestServiceOnDatabase(t, newInspirationReferenceTestDB(t))
 				task := model.Task{ID: "direct-media", UserID: "user", Type: "canvas_" + kind, Operation: kind, Status: model.TaskStatusFailed, InputJSON: `{}`, RouteRun: initialRun, Attempts: 1, ChannelModelID: "direct-channel-model", ProviderRequestID: "previous-provider"}
 				if err := db.Create(&task).Error; err != nil {
 					t.Fatal(err)
@@ -103,6 +103,10 @@ func TestDirectMediaRetryCreatesNewSubmission(t *testing.T) {
 					retried, err := s.RetryTask(task.UserID, task.ID)
 					if err != nil || retried.ID != task.ID || retried.Status != model.TaskStatusQueued || retried.RouteRun != initialRun+retry || retried.ProviderRequestID != "" {
 						t.Fatalf("retry %d: task=%+v err=%v", retry, retried, err)
+					}
+					admitted, err := s.repo.RouteAttempts(task.ID, retried.RouteRun)
+					if err != nil || len(admitted) != 1 || admitted[0].DispatchState != "not_sent" {
+						t.Fatalf("retry did not persist its new submission evidence: %+v %v", admitted, err)
 					}
 					claimed, err := s.repo.ClaimNextTask("worker", time.Minute)
 					if err != nil || claimed == nil || claimed.ID != task.ID {
@@ -133,7 +137,7 @@ func TestDirectMediaRetryCreatesNewSubmission(t *testing.T) {
 func TestDirectTaskReclaimedBeforeSubmissionCreatesAttempt(t *testing.T) {
 	for _, routeRun := range []int{0, 3} {
 		t.Run(fmt.Sprintf("run-%d", routeRun), func(t *testing.T) {
-			s, db, _, _ := creationTestService(t)
+			s, db, _, _ := creationTestServiceOnDatabase(t, newInspirationReferenceTestDB(t))
 			task := model.Task{ID: "unsubmitted-direct", UserID: "user", Type: "canvas_image", Status: model.TaskStatusQueued, InputJSON: `{}`, RouteRun: routeRun}
 			if err := db.Create(&task).Error; err != nil {
 				t.Fatal(err)
@@ -141,6 +145,10 @@ func TestDirectTaskReclaimedBeforeSubmissionCreatesAttempt(t *testing.T) {
 			claimed, err := s.repo.ClaimNextTask("first-worker", time.Minute)
 			if err != nil || claimed == nil || claimed.Attempts != 1 {
 				t.Fatalf("first claim: task=%+v err=%v", claimed, err)
+			}
+			admitted, err := s.repo.RouteAttempts(task.ID, routeRun)
+			if err != nil || len(admitted) != 1 || admitted[0].DispatchState != "not_sent" {
+				t.Fatalf("first claim did not persist unsent evidence: %+v %v", admitted, err)
 			}
 			if err := db.Model(&model.Task{}).Where("id = ?", task.ID).Update("lease_expires_at", time.Now().Add(-time.Second)).Error; err != nil {
 				t.Fatal(err)
@@ -150,7 +158,7 @@ func TestDirectTaskReclaimedBeforeSubmissionCreatesAttempt(t *testing.T) {
 				t.Fatalf("reclaim: task=%+v err=%v", claimed, err)
 			}
 			attempt, err := s.beginTaskRouteAttempt(claimed)
-			if err != nil || attempt == nil || attempt.DispatchState != "not_sent" {
+			if err != nil || attempt == nil || attempt.DispatchState != "not_sent" || attempt.ID != admitted[0].ID {
 				t.Fatalf("unsubmitted task could not create its first attempt: attempt=%+v err=%v", attempt, err)
 			}
 			attempts, err := s.repo.RouteAttempts(task.ID, routeRun)
@@ -158,6 +166,97 @@ func TestDirectTaskReclaimedBeforeSubmissionCreatesAttempt(t *testing.T) {
 				t.Fatalf("first attempt was not persisted: attempts=%+v err=%v", attempts, err)
 			}
 		})
+	}
+}
+
+func TestDirectTaskRecoveryKeepsUnknownAndLegacySubmissionsBlocked(t *testing.T) {
+	for _, routeRun := range []int{0, 3} {
+		t.Run(fmt.Sprintf("legacy-run-%d", routeRun), func(t *testing.T) {
+			s, db, _, _ := creationTestServiceOnDatabase(t, newInspirationReferenceTestDB(t))
+			task := model.Task{ID: "legacy-direct", UserID: "user", Type: "canvas_image", Status: model.TaskStatusQueued, InputJSON: `{}`, RouteRun: routeRun, Attempts: 1}
+			if err := db.Create(&task).Error; err != nil {
+				t.Fatal(err)
+			}
+			claimed, err := s.repo.ClaimNextTask("recovery", time.Minute)
+			if err != nil || claimed == nil {
+				t.Fatalf("claim: %+v %v", claimed, err)
+			}
+			if _, err := s.beginTaskRouteAttempt(claimed); !isRouteDispatchUncertain(err) {
+				t.Fatalf("legacy task without submission evidence was dispatched: %v", err)
+			}
+			attempts, err := s.repo.RouteAttempts(task.ID, routeRun)
+			if err != nil || len(attempts) != 0 {
+				t.Fatalf("legacy claim invented not_sent evidence: %+v %v", attempts, err)
+			}
+		})
+	}
+	for _, state := range []string{"submission_unknown", "accepted"} {
+		t.Run(state, func(t *testing.T) {
+			s, db, _, _ := creationTestServiceOnDatabase(t, newInspirationReferenceTestDB(t))
+			task := model.Task{ID: "uncertain-direct", UserID: "user", Type: "canvas_image", Status: model.TaskStatusQueued, InputJSON: `{}`}
+			if err := db.Create(&task).Error; err != nil {
+				t.Fatal(err)
+			}
+			claimed, err := s.repo.ClaimNextTask("first", time.Minute)
+			if err != nil || claimed == nil {
+				t.Fatalf("claim: %+v %v", claimed, err)
+			}
+			attempt, err := s.beginTaskRouteAttempt(claimed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.markRouteAttemptDispatching(attempt); err != nil {
+				t.Fatal(err)
+			}
+			if state == "accepted" {
+				attempt.DispatchState = state
+				if err := s.repo.SaveRouteAttempt(attempt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := db.Model(&model.Task{}).Where("id = ?", task.ID).Update("lease_expires_at", time.Now().Add(-time.Second)).Error; err != nil {
+				t.Fatal(err)
+			}
+			reclaimed, err := s.repo.ClaimNextTask("recovery", time.Minute)
+			if err != nil || reclaimed == nil {
+				t.Fatalf("reclaim: %+v %v", reclaimed, err)
+			}
+			if _, err := s.beginTaskRouteAttempt(reclaimed); !isRouteDispatchUncertain(err) {
+				t.Fatalf("uncertain submission was sent again: %v", err)
+			}
+			attempts, err := s.repo.RouteAttempts(task.ID, task.RouteRun)
+			if err != nil || len(attempts) != 1 || attempts[0].ID != attempt.ID || attempts[0].DispatchState != state {
+				t.Fatalf("recovery changed submission evidence: %+v %v", attempts, err)
+			}
+		})
+	}
+}
+
+func TestDirectTaskClaimRollsBackWhenUnsentEvidenceCannotPersist(t *testing.T) {
+	s, db, _, _ := creationTestServiceOnDatabase(t, newInspirationReferenceTestDB(t))
+	task := model.Task{ID: "claim-evidence", UserID: "user", Type: "canvas_image", Status: model.TaskStatusQueued, InputJSON: `{}`}
+	if err := db.Create(&task).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE TRIGGER reject_attempt BEFORE INSERT ON route_attempts BEGIN SELECT RAISE(ABORT, 'attempt unavailable'); END").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.repo.ClaimNextTask("worker", time.Minute); err == nil {
+		t.Fatal("task claimed without durable not_sent evidence")
+	}
+	stored, err := s.repo.Task(task.ID)
+	if err != nil || stored.Status != model.TaskStatusQueued || stored.Attempts != 0 || stored.LeaseOwner != "" {
+		t.Fatalf("failed admission changed task: %+v %v", stored, err)
+	}
+	if err := db.Model(&model.Task{}).Where("id = ?", task.ID).Update("status", model.TaskStatusFailed).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RetryTask(task.UserID, task.ID); err == nil {
+		t.Fatal("manual retry committed without durable not_sent evidence")
+	}
+	stored, err = s.repo.Task(task.ID)
+	if err != nil || stored.Status != model.TaskStatusFailed || stored.RouteRun != 0 || stored.BillingOrderID != "" {
+		t.Fatalf("failed retry admission changed task: %+v %v", stored, err)
 	}
 }
 

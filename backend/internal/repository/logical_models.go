@@ -249,6 +249,28 @@ func (r *Repository) SaveLogicalModelRoute(item *model.LogicalModelRoute) error 
 func (r *Repository) CreateRouteAttempt(item *model.RouteAttempt) error {
 	return r.db.Create(item).Error
 }
+
+// Admission records not_sent in the same transaction as the first claim or
+// authorized retry, so a crash before dispatch never erases that evidence.
+func (r *Repository) prepareUnsentDirectTaskAttempt(task *model.Task) error {
+	if task.LogicalModelID != "" || task.ProviderRequestID != "" {
+		return nil
+	}
+	attempts, err := r.RouteAttempts(task.ID, task.RouteRun)
+	if err != nil || len(attempts) > 0 {
+		return err
+	}
+	id, err := r.NextPrefixedID("ATTEMPT")
+	if err != nil {
+		return err
+	}
+	return r.CreateRouteAttempt(&model.RouteAttempt{
+		ID: id, TaskID: task.ID, RouteRun: task.RouteRun, AttemptNumber: 1,
+		ChannelModelID: task.ChannelModelID, ProtocolBindingJSON: task.ProtocolBindingJSON,
+		Status: "selected", DispatchState: "not_sent", StartedAt: time.Now(),
+	})
+}
+
 func (r *Repository) SaveRouteAttempt(item *model.RouteAttempt) error { return r.db.Save(item).Error }
 
 func (r *Repository) MarkRouteAttemptDispatching(id string) error {
