@@ -19,7 +19,7 @@
 | 内容 | 保留的行为 | 主要代码入口 |
 | --- | --- | --- |
 | 创作首页布局 | 当前开场区、模式配色、取景框/点阵、紧凑输入区、技能胶囊及灵感宽度；不恢复已移除的最近画布区和素材来源说明 | `web/src/pages/create/index.tsx`、`creation-workspace-empty.tsx`、`creation-workspace.tsx`、`creation-product.css`、`web/src/styles/globals.css` |
-| 顶部与主侧栏 | 当前入口分组、顺序、名称、New 标记；电商 Agent、公司/团队、顶部空间入口与移动端图标位置；独立充值按钮及“我的空间积分”维持移除状态 | `web/src/components/layout/workspace-sidebar-nav.tsx`、`workspace-top-bar.tsx`、`app-top-nav.tsx`、`web/src/styles/workspace-product.css` |
+| 顶部与主侧栏 | 当前入口分组、顺序、名称、New 标记；侧栏普通/选中菜单均为 400 字重，普通项用 `--user-ink-muted`、选中项用 `--user-ink`，图标描边 1.8；电商 Agent、公司/团队、顶部空间入口与移动端图标位置；独立充值按钮及“我的空间积分”维持移除状态 | `web/src/components/layout/workspace-sidebar-nav.tsx`、`workspace-top-bar.tsx`、`app-top-nav.tsx`、`web/src/styles/workspace-product.css`、`web/src/styles/globals.css` |
 | 侧栏创作/画布历史 | 搜索、置顶、单击铅笔改名、导出、删除和状态挂载；保留游客/团队入口条件及紧凑列表，不恢复官方抽屉、日期分组、摘要和逐条时间标签 | `web/src/components/layout/workspace-sidebar-history.tsx`、`workspace-sidebar-history.css`、`workspace-sidebar-extension.tsx`、`web/src/hooks/use-creation-sidebar-history.ts`、`use-sidebar-canvas-actions.ts` |
 | 历史同步展示 | 跨设备同步仍执行；常规同步提示隐藏，异常/冲突仍可处理；按账号隔离，并串行读取最新快照 | `web/src/services/creation-conversation-history.ts`、`creation-history-sync.ts`、`web/src/pages/create/index.tsx` |
 | 账户和签到 | 头像菜单仅保留原积分卡样式的紧凑存储卡：HardDrive 图标、已用/总量、管理空间入口及加载/重试/容量状态；积分块和旧灰色容量块已移除。侧栏独立容量块继续移除；签到保留“每日积分”文案，小额奖励最多六位小数 | `web/src/components/layout/workspace-account-card.tsx`、`workspace-account-card.css`、`workspace-account-menu.tsx`、`workspace-sidebar-checkin.tsx`、`web/src/lib/sidebar-checkin.ts` |
@@ -59,7 +59,7 @@
 | 本地插件 | 保留 `baicheng-seedance`、`bby-h3`、`cangyuan-midjourney-direct`、`cangyuan-seedream-layers`、`openai-images-ratio`、`video-reference-urls`；保留 MiniMax Hailuo V2 的优化参数映射 | `plugin-packages/` 相应源码和发行包；`baicheng-seedance`、`cangyuan-midjourney-direct`、`video-reference-urls` 当前只有发行包 |
 | CDN 与地址缓存 | `cdnIncludeBucket`；按资源用途分发；配置变更触发当前页、跨标签及持久缓存失效；媒体刷新授权地址，按账号隔离 | `backend/internal/storage/delivery.go`、`objects.go`、`backend/internal/app/resource_access.go`、`web/src/services/api/resources.ts`、`web/src/hooks/use-resource-access-revision.ts` 及媒体调用方 |
 | OSS 配置事务 | 配置、存储位置和启用状态原子提交；连接测试/发布使用版本条件拒绝迟到结果；旧资源固定创建时的存储位置 | `backend/internal/app/settings.go`、`storage_location.go`、`backend/internal/repository/repository_storage_resources.go`、平台/个人 OSS 表单 |
-| S3 浏览器上传 | 仅 `provider=s3` 短期签名 PUT；固定使用后台/个人配置的 S3 API Endpoint，不使用展示/CDN 自定义域名，不自动试两套地址；复用解密和存储选择，后端核验、条件复制、原子配额与完成登记；可恢复失败以同一上传身份走原服务器路径；其他厂商及特殊系统素材保持原上传方式 | `web/src/services/api/resources.ts`、`backend/internal/handler/resource_direct_upload.go`、`resource_upload_session.go`、`backend/internal/app/resource_direct_upload.go`、`backend/internal/repository/resource_direct_upload.go`、`backend/internal/storage/s3_upload.go` |
+| S3 浏览器上传 | 仅 `provider=s3` 短期签名 PUT；固定使用后台/个人配置的 S3 API Endpoint，不使用展示/CDN 自定义域名，不自动试两套地址；复用解密和存储选择，后端核验、条件复制、原子配额与完成登记；上传占用时间显式按微秒写入，完成及旧占用校验保持严格；可恢复失败以同一上传身份走原服务器路径；其他厂商及特殊系统素材保持原上传方式 | `web/src/services/api/resources.ts`、`backend/internal/handler/resource_direct_upload.go`、`resource_upload_session.go`、`backend/internal/app/resource_direct_upload.go`、`backend/internal/repository/resource_direct_upload.go`、`backend/internal/storage/s3_upload.go` |
 | 设备媒体缓存优先显示 | 显示读取内存/IndexedDB，未命中或解码失败回远端；大文件有界持久化；图片/音视频/悬停预览和切源播放状态保留；Blob 不进入持久身份、复制、同步和模型输入 | `web/src/services/resource-blob-cache.ts`、`web/src/hooks/use-cached-resource-url.ts`、`use-resource-access-revision.ts`、`web/src/components/cached-resource-image.tsx`、`web/src/services/canvas-audio-playback.ts` 及显示调用方 |
 | 私有上传与发版 | 日常上传私有分支；显式手动发布先过质量检查，再发布镜像、Release 和更新器；`.changes` 汇总未发布中文记录 | `.github/workflows/publish-private-images.yml`、`publish-images.yml`、`quality.yml`、`scripts/collect-release-notes.mjs`、`scripts/install-host-updater.sh`、`docs/design/dynamic-update.md` |
 | Host Updater | 私有镜像名前缀、稳定后清理旧备份和本项目未引用镜像；保留当前容器引用；回退允许重拉旧镜像，因而依赖网络和仓库权限 | `backend/internal/hostupdate/manager.go`、`manager_ops.go`、`sources.go` |
@@ -117,3 +117,16 @@
 - `dashscope-minimax-video` 发行版本改为 `2.0.2`、`metaso-h3` 改为 `1.0.4` 并重新打包，除发行版本和内嵌文档外保持官方协议内容；旧包归档和摘要校验继续保留。
 - 修复前述直连重试冲突，采用同事务持久化未提交证据，保留旧任务与不确定请求的重复扣费保护；5 个任务专项通过，完整发版检查另行执行。
 - 新上传接口的两个电商测试夹具同步申请阶段，原媒体和幂等断言保留；上传账号切换继续抛出身份变化 AbortError。
+
+### 2026-11-22：恢复侧边栏菜单原有轻字重
+
+- 按用户参考截图恢复普通与选中菜单的 400 字重、普通项的 `--user-ink-muted` 和图标 1.8 描边。修改位于 `web/src/styles/globals.css` 的现有侧栏规则，菜单分组、顺序、尺寸及页面布局不变。
+- 当前未提交样式中的这四处变化恢复为既有本地值；后续合并官方时继续保护上述明确的视觉约定，不以官方 600 字重覆盖。
+- 验证状态：侧栏规则与原提交一致，反向还原后文件摘要与修改前完全相同，确认只改上述四处；Prettier 检查通过。Bun 1.4.2 的历史组件测试曾加载超时，改用 CI 固定的 Bun 1.3.9 后 6 项侧栏测试和前端构建（含 TypeScript 检查）通过；未进行真实浏览器视觉验收。
+
+### 2026-11-22：修复 S3 上传完成误判
+
+- 经用户授权通过 MCP 在服务器 PostgreSQL 17 的会话临时表中调用原版仓库上传函数，确认直传及中转完成均因内存纳秒时间与数据库微秒时间不同而返回 `direct_upload_busy`；状态和对象键相同，仅用数据库时间替换测试副本后两条路径均成功。测试事务回滚，未修改业务资源或 OSS 对象。
+- 上传领取改为显式保存占用时间、状态及对象键，阻止 GORM 自动更新时间覆盖微秒值；保留精确占用比较、唯一对象键、租约及清理竞争保护，不直接修改旧资源的 ready 状态。
+- 用户明确限定仅修复 S3 上传；助手提示与其他兼容性行为不在本次修改范围。
+- 验证状态：原版 PostgreSQL 隔离测试已确认；修复后本地直传/兜底生命周期、幂等完成、取消、过期回收、旧占用拒绝及清理竞争断言通过。按用户要求停止上传修复版，PostgreSQL 修复后分支未在服务器复跑，线上镜像未更新。

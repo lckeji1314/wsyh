@@ -3,11 +3,14 @@ package repository
 import (
 	"errors"
 	"fmt"
+	"net/url"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	"gorm.io/driver/postgres"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	_ "modernc.org/sqlite"
@@ -15,18 +18,76 @@ import (
 )
 
 func TestDirectUploadReservationLifecycle(t *testing.T) {
-	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: ":memory:"}, &gorm.Config{})
+	for _, driver := range []string{"sqlite", "postgres"} {
+		t.Run(driver, func(t *testing.T) {
+			// Force GORM's automatic timestamp to carry precision PostgreSQL cannot retain.
+			automaticTime := time.Now().UTC().Add(-time.Second).Truncate(time.Microsecond).Add(123 * time.Nanosecond)
+			config := &gorm.Config{NowFunc: func() time.Time { return automaticTime }}
+			var dialector gorm.Dialector = sqlite.Dialector{DriverName: "sqlite", DSN: ":memory:"}
+			if driver == "postgres" {
+				dsn := os.Getenv("CANVAS_TEST_POSTGRES_DSN")
+				if dsn == "" {
+					t.Skip("set CANVAS_TEST_POSTGRES_DSN to an isolated test database")
+				}
+				parsed, err := url.Parse(dsn)
+				if err != nil {
+					t.Fatal(err)
+				}
+				admin, err := gorm.Open(postgres.Open(dsn), config)
+				if err != nil {
+					t.Fatal(err)
+				}
+				adminDB, err := admin.DB()
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = adminDB.Close() })
+				schema := fmt.Sprintf("direct_upload_%d", time.Now().UnixNano())
+				if err := admin.Exec("CREATE SCHEMA " + schema).Error; err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := admin.Exec("DROP SCHEMA " + schema + " CASCADE").Error; err != nil {
+						t.Error(err)
+					}
+				})
+				query := parsed.Query()
+				query.Set("search_path", schema)
+				parsed.RawQuery = query.Encode()
+				dialector = postgres.Open(parsed.String())
+			}
+			db, err := gorm.Open(dialector, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			testDirectUploadReservationLifecycle(t, db)
+		})
+	}
+}
+
+func testDirectUploadReservationLifecycle(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	sqlDB, err := db.DB()
 	if err != nil {
 		t.Fatal(err)
 	}
-	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(&model.Resource{}, &model.UploadReservation{}, &model.UserDailyUploadUsage{}, &model.ResourceDeletionJob{}); err != nil {
 		t.Fatal(err)
 	}
 	repo := New(db)
-	create := func(id string) *model.Resource {
+	assertClaim := func(t *testing.T, claim *model.Resource) {
+		t.Helper()
+		stored, err := repo.Resource(claim.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !stored.UpdatedAt.Equal(claim.UpdatedAt) || stored.Status != claim.Status || stored.ObjectKey != claim.ObjectKey {
+			t.Fatalf("claim differs from persisted lease: memory=%s database=%s status=%s/%s object=%s/%s", claim.UpdatedAt.Format(time.RFC3339Nano), stored.UpdatedAt.Format(time.RFC3339Nano), claim.Status, stored.Status, claim.ObjectKey, stored.ObjectKey)
+		}
+	}
+	create := func(t *testing.T, id string) *model.Resource {
 		t.Helper()
 		identity := id
 		resource := &model.Resource{ID: id, UserID: "user", Provider: "s3", ObjectKey: "final/" + id, UploadKey: &identity, Size: 7, Status: model.ResourceStatusDirectPending}
@@ -38,8 +99,8 @@ func TestDirectUploadReservationLifecycle(t *testing.T) {
 		}
 		return result
 	}
-	first := create("first")
-	if reused := create("first"); reused.ID != first.ID {
+	first := create(t, "first")
+	if reused := create(t, "first"); reused.ID != first.ID {
 		t.Fatal("idempotency created a second resource")
 	}
 	if used, _ := repo.DailyUploadBytes("user", time.Now().UTC().Format("2006-01-02")); used != 7 {
@@ -52,6 +113,7 @@ func TestDirectUploadReservationLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertClaim(t, claimed)
 	if _, err := repo.ClaimDirectUpload("user", first.ID, model.ResourceStatusDirectPending, model.ResourceStatusDirectFallback); !errors.Is(err, ErrDirectUploadBusy) {
 		t.Fatal("fallback raced finalization")
 	}
@@ -68,7 +130,7 @@ func TestDirectUploadReservationLifecycle(t *testing.T) {
 	if stored, _ := repo.Resource(first.ID); stored.Status != model.ResourceStatusReady {
 		t.Fatal("cancel removed completed upload")
 	}
-	second := create("second")
+	second := create(t, "second")
 	if _, err := repo.ClaimDirectUpload("user", second.ID, model.ResourceStatusDirectPending, model.ResourceStatusDirectFallback); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +146,7 @@ func TestDirectUploadReservationLifecycle(t *testing.T) {
 	if used, _ := repo.DailyUploadBytes("user", time.Now().UTC().Format("2006-01-02")); used != 7 {
 		t.Fatalf("cancel did not release exactly once: %d", used)
 	}
-	third := create("third")
+	third := create(t, "third")
 	if err := db.Model(&model.UploadReservation{}).Where("id = ?", third.ID).Update("expires_at", time.Now().Add(-time.Minute)).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +162,7 @@ func TestDirectUploadReservationLifecycle(t *testing.T) {
 	if retired, err := repo.RetireExpiredDirectUpload("user", second.ID); err != nil || retired {
 		t.Fatalf("explicit cancellation was reopened: %v %v", retired, err)
 	}
-	fourth := create("lease")
+	fourth := create(t, "lease")
 	oldClaim, err := repo.ClaimDirectUpload("user", fourth.ID, model.ResourceStatusDirectPending, model.ResourceStatusDirectFinalizing)
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +187,7 @@ func TestDirectUploadReservationLifecycle(t *testing.T) {
 	if _, completed, err := repo.CompleteDirectUpload(newClaim, model.ResourceStatusDirectFinalizing, 1000, 1000); err != nil || !completed {
 		t.Fatalf("recovered operation failed: %v", err)
 	}
-	fifth := create("cleanup-race")
+	fifth := create(t, "cleanup-race")
 	claimed, err = repo.ClaimDirectUpload("user", fifth.ID, model.ResourceStatusDirectPending, model.ResourceStatusDirectFinalizing)
 	if err != nil {
 		t.Fatal(err)
@@ -139,6 +201,26 @@ func TestDirectUploadReservationLifecycle(t *testing.T) {
 	if stored, _ := repo.Resource(fifth.ID); stored.Status == model.ResourceStatusReady {
 		t.Fatal("failed finalization committed ready status")
 	}
+	t.Run("fallback-completion", func(t *testing.T) {
+		resource := create(t, "fallback")
+		fallback, err := repo.ClaimDirectUpload("user", resource.ID, model.ResourceStatusDirectPending, model.ResourceStatusDirectFallback)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertClaim(t, fallback)
+		claimed, err := repo.ClaimDirectUpload("user", resource.ID, model.ResourceStatusDirectFallback, model.ResourceStatusDirectUploading)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertClaim(t, claimed)
+		ready, completed, err := repo.CompleteDirectUpload(claimed, model.ResourceStatusDirectUploading, 1000, 1000)
+		if err != nil || !completed || ready.Status != model.ResourceStatusReady {
+			t.Fatalf("fallback complete=%+v %v %v", ready, completed, err)
+		}
+		if _, completed, err := repo.CompleteDirectUpload(claimed, model.ResourceStatusDirectUploading, 1000, 1000); err != nil || completed {
+			t.Fatalf("fallback completion replay=%v %v", completed, err)
+		}
+	})
 }
 
 func uploadReservationTestDB(t *testing.T) (*gorm.DB, *Repository, *Repository) {

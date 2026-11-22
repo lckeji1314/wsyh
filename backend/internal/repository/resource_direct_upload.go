@@ -152,8 +152,14 @@ func (r *Repository) ClaimDirectUpload(userID, id string, from, to model.Resourc
 				return err
 			}
 		}
-		if err := tx.Save(resource).Error; err != nil {
-			return err
+		// This timestamp identifies the lease; Save would overwrite its database-safe precision.
+		updated := tx.Model(&model.Resource{}).Where("id = ? AND user_id = ?", id, userID).
+			Updates(map[string]any{"status": to, "updated_at": claimedAt, "object_key": resource.ObjectKey})
+		if updated.Error != nil {
+			return updated.Error
+		}
+		if updated.RowsAffected != 1 {
+			return ErrDirectUploadBusy
 		}
 		result = resource
 		return nil
