@@ -70,7 +70,6 @@ async function run(scenario: string) {
         revoked.push(url);
     };
     let downloadCalls = 0;
-    let accessCalls = 0;
     let download = async () => new Blob(["remote"]);
     class UploadError extends Error {
         constructor(readonly permanent: boolean) {
@@ -90,12 +89,7 @@ async function run(scenario: string) {
         },
         uploadResourceFile: () => upload(),
         ResourceUploadError: UploadError,
-        getResourceAccess: async () => {
-            accessCalls += 1;
-            return { url: "https://example.test/media" };
-        },
-        getResourceAccessInvalidationSnapshot: () => 0,
-        subscribeResourceAccessInvalidation: () => () => {},
+        getResourceAccess: async () => ({ url: "https://example.test/media" }),
         resolveResourceAccessURL: (url: string) => url,
         importResourceFromUrl: () => upload(),
         isResourceUrl: () => false,
@@ -275,27 +269,7 @@ async function run(scenario: string) {
             await assert.rejects(images.uploadImage(blob, undefined, { width: 1, height: 1 }), /disk unavailable/);
             assert.ok(revoked.includes(created.at(-1)!));
         }
-    } else if (scenario === "large-persist") {
-        Object.defineProperty(globalThis, "navigator", { configurable: true, value: { storage: { estimate: async () => ({ quota: 5 * 1024 * 1024 * 1024 }) } } });
-        const gate = deferred<void>();
-        hooks.write = async (name) => {
-            if (name === "resource_blobs") await gate.promise;
-        };
-        const large = sized(80 * 1024 * 1024);
-        await cache.primeResourceBlobCache("resource:large", large);
-        await tick();
-        await cache.primeResourceBlobCache("resource:queued-large", large);
-        assert.equal(cache.acquireCachedResourceObjectUrl("resource:large"), null);
-        gate.resolve();
-        await tick();
-        assert.ok(stored("resource_blobs").has("owner:large:file"));
-        assert.equal(stored("resource_blobs").has("owner:queued-large:file"), false);
-        cache.clearResourceBlobCache();
-        const lease = await cache.loadCachedResourceObjectUrl("resource:large");
-        assert.ok(lease);
-        assert.equal(downloadCalls, 0);
-        lease.release();
-    } else if (scenario === "hook-lifecycle" || scenario === "disk-display" || scenario === "playback-source") {
+    } else if (scenario === "hook-lifecycle") {
         const { Window } = await import("happy-dom");
         const dom = new Window({ url: "http://localhost" });
         dom.localStorage.setItem("yingce:active-user-scope", "owner");
@@ -303,80 +277,24 @@ async function run(scenario: string) {
         Object.defineProperty(globalThis, "document", { configurable: true, value: dom.document });
         Object.defineProperty(globalThis, "navigator", { configurable: true, value: dom.navigator });
         (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-        const { createElement, act, useRef } = await import("react");
+        const { createElement, act } = await import("react");
         const { createRoot } = await import("react-dom/client");
-        const { useCachedResourceUrl, useResourceDisplayUrl } = await import("../../src/hooks/use-cached-resource-url");
+        const { useCachedResourceUrl } = await import("../../src/hooks/use-cached-resource-url");
+        await cache.primeResourceBlobCache("resource:hook", blob);
         const host = dom.document.createElement("div");
         dom.document.body.append(host);
         const root = createRoot(host as any);
-        if (scenario === "hook-lifecycle") {
-            await cache.primeResourceBlobCache("resource:hook", blob);
-            function Image({ enabled }: { enabled: boolean }) {
-                return createElement("img", { src: useCachedResourceUrl("resource:hook", enabled) || undefined });
-            }
-            await act(async () => root.render(createElement(Image, { enabled: true })));
-            const url = host.querySelector("img")!.getAttribute("src");
-            assert.ok(url);
-            await act(async () => root.render(createElement(Image, { enabled: false })));
-            assert.equal(host.querySelector("img")!.getAttribute("src"), url);
-            assert.equal(revoked.includes(url), false);
-            await act(async () => root.unmount());
-            assert.ok(revoked.includes(url));
-        } else if (scenario === "disk-display") {
-            stored("resource_blobs").set("owner:disk:file", blob);
-            let display!: ReturnType<typeof useResourceDisplayUrl>;
-            function Image({ id }: { id: string }) {
-                display = useResourceDisplayUrl(`resource:${id}`, "https://hint.test/image", "playback");
-                return createElement("img", { src: display.url || undefined });
-            }
-            await act(async () => root.render(createElement(Image, { id: "disk" })));
-            const url = host.querySelector("img")!.getAttribute("src");
-            assert.ok(url?.startsWith("blob:"));
-            assert.equal(accessCalls, 0);
-            assert.equal(downloadCalls, 0);
-            await act(async () => {
-                assert.equal(display.onError(), true);
-            });
-            assert.equal(host.querySelector("img")!.getAttribute("src"), "https://example.test/media");
-            assert.equal(accessCalls, 1);
-            assert.equal(display.onError(), false);
-            assert.ok(revoked.includes(url));
-            stored("resource_blobs").set("owner:bad:file", { damaged: true });
-            await act(async () => root.render(createElement(Image, { id: "bad" })));
-            assert.equal(host.querySelector("img")!.getAttribute("src"), "https://example.test/media");
-            assert.equal(accessCalls, 2);
-            assert.equal(downloadCalls, 0);
-            await act(async () => root.unmount());
-        } else {
-            const { useResourceMediaRefresh } = await import("../../src/hooks/use-resource-access-revision");
-            function Video({ src }: { src: string }) {
-                const ref = useRef<HTMLVideoElement>(null);
-                useResourceMediaRefresh(() => ref.current, "same-resource");
-                return createElement("video", { ref, src });
-            }
-            await act(async () => root.render(createElement(Video, { src: "blob:local" })));
-            const video = host.querySelector("video")!;
-            Object.defineProperty(video, "readyState", { configurable: true, value: 1 });
-            Object.defineProperty(video, "duration", { configurable: true, value: 30 });
-            Object.defineProperty(video, "paused", { configurable: true, value: false });
-            Object.defineProperty(video, "currentSrc", { configurable: true, get: () => video.src });
-            let played = 0;
-            video.play = async () => {
-                played += 1;
-            };
-            video.currentTime = 8;
-            video.dispatchEvent(new dom.Event("timeupdate"));
-            Object.defineProperty(video, "readyState", { configurable: true, value: 0 });
-            await act(async () => root.render(createElement(Video, { src: "https://remote.test/playback.mp4" })));
-            video.currentTime = 0;
-            Object.defineProperty(video, "readyState", { configurable: true, value: 1 });
-            video.dispatchEvent(new dom.Event("loadedmetadata"));
-            await act(async () => root.render(createElement(Video, { src: "https://remote.test/playback.mp4" })));
-            video.dispatchEvent(new dom.Event("canplay"));
-            assert.equal(video.currentTime, 8);
-            assert.equal(played, 1);
-            await act(async () => root.unmount());
+        function Image({ enabled }: { enabled: boolean }) {
+            return createElement("img", { src: useCachedResourceUrl("resource:hook", enabled) || undefined });
         }
+        await act(async () => root.render(createElement(Image, { enabled: true })));
+        const url = host.querySelector("img")!.getAttribute("src");
+        assert.ok(url);
+        await act(async () => root.render(createElement(Image, { enabled: false })));
+        assert.equal(host.querySelector("img")!.getAttribute("src"), url);
+        assert.equal(revoked.includes(url), false);
+        await act(async () => root.unmount());
+        assert.ok(revoked.includes(url));
         await dom.happyDOM.close();
     } else throw new Error(`Unknown scenario: ${scenario}`);
     await tick();

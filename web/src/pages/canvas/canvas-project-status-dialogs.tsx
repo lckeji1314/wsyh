@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { Button, Modal } from "antd";
 import { XCircle } from "lucide-react";
 
@@ -9,7 +10,8 @@ import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import { VideoPlayer } from "@/components/video-player";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { modelDisplayName, useEffectiveConfig } from "@/stores/use-config-store";
-import { useVideoPlaybackUrl } from "@/components/canvas/canvas-node-media-content";
+import { resolveMediaUrl } from "@/services/file-storage";
+import { useResourceAccessRevision } from "@/hooks/use-resource-access-revision";
 
 type CanvasProjectStatusDialogsProps = {
     theme: { node: { stroke: string; panel: string; muted: string; fill: string } };
@@ -128,8 +130,27 @@ export function CanvasProjectStatusDialogs({
 }
 
 function ResolvedCanvasVideoPreview({ node }: { node: CanvasNodeData }) {
-    const { url: src, loading, onError } = useVideoPlaybackUrl(node, true);
-    const failed = !loading && !src;
+    const accessRevision = useResourceAccessRevision();
+    const [src, setSrc] = useState(node.metadata?.storageKey ? "" : node.metadata?.content || "");
+    const [failed, setFailed] = useState(false);
+
+    useEffect(() => {
+        let cancelled = false;
+        setFailed(false);
+        void resolveMediaUrl(node.metadata?.storageKey, node.metadata?.content || "")
+            .then((url) => {
+                if (!cancelled) {
+                    setSrc(url);
+                    setFailed(!url);
+                }
+            })
+            .catch(() => {
+                if (!cancelled) setFailed(true);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [accessRevision, node.metadata?.content, node.metadata?.storageKey]);
 
     if (failed) return <div className="grid min-h-72 w-full place-items-center text-sm text-white/55">视频地址获取失败，请关闭后重试</div>;
     if (!src) return <div className="grid min-h-72 w-full place-items-center text-sm text-white/55">正在加载视频…</div>;
@@ -137,7 +158,6 @@ function ResolvedCanvasVideoPreview({ node }: { node: CanvasNodeData }) {
         <VideoPlayer
             src={src}
             resourceIdentity={node.metadata?.storageKey || node.id}
-            onError={onError}
             mimeType={node.metadata?.mimeType}
             title={node.title || "视频预览"}
             hasAudio={typeof node.metadata?.hasAudio === "boolean" ? node.metadata.hasAudio : undefined}

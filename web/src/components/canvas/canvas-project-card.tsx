@@ -1,6 +1,6 @@
 import { workspacePath } from "@/lib/workspace-routes";
 import { Check, Clapperboard, CloudUpload, Download, FileText, Frame, Image as ImageIcon, MoreHorizontal, Music2, Pencil, Play, Plus, Settings2, SquareDashed, Trash2, Video, X, Blocks } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useResourceAccessRevision } from "@/hooks/use-resource-access-revision";
 import { useNavigate, useSearchParams } from "react-router";
 import { App, Dropdown, Input } from "antd";
@@ -15,7 +15,7 @@ import { CachedResourceImage } from "@/components/cached-resource-image";
 import { MediaPlaceholder } from "@/components/ui/product/media-placeholder";
 import { cn } from "@/lib/utils";
 import { useSyncProgressStore } from "@/stores/use-sync-progress-store";
-import { useResourceDisplayUrl } from "@/hooks/use-cached-resource-url";
+import { resolveMediaUrl } from "@/services/file-storage";
 import { hasRemoteUserDataSyncSession, loadCanvasProjectForEditing, saveRemoteUserDataNow } from "@/services/user-data-sync";
 import { RelativeTime } from "@/components/ui/product/relative-time";
 
@@ -313,9 +313,24 @@ function ProjectPreviewTile({ media }: { media: ProjectPreviewMedia }) {
 function ProjectPreviewVideoFrame({ media }: { media: ProjectPreviewMedia }) {
     const accessRevision = useResourceAccessRevision();
     const identity = `${media.storageKey || media.url}:${accessRevision}`;
-    const { url, loading, onError } = useResourceDisplayUrl(media.storageKey, media.url, "playback");
+    const [resolved, setResolved] = useState<{ identity: string; url: string; failed: boolean }>({ identity: "", url: "", failed: false });
     const [failedIdentity, setFailedIdentity] = useState("");
-    if ((!loading && !url) || failedIdentity === identity) {
+    useEffect(() => {
+        let cancelled = false;
+        void resolveMediaUrl(media.storageKey, media.url, "playback")
+            .catch(() => resolveMediaUrl(media.storageKey, media.url, "original"))
+            .then((url) => {
+                if (!cancelled) setResolved({ identity, url: url || "", failed: !url });
+            })
+            .catch(() => {
+                if (!cancelled) setResolved({ identity, url: "", failed: true });
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [identity, media.storageKey, media.url]);
+    const current = resolved.identity === identity ? resolved : null;
+    if (current?.failed || failedIdentity === identity) {
         return (
             <span className="canvas-project-placeholder size-full" data-kind="video">
                 <span className="canvas-project-placeholder-tile">
@@ -324,11 +339,11 @@ function ProjectPreviewVideoFrame({ media }: { media: ProjectPreviewMedia }) {
             </span>
         );
     }
-    if (!url) return <span className="canvas-project-mosaic-loading" />;
+    if (!current?.url) return <span className="canvas-project-mosaic-loading" />;
     return (
         <>
             <video
-                src={url}
+                src={current.url}
                 muted
                 playsInline
                 preload="metadata"
@@ -339,9 +354,7 @@ function ProjectPreviewVideoFrame({ media }: { media: ProjectPreviewMedia }) {
                     const video = event.currentTarget;
                     if (video.currentTime === 0 && Number.isFinite(video.duration) && video.duration > 0) video.currentTime = Math.min(0.001, video.duration);
                 }}
-                onError={() => {
-                    if (!onError()) setFailedIdentity(identity);
-                }}
+                onError={() => setFailedIdentity(identity)}
             />
             <span className="canvas-project-mosaic-play" aria-hidden="true">
                 <Play />

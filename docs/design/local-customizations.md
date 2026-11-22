@@ -60,7 +60,6 @@
 | CDN 与地址缓存 | `cdnIncludeBucket`；按资源用途分发；配置变更触发当前页、跨标签及持久缓存失效；媒体刷新授权地址，按账号隔离 | `backend/internal/storage/delivery.go`、`objects.go`、`backend/internal/app/resource_access.go`、`web/src/services/api/resources.ts`、`web/src/hooks/use-resource-access-revision.ts` 及媒体调用方 |
 | OSS 配置事务 | 配置、存储位置和启用状态原子提交；连接测试/发布使用版本条件拒绝迟到结果；旧资源固定创建时的存储位置 | `backend/internal/app/settings.go`、`storage_location.go`、`backend/internal/repository/repository_storage_resources.go`、平台/个人 OSS 表单 |
 | S3 浏览器上传 | 仅 `provider=s3` 短期签名 PUT；固定使用后台/个人配置的 S3 API Endpoint，不使用展示/CDN 自定义域名，不自动试两套地址；复用解密和存储选择，后端核验、条件复制、原子配额与完成登记；上传占用时间显式按微秒写入，完成及旧占用校验保持严格；可恢复失败以同一上传身份走原服务器路径；其他厂商及特殊系统素材保持原上传方式 | `web/src/services/api/resources.ts`、`backend/internal/handler/resource_direct_upload.go`、`resource_upload_session.go`、`backend/internal/app/resource_direct_upload.go`、`backend/internal/repository/resource_direct_upload.go`、`backend/internal/storage/s3_upload.go` |
-| 设备媒体缓存优先显示 | 显示读取内存/IndexedDB，未命中或解码失败回远端；大文件有界持久化；图片/音视频/悬停预览和切源播放状态保留；Blob 不进入持久身份、复制、同步和模型输入 | `web/src/services/resource-blob-cache.ts`、`web/src/hooks/use-cached-resource-url.ts`、`use-resource-access-revision.ts`、`web/src/components/cached-resource-image.tsx`、`web/src/services/canvas-audio-playback.ts` 及显示调用方 |
 | 私有上传与发版 | 日常上传私有分支；显式手动发布先过质量检查，再发布镜像、Release 和更新器；`.changes` 汇总未发布中文记录 | `.github/workflows/publish-private-images.yml`、`publish-images.yml`、`quality.yml`、`scripts/collect-release-notes.mjs`、`scripts/install-host-updater.sh`、`docs/design/dynamic-update.md` |
 | Host Updater | 私有镜像名前缀、稳定后清理旧备份和本项目未引用镜像；保留当前容器引用；回退允许重拉旧镜像，因而依赖网络和仓库权限 | `backend/internal/hostupdate/manager.go`、`manager_ops.go`、`sources.go` |
 | 数据库双账本 | 官方和定制迁移分离；仅在身份/结构完整匹配时转换旧混号记录，保留时间和校验；退场小说迁移不在新库重放；保留灵感和优化费迁移 | `backend/internal/database/migration_custom.go`、`migrations.go`、`schema.go`、`backend/cmd/migrate-sqlite-postgres/main.go`、`scripts/remove-novel-data-postgres.sh` |
@@ -70,6 +69,7 @@
 
 ## 已退场或已采用官方实现
 
+- 设备媒体缓存优先显示已按用户要求退场，以官方 `292dc4d9` 为显示行为基线：撤回显示入口优先读取 IndexedDB、音视频本地源及其失败回退扩展；保留官方原有的画布图片内存预览、上传预热和导出/抽帧缓存。S3 浏览器直传与独立的 CDN 地址刷新继续保留，不根据旧记录重新引入该显示定制。
 - 龙影水墨、云鹤仙观已采用官方共享 JSON、默认注册、升级补齐和前端定义；保留当前主题选择，不保护旧手工安装方式。
 - 钱包已采用官方 `WalletHistory/expenses` 和行结构，旧 `WalletActivities`、折叠账单行不恢复。头像菜单的容量卡是另一项定制。
 - 世界引擎、位移运镜、预演手册、音频渠道、视频连续性和短剧精修增量来自官方，不标为本地原创。
@@ -117,6 +117,13 @@
 - `dashscope-minimax-video` 发行版本改为 `2.0.2`、`metaso-h3` 改为 `1.0.4` 并重新打包，除发行版本和内嵌文档外保持官方协议内容；旧包归档和摘要校验继续保留。
 - 修复前述直连重试冲突，采用同事务持久化未提交证据，保留旧任务与不确定请求的重复扣费保护；5 个任务专项通过，完整发版检查另行执行。
 - 新上传接口的两个电商测试夹具同步申请阶段，原媒体和幂等断言保留；上传账号切换继续抛出身份变化 AbortError。
+
+### 2026-11-22：撤回设备媒体缓存优先显示
+
+- 按用户确认撤回“内存 → IndexedDB → 远端”的显示定制，对照官方 `292dc4d9` 恢复图片、音视频及悬停预览的原有取址方式；保留官方原有缓存能力，不清理用户本地草稿或待上传原件。
+- 代码入口为 `web/src/hooks/use-cached-resource-url.ts`、`web/src/components/cached-resource-image.tsx`、`web/src/services/resource-blob-cache.ts`、`canvas-audio-playback.ts` 以及画布、创作和短剧媒体调用方。上传缓存预热恢复到原有图片/文件存储入口；S3 浏览器直传、同会话服务器兜底、CDN 地址刷新及现有页面布局继续保留。
+- 后续合并官方更新时不再保护该显示定制；历史追加记录与已发布更新说明保留，当前行为以本次退场记录为准。
+- 验证状态：9 个现有测试文件按独立进程执行，78 项媒体与上传专项通过；前端 `bun run build`（含 TypeScript 检查）和 `bun run lint` 通过。已核对退场扩展无残留、官方缓存实现及 S3/CDN 保留范围；尚未进行真实浏览器或 OSS 联调验证。
 
 ### 2026-11-22：恢复侧边栏菜单原有轻字重
 

@@ -9,7 +9,7 @@ import { DramaModelPicker, useDramaModelCatalog } from "../drama-model-picker";
 import { dramaChoiceLabel, dramaVideoResolutionValue } from "@/lib/drama/model-choice";
 import { useEffectiveConfig } from "@/stores/use-config-store";
 import { formatVideoResolutionLabel } from "@/lib/video-generation-options";
-import { aspectRatioValue, formatClock, mediaBusy, MediaThumb, useResourceMediaSource } from "../drama-shared";
+import { aspectRatioValue, formatClock, mediaBusy, MediaThumb, useResourceMediaUrl } from "../drama-shared";
 import { promptReady, secondsLabel, SegmentInputs, SegmentStatus, segmentState } from "./segment-parts";
 import { dramaVideoOptionFor } from "./segment-quote";
 import { isTypingTarget } from "./use-studio";
@@ -60,11 +60,11 @@ function CoverVideo({ resourceId }: { resourceId: string }) {
         observer.observe(target.current!);
         return () => observer.disconnect();
     }, []);
-    const { url, onError } = useResourceMediaSource(visible ? resourceId : undefined, "playback");
+    const url = useResourceMediaUrl(visible ? resourceId : undefined, "playback");
     return (
         <span ref={target} className="absolute inset-0" aria-hidden>
             {visible && url ? (
-                <video onError={onError} className="drama-sg-cover-media" src={`${url}#t=0.1`} muted playsInline preload="metadata" tabIndex={-1} />
+                <video className="drama-sg-cover-media" src={`${url}#t=0.1`} muted playsInline preload="metadata" tabIndex={-1} />
             ) : (
                 <span className="drama-sg-cover-empty">
                     <Film className="size-4" />

@@ -74,7 +74,7 @@ export async function loadCachedResourceObjectUrl(storageKey: string): Promise<R
     const existing = acquireCachedResourceObjectUrl(storageKey);
     if (existing) return existing;
     const blob = await blobStore.getItem<Blob>(target.key);
-    if (!(blob instanceof Blob) || !blob.size || !isCurrent(target, generation)) return null;
+    if (!blob || !isCurrent(target, generation)) return null;
     rememberBlob(target.key, blob);
     touchCacheMetaSafely(target);
     return leaseBlob(target.key, blob);
@@ -197,8 +197,8 @@ async function getOrDownloadResourceBlob(storageKey: string, target: ResourceCac
 }
 
 function enqueuePersist(target: ResourceCacheMeta, blob: Blob, generation: number) {
-    // 大文件允许独占一次写入，仍受磁盘预算限制；有待写文件时不再积压额外的大 Blob。
-    if (blob.size > MAX_CACHE_BYTES || (pendingPersistBytes > 0 && pendingPersistBytes + blob.size > MAX_PENDING_PERSIST_BYTES)) return Promise.resolve();
+    // 缓存写入排队也会持有 Blob；拥塞时跳过可重建缓存，绝不影响服务端资源或本地待上传原件。
+    if (pendingPersistBytes + blob.size > MAX_PENDING_PERSIST_BYTES) return Promise.resolve();
     pendingPersistBytes += blob.size;
     const task = persistQueue.then(() => (isCurrent(target, generation) ? persistBlob(target, blob) : undefined));
     const observed = task
@@ -301,7 +301,7 @@ async function evictFor(incomingBytes: number, protectedKey: string, aggressive 
 async function cacheBudget() {
     if (cachedBudget && Date.now() - cachedBudget.at < BUDGET_REFRESH_MS) return cachedBudget.value;
     let value = FALLBACK_CACHE_BYTES;
-    if (typeof navigator !== "undefined" && navigator.storage?.estimate) {
+    if (navigator.storage?.estimate) {
         const estimate = await navigator.storage.estimate().catch(() => null);
         if (estimate?.quota) value = Math.min(MAX_CACHE_BYTES, Math.max(MIN_CACHE_BYTES, Math.floor(estimate.quota * 0.2)));
     }

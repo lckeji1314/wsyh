@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { bindCanvasVideoHoverPreview, VIDEO_HOVER_DELAY_MS, type CanvasVideoHoverSource } from "../src/lib/canvas/canvas-video-hover-preview";
+import { bindCanvasVideoHoverPreview, VIDEO_HOVER_DELAY_MS } from "../src/lib/canvas/canvas-video-hover-preview";
 
 const wait = (ms = VIDEO_HOVER_DELAY_MS + 30) => new Promise((resolve) => setTimeout(resolve, ms));
 const originals = new Map<string, PropertyDescriptor | undefined>();
@@ -54,14 +54,9 @@ function stub(key: string, value: unknown) {
     originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
 }
-function setup(resolve: () => Promise<string | CanvasVideoHoverSource> = async () => "test.mp4") {
+function setup(resolve: () => Promise<string> = async () => "test.mp4") {
     const element = new FakeElement();
-    cleanups.push(
-        bindCanvasVideoHoverPreview(element as unknown as HTMLElement, async () => {
-            const result = await resolve();
-            return typeof result === "string" ? { url: result } : result;
-        }),
-    );
+    cleanups.push(bindCanvasVideoHoverPreview(element as unknown as HTMLElement, resolve));
     return element;
 }
 function enter(element: FakeElement, pointerType = "mouse", buttons = 0) {
@@ -181,64 +176,4 @@ test("manual playback is never competing with hover", async () => {
     await wait();
     expect(calls).toBe(0);
     expect(manual.paused).toBe(false);
-});
-
-test("local preview falls back once after decode failure and releases its lease", async () => {
-    let released = 0;
-    let remote = 0;
-    const element = setup(async () => ({
-        url: "blob:local",
-        release: () => {
-            released++;
-        },
-        fallback: async () => {
-            remote++;
-            return "remote.mp4";
-        },
-    }));
-    enter(element);
-    await wait();
-    expect(videos[0].src).toBe("blob:local");
-    expect(remote).toBe(0);
-    videos[0].dispatchEvent(new Event("error"));
-    await wait(0);
-    expect(videos[0].src).toBe("remote.mp4");
-    expect(remote).toBe(1);
-    expect(released).toBe(1);
-    videos[0].dispatchEvent(new Event("error"));
-    expect(videos[0].removed).toBe(true);
-    expect(remote).toBe(1);
-    expect(released).toBe(1);
-});
-
-test("leaving hover releases both displayed and late-arriving cached leases", async () => {
-    let released = 0;
-    const element = setup(async () => ({
-        url: "blob:local",
-        release: () => {
-            released++;
-        },
-    }));
-    enter(element);
-    await wait();
-    element.dispatchEvent(new Event("pointerleave"));
-    expect(released).toBe(1);
-    let done!: (value: CanvasVideoHoverSource) => void;
-    const slow = setup(
-        () =>
-            new Promise<CanvasVideoHoverSource>((resolve) => {
-                done = resolve;
-            }),
-    );
-    enter(slow);
-    await wait();
-    slow.dispatchEvent(new Event("pointerleave"));
-    done({
-        url: "blob:late",
-        release: () => {
-            released++;
-        },
-    });
-    await wait(0);
-    expect(released).toBe(2);
 });

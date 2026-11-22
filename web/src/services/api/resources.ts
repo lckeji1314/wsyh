@@ -516,14 +516,6 @@ export async function uploadResourceFile(file: Blob, kind: "image" | "video" | "
         assertCurrentUserSession(session);
         scopedUploadConfig(uploadMeta);
         resourceCache.set(resourceCacheKey(resource.id), resource);
-        // 上传者已经持有原文件；缓存失败不能把已完成的服务端保存变成上传失败。
-        await import("@/services/resource-blob-cache")
-            .then(({ primeResourceBlobCache }) => {
-                assertCurrentUserSession(session);
-                return primeResourceBlobCache(resourceStorageKey(resource.id), file);
-            })
-            .catch(() => undefined);
-        assertCurrentUserSession(session);
         return resource;
     } catch (error) {
         assertCurrentUserSession(session);

@@ -3,17 +3,13 @@ let stopCurrentPreview: (() => void) | undefined;
 export const VIDEO_HOVER_DELAY_MS = 350;
 export const VIDEO_HOVER_PREVIEW_MS = 3000;
 
-export type CanvasVideoHoverSource = { url: string; release?: () => void; fallback?: () => Promise<string> };
-
-export function bindCanvasVideoHoverPreview(element: HTMLElement, resolveSource: () => Promise<CanvasVideoHoverSource>) {
+export function bindCanvasVideoHoverPreview(element: HTMLElement, resolveSource: () => Promise<string>) {
     let stop: (() => void) | undefined;
     const enter = (event: PointerEvent) => {
         if (event.pointerType !== "mouse" || event.buttons || document.hidden || window.matchMedia("(prefers-reduced-motion: reduce)").matches || element.closest('[data-canvas-viewport-interacting="true"]')) return;
         stopCurrentPreview?.();
         let disposed = false;
         let video: HTMLVideoElement | undefined;
-        let source: CanvasVideoHoverSource | undefined;
-        let fallbackStarted = false;
         let playbackTimer: ReturnType<typeof setTimeout> | undefined;
         const listeners = new AbortController();
         const viewport = element.closest("[data-canvas-viewport]");
@@ -38,8 +34,6 @@ export function bindCanvasVideoHoverPreview(element: HTMLElement, resolveSource:
                 video.load();
                 video.remove();
             }
-            source?.release?.();
-            source = undefined;
             if (stopCurrentPreview === cancel) stopCurrentPreview = undefined;
             if (stop === cancel) stop = undefined;
         };
@@ -50,38 +44,12 @@ export function bindCanvasVideoHoverPreview(element: HTMLElement, resolveSource:
                 return;
             }
             void resolveSource()
-                .then((resolved) => {
-                    if (disposed) {
-                        resolved.release?.();
-                        return;
-                    }
-                    source = resolved;
-                    if (!source.url || !element.isConnected || document.hidden) {
+                .then((src) => {
+                    if (disposed) return;
+                    if (!src || !element.isConnected || document.hidden) {
                         cancel();
                         return;
                     }
-                    const recover = () => {
-                        if (disposed || fallbackStarted) return;
-                        if (!source?.fallback) {
-                            cancel();
-                            return;
-                        }
-                        fallbackStarted = true;
-                        void source
-                            .fallback()
-                            .then((url) => {
-                                if (disposed || !video) return;
-                                if (!url) {
-                                    cancel();
-                                    return;
-                                }
-                                video.src = url;
-                                source?.release?.();
-                                source = { url };
-                                void video.play().catch(cancel);
-                            })
-                            .catch(cancel);
-                    };
                     video = document.createElement("video");
                     video.muted = true;
                     video.playsInline = true;
@@ -90,7 +58,7 @@ export function bindCanvasVideoHoverPreview(element: HTMLElement, resolveSource:
                     video.setAttribute("aria-hidden", "true");
                     video.dataset.canvasHoverPreview = "true";
                     video.addEventListener("ended", cancel, { signal: listeners.signal });
-                    video.addEventListener("error", () => (fallbackStarted ? cancel() : recover()), { signal: listeners.signal });
+                    video.addEventListener("error", cancel, { signal: listeners.signal });
                     video.addEventListener(
                         "timeupdate",
                         () => {
@@ -105,12 +73,9 @@ export function bindCanvasVideoHoverPreview(element: HTMLElement, resolveSource:
                         },
                         { signal: listeners.signal },
                     );
-                    video.src = source.url;
+                    video.src = src;
                     element.appendChild(video);
-                    void video.play().catch((error) => {
-                        if (error instanceof Error && error.name === "NotSupportedError") recover();
-                        else cancel();
-                    });
+                    void video.play().catch(cancel);
                 })
                 .catch(cancel);
         }, VIDEO_HOVER_DELAY_MS);

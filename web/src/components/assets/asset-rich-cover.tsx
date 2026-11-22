@@ -4,12 +4,32 @@ import { useEffect, useRef, useState } from "react";
 import { getResourceAccess, resolveResourceAccessURL } from "@/services/api/resources";
 import type { AudioAsset, EntityAsset } from "@/stores/use-asset-store";
 import { useResourceAccessRevision, useResourceMediaRefresh } from "@/hooks/use-resource-access-revision";
-import { useResourceDisplayUrl } from "@/hooks/use-cached-resource-url";
-import { loadCachedResourceObjectUrl, type ResourceObjectUrlLease } from "@/services/resource-blob-cache";
-import { getActiveUserScope } from "@/lib/user-scope";
 
 function initial(name: string) {
     return Array.from(name.trim())[0] || "角";
+}
+
+/** 换取资源展示地址；一次换取供多个 <img> 共用，避免两个图片组件各自加载、各自失败。 */
+function useResourceDisplayUrl(storageKey: string | undefined, variant: "original" | "thumbnail") {
+    const accessRevision = useResourceAccessRevision();
+    const [resolved, setResolved] = useState<{ key: string; url: string; failed: boolean } | null>(null);
+    const key = storageKey ? `${storageKey}:${variant}:${accessRevision}` : "";
+    useEffect(() => {
+        if (!storageKey) return;
+        let cancelled = false;
+        getResourceAccess(storageKey, "display", variant)
+            .catch(() => (variant === "thumbnail" ? getResourceAccess(storageKey, "display", "original") : Promise.reject(new Error("resource unavailable"))))
+            .then((access) => {
+                if (!cancelled) setResolved({ key, url: resolveResourceAccessURL(access.url), failed: false });
+            })
+            .catch(() => {
+                if (!cancelled) setResolved({ key, url: "", failed: true });
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [key, storageKey, variant]);
+    return resolved?.key === key ? resolved : null;
 }
 
 /**
@@ -18,25 +38,16 @@ function initial(name: string) {
  */
 export function CharacterAssetCover({ asset, size = "card" }: { asset: EntityAsset; size?: "card" | "hero" }) {
     const storageKey = asset.data.coverStorageKey;
-    const cover = useResourceDisplayUrl(storageKey, "", size === "hero" ? "original" : "thumbnail");
+    const cover = useResourceDisplayUrl(storageKey, size === "hero" ? "original" : "thumbnail");
     const [broken, setBroken] = useState("");
     const url = cover?.url && broken !== cover.url ? cover.url : "";
-    const showEmpty = !storageKey || (!cover.loading && !url);
+    const showEmpty = !storageKey || cover?.failed || (cover && !url);
     return (
         <span className="relative isolate block h-full w-full overflow-hidden bg-[#111114]">
             {url ? (
                 <>
                     <img src={url} alt="" aria-hidden className="absolute inset-0 h-full w-full scale-125 object-cover opacity-45 blur-2xl saturate-125" draggable={false} />
-                    <img
-                        src={url}
-                        alt={asset.title}
-                        decoding="async"
-                        className="absolute inset-0 h-full w-full object-contain p-2"
-                        draggable={false}
-                        onError={() => {
-                            if (!cover.onError()) setBroken(url);
-                        }}
-                    />
+                    <img src={url} alt={asset.title} decoding="async" className="absolute inset-0 h-full w-full object-contain p-2" draggable={false} onError={() => setBroken(url)} />
                 </>
             ) : showEmpty ? (
                 <span className="absolute inset-0 grid place-items-center bg-[radial-gradient(circle_at_50%_40%,rgba(255,255,255,.1),transparent_62%)]">
@@ -94,8 +105,6 @@ export type AudioPreviewState = {
 export function useAudioPreview(asset: AudioAsset | null, onPlayingChange?: (playing: boolean) => void): AudioPreviewState {
     const accessRevision = useResourceAccessRevision();
     const audioRef = useRef<HTMLAudioElement | null>(null);
-    const leaseRef = useRef<ResourceObjectUrlLease | null>(null);
-    const mountedRef = useRef(true);
     useResourceMediaRefresh(() => audioRef.current, asset?.data.storageKey || asset?.id || "");
     const [playing, setPlaying] = useState(false);
     const [currentMs, setCurrentMs] = useState(0);
@@ -111,7 +120,7 @@ export function useAudioPreview(asset: AudioAsset | null, onPlayingChange?: (pla
 
     useEffect(() => {
         const audio = audioRef.current;
-        if (!asset?.data.storageKey || !audio?.src || leaseRef.current) return;
+        if (!asset?.data.storageKey || !audio?.src) return;
         let active = true;
         void audioPreviewSource(asset)
             .then((url) => {
@@ -130,47 +139,15 @@ export function useAudioPreview(asset: AudioAsset | null, onPlayingChange?: (pla
         onPlayingChangeRef.current?.(playing);
     }, [playing]);
 
-    useEffect(() => {
-        mountedRef.current = true;
-        return () => {
-            mountedRef.current = false;
+    useEffect(
+        () => () => {
             const audio = audioRef.current;
-            audio?.pause();
-            audio?.removeAttribute("src");
-            audio?.load();
+            if (!audio) return;
+            audio.pause();
             if (activePreviewAudio === audio) activePreviewAudio = null;
-            leaseRef.current?.release();
-            leaseRef.current = null;
-        };
-    }, [asset?.id, asset?.data.storageKey]);
-
-    const fallbackLocalAudio = async (audio: HTMLAudioElement) => {
-        const lease = leaseRef.current;
-        const current = assetRef.current;
-        if (!lease || !current) return;
-        const scope = getActiveUserScope();
-        const position = audio.currentTime;
-        const autoplay = activePreviewAudio === audio;
-        leaseRef.current = null;
-        try {
-            const url = await audioPreviewSource(current);
-            if (!mountedRef.current || assetRef.current !== current || getActiveUserScope() !== scope) return;
-            audio.src = url;
-            audio.addEventListener(
-                "loadedmetadata",
-                () => {
-                    if (position > 0) audio.currentTime = position;
-                },
-                { once: true },
-            );
-            audio.load();
-            if (autoplay) await audio.play();
-        } catch {
-            if (mountedRef.current && assetRef.current === current) setPlaying(false);
-        } finally {
-            lease.release();
-        }
-    };
+        },
+        [],
+    );
 
     const ensureAudio = () => {
         if (audioRef.current) return audioRef.current;
@@ -186,9 +163,6 @@ export function useAudioPreview(asset: AudioAsset | null, onPlayingChange?: (pla
             setPlaying(false);
             setCurrentMs(0);
         });
-        audio.addEventListener("error", () => {
-            void fallbackLocalAudio(audio);
-        });
         audioRef.current = audio;
         return audio;
     };
@@ -199,17 +173,7 @@ export function useAudioPreview(asset: AudioAsset | null, onPlayingChange?: (pla
         // 首次装载或上次加载失败（多半是签名过期）时重新换取地址。
         if (!audio.src || audio.error) {
             const position = audio.currentTime;
-            const scope = getActiveUserScope();
-            const lease = current.data.storageKey ? await loadCachedResourceObjectUrl(current.data.storageKey).catch(() => null) : null;
-            if (!mountedRef.current || assetRef.current !== current || getActiveUserScope() !== scope) {
-                lease?.release();
-                return false;
-            }
-            leaseRef.current?.release();
-            leaseRef.current = lease;
-            const url = lease?.url || (await audioPreviewSource(current));
-            if (!mountedRef.current || assetRef.current !== current || getActiveUserScope() !== scope) return false;
-            audio.src = url;
+            audio.src = await audioPreviewSource(current);
             if (position > 0) audio.currentTime = position;
         }
         return Boolean(audio.src);
@@ -229,11 +193,7 @@ export function useAudioPreview(asset: AudioAsset | null, onPlayingChange?: (pla
             if (activePreviewAudio && activePreviewAudio !== audio) activePreviewAudio.pause();
             activePreviewAudio = audio;
             await audio.play();
-        } catch (error) {
-            if (leaseRef.current && error instanceof Error && error.name === "NotSupportedError") {
-                await fallbackLocalAudio(audio);
-                return;
-            }
+        } catch {
             setPlaying(false);
         }
     };

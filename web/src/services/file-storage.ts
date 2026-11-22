@@ -89,6 +89,12 @@ export async function uploadMediaFile(input: Blob, prefix = "file", onProgress?:
             const kind = blob.type.startsWith("video/") ? "video" : blob.type.startsWith("audio/") ? "audio" : "file";
             const resource = await uploadResourceFile(blob, kind, { ...meta, fileName: input instanceof File ? input.name : undefined, idempotencyKey: storageKey }, onProgress);
             assertLocalMediaSession(session);
+            try {
+                await primeResourceBlobCache(resourceStorageKey(resource.id), blob);
+            } catch (error) {
+                // 缓存只影响后续读取性能，服务端资源已经成功落盘，不得把缓存失败误报为上传失败。
+                console.warn("预热媒体缓存失败，服务端资源已保存", { resourceId: resource.id, error });
+            }
             return {
                 url: resource.publicUrl || resourceFileUrl(resource.id),
                 storageKey: resourceStorageKey(resource.id),

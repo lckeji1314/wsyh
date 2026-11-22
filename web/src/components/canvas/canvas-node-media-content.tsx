@@ -23,8 +23,7 @@ import { type CanvasTheme } from "@/lib/canvas-theme";
 import { fitImageMaterialNodeSize, fitImageNodeSize, fitVideoNodeToSource } from "@/lib/canvas/canvas-node-size";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { isCanvasImageActive, prepareCanvasImage, subscribeCanvasImageActivity } from "@/services/canvas-image-loader";
-import { useCachedResourceDisplay } from "@/hooks/use-cached-resource-url";
-import { loadCachedResourceObjectUrl } from "@/services/resource-blob-cache";
+import { useCachedResourceUrl } from "@/hooks/use-cached-resource-url";
 import { getResourceAccess, refreshResource, resourceIdFromStorageKey, resolveResourceAccessURL } from "@/services/api/resources";
 import { useResourceAccessRevision } from "@/hooks/use-resource-access-revision";
 import type { CanvasNodeContentProps } from "./canvas-node-content";
@@ -248,16 +247,7 @@ export function InactiveVideoPreview({ node, theme, onPlay }: Pick<CanvasNodeCon
         if (!element) return;
         const content = node.metadata?.content || "";
         const fallback = node.metadata?.importSource?.provider === "libtv" ? buildLibTVVideoSourceUrl(content) : content;
-        return bindCanvasVideoHoverPreview(element, async () => {
-            const scope = getActiveUserScope();
-            const resolveRemote = () => resolveVideoMediaUrl(node.metadata?.storageKey, fallback);
-            const lease = node.metadata?.storageKey ? await loadCachedResourceObjectUrl(node.metadata.storageKey).catch(() => null) : null;
-            if (scope !== getActiveUserScope()) {
-                lease?.release();
-                throw new DOMException("账号已切换", "AbortError");
-            }
-            return lease ? { url: lease.url, release: lease.release, fallback: resolveRemote } : { url: await resolveRemote() };
-        });
+        return bindCanvasVideoHoverPreview(element, () => resolveVideoMediaUrl(node.metadata?.storageKey, fallback));
     }, [node.metadata?.content, node.metadata?.storageKey, node.metadata?.importSource?.provider]);
 
     useEffect(() => {
@@ -392,7 +382,6 @@ export function useVideoPlaybackUrl(node: CanvasNodeData, active: boolean) {
     const rawContent = node.metadata?.content || "";
     const fallback = node.metadata?.importSource?.provider === "libtv" ? buildLibTVVideoSourceUrl(rawContent) : rawContent;
     const storageKey = node.metadata?.storageKey || "";
-    const local = useCachedResourceDisplay(storageKey, active);
     const [url, setUrl] = useState("");
     const [loading, setLoading] = useState(false);
     const recoveryRef = useRef<AbortController | null>(null);
@@ -413,13 +402,6 @@ export function useVideoPlaybackUrl(node: CanvasNodeData, active: boolean) {
             };
         }
         setLoading(true);
-        if (local.loading || local.url) {
-            setUrl(local.url);
-            setLoading(local.loading);
-            return () => {
-                cancelled = true;
-            };
-        }
         void resolveVideoMediaUrl(storageKey, fallback)
             .then((resolved) => {
                 if (!cancelled) setUrl(resolved);
@@ -434,13 +416,9 @@ export function useVideoPlaybackUrl(node: CanvasNodeData, active: boolean) {
             cancelled = true;
             recoveryRef.current?.abort();
         };
-    }, [accessRevision, active, fallback, storageKey, local.loading, local.url]);
+    }, [accessRevision, active, fallback, storageKey]);
 
     const onError = () => {
-        if (local.url && url === local.url) {
-            local.reject();
-            return;
-        }
         const resourceId = resourceIdFromStorageKey(storageKey);
         if (!active || !resourceId || recoveryAttemptedRef.current) {
             if (!resourceId) setUrl("");
@@ -817,9 +795,8 @@ export function useNodeResourceUrl(node: CanvasNodeData, eager: boolean, variant
     const isLazyVisual = node.type === CanvasNodeType.Image;
     const isHttpUrl = Boolean(fallback && !fallback.startsWith("data:"));
     // 上传后的有界缓存可直接借用；节点卸载再释放租约，不会被磁盘/LRU 淘汰撤销正在显示的地址。
-    // 音视频由各自播放器持有租约，以便本地格式不可播放时切换兼容副本。
-    const local = useCachedResourceDisplay(isRemoteResource && isLazyVisual ? storageKey : undefined, eager);
-    const sessionBlobUrl = local.url;
+    // 只用于图片：音视频播放仍走播放副本合同。
+    const sessionBlobUrl = useCachedResourceUrl(isRemoteResource && isLazyVisual ? storageKey : undefined, eager);
     const initialUrl = sessionBlobUrl || (eager && !isRemoteResource && isLazyVisual && isHttpUrl ? fallback : isRemoteResource || isLazyVisual ? "" : fallback);
     const scope = getActiveUserScope();
     const identity = `${scope}:${node.id}:${storageKey || fallback}:${isRemoteResource ? accessRevision : 0}`;
@@ -842,7 +819,6 @@ export function useNodeResourceUrl(node: CanvasNodeData, eager: boolean, variant
         }
         let cancelled = false;
         setResolved({ identity, url: "", loading: true });
-        if (local.loading) return;
         void getResourceAccess(storageKey, "display", variant)
             .then((access) => {
                 if (!cancelled) setResolved({ identity, url: resolveResourceAccessURL(access.url), loading: false, originalWidth: access.originalWidth, originalHeight: access.originalHeight });
@@ -854,7 +830,7 @@ export function useNodeResourceUrl(node: CanvasNodeData, eager: boolean, variant
         return () => {
             cancelled = true;
         };
-    }, [eager, fallback, identity, isLazyVisual, isRemoteResource, storageKey, variant, sessionBlobUrl, local.loading]);
+    }, [eager, fallback, identity, isLazyVisual, isRemoteResource, storageKey, variant, sessionBlobUrl]);
 
     const isThumbnail = variant === "thumbnail";
     return { url: current.url, loading: current.loading, failed: Boolean(current.failed), originalWidth: isThumbnail ? current.originalWidth : undefined, originalHeight: isThumbnail ? current.originalHeight : undefined };
