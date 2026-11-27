@@ -9,6 +9,8 @@ for (const [key, value] of Object.entries({
     document: dom.document,
     navigator: dom.navigator,
     HTMLElement: dom.HTMLElement,
+    HTMLBodyElement: dom.HTMLBodyElement,
+    HTMLHtmlElement: dom.HTMLHtmlElement,
     HTMLInputElement: dom.HTMLInputElement,
     HTMLTextAreaElement: dom.HTMLTextAreaElement,
     Element: dom.Element,
@@ -136,7 +138,8 @@ for (const component of ["picker", "composer"] as const) {
                     </MemoryRouter>,
                 ),
             );
-            expect(host.textContent).toContain("游客可见视频模型");
+            expect(host.querySelector('button[aria-haspopup="listbox"]')?.textContent).toContain("sora-2");
+            expect(host.querySelector('button[aria-haspopup="listbox"]')?.getAttribute("title")).toContain("游客可见视频模型");
             expect(requests).toEqual([]);
             if (component === "composer") expect(host.querySelector('button[aria-label^="预估"]')).not.toBeNull();
             await act(async () => useUserStore.setState({ user: { id: "member", username: "member", displayName: "会员", role: "user", status: "active" } }));
@@ -145,12 +148,87 @@ for (const component of ["picker", "composer"] as const) {
             const count = requests.length;
             await act(async () => useUserStore.setState({ user: null }));
             expect(requests).toHaveLength(count);
-            expect(host.textContent).toContain("游客可见视频模型");
+            expect(host.querySelector('button[aria-haspopup="listbox"]')?.textContent).toContain("sora-2");
+            expect(host.querySelector('button[aria-haspopup="listbox"]')?.getAttribute("title")).toContain("游客可见视频模型");
             if (component === "composer") expect(host.querySelector('button[aria-label^="预估"]')).not.toBeNull();
         } finally {
             await act(async () => root.unmount());
             apiClient.defaults.adapter = originalAdapter;
             host.remove();
+        }
+    });
+}
+
+const secondChannel = createModelChannel({
+    ...channel,
+    id: "guest-catalog-second",
+    modelCosts: channel.modelCosts!.map((cost) => ({ ...cost, channelId: "guest-catalog-second", displayName: "另一个视频分类", channelLabel: "第二视频线路" })),
+});
+const secondModel = "guest-catalog-second::sora-2";
+
+for (const scenario of [
+    { name: "桌面每次打开都定位当前选中分类", width: 1280, multiple: true, value: secondModel, group: "另一个视频分类", option: "第二视频线路" },
+    { name: "桌面没有选中模型时显示分类目录", width: 1280, multiple: true, value: "", group: "", option: "" },
+    { name: "手机多分类先显示目录，进入分类后可返回", width: 375, multiple: true, value: secondModel, group: "", option: "" },
+    { name: "手机单分类直接显示当前模型", width: 375, multiple: false, value: model, group: "游客可见视频模型", option: "sora-2" },
+    { name: "手机单分类没有选中模型时仍直接显示可选模型", width: 375, multiple: false, value: "", group: "游客可见视频模型", option: "sora-2" },
+]) {
+    test(scenario.name, async () => {
+        const previousWidth = dom.innerWidth;
+        const navigationConfig = normalizeConfigSnapshot({ config: { ...defaultConfig, channels: scenario.multiple ? [channel, secondChannel] : [channel] } }).config;
+        dom.happyDOM.setViewport({ width: scenario.width });
+        useUserStore.setState({ user: null, hydrated: true });
+        const host = document.createElement("div");
+        document.body.append(host);
+        const root = createRoot(host);
+        try {
+            await act(async () =>
+                root.render(
+                    <ConfigProvider theme={{ token: { motion: false } }}>
+                        <ModelPicker config={navigationConfig} value={scenario.value} capability="video" onChange={noop} showSelectedPrice={false} />
+                    </ConfigProvider>,
+                ),
+            );
+            const trigger = host.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!;
+            await act(async () => trigger.click());
+            const menu = document.querySelector<HTMLElement>('[role="listbox"][aria-label="选择模型"]')!;
+            expect(trigger.getAttribute("aria-expanded")).toBe("true");
+            expect(menu).not.toBeNull();
+            if (scenario.group) {
+                expect(menu.querySelector('button[aria-pressed="true"]')?.textContent).toContain(scenario.group);
+                expect(menu.querySelectorAll('[role="option"]')).toHaveLength(1);
+                expect(menu.querySelector('[role="option"]')?.textContent).toContain(scenario.option);
+                expect(menu.querySelector('[role="option"]')?.getAttribute("aria-selected")).toBe(String(Boolean(scenario.value)));
+                if (scenario.multiple) {
+                    await act(async () => menu.querySelector<HTMLButtonElement>('button[aria-pressed="false"]')!.click());
+                    expect(menu.querySelector('button[aria-pressed="true"]')?.textContent).toContain("游客可见视频模型");
+                    await act(async () => trigger.click());
+                    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+                    await act(async () => trigger.click());
+                    expect(menu.querySelector('button[aria-pressed="true"]')?.textContent).toContain(scenario.group);
+                    expect(menu.querySelector('[role="option"][aria-selected="true"]')?.textContent).toContain(scenario.option);
+                }
+            } else {
+                expect(menu.querySelectorAll("button[aria-pressed]")).toHaveLength(2);
+                expect(menu.querySelector('[role="option"]')).toBeNull();
+                if (scenario.value) {
+                    const category = menu.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')!;
+                    expect(category.textContent).toContain("另一个视频分类");
+                    await act(async () => category.click());
+                    expect(menu.querySelector('[role="option"][aria-selected="true"]')?.textContent).toContain("第二视频线路");
+                    await act(async () => menu.querySelector<HTMLButtonElement>('button[aria-label="返回模型列表"]')!.click());
+                    expect(menu.querySelector('[role="option"]')).toBeNull();
+                    expect(menu.querySelectorAll("button[aria-pressed]")).toHaveLength(2);
+                    await act(async () => menu.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')!.click());
+                    await act(async () => trigger.click());
+                    await act(async () => trigger.click());
+                    expect(menu.querySelector('[role="option"]')).toBeNull();
+                }
+            }
+        } finally {
+            await act(async () => root.unmount());
+            host.remove();
+            dom.happyDOM.setViewport({ width: previousWidth });
         }
     });
 }

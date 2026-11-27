@@ -139,14 +139,7 @@ export function SaveCreationTemplateModal({
 
                 <label className="creation-template-save-field">
                     <span>模板描述</span>
-                    <Input.TextArea
-                        maxLength={200}
-                        showCount
-                        autoSize={{ minRows: 2, maxRows: 3 }}
-                        value={description}
-                        onChange={(event) => setDescription(event.target.value)}
-                        placeholder="一句话说明这套模板适合什么场景"
-                    />
+                    <Input.TextArea maxLength={200} showCount autoSize={{ minRows: 2, maxRows: 3 }} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="一句话说明这套模板适合什么场景" />
                 </label>
 
                 <div className="creation-template-save-cover">

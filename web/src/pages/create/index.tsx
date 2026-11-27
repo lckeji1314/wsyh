@@ -1,4 +1,5 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";import { workspacePath, workspaceTeamId } from "@/lib/workspace-routes";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { workspacePath, workspaceTeamId } from "@/lib/workspace-routes";
 import { captureSkillLibraryAccess, hasSkillLibraryAccess, isSkillLibraryAccessCurrent, useSkillLibraryAccess } from "@/lib/skill-access";
 import { createPortal } from "react-dom";
 import { App, Button, Spin } from "antd";
@@ -1919,9 +1920,7 @@ export default function CreatePage() {
                                     </div>
                                 }
                             >
-                                {!workspaceTeamId && (
-                                    <MemoizedInspirationHall onUse={handleUseInspiration} />
-                                )}
+                                {!workspaceTeamId && <MemoizedInspirationHall onUse={handleUseInspiration} />}
                             </Suspense>
                         </main>
                     </>

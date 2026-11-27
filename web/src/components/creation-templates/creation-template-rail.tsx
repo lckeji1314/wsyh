@@ -14,17 +14,7 @@ const fallbackDescriptions: Record<CreationTemplate["launchTarget"], string> = {
     ecommerce: "带入平台、品类和默认指令。",
 };
 
-export function CreationTemplateCard({
-    template,
-    onLaunch,
-    launching = false,
-    variant = "cover",
-}: {
-    template: CreationTemplate;
-    onLaunch: (template: CreationTemplate) => void;
-    launching?: boolean;
-    variant?: "cover" | "wide";
-}) {
+export function CreationTemplateCard({ template, onLaunch, launching = false, variant = "cover" }: { template: CreationTemplate; onLaunch: (template: CreationTemplate) => void; launching?: boolean; variant?: "cover" | "wide" }) {
     const [failed, setFailed] = useState(false);
     useEffect(() => setFailed(false), [template.coverUrl]);
     const wide = variant === "wide";

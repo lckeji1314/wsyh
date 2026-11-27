@@ -4,9 +4,7 @@
     min-height: 0;
     padding: 0 var(--space-6) var(--space-16);
     overflow-y: auto;
-    background:
-        radial-gradient(120% 68% at 50% -14%, color-mix(in oklab, var(--workspace-accent) 9%, transparent), transparent 58%),
-        var(--user-surface);
+    background: radial-gradient(120% 68% at 50% -14%, color-mix(in oklab, var(--workspace-accent) 9%, transparent), transparent 58%), var(--user-surface);
     color: var(--user-ink);
     scrollbar-gutter: stable;
 }

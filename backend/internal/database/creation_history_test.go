@@ -74,6 +74,8 @@ func ledgerRows(t *testing.T, db *gorm.DB, table string) []schemaMigration {
 	return rows
 }
 
+const legacyMixedCustomVersion int64 = 122
+
 func legacyMixedLedger(t *testing.T, oldChecksums, withOfficial, withRetired bool) (*gorm.DB, []schemaMigration, []schemaMigration) {
 	t.Helper()
 	db := splitLedgerDatabase(t)
@@ -90,7 +92,12 @@ func legacyMixedLedger(t *testing.T, oldChecksums, withOfficial, withRetired boo
 			official = append(official, row)
 		}
 	}
-	custom := ledgerRows(t, db, "custom_schema_migrations")
+	var custom []schemaMigration
+	for _, row := range ledgerRows(t, db, "custom_schema_migrations") {
+		if row.Version <= legacyMixedCustomVersion {
+			custom = append(custom, row)
+		}
+	}
 	if err := db.Where("version >= ?", 101).Delete(&schemaMigration{}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +143,7 @@ func preventMigrationReplay(t *testing.T, officialThrough int64, custom bool) {
 		items   []migration
 		block   bool
 		through int64
-	}{{schemaMigrations, officialThrough > 0, officialThrough}, {customSchemaMigrations, custom, CurrentCustomSchemaVersion}} {
+	}{{schemaMigrations, officialThrough > 0, officialThrough}, {customSchemaMigrations, custom, legacyMixedCustomVersion}} {
 		if !plan.block {
 			continue
 		}
@@ -171,6 +178,17 @@ func TestSplitMigrationLedgerPreservesCompletedMigrations(t *testing.T) {
 			t.Run(fmt.Sprintf("old_checksums_%v_retired_%v", oldChecksums, retired), func(t *testing.T) {
 				db, official, custom := legacyMixedLedger(t, oldChecksums, true, retired)
 				preventMigrationReplay(t, 108, true)
+				applications := make(map[int64]int)
+				for i, step := range customSchemaMigrations {
+					if step.version <= legacyMixedCustomVersion {
+						continue
+					}
+					version, apply := step.version, step.apply
+					customSchemaMigrations[i].apply = func(db *gorm.DB) error {
+						applications[version]++
+						return apply(db)
+					}
+				}
 				for attempt := 0; attempt < 2; attempt++ {
 					if err := MigrateSchema(db); err != nil {
 						t.Fatal(err)
@@ -179,8 +197,13 @@ func TestSplitMigrationLedgerPreservesCompletedMigrations(t *testing.T) {
 					if actual := ledgerRows(t, db, "schema_migrations"); len(actual) < len(official) || !reflect.DeepEqual(actual[:len(official)], official) {
 						t.Fatal("official migration identities or timestamps changed")
 					}
-					if actual := ledgerRows(t, db, "custom_schema_migrations"); !reflect.DeepEqual(actual, custom) {
+					if actual := ledgerRows(t, db, "custom_schema_migrations"); len(actual) < len(custom) || !reflect.DeepEqual(actual[:len(custom)], custom) {
 						t.Fatal("custom history was rewritten or lost")
+					}
+					for _, step := range customSchemaMigrations {
+						if step.version > legacyMixedCustomVersion && applications[step.version] != 1 {
+							t.Fatalf("new custom migration %d ran %d times", step.version, applications[step.version])
+						}
 					}
 				}
 			})
@@ -196,7 +219,7 @@ func TestSplitMigrationLedgerUpgradesLocal122AndOfficialCurrent(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertSplitLedgerReady(t, db)
-		if actual := ledgerRows(t, db, "custom_schema_migrations"); !reflect.DeepEqual(actual, custom) {
+		if actual := ledgerRows(t, db, "custom_schema_migrations"); len(actual) < len(custom) || !reflect.DeepEqual(actual[:len(custom)], custom) {
 			t.Fatal("local-only upgrade changed custom migration history")
 		}
 	})
@@ -310,7 +333,7 @@ func TestSplitMigrationLedgerFutureUpdatesUseIndependentVersions(t *testing.T) {
 		},
 	})
 	customSchemaMigrations = append(append([]migration(nil), oldCustom...), migration{
-		version: 123, name: "next_custom", checksum: "sha256:next-custom",
+		version: CurrentCustomSchemaVersion + 1, name: "next_custom", checksum: "sha256:next-custom",
 		apply: func(tx *gorm.DB) error {
 			var official schemaMigration
 			if err := tx.First(&official, "version = ?", nextOfficial).Error; err != nil || official.Name != "next_official" || !tx.Migrator().HasTable("next_official_probe") {
