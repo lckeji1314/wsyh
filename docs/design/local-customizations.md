@@ -18,13 +18,14 @@
 
 | 内容 | 保留的行为 | 主要代码入口 |
 | --- | --- | --- |
-| 创作首页布局 | 当前开场区、模式配色、取景框/点阵、紧凑输入区、技能胶囊及灵感宽度；不恢复已移除的最近画布区和素材来源说明 | `web/src/pages/create/index.tsx`、`creation-workspace-empty.tsx`、`creation-workspace.tsx`、`creation-product.css`、`web/src/styles/globals.css` |
-| 顶部与主侧栏 | 当前入口分组、顺序、名称、New 标记；侧栏普通/选中菜单均为 400 字重，普通项用 `--user-ink-muted`、选中项用 `--user-ink`，图标描边 1.8；电商 Agent、公司/团队、顶部空间入口与移动端图标位置；独立充值按钮及“我的空间积分”维持移除状态 | `web/src/components/layout/workspace-sidebar-nav.tsx`、`workspace-top-bar.tsx`、`app-top-nav.tsx`、`web/src/styles/workspace-product.css`、`web/src/styles/globals.css` |
+| 创作首页布局 | 居中标题轴、44px 标题与输入框上方的胶囊模式切换（视频/图片/文本，不含 Agent）；暖灰影棚基底、顶部主光与全幅剧照底景（浅色港片街景暖调、深色黑色电影提亮，各自使用自己的照片，左右两侧都有画面）；创作区加宽到 1040px，带渐变边界和顶部高光的实体表面与四角取景线；工具条参数与内容操作统一使用浅底按钮（文本思考强度保留滑块），空输入时主按钮为中性禁用态；模型触发器显示模型名并保留图标，菜单保留分类到具体模型的两级结构；技能胶囊中性描边、只显示技能名，放不下的收进“更多技能”；首屏不使用模式色和点阵；不恢复已移除的最近画布区和素材来源说明 | `web/src/pages/create/index.tsx`、`creation-workspace-empty.tsx`、`creation-workspace.tsx`、`creation-product.css`、`web/src/styles/globals.css` |
+| 创作模板 | 首页技能行下方展示两行可左右滑动的横版模板卡，左侧封面、右侧标题和一句话描述，悬停才显示进入箭头，左右边缘渐隐、滚动条隐藏，模板区与灵感大厅同宽并展示全部已配置首页模板（上限 48）；模板区不设独立标题行，不显示“全部模板”入口，保存模板为输入区工具条上的书签图标；与灵感大厅之间的分区线只占 1040px 内容宽度并两端渐隐。公开模板和“我的模板”仍以封面卡片为主，`/templates` 使用紧凑的模板库头部、搜索、公开/我的切换和类型筛选，公开模板为四列封面网格。“图片生成”“影视创作”工作台可把当前场景、提示词、模型、画幅和生成参数保存为模板，通过 `?tool=…&template=…` 恢复默认值但不自动生成；画布顶栏“从模板新建”打开画布模板选择器。侧栏“创作模板”未登录也显示并带 New 标记，收起侧栏显示“模板”短名。打开方式覆盖工作台工具、创作页默认提示词/模式/画幅、画布公开分享复制和电商 Agent 默认指令；画布模板复用公开分享复制链路，使用模板会复制成新画布并进入，不改动当前画布，不把工作台工具表扩展成画布/电商万能表。用户可以把自己的创作提示词、工作台、画布或电商配置保存为私有模板，公开投稿需管理员审核；公开列表只展示已通过且公开的模板 | `web/src/components/creation-templates/`、`web/src/pages/templates/`、`web/src/pages/admin/creation-templates/`、`web/src/pages/workbench/`、`web/src/components/canvas/canvas-share-modal.tsx`、`canvas-template-picker.tsx`、`web/src/pages/canvas/canvas-project-top-bar.tsx`、`backend/internal/templates/`、`backend/internal/model/models_creation_template.go`、`backend/internal/database/migration_custom.go` |
+| 顶部与主侧栏 | 当前入口分组、顺序、名称（创作台、画布、技能库、素材库、创作资源）、New 标记；侧栏普通/选中菜单均为 400 字重，普通项用 `--user-ink-muted`、选中项用 `--user-ink`，图标描边 1.8；侧栏右侧细边界、顶部微光、选中项主色竖线；亮色侧栏为轻暖灰表面并加深普通导航文字，顶栏近白半透明；暗色沿用深色表面；电商 Agent、公司/团队、顶部空间入口与移动端图标位置；独立充值按钮及“我的空间积分”维持移除状态 | `web/src/components/layout/workspace-sidebar-nav.tsx`、`workspace-top-bar.tsx`、`app-top-nav.tsx`、`web/src/styles/workspace-product.css`、`web/src/styles/globals.css` |
 | 侧栏创作/画布历史 | 搜索、置顶、单击铅笔改名、导出、删除和状态挂载；保留游客/团队入口条件及紧凑列表，不恢复官方抽屉、日期分组、摘要和逐条时间标签 | `web/src/components/layout/workspace-sidebar-history.tsx`、`workspace-sidebar-history.css`、`workspace-sidebar-extension.tsx`、`web/src/hooks/use-creation-sidebar-history.ts`、`use-sidebar-canvas-actions.ts` |
 | 历史同步展示 | 跨设备同步仍执行；常规同步提示隐藏，异常/冲突仍可处理；按账号隔离，并串行读取最新快照 | `web/src/services/creation-conversation-history.ts`、`creation-history-sync.ts`、`web/src/pages/create/index.tsx` |
 | 账户和签到 | 头像菜单仅保留原积分卡样式的紧凑存储卡：HardDrive 图标、已用/总量、管理空间入口及加载/重试/容量状态；积分块和旧灰色容量块已移除。侧栏独立容量块继续移除；签到保留“每日积分”文案，小额奖励最多六位小数 | `web/src/components/layout/workspace-account-card.tsx`、`workspace-account-card.css`、`workspace-account-menu.tsx`、`workspace-sidebar-checkin.tsx`、`web/src/lib/sidebar-checkin.ts` |
 | 助手形象和面板 | Lumi 头像；面板默认宽度 530px；桌面各页面沿用形象高度设置，窄屏另限高；保留当前折叠按钮，不恢复官方非画布桌面 120px 高度限制 | `web/src/assets/lumi-avatar.webp`、`web/src/components/canvas/canvas-agent-welcome.tsx`、`canvas-cloud-agent-panel-parts.tsx`、`canvas-cloud-agent.css`、`agent-launcher-position.ts`、`web/src/lib/canvas/agent-panel-layout.ts` |
-| 主题切换动画 | 明转暗从按钮展开，暗转明沿用从左下向右上的圆形动画 | `web/src/components/ui/animated-theme-toggler.tsx` |
+| 主题切换动画 | 明转暗从按钮展开，暗转明沿用从左下向右上的圆形动画；未保存主题选择时默认深色，已保存选择优先 | `web/src/components/ui/animated-theme-toggler.tsx`、`web/src/stores/use-theme-store.ts`、`web/index.html` |
 | 工作台画廊和工具示例 | 本地统一画廊外壳、工具示例及媒体预览；官方进行中/失败批次数已经接入此布局 | `web/src/components/ui/product/artwork-gallery-shell.tsx`、`artwork-gallery-shell.css`、`web/src/pages/workbench/workbench-gallery.tsx`、`workbench-composer.tsx`、`workbench.css` |
 | 短剧技能原文导入 | 选择技能文件和原文片段作为设定约束，保留来源、摘要、选择限制及必要安装流程 | `web/src/pages/projects/asset-scheme.tsx`、`web/src/components/skills/skill-source-picker.tsx`、`skill-source-picker.css`、`web/src/services/api/skill-sources.ts` |
 
@@ -32,11 +33,11 @@
 
 | 内容 | 保留的行为 | 主要代码入口 |
 | --- | --- | --- |
-| 大厅布局和偏好 | 紧凑筛选、分类、搜索、收藏、隐藏/恢复及每日排序；不恢复官方来源筛选和标题/上架排序；用户偏好按账号隔离 | `web/src/pages/inspirations/index.tsx`、`inspirations.css`、`web/src/stores/use-inspiration-store.ts`、`web/src/lib/inspirations/` |
+| 大厅布局和偏好 | 4 列 16:10 大图与 22px 章节标题，作品区最大 1360px；平铺分类、搜索和新建在同一行（手机端搜索与新建同排），收藏筛选按钮已移除；收藏仍通过卡片和详情爱心操作，收藏成功时提示「点赞成功」；卡片只显示封面，标题、描述、分类与类型只在详情展示；视频封面悬停即在封面框内播放，打开详情后在弹窗内播放；卡片分享复制带 inspiration 参数的灵感链接；不保留数量、公开/私有角标、图片/视频/文本筛选、我的/公开范围、导入导出和已隐藏入口；卡片辅助操作悬停或键盘聚焦显示、触屏常显，单页收起分页；收藏与内置目录改写按账号隔离 | `web/src/pages/inspirations/index.tsx`、`inspirations.css`、`web/src/stores/use-inspiration-store.ts`、`web/src/lib/inspirations/` |
 | 大厅总开关 | 管理员可停止外部目录加载，自建灵感不因关闭大厅被删除 | `backend/internal/inspirations/feed.go`、`web/src/services/inspiration-catalog.ts`、`web/src/pages/admin/components/inspiration-feed-row.tsx` |
-| 服务端自建灵感 | 公开条目允许游客列表/详情读取；私有仅作者可读，写操作仍认证并检查作者。服务端持久化、跨设备读取、幂等导入/导出；图片/视频/音频参考链接与资源引用保护；无效会话和账号错配不能降级游客 | `backend/internal/inspirations/user_entries.go`、`backend/internal/handler/user_inspiration.go`、`backend/internal/repository/user_inspiration.go`、`backend/internal/model/models_inspiration.go`、`backend/internal/app/user_inspiration_bridge.go`、`web/src/services/api/inspirations.ts`、`web/src/pages/inspirations/use-user-inspirations.ts`、`inspiration-editor-modal.tsx`、`inspiration-detail-modal.tsx` |
+| 服务端自建灵感 | 全部自建灵感公开可读，游客可列表/详情；写操作仍认证并检查作者。服务端持久化、跨设备读取；作品地址、封面和参考素材支持上传、资产库资源或公开外链；视频可从作品选帧或单独设置封面；提示词可选；可选项目画布会生成永久只读公开分享，访客先预览画布，再复制同款到自己的画布；`client_id` 仅用于同作者重试去重；无效会话和账号错配不能降级游客 | `backend/internal/inspirations/user_entries.go`、`backend/internal/handler/user_inspiration.go`、`backend/internal/handler/canvas_share.go`、`backend/internal/canvas/canvas_share.go`、`backend/internal/repository/user_inspiration.go`、`backend/internal/model/models_inspiration.go`、`backend/internal/app/user_inspiration_bridge.go`、`backend/internal/database/migration_custom.go`、`web/src/services/api/inspirations.ts`、`web/src/services/api/canvas-share.ts`、`web/src/pages/inspirations/use-user-inspirations.ts`、`inspiration-editor-modal.tsx`、`inspiration-detail-modal.tsx` |
 
-游客读取自建公开灵感与内置目录是两个独立入口，都须回归。私有灵感及写操作继续要求相应身份和归属。
+游客读取全部自建公开灵感与内置目录是两个独立入口，都须回归。写操作继续要求相应身份和归属。
 
 ### 模型、计费与任务
 
@@ -137,3 +138,97 @@
 - 上传领取改为显式保存占用时间、状态及对象键，阻止 GORM 自动更新时间覆盖微秒值；保留精确占用比较、唯一对象键、租约及清理竞争保护，不直接修改旧资源的 ready 状态。
 - 用户明确限定仅修复 S3 上传；助手提示与其他兼容性行为不在本次修改范围。
 - 验证状态：原版 PostgreSQL 隔离测试已确认；修复后本地直传/兜底生命周期、幂等完成、取消、过期回收、旧占用拒绝及清理竞争断言通过。按用户要求停止上传修复版，PostgreSQL 修复后分支未在服务器复跑，线上镜像未更新。
+
+### 2026-11-26：创作首页技能胶囊只显示名称
+
+- 推荐技能胶囊移除分类小标签，名称可用宽度从 8em 放宽到胶囊上限 168px。分类继续显示在胶囊预览卡中，并保留在胶囊读屏名称里；胶囊色调、选中勾、预览与键盘行为不变。代码入口为 `web/src/pages/create/creation-workspace-empty.tsx` 和 `creation-product.css`，`.creation-skill-tag` 规则一并删除。
+- 用户确认后，将工作区中未提交的另一轮首页改动恢复为已提交版本：输入区宽度回到 960px，模式页签恢复 `--user-surface-muted` 轨道、`--user-ink-muted` 文字、按钮字重 token 及图标尺寸规则。技能条与输入框对齐、工具条分组和灵感卡片调整不在本次范围。
+- 验证状态：见本次交付说明；未进行真实浏览器视觉验收。
+
+### 2026-11-26：创作首页与灵感区影棚级视觉改版
+
+- 首屏改为居中标题轴：标题居中并由 24px 提升到 44px（窄屏 32px），上方加一小截主色短线；去掉右上角取景图标与散点底纹。页面新增暖灰影棚基底与顶部主光，输入面板改成带渐变边界、顶部高光和层次阴影的实体表面，外围保留四角取景线；文件夹页签替换为输入框上方居中、带材质的胶囊分段控件。椭圆形柔光未保留，避免浅色下出现灰椭圆、深色下几乎不可见；剧照底景继续保留并重做：明暗各自使用自己的照片（浅色港片街景暖调、深色黑色电影提亮），全幅铺满、左右两侧都有清晰画面，不再是低透明度模糊或只占一侧。
+- 工具条参数控件改为文字加下拉箭头，模型、画幅、时长与内容操作（参考内容、语音、优化、流式、清空）统一使用浅底按钮，文本思考强度保留滑块；流式与思考强度在同一行排列。模型触发器显示模型名并保留模型图标，下拉菜单保留“分类 → 具体模型”的两级结构，完整渠道信息保留在悬停提示和行内说明中；空输入时“开始创作”使用中性禁用态，可点击时使用皮肤主操作色；“清空”仅在提示词非空时出现。技能胶囊统一中性描边，放不下的收进现有“更多技能”入口；首屏不再使用模式色。
+- 按用户要求移除创作模式切换中的 Agent 入口，仅保留视频、图片、文本；Lumi 助手不受影响。创作区由 960px 加宽到 1040px，模型选中区恢复图标；已删除 `creation-agent-entry.tsx`、其六种语言文案和两套皮肤里对应的 `.creation-mode-spark` 规则。
+- 灵感区按用户要求改为更接近 LibTV / 即梦的策展画廊：作品区最大 1360px、章节标题 22px，作品卡为 4 列 16:10 大图（窄屏依次收为 3/2/1 列）；去掉数量文字，平铺分类、搜索、收藏和新建在同一行。卡片分享改为复制带 inspiration 参数的灵感链接；收藏保留。移除封面公开/私有角标、图片/视频/文本筛选、我的/公开范围、导入导出和已隐藏入口。卡片辅助操作悬停或键盘聚焦显示（触屏常显），类型角标半透明，标题与描述固定单行、标签最多两枚，单页收起分页。
+- 侧栏与顶栏：侧栏加右侧细边界、顶部微光和选中项主色竖线；顶栏改为半透明表面、细边界和更克制的面包屑；菜单命名调整为创作台、创作资源、技能库、素材库、画布，历史分组改为创作记录与画布项目。
+- 替换说明：本记录替代上文“文件夹页签、左对齐标题、模式配色、点阵”等首屏布局约定；灵感区的收藏、隐藏、每日排序与来源筛选行为不变。代码入口为 `web/src/pages/create/index.tsx`、`creation-workspace.tsx`、`creation-workspace-empty.tsx`、`creation-product.css`、`web/src/components/model-picker.tsx`、`web/src/pages/inspirations/index.tsx`、`inspirations.css`；两套皮肤只核对覆盖规则，未改皮肤文件。
+- 验证状态：已在真实首页登录验证浅色、深色、1280/1440/1920 和 720 窄屏、两套皮肤、悬停/键盘态与“更多技能”弹层；复核阶段又检查了 1px 聚焦边界、无柔光的输入表面、文本模式工具条按钮与流式/思考同行、模型触发器与下拉菜单只显示模型名，并重新截取对应截图；第二版再次验证了 44px 标题、柔焦剧照底景、材质表面和章节分隔的浅色/深色首屏；最终一轮恢复了模型菜单的两级结构和选中图标、加宽到 1040px、移除 Agent 入口，并再次通过 lint、58 项专项测试和构建。减少动态效果只确认媒体查询生效与辅助操作保持可见，测试数据唯一封面不可用，图片放大未在真实图片上验证；未做真实触屏设备验证。
+
+### 2026-11-26：默认主题改为深色
+
+- 新会话或未保存过主题选择时默认进入深色；已保存的浅色/深色选择继续优先。主题 store 的非法值回退和首屏启动脚本同步改为深色，避免先闪白再切深色。
+- 默认深色下加强了输入面板顶部高光、边界和胶囊选中块的对比；浅色主题仍可切换。代码入口为 `web/src/stores/use-theme-store.ts`、`web/index.html`、`web/src/pages/create/creation-product.css`。
+- 同时删除已退场的创作页 Agent 专属组件 `creation-agent-entry.tsx`、六种语言文案及两套皮肤里对应的 `.creation-mode-spark` 规则。
+- 验证状态：相关 10 个测试文件 73 项通过，`bun run lint` 和 `bun run build` 通过；已用全新浏览器配置确认默认直接进入深色首屏并截取 1440 截图；未做真实触屏设备验证。
+
+### 2026-11-27：亮色主题层级优化
+
+- 亮色下把创作区底色改为更明确的暖灰影棚基底（中性灰 + 主色微光），白色输入面板通过更清楚的渐变边界、顶部高光和近/远两层阴影浮起来；模式切换轨道改为浅灰底、白色选块和更清楚的描边。
+- 侧栏亮色改为轻暖灰表面并加深普通导航文字，选中项用更明显的浅底、边界和主色竖线；顶栏保持近白半透明并加细边界，与内容区形成清楚的前后层次。暗色主题不受影响。
+- 代码入口为 `web/src/pages/create/creation-product.css`、`web/src/styles/workspace-product.css`。验证状态：已截取亮色前后对比；`bun run build` 与 `bun run lint` 通过，现有 73 项相关测试通过；未提交。
+
+### 2026-11-27：灵感公开作品、视频预览与同款画布
+
+- 灵感卡片只保留封面和悬停操作；标题、描述、分类、标签和图片/视频/类型角标只在详情显示。视频作品在卡片悬停时于封面框内静音循环播放，打开详情后在弹窗内直接播放；图片保持原始比例。
+- 新建/编辑灵感改为“作品”语义：作品地址、封面和参考素材都支持上传、从资产库选择或填写公开链接；视频封面可从作品视频截取一帧，也可单独上传或填写链接。提示词改为可选，删除标签、中文正文和画面比例；新建弹窗标题使用站点名称。分类保留，新增可选项目画布。
+- 全部自建灵感统一公开，删除“谁可以看到”、私有/公开入口和隐藏偏好；写操作仍要求作者身份。选择画布后自动生成永久只读公开分享，详情显示“同款画布”；使用时先打开画布预览，再通过分享页的“复制到我的画布”复制公开快照并进入可编辑画布。没有画布的灵感仍把提示词带入创作台。
+- 创作输入框聚焦时不再叠加主色描边；标题区明亮/暗黑剧照底景的光亮与透明度再次下调一档。
+- 定制迁移 123 增加作品地址/封面资源/作品资源/画布列并删除旧可见性、标签、中文正文和比例列，迁移 124 删除上新条目标签列；数据库文档同步更新。
+- 代码入口：`web/src/pages/inspirations/`、`web/src/services/api/inspirations.ts`、`web/src/services/api/canvas-share.ts`、`web/src/pages/canvas/shared.tsx`、`backend/internal/inspirations/user_entries.go`、`backend/internal/app/user_inspiration_bridge.go`、`backend/internal/canvas/canvas_share.go`、`backend/internal/handler/canvas_share.go`、`backend/internal/database/migration_custom.go`、`docs/content/docs/backend/backend-database.mdx`。
+- 验证状态：见本次交付说明；本地前端构建、lint、灵感专项测试与后端定向测试通过，真实后端完整画布包测试受本机 CGO 限制，未做真实上传/视频截帧/复制画布的浏览器联调。
+
+### 2026-11-27：灵感收藏筛选退场
+
+- 按用户要求删除灵感大厅工具栏的收藏筛选按钮及其 `favoritesOnly` 过滤和空态；收藏仍保留在卡片与详情爱心，收藏成功时提示「点赞成功」，取消收藏不提示。分类、搜索与新建入口不变。
+- 代码入口为 `web/src/pages/inspirations/index.tsx`、`inspirations.css`。
+- 验证状态：`bun run build`、`bun run lint` 与灵感专项 10 项测试通过；在 375px 浏览器中确认工具栏不再显示收藏筛选，点击卡片爱心后出现「点赞成功」提示。未提交。
+
+### 2026-11-27：灵感工具栏手机端同排
+
+- 手机端灵感工具栏把搜索框与「新建灵感」放回同一行：分类独占一行，搜索容器可伸缩，按钮保持右侧固定宽度。
+- 代码入口为 `web/src/pages/inspirations/inspirations.css`。
+- 验证状态：`bun run build`、`bun run lint` 通过；在 320px、375px、460px 与 1280px 浏览器中确认同排且无横向溢出。未提交。
+
+### 2026-11-27：统一创作模板层
+
+- 新增官方创作模板：首页输入框下固定展示最多 6 张卡片，卡片只保留封面和标题；`/templates` 提供全部模板、搜索和类型筛选，游客可浏览。卡片点击后按打开方式进入工作台工具、创作页默认值、画布公开分享复制或电商 Agent 默认指令。
+- 没有把 `workbench_tools` 扩展成万能表：画布和电商通过模板层适配，工作台模板只引用现有工具 ID；画布模板保存公开分享 Token，复用 `CopySharedCanvas` 的清洗与复制链路。表结构预留作者、可见性和状态字段，当前只开放官方公开模板。
+- 后台“创作与扩展”下新增“创作模板”，支持封面资源上传或公开地址、标题、首页位置、排序、启停和四类打开方式；空目录首次初始化时提供 8 个内置模板，其中 6 个进入首页，管理员删除后不会在重启时自动加回。
+- 代码入口：`backend/internal/templates/`、`backend/internal/model/models_creation_template.go`、`backend/internal/repository/creation_templates.go`、`backend/internal/app/creation_template_bridge.go`、`backend/internal/handler/creation_template.go`、`backend/internal/database/migration_custom.go`、`web/src/components/creation-templates/`、`web/src/pages/templates/`、`web/src/pages/admin/creation-templates/`。
+- 验证状态：后端 `go build ./...`、前端 `bun run typecheck`、`bun run lint`、`bun run build` 通过；使用受控模板 API 在真实 Vite 页面验证首页 6 卡、模板中心、搜索筛选、创作页模板提示词应用和后台列表/编辑弹窗，移动端 390px 与桌面 1280px 布局正常。本机缺少 CGO C 编译器，未启动真实后端；画布复制和电商预填未做真实后端联调。
+
+### 2026-11-27：用户模板与公开投稿审核
+
+- 创作页、画布分享弹窗和电商 Agent 新增“保存为模板”。创作页保存当前模式、提示词、画幅和时长；画布保存时校验项目归属并创建长期公开分享，公开画布内容之后的修改会直接反映到模板且不会重新审核，模板使用时继续复用公开快照复制，不携带作者私有资源；电商保存当前平台、品类、张数和指令。个人模板支持私有和公开，公开投稿进入待审核，审核通过后才出现在公开列表和模板中心；编辑已公开模板会重新进入审核。
+- `/templates` 增加“我的模板”，展示私有、审核中、未通过和已公开状态，可继续使用、编辑或删除；审核备注在模板行内显示。后台创作模板列表增加来源、状态和“待审核”筛选，支持通过、拒绝、下架和删除；官方模板仍使用发布/下线开关。个人模板数量上限为 50，不进入首页，不能使用工作台打开方式。
+- 定制迁移 125 建立模板表，126 补齐审核备注、审核人和审核时间列。代码入口：`backend/internal/templates/service.go`、`backend/internal/repository/creation_templates.go`、`backend/internal/app/creation_template_bridge.go`、`backend/internal/handler/creation_template.go`、`web/src/services/api/creation-templates.ts`、`web/src/components/creation-templates/save-creation-template-modal.tsx`、`web/src/pages/templates/index.tsx`、`web/src/pages/create/index.tsx`、`web/src/pages/ecommerce/index.tsx`、`web/src/components/canvas/canvas-share-modal.tsx`、`web/src/pages/admin/creation-templates/creation-templates-page.tsx`。
+- 验证状态：后端 `go build ./...` 与迁移计划版本测试通过；前端 `bun run build`、`bun run typecheck`、`bun run lint` 通过；已做代码级权限、接口和调用链核对。本机缺少 CGO C 编译器，未运行依赖 SQLite 的后端业务测试，未启动真实后端，也未完成真实浏览器下的画布保存模板、公开投稿审核和跨账号访问验收。
+
+### 2026-11-27：创作首页视觉与输入性能
+
+- 保留“下一幕，你想讲一个怎样的故事？”开场标题和副标题，只移除标题上方短横线，创作输入框上移；移除“创作模板”和“灵感”分区标题，技能推荐移到输入框下方，模板让位到技能之后。
+- 首页模板改为两行、可左右滑动的横版小卡，左侧封面、右侧标题和描述；模板新增 `description` 字段，后台与个人模板保存弹窗都可填写，内置模板在启动时只补齐空描述。
+- 侧边栏“创作资源”增加“模板”入口；技能行与输入框同宽，“更多技能”靠右对齐，技能胶囊文字提高对比度。
+- 暗色主题“开始创作”按钮改用主题主按钮的前景 token，修复浅底白字不可读。
+- 创作页将模板栏和灵感大厅从输入框高频更新中隔离，减少输入时的重复渲染；侧边栏滚动测量合并到动画帧，降低菜单切换时的布局读取。
+- 代码入口：`web/src/pages/create/index.tsx`、`web/src/pages/create/creation-product.css`、`web/src/pages/create/creation-workspace-empty.tsx`、`web/src/pages/inspirations/index.tsx`、`web/src/components/creation-templates/`、`web/src/components/layout/workspace-sidebar-nav.tsx`、`web/src/lib/workspace-page-title.ts`、`backend/internal/templates/`、`backend/internal/model/models_creation_template.go`、`backend/internal/database/migration_custom.go`。
+- 验证状态：前端 `bun run typecheck`、`bun run lint`、`bun run build` 通过；后端 `go build ./...` 与迁移计划版本测试通过。按用户要求本轮只做编译检查，未再截图或做真实页面回归；未提交。
+
+### 2026-11-27：创作模板体验完善
+
+- 创作首页标题区重新留白，标题不再顶住顶栏；技能操作收回到胶囊右侧，模板栏与灵感大厅同宽（1360px 上限），首页模板改为两行横版卡片，可左右滑动浏览全部模板，边缘渐隐、滚动条隐藏，描述箭头只在悬停/键盘聚焦时出现，亮色和暗色悬停阴影改为低对比柔和投影。
+- `/templates` 重做为模板库页面：大标题、模板库标签、搜索框、公开模板/我的模板切换与类型筛选，公开模板四列封面网格，空态和“我的模板”行同步调整，行内元信息区分工作台来源为“图片生成/影视创作”。
+- 图片生成、影视创作工作台标题区新增“保存模板”，保存当前工具、预设、提示词、模型、画幅、时长和图片/视频参数；“我的模板”打开工作台模板时通过 `?template=` 恢复默认值，不自动发起生成。个人模板此前被禁止的工作台打开方式已开放，后端校验工具存在且类型与领域一致。
+- 画布顶栏新增“从模板新建”，弹窗选择画布模板后用现有公开分享复制接口生成新画布并进入，不修改当前画布；团队空间暂不显示该入口。
+- 侧边栏与页面标题的“模板”统一改为“创作模板”，六份语言包同步。
+- 代码入口：`web/src/pages/create/creation-product.css`、`web/src/components/creation-templates/`、`web/src/pages/templates/`、`web/src/pages/workbench/image-workbench-page.tsx`、`workbench.css`、`web/src/components/canvas/canvas-template-picker.tsx`、`web/src/pages/canvas/canvas-project-top-bar.tsx`、`web/src/pages/canvas/project.tsx`、`backend/internal/templates/service.go`、`backend/internal/handler/openapi.yaml`。
+- 验证状态：前端 `bun run typecheck`、`bun run lint`、`bun run build` 通过，后端 `go build ./...` 与本次改动文件 `gofmt -l` 通过；在真实 Vite 页面用受控接口数据截图验证浅色/深色悬停、箭头显隐、模板区可滚动和 1440/390px 布局，模板区与灵感区实测同宽（1182px）。本机缺少 CGO C 编译器，未启动当前源码后端，工作台模板保存/恢复、公开投稿审核和画布模板复制未做真实后端联调；未提交。
+
+### 2026-11-28：创作模板布局收紧
+
+- 创作台删除模板区右上角的「全部模板」链接和独立按钮行，保存模板改为输入区工具条上的书签图标（仅空态显示），模板卡直接紧接技能行；模板区与灵感区之间的分隔线收窄到 1040px 内容宽度并两端渐隐。
+- 创作模板页标题从 60px 级缩小到 32px 内、顶部留白从 40–80px 收紧到 24px；画布「从模板新建」弹窗标题同步缩小到 25.6px，头部与网格留白一并收紧。
+- 侧栏「创作模板」增加 New 标记，游客会话下同样显示；补齐六份语言包的 `nav.collapsed.templates`，修复收起侧栏时显示原始 key（`nav.colla…`）的问题，收起时显示「模板」短名。
+- 代码入口：`web/src/components/creation-templates/creation-template-rail.tsx`、`creation-templates.css`、`web/src/pages/create/index.tsx`、`creation-workspace.tsx`、`web/src/pages/inspirations/inspirations.css`、`web/src/pages/templates/templates.css`、`web/src/components/canvas/canvas-template-picker.css`、`web/src/components/layout/workspace-sidebar-nav.tsx`、六份语言包。
+- 验证状态：前端 `bun run typecheck`、`bun run lint`、`bun run build` 通过；真实 Vite 页面截图确认：模板区无标题行和「全部模板」入口、保存图标位于输入区、分隔线宽 1040px 且两端渐隐、收起侧栏显示「模板」、模板中心标题 31.68px 且顶部留白 24px、画布弹窗标题 25.6px、游客会话下侧栏显示「创作模板 New」。未提交。

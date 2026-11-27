@@ -1,12 +1,78 @@
 /* Creation-specific geometry. Shared controls still use the workspace tokens. */
+.creation-home {
+    /* 影棚级组件 token：只引用语义/原始 token，皮肤切换时自动跟随。 */
+    --creation-studio-radius: var(--user-radius-card);
+    --creation-studio-surface: var(--user-surface);
+    --creation-studio-border: var(--user-border);
+    --creation-studio-shadow: 0 1px 2px color-mix(in srgb, var(--user-ink) 12%, transparent), 0 14px 34px -18px color-mix(in srgb, var(--user-ink) 34%, transparent), 0 44px 88px -44px color-mix(in srgb, var(--user-ink) 46%, transparent);
+    --creation-canvas-top: color-mix(in oklab, var(--workspace-accent) 5%, var(--color-neutral-200));
+    --creation-canvas-bottom: var(--color-neutral-100);
+    --creation-studio-frame: color-mix(in srgb, var(--user-ink) 24%, transparent);
+    --creation-mode-track: color-mix(in srgb, var(--user-ink) 5%, var(--user-surface));
+    --creation-mode-thumb: var(--user-surface);
+    --creation-mode-thumb-border: var(--user-border);
+    --creation-mode-thumb-shadow: var(--shadow-xs);
+    --creation-dock-divider: color-mix(in srgb, var(--user-border) 72%, transparent);
+}
+.dark .creation-home {
+    --creation-studio-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 6px rgba(0, 0, 0, 0.45), 0 28px 64px -30px rgba(0, 0, 0, 0.9), 0 60px 120px -60px rgba(0, 0, 0, 0.85);
+    --creation-canvas-top: color-mix(in oklab, var(--color-neutral-700) 38%, var(--color-neutral-950));
+    --creation-canvas-bottom: var(--color-neutral-950);
+    --creation-mode-track: color-mix(in srgb, var(--color-neutral-800) 62%, transparent);
+    --creation-studio-frame: color-mix(in srgb, var(--user-ink) 14%, transparent);
+}
 .creation-home-scroll {
+    position: relative;
+    isolation: isolate;
     display: block;
     width: 100%;
     min-height: 0;
     flex: 1 1 auto;
     overflow: auto;
     overscroll-behavior: contain;
-    padding: var(--space-12) var(--space-8) var(--space-12);
+    padding: clamp(var(--space-12), 8vh, var(--space-24)) var(--space-3) var(--space-12);
+    /* 暖灰色影棚基底：顶部受主光影响，向下过渡回页面底色。 */
+    background:
+        radial-gradient(120% 78% at 50% -16%, color-mix(in srgb, var(--workspace-accent) 10%, transparent) 0%, transparent 62%),
+        linear-gradient(180deg, color-mix(in srgb, var(--creation-canvas-top) 92%, transparent) 0%, color-mix(in srgb, var(--creation-canvas-bottom) 80%, transparent) 58%, transparent 100%);
+}
+/* 剧照底景：明暗主题各自使用自己的剧照，全幅铺满，左右两侧都有画面。 */
+.creation-home-scroll::before {
+    position: absolute;
+    z-index: -1;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: min(620px, 72vh);
+    background:
+        linear-gradient(180deg, color-mix(in srgb, var(--color-neutral-0) 22%, transparent) 0%, transparent 45%),
+        url("/short-drama-styles/retro-hong-kong.jpg") center 30% / cover no-repeat;
+    opacity: 0.3;
+    filter: grayscale(0.6) sepia(0.18) brightness(0.98) contrast(0.9);
+    mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.75) 55%, transparent 100%);
+    pointer-events: none;
+    content: "";
+}
+.dark .creation-home-scroll {
+    background:
+        radial-gradient(120% 78% at 50% -16%, color-mix(in oklab, var(--color-neutral-400) 16%, transparent) 0%, transparent 64%),
+        linear-gradient(180deg, color-mix(in srgb, var(--creation-canvas-top) 78%, transparent) 0%, color-mix(in srgb, var(--creation-canvas-bottom) 62%, transparent) 58%, transparent 100%);
+}
+.dark .creation-home-scroll::before {
+    position: absolute;
+    z-index: -1;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: min(620px, 72vh);
+    background:
+        linear-gradient(180deg, rgba(14, 17, 24, 0.3) 0%, rgba(14, 17, 24, 0.06) 55%, transparent 100%),
+        url("/short-drama-styles/suspense-noir.jpg") center 32% / cover no-repeat;
+    opacity: 0.34;
+    filter: saturate(0.82) brightness(1.22) contrast(1.04);
+    mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.75) 55%, transparent 100%);
+    pointer-events: none;
+    content: "";
 }
 .creation-home-scroll > * {
     width: 100%;
@@ -16,105 +82,118 @@
 .creation-home-scroll > .creation-launchpad {
     position: relative;
     isolation: isolate;
-    width: min(960px, 100%);
+    width: min(1040px, 100%);
     margin-inline: auto;
 }
-/* 稀疏点阵斜掠过标题区域，浓淡和边缘分别渐隐。 */
-.creation-home-scroll > .creation-launchpad::before {
-    position: absolute;
-    z-index: -1;
-    top: calc(-1 * var(--space-8));
-    right: var(--space-4);
-    width: 100%;
-    height: 210px;
-    color: var(--creation-mode-accent);
-    background-image: linear-gradient(120deg, color-mix(in srgb, currentColor 16%, transparent), color-mix(in srgb, currentColor 44%, transparent) 55%, color-mix(in srgb, currentColor 16%, transparent));
-    mask-image: radial-gradient(circle, black 1px, transparent 1.5px), radial-gradient(ellipse at 52% 42%, black 16%, transparent 72%);
-    mask-size:
-        24px 24px,
-        100% 100%;
-    mask-repeat: repeat, no-repeat;
-    mask-composite: intersect;
-    transform: rotate(-9deg) skewX(-14deg);
-    transform-origin: 65% 40%;
-    pointer-events: none;
-    transition: color var(--user-motion);
-    content: "";
+.creation-home-scroll > .inspiration-hall,
+.creation-home-scroll > .creation-template-rail {
+    max-width: 1360px;
 }
 .creation-start-heading {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-4);
-    margin-bottom: var(--space-5);
-}
-.creation-start-heading > div {
-    min-width: 0;
-}
-.creation-heading-mark {
-    position: relative;
-    display: grid;
-    place-items: center;
-    width: var(--space-12);
-    height: var(--space-12);
-    flex: 0 0 auto;
-    margin-right: var(--space-2);
-    color: var(--creation-mode-accent);
-    pointer-events: none;
-    transition: color var(--user-motion);
-}
-.creation-heading-mark > svg {
-    width: var(--space-5);
-    height: var(--space-5);
-    stroke-width: 1.5;
-}
-.creation-heading-mark > .creation-heading-frame {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    stroke-width: 1;
-    opacity: 0.65;
+    margin: 0 auto var(--space-8);
+    text-align: center;
 }
 .creation-start-heading h1 {
     margin: 0;
     color: var(--user-ink);
-    font-size: var(--typ-display-sm);
-    font-weight: 600;
-    letter-spacing: -0.025em;
-    line-height: 1.3;
+    font-size: var(--typ-display-lg);
+    font-weight: 500;
+    letter-spacing: -0.035em;
+    line-height: 1.15;
+    text-wrap: balance;
 }
 .creation-heading-accent {
-    color: var(--creation-mode-accent);
-    padding-bottom: 0.12em;
-    background-image: linear-gradient(90deg, transparent, currentColor 18%, currentColor 82%, transparent);
+    color: var(--workspace-accent);
+    padding-bottom: 0.1em;
+    background-image: linear-gradient(90deg, transparent, currentColor 16%, currentColor 84%, transparent);
     background-repeat: no-repeat;
     background-position: center bottom;
-    background-size: 100% 2px;
+    background-size: 100% 1.5px;
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
     transition: color var(--user-motion);
 }
 .creation-start-heading p {
-    margin: var(--space-2) 0 0;
+    margin: var(--space-3) 0 0;
     color: var(--user-ink-muted);
-    font-size: var(--fs-caption);
+    font-size: var(--fs-ui);
+    letter-spacing: 0.01em;
     line-height: 1.6;
+}
+.creation-composer-stage {
+    position: relative;
+    isolation: isolate;
+}
+/* 创作卡拆成“模式胶囊 + 输入表面”：外壳只负责柔光与取景角标，表面负责边界和阴影。 */
+.creation-mode-card {
+    min-width: 0;
+}
+.creation-studio-shell {
+    position: relative;
+    isolation: isolate;
+}
+/* 取景角标：把原取景框图标精修成输入框外围四角的发丝线。 */
+.creation-studio-shell::after {
+    position: absolute;
+    z-index: 0;
+    inset: -14px;
+    background:
+        linear-gradient(var(--creation-studio-frame), var(--creation-studio-frame)) left top / 18px 1px no-repeat,
+        linear-gradient(var(--creation-studio-frame), var(--creation-studio-frame)) left top / 1px 18px no-repeat,
+        linear-gradient(var(--creation-studio-frame), var(--creation-studio-frame)) right top / 18px 1px no-repeat,
+        linear-gradient(var(--creation-studio-frame), var(--creation-studio-frame)) right top / 1px 18px no-repeat,
+        linear-gradient(var(--creation-studio-frame), var(--creation-studio-frame)) left bottom / 18px 1px no-repeat,
+        linear-gradient(var(--creation-studio-frame), var(--creation-studio-frame)) left bottom / 1px 18px no-repeat,
+        linear-gradient(var(--creation-studio-frame), var(--creation-studio-frame)) right bottom / 18px 1px no-repeat,
+        linear-gradient(var(--creation-studio-frame), var(--creation-studio-frame)) right bottom / 1px 18px no-repeat;
+    pointer-events: none;
+    content: "";
+}
+.creation-mode-panel {
+    position: relative;
+    z-index: 1;
+    overflow: hidden;
+    border: 1px solid transparent;
+    border-radius: var(--creation-studio-radius);
+    background:
+        linear-gradient(180deg, color-mix(in srgb, var(--color-neutral-0) 45%, var(--user-surface)) 0%, var(--user-surface) 30%) padding-box,
+        linear-gradient(180deg, color-mix(in srgb, var(--color-neutral-0) 35%, var(--user-border)) 0%, var(--user-border) 42%, color-mix(in srgb, var(--user-ink) 18%, var(--user-border)) 100%) border-box;
+    box-shadow: var(--creation-studio-shadow);
+    transition: box-shadow var(--user-motion);
+}
+.dark .creation-mode-panel {
+    background:
+        linear-gradient(180deg, color-mix(in srgb, var(--color-neutral-600) 30%, var(--user-surface)) 0%, var(--user-surface) 28%) padding-box,
+        linear-gradient(180deg, color-mix(in srgb, var(--color-neutral-0) 26%, transparent) 0%, var(--user-border) 42%, color-mix(in srgb, var(--color-neutral-950) 40%, transparent) 100%) border-box;
+}
+/* 让内层 composer 透出面板的材质渐变。 */
+.creation-home .creation-mode-panel .creation-chat-composer.is-empty {
+    background: transparent !important;
+}
+.creation-mode-panel:focus-within {
+    box-shadow: var(--creation-studio-shadow);
 }
 .creation-skill-recommendations {
     display: flex;
     align-items: center;
     gap: var(--space-3);
     min-width: 0;
-    margin-top: var(--space-6);
+    margin-top: var(--space-3);
     color: var(--user-ink);
+}
+.creation-home-scroll > .creation-skill-recommendations {
+    width: min(1040px, 100%);
+    max-width: 1040px;
+    margin-inline: auto;
+    padding-inline: 0;
 }
 .creation-skill-actions {
     display: flex;
     align-items: center;
     flex: 0 0 auto;
     gap: var(--space-1);
-    margin-inline-start: auto;
+    margin-inline-start: 0;
+    padding-inline-start: var(--space-1);
 }
 .creation-skill-actions button,
 .creation-skill-state button {
@@ -151,17 +230,11 @@
 .creation-skill-list {
     display: flex;
     min-width: 0;
-    flex: 1 1 auto;
+    min-height: var(--space-8);
+    flex: 0 1 auto;
     align-items: center;
     gap: var(--space-2);
-    padding: var(--space-1);
-    margin: calc(-1 * var(--space-1));
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
-}
-.creation-skill-list::-webkit-scrollbar {
-    display: none;
+    overflow: hidden;
 }
 .creation-skill-chip,
 .creation-skill-preview {
@@ -190,49 +263,83 @@
     max-width: min(168px, 100%);
     min-height: var(--space-8);
     padding: var(--space-1) var(--space-2);
-    border: 1px solid color-mix(in srgb, var(--creation-skill-accent) 18%, var(--user-border));
+    border: 1px solid var(--user-border);
     border-radius: var(--r-full);
-    background: color-mix(in srgb, var(--creation-skill-accent) 4%, var(--user-surface));
+    background: transparent;
     color: var(--user-ink);
     font: inherit;
     text-align: start;
     cursor: pointer;
     transition:
         border-color var(--user-motion),
-        background-color var(--user-motion);
+        background-color var(--user-motion),
+        color var(--user-motion);
 }
 .creation-skill-chip:hover:not(:disabled),
 .creation-skill-chip[aria-expanded="true"] {
-    border-color: color-mix(in srgb, var(--creation-skill-accent) 40%, var(--user-border));
-    background: color-mix(in srgb, var(--creation-skill-accent) 8%, var(--user-surface));
+    border-color: var(--user-border-strong);
+    background: var(--user-surface-muted);
+    color: var(--user-ink);
 }
 .creation-skill-chip[data-selected="true"] {
-    border-color: color-mix(in srgb, var(--creation-skill-accent) 62%, var(--user-border));
-    background: color-mix(in srgb, var(--creation-skill-accent) 12%, var(--user-surface));
+    border-color: color-mix(in srgb, var(--user-ink) 40%, var(--user-border));
+    background: var(--user-surface-muted);
+    color: var(--user-ink);
 }
 .creation-skill-chip[data-selected="true"]:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--creation-skill-accent) 16%, var(--user-surface));
+    background: var(--user-surface-hover);
+}
+.creation-skill-more-popover .creation-skill-more-popover-surface {
+    width: min(280px, calc(100vw - var(--space-8)));
+    overflow: hidden;
+    padding: 0;
+    border-radius: var(--r-xl);
+    background: var(--user-surface-raised);
+}
+.creation-skill-more-popover-content {
+    padding: 0;
+}
+.creation-skill-more-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    max-height: min(360px, 60vh);
+    overflow-y: auto;
+    padding: var(--space-2);
+}
+.creation-skill-more-list .creation-skill-chip {
+    width: 100%;
+    max-width: 100%;
+    justify-content: flex-start;
+}
+.creation-skill-more-library {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
+    padding: var(--space-2) var(--space-1) var(--space-1);
+    border: 0;
+    border-top: 1px solid var(--user-border);
+    background: transparent;
+    color: var(--user-ink-muted);
+    font: inherit;
+    font-size: var(--fs-caption);
+    cursor: pointer;
+}
+.creation-skill-more-library:hover {
+    color: var(--user-ink);
+}
+.creation-skill-more-library > svg {
+    width: var(--space-4);
+    height: var(--space-4);
 }
 .creation-skill-name {
     min-width: 0;
-    max-width: 8em;
     overflow: hidden;
     font-size: var(--fs-caption);
     font-weight: 500;
-    line-height: 1.5;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-.creation-skill-tag {
-    flex: 0 1 auto;
-    min-width: 0;
-    max-width: calc(4em + var(--space-2));
-    padding: 0 var(--space-1);
-    overflow: hidden;
-    border-radius: var(--r-full);
-    background: var(--creation-skill-label-bg);
-    color: var(--creation-skill-label);
-    font-size: var(--fs-caption);
     line-height: 1.5;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -381,6 +488,7 @@
 }
 @media (hover: none), (pointer: coarse) {
     .creation-skill-chip,
+    .creation-skill-more-library,
     .creation-skill-actions button,
     .creation-skill-state button,
     .creation-skill-preview-actions button,
@@ -404,29 +512,14 @@
     .creation-home-scroll {
         padding: var(--space-8) var(--space-4) var(--space-8);
     }
-    .creation-home-scroll > .creation-launchpad::before {
-        top: calc(-1 * var(--space-4));
-        right: 0;
-        width: 100%;
-        height: 160px;
-        opacity: 0.8;
-    }
     .creation-start-heading {
-        align-items: flex-start;
         margin-bottom: var(--space-4);
-        gap: var(--space-2);
     }
     .creation-start-heading h1 {
-        font-size: var(--fs-title);
+        font-size: var(--typ-display-md);
     }
-    .creation-heading-mark {
-        width: var(--space-8);
-        height: var(--space-8);
-        margin: 0;
-    }
-    .creation-heading-mark > svg:not(.creation-heading-frame) {
-        width: var(--space-4);
-        height: var(--space-4);
+    .creation-studio-shell::after {
+        display: none;
     }
 }
 /* 创作模式切换是分段控件：12px 轨道 + 4px 内衬 + 8px 选中块（同心），选中只换表面与文字颜色，不改字重。 */
@@ -481,106 +574,41 @@
     outline: 2px solid var(--user-accent);
     outline-offset: 2px;
 }
-/* Agent 入口的提示点：随文字颜色的静态小圆点，不发光、不呼吸。 */
-.creation-mode-spark {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: currentColor;
-    opacity: 0.55;
-}
-/* 首页创作卡：文件夹页签贴在卡片顶部。轨道是 --user-surface-muted，选中页签与内容面同为 --user-surface，
-   两侧 S 形翼片把页签平滑落到内容面上；首尾页签的外侧翼片被轨道圆角裁掉，正好贴齐卡片边缘。
-   外框是 HoverBorderGradient 的 1px 描边，所以轨道和内容面的圆角都比卡片小 1px。 */
-.creation-mode-card {
-    --creation-mode-card-radius: var(--user-radius-card);
-    --creation-mode-inner-radius: calc(var(--creation-mode-card-radius) - 1px);
-    --creation-mode-rail-height: 48px;
-    --creation-mode-wing: 30px;
-    border-radius: var(--creation-mode-card-radius);
-    background: transparent;
-    box-shadow: 0 6px 16px color-mix(in srgb, var(--user-ink) 8%, transparent);
-}
-.dark .creation-mode-card {
-    box-shadow:
-        0 1px 2px color-mix(in srgb, rgba(0, 0, 0, 0.28) 50%, transparent),
-        0 6px 16px rgba(0, 0, 0, 0.28);
-}
-.creation-mode-card-inner {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-}
-.creation-mode-folder {
+/* 模式切换：输入框上方居中的胶囊分段控件，选中态保持中性，不沿用模式色。 */
+.creation-mode-switch {
     position: relative;
-    isolation: isolate;
     display: grid;
-    grid-template-columns: repeat(var(--creation-mode-count), minmax(0, 1fr));
-    height: var(--creation-mode-rail-height);
-    overflow: hidden;
-    border-radius: var(--creation-mode-inner-radius) var(--creation-mode-inner-radius) 0 0;
-    background: var(--user-surface-muted);
-    --creation-mode-accent: var(--user-ink);
+    width: min(460px, 100%);
+    margin: 0 auto var(--space-5);
+    padding: 4px;
+    border: 1px solid color-mix(in srgb, var(--user-border) 78%, transparent);
+    border-radius: var(--r-full);
+    background: var(--creation-mode-track);
+    box-shadow: inset 0 1px 2px color-mix(in srgb, var(--user-ink) 5%, transparent);
+    backdrop-filter: blur(10px);
 }
-/* 标题、局部点阵与选中页签共用模式色。 */
-:is(.creation-launchpad, .creation-mode-folder)[data-active-mode="video"] {
-    --creation-mode-accent: #b0552f;
-}
-:is(.creation-launchpad, .creation-mode-folder)[data-active-mode="image"] {
-    --creation-mode-accent: #2c7a6b;
-}
-:is(.creation-launchpad, .creation-mode-folder)[data-active-mode="text"] {
-    --creation-mode-accent: #3f5fa8;
-}
-:is(.creation-launchpad, .creation-mode-folder)[data-active-mode="agent"] {
-    --creation-mode-accent: #7a4f9e;
-}
-.dark :is(.creation-launchpad, .creation-mode-folder)[data-active-mode="video"] {
-    --creation-mode-accent: #e39a72;
-}
-.dark :is(.creation-launchpad, .creation-mode-folder)[data-active-mode="image"] {
-    --creation-mode-accent: #7cc7b2;
-}
-.dark :is(.creation-launchpad, .creation-mode-folder)[data-active-mode="text"] {
-    --creation-mode-accent: #9db4e8;
-}
-.dark :is(.creation-launchpad, .creation-mode-folder)[data-active-mode="agent"] {
-    --creation-mode-accent: #c3a1e6;
-}
-.creation-mode-folder-tab {
+.creation-mode-switch-thumb {
     position: absolute;
-    z-index: 0;
-    top: 0;
-    bottom: 0;
-    background: var(--user-surface);
+    top: 4px;
+    bottom: 4px;
+    border: 1px solid var(--creation-mode-thumb-border);
+    border-radius: var(--r-full);
+    background: linear-gradient(180deg, color-mix(in srgb, var(--color-neutral-0) 40%, var(--creation-mode-thumb)) 0%, var(--creation-mode-thumb) 100%);
+    box-shadow:
+        0 1px 2px color-mix(in srgb, var(--user-ink) 14%, transparent),
+        inset 0 1px 0 color-mix(in srgb, var(--color-neutral-0) 55%, transparent);
+    transition:
+        left var(--user-motion),
+        width var(--user-motion);
     pointer-events: none;
 }
-/* 选中页签顶边的一线模式色，两端收淡，避免和两侧翼片形成硬接缝。 */
-.creation-mode-folder-tab::before {
-    position: absolute;
-    top: 0;
-    right: 0;
-    left: 0;
-    height: 2px;
-    background: linear-gradient(90deg, transparent, var(--creation-mode-accent) 18%, var(--creation-mode-accent) 82%, transparent);
-    opacity: 0.6;
-    content: "";
+.dark .creation-mode-switch-thumb {
+    background: linear-gradient(180deg, color-mix(in srgb, var(--color-neutral-500) 30%, var(--creation-mode-thumb)) 0%, var(--creation-mode-thumb) 100%);
+    box-shadow:
+        0 1px 2px rgba(0, 0, 0, 0.5),
+        inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
-.creation-mode-folder-wing {
-    position: absolute;
-    top: 0;
-    width: var(--creation-mode-wing);
-    height: 100%;
-    fill: var(--user-surface);
-}
-.creation-mode-folder-wing.is-start {
-    right: calc(100% - 1px);
-}
-.creation-mode-folder-wing.is-end {
-    left: calc(100% - 1px);
-    transform: scaleX(-1);
-}
-.creation-mode-folder-button {
+.creation-mode-switch-button {
     position: relative;
     z-index: 1;
     display: inline-flex;
@@ -588,89 +616,146 @@
     justify-content: center;
     gap: var(--button-gap);
     min-width: 0;
-    height: 100%;
-    padding: 0 12px;
+    height: 36px;
+    padding: 0 var(--space-3);
     border: 0;
+    border-radius: var(--r-full);
     background: transparent;
     color: var(--user-ink-muted);
-    font-size: 14px;
+    font-size: var(--fs-ui);
     font-weight: var(--button-font-weight);
     white-space: nowrap;
     cursor: pointer;
     transition: color var(--user-motion);
 }
-.creation-mode-folder-button > svg {
-    flex: 0 0 auto;
+.creation-mode-switch-button > svg {
     width: var(--button-icon-size);
     height: var(--button-icon-size);
+    flex: 0 0 auto;
     stroke-width: var(--button-icon-stroke);
     color: currentColor;
 }
-.creation-mode-folder-button:hover {
+.creation-mode-switch-button:hover,
+.creation-mode-switch-button[aria-pressed="true"] {
     color: var(--user-ink);
 }
-.creation-mode-folder-button[aria-pressed="true"],
-.creation-mode-folder-button[aria-pressed="true"]:hover {
-    color: var(--creation-mode-accent);
-}
-/* 轨道裁切了溢出，焦点环画在页签内侧。 */
-.creation-mode-folder-button:focus-visible {
-    outline: 2px solid var(--user-accent);
-    outline-offset: -6px;
-    border-radius: var(--user-radius-control);
-}
-.creation-mode-panel {
-    overflow: hidden;
-    border-radius: 0 0 var(--creation-mode-inner-radius) var(--creation-mode-inner-radius);
-}
-.creation-agent-entry {
-    display: grid;
-    grid-template-columns: 88px minmax(0, 1fr);
-    align-items: center;
-    gap: 16px 24px;
-    padding: 28px;
-    background: var(--user-surface);
-    animation: product-card-enter var(--product-enter) var(--product-ease) backwards;
-}
-.creation-agent-avatar {
-    display: block;
-    width: 88px;
-    height: 88px;
-    grid-row: span 2;
-    object-fit: contain;
-}
-.creation-agent-eyebrow {
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.14em;
-    color: var(--user-accent);
-}
-.creation-agent-copy h2 {
-    margin: 4px 0 8px;
-    font-size: 22px;
-    font-weight: 600;
-    color: var(--user-ink);
-}
-.creation-agent-copy p {
-    margin: 0;
-    max-width: 62ch;
-    font-size: 13px;
-    line-height: 1.8;
-    color: var(--user-ink-muted);
-}
-.creation-agent-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-}
-.creation-agent-error {
-    grid-column: 1 / -1;
-    color: var(--status-error);
-    font-size: 12px;
-    margin: 0;
+.creation-mode-switch-button:focus-visible {
+    outline: var(--stroke-2) solid var(--control-focus-ring);
+    outline-offset: 2px;
 }
 .creation-home .creation-empty-composer[hidden] {
     display: none;
+}
+.creation-home .creation-chat-composer.is-empty .creation-chat-dock {
+    gap: var(--space-2) var(--space-3);
+}
+.creation-home .creation-chat-composer.is-empty .creation-chat-controls {
+    gap: var(--space-half);
+}
+.creation-chat-control-group {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: var(--space-half);
+    flex-wrap: nowrap;
+}
+/* 首页工具条：参数以文字为主；内容/辅助操作保留浅底，明确它们是可以点的按钮。 */
+.creation-home .creation-chat-composer.is-empty .creation-chat-control {
+    height: var(--button-height);
+    min-height: var(--button-height);
+    padding-inline: var(--space-2);
+    border: 0 !important;
+    background: transparent !important;
+    color: var(--user-ink-muted) !important;
+    font-weight: 400;
+}
+.creation-home .creation-chat-composer.is-empty .creation-chat-control:hover,
+.creation-home .creation-chat-composer.is-empty .creation-chat-control[aria-expanded="true"] {
+    background: color-mix(in srgb, var(--user-ink) 6%, transparent) !important;
+    color: var(--user-ink) !important;
+}
+.creation-home .creation-chat-composer.is-empty .creation-chat-control.is-action:not([aria-pressed="true"]) {
+    background: var(--button-tonal-bg) !important;
+    color: var(--button-ghost-fg) !important;
+}
+.creation-home .creation-chat-composer.is-empty .creation-chat-control.is-action:not([aria-pressed="true"]):hover,
+.creation-home .creation-chat-composer.is-empty .creation-chat-control.is-action:not([aria-pressed="true"])[aria-expanded="true"] {
+    background: var(--button-tonal-hover-bg) !important;
+    color: var(--button-ghost-hover-fg) !important;
+}
+.creation-home .creation-chat-composer.is-empty .creation-chat-control.is-clear.is-action:hover {
+    background: color-mix(in srgb, var(--status-error) 12%, transparent) !important;
+    color: var(--status-error) !important;
+}
+.creation-home .creation-chat-composer.is-empty .creation-voice-trigger.ant-btn {
+    background: var(--button-tonal-bg) !important;
+    color: var(--button-ghost-fg) !important;
+}
+.creation-home .creation-chat-composer.is-empty .creation-voice-trigger.ant-btn:hover,
+.creation-home .creation-chat-composer.is-empty .creation-voice-trigger.ant-btn:focus-visible {
+    background: var(--button-tonal-hover-bg) !important;
+    color: var(--button-ghost-hover-fg) !important;
+}
+.creation-home .creation-chat-composer.is-empty .creation-thinking-inline {
+    width: 168px;
+    flex: 0 0 auto;
+}
+.creation-home .creation-chat-composer.is-empty .creation-chat-controls > .creation-dock-divider {
+    align-self: center;
+    width: 1px;
+    height: var(--space-4);
+    flex: 0 0 auto;
+    margin-inline: var(--space-1);
+    background: var(--creation-dock-divider);
+}
+/* 参数控件只留文字和下拉箭头；内容/辅助按钮保留图标。 */
+.creation-home .creation-chat-composer.is-empty .creation-chat-control.is-parameter > svg:first-child:not(:last-child) {
+    display: none;
+}
+@layer utilities {
+    .creation-home .creation-mode-panel .creation-chat-composer.is-empty .creation-model-picker.canvas-composer-model-picker {
+        width: auto;
+        min-width: 0;
+        height: var(--button-height);
+        padding-inline: var(--space-2);
+        border: 0 !important;
+        background: var(--button-tonal-bg) !important;
+        color: var(--button-ghost-fg) !important;
+        box-shadow: none !important;
+        font-weight: 400;
+    }
+    .creation-home .creation-mode-panel .creation-chat-composer.is-empty .creation-model-picker.canvas-composer-model-picker:hover,
+    .creation-home .creation-mode-panel .creation-chat-composer.is-empty .creation-model-picker.canvas-composer-model-picker[aria-expanded="true"] {
+        background: var(--button-tonal-hover-bg) !important;
+        color: var(--button-ghost-hover-fg) !important;
+    }
+}
+.creation-home .creation-chat-composer.is-empty .creation-chat-control > svg {
+    width: 15px;
+    height: 15px;
+}
+.creation-home .creation-chat-composer.is-empty .creation-chat-control > svg:last-child {
+    width: 13px;
+    height: 13px;
+    color: var(--user-ink-soft);
+}
+.creation-home .creation-composer-actions .creation-submit-action {
+    background: var(--button-primary-bg);
+    color: var(--button-primary-fg);
+    box-shadow: var(--button-primary-shadow);
+}
+.creation-home .creation-composer-actions .creation-submit.ant-btn:not(:disabled):hover .creation-submit-action {
+    background: var(--button-primary-hover-bg);
+}
+/* 输入为空时“开始创作”是中性的不可用态，而不是像坏掉的浅色主按钮。 */
+.creation-home .creation-composer-actions .creation-submit.ant-btn:disabled .creation-submit-action {
+    background: var(--user-surface-muted);
+    color: var(--user-ink-soft);
+    box-shadow: none;
+    opacity: 1;
+}
+.creation-home .creation-composer-actions .creation-submit.ant-btn:disabled .creation-submit-cost {
+    color: var(--user-ink-soft);
 }
 .creation-composer-actions {
     display: flex;
@@ -849,28 +934,20 @@
         font-size: 12px;
         gap: 8px;
     }
-    .creation-mode-card {
-        --creation-mode-rail-height: 44px;
-        --creation-mode-wing: 20px;
+    .creation-mode-switch {
+        width: 100%;
     }
-    .creation-mode-folder-button {
-        padding-inline: 4px;
+    .creation-mode-switch-button {
+        height: 40px;
+        padding-inline: var(--space-2);
         gap: 4px;
-        font-size: 12px;
+        font-size: var(--fs-caption);
     }
-    .creation-agent-entry {
-        grid-template-columns: 1fr;
-        padding: 20px;
-        gap: 12px;
-    }
-    .creation-agent-avatar {
+    .creation-mode-switch-button > svg {
         display: none;
     }
-    .creation-agent-copy h2 {
-        font-size: 16px;
-    }
-    .creation-agent-actions > .ant-btn {
-        width: 100%;
+    .creation-skill-actions button span {
+        display: none;
     }
     .creation-inspiration-filters {
         gap: 4px;
@@ -947,18 +1024,15 @@
 }
 @media (prefers-reduced-motion: reduce) {
     .creation-mode-button:active,
-    .creation-mode-folder-button:active {
+    .creation-mode-switch-button:active {
         transform: none;
     }
-    .creation-mode-folder-button,
+    .creation-mode-switch-thumb,
+    .creation-mode-switch-button,
     .creation-heading-accent,
-    .creation-heading-mark,
     .creation-skill-recommendations button,
-    .creation-home-scroll > .creation-launchpad::before {
+    .creation-mode-panel {
         transition: none;
-    }
-    .creation-agent-entry {
-        animation: none;
     }
     .app-user-workspace .creation-chat-composer,
     .app-user-workspace .creation-chat-control,
@@ -969,9 +1043,7 @@
     }
 }
 .no-motion .creation-heading-accent,
-.no-motion .creation-heading-mark,
-.no-motion .creation-skill-recommendations button,
-.no-motion .creation-home-scroll > .creation-launchpad::before {
+.no-motion .creation-skill-recommendations button {
     transition: none;
 }
 

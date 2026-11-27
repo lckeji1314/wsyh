@@ -34,8 +34,6 @@ const (
 	creditLimit      = 120
 	maxIDLength      = 200
 	maxURLLength     = 1000
-	maxTags          = 6
-	tagLimit         = 40
 )
 
 var youmindRepos = []string{
@@ -90,15 +88,14 @@ func defaultSources() []source {
 // ── awesome-seedance ────────────────────────────────────────────────────────
 
 type seedanceCase struct {
-	Slug              string   `json:"slug"`
-	Title             string   `json:"title"`
-	Summary           string   `json:"summary"`
-	PosterURL         string   `json:"posterUrl"`
-	PromptFull        string   `json:"promptFull"`
-	Tags              []string `json:"tags"`
-	Creator           string   `json:"creator"`
-	SourceURL         string   `json:"sourceUrl"`
-	SourcePublishedAt string   `json:"sourcePublishedAt"`
+	Slug              string `json:"slug"`
+	Title             string `json:"title"`
+	Summary           string `json:"summary"`
+	PosterURL         string `json:"posterUrl"`
+	PromptFull        string `json:"promptFull"`
+	Creator           string `json:"creator"`
+	SourceURL         string `json:"sourceUrl"`
+	SourcePublishedAt string `json:"sourcePublishedAt"`
 }
 
 func loadSeedance(ctx context.Context, fetch fetchFunc) (batch, error) {
@@ -164,7 +161,6 @@ func buildSeedanceBatch(cases []seedanceCase, assignments map[string]string) (ba
 			Image:       image,
 			Prompt:      prompt,
 			Category:    categoryCode(assignments[slug]),
-			Tags:        cleanTags(item.Tags),
 			Credit:      clipText(item.Creator, creditLimit),
 			SourceURL:   optionalURL(item.SourceURL),
 			PublishedAt: parseTimestamp(item.SourcePublishedAt),
@@ -305,19 +301,6 @@ func clipText(text string, limit int) string {
 	return string(runes[:limit-1]) + "…"
 }
 
-func cleanTags(tags []string) []string {
-	var cleaned []string
-	for _, tag := range tags {
-		if tag = clipText(tag, tagLimit); tag != "" {
-			cleaned = append(cleaned, tag)
-		}
-		if len(cleaned) == maxTags {
-			break
-		}
-	}
-	return cleaned
-}
-
 func categoryCode(value string) string {
 	value = strings.TrimSpace(value)
 	if categoryCodePattern.MatchString(value) {
@@ -379,7 +362,7 @@ func firstSubmatch(pattern *regexp.Regexp, text string) string {
 
 // withContentHash 记录条目内容的摘要，同步时内容没变就不改写数据库。
 func withContentHash(entry model.InspirationFeedEntry) model.InspirationFeedEntry {
-	payload, _ := json.Marshal([]any{entry.SourceID, entry.Mode, entry.Title, entry.Description, entry.Image, entry.Prompt, entry.Category, entry.Tags, entry.Credit, entry.SourceURL, entry.PublishedAt})
+	payload, _ := json.Marshal([]any{entry.SourceID, entry.Mode, entry.Title, entry.Description, entry.Image, entry.Prompt, entry.Category, entry.Credit, entry.SourceURL, entry.PublishedAt})
 	digest := sha256.Sum256(payload)
 	entry.ContentHash = hex.EncodeToString(digest[:])
 	return entry

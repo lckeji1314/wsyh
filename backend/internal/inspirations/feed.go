@@ -16,7 +16,6 @@ type FeedEntry struct {
 	Mode        string     `json:"mode"`
 	Prompt      string     `json:"prompt"`
 	Category    string     `json:"category,omitempty"`
-	Tags        []string   `json:"tags,omitempty"`
 	SourceID    string     `json:"sourceId"`
 	Credit      string     `json:"credit,omitempty"`
 	SourceURL   string     `json:"sourceUrl,omitempty"`
@@ -89,7 +88,7 @@ func (s *Service) loadFeed() (*Feed, error) {
 	for _, row := range rows {
 		feed.Entries = append(feed.Entries, FeedEntry{
 			ID: row.ID, Title: row.Title, Description: row.Description, Image: row.Image, Mode: row.Mode, Prompt: row.Prompt,
-			Category: row.Category, Tags: row.Tags, SourceID: row.SourceID, Credit: row.Credit, SourceURL: row.SourceURL,
+			Category: row.Category, SourceID: row.SourceID, Credit: row.Credit, SourceURL: row.SourceURL,
 			AddedAt: row.FirstSeenAt, PublishedAt: row.PublishedAt,
 		})
 	}

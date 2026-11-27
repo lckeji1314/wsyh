@@ -136,24 +136,27 @@ SQL 清理不涉及浏览器本机的对话缓存，也不删除其他业务共�
 
 版本 101 `user_inspirations` 新增 `user_inspirations` 表，独立于外部同步的 `inspiration_feed_entries`。迁移只建表，不改写原有业务数据；模型清单及 SQLite → PostgreSQL 复制清单均登记此表。
 
-定制版本 122 `user_inspiration_references` 为此表新增 `references` JSON 文本列，存放按顺序排列的 `{kind,url}` 参考素材链接，不迁移或复制素材文件。旧记录的空值按无参考素材处理。
+定制版本 122 `user_inspiration_references` 为此表新增 `references` JSON 文本列，存放按顺序排列的 `{kind,url,resourceId?}` 参考素材。定制版本 123 `user_inspiration_public_work_canvas` 增加 `cover_resource_id`、`work_url`、`work_resource_id`、`canvas_id`，把旧图片条目的 `image` 回填到 `work_url`，并删除已退场的 `visibility`、`prompt_zh`、`tags`、`ratio` 列及其索引。定制版本 124 `retire_inspiration_feed_tags` 删除上新条目的 `tags` 列。
+
+自建灵感统一公开：列表和详情对所有人（含游客）可读，创建、修改和删除仍要求登录并由服务端校验作者。封面、作品和参考素材可以使用作者自己的资源，也可以使用公开 HTTP(S) 固定地址；资源地址在响应前重新签名，不把短期签名落库。
 
 | 字段 | 用途与约束 |
 | --- | --- |
 | `id` | 主键，`user:` 前缀加随机标识，由服务器生成 |
 | `owner_id` | 作者用户 ID，非空，带普通索引；创建时取登录身份，更新不能改变作者 |
-| `client_id` | 可空、最长 200 字的创建或导入标识；与 `owner_id` 组成唯一索引 `idx_user_inspirations_owner_client`，同一作者使用相同标识重试返回原条目；未提供标识时保存 NULL |
-| `visibility` | 非空，默认 `private`，仅接受 `private/public`，带普通索引；公开条目所有人（含游客）可读，私有条目仅作者可读；写操作继续校验登录和作者归属 |
+| `client_id` | 可空、最长 200 字的创建重试标识；与 `owner_id` 组成唯一索引 `idx_user_inspirations_owner_client`，同一作者使用相同标识重试返回原条目；未提供标识时保存 NULL |
 | `mode` / `title` / `description` | 创作类型及标题、描述；类型为 `image/video/text`，标题必填且最多 200 字，描述最多 500 字 |
-| `image` | 必填封面地址，最多 2000 字；只保存地址，不下载图片，不建立私人素材授权 |
-| `prompt` / `prompt_zh` | 提示词与可选中文正文，文本列，各最多 100000 字；`prompt` 必填 |
-| `category` / `tags` / `ratio` | 分类最多 80 字；标签保存为 JSON 文本、最多 30 项且每项最多 80 字；画幅最多 32 字 |
-| `references` | JSON 文本数组，最多 30 项；每项类型为 `image/video/audio`，链接最多 2000 字。本站资源须属于作者且与声明类型一致，仅可用于私有灵感，并参与资源删除引用校验；公开灵感引用公开固定链接 |
+| `image` | 可空封面外链，最多 2000 字；仅接受公开 HTTP(S) 或本站 `/inspirations/` 静态图片，不接受私有资源、临时签名或本地地址。图片模式留空时由服务端用作品画面补全；视频和文本模式必须提供 `image` 或 `cover_resource_id` |
+| `cover_resource_id` | 可空、最长 80 字的封面资源标识；必须是作者本人、类型为 image 且状态 ready 的资源；响应按需重新签名，客户端提交的预览地址不落库 |
+| `work_url` | 可空、最多 2000 字的公开作品地址；图片和视频模式至少要提供 `work_url` 或 `work_resource_id`；地址规则与封面外链一致 |
+| `work_resource_id` | 可空、最长 80 字的作品资源标识；必须是作者本人、状态 ready 且类型与 `mode` 一致；响应按需重新签名 |
+| `prompt` | 可空提示词正文，文本列，最多 100000 字 |
+| `category` | 可空分类，最多 80 字 |
+| `references` | JSON 文本数组，最多 30 项；每项类型为 `image/video/audio`，链接最多 2000 字，或提供 `resourceId`（此时链接留空）。本站资源须属于作者、状态 ready 且与声明类型一致；外链只接受公开固定地址。素材删除前继续检查灵感引用 |
+| `canvas_id` | 可空、最长 80 字的项目画布标识；必须是作者本人画布。保存时为该画布创建或复用永久只读公开分享，响应附带 `{id,title,token}`，访客可预览并复制公开快照，不复制私有素材或密钥 |
 | `created_at` / `updated_at` | 创建与最近修改时间；列表按创建时间倒序，再按 ID 升序排列 |
 
-权限由服务端校验：列表和详情只允许读取本人条目或已公开条目；修改、删除仅允许作者，管理员前台操作也遵循此规则。`hallEnabled` 只控制外部目录，对本表没有下线或清空作用。删除灵感只删本表记录，不删除封面所在站点的图片。
-
-用户在前端手动导入 JSON 文件时，灵感直接写入服务器，新建条目默认私有；`client_id` 用于响应丢失或中断重试时去重，重复导入不覆盖已保存的正文和可见性。备份和升级继续使用现有 schema 迁移流程。
+`hallEnabled` 只控制外部目录，对本表没有下线或清空作用。删除灵感只删本表记录，不删除封面所在站点或资源中的媒体文件。`client_id` 仅用于响应丢失或中断重试时去重，不覆盖旧条目的可见性（该字段已退场）。备份和升级继续使用现有 schema 迁移流程。
 
 ## Agent MCP（Schema 100）
 
@@ -258,7 +261,7 @@ SQL 清理不涉及浏览器本机的对话缓存，也不删除其他业务共�
 | 字段 | 说明 |
 | --- | --- |
 | `id` | 主键，形如 `youmind:<站内 ID>`、`seedance:<slug>`，与前端静态目录同形，前端按它去重 |
-| `source_id` / `mode` / `title` / `description` / `image` / `prompt` / `category` / `tags` / `credit` / `source_url` | 展示字段；`tags` 为 JSON 文本；`image` 只接受 https，`source_url` 只接受 http/https |
+| `source_id` / `mode` / `title` / `description` / `image` / `prompt` / `category` / `credit` / `source_url` | 展示字段；`tags` 列已由定制版本 124 删除；`image` 只接受 https，`source_url` 只接受 http/https |
 | `content_hash` | 内容摘要；同步时内容不变就不改写 |
 | `published_at` | 上游发布时间，可为空 |
 | `first_seen_at` | 本站首次收录时间，只在新增时写入；前台据此标记「新」和排序 |
@@ -596,6 +599,8 @@ S3 浏览器直传复用 `resources` 与 `upload_reservations`，不增加表或
 升级前备份数据库，使用新构建执行 `migrate-schema up` 和 `migrate-schema verify`，通过后再启动新后端。已经恢复过旧数据库的部署也通过同一迁移链补齐用户灵感表并清空绑定；不能仅用健康检查代替迁移验证。
 
 版本 98 的视频请求生成快照、版本 97 的渠道网站与独立 Key、版本 96 的画布统一文本节点、版本 95 的方舟可信素材绑定唯一索引与版本 94 的短剧独立风格与跨作品素材见本页对应节；版本 87 的灵感上新、版本 86 的方舟素材组与版本 85 的站点姿势库见本页首节；版本 77 的记忆文件列补齐、版本 76 的 Agent 记忆文件与技能自动发现、版本 75 的用户分组与多币种计价、版本 74 的剧情段参考图指定、版本 73 的短剧单集素材类型与版本 72 的推广中心表见本页首节；版本 61–67 的短剧自动制作表与版本 70 的作品补传表见本页首节；版本 59 `channel_model_protocol_length` 将 `channel_models.protocol` 从 `varchar(32)` 扩为 `varchar(64)`，保留既有记录并允许存储 33 字符的 MediaKit 协议 ID。版本 58 的记忆提案与恢复结构见本页首节。版本 56 `sql_perf_indexes` 为 `api_call_logs` 与 `tasks` 增加 `created_at_epoch`（Unix 秒），回填既有 `created_at` 并分别创建 `idx_api_logs_created_epoch`、`idx_tasks_created_epoch`，SQLite 时间范围查询使用裸列以命中索引；新记录通过 `BeforeCreate` 从 `created_at` 派生该值。另增加 `api_call_logs(request_kind, status, created_at)` 与 `credit_ledger_entries(user_id, type)` 复合索引。版本 55 `provider_catalog_source` 为 `model_channels` 增加 `catalog_provider_id`（最长 64 字、非空、默认空字符串、带索引），为 `channel_models` 增加 `catalog_model_key`（最长 120 字、非空、默认空字符串），记录一键接入的目录服务商与推荐模型，仅用于来源展示和“已接入”计数，不参与路由、启停或计费。版本 53 新增独立登录日志表 `login_logs`，详见本页“用户登录日志”。版本 50 新增 `canvas_mutation_receipts`，按 `(user_id, canvas_id, mutation_id)` 唯一记录画布 operations 请求摘要、确定性结果和提交 revision，供响应丢失后的幂等重放使用；receipt 与画布内容、revision 在同一事务提交。版本 49 `banner_sort_order` 为 `banner_announcements` 增加可配置的 `sort_order` 展示顺序；版本 48 `channel_proxy_url` 为 `model_channels` 增加渠道级出站代理地址 `proxy_url`，支持 `socks5://`、`http://`、`https://`；留空时沿用全局代理。代理地址只返回管理员视图，普通用户目录不暴露渠道代理或其中的认证信息。版本 42 `cloud_agent_pi_sessions` 新增 `cloud_agent_pi_sessions` 表，按运行 ID 保存 Pi 原生 JSONL 会话快照、用户 ID、乐观并发 revision 和更新时间；会话正文由 Agent runtime 管理，Go 只将其作为不透明快照读写，不替代有界控制检查点、事件日志或任务记录。版本 41 `resource_thumbnail` 为 `resources` 增加缩略图元数据。版本 40 `builtin_skill_tombstones` 新增内置技能删除记录，管理员删除平台技能后，后续启动同步不会重新创建该技能；版本 39 `skill_library_categories` 新增 `skill_library_categories` 表，并为 `user_skill_states` 增加 `library_category_id`，保存个人技能库分类及每个用户对技能的归类；分类不改变 `skills.tag` 的技能广场共享分类。版本 38 `prefixed_id_sequence_reconcile` 创建（若缺失）并校准 `id_sequences`：`CHANNEL`、`MODEL`、`PTIER`、`ATTEMPT`、`LMODEL`、`REVISION`、`ROUTE` 按对应业务表的最大有效 ID 前移，包含软删除记录，不回退已有序列、不重写业务 ID。分配新 ID 时再次校准并检查冲突；SQLite → PostgreSQL 迁移完成后也校准序列。 `cloud_agent_gemini_cache` 创建 `cloud_agent_gemini_caches`，保存用户范围内的官方 Gemini 缓存元数据；版本 37 `cloud_agent_gemini_cache_identity` 将缓存标识约束修正为 `(user_id, cache_key)`，移除旧的全局 cache_key 唯一索引。版本 35 `auth_notifications` 为认证通知与组合验证补齐 `auth_verifications`、`notification_quotas`、`sms_channels`、`sms_records` 四张表，并为 `users` 增加 `phone`、`email_verified_at`、`phone_verified_at`，为 `email_verification_codes` 增加 `attempts`；同时创建非空手机号唯一索引。版本 34 `task_media_recovery` 为 `tasks` 增加 `media_recovery_json`（text）和 `media_stage`（最长 24 字）。版本 33 `oauth_state_accepted_terms` 为 `o_auth_states` 增加非空布尔列 `accepted_terms`，默认 `false`，不替历史流程补造同意记录。
+
+定制版本 125 `creation_templates` 新增 `creation_templates` 表，保存创作模板的标题、封面资源/地址、领域、打开方式（工作台、创作页、画布、电商）、工作台工具、画布公开分享 Token、默认参数 JSON、首页位置、排序、启停和版本。公开查询只返回已发布、公开且启用的记录；工作台模板保存前校验工具存在、类型一致且已开放；画布模板使用公开分享复制链路，不带入作者私有素材。表结构包含 `owner_type`、`owner_user_id`、`visibility` 和 `status`。版本 126 `creation_template_review` 补齐审核备注、审核人和审核时间列，并开放用户个人模板：用户可从创作页保存提示词模板、从画布保存公开快照模板，或从电商 Agent 保存默认指令和平台配置；个人模板支持私有和公开，公开投稿先进入 `pending`，管理员通过后变为 `published`，拒绝后保留作者使用并记录备注。个人模板数量上限为 50，用户模板不进入首页，画布模板保存时会校验项目归属并创建长期公开分享。版本 127 `creation_template_description` 增加 `description`（最长 200 字），用于首页模板卡片的说明文字；已有内置模板在启动时只补齐空描述，不恢复被管理员删除或替换的模板。SQLite → PostgreSQL 迁移清单已登记此表。
 
 版本 54 `workbench_tools_and_presets` 新增 `workbench_tools` 与 `workbench_presets`：工具记录生图/视频类型、分类、名称、说明、资源 ID、排序、能力/指南 JSON、启用状态、版本和操作人；预设记录工具外键、名称、说明、提示词模板、默认参数 JSON、排序、启用状态、版本和操作人。普通用户目录只返回启用工具与预设；管理写入均做管理员校验和审计。工具图标/封面必须引用管理员名下就绪图片资源，发布后的引用进入资源删除保护；用户目录通过服务端授权的短期 display 资源地址展示，不放宽资源所有者访问边界。工作台任务使用专属 DTO，由服务端确认工具/预设仍启用、参考资源归属与媒体类型，并从逻辑模型目录解析执行配置后复用现有任务 admission、计费和队列。`imageWorkbenchEnabled` 与 `videoWorkbenchEnabled` 位于 `feature_availability` JSON，默认关闭；分别保护目录读取和新任务提交。版本 48 `channel_proxy_url` 为 `model_channels` 增加渠道级出站代理地址 `proxy_url`，支持 `socks5://`、`http://`、`https://`；留空时沿用全局代理。代理地址只返回管理员视图，普通用户目录不暴露渠道代理或其中的认证信息。版本 42 `cloud_agent_pi_sessions` 新增 `cloud_agent_pi_sessions` 表，按运行 ID 保存 Pi 原生 JSONL 会话快照、用户 ID、乐观并发 revision 和更新时间；会话正文由 Agent runtime 管理，Go 只将其作为不透明快照读写，不替代有界控制检查点、事件日志或任务记录。版本 41 `resource_thumbnail` 为 `resources` 增加缩略图元数据。版本 40 `builtin_skill_tombstones` 新增内置技能删除记录，管理员删除平台技能后，后续启动同步不会重新创建该技能；版本 39 `skill_library_categories` 新增 `skill_library_categories` 表，并为 `user_skill_states` 增加 `library_category_id`，保存个人技能库分类及每个用户对技能的归类；分类不改变 `skills.tag` 的技能广场共享分类。版本 38 `prefixed_id_sequence_reconcile` 创建（若缺失）并校准 `id_sequences`：`CHANNEL`、`MODEL`、`PTIER`、`ATTEMPT`、`LMODEL`、`REVISION`、`ROUTE` 按对应业务表的最大有效 ID 前移，包含软删除记录，不回退已有序列、不重写业务 ID。分配新 ID 时再次校准并检查冲突；SQLite → PostgreSQL 迁移完成后也校准序列。 `cloud_agent_gemini_cache` 创建 `cloud_agent_gemini_caches`，保存用户范围内的官方 Gemini 缓存元数据；版本 37 `cloud_agent_gemini_cache_identity` 将缓存标识约束修正为 `(user_id, cache_key)`，移除旧的全局 cache_key 唯一索引。版本 35 `auth_notifications` 为认证通知与组合验证补齐 `auth_verifications`、`notification_quotas`、`sms_channels`、`sms_records` 四张表，并为 `users` 增加 `phone`、`email_verified_at`、`phone_verified_at`，为 `email_verification_codes` 增加 `attempts`；同时创建非空手机号唯一索引。版本 34 `task_media_recovery` 为 `tasks` 增加 `media_recovery_json`（text）和 `media_stage`（最长 24 字）。版本 33 `oauth_state_accepted_terms` 为 `o_auth_states` 增加非空布尔列 `accepted_terms`，默认 `false`，不替历史流程补造同意记录。
 

@@ -15,7 +15,7 @@ import (
 
 const CurrentSchemaVersion int64 = 109
 const SchemaLedgerFormat int64 = 2
-const CurrentCustomSchemaVersion int64 = 122
+const CurrentCustomSchemaVersion int64 = 127
 
 const baselineSchemaChecksum = "sha256:open-ai-canvas-schema-v1-20260830"
 const schemaMigrationAppliedAtIndexChecksum = "sha256:schema-migrations-applied-at-index-v2-20260830"
@@ -1316,7 +1316,7 @@ func MigrateSchema(db *gorm.DB) error {
 			// The original custom migrations followed upstream 100. Preserve
 			// that order; later custom additions run after the upstream plan.
 			if !customBaselineApplied && item.version > 100 {
-				if err := migrateCustomSchema(tx, 0, 122); err != nil {
+				if err := migrateCustomSchema(tx, 0, 124); err != nil {
 					return err
 				}
 				customBaselineApplied = true
@@ -1341,11 +1341,11 @@ func MigrateSchema(db *gorm.DB) error {
 			}
 		}
 		if !customBaselineApplied {
-			if err := migrateCustomSchema(tx, 0, 122); err != nil {
+			if err := migrateCustomSchema(tx, 0, 124); err != nil {
 				return err
 			}
 		}
-		if err := migrateCustomSchema(tx, 122, 0); err != nil {
+		if err := migrateCustomSchema(tx, 124, 0); err != nil {
 			return err
 		}
 		for _, item := range yingceSchemaMigrations {

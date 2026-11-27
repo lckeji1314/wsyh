@@ -262,6 +262,53 @@
     gap: var(--space-3);
     padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
 }
+.wb-composer-head-actions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: var(--space-1);
+}
+.wb-template-save {
+    display: inline-flex;
+    height: 30px;
+    align-items: center;
+    gap: 5px;
+    padding: 0 var(--space-2);
+    border: 0;
+    border-radius: var(--r-md);
+    background: transparent;
+    color: var(--wb-ink-2);
+    font-size: var(--fs-caption);
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+        background-color var(--wb-motion),
+        color var(--wb-motion);
+}
+.wb-template-save:hover:not(:disabled) {
+    background: var(--wb-muted);
+    color: var(--wb-ink);
+}
+.wb-template-save:disabled {
+    cursor: not-allowed;
+    opacity: 0.42;
+}
+.wb-template-save svg {
+    width: 15px;
+    height: 15px;
+    stroke-width: 1.75;
+}
+@media (max-width: 520px) {
+    .wb-template-save {
+        width: 30px;
+        justify-content: center;
+        padding: 0;
+    }
+    .wb-template-save span {
+        display: none;
+    }
+}
 .wb-composer-title {
     font-size: var(--fs-heading);
     font-weight: 600;

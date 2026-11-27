@@ -415,12 +415,6 @@
         0 1px 0 rgba(26, 36, 44, 0.03),
         0 14px 34px -20px rgba(26, 36, 44, 0.3);
 }
-/* Agent 页签的小灯：鹤顶红 */
-:root[data-skin="yunhe-xianguan"] .creation-mode-spark {
-    background: var(--yx-crown);
-    box-shadow: 0 0 6px var(--yx-crown-soft);
-}
-
 /* 助手的上游流光球：WebGL 写死紫色，滤镜收成月白天青（皮肤下默认已换成鹤首圆窗） */
 :root[data-skin="yunhe-xianguan"] .fluid-orb {
     filter: grayscale(1) sepia(0.2) hue-rotate(150deg) brightness(0.95) contrast(1.05);

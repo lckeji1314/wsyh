@@ -1,7 +1,7 @@
 import { workspacePath } from "@/lib/workspace-routes";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router";
-import { Clapperboard, CloudDownload, CopyPlus, Focus, FolderKanban, Home, LayoutGrid, Workflow, LoaderCircle, Menu, PanelsLeftBottom, Pencil, Plus, Redo2, Save, Search, Share2, Trash2, Undo2, Upload } from "lucide-react";
+import { Clapperboard, CloudDownload, CopyPlus, Focus, FolderKanban, Home, LayoutGrid, LayoutTemplate, Workflow, LoaderCircle, Menu, PanelsLeftBottom, Pencil, Plus, Redo2, Save, Search, Share2, Trash2, Undo2, Upload } from "lucide-react";
 import { Button, Dropdown } from "antd";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
 
@@ -46,6 +46,7 @@ type CanvasTopBarProps = Pick<CanvasProjectHeadingProps, "view" | "onViewChange"
     projectHeading?: ReactNode;
     onImportLibTV: () => void;
     onImportTapNow: () => void;
+    onTemplates?: () => void;
     onShare?: () => void;
     shortcutRequestNonce: number;
     onEnterFocusMode: () => void;
@@ -179,7 +180,7 @@ export function CanvasProjectHeading({
     );
 }
 
-export function CanvasTopBar({ projectHeading, view, onViewChange, onOpenSearch, onImportLibTV, onImportTapNow, onShare, shortcutRequestNonce, onEnterFocusMode, shortDramaGuide }: CanvasTopBarProps) {
+export function CanvasTopBar({ projectHeading, view, onViewChange, onOpenSearch, onImportLibTV, onImportTapNow, onTemplates, onShare, shortcutRequestNonce, onEnterFocusMode, shortDramaGuide }: CanvasTopBarProps) {
     const theme = canvasThemes[useCanvasThemeStore((state) => state.theme)];
     const dockStyle = canvasDockStyle(theme, theme.node.text);
     const user = useUserStore((state) => state.user);
@@ -227,6 +228,20 @@ export function CanvasTopBar({ projectHeading, view, onViewChange, onOpenSearch,
                             </Button>
                         </Dropdown>
                     </CanvasTopBarTooltip>
+                    {onTemplates ? (
+                        <CanvasTopBarTooltip label="从创作模板新建画布">
+                            <Button
+                                type="text"
+                                className="canvas-topbar-action canvas-topbar-import-button !h-10 !rounded-xl !px-2 !font-medium"
+                                style={{ color: theme.node.text }}
+                                icon={<LayoutTemplate className="size-4" />}
+                                onClick={onTemplates}
+                                aria-label="从创作模板新建画布"
+                            >
+                                <span className="hidden lg:inline">从模板新建</span>
+                            </Button>
+                        </CanvasTopBarTooltip>
+                    ) : null}
                     {user && creditsEnabled ? (
                         <CanvasTopBarTooltip label="打开积分中心">
                             <button

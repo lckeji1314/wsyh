@@ -53,6 +53,7 @@ export const deDE: Messages = {
             canvas: "Freier Canvas",
             toolboxImage: "Bildgenerierung",
             toolboxVideo: "Film & TV",
+            templates: "Kreativvorlagen",
             skills: "Skills",
             plugins: "Plugins",
             assets: "Assets",
@@ -65,6 +66,7 @@ export const deDE: Messages = {
             canvas: "Canvas",
             assets: "Assets",
             skills: "Skills",
+            templates: "Vorlagen",
             plugins: "Plugins",
             tasks: "Verlauf",
         },
@@ -79,6 +81,7 @@ export const deDE: Messages = {
             settings: "Einstellungen",
             toolboxImage: "Bildgenerierung",
             toolboxVideo: "Film & TV",
+            templates: "Kreativvorlagen",
         },
     },
     shell: {

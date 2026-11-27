@@ -4,18 +4,27 @@
     position: relative;
     min-width: 0;
     width: 100%;
-    margin-top: var(--space-6);
-    padding-top: var(--space-6);
+    margin-top: var(--space-10);
+    padding-top: var(--space-8);
     scroll-margin-block-start: var(--space-24);
     color: var(--user-ink);
+    /* 封面上的角标与辅助操作是图像上的中性玻璃层，不随明暗反转。 */
+    --inspiration-cover-badge-bg: color-mix(in srgb, var(--color-neutral-950) 58%, transparent);
+    --inspiration-cover-badge-border: color-mix(in srgb, var(--color-neutral-0) 16%, transparent);
+    --inspiration-action-surface: color-mix(in srgb, var(--color-neutral-950) 50%, transparent);
+    --inspiration-action-surface-hover: color-mix(in srgb, var(--color-neutral-950) 72%, transparent);
 }
-.inspiration-hall-label {
-    flex: 0 0 auto;
-    margin: 0;
-    color: var(--user-ink);
-    font-size: var(--fs-body);
-    font-weight: 600;
-    line-height: 1.5;
+/* 与模板区之间的分区线只落在内容宽度内，两端渐隐，不再横贯整栏。 */
+.inspiration-hall::before {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    width: min(1040px, calc(100% - var(--space-8)));
+    height: 1px;
+    background: linear-gradient(90deg, transparent 0, color-mix(in srgb, var(--user-border) 82%, transparent) 18%, color-mix(in srgb, var(--user-border) 82%, transparent) 82%, transparent 100%);
+    content: "";
+    pointer-events: none;
+    transform: translateX(-50%);
 }
 .inspiration-hall-actions {
     display: flex;
@@ -32,15 +41,11 @@
     gap: var(--space-3) var(--space-4);
     margin-bottom: var(--space-4);
 }
-.inspiration-hall-primary,
 .inspiration-hall-secondary {
     display: flex;
     min-width: 0;
     flex-wrap: wrap;
     align-items: center;
-}
-.inspiration-hall-primary {
-    gap: var(--space-3);
 }
 .inspiration-hall-secondary {
     gap: var(--space-2);
@@ -53,14 +58,14 @@
 .inspiration-hall-category {
     display: inline-flex;
     align-items: center;
-    gap: var(--space-2);
+    gap: var(--space-1);
     flex: 0 1 auto;
     min-width: 0;
     max-width: min(240px, 100%);
     min-height: var(--space-7);
-    padding: var(--space-1) var(--space-3);
-    border: 1px solid var(--user-border);
-    border-radius: var(--r-full);
+    padding: var(--space-1) var(--space-2);
+    border: 0;
+    border-radius: var(--button-radius);
     background: transparent;
     color: var(--user-ink-muted);
     font: inherit;
@@ -68,7 +73,6 @@
     line-height: 1.5;
     cursor: pointer;
     transition:
-        border-color var(--user-motion),
         background-color var(--user-motion),
         color var(--user-motion);
 }
@@ -81,11 +85,14 @@
     width: var(--space-3);
     height: var(--space-3);
     flex: 0 0 auto;
+    opacity: 0.72;
 }
 .inspiration-hall-category:hover,
 .inspiration-hall-category[aria-expanded="true"] {
-    border-color: var(--user-border-strong);
-    background: var(--user-surface-muted);
+    background: color-mix(in srgb, var(--user-ink) 6%, transparent);
+    color: var(--user-ink);
+}
+.inspiration-hall-category[data-active="true"] {
     color: var(--user-ink);
 }
 .inspiration-hall-category:focus-visible {
@@ -123,46 +130,81 @@
     outline: var(--stroke-2) solid var(--control-focus-ring);
     outline-offset: var(--space-half);
 }
-.inspiration-hall-favorite,
 .inspiration-hall-clear {
     flex: 0 0 auto;
     white-space: nowrap;
 }
 .inspiration-hall-count {
-    padding-left: var(--space-1);
-    color: var(--user-ink-muted);
+    color: var(--user-ink-soft);
     font-size: var(--fs-caption);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
-.inspiration-card[data-mode="image"] {
-    --inspiration-mode-color: var(--product-accent-green);
-}
-.inspiration-card[data-mode="video"] {
-    --inspiration-mode-color: var(--product-accent-orange);
-}
-.inspiration-card[data-mode="text"] {
-    --inspiration-mode-color: var(--product-accent-blue);
-}
 .inspiration-hall-results {
     min-width: 0;
+}
+/* 平铺分类：像 LibTV 一样的一排文字标签，选中项用墨色实底。 */
+.inspiration-hall-categories {
+    display: flex;
+    min-width: 0;
+    flex: 1 1 240px;
+    align-items: center;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+.inspiration-hall-categories::-webkit-scrollbar {
+    display: none;
+}
+.inspiration-hall-categories button {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: var(--space-7);
+    padding: var(--space-1) var(--space-3);
+    border: 0;
+    border-radius: var(--r-full);
+    background: transparent;
+    color: var(--user-ink-muted);
+    font: inherit;
+    font-size: var(--fs-caption);
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+        background-color var(--user-motion),
+        color var(--user-motion);
+}
+.inspiration-hall-categories button:hover {
+    background: var(--user-surface-muted);
+    color: var(--user-ink);
+}
+.inspiration-hall-categories button[aria-pressed="true"] {
+    background: var(--user-ink);
+    color: var(--user-surface);
+}
+.inspiration-hall-categories button:focus-visible {
+    outline: var(--stroke-2) solid var(--control-focus-ring);
+    outline-offset: var(--space-half);
 }
 .inspiration-hall-deferred {
     min-height: calc(var(--space-24) * 2);
 }
 .inspiration-gallery {
     display: grid;
-    gap: var(--space-7) var(--space-5);
-    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: var(--space-6) var(--space-4);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     align-items: stretch;
 }
 .inspiration-card {
-    --inspiration-mode-color: var(--user-ink-muted);
     position: relative;
     display: flex;
     min-width: 0;
     border-radius: var(--user-radius-card);
     background: transparent;
+    transition: transform var(--user-motion);
 }
 .inspiration-card-open {
     display: flex;
@@ -183,7 +225,7 @@
     display: block;
     width: 100%;
     flex-shrink: 0;
-    aspect-ratio: 4 / 3;
+    aspect-ratio: 16 / 10;
     overflow: hidden;
     border-radius: var(--user-radius-card);
     background: var(--library-cover-surface);
@@ -193,87 +235,74 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
-    transition: transform var(--user-motion);
+    transition: transform 240ms var(--product-ease, ease);
 }
-.inspiration-card-mode {
+.inspiration-card-video {
     position: absolute;
-    top: var(--space-3);
-    left: var(--space-3);
-    display: inline-flex;
-    max-width: calc(100% - 112px);
-    align-items: center;
-    gap: var(--space-1);
-    padding: var(--space-1) var(--space-2);
-    border-radius: var(--user-radius-button);
-    background: var(--user-surface-raised);
-    color: color-mix(in srgb, var(--inspiration-mode-color) 70%, var(--user-ink));
-    font-size: var(--fs-caption);
-    font-weight: 500;
-    line-height: 1.5;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 180ms var(--product-ease, ease);
 }
-.inspiration-card-mode svg {
-    width: var(--space-3);
-    height: var(--space-3);
-    flex-shrink: 0;
+.inspiration-card-video.is-playing {
+    opacity: 1;
 }
-.inspiration-card-new {
-    position: absolute;
-    bottom: var(--space-3);
-    left: var(--space-3);
-    padding: var(--space-half) var(--space-2);
-    border-radius: var(--r-full);
-    background: var(--user-surface-raised);
-    color: var(--user-ink);
-    font-size: var(--fs-caption);
-    font-weight: 500;
-    line-height: 1.5;
-}
-.inspiration-card-reveal {
+.inspiration-card-play {
     position: absolute;
     right: var(--space-3);
     bottom: var(--space-3);
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    padding: var(--space-2) var(--space-3);
-    border-radius: var(--user-radius-button);
-    background: var(--user-surface-raised);
-    color: var(--user-ink);
-    font-size: var(--fs-caption);
+    display: grid;
+    width: 28px;
+    height: 28px;
+    place-items: center;
+    border: 1px solid var(--inspiration-cover-badge-border);
+    border-radius: var(--r-full);
+    background: var(--inspiration-cover-badge-bg);
+    color: var(--color-neutral-0);
     opacity: 0;
-    transform: translateY(4px);
-    transition:
-        opacity var(--user-motion),
-        transform var(--user-motion);
+    backdrop-filter: blur(var(--glass-blur));
+    transition: opacity var(--user-motion);
 }
-.inspiration-card-reveal svg {
-    width: var(--space-4);
-    height: var(--space-4);
-}
-.inspiration-card:focus-within .inspiration-card-reveal {
+.inspiration-card:hover .inspiration-card-play,
+.inspiration-card:focus-within .inspiration-card-play {
     opacity: 1;
-    transform: none;
 }
-/* 操作始终独立可见，避免用户先猜测封面上能做什么。 */
+/* 辅助操作只在悬停或键盘聚焦时出现，触屏设备常显；DOM 顺序与读屏名称不变。 */
 .inspiration-card-actions {
     position: absolute;
     top: var(--space-2);
     right: var(--space-2);
     display: flex;
     gap: var(--space-1);
+    opacity: 0;
+    transform: translateY(-2px);
+    pointer-events: none;
+    transition:
+        opacity var(--user-motion),
+        transform var(--user-motion);
+}
+.inspiration-card:hover .inspiration-card-actions,
+.inspiration-card:focus-within .inspiration-card-actions {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
 }
 .inspiration-card-action {
     display: grid;
     place-items: center;
-    width: calc(var(--space-8) + var(--space-1));
-    height: calc(var(--space-8) + var(--space-1));
+    width: 28px;
+    height: 28px;
     padding: 0;
-    border: 0;
+    border: 1px solid var(--inspiration-cover-badge-border);
     border-radius: var(--r-full);
-    background: var(--user-surface-raised);
-    color: var(--user-ink-muted);
+    background: var(--inspiration-action-surface);
+    color: var(--color-neutral-0);
     cursor: pointer;
     touch-action: manipulation;
+    backdrop-filter: blur(var(--glass-blur));
     transition:
         background-color var(--user-motion),
         color var(--user-motion);
@@ -283,111 +312,28 @@
 }
 .inspiration-card-action:hover,
 .inspiration-card-action[aria-expanded="true"] {
-    background: var(--user-surface-hover);
-    color: var(--user-ink);
+    background: var(--inspiration-action-surface-hover);
+    color: var(--color-neutral-0);
 }
 .inspiration-card-action[aria-pressed="true"] {
-    color: color-mix(in srgb, var(--product-accent-pink) 70%, var(--user-ink));
-    background: var(--user-surface-raised);
+    color: color-mix(in srgb, var(--product-accent-pink) 72%, var(--color-neutral-0));
+    background: var(--inspiration-action-surface-hover);
 }
-.inspiration-card-body {
-    display: flex;
-    width: 100%;
-    min-width: 0;
-    flex: 1;
-    flex-direction: column;
-    gap: var(--space-1);
-    padding: var(--space-3) var(--space-1) var(--space-1);
-}
-.inspiration-card-title {
-    display: -webkit-box;
-    overflow: hidden;
-    color: var(--user-ink);
-    font-size: var(--fs-body);
-    font-weight: 600;
-    line-height: 1.5;
-    overflow-wrap: anywhere;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-}
-.inspiration-card-desc {
-    display: block;
-    overflow: hidden;
-    color: var(--user-ink-muted);
-    font-size: var(--fs-caption);
-    line-height: 1.7;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-.inspiration-card-tags {
-    display: flex;
-    min-width: 0;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-1) var(--space-2);
-    margin-top: var(--space-2);
-}
-.inspiration-card-tag {
-    display: block;
-    max-width: 100%;
-    overflow: hidden;
-    padding: var(--space-half) var(--space-2);
-    border-radius: var(--r-sm);
-    color: var(--user-ink-muted);
-    background: var(--user-surface-muted);
-    font-size: var(--fs-caption);
-    line-height: 1.5;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-.inspiration-card-tag.is-category {
-    color: color-mix(in srgb, var(--inspiration-mode-color) 60%, var(--user-ink));
-    background: color-mix(in srgb, var(--inspiration-mode-color) 8%, var(--user-surface));
-}
-.inspiration-card-source {
-    display: block;
-    max-width: 100%;
-    margin-top: var(--space-1);
-    overflow: hidden;
-    color: var(--user-ink-muted);
-    font-size: var(--fs-caption);
-    line-height: 1.5;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-:is(.inspiration-hall-favorite, .inspiration-hall-clear, .inspiration-card-open, .inspiration-card-action):focus-visible {
+:is(.inspiration-hall-clear, .inspiration-card-open, .inspiration-card-action):focus-visible {
     outline: var(--stroke-2) solid var(--control-focus-ring);
     outline-offset: var(--space-half);
 }
-:is(.inspiration-hall-favorite, .inspiration-hall-clear, .inspiration-card-open, .inspiration-card-action):disabled {
+:is(.inspiration-hall-clear, .inspiration-card-open, .inspiration-card-action):disabled {
     opacity: 0.5;
     cursor: not-allowed;
 }
 @media (hover: hover) and (pointer: fine) {
+    .inspiration-card:hover {
+        transform: translateY(-2px);
+    }
     .inspiration-card:hover .inspiration-card-cover img {
-        transform: scale(1.025);
+        transform: scale(1.03);
     }
-    .inspiration-card:hover .inspiration-card-reveal {
-        opacity: 1;
-        transform: none;
-    }
-}
-
-.inspiration-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    max-width: 100%;
-    overflow: hidden;
-    padding: var(--space-1) var(--space-3);
-    border: 0;
-    border-radius: var(--r-full);
-    color: var(--user-ink-muted);
-    background: var(--user-surface-muted);
-    font-size: var(--fs-caption);
-    line-height: 1.7;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
 /* 详情图标按钮使用 span 与 data-icon-only，避开共享按钮的装饰 hover。 */
@@ -443,7 +389,8 @@
     background: var(--library-cover-surface);
 }
 
-.inspiration-detail-cover img {
+.inspiration-detail-cover img,
+.inspiration-detail-video {
     display: block;
     max-width: 100%;
     max-height: 100%;
@@ -452,18 +399,33 @@
     object-fit: contain;
 }
 
+.inspiration-detail-video {
+    width: 100%;
+    height: 100%;
+    background: #0b0d12;
+}
+
 .inspiration-detail-panel {
     display: flex;
     flex: 1 1 0;
     min-width: 0;
     min-height: 0;
     flex-direction: column;
+    background: var(--user-surface);
 }
 
 .inspiration-detail-heading {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
+}
+
+.inspiration-detail-eyebrow {
+    margin-bottom: var(--space-1);
+    color: var(--user-ink-muted);
+    font-size: var(--fs-micro);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
 }
 
 .inspiration-detail-actions {
@@ -483,10 +445,61 @@
 .inspiration-detail-footer {
     display: flex;
     flex-shrink: 0;
+    align-items: center;
     justify-content: flex-end;
     gap: var(--space-2);
     border-top: 1px solid var(--user-border);
     padding: var(--space-3) var(--space-5);
+}
+
+.inspiration-detail-footer-hint {
+    margin-right: auto;
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+}
+
+.inspiration-canvas-section {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-lg);
+    background: var(--user-surface-muted);
+}
+
+.inspiration-canvas-icon {
+    display: grid;
+    width: var(--space-8);
+    height: var(--space-8);
+    flex-shrink: 0;
+    place-items: center;
+    border-radius: var(--r-full);
+    background: var(--control-selected-bg);
+    color: var(--control-selected-fg);
+}
+
+.inspiration-canvas-section h3 {
+    color: var(--user-ink);
+    font-size: var(--fs-body);
+    font-weight: 600;
+}
+
+.inspiration-canvas-section p {
+    margin-top: 2px;
+    overflow: hidden;
+    color: var(--user-ink);
+    font-size: var(--fs-caption);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.inspiration-canvas-section span {
+    display: block;
+    margin-top: var(--space-1);
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+    line-height: 1.6;
 }
 
 /* 提示词正文保留原始换行，长内容只在区域内部滚动。 */
@@ -501,18 +514,110 @@
     font-size: var(--fs-body);
     font-weight: 600;
 }
+
+.inspiration-editor-hint {
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+    line-height: 1.6;
+}
+
+.inspiration-media-field {
+    display: grid;
+    min-width: 0;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-lg);
+    background: var(--user-surface-muted);
+}
+
+.inspiration-media-preview {
+    display: grid;
+    width: 100%;
+    min-width: 0;
+    aspect-ratio: 16 / 10;
+    place-items: center;
+    overflow: hidden;
+    border-radius: var(--r-md);
+    background: var(--library-cover-surface);
+}
+
+.inspiration-media-preview img,
+.inspiration-media-preview video {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.inspiration-media-preview audio {
+    width: calc(100% - var(--space-6));
+}
+
+.inspiration-media-empty {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+}
+
+.inspiration-media-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.inspiration-media-link {
+    width: 100%;
+}
+
+.inspiration-media-status {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+}
+
+.inspiration-media-field-compact {
+    padding: var(--space-2);
+}
+
+.inspiration-media-field-compact .inspiration-media-preview {
+    aspect-ratio: 16 / 9;
+    max-height: 132px;
+}
+
+.inspiration-media-field-compact .inspiration-media-empty {
+    gap: var(--space-1);
+    font-size: var(--fs-micro);
+}
+
 .inspiration-reference-row {
     display: grid;
-    grid-template-columns: minmax(100px, 1fr) minmax(0, 3fr) auto;
+    grid-template-columns: 112px minmax(0, 1fr) auto;
     align-items: start;
     gap: var(--space-2);
 }
-.inspiration-reference-row .ant-form-item {
+.inspiration-reference-row > .inspiration-media-field {
     min-width: 0;
-    margin-bottom: 0;
 }
 .inspiration-reference-remove {
-    margin-top: var(--space-8);
+    margin-top: 0;
+}
+.inspiration-frame-picker {
+    display: grid;
+    min-width: 0;
+    gap: var(--space-3);
+}
+.inspiration-frame-picker video {
+    display: block;
+    width: 100%;
+    max-height: 46vh;
+    border-radius: var(--r-lg);
+    background: #0b0d12;
 }
 .inspiration-reference-grid {
     display: grid;
@@ -579,9 +684,17 @@
     .inspiration-reference-row {
         grid-template-columns: minmax(0, 1fr) auto;
     }
-    .inspiration-reference-row .ant-form-item:nth-child(2) {
+    .inspiration-reference-row > .ant-select {
+        grid-column: 1;
+        grid-row: 1;
+    }
+    .inspiration-reference-row > .inspiration-media-field {
         grid-column: 1 / -1;
         grid-row: 2;
+    }
+    .inspiration-reference-row > .inspiration-reference-remove {
+        grid-column: 2;
+        grid-row: 1;
     }
     .inspiration-reference-preview a,
     .inspiration-reference-remove {
@@ -612,9 +725,6 @@
     }
 }
 @container inspiration-hall (max-width: 720px) {
-    .inspiration-hall-primary {
-        width: 100%;
-    }
     .inspiration-hall-secondary {
         flex: 1 1 auto;
         margin-left: 0;
@@ -627,23 +737,18 @@
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: var(--space-5) var(--space-3);
     }
-    .inspiration-card-body {
-        padding-inline: 0;
-    }
-    .inspiration-card-mode {
-        top: var(--space-2);
-        left: var(--space-2);
-    }
 }
 @container inspiration-hall (max-width: 420px) {
     .inspiration-hall-actions {
         margin-left: auto;
     }
-    .inspiration-hall-primary {
-        gap: var(--space-2);
+    .inspiration-hall-categories {
+        flex: 1 1 100%;
     }
     .inspiration-hall-secondary {
-        width: 100%;
+        flex: 1 1 0;
+        width: auto;
+        min-width: 0;
     }
     .inspiration-hall-count {
         margin-left: auto;
@@ -670,39 +775,39 @@
     }
 }
 @media (hover: none), (pointer: coarse) {
-    .inspiration-hall-modes,
-    .inspiration-hall-category,
-    .inspiration-hall-search.ant-input-affix-wrapper,
-    .inspiration-hall-favorite,
-    .inspiration-hall-clear {
-        min-height: 44px;
+    .inspiration-card-actions {
+        opacity: 1;
+        transform: none;
+        pointer-events: auto;
     }
     .inspiration-card-action,
     .inspiration-icon-button {
         width: 44px;
         height: 44px;
     }
-    .inspiration-card-mode {
-        max-width: calc(100% - 124px);
-    }
-    .inspiration-card-reveal {
+    .inspiration-card-play {
         opacity: 1;
-        transform: none;
     }
 }
 @media (prefers-reduced-motion: reduce) {
     .inspiration-hall-category,
+    .inspiration-card,
     .inspiration-card-cover img,
-    .inspiration-card-reveal,
+    .inspiration-card-video,
+    .inspiration-card-play,
+    .inspiration-card-actions,
     .inspiration-card-action,
     .inspiration-icon-button {
         transition: none;
+    }
+    .inspiration-card:hover {
+        transform: none;
     }
     .inspiration-card:hover .inspiration-card-cover img {
         transform: none;
     }
 }
-.no-motion :is(.inspiration-hall-category, .inspiration-card-cover img, .inspiration-card-reveal, .inspiration-card-action, .inspiration-icon-button) {
+.no-motion :is(.inspiration-hall-category, .inspiration-card, .inspiration-card-cover img, .inspiration-card-video, .inspiration-card-play, .inspiration-card-actions, .inspiration-card-action, .inspiration-icon-button) {
     transition: none;
 }
 .no-motion .inspiration-hall-modes :is(.app-segmented-thumb, .app-segmented-item) {

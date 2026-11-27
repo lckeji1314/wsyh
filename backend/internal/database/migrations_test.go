@@ -325,8 +325,8 @@ func TestUserInspirationMigrationCreatesOwnerImportIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stored model.UserInspiration
-	if err := db.First(&stored, "id = ?", first.ID).Error; err != nil || stored.Visibility != "private" {
-		t.Fatalf("migration must default to private: %#v %v", stored, err)
+	if err := db.First(&stored, "id = ?", first.ID).Error; err != nil || stored.Title != "title" {
+		t.Fatalf("migration must persist the entry: %#v %v", stored, err)
 	}
 	first.ID = "duplicate"
 	if err := db.Create(&first).Error; err == nil {
@@ -382,6 +382,67 @@ func TestUserInspirationReferencesMigrationPreservesExistingRows(t *testing.T) {
 	}
 	if err := db.First(&stored, "id = ?", "old").Error; err != nil || len(stored.References) != 1 {
 		t.Fatalf("reference not persisted: %#v %v", stored, err)
+	}
+}
+
+func TestUserInspirationPublicWorkMigrationDropsRetiredColumns(t *testing.T) {
+	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"}, &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.Exec(`CREATE TABLE user_inspirations (
+		id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, client_id TEXT,
+		visibility TEXT NOT NULL DEFAULT 'private', mode TEXT NOT NULL,
+		title TEXT NOT NULL, description TEXT, image TEXT NOT NULL,
+		prompt TEXT NOT NULL, prompt_zh TEXT, category TEXT, tags TEXT,
+		ratio TEXT, "references" TEXT, created_at DATETIME, updated_at DATETIME
+	)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO user_inspirations (id, owner_id, mode, title, image, prompt, visibility, prompt_zh, tags, ratio) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		"old", "owner", "image", "旧灵感", "/inspirations/cover.webp", "正文", "private", "中文", `["tag"]`, "16:9").Error; err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := migrateUserInspirationPublicWork(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, field := range []string{"WorkURL", "CoverResourceID", "WorkResourceID", "CanvasID"} {
+		if !db.Migrator().HasColumn(&model.UserInspiration{}, field) {
+			t.Fatalf("missing new column %s", field)
+		}
+	}
+	for _, field := range []string{"Visibility", "PromptZh", "Tags", "Ratio"} {
+		if db.Migrator().HasColumn(&userInspirationV123{}, field) {
+			t.Fatalf("retired column %s still present", field)
+		}
+	}
+	var stored model.UserInspiration
+	if err := db.First(&stored, "id = ?", "old").Error; err != nil || stored.WorkURL != "/inspirations/cover.webp" || stored.Image != "/inspirations/cover.webp" || stored.Prompt != "正文" {
+		t.Fatalf("existing inspiration changed: %#v %v", stored, err)
+	}
+	if err := db.Exec(`CREATE TABLE inspiration_feed_entries (
+		id TEXT PRIMARY KEY, source_id TEXT NOT NULL, mode TEXT NOT NULL,
+		title TEXT NOT NULL, description TEXT, image TEXT NOT NULL,
+		prompt TEXT NOT NULL, category TEXT, tags TEXT, credit TEXT,
+		source_url TEXT, content_hash TEXT NOT NULL, published_at DATETIME,
+		first_seen_at DATETIME NOT NULL, created_at DATETIME, updated_at DATETIME
+	)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := migrateRetireInspirationFeedTags(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if db.Migrator().HasColumn(&inspirationFeedEntryV124{}, "Tags") || !db.Migrator().HasColumn(&model.InspirationFeedEntry{}, "Prompt") {
+		t.Fatal("feed tags migration did not preserve the feed table")
 	}
 }
 

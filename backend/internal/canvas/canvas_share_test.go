@@ -12,6 +12,7 @@ import (
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	_ "modernc.org/sqlite"
 	"yingce/backend/internal/model"
 )
 
@@ -139,5 +140,48 @@ func TestPublicCanvasProjectDropsUnmanagedMediaURL(t *testing.T) {
 	encoded, _ := json.Marshal(public)
 	if strings.Contains(string(encoded), "tracker.example") || !strings.Contains(string(encoded), "public prompt") {
 		t.Fatalf("unexpected public payload: %s", encoded)
+	}
+}
+
+func TestCopySharedCanvasCreatesEditablePublicSnapshot(t *testing.T) {
+	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"}, &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.CanvasShare{}, &model.CanvasProject{}); err != nil {
+		t.Fatal(err)
+	}
+	token := strings.Repeat("c", 40)
+	payload := `{"id":"original","title":"公开画布","chatSessions":[{"secret":"chat"}],"nodes":[{"id":"n","type":"image","title":"镜头","position":{"x":0,"y":0},"width":320,"height":240,"metadata":{"storageKey":"resource:resource_123","prompt":"公开提示词","apiKey":"secret"}}],"connections":[]}`
+	if err := db.Create(&model.CanvasShare{ID: "share", UserID: "owner", ProjectID: "original", TokenHash: canvasShareTokenHash(token), Enabled: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.CanvasProject{ID: "original", UserID: "owner", Title: "公开画布", PayloadJSON: payload}).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc := New(repository.New(db), nil)
+	copied, err := svc.CopySharedCanvas("copier", token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if copied.ID == "original" || copied.UserID != "copier" || copied.ProjectID != "" || copied.Title != "公开画布（同款）" || copied.Revision != 1 {
+		t.Fatalf("unexpected copied project: %#v", copied)
+	}
+	var stored model.CanvasProject
+	if err := db.First(&stored, "id = ?", copied.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"/api/public/canvas-shares/" + token + "/resources/resource_123/file", "公开画布（同款）", "公开提示词"} {
+		if !strings.Contains(stored.PayloadJSON, expected) {
+			t.Fatalf("copied payload missing %s: %s", expected, stored.PayloadJSON)
+		}
+	}
+	for _, forbidden := range []string{"resource:resource_123", "apiKey", "secret"} {
+		if strings.Contains(stored.PayloadJSON, forbidden) {
+			t.Fatalf("copied payload leaked %s: %s", forbidden, stored.PayloadJSON)
+		}
+	}
+	if _, err := svc.CopySharedCanvas("copier", strings.Repeat("x", 40)); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("invalid share token: %v", err)
 	}
 }

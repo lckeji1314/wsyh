@@ -7,13 +7,9 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-func (r *Repository) VisibleUserInspirations(ownerID string) ([]model.UserInspiration, error) {
+func (r *Repository) UserInspirations() ([]model.UserInspiration, error) {
 	entries := []model.UserInspiration{}
-	query := r.db.Where("visibility = ?", "public")
-	if ownerID != "" {
-		query = r.db.Where("owner_id = ? OR visibility = ?", ownerID, "public")
-	}
-	err := query.Order("created_at desc, id asc").Find(&entries).Error
+	err := r.db.Order("created_at desc, id asc").Find(&entries).Error
 	return entries, err
 }
 
@@ -42,7 +38,7 @@ func (r *Repository) CreateUserInspiration(entry *model.UserInspiration) (*model
 
 func (r *Repository) UpdateUserInspiration(entry *model.UserInspiration) error {
 	result := r.db.Model(&model.UserInspiration{}).Where("id = ? AND owner_id = ?", entry.ID, entry.OwnerID).
-		Select("visibility", "mode", "title", "description", "image", "prompt", "prompt_zh", "category", "tags", "ratio", "references", "updated_at").Updates(entry)
+		Select("mode", "title", "description", "image", "cover_resource_id", "work_url", "work_resource_id", "prompt", "category", "references", "canvas_id", "updated_at").Updates(entry)
 	if result.Error == nil && result.RowsAffected == 0 {
 		return gorm.ErrRecordNotFound
 	}

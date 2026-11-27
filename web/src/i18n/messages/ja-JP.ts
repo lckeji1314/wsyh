@@ -53,6 +53,7 @@ export const jaJP: Messages = {
             canvas: "フリーキャンバス",
             toolboxImage: "画像生成",
             toolboxVideo: "映像制作",
+            templates: "創作テンプレート",
             skills: "スキル",
             plugins: "プラグイン",
             assets: "アセット",
@@ -65,6 +66,7 @@ export const jaJP: Messages = {
             canvas: "キャンバス",
             assets: "素材",
             skills: "スキル",
+            templates: "テンプレート",
             plugins: "拡張",
             tasks: "履歴",
         },
@@ -79,6 +81,7 @@ export const jaJP: Messages = {
             settings: "設定",
             toolboxImage: "画像生成",
             toolboxVideo: "映像制作",
+            templates: "創作テンプレート",
         },
     },
     shell: {

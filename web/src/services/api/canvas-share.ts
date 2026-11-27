@@ -1,7 +1,6 @@
 import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
 import { http } from "@/services/api/request";
 
-
 export type CanvasShareStatus = {
     enabled: boolean;
     token?: string;
@@ -28,4 +27,9 @@ export function deleteCanvasShare(projectId: string) {
 
 export function getPublicCanvasShare(token: string) {
     return http.get<PublicCanvasShare>(`/public/canvas-shares/${encodeURIComponent(token)}`);
+}
+
+/** 把公开分享的只读快照复制成当前登录用户可编辑的画布。 */
+export function copyPublicCanvasShare(token: string) {
+    return http.post<{ id: string; title: string }>(`/public/canvas-shares/${encodeURIComponent(token)}/copy`);
 }

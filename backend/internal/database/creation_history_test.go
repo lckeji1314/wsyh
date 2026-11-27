@@ -156,7 +156,7 @@ func assertSplitLedgerReady(t *testing.T, db *gorm.DB) {
 		t.Fatal(err)
 	}
 	status, err := ReadSchemaStatus(db)
-	if err != nil || !status.Ready || status.Current != CurrentSchemaVersion || status.Expected != CurrentSchemaVersion || status.CustomCurrent != 122 || status.CustomExpected != 122 || status.LedgerFormat != 2 {
+	if err != nil || !status.Ready || status.Current != CurrentSchemaVersion || status.Expected != CurrentSchemaVersion || status.CustomCurrent != CurrentCustomSchemaVersion || status.CustomExpected != CurrentCustomSchemaVersion || status.LedgerFormat != 2 {
 		t.Fatalf("unexpected split status: %+v, %v", status, err)
 	}
 	var setting model.SystemSetting

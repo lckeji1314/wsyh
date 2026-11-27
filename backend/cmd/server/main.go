@@ -113,6 +113,9 @@ func run(ctx context.Context) error {
 	if err := ensureBuiltinWorkbenchCatalog(svc); err != nil {
 		return err
 	}
+	if err := svc.EnsureBuiltinCreationTemplates(); err != nil {
+		return err
+	}
 	// Initialize the shipped domains and industry dictionary before accepting
 	// requests so a failed upgrade cannot serve an incomplete knowledge catalog.
 	if report, err := svc.EnsureBuiltinEcommerceKnowledge(); err != nil {

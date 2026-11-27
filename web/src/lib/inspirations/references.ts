@@ -1,12 +1,15 @@
 import type { InspirationReference } from "@/services/api/inspirations";
 import { apiBaseURL } from "@/services/api/request";
-import { resolveResourceAccessURL } from "@/services/api/resources";
+import { resolveResourceAccessURL, resourceFileUrl } from "@/services/api/resources";
 
 export const MAX_INSPIRATION_REFERENCES = 30;
 export const inspirationReferenceLabels = { image: "参考图片", video: "参考视频", audio: "参考音频" } as const;
+const RESOURCE_ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
 
-export function inspirationReferenceResourceId(value: string): string | undefined {
-    return /^\/api\/resources\/([A-Za-z0-9_-]{1,80})\/file$/.exec(value)?.[1];
+export function inspirationReferenceResourceId(reference: Pick<InspirationReference, "url" | "resourceId">): string | undefined {
+    if (reference.resourceId && RESOURCE_ID_PATTERN.test(reference.resourceId)) return reference.resourceId;
+    const match = /^\/api\/(?:public\/)?resources\/([A-Za-z0-9_-]{1,80})\/file$/.exec(reference.url);
+    return match?.[1];
 }
 
 export function normalizeInspirationReferenceUrl(input: string): string {
@@ -38,7 +41,15 @@ export function normalizeInspirationReferences(input: unknown): InspirationRefer
     if (!Array.isArray(input) || input.length > MAX_INSPIRATION_REFERENCES) throw new Error(`参考素材最多 ${MAX_INSPIRATION_REFERENCES} 条`);
     const seen = new Set<string>();
     return input.map((item) => {
-        if (!item || !["image", "video", "audio"].includes(item.kind) || typeof item.url !== "string") throw new Error("请选择参考素材类型并填写链接");
+        if (!item || !["image", "video", "audio"].includes(item.kind)) throw new Error("请选择参考素材类型并填写素材");
+        const resourceId = typeof item.resourceId === "string" && RESOURCE_ID_PATTERN.test(item.resourceId.trim()) ? item.resourceId.trim() : undefined;
+        if (resourceId) {
+            const key = `resource:${resourceId}`;
+            if (seen.has(key)) throw new Error("参考素材重复，请删除重复项");
+            seen.add(key);
+            return { kind: item.kind, url: "", resourceId };
+        }
+        if (typeof item.url !== "string") throw new Error("请选择参考素材类型并填写素材");
         const url = normalizeInspirationReferenceUrl(item.url);
         if (seen.has(url)) throw new Error("参考素材链接重复，请删除重复项");
         seen.add(url);
@@ -47,5 +58,12 @@ export function normalizeInspirationReferences(input: unknown): InspirationRefer
 }
 
 export function inspirationReferenceUrl(reference: InspirationReference): string {
-    return resolveResourceAccessURL(normalizeInspirationReferenceUrl(reference.url));
+    const raw = reference.url.trim();
+    if (raw) {
+        // 服务端已经签发的公开地址是访客可直接读取的展示地址，不能再改写成私有资源路径。
+        if (/^\/api\/public\/resources\/[A-Za-z0-9_-]{1,80}\/file(?:[?#]|$)/.test(raw)) return resolveResourceAccessURL(raw);
+        return resolveResourceAccessURL(normalizeInspirationReferenceUrl(raw));
+    }
+    const resourceId = inspirationReferenceResourceId(reference);
+    return resourceId ? resourceFileUrl(resourceId) : "";
 }

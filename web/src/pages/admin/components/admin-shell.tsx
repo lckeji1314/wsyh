@@ -21,6 +21,7 @@ import {
     Infinity as InfinityIcon,
     KeyRound,
     Layers3,
+    LayoutTemplate,
     LibraryBig,
     LogIn,
     MailSearch,
@@ -125,6 +126,7 @@ const adminNavigation: AdminNavigationGroup[] = [
         label: "创作与扩展",
         items: [
             { path: "/admin/workbench-tools", keywords: "工作台 工具 首页", label: "工作台工具", shortLabel: "工具", icon: <Shapes className="size-4" /> },
+            { path: "/admin/creation-templates", keywords: "创作 模板 首页 封面 画布 电商", label: "创作模板", shortLabel: "模板", icon: <LayoutTemplate className="size-4" /> },
             { path: "/admin/prompt-templates", keywords: "提示词 模板 分镜 prompt", label: "提示词模板", shortLabel: "模板", icon: <MessageSquareText className="size-4" /> },
             { path: "/admin/pose-library", keywords: "姿势 动作 pose", label: "姿势库", shortLabel: "姿势", icon: <PersonStanding className="size-4" /> },
             { path: "/admin/settings/drawing-engine", keywords: "绘图 画板 引擎", label: "绘图工具", shortLabel: "绘图", icon: <Paintbrush className="size-4" /> },

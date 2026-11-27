@@ -376,24 +376,6 @@
         0 12px 32px -18px rgba(62, 46, 24, 0.28);
 }
 
-/* Agent 页签的小灯：上游是靛蓝，换成朱砂 */
-:root[data-skin="longying-ink"] .creation-mode-spark {
-    background: var(--ink-seal);
-    box-shadow: 0 0 6px var(--ink-seal-soft);
-    animation-name: ink-seal-pulse;
-}
-@keyframes ink-seal-pulse {
-    0%,
-    100% {
-        transform: scale(0.85);
-        opacity: 0.5;
-    }
-    50% {
-        transform: scale(1.2);
-        opacity: 1;
-    }
-}
-
 /* 阿影的流光球：上游写死紫色（WebGL），这里用滤镜收成一颗墨珠 */
 :root[data-skin="longying-ink"] .fluid-orb {
     filter: grayscale(1) sepia(0.28) brightness(0.62) contrast(1.15);

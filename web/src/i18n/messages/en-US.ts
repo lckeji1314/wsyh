@@ -52,6 +52,7 @@ export const enUS: Messages = {
             canvas: "Canvas",
             toolboxImage: "Image generation",
             toolboxVideo: "Film & TV",
+            templates: "Creation templates",
             skills: "Skills",
             plugins: "Plugins",
             assets: "Assets",
@@ -64,6 +65,7 @@ export const enUS: Messages = {
             canvas: "Canvas",
             assets: "Assets",
             skills: "Skills",
+            templates: "Templates",
             plugins: "Plugins",
             tasks: "History",
         },
@@ -78,6 +80,7 @@ export const enUS: Messages = {
             settings: "Settings",
             toolboxImage: "Image generation",
             toolboxVideo: "Film & TV",
+            templates: "Creation templates",
         },
     },
     shell: {

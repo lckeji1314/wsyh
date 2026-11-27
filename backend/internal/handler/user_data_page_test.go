@@ -55,7 +55,7 @@ func TestUserInspirationWriteRoutesRequireLoginAndDisableCaching(t *testing.T) {
 	}
 }
 
-func TestUserInspirationHTTPPrivatePublicLifecycle(t *testing.T) {
+func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 	t.Setenv("REDIS_URL", "")
 	router, db, ownerCookie := profileHandlerFixture(t, "sqlite")
 	RegisterUserInspirationRoutes(router.Group("/api"), runtimeService)
@@ -104,30 +104,26 @@ func TestUserInspirationHTTPPrivatePublicLifecycle(t *testing.T) {
 			}
 		}
 	}
-	privateDraft := `{"title":"HTTP 私有灵感","description":"私有正文不得泄露","mode":"image","image":"https://example.com/cover.png","prompt":"仅作者可见","ownerId":"inspiration-user"}`
-	created := request("POST", "/api/inspirations", privateDraft, ownerCookie, 200)
+	draft := `{"title":"HTTP 公开灵感","description":"公开正文","mode":"image","image":"https://example.com/cover.png","workUrl":"https://example.com/work.png","prompt":"所有人可见"}`
+	created := request("POST", "/api/inspirations", draft, ownerCookie, 200)
 	var entry model.UserInspiration
-	if err := json.Unmarshal(created, &entry); err != nil || entry.OwnerID != "profile-user" || entry.Visibility != "private" || !strings.HasPrefix(entry.ID, "user:") {
+	if err := json.Unmarshal(created, &entry); err != nil || entry.OwnerID != "profile-user" || !strings.HasPrefix(entry.ID, "user:") || entry.Image != "https://example.com/cover.png" || entry.WorkURL != "https://example.com/work.png" {
 		t.Fatalf("create contract=%s, error=%v", created, err)
 	}
 	route := "/api/inspirations/" + entry.ID
 	list(ownerCookie, entry.ID)
-	list("")
-	request("GET", route, "", "", 404)
-	for _, cookie := range []string{readerCookie, adminCookie} {
-		list(cookie)
-		request("GET", route, "", cookie, 404)
-		request("PUT", route, privateDraft, cookie, 404)
-		request("DELETE", route, "", cookie, 404)
-	}
-	publicDraft := strings.TrimSuffix(privateDraft, "}") + `,"visibility":"public"}`
-	request("PUT", route, publicDraft, ownerCookie, 200)
+	list(readerCookie, entry.ID)
+	list(adminCookie, entry.ID)
 	list("", entry.ID)
 	request("GET", route, "", "", 200)
-	request("POST", "/api/inspirations", publicDraft, "", 401)
-	request("PUT", route, privateDraft, "", 401)
+	request("POST", "/api/inspirations", draft, "", 401)
+	request("PUT", route, draft, "", 401)
 	request("DELETE", route, "", "", 401)
 	request("GET", route, "", "invalid-session", 401)
+	for _, cookie := range []string{readerCookie, adminCookie} {
+		request("PUT", route, draft, cookie, 403)
+		request("DELETE", route, "", cookie, 403)
+	}
 	for _, expectedUser := range []string{"guest", "another-account"} {
 		response := httptest.NewRecorder()
 		req := httptest.NewRequest("GET", route, nil)
@@ -141,6 +137,13 @@ func TestUserInspirationHTTPPrivatePublicLifecycle(t *testing.T) {
 			t.Fatalf("guest read with expected user %q: status=%d body=%s", expectedUser, response.Code, response.Body.String())
 		}
 	}
+	updatedDraft := `{"title":"HTTP 公开灵感 2","description":"公开正文","mode":"image","image":"https://example.com/cover.png","workUrl":"https://example.com/work.png","prompt":"所有人可见"}`
+	request("PUT", route, updatedDraft, ownerCookie, 200)
+	list("", entry.ID)
+	var readerEntry model.UserInspiration
+	if err := json.Unmarshal(request("GET", route, "", readerCookie, 200), &readerEntry); err != nil || readerEntry.Title != "HTTP 公开灵感 2" || readerEntry.Prompt != "所有人可见" {
+		t.Fatalf("public detail after update=%#v, error=%v", readerEntry, err)
+	}
 	request("PATCH", "/api/admin/settings/inspiration-feed", `{"hallEnabled":false,"enabled":false}`, adminCookie, 200)
 	var feed struct {
 		HallEnabled bool              `json:"hallEnabled"`
@@ -149,23 +152,6 @@ func TestUserInspirationHTTPPrivatePublicLifecycle(t *testing.T) {
 	if err := json.Unmarshal(request("GET", "/api/public/inspirations/feed", "", "", 200), &feed); err != nil || feed.HallEnabled || len(feed.Entries) != 0 {
 		t.Fatalf("disabled external feed=%#v, error=%v", feed, err)
 	}
-	for _, cookie := range []string{readerCookie, adminCookie} {
-		list(cookie, entry.ID)
-		data := request("GET", route, "", cookie, 200)
-		if err := json.Unmarshal(data, &entry); err != nil || entry.Visibility != "public" || entry.Prompt != "仅作者可见" {
-			t.Fatalf("public detail=%s, error=%v", data, err)
-		}
-		request("PUT", route, privateDraft, cookie, 403)
-		request("DELETE", route, "", cookie, 403)
-	}
-	request("PUT", route, privateDraft, ownerCookie, 200)
-	list("")
-	request("GET", route, "", "", 404)
-	for _, cookie := range []string{readerCookie, adminCookie} {
-		list(cookie)
-		request("GET", route, "", cookie, 404)
-	}
-	list(ownerCookie, entry.ID)
 	var deleted struct {
 		OK bool `json:"ok"`
 	}
@@ -173,6 +159,7 @@ func TestUserInspirationHTTPPrivatePublicLifecycle(t *testing.T) {
 		t.Fatalf("delete contract=%#v, error=%v", deleted, err)
 	}
 	list(ownerCookie)
+	list("")
 	request("GET", route, "", ownerCookie, 404)
 	request("GET", route, "", "", 404)
 }

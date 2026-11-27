@@ -42,6 +42,17 @@ var customSchemaMigrations = []migration{
 	{version: 122, name: "user_inspiration_references", checksum: "sha256:user-inspiration-references-v122", apply: func(tx *gorm.DB) error {
 		return tx.AutoMigrate(&model.UserInspiration{})
 	}},
+	{version: 123, name: "user_inspiration_public_work_canvas", checksum: "sha256:user-inspiration-public-work-canvas-v123", apply: migrateUserInspirationPublicWork},
+	{version: 124, name: "retire_inspiration_feed_tags", checksum: "sha256:retire-inspiration-feed-tags-v124", apply: migrateRetireInspirationFeedTags},
+	{version: 125, name: "creation_templates", checksum: "sha256:creation-templates-v125", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.CreationTemplate{})
+	}},
+	{version: 126, name: "creation_template_review", checksum: "sha256:creation-template-review-v126", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.CreationTemplate{})
+	}},
+	{version: 127, name: "creation_template_description", checksum: "sha256:creation-template-description-v127", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.CreationTemplate{})
+	}},
 }
 
 // Retired migrations remain verifiable for existing databases; new databases do not execute or record them.
@@ -88,6 +99,64 @@ type userEcommerceSkillV102 struct {
 }
 
 func (userEcommerceSkillV102) TableName() string { return "user_ecommerce_skills" }
+
+// userInspirationV123 保留已退场列的读取映射，供迁移安全删除旧库字段。
+type userInspirationV123 struct {
+	Visibility string `gorm:"column:visibility"`
+	PromptZh   string `gorm:"column:prompt_zh"`
+	Tags       string `gorm:"column:tags"`
+	Ratio      string `gorm:"column:ratio"`
+}
+
+func (userInspirationV123) TableName() string { return "user_inspirations" }
+
+type inspirationFeedEntryV124 struct {
+	Tags string `gorm:"column:tags"`
+}
+
+func (inspirationFeedEntryV124) TableName() string { return "inspiration_feed_entries" }
+
+func migrateUserInspirationPublicWork(tx *gorm.DB) error {
+	if !tx.Migrator().HasTable(&model.UserInspiration{}) {
+		return nil
+	}
+	for _, field := range []string{"WorkURL", "CoverResourceID", "WorkResourceID", "CanvasID"} {
+		if !tx.Migrator().HasColumn(&model.UserInspiration{}, field) {
+			if err := tx.Migrator().AddColumn(&model.UserInspiration{}, field); err != nil {
+				return err
+			}
+		}
+	}
+	if err := tx.Exec("UPDATE user_inspirations SET work_url = image WHERE mode = ? AND (work_url IS NULL OR work_url = '')", "image").Error; err != nil {
+		return err
+	}
+	if err := tx.Exec("DROP INDEX IF EXISTS idx_user_inspirations_visibility").Error; err != nil {
+		return err
+	}
+	for _, retired := range []struct {
+		field, column string
+	}{
+		{"Visibility", "visibility"},
+		{"PromptZh", "prompt_zh"},
+		{"Tags", "tags"},
+		{"Ratio", "ratio"},
+	} {
+		if !tx.Migrator().HasColumn(&userInspirationV123{}, retired.field) {
+			continue
+		}
+		if err := tx.Exec("ALTER TABLE user_inspirations DROP COLUMN " + retired.column).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func migrateRetireInspirationFeedTags(tx *gorm.DB) error {
+	if !tx.Migrator().HasTable(&model.InspirationFeedEntry{}) || !tx.Migrator().HasColumn(&inspirationFeedEntryV124{}, "Tags") {
+		return nil
+	}
+	return tx.Exec("ALTER TABLE inspiration_feed_entries DROP COLUMN tags").Error
+}
 
 type ecommerceVideoRunV103 struct {
 	ID             string `gorm:"primaryKey;size:36"`

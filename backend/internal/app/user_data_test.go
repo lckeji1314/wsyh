@@ -3,6 +3,8 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,19 +18,16 @@ import (
 	"yingce/backend/internal/repository"
 )
 
-func TestUserInspirationsVisibilityOwnershipAndImport(t *testing.T) {
+func TestUserInspirationsOwnershipAndImport(t *testing.T) {
 	db := newInspirationReferenceTestDB(t)
-	if err := db.AutoMigrate(&model.UserInspiration{}, &model.SystemSetting{}); err != nil {
+	if err := db.AutoMigrate(&model.UserInspiration{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.SystemSetting{Key: "inspiration_feed", ValueJSON: `{"hallEnabled":false,"enabled":false}`}).Error; err != nil {
-		t.Fatal(err)
-	}
-	svc := &Service{repo: repository.New(db)}
-	input := UserInspirationInput{Title: "灵感", Mode: "image", Image: "https://example.com/cover.png", Prompt: "正文", ClientID: "custom:imported"}
+	svc := newInspirationTestService(t, db)
+	input := UserInspirationInput{Title: "灵感", Mode: "image", Image: "https://example.com/cover.png", WorkURL: "https://example.com/work.png", Prompt: "正文", ClientID: "custom:imported"}
 	entry, err := svc.CreateUserInspiration("owner", input)
-	if err != nil || entry.Visibility != "private" || entry.OwnerID != "owner" {
-		t.Fatalf("default private create: entry=%#v err=%v", entry, err)
+	if err != nil || entry.OwnerID != "owner" || !strings.HasPrefix(entry.ID, "user:") {
+		t.Fatalf("create: entry=%#v err=%v", entry, err)
 	}
 	wantStatus := func(err error, status int) {
 		t.Helper()
@@ -37,76 +36,53 @@ func TestUserInspirationsVisibilityOwnershipAndImport(t *testing.T) {
 			t.Fatalf("status = %v, want %d", err, status)
 		}
 	}
-	if err := db.Create(&model.UserInspiration{ID: "orphan-private", OwnerID: "", Visibility: "private", Mode: "image", Title: "孤立私有内容", Image: "https://example.com/private.png", Prompt: "不得公开"}).Error; err != nil {
-		t.Fatal(err)
-	}
-	guestEntries, err := svc.UserInspirations("")
-	if err != nil || len(guestEntries) != 0 {
-		t.Fatalf("guest received private entries: %#v %v", guestEntries, err)
-	}
-	_, err = svc.UserInspiration("", entry.ID)
-	wantStatus(err, 404)
-	_, err = svc.UserInspiration("", "orphan-private")
-	wantStatus(err, 404)
 	_, err = svc.CreateUserInspiration("", input)
 	wantStatus(err, 401)
-	_, err = svc.UserInspiration("other", entry.ID)
-	wantStatus(err, 404)
-	_, err = svc.UpdateUserInspiration("other", entry.ID, input)
-	wantStatus(err, 404)
-	wantStatus(svc.DeleteUserInspiration("other", entry.ID), 404)
-	input.Title, input.Visibility = "不应覆盖", "public"
-	retried, err := svc.CreateUserInspiration("owner", input)
-	if err != nil || retried.ID != entry.ID || retried.Visibility != "private" || retried.Title != "灵感" {
-		t.Fatalf("retry changed private import: entry=%#v err=%v", retried, err)
-	}
 	other, err := svc.CreateUserInspiration("other", input)
-	if err != nil || other.ID == entry.ID {
+	if err != nil || other.ID == entry.ID || other.OwnerID != "other" {
 		t.Fatalf("import identities crossed owners: entry=%#v err=%v", other, err)
 	}
-	visible, err := svc.UserInspirations("owner")
-	if err != nil || len(visible) != 2 {
-		t.Fatalf("hall disabled should retain own and public entries: %#v %v", visible, err)
+	for _, reader := range []string{"", "reader", "owner"} {
+		visible, err := svc.UserInspirations(reader)
+		if err != nil || len(visible) != 2 {
+			t.Fatalf("public list for %q: %#v %v", reader, visible, err)
+		}
+		for _, id := range []string{entry.ID, other.ID} {
+			if got, err := svc.UserInspiration(reader, id); err != nil || got.ID != id {
+				t.Fatalf("public detail for %q/%s: %#v %v", reader, id, got, err)
+			}
+		}
 	}
-	visible, err = svc.UserInspirations("reader")
-	if err != nil || len(visible) != 1 || visible[0].ID != other.ID {
-		t.Fatalf("private entry leaked into list: %#v %v", visible, err)
-	}
-	guestEntries, err = svc.UserInspirations("")
-	if err != nil || len(guestEntries) != 1 || guestEntries[0].ID != other.ID {
-		t.Fatalf("guest list must include only public entries: %#v %v", guestEntries, err)
-	}
-	guestEntry, err := svc.UserInspiration("", other.ID)
-	if err != nil || guestEntry.ID != other.ID {
-		t.Fatalf("guest could not read public entry: %#v %v", guestEntry, err)
-	}
-	_, err = svc.UpdateUserInspiration("", other.ID, input)
+	_, err = svc.UpdateUserInspiration("", entry.ID, input)
 	wantStatus(err, 401)
-	wantStatus(svc.DeleteUserInspiration("", other.ID), 401)
-	_, err = svc.UpdateUserInspiration("reader", other.ID, input)
+	wantStatus(svc.DeleteUserInspiration("", entry.ID), 401)
+	_, err = svc.UpdateUserInspiration("reader", entry.ID, input)
 	wantStatus(err, 403)
-	wantStatus(svc.DeleteUserInspiration("reader", other.ID), 403)
-	input.Visibility, input.Description, input.Category, input.Tags = "private", "", "", nil
-	if _, err := svc.UpdateUserInspiration("other", other.ID, input); err != nil {
+	wantStatus(svc.DeleteUserInspiration("reader", entry.ID), 403)
+	_, err = svc.UpdateUserInspiration("other", entry.ID, input)
+	wantStatus(err, 403)
+	retried, err := svc.CreateUserInspiration("owner", UserInspirationInput{Title: "不应覆盖", Mode: "image", Image: input.Image, WorkURL: input.WorkURL, Prompt: input.Prompt, ClientID: "custom:imported"})
+	if err != nil || retried.ID != entry.ID || retried.Title != "灵感" {
+		t.Fatalf("retry changed imported entry: entry=%#v err=%v", retried, err)
+	}
+	updated := input
+	updated.Title = "更新灵感"
+	updated.ClientID = ""
+	if _, err := svc.UpdateUserInspiration("owner", entry.ID, updated); err != nil {
 		t.Fatal(err)
 	}
-	visible, err = svc.UserInspirations("reader")
-	if err != nil || len(visible) != 0 {
-		t.Fatalf("private transition left public entry visible: %#v %v", visible, err)
+	if got, err := svc.UserInspiration("", entry.ID); err != nil || got.Title != "更新灵感" {
+		t.Fatalf("guest did not see update: %#v %v", got, err)
 	}
-	_, err = svc.UserInspiration("reader", other.ID)
-	wantStatus(err, 404)
-	guestEntries, err = svc.UserInspirations("")
-	if err != nil || len(guestEntries) != 0 {
-		t.Fatalf("private transition left public entry visible to guests: %#v %v", guestEntries, err)
-	}
-	_, err = svc.UserInspiration("", other.ID)
-	wantStatus(err, 404)
 	if err := svc.DeleteUserInspiration("owner", entry.ID); err != nil {
 		t.Fatal(err)
 	}
-	_, err = svc.UserInspiration("owner", entry.ID)
-	wantStatus(err, 404)
+	if _, err := svc.UserInspiration("", entry.ID); err == nil {
+		t.Fatal("deleted entry still readable")
+	}
+	if _, err := svc.UserInspiration("", other.ID); err != nil {
+		t.Fatalf("other public entry lost: %v", err)
+	}
 	input.ClientID = ""
 	first, err := svc.CreateUserInspiration("owner", input)
 	if err != nil {
@@ -118,12 +94,13 @@ func TestUserInspirationsVisibilityOwnershipAndImport(t *testing.T) {
 	}
 }
 
-func TestUserInspirationsRejectPrivateOrEphemeralCovers(t *testing.T) {
+func TestUserInspirationsRejectUnsafeCovers(t *testing.T) {
 	db := newInspirationReferenceTestDB(t)
 	if err := db.AutoMigrate(&model.UserInspiration{}); err != nil {
 		t.Fatal(err)
 	}
-	svc := &Service{repo: repository.New(db)}
+	svc := newInspirationTestService(t, db)
+	work := "https://example.com/work.png"
 	for _, image := range []string{
 		"data:image/png;base64,aaaa", "blob:https://example.com/id", "/api/resources/private/file",
 		"https://example.com/api/resources/private/file", "https://user:pass@example.com/a.png",
@@ -131,14 +108,14 @@ func TestUserInspirationsRejectPrivateOrEphemeralCovers(t *testing.T) {
 		"https://example.com/a.png?sig=secret", "/inspirations/../api/resources/private/file",
 		"//example.com/a.png", "http://localhost/a.png", "http://127.0.0.1/a.png", "http://192.168.1.2/a.png",
 	} {
-		_, err := svc.CreateUserInspiration("owner", UserInspirationInput{Title: "灵感", Mode: "image", Image: image, Prompt: "正文"})
+		_, err := svc.CreateUserInspiration("owner", UserInspirationInput{Title: "灵感", Mode: "image", Image: image, WorkURL: work})
 		var appErr *kernel.AppError
 		if !errors.As(err, &appErr) || appErr.Status != 400 {
 			t.Fatalf("unsafe cover accepted: %q, error=%v", image, err)
 		}
 	}
 	for _, image := range []string{"https://example.com/a.png?width=400", "/inspirations/cover.webp"} {
-		if _, err := svc.CreateUserInspiration("owner", UserInspirationInput{Title: "灵感", Mode: "image", Image: image, Prompt: "正文"}); err != nil {
+		if _, err := svc.CreateUserInspiration("owner", UserInspirationInput{Title: "灵感", Mode: "image", Image: image, WorkURL: work}); err != nil {
 			t.Fatalf("public cover rejected: %q, error=%v", image, err)
 		}
 	}
@@ -149,15 +126,15 @@ func TestUserInspirationReferenceLinksPersistAndValidate(t *testing.T) {
 	if err := db.AutoMigrate(&model.UserInspiration{}, &model.Resource{}); err != nil {
 		t.Fatal(err)
 	}
-	svc := &Service{repo: repository.New(db)}
+	svc := newInspirationTestService(t, db)
 	resource := model.Resource{ID: "inspiration-image", UserID: "owner", Kind: "image", Status: model.ResourceStatusReady}
 	if err := db.Create(&resource).Error; err != nil {
 		t.Fatal(err)
 	}
-	input := UserInspirationInput{Title: "多参考素材", Mode: "video", Image: "https://example.com/cover.png", Prompt: "正文", References: []model.InspirationReference{
+	input := UserInspirationInput{Title: "多参考素材", Mode: "video", Image: "https://example.com/cover.png", WorkURL: "https://example.com/work.mp4", Prompt: "正文", References: []model.InspirationReference{
 		{Kind: "image", URL: "https://example.com/one.png"},
 		{Kind: "video", URL: "https://example.com/clip.mp4"},
-		{Kind: "image", URL: "/api/resources/inspiration-image/file"},
+		{Kind: "image", ResourceID: "inspiration-image"},
 		{Kind: "audio", URL: "https://example.com/music.mp3"},
 	}}
 	entry, err := svc.CreateUserInspiration("owner", input)
@@ -165,29 +142,28 @@ func TestUserInspirationReferenceLinksPersistAndValidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	stored, err := svc.UserInspiration("owner", entry.ID)
-	if err != nil || len(stored.References) != 4 || stored.References[2].URL != input.References[2].URL {
+	if err != nil || len(stored.References) != 4 || stored.References[2].ResourceID != "inspiration-image" || !strings.Contains(stored.References[2].URL, "/api/public/resources/") {
 		t.Fatalf("references lost: %#v %v", stored, err)
 	}
-	if _, err := svc.UserInspiration("reader", entry.ID); err == nil {
-		t.Fatal("private reference leaked")
+	if _, err := svc.UserInspiration("reader", entry.ID); err != nil {
+		t.Fatal("public reference entry is not readable")
 	}
-	for _, invalid := range []struct{ kind, url, visibility string }{
-		{"video", resourceFileURL(resource.ID), "private"},
-		{"image", "/api/resources/not-owned/file", "private"},
-		{"image", resourceFileURL(resource.ID), "public"},
-		{"file", "https://example.com/a.pdf", "private"},
-		{"image", "javascript:alert(1)", "private"},
-		{"image", "https://example.com/a?signature=temporary", "private"},
+	for _, invalid := range []struct{ kind, url, resourceID string }{
+		{"video", resourceFileURL(resource.ID), ""},
+		{"image", "/api/resources/not-owned/file", ""},
+		{"image", resourceFileURL(resource.ID), ""},
+		{"file", "https://example.com/a.pdf", ""},
+		{"image", "javascript:alert(1)", ""},
+		{"image", "https://example.com/a?signature=temporary", ""},
+		{"image", "", "not-owned"},
 	} {
 		bad := input
-		bad.Visibility = invalid.visibility
-		bad.References = []model.InspirationReference{{Kind: invalid.kind, URL: invalid.url}}
+		bad.References = []model.InspirationReference{{Kind: invalid.kind, URL: invalid.url, ResourceID: invalid.resourceID}}
 		if _, err := svc.UpdateUserInspiration("owner", entry.ID, bad); err == nil {
 			t.Fatalf("invalid reference accepted: %s", invalid.kind)
 		}
 	}
 	input.References = input.References[:2]
-	input.Visibility = "public"
 	if _, err := svc.UpdateUserInspiration("owner", entry.ID, input); err != nil {
 		t.Fatal(err)
 	}
@@ -203,6 +179,15 @@ func TestUserInspirationReferenceLinksPersistAndValidate(t *testing.T) {
 	if err != nil || len(stored.References) != 0 {
 		t.Fatalf("references not cleared: %#v %v", stored, err)
 	}
+}
+
+func newInspirationTestService(t *testing.T, db *gorm.DB) *Service {
+	t.Helper()
+	dataDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dataDir, ".settings-key"), make([]byte, 32), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return &Service{repo: repository.New(db), dataDir: dataDir}
 }
 
 func newInspirationReferenceTestDB(t *testing.T) *gorm.DB {

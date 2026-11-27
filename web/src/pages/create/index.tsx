@@ -1,12 +1,11 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { workspacePath, workspaceTeamId } from "@/lib/workspace-routes";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";import { workspacePath, workspaceTeamId } from "@/lib/workspace-routes";
 import { captureSkillLibraryAccess, hasSkillLibraryAccess, isSkillLibraryAccessCurrent, useSkillLibraryAccess } from "@/lib/skill-access";
 import { createPortal } from "react-dom";
 import { App, Button, Spin } from "antd";
 import { Tooltip } from "@/components/ui/base/tooltip";
-import { Film, History, Image as ImageIcon, Maximize2, MessageSquareText, Orbit, PenLine, Scan } from "lucide-react";
+import { History, Maximize2, PenLine } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { Trans, useTranslation } from "react-i18next";
 
 import type { AssetLibraryPickerItem } from "@/components/assets/asset-library-picker-modal";
@@ -41,7 +40,6 @@ import { useAssetStore, type Asset } from "@/stores/use-asset-store";
 import { loadAssetsForUse, saveRemoteUserDataNow } from "@/services/user-data-sync";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { useThemePack } from "@/themes/use-theme-pack";
-import { cn } from "@/lib/utils";
 import { useUserStore } from "@/stores/use-user-store";
 import type { PromptOptimizerProvider } from "@/lib/plugins/plugin-types";
 import { promptOptimizerPlugin, PROMPT_OPTIMIZER_PLUGIN_ID } from "@/lib/plugins/builtin/prompt-optimizer";
@@ -91,13 +89,16 @@ import {
     type PersistedCreationTask,
 } from "./creation-conversations";
 import { CreationComposer, CreationEmptySuggest, CreationMessageView, CreationModeCard, CreationWorkspaceToolbar, creationAssetCategoryLabels } from "./creation-workspace";
+import { CreationTemplateRail } from "@/components/creation-templates/creation-template-rail";
+import { SaveCreationTemplateModal } from "@/components/creation-templates/save-creation-template-modal";
+import { getCreationTemplate } from "@/services/api/creation-templates";
 import { CreationHistorySidebar } from "./creation-workspace-history";
 import { creationInspirationAttachments } from "./creation-inspirations";
 import { appendCreationReference, creationAttachmentFromResult, type CreationReferenceDrop } from "./creation-reference-drop";
 import { declaredInspirationSources } from "@/lib/inspirations/catalog";
 import { fillablePrompt } from "@/lib/inspirations/resolve";
+import type { CreationInspiration } from "@/lib/inspirations/catalog";
 import { CreationRecentCanvases } from "./creation-recent-canvases";
-import { CreationAgentEntry } from "./creation-agent-entry";
 import { CreationHistoryConflicts } from "./creation-history-conflicts";
 import { createCreationSubmitGate } from "./creation-submit-gate";
 import { useCreationConversationRoute } from "./use-creation-conversation-route";
@@ -106,6 +107,9 @@ import { trackSiteTrafficAction } from "@/services/site-traffic";
 
 const AssetLibraryPickerModal = lazy(() => import("@/components/assets/asset-library-picker-modal").then((module) => ({ default: module.AssetLibraryPickerModal })));
 const InspirationHall = lazy(() => import("@/pages/inspirations"));
+const MemoizedInspirationHall = memo(function InspirationHallSection({ onUse }: { onUse: (item: CreationInspiration) => void }) {
+    return <InspirationHall onUse={onUse} />;
+});
 const loadCreationRuntime = () => import("./creation-runtime");
 type CreationRuntime = Awaited<ReturnType<typeof loadCreationRuntime>>;
 
@@ -149,9 +153,9 @@ function writeComposerPref(key: string, value: boolean) {
 export default function CreatePage() {
     const sidebarExtension = useWorkspaceSidebarExtension();
     const { t } = useTranslation();
-    const [agentMode, setAgentMode] = useState(false);
     const { message: toast, modal } = App.useApp();
     const navigate = useNavigate();
+    const [searchParams, setSearchParams] = useSearchParams();
     const [openingCanvas, setOpeningCanvas] = useState(false);
     const openingCanvasRef = useRef(false);
     const brandName = useAppearanceStore((state) => state.appearance.brandName);
@@ -196,6 +200,8 @@ export default function CreatePage() {
     const [conversationScope, setConversationScope] = useState<string | null>(() => (initialConversationSnapshot ? activeConversationScope : null));
     const [mode, setMode] = useState<CreationMode>(() => (workspaceTeamId ? "text" : initialComposerPreferences.mode || defaultCreationMode));
     const [prompt, setPrompt] = useState("");
+    const templateDefaultsRef = useRef<{ ratio?: string; seconds?: string } | null>(null);
+    const appliedTemplateRef = useRef("");
     const [attachments, setAttachments] = useState<CreationAttachment[]>([]);
     const promptRef = useRef(prompt);
     const attachmentsRef = useRef(attachments);
@@ -223,12 +229,32 @@ export default function CreatePage() {
     const referenceDropLock = useRef(false);
     const { openAuth } = useAuthEntry();
     const [libraryOpen, setLibraryOpen] = useState(false);
+    const [templateSaveOpen, setTemplateSaveOpen] = useState(false);
     const requireCreationLogin = useCallback(() => {
         if (useUserStore.getState().user) return true;
         setLibraryOpen(false);
         openAuth({ preferDialog: true });
         return false;
     }, [openAuth]);
+    const openTemplateSave = useCallback(() => {
+        if (!promptRef.current.trim()) {
+            toast.info("先写一段提示词，再保存为模板");
+            return;
+        }
+        if (!requireCreationLogin()) return;
+        setTemplateSaveOpen(true);
+    }, [requireCreationLogin, toast]);
+    const startPromptRef = useRef<((nextMode: CreationMode, nextPrompt: string, nextAttachments?: CreationAttachment[]) => void) | null>(null);
+    const handleUseInspiration = useCallback(
+        (item: CreationInspiration) => {
+            try {
+                startPromptRef.current?.(item.mode, fillablePrompt(item), creationInspirationAttachments(item));
+            } catch (error) {
+                toast.error(error instanceof Error ? error.message : "参考素材链接无效，请编辑后重试");
+            }
+        },
+        [toast],
+    );
     const openReferenceLibrary = () => {
         if (!requireCreationLogin()) return;
         setLibraryOpen(true);
@@ -375,6 +401,36 @@ export default function CreatePage() {
         setComposerPreferencesInitialized(true);
     }, [composerPreferencesHydrated, composerPreferencesInitialized]);
 
+    // 首页模板通过 ?template= 进入时只应用一次，避免用户改写提示词或刷新后被再次覆盖。
+    useEffect(() => {
+        if (!composerPreferencesHydrated) return;
+        const templateId = searchParams.get("template");
+        if (!templateId || appliedTemplateRef.current === templateId) return;
+        appliedTemplateRef.current = templateId;
+        let cancelled = false;
+        void getCreationTemplate(templateId)
+            .then((template) => {
+                if (cancelled) return;
+                const config = template.config || {};
+                if (config.mode === "image" || config.mode === "video" || config.mode === "text") setMode(config.mode);
+                if (typeof config.prompt === "string") setPrompt(config.prompt);
+                templateDefaultsRef.current = { ratio: config.ratio, seconds: config.seconds };
+                if (config.ratio) setRatio(config.ratio);
+                if (config.seconds) setSeconds(config.seconds);
+                const next = new URLSearchParams(searchParams);
+                next.delete("template");
+                setSearchParams(next, { replace: true });
+            })
+            .catch((error) => {
+                if (cancelled) return;
+                appliedTemplateRef.current = "";
+                toast.error(error instanceof Error ? error.message : "模板加载失败");
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [composerPreferencesHydrated, searchParams, setSearchParams, toast]);
+
     useEffect(() => {
         if (!composerPreferencesHydrated || !composerPreferencesInitialized || mode !== "image") return;
         const saved = useCreationPreferencesStore.getState().preferences.image;
@@ -391,6 +447,11 @@ export default function CreatePage() {
             resolveModelRequestConfig(config, selectedModel).interfaceType,
         );
         setRatio(normalized.size);
+        const templateDefaults = templateDefaultsRef.current;
+        if (templateDefaults?.ratio) {
+            setRatio(templateDefaults.ratio);
+            templateDefaults.ratio = undefined;
+        }
         setQuality(normalized.quality);
         setImageResolution(normalized.imageResolution || imageProfile.resolution.default);
         setImageParameters(normalized.imageParameters || "{}");
@@ -405,6 +466,15 @@ export default function CreatePage() {
         const normalized = creationVideoSettings(config, selectedModel, saved);
         setSeconds(normalized.seconds);
         setRatio(normalized.ratio);
+        const templateDefaults = templateDefaultsRef.current;
+        if (templateDefaults?.ratio) {
+            setRatio(templateDefaults.ratio);
+            templateDefaults.ratio = undefined;
+        }
+        if (templateDefaults?.seconds) {
+            setSeconds(templateDefaults.seconds);
+            templateDefaults.seconds = undefined;
+        }
         setVideoQuality(normalized.videoQuality);
         setVideoPromptOptimization(normalized.videoPromptOptimization);
     }, [composerPreferencesHydrated, composerPreferencesInitialized, mode, selectedModel, videoProfile]);
@@ -1354,7 +1424,6 @@ export default function CreatePage() {
     const startNewConversation = () => {
         if (busy || openingCanvas || !conversationStorageReady) return activeId;
         const next = newConversation();
-        setAgentMode(false);
         followLatestMessageRef.current = true;
         setConversations((current) => [next, ...current]);
         setActiveId(next.id);
@@ -1410,7 +1479,6 @@ export default function CreatePage() {
 
     const selectConversation = (conversation: CreationConversation) => {
         if (busy || openingCanvas || !conversationStorageReady) return;
-        setAgentMode(false);
         followLatestMessageRef.current = true;
         setActiveId(conversation.id);
         setPrompt("");
@@ -1669,12 +1737,12 @@ export default function CreatePage() {
             setAttachments(nextAttachments);
             setDraftReferences([]);
         }
-        setAgentMode(false);
         selectMode(nextMode);
         setPrompt(nextPrompt);
         threadScrollRef.current?.scrollTo({ top: 0, behavior: reducedMotion ? "auto" : "smooth" });
         window.requestAnimationFrame(() => composerFocusRef.current?.focus({ preventScroll: true }));
     };
+    startPromptRef.current = startPrompt;
 
     const composerProps = {
         mode,
@@ -1696,6 +1764,7 @@ export default function CreatePage() {
         onReplaceAttachment: replaceReferenceFromTrack,
         onReplaceReferenceFiles: replaceReferenceFromFiles,
         onOpenLibrary: openReferenceLibrary,
+        onSaveTemplate: openTemplateSave,
         onModeChange: selectMode,
         model: selectedModel,
         modelRequirements,
@@ -1774,7 +1843,7 @@ export default function CreatePage() {
                 {isEmpty ? (
                     <>
                         <AnimatePresence>
-                            {launchpadCondensed && !agentMode ? (
+                            {launchpadCondensed ? (
                                 <motion.div
                                     className="creation-floating-prompt"
                                     key="floating-prompt"
@@ -1802,34 +1871,16 @@ export default function CreatePage() {
                             ) : null}
                         </AnimatePresence>
                         <main ref={threadScrollRef} onScroll={handleThreadScroll} className="creation-home-scroll creation-scrollbar">
-                            <section ref={launchpadRef} className="creation-launchpad" data-active-mode={agentMode ? "agent" : mode} aria-label={t("create.page.launchpadLabel")}>
+                            <section ref={launchpadRef} className="creation-launchpad" data-active-mode={mode} aria-label={t("create.page.launchpadLabel")}>
                                 <header className="creation-start-heading">
-                                    <div>
-                                        <h1>{themeHomeHeading || <Trans i18nKey="create.page.heading" values={{ brand: brandName }} components={{ accent: <span className="creation-heading-accent" /> }} />}</h1>
-                                        <p>{t("create.page.subheading")}</p>
-                                    </div>
-                                    <span className="creation-heading-mark" aria-hidden="true">
-                                        <Scan className="creation-heading-frame" />
-                                        {agentMode ? <Orbit /> : mode === "video" ? <Film /> : mode === "image" ? <ImageIcon /> : <MessageSquareText />}
-                                    </span>
+                                    <h1>{themeHomeHeading || <Trans i18nKey="create.page.heading" values={{ brand: brandName }} components={{ accent: <span className="creation-heading-accent" /> }} />}</h1>
+                                    <p>{t("create.page.subheading")}</p>
                                 </header>
-                                <div className={cn("creation-composer-stage is-home-mode", agentMode && "is-agent-mode")}>
-                                    <CreationModeCard
-                                        mode={mode}
-                                        agentActive={agentMode}
-                                        onAgentSelect={() => setAgentMode(true)}
-                                        onModeChange={(next) => {
-                                            setAgentMode(false);
-                                            selectMode(next);
-                                        }}
-                                    >
-                                        {agentMode ? (
-                                            <CreationAgentEntry />
-                                        ) : (
-                                            <div className="creation-empty-composer">
-                                                <CreationComposer {...composerProps} variant="empty" />
-                                            </div>
-                                        )}
+                                <div className="creation-composer-stage is-home-mode">
+                                    <CreationModeCard mode={mode} onModeChange={selectMode}>
+                                        <div className="creation-empty-composer">
+                                            <CreationComposer {...composerProps} variant="empty" />
+                                        </div>
                                     </CreationModeCard>
                                 </div>
                             </section>
@@ -1843,7 +1894,6 @@ export default function CreatePage() {
                                     disabled={busy || referenceReplacementBusy}
                                     onUseSkill={(skill) => {
                                         if (busy || referenceReplacementBusy || !skill.isAdded || !requireCreationLogin()) return;
-                                        setAgentMode(false);
                                         setPrompt((current) => {
                                             if (selectedCreationReferences(current, mentionReferences).some((reference) => reference.skill?.skillId === skill.skillId)) return current;
                                             return `${current}${current && !/\s$/.test(current) ? " " : ""}${canvasSkillMentionToken(skill.skillId)} `;
@@ -1861,6 +1911,7 @@ export default function CreatePage() {
                                     onRetry={loadAddedSkills}
                                 />
                             )}
+                            {!workspaceTeamId ? <CreationTemplateRail /> : null}
                             <Suspense
                                 fallback={
                                     <div className="creation-hall-loading" role="status">
@@ -1869,22 +1920,21 @@ export default function CreatePage() {
                                 }
                             >
                                 {!workspaceTeamId && (
-                                    <InspirationHall
-                                        onUse={(item) => {
-                                            try {
-                                                startPrompt(item.mode, fillablePrompt(item), creationInspirationAttachments(item));
-                                            } catch (error) {
-                                                toast.error(error instanceof Error ? error.message : "参考素材链接无效，请编辑后重试");
-                                            }
-                                        }}
-                                    />
+                                    <MemoizedInspirationHall onUse={handleUseInspiration} />
                                 )}
                             </Suspense>
                         </main>
                     </>
                 ) : (
                     <div className="creation-thread-workbench">
-                        <CreationWorkspaceToolbar onNewConversation={startNewConversationFromHistory} shots={videoShots} onJumpToShot={jumpToShot} onContinueCanvas={() => void continueOnCanvas()} openingCanvas={openingCanvas} />
+                        <CreationWorkspaceToolbar
+                            onNewConversation={startNewConversationFromHistory}
+                            shots={videoShots}
+                            onJumpToShot={jumpToShot}
+                            onContinueCanvas={() => void continueOnCanvas()}
+                            onSaveTemplate={prompt.trim() ? openTemplateSave : undefined}
+                            openingCanvas={openingCanvas}
+                        />
                         <main ref={threadScrollRef} onScroll={handleThreadScroll} className="creation-thread-scroll creation-scrollbar">
                             <section className="creation-thread-stage">
                                 <div className="creation-results">
@@ -1971,6 +2021,19 @@ export default function CreatePage() {
                     />
                 </Suspense>
             ) : null}
+            <SaveCreationTemplateModal
+                open={templateSaveOpen}
+                onClose={() => setTemplateSaveOpen(false)}
+                defaultTitle={prompt.trim().split("\n")[0]?.slice(0, 30)}
+                area={mode === "video" ? "video" : mode === "text" ? "text" : "image"}
+                launchTarget="create"
+                config={{
+                    mode,
+                    prompt: prompt.trim(),
+                    ...(mode === "video" ? { seconds } : {}),
+                    ...(mode !== "text" ? { ratio } : {}),
+                }}
+            />
         </>
     );
 }

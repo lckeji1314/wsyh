@@ -9,7 +9,6 @@ export type InspirationFeedEntry = {
     mode: "text" | "image" | "video";
     prompt: string;
     category?: string;
-    tags?: string[];
     sourceId: string;
     credit?: string;
     sourceUrl?: string;

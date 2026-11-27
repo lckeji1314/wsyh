@@ -53,6 +53,7 @@ export const koKR: Messages = {
             canvas: "자유 캔버스",
             toolboxImage: "이미지 생성",
             toolboxVideo: "영상 제작",
+            templates: "제작 템플릿",
             skills: "스킬",
             plugins: "플러그인",
             assets: "에셋",
@@ -65,6 +66,7 @@ export const koKR: Messages = {
             canvas: "캔버스",
             assets: "에셋",
             skills: "스킬",
+            templates: "템플릿",
             plugins: "플러그인",
             tasks: "기록",
         },
@@ -79,6 +81,7 @@ export const koKR: Messages = {
             settings: "설정",
             toolboxImage: "이미지 생성",
             toolboxVideo: "영상 제작",
+            templates: "제작 템플릿",
         },
     },
     shell: {

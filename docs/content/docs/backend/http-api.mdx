@@ -278,6 +278,29 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 图片的 `role=first_frame/last_frame` 表示帧约束；`reference` 或未指定角色表示普通参考，不能静默改成首帧。模式、素材数量和参数共同参与模型能力校验及价格档选择；不支持的组合在创建任务和计费前拒绝。执行输入的 `metadata.videoEditOperation` 与任务操作保持一致，并保留帧素材标识。浏览器自定义渠道的工作台任务使用同一模式规则，其他入口沿用各自的意图解析。
 
+## 创作模板
+
+`creation_templates` 保存首页和模板中心展示的官方创作模板，也保存用户从创作页、画布或电商 Agent 生成的个人模板。公开列表只返回已发布、公开且启用的记录；官方模板由管理端创建，个人模板由作者保存，公开投稿需管理员审核。
+
+| 接口 | 说明 |
+| --- | --- |
+| `GET /api/creation-templates` | 匿名可读。支持 `homepage=true`、`area`（image、video、text、canvas、ecommerce）、`q` 和 `limit`（最大 48），返回 `data={templates}`；模板含 `description`，封面资源由服务端转换为短期 display 地址，静态封面直接返回站内路径 |
+| `GET /api/creation-templates/:id` | 公开模板匿名可读；私有、待审核、被拒绝或已下线的模板仅作者和管理员可读，其余返回 404 |
+| `GET /api/my/creation-templates` | 登录后读取自己的全部模板，包含私有、审核中和未通过记录 |
+| `POST /api/my/creation-templates` | 保存个人模板；`visibility=public` 时进入待审核，`private` 立即可用；支持 `create`、`workbench`、`canvas` 和 `ecommerce` 四种打开方式 |
+| `PATCH /api/my/creation-templates/:id` | 作者更新自己的模板；公开模板再次保存后重新进入待审核 |
+| `DELETE /api/my/creation-templates/:id` | 作者删除自己的模板 |
+| `GET /api/admin/creation-templates` | 管理员读取全部模板 |
+| `POST /api/admin/creation-templates` | 创建官方公开模板；标题、封面、领域和打开方式必填 |
+| `PATCH /api/admin/creation-templates/:id` | 更新官方模板；类型和打开方式必须匹配；个人模板不能在此编辑 |
+| `POST /api/admin/creation-templates/:id/publish` | 发布官方模板 |
+| `POST /api/admin/creation-templates/:id/unpublish` | 下线官方模板 |
+| `POST /api/admin/creation-templates/:id/approve` | 通过用户公开模板审核 |
+| `POST /api/admin/creation-templates/:id/reject` | 拒绝或下架用户公开模板，可附带审核备注 |
+| `DELETE /api/admin/creation-templates/:id` | 删除模板 |
+
+打开方式为 `workbench` 时，模板保存 `workbenchToolId`，服务端校验工具存在、类型一致且已开放；官方和个人模板都可使用该打开方式，`config` 记录提示词、模型、预设、画幅、时长和图片/视频参数，打开工作台时通过 `?tool=…&template=…` 恢复这些默认值，不直接发起生成。为 `canvas` 时保存公开分享 Token，官方模板可填写现成 Token，个人模板提交 `canvasProjectId`，服务端校验项目归属并创建长期公开分享，使用时通过 `POST /api/public/canvas-shares/:token/copy` 复制清洗后的快照并进入新画布，不改动当前画布；为 `create` 或 `ecommerce` 时只保存页面预填默认值（提示词、模式、画幅、时长、平台、品类、张数或指令）。模板标题和描述分别限制 80 和 200 字，描述用于卡片展示。模板不携带作者私有资源，也不放宽工作台、画布或电商原有权限。个人模板最多保存 50 个，不进入首页；公开投稿只有审核通过后才会出现在公开列表和模板中心。个人画布模板引用公开分享，之后修改画布内容不会自动触发重新审核；停止分享后模板不可用。
+
 ## 工作台批量生成的批次标识
 
 一次生成多张图片或多条视频时，页面把请求拆成多个任务（视频每条一个任务，图片按模型单次张数拆分），逐个调用 `POST /api/workbench/tasks`，每个请求带上同一个批次：

@@ -42,9 +42,3 @@ test("已登录用户正常打开素材库", () => {
     callback("index.tsx", "openReferenceLibrary", { ...env.scope, requireCreationLogin: env.requireCreationLogin })();
     expect(env.events).toEqual([["library", true]]);
 });
-
-test("游客启动 Agent 先登录，不创建画布或进入错误状态", async () => {
-    const env = environment();
-    await callback("creation-agent-entry.tsx", "start", { ...env.scope, lock: { current: false } })();
-    expect(env.events).toEqual([["auth", { preferDialog: true }]]);
-});

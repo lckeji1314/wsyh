@@ -5,6 +5,7 @@ const PAGE_TITLE_KEYS: Record<string, string> = {
     tasks: "nav.pageTitles.tasks",
     assets: "nav.pageTitles.assets",
     skills: "nav.pageTitles.skills",
+    templates: "nav.pageTitles.templates",
     plugins: "nav.pageTitles.plugins",
     settings: "nav.pageTitles.settings",
     ecommerce: "nav.sidebar.ecommerce",

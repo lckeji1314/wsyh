@@ -3,7 +3,7 @@
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import type { CreationMode } from "./creation-assets";
 import { ArrowUp, ArrowUpRight, Bookmark, Check, ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getSkill, type Skill } from "@/services/api/skills";
 import { getActiveUserScope } from "@/lib/user-scope";
@@ -56,6 +56,7 @@ export function CreationEmptyBanner() {
 }
 
 const SKILL_RECOMMENDATION_COUNT = 6;
+const SKILL_CHIP_GAP = 8;
 const skillTones = ["blue", "orange", "pink", "green", "cyan"] as const;
 type SkillTone = (typeof skillTones)[number];
 const skillCategories: Record<string, { labelKey: string; tone: SkillTone }> = {
@@ -116,6 +117,76 @@ export function CreationEmptySuggest({ skills, status, signedIn, selectedSkillId
         setPreviewSkillId("");
         setRecommendation((current) => ({ catalogKey, ids: sampleSkillIds([...availableSkills.keys()], current.ids), revision: current.revision + 1 }));
     };
+    const [visibleSkillCount, setVisibleSkillCount] = useState<number | null>(null);
+    const [moreOpen, setMoreOpen] = useState(false);
+    const listRef = useRef<HTMLDivElement>(null);
+    const chipWidthsRef = useRef(new Map<string, number>());
+    const skillsRef = useRef<Skill[]>([]);
+    skillsRef.current = recommendedSkills;
+    const skillsKey = recommendedSkills.map((skill) => skill.skillId).join("|");
+    // 换一批推荐时先完整渲染一帧量宽度，再把放不下的收进“更多技能”。
+    useLayoutEffect(() => {
+        setVisibleSkillCount(recommendedSkills.length);
+        setMoreOpen(false);
+    }, [skillsKey, recommendedSkills.length]);
+    useLayoutEffect(() => {
+        const list = listRef.current;
+        if (!list) return;
+        for (const element of list.querySelectorAll<HTMLElement>("[data-skill-chip]")) {
+            const id = element.dataset.skillChip;
+            if (id) chipWidthsRef.current.set(id, element.offsetWidth);
+        }
+        const measure = () => {
+            const target = listRef.current;
+            const skills = skillsRef.current;
+            if (!target || !skills.length) return;
+            const available = target.clientWidth;
+            if (!available) return;
+            const widthOf = (skill: Skill) => chipWidthsRef.current.get(skill.skillId) ?? 120;
+            const fits = (count: number) => {
+                let width = 0;
+                for (let index = 0; index < count; index += 1) {
+                    width += (index ? SKILL_CHIP_GAP : 0) + widthOf(skills[index]);
+                }
+                return width <= available;
+            };
+            let next = skills.length;
+            while (next > 0 && !fits(next)) next -= 1;
+            setVisibleSkillCount((current) => (current === next ? current : next));
+        };
+        measure();
+        if (typeof ResizeObserver === "undefined") return;
+        const observer = new ResizeObserver(measure);
+        observer.observe(list);
+        return () => observer.disconnect();
+    }, [skillsKey, visibleSkillCount]);
+    const shownSkills = recommendedSkills.slice(0, visibleSkillCount ?? recommendedSkills.length);
+    const hiddenSkills = recommendedSkills.slice(shownSkills.length);
+    const chipProps = (skill: Skill) => {
+        const tag = skill.tag.trim();
+        const category = Object.hasOwn(skillCategories, tag) ? skillCategories[tag] : undefined;
+        const tone = category?.tone ?? skillTones[Array.from(tag || skill.skillId).reduce((hash, character) => (hash * 31 + character.charCodeAt(0)) >>> 0, 0) % skillTones.length];
+        return {
+            skill,
+            categoryLabel: category ? t(category.labelKey) : tag,
+            tone,
+            selected: selected.has(skill.skillId),
+            disabled,
+            open: previewSkillId === skill.skillId,
+            setOpen: (next: boolean) => setPreviewSkillId((current) => (next ? skill.skillId : current === skill.skillId ? "" : current)),
+        };
+    };
+    const renderSkillChip = (skill: Skill, closeMore = false) => (
+        <CreationSkillChip
+            key={`${getActiveUserScope()}:${skill.skillId}`}
+            {...chipProps(skill)}
+            onUse={(next) => {
+                onUseSkill(next);
+                if (closeMore) setMoreOpen(false);
+            }}
+            onOpen={onOpenSkill}
+        />
+    );
 
     return (
         <section className="creation-skill-recommendations" aria-labelledby="creation-skills-title" aria-busy={loading}>
@@ -136,26 +207,8 @@ export function CreationEmptySuggest({ skills, status, signedIn, selectedSkillId
             ) : !recommendedSkills.length ? (
                 <div className="creation-skill-state">{t("create.empty.skills.empty")}</div>
             ) : (
-                <div className="creation-skill-list">
-                    {recommendedSkills.map((skill) => {
-                        const tag = skill.tag.trim();
-                        const category = Object.hasOwn(skillCategories, tag) ? skillCategories[tag] : undefined;
-                        const tone = category?.tone ?? skillTones[Array.from(tag || skill.skillId).reduce((hash, character) => (hash * 31 + character.charCodeAt(0)) >>> 0, 0) % skillTones.length];
-                        return (
-                            <CreationSkillChip
-                                key={`${getActiveUserScope()}:${skill.skillId}`}
-                                skill={skill}
-                                categoryLabel={category ? t(category.labelKey) : tag}
-                                tone={tone}
-                                selected={selected.has(skill.skillId)}
-                                disabled={disabled}
-                                open={previewSkillId === skill.skillId}
-                                setOpen={(next) => setPreviewSkillId((current) => (next ? skill.skillId : current === skill.skillId ? "" : current))}
-                                onUse={onUseSkill}
-                                onOpen={onOpenSkill}
-                            />
-                        );
-                    })}
+                <div className="creation-skill-list" ref={listRef}>
+                    {shownSkills.map((skill) => renderSkillChip(skill))}
                 </div>
             )}
             <div className="creation-skill-actions">
@@ -166,10 +219,43 @@ export function CreationEmptySuggest({ skills, status, signedIn, selectedSkillId
                         </button>
                     </Tooltip>
                 ) : null}
-                <button type="button" onClick={onOpenLibrary} disabled={disabled}>
-                    {t("create.empty.skills.library")}
-                    <ChevronRight aria-hidden="true" />
-                </button>
+                {hiddenSkills.length ? (
+                    <Popover
+                        open={moreOpen}
+                        onOpenChange={setMoreOpen}
+                        trigger="click"
+                        placement="bottomRight"
+                        arrow={false}
+                        destroyOnHidden
+                        classNames={{ root: "creation-skill-more-popover", container: "creation-skill-more-popover-surface", content: "creation-skill-more-popover-content" }}
+                        content={
+                            <div className="creation-skill-more-list" role="group" aria-label={t("create.empty.skills.library")}>
+                                {hiddenSkills.map((skill) => renderSkillChip(skill, true))}
+                                <button
+                                    type="button"
+                                    className="creation-skill-more-library"
+                                    onClick={() => {
+                                        setMoreOpen(false);
+                                        onOpenLibrary();
+                                    }}
+                                >
+                                    浏览全部技能
+                                    <ChevronRight aria-hidden="true" />
+                                </button>
+                            </div>
+                        }
+                    >
+                        <button type="button" disabled={disabled} aria-haspopup="dialog" aria-expanded={moreOpen}>
+                            {t("create.empty.skills.library")}
+                            <ChevronDown aria-hidden="true" />
+                        </button>
+                    </Popover>
+                ) : (
+                    <button type="button" onClick={onOpenLibrary} disabled={disabled}>
+                        {t("create.empty.skills.library")}
+                        <ChevronRight aria-hidden="true" />
+                    </button>
+                )}
             </div>
             <div className="sr-only" aria-live="polite" aria-atomic="true">
                 {recommendation.revision > 0 ? <span key={recommendation.revision}>{t("create.empty.skills.refreshed")}</span> : null}
@@ -344,6 +430,7 @@ function CreationSkillChip({
                 ref={anchorRef}
                 type="button"
                 className="creation-skill-chip"
+                data-skill-chip={skill.skillId}
                 data-tone={tone}
                 data-selected={selected}
                 disabled={disabled}
@@ -374,7 +461,6 @@ function CreationSkillChip({
                 }}
             >
                 <strong className="creation-skill-name">{skill.skillName}</strong>
-                {categoryLabel ? <span className="creation-skill-tag">{categoryLabel}</span> : null}
                 {selected ? <Check className="creation-skill-selected" aria-hidden="true" /> : null}
             </button>
         </Popover>

@@ -747,7 +747,6 @@
 .app-user-workspace .creation-composer-stage.is-thread-mode > .creation-mode-tabs .creation-mode-indicator { inset: 0; width: auto; height: auto; transform: none; }
 .app-user-workspace .creation-composer-stage.is-home-mode { display: block; margin-bottom: 20px; }
 .app-user-workspace .creation-composer-stage .creation-empty-composer { min-width: 0; flex: 1 1 auto; }
-.app-user-workspace .creation-composer-stage.is-agent-mode .creation-agent-entry { min-width: 0; flex: 1 1 auto; }
 
 .creation-model-picker-surface .creation-model-picker-menu.is-model-list .canvas-model-picker-two-pane { display: grid; grid-template-columns: 272px minmax(0, 1fr); gap: 12px; min-height: 0; }
 .creation-model-picker-surface .creation-model-picker-menu.is-model-list .canvas-model-picker-brand-rail { display: grid; align-content: start; gap: 4px; border-right: 1px solid color-mix(in srgb, currentColor 10%, transparent); padding-right: 12px; }
@@ -1026,4 +1025,74 @@
     .app-user-workspace .app-workspace-nav-link,
     .app-user-workspace .app-workspace-nav-icon,
     .app-user-workspace .app-workspace-nav-icon svg { animation: none !important; transform: none !important; }
+}
+
+/* 侧栏与顶栏：细边界、顶部微光和更清晰的选中态。 */
+.app-user-workspace .app-workspace-sidebar {
+    border-right: 1px solid color-mix(in srgb, var(--user-border) 65%, transparent) !important;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--workspace-accent) 3%, var(--user-page-bg)) 0%, var(--user-page-bg) 44%) !important;
+}
+.app-user-workspace .app-workspace-nav-link {
+    position: relative;
+}
+.app-user-workspace .app-workspace-nav-link.is-active::before {
+    position: absolute;
+    top: 50%;
+    left: -7px;
+    width: 2px;
+    height: 15px;
+    border-radius: var(--r-full);
+    background: var(--workspace-accent);
+    opacity: 0.9;
+    transform: translateY(-50%);
+    content: "";
+}
+.app-user-workspace .app-workspace-nav-active-pill {
+    border: 1px solid color-mix(in srgb, var(--user-ink) 6%, transparent);
+    border-radius: var(--r-md) !important;
+    background: color-mix(in srgb, var(--user-ink) 7%, transparent) !important;
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-neutral-0) 6%, transparent);
+}
+.app-user-workspace .app-workspace-nav-group-label {
+    color: var(--user-ink-soft) !important;
+    font-size: var(--fs-label) !important;
+    font-weight: 500 !important;
+    letter-spacing: 0.1em !important;
+}
+.app-user-workspace .app-workspace-topbar {
+    border-bottom: 1px solid color-mix(in srgb, var(--user-border) 55%, transparent) !important;
+    background: color-mix(in srgb, var(--user-page-bg) 82%, transparent) !important;
+    backdrop-filter: blur(14px) saturate(1.08);
+}
+.app-user-workspace .app-workspace-topbar-breadcrumb {
+    gap: var(--space-2) !important;
+    font-size: var(--fs-caption) !important;
+    letter-spacing: 0.02em;
+}
+.app-user-workspace .app-workspace-topbar-breadcrumb > span:not(.truncate) {
+    color: var(--user-ink-soft) !important;
+}
+
+/* 亮色框架：侧栏与顶栏从白色页面里分出层次，导航文字加深。 */
+html:not(.dark) .app-user-workspace .app-workspace-sidebar {
+    background: linear-gradient(180deg, color-mix(in oklab, var(--workspace-accent) 3%, var(--color-neutral-100)) 0%, color-mix(in oklab, var(--workspace-accent) 1%, var(--color-neutral-50)) 100%) !important;
+    border-right-color: color-mix(in srgb, var(--user-ink) 9%, transparent) !important;
+}
+html:not(.dark) .app-user-workspace .app-workspace-nav-link {
+    color: color-mix(in srgb, var(--user-ink) 74%, transparent) !important;
+}
+html:not(.dark) .app-user-workspace .app-workspace-nav-link.is-active {
+    color: var(--user-ink) !important;
+}
+html:not(.dark) .app-user-workspace .app-workspace-nav-group-label,
+html:not(.dark) .app-user-workspace .app-workspace-nav-group-toggle {
+    color: color-mix(in srgb, var(--user-ink) 52%, transparent) !important;
+}
+html:not(.dark) .app-user-workspace .app-workspace-nav-active-pill {
+    border-color: color-mix(in srgb, var(--user-ink) 9%, transparent);
+    background: color-mix(in srgb, var(--user-ink) 8%, transparent) !important;
+}
+html:not(.dark) .app-user-workspace .app-workspace-topbar {
+    border-bottom-color: color-mix(in srgb, var(--user-ink) 8%, transparent) !important;
+    background: color-mix(in srgb, var(--color-neutral-50) 88%, transparent) !important;
 }

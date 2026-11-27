@@ -1,32 +1,44 @@
 import { http } from "./request";
 
-export type InspirationVisibility = "private" | "public";
+export type InspirationReferenceKind = "image" | "video" | "audio";
 
 export type InspirationReference = {
-    kind: "image" | "video" | "audio";
+    kind: InspirationReferenceKind;
+    /** 外链地址；由已上传素材引用时可为空。 */
     url: string;
+    /** 已上传/资产库素材的资源标识；服务端按此重新签名公开地址。 */
+    resourceId?: string;
+};
+
+export type InspirationCanvas = {
+    id: string;
+    title: string;
+    token: string;
 };
 
 export type UserInspirationInput = {
     title: string;
     description: string;
+    /** 外链封面；使用 coverResourceId 时留空。 */
     image: string;
+    coverResourceId?: string;
+    /** 外链作品地址；使用 workResourceId 时留空。 */
+    workUrl: string;
+    workResourceId?: string;
     mode: "text" | "image" | "video";
     prompt: string;
-    promptZh?: string;
     category?: string;
-    tags?: string[];
-    ratio?: string;
     references?: InspirationReference[];
-    visibility?: InspirationVisibility;
-    /** 同一作者创建或导入条目的稳定标识，用于重试去重。 */
+    /** 可选的项目画布，发布时会创建只读公开分享。 */
+    canvasId?: string;
+    /** 同一作者创建条目的稳定标识，用于重试去重。 */
     clientId?: string;
 };
 
-export type UserInspiration = Omit<UserInspirationInput, "visibility" | "clientId"> & {
+export type UserInspiration = Omit<UserInspirationInput, "clientId"> & {
     id: string;
     ownerId: string;
-    visibility: InspirationVisibility;
+    canvas?: InspirationCanvas;
     createdAt: string;
     updatedAt: string;
 };

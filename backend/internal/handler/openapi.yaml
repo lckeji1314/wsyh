@@ -4895,6 +4895,234 @@ paths:
           $ref: "#/components/responses/Envelope"
         "403":
           $ref: "#/components/responses/Error"
+  /creation-templates:
+    get:
+      tags: [creation-templates]
+      summary: 获取公开创作模板
+      parameters:
+        - in: query
+          name: homepage
+          schema: { type: boolean, default: false }
+        - in: query
+          name: area
+          schema: { type: string, enum: [image, video, text, canvas, ecommerce] }
+        - in: query
+          name: q
+          schema: { type: string, maxLength: 80 }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 48, default: 24 }
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
+  /creation-templates/{id}:
+    get:
+      tags: [creation-templates]
+      summary: 获取单个创作模板
+      description: 公开模板匿名可读；私有、待审核和被拒绝的模板仅作者或管理员可读。
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
+        "404":
+          $ref: "#/components/responses/Error"
+  /my/creation-templates:
+    get:
+      tags: [creation-templates]
+      summary: 读取当前用户的个人模板
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
+        "401":
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [creation-templates]
+      summary: 保存个人模板
+      description: 公开模板创建后进入待审核；私有模板立即可用。canvas 打开方式会为 canvasProjectId 创建长期公开分享。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreationTemplateUserInput"
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+  /my/creation-templates/{id}:
+    patch:
+      tags: [creation-templates]
+      summary: 更新个人模板
+      description: 仅作者可更新；公开模板再次保存后重新进入待审核。
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreationTemplateUserInput"
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [creation-templates]
+      summary: 删除个人模板
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /admin/creation-templates:
+    get:
+      tags: [creation-templates, admin]
+      summary: 读取全部创作模板
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
+        "403":
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [creation-templates, admin]
+      summary: 创建官方公开创作模板
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreationTemplateInput"
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+  /admin/creation-templates/{id}:
+    patch:
+      tags: [creation-templates, admin]
+      summary: 更新创作模板
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreationTemplateInput"
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [creation-templates, admin]
+      summary: 删除创作模板
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
+        "403":
+          $ref: "#/components/responses/Error"
+  /admin/creation-templates/{id}/publish:
+    post:
+      tags: [creation-templates, admin]
+      summary: 发布创作模板
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
+  /admin/creation-templates/{id}/unpublish:
+    post:
+      tags: [creation-templates, admin]
+      summary: 下线官方创作模板
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
+  /admin/creation-templates/{id}/approve:
+    post:
+      tags: [creation-templates, admin]
+      summary: 通过用户公开模板审核
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+  /admin/creation-templates/{id}/reject:
+    post:
+      tags: [creation-templates, admin]
+      summary: 拒绝或下架用户公开模板
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                note: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
   /tasks:
     servers: *workspaceContentServers
     get:
@@ -5765,6 +5993,45 @@ components:
             textOptions:
               $ref: "#/components/schemas/CanvasTextOptions"
           additionalProperties: true
+    CreationTemplateInput:
+      type: object
+      additionalProperties: false
+      required: [title, area, launchTarget, config, homepageVisible, homepageOrder, sortOrder, enabled]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 80 }
+        description: { type: string, maxLength: 200, description: 首页模板卡片展示的一句话说明 }
+        coverResourceId: { type: string, description: 当前管理员名下已就绪的图片资源 ID；与 coverUrl 至少填写一个 }
+        coverUrl: { type: string, maxLength: 1024, description: 站内路径或公开 http(s) 图片地址 }
+        area: { type: string, enum: [image, video, text, canvas, ecommerce] }
+        launchTarget: { type: string, enum: [workbench, create, canvas, ecommerce] }
+        workbenchToolId: { type: string, description: workbench 打开方式必填；工具必须存在且类型与 area 一致 }
+        canvasShareToken: { type: string, description: canvas 打开方式必填；可传公开分享链接，服务端取其中 Token }
+        config:
+          type: object
+          additionalProperties: true
+          description: create 支持 mode/prompt/ratio/seconds；ecommerce 支持 instruction/platform/category/count
+        homepageVisible: { type: boolean }
+        homepageOrder: { type: integer, minimum: 0, maximum: 1000000 }
+        sortOrder: { type: integer, minimum: 0, maximum: 1000000 }
+        enabled: { type: boolean }
+    CreationTemplateUserInput:
+      type: object
+      additionalProperties: false
+      required: [title, area, launchTarget, config, visibility]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 80 }
+        description: { type: string, maxLength: 200, description: 模板中心与首页卡片展示的一句话说明 }
+        coverResourceId: { type: string, description: 当前用户名下已就绪的图片资源 ID；与 coverUrl 至少填写一个 }
+        coverUrl: { type: string, maxLength: 1024, description: 站内路径或公开 http(s) 图片地址 }
+        area: { type: string, enum: [image, video, text, canvas, ecommerce] }
+        launchTarget: { type: string, enum: [workbench, create, canvas, ecommerce] }
+        workbenchToolId: { type: string, description: workbench 打开方式必填；工具必须存在且类型与 area 一致 }
+        canvasProjectId: { type: string, description: canvas 打开方式必填；服务端校验项目归属并创建长期公开分享 }
+        config:
+          type: object
+          additionalProperties: true
+          description: create 支持 mode/prompt/ratio/seconds；workbench 支持 prompt/ratio/seconds/model/presetId 等工作台默认值；ecommerce 支持 instruction/platform/category/count
+        visibility: { type: string, enum: [private, unlisted, public], default: private }
     FeedbackAttachment:
       type: object
       required: [id, name, type, url, size, mimeType]

@@ -161,6 +161,14 @@ func (s *Service) PublicCanvasShare(token string) (PublicCanvasShare, error) {
 	return s.canvasDomain().PublicCanvasShare(token)
 }
 
+func (s *Service) CopyPublicCanvasShare(userID, token string) (string, string, error) {
+	project, err := s.canvasDomain().CopySharedCanvas(userID, token)
+	if err != nil {
+		return "", "", err
+	}
+	return project.ID, project.Title, nil
+}
+
 func (s *Service) OpenSharedCanvasResource(token string, resourceID string) (*model.Resource, io.ReadCloser, error) {
 	return s.canvasDomain().OpenSharedCanvasResource(token, resourceID)
 }

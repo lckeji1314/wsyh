@@ -91,7 +91,6 @@ function mergeFeed(entriesBySource: Map<InspirationSourceId, CreationInspiration
             sourceId,
             addedAt: entry.addedAt,
             ...(entry.category ? { category: entry.category } : {}),
-            ...(entry.tags?.length ? { tags: entry.tags } : {}),
             ...(entry.credit ? { credit: entry.credit } : {}),
             ...(isWebLink(entry.sourceUrl) ? { sourceUrl: entry.sourceUrl } : {}),
             ...(entry.publishedAt ? { publishedAt: entry.publishedAt } : {}),

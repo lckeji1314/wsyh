@@ -2,9 +2,32 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { catalogIdOf, type CreationInspiration } from "@/lib/inspirations/catalog";
-import { createUserInspiration, deleteUserInspiration, getUserInspiration, listUserInspirations, updateUserInspiration, type UserInspiration, type UserInspirationInput } from "@/services/api/inspirations";
-import { parseInspirationPayload, useInspirationStore } from "@/stores/use-inspiration-store";
+import { createUserInspiration, deleteUserInspiration, getUserInspiration, listUserInspirations, updateUserInspiration, type InspirationReference, type UserInspiration, type UserInspirationInput } from "@/services/api/inspirations";
 import { useUserStore } from "@/stores/use-user-store";
+
+function sameReferences(left: InspirationReference[] | undefined, right: InspirationReference[] | undefined) {
+    const key = (reference: InspirationReference) => `${reference.kind}:${reference.resourceId ?? reference.url.trim()}`;
+    const a = (left ?? []).map(key);
+    const b = (right ?? []).map(key);
+    return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+/** 幂等创建返回旧条目时，判断这次提交是否已经完整保存。 */
+function sameDraft(entry: UserInspiration, input: UserInspirationInput) {
+    return (
+        entry.title === input.title.trim() &&
+        entry.description === input.description.trim() &&
+        entry.mode === input.mode &&
+        entry.prompt === input.prompt.trim() &&
+        (entry.category ?? "") === (input.category ?? "").trim() &&
+        (entry.coverResourceId ?? "") === (input.coverResourceId ?? "") &&
+        (input.coverResourceId ? true : !input.image.trim() || entry.image === input.image.trim()) &&
+        (entry.workResourceId ?? "") === (input.workResourceId ?? "") &&
+        (input.workResourceId ? true : entry.workUrl === input.workUrl.trim()) &&
+        (entry.canvasId ?? "") === (input.canvasId ?? "") &&
+        sameReferences(entry.references, input.references)
+    );
+}
 
 /** 服务端内容只留在当前账号或游客的查询缓存。 */
 export function useUserInspirations(userId: string | undefined, enabled: boolean) {
@@ -67,13 +90,9 @@ export function useUserInspirations(userId: string | undefined, enabled: boolean
             let entry = item?.ownerId ? await updateUserInspiration(catalogIdOf(item), input) : await createUserInspiration(input);
             assertCurrent();
             // 首次响应丢失后，用户可能改过草稿再重试；幂等创建返回旧条目时仍须保存这次明确提交的内容。
-            if (!item?.ownerId) {
-                const fields = ["title", "description", "image", "mode", "prompt", "promptZh", "category", "ratio"] as const;
-                const changed = fields.some((key) => (entry[key] ?? "") !== (input[key] ?? "").trim()) || entry.visibility !== (input.visibility ?? "private") || JSON.stringify(entry.tags ?? []) !== JSON.stringify([...new Set(input.tags ?? [])]);
-                if (changed || JSON.stringify(entry.references ?? []) !== JSON.stringify(input.references ?? [])) {
-                    entry = await updateUserInspiration(entry.id, input);
-                    assertCurrent();
-                }
+            if (!item?.ownerId && !sameDraft(entry, input)) {
+                entry = await updateUserInspiration(entry.id, input);
+                assertCurrent();
             }
             remember(entry);
             return entry;
@@ -97,29 +116,5 @@ export function useUserInspirations(userId: string | undefined, enabled: boolean
         return entry;
     }
 
-    async function importFile(text: string) {
-        return mutate(async () => {
-            const payload = parseInspirationPayload(text);
-            const scope = assertCurrent();
-            const importedIds = new Map<string, string>();
-            try {
-                for (const { id, ...draft } of payload.entries) {
-                    assertCurrent();
-                    try {
-                        const entry = await createUserInspiration({ ...draft, visibility: "private", clientId: `import:${id}` });
-                        assertCurrent();
-                        remember(entry);
-                        importedIds.set(id, entry.id);
-                    } catch (error) {
-                        throw new Error(`已保存 ${importedIds.size} 条；“${draft.title}”导入失败：${error instanceof Error ? error.message : "请稍后重试"}。可重新导入文件重试。`);
-                    }
-                }
-            } finally {
-                if (isCurrent()) useInspirationStore.getState().importPreferences(payload, importedIds, scope);
-            }
-            return { saved: importedIds.size, skipped: payload.skipped };
-        });
-    }
-
-    return { query, busy, isCurrent, save, remove, detail, importFile };
+    return { query, busy, isCurrent, save, remove, detail };
 }

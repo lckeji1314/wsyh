@@ -1,7 +1,7 @@
 import { ShoppingBag } from "lucide-react";
-import { ChevronRight, Image as ImageIcon, PanelLeftClose, PanelLeftOpen, Users, Video, Wallet } from "lucide-react";
+import { ChevronRight, Image as ImageIcon, LayoutTemplate, PanelLeftClose, PanelLeftOpen, Users, Video, Wallet } from "lucide-react";
 import { LayoutGroup, motion, useReducedMotion } from "motion/react";
-import { useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -47,6 +47,7 @@ const COLLAPSED_TITLE_KEYS: Record<string, string> = {
     canvas: "nav.collapsed.canvas",
     assets: "nav.collapsed.assets",
     skills: "nav.collapsed.skills",
+    templates: "nav.collapsed.templates",
     plugins: "nav.collapsed.plugins",
     tasks: "nav.collapsed.tasks",
 };
@@ -72,6 +73,7 @@ function buildNav(features: FeatureAvailability, isGuest: boolean, t: TFunction)
                 ...(!isGuest && features.teamsEnabled ? [{ id: "teams", title: "公司与团队", icon: Users, to: "/teams" }] : []),
                 ...(features.imageWorkbenchEnabled ? [{ id: "toolbox-image", title: t("nav.sidebar.toolboxImage"), icon: ImageIcon, to: "/toolbox/image" }] : []),
                 ...(features.videoWorkbenchEnabled || isGuest ? [{ id: "toolbox-video", title: t("nav.sidebar.toolboxVideo"), icon: Video, to: "/toolbox/video" }] : []),
+                { id: "templates", title: t("nav.sidebar.templates"), icon: LayoutTemplate, to: "/templates", isNew: true },
                 { ...toolItem("skills", "/skills", t), title: t("nav.sidebar.skills") },
                 ...(features.pluginCenterEnabled && !isGuest ? [{ ...toolItem("plugins", "/plugins", t), title: t("nav.sidebar.plugins") }] : []),
                 { ...toolItem("assets", "/assets", t), title: t("nav.sidebar.assets") },
@@ -329,8 +331,9 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
 
     const scrollRef = useRef<HTMLDivElement>(null);
     const sectionsRef = useRef<HTMLDivElement>(null);
+    const scrollFrameRef = useRef(0);
     const [scrollState, setScrollState] = useState({ hasTopFade: false, hasBottomFade: false });
-    const handleScroll = () => {
+    const updateScrollState = useCallback(() => {
         const element = scrollRef.current;
         if (!element) return;
         const { scrollTop, scrollHeight, clientHeight } = element;
@@ -339,7 +342,14 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
             hasBottomFade: scrollTop + clientHeight < scrollHeight - 1,
         };
         setScrollState((previous) => (previous.hasTopFade === next.hasTopFade && previous.hasBottomFade === next.hasBottomFade ? previous : next));
-    };
+    }, []);
+    const handleScroll = useCallback(() => {
+        if (scrollFrameRef.current) return;
+        scrollFrameRef.current = window.requestAnimationFrame(() => {
+            scrollFrameRef.current = 0;
+            updateScrollState();
+        });
+    }, [updateScrollState]);
     useEffect(() => {
         handleScroll();
         const element = scrollRef.current;
@@ -352,8 +362,10 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
         return () => {
             observer.disconnect();
             resizeObserver.disconnect();
+            if (scrollFrameRef.current) window.cancelAnimationFrame(scrollFrameRef.current);
+            scrollFrameRef.current = 0;
         };
-    }, [groups]);
+    }, [groups, handleScroll]);
 
     return (
         <div className={cn("app-workspace-sidebar-nav flex h-full shrink-0 flex-col", collapsed && "is-collapsed")}>

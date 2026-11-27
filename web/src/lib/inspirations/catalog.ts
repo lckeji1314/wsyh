@@ -1,6 +1,6 @@
 import type { CreationMode } from "@/lib/creation-mode";
-import type { InspirationReference } from "@/services/api/inspirations";
-export type { InspirationReference } from "@/services/api/inspirations";
+import type { InspirationCanvas, InspirationReference } from "@/services/api/inspirations";
+export type { InspirationCanvas, InspirationReference } from "@/services/api/inspirations";
 import { HIGHLIGHT_REVISIONS } from "./source-revisions";
 
 export type InspirationSourceId = "original" | "chatgpt-prompts" | "seedance" | "haohaoxue" | "youmind";
@@ -61,26 +61,28 @@ export function inspirationSourceOf(item: CreationInspiration): InspirationSourc
 /**
  * 灵感条目。
  * 外部来源的 id 是 "<来源>:<上游标识>"，本项目原创没有 id，由 catalogIdOf 按来源加标题兜底，
- * 两者合起来作为收藏、隐藏、改写的稳定键。
+ * 两者合起来作为收藏与改写的稳定键。
  */
 export type CreationInspiration = {
     id?: string;
-    /** 服务器自建灵感的作者及可见性；外部目录不带这两个字段。 */
+    /** 服务器自建灵感的作者；外部目录不带这个字段。 */
     ownerId?: string;
-    visibility?: "private" | "public";
     title: string;
     description: string;
     image: string;
     mode: CreationMode;
     prompt: string;
-    /** 自定义双语条目的中文正文；内置目录已将中文统一存入 prompt。 */
-    promptZh?: string;
     /** 上游分类 id，标签表见 public/inspirations/manifest.json。 */
     category?: string;
-    tags?: string[];
-    /** 画面比例，例如 "4:5"；上游有才带。 */
-    ratio?: string;
     references?: InspirationReference[];
+    /** 已上传素材的封面引用；image 此时是服务端签名后的展示地址。 */
+    coverResourceId?: string;
+    /** 作品地址；视频打开后播放它，图片模式是原图。 */
+    workUrl?: string;
+    workResourceId?: string;
+    /** 关联的只读公开画布；同款创作入口。 */
+    canvasId?: string;
+    canvas?: InspirationCanvas;
     featured?: boolean;
     /** 来源归属；缺省视为本项目原创。 */
     sourceId?: InspirationSourceId;

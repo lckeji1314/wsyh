@@ -10,10 +10,9 @@ import { useWorkspaceTopBarMount } from "@/components/layout/workspace-top-bar-e
 import { Tooltip } from "@/components/ui/base/tooltip";
 import { Switch } from "@/components/ui/base/switch";
 import { Reorder, LayoutGroup, motion, useReducedMotion } from "motion/react";
-import type { Transition } from "motion/react";
 import { type ThinkingLevel, type ThinkingRequest } from "@/lib/text-thinking";
 import { ThinkingLevelSlider } from "@/components/thinking-level-slider";
-import { ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Clock3, Film, Image as ImageIcon, LoaderCircle, Maximize2, MessageSquareText, Minimize2, Plus, SlidersHorizontal, Trash2, Waves, X, Orbit, PenLine } from "lucide-react";
+import { ArrowUp, BookmarkPlus, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Clock3, Film, Image as ImageIcon, LoaderCircle, Maximize2, MessageSquareText, Minimize2, Plus, SlidersHorizontal, Trash2, Waves, X, PenLine } from "lucide-react";
 
 import { WorkingGlow } from "@/components/ai/working-indicator";
 import { formatVideoResolutionLabel as videoResolutionLabel } from "@/lib/video-generation-options";
@@ -59,12 +58,14 @@ export function CreationWorkspaceToolbar({
     onJumpToShot,
     onNewConversation,
     onContinueCanvas,
+    onSaveTemplate,
     openingCanvas,
 }: {
     shots: CreationShotRailEntry[];
     onJumpToShot: (shot: CreationShotRailEntry) => void;
     onNewConversation: () => void;
     onContinueCanvas: () => void;
+    onSaveTemplate?: () => void;
     openingCanvas: boolean;
 }) {
     const [railOpen, setRailOpen] = useState(false);
@@ -128,6 +129,11 @@ export function CreationWorkspaceToolbar({
                 ) : null}
             </div>
             <div className="creation-toolbar-actions">
+                {onSaveTemplate ? (
+                    <Button size="small" icon={<BookmarkPlus className="size-3.5" />} onClick={onSaveTemplate}>
+                        保存为模板
+                    </Button>
+                ) : null}
                 <Button size="small" loading={openingCanvas} onClick={onContinueCanvas}>
                     画布中继续
                 </Button>
@@ -165,6 +171,7 @@ type ComposerProps = {
     onReplaceAttachment: (targetAttachmentId: string, replacement: CreationAttachment) => void;
     onReplaceReferenceFiles: (targetAttachmentId: string, files: File[]) => void;
     onOpenLibrary: () => void;
+    onSaveTemplate?: () => void;
     onModeChange: (mode: CreationMode) => void;
     model: string;
     modelRequirements: ModelRequirements;
@@ -445,7 +452,7 @@ export function CreationComposer(props: ComposerProps) {
                             onContentSizeChange={props.variant === "empty" ? handlePromptContentSizeChange : undefined}
                             containerClassName={`creation-chat-mention-container${props.variant === "empty" ? " h-full" : ""}`}
                             className="creation-chat-mention-editor creation-scrollbar"
-                            style={{ color: "var(--creation-text)" }}
+                            style={{ color: "var(--user-ink)" }}
                             placeholder="输入创作想法，使用 @ 添加技能和参考内容"
                             aria-label="创作提示词，可使用 @ 引用当前参考内容或技能；回车发送，Shift+回车换行"
                             spellCheck
@@ -573,56 +580,76 @@ export function CreationComposer(props: ComposerProps) {
             <footer className="creation-chat-dock">
                 <div className="creation-chat-controls">
                     {props.variant === "thread" && !workspaceTeamId ? <ModePicker mode={props.mode} onModeChange={props.onModeChange} /> : null}
-                    {referencesSupported && !props.attachments.length ? (
-                        <Tooltip title={addReferenceLabel}>
-                            <button type="button" className="creation-chat-control" onClick={props.onOpenLibrary} disabled={interactionBusy || !canAddMoreReferences} aria-label={addReferenceLabel}>
-                                <Plus aria-hidden="true" />
-                                <span>参考内容</span>
-                            </button>
-                        </Tooltip>
-                    ) : null}
-                    <VoiceRecordingButton className="creation-voice-trigger" disabled={interactionBusy} onTranscribed={(text) => props.setPrompt(props.prompt.trim() ? `${props.prompt} ${text}` : text)} />
-                    {canOptimizePrompt ? (
-                        <Tooltip title="用 AI 优化提示词">
-                            <button type="button" className="creation-chat-control" onClick={() => setPromptOptimizerOpen(true)} aria-label="优化提示词" aria-expanded={promptOptimizerOpen} aria-haspopup="dialog">
-                                <PenLine />
-                                <span>优化</span>
-                            </button>
-                        </Tooltip>
-                    ) : null}
-                    <ModelPicker
-                        config={props.config}
-                        value={props.model}
-                        onChange={props.onModelChange}
-                        capability={props.mode}
-                        requirements={props.modelRequirements}
-                        className="creation-model-picker"
-                        placeholder={`选择${modeLabels[props.mode]}模型`}
-                        showSelectedPrice={false}
-                        showOptionPrices
-                        variant="creation"
-                    />
-                    {props.mode === "video" || (props.mode === "image" && imageSettingsSupported) ? <GenerationSettingsMenu {...props} /> : null}
-                    {props.mode === "video" ? <DurationMenu profile={props.videoProfile} seconds={props.seconds} onChange={props.setSeconds} /> : null}
-                    {props.mode === "text" ? (
-                        <>
-                            <Tooltip title={interactionBusy ? "生成中，此开关将在下次发送时生效" : props.textStreaming ? "流式输出已开启" : "流式输出已关闭"}>
-                                <button type="button" className="creation-chat-control" aria-pressed={props.textStreaming} disabled={interactionBusy} onClick={() => props.setTextStreaming(!props.textStreaming)}>
-                                    <Waves />
-                                    <span>流式</span>
-                                    {props.textStreaming ? <span className="size-1.5 rounded-full bg-blue-400 shrink-0 shadow-sm" /> : null}
+                    <div className="creation-chat-control-group">
+                        {referencesSupported && !props.attachments.length ? (
+                            <Tooltip title={addReferenceLabel}>
+                                <button type="button" className="creation-chat-control is-action" onClick={props.onOpenLibrary} disabled={interactionBusy || !canAddMoreReferences} aria-label={addReferenceLabel}>
+                                    <Plus aria-hidden="true" />
+                                    <span>参考内容</span>
                                 </button>
                             </Tooltip>
-                            <ThinkingControl levels={props.textThinkingLevels} value={props.textThinkingRequest} resolvedLevel={props.textThinkingLevel} onChange={props.setTextThinkingLevel} disabled={interactionBusy} />
+                        ) : null}
+                        {props.variant === "empty" && props.onSaveTemplate ? (
+                            <Tooltip title="保存为模板">
+                                <button type="button" className="creation-chat-control is-action" onClick={props.onSaveTemplate} aria-label="保存为模板">
+                                    <BookmarkPlus aria-hidden="true" />
+                                </button>
+                            </Tooltip>
+                        ) : null}
+                        <VoiceRecordingButton className="creation-voice-trigger" disabled={interactionBusy} onTranscribed={(text) => props.setPrompt(props.prompt.trim() ? `${props.prompt} ${text}` : text)} />
+                        {canOptimizePrompt ? (
+                            <Tooltip title="用 AI 优化提示词">
+                                <button type="button" className="creation-chat-control is-action" onClick={() => setPromptOptimizerOpen(true)} aria-label="优化提示词" aria-expanded={promptOptimizerOpen} aria-haspopup="dialog">
+                                    <PenLine />
+                                    <span>优化</span>
+                                </button>
+                            </Tooltip>
+                        ) : null}
+                    </div>
+                    <span className="creation-dock-divider" aria-hidden="true" />
+                    <div className="creation-chat-control-group">
+                        <ModelPicker
+                            config={props.config}
+                            value={props.model}
+                            onChange={props.onModelChange}
+                            capability={props.mode}
+                            requirements={props.modelRequirements}
+                            className="creation-model-picker"
+                            placeholder={`选择${modeLabels[props.mode]}模型`}
+                            showSelectedPrice={false}
+                            showOptionPrices
+                            variant="creation"
+                        />
+                    </div>
+                    <span className="creation-dock-divider" aria-hidden="true" />
+                    <div className="creation-chat-control-group">
+                        {props.mode === "video" || (props.mode === "image" && imageSettingsSupported) ? <GenerationSettingsMenu {...props} /> : null}
+                        {props.mode === "video" ? <DurationMenu profile={props.videoProfile} seconds={props.seconds} onChange={props.setSeconds} /> : null}
+                        {props.mode === "text" ? (
+                            <>
+                                <Tooltip title={interactionBusy ? "生成中，此开关将在下次发送时生效" : props.textStreaming ? "流式输出已开启" : "流式输出已关闭"}>
+                                    <button type="button" className="creation-chat-control is-action" aria-pressed={props.textStreaming} disabled={interactionBusy} onClick={() => props.setTextStreaming(!props.textStreaming)}>
+                                        <Waves />
+                                        <span>流式</span>
+                                        {props.textStreaming ? <span className="size-1.5 rounded-full bg-blue-400 shrink-0 shadow-sm" /> : null}
+                                    </button>
+                                </Tooltip>
+                                <ThinkingControl levels={props.textThinkingLevels} value={props.textThinkingRequest} resolvedLevel={props.textThinkingLevel} onChange={props.setTextThinkingLevel} disabled={interactionBusy} />
+                            </>
+                        ) : null}
+                    </div>
+                    {props.prompt.trim() ? (
+                        <>
+                            <span className="creation-dock-divider" aria-hidden="true" />
+                            <div className="creation-chat-control-group">
+                                <Tooltip title="清空提示词和参考内容">
+                                    <button type="button" className="creation-chat-control is-clear is-action" onClick={props.onClearComposer} disabled={interactionBusy} aria-label="清空提示词和参考内容">
+                                        <Trash2 />
+                                        <span>清空</span>
+                                    </button>
+                                </Tooltip>
+                            </div>
                         </>
-                    ) : null}
-                    {props.prompt.trim() || props.attachments.length || props.references.some((reference) => reference.active) ? (
-                        <Tooltip title="清空提示词和参考内容">
-                            <button type="button" className="creation-chat-control is-clear" onClick={props.onClearComposer} disabled={interactionBusy} aria-label="清空提示词和参考内容">
-                                <Trash2 />
-                                <span>清空</span>
-                            </button>
-                        </Tooltip>
                     ) : null}
                 </div>
                 <div className="creation-composer-actions">
@@ -640,7 +667,7 @@ export function CreationComposer(props: ComposerProps) {
                         aria-label={actionLabel}
                         title={!canSubmit && !interactionBusy ? "输入创作想法后即可生成" : actionLabel}
                     >
-                        {showWorkingGlow ? <WorkingGlow active color="var(--creation-text)" radius="var(--button-radius)" /> : null}
+                        {showWorkingGlow ? <WorkingGlow active color="var(--workspace-accent)" radius="var(--button-radius)" /> : null}
                         {showCost ? (
                             <span className="creation-submit-cost" title={routeQuote ? modelQuoteDescription(routeQuote) : undefined}>
                                 <CreditSymbol />
@@ -709,61 +736,28 @@ const creationModeItems: { mode: CreationMode; icon: ReactNode; label: string }[
     { mode: "text", icon: <MessageSquareText />, label: "文本" },
 ];
 
-type CreationModeKey = CreationMode | "agent";
-
-// 首页页签的拉伸滑动：朝目标一侧的边用更硬的弹簧先到，另一侧稍后跟上，页签先拉长再收拢。
-const folderTabLeadingSpring = { type: "spring", stiffness: 540, damping: 42, mass: 0.6 } as const;
-const folderTabTrailingSpring = { type: "spring", stiffness: 280, damping: 32, mass: 0.8 } as const;
-
-/** 首页创作卡：顶部文件夹页签切换视频 / 图片 / 文本 / Agent，选中页签与下方内容面同色相连。 */
-export function CreationModeCard({ mode, agentActive, onModeChange, onAgentSelect, children }: { mode: CreationMode; agentActive: boolean; onModeChange: (mode: CreationMode) => void; onAgentSelect: () => void; children: ReactNode }) {
-    const reducedMotion = useReducedMotion();
+/** 首页创作卡：胶囊分段控件负责模式切换，下方是输入表面。 */
+export function CreationModeCard({ mode, onModeChange, children }: { mode: CreationMode; onModeChange: (mode: CreationMode) => void; children: ReactNode }) {
     const modes = workspaceTeamId ? creationModeItems.filter((item) => item.mode === "text") : creationModeItems;
-    const keys: CreationModeKey[] = workspaceTeamId ? ["text"] : [...modes.map((item) => item.mode), "agent"];
-    const activeKey: CreationModeKey = agentActive ? "agent" : mode;
-    const activeIndex = Math.max(0, keys.indexOf(activeKey));
-    // 记住上一次的位置来判断滑动方向；在渲染期调整状态，切换当帧就拿到新方向。
-    const [slide, setSlide] = useState({ index: activeIndex, direction: 0 });
-    if (slide.index !== activeIndex) setSlide({ index: activeIndex, direction: Math.sign(activeIndex - slide.index) });
-    const step = 100 / keys.length;
-    const tabTransition: Transition = reducedMotion
-        ? { duration: 0 }
-        : {
-              left: slide.direction < 0 ? folderTabLeadingSpring : folderTabTrailingSpring,
-              right: slide.direction > 0 ? folderTabLeadingSpring : folderTabTrailingSpring,
-          };
+    const activeIndex = Math.max(
+        0,
+        modes.findIndex((item) => item.mode === mode),
+    );
     return (
-        <HoverBorderGradient as="div" duration={2.2} containerClassName="creation-mode-card" className="creation-mode-card-inner">
-            <div className="creation-mode-folder" role="group" aria-label="创作模式" data-active-mode={activeKey} style={{ "--creation-mode-count": keys.length } as CSSProperties}>
-                <motion.span className="creation-mode-folder-tab" aria-hidden initial={false} animate={{ left: `${activeIndex * step}%`, right: `${(keys.length - 1 - activeIndex) * step}%` }} transition={tabTransition}>
-                    <CreationModeFolderWing side="start" />
-                    <CreationModeFolderWing side="end" />
-                </motion.span>
+        <div className="creation-mode-card" data-active-mode={mode}>
+            <div className="creation-mode-switch" role="group" aria-label="创作模式" style={{ gridTemplateColumns: `repeat(${modes.length}, minmax(0, 1fr))` }}>
+                <span className="creation-mode-switch-thumb" aria-hidden style={{ left: `calc(4px + (100% - 8px) / ${modes.length} * ${activeIndex})`, width: `calc((100% - 8px) / ${modes.length})` }} />
                 {modes.map((item) => (
-                    <button key={item.mode} type="button" className="creation-mode-folder-button" data-mode={item.mode} aria-pressed={activeKey === item.mode} aria-label={`${item.label}生成`} onClick={() => onModeChange(item.mode)}>
+                    <button key={item.mode} type="button" className="creation-mode-switch-button" data-mode={item.mode} aria-pressed={mode === item.mode} aria-label={`${item.label}生成`} onClick={() => onModeChange(item.mode)}>
                         {item.icon}
                         <span>{item.label}</span>
                     </button>
                 ))}
-                {!workspaceTeamId && (
-                    <button type="button" className="creation-mode-folder-button" data-mode="agent" aria-pressed={agentActive} onClick={onAgentSelect}>
-                        <Orbit />
-                        <span>Agent</span>
-                        <i className="creation-mode-spark" aria-hidden />
-                    </button>
-                )}
             </div>
-            <div className="creation-mode-panel">{children}</div>
-        </HoverBorderGradient>
-    );
-}
-
-// 选中页签两侧的 S 形翼片：顶边水平切入、底边水平落到内容面；与页签主体重叠 1px，避免亚像素接缝。
-function CreationModeFolderWing({ side }: { side: "start" | "end" }) {
-    return (
-        <svg className={`creation-mode-folder-wing is-${side}`} viewBox="0 0 30 48" preserveAspectRatio="none" aria-hidden focusable="false">
-            <path d="M30 0H28C14 0 14 48 0 48H30Z" />
-        </svg>
+            <div className="creation-studio-shell">
+                <div className="creation-mode-panel">{children}</div>
+            </div>
+        </div>
     );
 }
 
@@ -944,7 +938,7 @@ function GenerationSettingsMenu(props: ComposerProps) {
             classNames={{ root: "creation-control-popover", container: "creation-control-popover-surface", content: "creation-control-popover-content" }}
             content={panel}
         >
-            <button type="button" className="creation-chat-control" aria-label={`生成设置：${summary}`}>
+            <button type="button" className="creation-chat-control is-parameter is-action" aria-label={`生成设置：${summary}`}>
                 <SlidersHorizontal />
                 <span>{summary}</span>
                 <ChevronDown className={open ? "is-open" : ""} />
@@ -986,8 +980,8 @@ function DurationMenu({ profile, seconds, onChange, protocol }: { profile: Video
     const durationControl =
         profile.duration.selection === "range" ? (
             <>
-                <input className="h-8 w-full" style={{ accentColor: "var(--creation-text)" }} type="range" min={min} max={max} step={step} value={value} aria-label="视频时长（秒）" onChange={(event) => onChange(event.target.value)} />
-                <div className="flex justify-between px-0.5 text-[var(--fs-tiny)] text-[var(--creation-muted)]">
+                <input className="h-8 w-full" style={{ accentColor: "var(--workspace-accent)" }} type="range" min={min} max={max} step={step} value={value} aria-label="视频时长（秒）" onChange={(event) => onChange(event.target.value)} />
+                <div className="flex justify-between px-0.5 text-[var(--fs-tiny)] text-[var(--user-ink-muted)]">
                     <span>{min}s</span>
                     <span>{max}s</span>
                 </div>
@@ -1037,7 +1031,7 @@ function DurationMenu({ profile, seconds, onChange, protocol }: { profile: Video
                 </div>
             }
         >
-            <button type="button" className="creation-chat-control is-duration" aria-label={`视频时长：${value}秒`}>
+            <button type="button" className="creation-chat-control is-duration is-parameter is-action" aria-label={`视频时长：${value}秒`}>
                 <Clock3 />
                 <span>{value}s</span>
                 <ChevronDown className={open ? "is-open" : ""} />

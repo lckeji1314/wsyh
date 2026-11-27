@@ -7,7 +7,7 @@ import { imageQualityLabel } from "@/lib/image-quality";
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
 import { modelCapabilityConfigFor, videoDurationOptions } from "@/lib/model-capabilities";
 import { formatPriceRange, modelQuoteDescription, modelQuoteRequest, normalizeTierResolution, priceTierSummaryLabel, priceTiersForCurrentSelection, tokenPriceRuleDescription } from "@/lib/model-pricing";
-import { compatibleModelInGroup, configuredModelDisplayName, modelCompatibilityError, resolveCompatibleModel, type ModelRequirements } from "@/lib/model-selection";
+import { compatibleModelInGroup, configuredModelDisplayName, modelCompatibilityError, resolveCompatibleModel, type DisplayModelGroup, type ModelRequirements } from "@/lib/model-selection";
 import { groupModelsForPicker, isDirectSystemModel, modelChannelLabel, type ModelPickerGroup } from "@/lib/model-picker-groups";
 import { cn } from "@/lib/utils";
 import { modelDisplayName, modelIcon, modelOptionName, resolveModelChannel, selectableModelsByCapability, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
@@ -97,6 +97,8 @@ export function ModelPicker({
     const resolvedCurrent = isDirectSystemModel(config, storedCurrent) ? storedCurrent : resolveCompatibleModel(config, storedCurrent, selectionRequirements) || storedCurrent;
     // 旧画布可能保存过已下架或前端历史内置模型；它们不能重新进入当前可选目录。
     const current = options.includes(resolvedCurrent) ? resolvedCurrent : "";
+    // 创作入口的触发器展示模型名，而不是渠道/展示名目录；完整渠道名仍在悬停提示和下拉列表中。
+    const currentProductLabel = optionGroups.flatMap((group) => (group.kind === "product" ? group.models.map((modelGroup) => ({ label: modelGroup.label, models: modelGroup.models })) : [])).find((item) => item.models.includes(current))?.label;
     const currentPrice = modelMenuPrice(config, current, capability, false, requirements);
     const quoteRequest = useMemo(() => modelQuoteRequest(config, current, capability, requirements), [capability, config, current, requirements]);
     const [routeQuote, setRouteQuote] = useState<LogicalModelQuote | undefined>();
@@ -163,7 +165,10 @@ export function ModelPicker({
         if (nextOpen && !options.length && !catalogPending) onMissingConfig?.();
         if (nextOpen) window.dispatchEvent(new CustomEvent("model-picker-open", { detail: pickerId }));
         if (nextOpen) {
-            setActiveGroupKey(optionGroups.find((group) => group.models.some((item) => item.models.includes(current)))?.key ?? null);
+            const compact = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 720px)").matches;
+            const currentGroupKey = optionGroups.find((group) => group.models.some((item) => item.models.includes(current)))?.key ?? null;
+            // 手机端先看分类目录，进入分类后用顶部返回按钮回到目录；桌面端保持两栏并定位当前分类。
+            setActiveGroupKey(compact && optionGroups.length > 1 ? null : (currentGroupKey ?? (compact ? (optionGroups[0]?.key ?? null) : null)));
         }
         setOpen(nextOpen);
     };
@@ -200,6 +205,49 @@ export function ModelPicker({
         const activeIndex = buttons.indexOf(document.activeElement as HTMLButtonElement);
         const nextIndex = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : event.key === "ArrowUp" ? Math.max(0, activeIndex - 1) : Math.min(buttons.length - 1, activeIndex + 1);
         focusPickerOption(buttons[nextIndex]);
+    };
+    const renderModelOption = (group: ModelPickerGroup, modelGroup: DisplayModelGroup) => {
+        const selected = modelGroup.models.includes(current);
+        const usable = modelDisabledReason ? modelGroup.models.filter((item) => !modelDisabledReason(item)) : modelGroup.models;
+        const model = usable.length ? compatibleModelInGroup(config, usable, selectionRequirements, selected ? current : undefined) : undefined;
+        const displayModel = model || (selected ? current : modelGroup.models[0]);
+        const disabledReason = model ? "" : usable.length ? modelCompatibilityError(config, usable[0], selectionRequirements) || "当前输入不符合该模型能力" : modelDisabledReason?.(modelGroup.models[0]) || "该模型不可用";
+        return (
+            <button
+                key={`${group.key}:${modelGroup.key}`}
+                type="button"
+                data-model-picker-item
+                role="option"
+                aria-selected={selected}
+                aria-disabled={Boolean(disabledReason)}
+                disabled={Boolean(disabledReason)}
+                className="canvas-model-picker-option disabled:cursor-not-allowed disabled:opacity-45"
+                style={{ background: selected ? theme.toolbar.activeBg : "transparent", color: theme.node.text }}
+                onClick={() => {
+                    if (!model) return;
+                    onChange(model);
+                    setOpen(false);
+                    window.requestAnimationFrame(() => triggerRef.current?.focus());
+                }}
+            >
+                <ModelLabel
+                    config={config}
+                    model={displayModel}
+                    capability={capability}
+                    theme={theme}
+                    creationVariant
+                    showConfiguredModelName={showConfiguredModelName}
+                    label={group.kind === "product" ? modelGroup.label : undefined}
+                    requirements={requirements}
+                    showPrice={showOptionPrices && creditsEnabled}
+                    disabledReason={disabledReason}
+                    showDescription
+                />
+                <span className="canvas-model-picker-option-check ml-1 shrink-0" aria-hidden="true">
+                    {selected ? <Check className="size-full" style={{ color: theme.node.activeStroke }} /> : null}
+                </span>
+            </button>
+        );
     };
     const content = (
         <div
@@ -296,55 +344,33 @@ export function ModelPicker({
                             .filter((group) => group.key === activeGroupKey)
                             .map((group) => (
                                 <section key={group.key} className="canvas-model-picker-group canvas-model-picker-model-pane min-w-0">
-                                    <div className="grid min-w-0 gap-1">
-                                        {group.models.map((modelGroup) => {
-                                            const selected = modelGroup.models.includes(current);
-                                            const usable = modelDisabledReason ? modelGroup.models.filter((item) => !modelDisabledReason(item)) : modelGroup.models;
-                                            const model = usable.length ? compatibleModelInGroup(config, usable, selectionRequirements, selected ? current : undefined) : undefined;
-                                            const displayModel = model || (selected ? current : modelGroup.models[0]);
-                                            const disabledReason = model
-                                                ? ""
-                                                : usable.length
-                                                  ? modelCompatibilityError(config, usable[0], selectionRequirements) || "当前输入不符合该模型能力"
-                                                  : modelDisabledReason?.(modelGroup.models[0]) || "该模型不可用";
-                                            return (
-                                                <button
-                                                    key={modelGroup.key}
-                                                    type="button"
-                                                    data-model-picker-item
-                                                    role="option"
-                                                    aria-selected={selected}
-                                                    aria-disabled={Boolean(disabledReason)}
-                                                    disabled={Boolean(disabledReason)}
-                                                    className="canvas-model-picker-option disabled:cursor-not-allowed disabled:opacity-45"
-                                                    style={{ background: selected ? theme.toolbar.activeBg : "transparent", color: theme.node.text }}
-                                                    onClick={() => {
-                                                        if (!model) return;
-                                                        onChange(model);
-                                                        setOpen(false);
-                                                        window.requestAnimationFrame(() => triggerRef.current?.focus());
-                                                    }}
-                                                >
-                                                    <ModelLabel
-                                                        config={config}
-                                                        model={displayModel}
-                                                        capability={capability}
-                                                        theme={theme}
-                                                        creationVariant
-                                                        showConfiguredModelName={showConfiguredModelName}
-                                                        label={group.kind === "product" ? modelGroup.label : undefined}
-                                                        requirements={requirements}
-                                                        showPrice={showOptionPrices && creditsEnabled}
-                                                        disabledReason={disabledReason}
-                                                        showDescription
-                                                    />
-                                                    <span className="canvas-model-picker-option-check ml-1 shrink-0" aria-hidden="true">
-                                                        {selected ? <Check className="size-full" style={{ color: theme.node.activeStroke }} /> : null}
-                                                    </span>
-                                                </button>
-                                            );
-                                        })}
+                                    <div className="canvas-model-picker-secondary-head">
+                                        <button
+                                            type="button"
+                                            className="canvas-model-picker-back"
+                                            aria-label="返回模型列表"
+                                            title="返回模型列表"
+                                            onClick={() => {
+                                                setActiveGroupKey(null);
+                                                focusMenuOption();
+                                            }}
+                                        >
+                                            <ChevronDown className="canvas-model-picker-brand-arrow" style={{ transform: "rotate(90deg)" }} aria-hidden="true" />
+                                        </button>
+                                        <span className="min-w-0 flex-1">
+                                            <span className="flex items-center gap-1.5 min-w-0">
+                                                <strong className="truncate block">{group.label}</strong>
+                                                {group.scope === "我的模型" ? (
+                                                    <span className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium leading-none bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/25">个人渠道</span>
+                                                ) : null}
+                                            </span>
+                                            <small>
+                                                {group.models.length} 个{group.kind === "product" ? "渠道" : "模型"}
+                                                {group.scope ? ` · ${group.scope}` : ""}
+                                            </small>
+                                        </span>
                                     </div>
+                                    <div className="grid min-w-0 gap-1">{group.models.map((modelGroup) => renderModelOption(group, modelGroup))}</div>
                                 </section>
                             ))}
                     </div>
@@ -412,7 +438,7 @@ export function ModelPicker({
                                         {currentLabelParts.secondary ? <span className="canvas-model-picker-trigger-secondary">{` · ${currentLabelParts.secondary}`}</span> : null}
                                     </>
                                 ) : creationVariant ? (
-                                    pickerModelDisplayName(config, current, showConfiguredModelName)
+                                    currentProductLabel || (showConfiguredModelName ? configuredModelDisplayName(config, current) : modelDisplayName(config, current))
                                 ) : (
                                     pickerModelOptionLabel(config, current, showConfiguredModelName)
                                 )

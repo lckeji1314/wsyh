@@ -73,6 +73,23 @@ func RegisterCanvasShareRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, share)
 	})
 
+	r.POST("/public/canvas-shares/:token/copy", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		if !enforceRateLimit(c, "public-canvas-copy:"+user.ID, 10, time.Minute) {
+			return
+		}
+		id, title, err := svc.CopyPublicCanvasShare(user.ID, c.Param("token"))
+		if err != nil {
+			fail(c, http.StatusNotFound, errors.New("分享链接无效或已失效"))
+			return
+		}
+		ok(c, gin.H{"id": id, "title": title})
+	})
+
 	r.GET("/public/canvas-shares/:token/resources/:resourceId/file", func(c *gin.Context) {
 		if !enforceRateLimit(c, "public-canvas-resource:"+c.ClientIP(), 300, time.Minute) {
 			return

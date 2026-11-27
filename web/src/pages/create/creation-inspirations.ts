@@ -1,4 +1,4 @@
-import { curatedInspirations, inspirationSources, type CreationInspiration } from "@/lib/inspirations/catalog";
+import type { CreationInspiration } from "@/lib/inspirations/catalog";
 import { inspirationReferenceLabels, inspirationReferenceResourceId, inspirationReferenceUrl, normalizeInspirationReferences } from "@/lib/inspirations/references";
 import type { CreationAttachment } from "./creation-assets";
 
@@ -6,7 +6,7 @@ export function creationInspirationAttachments(item: CreationInspiration): Creat
     const counts = { image: 0, video: 0, audio: 0 };
     return normalizeInspirationReferences(item.references).map((reference, index) => {
         const url = inspirationReferenceUrl(reference);
-        const resourceId = inspirationReferenceResourceId(reference.url);
+        const resourceId = inspirationReferenceResourceId(reference);
         return {
             id: `inspiration:${item.id || item.title}:${index}`,
             name: `${inspirationReferenceLabels[reference.kind]} ${++counts[reference.kind]}`,
@@ -18,11 +18,3 @@ export function creationInspirationAttachments(item: CreationInspiration): Creat
         } as CreationAttachment;
     });
 }
-
-/** Compatibility exports for the original creation page inspiration contract. */
-export const creationFeaturedWorks = curatedInspirations.map(({ sourceId, credit, ...item }) => ({
-    ...item,
-    ...(sourceId === "chatgpt-prompts" && credit ? { source: credit } : {}),
-}));
-
-export const inspirationSource = inspirationSources["chatgpt-prompts"];

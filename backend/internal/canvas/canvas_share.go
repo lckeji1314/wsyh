@@ -130,6 +130,59 @@ func (s *Service) PublicCanvasShare(token string) (PublicCanvasShare, error) {
 	return PublicCanvasShare{Project: publicProject, ExpiresAt: share.ExpiresAt}, nil
 }
 
+// CopySharedCanvas 把公开分享清洗后的画布复制为当前用户的新画布。
+// 复制的是布局、提示词和公开媒体地址，不复制原作者的私有资源或任务信息。
+func (s *Service) CopySharedCanvas(userID, token string) (*model.CanvasProject, error) {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return nil, gorm.ErrRecordNotFound
+	}
+	_, project, err := s.sharedCanvasProject(token)
+	if err != nil {
+		return nil, err
+	}
+	publicProject, _, err := publicCanvasProject(project, token)
+	if err != nil {
+		return nil, err
+	}
+	title := kernel.DefaultString(kernel.StringValue(publicProject["title"]), project.Title)
+	if title == "" {
+		title = "未命名画布"
+	}
+	title = clipCanvasCopyTitle(title)
+	id := "canvas:" + kernel.NewID()
+	now := time.Now().UTC()
+	publicProject["id"] = id
+	publicProject["title"] = title
+	publicProject["createdAt"] = now
+	publicProject["updatedAt"] = now
+	payload, err := json.Marshal(publicProject)
+	if err != nil {
+		return nil, err
+	}
+	copied := &model.CanvasProject{
+		ID:          id,
+		UserID:      userID,
+		Title:       title,
+		PayloadJSON: string(payload),
+		Revision:    1,
+	}
+	if err := s.repo.Save(copied); err != nil {
+		return nil, err
+	}
+	return copied, nil
+}
+
+func clipCanvasCopyTitle(title string) string {
+	const suffix = "（同款）"
+	runes := []rune(strings.TrimSpace(title))
+	limit := 240 - len([]rune(suffix))
+	if len(runes) > limit {
+		runes = runes[:limit]
+	}
+	return string(runes) + suffix
+}
+
 func (s *Service) OpenSharedCanvasResource(token string, resourceID string) (*model.Resource, io.ReadCloser, error) {
 	stream, err := s.OpenSharedCanvasResourceRange(token, resourceID, "")
 	if err != nil {

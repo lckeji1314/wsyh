@@ -506,6 +506,7 @@ func migrations() []tableMigration {
 		migrateTable[model.Task]("tasks"),
 		migrateTable[model.WorkbenchTool]("workbench_tools"),
 		migrateTable[model.WorkbenchPreset]("workbench_presets"),
+		migrateTable[model.CreationTemplate]("creation_templates"),
 		migrateTable[model.InspirationFeedEntry]("inspiration_feed_entries"),
 		migrateTable[model.UserInspiration]("user_inspirations"),
 		migrateTable[model.PoseLibrarySource]("pose_library_sources"),
