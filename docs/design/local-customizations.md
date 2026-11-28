@@ -59,6 +59,7 @@
 | --- | --- | --- |
 | 本地插件 | 保留 `baicheng-seedance`、`bby-h3`、`cangyuan-midjourney-direct`、`cangyuan-seedream-layers`、`openai-images-ratio`、`video-reference-urls`；保留 MiniMax Hailuo V2 的优化参数映射 | `plugin-packages/` 相应源码和发行包；`baicheng-seedance`、`cangyuan-midjourney-direct`、`video-reference-urls` 当前只有发行包 |
 | CDN 与地址缓存 | `cdnIncludeBucket`；按资源用途分发；配置变更触发当前页、跨标签及持久缓存失效；媒体刷新授权地址，按账号隔离 | `backend/internal/storage/delivery.go`、`objects.go`、`backend/internal/app/resource_access.go`、`web/src/services/api/resources.ts`、`web/src/hooks/use-resource-access-revision.ts` 及媒体调用方 |
+| 公开助手动画缓存 | 仅 `/api/public/appearance/avatar/` 在后端已有缓存头时不再追加默认重新验证策略，覆盖公开 MP4 和 `avatar.json`；其余路径及缺少后端缓存头的响应继续使用原有规则 | `nginx.conf` |
 | OSS 配置事务 | 配置、存储位置和启用状态原子提交；连接测试/发布使用版本条件拒绝迟到结果；旧资源固定创建时的存储位置 | `backend/internal/app/settings.go`、`storage_location.go`、`backend/internal/repository/repository_storage_resources.go`、平台/个人 OSS 表单 |
 | S3 浏览器上传 | 仅 `provider=s3` 短期签名 PUT；固定使用后台/个人配置的 S3 API Endpoint，不使用展示/CDN 自定义域名，不自动试两套地址；复用解密和存储选择，后端核验、条件复制、原子配额与完成登记；上传占用时间显式按微秒写入，完成及旧占用校验保持严格；可恢复失败以同一上传身份走原服务器路径；其他厂商及特殊系统素材保持原上传方式 | `web/src/services/api/resources.ts`、`backend/internal/handler/resource_direct_upload.go`、`resource_upload_session.go`、`backend/internal/app/resource_direct_upload.go`、`backend/internal/repository/resource_direct_upload.go`、`backend/internal/storage/s3_upload.go` |
 | 私有上传与发版 | 日常上传私有分支；显式手动发布先过质量检查，再发布镜像、Release 和更新器；`.changes` 汇总未发布中文记录 | `.github/workflows/publish-private-images.yml`、`publish-images.yml`、`quality.yml`、`scripts/collect-release-notes.mjs`、`scripts/install-host-updater.sh`、`docs/design/dynamic-update.md` |
@@ -232,3 +233,10 @@
 - 侧栏「创作模板」增加 New 标记，游客会话下同样显示；补齐六份语言包的 `nav.collapsed.templates`，修复收起侧栏时显示原始 key（`nav.colla…`）的问题，收起时显示「模板」短名。
 - 代码入口：`web/src/components/creation-templates/creation-template-rail.tsx`、`creation-templates.css`、`web/src/pages/create/index.tsx`、`creation-workspace.tsx`、`web/src/pages/inspirations/inspirations.css`、`web/src/pages/templates/templates.css`、`web/src/components/canvas/canvas-template-picker.css`、`web/src/components/layout/workspace-sidebar-nav.tsx`、六份语言包。
 - 验证状态：前端 `bun run typecheck`、`bun run lint`、`bun run build` 通过；真实 Vite 页面截图确认：模板区无标题行和「全部模板」入口、保存图标位于输入区、分隔线宽 1040px 且两端渐隐、收起侧栏显示「模板」、模板中心标题 31.68px 且顶部留白 24px、画布弹窗标题 25.6px、游客会话下侧栏显示「创作模板 New」。未提交。
+
+### 2026-11-28：公开助手动画包缓存头去重
+
+- 仅对 `/api/public/appearance/avatar/` 识别后端缓存头；后端已声明策略时容器 Nginx 不再叠加默认 `no-cache, must-revalidate`，没有声明时仍使用原默认值。公开 MP4 和动作清单沿用后端的一年缓存策略。
+- 官方同步时保留该路径限定；个人助手、管理员预览、用户头像、Logo、Live2D、其他 API、HTML 和静态构建文件的规则保持原样，不修改接口或播放器。
+- 代码入口为 `nginx.conf`，接口说明同步到 `docs/content/docs/backend/http-api.mdx`。
+- 验证状态：按用户要求，最终限定版本只核对代码差异，未继续执行测试；先前临时验证运行时与数据已清理。尚未部署。
