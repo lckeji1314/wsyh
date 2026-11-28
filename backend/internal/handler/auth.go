@@ -40,7 +40,7 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		policy, available := loadRuntimePolicy(c, svc)
-		if !available || !enforceRateLimit(c, "register:"+c.ClientIP(), policy.Request.RegisterPerHour, time.Hour) {
+		if !available || !enforceRateLimit(c, "register:"+c.GetHeader("X-Visitor-IP"), policy.Request.RegisterPerHour, time.Hour) {
 			return
 		}
 		req.LoginContext = loginRequestContext(c)
@@ -63,7 +63,7 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		policy, available := loadRuntimePolicy(c, svc)
-		if !available || !enforceRateLimit(c, "email-code:"+c.ClientIP(), policy.Request.EmailCodePerHour, time.Hour) {
+		if !available || !enforceRateLimit(c, "email-code:"+c.GetHeader("X-Visitor-IP"), policy.Request.EmailCodePerHour, time.Hour) {
 			return
 		}
 		if !enforceRateLimit(c, "registration-email-account:"+passwordResetRateLimitSubject(req.Email), 10, time.Hour) {
@@ -85,7 +85,7 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		policy, available := loadRuntimePolicy(c, svc)
-		if !available || !enforceRateLimit(c, "password-reset-code-ip:"+c.ClientIP(), policy.Request.EmailCodePerHour, time.Hour) {
+		if !available || !enforceRateLimit(c, "password-reset-code-ip:"+c.GetHeader("X-Visitor-IP"), policy.Request.EmailCodePerHour, time.Hour) {
 			return
 		}
 		if !enforceRateLimit(c, "password-reset-code-account:"+passwordResetRateLimitSubject(req.Email), policy.Request.EmailCodePerHour, time.Hour) {
@@ -105,7 +105,7 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		policy, available := loadRuntimePolicy(c, svc)
-		if !available || !enforceRateLimit(c, "password-reset-ip:"+c.ClientIP(), policy.Request.LoginIPPerTenMinutes, 10*time.Minute) {
+		if !available || !enforceRateLimit(c, "password-reset-ip:"+c.GetHeader("X-Visitor-IP"), policy.Request.LoginIPPerTenMinutes, 10*time.Minute) {
 			return
 		}
 		if !enforceRateLimit(c, "password-reset-account:"+passwordResetRateLimitSubject(req.Email), policy.Request.LoginAccountPerTenMinutes, 10*time.Minute) {
@@ -125,7 +125,7 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		policy, available := loadRuntimePolicy(c, svc)
-		if !available || !enforceRateLimit(c, "login-ip:"+c.ClientIP(), policy.Request.LoginIPPerTenMinutes, 10*time.Minute) {
+		if !available || !enforceRateLimit(c, "login-ip:"+c.GetHeader("X-Visitor-IP"), policy.Request.LoginIPPerTenMinutes, 10*time.Minute) {
 			return
 		}
 		subject, err := svc.LoginRateLimitSubject(req.Username)
@@ -133,7 +133,7 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		if !enforceRateLimit(c, "login:"+c.ClientIP()+":"+subject, policy.Request.LoginAccountPerTenMinutes, 10*time.Minute) {
+		if !enforceRateLimit(c, "login:"+c.GetHeader("X-Visitor-IP")+":"+subject, policy.Request.LoginAccountPerTenMinutes, 10*time.Minute) {
 			return
 		}
 		req.LoginContext = loginRequestContext(c)
@@ -148,7 +148,7 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 		ok(c, gin.H{"user": result.User})
 	})
 	r.GET("/auth/linuxdo/start", func(c *gin.Context) {
-		if !enforceRateLimit(c, "linuxdo-start:"+c.ClientIP(), 20, 10*time.Minute) {
+		if !enforceRateLimit(c, "linuxdo-start:"+c.GetHeader("X-Visitor-IP"), 20, 10*time.Minute) {
 			return
 		}
 		acceptedTerms := c.Query("acceptedTerms") == "true"
@@ -228,7 +228,7 @@ func RegisterOAuthCallbackRoutes(r gin.IRoutes, svc *service.Service) {
 
 func linuxDOCallbackHandler(svc *service.Service) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if !enforceRateLimit(c, "linuxdo-callback:"+c.ClientIP(), 30, 10*time.Minute) {
+		if !enforceRateLimit(c, "linuxdo-callback:"+c.GetHeader("X-Visitor-IP"), 30, 10*time.Minute) {
 			return
 		}
 		reauthentication, stateErr := svc.LinuxDOReauthenticationState(c.Query("state"))

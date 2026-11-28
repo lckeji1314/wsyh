@@ -71,7 +71,7 @@ func registerWechatRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 	start := func(purpose string) gin.HandlerFunc {
 		return func(c *gin.Context) {
-			if !wechatRequest(c) || !enforceRateLimit(c, "wechat-"+purpose+":"+c.ClientIP(), 20, 10*time.Minute) {
+			if !wechatRequest(c) || !enforceRateLimit(c, "wechat-"+purpose+":"+c.GetHeader("X-Visitor-IP"), 20, 10*time.Minute) {
 				return
 			}
 			var user *model.User
@@ -98,7 +98,7 @@ func registerWechatRoutes(r *gin.RouterGroup, svc *service.Service) {
 	r.GET("/auth/wechat/callback", rejectedLoginAudit(svc, "wechat"), func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		c.Header("Referrer-Policy", "no-referrer")
-		if !enforceRateLimit(c, "wechat-callback:"+c.ClientIP(), 30, 10*time.Minute) {
+		if !enforceRateLimit(c, "wechat-callback:"+c.GetHeader("X-Visitor-IP"), 30, 10*time.Minute) {
 			return
 		}
 		state := c.Query("state")
@@ -132,7 +132,7 @@ func registerWechatRoutes(r *gin.RouterGroup, svc *service.Service) {
 		c.Redirect(http.StatusFound, result.Next)
 	})
 	r.GET("/auth/wechat/registration", func(c *gin.Context) {
-		if !wechatRequest(c) || !enforceRateLimit(c, "wechat-registration-read:"+c.ClientIP(), 30, 10*time.Minute) {
+		if !wechatRequest(c) || !enforceRateLimit(c, "wechat-registration-read:"+c.GetHeader("X-Visitor-IP"), 30, 10*time.Minute) {
 			return
 		}
 		result, err := svc.WechatRegistration(wechatCookieValue(c, wechatRegistrationCookie))
@@ -154,7 +154,7 @@ func registerWechatRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		policy, available := loadRuntimePolicy(c, svc)
-		if !available || !enforceRateLimit(c, "register:"+c.ClientIP(), policy.Request.RegisterPerHour, time.Hour) {
+		if !available || !enforceRateLimit(c, "register:"+c.GetHeader("X-Visitor-IP"), policy.Request.RegisterPerHour, time.Hour) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)

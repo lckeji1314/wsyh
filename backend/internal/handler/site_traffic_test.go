@@ -374,6 +374,34 @@ func TestSiteTrafficDatabaseFailureDoesNotBecomeEmptySuccess(t *testing.T) {
 	}
 }
 
+func TestSiteTrafficRateLimitUsesOnlyVisitorIP(t *testing.T) {
+	for _, visitorIP := range []string{"203.0.113.10", ""} {
+		t.Run("visitor="+visitorIP, func(t *testing.T) {
+			router, _ := siteTrafficHandlerFixture(t)
+			for i := 0; i < 120; i++ {
+				allowed, err := runtimeService.AllowRequest(t.Context(), siteTrafficRateBucket(visitorIP), 120, time.Minute)
+				if err != nil || !allowed {
+					t.Fatalf("prepare visitor rate limit: allowed=%v err=%v", allowed, err)
+				}
+			}
+			request := httptest.NewRequest(http.MethodPost, "https://traffic.example.test/api/traffic/events", strings.NewReader(`{"events":[`+siteTrafficEventJSON()+`]}`))
+			request.Header.Set("Origin", "https://traffic.example.test")
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("X-Forwarded-For", "198.51.100.20")
+			request.Header.Set("X-Real-IP", "198.51.100.21")
+			request.RemoteAddr = "192.0.2.30:1234"
+			if visitorIP != "" {
+				request.Header.Set("X-Visitor-IP", visitorIP)
+			}
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			if response.Code != http.StatusTooManyRequests {
+				t.Fatalf("visitor IP rate limit bypassed: %d %s", response.Code, response.Body.String())
+			}
+		})
+	}
+}
+
 func TestSiteTrafficStorageExemptionAndRateKeysStayBounded(t *testing.T) {
 	if !storageReadOnlyExempt(http.MethodPost, "/api/traffic/events") {
 		t.Fatal("anonymous traffic events must bypass user storage ownership")

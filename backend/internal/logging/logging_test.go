@@ -80,6 +80,39 @@ func TestAccessLogSkipsSuccessfulQueries(t *testing.T) {
 	}
 }
 
+func TestAccessLogUsesOnlyVisitorIP(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, visitorIP := range []string{"203.0.113.10", "2001:db8::10", ""} {
+		t.Run("visitor="+visitorIP, func(t *testing.T) {
+			buffer := setupBuffer(t, slog.LevelInfo)
+			router := gin.New()
+			router.Use(AccessLog(nil))
+			router.POST("/api/items", func(c *gin.Context) { c.Status(http.StatusCreated) })
+			request := httptest.NewRequest(http.MethodPost, "/api/items", nil)
+			request.RemoteAddr = "192.0.2.30:1234"
+			request.Header.Set("X-Forwarded-For", "198.51.100.20")
+			request.Header.Set("X-Real-IP", "198.51.100.21")
+			if visitorIP != "" {
+				request.Header.Set("X-Visitor-IP", visitorIP)
+			}
+			router.ServeHTTP(httptest.NewRecorder(), request)
+			want := "ip=" + visitorIP
+			if visitorIP == "" {
+				want = `ip=""`
+			}
+			output := buffer.String()
+			if !strings.Contains(output, want) {
+				t.Fatalf("missing visitor IP %q in log: %s", want, output)
+			}
+			for _, fallback := range []string{"192.0.2.30", "198.51.100.20", "198.51.100.21"} {
+				if strings.Contains(output, fallback) {
+					t.Fatalf("fallback IP leaked into log: %s", output)
+				}
+			}
+		})
+	}
+}
+
 func TestAccessLevelSlowRequest(t *testing.T) {
 	setupBuffer(t, slog.LevelInfo)
 	if got := accessLevel(http.MethodGet, "/api/items", 200, 2*time.Second, false); got != slog.LevelWarn {

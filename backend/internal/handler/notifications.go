@@ -17,7 +17,7 @@ func registerNotificationRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		policy, available := loadRuntimePolicy(c, svc)
-		if !available || !enforceRateLimit(c, "verification-send:"+c.ClientIP(), policy.Request.EmailCodePerHour, time.Hour) {
+		if !available || !enforceRateLimit(c, "verification-send:"+c.GetHeader("X-Visitor-IP"), policy.Request.EmailCodePerHour, time.Hour) {
 			return
 		}
 		var actor *model.User
@@ -46,7 +46,7 @@ func registerNotificationRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, 400, err)
 			return
 		}
-		if !enforceRateLimit(c, "verification-login:"+c.ClientIP(), 30, time.Hour) {
+		if !enforceRateLimit(c, "verification-login:"+c.GetHeader("X-Visitor-IP"), 30, time.Hour) {
 			return
 		}
 		req.LoginContext = loginRequestContext(c)

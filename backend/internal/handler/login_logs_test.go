@@ -50,6 +50,34 @@ func TestLoginLogsPasswordAndLogoutLifecycle(t *testing.T) {
 	}
 }
 
+func TestLoginLogsUseOnlyVisitorIP(t *testing.T) {
+	for _, visitorIP := range []string{"203.0.113.10", "2001:db8::10", ""} {
+		t.Run("visitor="+visitorIP, func(t *testing.T) {
+			router, db, _ := profileHandlerFixture(t, "sqlite")
+			request := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"username":"profile-user","password":"old-password"}`))
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("X-Forwarded-For", "198.51.100.20")
+			request.Header.Set("X-Real-IP", "198.51.100.21")
+			request.RemoteAddr = "192.0.2.30:1234"
+			if visitorIP != "" {
+				request.Header.Set("X-Visitor-IP", visitorIP)
+			}
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			if response.Code != http.StatusOK {
+				t.Fatalf("login: %d %s", response.Code, response.Body.String())
+			}
+			var logs []model.LoginLog
+			if err := db.Find(&logs).Error; err != nil {
+				t.Fatal(err)
+			}
+			if len(logs) != 1 || logs[0].Result != "success" || logs[0].IP != visitorIP {
+				t.Fatalf("login must store only X-Visitor-IP %q: %#v", visitorIP, logs)
+			}
+		})
+	}
+}
+
 func TestLoginLogsForgedAndExpiredLogoutDoNotRevokeOrLog(t *testing.T) {
 	router, db, cookie := profileHandlerFixture(t)
 	for _, value := range []string{"profile-session.forged-token", "", "invalid"} {

@@ -46,7 +46,7 @@ func RegisterFinanceRoutes(r *gin.RouterGroup, svc *service.Service) {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
-		account, err := svc.RedeemCredits(user, req.Code, c.ClientIP())
+		account, err := svc.RedeemCredits(user, req.Code, c.GetHeader("X-Visitor-IP"))
 		if err != nil {
 			failService(c, err)
 			return

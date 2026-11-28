@@ -8,7 +8,7 @@ import (
 )
 
 func loginRequestContext(c *gin.Context) service.LoginContext {
-	return service.LoginContext{IP: c.ClientIP(), UserAgent: c.Request.UserAgent()}
+	return service.LoginContext{IP: c.GetHeader("X-Visitor-IP"), UserAgent: c.Request.UserAgent()}
 }
 
 // 补充 JSON 校验和频控等在认证域调用之前被拒绝的请求；不读取或保存原始请求正文。

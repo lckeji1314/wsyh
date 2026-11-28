@@ -59,7 +59,7 @@ func RegisterCanvasShareRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 
 	r.GET("/public/canvas-shares/:token", func(c *gin.Context) {
-		if !enforceRateLimit(c, "public-canvas:"+c.ClientIP(), 120, time.Minute) {
+		if !enforceRateLimit(c, "public-canvas:"+c.GetHeader("X-Visitor-IP"), 120, time.Minute) {
 			return
 		}
 		share, err := svc.PublicCanvasShare(c.Param("token"))
@@ -91,7 +91,7 @@ func RegisterCanvasShareRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 
 	r.GET("/public/canvas-shares/:token/resources/:resourceId/file", func(c *gin.Context) {
-		if !enforceRateLimit(c, "public-canvas-resource:"+c.ClientIP(), 300, time.Minute) {
+		if !enforceRateLimit(c, "public-canvas-resource:"+c.GetHeader("X-Visitor-IP"), 300, time.Minute) {
 			return
 		}
 		opts := resourceAccessOptions(c)

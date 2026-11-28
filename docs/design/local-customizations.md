@@ -60,6 +60,7 @@
 | 本地插件 | 保留 `baicheng-seedance`、`bby-h3`、`cangyuan-midjourney-direct`、`cangyuan-seedream-layers`、`openai-images-ratio`、`video-reference-urls`；保留 MiniMax Hailuo V2 的优化参数映射 | `plugin-packages/` 相应源码和发行包；`baicheng-seedance`、`cangyuan-midjourney-direct`、`video-reference-urls` 当前只有发行包 |
 | CDN 与地址缓存 | `cdnIncludeBucket`；按资源用途分发；配置变更触发当前页、跨标签及持久缓存失效；媒体刷新授权地址，按账号隔离 | `backend/internal/storage/delivery.go`、`objects.go`、`backend/internal/app/resource_access.go`、`web/src/services/api/resources.ts`、`web/src/hooks/use-resource-access-revision.ts` 及媒体调用方 |
 | 公开助手动画缓存 | 仅 `/api/public/appearance/avatar/` 在后端已有缓存头时不再追加默认重新验证策略，覆盖公开 MP4 和 `avatar.json`；其余路径及缺少后端缓存头的响应继续使用原有规则 | `nginx.conf` |
+| 用户 IP 来源 | 登录与访问日志、兑换核销、按 IP 限流和 Turnstile 只读取 `X-Visitor-IP`，缺失保持空值，不回退其他标头或连接地址；入口提供可信标头，应用 Nginx 仅透传并用于访问日志 | `backend/internal/handler/`、`backend/internal/logging/http.go`、`nginx.conf` |
 | OSS 配置事务 | 配置、存储位置和启用状态原子提交；连接测试/发布使用版本条件拒绝迟到结果；旧资源固定创建时的存储位置 | `backend/internal/app/settings.go`、`storage_location.go`、`backend/internal/repository/repository_storage_resources.go`、平台/个人 OSS 表单 |
 | S3 浏览器上传 | 仅 `provider=s3` 短期签名 PUT；固定使用后台/个人配置的 S3 API Endpoint，不使用展示/CDN 自定义域名，不自动试两套地址；复用解密和存储选择，后端核验、条件复制、原子配额与完成登记；上传占用时间显式按微秒写入，完成及旧占用校验保持严格；可恢复失败以同一上传身份走原服务器路径；其他厂商及特殊系统素材保持原上传方式 | `web/src/services/api/resources.ts`、`backend/internal/handler/resource_direct_upload.go`、`resource_upload_session.go`、`backend/internal/app/resource_direct_upload.go`、`backend/internal/repository/resource_direct_upload.go`、`backend/internal/storage/s3_upload.go` |
 | 私有上传与发版 | 日常上传私有分支；显式手动发布先过质量检查，再发布镜像、Release 和更新器；`.changes` 汇总未发布中文记录 | `.github/workflows/publish-private-images.yml`、`publish-images.yml`、`quality.yml`、`scripts/collect-release-notes.mjs`、`scripts/install-host-updater.sh`、`docs/design/dynamic-update.md` |
@@ -240,3 +241,10 @@
 - 官方同步时保留该路径限定；个人助手、管理员预览、用户头像、Logo、Live2D、其他 API、HTML 和静态构建文件的规则保持原样，不修改接口或播放器。
 - 代码入口为 `nginx.conf`，接口说明同步到 `docs/content/docs/backend/http-api.mdx`。
 - 验证状态：按用户要求，最终限定版本只核对代码差异，未继续执行测试；先前临时验证运行时与数据已清理。尚未部署。
+
+### 2026-11-29：用户 IP 只读取指定标头
+
+- 登录日志、HTTP 访问日志、兑换核销、认证和公开接口限流、Turnstile 统一直接读取 `X-Visitor-IP`；缺失保持空值，不从其他转发头或连接地址补全，缺失值共享对应的 IP 限流额度。
+- 应用 Nginx 的全部代理入口仅透传该标头，访问日志同样读取该值；部署入口负责提供可信标头。来源安全校验仍使用实际连接对端判断代理和协议，不将其作为用户 IP。官方同步时保留单一来源和无兜底约束。
+- 代码入口为 `backend/internal/handler/` 的认证、登录日志、兑换、分享、灵感、方舟回调与访问统计入口，以及 `backend/internal/logging/http.go`、`nginx.conf`；接口合同同步到 `docs/content/docs/backend/http-api.mdx`。
+- 验证状态：后端访问日志、登录日志 IPv4/IPv6/缺失标头入库、网站访问统计与来源校验专项通过；Go 格式、差异和更新记录格式检查通过，Nginx 静态核对覆盖 8 个代理入口。本机无 Nginx 可执行程序，未运行 `nginx -t`，未验证线上入口代理、PostgreSQL 或 Redis；本次只上传代码，不发版或部署。

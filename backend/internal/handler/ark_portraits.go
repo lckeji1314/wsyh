@@ -92,7 +92,7 @@ func RegisterArkPortraitRoutes(r *gin.RouterGroup, svc *service.Service) {
 	})
 	// 认证页完成后由终端用户浏览器打开（多为未登录的手机），只凭一次性 state 识别会话。
 	r.GET("/ark-portraits/callback/:state", func(c *gin.Context) {
-		if !enforceArkPortraitRate(c, svc, "ark-portrait-callback:"+c.ClientIP()) {
+		if !enforceArkPortraitRate(c, svc, "ark-portrait-callback:"+c.GetHeader("X-Visitor-IP")) {
 			return
 		}
 		target := svc.HandleArkPortraitCallback(c.Request.Context(), c.Param("state"), c.Request.URL.Query())

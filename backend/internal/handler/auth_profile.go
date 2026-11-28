@@ -23,7 +23,7 @@ func registerAuthProfileRoutes(r *gin.RouterGroup, svc *service.Service) {
 	actor := func(c *gin.Context) *model.User { return c.MustGet("profileActor").(*model.User) }
 	securityWrite := func(c *gin.Context) bool {
 		policy, available := loadRuntimePolicy(c, svc)
-		return available && enforceRateLimit(c, "profile-security-ip:"+c.ClientIP(), policy.Request.LoginIPPerTenMinutes, 10*time.Minute) &&
+		return available && enforceRateLimit(c, "profile-security-ip:"+c.GetHeader("X-Visitor-IP"), policy.Request.LoginIPPerTenMinutes, 10*time.Minute) &&
 			enforceRateLimit(c, "profile-security-user:"+actor(c).ID, policy.Request.LoginAccountPerTenMinutes, 10*time.Minute)
 	}
 	profile.GET("", func(c *gin.Context) {

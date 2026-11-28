@@ -25,7 +25,7 @@ func RegisterSiteTrafficRoutes(r *gin.RouterGroup, svc *service.Service) {
 	r.POST("/traffic/events", func(c *gin.Context) {
 		// 固定1024个散列桶，不保存IP，也不让未淘汰的localRate map随匿名身份数增长；碰撞会共享额度。
 		if !enforceRateLimit(c, "site-traffic:all", 3000, time.Minute) ||
-			!enforceRateLimit(c, siteTrafficRateBucket(c.ClientIP()), 120, time.Minute) {
+			!enforceRateLimit(c, siteTrafficRateBucket(c.GetHeader("X-Visitor-IP")), 120, time.Minute) {
 			return
 		}
 		if !siteTrafficOriginAllowed(c) {

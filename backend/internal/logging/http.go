@@ -49,7 +49,7 @@ func AccessLog(redactPath func(string) string) gin.HandlerFunc {
 			slog.String("path", path),
 			slog.Int("status", status),
 			slog.Int64("latency_ms", latency.Milliseconds()),
-			slog.String("ip", c.ClientIP()),
+			slog.String("ip", c.GetHeader("X-Visitor-IP")),
 		}
 		if requestID := c.Writer.Header().Get("X-Request-ID"); requestID != "" {
 			attrs = append(attrs, slog.String("request_id", requestID))

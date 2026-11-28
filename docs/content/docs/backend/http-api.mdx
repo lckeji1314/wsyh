@@ -5,6 +5,14 @@ description: 信封、错误码与 OpenAPI
 
 # HTTP API 合同
 
+## 用户 IP 来源
+
+后端用户 IP 只读取请求头 `X-Visitor-IP`，用于登录日志、HTTP 访问日志、兑换核销、按 IP 限流和 Turnstile 校验。缺失或空值保持为空，不回退到 `X-Forwarded-For`、`X-Real-IP`、其他 IP 标头或连接对端地址。已有历史记录不改写。
+
+缺失 IP 的登录日志和核销记录保存空值；按 IP 限流继续执行，缺失值共享对应的 IP 限流额度，网站访问统计仍使用固定散列桶。Turnstile 不发送空的 `remoteip`。
+
+部署入口须提供可信的 `X-Visitor-IP` 并覆盖访客自行提交的同名头；应用 Nginx 只透传该值，不生成替代 IP。Nginx 访问日志同样读取该头，缺失时显示 `-`。来源安全校验使用的直接连接对端地址仅用于判断代理和协议，不作为用户 IP。
+
 ## 团队空间
 
 以下接口均在 `/api` 下，使用登录 Cookie。`teamId`、`membershipId`、素材 ID 只用于定位；操作权限由服务端根据当前账号及其有效成员关系决定。成员不能访问其他团队或冒用所有者，待处理邀请不授予读取权限。
@@ -55,7 +63,7 @@ description: 信封、错误码与 OpenAPI
 - `GET /admin/settings/turnstile`：仅管理员。读取 `data.setting` 中的 `enabled`、`siteKey`、`hasSecretKey`、`updatedBy`、`createdAt` 和 `updatedAt`；永远不返回 Turnstile 密钥原文。
 - `PATCH /admin/settings/turnstile`：仅管理员，提交 `{enabled, siteKey, secretKey}`。`secretKey` 以加密形式保存；提交空字符串表示保留已保存的密钥。启用时必须同时配置站点密钥和密钥，服务端会拒绝不完整配置。
 
-启用后，公开 `GET /auth/settings` 返回 `turnstileEnabled: true` 和用于浏览器渲染组件的 `turnstileSiteKey`。登录页和注册页先通过 Cloudflare Turnstile 获取一次性令牌，并把令牌作为 `turnstileToken` 提交给密码登录、验证码登录、普通注册或微信注册补全接口。服务端固定调用 Cloudflare 的 Siteverify 地址校验令牌，并把客户端 IP 一并提交；未提交、过期、无效、网络失败或响应格式异常都拒绝登录/注册。首次创建管理员账号也受此校验保护。关闭机器人保护时保持原有登录和注册流程，令牌字段可省略。
+启用后，公开 `GET /auth/settings` 返回 `turnstileEnabled: true` 和用于浏览器渲染组件的 `turnstileSiteKey`。登录页和注册页先通过 Cloudflare Turnstile 获取一次性令牌，并把令牌作为 `turnstileToken` 提交给密码登录、验证码登录、普通注册或微信注册补全接口。服务端固定调用 Cloudflare 的 Siteverify 地址校验令牌，仅在 `X-Visitor-IP` 非空时提交 `remoteip`；令牌未提交、过期、无效、网络失败或响应格式异常都拒绝登录/注册。首次创建管理员账号也受此校验保护。关闭机器人保护时保持原有登录和注册流程，令牌字段可省略。
 
 ## 官方素材扩展
 

@@ -23,7 +23,7 @@ func registerOIDCRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, kernel.Forbidden("请从影策登录页发起 OIDC 登录"))
 			return
 		}
-		if !enforceRateLimit(c, "oidc-start:"+c.ClientIP(), 20, 10*time.Minute) {
+		if !enforceRateLimit(c, "oidc-start:"+c.GetHeader("X-Visitor-IP"), 20, 10*time.Minute) {
 			return
 		}
 		target, state, err := svc.BeginOIDCLogin(c.Request.Context(), c.Query("next"), c.Query("acceptedTerms") == "true")
@@ -37,7 +37,7 @@ func registerOIDCRoutes(r *gin.RouterGroup, svc *service.Service) {
 	r.GET("/auth/oidc/callback", rejectedLoginAudit(svc, "oidc"), func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		c.Header("Referrer-Policy", "no-referrer")
-		if !enforceRateLimit(c, "oidc-callback:"+c.ClientIP(), 30, 10*time.Minute) {
+		if !enforceRateLimit(c, "oidc-callback:"+c.GetHeader("X-Visitor-IP"), 30, 10*time.Minute) {
 			return
 		}
 		state := c.Query("state")
