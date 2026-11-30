@@ -146,11 +146,6 @@
 :root[data-skin="longying-ink"].dark .app-user-workspace .creation-composer {
     background-color: #1b1915;
 }
-:root[data-skin="longying-ink"].dark .app-user-workspace .app-workspace-topbar-credit-pill {
-    border-color: rgba(236, 229, 214, 0.11);
-    background: #1f1c18;
-    color: rgba(236, 229, 214, 0.72);
-}
 :root[data-skin="longying-ink"] .app-user-workspace .app-workspace-sidebar-profile-menu :is(a, button):hover {
     background: rgba(62, 46, 24, 0.07);
     color: inherit;
@@ -953,11 +948,6 @@
     width: 18px;
     height: 18px;
     filter: none;
-}
-
-:root[data-skin="longying-ink"] .app-user-workspace .app-workspace-topbar-credit-pill:hover {
-    border-color: color-mix(in srgb, var(--ink-ink) 22%, transparent);
-    background: var(--ink-sheet);
 }
 
 /* 素材库空状态说明：品牌名和后半句之间留一点空，品牌名用宋体。 */

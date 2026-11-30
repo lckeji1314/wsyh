@@ -136,48 +136,11 @@
     max-height: 19rem;
     margin-top: var(--space-2);
 }
-.app-workspace-topbar-credit-pill.space-credit-pill {
-    max-width: min(42vw, 28rem);
-    min-width: 0;
-}
-.space-credit-pill strong {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-@media (max-width: 850px) {
-    .app-workspace-topbar-credit-pill.space-credit-pill small {
-        display: inline;
-        margin-inline-start: 0;
-        padding-inline-start: var(--space-1);
-        font-variant-numeric: tabular-nums;
-    }
-}
 @media (max-width: 540px) {
     .space-directory-row {
         gap: var(--space-2);
     }
     .space-directory-row[data-group] {
         padding-left: var(--space-3);
-    }
-    .app-workspace-topbar-credit-pill.space-credit-pill {
-        max-width: 36vw;
-    }
-    .app-workspace-topbar-credit-pill.space-credit-pill:has(small) {
-        display: grid;
-        grid-template-columns: auto 1fr;
-        gap: 0 var(--space-1);
-        line-height: 1.1;
-    }
-    .app-workspace-topbar-credit-pill.space-credit-pill:has(small) > svg {
-        display: none;
-    }
-    .app-workspace-topbar-credit-pill.space-credit-pill small {
-        grid-column: 1 / -1;
-        padding-inline-start: 0;
-        border: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
     }
 }

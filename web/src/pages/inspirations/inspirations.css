@@ -1,5 +1,6 @@
 /* 灵感大厅延续创作区的轻表面，封面与提示词信息承担视觉层级。 */
 .inspiration-hall {
+    --inspiration-label-color: var(--user-ink);
     container: inspiration-hall / inline-size;
     position: relative;
     min-width: 0;
@@ -9,10 +10,13 @@
     scroll-margin-block-start: var(--space-24);
     color: var(--user-ink);
     /* 封面上的角标与辅助操作是图像上的中性玻璃层，不随明暗反转。 */
-    --inspiration-cover-badge-bg: color-mix(in srgb, var(--color-neutral-950) 58%, transparent);
+    --inspiration-cover-badge-bg: color-mix(in srgb, var(--color-neutral-950) 70%, transparent);
     --inspiration-cover-badge-border: color-mix(in srgb, var(--color-neutral-0) 16%, transparent);
     --inspiration-action-surface: color-mix(in srgb, var(--color-neutral-950) 50%, transparent);
     --inspiration-action-surface-hover: color-mix(in srgb, var(--color-neutral-950) 72%, transparent);
+}
+.dark .inspiration-hall {
+    --inspiration-label-color: var(--color-neutral-0);
 }
 .creation-home-scroll > .inspiration-hall {
     margin-top: var(--space-4);
@@ -172,9 +176,9 @@
     border: 0;
     border-radius: var(--r-full);
     background: transparent;
-    color: var(--user-ink-muted);
+    color: var(--inspiration-label-color);
     font: inherit;
-    font-size: var(--fs-caption);
+    font-size: var(--fs-body);
     white-space: nowrap;
     cursor: pointer;
     transition:
@@ -183,7 +187,6 @@
 }
 .inspiration-hall-categories button:hover {
     background: var(--user-surface-muted);
-    color: var(--user-ink);
 }
 .inspiration-hall-categories button[aria-pressed="true"] {
     background: var(--user-ink);
@@ -286,7 +289,8 @@
     border-radius: var(--r-md);
     background: var(--inspiration-cover-badge-bg);
     color: var(--color-neutral-0);
-    font-size: var(--fs-caption);
+    font-size: var(--fs-ui);
+    font-weight: 500;
     line-height: 1.5;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -296,7 +300,7 @@
     display: -webkit-box;
     overflow: hidden;
     margin-top: var(--space-2);
-    color: var(--user-ink);
+    color: var(--inspiration-label-color);
     font-size: var(--fs-ui);
     font-weight: 500;
     line-height: 1.5;

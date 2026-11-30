@@ -3,13 +3,16 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 describe("workspace credit gift mark", () => {
-    test("workspace balances use the theme mark and the compact canvas entry retains its gift fallback", () => {
+    test("workspace balances use a colored coin without a unit label while canvas retains its theme mark", () => {
         const topBar = readFileSync(resolve(import.meta.dir, "../src/components/layout/workspace-top-bar.tsx"), "utf8");
         const canvas = readFileSync(resolve(import.meta.dir, "../src/pages/canvas/canvas-project-top-bar.tsx"), "utf8");
         const mark = readFileSync(resolve(import.meta.dir, "../src/components/layout/workspace-credit-gift-mark.tsx"), "utf8");
         const css = readFileSync(resolve(import.meta.dir, "../src/styles/globals.css"), "utf8");
 
-        expect(topBar).toContain("<WorkspaceCreditGiftMark />");
+        expect(topBar).toContain("stroke={`url(#${creditGradientId})`}");
+        expect(topBar).toContain("<linearGradient id={creditGradientId}");
+        expect(topBar).not.toContain("app-workspace-credit-label");
+        expect(topBar).not.toContain("WorkspaceCreditGiftMark");
         expect(mark).toContain("useThemePack()?.creditMark");
         expect(mark).toContain("if (ThemeMark) return <ThemeMark");
         expect(canvas).toContain('<WorkspaceCreditGiftMark className="is-compact" />');

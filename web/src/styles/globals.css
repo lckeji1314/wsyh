@@ -24416,56 +24416,45 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     border-bottom: 0 !important;
     color: var(--user-ink) !important;
 }
-/* 顶栏的反馈与积分入口是同一种 34px 次要按钮（docs/ui-design-system.md §3.0）：1px 边缘的实体键，
-   悬停只换表面与边缘。积分只靠数字的字重被看见，不用橙色悬停或胶囊外形和别的命令争主次。 */
-.app-user-workspace :is(.app-workspace-topbar-credit-pill, .app-workspace-topbar-feedback-pill) {
+/* 积分入口只呈现彩色图标与读数，交互时再出现表面反馈。 */
+.app-user-workspace .app-workspace-topbar-credit-pill {
     display: inline-flex;
     flex-shrink: 0;
     height: var(--button-height);
     align-items: center;
     gap: var(--button-gap);
-    padding: 0 var(--button-padding-x) 0 calc(var(--button-padding-x) - 2px);
+    padding: 0 var(--space-2);
     overflow: visible;
-    border: 1px solid var(--button-secondary-border);
+    border: 0;
     border-radius: var(--button-radius);
-    background: var(--button-secondary-bg);
-    box-shadow: var(--button-secondary-shadow);
-    color: var(--button-ghost-fg);
+    background: transparent;
+    box-shadow: none;
+    color: var(--user-ink);
     font-size: var(--button-font-size);
     font-weight: var(--button-font-weight);
     white-space: nowrap;
     transition:
-        border-color var(--button-motion),
         background-color var(--button-motion),
-        color var(--button-motion),
-        box-shadow var(--button-motion);
+        color var(--button-motion);
 }
-.app-user-workspace :is(.app-workspace-topbar-credit-pill, .app-workspace-topbar-feedback-pill):hover {
-    border-color: var(--button-secondary-hover-border);
-    background: var(--button-secondary-hover-bg);
-    color: var(--button-secondary-fg);
+.app-user-workspace .app-workspace-topbar-credit-pill:hover {
+    background: color-mix(in srgb, var(--user-ink) 4%, transparent);
 }
-.app-user-workspace :is(.app-workspace-topbar-credit-pill, .app-workspace-topbar-feedback-pill):active {
-    background: var(--button-secondary-active-bg);
-    box-shadow: none;
+.app-user-workspace .app-workspace-topbar-credit-pill:active {
+    background: color-mix(in srgb, var(--user-ink) 6%, transparent);
 }
-.app-user-workspace :is(.app-workspace-topbar-credit-pill, .app-workspace-topbar-feedback-pill):focus-visible {
+.app-user-workspace .app-workspace-topbar-credit-pill:focus-visible {
     outline: var(--focus-ring-width) solid var(--ring);
     outline-offset: 2px;
 }
-.app-user-workspace .app-workspace-topbar-feedback-pill svg {
-    width: var(--button-icon-size);
-    height: var(--button-icon-size);
-    stroke-width: var(--button-icon-stroke);
-}
-.app-user-workspace .app-workspace-topbar-credit-pill .app-workspace-credit-gift,
-.app-user-workspace .app-workspace-topbar-credit-pill .app-workspace-credit-gift svg {
-    width: 18px;
-    height: 18px;
+.app-user-workspace .app-workspace-topbar-credit-pill .app-workspace-credit-icon {
+    width: var(--space-5);
+    height: var(--space-5);
+    flex-shrink: 0;
 }
 .app-user-workspace .app-workspace-topbar-credit-pill strong {
     min-width: 24px;
-    color: var(--button-secondary-fg);
+    color: inherit;
     font-weight: 600;
     text-align: right;
     font-variant-numeric: tabular-nums;
@@ -24501,14 +24490,6 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
         height: 44px;
         padding-inline: var(--space-2);
     }
-    .app-user-workspace .app-workspace-credit-label {
-        display: none;
-    }
-    .app-user-workspace .app-workspace-topbar-credit-pill strong {
-        max-width: 88px;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
 }
 @media (max-width: 359px) {
     .app-user-workspace .app-workspace-topbar .app-workspace-topbar-icon-button {
@@ -24516,12 +24497,6 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     }
     .app-user-workspace .app-workspace-topbar-credit-pill {
         padding-inline: var(--space-1);
-    }
-    .app-user-workspace .app-workspace-topbar-credit-pill .app-workspace-credit-gift {
-        display: none;
-    }
-    .app-user-workspace .app-workspace-topbar-credit-pill strong {
-        max-width: 40px;
     }
 }
 /* 游客登录入口：与积分键同尺度、同圆角，但用墨色实底作为顶栏唯一的主操作。暗色主题随 --user-ink 反相。 */
@@ -24562,17 +24537,6 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     height: 14px;
     stroke-width: 2;
 }
-@media (max-width: 640px) {
-    .app-user-workspace .app-workspace-topbar-feedback-pill {
-        width: var(--button-height);
-        padding: 0;
-        justify-content: center;
-    }
-    .app-user-workspace .app-workspace-topbar-feedback-pill span {
-        display: none;
-    }
-}
-
 /* One scroll owner on the creation route. */
 .app-user-workspace .creation-home {
     min-height: 0 !important;

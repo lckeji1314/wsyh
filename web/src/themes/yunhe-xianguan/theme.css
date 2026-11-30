@@ -205,15 +205,6 @@
 :root[data-skin="yunhe-xianguan"].dark .app-user-workspace .creation-composer {
     background-color: #131c21;
 }
-:root[data-skin="yunhe-xianguan"].dark .app-user-workspace .app-workspace-topbar-credit-pill {
-    border-color: rgba(226, 233, 230, 0.11);
-    background: #131c21;
-    color: rgba(226, 233, 230, 0.75);
-}
-:root[data-skin="yunhe-xianguan"] .app-user-workspace .app-workspace-topbar-credit-pill:hover {
-    border-color: var(--yx-line-strong);
-    background: var(--yx-sheet);
-}
 :root[data-skin="yunhe-xianguan"].dark .app-user-workspace .creation-home-heading h1 {
     color: #e2e9e6;
 }

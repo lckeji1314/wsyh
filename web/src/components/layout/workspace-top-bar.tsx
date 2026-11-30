@@ -1,11 +1,11 @@
-import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Coins, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { useId } from "react";
 import { useLocation } from "react-router";
 import { useTranslation } from "react-i18next";
 import { currentLocale } from "@/i18n";
 
 import { SystemAnnouncementCenter } from "@/components/layout/system-announcement-center";
 import { WorkspaceAccountMenu } from "@/components/layout/workspace-account-menu";
-import { WorkspaceCreditGiftMark } from "@/components/layout/workspace-credit-gift-mark";
 import { WorkspaceTopBarExtensionSlot } from "@/components/layout/workspace-top-bar-extension";
 import { LanguageMenu } from "@/components/layout/language-menu";
 import { useUserStore } from "@/stores/use-user-store";
@@ -16,6 +16,7 @@ import { teamIdFromPath } from "@/lib/team-query-keys";
 
 export function WorkspaceTopBar({ sidebarOpen, onToggleSidebar }: { sidebarOpen: boolean; onToggleSidebar: () => void }) {
     const { t } = useTranslation();
+    const creditGradientId = `workspace-credit-${useId().replace(/:/g, "")}`;
     const user = useUserStore((state) => state.user);
     const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
     const teamsEnabled = useUserStore((state) => state.features.teamsEnabled);
@@ -47,8 +48,14 @@ export function WorkspaceTopBar({ sidebarOpen, onToggleSidebar }: { sidebarOpen:
             <div className="app-workspace-topbar-actions">
                 {creditsEnabled && user ? (
                     <button type="button" className="app-workspace-topbar-credit-pill" aria-haspopup={teamId ? undefined : "dialog"} aria-label={creditLabel} title={creditLabel} onClick={() => openWorkspaceWallet()}>
-                        <WorkspaceCreditGiftMark />
-                        <span className="app-workspace-credit-label">{spaceTitle}</span>
+                        <Coins className="app-workspace-credit-icon" size={20} strokeWidth={1.8} stroke={`url(#${creditGradientId})`} aria-hidden>
+                            <defs>
+                                <linearGradient id={creditGradientId} x1="3" y1="2" x2="21" y2="22" gradientUnits="userSpaceOnUse">
+                                    <stop stopColor="var(--palette-node-image)" />
+                                    <stop offset="1" stopColor="var(--product-accent-orange)" />
+                                </linearGradient>
+                            </defs>
+                        </Coins>
                         <strong>{balance}</strong>
                     </button>
                 ) : null}

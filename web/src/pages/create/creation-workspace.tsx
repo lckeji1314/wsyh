@@ -4,13 +4,13 @@ import { ImageSizePicker } from "@/components/image-size-picker";
 import { ImageParameterFields } from "@/components/image-parameter-fields";
 import { imageResolutionUsesQuality, imageSizePresets } from "@/lib/image-size-presets";
 import { createPortal } from "react-dom";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { Button, Popover } from "antd";
 import { useWorkspaceTopBarMount } from "@/components/layout/workspace-top-bar-extension";
 import { Tooltip } from "@/components/ui/base/tooltip";
 import { Switch } from "@/components/ui/base/switch";
 import { Reorder, motion, useReducedMotion } from "motion/react";
-import { type ThinkingLevel, type ThinkingRequest } from "@/lib/text-thinking";
+import { THINKING_LEVEL_LABELS, type ThinkingLevel, type ThinkingRequest } from "@/lib/text-thinking";
 import { ThinkingLevelSlider } from "@/components/thinking-level-slider";
 import { ArrowUp, AtSign, BookOpen, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Clock3, LoaderCircle, Maximize2, Plus, SlidersHorizontal, Trash2, Waves, X, PenLine } from "lucide-react";
 
@@ -376,6 +376,95 @@ export function CreationComposer(props: ComposerProps) {
             document.removeEventListener("visibilitychange", updateVisibility);
         };
     }, [embedded, composerSurface]);
+    const homeToolbar = embedded && !props.canvasEntry;
+    const modeControl = !workspaceTeamId && !props.canvasEntry ? <CreationModeMenu mode={props.mode} disabled={interactionBusy} onChange={props.onModeChange} /> : null;
+    const skillControls = (
+        <>
+            {props.onOpenSkills ? (
+                <button type="button" className="creation-chat-control is-action" onClick={props.onOpenSkills} disabled={interactionBusy}>
+                    <BookOpen />
+                    <span>技能</span>
+                </button>
+            ) : null}
+            <button type="button" className="creation-chat-control is-action creation-mention-action" aria-label="引用技能或参考内容" disabled={interactionBusy} onClick={() => mentionActions.current?.openReferencePicker()}>
+                <AtSign />
+            </button>
+        </>
+    );
+    const utilityControls = (
+        <>
+            {!embedded && referencesSupported && !props.attachments.length ? (
+                <Tooltip title={addReferenceLabel}>
+                    <button type="button" className="creation-chat-control is-action" onClick={props.onOpenLibrary} disabled={interactionBusy || !canAddMoreReferences} aria-label={addReferenceLabel}>
+                        <Plus aria-hidden="true" />
+                        <span>参考内容</span>
+                    </button>
+                </Tooltip>
+            ) : null}
+            <VoiceRecordingButton className="creation-voice-trigger" disabled={interactionBusy} onTranscribed={(text) => props.setPrompt(props.prompt.trim() ? `${props.prompt} ${text}` : text)} />
+            {canOptimizePrompt ? (
+                <Tooltip title="用 AI 优化提示词">
+                    <button type="button" className="creation-chat-control is-action" onClick={() => setPromptOptimizerOpen(true)} aria-label="优化提示词" aria-expanded={promptOptimizerOpen} aria-haspopup="dialog">
+                        <PenLine />
+                        <span>优化</span>
+                    </button>
+                </Tooltip>
+            ) : null}
+        </>
+    );
+    const modelControl = (
+        <ModelPicker
+            config={props.config}
+            value={props.model}
+            onChange={props.onModelChange}
+            capability={props.mode}
+            requirements={props.modelRequirements}
+            className="creation-model-picker"
+            placeholder={`选择${modeLabels[props.mode]}模型`}
+            showSelectedPrice={false}
+            showOptionPrices
+            variant="creation"
+        />
+    );
+    const parameterControls = (
+        <>
+            {props.mode === "video" || (props.mode === "image" && imageSettingsSupported) ? <GenerationSettingsMenu {...props} /> : null}
+            {props.mode === "video" ? <DurationMenu profile={props.videoProfile} seconds={props.seconds} onChange={props.setSeconds} /> : null}
+            {props.mode === "text" && !props.canvasEntry ? (
+                homeToolbar ? (
+                    <TextSettingsMenu
+                        key={props.model}
+                        levels={props.textThinkingLevels}
+                        value={props.textThinkingRequest}
+                        resolvedLevel={props.textThinkingLevel}
+                        onChange={props.setTextThinkingLevel}
+                        streaming={props.textStreaming}
+                        onStreamingChange={props.setTextStreaming}
+                        disabled={interactionBusy}
+                    />
+                ) : (
+                    <>
+                        <Tooltip title={interactionBusy ? "生成中，此开关将在下次发送时生效" : props.textStreaming ? "流式输出已开启" : "流式输出已关闭"}>
+                            <button type="button" className="creation-chat-control is-action" aria-pressed={props.textStreaming} disabled={interactionBusy} onClick={() => props.setTextStreaming(!props.textStreaming)}>
+                                <Waves />
+                                <span>流式</span>
+                                {props.textStreaming ? <span className="size-1.5 rounded-full bg-blue-400 shrink-0 shadow-sm" /> : null}
+                            </button>
+                        </Tooltip>
+                        <ThinkingControl levels={props.textThinkingLevels} value={props.textThinkingRequest} resolvedLevel={props.textThinkingLevel} onChange={props.setTextThinkingLevel} disabled={interactionBusy} />
+                    </>
+                )
+            ) : null}
+        </>
+    );
+    const clearControl = props.prompt.trim() ? (
+        <Tooltip title="清空提示词和参考内容">
+            <button type="button" className="creation-chat-control is-clear is-action" onClick={props.onClearComposer} disabled={interactionBusy} aria-label="清空提示词和参考内容">
+                <Trash2 />
+                <span>清空</span>
+            </button>
+        </Tooltip>
+    ) : null;
     const surface = (
         <SpotlightSurface
             ref={setComposerSurface}
@@ -516,81 +605,37 @@ export function CreationComposer(props: ComposerProps) {
                 </div>
             </div>
             <footer className="creation-chat-dock">
-                <div className="creation-chat-controls">
-                    {!workspaceTeamId && !props.canvasEntry ? <CreationModeMenu mode={props.mode} disabled={interactionBusy} onChange={props.onModeChange} /> : null}
-                    {props.onOpenSkills ? (
-                        <button type="button" className="creation-chat-control is-action" onClick={props.onOpenSkills} disabled={interactionBusy}>
-                            <BookOpen />
-                            <span>技能</span>
-                        </button>
-                    ) : null}
-                    <button type="button" className="creation-chat-control is-action creation-mention-action" aria-label="引用技能或参考内容" disabled={interactionBusy} onClick={() => mentionActions.current?.openReferencePicker()}>
-                        <AtSign />
-                    </button>
-                    <div className="creation-chat-control-group">
-                        {!embedded && referencesSupported && !props.attachments.length ? (
-                            <Tooltip title={addReferenceLabel}>
-                                <button type="button" className="creation-chat-control is-action" onClick={props.onOpenLibrary} disabled={interactionBusy || !canAddMoreReferences} aria-label={addReferenceLabel}>
-                                    <Plus aria-hidden="true" />
-                                    <span>参考内容</span>
-                                </button>
-                            </Tooltip>
-                        ) : null}
-                        <VoiceRecordingButton className="creation-voice-trigger" disabled={interactionBusy} onTranscribed={(text) => props.setPrompt(props.prompt.trim() ? `${props.prompt} ${text}` : text)} />
-                        {canOptimizePrompt ? (
-                            <Tooltip title="用 AI 优化提示词">
-                                <button type="button" className="creation-chat-control is-action" onClick={() => setPromptOptimizerOpen(true)} aria-label="优化提示词" aria-expanded={promptOptimizerOpen} aria-haspopup="dialog">
-                                    <PenLine />
-                                    <span>优化</span>
-                                </button>
-                            </Tooltip>
-                        ) : null}
-                    </div>
-                    <span className="creation-dock-divider" aria-hidden="true" />
-                    <div className="creation-chat-control-group">
-                        <ModelPicker
-                            config={props.config}
-                            value={props.model}
-                            onChange={props.onModelChange}
-                            capability={props.mode}
-                            requirements={props.modelRequirements}
-                            className="creation-model-picker"
-                            placeholder={`选择${modeLabels[props.mode]}模型`}
-                            showSelectedPrice={false}
-                            showOptionPrices
-                            variant="creation"
-                        />
-                    </div>
-                    <span className="creation-dock-divider" aria-hidden="true" />
-                    <div className="creation-chat-control-group">
-                        {props.mode === "video" || (props.mode === "image" && imageSettingsSupported) ? <GenerationSettingsMenu {...props} /> : null}
-                        {props.mode === "video" ? <DurationMenu profile={props.videoProfile} seconds={props.seconds} onChange={props.setSeconds} /> : null}
-                        {props.mode === "text" && !props.canvasEntry ? (
-                            <>
-                                <Tooltip title={interactionBusy ? "生成中，此开关将在下次发送时生效" : props.textStreaming ? "流式输出已开启" : "流式输出已关闭"}>
-                                    <button type="button" className="creation-chat-control is-action" aria-pressed={props.textStreaming} disabled={interactionBusy} onClick={() => props.setTextStreaming(!props.textStreaming)}>
-                                        <Waves />
-                                        <span>流式</span>
-                                        {props.textStreaming ? <span className="size-1.5 rounded-full bg-blue-400 shrink-0 shadow-sm" /> : null}
-                                    </button>
-                                </Tooltip>
-                                <ThinkingControl levels={props.textThinkingLevels} value={props.textThinkingRequest} resolvedLevel={props.textThinkingLevel} onChange={props.setTextThinkingLevel} disabled={interactionBusy} />
-                            </>
-                        ) : null}
-                    </div>
-                    {props.prompt.trim() ? (
+                <div className={`creation-chat-controls${homeToolbar ? " is-home-toolbar" : ""}`}>
+                    {homeToolbar ? (
                         <>
-                            <span className="creation-dock-divider" aria-hidden="true" />
-                            <div className="creation-chat-control-group">
-                                <Tooltip title="清空提示词和参考内容">
-                                    <button type="button" className="creation-chat-control is-clear is-action" onClick={props.onClearComposer} disabled={interactionBusy} aria-label="清空提示词和参考内容">
-                                        <Trash2 />
-                                        <span>清空</span>
-                                    </button>
-                                </Tooltip>
+                            <div className="creation-chat-control-group is-primary">
+                                {modeControl}
+                                {modelControl}
+                                {parameterControls}
+                            </div>
+                            <div className="creation-chat-control-group is-auxiliary">
+                                {skillControls}
+                                {utilityControls}
+                                {clearControl}
                             </div>
                         </>
-                    ) : null}
+                    ) : (
+                        <>
+                            {modeControl}
+                            {skillControls}
+                            <div className="creation-chat-control-group">{utilityControls}</div>
+                            <span className="creation-dock-divider" aria-hidden="true" />
+                            <div className="creation-chat-control-group">{modelControl}</div>
+                            <span className="creation-dock-divider" aria-hidden="true" />
+                            <div className="creation-chat-control-group">{parameterControls}</div>
+                            {clearControl ? (
+                                <>
+                                    <span className="creation-dock-divider" aria-hidden="true" />
+                                    <div className="creation-chat-control-group">{clearControl}</div>
+                                </>
+                            ) : null}
+                        </>
+                    )}
                 </div>
                 <div className="creation-composer-actions">
                     {showCost ? (
@@ -670,6 +715,99 @@ export function CreationEntryTabs({ tab, onChange }: { tab: CreationHomeTab; onC
                 </button>
             ))}
         </div>
+    );
+}
+
+function TextSettingsMenu({
+    levels,
+    value,
+    resolvedLevel,
+    onChange,
+    streaming,
+    onStreamingChange,
+    disabled,
+}: {
+    levels: ThinkingLevel[];
+    value: ThinkingRequest;
+    resolvedLevel: ThinkingLevel | "";
+    onChange: (value: ThinkingRequest) => void;
+    streaming: boolean;
+    onStreamingChange: (value: boolean) => void;
+    disabled: boolean;
+}) {
+    const [open, setOpen] = useState(false);
+    const panelId = useId();
+    const triggerRef = useRef<HTMLButtonElement>(null);
+    const panelRef = useRef<HTMLDivElement>(null);
+    const effectiveLevel = resolvedLevel || (value === "deep" ? levels.filter((level) => level !== "off" && level !== "max").at(-1) : value);
+    const selectedLevel = value === "auto" ? "auto" : levels.includes(effectiveLevel as ThinkingLevel) ? (effectiveLevel as ThinkingLevel) : levels[0];
+    const thinkingLabel = selectedLevel === "auto" ? "默认" : selectedLevel ? THINKING_LEVEL_LABELS[selectedLevel] : "不可调节";
+    const streamingLabel = streaming ? "流式输出已开启" : "流式输出已关闭";
+    const summary = levels.length ? thinkingLabel : streaming ? "流式" : "非流式";
+
+    useEffect(() => {
+        if (disabled) setOpen(false);
+    }, [disabled]);
+
+    return (
+        <Popover
+            open={open && !disabled}
+            onOpenChange={(next) => setOpen(next && !disabled)}
+            afterOpenChange={(visible) => {
+                if (visible) panelRef.current?.querySelector<HTMLElement>("input:not(:disabled), button:not(:disabled)")?.focus({ preventScroll: true });
+            }}
+            trigger="click"
+            placement="topLeft"
+            arrow={false}
+            classNames={{ root: "creation-control-popover", container: "creation-control-popover-surface", content: "creation-control-popover-content" }}
+            content={
+                <div
+                    ref={panelRef}
+                    id={panelId}
+                    className="creation-text-settings"
+                    role="dialog"
+                    aria-label="文本参数"
+                    onKeyDown={(event) => {
+                        if (event.key !== "Escape") return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setOpen(false);
+                        triggerRef.current?.focus({ preventScroll: true });
+                    }}
+                >
+                    {levels.length ? (
+                        <SettingSection title="思考等级">
+                            <ThinkingControl levels={levels} value={value} resolvedLevel={resolvedLevel} onChange={onChange} disabled={disabled} />
+                        </SettingSection>
+                    ) : null}
+                    <div className="creation-text-streaming">
+                        <span>流式输出</span>
+                        <Switch size="sm" checked={streaming} onChange={onStreamingChange} disabled={disabled} aria-label="流式输出" />
+                    </div>
+                </div>
+            }
+        >
+            <button
+                ref={triggerRef}
+                type="button"
+                className="creation-chat-control is-parameter is-action creation-text-settings-trigger"
+                disabled={disabled}
+                aria-haspopup="dialog"
+                aria-expanded={open && !disabled}
+                aria-controls={open && !disabled ? panelId : undefined}
+                aria-label={`文本参数：${levels.length ? `思考${thinkingLabel}` : "思考不可调节"}，${streamingLabel}`}
+                onKeyDown={(event) => {
+                    if (event.key !== "ArrowDown" || disabled) return;
+                    event.preventDefault();
+                    if (open) panelRef.current?.querySelector<HTMLElement>("input:not(:disabled), button:not(:disabled)")?.focus({ preventScroll: true });
+                    else setOpen(true);
+                }}
+            >
+                <SlidersHorizontal aria-hidden="true" />
+                <span>参数 · {summary}</span>
+                <ChevronDown aria-hidden="true" className={open ? "is-open" : ""} />
+            </button>
+        </Popover>
     );
 }
 

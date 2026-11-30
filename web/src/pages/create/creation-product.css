@@ -1,14 +1,15 @@
 /* Creation-specific geometry. Shared controls still use the workspace tokens. */
 .creation-home {
+    --creation-skill-action-ink: var(--user-ink);
     /* 影棚级组件 token：只引用语义/原始 token，皮肤切换时自动跟随。 */
     --creation-studio-radius: var(--user-radius-card);
     --creation-studio-surface: var(--user-surface);
     --creation-studio-border: var(--user-border);
-    --creation-studio-shadow: 0 1px 2px color-mix(in srgb, var(--user-ink) 12%, transparent), 0 14px 34px -18px color-mix(in srgb, var(--user-ink) 34%, transparent), 0 44px 88px -44px color-mix(in srgb, var(--user-ink) 46%, transparent);
-    --creation-backdrop-glow: color-mix(in srgb, var(--product-accent-cyan) 22%, transparent);
+    --creation-studio-shadow: 0 2px 4px color-mix(in srgb, var(--color-neutral-950) 4%, transparent), 0 12px 28px -16px color-mix(in srgb, var(--color-neutral-950) 18%, transparent);
+    --creation-backdrop-glow: color-mix(in srgb, var(--product-accent-cyan) 18%, transparent);
     --creation-backdrop-edge: color-mix(in srgb, var(--product-accent-orange) 5%, transparent);
     --creation-backdrop-lift: color-mix(in srgb, var(--user-ink) 2%, transparent);
-    --creation-studio-frame: color-mix(in srgb, var(--user-ink) 24%, transparent);
+    --creation-studio-frame: color-mix(in srgb, var(--user-ink) 12%, transparent);
     --creation-mode-track: color-mix(in srgb, var(--user-ink) 5%, var(--user-surface));
     --creation-mode-thumb: var(--user-surface);
     --creation-mode-thumb-border: var(--user-border);
@@ -16,12 +17,13 @@
     --creation-dock-divider: color-mix(in srgb, var(--user-border) 72%, transparent);
 }
 .dark .creation-home {
-    --creation-studio-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 6px rgba(0, 0, 0, 0.45), 0 28px 64px -30px rgba(0, 0, 0, 0.9), 0 60px 120px -60px rgba(0, 0, 0, 0.85);
-    --creation-backdrop-glow: color-mix(in srgb, var(--product-accent-cyan) 30%, transparent);
+    --creation-skill-action-ink: var(--color-neutral-0);
+    --creation-studio-shadow: 0 2px 4px color-mix(in srgb, var(--color-neutral-950) 22%, transparent), 0 12px 28px -16px color-mix(in srgb, var(--color-neutral-950) 38%, transparent);
+    --creation-backdrop-glow: color-mix(in srgb, var(--product-accent-cyan) 24%, transparent);
     --creation-backdrop-edge: color-mix(in srgb, var(--product-accent-cyan) 5%, transparent);
     --creation-backdrop-lift: color-mix(in srgb, var(--user-ink) 3%, transparent);
     --creation-mode-track: color-mix(in srgb, var(--color-neutral-800) 62%, transparent);
-    --creation-studio-frame: color-mix(in srgb, var(--user-ink) 14%, transparent);
+    --creation-studio-frame: color-mix(in srgb, var(--user-ink) 8%, transparent);
 }
 /* The home backdrop reaches behind the floating actions instead of starting below a header strip. */
 .app-workspace-stage:has(.creation-home[data-empty]) > .app-workspace-topbar {
@@ -49,7 +51,7 @@
     height: 360px;
     content: "";
     pointer-events: none;
-    background: radial-gradient(circle, color-mix(in srgb, var(--product-accent-cyan) 27%, transparent) 1px, transparent 1.5px) center / 22px 22px;
+    background: radial-gradient(circle, color-mix(in srgb, var(--product-accent-cyan) 14%, transparent) 1px, transparent 1.5px) center / 22px 22px;
     mask-image: radial-gradient(ellipse 52% 65% at 50% 10%, var(--color-neutral-950) 8%, transparent 95%);
 }
 .creation-home-scroll {
@@ -141,15 +143,15 @@
     border: 1px solid transparent;
     border-radius: var(--creation-studio-radius);
     background:
-        linear-gradient(180deg, color-mix(in srgb, var(--color-neutral-0) 45%, var(--user-surface)) 0%, var(--user-surface) 30%) padding-box,
-        linear-gradient(180deg, color-mix(in srgb, var(--color-neutral-0) 35%, var(--user-border)) 0%, var(--user-border) 42%, color-mix(in srgb, var(--user-ink) 18%, var(--user-border)) 100%) border-box;
+        linear-gradient(180deg, color-mix(in srgb, var(--color-neutral-0) 12%, var(--user-surface)) 0%, var(--user-surface) 30%) padding-box,
+        linear-gradient(var(--creation-studio-border), var(--creation-studio-border)) border-box;
     box-shadow: var(--creation-studio-shadow);
     transition: box-shadow var(--user-motion);
 }
 .dark .creation-mode-panel {
     background:
-        linear-gradient(180deg, color-mix(in srgb, var(--color-neutral-600) 30%, var(--user-surface)) 0%, var(--user-surface) 28%) padding-box,
-        linear-gradient(180deg, color-mix(in srgb, var(--color-neutral-0) 26%, transparent) 0%, var(--user-border) 42%, color-mix(in srgb, var(--color-neutral-950) 40%, transparent) 100%) border-box;
+        linear-gradient(180deg, color-mix(in srgb, var(--color-neutral-600) 12%, var(--user-surface)) 0%, var(--user-surface) 28%) padding-box,
+        linear-gradient(var(--creation-studio-border), var(--creation-studio-border)) border-box;
 }
 /* 让内层 composer 透出面板的材质渐变。 */
 .creation-home .creation-mode-panel .creation-chat-composer.is-empty {
@@ -166,7 +168,7 @@
     content: "";
     pointer-events: none;
     opacity: 0;
-    background: linear-gradient(110deg, transparent 25%, color-mix(in srgb, var(--product-accent-cyan) 23%, transparent) 42%, color-mix(in srgb, var(--product-accent-blue) 15%, transparent) 52%, transparent 68%) 100% 0 / 240% 100% no-repeat;
+    background: linear-gradient(110deg, transparent 25%, color-mix(in srgb, var(--product-accent-cyan) 16%, transparent) 42%, color-mix(in srgb, var(--product-accent-blue) 12%, transparent) 52%, transparent 68%) 100% 0 / 240% 100% no-repeat;
     mask-image: linear-gradient(to bottom, var(--color-neutral-950), transparent 24px, transparent calc(100% - 24px), var(--color-neutral-950));
     animation: creation-input-edge 9s linear infinite paused;
     transition: opacity 450ms ease;
@@ -212,9 +214,6 @@
     align-items: center;
     gap: var(--space-1);
 }
-.creation-skill-actions button {
-    white-space: nowrap;
-}
 .creation-skill-actions button,
 .creation-skill-state button,
 .creation-skill-preview-actions button {
@@ -235,10 +234,18 @@
         background-color var(--user-motion),
         color var(--user-motion);
 }
+.creation-skill-actions button {
+    color: var(--creation-skill-action-ink);
+    font-size: var(--fs-ui);
+    white-space: nowrap;
+}
 .creation-skill-actions button:hover:not(:disabled),
 .creation-skill-state button:hover:not(:disabled),
 .creation-skill-preview-actions button:hover:not(:disabled) {
     background: var(--user-surface-muted);
+}
+.creation-skill-state button:hover:not(:disabled),
+.creation-skill-preview-actions button:hover:not(:disabled) {
     color: var(--user-ink);
 }
 .creation-skill-recommendations button > svg,
@@ -269,9 +276,9 @@
     max-width: 19rem;
     flex: 0 0 auto;
     align-items: center;
-    border: 1px solid var(--user-border);
+    border: 1px solid color-mix(in srgb, var(--user-ink) 8%, transparent);
     border-radius: var(--r-full);
-    background: var(--button-tonal-bg);
+    background: color-mix(in srgb, var(--user-ink) 3%, var(--user-surface));
     color: var(--user-ink);
     transition:
         background-color var(--user-motion),
@@ -280,7 +287,7 @@
 .creation-skill-chip:hover:not(:disabled),
 .creation-skill-chip[aria-expanded="true"] {
     border-color: var(--user-border-strong);
-    background: var(--button-tonal-hover-bg);
+    background: color-mix(in srgb, var(--user-ink) 6%, var(--user-surface));
 }
 .creation-skill-chip[data-selected="true"] {
     border-color: color-mix(in srgb, var(--workspace-accent) 30%, var(--user-border));
@@ -289,17 +296,18 @@
 .creation-skill-use {
     display: inline-flex;
     min-width: 0;
-    min-height: var(--button-height);
+    min-height: var(--space-8);
     align-items: center;
     justify-content: center;
-    gap: var(--space-2);
-    padding: var(--space-1) var(--space-3);
+    gap: calc(var(--space-1) + var(--space-half));
+    padding: var(--space-1) calc(var(--space-2) + var(--space-half));
     font: inherit;
     font-size: var(--fs-ui);
     line-height: 1.4;
     cursor: pointer;
 }
 .creation-skill-use > span {
+    color: var(--user-ink);
     overflow: hidden;
     max-width: 14em;
     text-overflow: ellipsis;
@@ -439,9 +447,6 @@
 .creation-home .creation-chat-composer.is-empty .creation-chat-dock {
     gap: var(--space-2) var(--space-3);
 }
-.creation-home .creation-chat-composer.is-empty .creation-chat-controls {
-    gap: var(--space-half);
-}
 .creation-chat-control-group {
     display: flex;
     min-width: 0;
@@ -449,14 +454,37 @@
     gap: var(--space-half);
     flex-wrap: nowrap;
 }
-/* 首页工具条：参数以文字为主；内容/辅助操作保留浅底，明确它们是可以点的按钮。 */
+.creation-home .creation-chat-composer.is-empty .creation-chat-control-group {
+    gap: var(--space-1);
+}
+.creation-home .creation-chat-composer.is-empty .creation-chat-controls.is-home-toolbar .is-primary {
+    flex-wrap: wrap;
+}
+.creation-home .creation-chat-composer.is-empty .creation-chat-controls.is-home-toolbar:has(.voice-recording-inline),
+.creation-home .creation-chat-composer.is-empty .creation-chat-controls.is-home-toolbar:has(.voice-recording-inline) .is-primary {
+    flex-wrap: nowrap;
+}
+.creation-home .creation-chat-composer.is-empty .creation-chat-controls.is-home-toolbar .is-auxiliary:has(.voice-recording-inline) {
+    flex: 1 1 auto;
+}
+.creation-home .creation-chat-composer.is-empty .creation-chat-controls.is-home-toolbar .voice-recording-inline {
+    min-width: 0;
+    max-width: 236px;
+    flex: 1 1 auto;
+}
+.creation-home .creation-chat-composer.is-empty .creation-mode-menu-trigger {
+    min-height: var(--button-height);
+    height: var(--button-height);
+    padding-block: var(--space-1);
+}
+/* 首页工具条：模式与模型优先，辅助操作仅在交互时加强表面。 */
 .creation-home .creation-chat-composer.is-empty .creation-chat-control {
     height: var(--button-height);
     min-height: var(--button-height);
     padding-inline: var(--space-2);
     border: 0 !important;
     background: transparent !important;
-    color: var(--user-ink-muted) !important;
+    color: var(--user-ink) !important;
     font-weight: 400;
 }
 .creation-home .creation-chat-composer.is-empty .creation-chat-control:hover,
@@ -465,8 +493,8 @@
     color: var(--user-ink) !important;
 }
 .creation-home .creation-chat-composer.is-empty .creation-chat-control.is-action:not([aria-pressed="true"]) {
-    background: var(--button-tonal-bg) !important;
-    color: var(--button-ghost-fg) !important;
+    background: color-mix(in srgb, var(--user-ink) 3%, transparent) !important;
+    color: var(--user-ink) !important;
 }
 .creation-home .creation-chat-composer.is-empty .creation-chat-control.is-action:not([aria-pressed="true"]):hover,
 .creation-home .creation-chat-composer.is-empty .creation-chat-control.is-action:not([aria-pressed="true"])[aria-expanded="true"] {
@@ -478,8 +506,8 @@
     color: var(--status-error) !important;
 }
 .creation-home .creation-chat-composer.is-empty .creation-voice-trigger.ant-btn {
-    background: var(--button-tonal-bg) !important;
-    color: var(--button-ghost-fg) !important;
+    background: color-mix(in srgb, var(--user-ink) 3%, transparent) !important;
+    color: var(--user-ink) !important;
 }
 .creation-home .creation-chat-composer.is-empty .creation-voice-trigger.ant-btn:hover,
 .creation-home .creation-chat-composer.is-empty .creation-voice-trigger.ant-btn:focus-visible {
@@ -490,6 +518,38 @@
     width: 168px;
     flex: 0 0 auto;
 }
+.creation-text-settings {
+    display: grid;
+    width: min(280px, calc(100vw - var(--space-8)));
+    max-width: 100%;
+    gap: var(--space-4);
+    padding: var(--space-4);
+    color: var(--user-ink);
+    font-size: var(--fs-ui);
+}
+.creation-text-streaming {
+    display: flex;
+    min-height: var(--space-8);
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+}
+.creation-text-settings .creation-thinking-inline {
+    width: 100%;
+    min-width: 0;
+}
+.creation-text-settings :is(h3, p) {
+    margin: 0;
+}
+.creation-text-settings h3 {
+    margin-bottom: var(--space-2);
+    font-size: var(--fs-ui);
+    font-weight: 500;
+}
+.creation-text-settings :is(button, input):focus-visible {
+    outline: var(--focus-ring-width) solid var(--ring);
+    outline-offset: var(--space-half);
+}
 .creation-home .creation-chat-composer.is-empty .creation-chat-controls > .creation-dock-divider {
     align-self: center;
     width: 1px;
@@ -499,18 +559,24 @@
     background: var(--creation-dock-divider);
 }
 /* 参数控件只留文字和下拉箭头；内容/辅助按钮保留图标。 */
-.creation-home .creation-chat-composer.is-empty .creation-chat-control.is-parameter > svg:first-child:not(:last-child) {
+.creation-home .creation-chat-composer.is-empty .creation-chat-control.is-parameter:not(.creation-text-settings-trigger) > svg:first-child:not(:last-child) {
     display: none;
 }
 @layer utilities {
+    .app-user-workspace .creation-home .creation-chat-composer.is-empty .creation-chat-dock {
+        padding: var(--space-2) var(--space-5) var(--space-3) !important;
+    }
+    .app-user-workspace .creation-home .creation-chat-composer.is-empty .creation-chat-controls {
+        gap: var(--space-2) var(--space-3) !important;
+    }
     .creation-home .creation-mode-panel .creation-chat-composer.is-empty .creation-model-picker.canvas-composer-model-picker {
         width: auto;
         min-width: 0;
         height: var(--button-height);
         padding-inline: var(--space-2);
         border: 0 !important;
-        background: var(--button-tonal-bg) !important;
-        color: var(--button-ghost-fg) !important;
+        background: color-mix(in srgb, var(--user-ink) 4%, transparent) !important;
+        color: var(--user-ink) !important;
         box-shadow: none !important;
         font-weight: 400;
     }
@@ -518,6 +584,15 @@
     .creation-home .creation-mode-panel .creation-chat-composer.is-empty .creation-model-picker.canvas-composer-model-picker[aria-expanded="true"] {
         background: var(--button-tonal-hover-bg) !important;
         color: var(--button-ghost-hover-fg) !important;
+    }
+    @media (max-width: 600px) {
+        .app-user-workspace .creation-home .creation-chat-composer.is-empty .creation-chat-dock {
+            padding-inline: var(--space-3) !important;
+        }
+        .app-user-workspace .creation-home .creation-chat-composer.is-empty .creation-chat-controls.is-home-toolbar .creation-model-picker {
+            width: 100% !important;
+            max-width: 100% !important;
+        }
     }
 }
 .creation-home .creation-chat-composer.is-empty .creation-chat-control > svg {
@@ -528,6 +603,26 @@
     width: 13px;
     height: 13px;
     color: var(--user-ink-soft);
+}
+.creation-home .creation-chat-composer.is-empty .creation-text-settings-trigger > svg:first-child {
+    width: var(--space-4);
+    height: var(--space-4);
+}
+@media (max-width: 600px) {
+    .creation-home .creation-chat-composer.is-empty .creation-chat-dock:has(.is-home-toolbar) {
+        flex-wrap: nowrap;
+        align-items: flex-end;
+    }
+    .creation-home .creation-chat-composer.is-empty .creation-chat-controls.is-home-toolbar {
+        flex: 1 1 auto;
+    }
+    .creation-home .creation-chat-composer.is-empty .creation-chat-controls.is-home-toolbar:not(:has(.voice-recording-inline)) .is-primary {
+        display: contents;
+    }
+    .creation-home .creation-chat-composer.is-empty .creation-chat-controls.is-home-toolbar .is-primary > div:has(.creation-model-picker) {
+        flex: 1 1 120px;
+        min-width: 0;
+    }
 }
 .creation-composer-actions {
     display: flex;
