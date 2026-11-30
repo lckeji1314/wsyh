@@ -627,7 +627,7 @@ CANVAS_BACKEND_DATA_DIR=/明确的数据目录 ./migrate-schema repair-canvas-re
 
 ### 画布配置、更新公告、状态动画包与 Live2D（外观合同版本 11）
 
-个人外观入口供活跃的登录账号使用：`POST /appearance/avatar-bundles` 与 `POST /appearance/live2d` 接收 multipart `file`，分别返回 `data.bundle: { resourceId, manifest }` 和 `data.model: { resourceId, entry }`。复用管理员导入的 ZIP 大小和格式校验，受账号上传频率、上传/存储额度和只读规则限制，不更新全站外观。个人文件通过 `GET /appearance/avatar/:id/*file`、`GET /appearance/live2d/:id/*file` 读取：未登录为 401、非本人为 404，响应为私有且禁止缓存，视频支持 Range。普通账号访问管理员导入仍为 403。主题与助手选择按账号保存在当前浏览器，不新增服务端偏好写接口；详见 [画布 Agent 外观](/docs/backend/canvas-agent-appearance)。
+个人助手形象入口供活跃的登录账号使用：`POST /appearance/avatar-bundles` 与 `POST /appearance/live2d` 接收 multipart `file`，分别返回 `data.bundle: { resourceId, manifest }` 和 `data.model: { resourceId, entry }`。复用管理员导入的 ZIP 大小和格式校验，受账号上传频率、上传/存储额度和只读规则限制，不更新全站外观。个人文件通过 `GET /appearance/avatar/:id/*file`、`GET /appearance/live2d/:id/*file` 读取：未登录为 401、非本人为 404，响应为私有且禁止缓存，视频支持 Range。普通账号访问管理员导入仍为 403。助手选择按账号保存在当前浏览器，不新增服务端偏好写接口。界面主题统一使用站点 `activeSkin`，个人偏好不覆盖主题，明暗模式仍可切换；详见 [画布 Agent 外观](/docs/backend/canvas-agent-appearance)。
 
 外观设置新增 `updates: { enabled, currentVersion, releases }`，由管理员通过 `PATCH /admin/settings/appearance` 保存；关闭开关保留草稿，但 `GET /public/appearance` 返回关闭状态与空公告列表，前端恢复内置更新日志。开启时公开版本与内容块，当前版本须对应公告版本。媒体上传、管理员预览、公开引用读取及限制详见 [自定义更新公告](/docs/backend/update-announcements)。JSON 请求上限为 512KB；无数据表迁移。
 

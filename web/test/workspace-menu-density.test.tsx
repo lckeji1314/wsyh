@@ -71,12 +71,12 @@ test("workspace menu tokens are shadow-free and use theme-aware surfaces", () =>
 
 test("real grid consumes density rather than the old fixed column calculation", () => {
     const page = readFileSync(new URL("../src/pages/assets/index.tsx", import.meta.url), "utf8");
-    const css = readFileSync(new URL("../src/styles/workspace-product.css", import.meta.url), "utf8");
+    const css = readFileSync(new URL("../src/pages/assets/assets.css", import.meta.url), "utf8");
     const globals = readFileSync(new URL("../src/styles/globals.css", import.meta.url), "utf8");
-    expect(page).toContain('"--collection-grid-min-width": `${assetGridCardMinWidth[gridDensity]}px`');
-    expect(css).toContain("minmax(min(100%, var(--collection-grid-min-width, 224px)), 1fr)");
+    expect(page).toContain('"--asset-card-min-width": `${assetGridCardMinWidth[gridDensity]}px`');
+    expect(css).toContain("minmax(min(100%, var(--asset-card-min-width, 208px)), 1fr)");
     expect(globals).not.toContain("--assets-grid-columns");
-    expect(css).not.toContain(".assets-library-page .assets-library-grid { grid-template-columns: repeat(2");
+    expect(css).not.toMatch(/\.asset-workspace-grid\s*\{[^}]*grid-template-columns:\s*repeat\(\d/s);
 });
 
 test("menu surfaces are explicitly scoped and old account inner overrides are removed", () => {

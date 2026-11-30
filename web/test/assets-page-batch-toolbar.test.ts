@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 
 describe("assets page batch toolbar", () => {
     const styles = readFileSync(resolve(import.meta.dir, "../src/styles/globals.css"), "utf8");
+    const pageStyles = readFileSync(resolve(import.meta.dir, "../src/pages/assets/assets.css"), "utf8");
 
     test("keeps card selection in the top left with badge clearance", () => {
         const checkbox = styles.match(/\.assets-select-check\s*\{([^}]+)\}/)?.[1] ?? "";
@@ -15,13 +16,16 @@ describe("assets page batch toolbar", () => {
         expect(badges).toContain("right: 44px;");
     });
 
-    test("keeps batch actions in document flow with space above selected cards", () => {
-        const toolbarRules = [...styles.matchAll(/\.assets-batch-bar\s*\{([^}]+)\}/g)].map((match) => match[1]).join("\n");
+    test("keeps batch actions in the toolbar flow without covering selected cards", () => {
+        const toolbarRules = [...pageStyles.matchAll(/\.asset-browser-batch\s*\{([^}]+)\}/g)].map((match) => match[1]).join("\n");
+        expect(toolbarRules).not.toBe("");
         expect(toolbarRules).not.toMatch(/position:\s*(?:sticky|fixed|absolute)/);
         expect(toolbarRules).not.toContain("z-index:");
-        expect(toolbarRules).toContain("margin: 2px 0 var(--space-4);");
-        const actions = styles.match(/\.assets-batch-actions\s*\{([^}]+)\}/)?.[1] ?? "";
+        const actions = pageStyles.match(/\.assets-batch-actions\s*\{([^}]+)\}/)?.[1] ?? "";
         expect(actions).toContain("flex-wrap: wrap;");
+        const page = readFileSync(resolve(import.meta.dir, "../src/pages/assets/index.tsx"), "utf8");
+        expect(page).toMatch(/className="asset-workspace-toolbar"[^>]*>\s*\{selectionMode\s*\?\s*\(\s*<AssetsBatchBar/s);
+        expect(styles).not.toContain(".assets-batch-bar {");
     });
 
     test("places select all before cancel selection", () => {

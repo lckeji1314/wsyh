@@ -2,11 +2,9 @@ import { HardDrive } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { useAccountFileStorageUsage } from "@/hooks/use-account-file-storage-usage";
-import { accountFileStorageUsageQueryKey, accountStorageMeter, accountStorageStateMessage, formatStorageBytes } from "@/lib/account-storage-usage";
+import { accountStorageMeter, accountStorageStateMessage, formatStorageBytes } from "@/lib/account-storage-usage";
 import { openStoragePurchase } from "@/lib/workspace-storage";
 import { progressFillStyle } from "@/lib/progress-fill";
-
-export const assetStorageUsageQueryKey = accountFileStorageUsageQueryKey;
 
 export function AssetStorageUsage() {
     const { t } = useTranslation();

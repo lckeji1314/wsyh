@@ -949,9 +949,3 @@
     height: 18px;
     filter: none;
 }
-
-/* 素材库空状态说明：品牌名和后半句之间留一点空，品牌名用宋体。 */
-:root[data-skin="longying-ink"] .assets-empty-banner-caption > span {
-    margin-right: 0.5em;
-    font-family: var(--ink-heading-font);
-}

@@ -19,11 +19,6 @@ export const longyingInkTheme: ThemePack = {
     notFound: { backdrop: InkNotFoundHills },
     canvas: { themes: INK_CANVAS_THEMES, presets: INK_CANVAS_PRESETS },
     copy: {
-        assetsEmptyFrames: [
-            { src: "/themes/longying-ink/assets-empty-1.webp", caption: "ASSET.01 · 墨龙出云" },
-            { src: "/themes/longying-ink/assets-empty-2.webp", caption: "ASSET.02 · 一笔成龙" },
-            { src: "/themes/longying-ink/assets-empty-3.webp", caption: "ASSET.03 · 胶片云海" },
-        ],
         sealGlyph: "影",
     },
 };

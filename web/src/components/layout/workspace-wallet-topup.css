@@ -443,24 +443,6 @@
     background: var(--status-loading);
 }
 
-/* 素材页容量条上的入口按钮。 */
-.assets-storage-usage-action {
-    flex-shrink: 0;
-    border: 0;
-    background: transparent;
-    padding: var(--space-1) 0;
-    color: var(--user-ink-muted);
-    font: inherit;
-    text-decoration: underline;
-    text-underline-offset: var(--space-half);
-    cursor: pointer;
-}
-
-.assets-storage-usage-action:focus-visible {
-    outline: 2px solid var(--control-focus-ring);
-    outline-offset: 2px;
-}
-
 @media (max-width: 720px) {
     .workspace-wallet-stats {
         width: 100%;

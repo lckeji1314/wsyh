@@ -31,7 +31,6 @@ import { refreshPublicAppearance } from "@/services/appearance-bootstrap";
 import { i18n } from "@/i18n";
 import type { AppLocale } from "@/i18n/locales";
 import { useLocaleStore } from "@/stores/use-locale-store";
-import { useEffectiveSkin } from "@/stores/use-appearance-preferences-store";
 import { applyThemePackCanvas } from "@/themes/apply";
 
 // antd 组件内置文案与 dayjs 日期格式随界面语言切换。
@@ -55,7 +54,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
     const theme = useActiveTheme();
     const dark = theme === "dark";
     const appearance = useAppearanceStore((state) => state.appearance);
-    const skin = useEffectiveSkin();
+    const skin = useAppearanceStore((state) => state.appearance.activeSkin);
     const locale = useLocaleStore((state) => state.locale);
 
     useEffect(() => {
@@ -81,7 +80,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
         document.documentElement.style.colorScheme = theme;
         applyThemePackCanvas(skin.id);
         applySkinTheme(skin, theme);
-        applyAppearanceMetadata({ ...appearance, activeSkin: skin });
+        applyAppearanceMetadata(appearance);
     }, [appearance, dark, theme, skin]);
 
     // DEV 复现台必须是同源本地确定性场景：AuthSessionHydrator 会打 /api/auth/session，

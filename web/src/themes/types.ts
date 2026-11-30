@@ -51,8 +51,6 @@ export type ThemePack = {
         homeHeading?: string;
         /** 登录面板标题，替换「欢迎来到{品牌}」。 */
         loginTitle?: string;
-        /** 素材库为空时的三张示意图。 */
-        assetsEmptyFrames?: ReadonlyArray<{ src: string; caption: string }>;
         /** 分享画布页落款印章里的字。 */
         sealGlyph?: string;
     };

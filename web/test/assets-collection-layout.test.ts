@@ -4,20 +4,25 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { moduleGroupSource } from "./helpers/module-group-source";
 
-describe("asset library category sidebar", () => {
-    test("keeps type, business and folder filters in a left-hand nav", () => {
+describe("asset library filtering", () => {
+    test("keeps type navigation and folder and business filters accessible above the grid", () => {
         const page = moduleGroupSource("pages/assets/index.tsx");
-        const css = readFileSync(resolve(import.meta.dir, "../src/styles/workspace-product.css"), "utf8");
-        expect(page).toContain('className="assets-collection-layout"');
-        expect(page).toContain('aria-label={t("library.assets.page.filters")}');
+        const css = readFileSync(resolve(import.meta.dir, "../src/pages/assets/assets.css"), "utf8");
+        expect(page).toContain('className="asset-workspace-page"');
+        expect(page).toContain('className="asset-workspace-kind-nav"');
+        expect(page).toContain('aria-label={t("library.assets.page.kindFilter")}');
+        expect(page).toContain("aria-pressed={kindFilter === option.value}");
         expect(libraryZh.assets.page.filters).toBe("素材分类");
-        expect(page).toContain('title={t("library.assets.page.kindFilter")}');
-        expect(page).toContain('title={t("library.assets.batch.category")}');
+        expect(page).toContain('ariaLabel={t("library.assets.batch.category")}');
         expect(page).toContain('t("library.assets.page.myFolders")');
+        expect(page).toContain('className="asset-workspace-toolbar"');
+        expect(page).toContain('className="asset-workspace-grid"');
         expect(libraryZh.assets.page).toMatchObject({ kindFilter: "素材类型", myFolders: "我的分类" });
         expect(libraryZh.assets.batch.category).toBe("业务分类");
         expect(JSON.stringify(libraryZh)).not.toContain("全部自定义分类");
-        expect(css).toMatch(/\.assets-collection-layout\s*\{[^}]*grid-template-columns:\s*220px minmax\(0, 1fr\)/s);
+        expect(css).toContain(".asset-workspace-kind-nav");
+        expect(css).toContain(".asset-workspace-grid");
+        expect(page).not.toContain("assets-collection-layout");
     });
 });
 

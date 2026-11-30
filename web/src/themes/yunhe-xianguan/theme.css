@@ -856,15 +856,6 @@
     color: var(--yx-gilt);
 }
 
-/* ---------- 素材库空状态 ---------- */
-:root[data-skin="yunhe-xianguan"] .assets-empty-banner-caption > span {
-    margin-right: 0.5em;
-    font-family: var(--yx-display-font);
-}
-:root[data-skin="yunhe-xianguan"] .assets-empty-banner-frame img {
-    filter: none;
-}
-
 /* ---------- 分享画布页落款：圆形「鹤」印（只在提供该落款的站点生效） ---------- */
 :root[data-skin="yunhe-xianguan"] .shared-canvas-signature {
     font-family: var(--yx-display-font);

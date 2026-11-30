@@ -14,7 +14,7 @@ import { translate } from "@/i18n";
 import { arkCertificationBadgeKey, arkCertificationExpired, type ArkLibraryProgress } from "@/lib/ark-assets";
 import { assetCategoryLabel } from "@/lib/asset-category";
 import { type LibraryAsset, assetKindIcons } from "./asset-library-format";
-import { assetKindLabel, assetProjectLabel, assetSummary, assetSummaryDetail, formatAssetClock, formatAssetTime } from "./asset-library-format";
+import { assetKindLabel, assetSummary, assetSummaryDetail, formatAssetClock } from "./asset-library-format";
 
 export function formatExpirationHint(updatedAt: string, retentionDays: number) {
     if (!retentionDays || retentionDays <= 0) return "永久保留";
@@ -100,41 +100,29 @@ export function AssetCard({
         onOpen();
     };
     return (
-        <AssetLibraryCard selected={selected}>
+        <AssetLibraryCard selected={selected} className="asset-browser-card">
             <AssetCover asset={asset} selected={selected} isTrash={isTrash} onSelect={onSelect} onOpen={handleCardClick} menuItems={menuItems} arkProgress={arkProgress} />
-            <div className="relative flex-1">
-                <button
-                    type="button"
-                    className={`asset-collection-body block w-full px-0.5 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--workspace-accent)] ${!isTrash && onRename ? "pr-9" : ""}`}
-                    onClick={handleCardClick}
-                >
-                    <div className="flex min-w-0 items-center justify-between gap-2">
-                        <h2 className="truncate text-[var(--fs-body)] font-semibold text-foreground" title={asset.title}>
-                            {asset.title}
-                        </h2>
-                        <span className="asset-collection-date shrink-0 tabular-nums">{formatAssetTime(asset.updatedAt)}</span>
-                    </div>
+            <div className="asset-browser-info">
+                <button type="button" className="asset-browser-open" onClick={handleCardClick}>
+                    <h2 className="asset-browser-title" title={asset.title}>
+                        {asset.title}
+                    </h2>
                     {isTrash ? (
-                        <div className="mt-1 flex items-center gap-1 text-[var(--fs-tiny)] font-medium text-amber-600 dark:text-amber-400" title={formatExpirationDate(asset.updatedAt, retentionDays)}>
-                            <AlertTriangle className="size-3 shrink-0" />
+                        <div className="asset-browser-expiry" title={formatExpirationDate(asset.updatedAt, retentionDays)}>
+                            <AlertTriangle aria-hidden="true" />
                             <span>{formatExpirationHint(asset.updatedAt, retentionDays)}</span>
                         </div>
                     ) : asset.kind === "audio" ? (
                         <AudioAssetSummary asset={asset} />
                     ) : (
-                        <div className="asset-collection-summary mt-1 truncate tabular-nums" title={assetSummaryDetail(asset)}>
+                        <div className="asset-browser-summary" title={assetSummaryDetail(asset)}>
                             {summary}
                         </div>
                     )}
-                    <div className="asset-collection-source mt-1 flex min-w-0 items-center gap-2">
-                        <span className="truncate">{asset.source || "未标注来源"}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="truncate">{assetProjectLabel(asset)}</span>
-                    </div>
                 </button>
                 {!isTrash && onRename ? (
-                    <button type="button" className="product-icon-button absolute right-1 top-1" aria-label={`修改素材名称：${asset.title}`} title="修改名称" onClick={onRename}>
-                        <PencilLine className="size-3.5" />
+                    <button type="button" className="product-icon-button asset-browser-rename" aria-label={`修改素材名称：${asset.title}`} title="修改名称" onClick={onRename}>
+                        <PencilLine aria-hidden="true" />
                     </button>
                 ) : null}
             </div>
@@ -173,7 +161,7 @@ export function AssetCover({
     // 图片和视频的画面就是预览本身，类型与分类角标只会遮挡画面；规格写在卡片摘要里。
     const visualMedia = asset.kind === "image" || asset.kind === "video";
     return (
-        <AssetLibraryCardMedia className={isLight ? "assets-cover is-light" : "assets-cover"}>
+        <AssetLibraryCardMedia className={isLight ? "assets-cover asset-browser-cover is-light" : "assets-cover asset-browser-cover"}>
             <button type="button" className="assets-cover-link" onClick={onOpen} aria-label={`查看素材：${asset.title}`}>
                 {asset.kind === "audio" ? (
                     <AudioWaveCover asset={asset} />
@@ -267,7 +255,7 @@ function AudioAssetSummary({ asset }: { asset: LibraryAsset & { kind: "audio" } 
     const sampleRate = useAudioSampleRate(asset.data.storageKey, asset.data.url);
     const summary = assetSummary(asset, sampleRate);
     return (
-        <div className="asset-collection-summary mt-1 truncate tabular-nums" title={assetSummaryDetail(asset, sampleRate)}>
+        <div className="asset-browser-summary" title={assetSummaryDetail(asset, sampleRate)}>
             {summary}
         </div>
     );

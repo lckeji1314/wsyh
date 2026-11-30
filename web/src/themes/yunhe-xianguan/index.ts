@@ -24,11 +24,6 @@ export const yunheXianguanTheme: ThemePack = {
     copy: {
         homeHeading: "今天，想让什么入画？",
         loginTitle: "欢迎回观",
-        assetsEmptyFrames: [
-            { src: "/themes/yunhe-xianguan/assets-empty-1.webp", caption: "ASSET.01 · 云海初开" },
-            { src: "/themes/yunhe-xianguan/assets-empty-2.webp", caption: "ASSET.02 · 一鹤入画" },
-            { src: "/themes/yunhe-xianguan/assets-empty-3.webp", caption: "ASSET.03 · 观中留影" },
-        ],
         sealGlyph: "鹤",
     },
 };

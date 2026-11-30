@@ -1023,7 +1023,7 @@ function SkillsDiscovery({ skills, categories, onOpen }: { skills: Skill[]; cate
                         <span>{selected.effectiveUser.name}</span>
                     </div>
                     <div className="skills-feature-actions">
-                        <Button type="primary" onClick={() => onOpen(selected)}>
+                        <Button onClick={() => onOpen(selected)}>
                             查看技能
                             <ArrowUpRight className="size-4" aria-hidden="true" />
                         </Button>

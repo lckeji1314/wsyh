@@ -35,7 +35,9 @@ describe("authentication follows the application theme", () => {
         expect(scene).toContain("auth-scene-hero");
         expect(scene).toContain("<BrandLogo theme={theme}");
         const provider = source("components/layout/app-providers.tsx");
-        expect(provider).toContain("const skin = useEffectiveSkin()");
+        expect(provider).toContain("useAppearanceStore");
+        expect(provider).toContain("state.appearance.activeSkin");
+        expect(provider).not.toContain("useEffectiveSkin");
         expect(provider).toContain("getAntThemeConfig(dark, skin)");
     });
 

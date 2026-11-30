@@ -2,7 +2,7 @@ import { Boxes, Clapperboard, Megaphone, Palette, Puzzle, ShoppingBag, type Luci
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { Skill } from "@/services/api/skills";
-import { skillAccent, skillCategoryLabel } from "./skill-catalog";
+import { skillAccent } from "./skill-catalog";
 
 const categoryIcons: Record<string, LucideIcon> = { drama: Clapperboard, ecommerce: ShoppingBag, creative: Palette, social: Megaphone, others: Puzzle };
 
@@ -14,12 +14,6 @@ export function SkillShowcaseMedia({ skill, compact = false, eager = false, prev
     const fallback = (
         <div className="skills-media-fallback" aria-hidden="true">
             <CategoryIcon aria-hidden="true" />
-            {!compact ? (
-                <>
-                    <strong>{skill.skillName}</strong>
-                    <span>{skillCategoryLabel(skill.tag)}</span>
-                </>
-            ) : null}
         </div>
     );
 
