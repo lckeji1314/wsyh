@@ -159,28 +159,24 @@ function NavItem({
             <span className="app-workspace-nav-main flex min-w-0 items-center gap-2">
                 {Icon ? (
                     <span className="app-workspace-nav-icon" aria-hidden>
-                        <Icon className="size-4.5 shrink-0" strokeWidth={2.2} />
+                        <Icon className="size-4.5 shrink-0" strokeWidth={1.8} />
                     </span>
                 ) : (
                     <span className="size-1.5 shrink-0 rounded-full bg-current opacity-40" aria-hidden />
                 )}
                 <span className="app-workspace-nav-title truncate">{collapsed ? collapsedTitle : item.title}</span>
-                {!collapsed && item.isNew ? <span className="app-workspace-nav-new">New</span> : null}
             </span>
             <span className="app-workspace-nav-meta flex shrink-0 items-center gap-2">
-                {item.shortcut ? <Kbd className="hidden group-hover:inline-flex">{item.shortcut}</Kbd> : null}
+                {item.shortcut ? <Kbd className="invisible inline-flex group-hover:visible group-focus-within:visible">{item.shortcut}</Kbd> : null}
                 {item.badge !== undefined ? <span className="flex min-w-5 items-center justify-center rounded-full bg-primary/10 px-2 py-0.5 text-[var(--fs-tiny)] font-medium tabular-nums text-primary">{item.badge}</span> : null}
+                {!collapsed && item.isNew ? <span className="app-workspace-nav-new">New</span> : null}
                 {hasChildren ? <ChevronRight className={cn("size-3.5 shrink-0 text-foreground/40 transition-transform duration-200", isOpen && "rotate-90")} strokeWidth={2} /> : null}
             </span>
         </>
     );
 
-    const rowClassName = cn(
-        "app-workspace-nav-link group relative isolate flex min-h-11 w-full items-center justify-between gap-2 rounded-[var(--r-md)] px-3 py-2 text-[var(--fs-body)] transition-[color,transform] duration-200 select-none",
-        collapsed && "is-collapsed",
-        isActive ? "is-active font-medium" : "text-foreground/62 hover:bg-surface-hover hover:text-foreground",
-    );
-    const activePill = isActive ? <motion.span layoutId="workspace-nav-active-pill" className="app-workspace-nav-active-pill" aria-hidden transition={reducedMotion ? { duration: 0 } : aceternityMotion.spring.dock} /> : null;
+    const rowClassName = cn("app-workspace-nav-link group relative isolate flex w-full items-center justify-between gap-2 select-none", collapsed && "is-collapsed", isActive && "is-active");
+    const activePill = isActive ? <motion.span layoutId="workspace-nav-active-pill" className="app-workspace-nav-active-pill" aria-hidden transition={{ duration: reducedMotion ? 0 : 0.18, ease: aceternityMotion.easing.enter }} /> : null;
 
     const handleClick = () => {
         if (item.action === "search") {

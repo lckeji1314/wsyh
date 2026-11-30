@@ -145,6 +145,7 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
         algorithm: dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
         cssVar: { key: `yingce-${normalizeSkinID(skinID)}-${dark ? "dark" : "light"}` },
         token: {
+            fontFamily: "var(--font-sans)",
             colorPrimary: color.solidBg,
             colorPrimaryHover: color.solidHoverBg,
             colorPrimaryActive: color.solidActiveBg,

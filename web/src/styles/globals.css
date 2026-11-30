@@ -2070,22 +2070,6 @@
         background: color-mix(in srgb, var(--foreground) 8%, transparent);
     }
 
-    .app-user-workspace .app-workspace-nav-link {
-        min-height: 40px;
-        border-radius: 12px;
-        padding-inline: 12px;
-        color: color-mix(in srgb, var(--foreground) 62%, transparent);
-        transition:
-            background-color var(--motion-instant) var(--ease-product-enter),
-            color var(--motion-instant) var(--ease-product-enter),
-            transform var(--motion-instant) var(--ease-product-enter);
-    }
-
-    .app-user-workspace .app-workspace-nav-link:hover:not(.is-active) {
-        background: color-mix(in srgb, var(--foreground) 5%, transparent);
-        color: var(--foreground);
-    }
-
     .app-user-workspace .app-workspace-nav-link:focus-visible,
     .app-user-workspace .app-workspace-sidebar-search > button:focus-visible,
     .app-user-workspace .app-workspace-sidebar-rail-button:focus-visible {
@@ -2587,31 +2571,6 @@
     }
     .app-workspace-nav-link {
         position: relative;
-    }
-
-    /* 侧栏激活项只保留底色高亮，不使用左侧竖条（用户决策：选中不画竖线）。 */
-    /* 高级优雅侧边栏激活态优化 */
-    .app-workspace-nav-link.is-active {
-        /* 使用 500 字重，降低沉重感 */
-        font-weight: 500;
-
-        /* 使用通透的背景色，而非强硬的填充 */
-        background: color-mix(in srgb, var(--workspace-accent) 8%, transparent);
-
-        /* 使用强调色作为文字颜色，高级且克制 */
-        color: var(--workspace-accent);
-
-        /* 移除潜在的 box-shadow，让界面更轻薄 */
-        box-shadow: none;
-
-        /* 顺滑的交互动画 */
-        transition:
-            background-color 250ms cubic-bezier(0.4, 0, 0.2, 1),
-            color 250ms cubic-bezier(0.4, 0, 0.2, 1);
-    }
-
-    .app-workspace-nav-link.is-active:hover {
-        background: color-mix(in srgb, var(--workspace-accent) 12%, transparent);
     }
 
     .app-workspace-icon-button {
@@ -23561,44 +23520,6 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     -webkit-mask: url("/logo.svg") center / contain no-repeat;
 }
 
-.app-user-workspace .app-workspace-nav-link {
-    min-height: var(--workspace-reference-row);
-    padding: 0 12px;
-    border-radius: 12px;
-    font-size: 13px;
-    font-weight: 500;
-    letter-spacing: -0.01em;
-}
-
-.app-user-workspace .app-workspace-nav-link .app-workspace-nav-main {
-    gap: 8px;
-}
-
-.app-user-workspace .app-workspace-nav-link .app-workspace-nav-icon {
-    display: grid;
-    width: 28px;
-    height: 28px;
-    flex: 0 0 28px;
-    place-items: center;
-    border-radius: 8px;
-}
-
-.app-user-workspace .app-workspace-nav-link .app-workspace-nav-icon svg,
-.app-user-workspace .app-workspace-nav-link .app-workspace-nav-main > svg {
-    width: 16px;
-    height: 16px;
-}
-
-.app-user-workspace .app-workspace-nav-link.is-active {
-    background: #ececee;
-    color: #111111;
-    font-weight: 500;
-}
-
-.app-user-workspace .app-workspace-nav-link:hover:not(.is-active) {
-    background: rgba(72, 72, 73, 0.04);
-}
-
 /* “New” 标记：低饱和橙色描边胶囊，暗色主题降低亮度，避免抢过主操作色。 */
 .app-user-workspace .app-workspace-nav-new {
     display: inline-flex;
@@ -23622,25 +23543,12 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     color: #e8b878;
 }
 
-.app-user-workspace .app-workspace-nav-group-toggle {
-    min-height: 28px;
-    padding: 0 12px 4px;
-    color: rgba(0, 0, 0, 0.48);
-    font-size: 12px;
-    letter-spacing: 0.02em;
-}
-
 .app-user-workspace .app-workspace-nav-group-toggle > svg {
     display: block;
 }
 
 .app-user-workspace .app-workspace-nav-group-label {
     font-weight: 500;
-}
-
-.app-user-workspace .app-workspace-nav-group[data-nav-group-heading=""] + .app-workspace-nav-group[data-nav-group-heading=""] {
-    padding-top: 12px;
-    border-top: 1px solid rgba(0, 0, 0, 0.055);
 }
 
 /* 字标单行：品牌名用正文墨色，不再叠一行「创作工作台」副标题；中文字标略放字距，避免 600 字重挤成一团。 */
@@ -25149,47 +25057,6 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     border-top: 1px solid rgba(25, 25, 30, 0.07);
 }
 
-.app-user-workspace .app-workspace-nav-link {
-    min-height: 38px;
-    padding: 0 12px;
-    border-radius: 12px;
-    color: #66666d;
-    font-size: 13px;
-    font-weight: 500;
-}
-
-.app-user-workspace .app-workspace-nav-link.is-active {
-    background: #e9e8ec;
-    color: var(--user-ink);
-    font-weight: 500;
-}
-
-.app-user-workspace .app-workspace-nav-link:hover:not(.is-active),
-.app-user-workspace .app-workspace-nav-link:focus-visible:not(.is-active) {
-    background: #ededee;
-    color: var(--user-ink);
-}
-
-.app-user-workspace .app-workspace-nav-link .app-workspace-nav-main {
-    gap: 8px;
-}
-
-.app-user-workspace .app-workspace-nav-link .app-workspace-nav-main > svg {
-    width: 16px;
-    height: 16px;
-    color: currentColor;
-    opacity: 0.78;
-}
-
-.app-user-workspace .app-workspace-nav-group-toggle {
-    min-height: 26px;
-    padding: 0 12px 4px;
-    color: #929299;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-}
-
 .app-user-workspace .app-workspace-sidebar.is-collapsed .app-workspace-sidebar-scroll-area {
     padding-inline: 8px;
     align-items: center;
@@ -25203,55 +25070,6 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 
 .app-user-workspace .app-workspace-sidebar.is-collapsed .app-workspace-nav-main {
     justify-content: center;
-}
-
-/* Top-right account menu layout. */
-.workspace-topbar-account-menu {
-    width: 248px;
-    padding: 16px;
-}
-
-.workspace-topbar-account-summary {
-    display: flex;
-    min-height: 48px;
-    align-items: center;
-    gap: 12px;
-    padding-bottom: 12px;
-}
-
-.workspace-topbar-account-summary > div {
-    min-width: 0;
-    flex: 1;
-}
-
-.workspace-topbar-account-name {
-    display: flex;
-    min-width: 0;
-    align-items: center;
-    gap: 8px;
-    color: var(--user-ink);
-    font-size: 14px;
-    font-weight: 600;
-}
-
-.workspace-topbar-account-name > span:first-child {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.workspace-topbar-account-section {
-    padding: var(--space-2) var(--space-3) var(--space-1);
-}
-
-.workspace-topbar-account-theme {
-    display: flex;
-    height: 40px;
-    align-items: center;
-    padding: 0 var(--space-5);
-    border-radius: 8px;
-    color: var(--user-ink-muted);
 }
 
 /* Shared library pages: a quiet grey canvas, white surfaces, and unambiguous controls. */
@@ -25817,20 +25635,29 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     padding: 12px 12px 16px !important;
     border-top: 0 !important;
 }
+.app-user-workspace .app-workspace-sidebar-nav {
+    --workspace-nav-ink: color-mix(in srgb, var(--user-ink) 74%, transparent);
+    --workspace-nav-hover: color-mix(in srgb, var(--user-ink) 4%, transparent);
+    --workspace-nav-pressed: color-mix(in srgb, var(--user-ink) 6%, transparent);
+    --workspace-nav-motion: 160ms var(--product-ease);
+}
+.dark .app-user-workspace .app-workspace-sidebar-nav {
+    --workspace-nav-ink: color-mix(in srgb, var(--user-ink) 86%, transparent);
+}
 .app-user-workspace .app-workspace-nav-link {
     min-height: var(--workspace-reference-row) !important;
     padding: var(--space-1) var(--space-2) !important;
     border-radius: var(--r-md) !important;
-    color: var(--user-ink-muted) !important;
+    color: var(--workspace-nav-ink) !important;
     font-size: var(--fs-body) !important;
     font-weight: 400 !important;
+    letter-spacing: -0.01em;
     transition:
-        background var(--user-motion),
-        color var(--user-motion),
-        transform var(--user-motion);
+        background-color var(--workspace-nav-motion),
+        color var(--workspace-nav-motion);
 }
 .app-user-workspace .app-workspace-nav-link .app-workspace-nav-main {
-    gap: calc(var(--space-2) - var(--space-half)) !important;
+    gap: var(--space-2) !important;
 }
 .app-user-workspace .app-workspace-nav-link .app-workspace-nav-icon svg,
 .app-user-workspace .app-workspace-nav-link .app-workspace-nav-main > svg {
@@ -25842,14 +25669,24 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     background: transparent !important;
     color: var(--user-ink) !important;
     font-weight: 400 !important;
+    box-shadow: none;
 }
 .app-user-workspace .app-workspace-nav-link:hover:not(.is-active),
 .app-user-workspace .app-workspace-nav-link:focus-visible:not(.is-active) {
-    background: var(--user-surface-hover) !important;
+    background: var(--workspace-nav-hover) !important;
     color: var(--user-ink) !important;
 }
+.app-user-workspace .app-workspace-nav-link:active:not(.is-active) {
+    background: var(--workspace-nav-pressed) !important;
+}
+
 .app-user-workspace .app-workspace-nav-group-toggle {
+    min-height: calc(var(--space-6) + var(--space-half));
+    padding: 0 var(--space-2) var(--space-1);
     color: var(--user-ink-soft) !important;
+    font-size: var(--fs-label);
+    font-weight: 500;
+    letter-spacing: 0.02em;
 }
 .app-user-workspace .app-workspace-sidebar.is-collapsed .app-workspace-sidebar-scroll-area {
     padding-inline: 8px !important;

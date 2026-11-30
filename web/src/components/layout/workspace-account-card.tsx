@@ -1,9 +1,7 @@
-import { Button } from "antd";
-import { ChevronRight, Gift, HardDrive, LogOut, RefreshCw, Settings, ShieldCheck } from "lucide-react";
+import { ChevronRight, Gift, HardDrive, RefreshCw, Settings, ShieldCheck } from "lucide-react";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useAccountFileStorageUsage } from "@/hooks/use-account-file-storage-usage";
-import { useWorkspaceLogout } from "@/hooks/use-workspace-logout";
 import { accountStorageMeter } from "@/lib/account-storage-usage";
 import { useUserStore } from "@/stores/use-user-store";
 import { UserAvatar } from "./user-avatar";
@@ -14,7 +12,6 @@ import "./workspace-account-card.css";
 export function WorkspaceAccountCard({ onNavigate }: { onNavigate: () => void }) {
     const user = useUserStore((state) => state.user);
     const referralAvailable = useUserStore((state) => state.referralAvailable);
-    const { handleLogout, loggingOut } = useWorkspaceLogout();
     const { t } = useTranslation();
     const query = useAccountFileStorageUsage(Boolean(user));
     const meter = accountStorageMeter(query.data);
@@ -28,7 +25,10 @@ export function WorkspaceAccountCard({ onNavigate }: { onNavigate: () => void })
                 <HardDrive aria-hidden />
             </span>
             <span className="workspace-account-card-copy">
-                <strong className="workspace-account-card-storage-value">{query.data ? `${meter.usedLabel} / ${meter.totalLabel}` : "—"}</strong>
+                <span className="workspace-account-card-storage-value">
+                    <strong>{query.data ? meter.usedLabel : "—"}</strong>
+                    {query.data ? <span className="workspace-account-card-storage-limit"> / {meter.totalLabel}</span> : null}
+                </span>
                 <span className="workspace-account-card-meta" role={!query.data ? "status" : undefined}>
                     {query.data ? status || t("account.layout.storage.manage") : query.isError ? t("account.layout.storage.unavailable") : t("account.layout.storage.counting")}
                 </span>
@@ -83,9 +83,6 @@ export function WorkspaceAccountCard({ onNavigate }: { onNavigate: () => void })
                         {t("shell.account.adminConsole")}
                     </Link>
                 ) : null}
-                <Button danger type="text" icon={<LogOut aria-hidden />} loading={loggingOut} onClick={() => void handleLogout()}>
-                    {t("shell.account.logout")}
-                </Button>
             </nav>
         </section>
     );

@@ -1,11 +1,12 @@
-import { Popover } from "antd";
+import { Button, Popover } from "antd";
 import { Switch } from "@/components/ui/base/switch";
-import { ArrowUpRight, Moon, Sun } from "lucide-react";
-import { useState } from "react";
+import { ArrowUpRight, LogOut, Moon, Sun } from "lucide-react";
+import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { AuthLoginLink } from "@/components/auth/auth-login-link";
 import { AppChangelogButton } from "@/components/layout/app-changelog-modal";
+import { useWorkspaceLogout } from "@/hooks/use-workspace-logout";
 import { WorkspaceAccountCard } from "./workspace-account-card";
 import { UserAvatar } from "./user-avatar";
 import { UserGroupAvatarRing } from "./user-group-badge";
@@ -18,6 +19,11 @@ export function WorkspaceAccountMenu() {
     const setTheme = useThemeStore((state) => state.setTheme);
     const user = useUserStore((state) => state.user);
     const hydrated = useUserStore((state) => state.hydrated);
+    const { handleLogout, loggingOut } = useWorkspaceLogout();
+    const triggerRef = useRef<HTMLButtonElement>(null);
+    const contentRef = useRef<HTMLDivElement>(null);
+    const openedByKeyboard = useRef(false);
+    const menuId = useId();
     const [menuOpen, setMenuOpen] = useState(false);
     const { t } = useTranslation();
     if (!hydrated) {
@@ -33,28 +39,71 @@ export function WorkspaceAccountMenu() {
                 rootClassName="workspace-account-popover"
                 open={menuOpen}
                 onOpenChange={setMenuOpen}
+                afterOpenChange={(open) => {
+                    if (open && openedByKeyboard.current) {
+                        contentRef.current?.querySelector<HTMLElement>("a, button:not(:disabled)")?.focus({ preventScroll: true });
+                    }
+                    openedByKeyboard.current = false;
+                }}
                 content={
-                    <div className="workspace-topbar-account-menu">
+                    <div
+                        ref={contentRef}
+                        id={menuId}
+                        role="dialog"
+                        aria-label={t("shell.accountMenu")}
+                        className="workspace-topbar-account-menu"
+                        onKeyDown={(event) => {
+                            if (event.key !== "Escape" || event.defaultPrevented) return;
+                            // 日志弹窗通过 Portal 挂载，Escape 留给其自身处理。
+                            if (!event.currentTarget.contains(event.target as Node)) return;
+                            event.stopPropagation();
+                            setMenuOpen(false);
+                            triggerRef.current?.focus({ preventScroll: true });
+                        }}
+                    >
                         <WorkspaceAccountCard onNavigate={() => setMenuOpen(false)} />
 
                         <div className="workspace-topbar-account-section">
-                            <AppChangelogButton
-                                className="flex h-8 w-full items-center gap-2 rounded px-2 text-[var(--fs-label)] text-foreground/58 hover:bg-surface-hover hover:text-foreground [&_svg]:size-3.5"
-                                showLabel
-                                showVersion
-                                versionClassName="ml-auto text-[var(--fs-micro)] tabular-nums text-foreground/32"
-                            />
+                            <AppChangelogButton className="workspace-account-menu-row" showLabel showVersion versionClassName="workspace-account-menu-version" />
+                            <label className="workspace-account-menu-row workspace-topbar-account-theme">
+                                {theme === "dark" ? <Moon aria-hidden /> : <Sun aria-hidden />}
+                                <span className="workspace-account-menu-label">{t("shell.darkMode")}</span>
+                                <Switch size="sm" checked={theme === "dark"} onChange={(checked) => setTheme(checked ? "dark" : "light")} aria-label={t("shell.darkMode")} />
+                            </label>
                         </div>
-
-                        <div className="workspace-topbar-account-theme">
-                            {theme === "dark" ? <Moon className="size-3.5 text-foreground/45" /> : <Sun className="size-3.5 text-foreground/45" />}
-                            <span className="ml-2 flex-1 text-xs text-foreground/65">{t("shell.darkMode")}</span>
-                            <Switch size="sm" checked={theme === "dark"} onChange={(checked) => setTheme(checked ? "dark" : "light")} aria-label={t("shell.darkMode")} />
+                        <div className="workspace-account-menu-signout">
+                            <Button type="text" className="workspace-account-menu-row workspace-account-menu-logout" icon={<LogOut aria-hidden />} loading={loggingOut} onClick={() => void handleLogout()}>
+                                {t("shell.account.logout")}
+                            </Button>
                         </div>
                     </div>
                 }
             >
-                <button type="button" className="app-workspace-topbar-icon-button app-workspace-account-trigger" aria-label={t("shell.accountMenu")} title={user.displayName || user.username}>
+                <button
+                    ref={triggerRef}
+                    type="button"
+                    className="app-workspace-topbar-icon-button app-workspace-account-trigger"
+                    aria-label={t("shell.accountMenu")}
+                    aria-expanded={menuOpen}
+                    aria-haspopup="dialog"
+                    aria-controls={menuOpen ? menuId : undefined}
+                    title={user.displayName || user.username}
+                    onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") openedByKeyboard.current = true;
+                        if (event.key === "ArrowDown") {
+                            event.preventDefault();
+                            if (menuOpen) contentRef.current?.querySelector<HTMLElement>("a, button:not(:disabled)")?.focus({ preventScroll: true });
+                            else {
+                                openedByKeyboard.current = true;
+                                setMenuOpen(true);
+                            }
+                        }
+                        if (event.key === "Escape" && menuOpen) {
+                            event.preventDefault();
+                            setMenuOpen(false);
+                        }
+                    }}
+                >
                     <UserGroupAvatarRing>
                         <UserAvatar user={user} className="size-6" />
                     </UserGroupAvatarRing>

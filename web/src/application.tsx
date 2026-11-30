@@ -12,8 +12,6 @@ import { AppProviders } from "@/components/layout/app-providers";
 import { router } from "@/router";
 import { installSiteTrafficCollector } from "@/services/site-traffic";
 
-document.body.style.fontFamily = '"SF Pro Display","SF Pro Text","PingFang SC","Microsoft YaHei","Helvetica Neue",sans-serif';
-
 createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
         <AppProviders>
