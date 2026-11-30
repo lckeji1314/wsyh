@@ -44,6 +44,7 @@ import { fallbackSkillCategories, formatSkillCount, skillCategoryLabel } from "@
 import { SkillDetailModal } from "@/pages/skills/skill-detail-drawer";
 import { SkillEditorDrawer } from "@/pages/skills/skill-editor-drawer";
 import { SkillInstallModal } from "@/pages/skills/skill-install-modal";
+import { SkillShowcaseCover } from "@/pages/skills/skill-showcase-cover";
 import {
     addSkill,
     createSkillLibraryCategory,
@@ -920,7 +921,7 @@ function SkillCard({
             }}
         >
             <div className="skill-card-media">
-                <SkillShowcaseMedia skill={skill} preview={preview} />
+                {skill.showcaseMedia.some((item) => item.type === "image" && item.showcaseUrl) ? <SkillShowcaseCover media={skill.showcaseMedia} variant="card" /> : <SkillShowcaseMedia skill={skill} preview={preview} />}
             </div>
             <div className="skill-card-status">
                 {skill.isOwner ? (

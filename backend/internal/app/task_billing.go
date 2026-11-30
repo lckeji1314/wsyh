@@ -115,7 +115,7 @@ func billingFailureUncertain(err error) bool {
 	}
 	// HTTP 成功后内容校验失败仍可能产生供应商费用，不能因日志标为失败而直接退款。
 	var textResponse providerTextResponseError
-	if errors.As(err, &textResponse) {
+	if errors.As(err, &textResponse) || isRouteDispatchUncertain(err) {
 		return true
 	}
 	message := strings.ToLower(err.Error())

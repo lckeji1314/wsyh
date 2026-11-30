@@ -305,9 +305,37 @@ function InspirationDetailMedia({ item, children, immersive, onImmersiveChange, 
     );
 }
 
-export function InspirationCover({ image }: { image: string }) {
+export function InspirationCover({ image, defer = false }: { image: string; defer?: boolean }) {
+    const imgRef = useRef<HTMLImageElement>(null);
+    const [nearViewport, setNearViewport] = useState(false);
     const [failed, setFailed] = useState(false);
-    return failed ? <MediaPlaceholder failed /> : image ? <img src={image} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : <MediaPlaceholder label="暂无封面" />;
+    const shouldLoad = !defer || nearViewport || typeof IntersectionObserver === "undefined";
+
+    useEffect(() => {
+        const target = imgRef.current;
+        if (shouldLoad || !target) return;
+        // Assign src near the card so the browser's larger native prefetch window
+        // doesn't request distant covers before the user reaches them.
+        const observer = new IntersectionObserver(
+            (entries) => {
+                if (entries.some((entry) => entry.isIntersecting)) {
+                    setNearViewport(true);
+                    observer.disconnect();
+                }
+            },
+            { rootMargin: "120px 0px" },
+        );
+        observer.observe(target);
+        return () => observer.disconnect();
+    }, [shouldLoad]);
+
+    return failed ? (
+        <MediaPlaceholder failed />
+    ) : image ? (
+        <img ref={imgRef} src={shouldLoad ? image : undefined} alt="" loading={defer ? "lazy" : "eager"} decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+    ) : (
+        <MediaPlaceholder label="暂无封面" />
+    );
 }
 
 export function InspirationReferencePreview({ reference, index }: { reference: InspirationReference; index: number }) {

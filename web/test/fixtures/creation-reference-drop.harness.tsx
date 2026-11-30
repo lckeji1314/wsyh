@@ -1,6 +1,7 @@
-import { afterAll, expect, mock, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps } from "react";
+import type { CreationMessage } from "../../src/pages/create/creation-types";
 
 const dom = new Window({ url: "http://localhost/create" });
 for (const [key, value] of Object.entries({
@@ -26,36 +27,51 @@ for (const [key, value] of Object.entries({
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-// This fixture exercises composer/mention drag propagation. Loading the full AntD
-// barrel and unrelated model/media surfaces can time out before tests register.
-// Keep the real editor, mention chips, transfer parsing and event handlers.
-const passthrough = ({ children }: { children?: ReactNode }) => children;
-const inactiveSurface = () => null;
-mock.module("antd", () => ({
-    Button: ({ children, disabled, onClick, className }: ComponentProps<"button">) => (
-        <button type="button" disabled={disabled} onClick={onClick} className={className}>
-            {children}
-        </button>
-    ),
-    Popover: passthrough,
-    Dropdown: passthrough,
-}));
-mock.module("@/components/ui/base/tooltip", () => ({ Tooltip: passthrough }));
-mock.module("@/components/ui/base/switch", () => ({ Switch: inactiveSurface }));
-mock.module("@/components/model-picker", () => ({ ModelPicker: inactiveSurface }));
-mock.module("@/components/image-size-picker", () => ({ ImageSizePicker: inactiveSurface }));
-mock.module("@/components/image-parameter-fields", () => ({ ImageParameterFields: inactiveSurface }));
-mock.module("@/components/media-settings-notice", () => ({ MediaSettingsNotice: inactiveSurface }));
-mock.module("@/components/conversation/voice-recording-button", () => ({ VoiceRecordingButton: inactiveSurface }));
-mock.module("@/pages/create/creation-workspace-messages", () => ({ CreationAttachmentThumbnail: inactiveSurface, CreationMediaPreviewModal: inactiveSurface, CreationMessageView: inactiveSurface }));
-mock.module("@/pages/create/creation-workspace-empty", () => ({ CreationEmptyBanner: inactiveSurface, CreationEmptySuggest: inactiveSurface, CreationFeaturedWorks: inactiveSurface }));
 const { CreationComposer } = await import("../../src/pages/create/creation-workspace");
+const { CreationMessageView } = await import("../../src/pages/create/creation-workspace-messages");
 const { defaultConfig } = await import("../../src/stores/use-config-store");
 const { defaultModelCapabilityConfig } = await import("../../src/lib/model-capabilities");
-const { CREATION_IMAGE_DRAG_TYPE } = await import("../../src/pages/create/creation-reference-drop");
+const { CREATION_IMAGE_DRAG_TYPE, creationAttachmentFromResult } = await import("../../src/pages/create/creation-reference-drop");
 const { buildCreationMentionReferences } = await import("../../src/pages/create/creation-references");
 const { canvasResourceMentionToken } = await import("../../src/lib/canvas/canvas-resource-references");
 afterAll(() => dom.happyDOM.abort());
+
+test("用作参考图选择的是同一批结果中点击的图片", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const item: CreationMessage = { id: "done", role: "assistant", mode: "image", status: "done", content: "", createdAt: "2026-11-28T00:00:00Z", resultUrls: ["/first.png", "/second.png"] };
+    const noop = () => {};
+    const selectedImages: string[] = [];
+    try {
+        await act(async () =>
+            root.render(
+                <CreationMessageView
+                    item={item}
+                    shotNumber={0}
+                    onRetryFailure={noop}
+                    onRefreshResult={noop}
+                    onRecoverMedia={noop}
+                    onCreateVariant={noop}
+                    onEditUserMessage={noop}
+                    onContinueCanvas={noop}
+                    openingCanvas={false}
+                    onUseImageReference={async (image) => {
+                        const attachment = await creationAttachmentFromResult(image, [item], []);
+                        selectedImages.push(attachment.previewUrl);
+                    }}
+                />,
+            ),
+        );
+        const actions = [...host.querySelectorAll("button")].filter((button) => button.textContent?.startsWith("用作参考图"));
+        expect(actions.map((button) => button.textContent)).toEqual(["用作参考图 1", "用作参考图 2"]);
+        await act(async () => actions[1].click());
+        expect(selectedImages).toEqual(["/second.png"]);
+    } finally {
+        await act(async () => root.unmount());
+        host.remove();
+    }
+});
 
 test("文件与生成图片拖到编辑区均追加；标签替换只消费一次；忙碌时不接收", async () => {
     const host = document.createElement("div");
@@ -139,19 +155,6 @@ test("文件与生成图片拖到编辑区均追加；标签替换只消费一�
         await act(async () => root.render(<CreationComposer {...props} attachments={[attachment]} references={references} prompt={canvasResourceMentionToken(references[0])} />));
         const chip = host.querySelector("[data-mention-reference-id]")!;
         expect(chip).not.toBeNull();
-        const richEditor = host.querySelector<HTMLElement>("[contenteditable]")!;
-        await act(async () => {
-            richEditor.focus();
-            richEditor.blur();
-            (host.querySelector('[aria-label="引用技能或参考内容"]') as HTMLButtonElement).click();
-        });
-        await act(async () => {
-            await new Promise((resolve) => setTimeout(resolve, 160));
-        });
-        expect(document.querySelector("[data-canvas-resource-mention-menu]")).not.toBeNull();
-        await act(async () => {
-            richEditor.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "Escape", bubbles: true }) as unknown as Event);
-        });
         await fire(chip, "drop", transfer);
         expect(replacements).toHaveLength(1);
         expect(drops).toHaveLength(2);

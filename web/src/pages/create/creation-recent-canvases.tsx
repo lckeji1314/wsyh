@@ -47,7 +47,7 @@ export function CreationRecentCanvases({ onRequireLogin, composer }: { onRequire
     const showTutorial = !loading && !failed && recentProjects.length < RECENT_COUNT;
     const rightCount = loading ? RECENT_COUNT : failed ? 1 : recentProjects.length + Number(showTutorial);
     const preload = () => {
-        void loadCanvasProjectPage();
+        void loadCanvasProjectPage().catch(() => undefined);
     };
     const createCanvas = () => {
         if (!userId) return onRequireLogin();

@@ -23,7 +23,7 @@ const CanvasDeleteProjectsDialog = lazy(() => import("@/components/canvas/canvas
 
 export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     const { t } = useTranslation();
-    const { pathname } = useLocation();
+    const { pathname, search } = useLocation();
     const navigate = useNavigate();
     const [mobileSidebarExpanded, setMobileSidebarExpanded] = useState(false);
     const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(readWorkspaceSidebarCollapsed);
@@ -45,11 +45,18 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     }, []);
 
     const pagePath = workspacePagePath(pathname);
-    const hideChrome = pathname.startsWith("/admin") || /^\/canvas\/[^/]+/.test(pagePath);
+    const dramaStudio = pagePath !== "/projects/new" && /^\/projects\/[^/]+(?:\/e\/[^/]+)?$/.test(pagePath);
+    const params = new URLSearchParams(search);
+    const episodeCut = dramaStudio && pagePath.includes("/e/") && params.get("tab") === "final" && !["cast", "inbox", "settings"].includes(params.get("view") ?? "");
+    const hideChrome = pathname.startsWith("/admin") || /^\/canvas\/[^/]+/.test(pagePath) || dramaStudio;
     const showGlobalTopBar = !hideChrome;
     const spatialWorkbench = isSpatialWorkbenchPath(pathname);
     const creationWorkspace = pagePath === "/" || pagePath === "/create";
     const teamWorkspace = pathname.startsWith("/teams/");
+
+    useEffect(() => {
+        if (dramaStudio) setMobileSidebarExpanded(false);
+    }, [dramaStudio]);
 
     const isMobileViewport = () => window.innerWidth < 1024;
 
@@ -145,7 +152,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
             <WorkspaceWalletHost />
             <WorkspaceStorageLimitNotice />
             <GenerationSuccessNotifier />
-            <ModelSetupGuide hidden={pathname === "/login" || pathname === "/register" || pathname.startsWith("/admin") || pathname.startsWith("/teams")} />
+            <ModelSetupGuide hidden={episodeCut || pathname === "/login" || pathname === "/register" || pathname.startsWith("/admin") || pathname.startsWith("/teams")} />
         </>
     );
 }

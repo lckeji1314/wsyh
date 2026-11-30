@@ -567,6 +567,9 @@ func newResourceDeletionTestService(t *testing.T) (*Service, *gorm.DB, string) {
 		t.Fatal(err)
 	}
 	dataDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dataDir, ".settings-key"), make([]byte, 32), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	svc := New(repository.New(db), dataDir)
 	startDeletionTestWorkers(t, svc)
 	return svc, db, dataDir

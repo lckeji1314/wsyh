@@ -159,9 +159,10 @@ type PendingResourceAccess = {
 };
 const accessCache = new Map<string, CachedResourceAccess>();
 const accessRequests = new Map<string, Promise<ResourceAccess>>();
+const forcedAccessRequests = new Map<string, Promise<ResourceAccess>>();
 const pendingResourceAccess = new Map<string, PendingResourceAccess>();
 let resourceAccessBatchTimer: ReturnType<typeof setTimeout> | undefined;
-const PERSISTED_DISPLAY_ACCESS_PREFIX = "resource-access-v1:";
+const PERSISTED_DISPLAY_ACCESS_PREFIX = "resource-access-v";
 const ACCESS_EPOCH_PREFIX = "resource-access-epoch-v1:";
 const ACCESS_VERSION_PREFIX = "resource-access-version-v1:";
 const PLATFORM_ACCESS_EPOCH_KEY = "resource-access-platform-epoch-v1";
@@ -269,7 +270,8 @@ function accessTokensCurrent(scope: string, logicalKey: string, epoch: string, v
 }
 
 function persistedDisplayAccessKey(resourceId: string, variant: ResourceAccessVariant, epoch: string, version: string) {
-    return `${PERSISTED_DISPLAY_ACCESS_PREFIX}${resourceId}:${variant}:${epoch}:${version}`;
+    const schemaVersion = variant === "thumbnail" ? 2 : 1;
+    return `${PERSISTED_DISPLAY_ACCESS_PREFIX}${schemaVersion}:${resourceId}:${variant}:${epoch}:${version}`;
 }
 
 function shouldPersistDisplayAccess(value: ResourceAccess) {
@@ -345,6 +347,7 @@ function syncResourceAccessEpoch(scope: string) {
     if (previous && previous !== epoch) {
         accessCache.clear();
         accessRequests.clear();
+        forcedAccessRequests.clear();
         notifyResourceAccessInvalidation();
     }
     return epoch;
@@ -410,6 +413,7 @@ export function clearResourceAccessCache() {
     pendingResourceAccess.clear();
     accessCache.clear();
     accessRequests.clear();
+    forcedAccessRequests.clear();
     resourceCache.clear();
     resourceRequests.clear();
     missingResourceIds.clear();
@@ -810,6 +814,12 @@ export async function getResourceAccess(storageKey: string | undefined, purpose:
     let version = ensureAccessVersion(scope, logicalKey);
     const forceRefresh = fetchOptions.forceRefresh === true;
     if (forceRefresh) {
+        const refreshing = forcedAccessRequests.get(`${logicalKey}:${epoch}:${version}`);
+        if (refreshing) {
+            const access = await refreshing;
+            if (generation !== accessGeneration || !accessTokensCurrent(scope, logicalKey, epoch, version)) throw resourceAccessAbortError();
+            return access;
+        }
         // Rotate the per-key version so an in-flight request from the previous
         // version cannot be returned or publish its stale address.
         const previousVersion = version;
@@ -864,9 +874,11 @@ export async function getResourceAccess(storageKey: string | undefined, purpose:
             throw error;
         } finally {
             if (accessRequests.get(key) === request) accessRequests.delete(key);
+            if (forcedAccessRequests.get(key) === request) forcedAccessRequests.delete(key);
         }
     })();
     accessRequests.set(key, request);
+    if (forceRefresh) forcedAccessRequests.set(key, request);
     const access = await request;
     assertCurrent();
     return access;
@@ -924,13 +936,15 @@ export async function getResourceBlob(storageKey: string, purpose: ResourceAcces
     const id = resourceIdFromStorageKey(storageKey);
     if (!id) return null;
     const access = await getResourceAccess(storageKey, purpose);
-    // CDN/origin URLs carry their own authorization and must not receive the
-    // application session cookie. Local/proxy delivery is intentionally
-    // session-bound, so a Blob read must include it even when the URL is
-    // relative to the platform origin.
-    const credentials = access.delivery === "platform-local" || access.delivery === "platform-proxy" ? "include" : "omit";
-    // 同一签名地址可能已被 <img> 缓存为无 CORS 头的响应，读取原图时跳过 HTTP 缓存。
-    const response = await fetch(resolveResourceAccessURL(access.url), { credentials, mode: "cors", cache: "no-store", signal: AbortSignal.timeout(60_000) });
+    const resolvedUrl = resolveResourceAccessURL(access.url);
+    const isPublicSigned = access.url.includes("/public/resources/");
+    // CDN/origin/public-signed URLs carry their own authorization and must not
+    // receive the application session cookie. Only session-bound private URLs
+    // require include + no-store; public signed URLs return ACAO:* with no Vary:Origin
+    // so both browsers and edge caches can reuse them safely.
+    const credentials = !isPublicSigned && (access.delivery === "platform-local" || access.delivery === "platform-proxy") ? "include" : "omit";
+    const cacheMode: RequestCache = isPublicSigned || credentials === "omit" ? "default" : "no-store";
+    const response = await fetch(resolvedUrl, { credentials, mode: "cors", cache: cacheMode, signal: AbortSignal.timeout(60_000) });
     if (!response.ok) throw new Error(`资源读取失败（${response.status}）`);
     return response.blob();
 }

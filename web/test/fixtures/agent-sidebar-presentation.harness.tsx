@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import type { ComponentProps, ReactNode } from "react";
 import type { CloudAgentChatMessage } from "@/components/canvas/canvas-cloud-agent-chat-ui";
+import type { CloudAgentConversation } from "@/services/cloud-agent-conversations";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import type { SkillPreset } from "@/services/api/skills";
 
@@ -45,7 +46,7 @@ const { App, ConfigProvider } = await import("antd");
 const { MotionConfig } = await import("motion/react");
 const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
 const { MemoryRouter } = await import("react-router");
-const { AgentConversation, AgentHeader, ComposerControls } = await import("@/components/canvas/canvas-cloud-agent-panel-parts");
+const { AgentConversation, AgentHeader, AgentHistory, ComposerControls } = await import("@/components/canvas/canvas-cloud-agent-panel-parts");
 const { AgentChatComposer, AgentQuestionBar, AgentSceneCapsules } = await import("@/components/canvas/canvas-cloud-agent-chat-ui");
 const { CanvasAgentSkillLibraryModal } = await import("@/components/canvas/canvas-agent-skill-library-modal");
 const { useAgentPanelDock } = await import("@/components/canvas/use-agent-panel-dock");
@@ -497,6 +498,50 @@ test("思考和工具交替时只有一份记录，追加步骤保留展开和�
     expect(steps[0]).toContain(thought.text);
     expect(steps[1]).toContain("未完成");
     expect(steps[2]).toContain("已完成");
+});
+
+test("历史按本地日期分组，搜索人类可读的标题和摘要，保留正确会话身份", async () => {
+    const today = new Date();
+    const yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1);
+    const cloud: CloudAgentConversation = {
+        id: "cloud",
+        serverConversationId: "remote",
+        title: "第一场戏",
+        permissionMode: "read_only",
+        run: null,
+        createdAt: today.toISOString(),
+        updatedAt: today.toISOString(),
+        messages: [{ id: "reply", role: "assistant", text: "留白用 **CUT** 转场" }, { id: "thought", role: "assistant", reasoning: true, text: "不显示的推理" }, mutation],
+    };
+    const local = { ...cloud, id: "local", serverConversationId: undefined, title: "镜头草稿", draft: "改用长镜头", updatedAt: yesterday.toISOString() };
+    const blank = { ...local, id: "blank", title: "新对话", draft: "", messages: [] };
+    const opened: string[] = [];
+    await render(<AgentHistory conversations={[local, cloud]} activeConversationId="cloud" onBack={noop} onNew={noop} onDelete={noop} onOpen={(item) => opened.push(item.id)} />);
+    expect(Array.from(host.querySelectorAll("h3"), (heading) => heading.textContent)).toEqual(["今天", "昨天"]);
+    expect(host.querySelectorAll(".canvas-agent-history-open")).toHaveLength(2);
+    expect(host.querySelector('[aria-current="page"]')?.textContent).toContain("留白用 CUT 转场");
+    expect(host.textContent).toContain("草稿 · 改用长镜头");
+    expect(host.textContent).not.toContain("不显示的推理");
+    expect(host.querySelectorAll(".canvas-agent-history-delete")).toHaveLength(2);
+    const search = host.querySelector<HTMLInputElement>('[aria-label="搜索标题或摘要"]')!;
+    const filter = async (value: string) =>
+        act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, value);
+            search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        });
+    await filter("cut");
+    expect(host.querySelector("mark")?.textContent).toBe("CUT");
+    expect(host.querySelectorAll(".canvas-agent-history-open")).toHaveLength(1);
+    await act(async () => host.querySelector<HTMLButtonElement>(".canvas-agent-history-open")!.click());
+    expect(opened).toEqual([cloud.id]);
+    await filter("没有这个结果");
+    expect(host.textContent).toContain("没有匹配的对话");
+    await click("清除搜索");
+    expect(document.activeElement).toBe(search);
+    expect(host.querySelectorAll(".canvas-agent-history-open")).toHaveLength(2);
+    await render(<AgentHistory conversations={[blank]} activeConversationId={blank.id} onBack={noop} onNew={noop} onDelete={noop} onOpen={noop} />);
+    expect(host.textContent).toContain("还没有历史对话");
 });
 
 test("流式思考与流式正文各自承担唯一工作状态", async () => {

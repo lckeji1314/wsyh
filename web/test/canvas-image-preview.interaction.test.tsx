@@ -132,7 +132,7 @@ async function wheel(target: Element, deltaY: number, options: { clientX?: numbe
     return event;
 }
 
-test("竖图和横图在预览面板内完整显示并保留阴影", async () => {
+test("竖图和横图以完整比例显示，图片及展示区无描边且保留阴影", async () => {
     const f = await fixture();
     try {
         for (const source of [portrait, landscape]) {
@@ -140,15 +140,12 @@ test("竖图和横图在预览面板内完整显示并保留阴影", async () =>
             await f.load();
             expect(f.image().src).toBe(source);
             expect(f.image().className).toContain("object-contain");
-            expect(f.image().className).toContain("max-w-full");
+            expect(f.image().className).toContain("max-w-[94vw]");
             expect(f.image().className).toContain("max-h-");
-            expect(
-                f
-                    .image()
-                    .className.split(/\s+/)
-                    .some((name) => /^border(?:-|$)/.test(name)),
-            ).toBe(false);
-            expect(f.stage().className).toContain("overflow-hidden");
+            for (const element of [f.image(), f.stage(), f.surface()]) {
+                expect(element.className.split(/\s+/).some((name) => /^border(?:-|$)/.test(name))).toBe(false);
+                expect(element.style.borderColor).toBe("");
+            }
             expect(f.image().style.boxShadow).toBe("var(--shadow-lg)");
             expect(transform(f.image())).toEqual({ x: 0, y: 0, scale: 1 });
             expect(f.image().getAttribute("draggable")).toBe("false");
@@ -158,17 +155,17 @@ test("竖图和横图在预览面板内完整显示并保留阴影", async () =>
     }
 });
 
-test("预览保留可见标题和内容面板，图片缩放限制在展示区内", async () => {
+test("预览只保留照片浮层，标题仅用于可访问名称，不显示标题栏和整页白色内容窗", async () => {
     const f = await fixture();
     try {
-        expect(document.querySelector(".canvas-image-preview-modal .ant-modal-header")?.className).not.toContain("sr-only");
+        expect(document.querySelector(".canvas-image-preview-modal .ant-modal-header")?.className).toContain("sr-only");
         const dialog = document.querySelector('.canvas-image-preview-modal [role="dialog"], .canvas-image-preview-modal[role="dialog"]')!;
         const label = document.getElementById(dialog.getAttribute("aria-labelledby")!);
         expect(label?.textContent).toBe("预览测试");
-        expect(f.surface().className).toContain("min-h-[min(72vh,680px)]");
-        expect(f.stage().className).toContain("min-h-[min(62vh,560px)]");
-        expect(f.image().className).toContain("max-w-full");
-        expect(f.image().className).toContain("max-h-[62vh]");
+        expect(f.surface().className).not.toMatch(/min-h-|w-full|p-4|p-6/);
+        expect(f.stage().className).not.toMatch(/min-h-|w-full|p-3|p-5/);
+        expect(f.image().className).toContain("max-w-[94vw]");
+        expect(f.image().className).toContain("max-h-[84vh]");
     } finally {
         await f.dispose();
     }
@@ -347,5 +344,21 @@ test("加载、错误和图片外留白拦截滚轮但不缩放，错误后换�
         expect(f.bubbleEvents).toEqual([]);
     } finally {
         await f.dispose();
+    }
+});
+
+test("Esc 关闭预览并把焦点还给打开预览的控件", async () => {
+    const trigger = document.createElement("button");
+    document.body.append(trigger);
+    trigger.focus();
+    const f = await fixture();
+    try {
+        document.querySelector<HTMLButtonElement>(".canvas-image-preview-modal .ant-modal-close")!.focus();
+        await act(async () => window.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "Escape", bubbles: true }) as unknown as KeyboardEvent));
+        expect(f.closed()).toBe(1);
+        expect(document.activeElement).toBe(trigger);
+    } finally {
+        await f.dispose();
+        trigger.remove();
     }
 });

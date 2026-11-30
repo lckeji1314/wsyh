@@ -11,6 +11,7 @@ type CanvasImagePreviewProps = {
     src?: string;
     storageKey?: string;
     alt?: string;
+    title?: string;
     onClose: () => void;
 };
 
@@ -18,10 +19,11 @@ const INITIAL_ZOOM = { scale: 1, x: 0, y: 0 };
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 8;
 
-export function CanvasImagePreview({ src = "", storageKey, alt: altProp, onClose }: CanvasImagePreviewProps) {
+export function CanvasImagePreview({ src = "", storageKey, alt: altProp, title, onClose }: CanvasImagePreviewProps) {
     const accessRevision = useResourceAccessRevision();
     const { t } = useTranslation();
     const alt = altProp ?? t("canvasB.common.image");
+    const [open, setOpen] = useState(true);
     const cachedUrl = useCachedResourceUrl(storageKey);
     const [resolvedSrc, setResolvedSrc] = useState(storageKey ? "" : src);
     const [loading, setLoading] = useState(Boolean(src || storageKey));
@@ -105,49 +107,19 @@ export function CanvasImagePreview({ src = "", storageKey, alt: altProp, onClose
 
     return (
         <AppModal
-            open
+            open={open}
             flush
-            title={
-                <div className="flex min-w-0 items-center gap-2">
-                    <span
-                        className="grid size-7 shrink-0 place-items-center rounded-[var(--r-sm)] border"
-                        style={{
-                            borderColor: "var(--workspace-border)",
-                            background: "color-mix(in srgb, var(--workspace-surface-strong) 72%, var(--workspace-surface))",
-                            color: "var(--workspace-text-muted)",
-                        }}
-                    >
-                        <ImageIcon className="size-4" />
-                    </span>
-                    <span className="min-w-0 truncate text-sm font-semibold" title={alt}>
-                        {alt}
-                    </span>
-                </div>
-            }
+            title={title || alt}
+            closable={{ "aria-label": t("canvasB.mention.closeImagePreview"), afterClose: onClose }}
             footer={null}
             centered
-            width="min(1160px, calc(100vw - 32px))"
-            onCancel={onClose}
+            width="fit-content"
+            onCancel={() => setOpen(false)}
             className="canvas-image-preview-modal"
+            classNames={{ header: "sr-only" }}
         >
-            <div
-                ref={bindWheel}
-                data-canvas-no-zoom
-                className="flex min-h-[min(72vh,680px)] items-center justify-center border-t p-4 sm:p-6"
-                style={{
-                    borderColor: "var(--workspace-border)",
-                    background: "color-mix(in srgb, var(--workspace-surface) 86%, var(--background))",
-                }}
-            >
-                <div
-                    ref={stageRef}
-                    className="relative flex min-h-[min(62vh,560px)] w-full items-center justify-center overflow-hidden rounded-[var(--r-lg)] border p-3 sm:p-5"
-                    style={{
-                        borderColor: "var(--workspace-border-strong)",
-                        background: "var(--workspace-surface-strong)",
-                        boxShadow: "inset 0 1px 0 color-mix(in srgb, var(--foreground) 5%, transparent), 0 18px 50px color-mix(in srgb, var(--foreground) 14%, transparent)",
-                    }}
-                >
+            <div ref={bindWheel} data-canvas-no-zoom className="relative grid max-w-[94vw] place-items-center overflow-visible overscroll-contain">
+                <div ref={stageRef} className="relative grid max-h-[84vh] max-w-[94vw] place-items-center">
                     {loading && !error ? (
                         <span
                             className="absolute left-1/2 top-4 z-10 inline-flex -translate-x-1/2 items-center gap-2 rounded-full px-3 py-2 text-xs font-medium text-white"
@@ -178,7 +150,7 @@ export function CanvasImagePreview({ src = "", storageKey, alt: altProp, onClose
                             alt={alt}
                             title="滚轮缩放，拖动查看"
                             draggable={false}
-                            className={`block max-h-[62vh] max-w-full select-none rounded-[var(--r-sm)] object-contain transition-opacity duration-200 motion-reduce:transition-none ${loading || error ? "opacity-0" : "opacity-100"}`}
+                            className={`block max-h-[84vh] max-w-[94vw] select-none rounded-[var(--r-sm)] object-contain transition-opacity duration-200 motion-reduce:transition-none ${loading || error ? "opacity-0" : "opacity-100"}`}
                             style={{
                                 boxShadow: "var(--shadow-lg)",
                                 transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})`,

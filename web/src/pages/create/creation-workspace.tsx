@@ -145,6 +145,7 @@ export function CreationWorkspaceToolbar({
 
 type ComposerProps = {
     variant: "empty" | "thread";
+    placeholderOverride?: string;
     mode: CreationMode;
     prompt: string;
     setPrompt: (value: string) => void;
@@ -215,6 +216,7 @@ export function CreationComposer(props: ComposerProps) {
     const mentionActions = useRef<CanvasResourceMentionTextareaActions | null>(null);
     const [referenceDragOver, setReferenceDragOver] = useState(false);
     const [previewUrl, setPreviewUrl] = useState("");
+    const [previewStorageKey, setPreviewStorageKey] = useState<string | undefined>(undefined);
     const [previewType, setPreviewType] = useState<"image" | "video">("image");
     const [promptOptimizerOpen, setPromptOptimizerOpen] = useState(false);
     const [promptHeight, setPromptHeight] = useState(CREATION_PROMPT_MIN_HEIGHT);
@@ -332,9 +334,10 @@ export function CreationComposer(props: ComposerProps) {
         drag.moved = true;
         setTrackState((current) => ({ ...current, isDragging: true }));
     };
-    const previewAttachment = (type: "image" | "video", url: string) => {
+    const previewAttachment = (type: "image" | "video", url: string, storageKey?: string) => {
         if (suppressAttachmentClickRef.current || cardDragRef.current?.moved) return;
         setPreviewType(type);
+        setPreviewStorageKey(storageKey);
         setPreviewUrl(url);
     };
     useEffect(() => {
@@ -591,7 +594,7 @@ export function CreationComposer(props: ComposerProps) {
                             containerClassName={`creation-chat-mention-container${props.variant === "empty" ? " h-full" : ""}`}
                             className="creation-chat-mention-editor creation-scrollbar"
                             style={{ color: "var(--user-ink)" }}
-                            placeholder="输入创作想法，使用 @ 添加技能和参考内容"
+                            placeholder={props.placeholderOverride || "输入创作想法，使用 @ 添加技能和参考内容"}
                             aria-label="创作提示词，可使用 @ 引用当前参考内容或技能；回车发送，Shift+回车换行"
                             spellCheck
                             disabled={interactionBusy}
@@ -665,7 +668,15 @@ export function CreationComposer(props: ComposerProps) {
                     }}
                 />
             ) : null}
-            <CreationMediaPreviewModal url={previewUrl} type={previewType} onClose={() => setPreviewUrl("")} />
+            <CreationMediaPreviewModal
+                url={previewUrl}
+                storageKey={previewStorageKey}
+                type={previewType}
+                onClose={() => {
+                    setPreviewUrl("");
+                    setPreviewStorageKey(undefined);
+                }}
+            />
         </SpotlightSurface>
     );
     const composer = embedded ? (

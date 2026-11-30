@@ -777,8 +777,7 @@ html:not(.dark) .creation-home .creation-chat-composer .creation-model-picker.ca
     overflow-x: hidden;
     overflow-y: auto;
 }
-/* 二级返回标题只在手机端出现：桌面由左侧分类栏直接切换。 */
-.canvas-model-picker-secondary-head {
+.canvas-model-picker-return {
     display: none;
 }
 @media (max-width: 720px) {
@@ -791,115 +790,27 @@ html:not(.dark) .creation-home .creation-chat-composer .creation-model-picker.ca
     .canvas-model-picker-menu.is-model-list .canvas-model-picker-brand-rail {
         display: none;
     }
-    .canvas-model-picker-secondary-head {
-        display: flex;
-        min-width: 0;
+    .canvas-model-picker-return {
+        display: inline-flex;
         align-items: center;
-        gap: 8px;
-        padding: 0 2px 8px;
-    }
-    .canvas-model-picker-back {
-        display: grid;
-        width: 28px;
-        height: 28px;
-        flex: 0 0 28px;
-        place-items: center;
-        border: 1px solid var(--workspace-border);
-        border-radius: 8px;
-        background: var(--workspace-surface-hover);
-        color: inherit;
+        gap: var(--space-1);
+        min-height: var(--button-height);
+        margin-bottom: var(--space-2);
+        padding-inline: var(--space-3);
+        border: 0;
+        border-radius: var(--r-full);
+        background: var(--button-tonal-bg);
+        color: var(--text-primary);
+        font-size: var(--button-font-size);
         cursor: pointer;
     }
-    .canvas-model-picker-back svg {
-        width: 15px;
-        height: 15px;
+    .canvas-model-picker-return svg {
+        width: var(--button-icon-size-sm);
+        height: var(--button-icon-size-sm);
     }
-    .canvas-model-picker-back:focus-visible {
-        outline: 2px solid var(--ring);
-        outline-offset: -2px;
-    }
-    .canvas-model-picker-secondary-head > span {
-        display: grid;
-        min-width: 0;
-        gap: 2px;
-    }
-    .canvas-model-picker-secondary-head strong {
-        overflow: hidden;
-        font-size: 13px;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-    .canvas-model-picker-secondary-head small {
-        color: color-mix(in srgb, currentColor 52%, transparent);
-        font-size: 10px;
-    }
-    .app-user-workspace .creation-model-picker-menu .canvas-model-picker-secondary-head {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        padding: 0 2px 9px;
-    }
-    .app-user-workspace .creation-model-picker-menu .canvas-model-picker-back {
-        display: grid;
-        width: 28px;
-        height: 28px;
-        place-items: center;
-        border: 1px solid var(--user-border);
-        border-radius: 9px;
-        background: var(--user-surface-muted);
-        color: var(--user-ink-muted);
-    }
-    .app-user-workspace .creation-model-picker-menu .canvas-model-picker-back:hover {
-        background: var(--user-surface-hover);
-        color: var(--user-ink);
-    }
-    .app-user-workspace .creation-model-picker-menu .canvas-model-picker-back svg {
-        width: 15px;
-        height: 15px;
-    }
-    .app-user-workspace .creation-model-picker-menu .canvas-model-picker-secondary-head > span {
-        display: grid;
-        gap: 2px;
-    }
-    .app-user-workspace .creation-model-picker-menu .canvas-model-picker-secondary-head strong {
-        color: var(--user-ink);
-        font-size: 13px;
-    }
-    .app-user-workspace .creation-model-picker-menu .canvas-model-picker-secondary-head small {
-        color: var(--user-ink-soft);
-        font-size: 10px;
-    }
-    .creation-model-picker-surface .canvas-model-picker-secondary-head {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        padding: 0 2px 9px;
-    }
-    .creation-model-picker-surface .canvas-model-picker-back {
-        display: grid;
-        width: 28px;
-        height: 28px;
-        place-items: center;
-        border: 1px solid var(--workspace-border);
-        border-radius: 9px;
-        background: var(--workspace-surface-hover);
-        color: var(--foreground);
-    }
-    .creation-model-picker-surface .canvas-model-picker-back svg {
-        width: 15px;
-        height: 15px;
-    }
-    .creation-model-picker-surface .canvas-model-picker-secondary-head > span {
-        display: grid;
-        gap: 2px;
-    }
-    .creation-model-picker-surface .canvas-model-picker-secondary-head strong {
-        color: var(--foreground);
-        font-size: 13px;
-    }
-    .creation-model-picker-surface .canvas-model-picker-secondary-head small {
-        color: color-mix(in srgb, var(--foreground) 52%, transparent);
-        font-size: 10px;
+    .canvas-model-picker-return:focus-visible {
+        outline: var(--focus-ring-width) solid var(--ring);
+        outline-offset: 2px;
     }
 }
 .canvas-model-picker-option-heading {

@@ -135,9 +135,11 @@ describe("large canvas media rendering", () => {
         try {
             const fresh = getResourceAccess("resource:video", "copy", "original", "", { forceRefresh: true });
             const joined = getResourceAccess("resource:video", "copy");
-            const results = await Promise.all([fresh, joined]);
+            const refreshed = getResourceAccess("resource:video", "copy", "original", "", { forceRefresh: true });
+            const results = await Promise.all([fresh, joined, refreshed]);
             expect(results[0].url).toBe("https://media.example.test/fresh.mp4");
             expect(results[1].url).toBe(results[0].url);
+            expect(results[2].url).toBe(results[0].url);
             expect(calls).toBe(1);
         } finally {
             clearResourceAccessCache();

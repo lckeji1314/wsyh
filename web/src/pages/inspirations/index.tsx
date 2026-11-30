@@ -441,7 +441,7 @@ function InspirationCard({ item, category, owned, onOpen }: { item: CreationInsp
                 onMouseLeave={() => setPreviewing(false)}
             >
                 <span className="inspiration-card-cover">
-                    <InspirationCover key={item.image} image={item.image} />
+                    <InspirationCover key={item.image} image={item.image} defer />
                     <span className="inspiration-card-category">{category}</span>
                     {canPreviewVideo ? (
                         <video
