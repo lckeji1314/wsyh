@@ -73,13 +73,42 @@
     font-size: var(--fs-caption);
 }
 
-.workspace-account-card-identity em {
-    font-style: normal;
-    font-size: 11px;
-    padding: 4px 8px;
-    border-radius: 999px;
-    background: var(--user-surface-muted);
+.workspace-account-card-profile {
+    display: inline-flex;
+    min-width: 0;
+    max-width: 45%;
+    min-height: var(--space-8);
+    flex: 0 1 auto;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--r-md);
+    background: transparent;
     color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+    font-weight: 500;
+    transition:
+        background var(--user-motion),
+        color var(--user-motion);
+}
+
+.workspace-account-card-profile > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.workspace-account-card-profile > svg {
+    width: var(--space-3);
+    height: var(--space-3);
+    flex-shrink: 0;
+    stroke-width: var(--user-button-icon-stroke);
+}
+
+.workspace-account-card-profile:hover {
+    background: var(--user-surface-hover);
+    color: var(--user-ink);
 }
 .workspace-account-card-storage {
     display: grid;
@@ -193,6 +222,33 @@
     color: var(--user-ink);
 }
 
+.workspace-account-card-actions > .workspace-account-card-team {
+    padding-block: var(--space-2);
+}
+
+.workspace-account-card-team strong {
+    font-weight: 400;
+}
+
+.workspace-account-card-team > svg:last-child {
+    margin-inline-start: auto;
+}
+
+.workspace-account-card-team-details {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--space-2);
+    row-gap: var(--space-half);
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+    font-variant-numeric: tabular-nums;
+}
+
+.workspace-account-card-credit {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
 .workspace-account-menu-label {
     flex: 1;
 }
@@ -227,9 +283,14 @@
     .workspace-account-popover .workspace-topbar-account-menu {
         --workspace-account-row-height: calc(var(--space-10) + var(--space-1));
     }
+
+    .workspace-account-card-profile {
+        min-height: var(--workspace-account-row-height);
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {
+    .workspace-account-card-profile,
     .workspace-account-card-storage-link,
     .workspace-account-card-actions > :is(a, button),
     .workspace-topbar-account-menu .workspace-account-menu-row {

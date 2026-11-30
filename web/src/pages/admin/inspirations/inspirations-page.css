@@ -1,0 +1,174 @@
+.admin-inspiration-author {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: var(--admin-space);
+}
+.admin-inspiration-author > span:last-child {
+    display: grid;
+    min-width: 0;
+    gap: 2px;
+}
+.admin-inspiration-author strong {
+    overflow-wrap: anywhere;
+    font-weight: 500;
+}
+.admin-inspiration-author small {
+    color: var(--admin-text-muted);
+    overflow-wrap: anywhere;
+}
+.admin-inspiration-open {
+    display: flex;
+    align-items: center;
+    gap: var(--admin-space);
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--admin-text);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+.admin-inspiration-open img {
+    width: 64px;
+    height: 40px;
+    flex-shrink: 0;
+    border-radius: var(--admin-radius-sm);
+    object-fit: cover;
+    background: var(--admin-surface-2);
+}
+.admin-inspiration-open span {
+    overflow-wrap: anywhere;
+}
+.admin-inspiration-open:hover {
+    text-decoration: underline;
+}
+.admin-inspiration-open:focus-visible,
+.admin-inspiration-link:focus-visible {
+    outline: 2px solid var(--admin-focus);
+    outline-offset: 3px;
+}
+.admin-inspiration-content {
+    display: grid;
+    gap: calc(var(--admin-space) * 3);
+    color: var(--admin-text);
+}
+.admin-inspiration-review-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--admin-space);
+}
+.admin-inspiration-metadata {
+    display: grid;
+    gap: var(--admin-space);
+    margin: 0;
+}
+.admin-inspiration-metadata > div {
+    display: grid;
+    grid-template-columns: 80px minmax(0, 1fr);
+    gap: var(--admin-space);
+}
+.admin-inspiration-metadata dt {
+    color: var(--admin-text-secondary);
+}
+.admin-inspiration-metadata dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+.admin-inspiration-content h3 {
+    margin: 0 0 var(--admin-space);
+    font-size: 14px;
+    font-weight: 600;
+}
+.admin-inspiration-content p {
+    margin: 0;
+    color: var(--admin-text-secondary);
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+.admin-inspiration-work {
+    padding: var(--admin-space);
+    border: 1px solid var(--admin-border);
+    border-radius: var(--admin-radius-lg);
+    background: var(--admin-surface-2);
+    text-align: center;
+}
+.admin-inspiration-work video,
+.admin-inspiration-work img {
+    display: block;
+    width: 100%;
+    max-height: 420px;
+    object-fit: contain;
+}
+.admin-inspiration-work .ant-image {
+    max-width: 100%;
+}
+.admin-inspiration-cover {
+    max-width: 200px;
+    max-height: 140px;
+    object-fit: contain;
+}
+.admin-inspiration-link {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--admin-space);
+    margin-top: var(--admin-space);
+    color: var(--admin-text);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.admin-inspiration-references {
+    display: grid;
+    gap: var(--admin-space);
+}
+.admin-inspiration-references > div {
+    display: flex;
+    align-items: center;
+    gap: var(--admin-space);
+    padding: var(--admin-space);
+    border: 1px solid var(--admin-border);
+    border-radius: var(--admin-radius);
+}
+.admin-inspiration-references .ant-image {
+    width: 100px;
+}
+.admin-inspiration-references img {
+    height: 72px;
+    object-fit: contain;
+}
+.admin-inspiration-references video {
+    width: min(280px, 70%);
+    max-height: 160px;
+}
+.admin-inspiration-references audio {
+    width: min(100%, 300px);
+    min-width: 0;
+}
+.admin-inspiration-references a {
+    margin-inline-start: auto;
+    color: var(--admin-text);
+}
+.admin-inspiration-prompt {
+    max-height: 320px;
+    overflow: auto;
+    padding: calc(var(--admin-space) * 2);
+    border-radius: var(--admin-radius);
+    background: var(--admin-surface-2);
+    font: inherit;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.admin-inspiration-note {
+    display: grid;
+    gap: var(--admin-space);
+    margin: calc(var(--admin-space) * 3) 0 var(--admin-space);
+    color: var(--admin-text);
+}
+.admin-inspiration-review-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--admin-space);
+}

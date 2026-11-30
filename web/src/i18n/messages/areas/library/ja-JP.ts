@@ -661,7 +661,6 @@ export const jaJP: DeepStringRecord<typeof zhCN> = {
             social: "SNS コンテンツ",
             others: "その他",
         },
-        glyphFallback: "技",
         unknownTime: "不明な日時",
         curation: {
             unavailable: "カテゴリは現在利用できません。再試行してください",

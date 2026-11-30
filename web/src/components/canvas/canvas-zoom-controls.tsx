@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { CircleDashed, Focus, Grip, HelpCircle, Map, Minus, Plus, RotateCcw, Search } from "lucide-react";
+import { CircleDashed, Focus, GraduationCap, Grip, HelpCircle, Map, Minus, Plus, RotateCcw, Search } from "lucide-react";
 import { subscribeCanvasViewportPreview } from "@/lib/canvas/canvas-live-viewport";
 import { canvasBottomRowLayout } from "@/lib/canvas/canvas-overlay-layout";
 import { CanvasZoomReadout, useCanvasZoomPercent } from "./canvas-zoom-readout";
@@ -16,6 +16,7 @@ type CanvasZoomControlsProps = {
     isMiniMapOpen: boolean;
     onToggleMiniMap: () => void;
     onOpenShortcuts: () => void;
+    onOpenOnboarding?: () => void;
     containerRef?: RefObject<HTMLDivElement | null>;
 };
 
@@ -24,7 +25,7 @@ const QUICK_ZOOM_LEVELS = [0.25, 0.5, 1, 2] as const;
 const MAIN_TOOLBAR_SHIFT = "--canvas-main-toolbar-shift";
 const MAIN_TOOLBAR_MAX_WIDTH = "--canvas-main-toolbar-max-width";
 
-export function CanvasZoomControls({ scale, onScaleChange, onFitContent, onAutoArrange, hideNodeConnections = false, onHideNodeConnectionsChange, isMiniMapOpen, onToggleMiniMap, onOpenShortcuts, containerRef }: CanvasZoomControlsProps) {
+export function CanvasZoomControls({ scale, onScaleChange, onFitContent, onAutoArrange, hideNodeConnections = false, onHideNodeConnectionsChange, isMiniMapOpen, onToggleMiniMap, onOpenShortcuts, onOpenOnboarding, containerRef }: CanvasZoomControlsProps) {
     const rootRef = useRef<HTMLDivElement>(null);
     const liveScaleRef = useRef(scale);
     const rangeRef = useRef<HTMLInputElement>(null);
@@ -234,6 +235,11 @@ export function CanvasZoomControls({ scale, onScaleChange, onFitContent, onAutoA
             <button type="button" className="canvas-view-help" aria-label="画布快捷键" title="画布快捷键" onClick={onOpenShortcuts}>
                 <HelpCircle />
             </button>
+            {onOpenOnboarding ? (
+                <button type="button" className="canvas-view-help" aria-label="新手引导" title="新手引导" onClick={onOpenOnboarding}>
+                    <GraduationCap />
+                </button>
+            ) : null}
         </div>
     );
 }

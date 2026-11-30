@@ -1,4 +1,5 @@
-import { http } from "./request";
+import type { PublicCanvasShare } from "./canvas-share";
+import { apiBaseURL, compactApiParams, http } from "./request";
 
 export type InspirationReferenceKind = "image" | "video" | "audio";
 
@@ -13,52 +14,110 @@ export type InspirationReference = {
 export type InspirationCanvas = {
     id: string;
     title: string;
-    token: string;
+    revision: number;
 };
+
+export type InspirationReviewStatus = "pending" | "approved" | "rejected";
+export type InspirationAuthor = { id: string; name: string; avatarUrl?: string };
 
 export type UserInspirationInput = {
     title: string;
-    description: string;
     /** 外链封面；使用 coverResourceId 时留空。 */
-    image: string;
+    image?: string;
     coverResourceId?: string;
     /** 外链作品地址；使用 workResourceId 时留空。 */
-    workUrl: string;
+    workUrl?: string;
     workResourceId?: string;
-    mode: "text" | "image" | "video";
-    prompt: string;
+    mode: "image" | "video" | "canvas";
+    prompt?: string;
     category?: string;
     references?: InspirationReference[];
-    /** 可选的项目画布，发布时会创建只读公开分享。 */
+    /** 提交时冻结为本次审核的画布快照。 */
     canvasId?: string;
     /** 同一作者创建条目的稳定标识，用于重试去重。 */
     clientId?: string;
+    /** 编辑时提交当前读取的修订号。 */
+    revision?: number;
 };
 
-export type UserInspiration = Omit<UserInspirationInput, "clientId"> & {
+export type UserInspiration = Omit<UserInspirationInput, "clientId" | "mode" | "image" | "workUrl" | "prompt" | "revision"> & {
     id: string;
     ownerId: string;
+    author: InspirationAuthor;
+    mode: "image" | "video" | "canvas" | "text";
+    image: string;
+    workUrl: string;
+    prompt: string;
     canvas?: InspirationCanvas;
+    canvasPrepared: boolean;
+    status: InspirationReviewStatus;
+    revision: number;
+    reviewNote?: string;
+    reviewedAt?: string;
+    reviewedBy?: string;
     createdAt: string;
     updatedAt: string;
 };
 
+function inspirationMediaURL(url: string) {
+    return url.startsWith("/api/inspirations/") ? `${String(apiBaseURL).replace(/\/+$/, "")}${url.slice(4)}` : url;
+}
+
+function inspirationMedia(entry: UserInspiration): UserInspiration {
+    return {
+        ...entry,
+        image: inspirationMediaURL(entry.image),
+        workUrl: inspirationMediaURL(entry.workUrl),
+        author: { ...entry.author, avatarUrl: entry.author.avatarUrl ? inspirationMediaURL(entry.author.avatarUrl) : undefined },
+        references: entry.references?.map((reference) => ({ ...reference, url: inspirationMediaURL(reference.url) })),
+    };
+}
+
 export async function listUserInspirations(signal?: AbortSignal): Promise<UserInspiration[]> {
-    return (await http.get<{ entries: UserInspiration[] }>("/inspirations", { signal })).entries;
+    return (await http.get<{ entries: UserInspiration[] }>("/inspirations", { signal })).entries.map(inspirationMedia);
 }
 
 export function getUserInspiration(id: string, signal?: AbortSignal) {
-    return http.get<UserInspiration>(`/inspirations/${encodeURIComponent(id)}`, { signal });
+    return http.get<UserInspiration>(`/inspirations/${encodeURIComponent(id)}`, { signal }).then(inspirationMedia);
 }
 
 export function createUserInspiration(input: UserInspirationInput, signal?: AbortSignal) {
-    return http.post<UserInspiration>("/inspirations", input, { signal });
+    return http.post<UserInspiration>("/inspirations", input, { signal }).then(inspirationMedia);
 }
 
 export function updateUserInspiration(id: string, input: UserInspirationInput, signal?: AbortSignal) {
-    return http.put<UserInspiration>(`/inspirations/${encodeURIComponent(id)}`, input, { signal });
+    return http.put<UserInspiration>(`/inspirations/${encodeURIComponent(id)}`, input, { signal }).then(inspirationMedia);
 }
 
 export function deleteUserInspiration(id: string, signal?: AbortSignal) {
     return http.delete<{ ok: boolean }>(`/inspirations/${encodeURIComponent(id)}`, { signal });
+}
+
+export type AdminInspirationPage = { entries: UserInspiration[]; total: number; page: number; pageSize: number };
+
+export function listAdminInspirations(params: { status?: InspirationReviewStatus; q?: string; page: number; pageSize: number }, signal?: AbortSignal) {
+    return http.get<AdminInspirationPage>("/admin/inspirations", { params: compactApiParams(params), signal }).then((result) => ({ ...result, entries: result.entries.map(inspirationMedia) }));
+}
+
+export function getAdminInspiration(id: string, signal?: AbortSignal) {
+    return http.get<{ entry: UserInspiration }>(`/admin/inspirations/${encodeURIComponent(id)}`, { signal }).then((result) => inspirationMedia(result.entry));
+}
+
+export function reviewAdminInspiration(id: string, input: { revision: number; approved: boolean; note: string }) {
+    return http.post<{ entry: UserInspiration }>(`/admin/inspirations/${encodeURIComponent(id)}/review`, input).then((result) => inspirationMedia(result.entry));
+}
+
+export function prepareAdminInspirationCanvas(id: string, revision: number) {
+    return http.post<{ entry: UserInspiration }>(`/admin/inspirations/${encodeURIComponent(id)}/prepare-canvas`, { revision }).then((result) => inspirationMedia(result.entry));
+}
+
+export function getInspirationCanvas(id: string, revision: number, signal?: AbortSignal) {
+    return http.get<PublicCanvasShare>(`/inspirations/${encodeURIComponent(id)}/canvas`, { params: { revision }, signal }).then((result) => ({
+        ...result,
+        project: JSON.parse(JSON.stringify(result.project, (_key, value) => (typeof value === "string" ? inspirationMediaURL(value) : value))) as PublicCanvasShare["project"],
+    }));
+}
+
+export function copyInspirationCanvas(id: string, revision: number) {
+    return http.post<{ project: { id: string; title: string } }>(`/inspirations/${encodeURIComponent(id)}/canvas/copy`, { revision }).then((result) => result.project);
 }

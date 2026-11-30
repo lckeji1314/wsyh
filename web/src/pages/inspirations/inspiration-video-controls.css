@@ -1,0 +1,307 @@
+.inspiration-player-controls {
+    --inspiration-player-foreground: var(--color-neutral-0);
+    --inspiration-player-track: color-mix(in srgb, var(--color-neutral-0) 20%, transparent);
+    --inspiration-player-buffer: color-mix(in srgb, var(--color-neutral-0) 35%, transparent);
+    --inspiration-player-scrim: color-mix(in srgb, var(--color-neutral-950) 88%, transparent);
+    --inspiration-player-target: 44px;
+    --inspiration-player-layer: 30;
+    position: absolute;
+    z-index: var(--inspiration-player-layer);
+    inset-inline: 0;
+    bottom: 0;
+    isolation: isolate;
+    color: var(--inspiration-player-foreground);
+    opacity: 0;
+    visibility: hidden;
+    transition:
+        opacity 160ms ease,
+        visibility 160ms ease;
+}
+
+.inspiration-player-controls[data-show="true"] {
+    opacity: 1;
+    visibility: visible;
+}
+
+.inspiration-player-controls::before {
+    position: absolute;
+    z-index: -1;
+    inset: -80px 0 0;
+    background: linear-gradient(to bottom, transparent, var(--inspiration-player-scrim));
+    pointer-events: none;
+    content: "";
+}
+
+.inspiration-player-inner {
+    padding: 0 max(var(--inspiration-viewer-inset, var(--space-8)), env(safe-area-inset-right)) max(var(--space-2), env(safe-area-inset-bottom)) max(var(--inspiration-viewer-inset, var(--space-8)), env(safe-area-inset-left));
+}
+
+.inspiration-player-gesture {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+
+.inspiration-player-progress-group,
+.inspiration-player-toolbar {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+}
+
+.inspiration-player-progress {
+    --inspiration-player-track-height: 2px;
+    position: relative;
+    display: flex;
+    width: 100%;
+    height: var(--inspiration-player-target);
+    align-items: center;
+    cursor: pointer;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.inspiration-player-track {
+    position: relative;
+    width: 100%;
+    height: var(--inspiration-player-track-height);
+    background: var(--inspiration-player-track);
+    transition: height 160ms ease;
+}
+
+.inspiration-player-buffer,
+.inspiration-player-fill {
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+}
+
+.inspiration-player-buffer {
+    width: var(--slider-progress, 0%);
+    background: var(--inspiration-player-buffer);
+}
+
+.inspiration-player-fill {
+    width: var(--slider-fill, 0%);
+    background: var(--inspiration-player-foreground);
+}
+
+.inspiration-player-thumb {
+    position: absolute;
+    top: 50%;
+    left: var(--slider-fill, 0%);
+    width: var(--space-3);
+    height: var(--space-3);
+    border-radius: 50%;
+    background: var(--inspiration-player-foreground);
+    opacity: 0;
+    transform: translate(-50%, -50%);
+    transition: opacity 160ms ease;
+}
+
+.inspiration-player-progress:is(:hover, :focus-visible, [data-dragging]) {
+    --inspiration-player-track-height: 4px;
+}
+
+.inspiration-player-progress:is(:hover, :focus-visible, [data-dragging]) .inspiration-player-thumb {
+    opacity: 1;
+}
+
+.inspiration-player-progress[aria-disabled="true"] {
+    cursor: default;
+    opacity: 0.4;
+}
+
+.inspiration-player-toolbar {
+    min-height: var(--inspiration-player-target);
+    justify-content: space-between;
+    gap: var(--space-4);
+}
+
+.inspiration-player-playback,
+.inspiration-player-actions {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.inspiration-player-actions {
+    flex-shrink: 0;
+}
+
+.inspiration-player-button {
+    display: inline-flex;
+    width: var(--inspiration-player-target);
+    height: var(--inspiration-player-target);
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    transition: opacity 160ms ease;
+}
+
+.inspiration-player-button > svg {
+    width: var(--space-5);
+    height: var(--space-5);
+    stroke-width: 1.8;
+}
+
+.inspiration-player-button:hover:not(:disabled) {
+    opacity: 0.72;
+}
+
+.inspiration-player-button:disabled,
+.inspiration-player-button[aria-disabled="true"] {
+    opacity: 0.35;
+    cursor: not-allowed;
+}
+
+.inspiration-player-button:focus-visible,
+.inspiration-player-progress:focus-visible,
+.inspiration-player-volume-slider:focus-visible {
+    outline: 2px solid var(--inspiration-player-foreground);
+    outline-offset: 2px;
+}
+
+.inspiration-player-time {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--fs-body);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    user-select: none;
+}
+
+.inspiration-player-time-divider {
+    opacity: 0.6;
+}
+
+.inspiration-player-volume {
+    position: relative;
+    flex: 0 0 auto;
+}
+
+.inspiration-player-volume-panel {
+    position: absolute;
+    bottom: 100%;
+    left: 50%;
+    display: grid;
+    width: var(--inspiration-player-target);
+    height: 136px;
+    padding-block: var(--space-4);
+    border-radius: var(--radius-md);
+    background: var(--inspiration-player-scrim);
+    opacity: 0;
+    visibility: hidden;
+    transform: translateX(-50%);
+    pointer-events: none;
+    transition:
+        opacity 160ms ease,
+        visibility 160ms ease;
+}
+
+.inspiration-player-volume:not([data-disabled="true"]):is(:hover, :focus-within) .inspiration-player-volume-panel {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+}
+
+.inspiration-player-volume-slider {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    cursor: pointer;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.inspiration-player-volume-track {
+    position: absolute;
+    inset-block: 0;
+    left: 50%;
+    width: 4px;
+    background: var(--inspiration-player-track);
+    transform: translateX(-50%);
+}
+
+.inspiration-player-volume-fill {
+    position: absolute;
+    inset-inline: 0;
+    bottom: 0;
+    height: var(--slider-fill, 0%);
+    background: var(--inspiration-player-foreground);
+}
+
+.inspiration-player-volume-thumb {
+    position: absolute;
+    bottom: var(--slider-fill, 0%);
+    left: 50%;
+    width: var(--space-3);
+    height: var(--space-3);
+    border-radius: 50%;
+    background: var(--inspiration-player-foreground);
+    transform: translate(-50%, 50%);
+}
+
+.inspiration-player-status {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: var(--space-6);
+    color: var(--color-neutral-0);
+    font-size: var(--fs-body);
+    text-align: center;
+    pointer-events: none;
+}
+
+.inspiration-player-loading {
+    width: var(--space-8);
+    height: var(--space-8);
+    animation: inspiration-player-spin 900ms linear infinite;
+}
+
+@keyframes inspiration-player-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@media (max-width: 480px) {
+    .inspiration-player-inner {
+        padding-inline: max(var(--space-3), env(safe-area-inset-left)) max(var(--space-3), env(safe-area-inset-right));
+    }
+
+    .inspiration-player-toolbar {
+        gap: var(--space-2);
+    }
+
+    .inspiration-player-time {
+        gap: var(--space-1);
+        font-size: var(--fs-ui);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .inspiration-player-controls,
+    .inspiration-player-track,
+    .inspiration-player-thumb,
+    .inspiration-player-button,
+    .inspiration-player-volume-panel {
+        transition: none;
+    }
+
+    .inspiration-player-loading {
+        animation: none;
+    }
+}

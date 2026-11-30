@@ -1,14 +1,19 @@
 package handler
 
 import (
+	"bytes"
 	"net/http"
+	"strconv"
+	"time"
 
+	"yingce/backend/internal/model"
 	"yingce/backend/internal/service"
 
 	"github.com/gin-gonic/gin"
 )
 
 func RegisterUserInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
+	registerAdminInspirationRoutes(r, svc)
 	group := r.Group("/inspirations")
 	group.Use(func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
@@ -40,6 +45,70 @@ func RegisterUserInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, entry)
 	})
+	group.GET("/:id/canvas", func(c *gin.Context) {
+		actor, revision, valid := inspirationReadContext(c, svc, c.Query("revision"))
+		if !valid {
+			return
+		}
+		view, err := svc.InspirationCanvas(actor, c.Param("id"), revision)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, view)
+	})
+	group.POST("/:id/canvas/copy", func(c *gin.Context) {
+		actor, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		if !enforceRateLimit(c, "inspiration-canvas-copy:"+actor.ID, 10, time.Minute) {
+			return
+		}
+		var input struct {
+			Revision int64 `json:"revision"`
+		}
+		if err := decodeWorkbenchJSON(c, &input); err != nil {
+			failService(c, service.BadAuthRequest("画布版本无效"))
+			return
+		}
+		project, err := svc.CopyInspirationCanvas(actor, c.Param("id"), input.Revision)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"project": project})
+	})
+	group.GET("/:id/revisions/:revision/resources/:resourceId", func(c *gin.Context) {
+		actor, revision, valid := inspirationReadContext(c, svc, c.Param("revision"))
+		if !valid {
+			return
+		}
+		if !enforceRateLimit(c, "inspiration-resource:"+c.GetHeader("X-Visitor-IP"), 300, time.Minute) {
+			return
+		}
+		delivery, err := svc.InspirationResource(actor, c.Param("id"), revision, c.Param("resourceId"), c.GetHeader("Range"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		serveResourceDelivery(c, delivery, "private, no-store", "")
+	})
+	group.GET("/:id/author-avatar", func(c *gin.Context) {
+		actor, revision, valid := inspirationReadContext(c, svc, c.Query("revision"))
+		if !valid {
+			return
+		}
+		data, err := svc.InspirationAuthorAvatar(actor, c.Param("id"), revision, c.Query("v"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Header("Content-Type", "image/png")
+		c.Header("X-Content-Type-Options", "nosniff")
+		http.ServeContent(c.Writer, c.Request, "avatar.png", time.Time{}, bytes.NewReader(data))
+	})
 	group.POST("", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -48,7 +117,7 @@ func RegisterUserInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
 		var input service.UserInspirationInput
-		if err := c.ShouldBindJSON(&input); err != nil {
+		if err := decodeWorkbenchJSON(c, &input); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
@@ -67,7 +136,7 @@ func RegisterUserInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
 		var input service.UserInspirationInput
-		if err := c.ShouldBindJSON(&input); err != nil {
+		if err := decodeWorkbenchJSON(c, &input); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
@@ -89,6 +158,115 @@ func RegisterUserInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		ok(c, gin.H{"ok": true})
+	})
+}
+
+func inspirationReadContext(c *gin.Context, svc *service.Service, rawRevision string) (*model.User, int64, bool) {
+	readerID, err := userInspirationReaderID(c, svc)
+	if err != nil {
+		failService(c, err)
+		return nil, 0, false
+	}
+	var actor *model.User
+	if readerID != "" {
+		actor, err = currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return nil, 0, false
+		}
+	}
+	revision, err := strconv.ParseInt(rawRevision, 10, 64)
+	if err != nil || revision < 1 {
+		failService(c, service.BadAuthRequest("灵感版本无效"))
+		return nil, 0, false
+	}
+	return actor, revision, true
+}
+
+func registerAdminInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
+	group := r.Group("/admin/inspirations")
+	group.Use(func(c *gin.Context) { c.Header("Cache-Control", "private, no-store"); c.Next() })
+	group.GET("", func(c *gin.Context) {
+		actor, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		page, pageSize := 1, 20
+		for _, value := range []struct {
+			name   string
+			target *int
+		}{{"page", &page}, {"pageSize", &pageSize}} {
+			if raw := c.Query(value.name); raw != "" {
+				parsed, err := strconv.Atoi(raw)
+				if err != nil || parsed < 1 {
+					failService(c, service.BadAuthRequest("分页参数无效"))
+					return
+				}
+				*value.target = parsed
+			}
+		}
+		result, err := svc.AdminInspirations(actor, c.Query("status"), c.Query("q"), page, pageSize)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, result)
+	})
+	group.GET("/:id", func(c *gin.Context) {
+		actor, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		entry, err := svc.AdminInspiration(actor, c.Param("id"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"entry": entry})
+	})
+	group.POST("/:id/review", func(c *gin.Context) {
+		actor, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var input struct {
+			Revision int64  `json:"revision"`
+			Approved *bool  `json:"approved"`
+			Note     string `json:"note"`
+		}
+		if err := decodeWorkbenchJSON(c, &input); err != nil || input.Approved == nil {
+			failService(c, service.BadAuthRequest("审核参数无效"))
+			return
+		}
+		entry, err := svc.ReviewInspiration(actor, c.Param("id"), input.Revision, *input.Approved, input.Note)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"entry": entry})
+	})
+	group.POST("/:id/prepare-canvas", func(c *gin.Context) {
+		actor, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var input struct {
+			Revision int64 `json:"revision"`
+		}
+		if err := decodeWorkbenchJSON(c, &input); err != nil {
+			failService(c, service.BadAuthRequest("画布版本无效"))
+			return
+		}
+		entry, err := svc.PrepareInspirationCanvas(actor, c.Param("id"), input.Revision)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"entry": entry})
 	})
 }
 

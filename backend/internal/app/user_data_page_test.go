@@ -20,7 +20,7 @@ func TestUserCanvasLibraryPageIsBoundedAndScoped(t *testing.T) {
 	if err := db.Create(&model.CanvasProject{ID: "foreign", UserID: "other", Title: "Foreign", PayloadJSON: `{}`}).Error; err != nil {
 		t.Fatal(err)
 	}
-	page, err := service.UserCanvasProjectsPage("owner", 1, 999, "", "", "name")
+	page, err := service.UserCanvasProjectsPage("owner", 1, 999, "", "", "name", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,13 +34,32 @@ func TestUserCanvasLibraryPageIsBoundedAndScoped(t *testing.T) {
 	if strings.Contains(string(encoded), "secret") || strings.Contains(string(encoded), "foreign") {
 		t.Fatal("page exposed full payload or another account")
 	}
-	last, err := service.UserCanvasProjectsPage("owner", 2, 50, "", "", "name")
+	last, err := service.UserCanvasProjectsPage("owner", 2, 50, "", "", "name", "")
 	if err != nil || len(last.Projects) != 5 || last.HasMore {
 		t.Fatalf("last page: %+v %v", last, err)
 	}
-	filtered, err := service.UserCanvasProjectsPage("owner", 1, 40, "", "Title 04", "name")
+	filtered, err := service.UserCanvasProjectsPage("owner", 1, 40, "", "Title 04", "name", "")
 	if err != nil || filtered.Total != 1 || filtered.Projects[0].NodeCount != 1 {
 		t.Fatalf("filter: %+v %v", filtered, err)
+	}
+	if err := db.Create(&model.CanvasProject{ID: "tutorial", UserID: "owner", Title: "Title 00 tutorial", PayloadJSON: `{"purpose":"tutorial","nodes":[]}`}).Error; err != nil {
+		t.Fatal(err)
+	}
+	home, err := service.UserCanvasProjectsPage("owner", 1, 3, "", "", "name", "tutorial")
+	if err != nil || home.Total != 55 || len(home.Projects) != 3 || !home.HasMore {
+		t.Fatalf("tutorial exclusion must precede count and pagination: %+v %v", home, err)
+	}
+	for _, project := range home.Projects {
+		if project.ID == "tutorial" || project.ID == "foreign" {
+			t.Fatalf("home exposed excluded canvas: %+v", project)
+		}
+	}
+	library, err := service.UserCanvasProjectsPage("owner", 1, 3, "", "", "name", "")
+	if err != nil || library.Total != 56 {
+		t.Fatalf("default library lost the tutorial: %+v %v", library, err)
+	}
+	if _, err := service.UserCanvasProjectsPage("owner", 1, 3, "", "", "name", "unknown"); err == nil {
+		t.Fatal("invalid purpose filter accepted")
 	}
 }
 

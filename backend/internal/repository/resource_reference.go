@@ -166,10 +166,15 @@ func (r *Repository) ResourceReferenceSnapshotExcludingAssets(userID string, exc
 	}
 	snapshot.Direct = append(snapshot.Direct, logReferences...)
 	var inspirations []model.UserInspiration
-	if err := r.db.Where("owner_id = ?", userID).Find(&inspirations).Error; err != nil {
+	if err := r.db.Find(&inspirations).Error; err != nil {
 		return snapshot, err
 	}
 	for _, entry := range inspirations {
+		for _, resourceID := range append([]string{entry.CoverResourceID, entry.WorkResourceID}, entry.CanvasResources...) {
+			if resourceID != "" && slices.Contains(resourceIDs, resourceID) {
+				snapshot.Direct = append(snapshot.Direct, ResourceDirectReference{Kind: "灵感作品或画布快照", ID: entry.ID, Title: entry.Title, ResourceID: resourceID})
+			}
+		}
 		payload, err := json.Marshal(entry.References)
 		if err != nil {
 			return snapshot, err

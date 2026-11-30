@@ -462,6 +462,7 @@ function AddNodeContextMenu({
             exit={{ opacity: 0 }}
             transition={{ duration: aceternityMotion.duration.instant, ease: aceternityMotion.easing.enter }}
             className="canvas-context-panel aceternity-floating-panel fixed z-[var(--z-popover)] flex w-[360px] max-w-[calc(100vw-24px)] origin-top flex-col overflow-hidden rounded-[var(--r-lg)] border p-2 backdrop-blur-2xl backdrop-saturate-150"
+            data-canvas-context-menu
             contentClassName="thin-scrollbar relative z-[1] min-h-0 overflow-y-auto overscroll-contain"
             style={{ left, "--canvas-context-anchor-y": `${parentPosition.top}px`, background: theme.spatial.elevated, borderColor: theme.toolbar.border, color: theme.node.text } as CSSProperties}
             onContextMenu={(event) => event.preventDefault()}

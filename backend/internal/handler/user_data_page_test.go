@@ -104,14 +104,19 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 			}
 		}
 	}
-	draft := `{"title":"HTTP 公开灵感","description":"公开正文","mode":"image","image":"https://example.com/cover.png","workUrl":"https://example.com/work.png","prompt":"所有人可见"}`
+	draft := `{"title":"HTTP 公开灵感","mode":"image","workUrl":"https://example.com/work.png","prompt":"所有人可见"}`
 	created := request("POST", "/api/inspirations", draft, ownerCookie, 200)
 	var entry model.UserInspiration
-	if err := json.Unmarshal(created, &entry); err != nil || entry.OwnerID != "profile-user" || !strings.HasPrefix(entry.ID, "user:") || entry.Image != "https://example.com/cover.png" || entry.WorkURL != "https://example.com/work.png" {
+	if err := json.Unmarshal(created, &entry); err != nil || entry.OwnerID != "profile-user" || !strings.HasPrefix(entry.ID, "user:") || entry.Image != "https://example.com/work.png" || entry.WorkURL != "https://example.com/work.png" || entry.Status != model.InspirationPending {
 		t.Fatalf("create contract=%s, error=%v", created, err)
 	}
 	route := "/api/inspirations/" + entry.ID
 	list(ownerCookie, entry.ID)
+	list(readerCookie)
+	list("")
+	request("GET", route, "", "", 404)
+	request("POST", "/api/admin/inspirations/"+entry.ID+"/review", `{"revision":1,"approved":true}`, readerCookie, 403)
+	request("POST", "/api/admin/inspirations/"+entry.ID+"/review", `{"revision":1,"approved":true}`, adminCookie, 200)
 	list(readerCookie, entry.ID)
 	list(adminCookie, entry.ID)
 	list("", entry.ID)
@@ -137,8 +142,11 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 			t.Fatalf("guest read with expected user %q: status=%d body=%s", expectedUser, response.Code, response.Body.String())
 		}
 	}
-	updatedDraft := `{"title":"HTTP 公开灵感 2","description":"公开正文","mode":"image","image":"https://example.com/cover.png","workUrl":"https://example.com/work.png","prompt":"所有人可见"}`
+	updatedDraft := `{"revision":1,"title":"HTTP 公开灵感 2","mode":"image","workUrl":"https://example.com/work.png","prompt":"所有人可见"}`
 	request("PUT", route, updatedDraft, ownerCookie, 200)
+	list("")
+	request("POST", "/api/admin/inspirations/"+entry.ID+"/review", `{"revision":1,"approved":true}`, adminCookie, 409)
+	request("POST", "/api/admin/inspirations/"+entry.ID+"/review", `{"revision":2,"approved":true}`, adminCookie, 200)
 	list("", entry.ID)
 	var readerEntry model.UserInspiration
 	if err := json.Unmarshal(request("GET", route, "", readerCookie, 200), &readerEntry); err != nil || readerEntry.Title != "HTTP 公开灵感 2" || readerEntry.Prompt != "所有人可见" {

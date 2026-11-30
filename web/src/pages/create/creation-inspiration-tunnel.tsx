@@ -231,7 +231,10 @@ export function CreationInspirationTunnel({ mode, onStartPrompt }: { mode: Creat
                             tabIndex={-1}
                             className={`creation-tunnel-card ${depth === 0 ? "is-active" : ""} ${depth > 0 && depth <= MAX_DEPTH ? "is-selectable" : ""} ${readyIds.has(id) ? "is-ready" : ""}`}
                             style={style}
-                            onClick={() => (relative === 0 ? onStartPrompt(inspiration.mode, fillablePrompt(inspiration)) : step(relative))}
+                            onClick={() => {
+                                if (relative !== 0) step(relative);
+                                else if (inspiration.mode !== "canvas") onStartPrompt(inspiration.mode, fillablePrompt(inspiration));
+                            }}
                         >
                             <img
                                 src={inspiration.image}
@@ -276,7 +279,7 @@ export function CreationInspirationTunnel({ mode, onStartPrompt }: { mode: Creat
 
             {/* 卡片本身对辅助技术隐藏，切换结果靠这条播报传达。 */}
             <p className="creation-gallery-announce" aria-live="polite">
-                {current ? `${current.title}：${current.description}` : ""}
+                {current ? `${current.title}${current.description ? `：${current.description}` : ""}` : ""}
             </p>
         </div>
     );

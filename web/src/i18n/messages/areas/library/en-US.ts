@@ -661,7 +661,6 @@ export const enUS: DeepStringRecord<typeof zhCN> = {
             social: "Social content",
             others: "Other",
         },
-        glyphFallback: "S",
         unknownTime: "Unknown time",
         curation: {
             unavailable: "Categories are unavailable. Please retry.",

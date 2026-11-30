@@ -1,0 +1,56 @@
+.creation-mode-menu-trigger {
+    display: inline-flex;
+    min-height: var(--user-control-height);
+    align-items: center;
+    flex: 0 0 auto;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border: 0;
+    border-radius: var(--user-radius-button);
+    background: color-mix(in srgb, var(--product-accent-cyan) 10%, var(--user-surface));
+    color: var(--product-accent-cyan);
+    font: inherit;
+    font-size: var(--fs-ui);
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+        background var(--user-motion),
+        color var(--user-motion);
+}
+.creation-mode-menu-trigger:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--product-accent-cyan) 17%, var(--user-surface));
+}
+.creation-mode-menu-trigger > svg {
+    width: 16px;
+    height: 16px;
+}
+.creation-mode-menu-trigger > svg:last-child {
+    width: 12px;
+    height: 12px;
+}
+.creation-mode-menu-trigger:focus-visible {
+    outline: 2px solid var(--control-focus-ring);
+    outline-offset: 2px;
+}
+.creation-mode-menu-trigger:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+.creation-mode-menu-option {
+    display: flex;
+    min-width: 110px;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+}
+@media (pointer: coarse) {
+    .creation-mode-menu-trigger {
+        min-height: 44px;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .creation-mode-menu-trigger {
+        transition: none;
+    }
+}

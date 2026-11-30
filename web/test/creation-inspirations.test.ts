@@ -7,8 +7,10 @@ import { curatedInspirations, inspirationSources } from "../src/lib/inspirations
 import { inspirationReferenceResourceId, inspirationReferenceUrl, normalizeInspirationReferences, normalizeInspirationReferenceUrl } from "../src/lib/inspirations/references";
 import { resolveInspirations } from "../src/lib/inspirations/resolve";
 import { resourceFileUrl } from "../src/services/api/resources";
+import * as resourceAPI from "../src/services/api/resources";
+import { useUserStore } from "../src/stores/use-user-store";
 import { flushInspirationPersistence, hydrateInspirationScope, INSPIRATION_STORE_KEY, prepareInspirationScope, useInspirationStore } from "../src/stores/use-inspiration-store";
-import { withUserScopedPersistenceSuppressed } from "../src/lib/user-scope";
+import { captureUserSession, setActiveUserScope, withUserScopedPersistenceSuppressed } from "../src/lib/user-scope";
 
 describe("curated creation inspirations", () => {
     test("all templates have unique titles, usable prompts and local cover assets", () => {
@@ -66,6 +68,18 @@ describe("inspiration category editing", () => {
 });
 
 describe("inspiration reference links", () => {
+    let previousUser: ReturnType<typeof useUserStore.getState>;
+    let previousUserId: string;
+    beforeEach(() => {
+        previousUser = useUserStore.getState();
+        previousUserId = captureUserSession(true).userId;
+        setActiveUserScope("reader");
+        useUserStore.setState({ hydrated: true, user: { id: "reader", username: "reader", displayName: "Reader", role: "user", status: "active" } });
+    });
+    afterEach(() => {
+        setActiveUserScope(previousUserId === "guest" ? undefined : previousUserId);
+        useUserStore.setState(previousUser);
+    });
     const draft = { title: "多素材灵感", description: "", image: "/inspirations/cover.webp", mode: "video" as const, prompt: "参考图片与视频制作短片" };
     const references = [
         { kind: "image" as const, url: "https://example.com/one.png" },
@@ -81,13 +95,56 @@ describe("inspiration reference links", () => {
         expect(inspirationReferenceUrl({ kind: "image", url: "/api/public/resources/public-image/file?signature=temporary" })).toBe("/api/public/resources/public-image/file?signature=temporary");
     });
 
-    test("creation receives every reference in order and keeps platform resource identity", () => {
-        const attachments = creationInspirationAttachments({ ...draft, references });
+    test("creation receives every reference in order and reuses the author's own resource identity", async () => {
+        const attachments = await creationInspirationAttachments({ ...draft, ownerId: "reader", references }, new AbortController().signal);
         expect(attachments.map((item) => item.url)).toEqual([references[0].url, references[1].url, resourceFileUrl("image-two"), references[3].url]);
         expect(attachments.map((item) => item.name)).toEqual(["参考图片 1", "参考视频 1", "参考图片 2", "参考音频 1"]);
         expect(attachments[2].storageKey).toBe("resource:image-two");
         expect(attachments[0].storageKey).toBeUndefined();
         expect(new Set(attachments.map((item) => item.id)).size).toBe(4);
+    });
+
+    test("another author's controlled reference is read and uploaded for the current account", async () => {
+        const controlledURL = "/api/inspirations/user:shared/revisions/3/resources/source-image";
+        const read = spyOn(globalThis, "fetch").mockResolvedValue(new Response(new Uint8Array([1, 2, 3]), { headers: { "Content-Type": "image/png", "Content-Length": "3" } }));
+        const upload = spyOn(resourceAPI, "uploadResourceFile").mockResolvedValue({
+            id: "reader-image",
+            userId: "reader",
+            kind: "image",
+            status: "ready",
+            provider: "local",
+            endpoint: "",
+            bucket: "",
+            objectKey: "reader-image.png",
+            publicUrl: "",
+            mimeType: "image/png",
+            size: 3,
+        });
+        try {
+            const attachments = await creationInspirationAttachments({ ...draft, id: "user:shared", ownerId: "author", revision: 3, references: [{ kind: "image", resourceId: "source-image", url: controlledURL }] }, new AbortController().signal);
+            expect(read).toHaveBeenCalledTimes(1);
+            expect(String(read.mock.calls[0][0])).toContain("/api/inspirations/user:shared/revisions/3/resources/source-image");
+            expect(read.mock.calls[0][1]?.credentials).toBe("include");
+            expect(read.mock.calls[0][1]?.redirect).toBe("error");
+            expect(upload).toHaveBeenCalledTimes(1);
+            expect(upload.mock.calls[0][2]?.expectedUserId).toBe("reader");
+            expect(upload.mock.calls[0][2]?.idempotencyKey).toBe("inspiration:user:shared:3:source-image");
+            expect(attachments[0].storageKey).toBe("resource:reader-image");
+            expect(attachments[0].url).toBe(resourceFileUrl("reader-image"));
+        } finally {
+            read.mockRestore();
+            upload.mockRestore();
+        }
+    });
+
+    test("another author's private resource cannot be adopted without a matching reviewed URL", async () => {
+        await expect(creationInspirationAttachments({ ...draft, id: "user:shared", ownerId: "author", revision: 3, references: [{ kind: "image", resourceId: "source-image", url: "" }] }, new AbortController().signal)).rejects.toThrow("可授权");
+        await expect(
+            creationInspirationAttachments(
+                { ...draft, id: "user:shared", ownerId: "author", revision: 4, references: [{ kind: "image", resourceId: "source-image", url: "/api/inspirations/user:shared/revisions/3/resources/source-image" }] },
+                new AbortController().signal,
+            ),
+        ).rejects.toThrow("版本不匹配");
     });
 
     test("platform signed links become stable while unsafe and duplicate links are rejected", () => {

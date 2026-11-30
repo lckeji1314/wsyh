@@ -1,0 +1,175 @@
+.canvas-onboarding-layer {
+    position: fixed;
+    z-index: calc(var(--z-popover) + 1);
+    inset: 0;
+    pointer-events: none;
+}
+.canvas-onboarding-mask {
+    position: absolute;
+    inset: 0;
+    overflow: visible;
+    pointer-events: none;
+}
+.canvas-onboarding-mask > path {
+    fill: color-mix(in srgb, var(--color-neutral-950) 68%, transparent);
+    pointer-events: fill;
+    touch-action: none;
+}
+.canvas-onboarding-ring {
+    fill: none;
+    stroke: var(--color-neutral-0);
+    stroke-width: 2;
+    pointer-events: none;
+}
+.canvas-onboarding {
+    position: fixed;
+    display: grid;
+    width: min(340px, calc(100vw - var(--space-6)));
+    max-height: calc(100dvh - var(--space-6));
+    gap: var(--space-3);
+    overscroll-behavior: contain;
+    padding: var(--space-4);
+    border: 1px solid var(--onboarding-border);
+    border-radius: var(--r-lg);
+    background: var(--onboarding-surface);
+    color: var(--onboarding-ink);
+    font-size: var(--fs-ui);
+    line-height: 1.65;
+    pointer-events: auto;
+}
+.canvas-onboarding::before {
+    position: absolute;
+    width: var(--space-3);
+    height: var(--space-3);
+    background: var(--onboarding-surface);
+    transform: rotate(45deg);
+    content: "";
+    pointer-events: none;
+}
+.canvas-onboarding[data-placement="right"]::before {
+    left: -7px;
+    top: calc(var(--onboarding-arrow) - 6px);
+    border-left: 1px solid var(--onboarding-border);
+    border-bottom: 1px solid var(--onboarding-border);
+}
+.canvas-onboarding[data-placement="left"]::before {
+    right: -7px;
+    top: calc(var(--onboarding-arrow) - 6px);
+    border-right: 1px solid var(--onboarding-border);
+    border-top: 1px solid var(--onboarding-border);
+}
+.canvas-onboarding[data-placement="top"]::before {
+    bottom: -7px;
+    left: calc(var(--onboarding-arrow) - 6px);
+    border-right: 1px solid var(--onboarding-border);
+    border-bottom: 1px solid var(--onboarding-border);
+}
+.canvas-onboarding[data-placement="bottom"]::before {
+    top: -7px;
+    left: calc(var(--onboarding-arrow) - 6px);
+    border-left: 1px solid var(--onboarding-border);
+    border-top: 1px solid var(--onboarding-border);
+}
+.canvas-onboarding[data-placement="center"]::before {
+    content: none;
+}
+.canvas-onboarding-topline {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--onboarding-muted);
+    font-size: var(--fs-caption);
+}
+.canvas-onboarding-count {
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
+}
+.canvas-onboarding svg {
+    width: var(--space-4);
+    height: var(--space-4);
+    flex: 0 0 auto;
+}
+.canvas-onboarding h2 {
+    margin: 0;
+    font-size: var(--fs-heading);
+    font-weight: 600;
+    line-height: 1.5;
+}
+.canvas-onboarding p {
+    margin: 0;
+    color: var(--onboarding-muted);
+}
+.canvas-onboarding button {
+    display: inline-flex;
+    min-height: var(--space-8);
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-1);
+    border: 0;
+    border-radius: var(--r-md);
+    padding: var(--space-1) var(--space-2);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+.canvas-onboarding button:hover:not(:disabled) {
+    background: var(--onboarding-selected);
+}
+.canvas-onboarding button:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+.canvas-onboarding button:focus-visible {
+    outline: 2px solid var(--control-focus-ring);
+    outline-offset: 2px;
+}
+.canvas-onboarding .canvas-onboarding-close {
+    width: var(--space-8);
+    padding: 0;
+}
+.canvas-onboarding-feedback,
+.canvas-onboarding-missing {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    color: var(--onboarding-muted);
+    font-size: var(--fs-caption);
+}
+.canvas-onboarding .canvas-onboarding-action {
+    justify-self: start;
+    border: 1px solid var(--onboarding-border);
+}
+.canvas-onboarding-footer {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding-top: var(--space-1);
+}
+.canvas-onboarding-footer .is-next {
+    background: var(--onboarding-selected);
+}
+.canvas-onboarding .canvas-onboarding-error {
+    color: var(--status-error);
+}
+.canvas-onboarding .canvas-onboarding-pause {
+    justify-self: center;
+    color: var(--onboarding-muted);
+    font-size: var(--fs-caption);
+}
+@media (max-width: 640px) {
+    .canvas-onboarding {
+        padding: var(--space-3);
+    }
+    .canvas-onboarding button {
+        min-height: 44px;
+    }
+}
+@media (max-height: 480px) {
+    .canvas-onboarding {
+        overflow-y: auto;
+    }
+    .canvas-onboarding::before {
+        content: none;
+    }
+}

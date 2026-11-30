@@ -1,6 +1,6 @@
 import { createClientUUID } from "@/lib/client-id";
 import { App, Button, Input, Select } from "antd";
-import { AlertCircle, ArrowDownToLine, ArrowUp, BookmarkPlus, ChevronDown, Clapperboard, Image as ImageIcon, LoaderCircle, Minus, Plus, RotateCcw, Save, Sparkles } from "lucide-react";
+import { AlertCircle, ArrowDownToLine, ArrowUp, ChevronDown, Clapperboard, Image as ImageIcon, LoaderCircle, Minus, Plus, RotateCcw, Save, Sparkles } from "lucide-react";
 import { HistoryIcon, LightbulbIcon } from "@/components/ui/ecommerce-icons";
 import { WorkspacePage } from "@/components/layout/workspace-page";
 import { SegmentedControl } from "@/components/ui/base/segmented-control/segmented-control";
@@ -28,8 +28,6 @@ import { resourceStorageKey, resolveResourceVariantUrl, resourceIdFromStorageKey
 import { startEcommerceDownload } from "./export";
 import { commerceFlowNextStep, resolveCommerceFlow } from "./flow";
 import { CommerceFlowSteps } from "./flow-steps";
-import { SaveCreationTemplateModal } from "@/components/creation-templates/save-creation-template-modal";
-import { getCreationTemplate } from "@/services/api/creation-templates";
 import { createWorkbenchTask } from "@/services/api/workbench";
 import { materializeGenerationTaskAssets } from "@/services/project-asset-sync";
 import { getRemoteAsset } from "@/services/api/user-data";
@@ -164,7 +162,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     const videoWorkbenchEnabled = useUserStore((state) => state.features.videoWorkbenchEnabled);
     const nickname = useUserStore((state) => state.user?.displayName?.trim() || state.user?.username?.trim() || "创作者");
     const navigate = useNavigate();
-    const [searchParams, setSearchParams] = useSearchParams();
+    const [searchParams] = useSearchParams();
     const requestedProjectId = searchParams.get("project");
     const requestedFocusId = searchParams.get("focus");
     const sourceCanvasId = searchParams.get("canvas");
@@ -228,41 +226,8 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         return next;
     };
     const [draft, setDraft] = useState<EcommerceDraft>(emptyEcommerceDraft);
-    const templateId = searchParams.get("template");
-    const appliedTemplateRef = useRef("");
-    useEffect(() => {
-        if (!templateId || restoring || appliedTemplateRef.current === templateId) return;
-        appliedTemplateRef.current = templateId;
-        let cancelled = false;
-        void getCreationTemplate(templateId)
-            .then((template) => {
-                if (cancelled) return;
-                const config = template.config || {};
-                const patch: Partial<EcommerceDraft> = {};
-                if (typeof config.instruction === "string" && config.instruction.trim()) {
-                    patch.instruction = config.instruction;
-                    setComposerTextOverride(config.instruction);
-                }
-                if (typeof config.platform === "string") patch.platform = config.platform;
-                if (typeof config.category === "string") patch.category = config.category;
-                if (typeof config.count === "number") patch.count = config.count;
-                if (Object.keys(patch).length) setDraft((current) => ({ ...current, ...patch }));
-                const next = new URLSearchParams(searchParams);
-                next.delete("template");
-                setSearchParams(next, { replace: true });
-            })
-            .catch((error) => {
-                if (cancelled) return;
-                appliedTemplateRef.current = "";
-                message.error(error instanceof Error ? error.message : "模板加载失败");
-            });
-        return () => {
-            cancelled = true;
-        };
-    }, [templateId, restoring, searchParams, setSearchParams, message]);
     const [composerHiddenRefs, setComposerHiddenRefs] = useState<Set<string>>(new Set());
     const [composerTextOverride, setComposerTextOverride] = useState<string | null>(null);
-    const [templateSaveOpen, setTemplateSaveOpen] = useState(false);
     const composerHiddenRefsRef = useRef(composerHiddenRefs);
     const composerTextOverrideRef = useRef(composerTextOverride);
     composerHiddenRefsRef.current = composerHiddenRefs;
@@ -2465,12 +2430,6 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                             ) : null}
                         </nav>
                         <div className="ecs-head-actions">
-                            <AntTooltip title="保存为模板">
-                                <button type="button" className="ecs-icon-button" disabled={busy || uploading || restoring || !hydrated.current} onClick={() => setTemplateSaveOpen(true)}>
-                                    <BookmarkPlus size={16} />
-                                    <span className="sr-only">保存为模板</span>
-                                </button>
-                            </AntTooltip>
                             <AntTooltip title="保存草稿">
                                 <button type="button" className="ecs-icon-button" disabled={busy || uploading || restoring || !hydrated.current} onClick={() => void saveDraft()}>
                                     <Save size={16} />
@@ -2833,19 +2792,6 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                     </Button>
                 </div>
             </AppModal>
-            <SaveCreationTemplateModal
-                open={templateSaveOpen}
-                onClose={() => setTemplateSaveOpen(false)}
-                defaultTitle={draft.productName.trim() || "我的电商模板"}
-                area="ecommerce"
-                launchTarget="ecommerce"
-                config={{
-                    instruction: (composerTextOverride ?? draft.instruction).trim(),
-                    platform: draft.platform,
-                    ...(draft.category.trim() ? { category: draft.category.trim() } : {}),
-                    count: requestedCount,
-                }}
-            />
         </WorkspacePage>
     );
 }

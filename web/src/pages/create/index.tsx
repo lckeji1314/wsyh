@@ -6,7 +6,7 @@ import { App, Button, Spin } from "antd";
 import { Tooltip } from "@/components/ui/base/tooltip";
 import { History, Maximize2, PenLine } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useNavigate } from "react-router";
 import { Trans, useTranslation } from "react-i18next";
 
 import type { AssetLibraryPickerItem } from "@/components/assets/asset-library-picker-modal";
@@ -14,10 +14,10 @@ import { useWorkspaceSidebarExtension } from "@/components/layout/workspace-side
 import { generationErrorCode, generationErrorMessage } from "@/lib/generation-error";
 import { useGenerationBatchLimit } from "@/lib/generation-batch-limit";
 import { isGenerationCostUncertainError } from "@/lib/canvas/canvas-generation-batch";
-import { canvasSkillMentionToken } from "@/lib/canvas/canvas-resource-references";
+import { canvasResourceMentionToken, displayCanvasResourceMentions, canvasSkillMentionToken } from "@/lib/canvas/canvas-resource-references";
 import { imageParameterRequest } from "@/lib/image-parameters";
 import { creationResultAssetIds } from "@/lib/canvas/canvas-asset-handoff";
-import { getActiveUserScope } from "@/lib/user-scope";
+import { assertCurrentUserSession, captureUserSession, getActiveUserScope } from "@/lib/user-scope";
 import { audioUploadTitleFromFileName } from "@/lib/audio-upload-title";
 import { continueCreationConversationOnCanvas } from "@/services/creation-canvas-conversation";
 import { useAuthEntry } from "@/hooks/use-auth-entry";
@@ -31,7 +31,7 @@ import type { Skill } from "@/services/api/skills";
 import type { GenerationTask } from "@/services/api/task-center";
 import { loadCreationConversations, pendingCreationTaskIds, removeCreationConversationSnapshot, saveCreationConversations, updateCreationConversationSnapshot } from "@/services/creation-conversation-store";
 import { creationHistoryAPI } from "@/services/api/creation-history";
-import { CreationHistorySync, type HistorySyncStatus } from "@/services/creation-history-sync";
+import { CreationHistorySync } from "@/services/creation-history-sync";
 import { creationHistoryMedia, restoreHistoryMedia } from "@/services/creation-history-media";
 import { readCreationHistoryCache, waitForCreationHistoryWrites, writeCreationHistoryCache } from "@/services/creation-conversation-history";
 import { clearCreationConversationSnapshot, mergeCreationConversationSnapshot, readCreationConversationSnapshot, writeCreationConversationSnapshot } from "@/services/creation-conversation-snapshot";
@@ -89,10 +89,7 @@ import {
     reconcileCreationTaskMessages,
     type PersistedCreationTask,
 } from "./creation-conversations";
-import { CreationComposer, CreationEmptySuggest, CreationMessageView, CreationModeCard, CreationWorkspaceToolbar, creationAssetCategoryLabels } from "./creation-workspace";
-import { CreationTemplateRail } from "@/components/creation-templates/creation-template-rail";
-import { SaveCreationTemplateModal } from "@/components/creation-templates/save-creation-template-modal";
-import { getCreationTemplate } from "@/services/api/creation-templates";
+import { CreationComposer, CreationEmptySuggest, CreationMessageView, CreationEntryTabs, CreationWorkspaceToolbar, creationAssetCategoryLabels } from "./creation-workspace";
 import { CreationHistorySidebar } from "./creation-workspace-history";
 import { creationInspirationAttachments } from "./creation-inspirations";
 import { appendCreationReference, creationAttachmentFromResult, type CreationReferenceDrop } from "./creation-reference-drop";
@@ -100,7 +97,9 @@ import { declaredInspirationSources } from "@/lib/inspirations/catalog";
 import { fillablePrompt } from "@/lib/inspirations/resolve";
 import type { CreationInspiration } from "@/lib/inspirations/catalog";
 import { CreationRecentCanvases } from "./creation-recent-canvases";
-import { CreationHistoryConflicts } from "./creation-history-conflicts";
+import { CreationSkillPicker } from "./creation-skill-picker";
+import { openCanvasAgentLaunch, type CanvasAgentLaunchAttachment } from "@/services/canvas-agent-launch";
+import "./creation-entry.css";
 import { createCreationSubmitGate } from "./creation-submit-gate";
 import { useCreationConversationRoute } from "./use-creation-conversation-route";
 import { creationVideoConfig, creationVideoSettings } from "./creation-generation-config";
@@ -113,6 +112,7 @@ const MemoizedInspirationHall = memo(function InspirationHallSection({ onUse }: 
 });
 const loadCreationRuntime = () => import("./creation-runtime");
 type CreationRuntime = Awaited<ReturnType<typeof loadCreationRuntime>>;
+const emptySkills: Skill[] = [];
 
 const TEXT_STREAMING_PREF_KEY = "creation.composer.text-streaming";
 // 思考档位按模型分别记住：{ [model]: level }。只存小型 UI 偏好。
@@ -156,17 +156,19 @@ export default function CreatePage() {
     const { t } = useTranslation();
     const { message: toast, modal } = App.useApp();
     const navigate = useNavigate();
-    const [searchParams, setSearchParams] = useSearchParams();
+    const [entryTab, setEntryTab] = useState<"generate" | "canvas">("generate");
+    const [canvasLaunchBusy, setCanvasLaunchBusy] = useState(false);
+    const canvasLaunchRef = useRef(false);
+    const [skillsOpen, setSkillsOpen] = useState(false);
+    const generateModeRef = useRef<CreationMode>(defaultCreationMode);
     const [openingCanvas, setOpeningCanvas] = useState(false);
     const openingCanvasRef = useRef(false);
     const brandName = useAppearanceStore((state) => state.appearance.brandName);
     const themeHomeHeading = useThemePack()?.copy?.homeHeading;
     const config = useEffectiveConfig();
     const composerPreferencesHydrated = useCreationPreferencesStore((state) => state.hydrated);
-    const rememberMode = useCreationPreferencesStore((state) => state.rememberMode);
     const rememberImageSettings = useCreationPreferencesStore((state) => state.rememberImageSettings);
     const rememberVideoSettings = useCreationPreferencesStore((state) => state.rememberVideoSettings);
-    const initialComposerPreferences = useCreationPreferencesStore.getState().preferences;
     const promptOptimizerInstallation = usePluginStore((state) => state.installations.find((item) => item.manifest.id === PROMPT_OPTIMIZER_PLUGIN_ID));
     const promptOptimizerEnabled = usePluginStore((state) => state.pluginStates[PROMPT_OPTIMIZER_PLUGIN_ID]?.effectiveEnabled ?? Boolean(state.installations.find((item) => item.manifest.id === PROMPT_OPTIMIZER_PLUGIN_ID)?.enabled));
     const promptOptimizerProvider = useMemo<PromptOptimizerProvider | null>(() => {
@@ -177,6 +179,7 @@ export default function CreatePage() {
     const assets = useAssetStore((state) => state.assets);
     const addAsset = useAssetStore((state) => state.addAsset);
     const userId = useUserStore((state) => state.user?.id || null);
+    const userRole = useUserStore((state) => state.user?.role);
     const userSessionHydrated = useUserStore((state) => state.hydrated);
     // 一次可选张数按账号同时任务数，硬上限仍为 15；每张图仍拆成独立任务提交。
     const imageBatchLimit = Math.min(15, useGenerationBatchLimit());
@@ -195,21 +198,19 @@ export default function CreatePage() {
     const historySessionRef = useRef<CreationHistorySync | null>(null);
     const historyTimerRef = useRef<number | null>(null);
     const remoteHistorySnapshots = useRef(new WeakSet<CreationConversation[]>());
-    const [historySync, setHistorySync] = useState<HistorySyncStatus>({ phase: "local" });
     const inspirationSourcesVisible = useUserStore((state) => state.features.inspirationSourcesVisible);
 
     const [conversationScope, setConversationScope] = useState<string | null>(() => (initialConversationSnapshot ? activeConversationScope : null));
-    const [mode, setMode] = useState<CreationMode>(() => (workspaceTeamId ? "text" : initialComposerPreferences.mode || defaultCreationMode));
+    const [mode, setMode] = useState<CreationMode>(defaultCreationMode);
     const [prompt, setPrompt] = useState("");
-    const templateDefaultsRef = useRef<{ ratio?: string; seconds?: string } | null>(null);
-    const appliedTemplateRef = useRef("");
     const [attachments, setAttachments] = useState<CreationAttachment[]>([]);
     const promptRef = useRef(prompt);
     const attachmentsRef = useRef(attachments);
     const [draftReferences, setDraftReferences] = useState<CreationReference[]>([]);
     const canUseSkills = useSkillLibraryAccess();
-    const [addedSkills, setAddedSkills] = useState<Skill[]>([]);
-    const [skillLoadStatus, setSkillLoadStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
+    const [skillCatalog, setSkillCatalog] = useState<{ userId: string | null; skills: Skill[]; status: "idle" | "loading" | "ready" | "error" }>({ userId, skills: emptySkills, status: "idle" });
+    const addedSkills = canUseSkills && skillCatalog.userId === userId ? skillCatalog.skills : emptySkills;
+    const skillLoadStatus = skillCatalog.userId === userId ? skillCatalog.status : "idle";
     const addedSkillsRequestedRef = useRef(false);
     const [ratio, setRatio] = useState("16:9");
     const [seconds, setSeconds] = useState("6");
@@ -221,7 +222,10 @@ export default function CreatePage() {
     const [count, setCount] = useState(String(Math.max(1, Math.min(4, Number(config.count) || 1))));
     const [textStreaming, setTextStreaming] = useState(() => readComposerPref(TEXT_STREAMING_PREF_KEY, true));
     const [textThinkingPrefs, setTextThinkingPrefs] = useState(readThinkingLevelPrefs);
-    const [busy, setBusy] = useState(false);
+    const [generationBusy, setBusy] = useState(false);
+    const [inspirationLoading, setInspirationLoading] = useState(false);
+    const inspirationUseRef = useRef<AbortController | null>(null);
+    const busy = generationBusy || inspirationLoading || canvasLaunchBusy;
     const historyCanSelect = userSessionHydrated && hydrated && conversationStorageReady && conversationScope === activeConversationScope && !busy && !openingCanvas;
     const historyCanSelectRef = useRef(historyCanSelect);
     historyCanSelectRef.current = historyCanSelect;
@@ -230,31 +234,49 @@ export default function CreatePage() {
     const referenceDropLock = useRef(false);
     const { openAuth } = useAuthEntry();
     const [libraryOpen, setLibraryOpen] = useState(false);
-    const [templateSaveOpen, setTemplateSaveOpen] = useState(false);
     const requireCreationLogin = useCallback(() => {
         if (useUserStore.getState().user) return true;
         setLibraryOpen(false);
         openAuth({ preferDialog: true });
         return false;
     }, [openAuth]);
-    const openTemplateSave = useCallback(() => {
-        if (!promptRef.current.trim()) {
-            toast.info("先写一段提示词，再保存为模板");
-            return;
-        }
-        if (!requireCreationLogin()) return;
-        setTemplateSaveOpen(true);
-    }, [requireCreationLogin, toast]);
     const startPromptRef = useRef<((nextMode: CreationMode, nextPrompt: string, nextAttachments?: CreationAttachment[]) => void) | null>(null);
+    useEffect(() => {
+        inspirationUseRef.current?.abort();
+        inspirationUseRef.current = null;
+        setInspirationLoading(false);
+        return () => {
+            const pending = inspirationUseRef.current;
+            inspirationUseRef.current = null;
+            pending?.abort();
+        };
+    }, [userId, userSessionHydrated]);
     const handleUseInspiration = useCallback(
-        (item: CreationInspiration) => {
+        async (item: CreationInspiration) => {
+            if (item.mode === "canvas" || busy || referenceReplacementBusy || referenceDropBusy || inspirationUseRef.current) return;
+            if (item.references?.some((reference) => reference.resourceId) && !requireCreationLogin()) return;
+            const controller = new AbortController();
+            inspirationUseRef.current = controller;
+            setInspirationLoading(true);
+            const stopLoading = toast.loading("正在准备灵感参考素材…", 0);
             try {
-                startPromptRef.current?.(item.mode, fillablePrompt(item), creationInspirationAttachments(item));
+                const session = captureUserSession();
+                const prepared = await creationInspirationAttachments(item, controller.signal);
+                assertCurrentUserSession(session);
+                if (controller.signal.aborted || inspirationUseRef.current !== controller) return;
+                setEntryTab("generate");
+                startPromptRef.current?.(item.mode, fillablePrompt(item), prepared);
             } catch (error) {
-                toast.error(error instanceof Error ? error.message : "参考素材链接无效，请编辑后重试");
+                if (!controller.signal.aborted && inspirationUseRef.current === controller && !(error instanceof DOMException && error.name === "AbortError")) toast.error(error instanceof Error ? error.message : "参考素材准备失败，请重试");
+            } finally {
+                stopLoading();
+                if (inspirationUseRef.current === controller) {
+                    inspirationUseRef.current = null;
+                    setInspirationLoading(false);
+                }
             }
         },
-        [toast],
+        [busy, referenceReplacementBusy, referenceDropBusy, requireCreationLogin, toast],
     );
     const openReferenceLibrary = () => {
         if (!requireCreationLogin()) return;
@@ -284,6 +306,14 @@ export default function CreatePage() {
     attachmentsRef.current = attachments;
 
     const activeConversation = useMemo(() => (conversationScope === activeConversationScope ? conversations.find((item) => item.id === activeId) || conversations[0] : undefined), [activeConversationScope, activeId, conversationScope, conversations]);
+    useEffect(() => {
+        if (!activeConversation) return;
+        const latest = activeConversation.messages.at(-1);
+        setEntryTab("generate");
+        setMode(latest?.mode || defaultCreationMode);
+        // Restore on selection, without overriding manual choices on stream updates.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeConversation?.id, activeConversationScope]);
     const preferredModel = mode === "text" ? config.textModel : mode === "image" ? config.imageModel : config.videoModel;
     const hasPrompt = Boolean(prompt.trim());
     const modelRequirements = useMemo<ModelRequirements>(
@@ -360,6 +390,7 @@ export default function CreatePage() {
         [addedSkills, attachments, draftReferences, canUseSkills],
     );
     const isEmpty = !activeConversation?.messages.length;
+    const showHome = isEmpty || entryTab === "canvas";
 
     // 空首页从顶部开始；有消息的对话由跟随消息逻辑管理滚动。
     useLayoutEffect(() => {
@@ -385,52 +416,8 @@ export default function CreatePage() {
     }, [textStreaming]);
     useEffect(() => {
         if (!composerPreferencesHydrated || composerPreferencesInitialized) return;
-        const saved = useCreationPreferencesStore.getState().preferences;
-        const nextMode = workspaceTeamId ? "text" : saved.mode || defaultCreationMode;
-        setMode(nextMode);
-        if (nextMode === "image" && saved.image) {
-            if (saved.image.ratio) setRatio(saved.image.ratio);
-            if (saved.image.quality) setQuality(saved.image.quality);
-            if (saved.image.count) setCount(saved.image.count);
-        }
-        if (nextMode === "video" && saved.video) {
-            if (saved.video.ratio) setRatio(saved.video.ratio);
-            if (saved.video.seconds) setSeconds(saved.video.seconds);
-            if (saved.video.videoQuality) setVideoQuality(saved.video.videoQuality);
-            setVideoPromptOptimization(saved.video.videoPromptOptimization);
-        }
         setComposerPreferencesInitialized(true);
     }, [composerPreferencesHydrated, composerPreferencesInitialized]);
-
-    // 首页模板通过 ?template= 进入时只应用一次，避免用户改写提示词或刷新后被再次覆盖。
-    useEffect(() => {
-        if (!composerPreferencesHydrated) return;
-        const templateId = searchParams.get("template");
-        if (!templateId || appliedTemplateRef.current === templateId) return;
-        appliedTemplateRef.current = templateId;
-        let cancelled = false;
-        void getCreationTemplate(templateId)
-            .then((template) => {
-                if (cancelled) return;
-                const config = template.config || {};
-                if (config.mode === "image" || config.mode === "video" || config.mode === "text") setMode(config.mode);
-                if (typeof config.prompt === "string") setPrompt(config.prompt);
-                templateDefaultsRef.current = { ratio: config.ratio, seconds: config.seconds };
-                if (config.ratio) setRatio(config.ratio);
-                if (config.seconds) setSeconds(config.seconds);
-                const next = new URLSearchParams(searchParams);
-                next.delete("template");
-                setSearchParams(next, { replace: true });
-            })
-            .catch((error) => {
-                if (cancelled) return;
-                appliedTemplateRef.current = "";
-                toast.error(error instanceof Error ? error.message : "模板加载失败");
-            });
-        return () => {
-            cancelled = true;
-        };
-    }, [composerPreferencesHydrated, searchParams, setSearchParams, toast]);
 
     useEffect(() => {
         if (!composerPreferencesHydrated || !composerPreferencesInitialized || mode !== "image") return;
@@ -448,11 +435,6 @@ export default function CreatePage() {
             resolveModelRequestConfig(config, selectedModel).interfaceType,
         );
         setRatio(normalized.size);
-        const templateDefaults = templateDefaultsRef.current;
-        if (templateDefaults?.ratio) {
-            setRatio(templateDefaults.ratio);
-            templateDefaults.ratio = undefined;
-        }
         setQuality(normalized.quality);
         setImageResolution(normalized.imageResolution || imageProfile.resolution.default);
         setImageParameters(normalized.imageParameters || "{}");
@@ -467,15 +449,6 @@ export default function CreatePage() {
         const normalized = creationVideoSettings(config, selectedModel, saved);
         setSeconds(normalized.seconds);
         setRatio(normalized.ratio);
-        const templateDefaults = templateDefaultsRef.current;
-        if (templateDefaults?.ratio) {
-            setRatio(templateDefaults.ratio);
-            templateDefaults.ratio = undefined;
-        }
-        if (templateDefaults?.seconds) {
-            setSeconds(templateDefaults.seconds);
-            templateDefaults.seconds = undefined;
-        }
         setVideoQuality(normalized.videoQuality);
         setVideoPromptOptimization(normalized.videoPromptOptimization);
     }, [composerPreferencesHydrated, composerPreferencesInitialized, mode, selectedModel, videoProfile]);
@@ -514,9 +487,7 @@ export default function CreatePage() {
             cloud: Boolean(userId),
             active,
             onChange: display,
-            onStatus: (status) => {
-                if (active()) setHistorySync(status);
-            },
+            onStatus: () => {},
         });
         historySessionRef.current = session;
         void waitForCreationHistoryWrites(scope)
@@ -574,9 +545,7 @@ export default function CreatePage() {
         if (!userSessionHydrated || !hydrated || !conversationStorageReady || conversationScope !== getActiveUserScope()) return;
         writeCreationConversationSnapshot(conversationScope, conversations);
         if (remoteHistorySnapshots.current.has(conversations)) return;
-        void saveConversationHistory(conversations).catch((error) => {
-            setHistorySync({ phase: "error", message: error instanceof Error ? error.message : "本地缓存写入失败" });
-        });
+        void saveConversationHistory(conversations).catch(() => console.warn("创作历史本地缓存写入失败"));
     }, [conversations, conversationScope, hydrated, userSessionHydrated]);
 
     useEffect(
@@ -589,28 +558,26 @@ export default function CreatePage() {
 
     useEffect(() => {
         addedSkillsRequestedRef.current = false;
-        setAddedSkills([]);
-        setSkillLoadStatus("idle");
-    }, [userId, canUseSkills]);
+        setSkillCatalog({ userId, skills: emptySkills, status: "idle" });
+    }, [userId, userRole, canUseSkills]);
 
     const loadAddedSkills = useCallback(() => {
         const access = captureSkillLibraryAccess();
-        if (!userId || !access || addedSkillsRequestedRef.current) return;
+        if (!userId || !access || access.userId !== userId || addedSkillsRequestedRef.current) return;
         addedSkillsRequestedRef.current = true;
-        setSkillLoadStatus("loading");
+        setSkillCatalog({ userId, skills: emptySkills, status: "loading" });
         void import("@/services/api/skills")
             .then(({ listAddedSkills }) => listAddedSkills())
             .then(({ skills }) => {
                 if (!isSkillLibraryAccessCurrent(access)) return;
-                setAddedSkills(skills);
-                setSkillLoadStatus("ready");
+                setSkillCatalog({ userId, skills, status: "ready" });
             })
             .catch(() => {
                 if (!isSkillLibraryAccessCurrent(access)) return;
                 addedSkillsRequestedRef.current = false;
-                setSkillLoadStatus("error");
+                setSkillCatalog({ userId, skills: emptySkills, status: "error" });
             });
-    }, [userId]);
+    }, [userId, userRole, canUseSkills]);
 
     useEffect(() => {
         if (userSessionHydrated && isEmpty) loadAddedSkills();
@@ -644,6 +611,71 @@ export default function CreatePage() {
         setConversations(next);
         await saveConversationHistory(next);
     }, []);
+
+    useEffect(() => {
+        setSkillsOpen(false);
+    }, [activeConversation?.id, activeConversationScope]);
+    const toggleSkill = (skill: Skill) => {
+        if (!canUseSkills || !skill.isAdded) return;
+        const reference = mentionReferences.find((item) => item.skill?.skillId === skill.skillId);
+        setPrompt((current) =>
+            reference && selectedCreationReferences(current, [reference]).length ? removeCreationReferenceTokens(current, [reference]) : `${current}${current && !/\s$/.test(current) ? " " : ""}${canvasSkillMentionToken(skill.skillId)} `,
+        );
+    };
+    const openSkills = () => {
+        if (!requireCreationLogin()) return;
+        loadAddedSkills();
+        setSkillsOpen(true);
+    };
+    const changeHomeTab = (next: "generate" | "canvas") => {
+        if (busy || next === entryTab) return;
+        if (next === "canvas") {
+            generateModeRef.current = mode;
+            setMode("text");
+        } else setMode(generateModeRef.current);
+        setEntryTab(next);
+    };
+    const submitCanvasIdea = async () => {
+        if (canvasLaunchRef.current || busy || !prompt.trim() || !requireCreationLogin()) return;
+        if (!selectableModelsByCapability(config, "text").includes(selectedModel)) {
+            toast.error("请选择可用的文本模型");
+            return;
+        }
+        canvasLaunchRef.current = true;
+        setCanvasLaunchBusy(true);
+        try {
+            const references: CanvasAgentLaunchAttachment[] = attachments.map((attachment) => ({
+                id: attachment.id,
+                kind: creationAttachmentKind(attachment) === "file" ? "text" : (creationAttachmentKind(attachment) as "image" | "video" | "audio"),
+                title: attachment.name,
+                storageKey: attachment.storageKey,
+                assetId: "assetId" in attachment ? attachment.assetId : undefined,
+                text: "text" in attachment ? attachment.text : undefined,
+                mimeType: attachment.type,
+                bytes: attachment.bytes,
+                width: "width" in attachment ? attachment.width : undefined,
+                height: "height" in attachment ? attachment.height : undefined,
+                durationMs: "durationMs" in attachment ? attachment.durationMs : undefined,
+                mentionToken: mentionReferences.find((reference) => reference.attachmentId === attachment.id) ? canvasResourceMentionToken(mentionReferences.find((reference) => reference.attachmentId === attachment.id)!) : undefined,
+            }));
+            await openCanvasAgentLaunch({
+                text: prompt.trim(),
+                modelKey: selectedModel,
+                displayText: displayCanvasResourceMentions(prompt.trim(), mentionReferences),
+                pinnedSkillIds: selectedCreationReferences(prompt, mentionReferences).flatMap((reference) => (reference.skill ? [reference.skill.skillId] : [])),
+                attachments: references,
+            });
+            setPrompt("");
+            setAttachments([]);
+            setDraftReferences([]);
+            toast.success("已在新标签页打开画布");
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "画布打开失败，请重试");
+        } finally {
+            canvasLaunchRef.current = false;
+            setCanvasLaunchBusy(false);
+        }
+    };
 
     /**
      * 把后端任务快照接回创作消息：成功的任务先资源化再挂到对应消息上。
@@ -814,9 +846,10 @@ export default function CreatePage() {
     };
 
     const selectMode = (next: CreationMode) => {
+        setEntryTab("generate");
+        generateModeRef.current = next;
         if (workspaceTeamId && next !== "text") return;
         setMode(next);
-        rememberMode(next);
         const nextModels = selectableModelsByCapability(config, next);
         const current = next === "text" ? config.textModel : next === "image" ? config.imageModel : config.videoModel;
         if (!nextModels.includes(current) && nextModels[0]) {
@@ -865,7 +898,7 @@ export default function CreatePage() {
     const libraryItems = useMemo<AssetLibraryPickerItem[]>(
         () => [
             ...assets
-                .filter((asset) => (workspaceTeamId ? asset.kind === "text" : asset.kind === "image" || asset.kind === "video" || asset.kind === "audio"))
+                .filter((asset) => (workspaceTeamId ? asset.kind === "text" : asset.kind === "image" || asset.kind === "video" || asset.kind === "audio" || (entryTab === "canvas" && asset.kind === "text")))
                 .map((asset) => ({
                     id: asset.id,
                     title: asset.title,
@@ -874,13 +907,19 @@ export default function CreatePage() {
                     archived: asset.status === "archived",
                     asset,
                     searchText: (asset.tags || []).join(" "),
-                    disabledReason: creationLibraryDisabledReason(mode, asset.kind, videoReferenceLimits, Boolean(workspaceTeamId)),
+                    disabledReason: entryTab === "canvas" && asset.kind === "text" ? undefined : creationLibraryDisabledReason(mode, asset.kind, videoReferenceLimits, Boolean(workspaceTeamId)),
                 })),
             ...externalLibraryItems,
         ],
-        [assets, externalLibraryItems, mode, videoReferenceLimits],
+        [assets, externalLibraryItems, mode, videoReferenceLimits, entryTab],
     );
+    const creationFileAllowed = (file: Pick<File, "type" | "name">) => {
+        if (entryTab === "canvas") return /^(image|video|audio)\//.test(file.type) || /\.(txt|md)$/i.test(file.name);
+        return creationFileAccepted(mode, file);
+    };
+    const referenceDisabledReason = (kind: string | undefined) => (entryTab === "canvas" && kind === "text" ? undefined : creationLibraryDisabledReason(mode, kind, videoReferenceLimits, Boolean(workspaceTeamId)));
     const uploadCreationAsset = async (file: File) => {
+        if (!creationFileAllowed(file)) throw new Error(entryTab === "canvas" ? "画布参考支持图片、视频、音频及 TXT / Markdown" : "当前模式不支持此文件类型");
         const { uploadImage, uploadMediaFile } = await loadCreationRuntime();
         if (file.type.startsWith("video/")) {
             const uploaded = await uploadMediaFile(file, "create-upload");
@@ -898,7 +937,8 @@ export default function CreatePage() {
         }
         if (!file.type.startsWith("image/")) {
             const uploaded = await uploadMediaFile(file, "create-upload");
-            return { attachment: creationAttachmentFromDocument(file, uploaded) };
+            const text = /\.(txt|md)$/i.test(file.name) ? await file.text() : undefined;
+            return { attachment: { ...creationAttachmentFromDocument(file, uploaded), ...(text === undefined ? {} : { text }) } };
         }
         const uploaded = await uploadImage(file);
         return {
@@ -908,16 +948,24 @@ export default function CreatePage() {
     };
     const uploadLibraryAssets = async (files: FileList | File[]) => {
         if (!requireCreationLogin()) return [];
-        const next = Array.from(files).filter((file) => creationFileAccepted(mode, file));
+        const next = Array.from(files).filter(creationFileAllowed);
         if (!next.length) return [];
         const settled = await Promise.allSettled(
             next.map(async (file) => {
-                const { asset } = await uploadCreationAsset(file);
+                const session = captureUserSession();
+                const { asset, attachment } = await uploadCreationAsset(file);
+                assertCurrentUserSession(session);
+                if (!asset) setAttachments((current) => [...current, attachment].slice(0, maxReferences));
                 return asset ? addAsset(asset) : "";
             }),
         );
         const assetIds = settled.flatMap((entry) => (entry.status === "fulfilled" && entry.value ? [entry.value] : []));
         const failed = settled.filter((entry) => entry.status === "rejected");
+        const uploadedDocuments = settled.filter((entry) => entry.status === "fulfilled" && !entry.value).length;
+        if (uploadedDocuments) {
+            toast.success(`已添加 ${uploadedDocuments} 份文本参考`);
+            if (!assetIds.length && !failed.length) setLibraryOpen(false);
+        }
         if (assetIds.length) toast.success(t("create.page.uploadSucceeded", { count: assetIds.length }));
         if (failed.length) toast.error(t("create.page.uploadFailed", { count: failed.length }));
         return assetIds;
@@ -937,7 +985,24 @@ export default function CreatePage() {
             setLibraryOpen(false);
             return;
         }
-        const next = creationLibrarySelectionToAttachments(selectedIds, pickedItems, mode, videoReferenceLimits);
+        const textItems = entryTab === "canvas" ? pickedItems.filter((item) => selectedIds.includes(item.id) && item.asset?.kind === "text") : [];
+        if (textItems.length)
+            await loadAssetsForUse(
+                textItems.map((item) => item.id),
+                { refresh: true },
+            );
+        const textIds = new Set(textItems.map((item) => item.id));
+        const next = creationLibrarySelectionToAttachments(
+            selectedIds.filter((id) => !textIds.has(id)),
+            pickedItems,
+            mode,
+            videoReferenceLimits,
+        );
+        for (const id of textIds) {
+            const asset = useAssetStore.getState().assets.find((item) => item.id === id);
+            if (asset?.kind !== "text" || asset.status === "archived") throw new Error("文本资料不存在或已归档");
+            next.push({ id: `asset:${id}`, assetId: id, text: asset.data.content, name: asset.title, type: "text/plain", url: "", storageKey: "", bytes: new TextEncoder().encode(asset.data.content).length, previewUrl: "" });
+        }
         if (!next.length) return;
         const selected = new Set(selectedIds);
         const cachedIds = new Set(useAssetStore.getState().assets.map((asset) => asset.id));
@@ -1425,6 +1490,9 @@ export default function CreatePage() {
     const startNewConversation = () => {
         if (busy || openingCanvas || !conversationStorageReady) return activeId;
         const next = newConversation();
+        setMode(defaultCreationMode);
+        generateModeRef.current = defaultCreationMode;
+        setEntryTab("generate");
         followLatestMessageRef.current = true;
         setConversations((current) => [next, ...current]);
         setActiveId(next.id);
@@ -1482,6 +1550,8 @@ export default function CreatePage() {
         if (busy || openingCanvas || !conversationStorageReady) return;
         followLatestMessageRef.current = true;
         setActiveId(conversation.id);
+        setEntryTab("generate");
+        setMode(conversation.messages.at(-1)?.mode || defaultCreationMode);
         setPrompt("");
         setAttachments([]);
         setDraftReferences([]);
@@ -1627,8 +1697,7 @@ export default function CreatePage() {
             followLatestMessageRef.current = true;
             restoreMessageDraft(previous);
             const removedIds = new Set([item.id, previous.id]);
-            if (activeConversation)
-                void historySessionRef.current?.removeMessages(activeConversation.id, [...removedIds]).catch((error: unknown) => setHistorySync({ phase: "error", message: error instanceof Error ? error.message : "本地删除记录保存失败" }));
+            if (activeConversation) void historySessionRef.current?.removeMessages(activeConversation.id, [...removedIds]).catch(() => console.warn("创作历史本地删除记录保存失败"));
             updateActive((conversation) => {
                 const messages = conversation.messages.filter((message) => !removedIds.has(message.id));
                 const firstPrompt = messages.find((message) => message.role === "user")?.content.trim();
@@ -1685,9 +1754,6 @@ export default function CreatePage() {
         return (
             <div className="grid h-full place-items-center">
                 <div className="text-center">
-                    <p role="alert" className="mb-3 text-sm text-foreground/65">
-                        创作记录读取失败：{conversationStorageError}
-                    </p>
                     <Button
                         onClick={() => {
                             setConversationStorageError("");
@@ -1765,8 +1831,9 @@ export default function CreatePage() {
         onReplaceAttachment: replaceReferenceFromTrack,
         onReplaceReferenceFiles: replaceReferenceFromFiles,
         onOpenLibrary: openReferenceLibrary,
-        onSaveTemplate: openTemplateSave,
         onModeChange: selectMode,
+        canvasEntry: entryTab === "canvas",
+        onOpenSkills: canUseSkills ? openSkills : undefined,
         model: selectedModel,
         modelRequirements,
         imageProfile,
@@ -1803,45 +1870,15 @@ export default function CreatePage() {
         onPromptFocus: loadAddedSkills,
         onSubmit: () => {
             if (prompt.trim() && !busy && !referenceReplacementBusy) trackSiteTrafficAction(mode === "text" ? "creation_submit_text" : mode === "image" ? "creation_submit_image" : "creation_submit_video");
-            void submit();
+            if (entryTab === "canvas") void submitCanvasIdea();
+            else void submit();
         },
     };
 
     return (
         <>
-            <div className="creation-home relative flex h-full min-h-0 flex-col overflow-hidden">
-                {historySync.phase === "error" || historySync.phase === "conflict" || Boolean(historySync.backupCount) ? (
-                    <p role="status" aria-live="polite" className="mx-auto px-4 py-1 text-xs text-foreground/55">
-                        {historySync.phase === "error" || historySync.phase === "conflict" ? (
-                            <>
-                                <span title={historySync.message}>{t(`create.historySync.${historySync.phase}`)}</span>
-                                {historySync.message ? <span> · {historySync.message}</span> : null}
-                            </>
-                        ) : null}
-                        {historySync.phase === "error" ? (
-                            <button type="button" className="ml-2 underline" onClick={() => void historySessionRef.current?.sync()}>
-                                {t("create.historySync.retry")}
-                            </button>
-                        ) : null}
-                        <CreationHistoryConflicts key={activeConversationScope} session={historySessionRef.current} status={historySync} busy={busy} />
-                    </p>
-                ) : null}
-                {conversationStorageError ? (
-                    <p role="status" className="mx-auto mb-3 max-w-3xl px-4 text-xs text-foreground/55">
-                        本地历史读取失败，当前会话仍保留。 {conversationStorageError}{" "}
-                        <button
-                            type="button"
-                            className="underline underline-offset-2"
-                            onClick={() => {
-                                setConversationStorageError("");
-                                setConversationLoadAttempt((attempt) => attempt + 1);
-                            }}
-                        >
-                            重试
-                        </button>
-                    </p>
-                ) : null}
-                {isEmpty ? (
+            <div className="creation-home relative flex h-full min-h-0 flex-col overflow-hidden" data-empty={showHome || undefined}>
+                {showHome ? (
                     <>
                         <AnimatePresence>
                             {launchpadCondensed ? (
@@ -1877,42 +1914,46 @@ export default function CreatePage() {
                                     <h1>{themeHomeHeading || <Trans i18nKey="create.page.heading" values={{ brand: brandName }} components={{ accent: <span className="creation-heading-accent" /> }} />}</h1>
                                     <p>{t("create.page.subheading")}</p>
                                 </header>
-                                <div className="creation-composer-stage is-home-mode">
-                                    <CreationModeCard mode={mode} onModeChange={selectMode}>
-                                        <div className="creation-empty-composer">
-                                            <CreationComposer {...composerProps} variant="empty" />
+                                {!workspaceTeamId ? <CreationEntryTabs tab={entryTab} onChange={changeHomeTab} /> : null}
+                                {entryTab === "canvas" && !workspaceTeamId ? (
+                                    <CreationRecentCanvases
+                                        onRequireLogin={requireCreationLogin}
+                                        composer={
+                                            <div className="creation-canvas-composer">
+                                                <CreationComposer {...composerProps} canvasEntry compact variant="empty" />
+                                            </div>
+                                        }
+                                    />
+                                ) : (
+                                    <div className="creation-composer-stage is-home-mode">
+                                        <div className="creation-studio-shell">
+                                            <div className="creation-mode-panel">
+                                                <CreationComposer {...composerProps} variant="empty" />
+                                            </div>
                                         </div>
-                                    </CreationModeCard>
-                                </div>
+                                    </div>
+                                )}
                             </section>
-                            {!workspaceTeamId && canUseSkills && (
+                            {!workspaceTeamId && canUseSkills && entryTab === "generate" ? (
                                 <CreationEmptySuggest
-                                    key={userId ?? "guest"}
+                                    key={userId}
                                     skills={addedSkills}
                                     status={skillLoadStatus}
-                                    signedIn={Boolean(userId)}
                                     selectedSkillIds={selectedCreationReferences(prompt, mentionReferences).flatMap((reference) => (reference.skill ? [reference.skill.skillId] : []))}
-                                    disabled={busy || referenceReplacementBusy}
+                                    disabled={busy || referenceReplacementBusy || referenceDropBusy}
                                     onUseSkill={(skill) => {
-                                        if (busy || referenceReplacementBusy || !skill.isAdded || !requireCreationLogin()) return;
+                                        if (busy || referenceReplacementBusy || referenceDropBusy || !skill.isAdded || !hasSkillLibraryAccess() || !requireCreationLogin()) return;
                                         setPrompt((current) => {
                                             if (selectedCreationReferences(current, mentionReferences).some((reference) => reference.skill?.skillId === skill.skillId)) return current;
                                             return `${current}${current && !/\s$/.test(current) ? " " : ""}${canvasSkillMentionToken(skill.skillId)} `;
                                         });
                                         window.requestAnimationFrame(() => composerFocusRef.current?.focus({ preventScroll: true }));
                                     }}
-                                    onOpenLibrary={() => {
-                                        if (!requireCreationLogin()) return;
-                                        navigate("/skills");
-                                    }}
-                                    onOpenSkill={(skillId) => {
-                                        if (!requireCreationLogin()) return;
-                                        navigate(`/skills?skillId=${encodeURIComponent(skillId)}`);
-                                    }}
+                                    onOpenSkill={(skillId) => navigate(`/skills?skillId=${encodeURIComponent(skillId)}`)}
+                                    onOpenLibrary={() => navigate("/skills")}
                                     onRetry={loadAddedSkills}
                                 />
-                            )}
-                            {!workspaceTeamId ? <CreationTemplateRail /> : null}
+                            ) : null}
                             <Suspense
                                 fallback={
                                     <div className="creation-hall-loading" role="status">
@@ -1926,14 +1967,7 @@ export default function CreatePage() {
                     </>
                 ) : (
                     <div className="creation-thread-workbench">
-                        <CreationWorkspaceToolbar
-                            onNewConversation={startNewConversationFromHistory}
-                            shots={videoShots}
-                            onJumpToShot={jumpToShot}
-                            onContinueCanvas={() => void continueOnCanvas()}
-                            onSaveTemplate={prompt.trim() ? openTemplateSave : undefined}
-                            openingCanvas={openingCanvas}
-                        />
+                        <CreationWorkspaceToolbar onNewConversation={startNewConversationFromHistory} shots={videoShots} onJumpToShot={jumpToShot} onContinueCanvas={() => void continueOnCanvas()} openingCanvas={openingCanvas} />
                         <main ref={threadScrollRef} onScroll={handleThreadScroll} className="creation-thread-scroll creation-scrollbar">
                             <section className="creation-thread-stage">
                                 <div className="creation-results">
@@ -1974,7 +2008,9 @@ export default function CreatePage() {
                           activeId={activeConversation.id}
                           canSelect={historyCanSelect}
                           onNew={startNewConversationFromHistory}
-                          onSelect={selectConversationFromHistory}
+                          onSelect={(conversation) => {
+                              selectConversationFromHistory(conversation);
+                          }}
                           onDelete={confirmDeleteConversation}
                           onRename={renameConversationTitle}
                           onTogglePin={toggleConversationPin}
@@ -1985,6 +2021,17 @@ export default function CreatePage() {
                       sidebarExtension.mount,
                   )
                 : null}
+            {skillsOpen ? (
+                <CreationSkillPicker
+                    open
+                    skills={addedSkills}
+                    selectedIds={selectedCreationReferences(prompt, mentionReferences).flatMap((reference) => (reference.skill ? [reference.skill.skillId] : []))}
+                    status={skillLoadStatus}
+                    onToggle={toggleSkill}
+                    onClose={() => setSkillsOpen(false)}
+                    onRetry={loadAddedSkills}
+                />
+            ) : null}
             {libraryOpen ? (
                 <Suspense fallback={null}>
                     <AssetLibraryPickerModal
@@ -1992,7 +2039,7 @@ export default function CreatePage() {
                         remoteKind={workspaceTeamId ? "text" : undefined}
                         confirmLabel={workspaceTeamId ? (count) => `插入文本（${count}）` : undefined}
                         acceptRemoteItems
-                        remoteItemDisabledReason={(asset) => creationLibraryDisabledReason(mode, asset.kind, videoReferenceLimits, Boolean(workspaceTeamId))}
+                        remoteItemDisabledReason={(asset) => referenceDisabledReason(asset.kind)}
                         open={libraryOpen}
                         items={libraryItems}
                         categoryLabels={{ ...creationAssetCategoryLabels, ...externalAssetSources.categoryLabels }}
@@ -2002,7 +2049,7 @@ export default function CreatePage() {
                             workspaceTeamId
                                 ? undefined
                                 : {
-                                      accept: creationUploadAccept(mode),
+                                      accept: entryTab === "canvas" ? "image/*,video/*,audio/*,.txt,.md" : creationUploadAccept(mode),
                                       description: mode === "text" ? t("create.page.uploadHintText") : mode === "video" ? t("create.page.uploadHintVideo") : t("create.page.uploadHintImage"),
                                       onUpload: uploadLibraryAssets,
                                       external: {
@@ -2020,19 +2067,6 @@ export default function CreatePage() {
                     />
                 </Suspense>
             ) : null}
-            <SaveCreationTemplateModal
-                open={templateSaveOpen}
-                onClose={() => setTemplateSaveOpen(false)}
-                defaultTitle={prompt.trim().split("\n")[0]?.slice(0, 30)}
-                area={mode === "video" ? "video" : mode === "text" ? "text" : "image"}
-                launchTarget="create"
-                config={{
-                    mode,
-                    prompt: prompt.trim(),
-                    ...(mode === "video" ? { seconds } : {}),
-                    ...(mode !== "text" ? { ratio } : {}),
-                }}
-            />
         </>
     );
 }

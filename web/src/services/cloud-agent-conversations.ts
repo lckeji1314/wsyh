@@ -62,6 +62,7 @@ type CloudAgentConversationDocument = {
     version: 1;
     activeId: string | null;
     conversations: CloudAgentConversation[];
+    deletedIds?: string[];
 };
 
 export type CloudAgentPendingSubmission = CloudAgentMessagePresentation & {
@@ -77,6 +78,12 @@ const CLOUD_AGENT_CONVERSATIONS_KEY = "cloud-agent-conversations-v2";
 // 平台只有一个 Agent：对话按账号保存，不再按画布分桶。每轮绑定哪个画布由发送时所在页面决定。
 export async function loadCloudAgentConversations(scope = getActiveUserScope()): Promise<CloudAgentConversationDocument> {
     await documentWrites.get(scope);
+    const document = await readConversationDocument(scope);
+    const activeId = readTabActiveId(scope, document.activeId);
+    return { ...document, activeId: document.conversations.some((conversation) => conversation.id === activeId) ? activeId : null };
+}
+
+async function readConversationDocument(scope: string): Promise<CloudAgentConversationDocument> {
     const value = await localForageStorageForScope(scope).getItem(storageKey());
     if (!value) return emptyDocument();
 
@@ -91,7 +98,30 @@ export async function loadCloudAgentConversations(scope = getActiveUserScope()):
 }
 
 const documentWrites = new Map<string, Promise<unknown>>();
-export async function saveCloudAgentConversations(activeId: string | null, conversations: CloudAgentConversation[], scope = getActiveUserScope()) {
+const tabActiveIds = new Map<string, string | null>();
+
+function readTabActiveId(scope: string, initialId: string | null) {
+    try {
+        const value = typeof window === "undefined" ? null : window.sessionStorage.getItem(`${storageKey()}:active:${scope}`);
+        if (value !== null) return value || null;
+    } catch {
+        // 禁用 sessionStorage 时仍只保留当前标签的选择，不回写账号共享快照。
+    }
+    if (tabActiveIds.has(scope)) return tabActiveIds.get(scope) ?? null;
+    writeTabActiveId(scope, initialId);
+    return initialId;
+}
+
+function writeTabActiveId(scope: string, activeId: string | null) {
+    tabActiveIds.set(scope, activeId);
+    try {
+        if (typeof window !== "undefined") window.sessionStorage.setItem(`${storageKey()}:active:${scope}`, activeId || "");
+    } catch {
+        // 内存选择仍有效；刷新后从本标签可恢复的对话重新选择。
+    }
+}
+
+export async function saveCloudAgentConversations(activeId: string | null, conversations: CloudAgentConversation[], scope = getActiveUserScope(), options: { deletedIds?: string[] } = {}) {
     // 流式标记只属于内存中的观察状态。若网络在最后一个 delta 后断开，
     // 也不能让下次恢复把思考卡片误判为仍在实时展开。
     // 发送中的插话气泡同理：结果未知，刷新后由事件回放补回已被接收的那条，原文仍在本机队列里。
@@ -99,8 +129,29 @@ export async function saveCloudAgentConversations(activeId: string | null, conve
         ...conversation,
         messages: conversation.messages.filter((message) => message.interjection !== "sending").map((message) => ({ ...message, streaming: false })),
     }));
-    const document: CloudAgentConversationDocument = { version: 1, activeId, conversations: persistedConversations };
-    const write = (documentWrites.get(scope) || Promise.resolve()).catch(() => undefined).then(() => localForageStorageForScope(scope).setItem(storageKey(), JSON.stringify(document)));
+    writeTabActiveId(scope, activeId);
+    const persist = async () => {
+        const previous = await readConversationDocument(scope);
+        // 缺席不等于删除：另一标签可能刚建对话。显式墓碑防止旧标签的自动保存复活已删对话。
+        const deletedIds = new Set([...(previous.deletedIds ?? []), ...(options.deletedIds ?? [])]);
+        const merged = new Map(previous.conversations.filter((conversation) => !deletedIds.has(conversation.id)).map((conversation) => [conversation.id, conversation]));
+        for (const conversation of persistedConversations) {
+            if (deletedIds.has(conversation.id)) continue;
+            const current = merged.get(conversation.id);
+            if (!current || conversation.updatedAt >= current.updatedAt) merged.set(conversation.id, conversation);
+        }
+        const document: CloudAgentConversationDocument = { version: 1, activeId: null, conversations: [...merged.values()], deletedIds: [...deletedIds] };
+        await localForageStorageForScope(scope).setItem(storageKey(), JSON.stringify(document));
+    };
+    const write = (documentWrites.get(scope) || Promise.resolve())
+        .catch(() => undefined)
+        .then(() => {
+            const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+            if (locks) return locks.request(`${storageKey()}:write:${scope}`, persist);
+            // 非浏览器测试可串行执行；真实浏览器不能把单标签队列冒充跨标签互斥。
+            if (typeof window !== "undefined") throw new Error("当前浏览器无法安全保存多标签 Agent 对话，请使用支持 Web Locks 的 HTTPS 浏览器");
+            return persist();
+        });
     documentWrites.set(scope, write);
     try {
         await write;
@@ -189,6 +240,7 @@ function isConversationDocument(value: unknown): value is CloudAgentConversation
     if (!value || typeof value !== "object") return false;
     const document = value as Partial<CloudAgentConversationDocument>;
     if (document.version !== 1 || !Array.isArray(document.conversations)) return false;
+    if (document.deletedIds !== undefined && (!Array.isArray(document.deletedIds) || !document.deletedIds.every((id) => typeof id === "string"))) return false;
     return document.conversations.every((conversation) => {
         if (!conversation || typeof conversation !== "object") return false;
         const candidate = conversation as Partial<CloudAgentConversation>;

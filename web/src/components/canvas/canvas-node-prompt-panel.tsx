@@ -565,7 +565,7 @@ export function CanvasNodePromptPanel({
 
     const renderComposerControls = (expanded: boolean) =>
         simpleMode ? (
-            <div className="canvas-node-composer-footer">
+            <div className="canvas-node-composer-footer" data-onboarding-part="settings">
                 <span className="min-w-0 truncate px-2 text-[var(--fs-tiny)]" style={{ color: theme.node.muted }}>
                     {activeReferenceCount ? `已连接 ${activeReferenceCount} 个素材` : "将使用默认模型与参数"}
                 </span>
@@ -573,7 +573,7 @@ export function CanvasNodePromptPanel({
                 {renderSubmitButton(expanded)}
             </div>
         ) : (
-            <div className="canvas-node-composer-footer">
+            <div className="canvas-node-composer-footer" data-onboarding-part="settings">
                 <div className="canvas-node-composer-model">
                     <ModelPicker
                         className="canvas-node-composer-model-trigger"
@@ -681,7 +681,7 @@ export function CanvasNodePromptPanel({
         const height = expanded ? expandedComposerHeight : composerHeight;
         return (
             <>
-                <div className={fill ? "canvas-node-composer-editor flex-1" : "canvas-node-composer-editor"} style={fill ? { minHeight: bounds.min } : { height, ...(expanded ? { flexShrink: 0 } : null) }}>
+                <div className={fill ? "canvas-node-composer-editor flex-1" : "canvas-node-composer-editor"} data-onboarding-part="prompt" style={fill ? { minHeight: bounds.min } : { height, ...(expanded ? { flexShrink: 0 } : null) }}>
                     <ConnectedReferenceShelf
                         targetNodeId={node.id}
                         references={resolvedMentionReferences}
@@ -752,7 +752,7 @@ export function CanvasNodePromptPanel({
             onClose={() => setPromptOptimizerOpen(false)}
             onApply={(nextPrompt) => updatePrompt(nextPrompt)}
         >
-            <div className="canvas-node-composer" style={composerTokens} onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}>
+            <div className="canvas-node-composer" data-composer-node-id={node.id} style={composerTokens} onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}>
                 {renderComposerHeader(false)}
 
                 {renderPromptEditor(false)}

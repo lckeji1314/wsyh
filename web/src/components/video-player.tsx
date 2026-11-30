@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ComponentProps } from "react";
-import { isVideoProvider, MediaPlayer, MediaProvider, type MediaPlayerInstance, type VideoMimeType } from "@vidstack/react";
+import type { ComponentProps, ReactNode } from "react";
+import { isVideoProvider, MediaPlayer, MediaProvider, Poster, type MediaPlayerInstance, type VideoMimeType } from "@vidstack/react";
 import { DefaultVideoLayout, defaultLayoutIcons, type DefaultLayoutTranslations } from "@vidstack/react/player/layouts/default";
 import { detectVideoAudioTrack, detectVideoAudioTrackFromUrl } from "@/lib/video-poster";
 import { useResourceMediaRefresh } from "@/hooks/use-resource-access-revision";
@@ -16,6 +16,9 @@ type VideoPlayerProps = {
     resourceIdentity?: string;
     mimeType?: string;
     title?: string;
+    poster?: string;
+    children?: ReactNode;
+    renderControls?: (state: { noAudio: boolean }) => ReactNode;
     className?: string;
     brandColor?: string;
     preload?: MediaPlayerProps["preload"];
@@ -82,6 +85,9 @@ export function VideoPlayer({
     resourceIdentity,
     mimeType,
     title = "视频",
+    poster,
+    children,
+    renderControls,
     className,
     brandColor = "#f5f5f5",
     preload = "metadata",
@@ -135,6 +141,7 @@ export function VideoPlayer({
     }, [resourceIdentity || src]);
 
     useEffect(() => {
+        if (renderControls) return;
         const player = mediaPlayerRef.current?.el;
         if (!player) return;
         // Vidstack exposes these controls as custom elements. Setting their
@@ -149,7 +156,7 @@ export function VideoPlayer({
         if (volumeSlider) {
             volumeSlider.setAttribute("aria-disabled", String(noAudio));
         }
-    }, [noAudio]);
+    }, [noAudio, renderControls]);
 
     const probeRemoteAudioTrack = () => {
         const generation = audioProbeGenerationRef.current;
@@ -198,9 +205,11 @@ export function VideoPlayer({
         <MediaPlayer
             className={`canvas-video-player ${compactControls ? "canvas-video-player-compact" : ""} ${className || ""}`}
             data-player-variant={compactControls ? "compact" : "dialog"}
+            data-custom-controls={Boolean(renderControls) || undefined}
             ref={mediaPlayerRef}
             src={mediaSource}
             title={title}
+            poster={poster}
             viewType="video"
             streamType="on-demand"
             playsInline
@@ -233,26 +242,31 @@ export function VideoPlayer({
             onClick={stopCanvasControlClick}
             onKeyDown={stopCanvasControlInteraction}
         >
-            <MediaProvider />
-            <DefaultVideoLayout
-                icons={layoutIcons}
-                translations={zhCNTranslations}
-                // Canvas controls use one stable DOM arrangement regardless
-                // of the node's aspect ratio. Without this override Vidstack
-                // swaps between its small and large layouts as the node is
-                // resized, moving the same icons to different groups.
-                smallLayoutWhen={compactControls ? true : undefined}
-                // The canvas selects and mounts a player from the node's
-                // pointer event. Vidstack's default pointerup gesture can
-                // otherwise toggle the freshly mounted player a second time,
-                // causing the intermittent play-then-pause-at-zero bug.
-                noGestures={dataCanvasNoZoom}
-                slots={{
-                    // 节点外部已经显示标题，播放器内不再重复渲染章节标题和设置菜单。
-                    chapterTitle: null,
-                    settingsMenu: null,
-                }}
-            />
+            <MediaProvider>{poster ? <Poster className="vds-poster" src={poster} alt="" /> : null}</MediaProvider>
+            {renderControls ? (
+                renderControls({ noAudio })
+            ) : (
+                <DefaultVideoLayout
+                    icons={layoutIcons}
+                    translations={zhCNTranslations}
+                    // Canvas controls use one stable DOM arrangement regardless
+                    // of the node's aspect ratio. Without this override Vidstack
+                    // swaps between its small and large layouts as the node is
+                    // resized, moving the same icons to different groups.
+                    smallLayoutWhen={compactControls ? true : undefined}
+                    // The canvas selects and mounts a player from the node's
+                    // pointer event. Vidstack's default pointerup gesture can
+                    // otherwise toggle the freshly mounted player a second time,
+                    // causing the intermittent play-then-pause-at-zero bug.
+                    noGestures={dataCanvasNoZoom}
+                    slots={{
+                        // 节点外部已经显示标题，播放器内不再重复渲染章节标题和设置菜单。
+                        chapterTitle: null,
+                        settingsMenu: null,
+                    }}
+                />
+            )}
+            {children}
         </MediaPlayer>
     );
 }

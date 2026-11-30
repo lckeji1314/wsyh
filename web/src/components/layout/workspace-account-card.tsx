@@ -1,18 +1,32 @@
-import { ChevronRight, Gift, HardDrive, RefreshCw, Settings, ShieldCheck } from "lucide-react";
-import { Link } from "react-router";
+import { ArrowUpRight, ChevronRight, Gift, HardDrive, MessageSquarePlus, RefreshCw, ShieldCheck, Users } from "lucide-react";
+import { Link, useLocation } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useAccountFileStorageUsage } from "@/hooks/use-account-file-storage-usage";
+import { useSpaceCreditOverview } from "@/hooks/use-space-credit-overview";
 import { accountStorageMeter } from "@/lib/account-storage-usage";
+import { settingsPath } from "@/lib/settings-navigation";
+import { teamCredits, teamIdFromPath } from "@/lib/team-query-keys";
 import { useUserStore } from "@/stores/use-user-store";
 import { UserAvatar } from "./user-avatar";
 import { UserGroupAvatarRing, UserGroupBadge } from "./user-group-badge";
 import "./workspace-account-card.css";
 
 /** 顶部账户菜单的账户操作与存储用量。 */
-export function WorkspaceAccountCard({ onNavigate }: { onNavigate: () => void }) {
+export function WorkspaceAccountCard({ onNavigate, onOpenFeedback }: { onNavigate: () => void; onOpenFeedback?: () => void }) {
     const user = useUserStore((state) => state.user);
     const referralAvailable = useUserStore((state) => state.referralAvailable);
+    const teamsEnabled = useUserStore((state) => state.features.teamsEnabled);
+    const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
     const { t } = useTranslation();
+    const { pathname } = useLocation();
+    const teamId = teamIdFromPath(pathname);
+    const overview = useSpaceCreditOverview();
+    const creditData = overview.isError ? undefined : overview.data;
+    const teamCredit = teamId ? creditData?.spaces.find((space) => space.teamId === teamId) : undefined;
+    const spaceCredit = teamId ? teamCredit : creditData?.personal;
+    const spaceName = teamId ? teamCredit?.name || t("shell.account.teamSpace") : t("shell.account.personalSpace");
+    const creditSummary =
+        overview.isPending && overview.isFetching ? t("shell.account.creditsLoading") : spaceCredit ? t("shell.account.availableBalance", { balance: teamCredits(spaceCredit.availableMicrocredits) }) : t("shell.account.creditsUnavailable");
     const query = useAccountFileStorageUsage(Boolean(user));
     const meter = accountStorageMeter(query.data);
     const status = meter.state === "read_only" ? t("account.layout.storage.readOnly") : meter.state === "grace" ? t("account.layout.storage.over") : meter.full ? t("account.layout.storage.full") : "";
@@ -52,7 +66,10 @@ export function WorkspaceAccountCard({ onNavigate }: { onNavigate: () => void })
                         {accountLabel}
                     </span>
                 </div>
-                <em>{user.role === "admin" ? t("shell.account.admin") : t("shell.account.creator")}</em>
+                <Link to={settingsPath("profile")} onClick={onNavigate} className="workspace-account-card-profile" title={t("shell.account.profileHome")}>
+                    <span>{t("shell.account.profileHome")}</span>
+                    <ArrowUpRight aria-hidden />
+                </Link>
             </header>
             <div className="workspace-account-card-storage" aria-busy={query.isFetching}>
                 <span className="workspace-account-card-storage-label">{t("account.wallet.storage")}</span>
@@ -67,10 +84,31 @@ export function WorkspaceAccountCard({ onNavigate }: { onNavigate: () => void })
                 )}
             </div>
             <nav className="workspace-account-card-actions" aria-label={t("shell.account.actions")}>
-                <Link to="/settings?section=profile" onClick={onNavigate}>
-                    <Settings aria-hidden />
-                    {t("shell.account.settings")}
-                </Link>
+                {onOpenFeedback ? (
+                    <button type="button" onClick={onOpenFeedback} aria-haspopup="dialog">
+                        <MessageSquarePlus aria-hidden />
+                        {t("shell.account.feedback")}
+                    </button>
+                ) : null}
+                {teamsEnabled ? (
+                    <Link to="/teams" onClick={onNavigate} className="workspace-account-card-team" aria-busy={creditsEnabled && overview.isFetching}>
+                        <Users aria-hidden />
+                        <span className="workspace-account-card-copy">
+                            <strong>{t("shell.account.teamCreation")}</strong>
+                            {creditsEnabled ? (
+                                <span className="workspace-account-card-team-details">
+                                    <span className="workspace-account-card-meta" title={spaceName}>
+                                        {spaceName}
+                                    </span>
+                                    <span className="workspace-account-card-credit" role={!spaceCredit ? "status" : undefined}>
+                                        {creditSummary}
+                                    </span>
+                                </span>
+                            ) : null}
+                        </span>
+                        <ChevronRight aria-hidden />
+                    </Link>
+                ) : null}
                 {referralAvailable ? (
                     <Link to="/referral" onClick={onNavigate}>
                         <Gift aria-hidden />

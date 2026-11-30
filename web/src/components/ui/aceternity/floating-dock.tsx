@@ -229,6 +229,7 @@ function DockCommandButton({ command, compact, showLabel, nativeTitle, motionEna
             <motion.button
                 type="button"
                 aria-label={command.label}
+                data-canvas-command={command.id}
                 aria-expanded={expanded}
                 {...menuProps}
                 aria-pressed={pressed}
@@ -255,6 +256,7 @@ function DockCommandButton({ command, compact, showLabel, nativeTitle, motionEna
                 <motion.button
                     type="button"
                     aria-label={command.label}
+                    data-canvas-command={command.id}
                     title={nativeTitle ? command.label : undefined}
                     data-icon-only
                     aria-expanded={expanded}

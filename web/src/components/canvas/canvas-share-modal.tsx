@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { App, Button, Input, Modal, Spin } from "antd";
-import { BookmarkPlus, Copy, Link2, RefreshCw, Share2, Unlink } from "lucide-react";
+import { Copy, Link2, RefreshCw, Share2, Unlink } from "lucide-react";
 
-import { SaveCreationTemplateModal } from "@/components/creation-templates/save-creation-template-modal";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { createCanvasShare, deleteCanvasShare, getCanvasShare, type CanvasShareStatus } from "@/services/api/canvas-share";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
@@ -15,7 +14,6 @@ export function CanvasShareModal({ projectId, open, onClose, beforeCreate }: { p
     const [expiresDays, setExpiresDays] = useState(0);
     const [loading, setLoading] = useState(false);
     const [submitting, setSubmitting] = useState(false);
-    const [templateSaveOpen, setTemplateSaveOpen] = useState(false);
     const shareUrl = useMemo(() => (share.token ? `${window.location.origin}/share/canvas/${share.token}` : ""), [share.token]);
 
     const load = useCallback(async () => {
@@ -79,10 +77,7 @@ export function CanvasShareModal({ projectId, open, onClose, beforeCreate }: { p
                 </span>
             }
             open={open}
-            onCancel={() => {
-                setTemplateSaveOpen(false);
-                onClose();
-            }}
+            onCancel={onClose}
             footer={null}
             centered
             width={520}
@@ -127,14 +122,8 @@ export function CanvasShareModal({ projectId, open, onClose, beforeCreate }: { p
                             </Button>
                         </div>
                     )}
-                    <div className="mt-4 flex justify-end border-t pt-4" style={{ borderColor: theme.node.stroke }}>
-                        <Button icon={<BookmarkPlus className="size-3.5" />} onClick={() => setTemplateSaveOpen(true)}>
-                            保存为模板
-                        </Button>
-                    </div>
                 </div>
             </Spin>
-            <SaveCreationTemplateModal open={templateSaveOpen} onClose={() => setTemplateSaveOpen(false)} defaultTitle="我的画布模板" area="canvas" launchTarget="canvas" canvasProjectId={projectId} config={{}} beforeSave={beforeCreate} />
         </Modal>
     );
 }

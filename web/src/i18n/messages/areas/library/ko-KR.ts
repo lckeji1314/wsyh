@@ -661,7 +661,6 @@ export const koKR: DeepStringRecord<typeof zhCN> = {
             social: "소셜 콘텐츠",
             others: "기타",
         },
-        glyphFallback: "스",
         unknownTime: "알 수 없는 시간",
         curation: {
             unavailable: "분류를 사용할 수 없습니다. 다시 시도하세요",

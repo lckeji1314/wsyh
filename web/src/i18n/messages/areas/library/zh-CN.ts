@@ -660,7 +660,6 @@ export const zhCN = {
             social: "社媒内容",
             others: "其他",
         },
-        glyphFallback: "技",
         unknownTime: "未知时间",
         curation: {
             unavailable: "分类暂不可用，请重试",

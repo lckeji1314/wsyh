@@ -182,27 +182,33 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 ## 用户自建灵感
 
-自建灵感保存在服务器，使用标准业务信封。列表和详情支持匿名读取公开条目；登录用户还可读取自己的私有条目。管理员与普通用户遵循相同的作者权限，只有作者可以编辑或删除。没有会话 Cookie 且预期账号为空或 `guest` 才按游客处理；无效 Cookie 或账号不匹配仍返回认证错误。所有接口返回 `Cache-Control: no-store`。
+自建灵感保存在服务器。创建者由登录身份写入，客户端不能指定；新建和每次修改均进入 `pending`，管理员审核通过后才公开。公共列表包含 `approved` 和登录作者本人的待审、拒绝条目，详情同样检查权限。只有作者可以编辑或删除；管理员通过独立审核入口读取全部投稿。无效 Cookie 或账号错配仍返回认证错误，不降级为游客。接口及托管媒体均禁缓存。
 
 | 接口 | 入参与结果 |
 | --- | --- |
-| `GET /api/inspirations` | 返回 `data={entries}`；游客只返回公开条目，登录用户包含本人全部条目和其他用户公开条目，按 `createdAt` 倒序、`id` 升序排列 |
-| `GET /api/inspirations/:id` | 返回一条可见灵感；游客访问私有条目、条目不存在或属于他人的私有条目时返回 404 |
-| `POST /api/inspirations` | 创建灵感，`visibility` 缺省为 `private`；作者取当前登录用户，返回保存后的完整条目 |
-| `PUT /api/inspirations/:id` | 作者全量替换可编辑字段，返回完整条目；省略可选内容字段表示清空，省略 `visibility` 表示私有 |
-| `DELETE /api/inspirations/:id` | 作者删除自己的条目，返回 `data={ok:true}`；不删除封面地址对应的图片 |
+| `GET /api/inspirations` | `data={entries}`，按创建时间倒序、ID 升序；详情读取不改变列表位置 |
+| `GET /api/inspirations/:id` | 返回可读条目；他人的未通过投稿返回 404 |
+| `POST /api/inspirations` | 创建待审灵感，返回完整条目；可带 `clientId`，相同作者重试返回原记录 |
+| `PUT /api/inspirations/:id` | 作者提交当前 `revision` 全量替换可编辑字段，修订号递增并重新待审；旧修订返回 409 |
+| `DELETE /api/inspirations/:id` | 作者删除自己的条目，返回 `{ok:true}`；不删除原媒体或画布 |
+| `GET /api/admin/inspirations` | 管理员按 `status/q/page/pageSize` 筛选，返回 `{entries,total,page,pageSize}` |
+| `GET /api/admin/inspirations/:id` | 管理员审核详情，返回 `{entry}`，含作品、素材、作者及修订号 |
+| `POST /api/admin/inspirations/:id/review` | `{revision,approved,note}`；仅审核当前待审修订，条件更新与审计同事务，返回 `{entry}` |
+| `POST /api/admin/inspirations/:id/prepare-canvas` | `{revision}`；为旧关联画布显式准备固定快照，递增修订并保持待审，返回 `{entry}` |
+| `GET /api/inspirations/:id/canvas?revision=N` | 返回固定版本 `{project}`；作者、管理员可预览待审，公众只可看通过版本 |
+| `POST /api/inspirations/:id/canvas/copy` | 登录后提交 `{revision}`，将清洗快照及媒体复制为本人画布，返回 `{project}`；遵守素材上传、存储及结构额度 |
+| `GET /api/inspirations/:id/revisions/:revision/resources/:resourceId` | 检查当前修订、审核状态和资源白名单后代理媒体，支持 Range；不返回脱离审核的长期签名地址 |
+| `GET /api/inspirations/:id/author-avatar?revision=N&v=版本` | 在灵感可读且头像版本有效时返回作者自上传头像，不公开用户邮箱 |
 
-创建和更新接收 `title`、`description`、`image`、`mode`、`prompt`、`promptZh`、`category`、`tags`、`ratio`、`visibility`。`title`、`image`、`mode`、`prompt` 必填，`mode` 只接受 `image/video/text`，`visibility` 只接受 `private/public`。请求体上限 1 MiB；标题最多 200 字、描述 500 字、封面地址 2000 字、两种正文各 100000 字、分类 80 字、画幅 32 字；标签最多 30 项，每项最多 80 字，去除空项与重复项。无效参数返回 400；尝试编辑或删除他人公开条目返回 403，私有条目仍返回 404。
+新写入的 `mode` 只接受 `image/video/canvas`，标题最多 200 字、分类 80 字。图片提交作品地址或资源 ID，作品直接作为封面；视频另需封面，可用上传、素材库、公开链接或前端截帧。画布提交 `canvasId`，由后端检查归属并冻结，作品、封面、参考素材及提示词均不采纳。普通作品可填写最多 100000 字的提示词和最多 30 个 `{kind,url,resourceId?}` 有序参考素材。一句话描述已移除，旧文本仍可读取，编辑时必须改选图片、视频或画布。
 
-响应包含 `id`（`user:` 前缀）、`ownerId`、上述内容及可见性字段、`createdAt` 和 `updatedAt`。创建另可携带最多 200 字的 `clientId`，用于手动导入 JSON 文件时去重：同一作者重复提交同一个 `clientId` 返回已有条目，保留已有正文及公开／私有状态，不覆盖它；不同作者的导入互不影响。`clientId` 不进入响应，更新不改变原导入标识。
+返回条目包含 `ownerId`、安全的 `author={id,name,avatarUrl?}`、`status/revision/reviewNote/reviewedBy/reviewedAt` 和内容字段。画布另带 `canvas={id,title,revision}` 与 `canvasPrepared`。审核状态为 `pending/approved/rejected`；修改已公开条目后立即撤出公共列表，不保留旧版并行展示。审核仅批准管理员实际读取的修订，冲突须刷新后重新检查。
 
-封面继续使用图片地址，不上传或托管图片。允许无用户名密码、无片段标识的 HTTP(S) 地址，或规范化的本站 `/inspirations/` 静态路径；拒绝 `/api/` 资源路径、`data:`、`blob:`、凭据及常见临时签名参数，也拒绝 `localhost`、`.localhost` / `.local` 域名及私网、回环、链路本地、未指定的 IP 地址。接口不探测域名解析结果或图片可达性，调用方应填写可直接展示的公开图片地址。私有灵感不会改变外部封面本身的访问权限，也不授予其他用户读取作者私人素材的权限。
+画布快照在灵感本身持久保存，使用画布公开清洗算法去掉聊天、任务与敏感字段，资源 ID 单独记录白名单；原画布后续编辑不改变已提交内容。展示封面取快照中的首张可展示图片，无图则使用占位。复制会将托管资源保存到使用者自己的存储，原灵感修改或撤下不会影响已经复制的资源。旧关联画布需要管理员先准备快照再批准，GET 不会自动创建公开分享或修改数据。
 
-前端支持手动导入、导出 JSON 文件；导入直接写入服务器，新建条目默认私有，服务器保存成功后才计为导入成功。收藏、隐藏和外部目录的个人改写仍按浏览器账号隔离保存。后台 `hallEnabled` 只控制外部目录加载，不影响本人灵感与用户主动公开的条目。
+媒体支持作者已有资源或公开 HTTP(S) 固定地址。资源必须属于作者并且类型与状态有效；外链继续拒绝私网、本地地址、凭据和临时签名。外部站点仍可替换其链接内容，本系统固定的是托管资源和画布快照。作品、封面、参考和画布快照资源均纳入删除引用保护；删除灵感只解除引用。
 
-创建和更新还支持 `references` 有序数组，每项为 `{kind: "image" | "video" | "audio", url: string}`，最多 30 项；链接最多 2000 字，重复链接或无效类型返回 400。省略或传空数组会清空参考素材。链接沿用封面的公开地址校验，并额外允许作者已有资源的规范路径 `/api/resources/:id/file`：资源必须属于作者、状态为 `ready` 且类型相符；私人资源仅可用于私有灵感，公开灵感须使用公开链接，不新增私人资源共享授权。前端会把同站资源文件的临时签名链接转换为固定资源路径，外站临时授权链接不能长期保存。
-
-详情按顺序展示图片、视频和音频预览；使用灵感时一起带入参考素材，当前模型接收不了全部类型或数量时明确提示，不静默截断。灵感引用纳入普通删除及后台资源清理的引用检查；已有「彻底删除」语义不变。移除参考或删除灵感仅解除引用，不删除原素材。手动导入导出及个人改写保留参考列表，外部灵感源的同步规则不变。
+点赞沿用按账号隔离的浏览器收藏，不代表服务端累计数量。分享只开放已通过投稿；外部目录保留原来源署名，不开放个人改写入口。后台 `hallEnabled` 只控制外部目录，不影响用户投稿审核。
 
 ## 灵感上新
 
@@ -285,29 +291,6 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 | 仅音频 | `audio_to_video` |
 
 图片的 `role=first_frame/last_frame` 表示帧约束；`reference` 或未指定角色表示普通参考，不能静默改成首帧。模式、素材数量和参数共同参与模型能力校验及价格档选择；不支持的组合在创建任务和计费前拒绝。执行输入的 `metadata.videoEditOperation` 与任务操作保持一致，并保留帧素材标识。浏览器自定义渠道的工作台任务使用同一模式规则，其他入口沿用各自的意图解析。
-
-## 创作模板
-
-`creation_templates` 保存首页和模板中心展示的官方创作模板，也保存用户从创作页、画布或电商 Agent 生成的个人模板。公开列表只返回已发布、公开且启用的记录；官方模板由管理端创建，个人模板由作者保存，公开投稿需管理员审核。
-
-| 接口 | 说明 |
-| --- | --- |
-| `GET /api/creation-templates` | 匿名可读。支持 `homepage=true`、`area`（image、video、text、canvas、ecommerce）、`q` 和 `limit`（最大 48），返回 `data={templates}`；模板含 `description`，封面资源由服务端转换为短期 display 地址，静态封面直接返回站内路径 |
-| `GET /api/creation-templates/:id` | 公开模板匿名可读；私有、待审核、被拒绝或已下线的模板仅作者和管理员可读，其余返回 404 |
-| `GET /api/my/creation-templates` | 登录后读取自己的全部模板，包含私有、审核中和未通过记录 |
-| `POST /api/my/creation-templates` | 保存个人模板；`visibility=public` 时进入待审核，`private` 立即可用；支持 `create`、`workbench`、`canvas` 和 `ecommerce` 四种打开方式 |
-| `PATCH /api/my/creation-templates/:id` | 作者更新自己的模板；公开模板再次保存后重新进入待审核 |
-| `DELETE /api/my/creation-templates/:id` | 作者删除自己的模板 |
-| `GET /api/admin/creation-templates` | 管理员读取全部模板 |
-| `POST /api/admin/creation-templates` | 创建官方公开模板；标题、封面、领域和打开方式必填 |
-| `PATCH /api/admin/creation-templates/:id` | 更新官方模板；类型和打开方式必须匹配；个人模板不能在此编辑 |
-| `POST /api/admin/creation-templates/:id/publish` | 发布官方模板 |
-| `POST /api/admin/creation-templates/:id/unpublish` | 下线官方模板 |
-| `POST /api/admin/creation-templates/:id/approve` | 通过用户公开模板审核 |
-| `POST /api/admin/creation-templates/:id/reject` | 拒绝或下架用户公开模板，可附带审核备注 |
-| `DELETE /api/admin/creation-templates/:id` | 删除模板 |
-
-打开方式为 `workbench` 时，模板保存 `workbenchToolId`，服务端校验工具存在、类型一致且已开放；官方和个人模板都可使用该打开方式，`config` 记录提示词、模型、预设、画幅、时长和图片/视频参数，打开工作台时通过 `?tool=…&template=…` 恢复这些默认值，不直接发起生成。为 `canvas` 时保存公开分享 Token，官方模板可填写现成 Token，个人模板提交 `canvasProjectId`，服务端校验项目归属并创建长期公开分享，使用时通过 `POST /api/public/canvas-shares/:token/copy` 复制清洗后的快照并进入新画布，不改动当前画布；为 `create` 或 `ecommerce` 时只保存页面预填默认值（提示词、模式、画幅、时长、平台、品类、张数或指令）。模板标题和描述分别限制 80 和 200 字，描述用于卡片展示。模板不携带作者私有资源，也不放宽工作台、画布或电商原有权限。个人模板最多保存 50 个，不进入首页；公开投稿只有审核通过后才会出现在公开列表和模板中心。个人画布模板引用公开分享，之后修改画布内容不会自动触发重新审核；停止分享后模板不可用。
 
 ## 工作台批量生成的批次标识
 
@@ -734,6 +717,8 @@ Agent 的 `generate_media`、`generate_media_batch` 和媒体审批设置使用�
 
 创作历史消息的 `settings.videoPromptOptimization` 沿用 `"true"` / `"false"`，随历史同步并在恢复消息参数时保留。历史参数仍按白名单保存，不接收 API Key 或渠道配置。
 
+创作历史使用文本、图片和视频消息合同，不保存 Agent 运行关联。文本素材附件可用 `assetId` 和 `type: "text/plain"` 引用本人已保存的文本素材；服务端校验素材归属及类型，不要求将正文再上传成文件资源。
+
 价格档增加 `promptOptimizationPriceMicrocredits`，按所在价格档的币种填写每次费用，默认 0；逻辑模型统一定价使用同名字段。公开目录中的该价格已按用户分组换算为微积分。任务开启优化时，报价和预占在基本视频费用之外叠加一次优化费；成功结算按同一快照收取，失败沿用原有退款策略。按秒或 Token 重新结算时只重算基础费用，优化费不乘时长或 Token 数，不根据 `optimized_prompt` 返回内容决定是否收费。
 
 计费订单保存 `promptOptimizationEnabled` 与 `promptOptimizationFeeMicrocredits`（换算及倍率后的实际微积分），重复结算与恢复沿用该快照。基础价格为 0 时仍可单独收取已配置的优化费。管理员批量调整基础价格时保留独立优化费，不按基础成本加价率改写它。
@@ -852,6 +837,7 @@ Agent 的 `generate_media`、`generate_media_batch` 和媒体审批设置使用�
 
 | 接口 | 行为 |
 | --- | --- |
+| `GET /canvas-projects?page=1&pageSize=3&sort=updated&excludePurpose=tutorial` | 分页返回 `{ projects, total, page, pageSize, hasMore }`。`excludePurpose` 仅支持 `tutorial`，在计数和分页前排除教程画布；普通画布保留。摘要含可选 `purpose`。不传 `page` 时返回未分页列表，分页筛选不生效。 |
 | `GET /canvas-projects/:id` | 返回当前完整画布及权威 `revision`；响应包含基于数据库版本的弱 `ETag` 和 `Cache-Control: private, no-cache`。请求可用 `If-None-Match` 做条件读取，版本未变化时返回 `304`。 |
 | `PATCH /canvas-projects/:id/operations` | 接收 `{ mutationId, baseRevision?, operations[] }`，返回当前项目摘要和 `mutationId`。支持 `create_canvas`、`create_node`、`patch_node`、`remove_node`、`create_connection`、`update_connection`、`remove_connection`、`set_field`。 |
 | `DELETE /canvas-projects/:id` | 显式删除画布。删除后迟到的更新不会重新创建画布；只有新的 `create_canvas` 操作可以显式创建同 ID 画布。 |
@@ -859,6 +845,8 @@ Agent 的 `generate_media`、`generate_media_batch` 和媒体审批设置使用�
 `create_node`、`create_connection` 和 `create_canvas` 是唯一的创建语义；更新、删除和连接操作都要求目标存在并通过对象基线校验。当前值已等于本次目标值的补丁、字段、连线更新和同内容的重复新增按已应用处理；整对象基线忽略节点 `updatedAt`，规则见 [画布 operations 同步协议](./canvas-operations-sync)。节点删除会同步移除关联连接，迟到媒体回写或编辑更新返回结构化冲突，不会复活已删除节点。请求摘要与确定性结果写入 `canvas_mutation_receipts`，画布内容、版本递增和 receipt 在同一数据库事务完成；同一 `mutationId` 和相同摘要返回原结果，摘要不同返回 `canvas_mutation_id_reused`。
 
 前端先把未确认请求和请求基线写入账号隔离的本地 journal，再发 HTTP 请求。journal 保存已确认基线、原始请求、请求生成时的本地投影和创建时间；刷新后只重放原请求，随后把请求之后的新编辑按新的基线生成下一批 operations。服务端返回完整画布时，客户端只合并仍未确认的本地 mutations，视口仍属于本地视图状态，不进入远端 operations。
+
+教程画布在 `create_canvas.patch` 中保存 `purpose: "tutorial"`；普通画布省略 `purpose`。该字段属于画布 JSON 元数据，也可通过带 `beforeValue` 的 `set_field` 更新，传 `value: null` 清除。其他用途值被拒绝；教程继续使用相同的归属、配额和 operations 校验，不增加数据库列或迁移。
 
 打开画布时，旧浏览器缓存与云端更新按会话原基线合并，再同时更新编辑器与缓存。不能先把最新云端版本设为基线、再直接提交旧缓存，否则其他设备或 Agent 新增而缓存中没有的节点会被误判为删除。已落盘的明确删除请求仍按原 journal 重放。operations 明确返回字段冲突后，客户端读取最新基线，保留当前本地编辑的字段，合入云端无关变化，再以新 mutationId 提交；响应未知时仍重放原 ID/body。已删除对象不复活，旧任务观察值不能覆盖云端的新任务绑定及较新结果。对于没有可验证内容哈希、又与云端不同的旧缓存，合并前在当前账号的 localforage 中保存最多三份恢复副本（`yingce:canvas-unverified-recovery:<canvasId>`）；副本落盘失败时不替换本地内容、不发送推导删除。
 

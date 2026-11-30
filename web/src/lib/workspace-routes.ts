@@ -12,6 +12,9 @@ export function workspacePagePath(pathname: string) {
 
 export function workspaceApiPath(path: string, teamId = workspaceTeamId, method = "get") {
     if (!teamId || /^\/(?:teams|team-invitations|auth|site-traffic|diagnostics)(?:\/|$)/.test(path)) return path;
+    // Feedback belongs to the signed-in account even when opened inside a team workspace.
+    if (method.toLowerCase() === "get" && path === "/feedbacks/my") return path;
+    if (method.toLowerCase() === "post" && (path === "/feedbacks" || path === "/feedbacks/attachments")) return path;
     if (method.toLowerCase() === "get" && /^\/(?:features|(?:public\/)?appearance|model-catalog|channels\/system|announcements|settings\/prompt-templates|plugins(?:\/catalog|\/status)?|workbench\/tools)(?:\?|$)/.test(path)) return path;
     if (method.toLowerCase() === "post" && /^\/(?:model-catalog|models\/[^/]+)\/quote$/.test(path)) return path;
     if (/^\/(?:canvas-projects|creation-conversations|user-data|assets|asset-folders|resources|tasks)(?:\/|\?|$)/.test(path)) return workspacePath(`/workspace${path}`, teamId);

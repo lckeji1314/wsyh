@@ -14,17 +14,15 @@ function sameReferences(left: InspirationReference[] | undefined, right: Inspira
 
 /** 幂等创建返回旧条目时，判断这次提交是否已经完整保存。 */
 function sameDraft(entry: UserInspiration, input: UserInspirationInput) {
+    if (entry.title !== input.title.trim() || entry.mode !== input.mode || (entry.category ?? "") !== (input.category ?? "").trim()) return false;
+    // Canvas snapshots and image covers are derived by the server. Comparing
+    // those fields with an omitted input would submit a second revision.
+    if (input.mode === "canvas") return entry.canvasId === input.canvasId;
     return (
-        entry.title === input.title.trim() &&
-        entry.description === input.description.trim() &&
-        entry.mode === input.mode &&
-        entry.prompt === input.prompt.trim() &&
-        (entry.category ?? "") === (input.category ?? "").trim() &&
-        (entry.coverResourceId ?? "") === (input.coverResourceId ?? "") &&
-        (input.coverResourceId ? true : !input.image.trim() || entry.image === input.image.trim()) &&
+        entry.prompt === (input.prompt || "").trim() &&
+        (input.mode === "image" || ((entry.coverResourceId ?? "") === (input.coverResourceId ?? "") && (input.coverResourceId ? true : !(input.image || "").trim() || entry.image === input.image?.trim()))) &&
         (entry.workResourceId ?? "") === (input.workResourceId ?? "") &&
-        (input.workResourceId ? true : entry.workUrl === input.workUrl.trim()) &&
-        (entry.canvasId ?? "") === (input.canvasId ?? "") &&
+        (input.workResourceId ? true : entry.workUrl === (input.workUrl || "").trim()) &&
         sameReferences(entry.references, input.references)
     );
 }
@@ -62,9 +60,14 @@ export function useUserInspirations(userId: string | undefined, enabled: boolean
         return userId;
     }
 
-    function remember(entry: UserInspiration) {
+    function remember(entry: UserInspiration, allowInsert = false) {
         if (!isCurrent()) return;
-        queryClient.setQueryData<UserInspiration[]>(queryKey, (current = []) => [entry, ...current.filter((item) => item.id !== entry.id)]);
+        queryClient.setQueryData<UserInspiration[]>(queryKey, (current = []) => {
+            const index = current.findIndex((item) => item.id === entry.id);
+            if (index < 0) return allowInsert ? [entry, ...current] : current;
+            if (current[index].revision > entry.revision) return current;
+            return current.map((item, position) => (position === index ? entry : item));
+        });
     }
 
     async function mutate<T>(operation: () => Promise<T>): Promise<T> {
@@ -91,10 +94,10 @@ export function useUserInspirations(userId: string | undefined, enabled: boolean
             assertCurrent();
             // 首次响应丢失后，用户可能改过草稿再重试；幂等创建返回旧条目时仍须保存这次明确提交的内容。
             if (!item?.ownerId && !sameDraft(entry, input)) {
-                entry = await updateUserInspiration(entry.id, input);
+                entry = await updateUserInspiration(entry.id, { ...input, revision: entry.revision });
                 assertCurrent();
             }
-            remember(entry);
+            remember(entry, !item?.ownerId);
             return entry;
         });
     }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"time"
 	"yingce/backend/internal/assets"
@@ -289,6 +290,78 @@ func canvasShareTokenHash(token string) string {
 }
 
 func publicCanvasProject(project *model.CanvasProject, token string) (map[string]any, map[string]bool, error) {
+	return publicCanvasProjectWithResources(project, func(id string) string { return sharedCanvasResourceURL(token, id) })
+}
+
+// CaptureInspirationCanvas freezes the same public-safe fields as a canvas share,
+// retaining resource identities rather than mutable share tokens or signed URLs.
+func CaptureInspirationCanvas(project *model.CanvasProject) (string, []string, error) {
+	value, references, err := publicCanvasProjectWithResources(project, func(id string) string { return "resource:" + id })
+	if err != nil {
+		return "", nil, err
+	}
+	data, err := json.Marshal(value)
+	ids := make([]string, 0, len(references))
+	for id := range references {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return string(data), ids, err
+}
+
+func RenderInspirationCanvas(snapshot string, resourceURL func(string) string) (map[string]any, error) {
+	var project map[string]any
+	if err := json.Unmarshal([]byte(snapshot), &project); err != nil || project == nil {
+		return nil, kernel.BadAuthRequest("灵感画布快照无效")
+	}
+	var replace func(any) any
+	replace = func(value any) any {
+		switch item := value.(type) {
+		case string:
+			if strings.HasPrefix(item, "resource:") {
+				if id := assets.ResourceID(item); id != "" {
+					return resourceURL(id)
+				}
+			}
+		case map[string]any:
+			for key, child := range item {
+				item[key] = replace(child)
+			}
+		case []any:
+			for index, child := range item {
+				item[index] = replace(child)
+			}
+		}
+		return value
+	}
+	replace(project)
+	return project, nil
+}
+
+func (s *Service) CopyInspirationCanvas(userID string, project map[string]any) (*model.CanvasProject, error) {
+	if strings.TrimSpace(userID) == "" {
+		return nil, kernel.Unauthorized("请先登录")
+	}
+	id, now := "canvas:"+kernel.NewID(), time.Now().UTC()
+	title := clipCanvasCopyTitle(kernel.DefaultString(kernel.StringValue(project["title"]), "未命名画布"))
+	project["id"], project["title"], project["createdAt"], project["updatedAt"] = id, title, now, now
+	data, err := json.Marshal(project)
+	if err != nil {
+		return nil, err
+	}
+	copy := &model.CanvasProject{ID: id, UserID: userID, Title: title, PayloadJSON: string(data), Revision: 1}
+	if err := s.host.WithStorageLock(func() error {
+		if err := s.host.StructuredQuota(userID, "canvas", true, int64(len(data))); err != nil {
+			return err
+		}
+		return s.repo.Save(copy)
+	}); err != nil {
+		return nil, err
+	}
+	return copy, nil
+}
+
+func publicCanvasProjectWithResources(project *model.CanvasProject, resourceURL func(string) string) (map[string]any, map[string]bool, error) {
 	var source map[string]any
 	if project == nil || json.Unmarshal([]byte(project.PayloadJSON), &source) != nil {
 		return nil, nil, errors.New("分享画布数据格式无效")
@@ -310,7 +383,7 @@ func publicCanvasProject(project *model.CanvasProject, token string) (map[string
 	rawNodes, _ := source["nodes"].([]any)
 	nodes := make([]any, 0, len(rawNodes))
 	for _, rawNode := range rawNodes {
-		if node, ok := publicCanvasNode(rawNode, token, allowedResources); ok {
+		if node, ok := publicCanvasNode(rawNode, resourceURL, allowedResources); ok {
 			nodes = append(nodes, node)
 		}
 	}
@@ -334,7 +407,7 @@ func publicCanvasConnections(value any) []any {
 	return result
 }
 
-func publicCanvasNode(value any, token string, allowedResources map[string]bool) (map[string]any, bool) {
+func publicCanvasNode(value any, resourceURL func(string) string, allowedResources map[string]bool) (map[string]any, bool) {
 	node, _ := value.(map[string]any)
 	if node == nil || kernel.StringValue(node["id"]) == "" || kernel.StringValue(node["type"]) == "" {
 		return nil, false
@@ -369,19 +442,19 @@ func publicCanvasNode(value any, token string, allowedResources map[string]bool)
 		}
 		if id := assets.ResourceID(kernel.StringValue(metadata["characterCoverUrl"])); id != "" {
 			allowedResources[id] = true
-			publicMetadata["characterCoverUrl"] = sharedCanvasResourceURL(token, id)
+			publicMetadata["characterCoverUrl"] = resourceURL(id)
 		}
 		if id := assets.ValidID(kernel.StringValue(metadata["characterVoiceSampleResourceId"])); id != "" {
 			allowedResources[id] = true
-			publicMetadata["characterVoiceSampleUrl"] = sharedCanvasResourceURL(token, id)
+			publicMetadata["characterVoiceSampleUrl"] = resourceURL(id)
 		}
 	}
 	if resourceID := assets.ResourceID(kernel.StringValue(metadata["storageKey"])); resourceID != "" {
 		allowedResources[resourceID] = true
-		publicMetadata["content"] = sharedCanvasResourceURL(token, resourceID)
+		publicMetadata["content"] = resourceURL(resourceID)
 	} else if resourceID := assets.ResourceID(kernel.StringValue(metadata["content"])); resourceID != "" {
 		allowedResources[resourceID] = true
-		publicMetadata["content"] = sharedCanvasResourceURL(token, resourceID)
+		publicMetadata["content"] = resourceURL(resourceID)
 	} else if nodeType := kernel.StringValue(node["type"]); nodeType == "image" || nodeType == "video" || nodeType == "audio" {
 		delete(publicMetadata, "content")
 	}

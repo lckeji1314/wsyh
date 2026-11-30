@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { App, Button } from "antd";
 import { Clapperboard, CopyPlus, Eye, FileText, Image as ImageIcon, LockKeyhole, LogIn, Send, Share2, Video } from "lucide-react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { nanoid } from "nanoid";
 
 import { AuthLoginLink } from "@/components/auth/auth-login-link";
@@ -23,6 +23,7 @@ import { FOLDER_COLLAPSED_HEIGHT, FOLDER_COLLAPSED_WIDTH, isCanvasFolderNode, is
 import { ensureMediaNodeMinimumSize } from "@/lib/canvas/canvas-node-size";
 import { getContextResourceNodes } from "@/lib/canvas/canvas-resource-references";
 import { getPublicCanvasShare, copyPublicCanvasShare } from "@/services/api/canvas-share";
+import { copyInspirationCanvas, getInspirationCanvas } from "@/services/api/inspirations";
 import { useCanvasThemeStore, useCanvasThemeScope } from "@/stores/canvas/use-canvas-theme-store";
 import { CanvasNodeType, type CanvasNodeData, type Position, type ViewportTransform } from "@/types/canvas";
 import { nodeGenerationPrompt } from "@/lib/canvas/generation-contract";
@@ -37,10 +38,17 @@ export default function SharedCanvasPage() {
     useCanvasThemeScope();
     const accessRevision = useResourceAccessRevision();
     const previousAccessRevision = useRef(accessRevision);
-    const { token = "" } = useParams();
+    const { token = "", inspirationId } = useParams();
+    const [searchParams] = useSearchParams();
+    const inspirationRevision = Number(searchParams.get("revision"));
     const navigate = useNavigate();
     const { message } = App.useApp();
     const user = useUserStore((state) => state.user);
+    const readCanvas = useCallback(() => {
+        if (!inspirationId) return getPublicCanvasShare(token);
+        if (!Number.isSafeInteger(inspirationRevision) || inspirationRevision < 1) return Promise.reject(new Error("画布版本无效，请重新打开灵感"));
+        return getInspirationCanvas(inspirationId, inspirationRevision);
+    }, [inspirationId, inspirationRevision, token, user?.id, user?.role]);
     const [copying, setCopying] = useState(false);
     const colorTheme = useCanvasThemeStore((state) => state.theme);
     const theme = canvasThemes[colorTheme];
@@ -69,7 +77,7 @@ export default function SharedCanvasPage() {
         if (!user || copying) return;
         setCopying(true);
         try {
-            const copied = await copyPublicCanvasShare(token);
+            const copied = inspirationId ? await copyInspirationCanvas(inspirationId, inspirationRevision) : await copyPublicCanvasShare(token);
             message.success("已复制到我的画布");
             navigate(`/canvas/${encodeURIComponent(copied.id)}`);
         } catch (error) {
@@ -118,7 +126,8 @@ export default function SharedCanvasPage() {
             if (appliedShareTheme && state.theme !== previous.theme && state.theme !== appliedShareTheme) themeChangedAfterApply = true;
         });
         setLoading(true);
-        getPublicCanvasShare(token)
+        setLoadError("");
+        readCanvas()
             .then(({ project }) => {
                 if (!active) return;
                 setTitle(project.title || "共享画布");
@@ -146,13 +155,13 @@ export default function SharedCanvasPage() {
                 useCanvasThemeStore.getState().setTheme(themeBeforeShare);
             }
         };
-    }, [token]);
+    }, [readCanvas]);
 
     useEffect(() => {
         if (previousAccessRevision.current === accessRevision) return;
         previousAccessRevision.current = accessRevision;
         let active = true;
-        void getPublicCanvasShare(token)
+        void readCanvas()
             .then(({ project }) => {
                 if (!active) return;
                 const freshNodes = new Map(project.nodes.map((node) => [node.id, node]));
@@ -170,7 +179,7 @@ export default function SharedCanvasPage() {
         return () => {
             active = false;
         };
-    }, [accessRevision, token]);
+    }, [accessRevision, readCanvas]);
 
     useEffect(() => {
         const onMove = (event: MouseEvent) => {

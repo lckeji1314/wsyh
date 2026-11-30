@@ -14,7 +14,12 @@ function pick(value: Record<string, unknown>, keys: string[]) {
 export function historyMessagePayload(message: CreationMessage): Record<string, unknown> {
     const payload = pick(message as unknown as Record<string, unknown>, messageFields);
     for (const field of ["attachments", "references"] as const) {
-        if (message[field]) payload[field] = message[field]!.map((item) => pick(item as unknown as Record<string, unknown>, referenceFields));
+        if (message[field])
+            payload[field] = message[field]!.map((item) => {
+                const reference = pick(item as unknown as Record<string, unknown>, referenceFields);
+                if (reference.assetId && !reference.storageKey) delete reference.storageKey;
+                return reference;
+            });
     }
     if (message.settings) payload.settings = pick(message.settings, ["ratio", "seconds", "quality", "videoQuality", "videoPromptOptimization", "count"]);
     return payload;

@@ -1,207 +1,313 @@
-import { Button, Image } from "antd";
-import { ArrowUpRight, Copy, ExternalLink, Heart, LayoutDashboard, Pencil, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { App, Button, Dropdown, Image } from "antd";
+import { ArrowLeft, ArrowUpRight, Copy, ExternalLink, Heart, Info, MoreHorizontal, Pencil, Share2, Trash2, UserRound, X } from "lucide-react";
+import { lazy, Suspense, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from "react";
 
 import { Tooltip } from "@/components/ui/base/tooltip";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { MediaPlaceholder } from "@/components/ui/product/media-placeholder";
-import { inspirationSourceOf, type CreationInspiration, type InspirationReference } from "@/lib/inspirations/catalog";
+import { catalogIdOf, inspirationSourceOf, type CreationInspiration, type InspirationReference } from "@/lib/inspirations/catalog";
 import { inspirationReferenceLabels, inspirationReferenceUrl } from "@/lib/inspirations/references";
-import { modeLabels } from "@/pages/create/creation-types";
 import { useUserStore } from "@/stores/use-user-store";
 
-function MetaRow({ label, children }: { label: string; children: React.ReactNode }) {
-    return (
-        <div className="flex min-w-0 items-baseline gap-3 text-xs leading-5">
-            <span className="w-12 shrink-0 text-foreground/45">{label}</span>
-            <span className="min-w-0 flex-1 text-foreground/78">{children}</span>
-        </div>
-    );
-}
+const VideoPlayer = lazy(() => import("@/components/video-player").then((module) => ({ default: module.VideoPlayer })));
+const InspirationVideoControls = lazy(() => import("./inspiration-video-controls").then((module) => ({ default: module.InspirationVideoControls })));
 
 export function InspirationDetailModal({
     item,
-    categoryLabel,
     favorite,
-    canEdit,
-    canManage,
     canFavorite,
-    owned,
     busy,
     onClose,
     onUse,
     onEdit,
     onDelete,
     onToggleFavorite,
-    onCopy,
+    onShare,
 }: {
     item: CreationInspiration | null;
-    categoryLabel: (item: CreationInspiration) => string;
     favorite: boolean;
-    canEdit: boolean;
-    canManage: boolean;
     canFavorite: boolean;
-    owned: boolean;
     busy: boolean;
     onClose: () => void;
     onUse: (item: CreationInspiration) => void;
     onEdit: (item: CreationInspiration) => void;
     onDelete: (item: CreationInspiration) => void;
     onToggleFavorite: (item: CreationInspiration) => void;
-    onCopy: (text: string, label: string) => void;
+    onShare: (item: CreationInspiration) => void;
 }) {
+    const { message } = App.useApp();
+    const userId = useUserStore((state) => state.user?.id);
     const showSources = useUserStore((state) => state.features.inspirationSourcesVisible);
     const [usingPrompt, setUsingPrompt] = useState(false);
+    const [informationOpen, setInformationOpen] = useState(false);
+    const [managementOpen, setManagementOpen] = useState(false);
+    const [immersive, setImmersive] = useState(false);
+    const [chromeFocused, setChromeFocused] = useState(false);
+    const informationId = useId();
+    const informationToggleRef = useRef<HTMLButtonElement>(null);
+    const informationCloseRef = useRef<HTMLButtonElement>(null);
     const source = item ? inspirationSourceOf(item) : null;
-    const hasCanvas = Boolean(item?.canvas?.token);
-    const canUse = hasCanvas || Boolean(item?.prompt.trim());
+    const owned = Boolean(item?.ownerId && item.ownerId === userId);
+    const hasCanvas = Boolean(item && (item.mode === "canvas" || item.canvasId));
+    const canUse = hasCanvas ? Boolean(item?.id && item.canvasPrepared && item.canvas && item.revision) : Boolean(item?.prompt.trim());
+    const canShare = Boolean(item && (!item.ownerId || item.status === "approved"));
+    const authorName = item?.author?.name || item?.credit || source?.name || "未署名作者";
+    const showInformation = Boolean(item?.description || item?.prompt.trim() || item?.references?.length || (showSources && item?.sourceUrl));
+
+    useEffect(() => {
+        setInformationOpen(false);
+        setManagementOpen(false);
+        setImmersive(false);
+        setChromeFocused(false);
+    }, [item ? catalogIdOf(item) : ""]);
+    useEffect(() => {
+        if (informationOpen) informationCloseRef.current?.focus();
+    }, [informationOpen]);
+
+    const copyPrompt = (text: string) => {
+        void navigator.clipboard.writeText(text).then(
+            () => message.success("提示词已复制"),
+            () => message.error("复制失败，请手动选中文本"),
+        );
+    };
+
+    const chrome = item ? (
+        <div
+            className="inspiration-detail-chrome"
+            onPointerDown={stopChromeInteraction}
+            onPointerUp={stopChromeInteraction}
+            onClick={stopChromeInteraction}
+            onKeyDownCapture={stopChromeActivation}
+            onKeyUpCapture={stopChromeActivation}
+            onFocusCapture={(event) => {
+                if (event.target.matches(":focus-visible")) setChromeFocused(true);
+            }}
+            onBlurCapture={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setChromeFocused(false);
+            }}
+        >
+            <div className="inspiration-detail-topbar">
+                <button type="button" className="inspiration-detail-back" aria-label="返回灵感画廊" onClick={onClose}>
+                    <ArrowLeft aria-hidden="true" />
+                </button>
+                {showInformation ? (
+                    <button
+                        ref={informationToggleRef}
+                        type="button"
+                        className="inspiration-detail-information-toggle"
+                        aria-expanded={informationOpen}
+                        aria-controls={informationOpen ? informationId : undefined}
+                        onClick={() => setInformationOpen((open) => !open)}
+                    >
+                        <Info aria-hidden="true" />
+                        <span>作品信息</span>
+                    </button>
+                ) : null}
+            </div>
+            <div className="inspiration-detail-footer">
+                <div className="inspiration-detail-identity">
+                    <h2>{item.title}</h2>
+                    <div className="inspiration-detail-author">
+                        <InspirationAuthorAvatar key={item.author?.avatarUrl || authorName} url={item.author?.avatarUrl} />
+                        <span>{authorName}</span>
+                        {showSources && source?.license ? <small>{source.license}</small> : null}
+                    </div>
+                    {owned && item.status && item.status !== "approved" ? (
+                        <div className="inspiration-detail-review" role="status" data-status={item.status}>
+                            <strong>{item.status === "rejected" ? "审核未通过" : "等待审核"}</strong>
+                            <span>{item.status === "rejected" ? item.reviewNote || "请修改作品后重新提交。" : "审核通过后，其他人就能看到这份作品。"}</span>
+                        </div>
+                    ) : null}
+                    {hasCanvas && !canUse ? <p className="inspiration-detail-hint">制作过程暂不可用，请等待审核后查看。</p> : !canUse ? <p className="inspiration-detail-hint">作者暂未提供制作过程。</p> : null}
+                </div>
+                <div className="inspiration-detail-actions">
+                    <Button
+                        type="primary"
+                        icon={<ArrowUpRight className="size-4" />}
+                        disabled={!canUse || busy}
+                        onClick={() => {
+                            setUsingPrompt(true);
+                            onUse(item);
+                        }}
+                    >
+                        查看制作过程
+                    </Button>
+                    <Tooltip title={favorite ? "取消点赞" : "点赞"}>
+                        <button type="button" className="inspiration-icon-button" disabled={!canFavorite || busy} aria-label={favorite ? "取消点赞" : "点赞"} aria-pressed={favorite} onClick={() => onToggleFavorite(item)}>
+                            <Heart aria-hidden="true" fill={favorite ? "currentColor" : "none"} />
+                        </button>
+                    </Tooltip>
+                    <Tooltip title={canShare ? "分享" : "审核通过后可分享"}>
+                        <button type="button" className="inspiration-icon-button" disabled={!canShare || busy} aria-label="分享作品" onClick={() => onShare(item)}>
+                            <Share2 aria-hidden="true" />
+                        </button>
+                    </Tooltip>
+                    {owned ? (
+                        <Dropdown
+                            trigger={["click"]}
+                            placement="topRight"
+                            open={managementOpen}
+                            onOpenChange={setManagementOpen}
+                            getPopupContainer={(trigger) => trigger.parentElement!}
+                            menu={{
+                                onClick: () => setManagementOpen(false),
+                                items: [
+                                    { key: "edit", label: "编辑作品", icon: <Pencil className="size-4" />, disabled: busy, onClick: () => onEdit(item) },
+                                    { key: "delete", label: "删除作品", icon: <Trash2 className="size-4" />, disabled: busy, danger: true, onClick: () => onDelete(item) },
+                                ],
+                            }}
+                        >
+                            <button type="button" className="inspiration-icon-button" aria-label="管理作品">
+                                <MoreHorizontal aria-hidden="true" />
+                            </button>
+                        </Dropdown>
+                    ) : null}
+                </div>
+            </div>
+            {showInformation && informationOpen ? (
+                <section id={informationId} className="inspiration-detail-information" aria-label="作品信息">
+                    <div className="inspiration-detail-information-head">
+                        <h3>作品信息</h3>
+                        <button
+                            ref={informationCloseRef}
+                            type="button"
+                            className="inspiration-icon-button"
+                            aria-label="关闭作品信息"
+                            onClick={() => {
+                                setInformationOpen(false);
+                                informationToggleRef.current?.focus();
+                            }}
+                        >
+                            <X aria-hidden="true" />
+                        </button>
+                    </div>
+                    <div className="inspiration-detail-information-body">
+                        {item.description ? <p>{item.description}</p> : null}
+                        {showSources && item.sourceUrl ? (
+                            <a className="inspiration-source-link" href={item.sourceUrl} target="_blank" rel="noreferrer">
+                                查看来源 <ExternalLink aria-hidden="true" />
+                            </a>
+                        ) : null}
+                        {item.prompt.trim() ? (
+                            <section className="inspiration-reference-section">
+                                <div className="inspiration-prompt-heading">
+                                    <h3>提示词</h3>
+                                    <Button size="small" icon={<Copy className="size-3.5" />} onClick={() => copyPrompt(item.prompt)}>
+                                        复制
+                                    </Button>
+                                </div>
+                                <div className="inspiration-prompt-block">{item.prompt}</div>
+                            </section>
+                        ) : null}
+                        {item.references?.length ? (
+                            <section className="inspiration-reference-section">
+                                <h3>参考素材 · {item.references.length}</h3>
+                                <div className="inspiration-reference-grid">
+                                    {item.references.map((reference, index) => (
+                                        <InspirationReferencePreview key={`${reference.kind}:${reference.resourceId ?? reference.url}`} reference={reference} index={index} />
+                                    ))}
+                                </div>
+                            </section>
+                        ) : null}
+                    </div>
+                </section>
+            ) : null}
+        </div>
+    ) : null;
 
     return (
         <AppModal
             open={Boolean(item)}
-            onCancel={onClose}
-            width="min(1180px, calc(100vw - 32px))"
+            onCancel={() => (immersive ? setImmersive(false) : onClose())}
+            width="100vw"
             title={null}
             footer={null}
+            closable={false}
+            centered={false}
             flush
+            rootClassName="inspiration-detail-modal"
             focusable={{ focusTriggerAfterClose: !usingPrompt }}
             afterOpenChange={(visible) => {
                 if (visible) setUsingPrompt(false);
             }}
         >
             {item ? (
-                <div className="inspiration-detail-layout">
-                    <div className="inspiration-detail-cover">
-                        <InspirationDetailMedia key={item.id ?? item.image} item={item} />
-                    </div>
-
-                    <div className="inspiration-detail-panel">
-                        <div className="inspiration-detail-content">
-                            <div className="inspiration-detail-heading">
-                                <div className="flex min-w-0 items-start justify-between gap-3">
-                                    <div className="min-w-0">
-                                        <p className="inspiration-detail-eyebrow">{categoryLabel(item)}</p>
-                                        <h2 className="text-[var(--fs-heading,16px)] font-semibold leading-6 text-foreground">{item.title}</h2>
-                                        {item.description ? <p className="mt-1 text-xs leading-5 text-foreground/58">{item.description}</p> : null}
-                                    </div>
-                                    <div className="inspiration-detail-actions flex shrink-0 items-center gap-2">
-                                        <Tooltip title={favorite ? "取消收藏" : "收藏"}>
-                                            <button
-                                                type="button"
-                                                data-icon-only
-                                                className="inspiration-icon-button"
-                                                disabled={!canFavorite || busy}
-                                                aria-label={favorite ? "取消收藏灵感" : "收藏灵感"}
-                                                aria-pressed={favorite}
-                                                onClick={() => onToggleFavorite(item)}
-                                            >
-                                                <span aria-hidden="true">
-                                                    <Heart className="size-4" fill={favorite ? "currentColor" : "none"} />
-                                                </span>
-                                            </button>
-                                        </Tooltip>
-                                        {canEdit ? (
-                                            <Tooltip title="编辑">
-                                                <button type="button" data-icon-only className="inspiration-icon-button" disabled={busy} aria-label="编辑灵感" onClick={() => onEdit(item)}>
-                                                    <span aria-hidden="true">
-                                                        <Pencil className="size-4" />
-                                                    </span>
-                                                </button>
-                                            </Tooltip>
-                                        ) : null}
-                                        {canManage ? (
-                                            <Tooltip title="删除">
-                                                <button type="button" data-icon-only className="inspiration-icon-button" disabled={busy} aria-label={owned ? "删除灵感" : "移除灵感"} onClick={() => onDelete(item)}>
-                                                    <span aria-hidden="true">
-                                                        <Trash2 className="size-4" />
-                                                    </span>
-                                                </button>
-                                            </Tooltip>
-                                        ) : null}
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div className="flex flex-col gap-2">
-                                {showSources ? (
-                                    <MetaRow label="来源">
-                                        {source?.name ?? (item.sourceId && item.sourceId !== "original" ? (source?.label ?? "未标注来源") : "原创")}
-                                        {item.credit ? ` · ${item.credit}` : ""}
-                                    </MetaRow>
-                                ) : null}
-                                <MetaRow label="分类">{categoryLabel(item)}</MetaRow>
-                                <MetaRow label="类型">{modeLabels[item.mode]}</MetaRow>
-                                {showSources && item.sourceUrl ? (
-                                    <MetaRow label="原页">
-                                        <a className="inline-flex items-center gap-1 text-primary hover:underline" href={item.sourceUrl} target="_blank" rel="noreferrer">
-                                            查看上游内容 <ExternalLink className="size-3" />
-                                        </a>
-                                    </MetaRow>
-                                ) : null}
-                            </div>
-
-                            {item.canvas ? (
-                                <section className="inspiration-canvas-section">
-                                    <div className="inspiration-canvas-icon">
-                                        <LayoutDashboard className="size-4" />
-                                    </div>
-                                    <div className="min-w-0 flex-1">
-                                        <h3>同款画布</h3>
-                                        <p>{item.canvas.title || "未命名画布"}</p>
-                                        <span>先预览画布，再点「复制到我的画布」，就能接着创作。</span>
-                                    </div>
-                                </section>
-                            ) : null}
-
-                            {item.references?.length ? (
-                                <section className="inspiration-reference-section">
-                                    <h3>参考素材 · {item.references.length}</h3>
-                                    <div className="inspiration-reference-grid">
-                                        {item.references.map((reference, index) => (
-                                            <InspirationReferencePreview key={`${reference.kind}:${reference.resourceId ?? reference.url}`} reference={reference} index={index} />
-                                        ))}
-                                    </div>
-                                </section>
-                            ) : null}
-                            {item.prompt.trim() ? <PromptSection label="提示词" text={item.prompt} onCopy={onCopy} /> : null}
-                        </div>
-
-                        <div className="inspiration-detail-footer">
-                            <Button onClick={onClose}>关闭</Button>
-                            {!hasCanvas && !canUse ? <span className="inspiration-detail-footer-hint">作者没有填写提示词</span> : null}
-                            <Button
-                                type="primary"
-                                icon={<ArrowUpRight className="size-4" />}
-                                disabled={!canUse}
-                                onClick={() => {
-                                    setUsingPrompt(true);
-                                    onClose();
-                                    onUse(item);
-                                }}
-                            >
-                                {hasCanvas ? "预览同款画布" : "用这个创意创作"}
-                            </Button>
-                        </div>
-                    </div>
+                <div className="inspiration-detail-layout" data-video={Boolean(item.mode === "video" && item.workUrl)} data-information-open={showInformation && informationOpen} data-management-open={managementOpen} data-immersive={immersive}>
+                    <InspirationDetailMedia key={`${catalogIdOf(item)}:${item.revision ?? ""}`} item={item} immersive={immersive} onImmersiveChange={setImmersive} keepVisible={informationOpen || managementOpen || chromeFocused}>
+                        {chrome}
+                    </InspirationDetailMedia>
                 </div>
             ) : null}
         </AppModal>
     );
 }
 
-function InspirationDetailMedia({ item }: { item: CreationInspiration }) {
+function stopChromeInteraction(event: SyntheticEvent) {
+    event.stopPropagation();
+}
+
+function stopChromeActivation(event: KeyboardEvent<HTMLDivElement>) {
+    if ((event.key === " " || event.key === "Enter") && event.target instanceof Element && event.target.closest("button, a")) event.stopPropagation();
+}
+
+function InspirationAuthorAvatar({ url }: { url?: string }) {
     const [failed, setFailed] = useState(false);
-    const video = item.mode === "video" && item.workUrl && !failed ? item.workUrl : "";
-    if (video) {
-        return <video className="inspiration-detail-video" src={video} poster={item.image} controls autoPlay playsInline onError={() => setFailed(true)} />;
+    return <span className="inspiration-detail-avatar">{url && !failed ? <img src={url} alt="" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : <UserRound aria-hidden="true" />}</span>;
+}
+
+function InspirationDetailMedia({ item, children, immersive, onImmersiveChange, keepVisible }: { item: CreationInspiration; children: ReactNode; immersive: boolean; onImmersiveChange: (value: boolean) => void; keepVisible: boolean }) {
+    const [failed, setFailed] = useState(false);
+    if (!failed && item.mode === "video" && item.workUrl) {
+        return (
+            <Suspense
+                fallback={
+                    <>
+                        <div className="inspiration-detail-stage">
+                            <MediaPlaceholder label="正在加载视频" />
+                        </div>
+                        {children}
+                    </>
+                }
+            >
+                <VideoPlayer
+                    className="inspiration-detail-player"
+                    src={item.workUrl}
+                    title={item.title}
+                    poster={item.image || undefined}
+                    autoPlay
+                    resourceIdentity={`${catalogIdOf(item)}:${item.revision ?? ""}`}
+                    onError={() => setFailed(true)}
+                    renderControls={({ noAudio }) => <InspirationVideoControls noAudio={noAudio} immersive={immersive} onImmersiveChange={onImmersiveChange} keepVisible={keepVisible} />}
+                >
+                    {children}
+                </VideoPlayer>
+            </Suspense>
+        );
     }
     const image = item.mode === "image" ? item.workUrl || item.image : item.image;
-    return failed ? <MediaPlaceholder failed /> : <img src={image} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
+    return (
+        <>
+            <div className="inspiration-detail-stage">
+                {failed ? (
+                    <MediaPlaceholder failed />
+                ) : item.mode === "text" ? (
+                    <article className="inspiration-detail-text">
+                        <p>{item.prompt || item.description || item.title}</p>
+                    </article>
+                ) : image ? (
+                    <img className="inspiration-detail-image" src={image} alt={item.title} decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
+                ) : (
+                    <MediaPlaceholder label={item.mode === "canvas" ? "画布作品" : "暂无作品预览"} />
+                )}
+            </div>
+            {children}
+        </>
+    );
 }
 
 export function InspirationCover({ image }: { image: string }) {
     const [failed, setFailed] = useState(false);
-    return failed ? <MediaPlaceholder failed /> : <img src={image} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
+    return failed ? <MediaPlaceholder failed /> : image ? <img src={image} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : <MediaPlaceholder label="暂无封面" />;
 }
 
 export function InspirationReferencePreview({ reference, index }: { reference: InspirationReference; index: number }) {
@@ -240,19 +346,5 @@ export function InspirationReferencePreview({ reference, index }: { reference: I
                 </div>
             )}
         </figure>
-    );
-}
-
-function PromptSection({ label, text, onCopy }: { label: string; text: string; onCopy: (text: string, label: string) => void }) {
-    return (
-        <section className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-medium text-foreground/58">{label}</h3>
-                <Button size="small" icon={<Copy className="size-3.5" />} onClick={() => onCopy(text, label)}>
-                    复制
-                </Button>
-            </div>
-            <div className="inspiration-prompt-block">{text}</div>
-        </section>
     );
 }

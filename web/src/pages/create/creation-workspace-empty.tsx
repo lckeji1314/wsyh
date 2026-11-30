@@ -1,19 +1,15 @@
-// 创作页空态：横幅、技能推荐与精选作品。
+// 创作页空态：横幅、已安装技能与精选作品。
 
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import type { CreationMode } from "./creation-assets";
-import { ArrowUp, ArrowUpRight, Bookmark, Check, ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { getSkill, type Skill } from "@/services/api/skills";
-import { getActiveUserScope } from "@/lib/user-scope";
-import { useDismissPopupOnAnchorMove } from "@/hooks/use-dismiss-popup-on-anchor-move";
+import { ArrowUp, ArrowUpRight, Bookmark, Check, ChevronDown, ChevronRight, RefreshCw, Sparkles } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import type { Skill } from "@/services/api/skills";
 import { curatedInspirations, inspirationSourceOf, inspirationSources } from "@/lib/inspirations/catalog";
 import { modeLabels } from "./creation-types";
 import { Button, Popover } from "antd";
 import { useTranslation } from "react-i18next";
 import { translate } from "@/i18n";
-import { Tooltip } from "@/components/ui/base/tooltip";
 
 export const creationEmptyBannerFrames = [
     {
@@ -56,15 +52,12 @@ export function CreationEmptyBanner() {
 }
 
 const SKILL_RECOMMENDATION_COUNT = 6;
-const SKILL_CHIP_GAP = 8;
-const skillTones = ["blue", "orange", "pink", "green", "cyan"] as const;
-type SkillTone = (typeof skillTones)[number];
-const skillCategories: Record<string, { labelKey: string; tone: SkillTone }> = {
-    drama: { labelKey: "library.skills.category.drama", tone: "blue" },
-    ecommerce: { labelKey: "library.skills.category.ecommerce", tone: "orange" },
-    creative: { labelKey: "library.skills.category.creative", tone: "pink" },
-    social: { labelKey: "library.skills.category.social", tone: "green" },
-    others: { labelKey: "library.skills.category.others", tone: "cyan" },
+const skillCategoryKeys: Record<string, string> = {
+    drama: "library.skills.category.drama",
+    ecommerce: "library.skills.category.ecommerce",
+    creative: "library.skills.category.creative",
+    social: "library.skills.category.social",
+    others: "library.skills.category.others",
 };
 
 function sampleSkillIds(ids: string[], previous: string[] = []) {
@@ -80,7 +73,6 @@ function sampleSkillIds(ids: string[], previous: string[] = []) {
 type CreationEmptySuggestProps = {
     skills: Skill[];
     status: "idle" | "loading" | "ready" | "error";
-    signedIn: boolean;
     selectedSkillIds: string[];
     disabled?: boolean;
     onUseSkill: (skill: Skill) => void;
@@ -89,7 +81,7 @@ type CreationEmptySuggestProps = {
     onRetry: () => void;
 };
 
-export function CreationEmptySuggest({ skills, status, signedIn, selectedSkillIds, disabled = false, onUseSkill, onOpenSkill, onOpenLibrary, onRetry }: CreationEmptySuggestProps) {
+export function CreationEmptySuggest({ skills, status, selectedSkillIds, disabled = false, onUseSkill, onOpenSkill, onOpenLibrary, onRetry }: CreationEmptySuggestProps) {
     const { t } = useTranslation();
     const availableSkills = useMemo(() => {
         const unique = new Map<string, Skill>();
@@ -98,370 +90,241 @@ export function CreationEmptySuggest({ skills, status, signedIn, selectedSkillId
         }
         return unique;
     }, [skills]);
-    const catalogKey = signedIn && status === "ready" ? JSON.stringify([...availableSkills.keys()].sort()) : "";
+    const catalogKey = useMemo(() => JSON.stringify([...availableSkills.keys()].sort()), [availableSkills]);
     const [recommendation, setRecommendation] = useState({ catalogKey: "", ids: [] as string[], revision: 0 });
     const [previewSkillId, setPreviewSkillId] = useState("");
 
     useEffect(() => {
-        setRecommendation((current) => (current.catalogKey === catalogKey ? current : { catalogKey, ids: catalogKey ? sampleSkillIds(JSON.parse(catalogKey) as string[]) : [], revision: 0 }));
-    }, [catalogKey]);
+        if (status !== "ready" || recommendation.catalogKey === catalogKey) return;
+        setRecommendation({ catalogKey, ids: sampleSkillIds(JSON.parse(catalogKey) as string[]), revision: 0 });
+        setPreviewSkillId("");
+    }, [catalogKey, recommendation.catalogKey, status]);
 
-    const loading = signedIn && (status === "idle" || status === "loading" || (status === "ready" && recommendation.catalogKey !== catalogKey));
-    const recommendedSkills = recommendation.ids.flatMap((id) => {
+    useEffect(() => {
+        if (disabled || status !== "ready") setPreviewSkillId("");
+    }, [disabled, status]);
+
+    const loading = status === "idle" || status === "loading" || (status === "ready" && recommendation.catalogKey !== catalogKey);
+    const recommended = recommendation.ids.flatMap((id) => {
         const skill = availableSkills.get(id);
         return skill ? [skill] : [];
     });
     const selected = new Set(selectedSkillIds);
-    const shuffle = () => {
-        if (disabled || loading || !signedIn || status !== "ready") return;
+    const useSkill = (skill: Skill) => {
         setPreviewSkillId("");
-        setRecommendation((current) => ({ catalogKey, ids: sampleSkillIds([...availableSkills.keys()], current.ids), revision: current.revision + 1 }));
+        if (!disabled) onUseSkill(skill);
     };
-    const [visibleSkillCount, setVisibleSkillCount] = useState<number | null>(null);
-    const [moreOpen, setMoreOpen] = useState(false);
-    const listRef = useRef<HTMLDivElement>(null);
-    const chipWidthsRef = useRef(new Map<string, number>());
-    const skillsRef = useRef<Skill[]>([]);
-    skillsRef.current = recommendedSkills;
-    const skillsKey = recommendedSkills.map((skill) => skill.skillId).join("|");
-    // 换一批推荐时先完整渲染一帧量宽度，再把放不下的收进“更多技能”。
-    useLayoutEffect(() => {
-        setVisibleSkillCount(recommendedSkills.length);
-        setMoreOpen(false);
-    }, [skillsKey, recommendedSkills.length]);
-    useLayoutEffect(() => {
-        const list = listRef.current;
-        if (!list) return;
-        for (const element of list.querySelectorAll<HTMLElement>("[data-skill-chip]")) {
-            const id = element.dataset.skillChip;
-            if (id) chipWidthsRef.current.set(id, element.offsetWidth);
-        }
-        const measure = () => {
-            const target = listRef.current;
-            const skills = skillsRef.current;
-            if (!target || !skills.length) return;
-            const available = target.clientWidth;
-            if (!available) return;
-            const widthOf = (skill: Skill) => chipWidthsRef.current.get(skill.skillId) ?? 120;
-            const fits = (count: number) => {
-                let width = 0;
-                for (let index = 0; index < count; index += 1) {
-                    width += (index ? SKILL_CHIP_GAP : 0) + widthOf(skills[index]);
-                }
-                return width <= available;
-            };
-            let next = skills.length;
-            while (next > 0 && !fits(next)) next -= 1;
-            setVisibleSkillCount((current) => (current === next ? current : next));
-        };
-        measure();
-        if (typeof ResizeObserver === "undefined") return;
-        const observer = new ResizeObserver(measure);
-        observer.observe(list);
-        return () => observer.disconnect();
-    }, [skillsKey, visibleSkillCount]);
-    const shownSkills = recommendedSkills.slice(0, visibleSkillCount ?? recommendedSkills.length);
-    const hiddenSkills = recommendedSkills.slice(shownSkills.length);
-    const chipProps = (skill: Skill) => {
-        const tag = skill.tag.trim();
-        const category = Object.hasOwn(skillCategories, tag) ? skillCategories[tag] : undefined;
-        const tone = category?.tone ?? skillTones[Array.from(tag || skill.skillId).reduce((hash, character) => (hash * 31 + character.charCodeAt(0)) >>> 0, 0) % skillTones.length];
-        return {
-            skill,
-            categoryLabel: category ? t(category.labelKey) : tag,
-            tone,
-            selected: selected.has(skill.skillId),
-            disabled,
-            open: previewSkillId === skill.skillId,
-            setOpen: (next: boolean) => setPreviewSkillId((current) => (next ? skill.skillId : current === skill.skillId ? "" : current)),
-        };
+    const shuffle = () => {
+        if (disabled || loading || status !== "ready") return;
+        setPreviewSkillId("");
+        setRecommendation({ catalogKey, ids: sampleSkillIds([...availableSkills.keys()], recommendation.ids), revision: recommendation.revision + 1 });
     };
-    const renderSkillChip = (skill: Skill, closeMore = false) => (
-        <CreationSkillChip
-            key={`${getActiveUserScope()}:${skill.skillId}`}
-            {...chipProps(skill)}
-            onUse={(next) => {
-                onUseSkill(next);
-                if (closeMore) setMoreOpen(false);
-            }}
-            onOpen={onOpenSkill}
-        />
-    );
 
     return (
-        <section className="creation-skill-recommendations" aria-labelledby="creation-skills-title" aria-busy={loading}>
-            <h2 id="creation-skills-title" className="sr-only">
-                {t("create.empty.skills.title")}
-            </h2>
-            {!signedIn ? null : loading ? (
-                <div className="creation-skill-state" role="status">
-                    {t("create.empty.skills.loading")}
-                </div>
-            ) : status === "error" ? (
-                <div className="creation-skill-state">
-                    <span role="alert">{t("create.empty.skills.error")}</span>
-                    <button type="button" onClick={onRetry} disabled={disabled}>
-                        {t("create.empty.skills.retry")}
-                    </button>
-                </div>
-            ) : !recommendedSkills.length ? (
-                <div className="creation-skill-state">{t("create.empty.skills.empty")}</div>
-            ) : (
-                <div className="creation-skill-list" ref={listRef}>
-                    {shownSkills.map((skill) => renderSkillChip(skill))}
-                </div>
-            )}
-            <div className="creation-skill-actions">
-                {signedIn && status === "ready" && availableSkills.size > SKILL_RECOMMENDATION_COUNT ? (
-                    <Tooltip title={t("create.empty.skills.shuffle")}>
-                        <button type="button" className="creation-skill-shuffle" data-icon-only aria-label={t("create.empty.skills.shuffle")} onClick={shuffle} disabled={disabled || loading}>
-                            <RefreshCw aria-hidden="true" />
+        <section className="creation-skill-recommendations" aria-label={t("create.empty.skills.title")} aria-busy={loading}>
+            <div className="creation-skill-content">
+                {loading ? (
+                    <div className="creation-skill-loading" role="status" aria-label={t("create.empty.skills.loading")}>
+                        {Array.from({ length: 4 }, (_, index) => (
+                            <span className="creation-skill-skeleton" key={index} aria-hidden="true" />
+                        ))}
+                    </div>
+                ) : status === "error" ? (
+                    <div className="creation-skill-state">
+                        <button type="button" onClick={onRetry} disabled={disabled}>
+                            {t("create.empty.skills.retry")}
                         </button>
-                    </Tooltip>
-                ) : null}
-                {hiddenSkills.length ? (
-                    <Popover
-                        open={moreOpen}
-                        onOpenChange={setMoreOpen}
-                        trigger="click"
-                        placement="bottomRight"
-                        arrow={false}
-                        destroyOnHidden
-                        classNames={{ root: "creation-skill-more-popover", container: "creation-skill-more-popover-surface", content: "creation-skill-more-popover-content" }}
-                        content={
-                            <div className="creation-skill-more-list" role="group" aria-label={t("create.empty.skills.library")}>
-                                {hiddenSkills.map((skill) => renderSkillChip(skill, true))}
-                                <button
-                                    type="button"
-                                    className="creation-skill-more-library"
-                                    onClick={() => {
-                                        setMoreOpen(false);
-                                        onOpenLibrary();
-                                    }}
-                                >
-                                    浏览全部技能
-                                    <ChevronRight aria-hidden="true" />
-                                </button>
-                            </div>
-                        }
-                    >
-                        <button type="button" disabled={disabled} aria-haspopup="dialog" aria-expanded={moreOpen}>
-                            {t("create.empty.skills.library")}
-                            <ChevronDown aria-hidden="true" />
+                    </div>
+                ) : !recommended.length ? (
+                    <div className="creation-skill-state">
+                        <span>{t("create.empty.skills.empty")}</span>
+                        <button type="button" onClick={onOpenLibrary} disabled={disabled}>
+                            {t("create.empty.skills.add")}
+                            <ArrowUpRight aria-hidden="true" />
                         </button>
-                    </Popover>
+                    </div>
                 ) : (
-                    <button type="button" onClick={onOpenLibrary} disabled={disabled}>
-                        {t("create.empty.skills.library")}
-                        <ChevronRight aria-hidden="true" />
-                    </button>
+                    <div className="creation-skill-list">
+                        {recommended.map((skill) => (
+                            <CreationSkillChip
+                                key={skill.skillId}
+                                skill={skill}
+                                selected={selected.has(skill.skillId)}
+                                disabled={disabled}
+                                open={!disabled && previewSkillId === skill.skillId}
+                                onOpenChange={(open) => setPreviewSkillId((current) => (open ? skill.skillId : current === skill.skillId ? "" : current))}
+                                onUse={() => useSkill(skill)}
+                                onDetails={() => {
+                                    setPreviewSkillId("");
+                                    onOpenSkill(skill.skillId);
+                                }}
+                            />
+                        ))}
+                    </div>
                 )}
             </div>
-            <div className="sr-only" aria-live="polite" aria-atomic="true">
-                {recommendation.revision > 0 ? <span key={recommendation.revision}>{t("create.empty.skills.refreshed")}</span> : null}
+            <div className="creation-skill-actions">
+                {status === "ready" && availableSkills.size > SKILL_RECOMMENDATION_COUNT ? (
+                    <button type="button" onClick={shuffle} disabled={disabled || loading}>
+                        <RefreshCw aria-hidden="true" />
+                        {t("create.empty.skills.shuffle")}
+                    </button>
+                ) : null}
+                <button type="button" onClick={onOpenLibrary} disabled={disabled}>
+                    {t("create.empty.skills.library")}
+                    <ChevronRight aria-hidden="true" />
+                </button>
             </div>
+            <span className="sr-only" aria-live="polite" aria-atomic="true">
+                {recommendation.revision > 0 ? <span key={recommendation.revision}>{t("create.empty.skills.refreshed")}</span> : null}
+            </span>
         </section>
     );
 }
 
-function CreationSkillChip({
-    skill,
-    categoryLabel,
-    tone,
-    selected,
-    disabled,
-    open,
-    setOpen,
-    onUse,
-    onOpen,
-}: {
-    skill: Skill;
-    categoryLabel: string;
-    tone: SkillTone;
-    selected: boolean;
-    disabled: boolean;
-    open: boolean;
-    setOpen: (open: boolean) => void;
-    onUse: (skill: Skill) => void;
-    onOpen: (skillId: string) => void;
-}) {
+function CreationSkillChip({ skill, selected, disabled, open, onOpenChange, onUse, onDetails }: { skill: Skill; selected: boolean; disabled: boolean; open: boolean; onOpenChange: (open: boolean) => void; onUse: () => void; onDetails: () => void }) {
     const { t } = useTranslation();
-    const [failedMedia, setFailedMedia] = useState("");
+    const previewId = useId();
     const anchorRef = useRef<HTMLButtonElement>(null);
     const previewRef = useRef<HTMLElement>(null);
-    const restoringFocusRef = useRef(false);
+    const focusPreviewRef = useRef(false);
+    const suppressNextFocusRef = useRef(false);
+    const pointerFocusRef = useRef(false);
     const previewDismissedRef = useRef(false);
-    const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const previewId = useId();
-    const detail = useQuery({ queryKey: ["creation-skill-preview", getActiveUserScope(), skill.skillId, skill.versionId], queryFn: () => getSkill(skill.skillId), enabled: open && !disabled, staleTime: 60_000, retry: false });
-    const previewSkill = detail.data?.skill ?? skill;
-    const media = previewSkill.showcaseMedia?.find((item) => (item.type === "image" || item.type === "video") && item.showcaseUrl.trim());
-    const description = previewSkill.description.trim() || t("create.empty.skills.descriptionMissing");
-    const restoreTriggerFocus = () => {
-        restoringFocusRef.current = true;
-        anchorRef.current?.focus({ preventScroll: true });
-        restoringFocusRef.current = false;
+    const dismissRef = useRef(onOpenChange);
+    dismissRef.current = onOpenChange;
+    const categoryKey = Object.hasOwn(skillCategoryKeys, skill.tag) ? skillCategoryKeys[skill.tag] : undefined;
+    const useSkill = () => {
+        previewDismissedRef.current = true;
+        focusPreviewRef.current = false;
+        onUse();
     };
-    const changeOpen = (next: boolean) => {
-        if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
-        if (next) {
-            if (!disabled && !restoringFocusRef.current && !previewDismissedRef.current) setOpen(true);
-            return;
-        }
-        // AntD 的 trigger blur 先于焦点进入 portal；保留浮层内部的键盘操作。
-        closeTimerRef.current = setTimeout(() => {
-            const focused = document.activeElement;
-            if (focused !== anchorRef.current && !previewRef.current?.contains(focused)) setOpen(false);
-        }, 0);
-    };
-    useDismissPopupOnAnchorMove(open, anchorRef, () => setOpen(false));
-    useEffect(
-        () => () => {
-            if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
-        },
-        [],
-    );
-    useEffect(() => {
-        if (disabled) setOpen(false);
-    }, [disabled]);
+
     useEffect(() => {
         if (!open) return;
+        if (focusPreviewRef.current) {
+            focusPreviewRef.current = false;
+            previewRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+        }
+        const dismiss = () => {
+            previewDismissedRef.current = true;
+            dismissRef.current(false);
+        };
         const onKeyDown = (event: KeyboardEvent) => {
             if (event.key !== "Escape") return;
-            event.preventDefault();
-            if (previewRef.current?.contains(document.activeElement)) restoreTriggerFocus();
-            setOpen(false);
+            if (document.activeElement === anchorRef.current || previewRef.current?.contains(document.activeElement)) event.preventDefault();
+            if (previewRef.current?.contains(document.activeElement)) {
+                suppressNextFocusRef.current = true;
+                anchorRef.current?.focus({ preventScroll: true });
+            }
+            dismiss();
         };
         const onPointerDown = (event: PointerEvent) => {
-            if (event.target instanceof Node && !anchorRef.current?.contains(event.target) && !previewRef.current?.contains(event.target)) setOpen(false);
+            if (event.target instanceof Node && !previewRef.current?.contains(event.target) && !anchorRef.current?.contains(event.target)) dismiss();
+        };
+        const onScroll = (event: Event) => {
+            if (!(event.target instanceof Node) || !previewRef.current?.contains(event.target)) dismiss();
         };
         document.addEventListener("keydown", onKeyDown);
         document.addEventListener("pointerdown", onPointerDown);
+        document.addEventListener("scroll", onScroll, true);
+        window.addEventListener("resize", dismiss);
         return () => {
             document.removeEventListener("keydown", onKeyDown);
             document.removeEventListener("pointerdown", onPointerDown);
+            document.removeEventListener("scroll", onScroll, true);
+            window.removeEventListener("resize", dismiss);
         };
     }, [open]);
-    const openDetail = () => {
-        setOpen(false);
-        onOpen(skill.skillId);
-    };
+
     return (
         <Popover
             open={open}
-            onOpenChange={changeOpen}
-            trigger={["hover", "focus"]}
-            placement="bottomLeft"
-            mouseEnterDelay={0.15}
+            onOpenChange={(next) => {
+                if (disabled || (next && previewDismissedRef.current)) return;
+                if (next || !previewRef.current?.contains(document.activeElement)) onOpenChange(next);
+            }}
+            trigger="hover"
+            mouseEnterDelay={0.2}
             mouseLeaveDelay={0.15}
+            placement="bottomLeft"
             arrow={false}
             destroyOnHidden
-            fresh
-            classNames={{ root: "creation-skill-popover", container: "creation-skill-popover-surface", content: "creation-skill-popover-content" }}
+            classNames={{ root: "creation-skill-popover", container: "creation-skill-popover-surface" }}
             content={
                 open ? (
                     <article
+                        className="creation-skill-preview"
                         ref={previewRef}
                         id={previewId}
-                        className="creation-skill-preview"
-                        data-tone={tone}
                         role="dialog"
                         aria-labelledby={`${previewId}-title`}
                         onBlur={(event) => {
-                            if (!event.currentTarget.contains(event.relatedTarget) && event.relatedTarget !== anchorRef.current) setOpen(false);
-                        }}
-                        onKeyDown={(event) => {
-                            if (event.key !== "Tab") return;
-                            const controls = [...event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), video[controls]")];
-                            if (event.shiftKey && event.target === controls[0]) {
-                                event.preventDefault();
-                                restoreTriggerFocus();
-                            } else if (!event.shiftKey && event.target === controls.at(-1)) {
-                                restoreTriggerFocus();
-                                setOpen(false);
-                            }
+                            if (!event.currentTarget.contains(event.relatedTarget) && event.relatedTarget !== anchorRef.current) onOpenChange(false);
                         }}
                     >
-                        {media && failedMedia !== media.showcaseUrl ? (
-                            <div className="creation-skill-preview-media">
-                                {media.type === "video" ? (
-                                    <video key={media.showcaseUrl} src={media.showcaseUrl} controls muted playsInline preload="metadata" aria-label={previewSkill.skillName} onError={() => setFailedMedia(media.showcaseUrl)} />
-                                ) : (
-                                    <img key={media.showcaseUrl} src={media.showcaseUrl} alt={previewSkill.skillName} loading="lazy" onError={() => setFailedMedia(media.showcaseUrl)} />
-                                )}
-                            </div>
-                        ) : null}
-                        <div className="creation-skill-preview-body">
-                            <h3 id={`${previewId}-title`}>{previewSkill.skillName}</h3>
-                            {categoryLabel ? <span className="creation-skill-preview-tag">{categoryLabel}</span> : null}
-                            <button type="button" className="creation-skill-preview-description" onClick={openDetail}>
-                                {description}
-                            </button>
-                            {detail.isPending ? (
-                                <div className="creation-skill-preview-state" role="status">
-                                    {t("create.empty.skills.previewLoading")}
-                                </div>
-                            ) : detail.isError ? (
-                                <div className="creation-skill-preview-state" role="status">
-                                    <span>{t("create.empty.skills.previewError")}</span>
-                                    <button type="button" onClick={() => void detail.refetch()} disabled={detail.isFetching}>
-                                        {t("create.empty.skills.retry")}
-                                    </button>
-                                </div>
-                            ) : media && failedMedia === media.showcaseUrl ? (
-                                <div className="creation-skill-preview-state" role="status">
-                                    {t("create.empty.skills.previewUnavailable")}
-                                </div>
-                            ) : null}
-                        </div>
+                        <h3 id={`${previewId}-title`}>{skill.skillName}</h3>
+                        {skill.tag ? <span className="creation-skill-preview-tag">{categoryKey ? t(categoryKey) : skill.tag}</span> : null}
+                        <p>{skill.description.trim() || t("create.empty.skills.descriptionMissing")}</p>
                         <div className="creation-skill-preview-actions">
-                            <button type="button" onClick={openDetail}>
+                            <button type="button" onClick={useSkill} disabled={disabled || selected}>
+                                {selected ? t("create.empty.skills.selected") : t("create.empty.skills.useAction")}
+                            </button>
+                            <button type="button" onClick={onDetails} disabled={disabled}>
                                 {t("create.empty.skills.details")}
                                 <ArrowUpRight aria-hidden="true" />
                             </button>
                         </div>
                     </article>
-                ) : (
-                    <span aria-hidden="true" />
-                )
+                ) : null
             }
         >
             <button
                 ref={anchorRef}
                 type="button"
-                className="creation-skill-chip"
-                data-skill-chip={skill.skillId}
-                data-tone={tone}
+                className="creation-skill-chip creation-skill-use"
                 data-selected={selected}
+                data-disabled={disabled || undefined}
                 disabled={disabled}
-                aria-label={`${t("create.empty.skills.use", { name: skill.skillName })}${categoryLabel ? `，${categoryLabel}` : ""}`}
                 aria-pressed={selected}
+                aria-label={`${t("create.empty.skills.use", { name: skill.skillName })}${selected ? `，${t("create.empty.skills.selected")}` : ""}`}
                 aria-haspopup="dialog"
                 aria-expanded={open}
                 aria-controls={open ? previewId : undefined}
-                onMouseEnter={() => {
-                    previewDismissedRef.current = false;
+                onPointerEnter={(event) => {
+                    previewDismissedRef.current = event.pointerType !== "mouse";
+                }}
+                onPointerDown={() => {
+                    pointerFocusRef.current = true;
+                    previewDismissedRef.current = true;
                 }}
                 onFocus={() => {
+                    if (suppressNextFocusRef.current || pointerFocusRef.current) {
+                        suppressNextFocusRef.current = false;
+                        pointerFocusRef.current = false;
+                        return;
+                    }
                     previewDismissedRef.current = false;
-                    if (!disabled && !restoringFocusRef.current) setOpen(true);
+                    if (!disabled) onOpenChange(true);
                 }}
-                onClick={() => {
-                    previewDismissedRef.current = true;
-                    setOpen(false);
-                    if (!disabled && !selected) onUse(skill);
+                onBlur={(event) => {
+                    pointerFocusRef.current = false;
+                    if (!previewRef.current?.contains(event.relatedTarget)) onOpenChange(false);
                 }}
+                onClick={useSkill}
                 onKeyDown={(event) => {
-                    if (event.key === "ArrowDown" || (open && event.key === "Tab" && !event.shiftKey)) {
-                        event.preventDefault();
-                        previewDismissedRef.current = false;
-                        setOpen(true);
-                        requestAnimationFrame(() => previewRef.current?.querySelector<HTMLElement>("button:not(:disabled), video[controls]")?.focus());
+                    if (event.key !== "ArrowDown") return;
+                    event.preventDefault();
+                    previewDismissedRef.current = false;
+                    if (open) previewRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+                    else {
+                        focusPreviewRef.current = true;
+                        onOpenChange(true);
                     }
                 }}
             >
-                <strong className="creation-skill-name">{skill.skillName}</strong>
-                {selected ? <Check className="creation-skill-selected" aria-hidden="true" /> : null}
+                {selected ? <Check aria-hidden="true" /> : <Sparkles aria-hidden="true" />}
+                <span>{skill.skillName}</span>
             </button>
         </Popover>
     );
@@ -471,7 +334,7 @@ export function CreationFeaturedWorks({ onStartPrompt }: { onStartPrompt: (mode:
     const { t } = useTranslation();
     const [filter, setFilter] = useState<"all" | CreationMode>("all");
     const [limit, setLimit] = useState(12);
-    const filtered = curatedInspirations.filter((item) => filter === "all" || item.mode === filter);
+    const filtered = curatedInspirations.filter((item): item is (typeof curatedInspirations)[number] & { mode: CreationMode } => item.mode !== "canvas" && (filter === "all" || item.mode === filter));
     // 只列出真正用到的外部来源；原创条目不写来源声明。
     const declaredSources = Array.from(new Set(curatedInspirations.map((item) => item.sourceId ?? "original")))
         .map((id) => inspirationSources[id])

@@ -13,7 +13,7 @@ import (
 	"yingce/backend/internal/model"
 )
 
-var canvasOperationFields = []string{"title", "projectId", "chatSessions", "activeChatId", "starterMode", "appearance", "backgroundMode", "showImageInfo", "previsScenes", "timeline"}
+var canvasOperationFields = []string{"title", "projectId", "chatSessions", "activeChatId", "starterMode", "purpose", "appearance", "backgroundMode", "showImageInfo", "previsScenes", "timeline"}
 var canvasOptionalOperationFields = map[string]struct{}{"projectId": {}, "starterMode": {}, "appearance": {}, "timeline": {}}
 
 // CanvasOperationsRequest is the durable write envelope shared by the editor,

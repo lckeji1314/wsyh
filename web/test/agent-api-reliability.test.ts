@@ -4,6 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentEvent, CreateAgentRunInput } from "../src/services/api/agent";
+import type { CloudAgentConversation } from "../src/services/cloud-agent-conversations";
+import type { CanvasAgentLaunchTicket } from "../src/services/canvas-agent-launch";
+import type { AiConfig } from "../src/stores/use-config-store";
 import { getActiveUserScope, setActiveUserScope } from "../src/lib/user-scope";
 import { useUserStore } from "../src/stores/use-user-store";
 
@@ -24,7 +27,10 @@ writeFileSync(
 const api: typeof import("../src/services/api/agent") = await import(join(dir, "agent.ts"));
 const transport = await import(requestPath);
 const storagePath = join(dir, "storage.ts");
-writeFileSync(storagePath, "export const data = new Map(); export const localForageStorageForScope = () => ({ getItem: async (k) => data.get(k) ?? null, setItem: async (k,v) => {data.set(k,v);}, removeItem: async (k) => {data.delete(k);} });");
+writeFileSync(
+    storagePath,
+    'export const data = new Map(); export const localForageStorageForScope = (scope = "test-user") => ({ getItem: async (k) => data.get(scope + "|" + k) ?? null, setItem: async (k,v) => {data.set(scope + "|" + k,v);}, removeItem: async (k) => {data.delete(scope + "|" + k);} });',
+);
 writeFileSync(join(dir, "scope.ts"), 'export const getActiveUserScope = () => "test-user";');
 writeFileSync(
     join(dir, "conversations.ts"),
@@ -36,17 +42,83 @@ writeFileSync(
 );
 const conversations: typeof import("../src/services/cloud-agent-conversations") = await import(join(dir, "conversations.ts"));
 const storage = await import(storagePath);
+writeFileSync(join(dir, "conversations-tab-b.ts"), readFileSync(join(dir, "conversations.ts"), "utf8"));
+const conversationsTabB: typeof conversations = await import(join(dir, "conversations-tab-b.ts"));
+const launchDependenciesPath = join(dir, "launch-dependencies.ts");
+writeFileSync(
+    launchDependenciesPath,
+    `
+export const state = { posts: [], profiles: [], gets: [], histories: [], canvasProjects: [], canvasSaves: [], failPost: false, failHistory: false, runOverride: null, beforeProfile: null, beforeCanvasSave: null };
+export const useCanvasStore = { getState: () => ({ createDraftProject: (title, id) => { state.canvasProjects.push({id,title,nodes:[]}); return id; }, updateProject: (id, patch) => { Object.assign(state.canvasProjects.find(project=>project.id===id),patch); } }) };
+export async function prepareCanvasForCloudAction(id) { await state.beforeCanvasSave?.(); state.canvasSaves.push(structuredClone(state.canvasProjects.find(project=>project.id===id))); }
+export const selectableModelsByCapability = (config) => config.available || [];
+export const modelOptionName = (key) => key.split("::").at(-1);
+export const resolveModelRequestConfig = (_config, key) => ({ channelId: key.split("::")[0] });
+export const logicalModelIDForConfig = () => undefined;
+export async function getAgentProfile(input) { state.profiles.push(input); await state.beforeProfile?.(); return { revision: 7 }; }
+export async function createAgentRun(input) { state.posts.push(structuredClone(input)); if (state.failPost) throw new Error("response lost"); return { run: { id: "run-accepted", canvasId: input.canvasId, idempotencyKey: input.idempotencyKey, conversationId: "server-conversation", status: "running" } }; }
+export async function getAgentRun(id) { state.gets.push(id); return { run: state.runOverride || { id, canvasId: "launch-canvas", idempotencyKey: "launch-request-123", conversationId: "server-conversation", status: "running" } }; }
+export async function loadCloudAgentConversation(id, options) { state.histories.push({id, options}); if (state.failHistory) throw new Error("history unavailable"); return { id, serverConversationId: id, title: "Recovered", messages: [], run: { id: "run-accepted", canvasId: "launch-canvas", status: "running" }, permissionMode: "request_approval", createdAt: "2026-11-30T00:00:00Z", updatedAt: new Date().toISOString() }; }
+`,
+);
+const launchTransport = await import(launchDependenciesPath);
+writeFileSync(join(dir, "launch-routes.ts"), "export const workspaceTeamId = null; export const workspacePath = (path) => path;");
+writeFileSync(
+    join(dir, "launch.ts"),
+    readFileSync(new URL("services/canvas-agent-launch.ts", root), "utf8")
+        .replaceAll('"@/lib/localforage-storage"', JSON.stringify(storagePath))
+        .replaceAll('"@/lib/client-id"', JSON.stringify(fileURLToPath(new URL("lib/client-id.ts", root))))
+        .replaceAll('"@/constant/canvas"', JSON.stringify(fileURLToPath(new URL("constant/canvas.ts", root))))
+        .replaceAll('"@/lib/canvas/agent-composer-attachments"', JSON.stringify(fileURLToPath(new URL("lib/canvas/agent-composer-attachments.ts", root))))
+        .replaceAll('"@/lib/canvas/agent-outbox"', JSON.stringify(fileURLToPath(new URL("lib/canvas/agent-outbox.ts", root))))
+        .replaceAll('"@/lib/canvas/canvas-node-size"', JSON.stringify(fileURLToPath(new URL("lib/canvas/canvas-node-size.ts", root))))
+        .replaceAll('"@/lib/canvas/canvas-resource-references"', JSON.stringify(fileURLToPath(new URL("lib/canvas/canvas-resource-references.ts", root))))
+        .replaceAll('"@/services/api/resources"', JSON.stringify(fileURLToPath(new URL("services/api/resources.ts", root))))
+        .replaceAll('"@/types/canvas"', JSON.stringify(fileURLToPath(new URL("types/canvas.ts", root))))
+        .replaceAll('"@/stores/canvas/use-canvas-store"', JSON.stringify(launchDependenciesPath))
+        .replaceAll('"@/services/user-data-sync"', JSON.stringify(launchDependenciesPath))
+        .replaceAll('"@/lib/user-scope"', JSON.stringify(fileURLToPath(new URL("lib/user-scope.ts", root))))
+        .replaceAll('"@/lib/workspace-routes"', JSON.stringify(join(dir, "launch-routes.ts")))
+        .replaceAll('"@/services/api/agent"', JSON.stringify(launchDependenciesPath))
+        .replaceAll('"@/stores/use-config-store"', JSON.stringify(launchDependenciesPath))
+        .replaceAll('"@/services/cloud-agent-history"', JSON.stringify(launchDependenciesPath))
+        .replaceAll('"@/services/cloud-agent-conversations"', JSON.stringify(join(dir, "conversations.ts")))
+        .replaceAll('"@/stores/use-user-store"', JSON.stringify(fileURLToPath(new URL("stores/use-user-store.ts", root)))),
+);
+const launch: typeof import("../src/services/canvas-agent-launch") = await import(join(dir, "launch.ts"));
 const nativeFetch = globalThis.fetch;
 const nativeTimer = globalThis.setTimeout;
 const originalUserState = useUserStore.getState();
 const originalScope = getActiveUserScope();
+const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
 let delays: number[] = [];
 let stops: Array<() => void> = [];
 beforeEach(() => {
+    const lockTails = new Map<string, Promise<unknown>>();
+    Object.defineProperty(globalThis, "navigator", {
+        configurable: true,
+        value: {
+            locks: {
+                request: (name: string, options: LockOptions | (() => Promise<unknown>), callback?: () => Promise<unknown>) => {
+                    const run = typeof options === "function" ? options : callback!;
+                    const next = (lockTails.get(name) || Promise.resolve())
+                        .catch(() => undefined)
+                        .then(() => {
+                            if (typeof options !== "function") options.signal?.throwIfAborted();
+                            return run();
+                        });
+                    lockTails.set(name, next);
+                    return next;
+                },
+            },
+        },
+    });
     setActiveUserScope("test-user");
     useUserStore.setState({ hydrated: true, user: { id: "test-user", username: "test-user", displayName: "Test User", role: "user", status: "active" } });
     delays = [];
     storage.data.clear();
+    Object.assign(launchTransport.state, { posts: [], profiles: [], gets: [], histories: [], canvasProjects: [], canvasSaves: [], failPost: false, failHistory: false, runOverride: null, beforeProfile: null, beforeCanvasSave: null });
     // Retain watchdog semantics; accelerate only retry waits, recording real delays.
     globalThis.setTimeout = ((fn: TimerHandler, ms?: number, ...args: unknown[]) => {
         delays.push(ms ?? 0);
@@ -58,6 +130,10 @@ afterEach(() => {
     stops = [];
     globalThis.fetch = nativeFetch;
     globalThis.setTimeout = nativeTimer;
+    if (originalWindow) Object.defineProperty(globalThis, "window", originalWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+    if (originalNavigator) Object.defineProperty(globalThis, "navigator", originalNavigator);
+    else Reflect.deleteProperty(globalThis, "navigator");
     setActiveUserScope(originalScope);
     useUserStore.setState(originalUserState);
 });
@@ -215,6 +291,225 @@ describe("Agent SSE recovery", () => {
         expect(result.statuses).not.toContain("disconnected");
         result.finish();
         await result.done;
+    });
+});
+
+function localConversation(id: string, updatedAt: string, draft = ""): CloudAgentConversation {
+    return { id, title: id, draft, messages: [{ id: `${id}-user`, role: "user", text: id }], run: null, permissionMode: "request_approval", createdAt: "2026-11-30T00:00:00Z", updatedAt };
+}
+
+describe("Agent conversation storage across tabs", () => {
+    it("merges stale snapshots without overwriting another tab or reviving explicit deletions", async () => {
+        const first = localConversation("first", "2026-11-30T00:00:01Z", "旧草稿");
+        await conversations.saveCloudAgentConversations(first.id, [first]);
+        const stale = await conversationsTabB.loadCloudAgentConversations();
+        const newer = { ...first, updatedAt: "2026-11-30T00:00:03Z", draft: "新草稿" };
+        const second = localConversation("second", "2026-11-30T00:00:02Z", "另一个对话");
+        await conversations.saveCloudAgentConversations(second.id, [newer, second]);
+        await conversationsTabB.saveCloudAgentConversations(first.id, stale.conversations);
+        const merged = await conversations.loadCloudAgentConversations();
+        expect(merged.conversations.map((item) => item.id).sort()).toEqual(["first", "second"]);
+        expect(merged.conversations.find((item) => item.id === "first")?.draft).toBe("新草稿");
+        expect(merged.activeId).toBe("second");
+        expect((await conversationsTabB.loadCloudAgentConversations()).activeId).toBe("first");
+        await conversations.saveCloudAgentConversations(second.id, [second], "test-user", { deletedIds: [first.id] });
+        await conversationsTabB.saveCloudAgentConversations(first.id, [{ ...first, updatedAt: "2099-01-01T00:00:00Z" }]);
+        const deleted = await conversationsTabB.loadCloudAgentConversations();
+        expect(deleted.conversations.map((item) => item.id)).toEqual(["second"]);
+        expect(deleted.activeId).toBeNull();
+        expect(deleted.deletedIds).toContain("first");
+        expect((await conversations.loadCloudAgentConversations("other-user")).conversations).toEqual([]);
+    });
+
+    it("serializes simultaneous writes from independent module instances", async () => {
+        await Promise.all([conversations.saveCloudAgentConversations("a", [localConversation("a", "2026-11-30T00:00:01Z")]), conversationsTabB.saveCloudAgentConversations("b", [localConversation("b", "2026-11-30T00:00:01Z")])]);
+        expect((await conversations.loadCloudAgentConversations()).conversations.map((item) => item.id).sort()).toEqual(["a", "b"]);
+    });
+});
+
+const launchRequestId = "launch-request-123";
+const launchCanvasId = "launch-canvas";
+const launchConfig = (available = ["channel::original"]) => ({ model: "channel::changed", available }) as unknown as AiConfig;
+async function seedLaunch(patch: Partial<CanvasAgentLaunchTicket> = {}) {
+    const ticket: CanvasAgentLaunchTicket = {
+        version: 1,
+        requestId: launchRequestId,
+        conversationId: `launch-${launchRequestId}`,
+        canvasId: launchCanvasId,
+        scope: "test-user",
+        text: "生成一份分镜计划",
+        modelKey: "channel::original",
+        createdAt: "2026-11-30T00:00:00Z",
+        status: "ready",
+        ...patch,
+    };
+    await storage.localForageStorageForScope("test-user").setItem(`canvas-agent-launch-v1:${launchRequestId}`, JSON.stringify(ticket));
+    return ticket;
+}
+
+describe("Canvas Agent handoff recovery", () => {
+    it("opens synchronously and navigates only after real attachment nodes are saved", async () => {
+        const browserStorage = new Map<string, string>();
+        const destinations: string[] = [];
+        let opened = 0;
+        const tab = {
+            closed: false,
+            opener: {},
+            document: { title: "", body: { textContent: "" } },
+            location: { replace: (url: string) => destinations.push(url) },
+            close() {
+                this.closed = true;
+            },
+        };
+        Object.defineProperty(globalThis, "window", {
+            configurable: true,
+            value: {
+                location: { origin: "https://canvas.test", href: "https://canvas.test/create" },
+                localStorage: { getItem: (key: string) => browserStorage.get(key) ?? null, setItem: (key: string, value: string) => browserStorage.set(key, value) },
+                open: () => {
+                    opened++;
+                    return tab;
+                },
+            },
+        });
+        setActiveUserScope("test-user");
+        let confirmSave!: () => void;
+        const saved = new Promise<void>((resolve) => {
+            confirmSave = resolve;
+        });
+        launchTransport.state.beforeCanvasSave = () => saved;
+        const opening = launch.openCanvasAgentLaunch({
+            text: "参考 @[attachment:photo] 和 @[asset:script] @[skill:story] 创作",
+            displayText: "参考 @照片 和 @故事 @编剧 创作",
+            modelKey: "channel::original",
+            pinnedSkillIds: ["story", "story"],
+            attachments: [
+                { id: "photo", kind: "image", title: "照片.png", storageKey: "resource:photo", width: 600, height: 900, mimeType: "image/png" },
+                { id: "script", kind: "text", title: "故事.md", assetId: "script", text: "实际故事正文" },
+                { id: "clip", kind: "video", title: "片段.mp4", storageKey: "resource:clip", width: 1920, height: 1080 },
+                { id: "voice", kind: "audio", title: "声音.mp3", storageKey: "resource:voice", durationMs: 3000 },
+            ],
+        });
+        expect(opened).toBe(1);
+        await new Promise((resolve) => nativeTimer(resolve, 5));
+        expect(destinations).toEqual([]);
+        confirmSave();
+        const { canvasId, requestId } = await opening;
+        const storedCanvas = launchTransport.state.canvasSaves[0];
+        const nodes = storedCanvas.nodes;
+        expect(nodes).toHaveLength(4);
+        expect(nodes.map((node: { id: string }) => node.id)).toEqual([1, 2, 3, 4].map((index) => `launch-${requestId}-${index}`));
+        expect(nodes[0].width / nodes[0].height).toBeCloseTo(600 / 900);
+        expect(nodes[0].metadata).toMatchObject({ storageKey: "resource:photo", content: "/api/resources/photo/file", status: "success" });
+        expect(nodes[1].metadata).toMatchObject({ content: "实际故事正文", assetId: "script" });
+        expect(nodes[2].type).toBe("video");
+        expect(nodes[3].type).toBe("audio");
+        expect(new URL(destinations[0]).pathname).toBe(`/canvas/${canvasId}`);
+        const claim = await launch.claimCanvasAgentLaunch(canvasId, requestId);
+        expect(claim.ticket.pinnedSkillIds).toEqual(["story"]);
+        expect(claim.ticket.displayText).toBe("参考 @照片 和 @故事 @编剧 创作");
+        expect(claim.ticket.text).toContain(`@[node:${nodes[0].id}]`);
+        expect(claim.ticket.text).toContain(`@[node:${nodes[3].id}]`);
+        expect(claim.ticket.text).not.toMatch(/@\[(attachment|asset):/);
+        claim.release();
+        launchTransport.state.failPost = true;
+        await expect(launch.resumeCanvasAgentLaunch(canvasId, requestId, launchConfig(), new AbortController().signal)).rejects.toThrow("response lost");
+        const original = structuredClone(launchTransport.state.posts[0]);
+        expect(original.pinnedSkillIds).toEqual(["story"]);
+        expect(original.focusNodeIds).toEqual(nodes.map((node: { id: string }) => node.id));
+        expect((await conversations.loadCloudAgentPendingSubmission(`launch-${requestId}`))?.displayText).toBe("参考 @照片 和 @故事 @编剧 创作");
+        launchTransport.state.failPost = false;
+        await launch.resumeCanvasAgentLaunch(canvasId, requestId, launchConfig([]), new AbortController().signal);
+        expect(launchTransport.state.posts).toEqual([original, original]);
+        expect(launchTransport.state.canvasProjects).toHaveLength(1);
+        expect(launchTransport.state.canvasSaves).toHaveLength(1);
+    });
+
+    it("rejects local-only media and unresolved attachment tokens before opening or saving", async () => {
+        await expect(launch.openCanvasAgentLaunch({ text: "参考图片创作", modelKey: "channel::original", attachments: [{ id: "local", title: "未上传.png", kind: "image", storageKey: "image:local" }] })).rejects.toThrow("尚未上传");
+        await expect(launch.openCanvasAgentLaunch({ text: "参考 @[attachment:missing]", modelKey: "channel::original" })).rejects.toThrow("没有对应的附件");
+        await expect(launch.openCanvasAgentLaunch({ text: "参考文件", modelKey: "channel::original", attachments: [{ id: "file", title: "故事.md", kind: "text", storageKey: "resource:file" }] })).rejects.toThrow("文本正文");
+        expect(launchTransport.state.canvasProjects).toEqual([]);
+        expect(launchTransport.state.posts).toEqual([]);
+    });
+
+    it("replays the original model, body and idempotency key after a lost response", async () => {
+        await seedLaunch();
+        launchTransport.state.failPost = true;
+        await expect(launch.resumeCanvasAgentLaunch(launchCanvasId, launchRequestId, launchConfig(), new AbortController().signal)).rejects.toThrow("response lost");
+        const originalRequest = structuredClone(launchTransport.state.posts[0]);
+        expect(originalRequest).toMatchObject({ canvasId: launchCanvasId, prompt: "生成一份分镜计划", model: "original", channelId: "channel", idempotencyKey: launchRequestId, profileRevision: 7, permissionMode: "request_approval" });
+        launchTransport.state.failPost = false;
+        const resumed = await launch.resumeCanvasAgentLaunch(launchCanvasId, launchRequestId, launchConfig([]), new AbortController().signal);
+        expect(launchTransport.state.posts).toEqual([originalRequest, originalRequest]);
+        expect(launchTransport.state.profiles).toHaveLength(1);
+        expect(resumed.id).toBe(`launch-${launchRequestId}`);
+        expect(resumed.model).toBe("channel::original");
+        expect(await conversations.loadCloudAgentPendingSubmission(resumed.id)).toBeNull();
+    });
+
+    it("restores accepted receipts without another POST and preserves later drafts and pending turns", async () => {
+        await seedLaunch();
+        launchTransport.state.failHistory = true;
+        await expect(launch.resumeCanvasAgentLaunch(launchCanvasId, launchRequestId, launchConfig(), new AbortController().signal)).rejects.toThrow("history unavailable");
+        expect(launchTransport.state.posts).toHaveLength(1);
+        const conversationId = `launch-${launchRequestId}`;
+        await conversations.saveCloudAgentConversations(conversationId, [{ ...localConversation(conversationId, "2099-01-01T00:00:00Z", "第二轮未发草稿"), model: "channel::later" }]);
+        const later = { key: "later-request-123", fingerprint: "later", request: { canvasId: launchCanvasId, prompt: "第二轮", model: "later", idempotencyKey: "later-request-123" } };
+        await conversations.saveCloudAgentPendingSubmission(conversationId, later);
+        launchTransport.state.failHistory = false;
+        const resumed = await launch.resumeCanvasAgentLaunch(launchCanvasId, launchRequestId, launchConfig([]), new AbortController().signal);
+        expect(launchTransport.state.posts).toHaveLength(1);
+        expect(launchTransport.state.gets).toEqual(["run-accepted"]);
+        expect(resumed.draft).toBe("第二轮未发草稿");
+        expect(resumed.model).toBe("channel::later");
+        expect(await conversations.loadCloudAgentPendingSubmission(conversationId)).toEqual(later);
+        expect((await conversations.loadCloudAgentConversations()).conversations.find((item) => item.id === conversationId)?.draft).toBe("第二轮未发草稿");
+    });
+
+    it("holds the claim until release so a second tab sees the receipt instead of sending again", async () => {
+        await seedLaunch();
+        const first = await launch.claimCanvasAgentLaunch(launchCanvasId, launchRequestId);
+        let secondAcquired = false;
+        const secondPromise = launch.claimCanvasAgentLaunch(launchCanvasId, launchRequestId).then((claim) => {
+            secondAcquired = true;
+            return claim;
+        });
+        await new Promise((resolve) => nativeTimer(resolve, 5));
+        expect(secondAcquired).toBe(false);
+        await launch.markCanvasAgentLaunchAccepted(first.ticket, { id: "run-accepted", canvasId: launchCanvasId, idempotencyKey: launchRequestId, conversationId: "server-conversation" } as Parameters<typeof launch.markCanvasAgentLaunchAccepted>[1]);
+        first.release();
+        const second = await secondPromise;
+        expect(second.ticket.receipt?.runId).toBe("run-accepted");
+        second.release();
+        expect(launchTransport.state.posts).toEqual([]);
+    });
+
+    it("rejects account and canvas mismatches without creating an Agent run", async () => {
+        await seedLaunch();
+        await expect(launch.claimCanvasAgentLaunch("other-canvas", launchRequestId)).rejects.toThrow("不符");
+        await seedLaunch({ scope: "other-user" });
+        await expect(launch.claimCanvasAgentLaunch(launchCanvasId, launchRequestId)).rejects.toThrow("不符");
+        await seedLaunch();
+        setActiveUserScope("other-user");
+        useUserStore.setState({ user: { id: "other-user", username: "other-user", displayName: "Other", role: "user", status: "active" } });
+        await expect(launch.claimCanvasAgentLaunch(launchCanvasId, launchRequestId)).rejects.toThrow("不可用");
+        expect(launchTransport.state.posts).toEqual([]);
+    });
+
+    it("aborts before submission when the active account changes while loading the profile", async () => {
+        await seedLaunch();
+        launchTransport.state.beforeProfile = () => setActiveUserScope("other-user");
+        await expect(launch.resumeCanvasAgentLaunch(launchCanvasId, launchRequestId, launchConfig(), new AbortController().signal)).rejects.toMatchObject({ name: "AbortError" });
+        expect(launchTransport.state.posts).toEqual([]);
+    });
+
+    it("rejects a receipt whose fetched run belongs to another canvas", async () => {
+        await seedLaunch({ status: "accepted", receipt: { runId: "wrong-run" } });
+        launchTransport.state.runOverride = { id: "wrong-run", canvasId: "other-canvas", idempotencyKey: launchRequestId, conversationId: "foreign-conversation", status: "running" };
+        await expect(launch.resumeCanvasAgentLaunch(launchCanvasId, launchRequestId, launchConfig([]), new AbortController().signal)).rejects.toThrow();
+        expect(launchTransport.state.posts).toEqual([]);
+        expect(launchTransport.state.histories).toEqual([]);
     });
 });
 

@@ -10,20 +10,31 @@ type InspirationReference struct {
 
 // UserInspirationCanvas 是灵感关联画布的公开分享信息，不落库，由接口返回前解析。
 type UserInspirationCanvas struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
-	Token string `json:"token"`
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Revision int64  `json:"revision"`
 }
 
+type InspirationAuthor struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	AvatarURL string `json:"avatarUrl,omitempty"`
+}
+
+const (
+	InspirationPending  = "pending"
+	InspirationApproved = "approved"
+	InspirationRejected = "rejected"
+)
+
 // UserInspiration 保存用户自建灵感；ClientID 仅用于同一作者的创建重试去重。
-// 所有自建灵感公开可读，写操作仍校验作者。
+// 只有审核通过的修订公开可读；作者和管理员可以读取待审内容。
 type UserInspiration struct {
 	ID              string                 `json:"id" gorm:"primaryKey;size:64"`
 	OwnerID         string                 `json:"ownerId" gorm:"size:36;not null;index;uniqueIndex:idx_user_inspirations_owner_client,priority:1"`
 	ClientID        *string                `json:"-" gorm:"size:200;uniqueIndex:idx_user_inspirations_owner_client,priority:2"`
 	Mode            string                 `json:"mode" gorm:"size:16;not null"`
 	Title           string                 `json:"title" gorm:"size:200;not null"`
-	Description     string                 `json:"description" gorm:"size:500"`
 	Image           string                 `json:"image" gorm:"size:2000"`
 	CoverResourceID string                 `json:"coverResourceId,omitempty" gorm:"size:80"`
 	WorkURL         string                 `json:"workUrl" gorm:"size:2000"`
@@ -33,6 +44,15 @@ type UserInspiration struct {
 	References      []InspirationReference `json:"references" gorm:"serializer:json;type:text"`
 	CanvasID        string                 `json:"canvasId,omitempty" gorm:"size:80"`
 	Canvas          *UserInspirationCanvas `json:"canvas,omitempty" gorm:"-"`
+	CanvasPrepared  bool                   `json:"canvasPrepared" gorm:"-"`
+	CanvasSnapshot  string                 `json:"-" gorm:"type:text"`
+	CanvasResources []string               `json:"-" gorm:"serializer:json;type:text"`
+	Author          *InspirationAuthor     `json:"author,omitempty" gorm:"-"`
+	Status          string                 `json:"status" gorm:"size:16;not null;default:pending;index"`
+	Revision        int64                  `json:"revision" gorm:"not null;default:1"`
+	ReviewNote      string                 `json:"reviewNote" gorm:"size:1000"`
+	ReviewedBy      string                 `json:"reviewedBy,omitempty" gorm:"size:36"`
+	ReviewedAt      *time.Time             `json:"reviewedAt,omitempty"`
 	CreatedAt       time.Time              `json:"createdAt"`
 	UpdatedAt       time.Time              `json:"updatedAt"`
 }

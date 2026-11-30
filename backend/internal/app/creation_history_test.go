@@ -24,7 +24,7 @@ func historyTestService(t *testing.T) (*Service, *gorm.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = db.AutoMigrate(&model.CreationConversation{}, &model.CreationConversationMessage{}, &model.CreationConversationResource{}, &model.Resource{}, &model.Task{}, &model.CanvasProject{}); err != nil {
+	if err = db.AutoMigrate(&model.CreationConversation{}, &model.CreationConversationMessage{}, &model.CreationConversationResource{}, &model.Resource{}, &model.Asset{}, &model.Task{}, &model.CanvasProject{}); err != nil {
 		t.Fatal(err)
 	}
 	sqlDB, _ := db.DB()
@@ -35,6 +35,25 @@ func historyTestService(t *testing.T) (*Service, *gorm.DB) {
 func historyMessage(id, text string, revision int64) CreationHistoryMessage {
 	return CreationHistoryMessage{ID: id, Revision: revision, Data: map[string]any{"id": id, "role": "assistant", "content": text, "createdAt": "2026-10-24T01:00:00Z", "status": "done"}}
 }
+
+func TestCreationHistoryTextAssetOwnership(t *testing.T) {
+	s, db := historyTestService(t)
+	for _, asset := range []model.Asset{{ID: "own-text", UserID: "u1", Kind: "text"}, {ID: "foreign-text", UserID: "u2", Kind: "text"}} {
+		if err := db.Create(&asset).Error; err != nil {
+			t.Fatal(err)
+		}
+		message := historyMessage("message-"+asset.ID, "reference", 0)
+		message.Data["attachments"] = []any{map[string]any{"id": "attachment", "assetId": asset.ID, "type": "text/plain", "text": "display copy"}}
+		_, err := s.SyncCreationHistory("u1", "creation-"+asset.ID, CreationHistoryMutation{Messages: []CreationHistoryMessage{message}})
+		if asset.UserID == "u1" && err != nil {
+			t.Fatal(err)
+		}
+		if asset.UserID != "u1" && err == nil {
+			t.Fatal("foreign text asset was saved into history")
+		}
+	}
+}
+
 func syncHistory(t *testing.T, s *Service, id string, req CreationHistoryMutation) *CreationHistoryDetail {
 	t.Helper()
 	value, err := s.SyncCreationHistory("u1", id, req)

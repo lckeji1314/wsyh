@@ -5,6 +5,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { removeCreationAttachment } from "../src/pages/create/creation-assets";
+import { defaultCreationMode } from "../src/pages/create/creation-types";
+import { normalizeCreationComposerPreferences } from "../src/stores/use-creation-preferences-store";
 import { moduleGroupSource } from "./helpers/module-group-source";
 
 function compactSource(source: string) {
@@ -163,12 +165,15 @@ describe("creation library button", () => {
 });
 
 describe("creation homepage default mode", () => {
-    test("opens the empty homepage on image generation instead of video", () => {
+    test("opens new creation on text without restoring a previous mode", () => {
         const source = readCreateSource();
         expect(source).toContain("import { defaultCreationMode, modeLabels,");
-        expect(source).toContain("initialComposerPreferences.mode || defaultCreationMode");
-        expect(source).toContain("saved.mode || defaultCreationMode");
-        expect(source).not.toContain('mode || "video"');
+        expect(defaultCreationMode).toBe("text");
+        expect(normalizeCreationComposerPreferences({ mode: "video", image: { ratio: "4:3" }, video: { seconds: "8" } })).toEqual({ image: { ratio: "4:3" }, video: { seconds: "8" } });
+        expect(source).toContain("setMode(defaultCreationMode)");
+        expect(source).not.toContain("rememberMode");
+        const menu = readFileSync(resolve(import.meta.dir, "../src/components/creation-mode-menu.tsx"), "utf8");
+        expect(menu).not.toContain('key: "agent"');
     });
 });
 

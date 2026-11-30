@@ -1,12 +1,11 @@
 import { Alert, App, Button } from "antd";
-import { Heart, Play, Plus, Share2 } from "lucide-react";
+import { Play, Plus } from "lucide-react";
 import { ListSearchInput } from "@/components/ui/base/list-search-input";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import { PaginationBar } from "@/components/layout/workspace-page";
 import { WorkspaceErrorState, WorkspaceLoadingState, WorkspaceState } from "@/components/layout/workspace-state";
-import { Tooltip } from "@/components/ui/base/tooltip";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useAuthEntry } from "@/hooks/use-auth-entry";
 import { createClientUUID } from "@/lib/client-id";
@@ -62,7 +61,6 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
     const favorites = useInspirationStore((state) => state.favorites);
     const hydrated = useInspirationStore((state) => state.hydrated);
     const hydrationError = useInspirationStore((state) => state.hydrationError);
-    const updateEntry = useInspirationStore((state) => state.updateEntry);
     const toggleFavorite = useInspirationStore((state) => state.toggleFavorite);
 
     const [catalog, setCatalog] = useState<InspirationCatalog | null>(null);
@@ -171,7 +169,7 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
         const filtered = resolved.filter((item) => {
             if (category !== "all" && (item.category?.trim() ?? "") !== category) return false;
             if (!keyword) return true;
-            const haystack = [item.title, item.description, item.category, categoryLabel(item)].join(" ").toLowerCase();
+            const haystack = [item.title, item.prompt, item.category, categoryLabel(item)].join(" ").toLowerCase();
             return haystack.includes(keyword);
         });
         // 自建条目固定在最前，刚建好的条目不会被打散到后面几页；内置条目按当天顺序轮换，上新排在前面。
@@ -199,23 +197,14 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
     const handleUse = useCallback(
         (item: CreationInspiration) => {
             setDetail(null);
-            if (item.canvas?.token) {
-                navigate(`/share/canvas/${encodeURIComponent(item.canvas.token)}`);
+            if (item.mode === "canvas" || item.canvasId) {
+                if (!item.id || !item.canvasPrepared || !item.canvas || !item.revision) return;
+                navigate(`/inspirations/${encodeURIComponent(item.id)}/canvas?revision=${item.revision}`);
                 return;
             }
             onUse(item);
         },
         [navigate, onUse],
-    );
-
-    const handleCopy = useCallback(
-        (text: string, label: string) => {
-            void navigator.clipboard.writeText(text).then(
-                () => message.success(`${label}已复制`),
-                () => message.error("复制失败，请手动选中文本"),
-            );
-        },
-        [message],
     );
 
     const handleOpen = async (item: CreationInspiration) => {
@@ -274,32 +263,18 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
 
     const handleSubmit = async (draft: UserInspirationInput) => {
         if (!remote.isCurrent()) throw new Error("登录状态已变化，请重新打开灵感后操作");
-        if (editing && !editing.ownerId) {
-            const patch = {
-                title: draft.title,
-                description: draft.description,
-                image: draft.image,
-                mode: draft.mode,
-                prompt: draft.prompt,
-                category: draft.category,
-                references: draft.references,
-            };
-            updateEntry(catalogIdOf(editing), patch);
-            message.success("已保存到当前浏览器");
-            setDetail((current) => (current && catalogIdOf(current) === catalogIdOf(editing) ? { ...current, ...patch } : current));
-            setEditing(null);
-            return;
-        }
+        if (editing && editing.ownerId !== userId) throw new Error("只能编辑自己的灵感作品");
         await remote.save({ ...draft, ...(!editing ? { clientId: createKey.current } : {}) }, editing);
         // 新建后清掉筛选，确保用户立即看到刚创建的灵感。
         setCategory("all");
         setSearch("");
         setPage(1);
-        message.success(editing ? "修改已保存" : "灵感已发布");
+        message.success("已提交审核，通过后会公开展示");
     };
 
     const handleShare = useCallback(
         async (item: CreationInspiration) => {
+            if (item.ownerId && item.status !== "approved") return;
             const url = `${window.location.origin}${window.location.pathname}?inspiration=${encodeURIComponent(catalogIdOf(item))}#creation-inspirations`;
             try {
                 await navigator.clipboard.writeText(`${item.title}\n${url}`);
@@ -382,18 +357,7 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
                         <div className="inspiration-gallery">
                             {paged.map((item) => {
                                 const id = catalogIdOf(item);
-                                return (
-                                    <InspirationCard
-                                        key={id}
-                                        item={item}
-                                        favorite={favorites.includes(id)}
-                                        canFavorite={localReady}
-                                        busy={remote.busy}
-                                        onOpen={() => void handleOpen(item)}
-                                        onToggleFavorite={() => handleToggleFavorite(item)}
-                                        onShare={() => void handleShare(item)}
-                                    />
-                                );
+                                return <InspirationCard key={id} item={item} category={categoryLabel(item)} owned={item.ownerId === userId} onOpen={() => void handleOpen(item)} />;
                             })}
                         </div>
                         <PaginationBar current={currentPage} pageSize={pageSize} total={visible.length} pageSizeOptions={[30, 60, 90]} onChange={handlePageChange} />
@@ -410,16 +374,15 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
             </div>
             <InspirationDetailModal
                 item={detail}
-                canEdit={Boolean(detail && ((!detail.ownerId && localReady) || (detail.ownerId && detail.ownerId === userId)))}
-                canManage={Boolean(detail?.ownerId && detail.ownerId === userId)}
                 canFavorite={localReady}
-                owned={Boolean(detail?.ownerId && detail.ownerId === userId)}
                 busy={remote.busy}
                 favorite={detail ? favorites.includes(catalogIdOf(detail)) : false}
-                categoryLabel={categoryLabel}
-                onClose={() => setDetail(null)}
+                onClose={() => {
+                    openRequest.current += 1;
+                    setDetail(null);
+                }}
                 onUse={handleUse}
-                onCopy={handleCopy}
+                onShare={(item) => void handleShare(item)}
                 onToggleFavorite={handleToggleFavorite}
                 onEdit={(item) => {
                     setDetail(null);
@@ -432,7 +395,6 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
                 open={editorOpen}
                 item={editing}
                 categoryOptions={categoryChoices}
-                serverSave={!editing || Boolean(editing.ownerId)}
                 onClose={() => {
                     setEditorOpen(false);
                     setEditing(null);
@@ -443,28 +405,16 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
     );
 }
 
-function InspirationCard({
-    item,
-    favorite,
-    canFavorite,
-    busy,
-    onOpen,
-    onToggleFavorite,
-    onShare,
-}: {
-    item: CreationInspiration;
-    favorite: boolean;
-    canFavorite: boolean;
-    busy: boolean;
-    onOpen: () => void;
-    onToggleFavorite: () => void;
-    onShare: () => void;
-}) {
-    const favoriteLabel = favorite ? "取消收藏" : "收藏";
+function InspirationCard({ item, category, owned, onOpen }: { item: CreationInspiration; category: string; owned: boolean; onOpen: () => void }) {
     const videoRef = useRef<HTMLVideoElement>(null);
     const [previewing, setPreviewing] = useState(false);
     const [videoFailed, setVideoFailed] = useState(false);
     const canPreviewVideo = item.mode === "video" && Boolean(item.workUrl) && !videoFailed;
+
+    useEffect(() => {
+        setVideoFailed(false);
+        setPreviewing(false);
+    }, [item.workUrl]);
 
     useEffect(() => {
         const video = videoRef.current;
@@ -492,6 +442,7 @@ function InspirationCard({
             >
                 <span className="inspiration-card-cover">
                     <InspirationCover key={item.image} image={item.image} />
+                    <span className="inspiration-card-category">{category}</span>
                     {canPreviewVideo ? (
                         <video
                             ref={videoRef}
@@ -513,23 +464,13 @@ function InspirationCard({
                         </span>
                     ) : null}
                 </span>
+                <span className="inspiration-card-title">{item.title}</span>
+                {owned && item.status && item.status !== "approved" ? (
+                    <span className="inspiration-card-review" data-status={item.status}>
+                        {item.status === "rejected" ? "未通过" : "审核中"}
+                    </span>
+                ) : null}
             </button>
-            <div className="inspiration-card-actions">
-                <Tooltip title={favoriteLabel}>
-                    <button type="button" data-icon-only className="inspiration-card-action" disabled={!canFavorite || busy} aria-label={`${favoriteLabel}：${item.title}`} aria-pressed={favorite} onClick={onToggleFavorite}>
-                        <span aria-hidden="true">
-                            <Heart className="size-3.5" fill={favorite ? "currentColor" : "none"} />
-                        </span>
-                    </button>
-                </Tooltip>
-                <Tooltip title="分享">
-                    <button type="button" data-icon-only className="inspiration-card-action" disabled={busy} aria-label={`分享：${item.title}`} onClick={onShare}>
-                        <span aria-hidden="true">
-                            <Share2 className="size-3.5" />
-                        </span>
-                    </button>
-                </Tooltip>
-            </div>
         </article>
     );
 }

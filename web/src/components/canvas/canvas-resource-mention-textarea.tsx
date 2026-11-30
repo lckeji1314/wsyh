@@ -669,6 +669,7 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
                         setAutoLinkCursor(null);
                         if (event.relatedTarget instanceof Element && event.relatedTarget.closest("[data-canvas-resource-mention-menu]")) return;
                         window.setTimeout(() => {
+                            if (document.activeElement === editorRef.current || document.activeElement === textareaRef.current) return;
                             if (document.activeElement?.closest("[data-canvas-resource-mention-menu]")) return;
                             closeMention();
                         }, 120);
@@ -775,6 +776,7 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
                     setAutoLinkCursor(null);
                     if (event.relatedTarget instanceof Element && event.relatedTarget.closest("[data-canvas-resource-mention-menu]")) return;
                     window.setTimeout(() => {
+                        if (document.activeElement === editorRef.current || document.activeElement === textareaRef.current) return;
                         if (document.activeElement?.closest("[data-canvas-resource-mention-menu]")) return;
                         closeMention();
                     }, 120);

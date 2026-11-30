@@ -41,6 +41,7 @@ type CanvasLibrarySummary struct {
 	ProjectID    string           `json:"projectId,omitempty"`
 	Title        string           `json:"title"`
 	Revision     int64            `json:"revision"`
+	Purpose      string           `json:"purpose,omitempty"`
 	CreatedAt    time.Time        `json:"createdAt"`
 	UpdatedAt    time.Time        `json:"updatedAt"`
 	NodeCount    int              `json:"nodeCount"`
@@ -55,7 +56,10 @@ type CanvasLibraryPage struct {
 	HasMore  bool                   `json:"hasMore"`
 }
 
-func (s *Service) UserCanvasProjectsPage(userID string, page int, pageSize int, projectID string, search string, sort string) (CanvasLibraryPage, error) {
+func (s *Service) UserCanvasProjectsPage(userID string, page int, pageSize int, projectID string, search string, sort string, excludePurpose string) (CanvasLibraryPage, error) {
+	if excludePurpose != "" && excludePurpose != "tutorial" {
+		return CanvasLibraryPage{}, kernel.BadAuthRequest("excludePurpose 仅支持 tutorial")
+	}
 	if page < 1 {
 		page = 1
 	}
@@ -68,14 +72,15 @@ func (s *Service) UserCanvasProjectsPage(userID string, page int, pageSize int, 
 	if pageSize > 50 {
 		pageSize = 50
 	}
-	projects, total, err := s.repo.UserCanvasProjectsPage(userID, page, pageSize, projectID, search, sort)
+	projects, total, err := s.repo.UserCanvasProjectsPage(userID, page, pageSize, projectID, search, sort, excludePurpose)
 	if err != nil {
 		return CanvasLibraryPage{}, err
 	}
 	result := CanvasLibraryPage{Projects: make([]CanvasLibrarySummary, 0, len(projects)), Page: page, PageSize: pageSize, Total: total, HasMore: int64(page)*int64(pageSize) < total}
 	for _, project := range projects {
 		var document struct {
-			Nodes []map[string]any `json:"nodes"`
+			Nodes   []map[string]any `json:"nodes"`
+			Purpose string           `json:"purpose"`
 		}
 		if err := json.Unmarshal([]byte(project.PayloadJSON), &document); err != nil {
 			return CanvasLibraryPage{}, err
@@ -108,7 +113,7 @@ func (s *Service) UserCanvasProjectsPage(userID string, page int, pageSize int, 
 			item["metadata"] = metadata
 			preview = append(preview, item)
 		}
-		result.Projects = append(result.Projects, CanvasLibrarySummary{ID: project.ID, ProjectID: project.ProjectID, Title: project.Title, Revision: project.Revision, CreatedAt: project.CreatedAt, UpdatedAt: project.UpdatedAt, NodeCount: len(document.Nodes), PreviewNodes: preview})
+		result.Projects = append(result.Projects, CanvasLibrarySummary{ID: project.ID, ProjectID: project.ProjectID, Title: project.Title, Revision: project.Revision, Purpose: document.Purpose, CreatedAt: project.CreatedAt, UpdatedAt: project.UpdatedAt, NodeCount: len(document.Nodes), PreviewNodes: preview})
 	}
 	return result, nil
 }

@@ -3,7 +3,7 @@ import { zhCN as canvasBZh } from "../src/i18n/messages/areas/canvasB/zh-CN";
 import { readFileSync } from "node:fs";
 
 import { formatAbsoluteDateTime, formatRelativeTime } from "../src/lib/relative-time";
-import { skillAccent, skillAccentNames, skillGlyph } from "../src/pages/skills/skill-catalog";
+import { skillAccent, skillAccentNames } from "../src/pages/skills/skill-catalog";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const css = read("../src/styles/workspace-product.css").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -22,16 +22,10 @@ describe("relative time", () => {
 });
 
 describe("skill identity", () => {
-    test("glyph uses the first grapheme of the name", () => {
-        expect(skillGlyph("分镜大师")).toBe("分");
-        expect(skillGlyph("  storyboard")).toBe("S");
-        expect(skillGlyph("")).toBe("技");
-    });
     test("accent is fixed for built-in categories and stable for custom ones", () => {
         expect(skillAccent("drama")).toBe("blue");
         expect(skillAccent("custom-root")).toBe(skillAccent("custom-root"));
         expect(skillAccentNames).toContain(skillAccent("custom-root"));
-        for (const name of skillAccentNames) expect(css).toContain(`.skill-tile[data-accent="${name}"]`);
     });
 });
 
@@ -62,24 +56,5 @@ describe("canvas library card", () => {
         expect(card).toContain("canvas-collection-rename");
         expect(css).toMatch(/\.canvas-collection-card:is\(:hover, :focus-within\) :is\(\.canvas-collection-select, \.canvas-collection-rename, \.canvas-collection-actions\)/);
         expect(css).toMatch(/@media \(hover: none\) \{ :is\(\.canvas-collection-select, \.canvas-collection-rename, \.canvas-collection-actions\) \{ opacity: 1; \} \}/);
-    });
-});
-
-describe("skills library", () => {
-    const page = read("../src/pages/skills/index.tsx");
-    test("uses a single left rail instead of top tabs and a platform select", () => {
-        expect(page).toContain('className="skills-rail"');
-        expect(page).not.toContain("SegmentedControl");
-        expect(page).not.toContain("SkillCurationBrowser");
-        expect(page).not.toContain("skills-tabs");
-    });
-    test("cards label their stats and keep add as a compact toggle", () => {
-        expect(page).toContain("人加入");
-        expect(page).toContain("aria-pressed={skill.isAdded}");
-        expect(page).toContain("aria-pressed={skill.isLike}");
-        expect(page).toContain("/skills/${encodeURIComponent(skill.skillId)}/edit");
-        expect(css).toMatch(/\.skill-tile:is\(:hover, :focus-within\) \.skill-tile-actions/);
-        expect(css).toMatch(/\.skill-tile-name-text \{[^}]*-webkit-line-clamp: 2;/);
-        expect(css).toMatch(/\.skill-tile-description \{[^}]*-webkit-line-clamp: 2;/);
     });
 });

@@ -1,5 +1,5 @@
 import type { CreationMode } from "@/lib/creation-mode";
-import type { InspirationCanvas, InspirationReference } from "@/services/api/inspirations";
+import type { InspirationCanvas, InspirationReference, UserInspiration } from "@/services/api/inspirations";
 export type { InspirationCanvas, InspirationReference } from "@/services/api/inspirations";
 import { HIGHLIGHT_REVISIONS } from "./source-revisions";
 
@@ -68,9 +68,9 @@ export type CreationInspiration = {
     /** 服务器自建灵感的作者；外部目录不带这个字段。 */
     ownerId?: string;
     title: string;
-    description: string;
+    description?: string;
     image: string;
-    mode: CreationMode;
+    mode: CreationMode | "canvas";
     prompt: string;
     /** 上游分类 id，标签表见 public/inspirations/manifest.json。 */
     category?: string;
@@ -80,9 +80,15 @@ export type CreationInspiration = {
     /** 作品地址；视频打开后播放它，图片模式是原图。 */
     workUrl?: string;
     workResourceId?: string;
-    /** 关联的只读公开画布；同款创作入口。 */
+    /** 已审核作品版本对应的画布预览；作者也可预览自己待审的版本。 */
     canvasId?: string;
     canvas?: InspirationCanvas;
+    canvasPrepared?: boolean;
+    revision?: number;
+    status?: UserInspiration["status"];
+    reviewNote?: string;
+    reviewedAt?: string;
+    author?: UserInspiration["author"];
     featured?: boolean;
     /** 来源归属；缺省视为本项目原创。 */
     sourceId?: InspirationSourceId;

@@ -144,7 +144,6 @@ func Models() []any {
 		&model.CanvasEditLease{},
 		&model.WorkbenchTool{},
 		&model.WorkbenchPreset{},
-		&model.CreationTemplate{},
 		&model.PoseLibrarySource{},
 		&model.PoseLibraryItem{},
 		&model.InspirationFeedEntry{},

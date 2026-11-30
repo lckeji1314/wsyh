@@ -121,7 +121,7 @@ test("普通用户能在真实技能页浏览正文，旧技能所有者也没�
     expect(host.textContent).toContain("已有技能");
     expect(host.textContent).toContain("按行业推荐");
     expect(host.textContent).not.toContain("安装技能");
-    expect(host.querySelector(".skill-tile-edit")).toBeNull();
+    expect(host.querySelector('button[aria-label^="在工作台编辑"], button[aria-label^="在工作台查看"]')).toBeNull();
     await act(async () => host.querySelector<HTMLButtonElement>('button[title="已有技能"]')!.click());
     const detail = document.querySelector(".skill-package-shell")!;
     expect(detail.textContent).toContain("工作法正文");
@@ -131,7 +131,7 @@ test("普通用户能在真实技能页浏览正文，旧技能所有者也没�
     expect(detail.querySelector(".skill-package-actions")?.textContent).not.toContain("作者工作台");
     await act(async () => useUserStore.setState({ user: { ...useUserStore.getState().user!, role: "admin" } }));
     expect(host.textContent).toContain("安装技能");
-    expect(host.querySelector(".skill-tile-edit")).not.toBeNull();
+    expect(host.querySelector('button[aria-label^="在工作台编辑"], button[aria-label^="在工作台查看"]')).not.toBeNull();
     expect(detail.querySelector(".skill-package-actions")?.textContent).toContain("同步");
     expect(detail.querySelector(".skill-package-actions")?.textContent).toContain("技能信息");
 });

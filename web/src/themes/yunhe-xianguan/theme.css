@@ -361,7 +361,6 @@
 :root[data-skin="yunhe-xianguan"] .app-workspace-sidebar,
 :root[data-skin="yunhe-xianguan"] .app-workspace-stage,
 :root[data-skin="yunhe-xianguan"] .app-user-content,
-:root[data-skin="yunhe-xianguan"] .creation-home,
 :root[data-skin="yunhe-xianguan"] .app-user-workspace .app-workspace-grid {
     background-image: var(--yx-grain);
 }
@@ -385,28 +384,6 @@
     background: var(--yx-crown);
     content: "";
     vertical-align: middle;
-}
-
-/* ---------- 创作首页：右上角一片云海仙观（白天 / 夜观各一张），左侧淡入云雾 ---------- */
-:root[data-skin="yunhe-xianguan"] .creation-home {
-    isolation: isolate;
-}
-:root[data-skin="yunhe-xianguan"] .creation-home::before {
-    position: absolute;
-    z-index: -1;
-    top: -40px;
-    right: -20px;
-    width: min(820px, 66%);
-    height: 460px;
-    background: var(--yx-hero) 62% 34% / cover no-repeat;
-    content: "";
-    opacity: 0.5;
-    pointer-events: none;
-    -webkit-mask-image: radial-gradient(ellipse 68% 62% at 64% 40%, #000 30%, transparent 76%);
-    mask-image: radial-gradient(ellipse 68% 62% at 64% 40%, #000 30%, transparent 76%);
-}
-:root[data-skin="yunhe-xianguan"].dark .creation-home::before {
-    opacity: 0.42;
 }
 
 /* 输入框：云笺 + 一圈很淡的天青描边 */
@@ -875,19 +852,6 @@
         animation: none;
         opacity: 1;
     }
-}
-
-/* ---------- 技能、插件卡片：上游分类色收成天青和玄青 ---------- */
-:root[data-skin="yunhe-xianguan"] .skill-tile-glyph {
-    background: var(--yx-mist);
-    box-shadow: inset 0 0 0 1px var(--yx-line);
-    color: var(--yx-ink);
-    font-family: var(--yx-display-font);
-}
-:root[data-skin="yunhe-xianguan"] .skill-tile.is-added .skill-tile-glyph {
-    background: var(--yx-sky);
-    box-shadow: none;
-    color: var(--yx-sheet);
 }
 
 /* ---------- 顶栏积分小葫芦 ---------- */

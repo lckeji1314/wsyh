@@ -1,0 +1,229 @@
+.inspiration-editor-form .ant-form-item {
+    margin-bottom: var(--space-4);
+}
+.inspiration-editor-form .ant-form-item-label {
+    padding-bottom: var(--space-2);
+}
+.inspiration-editor-scroll {
+    max-height: 66vh;
+    padding-inline-end: var(--space-1);
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+}
+.inspiration-editor-basics {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    gap: var(--space-4);
+}
+.inspiration-editor-alert {
+    margin-bottom: var(--space-4);
+}
+.inspiration-editor-hint,
+.inspiration-editor-footer > span,
+.inspiration-reference-add > span {
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+    line-height: 1.6;
+}
+.inspiration-editor-footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+}
+.inspiration-editor-footer > div,
+.inspiration-editor-frame-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-2);
+    margin-inline-start: auto;
+}
+.inspiration-editor-canvas-error {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+    color: var(--status-error);
+    font-size: var(--fs-caption);
+}
+.inspiration-media-field {
+    display: flex;
+    min-width: 0;
+    align-items: flex-start;
+    gap: var(--space-3);
+    padding: var(--space-2);
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-lg);
+    background: var(--user-surface);
+}
+.inspiration-media-preview {
+    display: grid;
+    width: var(--space-16);
+    height: var(--space-16);
+    flex: 0 0 var(--space-16);
+    place-items: center;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
+    border-radius: var(--r-md);
+    background: var(--user-surface-muted);
+    color: var(--user-ink-muted);
+    cursor: pointer;
+}
+.inspiration-media-preview:disabled {
+    cursor: default;
+}
+.inspiration-media-preview > svg {
+    width: var(--space-5);
+    height: var(--space-5);
+    stroke-width: var(--user-button-icon-stroke);
+}
+.inspiration-media-preview :is(img, video) {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+.inspiration-media-body {
+    display: grid;
+    min-width: 0;
+    flex: 1;
+    gap: var(--space-2);
+}
+.inspiration-media-source {
+    display: flex;
+    min-width: 0;
+    min-height: var(--space-6);
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+}
+.inspiration-media-source > span {
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.inspiration-media-clear {
+    display: inline-grid;
+    width: var(--space-6);
+    height: var(--space-6);
+    flex-shrink: 0;
+    place-items: center;
+    border: 0;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--user-ink-muted);
+    cursor: pointer;
+}
+.inspiration-media-clear > svg {
+    width: var(--space-4);
+    height: var(--space-4);
+}
+.inspiration-media-clear:hover:not(:disabled) {
+    background: var(--user-surface-muted);
+    color: var(--user-ink);
+}
+.inspiration-media-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+}
+.inspiration-media-actions button[aria-pressed="true"] {
+    border-color: var(--user-border-strong);
+    background: var(--user-control-pressed);
+    color: var(--user-ink);
+}
+.inspiration-media-link {
+    width: 100%;
+}
+.inspiration-media-status {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+}
+.inspiration-reference-editor {
+    display: grid;
+    min-width: 0;
+    gap: var(--space-2);
+}
+.inspiration-reference-row {
+    display: grid;
+    grid-template-columns: 88px minmax(0, 1fr) var(--space-8);
+    align-items: start;
+    gap: var(--space-2);
+}
+.inspiration-reference-row > .inspiration-media-field {
+    min-width: 0;
+}
+.inspiration-reference-remove {
+    margin-top: 0;
+}
+.inspiration-reference-add {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+.inspiration-frame-picker {
+    display: grid;
+    min-width: 0;
+    gap: var(--space-3);
+}
+.inspiration-frame-picker video,
+.inspiration-editor-media-dialog :is(img, video) {
+    display: block;
+    width: 100%;
+    max-height: 55vh;
+    object-fit: contain;
+    border-radius: var(--r-lg);
+    background: var(--user-surface-muted);
+}
+.inspiration-editor-media-dialog audio {
+    width: 100%;
+}
+.inspiration-editor-form button:focus-visible {
+    outline: var(--focus-ring-width) solid var(--ring);
+    outline-offset: var(--space-half);
+}
+@media (max-width: 540px) {
+    .inspiration-editor-basics {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+    }
+    .inspiration-reference-row {
+        grid-template-columns: minmax(0, 1fr) var(--space-8);
+    }
+    .inspiration-reference-row > .ant-select {
+        grid-column: 1;
+        grid-row: 1;
+        width: 112px;
+    }
+    .inspiration-reference-row > .inspiration-media-field {
+        grid-column: 1 / -1;
+        grid-row: 2;
+    }
+    .inspiration-reference-row > .inspiration-reference-remove {
+        grid-column: 2;
+        grid-row: 1;
+    }
+    .inspiration-editor-footer > span {
+        flex: 1 0 100%;
+    }
+}
+@media (pointer: coarse) {
+    .inspiration-media-clear,
+    .inspiration-media-actions button,
+    .inspiration-reference-remove {
+        min-height: 44px;
+    }
+    .inspiration-media-clear {
+        min-width: 44px;
+    }
+}

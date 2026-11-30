@@ -664,7 +664,6 @@ export const deDE: DeepStringRecord<typeof zhCN> = {
             social: "Social-Media-Inhalte",
             others: "Sonstiges",
         },
-        glyphFallback: "S",
         unknownTime: "Unbekannte Zeit",
         curation: {
             unavailable: "Kategorien sind nicht verfügbar. Bitte erneut versuchen.",

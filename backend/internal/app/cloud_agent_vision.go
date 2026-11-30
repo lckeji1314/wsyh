@@ -98,6 +98,17 @@ func (s *Service) cloudAgentVisionEnabled(req CloudAgentRequest) bool {
 }
 
 func (s *Service) cloudAgentVisionReferences(req CloudAgentRequest) (TextReferenceConfig, error) {
+	if s != nil && req.LogicalModelID != "" {
+		catalog, err := s.routeCatalogSnapshot()
+		if err != nil {
+			return TextReferenceConfig{}, err
+		}
+		item, ok := catalog.Models[req.LogicalModelID]
+		if !ok || !item.Model.Enabled || item.ProductSpec.Capability != "text" || item.ProductSpec.Inputs["image"].Max < 1 {
+			return TextReferenceConfig{}, BadAuthRequest("当前模型未声明图片输入能力")
+		}
+		return TextReferenceConfig{MaxImages: item.ProductSpec.Inputs["image"].Max}, nil
+	}
 	if s == nil || s.repo == nil || req.ChannelID == "" || req.ChannelModelKey == "" {
 		return TextReferenceConfig{}, BadAuthRequest("看图需要指定支持图片输入的渠道模型")
 	}

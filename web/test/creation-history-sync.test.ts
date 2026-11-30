@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { CreationHistorySync, type HistorySyncStatus } from "@/services/creation-history-sync";
 import { historyMessagePayload } from "@/services/creation-history-payload";
+import { creationHistoryMedia, restoreHistoryMedia } from "@/services/creation-history-media";
 import type { CreationConversation, CreationMessage } from "@/pages/create/creation-types";
 import type { HistoryDetail, HistoryMutation } from "@/services/api/creation-history";
 
@@ -591,6 +592,45 @@ describe("创作历史离线队列与修订合并", () => {
         await first.sync.sync();
         expect(first.value()[0].messages[0].settings?.videoPromptOptimization).toBe("true");
         expect(first.status().phase).toBe("synced");
+    });
+
+    test("文本素材消息经真实媒体准备、云端同步、磁盘重载和跨设备拉取后保留引用及完成正文", async () => {
+        const remote = server();
+        const prompt: CreationMessage = {
+            ...message("creation-text-user", "根据文字素材创作"),
+            role: "user",
+            attachments: [{ id: "script", assetId: "owned-script", name: "剧本", type: "text/plain", text: "已保存文字素材", storageKey: "", url: "", previewUrl: "", bytes: 21 }],
+            references: [{ id: "script-reference", nodeId: "script", attachmentId: "script", kind: "text", label: "文件1", title: "剧本", active: true }],
+        };
+        const pending: CreationMessage = { ...message("creation-text-assistant", ""), status: "pending" };
+        const prepare = creationHistoryMedia("test-user", new AbortController().signal, () => true);
+        const first = device(remote, [conversation("creation-text-history", [prompt, pending])], { prepare });
+        await first.load();
+        await first.sync.sync();
+        await first.save(first.value().map((item) => ({ ...item, messages: item.messages.map((entry) => (entry.id === pending.id ? { ...entry, status: "streaming", content: "正在整理" } : entry)) })));
+        await first.sync.sync();
+        await first.save(first.value().map((item) => ({ ...item, messages: item.messages.map((entry) => (entry.id === pending.id ? { ...entry, status: "done", content: "已完成的正文" } : entry)) })));
+        await first.sync.sync();
+        const assertRestored = (items: CreationConversation[]) => {
+            const messages = items[0].messages.map(restoreHistoryMedia);
+            expect(messages).toHaveLength(2);
+            expect(messages[0].attachments?.[0]).toMatchObject({ assetId: "owned-script", text: "已保存文字素材" });
+            expect(messages[0].references?.[0]).toMatchObject({ assetId: "owned-script" });
+            expect(messages[1]).toMatchObject({ id: pending.id, status: "done", content: "已完成的正文" });
+        };
+        const reloaded = device(remote, [], { initial: first.disk(), prepare });
+        await reloaded.load();
+        assertRestored(reloaded.value());
+        await reloaded.sync.sync();
+        assertRestored(reloaded.value());
+        const second = device(remote, [], { prepare });
+        await second.load();
+        await second.sync.sync();
+        assertRestored(second.value());
+        const callCount = remote.calls();
+        await second.sync.sync();
+        expect(remote.calls()).toBe(callCount);
+        expect(remote.rows.get("creation-text-history")?.messages[1].data.content).toBe("已完成的正文");
     });
 
     test("云端 payload 不包含临时地址、嵌套配置或渠道密钥", () => {

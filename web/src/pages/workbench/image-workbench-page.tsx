@@ -1,11 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
 import { App, Button } from "antd";
-import { BookmarkPlus, Clapperboard, Image as ImageIcon, RotateCcw } from "lucide-react";
+import { Clapperboard, Image as ImageIcon, RotateCcw } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import { CanvasResourceMentionTextarea } from "@/components/canvas/canvas-resource-mention-textarea";
-import { SaveCreationTemplateModal } from "@/components/creation-templates/save-creation-template-modal";
 import { ImageSizePicker } from "@/components/image-size-picker";
 import { WorkspacePage } from "@/components/layout/workspace-page";
 import { ModelPicker } from "@/components/model-picker";
@@ -27,7 +25,6 @@ import { resolveBrowserMediaDownloadHref, startBrowserDownload } from "@/service
 import { prepareBackendGenerationTask } from "@/services/api/generation-task";
 import { quoteModel } from "@/services/api/logical-models";
 import { resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
-import { getCreationTemplate } from "@/services/api/creation-templates";
 import { cancelGenerationTask, createGenerationTask, queryGenerationTask, retryGenerationTask, type GenerationTask } from "@/services/api/task-center";
 import { capabilitySupportedModes, createWorkbenchTask, listWorkbenchTasks, listWorkbenchTools, resolveWorkbenchResourceURL, type WorkbenchKind, type WorkbenchPromptPreset, type WorkbenchReferenceSlot, type WorkbenchTool } from "@/services/api/workbench";
 import { useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
@@ -171,16 +168,6 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     const [preset, setPreset] = useState<WorkbenchPromptPreset | null>(null);
     const [presetPending, setPresetPending] = useState<WorkbenchPromptPreset | null>(null);
     const [prompt, setPrompt] = useState("");
-    const [templateSaveOpen, setTemplateSaveOpen] = useState(false);
-    const appliedTemplateRef = useRef("");
-    const templateId = searchParams.get("template") || "";
-    const templateQuery = useQuery({
-        queryKey: ["creation-template", "workbench", kind, templateId],
-        queryFn: ({ signal }) => getCreationTemplate(templateId, signal),
-        enabled: Boolean(templateId),
-        staleTime: 60_000,
-        retry: false,
-    });
     const [references, setReferencesState] = useState<WorkbenchReference[]>([]);
     const referencesRef = useRef<WorkbenchReference[]>([]);
     const setReferences = useCallback((update: WorkbenchReference[] | ((current: WorkbenchReference[]) => WorkbenchReference[])) => {
@@ -721,7 +708,6 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         if (next) params.set("tool", next.id);
         else params.delete("tool");
         params.delete("preset");
-        params.delete("template");
         setSearchParams(params, { replace: true });
         switchToolPrompt(next);
         setMobileTab("compose");
@@ -730,7 +716,6 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     useEffect(() => {
         const toolId = searchParams.get("tool");
         if (!toolId || !tools.length) return;
-        if (searchParams.get("template")) return;
         const next = tools.find((item) => item.id === toolId);
         // 页内选择和任务恢复会先更新 tool 再改地址，这里只处理从外部链接切换过来的场景。
         if (!next || next.id === tool?.id) return;
@@ -740,77 +725,6 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         // 只随地址和目录变化触发；tool 变化不能触发，否则任务恢复在改地址前会被旧地址拉回。
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [searchParams, tools]);
-
-    // 模板链接只应用一次；模板数据、工具目录可用后再恢复场景、提示词和参数。
-    useEffect(() => {
-        if (!templateId) {
-            appliedTemplateRef.current = "";
-            return;
-        }
-        if (appliedTemplateRef.current === templateId) return;
-        if (templateQuery.isError) {
-            appliedTemplateRef.current = templateId;
-            message.error("模板加载失败");
-            return;
-        }
-        const template = templateQuery.data;
-        if (!template || template.launchTarget !== "workbench" || template.area !== kind) return;
-        const requestedToolId = template.workbenchToolId || (typeof template.config.toolId === "string" ? template.config.toolId : "");
-        const nextTool = requestedToolId ? tools.find((item) => item.id === requestedToolId) || null : null;
-        if (requestedToolId && !nextTool) {
-            if (!tools.length) return;
-            appliedTemplateRef.current = templateId;
-            message.error("模板关联的工作台工具不可用");
-            return;
-        }
-        const nextPreset = nextTool?.presets.find((item) => item.id === template.config.presetId) || nextTool?.presets[0] || null;
-        referencesRef.current.forEach(revokeReferencePreview);
-        setReferences([]);
-        setUploadSlotKey(undefined);
-        setPresetPending(null);
-        setTool(nextTool);
-        setPreset(nextPreset);
-        setPrompt(typeof template.config.prompt === "string" ? template.config.prompt : nextPreset?.promptTemplate || "");
-        setMobileTab("compose");
-        if (typeof template.config.ratio === "string" && template.config.ratio) {
-            setRatio(template.config.ratio);
-            if (kind === "image") rememberImageSettings({ ratio: template.config.ratio });
-            else rememberVideoSettings({ ratio: template.config.ratio });
-        }
-        if (kind === "image") {
-            if (typeof template.config.quality === "string" && template.config.quality) {
-                setQuality(template.config.quality);
-                rememberImageSettings({ quality: template.config.quality });
-            }
-            if (typeof template.config.imageResolution === "string" && template.config.imageResolution) {
-                setImageResolution(template.config.imageResolution);
-                rememberImageSettings({ imageResolution: template.config.imageResolution });
-            }
-        }
-        if (kind === "video") {
-            if (typeof template.config.seconds === "string" && template.config.seconds) {
-                setSeconds(template.config.seconds);
-                rememberVideoSettings({ seconds: template.config.seconds });
-            }
-            if (typeof template.config.videoQuality === "string" && template.config.videoQuality) {
-                setVideoQuality(template.config.videoQuality);
-                rememberVideoSettings({ videoQuality: template.config.videoQuality });
-            }
-        }
-        const templateModel = typeof template.config.model === "string" ? template.config.model : kind === "image" ? template.config.imageModel : "";
-        if (templateModel && models.includes(templateModel)) {
-            updateConfig(kind === "image" ? "imageModel" : "videoModel", templateModel);
-            updateConfig("model", templateModel);
-        }
-        if (typeof template.config.videoGenerateAudio === "string") {
-            updateConfig("videoGenerateAudio", template.config.videoGenerateAudio);
-        }
-        if (typeof template.config.videoWatermark === "string") {
-            updateConfig("videoWatermark", template.config.videoWatermark);
-        }
-        appliedTemplateRef.current = templateId;
-        message.success(`已应用模板「${template.title}」`);
-    }, [kind, message, models, rememberImageSettings, rememberVideoSettings, templateId, templateQuery.data, templateQuery.isError, tools, updateConfig]);
 
     const choosePreset = (next: WorkbenchPromptPreset) => {
         if (promptReplaceable()) {
@@ -999,7 +913,6 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         const params = new URLSearchParams(searchParams);
         params.delete("tool");
         params.delete("preset");
-        params.delete("template");
         setSearchParams(params, { replace: true });
         message.success("创作面板已重置，作品不受影响");
     };
@@ -1480,18 +1393,6 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         : [];
     const bothKinds = features.imageWorkbenchEnabled && features.videoWorkbenchEnabled;
     const galleryCount = galleryBatches.reduce((sum, batch) => sum + batch.outputs.length, 0);
-    const workbenchTemplateConfig = {
-        prompt,
-        toolId: tool?.id,
-        presetId: preset?.id,
-        model: selectedModel,
-        ratio,
-        ...(kind === "image" ? { imageModel: selectedModel, quality, imageResolution, count } : {}),
-        ...(kind === "video" ? { seconds, videoQuality } : {}),
-        videoGenerateAudio: config.videoGenerateAudio,
-        videoWatermark: config.videoWatermark,
-    };
-
     const specControls =
         kind === "image" && imageProfile ? (
             <>
@@ -1590,12 +1491,6 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                             <strong className="wb-composer-title">{kind === "image" ? "商品图片" : "商品视频"}</strong>
                         )}
                         <div className="wb-composer-head-actions">
-                            <Tooltip title="保存当前场景和参数为模板">
-                                <button type="button" className="wb-template-save" disabled={!prompt.trim() && !tool} onClick={() => setTemplateSaveOpen(true)}>
-                                    <BookmarkPlus aria-hidden="true" />
-                                    <span>保存模板</span>
-                                </button>
-                            </Tooltip>
                             <Tooltip title="清空场景、素材、描述和参数（作品不受影响）">
                                 <button type="button" className="wb-icon-button" data-icon-only aria-label="重置创作面板" onClick={resetComposer}>
                                     <RotateCcw />
@@ -1817,16 +1712,6 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
             >
                 {presetPending ? <p className="wb-modal-copy">将应用“{presetPending.name}”模板。可以替换当前描述，也可以追加到末尾。</p> : null}
             </AppModal>
-
-            <SaveCreationTemplateModal
-                open={templateSaveOpen}
-                onClose={() => setTemplateSaveOpen(false)}
-                defaultTitle={tool?.name || preset?.name || (kind === "image" ? "商品图片模板" : "商品视频模板")}
-                area={kind}
-                launchTarget="workbench"
-                workbenchToolId={tool?.id}
-                config={workbenchTemplateConfig}
-            />
         </WorkspacePage>
     );
 }

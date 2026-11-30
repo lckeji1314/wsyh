@@ -1252,7 +1252,7 @@ function canvasOperationValue(value: unknown) {
     return value === undefined ? null : value;
 }
 
-const CANVAS_OPERATION_FIELDS = ["title", "projectId", "chatSessions", "activeChatId", "starterMode", "appearance", "backgroundMode", "showImageInfo", "previsScenes", "timeline"] as const;
+const CANVAS_OPERATION_FIELDS = ["title", "projectId", "chatSessions", "activeChatId", "starterMode", "purpose", "appearance", "backgroundMode", "showImageInfo", "previsScenes", "timeline"] as const;
 
 export function buildCanvasOperations(base: CanvasProject | undefined, next: CanvasProject): CanvasOperation[] {
     const operations: CanvasOperation[] = [];
@@ -1266,6 +1266,7 @@ export function buildCanvasOperations(base: CanvasProject | undefined, next: Can
                 chatSessions: next.chatSessions,
                 activeChatId: next.activeChatId,
                 starterMode: next.starterMode,
+                purpose: next.purpose,
                 appearance: next.appearance,
                 backgroundMode: next.backgroundMode,
                 showImageInfo: next.showImageInfo,

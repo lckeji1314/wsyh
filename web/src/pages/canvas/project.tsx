@@ -1,3 +1,5 @@
+import { CanvasOnboarding } from "@/components/canvas/canvas-onboarding";
+import { ensureCanvasOnboardingProject, type CanvasOnboardingStepId } from "@/lib/canvas/canvas-onboarding";
 import { workspacePath, workspaceTeamId } from "@/lib/workspace-routes";
 import { CanvasWorkspacePanel } from "@/components/canvas/canvas-workspace-panel";
 import { CanvasGestureRenderWindow } from "./canvas-gesture-render-window";
@@ -81,7 +83,6 @@ import { getProject, listCharacters, type ProjectAsset } from "@/services/api/pr
 import { CanvasZoomControls } from "@/components/canvas/canvas-zoom-controls";
 import { persistCanvasAgentCameraFollow, readCanvasAgentCameraFollow } from "@/lib/canvas/canvas-agent-camera-follow";
 import { CanvasShareModal } from "@/components/canvas/canvas-share-modal";
-import { CanvasTemplatePickerModal } from "@/components/canvas/canvas-template-picker";
 import { CanvasScriptEditor, CanvasScriptNodeContent } from "@/components/canvas/canvas-script-node";
 import { StoryboardAssetPickerModal } from "@/components/canvas/storyboard-asset-picker-modal";
 import { bindingForConnectedNode, replaceStoryboardRowAssets, storyboardRowReferenceNodeIds } from "@/lib/canvas/canvas-storyboard-materializer";
@@ -252,6 +253,7 @@ function CanvasViewportPage() {
     const navigate = useNavigate();
     const params = useParams<{ id: string }>();
     const [searchParams, setSearchParams] = useSearchParams();
+    const [onboardingOpen, setOnboardingOpen] = useState(false);
     const projectId = params.id || "";
     const canvasStorageScope = getActiveUserScope();
     const containerRef = useRef<HTMLDivElement>(null);
@@ -307,7 +309,6 @@ function CanvasViewportPage() {
     const workspaceMode: CanvasWorkspaceMode = "professional";
     const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
     const [shareModalOpen, setShareModalOpen] = useState(false);
-    const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
     const [tapNowImportOpen, setTapNowImportOpen] = useState(false);
     const [nodeSearchOpen, setNodeSearchOpen] = useState(false);
     const [toolbarNodeId, setToolbarNodeId] = useState<string | null>(null);
@@ -2910,6 +2911,47 @@ function CanvasViewportPage() {
             if (current?.canvasId === projectId) useGlobalAgentStore.getState().setCanvas(null);
         };
     }, [projectId]);
+    useEffect(() => {
+        if (!projectLoaded || currentProject?.purpose !== "tutorial" || searchParams.get("onboarding") !== "1") return;
+        setOnboardingOpen(true);
+        const next = new URLSearchParams(searchParams);
+        next.delete("onboarding");
+        setSearchParams(next, { replace: true });
+    }, [projectLoaded, currentProject?.purpose, searchParams, setSearchParams]);
+
+    const prepareOnboardingStep = useCallback(
+        (step: CanvasOnboardingStepId) => {
+            if (["write", "move"].includes(step)) {
+                const text = nodesRef.current.find((node) => node.type === CanvasNodeType.Text);
+                if (text) handleAgentFocusNode(text.id);
+                setDialogNodeId(null);
+            } else if (["prompt", "model", "cost"].includes(step)) {
+                const image = nodesRef.current.find((node) => node.type === CanvasNodeType.Image);
+                if (image) handleAgentFocusNode(image.id);
+            } else if (step === "connect") {
+                setDialogNodeId(null);
+                fitCanvasContent();
+            }
+        },
+        [fitCanvasContent, handleAgentFocusNode],
+    );
+
+    const openOnboarding = () => {
+        if (currentProject?.purpose === "tutorial") {
+            setOnboardingOpen(true);
+            return;
+        }
+        modal.confirm({
+            title: "打开新手练习画布？",
+            content: "使用独立练习画布学习，不会修改当前作品。",
+            okText: "进入引导",
+            cancelText: "取消",
+            onOk: async () => {
+                const tutorial = await ensureCanvasOnboardingProject();
+                navigate(workspacePath(`/canvas/${tutorial.id}?onboarding=1`));
+            },
+        });
+    };
     if (!projectLoaded && loadError)
         return (
             <main className="flex h-full flex-col items-center justify-center gap-4">
@@ -3020,7 +3062,6 @@ function CanvasViewportPage() {
                                     onViewChange={changeCanvasView}
                                     onImportLibTV={() => setLibTVImportOpen(true)}
                                     onImportTapNow={() => setTapNowImportOpen(true)}
-                                    onTemplates={workspaceTeamId ? undefined : () => setTemplatePickerOpen(true)}
                                     onShare={workspaceTeamId ? undefined : () => setShareModalOpen(true)}
                                     shortcutRequestNonce={shortcutRequestNonce}
                                     onOpenSearch={() => setNodeSearchOpen(true)}
@@ -3053,7 +3094,6 @@ function CanvasViewportPage() {
 
                             {batchReferencePickerModal}
                             {!workspaceTeamId && <CanvasShareModal projectId={projectId} open={shareModalOpen} onClose={() => setShareModalOpen(false)} beforeCreate={saveCanvasProject} />}
-                            {!workspaceTeamId && <CanvasTemplatePickerModal open={templatePickerOpen} onClose={() => setTemplatePickerOpen(false)} />}
                             {libTVImportOpen ? (
                                 <Suspense fallback={null}>
                                     <LibTVImportDialog key={projectId} open projectId={projectId} viewport={viewport} viewportSize={size} onClose={() => setLibTVImportOpen(false)} onApply={applyImportedCanvas} />
@@ -3178,6 +3218,22 @@ function CanvasViewportPage() {
                                             </CanvasViewport>
                                         )}
                                     </CanvasGestureRenderWindow>
+
+                                    {currentProject?.purpose === "tutorial" ? (
+                                        <CanvasOnboarding
+                                            projectId={projectId}
+                                            open={onboardingOpen}
+                                            onClose={() => setOnboardingOpen(false)}
+                                            nodes={nodes}
+                                            connections={connections}
+                                            viewport={viewport}
+                                            assistantOpen={assistantOpen}
+                                            containerRef={containerRef}
+                                            onPrepareStep={prepareOnboardingStep}
+                                            onFocusNode={handleAgentFocusNode}
+                                            onOpenAgent={openAgent}
+                                        />
+                                    ) : null}
 
                                     <CanvasCollaborationLayer key={`${canvasStorageScope}:${projectId}`} canvasId={projectId} enabled={projectLoaded && savedProject} containerRef={containerRef} nodesRef={nodesRef} viewportRef={viewportRef} />
 
@@ -3457,6 +3513,7 @@ function CanvasViewportPage() {
                                     onWheel={(event) => event.stopPropagation()}
                                 >
                                     <CanvasZoomControls
+                                        onOpenOnboarding={openOnboarding}
                                         scale={viewport.k}
                                         containerRef={containerRef}
                                         onScaleChange={setZoomScale}

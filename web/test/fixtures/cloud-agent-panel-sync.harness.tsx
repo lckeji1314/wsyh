@@ -75,6 +75,16 @@ const MotionBox = ({ children, className, style }: any) => (
 mock.module("motion/react", () => ({ AnimatePresence: ({ children }: any) => children, motion: { aside: MotionBox, div: MotionBox }, useReducedMotion: () => true }));
 mock.module("antd", () => ({
     App: { useApp: () => ({ message: { info: silent, error: silent, warning: silent, success: silent } }) },
+    Select: ({ options = [], value, onChange, ...props }: any) => (
+        <select aria-label={props["aria-label"]} value={value || ""} onChange={(event) => onChange?.(event.target.value)}>
+            <option value="">不关联项目</option>
+            {options.map((option: any) => (
+                <option key={option.value} value={option.value}>
+                    {option.label}
+                </option>
+            ))}
+        </select>
+    ),
     Modal: ({ open, children }: any) => (open ? <div role="dialog">{children}</div> : null),
     Dropdown: ({ children }: any) => children,
     Button: ({ children, loading: _loading, icon, size: _size, ...props }: any) => (

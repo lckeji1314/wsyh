@@ -1,0 +1,555 @@
+.creation-entry-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    width: min(340px, 100%);
+    padding: var(--space-1);
+    margin: 0 auto var(--space-5);
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-full);
+    background: var(--user-surface-muted);
+}
+.creation-entry-tabs button {
+    min-height: 42px;
+    border: 1px solid transparent;
+    border-radius: var(--r-full);
+    background: transparent;
+    color: var(--user-ink-muted);
+    font: inherit;
+    cursor: pointer;
+    transition:
+        background 180ms ease,
+        color 180ms ease,
+        box-shadow 180ms ease;
+}
+.creation-entry-tabs button[aria-pressed="true"] {
+    background:
+        radial-gradient(ellipse at 12% 10%, color-mix(in srgb, var(--product-accent-orange) 40%, transparent), transparent 60%),
+        linear-gradient(110deg, color-mix(in srgb, var(--product-accent-cyan) 42%, var(--user-surface)), color-mix(in srgb, var(--product-accent-blue) 32%, var(--user-surface)));
+    color: var(--user-ink);
+    border-color: color-mix(in srgb, var(--product-accent-cyan) 35%, var(--user-border));
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--color-neutral-0) 22%, transparent);
+}
+.creation-entry-tabs button[data-entry="canvas"][aria-pressed="true"] {
+    background:
+        radial-gradient(ellipse at 85% 15%, color-mix(in srgb, var(--product-accent-orange) 36%, transparent), transparent 64%),
+        linear-gradient(120deg, color-mix(in srgb, var(--product-accent-blue) 32%, var(--user-surface)), color-mix(in srgb, var(--product-accent-cyan) 46%, var(--user-surface)));
+}
+.creation-entry-tabs button:focus-visible,
+.creation-reference-entry:focus-visible,
+.creation-canvas-home :is(button, a):focus-visible {
+    outline: 2px solid var(--control-focus-ring);
+    outline-offset: 3px;
+}
+
+.creation-home .creation-reference-entry {
+    position: relative;
+    display: grid;
+    width: 76px;
+    height: 76px;
+    flex: 0 0 76px;
+    place-items: center;
+    margin: var(--space-1) var(--space-1) 0 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+}
+.creation-reference-entry-back,
+.creation-reference-entry-front {
+    position: absolute;
+    inset: 5px 8px 9px;
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-md);
+    transition:
+        transform 180ms ease,
+        border-color 180ms ease;
+}
+.creation-reference-entry-back {
+    background: color-mix(in srgb, var(--user-ink) 11%, var(--user-surface));
+    transform: translate(-5px, -2px) rotate(-10deg);
+}
+.creation-reference-entry-front {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: var(--space-2);
+    background: var(--user-surface-muted);
+    color: var(--user-ink-muted);
+    transform: rotate(4deg);
+}
+.creation-reference-entry-front svg {
+    width: 22px;
+    height: 22px;
+}
+.creation-reference-entry-front > span {
+    font-size: var(--fs-caption);
+    white-space: nowrap;
+}
+.creation-reference-entry:hover:not(:disabled) .creation-reference-entry-front {
+    transform: translateY(-2px) rotate(0deg);
+    border-color: var(--user-border-strong);
+}
+.creation-reference-entry:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+@layer utilities {
+    .app-user-workspace .creation-home .creation-chat-composer.is-empty .creation-chat-writing-surface {
+        display: flex !important;
+        flex-direction: row;
+        align-items: flex-start;
+        gap: var(--space-4);
+        min-height: 108px !important;
+        padding: var(--space-4) var(--space-5) var(--space-2) !important;
+    }
+    .app-user-workspace .creation-home .creation-chat-composer.is-empty .creation-chat-editor {
+        min-width: 0;
+        flex: 1;
+        padding-top: var(--space-2);
+    }
+    .app-product-workspace .creation-home .creation-model-picker.canvas-composer-model-picker {
+        width: auto;
+        min-width: 0;
+        max-width: 196px;
+    }
+    .creation-home .creation-model-picker .canvas-composer-model-picker-label {
+        max-width: 142px;
+    }
+}
+.creation-home .creation-chat-controls > .creation-dock-divider {
+    display: none;
+}
+
+.creation-canvas-home {
+    width: 100%;
+}
+.creation-canvas-launch-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) repeat(var(--canvas-recent-count), minmax(0, 1fr));
+    gap: var(--space-3);
+}
+.creation-canvas-launch-grid[data-count="1"] {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
+.creation-canvas-launch-grid[data-count="3"] {
+    grid-template-columns: minmax(0, 1.15fr) repeat(3, minmax(0, 1fr));
+}
+.creation-canvas-new,
+.creation-canvas-recent,
+.creation-canvas-tutorial,
+.creation-canvas-loading,
+.creation-canvas-load-error {
+    position: relative;
+    display: flex;
+    min-width: 0;
+    height: 174px;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid var(--user-border);
+    border-radius: var(--user-radius-card);
+    background: var(--user-surface);
+    color: var(--user-ink);
+    text-decoration: none;
+    cursor: pointer;
+    transition:
+        border-color 180ms ease,
+        background 180ms ease;
+}
+.creation-canvas-new {
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-3);
+}
+.creation-canvas-new::before {
+    position: absolute;
+    inset: 0;
+    content: "";
+    pointer-events: none;
+    background: radial-gradient(circle, color-mix(in srgb, var(--product-accent-cyan) 25%, transparent) 1px, transparent 1.5px) center / 18px 18px;
+    mask-image: radial-gradient(ellipse at center, var(--color-neutral-950) 10%, transparent 80%);
+}
+.creation-canvas-new > span {
+    display: grid;
+    width: 42px;
+    height: 42px;
+    place-items: center;
+    border-radius: var(--r-lg);
+    background: var(--button-primary-bg);
+    color: var(--button-primary-fg);
+    transition: transform 180ms ease;
+}
+.creation-canvas-new strong {
+    font-size: var(--fs-ui);
+    font-weight: 500;
+}
+.creation-canvas-new:hover > span {
+    transform: translateY(-2px);
+}
+.creation-canvas-recent:hover,
+.creation-canvas-new:hover,
+.creation-canvas-tutorial:hover {
+    border-color: var(--user-border-strong);
+    background-color: var(--user-surface-hover);
+}
+.creation-canvas-new:disabled,
+.creation-canvas-tutorial:disabled {
+    cursor: progress;
+    opacity: 0.6;
+}
+.creation-canvas-recent-preview {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+.creation-canvas-recent-preview > * {
+    height: 100%;
+}
+.creation-canvas-recent-caption {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-3);
+    text-align: left;
+}
+.creation-canvas-recent-caption strong {
+    overflow: hidden;
+    font-size: var(--fs-ui);
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.creation-canvas-recent-caption small {
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+}
+.creation-canvas-tutorial {
+    padding: 0;
+}
+.creation-tutorial-diagram {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 1;
+    min-height: 0;
+    padding: var(--space-3);
+    background: color-mix(in srgb, var(--product-accent-cyan) 6%, var(--user-surface));
+}
+.creation-tutorial-diagram i {
+    display: grid;
+    width: 40px;
+    height: 44px;
+    place-items: center;
+    border: 1px solid color-mix(in srgb, var(--product-accent-cyan) 22%, var(--user-border));
+    border-radius: var(--r-sm);
+    color: var(--user-ink-muted);
+    background: var(--user-surface);
+    font-size: var(--fs-caption);
+    font-style: normal;
+}
+.creation-tutorial-diagram i:nth-of-type(2) {
+    margin-top: -16px;
+    color: var(--product-accent-cyan);
+}
+.creation-tutorial-diagram b {
+    width: 14px;
+    height: 1px;
+    background: var(--user-border-strong);
+}
+.creation-canvas-load-error {
+    align-items: center;
+    justify-content: center;
+    cursor: default;
+    font-size: var(--fs-ui);
+}
+.creation-canvas-loading {
+    background: var(--user-surface-muted);
+    cursor: wait;
+}
+.creation-canvas-home-links {
+    display: flex;
+    min-height: 36px;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-5);
+    margin-top: var(--space-1);
+}
+.creation-canvas-home-links :is(button, a) {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: var(--space-2) 0;
+    border: 0;
+    background: transparent;
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+    cursor: pointer;
+}
+.creation-canvas-home-links svg {
+    width: 14px;
+    height: 14px;
+}
+.creation-canvas-composer {
+    width: 92%;
+    margin: var(--space-2) auto 0;
+}
+.creation-canvas-composer:has([data-expanded="true"]) {
+    width: 100%;
+}
+.creation-home .is-canvas-entry {
+    border: 1px solid var(--user-border);
+    border-radius: var(--user-radius-card);
+    background: var(--user-surface);
+}
+@layer utilities {
+    .app-user-workspace .creation-launchpad .creation-chat-composer.is-canvas-entry {
+        border-radius: var(--user-radius-card) !important;
+        overflow: hidden;
+    }
+    .app-user-workspace .creation-home .creation-chat-composer[data-has-references="true"] .creation-chat-writing-surface {
+        flex-direction: column;
+        gap: var(--space-3);
+    }
+    .app-user-workspace .creation-home .creation-chat-composer[data-has-references="true"] .creation-chat-editor {
+        width: 100%;
+    }
+    .app-user-workspace .creation-home .is-canvas-entry[data-expanded="false"] .creation-chat-writing-surface {
+        min-height: 58px !important;
+        align-items: center;
+        padding: var(--space-3) 60px var(--space-3) var(--space-4) !important;
+    }
+    .app-user-workspace .creation-home .is-canvas-entry[data-expanded="false"] .creation-chat-editor-input {
+        height: 28px !important;
+    }
+    .app-user-workspace .creation-home .is-canvas-entry[data-expanded="false"] .creation-chat-mention-editor {
+        min-height: 24px !important;
+    }
+    .app-user-workspace .creation-home .is-canvas-entry[data-expanded="false"] .creation-chat-dock {
+        position: absolute;
+        right: var(--space-3);
+        top: var(--space-2);
+        min-height: 0 !important;
+        padding: 0 !important;
+        width: auto;
+    }
+}
+.creation-home .is-canvas-entry[data-expanded="false"] :is(.creation-reference-entry, .creation-chat-controls) {
+    display: none;
+}
+.creation-home .creation-reference-panel {
+    position: relative;
+    width: 100%;
+    min-width: 0;
+}
+.creation-home .creation-reference-track {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: var(--space-2);
+    width: 100%;
+    margin: 0;
+    padding: var(--space-1) 0;
+    list-style: none;
+    overflow-x: auto;
+    scrollbar-width: thin;
+}
+.creation-home .creation-reference-stack-card,
+.creation-home .creation-reference-add-slot {
+    position: relative;
+    flex: 0 0 60px;
+    width: 60px;
+    height: 72px;
+    list-style: none;
+}
+.creation-home .creation-reference-card-content {
+    position: relative;
+    height: 100%;
+    border-radius: var(--r-md);
+    background: var(--user-surface-muted);
+}
+.creation-home .creation-reference-card-preview {
+    display: grid;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-md);
+    background: transparent;
+    overflow: hidden;
+    color: var(--user-ink-muted);
+    cursor: pointer;
+    place-items: center;
+}
+.creation-home .creation-reference-card-preview :is(img, video) {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.creation-home .creation-reference-card-preview > span[aria-hidden] {
+    display: none;
+}
+.creation-home .creation-reference-card-remove {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    display: grid;
+    width: 22px;
+    height: 22px;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-full);
+    color: var(--user-ink);
+    background: var(--user-surface);
+    cursor: pointer;
+    opacity: 0;
+}
+.creation-home .creation-reference-card-remove svg {
+    width: 12px;
+    height: 12px;
+}
+.creation-home .creation-reference-stack-card:is(:hover, :focus-within) .creation-reference-card-remove {
+    opacity: 1;
+}
+.creation-home .creation-reference-add-button {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 1px dashed var(--user-border-strong);
+    border-radius: var(--r-md);
+    color: var(--user-ink-muted);
+    background: var(--user-surface-muted);
+    cursor: pointer;
+}
+.creation-home .creation-reference-add-button svg {
+    width: 20px;
+    height: 20px;
+}
+.creation-home .creation-reference-add-button:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+.creation-home .creation-chat-file-icon {
+    display: grid;
+    gap: 4px;
+    place-items: center;
+    padding: 4px;
+    min-width: 0;
+}
+.creation-home .creation-chat-file-icon svg {
+    width: 22px;
+    height: 22px;
+}
+.creation-home .creation-chat-file-icon em {
+    max-width: 50px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--fs-tiny);
+    font-style: normal;
+}
+.creation-home .creation-reference-track-button {
+    position: absolute;
+    z-index: 2;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 26px;
+    height: 26px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-full);
+    color: var(--user-ink);
+    background: var(--user-surface);
+    cursor: pointer;
+}
+.creation-home .creation-reference-track-button.is-left {
+    left: -10px;
+}
+.creation-home .creation-reference-track-button.is-right {
+    right: -10px;
+}
+.creation-home .creation-reference-track-button svg {
+    width: 14px;
+    height: 14px;
+}
+.creation-skill-picker {
+    display: grid;
+    gap: var(--space-3);
+}
+.creation-skill-picker-list {
+    display: grid;
+    max-height: 45vh;
+    overflow-y: auto;
+    gap: var(--space-2);
+}
+.creation-skill-picker-list button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-md);
+    background: var(--user-surface);
+    color: var(--user-ink);
+    text-align: left;
+    cursor: pointer;
+}
+.creation-skill-picker-list button[aria-pressed="true"] {
+    background: var(--control-selected-bg);
+    border-color: var(--control-selected-border);
+}
+@media (hover: none) {
+    .creation-home .creation-reference-card-remove {
+        opacity: 1;
+    }
+}
+@media (max-width: 900px) {
+    .creation-canvas-launch-grid[data-count="3"] {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+@media (max-width: 600px) {
+    .creation-canvas-launch-grid,
+    .creation-canvas-launch-grid[data-count="1"],
+    .creation-canvas-launch-grid[data-count="3"] {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .creation-canvas-new {
+        grid-column: 1 / -1;
+        height: 112px;
+    }
+    .creation-canvas-launch-grid[data-count="1"] .creation-canvas-tutorial {
+        grid-column: 1 / -1;
+        height: 124px;
+    }
+    .creation-canvas-recent,
+    .creation-canvas-tutorial {
+        height: 150px;
+    }
+    .creation-canvas-composer {
+        width: 100%;
+    }
+    .creation-reference-entry {
+        width: 60px !important;
+        flex-basis: 60px !important;
+    }
+    .app-user-workspace .creation-home .creation-chat-composer.is-empty .creation-chat-writing-surface {
+        gap: var(--space-2);
+        padding: var(--space-4) var(--space-3) var(--space-2) !important;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .creation-entry-tabs button,
+    .creation-reference-entry span,
+    .creation-canvas-home button,
+    .creation-canvas-home a {
+        transition: none;
+        transform: none;
+    }
+}

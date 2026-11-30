@@ -131,6 +131,24 @@ func TestCanvasResourceIDRejectsInvalidValues(t *testing.T) {
 	}
 }
 
+func TestInspirationCanvasSnapshotIsFixedAndScrubbed(t *testing.T) {
+	source := &model.CanvasProject{ID: "original", Title: "待审画布", PayloadJSON: `{"id":"original","title":"待审画布","nodes":[{"id":"image","type":"image","metadata":{"storageKey":"resource:reviewed-image","apiKey":"private-secret","prompt":"原提示词"}}],"connections":[],"chatSessions":[{"secret":"private-chat"}]}`}
+	snapshot, ids, err := CaptureInspirationCanvas(source)
+	if err != nil || len(ids) != 1 || ids[0] != "reviewed-image" {
+		t.Fatalf("snapshot resources=%v error=%v", ids, err)
+	}
+	source.PayloadJSON = `{"title":"作者后来修改的内容","nodes":[]}`
+	view, err := RenderInspirationCanvas(snapshot, func(id string) string { return "/reviewed/7/" + id })
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ := json.Marshal(view)
+	text := string(encoded)
+	if !strings.Contains(text, "原提示词") || !strings.Contains(text, "/reviewed/7/reviewed-image") || strings.Contains(text, "后来修改") || strings.Contains(text, "private-secret") || strings.Contains(text, "private-chat") {
+		t.Fatalf("snapshot changed or leaked: %s", text)
+	}
+}
+
 func TestPublicCanvasProjectDropsUnmanagedMediaURL(t *testing.T) {
 	payload := `{"id":"p","nodes":[{"id":"n","type":"image","title":"image","position":{"x":0,"y":0},"width":10,"height":10,"metadata":{"content":"https://tracker.example/image.png","prompt":"public prompt"}}],"connections":[]}`
 	public, _, err := publicCanvasProject(&model.CanvasProject{ID: "p", PayloadJSON: payload}, "share-token")

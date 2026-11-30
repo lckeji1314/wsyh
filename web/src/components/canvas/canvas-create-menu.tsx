@@ -39,7 +39,7 @@ export function CanvasCreateMenu({ commands }: { commands: CanvasCreateCommand[]
     } as CSSProperties;
 
     return (
-        <div className="flex flex-col" style={vars}>
+        <div className="flex flex-col" data-canvas-create-menu style={vars}>
             <header className="flex h-8 items-center justify-between gap-2 pl-2 pr-1">
                 <h2 className="font-semibold leading-none" style={{ fontSize: "var(--fs-ui)" }}>
                     {t("canvasA.createMenu.title")}
@@ -48,6 +48,7 @@ export function CanvasCreateMenu({ commands }: { commands: CanvasCreateCommand[]
                     <button
                         key={command.id}
                         type="button"
+                        data-canvas-command={command.id}
                         className="inline-flex h-6 min-w-0 items-center gap-1 rounded-[var(--r-md)] px-2 font-medium outline-none transition-colors hover:bg-[var(--create-chip-hover)] focus-visible:ring-2 [&_svg]:size-3.5"
                         style={{ color: theme.node.muted, background: "var(--create-chip)", fontSize: "var(--fs-label)" }}
                         title={command.label}
@@ -65,6 +66,7 @@ export function CanvasCreateMenu({ commands }: { commands: CanvasCreateCommand[]
                     <button
                         key={command.id}
                         type="button"
+                        data-canvas-command={command.id}
                         className="group relative flex h-[var(--canvas-create-node-height)] min-w-0 flex-col items-center justify-center gap-2 rounded-[var(--r-md)] px-1 outline-none transition-colors hover:bg-[var(--create-hover)] focus-visible:ring-2"
                         title={command.badge ? t("canvasA.createMenu.commandWithBadge", { label: command.label, badge: command.badge }) : command.label}
                         onMouseDown={(event) => event.stopPropagation()}
@@ -89,6 +91,7 @@ export function CanvasCreateMenu({ commands }: { commands: CanvasCreateCommand[]
                         <button
                             key={command.id}
                             type="button"
+                            data-canvas-command={command.id}
                             className={cn(
                                 "group flex h-[var(--canvas-create-resource-height)] min-w-0 items-center justify-center gap-1.5 rounded-[var(--r-md)] px-2 font-medium outline-none transition-[background-color,box-shadow] hover:bg-[var(--create-track-hover)] hover:shadow-[var(--create-track-hover-shadow)] focus-visible:ring-2",
                                 "[&_svg]:size-3.5",

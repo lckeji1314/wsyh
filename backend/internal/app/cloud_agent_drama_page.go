@@ -62,7 +62,7 @@ type cloudAgentDramaPageSelection struct {
 
 // 工具只能在未锁定的层级继续缩小范围。准入、读取、审批和最终写入均校验归属。
 func cloudAgentDramaPageTarget(repo *repository.Repository, userID string, page *CloudAgentPageContext, episodeID, shotID string) (*cloudAgentDramaPageSelection, error) {
-	if page == nil {
+	if page == nil || page.Kind != "drama" {
 		return nil, BadAuthRequest("本轮没有绑定短剧页面")
 	}
 	if err := validateCloudAgentPageContextShape(*page); err != nil {

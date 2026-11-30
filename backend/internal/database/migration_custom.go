@@ -44,14 +44,20 @@ var customSchemaMigrations = []migration{
 	}},
 	{version: 123, name: "user_inspiration_public_work_canvas", checksum: "sha256:user-inspiration-public-work-canvas-v123", apply: migrateUserInspirationPublicWork},
 	{version: 124, name: "retire_inspiration_feed_tags", checksum: "sha256:retire-inspiration-feed-tags-v124", apply: migrateRetireInspirationFeedTags},
-	{version: 125, name: "creation_templates", checksum: "sha256:creation-templates-v125", apply: func(tx *gorm.DB) error {
-		return tx.AutoMigrate(&model.CreationTemplate{})
+	{version: 128, name: "retire_creation_templates", checksum: "sha256:retire-creation-templates-v128", apply: func(tx *gorm.DB) error {
+		return tx.Migrator().DropTable("creation_templates")
 	}},
-	{version: 126, name: "creation_template_review", checksum: "sha256:creation-template-review-v126", apply: func(tx *gorm.DB) error {
-		return tx.AutoMigrate(&model.CreationTemplate{})
-	}},
-	{version: 127, name: "creation_template_description", checksum: "sha256:creation-template-description-v127", apply: func(tx *gorm.DB) error {
-		return tx.AutoMigrate(&model.CreationTemplate{})
+	{version: 129, name: "user_inspiration_review", checksum: "sha256:user-inspiration-review-v129", apply: func(tx *gorm.DB) error {
+		if err := tx.AutoMigrate(&model.UserInspiration{}); err != nil {
+			return err
+		}
+		if err := tx.Model(&model.UserInspiration{}).Where("1 = 1").Updates(map[string]any{"status": model.InspirationPending, "revision": 1, "review_note": "", "reviewed_by": "", "reviewed_at": nil}).Error; err != nil {
+			return err
+		}
+		if tx.Migrator().HasColumn("user_inspirations", "description") {
+			return tx.Exec("ALTER TABLE user_inspirations DROP COLUMN description").Error
+		}
+		return nil
 	}},
 }
 
@@ -73,6 +79,9 @@ var retiredCustomSchemaMigrations = []migration{
 	{version: 118, name: "novel_project_import", checksum: "sha256:novel-project-import-v118-20261115"},
 	{version: 119, name: "cloud_agent_novel_scope", checksum: "sha256:cloud-agent-novel-scope-v119-20261115"},
 	{version: 120, name: "novel_workflows", checksum: "sha256:novel-workflows-v120-20261115"},
+	{version: 125, name: "creation_templates", checksum: "sha256:creation-templates-v125"},
+	{version: 126, name: "creation_template_review", checksum: "sha256:creation-template-review-v126"},
+	{version: 127, name: "creation_template_description", checksum: "sha256:creation-template-description-v127"},
 }
 
 // Historical schemas keep released migrations executable after the runtime feature is removed.

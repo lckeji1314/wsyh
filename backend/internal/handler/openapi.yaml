@@ -74,16 +74,16 @@ paths:
   /inspirations:
     get:
       tags: [inspirations]
-      summary: 读取本人灵感和其他用户公开的灵感
+      summary: 读取已审核灵感与本人投稿
       security: [{}, { sessionCookie: [] }]
-      description: 游客仅返回 visibility=public 的条目，登录用户另包含本人私有条目，按创建时间倒序。data={entries:[UserInspiration]}；无效会话和预期账号不匹配仍拒绝，不受灵感大厅开关控制。Cache-Control 为 no-store。
+      description: 游客只读取 approved；登录用户另包含本人 pending/rejected。data={entries}。无效会话不降级游客，返回 no-store。
       responses:
         "200": { $ref: "#/components/responses/Envelope" }
         "401": { $ref: "#/components/responses/Error" }
     post:
       tags: [inspirations]
-      summary: 新建用户灵感，默认私有
-      description: 作者由登录身份确定。可选 clientId 用于同一作者重复导入去重；重复提交返回已存在条目，不覆盖内容或可见范围。data 为 UserInspiration；Cache-Control 为 no-store。请求体最多 1 MiB。
+      summary: 提交灵感审核
+      description: 创建者来自登录身份，新建 pending/revision=1。clientId 按作者幂等。canvas 提交冻结服务端画布，不创建实时公开分享。
       requestBody:
         required: true
         content:
@@ -98,17 +98,15 @@ paths:
       - { in: path, name: id, required: true, schema: { type: string } }
     get:
       tags: [inspirations]
-      summary: 读取一条可见的用户灵感
+      summary: 读取已审核或本人灵感
       security: [{}, { sessionCookie: [] }]
-      description: 公开条目允许游客读取，私有条目仅登录作者可读；不可见与不存在的条目均返回 404。无效会话仍拒绝。data 为 UserInspiration；Cache-Control 为 no-store。
       responses:
         "200": { $ref: "#/components/responses/Envelope" }
-        "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
     put:
       tags: [inspirations]
-      summary: 更新本人灵感和公开范围
-      description: 完整替换可编辑字段；仅作者可操作，管理员没有额外修改权。clientId 不可修改。data 为 UserInspiration；Cache-Control 为 no-store。请求体最多 1 MiB。
+      summary: 修改本人灵感并重新送审
+      description: 必须提供当前 revision；更新后 revision+1、pending 并撤出公共列表。旧文本条目需转换类型后保存。
       requestBody:
         required: true
         content:
@@ -117,18 +115,126 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Envelope" }
         "400": { $ref: "#/components/responses/Error" }
-        "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
     delete:
       tags: [inspirations]
       summary: 删除本人灵感
-      description: 仅作者可操作，管理员没有额外删除权。data={ok:true}；Cache-Control 为 no-store。
       responses:
         "200": { $ref: "#/components/responses/Envelope" }
-        "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+  /inspirations/{id}/canvas:
+    get:
+      tags: [inspirations]
+      summary: 预览灵感固定画布快照
+      security: [{}, { sessionCookie: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+        - { in: query, name: revision, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200": { description: "data={project}，仅公开清洗字段与当前修订受控资源地址" }
         "404": { $ref: "#/components/responses/Error" }
+  /inspirations/{id}/canvas/copy:
+    post:
+      tags: [inspirations]
+      summary: 复制固定画布及媒体到本人空间
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, required: [revision], properties: { revision: { type: integer, minimum: 1 } } }
+      responses:
+        "200": { description: "data={project:CanvasProject}；媒体复制受上传与存储额度限制，失败不生成半成品画布" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /inspirations/{id}/revisions/{revision}/resources/{resourceId}:
+    get:
+      tags: [inspirations]
+      summary: 读取审核修订内的作品、封面、参考或画布媒体
+      security: [{}, { sessionCookie: [] }]
+      description: 每次校验当前修订、审核状态、作者/管理员权限及资源白名单。支持 Range，禁止缓存，不跳转长期签名地址。
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+        - { in: path, name: revision, required: true, schema: { type: integer, minimum: 1 } }
+        - { in: path, name: resourceId, required: true, schema: { type: string } }
+      responses:
+        "200": { description: 媒体字节 }
+        "206": { description: 媒体字节范围 }
+        "404": { $ref: "#/components/responses/Error" }
+  /inspirations/{id}/author-avatar:
+    get:
+      tags: [inspirations]
+      summary: 读取可见灵感作者的自上传头像
+      security: [{}, { sessionCookie: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+        - { in: query, name: revision, required: true, schema: { type: integer, minimum: 1 } }
+        - { in: query, name: v, required: true, schema: { type: string } }
+      responses:
+        "200": { description: PNG 头像字节，no-store }
+        "404": { $ref: "#/components/responses/Error" }
+  /admin/inspirations:
+    get:
+      tags: [inspirations, admin]
+      summary: 分页查询用户灵感审核列表
+      parameters:
+        - { in: query, name: status, schema: { type: string, enum: [pending, approved, rejected] } }
+        - { in: query, name: q, schema: { type: string } }
+        - { in: query, name: page, schema: { type: integer, minimum: 1, default: 1 } }
+        - { in: query, name: pageSize, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200": { description: "data={entries,total,page,pageSize}" }
+        "403": { $ref: "#/components/responses/Error" }
+  /admin/inspirations/{id}:
+    get:
+      tags: [inspirations, admin]
+      summary: 读取完整待审内容及作者
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        "200": { description: "data={entry:UserInspiration}" }
+        "403": { $ref: "#/components/responses/Error" }
+  /admin/inspirations/{id}/review:
+    post:
+      tags: [inspirations, admin]
+      summary: 审核指定灵感修订
+      description: 仅审核 pending；revision 不匹配返回 409。拒绝必须填写 note；批准关联画布前须准备并查看固定快照。审核与审计原子保存。
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, approved]
+              properties:
+                revision: { type: integer, minimum: 1 }
+                approved: { type: boolean }
+                note: { type: string, maxLength: 1000 }
+      responses:
+        "200": { description: "data={entry:UserInspiration}" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /admin/inspirations/{id}/prepare-canvas:
+    post:
+      tags: [inspirations, admin]
+      summary: 显式准备旧灵感关联画布的审核快照
+      description: 保留旧作品内容；首次准备增加 revision，仍 pending。GET 不生成快照。
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, required: [revision], properties: { revision: { type: integer, minimum: 1 } } }
+      responses:
+        "200": { description: "data={entry:UserInspiration}" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /teams:
     get:
       tags: [teams]
@@ -2209,7 +2315,33 @@ paths:
     get:
       tags: [canvas]
       summary: 当前空间的自由画布列表
-      responses: { '200': { $ref: '#/components/responses/Envelope' } }
+      description: 传 page 时返回分页摘要，data 为 projects、total、page、pageSize、hasMore；用途、项目及标题筛选先于计数和分页执行，摘要含可选 purpose。不传 page 时返回未分页的 projects，分页筛选参数不生效。
+      parameters:
+        - in: query
+          name: page
+          schema: { type: integer, minimum: 1, maximum: 1000000 }
+        - in: query
+          name: pageSize
+          description: 默认 40，大于 50 时按 50 返回。
+          schema: { type: integer, minimum: 1, default: 40 }
+        - in: query
+          name: projectId
+          description: 项目 ID；all 或省略表示全部，independent 表示未关联项目的画布。
+          schema: { type: string }
+        - in: query
+          name: q
+          description: 标题关键字。
+          schema: { type: string }
+        - in: query
+          name: sort
+          schema: { type: string, enum: [updated, name, nodes], default: updated }
+        - in: query
+          name: excludePurpose
+          description: 仅分页请求支持；tutorial 排除 payload.purpose 为 tutorial 的教程画布，total 同样排除这些画布。未标记用途的普通画布保留。
+          schema: { type: string, enum: [tutorial] }
+      responses:
+        '200': { $ref: '#/components/responses/Envelope' }
+        '400': { description: 分页参数或 excludePurpose 无效 }
   /canvas-projects/{id}:
     servers: *workspaceContentServers
     parameters:
@@ -2337,6 +2469,7 @@ paths:
       description: |
         请求只提交对象级或字段级 operations，不提交整批画布快照。
         create_canvas 的初始字段通过 patch 提交；空白画布可只提交标题，未关联项目的 projectId 可省略或为 null、空字符串。
+        patch.purpose 可设为 tutorial 标记教程画布；普通画布省略该字段。用途保存在画布 JSON 中，set_field 可按字段基线更新或用 null 清除。
         mutationId 是一次请求的幂等身份；响应丢失、断网、刷新或后台重试时必须复用同一个 mutationId 与原始 operations。
         更新、删除和连接操作要求目标存在并通过对象基线校验；同一字段冲突不会覆盖远端修改。
       requestBody:
@@ -4895,234 +5028,6 @@ paths:
           $ref: "#/components/responses/Envelope"
         "403":
           $ref: "#/components/responses/Error"
-  /creation-templates:
-    get:
-      tags: [creation-templates]
-      summary: 获取公开创作模板
-      parameters:
-        - in: query
-          name: homepage
-          schema: { type: boolean, default: false }
-        - in: query
-          name: area
-          schema: { type: string, enum: [image, video, text, canvas, ecommerce] }
-        - in: query
-          name: q
-          schema: { type: string, maxLength: 80 }
-        - in: query
-          name: limit
-          schema: { type: integer, minimum: 1, maximum: 48, default: 24 }
-      responses:
-        "200":
-          $ref: "#/components/responses/Envelope"
-  /creation-templates/{id}:
-    get:
-      tags: [creation-templates]
-      summary: 获取单个创作模板
-      description: 公开模板匿名可读；私有、待审核和被拒绝的模板仅作者或管理员可读。
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema: { type: string }
-      responses:
-        "200":
-          $ref: "#/components/responses/Envelope"
-        "404":
-          $ref: "#/components/responses/Error"
-  /my/creation-templates:
-    get:
-      tags: [creation-templates]
-      summary: 读取当前用户的个人模板
-      responses:
-        "200":
-          $ref: "#/components/responses/Envelope"
-        "401":
-          $ref: "#/components/responses/Error"
-    post:
-      tags: [creation-templates]
-      summary: 保存个人模板
-      description: 公开模板创建后进入待审核；私有模板立即可用。canvas 打开方式会为 canvasProjectId 创建长期公开分享。
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CreationTemplateUserInput"
-      responses:
-        "200":
-          $ref: "#/components/responses/Envelope"
-        "400":
-          $ref: "#/components/responses/Error"
-        "401":
-          $ref: "#/components/responses/Error"
-  /my/creation-templates/{id}:
-    patch:
-      tags: [creation-templates]
-      summary: 更新个人模板
-      description: 仅作者可更新；公开模板再次保存后重新进入待审核。
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema: { type: string }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CreationTemplateUserInput"
-      responses:
-        "200":
-          $ref: "#/components/responses/Envelope"
-        "400":
-          $ref: "#/components/responses/Error"
-        "401":
-          $ref: "#/components/responses/Error"
-        "404":
-          $ref: "#/components/responses/Error"
-    delete:
-      tags: [creation-templates]
-      summary: 删除个人模板
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema: { type: string }
-      responses:
-        "200":
-          $ref: "#/components/responses/Envelope"
-        "401":
-          $ref: "#/components/responses/Error"
-        "404":
-          $ref: "#/components/responses/Error"
-  /admin/creation-templates:
-    get:
-      tags: [creation-templates, admin]
-      summary: 读取全部创作模板
-      responses:
-        "200":
-          $ref: "#/components/responses/Envelope"
-        "403":
-          $ref: "#/components/responses/Error"
-    post:
-      tags: [creation-templates, admin]
-      summary: 创建官方公开创作模板
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CreationTemplateInput"
-      responses:
-        "200":
-          $ref: "#/components/responses/Envelope"
-        "400":
-          $ref: "#/components/responses/Error"
-        "403":
-          $ref: "#/components/responses/Error"
-  /admin/creation-templates/{id}:
-    patch:
-      tags: [creation-templates, admin]
-      summary: 更新创作模板
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema: { type: string }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CreationTemplateInput"
-      responses:
-        "200":
-          $ref: "#/components/responses/Envelope"
-        "400":
-          $ref: "#/components/responses/Error"
-        "403":
-          $ref: "#/components/responses/Error"
-        "404":
-          $ref: "#/components/responses/Error"
-    delete:
-      tags: [creation-templates, admin]
-      summary: 删除创作模板
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema: { type: string }
-      responses:
-        "200":
-          $ref: "#/components/responses/Envelope"
-        "403":
-          $ref: "#/components/responses/Error"
-  /admin/creation-templates/{id}/publish:
-    post:
-      tags: [creation-templates, admin]
-      summary: 发布创作模板
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema: { type: string }
-      responses:
-        "200":
-          $ref: "#/components/responses/Envelope"
-  /admin/creation-templates/{id}/unpublish:
-    post:
-      tags: [creation-templates, admin]
-      summary: 下线官方创作模板
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema: { type: string }
-      responses:
-        "200":
-          $ref: "#/components/responses/Envelope"
-  /admin/creation-templates/{id}/approve:
-    post:
-      tags: [creation-templates, admin]
-      summary: 通过用户公开模板审核
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema: { type: string }
-      responses:
-        "200":
-          $ref: "#/components/responses/Envelope"
-        "400":
-          $ref: "#/components/responses/Error"
-        "403":
-          $ref: "#/components/responses/Error"
-  /admin/creation-templates/{id}/reject:
-    post:
-      tags: [creation-templates, admin]
-      summary: 拒绝或下架用户公开模板
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema: { type: string }
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              properties:
-                note: { type: string, maxLength: 500 }
-      responses:
-        "200":
-          $ref: "#/components/responses/Envelope"
-        "400":
-          $ref: "#/components/responses/Error"
-        "403":
-          $ref: "#/components/responses/Error"
   /tasks:
     servers: *workspaceContentServers
     get:
@@ -5390,43 +5295,68 @@ components:
   schemas:
     UserInspirationInput:
       type: object
-      required: [mode, title, image, prompt]
+      additionalProperties: false
+      required: [mode, title]
       properties:
-        clientId: { type: string, maxLength: 200, description: 仅用于创建时按作者去重的导入标识 }
-        visibility: { type: string, enum: [private, public], default: private, description: 公开条目所有人含游客可见，私有条目仅作者可见 }
-        mode: { type: string, enum: [image, video, text] }
+        revision: { type: integer, minimum: 1, description: 编辑必填的当前修订号 }
+        clientId: { type: string, maxLength: 200, description: 同一作者的幂等创建标识 }
+        mode: { type: string, enum: [image, video, canvas] }
         title: { type: string, minLength: 1, maxLength: 200 }
-        description: { type: string, maxLength: 500 }
-        image: { type: string, minLength: 1, maxLength: 2000, description: 公开 HTTP(S) 图片地址或本站 /inspirations/ 静态路径，不支持私有 API 资源、凭据及短期签名地址 }
-        prompt: { type: string, minLength: 1, maxLength: 100000 }
-        promptZh: { type: string, maxLength: 100000 }
         category: { type: string, maxLength: 80 }
-        ratio: { type: string, maxLength: 32 }
+        image: { type: string, maxLength: 2000, description: 视频封面公开链接；图片封面直接使用作品 }
+        coverResourceId: { type: string, maxLength: 80 }
+        workUrl: { type: string, maxLength: 2000 }
+        workResourceId: { type: string, maxLength: 80 }
+        prompt: { type: string, maxLength: 100000 }
+        canvasId: { type: string, maxLength: 80, description: canvas 模式必填，必须为当前用户画布；其余媒体与提示词字段清空 }
         references:
           type: array
           maxItems: 30
-          description: 按顺序保存的参考素材链接；空数组或省略表示清空。本站私人资源仅可用于私有灵感，须属于作者且状态及类型正确。
           items:
             type: object
-            required: [kind, url]
+            required: [kind]
             properties:
               kind: { type: string, enum: [image, video, audio] }
-              url: { type: string, minLength: 1, maxLength: 2000, description: 公开 HTTP(S) 固定链接、本站 /inspirations/ 静态路径，或 /api/resources/资源ID/file。拒绝重复、凭据和临时签名。 }
-        tags:
-          type: array
-          maxItems: 30
-          items: { type: string, maxLength: 80 }
+              url: { type: string, maxLength: 2000 }
+              resourceId: { type: string, maxLength: 80 }
     UserInspiration:
-      allOf:
-        - $ref: "#/components/schemas/UserInspirationInput"
-        - type: object
-          required: [id, ownerId, visibility, createdAt, updatedAt]
+      type: object
+      required: [id, ownerId, mode, title, status, revision, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        ownerId: { type: string, description: 由登录身份确定，不接收客户端覆盖 }
+        mode: { type: string, enum: [image, video, canvas, text], description: text 仅保留旧条目读取 }
+        title: { type: string }
+        category: { type: string }
+        image: { type: string }
+        coverResourceId: { type: string }
+        workUrl: { type: string }
+        workResourceId: { type: string }
+        prompt: { type: string }
+        references: { type: array, items: { type: object } }
+        canvasId: { type: string }
+        canvasPrepared: { type: boolean }
+        canvas:
+          type: object
+          required: [id, title, revision]
           properties:
-            id: { type: string, description: 服务器生成的 user 前缀标识 }
-            ownerId: { type: string }
-            createdAt: { type: string, format: date-time }
-            updatedAt: { type: string, format: date-time }
-      description: clientId 仅为创建请求字段，响应不会返回。
+            id: { type: string }
+            title: { type: string }
+            revision: { type: integer }
+        author:
+          type: object
+          required: [id, name]
+          properties:
+            id: { type: string }
+            name: { type: string }
+            avatarUrl: { type: string }
+        status: { type: string, enum: [pending, approved, rejected] }
+        revision: { type: integer, minimum: 1 }
+        reviewNote: { type: string }
+        reviewedBy: { type: string }
+        reviewedAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
     SystemUpdateSources:
       type: object
       required: [githubSource, imageSource]
@@ -5489,7 +5419,7 @@ components:
           description: 单条消息删除标记；与非空 data 互斥，永久阻止旧设备复活同 ID
         data:
           type: object
-          description: 非删除消息必填，最多 256 KiB。白名单消息字段，媒体仅 resource 键，taskIds 必须属于当前账号；不接收渠道配置或临时 URL
+          description: 非删除消息必填，最多 256 KiB。白名单消息字段，媒体仅 resource 键，taskIds 必须属于当前账号；文本素材附件可用本人 text 素材的 assetId，不接收渠道配置或临时 URL
     CreationHistoryDetail:
       type: object
       properties:
@@ -5993,45 +5923,6 @@ components:
             textOptions:
               $ref: "#/components/schemas/CanvasTextOptions"
           additionalProperties: true
-    CreationTemplateInput:
-      type: object
-      additionalProperties: false
-      required: [title, area, launchTarget, config, homepageVisible, homepageOrder, sortOrder, enabled]
-      properties:
-        title: { type: string, minLength: 1, maxLength: 80 }
-        description: { type: string, maxLength: 200, description: 首页模板卡片展示的一句话说明 }
-        coverResourceId: { type: string, description: 当前管理员名下已就绪的图片资源 ID；与 coverUrl 至少填写一个 }
-        coverUrl: { type: string, maxLength: 1024, description: 站内路径或公开 http(s) 图片地址 }
-        area: { type: string, enum: [image, video, text, canvas, ecommerce] }
-        launchTarget: { type: string, enum: [workbench, create, canvas, ecommerce] }
-        workbenchToolId: { type: string, description: workbench 打开方式必填；工具必须存在且类型与 area 一致 }
-        canvasShareToken: { type: string, description: canvas 打开方式必填；可传公开分享链接，服务端取其中 Token }
-        config:
-          type: object
-          additionalProperties: true
-          description: create 支持 mode/prompt/ratio/seconds；ecommerce 支持 instruction/platform/category/count
-        homepageVisible: { type: boolean }
-        homepageOrder: { type: integer, minimum: 0, maximum: 1000000 }
-        sortOrder: { type: integer, minimum: 0, maximum: 1000000 }
-        enabled: { type: boolean }
-    CreationTemplateUserInput:
-      type: object
-      additionalProperties: false
-      required: [title, area, launchTarget, config, visibility]
-      properties:
-        title: { type: string, minLength: 1, maxLength: 80 }
-        description: { type: string, maxLength: 200, description: 模板中心与首页卡片展示的一句话说明 }
-        coverResourceId: { type: string, description: 当前用户名下已就绪的图片资源 ID；与 coverUrl 至少填写一个 }
-        coverUrl: { type: string, maxLength: 1024, description: 站内路径或公开 http(s) 图片地址 }
-        area: { type: string, enum: [image, video, text, canvas, ecommerce] }
-        launchTarget: { type: string, enum: [workbench, create, canvas, ecommerce] }
-        workbenchToolId: { type: string, description: workbench 打开方式必填；工具必须存在且类型与 area 一致 }
-        canvasProjectId: { type: string, description: canvas 打开方式必填；服务端校验项目归属并创建长期公开分享 }
-        config:
-          type: object
-          additionalProperties: true
-          description: create 支持 mode/prompt/ratio/seconds；workbench 支持 prompt/ratio/seconds/model/presetId 等工作台默认值；ecommerce 支持 instruction/platform/category/count
-        visibility: { type: string, enum: [private, unlisted, public], default: private }
     FeedbackAttachment:
       type: object
       required: [id, name, type, url, size, mimeType]
@@ -6631,21 +6522,15 @@ components:
           type: object
           additionalProperties: false
           required: [kind, projectId]
-          description: 本轮冻结的短剧页面身份。服务端校验项目、集和镜头归属；指定 shotId 时必须同时指定 episodeId。内容通过工具读取，不接收客户端镜头正文。
+          description: 本轮冻结的短剧页面身份，与非空 canvasId 互斥。服务端校验项目、集和镜头归属并通过工具读取正文，客户端不提交关联对象正文。
           properties:
-            kind:
-              type: string
-              enum: [drama]
-            projectId:
-              type: string
-              minLength: 1
-              maxLength: 80
-            episodeId:
-              type: string
-              maxLength: 80
+            kind: { type: string, enum: [drama] }
+            projectId: { type: string, minLength: 1, maxLength: 80 }
+            episodeId: { type: string, maxLength: 80 }
             shotId:
               type: string
               maxLength: 80
+              description: 指定镜头时必须同时指定 episodeId。
         prompt:
           type: string
           description: 非空，最多 16000 字节

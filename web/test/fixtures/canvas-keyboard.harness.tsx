@@ -106,6 +106,24 @@ test("没有浮层时 Esc 仍取消画布选择", async () => {
     expect(options.setInfoNodeId).toHaveBeenCalledWith(null);
 });
 
+test("教学卡内的快捷键不会缩放或删除底层节点，Esc 不取消选区", async () => {
+    const zoomCanvasIn = mock(() => {});
+    const deleteNodes = mock(() => {});
+    const pasteSystemClipboard = mock(() => false);
+    const options = await mount({ zoomCanvasIn, deleteNodes, pasteSystemClipboard });
+    const { element, close } = overlay("canvas-onboarding");
+    element.setAttribute("data-canvas-onboarding-ui", "");
+    for (const init of [{ key: "+", ctrlKey: true }, { key: "Delete" }]) {
+        await act(async () => close.dispatchEvent(new dom.KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true }) as unknown as Event));
+    }
+    await escape();
+    await act(async () => close.dispatchEvent(new dom.Event("paste", { bubbles: true, cancelable: true }) as unknown as Event));
+    expect(zoomCanvasIn).not.toHaveBeenCalled();
+    expect(deleteNodes).not.toHaveBeenCalled();
+    expect(pasteSystemClipboard).not.toHaveBeenCalled();
+    expect(options.deselectCanvas).not.toHaveBeenCalled();
+});
+
 test("已关闭但未卸载的 modal/dropdown 不阻止画布 Esc", async () => {
     const options = await mount();
     overlay("ant-modal-wrap", false).element.style.display = "none";

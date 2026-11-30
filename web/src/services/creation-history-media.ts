@@ -40,10 +40,11 @@ export function creationHistoryMedia(scope: string, signal: AbortSignal, active:
         const payload = historyMessagePayload(message);
         if (message.attachments) {
             payload.attachments = await Promise.all(
-                message.attachments.map(async (attachment, index) => ({
-                    ...(payload.attachments as Record<string, unknown>[])[index],
-                    storageKey: await remoteKey(attachment.storageKey, attachment.url || ("dataUrl" in attachment ? attachment.dataUrl : ""), attachment.type),
-                })),
+                message.attachments.map(async (attachment, index) => {
+                    const value = (payload.attachments as Record<string, unknown>[])[index];
+                    if ("assetId" in attachment && attachment.assetId && attachment.type === "text/plain") return value;
+                    return { ...value, storageKey: await remoteKey(attachment.storageKey, attachment.url || ("dataUrl" in attachment ? attachment.dataUrl : ""), attachment.type) };
+                }),
             );
         }
         if (message.references) {
@@ -53,8 +54,11 @@ export function creationHistoryMedia(scope: string, signal: AbortSignal, active:
                 const value = historyMessagePayload(message).references as Record<string, unknown>[];
                 const next = { ...value[index] };
                 const attachment = (payload.attachments as Record<string, unknown>[] | undefined)?.find((item) => item.id === reference.attachmentId);
-                if (attachment) next.storageKey = attachment.storageKey;
-                else if (reference.storageKey) next.storageKey = await remoteKey(reference.storageKey, reference.mediaUrl || reference.previewUrl);
+                if (attachment?.storageKey) next.storageKey = attachment.storageKey;
+                else if (attachment?.assetId) {
+                    next.assetId = attachment.assetId;
+                    delete next.storageKey;
+                } else if (reference.storageKey) next.storageKey = await remoteKey(reference.storageKey, reference.mediaUrl || reference.previewUrl);
                 if (reference.previewStorageKey) next.previewStorageKey = await remoteKey(reference.previewStorageKey, reference.previewUrl, "image/png");
                 (payload.references as Record<string, unknown>[]).push(next);
             }

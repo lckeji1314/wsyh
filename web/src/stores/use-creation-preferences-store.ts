@@ -3,8 +3,6 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { scopedLocalStorage } from "@/lib/user-scope";
 
-export type CreationModePreference = "text" | "image" | "video";
-
 export type CreationImagePreferences = {
     model?: string;
     imageParameters?: string;
@@ -22,7 +20,6 @@ export type CreationVideoPreferences = {
 };
 
 export type CreationComposerPreferences = {
-    mode?: CreationModePreference;
     image?: CreationImagePreferences;
     video?: CreationVideoPreferences;
 };
@@ -30,7 +27,6 @@ export type CreationComposerPreferences = {
 type CreationPreferencesStore = {
     hydrated: boolean;
     preferences: CreationComposerPreferences;
-    rememberMode: (mode: CreationModePreference) => void;
     rememberImageSettings: (settings: CreationImagePreferences) => void;
     rememberVideoSettings: (settings: CreationVideoPreferences) => void;
 };
@@ -73,7 +69,6 @@ export function normalizeCreationComposerPreferences(value: unknown): CreationCo
     const image = normalizeImagePreferences(raw.image);
     const video = normalizeVideoPreferences(raw.video);
     return {
-        ...(raw.mode === "text" || raw.mode === "image" || raw.mode === "video" ? { mode: raw.mode } : {}),
         ...(image ? { image } : {}),
         ...(video ? { video } : {}),
     };
@@ -84,7 +79,6 @@ export const useCreationPreferencesStore = create<CreationPreferencesStore>()(
         (set) => ({
             hydrated: false,
             preferences: {},
-            rememberMode: (mode) => set((state) => ({ preferences: { ...state.preferences, mode } })),
             rememberImageSettings: (settings) => set((state) => ({ preferences: { ...state.preferences, image: { ...state.preferences.image, ...settings } } })),
             rememberVideoSettings: (settings) => set((state) => ({ preferences: { ...state.preferences, video: { ...state.preferences.video, ...settings } } })),
         }),

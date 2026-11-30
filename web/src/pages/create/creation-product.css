@@ -5,8 +5,9 @@
     --creation-studio-surface: var(--user-surface);
     --creation-studio-border: var(--user-border);
     --creation-studio-shadow: 0 1px 2px color-mix(in srgb, var(--user-ink) 12%, transparent), 0 14px 34px -18px color-mix(in srgb, var(--user-ink) 34%, transparent), 0 44px 88px -44px color-mix(in srgb, var(--user-ink) 46%, transparent);
-    --creation-canvas-top: color-mix(in oklab, var(--workspace-accent) 5%, var(--color-neutral-200));
-    --creation-canvas-bottom: var(--color-neutral-100);
+    --creation-backdrop-glow: color-mix(in srgb, var(--product-accent-cyan) 22%, transparent);
+    --creation-backdrop-edge: color-mix(in srgb, var(--product-accent-orange) 5%, transparent);
+    --creation-backdrop-lift: color-mix(in srgb, var(--user-ink) 2%, transparent);
     --creation-studio-frame: color-mix(in srgb, var(--user-ink) 24%, transparent);
     --creation-mode-track: color-mix(in srgb, var(--user-ink) 5%, var(--user-surface));
     --creation-mode-thumb: var(--user-surface);
@@ -16,10 +17,40 @@
 }
 .dark .creation-home {
     --creation-studio-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 6px rgba(0, 0, 0, 0.45), 0 28px 64px -30px rgba(0, 0, 0, 0.9), 0 60px 120px -60px rgba(0, 0, 0, 0.85);
-    --creation-canvas-top: color-mix(in oklab, var(--color-neutral-700) 38%, var(--color-neutral-950));
-    --creation-canvas-bottom: var(--color-neutral-950);
+    --creation-backdrop-glow: color-mix(in srgb, var(--product-accent-cyan) 30%, transparent);
+    --creation-backdrop-edge: color-mix(in srgb, var(--product-accent-cyan) 5%, transparent);
+    --creation-backdrop-lift: color-mix(in srgb, var(--user-ink) 3%, transparent);
     --creation-mode-track: color-mix(in srgb, var(--color-neutral-800) 62%, transparent);
     --creation-studio-frame: color-mix(in srgb, var(--user-ink) 14%, transparent);
+}
+/* The home backdrop reaches behind the floating actions instead of starting below a header strip. */
+.app-workspace-stage:has(.creation-home[data-empty]) > .app-workspace-topbar {
+    position: absolute;
+    inset: 0 0 auto;
+    pointer-events: none;
+}
+.app-workspace-stage:has(.creation-home[data-empty]) > .app-workspace-topbar > * {
+    pointer-events: auto;
+}
+.app-user-workspace .creation-home[data-empty] {
+    isolation: isolate;
+    padding-top: var(--workspace-reference-topbar);
+    background:
+        radial-gradient(ellipse 70% 460px at 50% -100px, var(--creation-backdrop-glow), transparent 80%), radial-gradient(ellipse 50% 360px at 100% 0, var(--creation-backdrop-edge), transparent 78%),
+        linear-gradient(180deg, var(--creation-backdrop-lift), transparent 400px), var(--workspace-content) !important;
+}
+.creation-home[data-empty] .creation-floating-prompt {
+    top: calc(var(--workspace-reference-topbar) + var(--space-2));
+}
+.creation-home[data-empty]::after {
+    position: absolute;
+    z-index: -1;
+    inset: 0 0 auto;
+    height: 360px;
+    content: "";
+    pointer-events: none;
+    background: radial-gradient(circle, color-mix(in srgb, var(--product-accent-cyan) 27%, transparent) 1px, transparent 1.5px) center / 22px 22px;
+    mask-image: radial-gradient(ellipse 52% 65% at 50% 10%, var(--color-neutral-950) 8%, transparent 95%);
 }
 .creation-home-scroll {
     position: relative;
@@ -30,49 +61,7 @@
     flex: 1 1 auto;
     overflow: auto;
     overscroll-behavior: contain;
-    padding: clamp(var(--space-12), 8vh, var(--space-24)) var(--space-3) var(--space-12);
-    /* 暖灰色影棚基底：顶部受主光影响，向下过渡回页面底色。 */
-    background:
-        radial-gradient(120% 78% at 50% -16%, color-mix(in srgb, var(--workspace-accent) 10%, transparent) 0%, transparent 62%),
-        linear-gradient(180deg, color-mix(in srgb, var(--creation-canvas-top) 92%, transparent) 0%, color-mix(in srgb, var(--creation-canvas-bottom) 80%, transparent) 58%, transparent 100%);
-}
-/* 剧照底景：明暗主题各自使用自己的剧照，全幅铺满，左右两侧都有画面。 */
-.creation-home-scroll::before {
-    position: absolute;
-    z-index: -1;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: min(620px, 72vh);
-    background:
-        linear-gradient(180deg, color-mix(in srgb, var(--color-neutral-0) 22%, transparent) 0%, transparent 45%),
-        url("/short-drama-styles/retro-hong-kong.jpg") center 30% / cover no-repeat;
-    opacity: 0.3;
-    filter: grayscale(0.6) sepia(0.18) brightness(0.98) contrast(0.9);
-    mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.75) 55%, transparent 100%);
-    pointer-events: none;
-    content: "";
-}
-.dark .creation-home-scroll {
-    background:
-        radial-gradient(120% 78% at 50% -16%, color-mix(in oklab, var(--color-neutral-400) 16%, transparent) 0%, transparent 64%),
-        linear-gradient(180deg, color-mix(in srgb, var(--creation-canvas-top) 78%, transparent) 0%, color-mix(in srgb, var(--creation-canvas-bottom) 62%, transparent) 58%, transparent 100%);
-}
-.dark .creation-home-scroll::before {
-    position: absolute;
-    z-index: -1;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: min(620px, 72vh);
-    background:
-        linear-gradient(180deg, rgba(14, 17, 24, 0.3) 0%, rgba(14, 17, 24, 0.06) 55%, transparent 100%),
-        url("/short-drama-styles/suspense-noir.jpg") center 32% / cover no-repeat;
-    opacity: 0.34;
-    filter: saturate(0.82) brightness(1.22) contrast(1.04);
-    mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.75) 55%, transparent 100%);
-    pointer-events: none;
-    content: "";
+    padding: 1vh var(--space-3) var(--space-12);
 }
 .creation-home-scroll > * {
     width: 100%;
@@ -85,18 +74,17 @@
     width: min(1040px, 100%);
     margin-inline: auto;
 }
-.creation-home-scroll > .inspiration-hall,
-.creation-home-scroll > .creation-template-rail {
+.creation-home-scroll > .inspiration-hall {
     max-width: 1360px;
 }
 .creation-start-heading {
-    margin: 0 auto var(--space-8);
+    margin: 0 auto var(--space-6);
     text-align: center;
 }
 .creation-start-heading h1 {
     margin: 0;
     color: var(--user-ink);
-    font-size: var(--typ-display-lg);
+    font-size: var(--typ-display-md);
     font-weight: 500;
     letter-spacing: -0.035em;
     line-height: 1.15;
@@ -125,9 +113,6 @@
     isolation: isolate;
 }
 /* 创作卡拆成“模式胶囊 + 输入表面”：外壳只负责柔光与取景角标，表面负责边界和阴影。 */
-.creation-mode-card {
-    min-width: 0;
-}
 .creation-studio-shell {
     position: relative;
     isolation: isolate;
@@ -173,330 +158,259 @@
 .creation-mode-panel:focus-within {
     box-shadow: var(--creation-studio-shadow);
 }
-.creation-skill-recommendations {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    min-width: 0;
-    margin-top: var(--space-3);
-    color: var(--user-ink);
+/* A thin reflection travels along the inside edge; the writing surface stays quiet. */
+.creation-home .creation-chat-composer.is-empty::before {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    content: "";
+    pointer-events: none;
+    opacity: 0;
+    background: linear-gradient(110deg, transparent 25%, color-mix(in srgb, var(--product-accent-cyan) 23%, transparent) 42%, color-mix(in srgb, var(--product-accent-blue) 15%, transparent) 52%, transparent 68%) 100% 0 / 240% 100% no-repeat;
+    mask-image: linear-gradient(to bottom, var(--color-neutral-950), transparent 24px, transparent calc(100% - 24px), var(--color-neutral-950));
+    animation: creation-input-edge 9s linear infinite paused;
+    transition: opacity 450ms ease;
+}
+.creation-home .creation-chat-composer.is-empty[data-composer-empty][data-composer-visible]:not(:focus-within):not(.is-reference-drag-over)::before {
+    opacity: 1;
+    animation-play-state: running;
+}
+@keyframes creation-input-edge {
+    to {
+        background-position: -100% 0;
+    }
+}
+.no-motion .creation-home .creation-chat-composer.is-empty::before {
+    content: none;
+    animation: none;
+    transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+    .creation-home .creation-chat-composer.is-empty::before {
+        content: none;
+        animation: none;
+        transition: none;
+    }
 }
 .creation-home-scroll > .creation-skill-recommendations {
+    display: flex;
     width: min(1040px, 100%);
     max-width: 1040px;
-    margin-inline: auto;
-    padding-inline: 0;
+    align-items: center;
+    gap: var(--space-3);
+    margin-top: var(--space-2);
+    color: var(--user-ink);
+}
+.creation-skill-content {
+    min-width: 0;
+    flex: 1 1 auto;
 }
 .creation-skill-actions {
     display: flex;
-    align-items: center;
     flex: 0 0 auto;
+    flex-wrap: nowrap;
+    align-items: center;
     gap: var(--space-1);
-    margin-inline-start: 0;
-    padding-inline-start: var(--space-1);
+}
+.creation-skill-actions button {
+    white-space: nowrap;
 }
 .creation-skill-actions button,
-.creation-skill-state button {
+.creation-skill-state button,
+.creation-skill-preview-actions button {
     display: inline-flex;
+    min-height: var(--space-8);
     align-items: center;
     justify-content: center;
     gap: var(--space-1);
-    min-width: var(--space-8);
-    min-height: var(--space-8);
     padding: var(--space-1) var(--space-2);
     border: 0;
-    border-radius: var(--button-radius);
+    border-radius: var(--r-md);
     background: transparent;
     color: var(--user-ink-muted);
     font: inherit;
     font-size: var(--fs-caption);
-    white-space: nowrap;
     cursor: pointer;
     transition:
         background-color var(--user-motion),
         color var(--user-motion);
 }
 .creation-skill-actions button:hover:not(:disabled),
-.creation-skill-state button:hover:not(:disabled) {
+.creation-skill-state button:hover:not(:disabled),
+.creation-skill-preview-actions button:hover:not(:disabled) {
     background: var(--user-surface-muted);
     color: var(--user-ink);
 }
-.creation-skill-actions svg,
-.creation-skill-state button svg {
+.creation-skill-recommendations button > svg,
+.creation-skill-preview-actions button > svg {
     width: var(--space-4);
     height: var(--space-4);
-    flex: 0 0 auto;
+    flex-shrink: 0;
+    stroke-width: var(--user-button-icon-stroke);
 }
 .creation-skill-list {
     display: flex;
     min-width: 0;
-    min-height: var(--space-8);
-    flex: 0 1 auto;
+    flex-wrap: nowrap;
     align-items: center;
     gap: var(--space-2);
-    overflow: hidden;
+    padding: var(--space-1);
+    margin-inline: calc(-1 * var(--space-1));
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    scrollbar-width: none;
 }
-.creation-skill-chip,
-.creation-skill-preview {
-    --creation-skill-accent: var(--product-accent-blue);
-    --creation-skill-label: color-mix(in srgb, var(--creation-skill-accent) 65%, var(--user-ink));
-    --creation-skill-label-bg: color-mix(in srgb, var(--creation-skill-accent) 14%, var(--user-surface));
-}
-:is(.creation-skill-chip, .creation-skill-preview)[data-tone="green"] {
-    --creation-skill-accent: var(--product-accent-green);
-}
-:is(.creation-skill-chip, .creation-skill-preview)[data-tone="orange"] {
-    --creation-skill-accent: var(--product-accent-orange);
-}
-:is(.creation-skill-chip, .creation-skill-preview)[data-tone="pink"] {
-    --creation-skill-accent: var(--product-accent-pink);
-}
-:is(.creation-skill-chip, .creation-skill-preview)[data-tone="cyan"] {
-    --creation-skill-accent: var(--product-accent-cyan);
+.creation-skill-list::-webkit-scrollbar {
+    display: none;
 }
 .creation-skill-chip {
     display: inline-flex;
-    align-items: center;
-    flex: 0 0 auto;
-    gap: var(--space-1);
     min-width: 0;
-    max-width: min(168px, 100%);
-    min-height: var(--space-8);
-    padding: var(--space-1) var(--space-2);
+    max-width: 19rem;
+    flex: 0 0 auto;
+    align-items: center;
     border: 1px solid var(--user-border);
     border-radius: var(--r-full);
-    background: transparent;
+    background: var(--button-tonal-bg);
     color: var(--user-ink);
-    font: inherit;
-    text-align: start;
-    cursor: pointer;
     transition:
-        border-color var(--user-motion),
         background-color var(--user-motion),
-        color var(--user-motion);
+        border-color var(--user-motion);
 }
 .creation-skill-chip:hover:not(:disabled),
 .creation-skill-chip[aria-expanded="true"] {
     border-color: var(--user-border-strong);
-    background: var(--user-surface-muted);
-    color: var(--user-ink);
+    background: var(--button-tonal-hover-bg);
 }
 .creation-skill-chip[data-selected="true"] {
-    border-color: color-mix(in srgb, var(--user-ink) 40%, var(--user-border));
-    background: var(--user-surface-muted);
-    color: var(--user-ink);
+    border-color: color-mix(in srgb, var(--workspace-accent) 30%, var(--user-border));
+    background: color-mix(in srgb, var(--workspace-accent) 9%, var(--user-surface));
 }
-.creation-skill-chip[data-selected="true"]:hover:not(:disabled) {
-    background: var(--user-surface-hover);
-}
-.creation-skill-more-popover .creation-skill-more-popover-surface {
-    width: min(280px, calc(100vw - var(--space-8)));
-    overflow: hidden;
-    padding: 0;
-    border-radius: var(--r-xl);
-    background: var(--user-surface-raised);
-}
-.creation-skill-more-popover-content {
-    padding: 0;
-}
-.creation-skill-more-list {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-    max-height: min(360px, 60vh);
-    overflow-y: auto;
-    padding: var(--space-2);
-}
-.creation-skill-more-list .creation-skill-chip {
-    width: 100%;
-    max-width: 100%;
-    justify-content: flex-start;
-}
-.creation-skill-more-library {
-    display: flex;
-    width: 100%;
+.creation-skill-use {
+    display: inline-flex;
+    min-width: 0;
+    min-height: var(--button-height);
     align-items: center;
-    justify-content: space-between;
+    justify-content: center;
     gap: var(--space-2);
-    margin-top: var(--space-1);
-    padding: var(--space-2) var(--space-1) var(--space-1);
-    border: 0;
-    border-top: 1px solid var(--user-border);
-    background: transparent;
-    color: var(--user-ink-muted);
+    padding: var(--space-1) var(--space-3);
     font: inherit;
-    font-size: var(--fs-caption);
+    font-size: var(--fs-ui);
+    line-height: 1.4;
     cursor: pointer;
 }
-.creation-skill-more-library:hover {
-    color: var(--user-ink);
-}
-.creation-skill-more-library > svg {
-    width: var(--space-4);
-    height: var(--space-4);
-}
-.creation-skill-name {
-    min-width: 0;
+.creation-skill-use > span {
     overflow: hidden;
-    font-size: var(--fs-caption);
-    font-weight: 500;
-    line-height: 1.5;
+    max-width: 14em;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.creation-skill-selected {
-    width: var(--space-3);
-    height: var(--space-3);
-    flex: 0 0 auto;
-    color: var(--creation-skill-label);
+.creation-skill-use > svg {
+    color: var(--user-ink-muted);
+}
+.creation-skill-use[aria-pressed="true"] > svg {
+    color: var(--workspace-accent);
 }
 .creation-skill-recommendations button:focus-visible,
-.creation-skill-preview :is(a, button):focus-visible {
-    outline: var(--stroke-2) solid var(--control-focus-ring);
+.creation-skill-preview button:focus-visible {
+    outline: var(--focus-ring-width) solid var(--ring);
     outline-offset: var(--space-half);
 }
-.creation-skill-recommendations button:disabled {
+.creation-skill-recommendations button:disabled,
+.creation-skill-preview button:disabled {
     opacity: 0.5;
     cursor: not-allowed;
 }
 .creation-skill-state {
     display: flex;
-    min-width: 0;
-    flex: 1 1 auto;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-start;
-    gap: var(--space-3);
-    min-height: var(--space-8);
-    color: var(--user-ink-muted);
-    font-size: var(--fs-caption);
-}
-.creation-skill-popover .creation-skill-popover-surface {
-    width: min(320px, calc(100vw - var(--space-8)));
-    overflow: hidden;
-    padding: 0;
-    border-radius: var(--r-xl);
-    background: var(--user-surface-raised);
-    color: var(--user-ink);
-}
-.creation-skill-popover-content {
-    padding: 0;
-}
-.creation-skill-preview {
-    width: 100%;
-    max-height: min(560px, 75dvh);
-    overflow-y: auto;
-    scrollbar-color: var(--user-border-strong) transparent;
-    scrollbar-width: thin;
-}
-.creation-skill-preview-media {
-    aspect-ratio: 16 / 9;
-    overflow: hidden;
-    background: var(--library-cover-surface);
-}
-.creation-skill-preview-media :is(img, video) {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-}
-.creation-skill-preview-body {
-    display: grid;
-    gap: var(--space-2);
-    padding: var(--space-4);
-}
-.creation-skill-preview-body h3 {
-    margin: 0;
-    color: var(--user-ink);
-    font-size: var(--fs-body);
-    font-weight: 600;
-    line-height: 1.5;
-    overflow-wrap: anywhere;
-}
-.creation-skill-preview-tag {
-    width: fit-content;
-    max-width: 100%;
-    padding: var(--space-half) var(--space-2);
-    border-radius: var(--r-full);
-    background: var(--creation-skill-label-bg);
-    color: var(--creation-skill-label);
-    font-size: var(--fs-caption);
-    overflow-wrap: anywhere;
-}
-.creation-skill-preview-description {
-    display: -webkit-box;
-    overflow: hidden;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--user-ink-muted);
-    font: inherit;
-    font-size: var(--fs-caption);
-    line-height: 1.7;
-    text-align: start;
-    overflow-wrap: anywhere;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    cursor: pointer;
-}
-.creation-skill-preview-description:hover {
-    color: var(--user-ink);
-}
-.creation-skill-preview-state {
-    display: flex;
-    flex-wrap: wrap;
+    min-height: var(--button-height);
+    flex-wrap: nowrap;
     align-items: center;
     gap: var(--space-2);
-    margin: 0;
     color: var(--user-ink-muted);
     font-size: var(--fs-caption);
     line-height: 1.6;
+    overflow-x: auto;
+    white-space: nowrap;
+}
+.creation-skill-state button {
+    flex-shrink: 0;
+}
+.creation-skill-loading {
+    display: flex;
+    min-height: var(--button-height);
+    align-items: center;
+    gap: var(--space-2);
+    overflow: hidden;
+}
+.creation-skill-skeleton {
+    display: block;
+    width: 8rem;
+    height: var(--button-height);
+    flex-shrink: 0;
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-full);
+    background: var(--button-tonal-bg);
+}
+.creation-skill-skeleton:nth-child(2n) {
+    width: 6rem;
+}
+.creation-skill-popover .creation-skill-popover-surface {
+    width: min(320px, calc(100vw - var(--space-8)));
+    padding: var(--space-4);
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-lg);
+    background: var(--user-surface-raised);
+    color: var(--user-ink);
+}
+.creation-skill-preview h3 {
+    margin: 0;
+    overflow-wrap: anywhere;
+    color: var(--user-ink);
+    font-size: var(--fs-heading);
+    font-weight: 600;
+    line-height: 1.5;
+}
+.creation-skill-preview-tag {
+    display: block;
+    margin-top: var(--space-1);
+    overflow-wrap: anywhere;
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+}
+.creation-skill-preview p {
+    max-height: 9rem;
+    margin: var(--space-3) 0;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    color: var(--user-ink-muted);
+    font-size: var(--fs-ui);
+    line-height: 1.7;
+    white-space: pre-wrap;
 }
 .creation-skill-preview-actions {
     display: flex;
-    align-items: center;
+    flex-wrap: wrap;
     justify-content: space-between;
-    gap: var(--space-3);
-    padding: 0 var(--space-4) var(--space-4);
-}
-.creation-skill-preview-actions button,
-.creation-skill-preview-state button {
-    display: inline-flex;
     align-items: center;
-    gap: var(--space-1);
-    min-height: var(--space-7);
-    padding: var(--space-1) 0;
-    border: 0;
-    background: transparent;
-    color: var(--user-ink-muted);
-    font: inherit;
-    font-size: var(--fs-caption);
-    text-underline-offset: var(--space-1);
-    cursor: pointer;
+    gap: var(--space-2);
 }
-.creation-skill-preview-actions button svg,
-.creation-skill-preview-state button svg {
-    width: var(--space-4);
-    height: var(--space-4);
-    flex: 0 0 auto;
-}
-.creation-skill-preview-actions button:hover,
-.creation-skill-preview-state button:hover {
+.creation-skill-preview-actions button:first-child {
+    background: var(--button-tonal-bg);
     color: var(--user-ink);
-    text-decoration: underline;
 }
 @media (hover: none), (pointer: coarse) {
-    .creation-skill-chip,
-    .creation-skill-more-library,
-    .creation-skill-actions button,
-    .creation-skill-state button,
-    .creation-skill-preview-actions button,
-    .creation-skill-preview-state button {
+    .creation-skill-recommendations button,
+    .creation-skill-preview-actions button {
         min-height: 44px;
     }
-    .creation-skill-actions button {
-        min-width: 44px;
+}
+@media (prefers-reduced-motion: reduce) {
+    .creation-skill-chip,
+    .creation-skill-actions button,
+    .creation-skill-state button,
+    .creation-skill-preview-actions button {
+        transition: none;
     }
 }
 .creation-hall-loading {
@@ -510,138 +424,14 @@
 
 @media (max-width: 720px) {
     .creation-home-scroll {
-        padding: var(--space-8) var(--space-4) var(--space-8);
+        padding: 1vh var(--space-4) var(--space-8);
     }
     .creation-start-heading {
         margin-bottom: var(--space-4);
     }
-    .creation-start-heading h1 {
-        font-size: var(--typ-display-md);
-    }
     .creation-studio-shell::after {
         display: none;
     }
-}
-/* 创作模式切换是分段控件：12px 轨道 + 4px 内衬 + 8px 选中块（同心），选中只换表面与文字颜色，不改字重。 */
-.creation-mode-tabs {
-    position: relative;
-    isolation: isolate;
-    display: grid;
-    width: min(456px, 100%);
-    margin: 0 auto 20px;
-    padding: 4px;
-    border-radius: 12px;
-    background: var(--user-surface-muted);
-}
-.creation-mode-indicator {
-    position: absolute;
-    z-index: -1;
-    inset: 0;
-    border-radius: var(--button-radius);
-    background: var(--user-surface);
-    box-shadow: var(--button-secondary-shadow);
-}
-.creation-mode-button {
-    position: relative;
-    isolation: isolate;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--button-gap);
-    min-width: 0;
-    height: 44px;
-    padding: 0 12px;
-    border: 0;
-    border-radius: var(--button-radius);
-    background: transparent;
-    color: var(--user-ink-muted);
-    font-size: 14px;
-    font-weight: var(--button-font-weight);
-    cursor: pointer;
-    transition: color var(--button-motion);
-}
-.creation-mode-button svg {
-    width: var(--button-icon-size);
-    height: var(--button-icon-size);
-    stroke-width: var(--button-icon-stroke);
-    color: currentColor;
-}
-.creation-mode-button[aria-pressed="true"],
-.creation-mode-button:hover {
-    color: var(--user-ink);
-}
-.creation-mode-button:focus-visible {
-    outline: 2px solid var(--user-accent);
-    outline-offset: 2px;
-}
-/* 模式切换：输入框上方居中的胶囊分段控件，选中态保持中性，不沿用模式色。 */
-.creation-mode-switch {
-    position: relative;
-    display: grid;
-    width: min(460px, 100%);
-    margin: 0 auto var(--space-5);
-    padding: 4px;
-    border: 1px solid color-mix(in srgb, var(--user-border) 78%, transparent);
-    border-radius: var(--r-full);
-    background: var(--creation-mode-track);
-    box-shadow: inset 0 1px 2px color-mix(in srgb, var(--user-ink) 5%, transparent);
-    backdrop-filter: blur(10px);
-}
-.creation-mode-switch-thumb {
-    position: absolute;
-    top: 4px;
-    bottom: 4px;
-    border: 1px solid var(--creation-mode-thumb-border);
-    border-radius: var(--r-full);
-    background: linear-gradient(180deg, color-mix(in srgb, var(--color-neutral-0) 40%, var(--creation-mode-thumb)) 0%, var(--creation-mode-thumb) 100%);
-    box-shadow:
-        0 1px 2px color-mix(in srgb, var(--user-ink) 14%, transparent),
-        inset 0 1px 0 color-mix(in srgb, var(--color-neutral-0) 55%, transparent);
-    transition:
-        left var(--user-motion),
-        width var(--user-motion);
-    pointer-events: none;
-}
-.dark .creation-mode-switch-thumb {
-    background: linear-gradient(180deg, color-mix(in srgb, var(--color-neutral-500) 30%, var(--creation-mode-thumb)) 0%, var(--creation-mode-thumb) 100%);
-    box-shadow:
-        0 1px 2px rgba(0, 0, 0, 0.5),
-        inset 0 1px 0 rgba(255, 255, 255, 0.1);
-}
-.creation-mode-switch-button {
-    position: relative;
-    z-index: 1;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--button-gap);
-    min-width: 0;
-    height: 36px;
-    padding: 0 var(--space-3);
-    border: 0;
-    border-radius: var(--r-full);
-    background: transparent;
-    color: var(--user-ink-muted);
-    font-size: var(--fs-ui);
-    font-weight: var(--button-font-weight);
-    white-space: nowrap;
-    cursor: pointer;
-    transition: color var(--user-motion);
-}
-.creation-mode-switch-button > svg {
-    width: var(--button-icon-size);
-    height: var(--button-icon-size);
-    flex: 0 0 auto;
-    stroke-width: var(--button-icon-stroke);
-    color: currentColor;
-}
-.creation-mode-switch-button:hover,
-.creation-mode-switch-button[aria-pressed="true"] {
-    color: var(--user-ink);
-}
-.creation-mode-switch-button:focus-visible {
-    outline: var(--stroke-2) solid var(--control-focus-ring);
-    outline-offset: 2px;
 }
 .creation-home .creation-empty-composer[hidden] {
     display: none;
@@ -739,104 +529,46 @@
     height: 13px;
     color: var(--user-ink-soft);
 }
-.creation-home .creation-composer-actions .creation-submit-action {
-    background: var(--button-primary-bg);
-    color: var(--button-primary-fg);
-    box-shadow: var(--button-primary-shadow);
-}
-.creation-home .creation-composer-actions .creation-submit.ant-btn:not(:disabled):hover .creation-submit-action {
-    background: var(--button-primary-hover-bg);
-}
-/* 输入为空时“开始创作”是中性的不可用态，而不是像坏掉的浅色主按钮。 */
-.creation-home .creation-composer-actions .creation-submit.ant-btn:disabled .creation-submit-action {
-    background: var(--user-surface-muted);
-    color: var(--user-ink-soft);
-    box-shadow: none;
-    opacity: 1;
-}
-.creation-home .creation-composer-actions .creation-submit.ant-btn:disabled .creation-submit-cost {
-    color: var(--user-ink-soft);
-}
 .creation-composer-actions {
     display: flex;
     flex: 0 0 auto;
-    flex-wrap: wrap;
     align-items: center;
-    justify-content: flex-end;
     gap: var(--space-2);
-    max-width: 100%;
     margin-left: auto;
-}
-.creation-submit {
-    flex: 0 0 auto;
-    display: inline-flex;
-    gap: 8px;
 }
 .creation-submit-cost {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--space-1);
     color: var(--user-ink-muted);
-    font-size: 12px;
-    padding-inline: 8px;
+    font-size: var(--fs-caption);
+    white-space: nowrap;
 }
 .creation-submit-cost svg {
     width: 14px;
     height: 14px;
 }
-/* 开始创作：与 composer 里其他控件同高（34px）的统一主按钮，墨色实底 + 内高光，不做胶囊、扫光或加粗。
-   外层 antd 文字按钮只负责点击与禁用语义，视觉全部画在 .creation-submit-action 上。 */
-@layer utilities {
-    .app-product-workspace .creation-home .creation-submit.ant-btn {
-        height: auto;
-        min-height: var(--button-height);
-        padding: 0;
-        border: 0;
-        background: transparent !important;
-        box-shadow: none;
-        border-radius: var(--button-radius);
-        opacity: 1;
-    }
-    .app-product-workspace .creation-home .creation-submit.ant-btn .creation-submit-action {
-        position: relative;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        flex: 0 0 auto;
-        gap: var(--button-gap);
-        width: auto;
-        height: var(--button-height);
-        padding: 0 14px 0 12px;
-        border-radius: var(--button-radius);
-        background: var(--button-primary-bg);
-        color: var(--button-primary-fg);
-        box-shadow: var(--button-primary-shadow);
-        transition:
-            background-color var(--button-motion),
-            box-shadow var(--button-motion),
-            opacity var(--button-motion);
-    }
-    .app-product-workspace .creation-home .creation-submit.ant-btn .creation-submit-action span {
-        font-size: var(--button-font-size);
-        font-weight: var(--button-font-weight);
-    }
-    .app-product-workspace .creation-home .creation-submit.ant-btn .creation-submit-action svg {
-        width: var(--button-icon-size);
-        height: var(--button-icon-size);
-        stroke-width: var(--button-icon-stroke);
-        color: currentColor;
-    }
-    .app-product-workspace .creation-home .creation-submit.ant-btn:disabled .creation-submit-action {
-        box-shadow: none;
-        opacity: var(--button-disabled-opacity);
-    }
-    .app-product-workspace .creation-home .creation-submit.ant-btn:not(:disabled):hover .creation-submit-action {
-        background: var(--button-primary-hover-bg);
-    }
-    .app-product-workspace .creation-home .creation-submit.ant-btn:not(:disabled):active .creation-submit-action {
-        background: var(--button-primary-active-bg);
-        box-shadow: var(--button-primary-active-shadow);
-    }
+.app-product-workspace .creation-home .creation-submit.ant-btn {
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    flex: 0 0 40px;
+    width: 40px;
+    height: 40px;
+    min-height: 40px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-full);
+    background: var(--button-primary-bg) !important;
+    color: var(--button-primary-fg) !important;
+    box-shadow: none;
+}
+.app-product-workspace .creation-home .creation-submit.ant-btn:disabled {
+    background: var(--user-surface-muted) !important;
+    color: var(--user-ink-soft) !important;
+}
+.app-product-workspace .creation-home .creation-submit.ant-btn:not(:disabled):hover {
+    background: var(--button-primary-hover-bg) !important;
 }
 .creation-inspiration-filters {
     display: flex;
@@ -929,26 +661,6 @@
     color: var(--user-accent);
 }
 @media (max-width: 620px) {
-    .creation-mode-button {
-        padding-inline: 8px;
-        font-size: 12px;
-        gap: 8px;
-    }
-    .creation-mode-switch {
-        width: 100%;
-    }
-    .creation-mode-switch-button {
-        height: 40px;
-        padding-inline: var(--space-2);
-        gap: 4px;
-        font-size: var(--fs-caption);
-    }
-    .creation-mode-switch-button > svg {
-        display: none;
-    }
-    .creation-skill-actions button span {
-        display: none;
-    }
     .creation-inspiration-filters {
         gap: 4px;
     }
@@ -1023,27 +735,18 @@
     color: var(--button-ghost-hover-fg);
 }
 @media (prefers-reduced-motion: reduce) {
-    .creation-mode-button:active,
-    .creation-mode-switch-button:active {
-        transform: none;
-    }
-    .creation-mode-switch-thumb,
-    .creation-mode-switch-button,
-    .creation-heading-accent,
-    .creation-skill-recommendations button,
-    .creation-mode-panel {
+    .creation-heading-accent {
         transition: none;
     }
     .app-user-workspace .creation-chat-composer,
     .app-user-workspace .creation-chat-control,
     .app-user-workspace .creation-voice-trigger.ant-btn,
-    .app-user-workspace .creation-submit-action {
+    .app-user-workspace .creation-submit.ant-btn {
         transition: none !important;
         transform: none !important;
     }
 }
-.no-motion .creation-heading-accent,
-.no-motion .creation-skill-recommendations button {
+.no-motion .creation-heading-accent {
     transition: none;
 }
 

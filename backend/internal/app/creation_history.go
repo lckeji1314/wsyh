@@ -155,7 +155,8 @@ func historyPayload(input map[string]any, id string) (string, []string, time.Tim
 						}
 					}
 				}
-				if key == "attachments" && !validateKey(record["storageKey"]) {
+				textAsset := historyString(record["type"]) == "text/plain" && historyID.MatchString(historyString(record["assetId"]))
+				if key == "attachments" && !textAsset && !validateKey(record["storageKey"]) {
 					return "", nil, time.Time{}, BadAuthRequest("附件缺少云端资源引用")
 				}
 			}
@@ -324,6 +325,18 @@ func (s *Service) SyncCreationHistory(userID, id string, req CreationHistoryMuta
 				}
 			}
 			owned, err := repo.CreationHistoryResources(userID, resources)
+			for _, field := range []string{"attachments", "references"} {
+				items, _ := item.Data[field].([]any)
+				for _, value := range items {
+					reference, _ := value.(map[string]any)
+					if assetID := historyString(reference["assetId"]); assetID != "" {
+						asset, assetErr := repo.AssetForUser(userID, assetID)
+						if assetErr != nil || (field == "attachments" && historyString(reference["storageKey"]) == "" && asset.Kind != "text") {
+							return BadAuthRequest("引用素材不存在或无权访问")
+						}
+					}
+				}
+			}
 			if err != nil {
 				return err
 			}

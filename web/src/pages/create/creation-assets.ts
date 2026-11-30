@@ -17,6 +17,8 @@ export type CreationDocumentAttachment = {
     storageKey: string;
     bytes: number;
     previewUrl: string;
+    assetId?: string;
+    text?: string;
 };
 export type CreationAttachment = ((ReferenceImage | ReferenceVideo | ReferenceAudio) & { previewUrl: string }) | CreationDocumentAttachment;
 import type { CreationMode } from "@/lib/creation-mode";

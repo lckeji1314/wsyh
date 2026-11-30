@@ -1,7 +1,7 @@
 import { ShoppingBag } from "lucide-react";
-import { ChevronRight, Image as ImageIcon, LayoutTemplate, PanelLeftClose, PanelLeftOpen, Users, Video, Wallet } from "lucide-react";
+import { ChevronRight, Image as ImageIcon, PanelLeftClose, Users, Video, Wallet } from "lucide-react";
 import { LayoutGroup, motion, useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -19,7 +19,6 @@ import { WorkspaceSidebarCheckin } from "./workspace-sidebar-checkin";
 import { WorkspaceSidebarExtensionSlot } from "./workspace-sidebar-extension";
 import { trackSiteTrafficAction } from "@/services/site-traffic";
 import { WorkspaceSidebarHistory } from "./workspace-sidebar-history";
-import { TeamSpaceSwitcher } from "./team-space-switcher";
 import { teamIdFromPath } from "@/lib/team-query-keys";
 import "./workspace-sidebar-history.css";
 
@@ -47,7 +46,6 @@ const COLLAPSED_TITLE_KEYS: Record<string, string> = {
     canvas: "nav.collapsed.canvas",
     assets: "nav.collapsed.assets",
     skills: "nav.collapsed.skills",
-    templates: "nav.collapsed.templates",
     plugins: "nav.collapsed.plugins",
     tasks: "nav.collapsed.tasks",
 };
@@ -70,10 +68,8 @@ function buildNav(features: FeatureAvailability, isGuest: boolean, t: TFunction)
         {
             heading: t("nav.sidebar.headingTools"),
             items: [
-                ...(!isGuest && features.teamsEnabled ? [{ id: "teams", title: "公司与团队", icon: Users, to: "/teams" }] : []),
                 ...(features.imageWorkbenchEnabled ? [{ id: "toolbox-image", title: t("nav.sidebar.toolboxImage"), icon: ImageIcon, to: "/toolbox/image" }] : []),
                 ...(features.videoWorkbenchEnabled || isGuest ? [{ id: "toolbox-video", title: t("nav.sidebar.toolboxVideo"), icon: Video, to: "/toolbox/video" }] : []),
-                { id: "templates", title: t("nav.sidebar.templates"), icon: LayoutTemplate, to: "/templates", isNew: true },
                 { ...toolItem("skills", "/skills", t), title: t("nav.sidebar.skills") },
                 ...(features.pluginCenterEnabled && !isGuest ? [{ ...toolItem("plugins", "/plugins", t), title: t("nav.sidebar.plugins") }] : []),
                 { ...toolItem("assets", "/assets", t), title: t("nav.sidebar.assets") },
@@ -83,11 +79,19 @@ function buildNav(features: FeatureAvailability, isGuest: boolean, t: TFunction)
     ];
 }
 
-function WorkspaceSwitcher({ collapsed, onNavigate, onExpand, onCollapse }: { collapsed: boolean; onNavigate: () => void; onExpand: () => void; onCollapse: () => void }) {
+function WorkspaceBrand({ collapsed, onNavigate, onExpand, onCollapse }: { collapsed: boolean; onNavigate: () => void; onExpand: () => void; onCollapse: () => void }) {
     const appearance = useAppearanceStore((state) => state.appearance);
     const { t } = useTranslation();
-    const user = useUserStore((state) => state.user);
-    const teamsEnabled = useUserStore((state) => state.features.teamsEnabled);
+    const expandRef = useRef<HTMLButtonElement>(null);
+    const collapseRef = useRef<HTMLButtonElement>(null);
+    const focusAfterToggle = useRef<"expand" | "collapse" | null>(null);
+
+    useLayoutEffect(() => {
+        const destination = focusAfterToggle.current;
+        focusAfterToggle.current = null;
+        if (destination === "expand" && collapsed) expandRef.current?.focus({ preventScroll: true });
+        if (destination === "collapse" && !collapsed) collapseRef.current?.focus({ preventScroll: true });
+    }, [collapsed]);
     // 未上传自定义 Logo 时用内置取景框字形（与欢迎页、登录框、加载页同一个 /logo.svg），放在墨色实底方块里；
     // 自定义 Logo 的配色不可预知，改用中性浅底方块承托。
     const mark = (
@@ -100,24 +104,43 @@ function WorkspaceSwitcher({ collapsed, onNavigate, onExpand, onCollapse }: { co
     );
     return (
         <div className={cn("app-workspace-sidebar-brand-row relative shrink-0", collapsed && "is-collapsed")}>
-            {user && teamsEnabled ? (
-                <TeamSpaceSwitcher collapsed={collapsed} onNavigate={onNavigate} />
-            ) : (
-                <Link to="/" onClick={onNavigate} className="app-workspace-sidebar-brand-button group" aria-label={t("shell.brandHome", { brand: appearance.brandName })}>
+            {collapsed ? (
+                <button
+                    ref={expandRef}
+                    type="button"
+                    className="app-workspace-sidebar-brand-button group"
+                    aria-label={t("shell.expandSidebarMenu")}
+                    title={t("shell.expandSidebarMenu")}
+                    aria-expanded={false}
+                    onClick={() => {
+                        focusAfterToggle.current = document.activeElement === expandRef.current ? "collapse" : null;
+                        onExpand();
+                    }}
+                >
                     {mark}
-                    {!collapsed ? <span className="app-workspace-brand-wordmark truncate">{appearance.brandName}</span> : null}
-                </Link>
+                </button>
+            ) : (
+                <>
+                    <Link to="/" onClick={onNavigate} className="app-workspace-sidebar-brand-button group" aria-label={t("shell.brandHome", { brand: appearance.brandName })}>
+                        {mark}
+                        <span className="app-workspace-brand-wordmark truncate">{appearance.brandName}</span>
+                    </Link>
+                    <button
+                        ref={collapseRef}
+                        type="button"
+                        className="app-workspace-sidebar-collapse-toggle"
+                        aria-label={t("shell.collapseSidebar")}
+                        title={t("shell.collapseSidebar")}
+                        aria-expanded={true}
+                        onClick={() => {
+                            focusAfterToggle.current = document.activeElement === collapseRef.current ? "expand" : null;
+                            onCollapse();
+                        }}
+                    >
+                        <PanelLeftClose aria-hidden="true" />
+                    </button>
+                </>
             )}
-            <button
-                type="button"
-                className="app-workspace-sidebar-collapse-toggle"
-                aria-label={collapsed ? t("shell.expandSidebarMenu") : t("shell.collapseSidebar")}
-                title={collapsed ? t("shell.expandSidebarMenu") : t("shell.collapseSidebar")}
-                aria-expanded={!collapsed}
-                onClick={collapsed ? onExpand : onCollapse}
-            >
-                {collapsed ? <PanelLeftOpen aria-hidden="true" /> : <PanelLeftClose aria-hidden="true" />}
-            </button>
         </div>
     );
 }
@@ -365,7 +388,7 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
 
     return (
         <div className={cn("app-workspace-sidebar-nav flex h-full shrink-0 flex-col", collapsed && "is-collapsed")}>
-            <WorkspaceSwitcher collapsed={collapsed} onNavigate={onNavigate} onExpand={onExpand} onCollapse={onCollapse} />
+            <WorkspaceBrand collapsed={collapsed} onNavigate={onNavigate} onExpand={onExpand} onCollapse={onCollapse} />
 
             <LayoutGroup id="workspace-sidebar-nav">
                 <div

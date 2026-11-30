@@ -25,7 +25,7 @@ const cloudAgentOperation = "cloud_agent"
 // turns reference the previous run, not a mutable in-memory conversation. This
 // reuses transactional billing, worker leases, cancellation and text replay.
 type CloudAgentRequest struct {
-	// PageContext 是当前页面冻结的业务对象身份；镜头工具只允许在这份上下文内读写。
+	// PageContext 是当前短剧页面冻结的业务对象身份；镜头工具只允许在这份上下文内读写。
 	PageContext     *CloudAgentPageContext `json:"pageContext,omitempty"`
 	ReasoningMode   string                 `json:"reasoningMode,omitempty"`
 	ProfileRevision string                 `json:"profileRevision,omitempty"`
@@ -63,8 +63,7 @@ type CloudAgentRequest struct {
 	MemoryMode    string `json:"memoryMode,omitempty"`
 }
 
-// CloudAgentPageContext 是页面提供给 Agent 的最小资源身份，不携带镜头正文。
-// 正文和版本必须由短剧服务从服务端最新快照读取，避免客户端把过期内容当作事实。
+// CloudAgentPageContext 只携带短剧页面身份，镜头正文必须由服务端读取。
 type CloudAgentPageContext struct {
 	Kind      string `json:"kind"`
 	ProjectID string `json:"projectId"`
