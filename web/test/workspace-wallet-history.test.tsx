@@ -95,10 +95,10 @@ describe("wallet order history", () => {
     });
 });
 
-test("the real wallet modal separates income and expense histories", () => {
+test("the real wallet modal and top bar preserve history and balance scopes", () => {
     const result = Bun.spawnSync([process.execPath, "test", "./test/fixtures/workspace-wallet-modal.harness.tsx"], { cwd: resolve(import.meta.dir, ".."), timeout: 30000 });
     const output = new TextDecoder().decode(result.stdout) + new TextDecoder().decode(result.stderr);
     expect(result.exitCode, output).toBe(0);
-    expect(output).toContain("10 pass");
+    expect(output).toContain("14 pass");
     expect(output).toContain("0 fail");
 }, 30000);

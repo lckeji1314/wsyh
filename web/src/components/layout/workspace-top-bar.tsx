@@ -19,16 +19,14 @@ export function WorkspaceTopBar({ sidebarOpen, onToggleSidebar }: { sidebarOpen:
     const creditGradientId = `workspace-credit-${useId().replace(/:/g, "")}`;
     const user = useUserStore((state) => state.user);
     const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
-    const teamsEnabled = useUserStore((state) => state.features.teamsEnabled);
-    const { availableMicrocredits } = useWalletBalance(user?.id, creditsEnabled && !teamsEnabled);
     const { pathname } = useLocation();
     const teamId = teamIdFromPath(pathname);
+    const { availableMicrocredits } = useWalletBalance(user?.id, creditsEnabled && !teamId);
     const overview = useSpaceCreditOverview();
     const data = overview.isError ? undefined : overview.data;
     const scopedCredit = data?.spaces.find((space) => space.teamId === teamId);
-    const spaceCredit = teamId ? scopedCredit : data?.personal;
     const spaceTitle = teamId ? "本空间积分" : "个人积分";
-    const microcredits = teamsEnabled ? spaceCredit?.availableMicrocredits : availableMicrocredits;
+    const microcredits = teamId ? scopedCredit?.availableMicrocredits : availableMicrocredits;
     const balance = microcredits == null ? "—" : (microcredits / 1_000_000).toLocaleString(currentLocale(), { maximumFractionDigits: 2 });
     const exactBalance = microcredits == null ? "—" : (microcredits / 1_000_000).toLocaleString(currentLocale(), { maximumFractionDigits: 6 });
     const creditLabel = `${spaceTitle} ${exactBalance}，${teamId ? "查看团队积分" : "打开积分中心"}`;

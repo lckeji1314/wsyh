@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, mock, test } from "bun:test";
 import { Window } from "happy-dom";
 import type { WalletHistoryEntry, WalletHistoryType, WalletSummary } from "../../src/services/api/wallet";
 import type { PaymentOrder, TopupProduct } from "../../src/services/api/payments";
@@ -25,6 +25,10 @@ for (const [key, value] of Object.entries({
 })) {
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
 }
+mock.module("@/components/layout/workspace-account-menu", () => ({ WorkspaceAccountMenu: () => null }));
+mock.module("@/components/layout/system-announcement-center", () => ({ SystemAnnouncementCenter: () => null }));
+mock.module("@/components/layout/language-menu", () => ({ LanguageMenu: () => null }));
+
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { App } = await import("antd");
@@ -34,6 +38,8 @@ const { WorkspaceWalletModal } = await import("../../src/components/layout/works
 const { apiClient, ApiError } = await import("../../src/services/api/request");
 const { useUserStore } = await import("../../src/stores/use-user-store");
 const { useAppearanceStore } = await import("../../src/stores/use-appearance-store");
+
+const { WorkspaceTopBar } = await import("../../src/components/layout/workspace-top-bar");
 
 afterAll(() => dom.happyDOM.abort());
 
@@ -634,5 +640,116 @@ test("payment orders opens the existing order API and shows its own empty state"
     } finally {
         await modal.close();
         useUserStore.getState().setUser(previous);
+    }
+});
+
+async function renderBalance({ teamsEnabled = true, team = false, creditsEnabled = true, guest = false } = {}) {
+    const previous = useUserStore.getState();
+    useUserStore.setState({
+        user: guest ? null : { id: "member", username: "member", displayName: "Member", role: "user", status: "active", createdAt, updatedAt: createdAt },
+        features: { ...previous.features, teamsEnabled, creditsEnabled },
+    });
+    const requests: string[] = [];
+    let replyWallet: ((account: Partial<WalletSummary["account"]>) => void) | undefined;
+    apiClient.defaults.adapter = async (request) => {
+        requests.push(request.url!);
+        const response = (data: unknown) => ({ status: 200, statusText: "OK", headers: {}, config: request, data: { code: 0, data } });
+        if (request.url === "/wallet") {
+            return new Promise((resolve) => {
+                replyWallet = (account) => resolve(response({ account: { userId: "member", availableMicrocredits: 0, ...account }, policy: {}, entries: [], total: 0 }));
+            });
+        }
+        if (request.url === "/teams/credit-overview") {
+            return response({ personal: { availableMicrocredits: 1_000_000 }, spaces: [{ teamId: "team-1", availableMicrocredits: 9_000_000, poolAvailableMicrocredits: 100_000_000 }] });
+        }
+        throw new Error(`Unexpected balance request ${request.url}`);
+    };
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    await act(async () => {
+        root.render(
+            <MemoryRouter initialEntries={[team ? "/teams/team-1/canvas" : "/"]}>
+                <QueryClientProvider client={queryClient}>
+                    <WorkspaceTopBar sidebarOpen onToggleSidebar={() => {}} />
+                </QueryClientProvider>
+            </MemoryRouter>,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    return {
+        requests,
+        balance: () => host.querySelector<HTMLButtonElement>(".app-workspace-topbar-credit-pill"),
+        reply: async (account: Partial<WalletSummary["account"]>) => {
+            expect(replyWallet).toBeDefined();
+            await act(async () => {
+                replyWallet!(account);
+                await new Promise((resolve) => setTimeout(resolve, 0));
+            });
+        },
+        close: async () => {
+            await act(async () => root.unmount());
+            queryClient.clear();
+            host.remove();
+            useUserStore.setState({ user: previous.user, features: previous.features });
+        },
+    };
+}
+
+test("personal top-bar balance includes all credit pools with teams enabled or disabled", async () => {
+    for (const teamsEnabled of [true, false]) {
+        const view = await renderBalance({ teamsEnabled });
+        try {
+            expect(view.balance()?.querySelector("strong")?.textContent).toBe("—");
+            await view.reply({ availableMicrocredits: 1_000_000, imageAvailableMicrocredits: 2_000_000, videoAvailableMicrocredits: 3_000_000 });
+            expect(view.requests).toContain("/wallet");
+            expect(view.balance()?.querySelector("strong")?.textContent).toBe("6");
+            expect(view.balance()?.getAttribute("aria-label")).toBe("个人积分 6，打开积分中心");
+        } finally {
+            await view.close();
+        }
+    }
+});
+
+test("personal top-bar balance preserves zero, negative totals and full precision", async () => {
+    for (const [amount, visible, exact] of [
+        [0, "0", "0"],
+        [-1_234_567, "-1.23", "-1.234567"],
+    ] as const) {
+        const view = await renderBalance();
+        try {
+            await view.reply({ availableMicrocredits: amount });
+            expect(view.balance()?.querySelector("strong")?.textContent).toBe(visible);
+            expect(view.balance()?.title).toBe(`个人积分 ${exact}，打开积分中心`);
+        } finally {
+            await view.close();
+        }
+    }
+});
+
+test("team top-bar balance uses its member allowance and never requests the personal wallet", async () => {
+    const view = await renderBalance({ team: true });
+    try {
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        expect(view.balance()?.querySelector("strong")?.textContent).toBe("9");
+        expect(view.balance()?.getAttribute("aria-label")).toBe("本空间积分 9，查看团队积分");
+        expect(view.requests).toEqual(["/teams/credit-overview"]);
+    } finally {
+        await view.close();
+    }
+});
+
+test("the top-bar credit entry stays hidden for guests and when credits are disabled", async () => {
+    for (const options of [{ guest: true }, { creditsEnabled: false }]) {
+        const view = await renderBalance(options);
+        try {
+            expect(view.balance()).toBeNull();
+            expect(view.requests).toEqual([]);
+        } finally {
+            await view.close();
+        }
     }
 });
