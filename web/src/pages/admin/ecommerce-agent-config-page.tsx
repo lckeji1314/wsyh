@@ -78,9 +78,9 @@ export default function EcommerceAgentConfigPage() {
               {
                   key: "video",
                   title: "商品视频（可选）",
-                  description: "开启后作品可以一键带入视频生成做成商品视频；需要同时开放视频生成。",
+                  description: "电商 Agent 与商品视频开放后，可在电商页内制作视频并使用商品图做首帧，不受独立影视创作开关影响。",
                   icon: <Clapperboard className="size-4" aria-hidden="true" />,
-                  ready: features.ecommerceVideoEnabled && features.videoWorkbenchEnabled,
+                  ready: features.ecommerceEnabled && features.ecommerceVideoEnabled,
                   required: false,
                   action: { label: "去功能开放", run: openFeatures },
               },

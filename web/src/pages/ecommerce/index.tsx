@@ -9,7 +9,7 @@ import { AppModal } from "@/components/ui/product/app-modal/app-modal";
 import { promptHasPhrase, togglePromptPhrase } from "@/lib/prompt-phrases";
 import { CreditStar } from "@/components/ui/credit-star";
 import { RollingCreditAmount } from "@/components/rolling-credit-text";
-import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { ApiError } from "@/services/api/request";
 import { archiveCommercePlan, commerceCanvasImages, continueCommercePlan, updateCommerceCanvasImage } from "./continuation";
@@ -114,6 +114,8 @@ import "./agent-theme.css";
 import "./composer.css";
 import { getEcommerceDirectionsReceipt, setEcommerceDirectionsReceipt } from "@/services/ecommerce-session";
 
+const ProductVideoWorkbench = lazy(() => import("../workbench/image-workbench-page").then((module) => ({ default: module.WorkbenchPage })));
+
 const referenceRoles: Array<[EcommerceReferenceRole, string]> = [
     ["primary", "商品主图"],
     ["detail", "细节参考"],
@@ -159,7 +161,15 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     const config = useEffectiveConfig();
     const ecommerceEnabled = useUserStore((state) => state.features.ecommerceEnabled);
     const ecommerceVideoEnabled = useUserStore((state) => state.features.ecommerceVideoEnabled);
-    const videoWorkbenchEnabled = useUserStore((state) => state.features.videoWorkbenchEnabled);
+    const [workspaceMode, setWorkspaceMode] = useState<"image" | "video">("image");
+    const [videoWorkspace, setVideoWorkspace] = useState<{ projectId: string; firstFrameRequest?: { id: string; resourceId: string } } | null>(null);
+    const [openingVideo, setOpeningVideo] = useState(false);
+    const videoEntryLock = useRef(false);
+    const productImagesButton = useRef<HTMLButtonElement>(null);
+    const showProductImages = useCallback(() => {
+        setWorkspaceMode("image");
+        window.requestAnimationFrame(() => productImagesButton.current?.focus({ preventScroll: true }));
+    }, []);
     const nickname = useUserStore((state) => state.user?.displayName?.trim() || state.user?.username?.trim() || "创作者");
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
@@ -182,6 +192,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         if (sessionRef.current !== owner) {
             uploadLock.current = false;
             setUploading(false);
+            setWorkspaceMode("image");
         }
         sessionRef.current = owner;
         setSession(owner);
@@ -2119,9 +2130,33 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
           ? `先在右侧添加${scene?.materials.required || "商品图"}，作品会显示在这里。`
           : commerceFlowNextStep(flowSteps);
     const roundDelivered = Boolean(plan && submitted > 0 && completed === total);
-    // 商品视频交给视频生成页：带上一张已完成的作品做首帧。两个开关都开着才出现入口。
-    const productVideoAvailable = ecommerceVideoEnabled && videoWorkbenchEnabled;
-    const makeProductVideo = (resourceId?: string) => navigate(resourceId ? `/toolbox/video?ref=${encodeURIComponent(resourceId)}` : "/toolbox/video");
+    const productVideoAvailable = ecommerceEnabled && ecommerceVideoEnabled;
+    const videoActive = workspaceMode === "video" && productVideoAvailable;
+    const makeProductVideo = async (resourceId?: string) => {
+        if (!productVideoAvailable || videoEntryLock.current || busy || uploading || restoring || submissionLock.current || !hydrated.current) return;
+        const owner = session;
+        videoEntryLock.current = true;
+        setOpeningVideo(true);
+        try {
+            const savedProject = projectRef.current;
+            const destination = savedProject?.id === owner.project?.id && savedProject ? savedProject : await save(draft, plan, owner);
+            if (!isCurrent(owner)) return;
+            const features = useUserStore.getState().features;
+            if (!features.ecommerceEnabled || !features.ecommerceVideoEnabled) return;
+            setFlyPanel(null);
+            setHistoryOpen(false);
+            setCompactHistoryOpen(false);
+            setStylePickerOpen(false);
+            setConfirmOpen(false);
+            setVideoWorkspace({ projectId: destination.id, ...(resourceId ? { firstFrameRequest: { id: createClientUUID(), resourceId } } : {}) });
+            setWorkspaceMode("video");
+        } catch (cause) {
+            if (isCurrent(owner)) message.error(errorText(cause));
+        } finally {
+            videoEntryLock.current = false;
+            if (mounted.current) setOpeningVideo(false);
+        }
+    };
     const firstDeliveredResource = exportItems.find((item) => item.resourceId)?.resourceId;
     const stageActive = Boolean(
         restoring ||
@@ -2197,7 +2232,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                             </Button>
                         ) : null}
                         {productVideoAvailable ? (
-                            <Button icon={<Clapperboard size={14} />} onClick={() => makeProductVideo(firstDeliveredResource)}>
+                            <Button icon={<Clapperboard size={14} />} loading={openingVideo} disabled={busy || uploading || restoring} onClick={() => void makeProductVideo(firstDeliveredResource)}>
                                 做成商品视频
                             </Button>
                         ) : null}
@@ -2362,437 +2397,469 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     );
 
     return (
-        <WorkspacePage fluid scroll={false} className="ecs-page ecommerce-page">
-            <div className="ecs-shell" data-mobile-view={mobileView}>
-                <div className="ecs-mobile-tabs">
-                    <SegmentedControl<"create" | "works">
-                        block
-                        ariaLabel="切换创作面板与作品"
-                        value={mobileView}
-                        onChange={setMobileView}
-                        options={[
-                            { value: "create", label: "创作" },
-                            { value: "works", label: activeImages ? `作品 · ${activeImages}` : "作品" },
-                        ]}
-                    />
-                </div>
-                <EcommerceOutputGallery
-                    config={config}
-                    draft={project ? projectDraft(project) : draft}
-                    plan={plan}
-                    tasks={tasks}
-                    imageModels={imageModels}
-                    qualityIssues={qualityIssues}
-                    selected={selectedExportIds}
-                    onSelect={(id) =>
-                        setSelectedExportIds((current) => {
-                            const next = new Set(current);
-                            if (next.has(id)) next.delete(id);
-                            else next.add(id);
-                            return next;
-                        })
-                    }
-                    onDownload={downloadOne}
-                    onRemove={removeResult}
-                    onRegenerate={regenerateWithPreview}
-                    onRetry={(image) => void retryImage(image)}
-                    generationPending={busy || Boolean(activeImages)}
-                    regeneratingIds={regeneratingIds}
-                    regenerationPreviews={regenerationPreviews}
-                    historyHasMore={historyHasMore}
-                    historyLoading={historyLoading}
-                    onLoadMoreHistory={() => void loadMoreHistory()}
-                    stage={stagePanel}
-                    stageActive={stageActive}
-                    nextStep={nextStep}
-                    exportCount={exportItems.length}
-                    exportDisabled={busy}
-                    onExport={() => runExport("zip")}
-                    preparedDownload={preparedDownload}
-                    progress={ecommerceEnabled ? <CommerceFlowSteps steps={flowSteps} /> : null}
-                    onMakeVideo={productVideoAvailable ? makeProductVideo : undefined}
-                />
-                <aside className="ecs-composer" aria-label="电商创作面板">
-                    <header className="ecs-composer-head">
-                        <nav className="ecs-kind-switch" aria-label="创作类型">
-                            <button type="button" className="is-active" aria-pressed="true">
-                                <ImageIcon size={15} />
-                                商品图片
-                            </button>
-                            {/* 没开放商品视频时不放一个永远点不了的按钮；开放后带着已完成的作品去视频生成。 */}
-                            {productVideoAvailable ? (
-                                <AntTooltip title={firstDeliveredResource ? "用本轮第一张作品做首帧，去视频生成制作商品视频" : "去视频生成制作商品视频；出图后可在作品上点「做成视频」"}>
-                                    <button type="button" aria-pressed="false" onClick={() => makeProductVideo(firstDeliveredResource)}>
-                                        <Clapperboard size={15} />
-                                        商品视频
-                                    </button>
-                                </AntTooltip>
-                            ) : null}
-                        </nav>
-                        <div className="ecs-head-actions">
-                            <AntTooltip title="保存草稿">
-                                <button type="button" className="ecs-icon-button" disabled={busy || uploading || restoring || !hydrated.current} onClick={() => void saveDraft()}>
-                                    <Save size={16} />
-                                    <span className="sr-only">保存草稿</span>
-                                </button>
-                            </AntTooltip>
-                            <AntTooltip title="历史项目">
-                                <button type="button" className="ecs-icon-button" aria-haspopup="dialog" aria-expanded={historyOpen} onClick={() => setHistoryOpen(true)}>
-                                    <HistoryIcon size={16} />
-                                    <span className="sr-only">历史项目</span>
-                                </button>
-                            </AntTooltip>
-                            <AntTooltip title="新建商品创作">
-                                <button type="button" className="ecs-icon-button" disabled={!ecommerceEnabled || busy || uploading || Boolean(activeImages)} onClick={newProject}>
-                                    <Plus size={16} />
-                                    <span className="sr-only">新建项目</span>
-                                </button>
-                            </AntTooltip>
+        <>
+            <div className="ecommerce-mode-panel" hidden={videoActive} inert={videoActive}>
+                <WorkspacePage fluid scroll={false} className="ecs-page ecommerce-page">
+                    <div className="ecs-shell" data-mobile-view={mobileView}>
+                        <div className="ecs-mobile-tabs">
+                            <SegmentedControl<"create" | "works">
+                                block
+                                ariaLabel="切换创作面板与作品"
+                                value={mobileView}
+                                onChange={setMobileView}
+                                options={[
+                                    { value: "create", label: "创作" },
+                                    { value: "works", label: activeImages ? `作品 · ${activeImages}` : "作品" },
+                                ]}
+                            />
                         </div>
-                    </header>
-                    <div className="ecs-project-line">
-                        <strong>{project?.name || draft.productName || "新的商品创作"}</strong>
-                        <span>
-                            {selectedQuickType} · {labelOf(platforms, draft.platform)}
-                        </span>
-                    </div>
-                    {!ecommerceEnabled ? (
-                        <p className="ecs-paused" role="status">
-                            电商创作暂未开放。历史方案和作品仍可查看与下载。
-                        </p>
-                    ) : null}
-                    <div className="ecs-composer-scroll" data-canvas-wheel-scroll>
-                        <ComposerBlock title="做什么">
-                            <div className="ecs-scene-grid" role="group" aria-label="创作场景">
-                                {commerceScenes.map((item) => (
-                                    <button type="button" key={item.label} className="ecs-scene" aria-pressed={selectedQuickType === item.label} onClick={() => chooseQuickType(item)}>
-                                        <strong>{item.label}</strong>
-                                        <small>{item.planned ? "策划整套" : `${item.count} 张起`}</small>
+                        <EcommerceOutputGallery
+                            config={config}
+                            draft={project ? projectDraft(project) : draft}
+                            plan={plan}
+                            tasks={tasks}
+                            imageModels={imageModels}
+                            qualityIssues={qualityIssues}
+                            selected={selectedExportIds}
+                            onSelect={(id) =>
+                                setSelectedExportIds((current) => {
+                                    const next = new Set(current);
+                                    if (next.has(id)) next.delete(id);
+                                    else next.add(id);
+                                    return next;
+                                })
+                            }
+                            onDownload={downloadOne}
+                            onRemove={removeResult}
+                            onRegenerate={regenerateWithPreview}
+                            onRetry={(image) => void retryImage(image)}
+                            generationPending={busy || Boolean(activeImages)}
+                            regeneratingIds={regeneratingIds}
+                            regenerationPreviews={regenerationPreviews}
+                            historyHasMore={historyHasMore}
+                            historyLoading={historyLoading}
+                            onLoadMoreHistory={() => void loadMoreHistory()}
+                            stage={stagePanel}
+                            stageActive={stageActive}
+                            nextStep={nextStep}
+                            exportCount={exportItems.length}
+                            exportDisabled={busy}
+                            onExport={() => runExport("zip")}
+                            preparedDownload={preparedDownload}
+                            progress={ecommerceEnabled ? <CommerceFlowSteps steps={flowSteps} /> : null}
+                            onMakeVideo={productVideoAvailable ? makeProductVideo : undefined}
+                        />
+                        <aside className="ecs-composer" aria-label="电商创作面板">
+                            <header className="ecs-composer-head">
+                                <nav className="ecs-kind-switch" aria-label="创作类型">
+                                    <button ref={productImagesButton} type="button" className="is-active" aria-pressed="true">
+                                        <ImageIcon size={15} />
+                                        商品图片
                                     </button>
-                                ))}
-                            </div>
-                            {scene ? <p className="ecs-note">{scene.summary}</p> : null}
-                            {draft.imageType === "marketing" ? (
-                                <button type="button" className="ecs-select-row" aria-haspopup="dialog" onClick={() => setFlyPanel("material")}>
-                                    <span className="ecs-select-row-text">物料配置{materialCount ? ` · 已选 ${materialCount} 张` : " · 未选择"}</span>
-                                    <ChevronDown size={14} />
-                                </button>
-                            ) : null}
-                        </ComposerBlock>
-                        <ComposerBlock title="商品素材" hint={scene ? `需要${scene.materials.required}${scene.materials.suggested ? `，建议补充${scene.materials.suggested}` : ""}` : undefined}>
-                            <div className="ecs-product-slot">
-                                <ReferenceUploader
-                                    key={session.id}
-                                    compact
-                                    references={productReferences}
-                                    uploading={uploading || restoring}
-                                    uploadProgress={uploadProgress}
-                                    maxReferences={24 - draft.references.filter((ref) => ref.role === "model").length}
-                                    onUpload={(files) => importImages({ files })}
-                                    onTransfer={importImages}
-                                    onChange={(value) => update("references", [...value, ...draft.references.filter((ref) => ref.role === "model")])}
-                                />
-                            </div>
-                            {rememberedReferenceCount ? <p className="ecs-note">沿用本商品的 {rememberedReferenceCount} 张商品图与已完成文案，可直接写下一轮需求。</p> : null}
-                            <label className="ecs-field">
-                                <span>商品名称</span>
-                                <Input variant="filled" value={draft.productName} placeholder="例如：便携式香薰机" disabled={busy || restoring || uploading} onChange={(event) => update("productName", event.target.value)} />
-                            </label>
-                            <div className="ecs-field">
-                                <span>参考方式</span>
-                                <ReferenceModePanel draft={draft} onChange={updateDraft} onUpload={uploadModeReference} uploading={uploading || restoring || busy} uploadProgress={uploadProgress} />
-                            </div>
-                        </ComposerBlock>
-                        <ComposerBlock title="画面描述" hint="点选短语会写入描述，可继续修改">
-                            <div
-                                className={`ecs-prompt${composerDropping ? " is-dropping" : ""}`}
-                                ref={promptBox}
-                                onClick={(event) => {
-                                    if (!(event.target as HTMLElement).closest("button,label,input,textarea")) promptBox.current?.querySelector("textarea")?.focus();
-                                }}
-                                onDragEnter={composerDragEnter}
-                                onDragLeave={composerDragLeave}
-                                onDragOver={(event) => {
-                                    if (!mightContainCommerceImage(event.dataTransfer)) return;
-                                    event.preventDefault();
-                                    event.dataTransfer.dropEffect = restoring || (uploadLock.current && !hasQueuedProductImport()) ? "none" : "copy";
-                                }}
-                                onDropCapture={(event) => {
-                                    composerDropDepth.current = 0;
-                                    setComposerDropping(false);
-                                    if (hasQueuedProductImport()) dropComposerImages(event);
-                                }}
-                                onDrop={dropComposerImages}
-                            >
-                                {composerDropping ? (
-                                    <div className="ecs-prompt-drop" aria-hidden="true">
-                                        松开即可添加商品图
-                                    </div>
-                                ) : null}
-                                <Input.TextArea
-                                    aria-label="电商创作输入"
-                                    variant="borderless"
-                                    value={composerText}
-                                    autoSize={{ minRows: 4, maxRows: 10 }}
-                                    enterKeyHint="send"
-                                    onChange={(event) => changeComposerInstruction(event.target.value)}
-                                    onKeyDown={submitComposerOnEnter}
-                                    onPaste={pasteComposerImages}
-                                    placeholder={`描述这组${selectedQuickType}：商品、场景、光线与要强调的细节。也可以直接粘贴或拖入商品图。`}
-                                />
-                                <div className="ecs-prompt-meta">
-                                    <div className="commerce-example-wrap">
-                                        <button
-                                            type="button"
-                                            className="ecs-text-button"
-                                            aria-label="填入示例描述"
-                                            onClick={() => {
-                                                const example = "为参考图中的商品设计一套高级电商图，包含商品主视觉、真实使用场景和可见细节。保留产品外观，不添加未经确认的参数或功效。";
-                                                setComposerTextOverride(example);
-                                                update("instruction", example);
-                                            }}
-                                        >
-                                            <LightbulbIcon size={14} />
-                                            示例
+                                    {productVideoAvailable ? (
+                                        <AntTooltip title={firstDeliveredResource ? "用本轮第一张作品做首帧，在当前电商页面制作商品视频" : "在当前电商页面制作商品视频；出图后也可将作品用作首帧"}>
+                                            <button type="button" aria-pressed="false" aria-busy={openingVideo} disabled={openingVideo || busy || uploading || restoring} onClick={() => void makeProductVideo(firstDeliveredResource)}>
+                                                {openingVideo ? <LoaderCircle className="animate-spin motion-reduce:animate-none" size={15} /> : <Clapperboard size={15} />}
+                                                商品视频
+                                            </button>
+                                        </AntTooltip>
+                                    ) : null}
+                                </nav>
+                                <div className="ecs-head-actions">
+                                    <AntTooltip title="保存草稿">
+                                        <button type="button" className="ecs-icon-button" disabled={busy || uploading || restoring || !hydrated.current} onClick={() => void saveDraft()}>
+                                            <Save size={16} />
+                                            <span className="sr-only">保存草稿</span>
                                         </button>
-                                        <div className="commerce-example-preview" role="note">
-                                            <img src="/commerce/examples/diffuser-white-v1.png" alt="白底商品图案例" />
-                                            <span>示例商品仅供预览；生成时以你的商品图为准。</span>
+                                    </AntTooltip>
+                                    <AntTooltip title="历史项目">
+                                        <button type="button" className="ecs-icon-button" aria-haspopup="dialog" aria-expanded={historyOpen} onClick={() => setHistoryOpen(true)}>
+                                            <HistoryIcon size={16} />
+                                            <span className="sr-only">历史项目</span>
+                                        </button>
+                                    </AntTooltip>
+                                    <AntTooltip title="新建商品创作">
+                                        <button type="button" className="ecs-icon-button" disabled={!ecommerceEnabled || busy || uploading || Boolean(activeImages)} onClick={newProject}>
+                                            <Plus size={16} />
+                                            <span className="sr-only">新建项目</span>
+                                        </button>
+                                    </AntTooltip>
+                                </div>
+                            </header>
+                            <div className="ecs-project-line">
+                                <strong>{project?.name || draft.productName || "新的商品创作"}</strong>
+                                <span>
+                                    {selectedQuickType} · {labelOf(platforms, draft.platform)}
+                                </span>
+                            </div>
+                            {!ecommerceEnabled ? (
+                                <p className="ecs-paused" role="status">
+                                    电商创作暂未开放。历史方案和作品仍可查看与下载。
+                                </p>
+                            ) : null}
+                            <div className="ecs-composer-scroll" data-canvas-wheel-scroll>
+                                <ComposerBlock title="做什么">
+                                    <div className="ecs-scene-grid" role="group" aria-label="创作场景">
+                                        {commerceScenes.map((item) => (
+                                            <button type="button" key={item.label} className="ecs-scene" aria-pressed={selectedQuickType === item.label} onClick={() => chooseQuickType(item)}>
+                                                <strong>{item.label}</strong>
+                                                <small>{item.planned ? "策划整套" : `${item.count} 张起`}</small>
+                                            </button>
+                                        ))}
+                                    </div>
+                                    {scene ? <p className="ecs-note">{scene.summary}</p> : null}
+                                    {draft.imageType === "marketing" ? (
+                                        <button type="button" className="ecs-select-row" aria-haspopup="dialog" onClick={() => setFlyPanel("material")}>
+                                            <span className="ecs-select-row-text">物料配置{materialCount ? ` · 已选 ${materialCount} 张` : " · 未选择"}</span>
+                                            <ChevronDown size={14} />
+                                        </button>
+                                    ) : null}
+                                </ComposerBlock>
+                                <ComposerBlock title="商品素材" hint={scene ? `需要${scene.materials.required}${scene.materials.suggested ? `，建议补充${scene.materials.suggested}` : ""}` : undefined}>
+                                    <div className="ecs-product-slot">
+                                        <ReferenceUploader
+                                            key={session.id}
+                                            compact
+                                            references={productReferences}
+                                            uploading={uploading || restoring}
+                                            uploadProgress={uploadProgress}
+                                            maxReferences={24 - draft.references.filter((ref) => ref.role === "model").length}
+                                            onUpload={(files) => importImages({ files })}
+                                            onTransfer={importImages}
+                                            onChange={(value) => update("references", [...value, ...draft.references.filter((ref) => ref.role === "model")])}
+                                        />
+                                    </div>
+                                    {rememberedReferenceCount ? <p className="ecs-note">沿用本商品的 {rememberedReferenceCount} 张商品图与已完成文案，可直接写下一轮需求。</p> : null}
+                                    <label className="ecs-field">
+                                        <span>商品名称</span>
+                                        <Input variant="filled" value={draft.productName} placeholder="例如：便携式香薰机" disabled={busy || restoring || uploading} onChange={(event) => update("productName", event.target.value)} />
+                                    </label>
+                                    <div className="ecs-field">
+                                        <span>参考方式</span>
+                                        <ReferenceModePanel draft={draft} onChange={updateDraft} onUpload={uploadModeReference} uploading={uploading || restoring || busy} uploadProgress={uploadProgress} />
+                                    </div>
+                                </ComposerBlock>
+                                <ComposerBlock title="画面描述" hint="点选短语会写入描述，可继续修改">
+                                    <div
+                                        className={`ecs-prompt${composerDropping ? " is-dropping" : ""}`}
+                                        ref={promptBox}
+                                        onClick={(event) => {
+                                            if (!(event.target as HTMLElement).closest("button,label,input,textarea")) promptBox.current?.querySelector("textarea")?.focus();
+                                        }}
+                                        onDragEnter={composerDragEnter}
+                                        onDragLeave={composerDragLeave}
+                                        onDragOver={(event) => {
+                                            if (!mightContainCommerceImage(event.dataTransfer)) return;
+                                            event.preventDefault();
+                                            event.dataTransfer.dropEffect = restoring || (uploadLock.current && !hasQueuedProductImport()) ? "none" : "copy";
+                                        }}
+                                        onDropCapture={(event) => {
+                                            composerDropDepth.current = 0;
+                                            setComposerDropping(false);
+                                            if (hasQueuedProductImport()) dropComposerImages(event);
+                                        }}
+                                        onDrop={dropComposerImages}
+                                    >
+                                        {composerDropping ? (
+                                            <div className="ecs-prompt-drop" aria-hidden="true">
+                                                松开即可添加商品图
+                                            </div>
+                                        ) : null}
+                                        <Input.TextArea
+                                            aria-label="电商创作输入"
+                                            variant="borderless"
+                                            value={composerText}
+                                            autoSize={{ minRows: 4, maxRows: 10 }}
+                                            enterKeyHint="send"
+                                            onChange={(event) => changeComposerInstruction(event.target.value)}
+                                            onKeyDown={submitComposerOnEnter}
+                                            onPaste={pasteComposerImages}
+                                            placeholder={`描述这组${selectedQuickType}：商品、场景、光线与要强调的细节。也可以直接粘贴或拖入商品图。`}
+                                        />
+                                        <div className="ecs-prompt-meta">
+                                            <div className="commerce-example-wrap">
+                                                <button
+                                                    type="button"
+                                                    className="ecs-text-button"
+                                                    aria-label="填入示例描述"
+                                                    onClick={() => {
+                                                        const example = "为参考图中的商品设计一套高级电商图，包含商品主视觉、真实使用场景和可见细节。保留产品外观，不添加未经确认的参数或功效。";
+                                                        setComposerTextOverride(example);
+                                                        update("instruction", example);
+                                                    }}
+                                                >
+                                                    <LightbulbIcon size={14} />
+                                                    示例
+                                                </button>
+                                                <div className="commerce-example-preview" role="note">
+                                                    <img src="/commerce/examples/diffuser-white-v1.png" alt="白底商品图案例" />
+                                                    <span>示例商品仅供预览；生成时以你的商品图为准。</span>
+                                                </div>
+                                            </div>
+                                            <span>Enter 发送 · Shift + Enter 换行</span>
                                         </div>
                                     </div>
-                                    <span>Enter 发送 · Shift + Enter 换行</span>
-                                </div>
+                                    {activePhraseGroup ? (
+                                        <div className="ecs-phrases">
+                                            <div className="ecs-phrase-tabs" role="tablist" aria-label="描述短语分类">
+                                                {phraseGroups.map((group) => (
+                                                    <button type="button" key={group.key} role="tab" aria-selected={group.key === activePhraseGroup.key} onClick={() => setPhraseGroup(group.key)}>
+                                                        {group.label}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                            <div className="ecs-phrase-chips" role="group" aria-label={`${activePhraseGroup.label}短语，点击加入或移出描述`}>
+                                                {activePhraseGroup.phrases.map((phrase) => (
+                                                    <button type="button" key={phrase} className="ecs-chip" aria-pressed={promptHasPhrase(composerText, phrase)} onClick={() => changeComposerInstruction(togglePromptPhrase(composerText, phrase))}>
+                                                        {phrase}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    ) : null}
+                                </ComposerBlock>
+                                <ComposerBlock title="投放平台" hint="决定图片规范与图中文字语言">
+                                    <button type="button" className="ecs-select-row" aria-haspopup="dialog" aria-expanded={flyPanel === "platform"} onClick={() => setFlyPanel("platform")}>
+                                        <span className="ecs-select-row-logo" aria-hidden="true">
+                                            <PlatformMark platform={draft.platform} />
+                                        </span>
+                                        <span className="ecs-select-row-text">
+                                            {labelOf(platforms, draft.platform)} · {labelOf(languages, draft.language)}
+                                        </span>
+                                        <ChevronDown size={14} />
+                                    </button>
+                                </ComposerBlock>
+                                <ComposerBlock title="模型与规格" hint="比例与清晰度随模型变化">
+                                    <ModelPicker
+                                        config={config}
+                                        capability="image"
+                                        value={draft.imageModel}
+                                        requirements={{ capability: "image", input: { textCount: 1, imageCount: activeCommerceReferences(draft).length, videoCount: 0, audioCount: 0, characterCount: 0 } }}
+                                        fullWidth
+                                        variant="creation"
+                                        className="creation-model-picker ecs-model-picker"
+                                        showSelectedPrice={false}
+                                        showOptionPrices
+                                        placeholder="选择图片模型"
+                                        onMissingConfig={() => message.warning("当前没有可用于本次商品图片的模型")}
+                                        onChange={(model) => {
+                                            const profile = modelCapabilityConfigFor(config, model).image;
+                                            setDraft((current) => ({
+                                                ...current,
+                                                imageModel: model,
+                                                ratio: profile?.size.default || "1:1",
+                                                resolution: profile?.resolution.supported ? profile.resolution.default : profile?.quality.default || "auto",
+                                                ...(current.imageType === "marketing"
+                                                    ? { typeOptions: { ...current.typeOptions, materialPlan: JSON.stringify(automaticMarketingSelections(parseMarketingSelections(current), profile?.size.values || [], profile?.size.default)) } }
+                                                    : {}),
+                                            }));
+                                        }}
+                                    />
+                                    <div className="ecs-field">
+                                        <span>
+                                            比例{" "}
+                                            <small>
+                                                {modelDisplayName(config, draft.imageModel)} 支持 {ratioDisplayChoices.length} 种
+                                            </small>
+                                        </span>
+                                        <div className="ecs-ratio-grid" key={draft.imageModel}>
+                                            {ratioDisplayChoices.map(({ label, value }) => (
+                                                <button type="button" key={label} className="ecs-choice" aria-pressed={ratioLabel(draft.ratio) === label} onClick={() => update("ratio", value)}>
+                                                    <span className="ecs-ratio-icon" style={ratioPreview(value)} aria-hidden="true" />
+                                                    {label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <div className="ecs-field-row">
+                                        <div className="ecs-field">
+                                            <span>清晰度</span>
+                                            <div className="ecs-segment" role="group" aria-label="清晰度">
+                                                {resolutionChoices.map((value) => (
+                                                    <button type="button" key={value} aria-pressed={draft.resolution === value} onClick={() => update("resolution", value)}>
+                                                        {value.toUpperCase()}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                        <div className="ecs-field">
+                                            <span>模特</span>
+                                            <div className="ecs-segment" role="group" aria-label="画面模特">
+                                                <button type="button" aria-pressed={!draft.modelEnabled} onClick={() => update("modelEnabled", false)}>
+                                                    智能匹配
+                                                </button>
+                                                <button type="button" aria-pressed={draft.modelEnabled} disabled={draft.imageType === "white"} onClick={() => update("modelEnabled", true)}>
+                                                    统一模特
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div className="ecs-field">
+                                        <span>
+                                            张数 <small>{countLocked ? (draft.imageType === "marketing" ? "由物料配置决定" : draft.imageType === "single" ? "单图固定 1 张" : "由方案决定") : "最多 20 张"}</small>
+                                        </span>
+                                        <div className="ecs-stepper" role="group" aria-label="图片张数">
+                                            <button type="button" aria-label="减少一张" disabled={countLocked || displayCount <= 1} onClick={() => changeQuickCount(displayCount - 1)}>
+                                                <Minus size={14} />
+                                            </button>
+                                            <output aria-live="polite">{displayCount} 张</output>
+                                            <button type="button" aria-label="增加一张" disabled={countLocked || displayCount >= 20} onClick={() => changeQuickCount(displayCount + 1)}>
+                                                <Plus size={14} />
+                                            </button>
+                                        </div>
+                                    </div>
+                                </ComposerBlock>
+                                <ComposerBlock title="文案与视觉" hint="用于商品分析、文案策划与每张图">
+                                    <CreativeOptionsPanel draft={draft} onChange={updateDraft} />
+                                </ComposerBlock>
                             </div>
-                            {activePhraseGroup ? (
-                                <div className="ecs-phrases">
-                                    <div className="ecs-phrase-tabs" role="tablist" aria-label="描述短语分类">
-                                        {phraseGroups.map((group) => (
-                                            <button type="button" key={group.key} role="tab" aria-selected={group.key === activePhraseGroup.key} onClick={() => setPhraseGroup(group.key)}>
-                                                {group.label}
-                                            </button>
-                                        ))}
-                                    </div>
-                                    <div className="ecs-phrase-chips" role="group" aria-label={`${activePhraseGroup.label}短语，点击加入或移出描述`}>
-                                        {activePhraseGroup.phrases.map((phrase) => (
-                                            <button type="button" key={phrase} className="ecs-chip" aria-pressed={promptHasPhrase(composerText, phrase)} onClick={() => changeComposerInstruction(togglePromptPhrase(composerText, phrase))}>
-                                                {phrase}
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
+                            {adminModels.problem && creationMode !== "direct" ? (
+                                // 后台配置问题常驻在按钮上方，而不是每点一次弹一条报错。
+                                <p className="ecs-notice is-error ecs-footer-issue" role="alert">
+                                    {adminModels.problem}
+                                </p>
                             ) : null}
-                        </ComposerBlock>
-                        <ComposerBlock title="投放平台" hint="决定图片规范与图中文字语言">
-                            <button type="button" className="ecs-select-row" aria-haspopup="dialog" aria-expanded={flyPanel === "platform"} onClick={() => setFlyPanel("platform")}>
-                                <span className="ecs-select-row-logo" aria-hidden="true">
-                                    <PlatformMark platform={draft.platform} />
-                                </span>
-                                <span className="ecs-select-row-text">
-                                    {labelOf(platforms, draft.platform)} · {labelOf(languages, draft.language)}
-                                </span>
-                                <ChevronDown size={14} />
-                            </button>
-                        </ComposerBlock>
-                        <ComposerBlock title="模型与规格" hint="比例与清晰度随模型变化">
-                            <ModelPicker
-                                config={config}
-                                capability="image"
-                                value={draft.imageModel}
-                                requirements={{ capability: "image", input: { textCount: 1, imageCount: activeCommerceReferences(draft).length, videoCount: 0, audioCount: 0, characterCount: 0 } }}
-                                fullWidth
-                                variant="creation"
-                                className="creation-model-picker ecs-model-picker"
-                                showSelectedPrice={false}
-                                showOptionPrices
-                                placeholder="选择图片模型"
-                                onMissingConfig={() => message.warning("当前没有可用于本次商品图片的模型")}
-                                onChange={(model) => {
-                                    const profile = modelCapabilityConfigFor(config, model).image;
-                                    setDraft((current) => ({
-                                        ...current,
-                                        imageModel: model,
-                                        ratio: profile?.size.default || "1:1",
-                                        resolution: profile?.resolution.supported ? profile.resolution.default : profile?.quality.default || "auto",
-                                        ...(current.imageType === "marketing"
-                                            ? { typeOptions: { ...current.typeOptions, materialPlan: JSON.stringify(automaticMarketingSelections(parseMarketingSelections(current), profile?.size.values || [], profile?.size.default)) } }
-                                            : {}),
-                                    }));
-                                }}
-                            />
-                            <div className="ecs-field">
-                                <span>
-                                    比例{" "}
-                                    <small>
-                                        {modelDisplayName(config, draft.imageModel)} 支持 {ratioDisplayChoices.length} 种
-                                    </small>
-                                </span>
-                                <div className="ecs-ratio-grid" key={draft.imageModel}>
-                                    {ratioDisplayChoices.map(({ label, value }) => (
-                                        <button type="button" key={label} className="ecs-choice" aria-pressed={ratioLabel(draft.ratio) === label} onClick={() => update("ratio", value)}>
-                                            <span className="ecs-ratio-icon" style={ratioPreview(value)} aria-hidden="true" />
-                                            {label}
-                                        </button>
-                                    ))}
+                            <footer className="ecs-footer">
+                                <div className="ecs-estimate" aria-live="polite">
+                                    {estimate === null ? (
+                                        <strong className="is-pending">待报价</strong>
+                                    ) : (
+                                        <strong title={`预估消耗 ${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(estimate)} 积分`}>
+                                            <CreditStar />
+                                            <RollingCreditAmount value={estimate} maximumFractionDigits={3} />
+                                            <span>积分</span>
+                                        </strong>
+                                    )}
+                                    <span>
+                                        {displayCount} 张 · {creationMode === "direct" ? "按设置直接出图" : "先推荐视觉方向，选定后自动出图"}
+                                    </span>
                                 </div>
-                            </div>
-                            <div className="ecs-field-row">
-                                <div className="ecs-field">
-                                    <span>清晰度</span>
-                                    <div className="ecs-segment" role="group" aria-label="清晰度">
-                                        {resolutionChoices.map((value) => (
-                                            <button type="button" key={value} aria-pressed={draft.resolution === value} onClick={() => update("resolution", value)}>
-                                                {value.toUpperCase()}
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
-                                <div className="ecs-field">
-                                    <span>模特</span>
-                                    <div className="ecs-segment" role="group" aria-label="画面模特">
-                                        <button type="button" aria-pressed={!draft.modelEnabled} onClick={() => update("modelEnabled", false)}>
-                                            智能匹配
-                                        </button>
-                                        <button type="button" aria-pressed={draft.modelEnabled} disabled={draft.imageType === "white"} onClick={() => update("modelEnabled", true)}>
-                                            统一模特
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-                            <div className="ecs-field">
-                                <span>
-                                    张数 <small>{countLocked ? (draft.imageType === "marketing" ? "由物料配置决定" : draft.imageType === "single" ? "单图固定 1 张" : "由方案决定") : "最多 20 张"}</small>
-                                </span>
-                                <div className="ecs-stepper" role="group" aria-label="图片张数">
-                                    <button type="button" aria-label="减少一张" disabled={countLocked || displayCount <= 1} onClick={() => changeQuickCount(displayCount - 1)}>
-                                        <Minus size={14} />
-                                    </button>
-                                    <output aria-live="polite">{displayCount} 张</output>
-                                    <button type="button" aria-label="增加一张" disabled={countLocked || displayCount >= 20} onClick={() => changeQuickCount(displayCount + 1)}>
-                                        <Plus size={14} />
-                                    </button>
-                                </div>
-                            </div>
-                        </ComposerBlock>
-                        <ComposerBlock title="文案与视觉" hint="用于商品分析、文案策划与每张图">
-                            <CreativeOptionsPanel draft={draft} onChange={updateDraft} />
-                        </ComposerBlock>
-                    </div>
-                    {adminModels.problem && creationMode !== "direct" ? (
-                        // 后台配置问题常驻在按钮上方，而不是每点一次弹一条报错。
-                        <p className="ecs-notice is-error ecs-footer-issue" role="alert">
-                            {adminModels.problem}
-                        </p>
-                    ) : null}
-                    <footer className="ecs-footer">
-                        <div className="ecs-estimate" aria-live="polite">
-                            {estimate === null ? (
-                                <strong className="is-pending">待报价</strong>
-                            ) : (
-                                <strong title={`预估消耗 ${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(estimate)} 积分`}>
-                                    <CreditStar />
-                                    <RollingCreditAmount value={estimate} maximumFractionDigits={3} />
-                                    <span>积分</span>
-                                </strong>
-                            )}
-                            <span>
-                                {displayCount} 张 · {creationMode === "direct" ? "按设置直接出图" : "先推荐视觉方向，选定后自动出图"}
-                            </span>
-                        </div>
-                        {creationMode === "direct" ? null : (
-                            <AntTooltip title="不推荐视觉方向，直接写出整套图片方案，审阅后再出图">
-                                <Button className="ecommerce-plan-button" disabled={!ecommerceEnabled || adminBlocked || busy || restoring || uploading || planningPending || confirmingGeneration} onClick={() => void requestGenerationConfirmation("plan")}>
-                                    跳过选方向
+                                {creationMode === "direct" ? null : (
+                                    <AntTooltip title="不推荐视觉方向，直接写出整套图片方案，审阅后再出图">
+                                        <Button
+                                            className="ecommerce-plan-button"
+                                            disabled={!ecommerceEnabled || adminBlocked || busy || restoring || uploading || planningPending || confirmingGeneration}
+                                            onClick={() => void requestGenerationConfirmation("plan")}
+                                        >
+                                            跳过选方向
+                                        </Button>
+                                    </AntTooltip>
+                                )}
+                                <Button
+                                    type="primary"
+                                    className="ecs-submit"
+                                    aria-label={busyIndicator ? "正在准备" : "开始创作"}
+                                    aria-busy={busyIndicator}
+                                    disabled={submitDisabled || adminBlocked}
+                                    icon={busyIndicator ? <LoaderCircle className="commerce-planning-spin" size={15} /> : <ArrowUp size={15} />}
+                                    onClick={() => void requestGenerationConfirmation()}
+                                >
+                                    开始创作
                                 </Button>
-                            </AntTooltip>
-                        )}
-                        <Button
-                            type="primary"
-                            className="ecs-submit"
-                            aria-label={busyIndicator ? "正在准备" : "开始创作"}
-                            aria-busy={busyIndicator}
-                            disabled={submitDisabled || adminBlocked}
-                            icon={busyIndicator ? <LoaderCircle className="commerce-planning-spin" size={15} /> : <ArrowUp size={15} />}
-                            onClick={() => void requestGenerationConfirmation()}
-                        >
-                            开始创作
-                        </Button>
-                    </footer>
-                </aside>
-            </div>
-            <EcommerceProjectHistory open={historyOpen} tasks={tasks} activeProjectId={project?.id} deletionDisabled={busy || uploading || restoring} onClose={() => setHistoryOpen(false)} onOpen={openProject} onDeleted={onHistoryDeleted} />
-            <CompactEcommerceHistory
-                open={compactHistoryOpen}
-                activeId={project?.id}
-                disabled={busy || uploading || restoring}
-                onClose={() => setCompactHistoryOpen(false)}
-                onOpen={openProject}
-                onDeleted={onHistoryDeleted}
-                onShowAll={() => {
-                    setCompactHistoryOpen(false);
-                    setHistoryOpen(true);
-                }}
-            />
-            {flyPanel === "platform" ? (
-                <CommerceMarketPicker
-                    platform={draft.platform}
-                    language={draft.language}
-                    region={draft.region}
-                    onPlatform={(value) => update("platform", value)}
-                    onLanguage={(value) => update("language", value)}
-                    onRegion={(value) => update("region", value)}
-                    onClose={() => setFlyPanel(null)}
-                />
-            ) : null}
-            <AppModal open={flyPanel === "material"} title="营销物料配置" footer={null} width="min(860px, calc(100vw - 32px))" onCancel={() => setFlyPanel(null)} className="ecs-material-modal" centered>
-                <MarketingMaterialPicker draft={draft} ratios={ratioChoices} onChange={changeMarketingMaterials} onClose={() => setFlyPanel(null)} />
-            </AppModal>
-            <CommerceStylePicker
-                open={stylePickerOpen && creativeDirections.length > 0 && !directionsOutdated}
-                directions={creativeDirections}
-                library={styleLibrary}
-                degraded={directionsStatus === "degraded"}
-                disabled={busy || uploading || planningPending || Boolean(activeImages && !draftDiffersFromPlan)}
-                onClose={() => setStylePickerOpen(false)}
-                onConfirm={(direction) => void chooseCreativeDirection(direction)}
-            />
-            <AppModal title="确认生成配置" open={confirmOpen} onCancel={() => setConfirmOpen(false)} footer={null} width={560} className="commerce-confirm-modal" centered>
-                <p className="commerce-confirm-caption">
-                    {creationMode === "direct" ? "确认后按下面的设置直接出图。" : confirmAction === "plan" ? "确认后跳过选方向，直接写出整套图片方案；方案出来后先审阅，再确认出图。" : "确认后先识别商品并推荐 4 套视觉方向；选定一套后自动策划并出图。"}
-                </p>
-                <div className="commerce-confirm-grid">
-                    {[
-                        ["创作类型", selectedQuickType],
-                        ["电商平台", labelOf(platforms, draft.platform)],
-                        ["语言", labelOf(languages, draft.language)],
-                        ["生图模型", modelDisplayName(config, draft.imageModel)],
-                        ["图片张数", `${requestedCount} 张`],
-                        ["画面文本", draft.noText ? "无文本" : "有文本"],
-                        ["画面模特", draft.modelEnabled ? "使用模特" : "智能匹配"],
-                        ["尺寸 / 比例", ratioLabel(draft.ratio)],
-                        ["清晰度", draft.resolution.toUpperCase()],
-                    ].map(([label, value]) => (
-                        <div key={label}>
-                            <span>{label}</span>
-                            <strong>{value}</strong>
+                            </footer>
+                        </aside>
+                    </div>
+                    <EcommerceProjectHistory
+                        open={historyOpen && !videoActive}
+                        tasks={tasks}
+                        activeProjectId={project?.id}
+                        deletionDisabled={busy || uploading || restoring}
+                        onClose={() => setHistoryOpen(false)}
+                        onOpen={openProject}
+                        onDeleted={onHistoryDeleted}
+                    />
+                    <CompactEcommerceHistory
+                        open={compactHistoryOpen && !videoActive}
+                        activeId={project?.id}
+                        disabled={busy || uploading || restoring}
+                        onClose={() => setCompactHistoryOpen(false)}
+                        onOpen={openProject}
+                        onDeleted={onHistoryDeleted}
+                        onShowAll={() => {
+                            setCompactHistoryOpen(false);
+                            setHistoryOpen(true);
+                        }}
+                    />
+                    {!videoActive && flyPanel === "platform" ? (
+                        <CommerceMarketPicker
+                            platform={draft.platform}
+                            language={draft.language}
+                            region={draft.region}
+                            onPlatform={(value) => update("platform", value)}
+                            onLanguage={(value) => update("language", value)}
+                            onRegion={(value) => update("region", value)}
+                            onClose={() => setFlyPanel(null)}
+                        />
+                    ) : null}
+                    <AppModal open={!videoActive && flyPanel === "material"} title="营销物料配置" footer={null} width="min(860px, calc(100vw - 32px))" onCancel={() => setFlyPanel(null)} className="ecs-material-modal" centered>
+                        <MarketingMaterialPicker draft={draft} ratios={ratioChoices} onChange={changeMarketingMaterials} onClose={() => setFlyPanel(null)} />
+                    </AppModal>
+                    <CommerceStylePicker
+                        open={!videoActive && stylePickerOpen && creativeDirections.length > 0 && !directionsOutdated}
+                        directions={creativeDirections}
+                        library={styleLibrary}
+                        degraded={directionsStatus === "degraded"}
+                        disabled={busy || uploading || planningPending || Boolean(activeImages && !draftDiffersFromPlan)}
+                        onClose={() => setStylePickerOpen(false)}
+                        onConfirm={(direction) => void chooseCreativeDirection(direction)}
+                    />
+                    <AppModal title="确认生成配置" open={confirmOpen && !videoActive} onCancel={() => setConfirmOpen(false)} footer={null} width={560} className="commerce-confirm-modal" centered>
+                        <p className="commerce-confirm-caption">
+                            {creationMode === "direct"
+                                ? "确认后按下面的设置直接出图。"
+                                : confirmAction === "plan"
+                                  ? "确认后跳过选方向，直接写出整套图片方案；方案出来后先审阅，再确认出图。"
+                                  : "确认后先识别商品并推荐 4 套视觉方向；选定一套后自动策划并出图。"}
+                        </p>
+                        <div className="commerce-confirm-grid">
+                            {[
+                                ["创作类型", selectedQuickType],
+                                ["电商平台", labelOf(platforms, draft.platform)],
+                                ["语言", labelOf(languages, draft.language)],
+                                ["生图模型", modelDisplayName(config, draft.imageModel)],
+                                ["图片张数", `${requestedCount} 张`],
+                                ["画面文本", draft.noText ? "无文本" : "有文本"],
+                                ["画面模特", draft.modelEnabled ? "使用模特" : "智能匹配"],
+                                ["尺寸 / 比例", ratioLabel(draft.ratio)],
+                                ["清晰度", draft.resolution.toUpperCase()],
+                            ].map(([label, value]) => (
+                                <div key={label}>
+                                    <span>{label}</span>
+                                    <strong>{value}</strong>
+                                </div>
+                            ))}
                         </div>
-                    ))}
+                        <label className="commerce-confirm-skip">
+                            <input type="checkbox" checked={skipConfirm} onChange={(event) => setSkipConfirm(event.target.checked)} />
+                            <span>下次不再弹出确认窗</span>
+                        </label>
+                        <div className="commerce-confirm-footer">
+                            <span>
+                                预估消耗 <strong>{estimate === null ? new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(agentEstimate) : new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(estimate)}</strong> 积分
+                                {estimate === null ? "起 · 图片费用按识别屏数另行报价" : ""}
+                            </span>
+                            <Button onClick={() => setConfirmOpen(false)}>取消</Button>
+                            <Button type="primary" onClick={() => beginConfirmedGeneration()} disabled={estimate === null && (creationMode === "direct" || quote?.agent == null)}>
+                                {creationMode === "direct" ? "确认并出图" : confirmAction === "plan" ? "确认并策划" : "确认并开始"}
+                            </Button>
+                        </div>
+                    </AppModal>
+                </WorkspacePage>
+            </div>
+            {videoWorkspace ? (
+                <div className="ecommerce-mode-panel" hidden={!videoActive} inert={!videoActive}>
+                    <Suspense
+                        fallback={
+                            <p className="ecs-notice" role="status">
+                                正在打开商品视频…
+                            </p>
+                        }
+                    >
+                        <ProductVideoWorkbench kind="video" ecommerceProjectId={videoWorkspace.projectId} firstFrameRequest={videoWorkspace.firstFrameRequest} active={videoActive} onProductImages={showProductImages} />
+                    </Suspense>
                 </div>
-                <label className="commerce-confirm-skip">
-                    <input type="checkbox" checked={skipConfirm} onChange={(event) => setSkipConfirm(event.target.checked)} />
-                    <span>下次不再弹出确认窗</span>
-                </label>
-                <div className="commerce-confirm-footer">
-                    <span>
-                        预估消耗 <strong>{estimate === null ? new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(agentEstimate) : new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(estimate)}</strong> 积分
-                        {estimate === null ? "起 · 图片费用按识别屏数另行报价" : ""}
-                    </span>
-                    <Button onClick={() => setConfirmOpen(false)}>取消</Button>
-                    <Button type="primary" onClick={() => beginConfirmedGeneration()} disabled={estimate === null && (creationMode === "direct" || quote?.agent == null)}>
-                        {creationMode === "direct" ? "确认并出图" : confirmAction === "plan" ? "确认并策划" : "确认并开始"}
-                    </Button>
-                </div>
-            </AppModal>
-        </WorkspacePage>
+            ) : null}
+        </>
     );
 }
 

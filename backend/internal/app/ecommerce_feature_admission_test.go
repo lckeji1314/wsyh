@@ -78,8 +78,8 @@ func TestEcommerceTaskAdmissionUsesOwnedProjectAndMediaKind(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name, taskType, mode, projectID, source, metadataProject, want string
-		ecommerce, image, video, ecommerceVideo                        bool
+		name, taskType, mode, projectID, source, metadataProject, kind, want string
+		ecommerce, image, video, ecommerceVideo                              bool
 	}{
 		{name: "project_without_source", taskType: "canvas_text", projectID: project.ID, want: "电商创作"},
 		{name: "untrusted_source", taskType: "canvas_text", source: "ecommerce-agent", ecommerce: true, want: "必须关联"},
@@ -88,7 +88,12 @@ func TestEcommerceTaskAdmissionUsesOwnedProjectAndMediaKind(t *testing.T) {
 		{name: "image_enabled", taskType: "canvas_image", projectID: project.ID, ecommerce: true, image: true},
 		{name: "video_as_text_type", taskType: "canvas_text", mode: "video", projectID: project.ID, ecommerce: true, video: true, want: "电商视频"},
 		{name: "new_video_disabled", taskType: "canvas_video", projectID: project.ID, ecommerce: true, video: true, want: "电商视频"},
-		{name: "old_video_disabled", taskType: "canvas_video", projectID: project.ID, ecommerce: true, ecommerceVideo: true, want: "视频暂未开放"},
+		{name: "video_without_film_workbench", taskType: "canvas_video", projectID: project.ID, ecommerce: true, ecommerceVideo: true},
+		{name: "video_metadata_without_film_workbench", taskType: "canvas_video", mode: "video", source: "workbench", kind: WorkbenchKindVideo, metadataProject: project.ID, ecommerce: true, ecommerceVideo: true},
+		{name: "film_workbench_stays_disabled", taskType: "canvas_video", mode: "video", source: "workbench", kind: WorkbenchKindVideo, ecommerce: true, ecommerceVideo: true, want: "视频暂未开放"},
+		{name: "ecommerce_video_missing_project", taskType: "canvas_video", mode: "video", metadataProject: "missing-commerce", ecommerce: true, ecommerceVideo: true, want: "项目不存在"},
+		{name: "ecommerce_video_foreign_project", taskType: "canvas_video", mode: "video", metadataProject: foreign.ID, ecommerce: true, ecommerceVideo: true, want: "项目不存在"},
+		{name: "ecommerce_video_parent_disabled", taskType: "canvas_video", projectID: project.ID, ecommerceVideo: true, video: true, want: "电商创作"},
 		{name: "video_enabled", taskType: "canvas_video", projectID: project.ID, ecommerce: true, video: true, ecommerceVideo: true},
 		{name: "planning_without_media", taskType: "canvas_text", projectID: project.ID, ecommerce: true},
 	} {
@@ -98,7 +103,7 @@ func TestEcommerceTaskAdmissionUsesOwnedProjectAndMediaKind(t *testing.T) {
 			features.VideoWorkbenchEnabled, features.EcommerceVideoEnabled = tc.video, tc.ecommerceVideo
 			saveAdmissionFeatures(t, s, features)
 			input := map[string]any{"mode": tc.mode, "metadata": map[string]any{"source": tc.source, "ecommerceProjectId": tc.metadataProject}}
-			err := s.requireTaskGenerationFeatures("user", tc.projectID, tc.taskType, "", "", input)
+			err := s.requireTaskGenerationFeatures("user", tc.projectID, tc.taskType, "", tc.kind, input)
 			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 				t.Fatalf("admission = %v, want %q", err, tc.want)
 			}
@@ -202,6 +207,7 @@ func TestEcommerceQueuedFeatureCheckPreservesAcceptedWork(t *testing.T) {
 	for _, tc := range []struct {
 		name, dispatch, requestID string
 		uncertain                 bool
+		productVideo              bool
 		wantCalls                 int
 	}{
 		{name: "unsent"},
@@ -209,16 +215,24 @@ func TestEcommerceQueuedFeatureCheckPreservesAcceptedWork(t *testing.T) {
 		{name: "accepted", dispatch: "accepted", uncertain: true, wantCalls: 1},
 		{name: "unknown", dispatch: "submission_unknown", uncertain: true, wantCalls: 1},
 		{name: "provider_id", requestID: "accepted-request", uncertain: true, wantCalls: 1},
+		{name: "product_video_without_film_workbench", productVideo: true, uncertain: true, wantCalls: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, db := newMediaRecoveryTestService(t)
 			project := &model.EcommerceProject{ID: newID(), UserID: "user", DraftJSON: "{}", PlanJSON: "{}", Revision: 1}
 			task := &model.Task{ID: newID(), UserID: "user", ProjectID: project.ID, Type: "canvas_text", Status: model.TaskStatusQueued, InputJSON: `{"mode":"text","config":{"channelId":"system","model":"test"}}`, RouteRun: 1, ProviderRequestID: tc.requestID}
+			if tc.productVideo {
+				features := defaultFeatureAvailability()
+				features.EcommerceEnabled, features.EcommerceVideoEnabled = true, true
+				saveAdmissionFeatures(t, s, features)
+				task.Type, task.WorkbenchKind = "canvas_video", WorkbenchKindVideo
+				task.InputJSON = `{"mode":"video","config":{"channelId":"system","model":"test"}}`
+			}
 			order := &model.BillingOrder{ID: newID(), UserID: "user", TaskID: task.ID, IdempotencyKey: newID(), Status: model.BillingStatusReserved, AmountMicrocredits: 100, ReservedAmountMicrocredits: 100}
 			if tc.name == "uncertain_billing" {
 				order.Status = model.BillingStatusUncertain
 			}
-			if tc.wantCalls > 0 {
+			if tc.wantCalls > 0 && !tc.productVideo {
 				order.ProviderRequestID = "accepted-request"
 			}
 			task.BillingOrderID = order.ID

@@ -110,8 +110,8 @@ export async function listWorkbenchTasks(kind: WorkbenchKind, limit = 100, activ
     return tasks;
 }
 
-export async function listWorkbenchTools(kind: WorkbenchKind, signal?: AbortSignal, admin = false) {
-    const response = await http.get<{ tools: WorkbenchTool[] }>(admin ? "/admin/workbench/tools" : "/workbench/tools", { params: { kind }, signal });
+export async function listWorkbenchTools(kind: WorkbenchKind, signal?: AbortSignal, admin = false, ecommerceProjectId?: string) {
+    const response = await http.get<{ tools: WorkbenchTool[] }>(admin ? "/admin/workbench/tools" : "/workbench/tools", { params: { kind, ...(ecommerceProjectId && !admin ? { ecommerceProjectId } : {}) }, signal });
     if (admin) return response;
     const tools = await Promise.all(
         response.tools.map(async (tool) => ({

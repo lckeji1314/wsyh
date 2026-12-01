@@ -97,4 +97,50 @@ func TestEcommerceAgentHTTPMockSSEAndTaskRecovery(t *testing.T) {
 	if r := call(false, "GET", "/api/agent/projects/"+run.ProjectID+"/task", ""); r.Code != http.StatusUnauthorized {
 		t.Fatalf("anonymous project task=%d", r.Code)
 	}
+
+	if err := db.AutoMigrate(&model.WorkbenchTool{}, &model.WorkbenchPreset{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []any{
+		&model.EcommerceProject{ID: "foreign-video-project", UserID: "other", DraftJSON: "{}", PlanJSON: "{}", Revision: 1},
+		&model.WorkbenchTool{ID: "product-video-tool", Kind: model.WorkbenchKindVideo, Name: "Product motion", Enabled: true, Version: 1},
+	} {
+		if err := db.Create(item).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	RegisterWorkbenchRoutes(router.Group("/api"), svc)
+	if err := repository.New(db).SaveSystemSetting(&model.SystemSetting{Key: "feature_availability", ValueJSON: `{"ecommerceEnabled":true,"ecommerceVideoEnabled":true,"videoWorkbenchEnabled":false}`}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, query string
+		auth        bool
+		status      int
+	}{
+		{name: "anonymous", query: "kind=video&ecommerceProjectId=" + run.ProjectID, status: http.StatusUnauthorized},
+		{name: "ordinary_video_closed", query: "kind=video", auth: true, status: http.StatusForbidden},
+		{name: "owned_product_video", query: "kind=video&ecommerceProjectId=" + run.ProjectID, auth: true, status: http.StatusOK},
+		{name: "foreign_project", query: "kind=video&ecommerceProjectId=foreign-video-project", auth: true, status: http.StatusNotFound},
+		{name: "missing_project", query: "kind=video&ecommerceProjectId=missing-project", auth: true, status: http.StatusNotFound},
+		{name: "image_context_rejected", query: "kind=image&ecommerceProjectId=" + run.ProjectID, auth: true, status: http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := call(tc.auth, "GET", "/api/workbench/tools?"+tc.query, "")
+			if r.Code != tc.status || tc.status == http.StatusOK && !strings.Contains(r.Body.String(), `"id":"product-video-tool"`) {
+				t.Fatalf("catalog status=%d body=%s", r.Code, r.Body.String())
+			}
+		})
+	}
+	for _, featureJSON := range []string{
+		`{"ecommerceEnabled":false,"ecommerceVideoEnabled":true,"videoWorkbenchEnabled":true}`,
+		`{"ecommerceEnabled":true,"ecommerceVideoEnabled":false,"videoWorkbenchEnabled":true}`,
+	} {
+		if err := repository.New(db).SaveSystemSetting(&model.SystemSetting{Key: "feature_availability", ValueJSON: featureJSON}); err != nil {
+			t.Fatal(err)
+		}
+		if r := call(true, "GET", "/api/workbench/tools?kind=video&ecommerceProjectId="+run.ProjectID, ""); r.Code != http.StatusForbidden {
+			t.Fatalf("disabled ecommerce gate accepted directory: %d %s", r.Code, r.Body.String())
+		}
+	}
 }

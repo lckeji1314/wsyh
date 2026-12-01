@@ -1,7 +1,9 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"yingce/backend/internal/model"
@@ -124,6 +126,7 @@ func TestCreateWorkbenchVideoTaskUsesReferenceModeAndPrice(t *testing.T) {
 	}
 	// An image-to-video-only model must still reject an ordinary reference image.
 	profile.Video.Operations = []string{"image_to_video"}
+	profile.Video.DefaultOperation = "image_to_video"
 	capabilityJSON, _ = json.Marshal(profile)
 	if err := db.Model(&model.ChannelModel{}).Where("id = ?", "video-model").Update("capability_config_json", string(capabilityJSON)).Error; err != nil {
 		t.Fatal(err)
@@ -137,6 +140,91 @@ func TestCreateWorkbenchVideoTaskUsesReferenceModeAndPrice(t *testing.T) {
 	}
 	if err := db.Model(&model.BillingOrder{}).Count(&count).Error; err != nil || count != 3 {
 		t.Fatalf("order count = %d, error = %v; rejected input must not create a billing order", count, err)
+	}
+
+	features := defaultFeatureAvailability()
+	features.EcommerceEnabled, features.EcommerceVideoEnabled = true, true
+	saveAdmissionFeatures(t, s, features)
+	project, err := s.CreateEcommerceProject("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	productVideo := WorkbenchTaskInput{
+		Kind: WorkbenchKindVideo, Prompt: "Animate the product", Model: "MiniMax-H3", ChannelID: "channel",
+		Parameters: map[string]any{"resolution": "480P", "ratio": "16:9", "seconds": 15},
+		References: []workbench.TaskReference{{ResourceID: "video-image", Kind: "image", Role: "first_frame"}},
+	}
+	if _, err := s.CreateWorkbenchTask("user", productVideo, "", ""); err == nil || !strings.Contains(err.Error(), "视频暂未开放") {
+		t.Fatalf("ordinary video must remain closed: %v", err)
+	}
+	productVideo.EcommerceProjectID = project.ID
+	task, err := s.CreateWorkbenchTask("user", productVideo, "", "")
+	if err != nil {
+		t.Fatalf("product video with film workbench disabled: %v", err)
+	}
+	var stored model.Task
+	if err := db.First(&stored, "id = ?", task.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	var input struct {
+		Metadata struct {
+			Source             string `json:"source"`
+			EcommerceProjectID string `json:"ecommerceProjectId"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal([]byte(stored.InputJSON), &input); err != nil {
+		t.Fatal(err)
+	}
+	if stored.ProjectID != project.ID || stored.WorkbenchKind != WorkbenchKindVideo || input.Metadata.EcommerceProjectID != project.ID || input.Metadata.Source != "workbench" {
+		t.Fatalf("product video lost its owned scope: task=%+v metadata=%+v", stored, input.Metadata)
+	}
+	if _, err := s.CancelTask(context.Background(), "user", task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RetryTask("user", task.ID); err != nil {
+		t.Fatalf("product video retry must use ecommerce feature scope: %v", err)
+	}
+}
+
+func TestWorkbenchVideoCatalogUsesOwnedEcommerceScope(t *testing.T) {
+	s, db, _, _ := creationTestService(t)
+	for _, record := range []any{
+		&model.EcommerceProject{ID: "owned-commerce", UserID: "user", DraftJSON: "{}", PlanJSON: "{}", Revision: 1},
+		&model.EcommerceProject{ID: "foreign-commerce", UserID: "other", DraftJSON: "{}", PlanJSON: "{}", Revision: 1},
+		&model.WorkbenchTool{ID: "video-tool", Kind: WorkbenchKindVideo, Name: "Product motion", Enabled: true, Version: 1},
+	} {
+		if err := db.Create(record).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name, kind, projectID, want        string
+		ecommerce, productVideo, filmVideo bool
+	}{
+		{name: "product_video_independent", kind: WorkbenchKindVideo, projectID: "owned-commerce", ecommerce: true, productVideo: true},
+		{name: "ordinary_video_stays_closed", kind: WorkbenchKindVideo, ecommerce: true, productVideo: true, want: "视频暂未开放"},
+		{name: "ordinary_video_enabled", kind: WorkbenchKindVideo, filmVideo: true},
+		{name: "parent_disabled", kind: WorkbenchKindVideo, projectID: "owned-commerce", productVideo: true, filmVideo: true, want: "电商创作"},
+		{name: "product_video_disabled", kind: WorkbenchKindVideo, projectID: "owned-commerce", ecommerce: true, filmVideo: true, want: "电商视频"},
+		{name: "foreign_project", kind: WorkbenchKindVideo, projectID: "foreign-commerce", ecommerce: true, productVideo: true, want: "项目不存在"},
+		{name: "missing_project", kind: WorkbenchKindVideo, projectID: "missing-commerce", ecommerce: true, productVideo: true, want: "项目不存在"},
+		{name: "image_cannot_reuse_video_scope", kind: WorkbenchKindImage, projectID: "owned-commerce", ecommerce: true, productVideo: true, want: "仅用于商品视频"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			features := defaultFeatureAvailability()
+			features.EcommerceEnabled, features.EcommerceVideoEnabled, features.VideoWorkbenchEnabled = tc.ecommerce, tc.productVideo, tc.filmVideo
+			saveAdmissionFeatures(t, s, features)
+			tools, err := s.PublicWorkbenchTools("user", tc.kind, tc.projectID)
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("directory error=%v, want %q", err, tc.want)
+				}
+				return
+			}
+			if err != nil || len(tools) != 1 || tools[0].ID != "video-tool" {
+				t.Fatalf("shared directory=%+v, error=%v", tools, err)
+			}
+		})
 	}
 }
 

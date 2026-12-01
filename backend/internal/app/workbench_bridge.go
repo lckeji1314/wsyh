@@ -68,8 +68,22 @@ func (s *Service) EnsureBuiltinWorkbenchCatalog() error {
 	return s.workbenchDomain().EnsureBuiltinCatalog()
 }
 
-func (s *Service) PublicWorkbenchTools(kind string) ([]WorkbenchToolView, error) {
-	if kind == workbench.KindImage {
+func (s *Service) PublicWorkbenchTools(userID, kind, ecommerceProjectID string) ([]WorkbenchToolView, error) {
+	ecommerceProjectID = strings.TrimSpace(ecommerceProjectID)
+	if ecommerceProjectID != "" {
+		if kind != workbench.KindVideo {
+			return nil, BadAuthRequest("电商项目仅用于商品视频目录")
+		}
+		if _, err := s.repo.EcommerceProject(userID, ecommerceProjectID); err != nil {
+			return nil, NotFound("电商项目不存在")
+		}
+		if err := s.RequireFeature(FeatureEcommerce); err != nil {
+			return nil, err
+		}
+		if err := s.RequireFeature(FeatureEcommerceVideo); err != nil {
+			return nil, err
+		}
+	} else if kind == workbench.KindImage {
 		if err := s.RequireFeature(FeatureImageWorkbench); err != nil {
 			return nil, err
 		}

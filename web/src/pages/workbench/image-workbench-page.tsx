@@ -66,6 +66,7 @@ type MediaKind = WorkbenchReference["kind"];
 /** 提交那一刻冻结的请求；“继续提交剩余”使用同一份参数，不受之后编辑影响。 */
 type BatchRequest = {
     kind: WorkbenchKind;
+    ecommerceProjectId?: string;
     route: "workbench" | "tasks";
     prompt: string;
     model: string;
@@ -149,7 +150,19 @@ function mergeTaskUpdate(previous: GenerationTask | undefined, next: GenerationT
     return previous ? { ...previous, ...next, clientContext: next.clientContext || previous.clientContext } : next;
 }
 
-export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
+export function WorkbenchPage({
+    kind,
+    ecommerceProjectId,
+    active = true,
+    onProductImages,
+    firstFrameRequest,
+}: {
+    kind: WorkbenchKind;
+    ecommerceProjectId?: string;
+    active?: boolean;
+    onProductImages?: () => void;
+    firstFrameRequest?: { id: string; resourceId: string };
+}) {
     const { message, modal } = App.useApp();
     const navigate = useNavigate();
     const config = useEffectiveConfig();
@@ -158,11 +171,21 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     const features = useUserStore((state) => state.features);
     const creditsEnabled = features.creditsEnabled;
     const activeTaskLimit = useUserStore((state) => state.runtimeLimits.activeTaskLimit);
-    const [searchParams, setSearchParams] = useSearchParams();
+    const [routeSearchParams, setRouteSearchParams] = useSearchParams();
+    const [localSearchParams, setLocalSearchParams] = useState(() => new URLSearchParams());
+    const searchParams = ecommerceProjectId ? localSearchParams : routeSearchParams;
+    const setSearchParams = (next: URLSearchParams, options: { replace: boolean }) => (ecommerceProjectId ? setLocalSearchParams(next) : setRouteSearchParams(next, options));
+    const currentEcommerceProject = useRef(ecommerceProjectId);
+    const composerEpoch = useRef(0);
+    if (currentEcommerceProject.current !== ecommerceProjectId) {
+        currentEcommerceProject.current = ecommerceProjectId;
+        composerEpoch.current += 1;
+    }
 
     const [tools, setTools] = useState<WorkbenchTool[]>([]);
     const [directoryLoading, setDirectoryLoading] = useState(true);
     const [directoryError, setDirectoryError] = useState("");
+    const [directoryProject, setDirectoryProject] = useState<string | undefined>();
     const [libraryOpen, setLibraryOpen] = useState(false);
     const [tool, setTool] = useState<WorkbenchTool | null>(null);
     const [preset, setPreset] = useState<WorkbenchPromptPreset | null>(null);
@@ -257,23 +280,30 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         [config, imageResolution, kind, plan, quality, ratio, seconds, selectedModel, videoQuality],
     );
 
+    const directoryRequest = useRef(0);
     const loadDirectory = useCallback(
         (signal?: AbortSignal) => {
+            const requestId = ++directoryRequest.current;
+            const isCurrent = () => !signal?.aborted && requestId === directoryRequest.current && currentEcommerceProject.current === ecommerceProjectId;
             setDirectoryLoading(true);
             setDirectoryError("");
-            listWorkbenchTools(kind, signal, false)
+            setDirectoryProject(undefined);
+            listWorkbenchTools(kind, signal, false, ecommerceProjectId)
                 .then((directory) => {
-                    if (signal?.aborted) return;
+                    if (!isCurrent()) return;
                     setTools(directory.tools.filter((item) => item.kind === kind && item.enabled !== false && (!capabilitySupportedModes(item).length || capabilitySupportedModes(item).includes(kind))).sort((a, b) => a.sortOrder - b.sortOrder));
                 })
                 .catch((error) => {
-                    if (!signal?.aborted) setDirectoryError(errorMessage(error, "场景目录加载失败"));
+                    if (isCurrent()) setDirectoryError(errorMessage(error, "场景目录加载失败"));
                 })
                 .finally(() => {
-                    if (!signal?.aborted) setDirectoryLoading(false);
+                    if (isCurrent()) {
+                        setDirectoryLoading(false);
+                        setDirectoryProject(ecommerceProjectId);
+                    }
                 });
         },
-        [kind],
+        [kind, ecommerceProjectId],
     );
     useEffect(() => {
         const controller = new AbortController();
@@ -804,6 +834,8 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     };
 
     const addFiles = async (files: FileList | File[], preferredSlotKey?: string) => {
+        const ownerProject = ecommerceProjectId;
+        const ownerEpoch = composerEpoch.current;
         const list = Array.from(files);
         const allowed = kind === "image" ? ["image"] : ["image", "video", "audio"];
         const typed = list.flatMap((file) => {
@@ -820,10 +852,13 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                 if (!file) return;
                 try {
                     const resource = await uploadResourceFile(file, reference.kind, { fileName: file.name }, (uploaded, total) => {
+                        if (currentEcommerceProject.current !== ownerProject || composerEpoch.current !== ownerEpoch) return;
                         setReferences((current) => current.map((item) => (item.id === reference.id ? { ...item, progress: total ? (uploaded / total) * 100 : 0 } : item)));
                     });
+                    if (currentEcommerceProject.current !== ownerProject || composerEpoch.current !== ownerEpoch) return;
                     setReferences((current) => current.map((item) => (item.id === reference.id ? { ...item, resourceId: resource.id, uploading: false, progress: 100 } : item)));
                 } catch (error) {
+                    if (currentEcommerceProject.current !== ownerProject || composerEpoch.current !== ownerEpoch) return;
                     setReferences((current) => current.map((item) => (item.id === reference.id ? { ...item, uploading: false, error: errorMessage(error, "上传失败") } : item)));
                 }
             }),
@@ -832,7 +867,10 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
 
     /** 已在服务端的资源直接作为参考；换不到展示地址通常是资源已删除或不属于当前账号，不放进面板。 */
     const addResourceReferences = async (items: Array<{ resourceId: string; kind: MediaKind; name: string }>, preferredSlotKey?: string) => {
+        const ownerProject = ecommerceProjectId;
+        const ownerEpoch = composerEpoch.current;
         const resolved = await Promise.all(items.map(async (item) => ({ ...item, previewUrl: (await resolveWorkbenchResourceURL(item.resourceId, item.kind === "image" ? "thumbnail" : "original")) || "" })));
+        if (currentEcommerceProject.current !== ownerProject || composerEpoch.current !== ownerEpoch) return [];
         const available = resolved.filter((item) => item.previewUrl);
         if (available.length < resolved.length) message.warning(`${resolved.length - available.length} 个素材已不存在或暂时无法读取，未添加`);
         return appendReferences(available, preferredSlotKey);
@@ -895,7 +933,8 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         if (kind === "image") rememberImageSettings({ count: String(value) });
     };
 
-    const resetComposer = () => {
+    const resetComposer = (announce = true) => {
+        composerEpoch.current += 1;
         referencesRef.current.forEach(revokeReferencePreview);
         setReferences([]);
         setUploadSlotKey(undefined);
@@ -914,8 +953,61 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         params.delete("tool");
         params.delete("preset");
         setSearchParams(params, { replace: true });
-        message.success("创作面板已重置，作品不受影响");
+        if (announce) message.success("创作面板已重置，作品不受影响");
     };
+
+    const composerProject = useRef(ecommerceProjectId);
+    useEffect(() => {
+        if (composerProject.current === ecommerceProjectId) return;
+        composerProject.current = ecommerceProjectId;
+        resetComposer(false);
+        // 批次保留冻结的原商品身份和回执，只清空新商品的编辑参数。
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [ecommerceProjectId]);
+
+    const consumedFirstFrame = useRef("");
+    useEffect(() => {
+        if (!active || !ecommerceProjectId || directoryProject !== ecommerceProjectId || !firstFrameRequest || directoryLoading || consumedFirstFrame.current === firstFrameRequest.id) return;
+        let current = true;
+        const ownerEpoch = composerEpoch.current;
+        const valid = () => current && currentEcommerceProject.current === ecommerceProjectId && composerEpoch.current === ownerEpoch;
+        void resolveWorkbenchResourceURL(firstFrameRequest.resourceId).then((previewUrl) => {
+            if (!valid()) return;
+            consumedFirstFrame.current = firstFrameRequest.id;
+            if (!previewUrl) {
+                message.warning("商品图暂时无法读取，原首帧已保留");
+                return;
+            }
+            const previous = referencesRef.current;
+            const existing = previous.find((reference) => reference.resourceId === firstFrameRequest.resourceId);
+            const replaced = previous.filter((reference) => reference.role === "first_frame" && reference !== existing);
+            setReferences(previous.filter((reference) => !replaced.includes(reference)));
+            const inserted = existing || appendReferences([{ resourceId: firstFrameRequest.resourceId, kind: "image", name: "商品图", previewUrl }])[0]?.reference;
+            if (!inserted) {
+                setReferences(previous);
+                return;
+            }
+            replaced.forEach(revokeReferencePreview);
+            setReferences((items) => withUniqueFrameRole(items, inserted.id, "first_frame"));
+            message.success("已放入商品首帧，描述镜头后即可生成视频");
+        });
+        return () => {
+            current = false;
+        };
+        // 一个交接请求只消费一次，编辑参数和参考变化不能重新插入。
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [active, directoryLoading, directoryProject, ecommerceProjectId, firstFrameRequest]);
+
+    const productVideoButton = useRef<HTMLButtonElement>(null);
+    useEffect(() => {
+        if (active && onProductImages) productVideoButton.current?.focus({ preventScroll: true });
+        if (!active) {
+            setLibraryOpen(false);
+            setViewer(null);
+            setAssetPicker(null);
+            setPresetPending(null);
+        }
+    }, [active, onProductImages]);
 
     // ---------- 提交 ----------
     const settingsError = mediaSettingIssues(composerConfig, kind, selectedModel)
@@ -978,6 +1070,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         const readyReferences = references.filter((reference) => reference.resourceId);
         return {
             kind,
+            ...(ecommerceProjectId ? { ecommerceProjectId } : {}),
             route: logicalModelId || channel?.scope === "system" ? "workbench" : "tasks",
             prompt: submittedPrompt,
             model: modelOptionName(selectedModel),
@@ -999,6 +1092,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
         if (request.route === "workbench") {
             const created = await createWorkbenchTask({
                 kind: request.kind,
+                ...(request.ecommerceProjectId ? { ecommerceProjectId: request.ecommerceProjectId } : {}),
                 ...(request.toolId ? { toolId: request.toolId } : {}),
                 ...(request.presetId ? { presetId: request.presetId } : {}),
                 prompt: request.prompt,
@@ -1027,6 +1121,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
             referenceAudios: request.references.filter((reference) => reference.kind === "audio").map((reference) => ({ ...mediaReference(reference, "audio/*"), url: "" })),
             metadata: {
                 source: "workbench",
+                ...(request.ecommerceProjectId ? { ecommerceProjectId: request.ecommerceProjectId } : {}),
                 workbenchKind: request.kind,
                 ...(request.videoOperation ? { videoEditOperation: request.videoOperation } : {}),
                 ...Object.fromEntries(
@@ -1037,7 +1132,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                 workbench: { kind: request.kind, ...(request.toolId ? { toolId: request.toolId } : {}), ...(request.presetId ? { presetId: request.presetId } : {}), parameters, references: referenceSnapshot, batch },
             },
         });
-        const created = await createGenerationTask({ ...taskInput, ...(request.videoOperation ? { operation: request.videoOperation } : {}) });
+        const created = await createGenerationTask({ ...taskInput, ...(request.ecommerceProjectId ? { projectId: request.ecommerceProjectId } : {}), ...(request.videoOperation ? { operation: request.videoOperation } : {}) });
         return receiptTask(created, request, batch);
     };
 
@@ -1155,12 +1250,15 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
     };
 
     const restoreBatch = async (batch: GalleryBatch, sourceTask?: GenerationTask) => {
+        const ownerProject = ecommerceProjectId;
+        const ownerEpoch = composerEpoch.current;
         const first = sourceTask || batch.tasks[0];
         if (!first) return;
         let detail = details[first.id];
         if (!detail?.inputJson) {
             try {
                 detail = await queryGenerationTask(first.id);
+                if (currentEcommerceProject.current !== ownerProject || composerEpoch.current !== ownerEpoch) return;
                 setDetails((current) => ({ ...current, [first.id]: detail! }));
             } catch (error) {
                 message.error(errorMessage(error, "参数读取失败"));
@@ -1220,6 +1318,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                 ...(reference.slotKey ? { slotKey: reference.slotKey } : {}),
             })),
         );
+        if (currentEcommerceProject.current !== ownerProject || composerEpoch.current !== ownerEpoch) return;
         setReferences(restoredReferences);
         const params = new URLSearchParams(searchParams);
         if (restoredTool) params.set("tool", restoredTool.id);
@@ -1476,13 +1575,13 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                 <aside className="wb-composer" aria-label={`${kindLabel}创作面板`} onPasteCapture={handlePaste}>
                     <header className="wb-composer-head">
                         <h1 className="sr-only">{kindLabel}生成</h1>
-                        {bothKinds ? (
+                        {onProductImages || bothKinds ? (
                             <nav className="wb-kind-switch" aria-label="切换生成类型">
-                                <button type="button" aria-pressed={kind === "image"} className={kind === "image" ? "is-active" : ""} onClick={() => kind !== "image" && navigate("/toolbox/image")}>
+                                <button type="button" aria-pressed={kind === "image"} className={kind === "image" ? "is-active" : ""} onClick={() => (onProductImages ? onProductImages() : kind !== "image" && navigate("/toolbox/image"))}>
                                     <ImageIcon />
                                     商品图片
                                 </button>
-                                <button type="button" aria-pressed={kind === "video"} className={kind === "video" ? "is-active" : ""} onClick={() => kind !== "video" && navigate("/toolbox/video")}>
+                                <button ref={productVideoButton} type="button" aria-pressed={kind === "video"} className={kind === "video" ? "is-active" : ""} onClick={() => kind !== "video" && navigate("/toolbox/video")}>
                                     <Clapperboard />
                                     商品视频
                                 </button>
@@ -1492,7 +1591,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                         )}
                         <div className="wb-composer-head-actions">
                             <Tooltip title="清空场景、素材、描述和参数（作品不受影响）">
-                                <button type="button" className="wb-icon-button" data-icon-only aria-label="重置创作面板" onClick={resetComposer}>
+                                <button type="button" className="wb-icon-button" data-icon-only aria-label="重置创作面板" onClick={() => resetComposer()}>
                                     <RotateCcw />
                                 </button>
                             </Tooltip>
@@ -1653,12 +1752,12 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                 }}
             />
 
-            <SceneLibraryModal open={libraryOpen} kind={kind} tools={tools} loading={directoryLoading} error={directoryError} selectedId={tool?.id} onRetry={() => loadDirectory()} onClose={() => setLibraryOpen(false)} onChoose={chooseTool} />
+            <SceneLibraryModal open={active && libraryOpen} kind={kind} tools={tools} loading={directoryLoading} error={directoryError} selectedId={tool?.id} onRetry={() => loadDirectory()} onClose={() => setLibraryOpen(false)} onChoose={chooseTool} />
 
             <WorkbenchViewer
                 kind={kind}
                 batch={viewerBatch}
-                outputKey={viewer?.outputKey || null}
+                outputKey={active ? viewer?.outputKey || null : null}
                 detail={viewerDetail}
                 presetName={viewerDetail ? workbenchTaskSnapshot(viewerDetail)?.presetName : undefined}
                 onNavigate={(output) => {
@@ -1673,7 +1772,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
                 onCopyPrompt={(text) => void copyText(text)}
             />
 
-            {assetPicker ? (
+            {active && assetPicker ? (
                 <Suspense fallback={null}>
                     <WorkbenchAssetPicker
                         open
@@ -1696,7 +1795,7 @@ export function WorkbenchPage({ kind }: { kind: WorkbenchKind }) {
 
             <AppModal
                 title="描述里已有内容"
-                open={Boolean(presetPending)}
+                open={active && Boolean(presetPending)}
                 onCancel={() => setPresetPending(null)}
                 footer={[
                     <Button key="cancel" onClick={() => setPresetPending(null)}>

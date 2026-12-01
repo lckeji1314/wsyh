@@ -320,6 +320,10 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 ## 视频工作台的生成模式
 
+电商 Agent 在 `/ecommerce` 页内复用同一视频工作台。`GET /api/workbench/tools?kind=video&ecommerceProjectId=<id>` 可读取电商视频场景目录，服务端要求项目属于当前用户，并检查 `ecommerceEnabled` 与 `ecommerceVideoEnabled`。未传电商项目的普通视频目录仍检查 `videoWorkbenchEnabled`。
+
+系统或逻辑模型通过 `POST /api/workbench/tasks` 的 `ecommerceProjectId` 关联项目；自定义渠道通过 `POST /api/tasks` 的 `projectId` 与 `input.metadata.ecommerceProjectId` 关联，`metadata.source` 仍为 `workbench`。已校验归属的电商视频不再依赖独立影视创作开关；普通影视视频仍受原开关限制。手动重试及 Worker 准入使用同一检查，模型权限、资源归属、额度和计费照常校验。关闭功能后既有历史仍可读取，不自动重新提交收费任务。
+
 `POST /api/workbench/tasks` 的视频任务根据已校验的 `references` 推导操作类型，客户端不需要提交泛化的 `video` 操作：
 
 | 输入 | 操作 |

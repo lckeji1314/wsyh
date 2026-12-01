@@ -6,6 +6,7 @@ import type { GenerationTask } from "../../src/services/api/task-center";
 import type { RemoteResource } from "../../src/services/api/resources";
 
 const dom = new Window({ url: "http://localhost:3000/ecommerce" });
+Object.defineProperty(dom.HTMLElement.prototype, "animate", { configurable: true, value: undefined });
 const globals = new Map<string, PropertyDescriptor | undefined>();
 for (const [key, value] of Object.entries({
     window: dom,
@@ -224,7 +225,7 @@ beforeEach(async () => {
     scope = crypto.randomUUID();
     setActiveUserScope(scope);
     // 电商创作默认关闭；页面生命周期用例在管理员已开放的前提下运行。
-    useUserStore.setState({ user: { id: scope, username: "test", displayName: "测试", role: "user", status: "active" }, features: { ...originalUser.features, ecommerceEnabled: true } });
+    useUserStore.setState({ user: { id: scope, username: "test", displayName: "测试", role: "user", status: "active" }, features: { ...originalUser.features, ecommerceEnabled: true, ecommerceVideoEnabled: false, videoWorkbenchEnabled: false } });
     projects.clear();
     rounds.clear();
     saveBodies.length = 0;
@@ -271,6 +272,7 @@ beforeEach(async () => {
         if (path === "/ecommerce/agent-setting") return { logicalModelId: "" };
         if (path === "/tasks") return [...tasks.values()];
         if (path === "/workbench/tasks") return [...tasks.values()];
+        if (path === "/workbench/tools") return { tools: [] };
         if (path === "/ecommerce/projects") return { projects: [...projects.values()].reverse() };
         if (path.startsWith("/ecommerce/projects?")) {
             const query = new URLSearchParams(path.split("?")[1]);
@@ -1183,6 +1185,120 @@ describe("真实电商页面生命周期", () => {
         expect(sessions.peekEcommerceWorkspace(scope)?.draft.count).toBe(3);
         expect(sessions.peekEcommerceWorkspace(scope)?.draft.typeOptions?.distribution).toBe("");
         expect(host.querySelector('[aria-label="图片张数"] output')?.textContent).toBe("3 张");
+        expect(paidSubmissions).toHaveLength(0);
+    });
+    test("影视创作关闭时商品视频在电商页内打开，往返保留两侧编辑状态", async () => {
+        useUserStore.setState({ features: { ...useUserStore.getState().features, ecommerceVideoEnabled: true, videoWorkbenchEnabled: false } });
+        const directory = spyOn(workbenchApi, "listWorkbenchTools").mockResolvedValue({ tools: [] });
+        await sessions.writeEcommerceWorkspace(scope, { sessionId: crypto.randomUUID(), draft, plan: null, project: null, creationMode: "ai", autoGenerate: false });
+        await render();
+        const imagePanel = host.querySelector(".ecommerce-page");
+        await press("商品视频");
+        for (let attempt = 0; attempt < 40 && !host.querySelector(".wb-page"); attempt++)
+            await act(async () => {
+                await new Promise((resolve) => setTimeout(resolve, 25));
+            });
+        const videoPanel = host.querySelector<HTMLElement>(".wb-page");
+        expect(videoPanel, JSON.stringify({ route, errors, text: host.textContent?.slice(-700) })).not.toBeNull();
+        expect(route).toMatch(/^\/ecommerce\?project=/);
+        expect(route).not.toContain("toolbox");
+        expect(projects.size).toBe(1);
+        const projectId = [...projects.keys()][0];
+        expect(directory.mock.calls.at(-1)?.[3]).toBe(projectId);
+        const textarea = videoPanel!.querySelector<HTMLTextAreaElement>("textarea")!;
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(dom.HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "商品视频草稿");
+            textarea.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await act(async () => {
+            [...videoPanel!.querySelectorAll("button")].find((button) => button.textContent?.trim() === "商品图片")!.click();
+        });
+        expect(host.querySelector(".ecommerce-page")).toBe(imagePanel);
+        expect(imagePanel!.closest("[hidden]")).toBeNull();
+        expect(sessions.peekEcommerceWorkspace(scope)?.draft.productName).toBe(draft.productName);
+        await press("商品视频");
+        expect(host.querySelector(".wb-page")).toBe(videoPanel);
+        expect(textarea.value).toBe("商品视频草稿");
+        expect(projects.size).toBe(1);
+        expect(paidSubmissions).toHaveLength(0);
+    });
+    test("商品视频首次保存失败保持图片草稿，重试不会创建第二个项目", async () => {
+        useUserStore.setState({ features: { ...useUserStore.getState().features, ecommerceVideoEnabled: true } });
+        spyOn(workbenchApi, "listWorkbenchTools").mockResolvedValue({ tools: [] });
+        failedSaves = 1;
+        await sessions.writeEcommerceWorkspace(scope, { sessionId: crypto.randomUUID(), draft, plan: null, project: null, creationMode: "ai", autoGenerate: false });
+        await render();
+        await press("商品视频");
+        expect(host.querySelector(".wb-page")).toBeNull();
+        expect(host.querySelector(".ecommerce-page")!.closest("[hidden]")).toBeNull();
+        expect(sessions.peekEcommerceWorkspace(scope)?.draft.productName).toBe(draft.productName);
+        expect(projects.size).toBe(1);
+        await press("商品视频");
+        for (let attempt = 0; attempt < 40 && !host.querySelector(".wb-page"); attempt++)
+            await act(async () => {
+                await new Promise((resolve) => setTimeout(resolve, 25));
+            });
+        expect(host.querySelector(".wb-page"), JSON.stringify({ route, errors, text: host.textContent?.slice(-700) })).not.toBeNull();
+        expect(projects.size).toBe(1);
+        expect(paidSubmissions).toHaveLength(0);
+    });
+    test("商品作品反复做视频只替换首帧，失败保留原图且不超出模型单图限制", async () => {
+        useUserStore.setState({ features: { ...useUserStore.getState().features, ecommerceVideoEnabled: true } });
+        spyOn(workbenchApi, "listWorkbenchTools").mockResolvedValue({ tools: [] });
+        const profile = capabilities.defaultModelCapabilityConfig();
+        profile.image!.references.maxImages = 24;
+        profile.video!.references.maxImages = 1;
+        spyOn(capabilities, "modelCapabilityConfigFor").mockReturnValue(profile);
+        let failReference = false;
+        spyOn(workbenchApi, "resolveWorkbenchResourceURL").mockImplementation(async (id) => (failReference ? undefined : `https://media.example/${id}.png`));
+        const saved = project(draft);
+        const images = [planImage("a", "task-a"), planImage("b", "task-b")];
+        saved.planJson = JSON.stringify({ inputSignature: commerceInputSignature(draft), productSummary: "商品", confirmedFacts: [], uncertainFacts: [], qualityChecks: [], images });
+        projects.set(saved.id, saved);
+        for (const image of images) {
+            tasks.set(image.taskId!, {
+                ...runningTask(image.taskId!),
+                status: "succeeded",
+                outputs: [{ outputIndex: 0, materializedAssetId: `asset-${image.id}` }],
+                resultJson: JSON.stringify({ images: [{ dataUrl: `/${image.id}.png`, storageKey: resourceApi.resourceStorageKey(`frame-${image.id}`) }] }),
+            });
+        }
+        await render(`/ecommerce?project=${saved.id}`);
+        await act(async () => {
+            for (const image of images) observers.get(image.taskId!)?.forEach((listener) => listener(tasks.get(image.taskId!)!));
+            await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+        const openFromCard = async (index: number) => {
+            const card = host.querySelectorAll(".commerce-output-card")[index];
+            const button = [...card.querySelectorAll<HTMLButtonElement>("button")].find((entry) => entry.textContent?.trim() === "做成视频");
+            expect(button).toBeDefined();
+            await act(async () => {
+                button!.click();
+                await new Promise((resolve) => setTimeout(resolve, 30));
+            });
+            for (let attempt = 0; attempt < 40 && !host.querySelector(".wb-ref img"); attempt++)
+                await act(async () => {
+                    await new Promise((resolve) => setTimeout(resolve, 25));
+                });
+        };
+        const back = async () => {
+            const button = [...host.querySelectorAll<HTMLButtonElement>(".wb-kind-switch button")].find((entry) => entry.textContent?.trim() === "商品图片")!;
+            await act(async () => button.click());
+        };
+        await openFromCard(0);
+        expect(host.querySelector(".wb-ref img")?.getAttribute("src")).toContain("frame-a");
+        await back();
+        await openFromCard(1);
+        expect(host.querySelectorAll(".wb-ref")).toHaveLength(1);
+        expect(host.querySelector(".wb-ref img")?.getAttribute("src")).toContain("frame-b");
+        expect(host.querySelector(".wb-ref-role")?.textContent).toContain("首帧");
+        await back();
+        failReference = true;
+        await openFromCard(0);
+        expect(host.querySelectorAll(".wb-ref")).toHaveLength(1);
+        expect(host.querySelector(".wb-ref img")?.getAttribute("src")).toContain("frame-b");
+        expect(errors).toContain("商品图暂时无法读取，原首帧已保留");
+        expect(route).toBe(`/ecommerce?project=${saved.id}`);
         expect(paidSubmissions).toHaveLength(0);
     });
     test("场景短语写入描述并可再次点击移除，不触发生图", async () => {

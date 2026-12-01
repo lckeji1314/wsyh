@@ -290,8 +290,8 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	return taskForOutput(task), nil
 }
 
-// Admission uses server-owned workbench identity and an owned ecommerce project.
-// Client metadata can request a stricter gate, but cannot grant an exemption.
+// An ecommerce feature scope requires an owned project. Client source labels
+// alone cannot replace the ordinary workbench's feature gate.
 func (s *Service) requireTaskGenerationFeatures(userID, projectID, taskType, operation, workbenchKind string, input map[string]any) error {
 	metadata, _ := input["metadata"].(map[string]any)
 	ecommerceID := strings.TrimSpace(stringValue(metadata["ecommerceProjectId"]))
@@ -327,9 +327,7 @@ func (s *Service) requireTaskGenerationFeatures(userID, projectID, taskType, ope
 	// evidence so a mismatched public request cannot weaken media admission.
 	if isVideoTaskType(taskType) || stringValue(input["mode"]) == "video" || workbenchKind == WorkbenchKindVideo {
 		if ecommerce {
-			if err := s.RequireFeature(FeatureEcommerceVideo); err != nil {
-				return err
-			}
+			return s.RequireFeature(FeatureEcommerceVideo)
 		}
 		return s.RequireFeature(FeatureVideoWorkbench)
 	}

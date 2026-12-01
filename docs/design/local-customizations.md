@@ -31,6 +31,7 @@
 | 助手形象和面板 | Lumi 头像；面板默认宽度 530px；桌面各页面沿用形象高度设置，窄屏另限高；保留当前折叠按钮，不恢复官方非画布桌面 120px 高度限制 | `web/src/assets/lumi-avatar.webp`、`web/src/components/canvas/canvas-agent-welcome.tsx`、`canvas-cloud-agent-panel-parts.tsx`、`canvas-cloud-agent.css`、`agent-launcher-position.ts`、`web/src/lib/canvas/agent-panel-layout.ts` |
 | 主题切换动画 | 明转暗从按钮展开，暗转明沿用从左下向右上的圆形动画；未保存主题选择时默认深色，已保存选择优先 | `web/src/components/ui/animated-theme-toggler.tsx`、`web/src/stores/use-theme-store.ts`、`web/index.html` |
 | 工作台画廊和工具示例 | 本地统一画廊外壳、工具示例及媒体预览；官方进行中/失败批次数已经接入此布局 | `web/src/components/ui/product/artwork-gallery-shell.tsx`、`artwork-gallery-shell.css`、`web/src/pages/workbench/workbench-gallery.tsx`、`workbench-composer.tsx`、`workbench.css` |
+| 电商页内商品视频 | `/ecommerce` 内切换商品图片和商品视频，复用现有 `WorkbenchPage` 视频能力，保留图片草稿及作品、视频参数与原账号视频历史；图片首帧交接不跳独立影视页。电商视频须关联本人真实电商项目，仅受电商与商品视频开关控制；独立影视入口仍受自己的开关控制，资源归属、模型权限与计费保持 | `web/src/pages/ecommerce/index.tsx`、`web/src/pages/workbench/image-workbench-page.tsx`、`web/src/services/api/workbench.ts`、`backend/internal/app/workbench_bridge.go`、`task_creation.go`、`backend/internal/handler/workbench.go` |
 | 技能库发现页 | 顶部四个范围页签、搜索与行业推荐/安装入口；默认广场首页展示热门技能主预览与五项列表，点击条目切换预览，使用真实加入数排序，初始优先展示带图片的条目。搜索、分类、其它排序和后续页不展示热门区，清空筛选后只接受正确来源的结果；刷新保留当前推荐，首次加载预留骨架。分类横排并支持二级分类，个人/平台分类管理与原权限保留；分类统一字重，未选项透明弱悬停，选中使用中性底色与细边。精选标题22px并与简介各预留两行，作者和分类用细线分隔，查看技能使用普通按钮；热门悬停与持久选中分开，计数预留等宽空间。媒体卡片与骨架统一16:9、8px媒体内缩，真实图片或可视区视频首帧保留；视频仅悬停/聚焦预览并遵循减少动态效果，失效/缺失媒体使用低对比类别图标封面，不重复正文名称与分类。卡片标题、摘要各预留两行，作者与统计对齐，统计区细线分隔、卡片短阴影、已加入弱化边界。加入、收藏、作者、统计和管理操作保持独立，默认每页20条，按容器宽度4/3/2/1列，手机范围页签为两列。已删除原页内左栏、文字卡片和旧主题覆盖，不恢复双实现 | `web/src/pages/skills/index.tsx`、`skills.css`、`skill-showcase-media.tsx`、`skill-catalog.ts`、`web/src/styles/workspace-product.css`、`globals.css` |
 | 素材库浏览工作台 | 个人空间增加“我的素材／官方素材”来源切换，官方页复用发布列表、独立详情与幂等导入；类型筛选按现有后端仅提供全部/图片/视频，业务分类排除方舟认证；全部列表中的音频可用，角色仅详情并指引画布引用。详情显示真实来源、授权和使用说明，缺失说明不声称可商用；账号切换隔离查询与导入结果，成功后旧GET不能覆盖已加入状态。个人页类型横向导航、搜索/文件夹/业务分类统一工具栏，批量模式原位替换并交接键盘焦点；保留真实计数与容量异常文字、三档密度、分页和跨页选择。媒体卡片统一4:3预览框，画面保持原比例；两行标题、独立铅笔和单行规格，来源/时间/项目放入详情。详情使用AppDrawer，预览优先、规格与归档分组，手机满宽；共享画布档案也加载同一样式。加载、刷新、空态、无结果、连接失败/本地未同步分别提示。旧页内侧栏、叠图空态、六张主题专用装饰图及配置退场，不恢复双实现；Eagle和素材选择器仍使用的共享布局保留 | `web/src/pages/assets/index.tsx`、`assets.css`、`asset-library-cards.tsx`、`asset-library-panels.tsx`、`asset-storage-usage.tsx`、`official-assets-panel.tsx`、`web/src/styles/globals.css`、`workspace-product.css`、`web/src/themes/` |
 | 个人主题选择退场 | 个人主页不提供界面皮肤选择；AppProviders和主题包直接读取站点activeSkin，删除个人skinId及选择枚举、解析覆盖hook和专属文案，旧浏览器字段不参与解析。管理员站点主题、明暗模式与个人助手形象继续有效，不恢复个人换肤兼容层 | `web/src/pages/settings/preferences-pane.tsx`、`web/src/stores/use-appearance-preferences-store.ts`、`web/src/components/layout/app-providers.tsx`、`web/src/themes/use-theme-pack.ts`、`registry.ts`、`web/src/i18n/personal-appearance-messages.ts` |
@@ -474,6 +475,14 @@
 - 插件生成 5 项通过，126 个有源码的发行包 manifest 与源码一致，30 个支付平台成员的归档格式/执行标志核验及 5 个 Windows 支付程序非法输入冒烟通过。真实前端生产构建复用现有开发后端，检查经典明暗、1440/390/320px、默认文本、参数键盘回焦、生成/画布、技能详情、素材来源与图片预览；不等同于新后端完整联调。
 - 最终浏览器复验确认技能原图 Escape 只关闭顶层预览并将焦点还给原按钮；修复限定在官方新增的 `SkillShowcaseCover` 调用方，不改变共享弹窗行为。
 - 本地未覆盖：PostgreSQL/Redis 依赖用例、Linux 图库文件锁、真实容器/Nginx/在线升级回退、真实供应商生成及支付网络、全部皮肤与触屏/屏幕阅读器。Host Updater 部分 Unix 权限与脚本夹具在 Windows 失败；原工作区 Pi Node 18 项中 16 项通过、2 项因系统禁止创建符号链接失败。原有 5 个 Windows 运行目录修复继续保留为未提交内容，不混入官方合并提交。
+### 2026-11-30：电商商品视频同页复用与独立开放
+
+- 商品视频改在 `/ecommerce` 内懒加载并复用现有 `WorkbenchPage`，商品图片和视频保持挂载以保留各自编辑状态与已提交任务。场景、预设使用局部参数，不覆盖电商项目地址；隐藏模式的门户弹层不显示。进入视频前取得已保存的本人电商项目，保存失败可重试，账号切换拒绝旧结果。
+- 新首帧成功读取后替换旧首帧，单图上限下也可多次交接；失败保留原图。跨商品的目录重试、参数复用和素材读取核对编辑世代，避免迟到结果覆盖新商品。批次冻结原项目身份，已提交任务及回执不因切换被错绑。
+- 电商视频目录与生成、重试及 Worker 准入统一检查项目归属、电商总开关和商品视频子开关，取消对独立影视创作开关的依赖。系统模型和自定义渠道均传递电商项目身份；普通影视目录/路由/生成仍受原开关约束，收费、模型及资源校验保持。后台提示、OpenAPI 和 API/电商专题同步。
+- 前端5个现有测试入口共9个顶层用例通过，其中电商真实组件harness共51项；另验证共享工作台的系统/自定义项目传递、首帧切换、跨商品往返迟到结果拒绝及原批次身份。完整构建、lint、定向格式和差异检查通过，设计源检查无发现。后端8个app顶层专项、HTTP电商/SSE与6种目录权限场景、OpenAPI路由专项通过；没有新增测试文件或删除文件。
+- 本地真实配置为电商及商品视频开启、独立影视关闭：页内视频场景可读、图片/视频往返草稿保留、路径维持 `/ecommerce`，独立 `/toolbox/video` 仍被关闭。检查经典明暗、桌面及390/320px窄屏、键盘切换与场景弹层，无页面横向溢出；恢复原主题和视口。未运行真实收费生成、支付、上传或供应商请求，首帧与在途任务等边界采用模拟API的真实组件及后端专项；全部皮肤、真实触屏、屏幕阅读器未逐项验证。未提交、推送或部署。
+
 ### 2026-11-30：五档会员与模型专用积分
 
 - 增加标准版、进阶版、高级版、豪华版、至尊版，分别配置月季年规格、赠月、原价与售价、积分兑换比例及联动定价、发放周期与有效期、模型额度、任务上限、额外存储、折扣、活动时间、限购及文字权益。迁移预置五档十五份零价停用草稿；管理员完成定价与上架后才能购买。

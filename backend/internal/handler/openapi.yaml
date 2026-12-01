@@ -5444,12 +5444,20 @@ paths:
           name: kind
           required: true
           schema: { type: string, enum: [image, video] }
+        - in: query
+          name: ecommerceProjectId
+          description: 商品视频目录使用当前用户的电商项目 ID，仅适用于 kind=video。服务端校验归属及电商、商品视频开关，不依赖独立影视创作开关；省略时仍按工作台开关校验。
+          schema: { type: string }
       responses:
         "200":
           $ref: "#/components/responses/Envelope"
+        "400":
+          $ref: "#/components/responses/Error"
         "401":
           $ref: "#/components/responses/Error"
         "403":
+          $ref: "#/components/responses/Error"
+        "404":
           $ref: "#/components/responses/Error"
   /workbench/tasks:
     get:
@@ -5489,7 +5497,7 @@ paths:
                 kind: { type: string, enum: [image, video] }
                 ecommerceProjectId:
                   type: string
-                  description: 电商工作台提交时关联当前用户的电商项目；服务端校验归属，并对新生成应用电商总开关，图片还需生图开关，视频还需电商视频与原视频开关。
+                  description: 电商工作台提交时关联当前用户的电商项目；服务端校验归属，并对新生成应用电商总开关，图片还需生图开关，视频仅需商品视频开关，不依赖独立影视创作开关。
                 toolId: { type: string }
                 presetId: { type: string }
                 prompt: { type: string, minLength: 1, maxLength: 32000 }

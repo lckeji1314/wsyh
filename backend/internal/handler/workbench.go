@@ -14,12 +14,13 @@ import (
 
 func RegisterWorkbenchRoutes(r *gin.RouterGroup, svc *service.Service) {
 	r.GET("/workbench/tools", func(c *gin.Context) {
-		if _, err := currentUser(c, svc); err != nil {
+		user, err := currentUser(c, svc)
+		if err != nil {
 			failService(c, err)
 			return
 		}
 		kind := c.Query("kind")
-		tools, err := svc.PublicWorkbenchTools(kind)
+		tools, err := svc.PublicWorkbenchTools(user.ID, kind, c.Query("ecommerceProjectId"))
 		if err != nil {
 			failService(c, err)
 			return

@@ -83,7 +83,7 @@ export function EcommerceOutputGallery({
     preparedDownload?: { url: string; fileName: string };
     /** 流程进度条，固定在作品区顶部。 */
     progress?: ReactNode;
-    /** 开放商品视频时：把这张图带到视频生成做首帧。 */
+    /** 开放商品视频时：把这张图带到当前电商页面的视频面板做首帧。 */
     onMakeVideo?: (resourceId: string) => void;
 }) {
     const [preview, setPreview] = useState<OutputImage | null>(null);
