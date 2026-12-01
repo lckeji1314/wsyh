@@ -157,12 +157,26 @@ func (s *Service) Wallet(user *model.User, entryType string, page int, limit int
 	if err != nil {
 		return nil, err
 	}
+	orderIDs := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.InvoiceEligible {
+			orderIDs = append(orderIDs, entry.PaymentOrderID)
+		}
+	}
+	invoices, err := s.repo.PaymentInvoiceSummariesForOrders(user.ID, orderIDs)
+	if err != nil {
+		return nil, err
+	}
 	for index := range entries {
 		if strings.TrimSpace(entries[index].Note) != "" {
 			entries[index].Note = userFacingTaskError(entries[index].Note)
 		}
 		if entries[index].PaymentProviderID != "" {
 			entries[index].PaymentProviderName = s.paymentProviderDisplayName(entries[index].PaymentProviderID)
+		}
+		if invoice, ok := invoices[entries[index].PaymentOrderID]; ok {
+			entries[index].InvoiceStatus = invoice.Status
+			entries[index].InvoiceDeliveryStatus = invoice.DeliveryStatus
 		}
 	}
 	policy, err := s.publicCreditPolicy(user.ID)
@@ -821,7 +835,7 @@ func (s *Service) newBillingOrderWithPriceTierAt(pricedAt time.Time, userID stri
 		if !supportsTokenBilling(item.Capability, item.Protocol) || item.Capability != capability {
 			return nil, BadAuthRequest("Token 计费仅支持文本和视频生成")
 		}
-		if capability == "text" && (tokenEstimate.InputTokens <= 0 || tokenEstimate.OutputTokens <= 0) {
+		if capability == "text" && (tokenEstimate.InputTokens < 0 || tokenEstimate.OutputTokens <= 0) {
 			return nil, BadAuthRequest("无法估算文本 Token 用量")
 		}
 		if capability == "video" && tokenEstimate.OutputTokens <= 0 {

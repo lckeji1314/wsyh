@@ -191,3 +191,44 @@ func TestBillingPoolsIsolateCapabilitiesAndAllowAgent(t *testing.T) {
 		t.Fatalf("after mixed settle acc=%+v, want image=0 general=90 reserved=0", acc)
 	}
 }
+
+func TestRefundPreservesCapabilityPools(t *testing.T) {
+	for _, operation := range []string{"refund", "settle", "restore"} {
+		t.Run(operation, func(t *testing.T) {
+			repo := setupBillingPoolTestRepo(t)
+			account := model.CreditAccount{UserID: "legacy", AvailableMicrocredits: 25, ImageReservedMicrocredits: 100}
+			order := &model.BillingOrder{ID: "legacy-order", UserID: "legacy", IdempotencyKey: "legacy", Capability: "image", BillingMode: "fixed_request", AmountMicrocredits: 100, ReservedAmountMicrocredits: 100, ImageReservedMicrocredits: 100, Status: model.BillingStatusReserved}
+			if err := repo.db.Create(&account).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := repo.db.Create(order).Error; err != nil {
+				t.Fatal(err)
+			}
+			if operation == "settle" {
+				if err := repo.SettleBillingOrder(order.ID, ""); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := repo.RefundBillingOrder(order.ID, "cancel"); err != nil {
+					t.Fatal(err)
+				}
+				if operation == "restore" {
+					if err := repo.RestoreRefundedBillingOrder(order.ID, "late"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			got, err := repo.CreditAccount("legacy")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := int64(0)
+			if operation == "refund" {
+				want = 100
+			}
+			if got.AvailableMicrocredits != 25 || got.ReservedMicrocredits != 0 || got.ImageReservedMicrocredits != 0 || got.ImageAvailableMicrocredits != want {
+				t.Fatal(got)
+			}
+		})
+	}
+}

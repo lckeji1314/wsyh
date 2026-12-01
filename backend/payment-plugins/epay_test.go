@@ -1,7 +1,9 @@
 package paymentplugins
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -38,7 +40,7 @@ func TestEpayV1CreateAndVerifyNotification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if checkout.Mode != "qr_code" || checkout.Value != "https://pay.example/qr/1" {
+	if checkout.Mode != "qr_code" || checkout.Value != "https://pay.example/qr/1" || checkout.AmountFen != 0 {
 		t.Fatalf("checkout = %#v", checkout)
 	}
 
@@ -57,6 +59,103 @@ func TestEpayV1CreateAndVerifyNotification(t *testing.T) {
 	}
 	if !notification.Paid || notification.AmountFen != 100 || notification.ProviderTradeNo != "EPAY-1" {
 		t.Fatalf("notification = %#v", notification)
+	}
+}
+
+func TestEpayV1QRCodeCheckoutAmountAcrossRPC(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		money     string
+		amountFen int64
+		invalid   bool
+	}{
+		{name: "absent"},
+		{name: "string", money: `"1.23"`, amountFen: 123},
+		{name: "number", money: `1.23`, amountFen: 123},
+		{name: "integer", money: `2`, amountFen: 200},
+		{name: "one_decimal", money: `"1.2"`, amountFen: 120},
+		{name: "smallest", money: `"0.01"`, amountFen: 1},
+		{name: "large_exact_number", money: `90071992547409.91`, amountFen: 9007199254740991},
+		{name: "maximum", money: `"92233720368547758.07"`, amountFen: 9223372036854775807},
+		{name: "empty", money: `""`, invalid: true},
+		{name: "null", money: `null`, invalid: true},
+		{name: "non_numeric", money: `"invalid"`, invalid: true},
+		{name: "boolean", money: `true`, invalid: true},
+		{name: "object", money: `{}`, invalid: true},
+		{name: "zero", money: `0`, invalid: true},
+		{name: "negative", money: `-1`, invalid: true},
+		{name: "precision", money: `1.001`, invalid: true},
+		{name: "overflow", money: `"92233720368547758.08"`, invalid: true},
+		{name: "signed_fraction", money: `"1.-1"`, invalid: true},
+		{name: "signed_integer", money: `"+1"`, invalid: true},
+		{name: "missing_fraction", money: `"1."`, invalid: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				if values := mustEpayForm(t, request); values["money"] != "1.00" {
+					t.Errorf("outgoing amount changed: %q", values["money"])
+				}
+				body := `{"code":1,"qrcode":"https://pay.example/qr/1"`
+				if tc.money != "" {
+					body += `,"money":` + tc.money
+				}
+				_, _ = io.WriteString(writer, body+"}")
+			}))
+			defer server.Close()
+			request, err := json.Marshal(map[string]any{
+				"version": rpcVersion, "operation": "create_order",
+				"config":  Config{"pid": "1001", "key": "test-key", "gateway": server.URL, "submitMode": "api", "checkoutMode": "qr_code"},
+				"request": CreateRequest{MerchantOrderNo: "ORDER-1", AmountFen: 100, Currency: "CNY", NotifyURL: "https://merchant.example/notify"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var output bytes.Buffer
+			if err := RunRPC(NewEpayProvider(server.Client()), bytes.NewReader(request), &output); err != nil {
+				t.Fatal(err)
+			}
+			var response struct {
+				OK   bool     `json:"ok"`
+				Code string   `json:"code"`
+				Data Checkout `json:"data"`
+			}
+			if err := json.Unmarshal(output.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			if tc.invalid {
+				if response.OK || response.Code != "epay_invalid_checkout_amount" {
+					t.Fatalf("invalid amount accepted: %+v", response)
+				}
+				return
+			}
+			if !response.OK || response.Data.Mode != "qr_code" || response.Data.Value != "https://pay.example/qr/1" || response.Data.AmountFen != tc.amountFen {
+				t.Fatalf("checkout = %+v, want amount %d", response, tc.amountFen)
+			}
+			if bytes.Contains(output.Bytes(), []byte(`"amountFen"`)) != (tc.amountFen != 0) {
+				t.Fatalf("optional amount field does not match response: %s", output.String())
+			}
+		})
+	}
+}
+
+func TestEpayRedirectCheckoutDoesNotOverrideAmount(t *testing.T) {
+	for _, tc := range []struct{ name, mode, body string }{
+		{"redirect", "redirect", `{"code":1,"qrcode":"https://pay.example/qr/1","money":"1.23"}`},
+		{"qr_falls_back_to_redirect", "qr_code", `{"code":1,"payurl":"https://pay.example/pay/1","money":"1.23"}`},
+		{"redirect_ignores_invalid_amount", "redirect", `{"code":1,"payurl":"https://pay.example/pay/1","money":"invalid"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(writer, tc.body)
+			}))
+			defer server.Close()
+			checkout, err := NewEpayProvider(server.Client()).CreateOrder(context.Background(), Config{"pid": "1001", "key": "test-key", "gateway": server.URL, "submitMode": "api", "checkoutMode": tc.mode}, CreateRequest{
+				MerchantOrderNo: "ORDER-1", AmountFen: 100, Currency: "CNY", NotifyURL: "https://merchant.example/notify",
+			})
+			if err != nil || checkout.Mode != "redirect" || checkout.AmountFen != 0 {
+				t.Fatalf("redirect checkout changed: %+v, %v", checkout, err)
+			}
+		})
 	}
 }
 
@@ -97,13 +196,13 @@ func TestEpayV2CreateUsesRSASignature(t *testing.T) {
 		if err := rsaSHA256Verify(publicKey, []byte(epayCanonical(values)), values["sign"]); err != nil {
 			t.Fatalf("sign: %v", err)
 		}
-		_, _ = writer.Write([]byte(`{"code":0,"pay_info":"https://pay.example/v2/1"}`))
+		_, _ = writer.Write([]byte(`{"code":0,"pay_info":"https://pay.example/v2/1","money":"1.23"}`))
 	}))
 	defer server.Close()
 
 	provider := NewEpayProvider(server.Client())
 	config := Config{
-		"pid": "1001", "version": "1", "gateway": server.URL,
+		"pid": "1001", "version": "1", "gateway": server.URL, "checkoutMode": "qr_code",
 		"privateKey": testPrivatePEM(privateKey), "platformPublicKey": testPublicPEM(&privateKey.PublicKey),
 	}
 	checkout, err := provider.CreateOrder(context.Background(), config, CreateRequest{
@@ -112,7 +211,7 @@ func TestEpayV2CreateUsesRSASignature(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if checkout.Mode != "redirect" || checkout.Value != "https://pay.example/v2/1" {
+	if checkout.Mode != "redirect" || checkout.Value != "https://pay.example/v2/1" || checkout.AmountFen != 0 {
 		t.Fatalf("checkout = %#v", checkout)
 	}
 }

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -295,7 +296,7 @@ func TestBannerAnnouncementLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(activeBanners) != 1 || activeBanners[0].ID != banner.ID {
+	if len(activeBanners.Banners) != 1 || activeBanners.Banners[0].ID != banner.ID {
 		t.Fatalf("activeBanners = %+v", activeBanners)
 	}
 
@@ -312,8 +313,8 @@ func TestBannerAnnouncementLifecycle(t *testing.T) {
 	}
 
 	activeAfterDisable, _ := svc.ActiveBannerAnnouncements()
-	if len(activeAfterDisable) != 0 {
-		t.Fatalf("expected 0 active banners, got %d", len(activeAfterDisable))
+	if len(activeAfterDisable.Banners) != 0 {
+		t.Fatalf("expected 0 active banners, got %d", len(activeAfterDisable.Banners))
 	}
 }
 
@@ -336,12 +337,19 @@ func TestBannerAnnouncementAcceptsFutureStartAndLinkKinds(t *testing.T) {
 	}
 
 	// 未来开始时间未到，不应出现在 active 列表
+	beforeFeed := time.Now().UTC()
 	active, err := svc.ActiveBannerAnnouncements()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(active) != 0 {
-		t.Fatalf("future banner should not be active yet, got %d", len(active))
+	if len(active.Banners) != 0 || active.Banners == nil {
+		t.Fatalf("future banner should return an empty array, got %+v", active.Banners)
+	}
+	if active.NextChangeAt == nil || !active.NextChangeAt.Equal(future) {
+		t.Fatalf("empty feed must refresh at future start: %+v", active)
+	}
+	if active.ServerTime.Before(beforeFeed) || active.ServerTime.After(time.Now().UTC()) || active.ServerTime.Location() != time.UTC {
+		t.Fatalf("invalid server time: %v", active.ServerTime)
 	}
 
 	// 内链合法
@@ -390,7 +398,7 @@ func TestBannerAnnouncementValidityWindowFiltering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(active) != 1 || active[0].Title != "生效中" {
+	if len(active.Banners) != 1 || active.Banners[0].Title != "生效中" {
 		t.Fatalf("active = %+v, want only 生效中", active)
 	}
 }
@@ -435,7 +443,7 @@ func TestBannerAnnouncementTitleRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(active) != 1 || len(active[0].TitleRuns) != 2 {
+	if len(active.Banners) != 1 || len(active.Banners[0].TitleRuns) != 2 {
 		t.Fatalf("active = %+v", active)
 	}
 
@@ -549,7 +557,7 @@ func TestBannerAnnouncementNoticeType(t *testing.T) {
 		t.Fatal(err)
 	}
 	found := false
-	for _, item := range active {
+	for _, item := range active.Banners {
 		if item.ID == banner.ID && item.NoticeType == "activity" {
 			found = true
 		}
@@ -662,8 +670,218 @@ func TestBannerAnnouncementTitleRunsWithEmoji(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(active) != 1 || active[0].Title != banner.Title {
+	if len(active.Banners) != 1 || active.Banners[0].Title != banner.Title {
 		t.Fatalf("active = %+v", active)
+	}
+}
+
+func TestBannerAnnouncementPresentationRoundTripAndSort(t *testing.T) {
+	svc, db := newAnnouncementImageTestService(t)
+	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
+	now := time.Now().UTC()
+	start, end, countdown := now.Add(-time.Hour), now.Add(2*time.Hour), now.Add(time.Hour)
+	requestZone := time.FixedZone("UTC+8", 8*60*60)
+	start, end, countdown = start.In(requestZone), end.In(requestZone), countdown.In(requestZone)
+	palette := &model.BannerPalette{Background: "#001122", Gradient: "#223344", Foreground: "#ffffff", Accent: "#abcdef"}
+	banner, err := svc.CreateBannerAnnouncement(admin, CreateBannerAnnouncementRequest{
+		Title: "活动", NoticeType: "warning", StylePreset: " OCEAN ", Palette: palette,
+		LabelText: strings.Repeat("新", 16), CTALabel: strings.Repeat("看", 20), Link: "/projects",
+		Status: "active", SortOrder: 0, StartsAt: &start, EndsAt: &end, CountdownMode: "start", CountdownAt: &countdown,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if banner.StartsAt.Location() != time.UTC || banner.EndsAt.Location() != time.UTC || banner.CountdownAt.Location() != time.UTC || banner.CreatedAt.Location() != time.UTC {
+		t.Fatalf("request timestamps must normalize to UTC: %+v", banner)
+	}
+	stored, err := svc.repo.BannerAnnouncement(banner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.StylePreset != "ocean" || stored.NoticeType != "warning" || stored.Palette == nil || stored.Palette.Foreground != "#FFFFFF" || stored.Palette.Accent != "#ABCDEF" || stored.LabelText != strings.Repeat("新", 16) || stored.CTALabel != strings.Repeat("看", 20) || stored.CountdownMode != "start" || stored.CountdownAt == nil || !stored.CountdownAt.Equal(countdown) || stored.StartsAt == nil || !stored.StartsAt.Equal(start) || stored.EndsAt == nil || !stored.EndsAt.Equal(end) {
+		t.Fatalf("presentation was not persisted: %+v", stored)
+	}
+	if palette.Foreground != "#ffffff" {
+		t.Fatal("normalization mutated caller palette")
+	}
+	second, err := svc.CreateBannerAnnouncement(admin, CreateBannerAnnouncementRequest{Title: "后续", Status: "active", SortOrder: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.StylePreset != "graphite" || second.Palette != nil || second.CountdownMode != "none" {
+		t.Fatalf("wrong defaults: %+v", second)
+	}
+	updatedPalette := &model.BannerPalette{Background: "#ffffff", Gradient: "#eeeeee", Foreground: "#111111", Accent: "#123456"}
+	_, err = svc.UpdateBannerAnnouncement(admin, banner.ID, UpdateBannerAnnouncementRequest{
+		Title: "更新", StylePreset: "sunset", Palette: updatedPalette, LabelText: "限时", CTALabel: "查看", Link: "https://example.com",
+		Status: "active", SortOrder: 20, CountdownMode: "end", CountdownAt: &countdown,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	feed, err := svc.ActiveBannerAnnouncements()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(feed.Banners) != 2 || feed.Banners[0].ID != second.ID || feed.Banners[1].ID != banner.ID {
+		t.Fatalf("updated sort order lost: %+v", feed)
+	}
+	stored = &feed.Banners[1]
+	if stored.StylePreset != "sunset" || stored.Palette == nil || stored.Palette.Gradient != "#EEEEEE" || stored.LabelText != "限时" || stored.CTALabel != "查看" || stored.CountdownMode != "end" || stored.CountdownAt == nil || !stored.CountdownAt.Equal(countdown) {
+		t.Fatalf("updated presentation lost: %+v", stored)
+	}
+	_, err = svc.UpdateBannerAnnouncement(admin, banner.ID, UpdateBannerAnnouncementRequest{Title: "清空", Status: "active", CountdownMode: "none", CountdownAt: &countdown})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err = svc.repo.BannerAnnouncement(banner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.StylePreset != "graphite" || stored.Palette != nil || stored.LabelText != "" || stored.CTALabel != "" || stored.CountdownMode != "none" || stored.CountdownAt != nil || stored.SortOrder != 0 {
+		t.Fatalf("clear not persisted: %+v", stored)
+	}
+	var nullCount int64
+	if err := db.Model(&model.BannerAnnouncement{}).Where("id = ? AND palette IS NULL AND countdown_at IS NULL", banner.ID).Count(&nullCount).Error; err != nil || nullCount != 1 {
+		t.Fatalf("optional fields not SQL NULL: count=%d err=%v", nullCount, err)
+	}
+}
+
+func TestBannerAnnouncementRejectsInvalidPresentation(t *testing.T) {
+	svc, _ := newAnnouncementImageTestService(t)
+	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
+	existing, err := svc.CreateBannerAnnouncement(admin, CreateBannerAnnouncementRequest{Title: "原公告", Status: "active"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now, zero := time.Now(), time.Time{}
+	cases := []struct {
+		name string
+		req  CreateBannerAnnouncementRequest
+	}{
+		{"unknown preset", CreateBannerAnnouncementRequest{StylePreset: "neon"}},
+		{"partial palette", CreateBannerAnnouncementRequest{Palette: &model.BannerPalette{Background: "#000000"}}},
+		{"alpha palette", CreateBannerAnnouncementRequest{Palette: &model.BannerPalette{Background: "#00000080", Gradient: "#000000", Foreground: "#FFFFFF", Accent: "#123456"}}},
+		{"CSS palette", CreateBannerAnnouncementRequest{Palette: &model.BannerPalette{Background: "var(--color)", Gradient: "#000000", Foreground: "#FFFFFF", Accent: "#123456"}}},
+		{"first endpoint contrast", CreateBannerAnnouncementRequest{Palette: &model.BannerPalette{Background: "#FFFFFF", Gradient: "#000000", Foreground: "#FFFFFF", Accent: "#123456"}}},
+		{"second endpoint contrast", CreateBannerAnnouncementRequest{Palette: &model.BannerPalette{Background: "#000000", Gradient: "#FFFFFF", Foreground: "#FFFFFF", Accent: "#123456"}}},
+		{"long label", CreateBannerAnnouncementRequest{LabelText: strings.Repeat("新", 17)}},
+		{"long CTA", CreateBannerAnnouncementRequest{CTALabel: strings.Repeat("看", 21), Link: "/projects"}},
+		{"label control", CreateBannerAnnouncementRequest{LabelText: "\n标签"}},
+		{"CTA control", CreateBannerAnnouncementRequest{CTALabel: "查\t看", Link: "/projects"}},
+		{"CTA without link", CreateBannerAnnouncementRequest{CTALabel: "查看"}},
+		{"equal display bounds", CreateBannerAnnouncementRequest{StartsAt: &now, EndsAt: &now}},
+		{"unknown countdown", CreateBannerAnnouncementRequest{CountdownMode: "pause", CountdownAt: &now}},
+		{"start without target", CreateBannerAnnouncementRequest{CountdownMode: "start"}},
+		{"end without target", CreateBannerAnnouncementRequest{CountdownMode: "end"}},
+		{"zero target", CreateBannerAnnouncementRequest{CountdownMode: "end", CountdownAt: &zero}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.req.Title, tc.req.Status = "不应保存", "active"
+			if _, err := svc.CreateBannerAnnouncement(admin, tc.req); err == nil {
+				t.Fatal("invalid create accepted")
+			}
+			if _, err := svc.UpdateBannerAnnouncement(admin, existing.ID, tc.req); err == nil {
+				t.Fatal("invalid update accepted")
+			}
+		})
+	}
+	stored, err := svc.repo.BannerAnnouncement(existing.ID)
+	if err != nil || stored.Title != "原公告" {
+		t.Fatalf("invalid update changed original: %+v %v", stored, err)
+	}
+	for preset := range bannerStylePresets {
+		created, err := svc.CreateBannerAnnouncement(admin, CreateBannerAnnouncementRequest{Title: preset, Status: "active", StylePreset: preset})
+		if err != nil {
+			t.Fatalf("valid preset %s rejected: %v", preset, err)
+		}
+		saved, err := svc.repo.BannerAnnouncement(created.ID)
+		if err != nil || saved.StylePreset != preset {
+			t.Fatalf("created preset %s was not persisted: %+v %v", preset, saved, err)
+		}
+		if _, err := svc.UpdateBannerAnnouncement(admin, existing.ID, UpdateBannerAnnouncementRequest{Title: preset, Status: "active", StylePreset: " " + strings.ToUpper(preset) + " "}); err != nil {
+			t.Fatalf("valid preset update %s rejected: %v", preset, err)
+		}
+		saved, err = svc.repo.BannerAnnouncement(existing.ID)
+		if err != nil || saved.StylePreset != preset {
+			t.Fatalf("updated preset %s was not persisted: %+v %v", preset, saved, err)
+		}
+	}
+}
+
+func TestBannerAnnouncementDisplayAndCountdownBoundaries(t *testing.T) {
+	svc, db := newAnnouncementImageTestService(t)
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	past, soon, future := now.Add(-time.Minute), now.Add(time.Minute), now.Add(time.Hour)
+	legacyZone := time.FixedZone("UTC+8", 8*60*60)
+	offsetNow, offsetFuture := now.In(legacyZone), future.In(legacyZone)
+	cases := []struct {
+		name    string
+		row     model.BannerAnnouncement
+		visible bool
+		next    *time.Time
+	}{
+		{"display start inclusive", model.BannerAnnouncement{StartsAt: &now, EndsAt: &future}, true, &future},
+		{"offset start inclusive", model.BannerAnnouncement{StartsAt: &offsetNow, EndsAt: &offsetFuture}, true, &future},
+		{"display end exclusive", model.BannerAnnouncement{StartsAt: &past, EndsAt: &now, CountdownAt: &future, CountdownMode: "start"}, false, nil},
+		{"offset end exclusive", model.BannerAnnouncement{EndsAt: &offsetNow}, false, nil},
+		{"countdown end exclusive", model.BannerAnnouncement{CountdownMode: "end", CountdownAt: &now, EndsAt: &future}, false, nil},
+		{"offset countdown end exclusive", model.BannerAnnouncement{CountdownMode: "end", CountdownAt: &offsetNow}, false, nil},
+		{"countdown start remains", model.BannerAnnouncement{CountdownMode: "start", CountdownAt: &now}, true, nil},
+		{"past countdown start remains", model.BannerAnnouncement{CountdownMode: "start", CountdownAt: &past}, true, nil},
+		{"future display empty feed", model.BannerAnnouncement{StartsAt: &soon, EndsAt: &future}, false, &soon},
+		{"offset future empty feed", model.BannerAnnouncement{StartsAt: &offsetFuture}, false, &future},
+		{"countdown before display", model.BannerAnnouncement{StartsAt: &future, CountdownMode: "start", CountdownAt: &soon}, false, &soon},
+		{"display end before countdown", model.BannerAnnouncement{EndsAt: &soon, CountdownMode: "end", CountdownAt: &future}, true, &soon},
+		{"countdown before display end", model.BannerAnnouncement{EndsAt: &future, CountdownMode: "end", CountdownAt: &soon}, true, &soon},
+		{"disabled ignores boundaries", model.BannerAnnouncement{Status: "disabled", StartsAt: &soon, EndsAt: &future}, false, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := db.Where("1 = 1").Delete(&model.BannerAnnouncement{}).Error; err != nil {
+				t.Fatal(err)
+			}
+			tc.row.ID, tc.row.Title = "boundary", tc.name
+			if tc.row.Status == "" {
+				tc.row.Status = "active"
+			}
+			if err := db.Create(&tc.row).Error; err != nil {
+				t.Fatal(err)
+			}
+			banners, next, err := svc.repo.ActiveBannerAnnouncements(now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (len(banners) == 1) != tc.visible || banners == nil {
+				t.Fatalf("visibility=%+v want %v", banners, tc.visible)
+			}
+			if (next == nil) != (tc.next == nil) || (next != nil && !next.Equal(*tc.next)) {
+				t.Fatalf("next=%v want %v", next, tc.next)
+			}
+			if next != nil && next.Location() != time.UTC {
+				t.Fatalf("next change must be UTC: %v", next)
+			}
+			stored, err := svc.repo.BannerAnnouncement(tc.row.ID)
+			if err != nil || stored.Status != tc.row.Status {
+				t.Fatalf("read changed persisted status: %+v %v", stored, err)
+			}
+		})
+	}
+}
+
+func TestBannerAnnouncementRejectsUnsafeLinks(t *testing.T) {
+	svc, _ := newAnnouncementImageTestService(t)
+	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
+	for _, link := range []string{"//example.com", "//", "//?next=1", "///example.com", "/%2fexample.com", "/\\example.com", "/%5cexample.com", "/hello\nworld", "/hello%0aworld", "https://user:secret@example.com", "javascript:alert(1)", "https://", "example.com", "/bad%zz"} {
+		if _, err := svc.CreateBannerAnnouncement(admin, CreateBannerAnnouncementRequest{Title: "链接校验", Status: "active", Link: link}); err == nil {
+			t.Fatalf("unsafe link accepted: %q", link)
+		}
+	}
+	for _, link := range []string{"", "/", "/projects?kind=video#recent", "https://example.com/path?q=hello%20world", "http://example.com:8080/a", "HTTPS://example.com"} {
+		if _, err := svc.CreateBannerAnnouncement(admin, CreateBannerAnnouncementRequest{Title: "合法链接", Status: "active", Link: link}); err != nil {
+			t.Fatalf("safe link %q rejected: %v", link, err)
+		}
 	}
 }
 

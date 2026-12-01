@@ -1,12 +1,14 @@
 /**
  * 首页常驻通知条的「通知类型」与「标题图标素材」模型。
  *
- * 通知类型决定通知条底色（后台与前台共用同一套 token）。
+ * 通知类型只描述内容语义；视觉由样式模板与完整配色共同决定。
  * 图标素材是 emoji 字符：它就是普通文本，随 TitleRuns 的文本分段一起存储与渲染，
  * 因此可以插到标题任意位置、跟随分段样式、参与关键字检索，后端不需要单独字段或白名单。
  *
  * 本模块只放纯数据与纯函数，不 import 任何组件。
  */
+
+import { bannerTitleContrastRatio } from "./banner-title";
 
 export type BannerNoticeType = "notice" | "activity" | "update" | "warning";
 
@@ -17,18 +19,16 @@ export const BANNER_NOTICE_TYPES: {
     key: BannerNoticeType;
     label: string;
     hint: string;
-    /** 该类型的语义底色 token；由 globals.css 按明暗主题分别取值。 */
-    surfaceVar: string;
 }[] = [
-    { key: "notice", label: "公告", hint: "平台公告、规则与流程变更", surfaceVar: "--notice-banner-surface-notice" },
-    { key: "activity", label: "活动", hint: "运营活动、限时促销与福利", surfaceVar: "--notice-banner-surface-activity" },
-    { key: "update", label: "更新", hint: "版本发布、功能上新与改版", surfaceVar: "--notice-banner-surface-update" },
-    { key: "warning", label: "警告", hint: "维护窗口、风险与服务异常", surfaceVar: "--notice-banner-surface-warning" },
+    { key: "notice", label: "公告", hint: "平台公告、规则与流程变更" },
+    { key: "activity", label: "活动", hint: "运营活动、限时促销与福利" },
+    { key: "update", label: "更新", hint: "版本发布、功能上新与改版" },
+    { key: "warning", label: "警告", hint: "维护窗口、风险与服务异常" },
 ];
 
 const BANNER_NOTICE_TYPE_KEYS = new Set<string>(BANNER_NOTICE_TYPES.map((item) => item.key));
 
-/** 未知 / 空类型一律回落到默认类型，通知条不会因为脏数据失去底色。 */
+/** 未知 / 空内容分类回落到公告，不影响视觉模板。 */
 export function normalizeBannerNoticeType(value?: string | null): BannerNoticeType {
     const raw = (value || "").trim().toLowerCase();
     return BANNER_NOTICE_TYPE_KEYS.has(raw) ? (raw as BannerNoticeType) : BANNER_NOTICE_DEFAULT_TYPE;
@@ -47,13 +47,65 @@ export function bannerNoticeTypeHint(value?: string | null) {
     return bannerNoticeTypeMeta(value).hint;
 }
 
-/** 该类型底色的 CSS 引用（含 var()）；scope 内可被预览容器覆盖成明暗指定档。 */
-export function bannerNoticeSurfaceCSS(value?: string | null) {
-    return `var(${bannerNoticeTypeMeta(value).surfaceVar})`;
-}
-
 /** 合法类型键，供后端白名单与前端一致性测试使用。 */
 export const BANNER_NOTICE_TYPE_VALUES = BANNER_NOTICE_TYPES.map((item) => item.key);
+
+export type BannerStylePreset = "aurora" | "ocean" | "sunset" | "festival" | "graphite" | "fireworks" | "premiere" | "winter" | "blossom" | "obsidian";
+export type BannerPalette = { background: string; gradient: string; foreground: string; accent: string };
+export type BannerCountdownMode = "none" | "start" | "end";
+
+export const BANNER_STYLE_DEFAULT_PRESET: BannerStylePreset = "graphite";
+export const BANNER_STYLE_PRESETS: readonly { key: BannerStylePreset; label: string; palette: BannerPalette }[] = [
+    { key: "aurora", label: "蓝青极光", palette: { background: "#092F35", gradient: "#123E4A", foreground: "#F1FDFF", accent: "#6EE7DB" } },
+    { key: "ocean", label: "深海鎏金", palette: { background: "#0B1931", gradient: "#173651", foreground: "#F6F9FF", accent: "#E6C783" } },
+    { key: "sunset", label: "暖金日落", palette: { background: "#40261D", gradient: "#613C26", foreground: "#FFF8EE", accent: "#FFD59A" } },
+    { key: "festival", label: "节庆朱红", palette: { background: "#451B21", gradient: "#712A33", foreground: "#FFF6EF", accent: "#FFCF88" } },
+    { key: "graphite", label: "极简石墨", palette: { background: "#1D222A", gradient: "#30363F", foreground: "#F7F9FC", accent: "#D7DEE8" } },
+    { key: "fireworks", label: "夜紫烟花", palette: { background: "#241736", gradient: "#3B2355", foreground: "#FCF6FF", accent: "#F3D39A" } },
+    { key: "premiere", label: "电影首映", palette: { background: "#30141D", gradient: "#4A2330", foreground: "#FFF5EC", accent: "#EBC49C" } },
+    { key: "winter", label: "银蓝冬日", palette: { background: "#E7F1F8", gradient: "#D5E6F0", foreground: "#183D53", accent: "#2E6787" } },
+    { key: "blossom", label: "奶油花笺", palette: { background: "#FBF5E8", gradient: "#F0E9D7", foreground: "#354735", accent: "#64734B" } },
+    { key: "obsidian", label: "黑金礼遇", palette: { background: "#151511", gradient: "#2A261C", foreground: "#FFF7E6", accent: "#D7B872" } },
+];
+
+export function bannerStylePresetMeta(preset: BannerStylePreset) {
+    return BANNER_STYLE_PRESETS.find((item) => item.key === preset)!;
+}
+
+export function resolveBannerPalette(banner: { stylePreset: BannerStylePreset; palette: BannerPalette | null }): BannerPalette {
+    return banner.palette ?? bannerStylePresetMeta(banner.stylePreset).palette;
+}
+
+export function isBannerPalette(value: Partial<BannerPalette> | null | undefined): value is BannerPalette {
+    return Boolean(value && [value.background, value.gradient, value.foreground, value.accent].every((color) => typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)));
+}
+
+/** 正文必须在渐变的两个端点均可读；accent 用作按钮底色与装饰。 */
+export function bannerPaletteContrast(palette: Partial<BannerPalette> | null | undefined): { foreground: number | null; valid: boolean } {
+    if (!isBannerPalette(palette)) return { foreground: null, valid: false };
+    const foreground = Math.min(bannerTitleContrastRatio(palette.foreground, palette.background)!, bannerTitleContrastRatio(palette.foreground, palette.gradient)!);
+    return { foreground, valid: foreground >= 4.5 };
+}
+
+export function bannerAccentForeground(accent: string): "#000000" | "#FFFFFF" {
+    return (bannerTitleContrastRatio("#000000", accent) ?? 0) >= (bannerTitleContrastRatio("#FFFFFF", accent) ?? 0) ? "#000000" : "#FFFFFF";
+}
+
+export function bannerCountdownParts(banner: { countdownMode: BannerCountdownMode; countdownAt: string | null }, now = Date.now()) {
+    if (banner.countdownMode === "none" || !banner.countdownAt) return null;
+    const target = Date.parse(banner.countdownAt);
+    if (!Number.isFinite(target) || !Number.isFinite(now)) return null;
+    const totalSeconds = Math.max(0, Math.ceil((target - now) / 1000));
+    return {
+        mode: banner.countdownMode,
+        expired: target <= now,
+        totalSeconds,
+        days: Math.floor(totalSeconds / 86400),
+        hours: Math.floor((totalSeconds % 86400) / 3600),
+        minutes: Math.floor((totalSeconds % 3600) / 60),
+        seconds: totalSeconds % 60,
+    };
+}
 
 /**
  * 标题可插入的 emoji 图标素材，按用途分组。
@@ -153,29 +205,11 @@ export const BANNER_NOTICE_EMOJI_GROUPS: { key: string; label: string; emoji: { 
 ];
 
 /** 扁平化的 emoji 清单，顺序与分组一致。 */
-export const BANNER_NOTICE_EMOJIS = BANNER_NOTICE_EMOJI_GROUPS.flatMap((group) =>
-    group.emoji.map((item) => ({ ...item, group: group.key, groupLabel: group.label })),
-);
+export const BANNER_NOTICE_EMOJIS = BANNER_NOTICE_EMOJI_GROUPS.flatMap((group) => group.emoji.map((item) => ({ ...item, group: group.key, groupLabel: group.label })));
 
 /** 按关键字过滤（匹配中文名、分组名或字符本身），空关键字返回全量。 */
 export function searchBannerNoticeEmojis(keyword: string) {
     const query = keyword.trim().toLowerCase();
     if (!query) return BANNER_NOTICE_EMOJIS;
     return BANNER_NOTICE_EMOJIS.filter((item) => item.char.includes(query) || item.label.includes(query) || item.groupLabel.includes(query));
-}
-
-/**
- * 读取指定类型在当前主题下的通知条实底色，避免把设计 token 的色值复制到 TS 里。
- * scope 传后台预览容器可在该容器强制指定的明 / 暗档里取值。
- */
-export function readBannerNoticeSurface(noticeType?: string | null, scope?: HTMLElement | null) {
-    if (typeof window === "undefined") return "";
-    const host = scope || window.document.body || window.document.documentElement;
-    if (!host) return "";
-    const probe = window.document.createElement("span");
-    probe.style.cssText = `position:absolute;left:-9999px;top:-9999px;background-color:${bannerNoticeSurfaceCSS(noticeType)}`;
-    host.appendChild(probe);
-    const resolved = window.getComputedStyle(probe).backgroundColor;
-    probe.remove();
-    return resolved;
 }

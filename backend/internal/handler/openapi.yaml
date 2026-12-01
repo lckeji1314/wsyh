@@ -47,6 +47,155 @@ tags:
   - name: pose-library
     description: 站点姿势库：浏览、选用，管理员导入与图片同步
 paths:
+  /banner-announcements:
+    get:
+      tags: [meta]
+      summary: 当前有效的常驻通知
+      description: 返回banners、serverTime及最近未来边界nextChangeAt。有效期startsAt含边界、endsAt不含；结束型倒计时到期排除，开始型到期继续展示。未生效公告内容不公开。
+      responses: { '200': { description: 'data={banners,serverTime,nextChangeAt}' } }
+  /admin/banner-announcements:
+    get:
+      tags: [admin]
+      summary: 分页查询常驻通知
+      responses: { '200': { description: 'data={banners,total,page,pageSize}' } }
+    post:
+      tags: [admin]
+      summary: 新建常驻通知
+      description: 包含title/titleRuns、noticeType、stylePreset(aurora/ocean/sunset/festival/graphite/fireworks/premiere/winter/blossom/obsidian)、可空palette(background/gradient/foreground/accent六位HEX)、labelText(16字)、ctaLabel(20字)、link、status、sortOrder、startsAt/endsAt、countdownMode(none/start/end)与独立countdownAt。文字对两背景端点需4.5:1，CTA需要安全链接。
+      responses: { '200': { description: 'data={banner}' }, '400': { $ref: '#/components/responses/Error' }, '403': { $ref: '#/components/responses/Error' } }
+  /admin/banner-announcements/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [admin]
+      summary: 保存常驻通知完整配置
+      description: 与创建字段一致，启停也提交完整展示配置及sortOrder；countdownMode为none时清空目标。更新后已关闭通知可再次展示。
+      responses: { '200': { description: 'data={banner}' }, '400': { $ref: '#/components/responses/Error' }, '403': { $ref: '#/components/responses/Error' } }
+    delete:
+      tags: [admin]
+      summary: 删除常驻通知
+      responses: { '200': { description: 'data={ok:true}' }, '403': { $ref: '#/components/responses/Error' } }
+  /payments/orders/{id}/invoice:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [auth]
+      summary: 读取本人订单发票申请
+      description: 返回data={order,invoice}，未申请时invoice=null。order提供服务端实收金额；企业抬头不改变归属。
+      responses:
+        '200': { description: 本人订单及申请 }
+        '404': { $ref: '#/components/responses/Error' }
+    put:
+      tags: [auth]
+      summary: 提交或修改本人订单发票申请
+      description: 仅credited积分/存储订单。首次revision=0，后续提交当前revision；pending/rejected可改。个人仅ordinary，title/email必填；company另需taxNumber，地址电话银行选填。金额和归属由订单读取，禁止客户端覆盖。一单唯一，冲突409。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, buyerType, invoiceType, title, email]
+              properties:
+                revision: { type: integer, format: int64, minimum: 0 }
+                buyerType: { type: string, enum: [personal, company] }
+                invoiceType: { type: string, enum: [ordinary, special] }
+                title: { type: string, maxLength: 200 }
+                taxNumber: { type: string, maxLength: 40 }
+                email: { type: string, format: email, maxLength: 254 }
+                address: { type: string, maxLength: 300 }
+                phone: { type: string, maxLength: 60 }
+                bankName: { type: string, maxLength: 200 }
+                bankAccount: { type: string, maxLength: 80 }
+                note: { type: string, maxLength: 1000 }
+      responses:
+        '200': { description: 'data={invoice}' }
+        '409': { $ref: '#/components/responses/Error' }
+  /payments/orders/{id}/invoice/file:
+    get:
+      tags: [auth]
+      summary: 下载本人已开具发票PDF
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: '私有PDF，Cache-Control为private,no-store', content: { application/pdf: { schema: { type: string, format: binary } } } }
+        '404': { $ref: '#/components/responses/Error' }
+  /admin/payments/invoices:
+    get:
+      tags: [admin]
+      summary: 分页查看发票申请
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, maximum: 100 } }
+        - { name: status, in: query, schema: { type: string, enum: [pending, processing, rejected, issued] } }
+      responses:
+        '200': { description: 'data={invoices,total,page,pageSize}' }
+        '403': { $ref: '#/components/responses/Error' }
+  /admin/payments/invoices/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [admin]
+      summary: 查看发票申请详情
+      responses: { '200': { description: 'data={invoice}' } }
+    patch:
+      tags: [admin]
+      summary: 开始处理或退回申请
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, status]
+              properties:
+                revision: { type: integer, format: int64 }
+                status: { type: string, enum: [processing, rejected] }
+                rejectionReason: { type: string, maxLength: 1000 }
+      responses:
+        '200': { description: 'data={invoice}' }
+        '409': { $ref: '#/components/responses/Error' }
+  /admin/payments/invoices/{id}/issue:
+    post:
+      tags: [admin]
+      summary: 登记已开具的数电发票并上传PDF
+      description: 仅processing申请，票号/日期/人民币金额由管理员核定；文件必须PDF且不超过10MiB，存入专用私有目录。已开具不可覆写。
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [revision, invoiceNumber, invoiceDate, invoiceAmountFen, file]
+              properties:
+                revision: { type: integer, format: int64 }
+                invoiceNumber: { type: string }
+                invoiceDate: { type: string, format: date }
+                invoiceAmountFen: { type: integer, format: int64, minimum: 1 }
+                file: { type: string, format: binary }
+      responses: { '200': { description: 'data={invoice}' }, '409': { $ref: '#/components/responses/Error' } }
+  /admin/payments/invoices/{id}/send:
+    post:
+      tags: [admin]
+      summary: 手动发送或重发已开具发票
+      description: 以revision抢占发送，附件投递结果写入deliveryStatus。发送失败不会退回开票状态；unknown须人工核对后再重发，禁止自动循环重发。
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [revision], properties: { revision: { type: integer, format: int64 } } }
+      responses: { '200': { description: 'data={invoice}，包含实际投递状态' }, '409': { $ref: '#/components/responses/Error' } }
+  /admin/payments/invoices/{id}/file:
+    get:
+      tags: [admin]
+      summary: 管理员下载发票PDF
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses: { '200': { description: 私有PDF文件, content: { application/pdf: { schema: { type: string, format: binary } } } }, '403': { $ref: '#/components/responses/Error' } }
   /wallet:
     get:
       tags: [auth]
@@ -397,7 +546,63 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "502": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /payments/products:
+    get:
+      summary: 当前可展示的积分与存储套餐
+      description: data.products包含商品总到账额度、赠送组成、referenceAmountFen、promotionDisplay、badgeText、badgeColor、featured、revision和可售状态。赠送额度包含于creditsMicrocredits或storageBytes，不另行发放；只读营销字段不改变支付金额。关闭积分功能时只返回存储商品。
+      responses:
+        "200": { $ref: "#/components/responses/Envelope" }
+        "401": { $ref: "#/components/responses/Error" }
+  /admin/payments/products:
+    get:
+      tags: [admin]
+      summary: 管理员读取全部充值与存储商品
+      responses:
+        "200": { $ref: "#/components/responses/Envelope" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [admin]
+      summary: 创建一次性充值或存储套餐
+      description: 商品版本初始化为1。referenceAmountFen为同币种参考价；promotionDisplay为none/amount/discount；badgeText最多12字且非空时badgeColor必须为六位HEX；bonusCreditsMicrocredits或bonusStorageBytes是实际总额的子集，需小于对应总额，另一类型必须为0。沿用现有销售策略与存储有效期。
+      responses:
+        "200": { $ref: "#/components/responses/Envelope" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /admin/payments/products/{id}:
+    put:
+      tags: [admin]
+      summary: 更新一次性套餐及展示配置
+      description: 提交完整商品配置及当前revision。服务端锁内校验并递增版本；版本过期返回409及payment_product_changed。更新不改写已创建订单的金额、赠送组成和总权益。
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      responses:
+        "200": { $ref: "#/components/responses/Envelope" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /payments/orders:
+    post:
+      summary: 创建积分或存储支付订单
+      description: 金额与总到账权益由服务端决定。必须提交已确认的productRevision，商品变更返回409及payment_product_changed并要求重新确认。已有幂等订单沿用原快照，赠送量包含于总到账量，支付成功按订单快照履约。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [productId, productRevision, providerId, idempotencyKey]
+              properties:
+                productId: { type: string }
+                productRevision: { type: integer, format: int64, minimum: 1 }
+                providerId: { type: string }
+                method: { type: string }
+                idempotencyKey: { type: string, maxLength: 120 }
+      responses:
+        "200": { description: data.order包含实收金额、可恢复收银入口、productRevision以及referenceAmountFen、promotionDisplay、bonusCreditsMicrocredits、bonusStorageBytes快照；creditsMicrocredits与storageBytes为总到账权益 }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
     get:
       summary: 当前用户的充值与扩容订单
       description: 按创建时间倒序分页；仅返回当前登录用户的订单，不接受指定用户。订单含当前状态及仍有效的支付入口，可通过既有单笔接口继续支付、查询或关闭。
@@ -6753,7 +6958,7 @@ components:
       properties:
         logicalModelId:
           type: string
-          description: 前台逻辑模型 ID；直接查询系统渠道模型时为空字符串
+          description: 真实逻辑路由模型ID；系统渠道直接报价时为空
         billingMode:
           type: string
           enum: [fixed_request, per_second, token, image_usage]

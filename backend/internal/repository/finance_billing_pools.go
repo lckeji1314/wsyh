@@ -226,15 +226,27 @@ func allocateFromPools(account model.CreditAccount, pools []creditPool, amount i
 	return alloc, rem
 }
 
+func validateOrderFunding(order model.BillingOrder, total int64) error {
+	if total < 0 || order.ImageReservedMicrocredits < 0 || order.VideoReservedMicrocredits < 0 {
+		return gorm.ErrInvalidData
+	}
+	if order.ImageReservedMicrocredits > total || order.VideoReservedMicrocredits > total-order.ImageReservedMicrocredits {
+		return errors.New("reserved credit balance is inconsistent")
+	}
+	return nil
+}
+
 func reserveAccountForOrder(tx *gorm.DB, order *model.BillingOrder) (model.CreditAccount, poolAllocation, error) {
+	if order.AmountMicrocredits < 0 {
+		return model.CreditAccount{}, poolAllocation{}, gorm.ErrInvalidData
+	}
 	var account model.CreditAccount
 	if err := billingAccountQuery(tx, *order).Clauses(clause.Locking{Strength: "UPDATE"}).First(&account).Error; err != nil {
 		return account, poolAllocation{}, err
 	}
 	alloc, rem := allocateFromPools(account, billingPoolOrder(*order), order.AmountMicrocredits)
 	if rem > 0 {
-		totalAllPools := max(account.AvailableMicrocredits, int64(0)) + max(account.ImageAvailableMicrocredits, int64(0)) + max(account.VideoAvailableMicrocredits, int64(0))
-		if order.TeamID == "" && totalAllPools >= order.AmountMicrocredits && (account.ImageAvailableMicrocredits > 0 || account.VideoAvailableMicrocredits > 0) {
+		if order.TeamID == "" && (account.ImageAvailableMicrocredits > 0 || account.VideoAvailableMicrocredits > 0) {
 			return account, poolAllocation{}, &InsufficientPoolCreditsError{
 				Capability:       strings.ToLower(strings.TrimSpace(order.Capability)),
 				GeneralAvailable: account.AvailableMicrocredits,
@@ -258,6 +270,12 @@ func reserveAccountForOrder(tx *gorm.DB, order *model.BillingOrder) (model.Credi
 }
 
 func adjustOrderReservation(tx *gorm.DB, order model.BillingOrder, oldReserved, newReserved int64) (model.CreditAccount, poolAllocation, poolAllocation, error) {
+	if err := validateOrderFunding(order, oldReserved); err != nil {
+		return model.CreditAccount{}, poolAllocation{}, poolAllocation{}, err
+	}
+	if newReserved < 0 {
+		return model.CreditAccount{}, poolAllocation{}, poolAllocation{}, gorm.ErrInvalidData
+	}
 	delta := newReserved - oldReserved
 	var account model.CreditAccount
 	if err := billingAccountQuery(tx, order).Clauses(clause.Locking{Strength: "UPDATE"}).First(&account).Error; err != nil {
@@ -337,6 +355,12 @@ type poolSettlementResult struct {
 
 func settleOrderPools(tx *gorm.DB, order model.BillingOrder, reservedTotal int64, actualTotal int64, allowOverdraft bool, inconsistentErrMsg string, insufficientSupplementMsg string) (poolSettlementResult, error) {
 	var result poolSettlementResult
+	if err := validateOrderFunding(order, reservedTotal); err != nil {
+		return result, fmt.Errorf("%w: %s", errPoolReservedInconsistent, inconsistentErrMsg)
+	}
+	if actualTotal < 0 {
+		return result, gorm.ErrInvalidData
+	}
 	var account model.CreditAccount
 	if err := billingAccountQuery(tx, order).Clauses(clause.Locking{Strength: "UPDATE"}).First(&account).Error; err != nil {
 		return result, err
@@ -402,21 +426,10 @@ func settleOrderPools(tx *gorm.DB, order model.BillingOrder, reservedTotal int64
 	return result, nil
 }
 
-func refundReservedOrderPools(tx *gorm.DB, order model.BillingOrder) (model.CreditAccount, poolAllocation, error) {
-	var account model.CreditAccount
-	if err := billingAccountQuery(tx, order).Clauses(clause.Locking{Strength: "UPDATE"}).First(&account).Error; err != nil {
-		return account, poolAllocation{}, err
-	}
-	orderRes := orderReservedAllocation(order, 0)
-	resDelta := poolAllocation{General: -orderRes.General, Image: -orderRes.Image, Video: -orderRes.Video}
-	updatedAccount, err := applyAccountPoolDeltas(tx, order, orderRes, resDelta, false, true)
-	if errors.Is(err, ErrBillingStateConflict) {
-		return updatedAccount, poolAllocation{}, errors.New("reserved credit balance is inconsistent")
-	}
-	return updatedAccount, orderRes, err
-}
-
 func chargeRestoredOrderPools(tx *gorm.DB, order model.BillingOrder, actualTotal int64) (model.CreditAccount, poolAllocation, error) {
+	if actualTotal < 0 {
+		return model.CreditAccount{}, poolAllocation{}, gorm.ErrInvalidData
+	}
 	var account model.CreditAccount
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&account, "user_id = ?", order.UserID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -435,4 +448,25 @@ func chargeRestoredOrderPools(tx *gorm.DB, order model.BillingOrder, actualTotal
 		return updatedAccount, poolAllocation{}, errors.New("credit account does not exist")
 	}
 	return updatedAccount, taken, err
+}
+
+func refundReservedOrderPools(tx *gorm.DB, order model.BillingOrder) (model.CreditAccount, poolAllocation, error) {
+	reserved := order.ReservedAmountMicrocredits
+	if reserved == 0 {
+		reserved = order.AmountMicrocredits
+	}
+	if err := validateOrderFunding(order, reserved); err != nil {
+		return model.CreditAccount{}, poolAllocation{}, err
+	}
+	var account model.CreditAccount
+	if err := billingAccountQuery(tx, order).Clauses(clause.Locking{Strength: "UPDATE"}).First(&account).Error; err != nil {
+		return account, poolAllocation{}, err
+	}
+	orderRes := orderReservedAllocation(order, 0)
+	resDelta := poolAllocation{General: -orderRes.General, Image: -orderRes.Image, Video: -orderRes.Video}
+	updatedAccount, err := applyAccountPoolDeltas(tx, order, orderRes, resDelta, false, true)
+	if errors.Is(err, ErrBillingStateConflict) {
+		return updatedAccount, poolAllocation{}, errors.New("reserved credit balance is inconsistent")
+	}
+	return updatedAccount, orderRes, err
 }

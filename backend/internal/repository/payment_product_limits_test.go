@@ -11,7 +11,7 @@ import (
 func paymentLimitTestOrder(id, productID string) *model.PaymentOrder {
 	return &model.PaymentOrder{
 		ID: id, UserID: "user-1", IdempotencyKey: "idem-" + id, MerchantOrderNo: "merchant-" + id,
-		ProductID: productID, ProductName: "周卡", ProviderID: "wechat-native", PluginID: "plugin-1",
+		ProductID: productID, ProductRevision: 1, ProductName: "周卡", ProviderID: "wechat-native", PluginID: "plugin-1",
 		ProviderConfigID: "config-1", ProviderConfigVersion: 1, AmountFen: 100, Currency: "CNY", ChargeAmountFen: 100, ChargeCurrency: "CNY",
 		CreditsMicrocredits: 100_000_000, Status: model.PaymentOrderCreated, ExpiresAt: time.Now().Add(time.Hour),
 	}
@@ -79,7 +79,76 @@ func TestUpdateTopupProductKeepsConcurrentStockReservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.Name != "限量（改名）" || updated.StockRemaining != 4 {
+	if updated.Name != "限量（改名）" || updated.StockRemaining != 4 || updated.Revision != 2 {
 		t.Fatalf("updated product = name %q remaining %d, want renamed with remaining 4", updated.Name, updated.StockRemaining)
+	}
+	if err := repo.UpdateTopupProduct(product.ID, func(*model.TopupProduct) (*model.TopupProduct, error) { return stale, nil }); !errors.Is(err, ErrPaymentProductChanged) {
+		t.Fatalf("stale administrator write accepted: %v", err)
+	}
+	if _, _, err := repo.CreatePaymentOrderWithProductReservation(paymentLimitTestOrder("stale-order", product.ID)); !errors.Is(err, ErrPaymentProductChanged) {
+		t.Fatalf("stale purchase accepted: %v", err)
+	}
+	retry := paymentLimitTestOrder("retry", product.ID)
+	retry.IdempotencyKey = "idem-order-1"
+	retry.ProductRevision = 2
+	if got, created, err := repo.CreatePaymentOrderWithProductReservation(retry); err != nil || created || got.ID != "order-1" || got.ProductRevision != 1 {
+		t.Fatalf("idempotent retry changed old purchase: %+v %v %v", got, created, err)
+	}
+	updated, err = repo.TopupProduct(product.ID)
+	if err != nil || updated.StockRemaining != 4 || updated.Revision != 2 {
+		t.Fatalf("failed writes changed stock/revision: %+v %v", updated, err)
+	}
+}
+
+func TestTimedProductKeepsExistingOrderAfterSaleEnds(t *testing.T) {
+	db := openPaymentTestDB(t)
+	repo := New(db)
+	start, end := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+	product := model.TopupProduct{ID: "timed", Name: "Offer", Kind: model.TopupProductKindCredits, AmountFen: 100, CreditsMicrocredits: 100_000_000, BonusCreditsMicrocredits: 20_000_000, ReferenceAmountFen: 200, PromotionDisplay: model.TopupPromotionAmount, Enabled: true, SaleStrategy: model.TopupSaleStrategyTimed, SaleStartAt: &start, SaleEndAt: &end}
+	if err := repo.CreateTopupProduct(&product); err != nil {
+		t.Fatal(err)
+	}
+	order := paymentLimitTestOrder("reserved-offer", product.ID)
+	order.ReferenceAmountFen, order.PromotionDisplay, order.BonusCreditsMicrocredits = product.ReferenceAmountFen, product.PromotionDisplay, product.BonusCreditsMicrocredits
+	if _, created, err := repo.CreatePaymentOrderWithProductReservation(order); err != nil || !created {
+		t.Fatalf("offer order: %v %v", created, err)
+	}
+	if err := repo.UpdateTopupProduct(product.ID, func(existing *model.TopupProduct) (*model.TopupProduct, error) {
+		next := *existing
+		past := time.Now().Add(-time.Second)
+		next.SaleEndAt = &past
+		next.AmountFen, next.CreditsMicrocredits, next.BonusCreditsMicrocredits = 300, 500_000_000, 0
+		return &next, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, revision := range []int64{0, 1, 2} {
+		attempt := paymentLimitTestOrder("after-end", product.ID)
+		attempt.ProductRevision = revision
+		_, _, err := repo.CreatePaymentOrderWithProductReservation(attempt)
+		want := ErrPaymentProductChanged
+		if revision == 2 {
+			want = ErrTopupUnavailable
+		}
+		if !errors.Is(err, want) {
+			t.Fatalf("revision=%d err=%v want=%v", revision, err, want)
+		}
+	}
+	retry := paymentLimitTestOrder("retry", product.ID)
+	retry.IdempotencyKey, retry.ProductRevision = order.IdempotencyKey, 2
+	stored, created, err := repo.CreatePaymentOrderWithProductReservation(retry)
+	if err != nil || created || stored.AmountFen != 100 || stored.ReferenceAmountFen != 200 || stored.BonusCreditsMicrocredits != 20_000_000 || stored.CreditsMicrocredits != 100_000_000 {
+		t.Fatalf("old snapshot: %+v %v %v", stored, created, err)
+	}
+	evidence := PaymentEvidence{ProviderTradeNo: "late-offer-paid", AmountFen: 100, Currency: "CNY"}
+	if _, granted, err := repo.CompletePaymentOrder(order.ProviderID, order.MerchantOrderNo, evidence); err != nil || !granted {
+		t.Fatalf("late payment: %v %v", granted, err)
+	}
+	if _, granted, err := repo.CompletePaymentOrder(order.ProviderID, order.MerchantOrderNo, evidence); err != nil || granted {
+		t.Fatalf("duplicate payment: %v %v", granted, err)
+	}
+	var account model.CreditAccount
+	if err := db.First(&account, "user_id = ?", order.UserID).Error; err != nil || account.AvailableMicrocredits != 100_000_000 {
+		t.Fatalf("bonus counted twice or current offer applied: %+v %v", account, err)
 	}
 }

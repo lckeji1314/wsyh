@@ -8,6 +8,9 @@ import { AppModal } from "@/components/ui/product/app-modal";
 import { translate } from "@/i18n";
 import { createClientUUID } from "@/lib/client-id";
 import { paymentOrderGrantLabel } from "@/lib/payment-order-grant";
+import { assertCurrentUserSession, captureUserSession } from "@/lib/user-scope";
+import { ApiError } from "@/services/api/request";
+import { useUserStore } from "@/stores/use-user-store";
 import { closePaymentOrder, createPaymentOrder, formatPaymentAmount, getPaymentOrder, queryPaymentOrder, refreshPaymentCheckout, type PaymentOrder } from "@/services/api/payments";
 
 function grantedText(order: PaymentOrder) {
@@ -22,7 +25,7 @@ function notGrantedText(order: PaymentOrder) {
  * 在线支付下单、扫码、轮询、关单与重建收银台的共用流程。
  * onGranted 对每个订单只触发一次，调用方在其中刷新余额或容量。
  */
-export function usePaymentOrderFlow({ onGranted }: { onGranted: (order: PaymentOrder) => Promise<void> | void }) {
+export function usePaymentOrderFlow({ onGranted, onProductChanged }: { onGranted: (order: PaymentOrder) => Promise<void> | void; onProductChanged?: () => Promise<void> | void }) {
     const { t } = useTranslation();
     const { message } = App.useApp();
     const [order, setOrder] = useState<PaymentOrder | null>(null);
@@ -34,11 +37,50 @@ export function usePaymentOrderFlow({ onGranted }: { onGranted: (order: PaymentO
     const grantedOrderId = useRef("");
     const onGrantedRef = useRef(onGranted);
     onGrantedRef.current = onGranted;
+    const onProductChangedRef = useRef(onProductChanged);
+    onProductChangedRef.current = onProductChanged;
+    const mounted = useRef(true);
+    const creatingLock = useRef<symbol | null>(null);
+    const userId = useUserStore((state) => state.user?.id || "");
+    useEffect(() => {
+        mounted.current = true;
+        return () => {
+            mounted.current = false;
+        };
+    }, []);
+    useEffect(() => {
+        setOrder(null);
+        setOpen(false);
+        setCreating(false);
+        setQuerying(false);
+        idempotencyKey.current = "";
+        grantedOrderId.current = "";
+        creatingLock.current = null;
+    }, [userId]);
+    const operationIsCurrent = () => {
+        try {
+            const session = captureUserSession();
+            return () => {
+                try {
+                    assertCurrentUserSession(session);
+                    return mounted.current && useUserStore.getState().user?.id === userId;
+                } catch {
+                    return false;
+                }
+            };
+        } catch {
+            return () => false;
+        }
+    };
 
-    const settle = async (next: PaymentOrder) => {
+    const settle = async (next: PaymentOrder, current: () => boolean) => {
         if (next.status !== "credited" || grantedOrderId.current === next.id) return;
         grantedOrderId.current = next.id;
-        await onGrantedRef.current(next);
+        try {
+            await onGrantedRef.current(next);
+        } catch {
+            if (current()) message.warning("支付已确认，账户摘要暂未刷新，请稍后刷新权益。");
+        }
     };
 
     useEffect(() => {
@@ -60,82 +102,115 @@ export function usePaymentOrderFlow({ onGranted }: { onGranted: (order: PaymentO
         idempotencyKey.current = "";
     };
 
-    const start = async (productId: string, providerId: string, method?: string) => {
+    const start = async (productId: string, providerId: string, method: string | undefined, productRevision: number) => {
+        if (creatingLock.current) return;
+        const current = operationIsCurrent();
+        if (!current()) return;
+        const operation = Symbol();
+        creatingLock.current = operation;
         setCreating(true);
         try {
             if (!idempotencyKey.current) idempotencyKey.current = createClientUUID();
-            const result = await createPaymentOrder({ productId, providerId, ...(method ? { method } : {}), idempotencyKey: idempotencyKey.current });
+            const result = await createPaymentOrder({ productId, productRevision, providerId, ...(method ? { method } : {}), idempotencyKey: idempotencyKey.current });
+            if (!current()) return;
             idempotencyKey.current = "";
             setOrder(result.order);
-            await settle(result.order);
+            await settle(result.order, current);
+            if (!current()) return;
             if (result.order.checkout.mode === "redirect" && result.order.checkout.url) {
                 window.location.assign(result.order.checkout.url);
                 return;
             }
             setOpen(true);
         } catch (error) {
-            message.error(error instanceof Error ? error.message : t("account.payment.createFailed"));
+            if (current() && error instanceof ApiError && error.reason === "payment_product_changed") {
+                idempotencyKey.current = "";
+                message.warning(error.message);
+                try {
+                    await onProductChangedRef.current?.();
+                } catch (reloadError) {
+                    if (current()) message.error(reloadError instanceof Error ? reloadError.message : t("account.wallet.configLoadFailed"));
+                }
+                return;
+            }
+            if (current()) message.error(error instanceof Error ? error.message : t("account.payment.createFailed"));
         } finally {
-            setCreating(false);
+            if (creatingLock.current === operation) {
+                creatingLock.current = null;
+                if (mounted.current && useUserStore.getState().user?.id === userId) setCreating(false);
+            }
         }
     };
 
     /** 支付跳转返回后展示指定订单的结果。 */
     const showOrder = async (orderId: string) => {
+        const current = operationIsCurrent();
+        if (!current()) return;
         try {
             const result = await getPaymentOrder(orderId);
+            if (!current()) return;
             setOrder(result.order);
             setOpen(true);
-            await settle(result.order);
+            await settle(result.order, current);
         } catch (error) {
-            message.error(error instanceof Error ? error.message : t("account.payment.loadFailed"));
+            if (current()) message.error(error instanceof Error ? error.message : t("account.payment.loadFailed"));
         }
     };
 
     async function refresh(orderId = order?.id, silent = false) {
         if (!orderId || querying) return;
+        const current = operationIsCurrent();
+        if (!current()) return;
         setQuerying(true);
         try {
             const result = await queryPaymentOrder(orderId);
+            if (!current()) return;
             setOrder(result.order);
             if (result.order.status === "credited") {
-                await settle(result.order);
+                await settle(result.order, current);
+                if (!current()) return;
                 if (!silent) message.success(grantedText(result.order));
             } else if (!silent && result.order.status === "closed") message.warning(notGrantedText(result.order));
             else if (!silent) message.info(t("account.payment.notConfirmed"));
         } catch (error) {
-            if (!silent) message.error(error instanceof Error ? error.message : t("account.payment.queryFailed"));
+            if (current() && !silent) message.error(error instanceof Error ? error.message : t("account.payment.queryFailed"));
         } finally {
-            setQuerying(false);
+            if (current()) setQuerying(false);
         }
     }
 
     const cancel = async () => {
         if (!order) return;
+        const current = operationIsCurrent();
+        if (!current()) return;
         setQuerying(true);
         try {
             const result = await closePaymentOrder(order.id);
+            if (!current()) return;
             setOrder(result.order);
-            if (result.order.status === "credited") await settle(result.order);
+            if (result.order.status === "credited") await settle(result.order, current);
             else if (result.order.status === "closed") message.success(t("account.payment.orderClosed"));
         } catch (error) {
-            message.error(error instanceof Error ? error.message : t("account.payment.closeFailed"));
+            if (current()) message.error(error instanceof Error ? error.message : t("account.payment.closeFailed"));
         } finally {
-            setQuerying(false);
+            if (current()) setQuerying(false);
         }
     };
 
     const retry = async () => {
         if (!order) return;
+        const current = operationIsCurrent();
+        if (!current()) return;
         setQuerying(true);
         try {
             const result = await refreshPaymentCheckout(order.id);
+            if (!current()) return;
             setOrder(result.order);
             if (result.order.checkout.mode === "redirect" && result.order.checkout.url) window.location.assign(result.order.checkout.url);
         } catch (error) {
-            message.error(error instanceof Error ? error.message : t("account.payment.refreshFailed"));
+            if (current()) message.error(error instanceof Error ? error.message : t("account.payment.refreshFailed"));
         } finally {
-            setQuerying(false);
+            if (current()) setQuerying(false);
         }
     };
 
@@ -157,7 +232,7 @@ export function usePaymentOrderFlow({ onGranted }: { onGranted: (order: PaymentO
                     <span className="workspace-wallet-payment-icon">
                         <CreditCard />
                     </span>
-                    <strong>{formatPaymentAmount(order.amountFen, order.currency)}</strong>
+                    <strong>{order.providerId === "epay" && order.checkout.mode === "qr_code" ? formatPaymentAmount(order.chargeAmountFen, order.chargeCurrency) : formatPaymentAmount(order.amountFen, order.currency)}</strong>
                     {order.chargeCurrency && order.chargeCurrency !== order.currency ? (
                         <span>
                             {order.exchangeRate

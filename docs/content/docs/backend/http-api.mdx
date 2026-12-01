@@ -5,6 +5,40 @@ description: 信封、错误码与 OpenAPI
 
 # HTTP API 合同
 
+## 常驻通知展示
+
+沿用 `/banner-announcements` 与 `/admin/banner-announcements` 接口。公告包含 `stylePreset`（`aurora/ocean/sunset/festival/graphite/fireworks/premiere/winter/blossom/obsidian`）、可空 `palette`（`background/gradient/foreground/accent` 四个不透明六位HEX）、`labelText`（16字）、`ctaLabel`（20字）、`countdownMode`（`none/start/end`）和可空 `countdownAt`。通知类型只表示内容分类；外观与分类独立。
+
+自定义文字色对两个渐变端点均须达到4.5:1，强调色用于装饰和按钮背景；按钮文字自动选可读黑白。CTA文案需要有效链接，链接只接受安全站内路径或HTTP(S)，不接受协议相对、反斜杠、控制字符或带凭据地址。倒计时启用必须填写独立目标，关闭清空目标，展示期仍由`startsAt/endsAt`控制。
+
+公开响应为 `{banners,serverTime,nextChangeAt}`，服务端只返回当前有效公告，未来最近展示／倒计时边界用于前端准点刷新。结束型倒计时到期剔除，开始型归零显示“已开始”；不伪造剩余时间。多条默认6秒轮播，支持手动切换，悬停／焦点／后台标签页暂停，减少动态模式关闭自动切换。后台编辑与启停必须回传全部展示字段和排序，避免丢失配置。
+
+## 充值与存储套餐展示
+
+积分中心继续提供一次性积分充值与存储扩容。商品读取和管理复用 `/payments/products` 与 `/admin/payments/products`，不增加会员订阅或模型权限。
+
+商品包含 `referenceAmountFen`（同币种参考价，0不展示）、`promotionDisplay`（`none`、`amount`、`discount`）、`badgeText`、`badgeColor`（不透明六位HEX）、`featured`，以及 `bonusCreditsMicrocredits`、`bonusStorageBytes` 和 `revision`。参考价不得低于售价；徽章最多12字，为纯文本。套餐介绍 `description` 与卖点 `sellingPoints` 已退场，商品读取和增改合同不再包含这两个字段。优惠金额与折扣由实际售价和参考价推导；只有真实限时商品展示活动倒计时。
+
+`creditsMicrocredits` 和 `storageBytes` 始终表示实际到账总量；赠送字段只是其中的组成部分，基础量等于总量减赠送量。赠送不能为负或达到总量，另一商品类型的赠送字段必须为0。积分总量一次入账，不新增独立赠分期限；赠送容量与整包同一有效期。存储期限按到账起N天计算，0表示永久，多次购买分别生效和到期。
+
+创建商品版本为1，管理员更新提交当前 `revision`，保存时在锁内比较并递增。创建支付订单必须提交商品列表中的 `productRevision`；服务和仓储锁内核对，商品已变更时返回409、`reason=payment_product_changed`，前台刷新并要求重新选择确认，不自动按新价格下单。已有幂等订单按原订单返回；支付订单保存商品版本、参考价、优惠展示方式和赠送组成快照，付款及到账以订单实收、总权益快照为准。
+
+现有限时、限量和周期限购策略继续使用既有服务端校验：活动截止限制新下单，已创建订单按自身支付期限处理；库存预留不等于已成交销量。
+
+易支付 V1 的 `submitMode=api`、实际 `checkout.mode=qr_code` 响应若包含 `money`，插件将它解析成正数最小货币单位，通过支付SDK的可选 `Checkout.amountFen` 返回。缺失字段沿用原请求金额；显式空值、null、非法格式、零、负数、超过两位小数或金额溢出均拒绝下单，不以原金额掩盖异常。宿主仅允许这一渠道和模式提供金额覆盖，并限制到前端安全整数范围。订单 `chargeAmountFen` 用于扫码金额展示与查单、回调核验，`amountFen` 保持原商品价格，积分与存储仍按原权益快照发放。重新打开或刷新订单继续使用服务端金额；刷新请求以原商品金额和汇率快照计算，不累计网关调整。V1跳转、submit方式和V2不读取该字段。
+
+## 支付订单发票申请
+
+个人成功入账（`credited`）的积分和存储订单支持一单一份申请。“我的订单”与充值流水共享申请状态；兑换、奖励和赠送积分不属于可申请的支付订单。企业抬头不改变订单本人归属或团队权限。
+
+`GET /payments/orders/:id/invoice` 返回 `{order,invoice}`，尚未申请时 `invoice=null`；`order` 包含实收金额和币种，客户端不能覆盖。`PUT` 同一路径提交 `{revision,buyerType,invoiceType,title,taxNumber,address,phone,bankName,bankAccount,email,note}`，首次 `revision=0`，后续使用当前版本。个人只允许普通发票，姓名／抬头、邮箱必填；企业名称、税号、邮箱必填，数电票地址、电话、开户行、账号选填。待处理和退回的申请可以修改重提；处理中的申请与已开票资料不允许用户改写。版本冲突返回409，避免重复申请及相互覆盖。
+
+管理员使用 `GET /admin/payments/invoices` 分页查看，`GET /admin/payments/invoices/:id` 查看明细；`PATCH` 提交 `{revision,status,rejectionReason}` 将申请开始处理或退回。`POST .../:id/issue` 使用 multipart 提交 `revision`、`invoiceNumber`、`invoiceDate`（YYYY-MM-DD）、`invoiceAmountFen`（人工核定人民币分）及 `file`（PDF、不超过10MiB）。订单实收为参考；外币不得自动使用当前汇率推导开票人民币金额。平台只登记管理员已在税务系统开具的发票，不自动生成税务票据。
+
+`POST .../:id/send` 提交当前 `revision` 后，通过平台SMTP发送已上传PDF到申请邮箱。开票状态（`pending/processing/rejected/issued`）与投递状态（`not_sent/sending/sent/failed/unknown`）分开；并发发送只允许一个尝试，失败保留原票，结果不确定时由管理员核对后手动重发。`sent` 表示邮件服务器确认接收，不表示收件人已阅读。
+
+用户下载 `GET /payments/orders/:id/invoice/file`；管理员下载 `GET /admin/payments/invoices/:id/file`。PDF保存在独立私有目录，通过订单本人或管理员鉴权读取，响应 `private, no-store`，不生成公共CDN地址。邮件记录新增用途 `payment_invoice` 和结果 `unknown`，不记录附件内容。订单列表和支付充值流水返回 `invoiceStatus`、`invoiceDeliveryStatus` 摘要；流水另带 `paymentOrderId` 和 `invoiceEligible`，避免逐行查询。
+
 ## 用户 IP 来源
 
 后端用户 IP 只读取请求头 `X-Visitor-IP`，用于登录日志、HTTP 访问日志、兑换核销、按 IP 限流和 Turnstile 校验。缺失或空值保持为空，不回退到 `X-Forwarded-For`、`X-Real-IP`、其他 IP 标头或连接对端地址。已有历史记录不改写。

@@ -6,9 +6,6 @@
     --creation-studio-surface: var(--user-surface);
     --creation-studio-border: var(--user-border);
     --creation-studio-shadow: 0 2px 4px color-mix(in srgb, var(--color-neutral-950) 4%, transparent), 0 12px 28px -16px color-mix(in srgb, var(--color-neutral-950) 18%, transparent);
-    --creation-backdrop-glow: color-mix(in srgb, var(--product-accent-cyan) 18%, transparent);
-    --creation-backdrop-edge: color-mix(in srgb, var(--product-accent-orange) 5%, transparent);
-    --creation-backdrop-lift: color-mix(in srgb, var(--user-ink) 2%, transparent);
     --creation-studio-frame: color-mix(in srgb, var(--user-ink) 12%, transparent);
     --creation-mode-track: color-mix(in srgb, var(--user-ink) 5%, var(--user-surface));
     --creation-mode-thumb: var(--user-surface);
@@ -19,9 +16,6 @@
 .dark .creation-home {
     --creation-skill-action-ink: var(--color-neutral-0);
     --creation-studio-shadow: 0 2px 4px color-mix(in srgb, var(--color-neutral-950) 22%, transparent), 0 12px 28px -16px color-mix(in srgb, var(--color-neutral-950) 38%, transparent);
-    --creation-backdrop-glow: color-mix(in srgb, var(--product-accent-cyan) 24%, transparent);
-    --creation-backdrop-edge: color-mix(in srgb, var(--product-accent-cyan) 5%, transparent);
-    --creation-backdrop-lift: color-mix(in srgb, var(--user-ink) 3%, transparent);
     --creation-mode-track: color-mix(in srgb, var(--color-neutral-800) 62%, transparent);
     --creation-studio-frame: color-mix(in srgb, var(--user-ink) 8%, transparent);
 }
@@ -37,22 +31,9 @@
 .app-user-workspace .creation-home[data-empty] {
     isolation: isolate;
     padding-top: var(--workspace-reference-topbar);
-    background:
-        radial-gradient(ellipse 70% 460px at 50% -100px, var(--creation-backdrop-glow), transparent 80%), radial-gradient(ellipse 50% 360px at 100% 0, var(--creation-backdrop-edge), transparent 78%),
-        linear-gradient(180deg, var(--creation-backdrop-lift), transparent 400px), var(--workspace-content) !important;
 }
 .creation-home[data-empty] .creation-floating-prompt {
     top: calc(var(--workspace-reference-topbar) + var(--space-2));
-}
-.creation-home[data-empty]::after {
-    position: absolute;
-    z-index: -1;
-    inset: 0 0 auto;
-    height: 360px;
-    content: "";
-    pointer-events: none;
-    background: radial-gradient(circle, color-mix(in srgb, var(--product-accent-cyan) 14%, transparent) 1px, transparent 1.5px) center / 22px 22px;
-    mask-image: radial-gradient(ellipse 52% 65% at 50% 10%, var(--color-neutral-950) 8%, transparent 95%);
 }
 .creation-home-scroll {
     position: relative;

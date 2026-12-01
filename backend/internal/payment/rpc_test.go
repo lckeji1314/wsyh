@@ -19,7 +19,7 @@ func TestRPCProviderUsesPaymentV1Contract(t *testing.T) {
 	}
 	dir := t.TempDir()
 	entry := filepath.Join(dir, "provider")
-	program := "#!/bin/sh\nread request\nprintf '%s\\n' '{\"ok\":true,\"data\":{\"mode\":\"qr_code\",\"value\":\"https://pay.example/qr\"}}'\n"
+	program := "#!/bin/sh\nread request\nprintf '%s\\n' '{\"ok\":true,\"data\":{\"mode\":\"qr_code\",\"value\":\"https://pay.example/qr\",\"amountFen\":123}}'\n"
 	if err := os.WriteFile(entry, []byte(program), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestRPCProviderUsesPaymentV1Contract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if checkout.Mode != "qr_code" || checkout.Value != "https://pay.example/qr" {
+	if checkout.Mode != "qr_code" || checkout.Value != "https://pay.example/qr" || checkout.AmountFen != 123 {
 		t.Fatalf("checkout = %#v", checkout)
 	}
 }

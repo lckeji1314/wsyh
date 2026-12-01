@@ -11,6 +11,7 @@ export const API_ERROR_REASONS = [
     "forbidden",
     "not_found",
     "conflict",
+    "payment_product_changed",
     "project_name_conflict",
     "skill_version_conflict",
     "canvas_history_resources_missing",

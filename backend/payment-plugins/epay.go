@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,10 +20,12 @@ import (
 )
 
 const (
-	epayPluginVersion = "1.1.0"
+	epayPluginVersion = "1.1.1"
 	epayQRLifetime    = 10 * time.Minute
 	maxEpayResponse   = 2 << 20
 )
+
+var epayMoneyPattern = regexp.MustCompile(`^[0-9]+(?:\.[0-9]{1,2})?$`)
 
 type EpayProvider struct {
 	client *http.Client
@@ -163,6 +166,7 @@ func (p *EpayProvider) CreateOrder(ctx context.Context, config Config, request C
 
 	mode := epayCheckoutMode(config)
 	var value string
+	var amountFen int64
 	if version == "1" {
 		// method=jump 只会返回跳转地址
 		value = epayString(response["pay_info"])
@@ -172,6 +176,13 @@ func (p *EpayProvider) CreateOrder(ctx context.Context, config Config, request C
 		qrcode := epayString(response["qrcode"])
 		if mode == "qr_code" && qrcode != "" {
 			value = qrcode
+			if money, supplied := response["money"]; supplied {
+				amount, parseErr := parseYuanToFen(money)
+				if !epayMoneyPattern.MatchString(money) || parseErr != nil || amount <= 0 {
+					return Checkout{}, &ProviderError{Code: "epay_invalid_checkout_amount", Message: "易支付返回的实付金额无效"}
+				}
+				amountFen = amount
+			}
 		} else {
 			// urlscheme 是小程序跳转链接，前端直接跳；没有本地收银台时二维码链接也直接跳过去
 			value = firstNonEmpty(epayString(response["payurl"]), epayString(response["urlscheme"]), qrcode)
@@ -181,7 +192,7 @@ func (p *EpayProvider) CreateOrder(ctx context.Context, config Config, request C
 	if !isEpayURL(value) {
 		return Checkout{}, &ProviderError{Code: "epay_invalid_checkout", Message: "易支付未返回有效的支付地址"}
 	}
-	return Checkout{Mode: mode, Value: value, ExpiresAt: expiresAt}, nil
+	return Checkout{Mode: mode, Value: value, ExpiresAt: expiresAt, AmountFen: amountFen}, nil
 }
 
 // epaySubmitURL 生成浏览器直接跳转的 submit.php 地址（GET 方式页面跳转支付）。

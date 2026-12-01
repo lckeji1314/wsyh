@@ -1,23 +1,41 @@
-import { App, Button, DatePicker, Form, Input, InputNumber, Popconfirm, Switch } from "antd";
+import { App, Button, ColorPicker, DatePicker, Form, Input, InputNumber, Popconfirm, Radio, Select, Switch } from "antd";
 import { AdminModal } from "@/pages/admin/ui/overlays";
 import type { ColumnsType } from "antd/es/table";
 import { Trash2, Edit3, Search } from "lucide-react";
 import dayjs, { type Dayjs } from "dayjs";
 import { useCallback, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { BannerAnnouncementArtwork, BannerAnnouncementEmblem, bannerAnnouncementBarStyle } from "@/components/layout/banner-announcement-content";
 
-import { createAdminBanner, deleteAdminBanner, listAdminBanners, updateAdminBanner, type BannerAnnouncement } from "@/services/api/announcements";
-import { BANNER_NOTICE_DEFAULT_TYPE, bannerNoticeTypeLabel, normalizeBannerNoticeType, type BannerNoticeType } from "@/lib/announcements/banner-notice";
-import { bannerAnnouncementBarStyle } from "@/components/layout/banner-announcement-content";
+import { createAdminBanner, deleteAdminBanner, listAdminBanners, updateAdminBanner, type AdminBannerPayload, type BannerAnnouncement } from "@/services/api/announcements";
+import {
+    BANNER_NOTICE_DEFAULT_TYPE,
+    BANNER_STYLE_DEFAULT_PRESET,
+    BANNER_STYLE_PRESETS,
+    bannerNoticeTypeLabel,
+    bannerPaletteContrast,
+    bannerStylePresetMeta,
+    isBannerPalette,
+    normalizeBannerNoticeType,
+    type BannerCountdownMode,
+    type BannerNoticeType,
+    type BannerPalette,
+    type BannerStylePreset,
+} from "@/lib/announcements/banner-notice";
 import { BANNER_TITLE_MAX_CHARS, bannerTitleCharCount, bannerTitlePlainText, normalizeBannerTitleRuns, type BannerTitleRun } from "@/lib/announcements/banner-title";
 import { AdminDataTable } from "./admin-ui";
 import { AdminFieldTag, AdminRecordCell, AdminRecordTime } from "../ui/record";
 import { BannerNoticeTypeSelector } from "./banner-notice-type-selector";
 import { BannerNoticePreview, BannerTitleEditor } from "./banner-title-editor";
-import { Select } from "@/components/ui/base/select";
 
 type FormValues = {
     noticeType: BannerNoticeType;
+    stylePreset: BannerStylePreset;
+    palette?: BannerPalette;
+    labelText?: string;
+    ctaLabel?: string;
+    countdownMode: BannerCountdownMode;
+    countdownAt?: Dayjs | null;
     link?: string;
     status: boolean;
     sortOrder?: number;
@@ -31,6 +49,13 @@ export default function AdminBannerAnnouncementsPanel({ createOpen, onCreateOpen
     const queryClient = useQueryClient();
     const [form] = Form.useForm<FormValues>();
     const linkValue = Form.useWatch("link", form);
+    const stylePreset = Form.useWatch("stylePreset", form) || BANNER_STYLE_DEFAULT_PRESET;
+    const paletteValue = Form.useWatch("palette", form);
+    const labelText = Form.useWatch("labelText", form) || "";
+    const ctaLabel = Form.useWatch("ctaLabel", form) || "";
+    const countdownMode = Form.useWatch("countdownMode", form) || "none";
+    const countdownAt = Form.useWatch("countdownAt", form);
+    const [colorMode, setColorMode] = useState<"preset" | "solid" | "gradient">("preset");
     const [banners, setBanners] = useState<BannerAnnouncement[]>([]);
     const [keyword, setKeyword] = useState("");
     const [status, setStatus] = useState<string>("all");
@@ -70,11 +95,18 @@ export default function AdminBannerAnnouncementsPanel({ createOpen, onCreateOpen
     const openCreate = useCallback(() => {
         setTitleRuns([]);
         setNoticeType(BANNER_NOTICE_DEFAULT_TYPE);
+        setColorMode("preset");
         setTitleTouched(false);
         setDirty(false);
         form.resetFields();
         form.setFieldsValue({
             noticeType: BANNER_NOTICE_DEFAULT_TYPE,
+            stylePreset: BANNER_STYLE_DEFAULT_PRESET,
+            palette: { ...bannerStylePresetMeta(BANNER_STYLE_DEFAULT_PRESET).palette },
+            labelText: "",
+            ctaLabel: "",
+            countdownMode: "none",
+            countdownAt: null,
             status: true,
             sortOrder: 0,
         });
@@ -93,10 +125,17 @@ export default function AdminBannerAnnouncementsPanel({ createOpen, onCreateOpen
         const type = normalizeBannerNoticeType(banner.noticeType);
         setTitleRuns(initialRuns);
         setNoticeType(type);
+        setColorMode(banner.palette ? (banner.palette.background === banner.palette.gradient ? "solid" : "gradient") : "preset");
         setTitleTouched(false);
         setDirty(false);
         form.setFieldsValue({
             noticeType: type,
+            stylePreset: banner.stylePreset,
+            palette: { ...(banner.palette ?? bannerStylePresetMeta(banner.stylePreset).palette) },
+            labelText: banner.labelText,
+            ctaLabel: banner.ctaLabel,
+            countdownMode: banner.countdownMode,
+            countdownAt: banner.countdownAt ? dayjs(banner.countdownAt) : null,
             link: banner.link || undefined,
             status: banner.status === "active",
             sortOrder: banner.sortOrder ?? 0,
@@ -139,8 +178,15 @@ export default function AdminBannerAnnouncementsPanel({ createOpen, onCreateOpen
                 // 必须带上样式分段与通知类型：后端更新走显式字段表，漏传会把它们清空。
                 titleRuns: banner.titleRuns,
                 noticeType: normalizeBannerNoticeType(banner.noticeType),
+                stylePreset: banner.stylePreset,
+                palette: banner.palette,
+                labelText: banner.labelText,
+                ctaLabel: banner.ctaLabel,
+                countdownMode: banner.countdownMode,
+                countdownAt: banner.countdownAt,
                 link: banner.link,
                 status: nextStatus ? "active" : "disabled",
+                sortOrder: banner.sortOrder,
                 startsAt: banner.startsAt,
                 endsAt: banner.endsAt,
             });
@@ -164,15 +210,27 @@ export default function AdminBannerAnnouncementsPanel({ createOpen, onCreateOpen
             message.error(`通知标题不能超过 ${BANNER_TITLE_MAX_CHARS} 个字符`);
             return;
         }
+        const palette = colorMode === "preset" ? null : { ...values.palette!, ...(colorMode === "solid" ? { gradient: values.palette?.background || "" } : {}) };
+        if (palette && !bannerPaletteContrast(palette).valid) {
+            form.setFields([{ name: ["palette", "foreground"], errors: ["请调整文字或背景颜色，使两个背景端点的对比度均达到 4.5:1"] }]);
+            form.scrollToField(["palette", "foreground"]);
+            return;
+        }
         setSubmitting(true);
         try {
             const startsAt = values.dateRange?.[0] ? values.dateRange[0].toISOString() : undefined;
             const endsAt = values.dateRange?.[1] ? values.dateRange[1].toISOString() : undefined;
             const selectedNoticeType = values.noticeType || noticeType;
-            const payload = {
+            const payload: AdminBannerPayload = {
                 title: plain,
                 titleRuns: runs,
                 noticeType: selectedNoticeType,
+                stylePreset: values.stylePreset,
+                palette,
+                labelText: values.labelText?.trim() || "",
+                ctaLabel: values.ctaLabel?.trim() || "",
+                countdownMode: values.countdownMode,
+                countdownAt: values.countdownMode === "none" ? null : values.countdownAt!.toISOString(),
                 link: values.link?.trim() || undefined,
                 status: (values.status ? "active" : "disabled") as "active" | "disabled",
                 sortOrder: values.sortOrder || 0,
@@ -210,12 +268,13 @@ export default function AdminBannerAnnouncementsPanel({ createOpen, onCreateOpen
             title: "类型",
             key: "noticeType",
             width: 92,
-            // 用真实底色渲染类型，和前台/预览看到的是同一个 token。
-            render: (_, record) => (
-                <span className="inline-flex items-center rounded-full px-2 py-0.5 text-[var(--fs-micro)] font-semibold text-white" style={bannerAnnouncementBarStyle(record.noticeType)}>
-                    {bannerNoticeTypeLabel(record.noticeType)}
-                </span>
-            ),
+            render: (_, record) => <AdminFieldTag>{bannerNoticeTypeLabel(record.noticeType)}</AdminFieldTag>,
+        },
+        {
+            title: "外观",
+            key: "stylePreset",
+            width: 120,
+            render: (_, record) => <AdminRecordCell primary={bannerStylePresetMeta(record.stylePreset).label} secondary={record.palette ? "自定义配色" : "模板配色"} />,
         },
         {
             title: "状态",
@@ -260,6 +319,21 @@ export default function AdminBannerAnnouncementsPanel({ createOpen, onCreateOpen
     const hasFilters = Boolean(keyword.trim() || status !== "all");
     const titleMissing = titleTouched && (!titleRuns.length || !bannerTitlePlainText(titleRuns).trim());
     const titleTooLong = bannerTitleCharCount(titleRuns) > BANNER_TITLE_MAX_CHARS;
+    const selectedPalette = paletteValue || bannerStylePresetMeta(stylePreset).palette;
+    const previewPalette = colorMode === "preset" ? null : { ...selectedPalette, ...(colorMode === "solid" ? { gradient: selectedPalette.background } : {}) };
+    const contrast = bannerPaletteContrast(previewPalette ?? bannerStylePresetMeta(stylePreset).palette);
+    const previewBanner = {
+        title: bannerTitlePlainText(titleRuns) || "通知标题预览",
+        titleRuns,
+        noticeType,
+        stylePreset,
+        palette: isBannerPalette(previewPalette) ? previewPalette : null,
+        labelText,
+        ctaLabel,
+        link: linkValue?.trim() || "",
+        countdownMode,
+        countdownAt: countdownMode !== "none" && countdownAt?.isValid() ? countdownAt.toISOString() : null,
+    };
 
     return (
         <div className="flex min-h-0 flex-1 flex-col pb-4">
@@ -334,58 +408,163 @@ export default function AdminBannerAnnouncementsPanel({ createOpen, onCreateOpen
                 <Form
                     form={form}
                     layout="vertical"
+                    className="admin-banner-form"
+                    disabled={submitting}
                     // 表单比弹窗高时在表单内部滚动，底部按钮始终可见；下拉层由 AntD 挂到 body，不会被裁剪。
                     style={{ maxHeight: "68vh", overflowY: "auto", paddingRight: 4 }}
                     onFinish={(values) => void handleSubmit(values)}
-                    onValuesChange={() => setDirty(true)}
+                    onValuesChange={(changed) => {
+                        setDirty(true);
+                        if (changed.countdownMode === "none") form.setFieldValue("countdownAt", null);
+                        if (changed.stylePreset && colorMode === "preset") form.setFieldValue("palette", { ...bannerStylePresetMeta(changed.stylePreset).palette });
+                    }}
                 >
-                    <Form.Item name="noticeType" label="通知类型" extra="决定通知条底色；浅色 / 深色主题各有一档取值">
-                        <BannerNoticeTypeSelector
-                            value={noticeType}
-                            onChange={(next) => {
-                                setNoticeType(next);
-                                form.setFieldValue("noticeType", next);
-                                setDirty(true);
-                            }}
-                        />
-                    </Form.Item>
+                    <section className="admin-banner-form-section" aria-labelledby="banner-content-heading">
+                        <h3 id="banner-content-heading">通知内容</h3>
+                        <Form.Item name="noticeType" label="内容分类" extra="用于区分公告用途，不影响样式和配色">
+                            <BannerNoticeTypeSelector
+                                value={noticeType}
+                                onChange={(next) => {
+                                    setNoticeType(next);
+                                    form.setFieldValue("noticeType", next);
+                                    setDirty(true);
+                                }}
+                            />
+                        </Form.Item>
 
-                    <Form.Item
-                        label="通知标题"
-                        required
-                        validateStatus={titleMissing || titleTooLong ? "error" : undefined}
-                        help={titleMissing ? "请输入常驻通知标题" : titleTooLong ? `已超出 ${BANNER_TITLE_MAX_CHARS} 个字符上限` : "支持按选区设置字号、字重、字体与颜色，用「图标」插入 emoji 素材；标题在通知条内固定单行展示"}
-                    >
-                        <BannerTitleEditor
-                            key={dialog?.mode === "edit" ? dialog.banner.id : "create"}
-                            value={titleRuns}
-                            onChange={(runs) => {
-                                setTitleRuns(runs);
-                                setDirty(true);
-                            }}
-                        />
-                    </Form.Item>
+                        <Form.Item
+                            label="通知标题"
+                            required
+                            validateStatus={titleMissing || titleTooLong ? "error" : undefined}
+                            help={titleMissing ? "请输入常驻通知标题" : titleTooLong ? `已超出 ${BANNER_TITLE_MAX_CHARS} 个字符上限` : "支持选区样式与 emoji 素材，窄屏自动适配标题空间"}
+                        >
+                            <BannerTitleEditor
+                                key={dialog?.mode === "edit" ? dialog.banner.id : "create"}
+                                value={titleRuns}
+                                onChange={(runs) => {
+                                    setTitleRuns(runs);
+                                    setDirty(true);
+                                }}
+                            />
+                        </Form.Item>
 
-                    {/* 预览放在 Form 内但不用 Form.Item：避免 AntD 向非表单控件注入 value/onChange/ref。 */}
-                    <div className="mb-6">
-                        <div className="mb-2 text-sm text-foreground/85">前台效果预览</div>
-                        <BannerNoticePreview runs={titleRuns} hasLink={Boolean(linkValue?.trim())} noticeType={noticeType} />
-                    </div>
+                        <div className="admin-banner-form-columns">
+                            <Form.Item name="labelText" label="小标签（可选）" rules={[{ max: 16, message: "小标签最多 16 个字符" }]}>
+                                <Input maxLength={16} placeholder="例如：限时活动" />
+                            </Form.Item>
+                            <Form.Item name="ctaLabel" label="入口文字（可选）" extra="设置链接后展示；留空使用默认详情文字" rules={[{ max: 20, message: "入口文字最多 20 个字符" }]}>
+                                <Input maxLength={20} placeholder="例如：了解活动" />
+                            </Form.Item>
+                        </div>
+                        <Form.Item name="link" label="跳转链接（可选）" extra="支持 https:// 外链或以 / 开头的站内路径（如 /projects）；留空表示不可点击" rules={[{ max: 500, message: "链接最多 500 字符" }]}>
+                            <Input maxLength={500} placeholder="https://… 或 /projects" />
+                        </Form.Item>
+                    </section>
 
-                    <Form.Item name="link" label="跳转链接（可选）" extra="支持 https:// 外链或以 / 开头的站内路径（如 /projects）；留空表示不可点击" rules={[{ max: 500, message: "链接最多 500 字符" }]}>
-                        <Input maxLength={500} placeholder="https://… 或 /projects" />
-                    </Form.Item>
+                    <section className="admin-banner-form-section" aria-labelledby="banner-style-heading">
+                        <h3 id="banner-style-heading">外观样式</h3>
+                        <Form.Item name="stylePreset" label="样式模板" rules={[{ required: true, message: "请选择样式模板" }]}>
+                            <Radio.Group className="admin-banner-preset-grid" aria-label="样式模板">
+                                {BANNER_STYLE_PRESETS.map((preset) => (
+                                    <Radio key={preset.key} value={preset.key} className="admin-banner-preset-choice">
+                                        <span className="announcement-banner admin-banner-preset-swatch" data-preset={preset.key} style={bannerAnnouncementBarStyle({ stylePreset: preset.key, palette: null })} aria-hidden="true">
+                                            <BannerAnnouncementArtwork preset={preset.key} />
+                                            <BannerAnnouncementEmblem preset={preset.key} />
+                                            <span className="admin-banner-sample-lines">
+                                                <i />
+                                                <i />
+                                            </span>
+                                        </span>
+                                        <span>{preset.label}</span>
+                                    </Radio>
+                                ))}
+                            </Radio.Group>
+                        </Form.Item>
+                        <Form.Item label="配色方式" extra="自定义仅替换颜色，保留所选模板的装饰结构">
+                            <Radio.Group
+                                value={colorMode}
+                                aria-label="配色方式"
+                                onChange={(event) => {
+                                    const next = event.target.value as typeof colorMode;
+                                    if (colorMode === "preset" && next !== "preset") form.setFieldValue("palette", { ...bannerStylePresetMeta(stylePreset).palette });
+                                    setColorMode(next);
+                                    setDirty(true);
+                                }}
+                                options={[
+                                    { label: "模板配色", value: "preset" },
+                                    { label: "自定义纯色", value: "solid" },
+                                    { label: "自定义渐变", value: "gradient" },
+                                ]}
+                            />
+                        </Form.Item>
+                        {colorMode !== "preset" ? (
+                            <div className="admin-banner-colors">
+                                {(
+                                    [
+                                        { key: "background", label: colorMode === "solid" ? "背景颜色" : "渐变起点" },
+                                        ...(colorMode === "gradient" ? [{ key: "gradient", label: "渐变终点" }] : []),
+                                        { key: "foreground", label: "文字颜色" },
+                                        { key: "accent", label: "按钮与装饰" },
+                                    ] as { key: keyof BannerPalette; label: string }[]
+                                ).map((field) => (
+                                    <Form.Item
+                                        key={field.key}
+                                        name={["palette", field.key]}
+                                        label={field.label}
+                                        getValueFromEvent={(color) => color.toHexString().toUpperCase()}
+                                        rules={[{ required: true, pattern: /^#[0-9A-Fa-f]{6}$/, message: "请选择不透明的六位 HEX 颜色" }]}
+                                    >
+                                        <ColorPicker format="hex" disabledAlpha showText aria-label={field.label} />
+                                    </Form.Item>
+                                ))}
+                            </div>
+                        ) : null}
+                        <p className={`admin-banner-contrast${contrast.valid ? "" : " is-error"}`} role={contrast.valid ? "status" : "alert"}>
+                            {contrast.foreground === null ? "请选择完整的不透明配色" : `文字最低对比度 ${contrast.foreground.toFixed(2)}:1${contrast.valid ? "，符合 4.5:1 要求" : "，请调整文字或背景颜色达到 4.5:1"}`}
+                        </p>
+                    </section>
 
-                    <Form.Item name="status" label="发布状态" valuePropName="checked">
-                        <Switch checkedChildren="启用" unCheckedChildren="禁用" />
-                    </Form.Item>
-                    <Form.Item name="sortOrder" label="展示顺序" extra="数字越小越靠前；相同顺序按创建时间倒序">
-                        <InputNumber min={0} max={999999} precision={0} className="w-full" />
-                    </Form.Item>
+                    <section className="admin-banner-form-section" aria-labelledby="banner-time-heading">
+                        <h3 id="banner-time-heading">时间与发布</h3>
+                        <div className="admin-banner-form-columns">
+                            <Form.Item name="countdownMode" label="倒计时" extra="倒计时放在公告最前方，与展示有效期独立" rules={[{ required: true }]}>
+                                <Select
+                                    options={[
+                                        { value: "none", label: "不显示" },
+                                        { value: "start", label: "距开始" },
+                                        { value: "end", label: "距结束" },
+                                    ]}
+                                    aria-label="倒计时模式"
+                                />
+                            </Form.Item>
+                            {countdownMode !== "none" ? (
+                                <Form.Item
+                                    name="countdownAt"
+                                    label={countdownMode === "start" ? "开始时刻" : "结束时刻"}
+                                    rules={[{ required: true, message: "请选择倒计时目标时间" }]}
+                                    extra={countdownMode === "start" ? "到时后显示已开始" : "到时后停止展示本条公告"}
+                                >
+                                    <DatePicker showTime format="YYYY-MM-DD HH:mm" className="w-full" />
+                                </Form.Item>
+                            ) : null}
+                        </div>
 
-                    <Form.Item name="dateRange" label="有效期（可选）" extra="留空表示长期有效；设置时间段后仅在有效期内于前台展示">
-                        <DatePicker.RangePicker showTime format="YYYY-MM-DD HH:mm" className="w-full" />
-                    </Form.Item>
+                        <Form.Item name="status" label="发布状态" valuePropName="checked">
+                            <Switch checkedChildren="启用" unCheckedChildren="禁用" />
+                        </Form.Item>
+                        <Form.Item name="sortOrder" label="展示顺序" extra="数字越小越靠前；相同顺序按创建时间倒序">
+                            <InputNumber min={0} max={999999} precision={0} className="w-full" />
+                        </Form.Item>
+
+                        <Form.Item name="dateRange" label="有效期（可选）" extra="留空表示长期有效；设置时间段后仅在有效期内于前台展示">
+                            <DatePicker.RangePicker showTime format="YYYY-MM-DD HH:mm" className="w-full" />
+                        </Form.Item>
+                    </section>
+
+                    <section className="admin-banner-form-section" aria-labelledby="banner-preview-heading">
+                        <h3 id="banner-preview-heading">前台效果预览</h3>
+                        <BannerNoticePreview banner={previewBanner} />
+                    </section>
                 </Form>
             </AdminModal>
         </div>

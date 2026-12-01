@@ -467,13 +467,27 @@ type BannerTitleRun struct {
 	Color      string `json:"color,omitempty"`      // #RRGGBB
 }
 
+// BannerPalette contains opaque colors only; template decorations remain code-owned.
+type BannerPalette struct {
+	Background string `json:"background"`
+	Gradient   string `json:"gradient"`
+	Foreground string `json:"foreground"`
+	Accent     string `json:"accent"`
+}
+
 type BannerAnnouncement struct {
 	ID    string `json:"id" gorm:"primaryKey;size:36"`
 	Title string `json:"title" gorm:"size:120"` // 纯文本标题，由 TitleRuns 拼接得出，供列表展示和关键字检索
 	// TitleRuns 是标题的样式分段，前端按段渲染；持久化在 title_runs 文本列，由仓储层显式编解码。
 	TitleRuns     []BannerTitleRun `json:"titleRuns,omitempty" gorm:"-"`
 	TitleRunsJSON string           `json:"-" gorm:"column:title_runs;type:text"`
-	// NoticeType 决定通知条底色（"notice" | "activity" | "update" | "warning"），取值白名单见 app 层。
+	StylePreset   string           `json:"stylePreset" gorm:"size:24;not null;default:graphite"`
+	Palette       *BannerPalette   `json:"palette" gorm:"serializer:json;type:text"`
+	LabelText     string           `json:"labelText" gorm:"size:16;not null;default:''"`
+	CTALabel      string           `json:"ctaLabel" gorm:"size:20;not null;default:''"`
+	CountdownMode string           `json:"countdownMode" gorm:"size:8;not null;default:none"`
+	CountdownAt   *time.Time       `json:"countdownAt"`
+	// NoticeType 是内容分类，与视觉模板独立。
 	NoticeType string     `json:"noticeType" gorm:"size:24"`
 	Link       string     `json:"link" gorm:"size:500"`        // 点击跳转目标：http(s) 外链或 / 开头的站内路径；空表示不可点击
 	Status     string     `json:"status" gorm:"size:24;index"` // "active" | "disabled"

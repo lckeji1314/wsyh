@@ -437,25 +437,12 @@
         0 0 0 1px var(--ly-ov-l3-border),
         var(--ly-ov-l3-shadow);
 }
-:root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal .ant-modal-container::before,
-:root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal .workspace-wallet-shell::before,
-:root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal .workspace-wallet-shell::after {
-    display: none;
-    content: none;
-    background: none;
-    filter: none;
-    opacity: 0;
-    animation: none;
-}
 :root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal .workspace-wallet-shell {
     color: var(--ly-ink);
 }
 :root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal .workspace-wallet-header {
     border-bottom: 1px solid var(--ly-divider);
     padding-bottom: 16px;
-}
-:root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal .workspace-wallet-kicker {
-    color: var(--ly-ink-muted);
 }
 :root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal .workspace-wallet-header h2 {
     font-size: 18px;
@@ -507,12 +494,6 @@
     background: var(--ly-sheet);
     box-shadow: var(--ly-shadow-sheet);
 }
-:root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal .wallet-topup {
-    --wallet-topup-credits-ink: var(--status-warning-text);
-    --wallet-topup-card-surface: var(--ly-sheet);
-    --wallet-topup-card-hover: var(--ly-wash);
-    --wallet-topup-selected-stroke: var(--ly-ink);
-}
 :root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal .wallet-topup-card {
     border-radius: var(--ly-r-card);
     box-shadow: var(--ly-shadow-sheet);
@@ -523,36 +504,6 @@
 }
 :root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal :is(.wallet-topup-chip, .wallet-topup-grants li) {
     border-radius: var(--ly-r-badge);
-}
-:root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal .wallet-topup-checkout {
-    border-radius: var(--ly-r-card);
-    background: var(--ly-sheet);
-    box-shadow: var(--ly-shadow-sheet);
-}
-:root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal :is(.workspace-wallet-product:hover, .workspace-wallet-product:focus-visible) {
-    border-color: var(--ly-hair-strong);
-    background: var(--ly-raised);
-    box-shadow: var(--ly-shadow-sheet);
-}
-:root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal .workspace-wallet-product.is-selected {
-    border-color: var(--ly-ink);
-    background: var(--ly-wash);
-}
-:root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal .workspace-wallet-providers button {
-    border-color: var(--ly-hair);
-    border-radius: var(--ly-r-control);
-    background: var(--ly-raised);
-    color: var(--ly-ink-muted);
-}
-:root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal .workspace-wallet-providers button:hover:not(:disabled) {
-    border-color: var(--ly-hair-strong);
-    color: var(--ly-ink);
-}
-:root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal .workspace-wallet-providers button.is-selected {
-    border-color: var(--ly-ink);
-    background: var(--ly-wash);
-    color: var(--ly-ink);
-    font-weight: 600;
 }
 :root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal .workspace-wallet-ledger-row {
     border-bottom-color: var(--ly-divider);

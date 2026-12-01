@@ -158,7 +158,11 @@ func (s *Service) storeStorageStatus(userID string, value AccountFileStorageUsag
 	if s.storageStatusCache == nil || len(s.storageStatusCache) >= storageStatusCacheSize {
 		s.storageStatusCache = make(map[string]storageStatusEntry)
 	}
-	s.storageStatusCache[userID] = storageStatusEntry{value: value, expires: time.Now().Add(storageStatusCacheTTL)}
+	expires := time.Now().Add(storageStatusCacheTTL)
+	if value.NextExpiresAt != nil && value.NextExpiresAt.Before(expires) {
+		expires = *value.NextExpiresAt
+	}
+	s.storageStatusCache[userID] = storageStatusEntry{value: value, expires: expires}
 }
 
 func (s *Service) invalidateStorageStatus(userID string) {

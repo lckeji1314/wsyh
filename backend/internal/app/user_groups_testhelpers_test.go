@@ -35,7 +35,7 @@ func testGroupAccess(svc *Service) *userGroupAccess {
 
 // ensureTestUsers 为只迁移部分表的夹具补齐分组相关表和账单引用的用户。
 func ensureTestUsers(t interface{ Fatal(...any) }, db *gorm.DB, ids ...string) {
-	if err := db.AutoMigrate(&model.User{}, &model.UserGroup{}, &model.UserGroupChannel{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.UserGroup{}, &model.UserGroupChannel{}, &model.CreditAccount{}, &model.CreditLedgerEntry{}, &model.LogicalModel{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range ids {

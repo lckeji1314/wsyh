@@ -79,16 +79,37 @@ func (r *Repository) MarkAnnouncementsRead(userID string, announcementIDs []stri
 	return r.db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "user_id"}, {Name: "announcement_id"}}, DoNothing: true}).Create(&reads).Error
 }
 
-func (r *Repository) ActiveBannerAnnouncements(now time.Time) ([]model.BannerAnnouncement, error) {
+func (r *Repository) ActiveBannerAnnouncements(now time.Time) ([]model.BannerAnnouncement, *time.Time, error) {
 	var banners []model.BannerAnnouncement
 	err := r.db.Model(&model.BannerAnnouncement{}).
 		Where("status = ?", "active").
-		Where("starts_at IS NULL OR starts_at <= ?", now).
-		Where("ends_at IS NULL OR ends_at >= ?", now).
-		Order("sort_order asc, created_at desc").
+		Order("sort_order asc, created_at desc, id asc").
 		Find(&banners).Error
+	if err != nil {
+		return nil, nil, err
+	}
 	decodeBannerTitleRuns(banners)
-	return banners, err
+	active := make([]model.BannerAnnouncement, 0, len(banners))
+	var nextChange *time.Time
+	for _, banner := range banners {
+		// SQLite compares offset timestamps as text; compare instants in Go so legacy offsets remain correct.
+		if banner.EndsAt != nil && !banner.EndsAt.After(now) {
+			continue
+		}
+		if banner.CountdownMode == "end" && (banner.CountdownAt == nil || !banner.CountdownAt.After(now)) {
+			continue
+		}
+		for _, boundary := range []*time.Time{banner.StartsAt, banner.EndsAt, banner.CountdownAt} {
+			if boundary != nil && boundary.After(now) && (nextChange == nil || boundary.Before(*nextChange)) {
+				value := boundary.UTC()
+				nextChange = &value
+			}
+		}
+		if banner.StartsAt == nil || !banner.StartsAt.After(now) {
+			active = append(active, banner)
+		}
+	}
+	return active, nextChange, nil
 }
 
 func (r *Repository) AdminBannerAnnouncements(keyword string, status string, limit int, offset int) ([]model.BannerAnnouncement, int64, error) {
@@ -165,15 +186,30 @@ func (r *Repository) UpdateBannerAnnouncement(banner *model.BannerAnnouncement) 
 	if err := encodeBannerTitleRuns(banner); err != nil {
 		return err
 	}
+	var palette any
+	if banner.Palette != nil {
+		encoded, err := json.Marshal(banner.Palette)
+		if err != nil {
+			return err
+		}
+		palette = string(encoded)
+	}
 	updates := map[string]any{
-		"title":       banner.Title,
-		"title_runs":  banner.TitleRunsJSON,
-		"notice_type": banner.NoticeType,
-		"link":        banner.Link,
-		"status":      banner.Status,
-		"updated_at":  banner.UpdatedAt,
-		"starts_at":   banner.StartsAt,
-		"ends_at":     banner.EndsAt,
+		"style_preset":   banner.StylePreset,
+		"palette":        palette,
+		"label_text":     banner.LabelText,
+		"cta_label":      banner.CTALabel,
+		"countdown_mode": banner.CountdownMode,
+		"countdown_at":   banner.CountdownAt,
+		"sort_order":     banner.SortOrder,
+		"title":          banner.Title,
+		"title_runs":     banner.TitleRunsJSON,
+		"notice_type":    banner.NoticeType,
+		"link":           banner.Link,
+		"status":         banner.Status,
+		"updated_at":     banner.UpdatedAt,
+		"starts_at":      banner.StartsAt,
+		"ends_at":        banner.EndsAt,
 	}
 	return r.db.Model(&model.BannerAnnouncement{}).
 		Where("id = ?", banner.ID).

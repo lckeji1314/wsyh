@@ -1,3 +1,64 @@
+/* One aligned dot field behind ordinary workspace pages; content surfaces stay opaque. */
+.app-workspace-stage.has-pointer-field {
+    isolation: isolate;
+}
+.app-user-workspace .app-workspace-stage.has-pointer-field > .workspace-route-content > :is(.app-user-content, .settings-page, .plugins-page, .creation-home) {
+    background: transparent !important;
+}
+.workspace-pointer-field {
+    --workspace-field-dot: color-mix(in srgb, var(--product-accent-cyan) 14%, transparent);
+    --workspace-field-active-dot: color-mix(in srgb, var(--product-accent-cyan) 22%, transparent);
+    --workspace-field-glow: color-mix(in srgb, var(--product-accent-cyan) 9%, transparent);
+    --workspace-pointer-x: 0px;
+    --workspace-pointer-y: 0px;
+    --workspace-pointer-active: 0;
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    contain: paint;
+}
+.dark .workspace-pointer-field {
+    --workspace-field-glow: color-mix(in srgb, var(--product-accent-cyan) 12%, transparent);
+}
+.app-workspace-stage:has(.creation-home[data-empty]) > .workspace-pointer-field {
+    background: radial-gradient(ellipse 45% 240px at 50% -80px, var(--workspace-field-glow), transparent 80%);
+}
+.workspace-pointer-field::before,
+.workspace-pointer-field::after {
+    position: absolute;
+    pointer-events: none;
+    content: "";
+}
+.workspace-pointer-field::before {
+    inset: 0;
+    background: radial-gradient(circle, var(--workspace-field-dot) 1.4px, transparent 1.8px) 0 0 / 22px 22px;
+    mask-image: radial-gradient(ellipse 70% 360px at 50% 0, var(--color-neutral-950), transparent 100%);
+}
+.workspace-pointer-field::after {
+    top: 0;
+    left: 0;
+    width: 280px;
+    height: 280px;
+    background-image: radial-gradient(circle, var(--workspace-field-active-dot) 1.4px, transparent 1.8px);
+    background-size: 22px 22px;
+    background-position: calc(140px - var(--workspace-pointer-x)) calc(140px - var(--workspace-pointer-y));
+    transform: translate3d(calc(var(--workspace-pointer-x) - 140px), calc(var(--workspace-pointer-y) - 140px), 0);
+    mask-image: radial-gradient(circle at center, var(--color-neutral-950) 16%, transparent 70%);
+    opacity: var(--workspace-pointer-active);
+    transition: opacity 160ms ease-out;
+}
+.no-motion .workspace-pointer-field::after {
+    display: none;
+}
+@media (prefers-reduced-motion: reduce), (pointer: coarse), (hover: none) {
+    .workspace-pointer-field::after {
+        display: none;
+        transition: none;
+    }
+}
+
 /* Shared product components. Page files own composition; these rules own material,
    control geometry and interaction. Spatial canvas and admin layouts stay isolated. */
 .app-user-workspace .studio-collection-page > div {

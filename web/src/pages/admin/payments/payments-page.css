@@ -1,1 +1,140 @@
 /* Primary toolbar actions inherit the shared site button fill and disabled state. */
+
+.admin-product-editor {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+}
+.admin-product-form {
+    min-width: 0;
+}
+.admin-product-section {
+    padding-bottom: var(--space-4);
+    margin-bottom: var(--space-5);
+    border-bottom: 1px solid var(--admin-border);
+}
+.admin-product-section:last-child {
+    border-bottom: 0;
+}
+.admin-product-section h2 {
+    margin: 0 0 var(--space-4);
+    color: var(--admin-text);
+    font-size: var(--fs-ui);
+    font-weight: 600;
+}
+.admin-product-section p {
+    margin: var(--space-2) 0;
+    color: var(--admin-text-muted);
+    font-size: var(--fs-caption);
+    line-height: 1.7;
+}
+.admin-product-fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+}
+.admin-product-fields .ant-form-item {
+    min-width: 0;
+}
+.admin-product-full {
+    grid-column: 1 / -1;
+}
+.admin-product-display-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+.admin-product-display-options .ant-btn[aria-pressed="true"] {
+    background: var(--control-selected-bg);
+    border-color: var(--control-selected-border);
+    color: var(--control-selected-fg);
+}
+.admin-product-color-control {
+    display: flex;
+    gap: var(--space-2);
+}
+.admin-product-color-control > .ant-input {
+    min-width: 0;
+    flex: 1;
+}
+.admin-product-color-swatch {
+    display: inline-block;
+    width: 16px;
+    height: 16px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--admin-border);
+}
+.admin-product-date-popup {
+    max-width: calc(100vw - var(--space-6));
+    padding: var(--space-2);
+}
+.admin-product-date-popup .ant-picker-panel-container {
+    max-height: calc(100dvh - var(--space-8));
+    overflow-y: auto;
+}
+@media (max-width: 600px) {
+    .admin-product-fields {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+    }
+    .admin-product-date-popup .ant-picker-datetime-panel {
+        flex-direction: column;
+    }
+    .admin-product-date-popup .ant-picker-datetime-panel .ant-picker-time-panel {
+        border-inline-start: 0;
+        border-block-start: 1px solid var(--admin-border);
+    }
+    .admin-product-date-popup .ant-picker-time-panel .ant-picker-content {
+        height: 140px;
+    }
+}
+
+.admin-invoice-detail {
+    display: grid;
+    gap: var(--space-5);
+}
+.admin-invoice-status,
+.admin-invoice-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+.admin-invoice-error {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    color: var(--status-error);
+    font-size: var(--fs-ui);
+    line-height: 1.6;
+}
+.admin-invoice-notice {
+    margin: 0;
+    color: var(--admin-text-muted);
+    font-size: var(--fs-ui);
+    line-height: 1.6;
+}
+.admin-invoice-form .ant-form-item {
+    margin-bottom: var(--space-4);
+}
+.admin-invoice-file {
+    display: grid;
+    gap: var(--space-2);
+    margin-block: var(--space-4);
+    color: var(--admin-text);
+    font-size: var(--fs-ui);
+}
+.admin-invoice-file input {
+    max-width: 100%;
+}
+.admin-invoice-reject summary {
+    cursor: pointer;
+    color: var(--admin-text-muted);
+    margin-bottom: var(--space-3);
+}
+.admin-invoice-reject .ant-btn {
+    margin-top: var(--space-3);
+}
+.admin-invoice-reject summary:focus-visible {
+    outline: 2px solid var(--control-focus-ring);
+    outline-offset: 2px;
+}

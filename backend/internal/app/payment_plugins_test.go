@@ -2,8 +2,10 @@ package app
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
+	"yingce/backend/internal/model"
 	"yingce/backend/internal/payment"
 	"yingce/backend/internal/protocol"
 )
@@ -114,6 +116,45 @@ func TestTopupProductCreditAmountStaysWithinSafeLimit(t *testing.T) {
 		Name: "有效积分商品", AmountFen: 1, CreditsMicrocredits: maxTopupCreditsMicrocredits,
 	}); err != nil {
 		t.Fatalf("maximum safe top-up credits: %v", err)
+	}
+}
+
+func TestTopupProductMarketingAndBonusValidation(t *testing.T) {
+	base := TopupProductRequest{Name: "套餐", Kind: model.TopupProductKindCredits, AmountFen: 100, Currency: "CNY", ReferenceAmountFen: 200, PromotionDisplay: model.TopupPromotionDiscount, BadgeText: "推荐", BadgeColor: "#a17fc3", Featured: true, CreditsMicrocredits: 120_000_000, BonusCreditsMicrocredits: 20_000_000}
+	product, err := topupProductFromRequest("id", "admin", base)
+	if err != nil || product.Revision != 1 || product.BadgeColor != "#A17FC3" || product.CreditsMicrocredits != 120_000_000 {
+		t.Fatalf("product=%+v err=%v", product, err)
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*TopupProductRequest)
+	}{
+		{"bonus_equals_total", func(r *TopupProductRequest) { r.BonusCreditsMicrocredits = r.CreditsMicrocredits }},
+		{"negative_bonus", func(r *TopupProductRequest) { r.BonusCreditsMicrocredits = -1 }},
+		{"wrong_bonus_kind", func(r *TopupProductRequest) { r.BonusStorageBytes = 1 << 30 }},
+		{"low_reference", func(r *TopupProductRequest) { r.ReferenceAmountFen = 99 }},
+		{"no_discount", func(r *TopupProductRequest) { r.ReferenceAmountFen = r.AmountFen }},
+		{"unknown_display", func(r *TopupProductRequest) { r.PromotionDisplay = "other" }},
+		{"long_badge", func(r *TopupProductRequest) { r.BadgeText = strings.Repeat("字", 13) }},
+		{"invalid_color", func(r *TopupProductRequest) { r.BadgeColor = "#FFF" }},
+		{"alpha_color", func(r *TopupProductRequest) { r.BadgeColor = "#12345678" }},
+		{"missing_color", func(r *TopupProductRequest) { r.BadgeColor = "" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := base
+			tc.mutate(&input)
+			if _, err := topupProductFromRequest("id", "admin", input); err == nil {
+				t.Fatal("invalid marketing offer accepted")
+			}
+		})
+	}
+	storage := TopupProductRequest{Name: "存储", Kind: model.TopupProductKindStorage, AmountFen: 100, Currency: "CNY", StorageBytes: 12 << 30, BonusStorageBytes: 2 << 30, StorageDurationDays: 31}
+	if product, err := topupProductFromRequest("storage", "admin", storage); err != nil || product.StorageBytes != 12<<30 || product.BonusStorageBytes != 2<<30 || product.PromotionDisplay != model.TopupPromotionNone {
+		t.Fatalf("storage=%+v err=%v", product, err)
+	}
+	storage.BonusStorageBytes = storage.StorageBytes
+	if _, err := topupProductFromRequest("storage", "admin", storage); err == nil {
+		t.Fatal("storage bonus equaling total accepted")
 	}
 }
 

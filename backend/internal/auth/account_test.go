@@ -92,9 +92,9 @@ func TestProfileOAuthAccountNeedsRecentSameSessionReauthentication(t *testing.T)
 func TestProfileEmailTicketBoundToSessionAndReportsOldMailFailure(t *testing.T) {
 	s, db, u, cookie := newProfileTestService(t)
 	var code string
-	s.SetMailSender(func(_ EmailSettingValue, to, subject, body string) error {
+	s.SetMailSender(func(_ EmailSettingValue, to string, mailItem OutgoingMail) error {
 		if to == "new@external.example" {
-			code = codeFromEmailBody(body)
+			code = codeFromEmailBody(mailItem.Text)
 			return nil
 		}
 		return errors.New("mail unavailable")

@@ -76,6 +76,7 @@ func Models() []any {
 		&model.TopupProduct{},
 		&model.PaymentProviderConfig{},
 		&model.PaymentOrder{},
+		&model.PaymentInvoiceRequest{},
 		&model.PaymentNotification{},
 		&model.PaymentReconciliationRun{},
 		&model.PaymentReconciliationItem{},

@@ -52,7 +52,7 @@ func (nopHost) RequestRetryAfter(context.Context, string, time.Duration) time.Du
 type Service struct {
 	repo                *repository.Repository
 	host                Host
-	mailSender          func(EmailSettingValue, string, string, string) error
+	mailSender          func(EmailSettingValue, string, OutgoingMail) error
 	turnstileHTTPClient *http.Client
 	emailCodeMu         sync.Mutex
 	registrationMu      sync.Mutex
@@ -78,14 +78,14 @@ type SMSDelivery interface {
 
 func (s *Service) SetSMSDelivery(delivery SMSDelivery) { s.sms = delivery }
 
-func New(repo *repository.Repository, host Host, mailSender func(EmailSettingValue, string, string, string) error) *Service {
+func New(repo *repository.Repository, host Host, mailSender func(EmailSettingValue, string, OutgoingMail) error) *Service {
 	if host == nil {
 		host = nopHost{}
 	}
 	return &Service{repo: repo, host: host, mailSender: mailSender}
 }
 
-func (s *Service) SetMailSender(fn func(EmailSettingValue, string, string, string) error) {
+func (s *Service) SetMailSender(fn func(EmailSettingValue, string, OutgoingMail) error) {
 	if s == nil {
 		return
 	}

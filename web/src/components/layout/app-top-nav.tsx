@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 
@@ -6,6 +6,7 @@ import { BannerAnnouncementsSlider } from "@/components/layout/banner-announceme
 import { ModelSetupGuide } from "@/components/layout/model-setup-guide";
 import { WorkspaceSidebarNav } from "@/components/layout/workspace-sidebar-nav";
 import { readWorkspaceSidebarCollapsed, writeWorkspaceSidebarCollapsed } from "@/components/layout/workspace-sidebar-state";
+import { WorkspacePointerField } from "@/components/layout/workspace-pointer-field";
 import { WorkspaceTopBar } from "@/components/layout/workspace-top-bar";
 import { WorkspaceTopBarExtensionProvider } from "@/components/layout/workspace-top-bar-extension";
 import { WorkspaceSidebarExtensionProvider } from "@/components/layout/workspace-sidebar-extension";
@@ -28,6 +29,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     const [mobileSidebarExpanded, setMobileSidebarExpanded] = useState(false);
     const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(readWorkspaceSidebarCollapsed);
     const [paletteOpen, setPaletteOpen] = useState(false);
+    const stageRef = useRef<HTMLDivElement>(null);
     const userId = useUserStore((state) => state.user?.id);
     const sessionHydrated = useUserStore((state) => state.hydrated);
     const deleteDialogOpen = useCanvasUiStore((state) => state.deleteProjectIds.length > 0);
@@ -50,6 +52,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     const episodeCut = dramaStudio && pagePath.includes("/e/") && params.get("tab") === "final" && !["cast", "inbox", "settings"].includes(params.get("view") ?? "");
     const hideChrome = pathname.startsWith("/admin") || /^\/canvas\/[^/]+/.test(pagePath) || dramaStudio;
     const showGlobalTopBar = !hideChrome;
+    const pointerField = showGlobalTopBar && !/^\/(?:toolbox(?:\/|$)|ecommerce(?:\/|$)|skills\/[^/]+\/edit(?:\/|$)|projects\/new(?:\/|$))/.test(pagePath);
     const spatialWorkbench = isSpatialWorkbenchPath(pathname);
     const creationWorkspace = pagePath === "/" || pagePath === "/create";
     const teamWorkspace = pathname.startsWith("/teams/");
@@ -130,7 +133,8 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
                                 </aside>
                             ) : null}
 
-                            <div className="app-workspace-stage relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                            <div ref={stageRef} className={cn("app-workspace-stage relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden", pointerField && "has-pointer-field")}>
+                                {pointerField ? <WorkspacePointerField stageRef={stageRef} routeKey={pagePath} /> : null}
                                 {showGlobalTopBar ? <WorkspaceTopBar sidebarOpen={isMobileViewport() ? mobileSidebarExpanded : !desktopSidebarCollapsed} onToggleSidebar={toggleSidebar} /> : null}
                                 <div className={cn("relative min-h-0 min-w-0 flex-1 overflow-hidden", showGlobalTopBar && "workspace-route-content")}>{children}</div>
                             </div>

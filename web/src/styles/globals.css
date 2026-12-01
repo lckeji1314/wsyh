@@ -55,17 +55,6 @@
     --palette-status-loading: #2563eb;
     --palette-status-warning: #d97706;
 
-    /* 顶部常驻通知条主题色：按「通知类型」区分底色（类型定义见 lib/announcements/banner-notice）
-       两档取值都由白字对比度反推——light 档 ≥ 4.5:1（WCAG AA 正文），dark 档约 8.5:1（压暗避免刺眼）*/
-    --palette-banner-notice-500: #5c67e2; /* 公告 · 白字 4.67:1 */
-    --palette-banner-notice-700: #3f4590; /* 白字 8.52:1 */
-    --palette-banner-activity-500: #da2470; /* 活动 · 白字 4.70:1 */
-    --palette-banner-activity-700: #7b3552; /* 白字 8.49:1 */
-    --palette-banner-update-500: #138279; /* 更新 · 白字 4.67:1 */
-    --palette-banner-update-700: #235450; /* 白字 8.55:1 */
-    --palette-banner-warning-500: #b55b0c; /* 警告 · 白字 4.70:1 */
-    --palette-banner-warning-700: #6a4424; /* 白字 8.52:1 */
-
     /* --- 2. 间距（4px 栅格 + 半距）--- */
     --space-0: 0px;
     --space-half: 2px; /* 仅用于 1-2px 的视觉微调，不作为常规间距 */
@@ -858,15 +847,6 @@
     --accent-soft: var(--workspace-accent-soft);
     --muted: var(--color-neutral-100);
 
-    /* 顶部常驻通知条（Layer 3 组件引用；文字恒为白）
-       四个 --notice-banner-surface-<type> 与通知类型一一对应，dark 覆盖见 .dark 语义覆盖区；
-       --notice-banner-surface 是「公告」的别名，供不区分类型的引用使用。*/
-    --notice-banner-surface-notice: var(--palette-banner-notice-500);
-    --notice-banner-surface-activity: var(--palette-banner-activity-500);
-    --notice-banner-surface-update: var(--palette-banner-update-500);
-    --notice-banner-surface-warning: var(--palette-banner-warning-500);
-    --notice-banner-surface: var(--notice-banner-surface-notice);
-
     /* Canvas Theme 语义（从 CSS 变量反序列化到 TS 主题对象，对应 #96 决策3）*/
     --cn-text: var(--color-neutral-950);
     --cn-muted: var(--color-neutral-500);
@@ -1043,13 +1023,6 @@
     --surface-hover: rgba(255, 255, 255, 0.07);
     --surface-active: rgba(255, 255, 255, 0.12);
     --muted: var(--color-neutral-900);
-
-    /* 顶部常驻通知条：暗色下四种类型统一压暗，白字对比度约 8.5:1 */
-    --notice-banner-surface-notice: var(--palette-banner-notice-700);
-    --notice-banner-surface-activity: var(--palette-banner-activity-700);
-    --notice-banner-surface-update: var(--palette-banner-update-700);
-    --notice-banner-surface-warning: var(--palette-banner-warning-700);
-    --notice-banner-surface: var(--notice-banner-surface-notice);
 
     /* composio 文字层级（dark 直取）*/
     --workspace-text-body: var(--text-secondary); /* body（tokens.json text/body）*/
@@ -1657,8 +1630,6 @@
         --workspace-accent: #171717;
         --workspace-accent-soft: rgba(17, 17, 17, 0.065);
         background-color: var(--workspace-canvas);
-        background-image: linear-gradient(var(--workspace-grid-line) 1px, transparent 1px), linear-gradient(90deg, var(--workspace-grid-line) 1px, transparent 1px);
-        background-size: 34px 34px;
     }
 
     .dark .app-spatial-workspace {
@@ -22765,81 +22736,20 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     color: var(--user-ink);
 }
 
-/* 流光背景：两层多色光斑朝相反方向漂移，叠加后颜色持续流动；只动 transform。
-   底层挂在 .ant-modal-container::before，上层挂在 shell::before，遮罩在 shell::after。 */
-.workspace-wallet-modal .ant-modal-container {
-    position: relative;
-    isolation: isolate;
+.workspace-wallet-shell.is-topup {
+    height: auto;
+    min-height: 0;
+    max-height: min(88dvh, 720px);
 }
 
-.workspace-wallet-modal .ant-modal-container::before,
-.workspace-wallet-shell::before {
-    position: absolute;
-    inset: -35%;
-    pointer-events: none;
-    content: "";
-    will-change: transform;
+.workspace-wallet-shell.is-topup .workspace-wallet-header {
+    gap: var(--space-3);
+    padding: var(--space-4) 52px var(--space-3) var(--space-5);
 }
 
-.workspace-wallet-modal .ant-modal-container::before {
-    z-index: 0;
-    background: radial-gradient(22% 26% at 25% 25%, rgba(124, 92, 255, 0.55), transparent 70%), radial-gradient(20% 24% at 72% 30%, rgba(56, 189, 248, 0.45), transparent 70%), radial-gradient(22% 24% at 60% 72%, rgba(236, 72, 153, 0.38), transparent 70%);
-    filter: blur(56px);
-    animation: workspace-wallet-aurora-a 14s ease-in-out infinite alternate;
-}
-
-.workspace-wallet-shell::before {
-    z-index: -1;
-    background: radial-gradient(20% 24% at 75% 20%, rgba(168, 85, 247, 0.42), transparent 70%), radial-gradient(18% 22% at 30% 70%, rgba(34, 211, 238, 0.36), transparent 70%), radial-gradient(18% 20% at 82% 78%, rgba(251, 191, 36, 0.28), transparent 70%);
-    filter: blur(64px);
-    mix-blend-mode: screen;
-    animation: workspace-wallet-aurora-b 19s ease-in-out infinite alternate;
-}
-
-/* 遮罩只压住下半部分，保证商品文字可读；上半部分保留流光。 */
-.workspace-wallet-shell::after {
-    position: absolute;
-    z-index: -1;
-    inset: 0;
-    background: linear-gradient(180deg, transparent 0%, transparent 34%, color-mix(in srgb, var(--user-page-bg) 42%, transparent) 62%, color-mix(in srgb, var(--user-page-bg) 62%, transparent) 100%);
-    pointer-events: none;
-    content: "";
-}
-
-.workspace-wallet-shell {
-    z-index: 1;
-}
-
-@keyframes workspace-wallet-aurora-a {
-    0% {
-        transform: translate3d(-10%, -6%, 0) rotate(0deg) scale(1);
-    }
-    50% {
-        transform: translate3d(8%, 6%, 0) rotate(25deg) scale(1.12);
-    }
-    100% {
-        transform: translate3d(12%, -8%, 0) rotate(50deg) scale(1.04);
-    }
-}
-
-@keyframes workspace-wallet-aurora-b {
-    0% {
-        transform: translate3d(10%, 8%, 0) rotate(0deg) scale(1.08);
-    }
-    50% {
-        transform: translate3d(-8%, -4%, 0) rotate(-30deg) scale(1);
-    }
-    100% {
-        transform: translate3d(-12%, 8%, 0) rotate(-55deg) scale(1.14);
-    }
-}
-
-/* 系统开启“减少动态效果”时保持静止的配色。 */
-@media (prefers-reduced-motion: reduce) {
-    .workspace-wallet-modal .ant-modal-container::before,
-    .workspace-wallet-shell::before {
-        animation: none;
-    }
+.workspace-wallet-shell.is-topup .workspace-wallet-content {
+    flex: 0 1 auto;
+    margin: var(--space-3) var(--space-5) var(--space-4);
 }
 
 .workspace-wallet-header {
@@ -22848,14 +22758,14 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     align-items: center;
     justify-content: space-between;
     gap: 24px;
-    padding: 20px 56px 12px 24px;
+    padding: var(--space-5) 56px var(--space-4) var(--space-6);
     background: transparent;
 }
 
 .workspace-wallet-header h2 {
-    margin: 4px 0 2px;
+    margin: 0 0 var(--space-1);
     color: var(--user-ink);
-    font-size: 16px;
+    font-size: var(--fs-title);
     font-weight: 600;
     letter-spacing: -0.035em;
 }
@@ -22867,28 +22777,14 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     line-height: 1.6;
 }
 
-.workspace-wallet-kicker {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    color: var(--user-accent);
-    font-size: 12px;
-    font-weight: 600;
-}
-
-.workspace-wallet-kicker svg {
-    width: 15px;
-    height: 15px;
-}
-
 .workspace-wallet-balance {
     display: grid;
-    min-width: 156px;
+    min-width: 130px;
     gap: 2px;
     border: 0;
-    border-radius: 12px;
-    background: var(--user-surface-muted);
-    padding: 8px 16px;
+    border-radius: var(--r-md);
+    background: transparent;
+    padding: 0;
     box-shadow: none;
 }
 
@@ -22902,7 +22798,8 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     color: var(--user-ink);
     font-size: 16px;
     font-weight: 600;
-    letter-spacing: -0.04em;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
 }
 
 /* 一级标签：分段控件。浅色底轨 + 明显提亮的选中块，图标用强调色；悬停只轻微提示。 */
@@ -23048,103 +22945,11 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     color: var(--user-accent);
 }
 
-.workspace-wallet-products {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
-}
-
-.workspace-wallet-product {
-    position: relative;
-    display: grid;
-    min-width: 0;
-    gap: 4px;
-    border: 1px solid var(--user-border);
-    border-radius: 12px;
-    background: var(--user-surface-muted);
-    padding: 16px;
-    color: var(--user-ink);
-    text-align: left;
-    transition:
-        border-color 180ms ease,
-        background-color 180ms ease,
-        box-shadow 180ms ease,
-        transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.workspace-wallet-product:hover,
-.workspace-wallet-product:focus-visible {
-    border-color: rgba(107, 94, 231, 0.28);
-    background: var(--user-surface);
-    box-shadow: 0 12px 24px -20px rgba(41, 32, 125, 0.45);
-}
-
-.workspace-wallet-product.is-selected {
-    border-color: rgba(107, 94, 231, 0.45);
-    background: var(--user-accent-soft);
-}
-
-.workspace-wallet-product span,
-.workspace-wallet-product small {
-    overflow: hidden;
-    color: var(--user-ink-muted);
-    font-size: 11px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.workspace-wallet-product strong {
-    font-size: 14px;
-    font-weight: 600;
-}
-
-.workspace-wallet-product > svg {
-    position: absolute;
-    top: 11px;
-    right: 11px;
-    width: 15px;
-    height: 15px;
-    color: var(--user-accent);
-}
-
-.workspace-wallet-provider-row,
 .workspace-wallet-redeem-row {
     display: flex;
     align-items: center;
     gap: 12px;
     margin-top: 16px;
-}
-
-.workspace-wallet-providers {
-    display: flex;
-    min-width: 0;
-    flex: 1 1 auto;
-    flex-wrap: wrap;
-    gap: 8px;
-}
-
-.workspace-wallet-providers button {
-    display: inline-flex;
-    min-height: 36px;
-    align-items: center;
-    gap: 8px;
-    border: 1px solid var(--user-border);
-    border-radius: 12px;
-    background: var(--user-surface-muted);
-    padding: 0 12px;
-    color: var(--user-ink-muted);
-    font-size: 11px;
-}
-
-.workspace-wallet-providers button.is-selected {
-    border-color: rgba(107, 94, 231, 0.32);
-    background: var(--user-accent-soft);
-    color: var(--user-accent);
-}
-
-.workspace-wallet-providers button svg {
-    width: 14px;
-    height: 14px;
 }
 
 .workspace-wallet-redeem-row .ant-input-affix-wrapper,
@@ -23406,15 +23211,16 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
         margin: 16px 16px 16px;
         padding: 0;
     }
-    .workspace-wallet-products {
-        grid-template-columns: 1fr;
+    .workspace-wallet-shell.is-topup .workspace-wallet-content {
+        margin-inline: var(--space-3);
     }
-    .workspace-wallet-provider-row,
+    .workspace-wallet-shell.is-topup .workspace-wallet-header {
+        padding-inline-end: var(--space-5);
+    }
     .workspace-wallet-redeem-row {
         align-items: stretch;
         flex-direction: column;
     }
-    .workspace-wallet-provider-row > .ant-btn,
     .workspace-wallet-redeem-row > .ant-btn {
         width: 100%;
     }
@@ -23432,14 +23238,11 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 
 @media (prefers-reduced-motion: reduce) {
     .creation-featured-card,
-    .creation-featured-media img,
-    .workspace-wallet-product {
+    .creation-featured-media img {
         transition: none !important;
     }
     .creation-featured-card:hover,
-    .creation-featured-card:focus-visible,
-    .workspace-wallet-product:hover,
-    .workspace-wallet-product:focus-visible {
+    .creation-featured-card:focus-visible {
         transform: none;
     }
 }

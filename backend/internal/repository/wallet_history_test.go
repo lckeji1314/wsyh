@@ -213,11 +213,11 @@ func TestWalletHistoryIncomeSources(t *testing.T) {
 		seen[entry.Type] = true
 		switch model.CreditLedgerType(entry.Type) {
 		case model.CreditLedgerPaymentTopup:
-			if entry.PaymentProviderID != "wechat-native" || entry.AmountMicrocredits != 1_000 {
+			if entry.PaymentProviderID != "wechat-native" || entry.AmountMicrocredits != 1_000 || entry.PaymentOrderID != "paid-member" || !entry.InvoiceEligible {
 				t.Fatalf("payment source = %+v", entry)
 			}
 		case model.CreditLedgerRedeem:
-			if entry.AmountMicrocredits != 500 || entry.PaymentProviderID != "" {
+			if entry.AmountMicrocredits != 500 || entry.PaymentProviderID != "" || entry.PaymentOrderID != "" || entry.InvoiceEligible {
 				t.Fatalf("redemption = %+v", entry)
 			}
 		case model.CreditLedgerAdminGrant, model.CreditLedgerAdminAdjust:
@@ -225,7 +225,7 @@ func TestWalletHistoryIncomeSources(t *testing.T) {
 			if entry.Type == string(model.CreditLedgerAdminAdjust) {
 				want = -40
 			}
-			if entry.AmountMicrocredits != want || entry.Note != "人工调整原因" || entry.PaymentProviderID != "" {
+			if entry.AmountMicrocredits != want || entry.Note != "人工调整原因" || entry.PaymentProviderID != "" || entry.PaymentOrderID != "" || entry.InvoiceEligible {
 				t.Fatalf("adjustment = %+v", entry)
 			}
 		default:

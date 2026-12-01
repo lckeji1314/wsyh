@@ -7,6 +7,13 @@ type PaymentNotificationStatus string
 type PaymentReconciliationStatus string
 type PaymentReconciliationResult string
 type TopupSaleStrategy string
+type TopupPromotionDisplay string
+
+const (
+	TopupPromotionNone     TopupPromotionDisplay = "none"
+	TopupPromotionAmount   TopupPromotionDisplay = "amount"
+	TopupPromotionDiscount TopupPromotionDisplay = "discount"
+)
 
 // TopupProductKind 决定支付成功后发放的权益：积分入账或账号文件容量扩容。
 type TopupProductKind string
@@ -51,11 +58,19 @@ const (
 // TopupProduct is the server-owned price and credit snapshot source. Clients
 // select a product ID and can never submit their own payable amount or credits.
 type TopupProduct struct {
-	ID          string           `json:"id" gorm:"primaryKey;size:36"`
-	Name        string           `json:"name" gorm:"size:120"`
-	Description string           `json:"description,omitempty" gorm:"size:500"`
-	Kind        TopupProductKind `json:"kind" gorm:"size:24;not null;default:credits;index"`
-	AmountFen   int64            `json:"amountFen" gorm:"index"`
+	Revision           int64                 `json:"revision" gorm:"not null;default:1"`
+	ReferenceAmountFen int64                 `json:"referenceAmountFen" gorm:"not null;default:0"`
+	PromotionDisplay   TopupPromotionDisplay `json:"promotionDisplay" gorm:"size:16;not null;default:none"`
+	BadgeText          string                `json:"badgeText" gorm:"size:12;not null;default:''"`
+	BadgeColor         string                `json:"badgeColor" gorm:"size:7;not null;default:''"`
+	Featured           bool                  `json:"featured" gorm:"not null;default:false"`
+	// Bonus values are included in the total grant, never added a second time.
+	BonusCreditsMicrocredits int64            `json:"bonusCreditsMicrocredits" gorm:"not null;default:0"`
+	BonusStorageBytes        int64            `json:"bonusStorageBytes" gorm:"not null;default:0"`
+	ID                       string           `json:"id" gorm:"primaryKey;size:36"`
+	Name                     string           `json:"name" gorm:"size:120"`
+	Kind                     TopupProductKind `json:"kind" gorm:"size:24;not null;default:credits;index"`
+	AmountFen                int64            `json:"amountFen" gorm:"index"`
 	// Currency 是售价货币；AmountFen 统一表示该货币的最小单位（分 / 美分）。
 	// 列默认值保持 CNY：Schema 75 用它把升级前的旧商品归为人民币。新建商品总是显式写入货币
 	// （为空时取后台默认充值货币，默认 USD），不依赖列默认值。
@@ -98,23 +113,28 @@ type PaymentProviderConfig struct {
 }
 
 type PaymentOrder struct {
-	ID                    string           `json:"id" gorm:"primaryKey;size:36"`
-	UserID                string           `json:"userId" gorm:"size:36;index;uniqueIndex:idx_payment_user_idempotency,priority:1"`
-	IdempotencyKey        string           `json:"idempotencyKey" gorm:"size:120;uniqueIndex:idx_payment_user_idempotency,priority:2"`
-	MerchantOrderNo       string           `json:"merchantOrderNo" gorm:"size:32;uniqueIndex"`
-	ProductID             string           `json:"productId" gorm:"size:36;index"`
-	ProductName           string           `json:"productName" gorm:"size:120"`
-	ProductKind           TopupProductKind `json:"productKind" gorm:"size:24;not null;default:credits"`
-	StorageBytes          int64            `json:"storageBytes" gorm:"not null;default:0"`
-	StorageDurationDays   int              `json:"storageDurationDays" gorm:"not null;default:0"`
-	StockReserved         bool             `json:"-" gorm:"not null;default:false"`
-	ProviderID            string           `json:"providerId" gorm:"size:80;index;uniqueIndex:idx_payment_provider_trade,priority:1"`
-	PluginID              string           `json:"pluginId" gorm:"size:120;index"`
-	PluginVersion         string           `json:"pluginVersion" gorm:"size:40"`
-	ProviderConfigID      string           `json:"providerConfigId" gorm:"size:36;index"`
-	ProviderConfigVersion int64            `json:"providerConfigVersion"`
-	AmountFen             int64            `json:"amountFen"`
-	Currency              string           `json:"currency" gorm:"size:8"`
+	ProductRevision          int64                 `json:"productRevision" gorm:"not null;default:0"`
+	ReferenceAmountFen       int64                 `json:"referenceAmountFen" gorm:"not null;default:0"`
+	PromotionDisplay         TopupPromotionDisplay `json:"promotionDisplay" gorm:"size:16;not null;default:none"`
+	BonusCreditsMicrocredits int64                 `json:"bonusCreditsMicrocredits" gorm:"not null;default:0"`
+	BonusStorageBytes        int64                 `json:"bonusStorageBytes" gorm:"not null;default:0"`
+	ID                       string                `json:"id" gorm:"primaryKey;size:36"`
+	UserID                   string                `json:"userId" gorm:"size:36;index;uniqueIndex:idx_payment_user_idempotency,priority:1"`
+	IdempotencyKey           string                `json:"idempotencyKey" gorm:"size:120;uniqueIndex:idx_payment_user_idempotency,priority:2"`
+	MerchantOrderNo          string                `json:"merchantOrderNo" gorm:"size:32;uniqueIndex"`
+	ProductID                string                `json:"productId" gorm:"size:36;index"`
+	ProductName              string                `json:"productName" gorm:"size:120"`
+	ProductKind              TopupProductKind      `json:"productKind" gorm:"size:24;not null;default:credits"`
+	StorageBytes             int64                 `json:"storageBytes" gorm:"not null;default:0"`
+	StorageDurationDays      int                   `json:"storageDurationDays" gorm:"not null;default:0"`
+	StockReserved            bool                  `json:"-" gorm:"not null;default:false"`
+	ProviderID               string                `json:"providerId" gorm:"size:80;index;uniqueIndex:idx_payment_provider_trade,priority:1"`
+	PluginID                 string                `json:"pluginId" gorm:"size:120;index"`
+	PluginVersion            string                `json:"pluginVersion" gorm:"size:40"`
+	ProviderConfigID         string                `json:"providerConfigId" gorm:"size:36;index"`
+	ProviderConfigVersion    int64                 `json:"providerConfigVersion"`
+	AmountFen                int64                 `json:"amountFen"`
+	Currency                 string                `json:"currency" gorm:"size:8"`
 	// ChargeAmountFen / ChargeCurrency 是下单时向渠道实际收取的金额快照。渠道结算货币与商品货币不同时
 	// 按 ExchangeRateMicros（1 USD 兑换的 CNY × 1e6）换算；同币种时与 AmountFen / Currency 相同。
 	// 回调、查单和对账都按实收金额校验，汇率调整不影响已创建的订单。

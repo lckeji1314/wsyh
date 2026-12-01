@@ -63,10 +63,17 @@ type UpdatePaymentProviderConfigRequest struct {
 }
 
 type TopupProductRequest struct {
-	Name        string                 `json:"name"`
-	Description string                 `json:"description"`
-	Kind        model.TopupProductKind `json:"kind"`
-	AmountFen   int64                  `json:"amountFen"`
+	Revision                 int64                       `json:"revision"`
+	ReferenceAmountFen       int64                       `json:"referenceAmountFen"`
+	PromotionDisplay         model.TopupPromotionDisplay `json:"promotionDisplay"`
+	BadgeText                string                      `json:"badgeText"`
+	BadgeColor               string                      `json:"badgeColor"`
+	Featured                 bool                        `json:"featured"`
+	BonusCreditsMicrocredits int64                       `json:"bonusCreditsMicrocredits"`
+	BonusStorageBytes        int64                       `json:"bonusStorageBytes"`
+	Name                     string                      `json:"name"`
+	Kind                     model.TopupProductKind      `json:"kind"`
+	AmountFen                int64                       `json:"amountFen"`
 	// Currency 为空时使用后台默认充值货币。
 	Currency            string                  `json:"currency"`
 	CreditsMicrocredits int64                   `json:"creditsMicrocredits"`
@@ -83,8 +90,9 @@ type TopupProductRequest struct {
 }
 
 type CreatePaymentOrderRequest struct {
-	ProductID  string `json:"productId"`
-	ProviderID string `json:"providerId"`
+	ProductRevision int64  `json:"productRevision"`
+	ProductID       string `json:"productId"`
+	ProviderID      string `json:"providerId"`
 	// Method 是渠道内的支付方式 ID；渠道只启用一种方式时可留空。
 	Method         string `json:"method"`
 	IdempotencyKey string `json:"idempotencyKey"`
@@ -98,32 +106,39 @@ type PaymentCheckoutView struct {
 }
 
 type PaymentOrderView struct {
-	ID                  string                   `json:"id"`
-	UserID              string                   `json:"userId,omitempty"`
-	MerchantOrderNo     string                   `json:"merchantOrderNo"`
-	ProductID           string                   `json:"productId"`
-	ProductName         string                   `json:"productName"`
-	ProductKind         model.TopupProductKind   `json:"productKind"`
-	ProviderID          string                   `json:"providerId"`
-	PaymentMethod       string                   `json:"paymentMethod,omitempty"`
-	AmountFen           int64                    `json:"amountFen"`
-	Currency            string                   `json:"currency"`
-	ChargeAmountFen     int64                    `json:"chargeAmountFen"`
-	ChargeCurrency      string                   `json:"chargeCurrency"`
-	ExchangeRate        string                   `json:"exchangeRate,omitempty"`
-	CreditsMicrocredits int64                    `json:"creditsMicrocredits"`
-	StorageBytes        int64                    `json:"storageBytes,omitempty"`
-	StorageDurationDays int                      `json:"storageDurationDays,omitempty"`
-	Status              model.PaymentOrderStatus `json:"status"`
-	ProviderStatus      string                   `json:"providerStatus,omitempty"`
-	ProviderTradeNo     string                   `json:"providerTradeNo,omitempty"`
-	Checkout            PaymentCheckoutView      `json:"checkout"`
-	ExpiresAt           time.Time                `json:"expiresAt"`
-	ProviderPaidAt      *time.Time               `json:"providerPaidAt,omitempty"`
-	CreditedAt          *time.Time               `json:"creditedAt,omitempty"`
-	ClosedAt            *time.Time               `json:"closedAt,omitempty"`
-	CreatedAt           time.Time                `json:"createdAt"`
-	UpdatedAt           time.Time                `json:"updatedAt"`
+	InvoiceStatus            string                      `json:"invoiceStatus,omitempty"`
+	InvoiceDeliveryStatus    string                      `json:"invoiceDeliveryStatus,omitempty"`
+	ProductRevision          int64                       `json:"productRevision"`
+	ReferenceAmountFen       int64                       `json:"referenceAmountFen"`
+	PromotionDisplay         model.TopupPromotionDisplay `json:"promotionDisplay"`
+	BonusCreditsMicrocredits int64                       `json:"bonusCreditsMicrocredits"`
+	BonusStorageBytes        int64                       `json:"bonusStorageBytes"`
+	ID                       string                      `json:"id"`
+	UserID                   string                      `json:"userId,omitempty"`
+	MerchantOrderNo          string                      `json:"merchantOrderNo"`
+	ProductID                string                      `json:"productId"`
+	ProductName              string                      `json:"productName"`
+	ProductKind              model.TopupProductKind      `json:"productKind"`
+	ProviderID               string                      `json:"providerId"`
+	PaymentMethod            string                      `json:"paymentMethod,omitempty"`
+	AmountFen                int64                       `json:"amountFen"`
+	Currency                 string                      `json:"currency"`
+	ChargeAmountFen          int64                       `json:"chargeAmountFen"`
+	ChargeCurrency           string                      `json:"chargeCurrency"`
+	ExchangeRate             string                      `json:"exchangeRate,omitempty"`
+	CreditsMicrocredits      int64                       `json:"creditsMicrocredits"`
+	StorageBytes             int64                       `json:"storageBytes,omitempty"`
+	StorageDurationDays      int                         `json:"storageDurationDays,omitempty"`
+	Status                   model.PaymentOrderStatus    `json:"status"`
+	ProviderStatus           string                      `json:"providerStatus,omitempty"`
+	ProviderTradeNo          string                      `json:"providerTradeNo,omitempty"`
+	Checkout                 PaymentCheckoutView         `json:"checkout"`
+	ExpiresAt                time.Time                   `json:"expiresAt"`
+	ProviderPaidAt           *time.Time                  `json:"providerPaidAt,omitempty"`
+	CreditedAt               *time.Time                  `json:"creditedAt,omitempty"`
+	ClosedAt                 *time.Time                  `json:"closedAt,omitempty"`
+	CreatedAt                time.Time                   `json:"createdAt"`
+	UpdatedAt                time.Time                   `json:"updatedAt"`
 }
 
 type AdminPaymentOrderPage struct {
@@ -152,6 +167,22 @@ type AdminPaymentOrderView struct {
 	User *AdminPaymentOrderUser `json:"user"`
 }
 
+func (s *Service) paymentOrderForRetry(userID, key, productID, providerID, method string) (*PaymentOrderView, error) {
+	existing, err := s.repo.PaymentOrderByIdempotency(userID, key)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	// An omitted method accepts the original server-selected method.
+	if existing.ProductID != productID || existing.ProviderID != providerID || method != "" && existing.PaymentMethod != method {
+		return nil, NewAppError(http.StatusConflict, "支付幂等标识已用于不同的商品或支付渠道")
+	}
+	result := paymentOrderView(*existing)
+	return &result, nil
+}
+
 func (s *Service) CreatePaymentOrder(ctx context.Context, actor *model.User, request CreatePaymentOrderRequest) (*PaymentOrderView, error) {
 	if actor == nil {
 		return nil, Unauthorized("请先登录")
@@ -166,19 +197,23 @@ func (s *Service) CreatePaymentOrder(ctx context.Context, actor *model.User, req
 	productID := strings.TrimSpace(request.ProductID)
 	providerID := strings.TrimSpace(request.ProviderID)
 	requestedMethod := strings.ToLower(strings.TrimSpace(request.Method))
-	if existing, err := s.repo.PaymentOrderByIdempotency(actor.ID, idempotencyKey); err == nil {
-		// 留空方式由服务端自动选定，重试时不视为冲突；显式换了方式则必须换幂等键。
-		if existing.ProductID != productID || existing.ProviderID != providerID || (requestedMethod != "" && existing.PaymentMethod != requestedMethod) {
-			return nil, NewAppError(http.StatusConflict, "支付幂等标识已用于不同的商品或支付渠道")
-		}
-		result := paymentOrderView(*existing)
-		return &result, nil
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
+	if existing, err := s.paymentOrderForRetry(actor.ID, idempotencyKey, productID, providerID, requestedMethod); existing != nil || err != nil {
+		return existing, err
 	}
 	product, err := s.repo.TopupProduct(productID)
-	if err != nil || !product.Enabled {
-		return nil, BadAuthRequest("充值商品不存在或已停用")
+	if err != nil || !product.Enabled || request.ProductRevision <= 0 || request.ProductRevision != product.Revision {
+		// The first lookup may precede another request's commit. Recheck before
+		// reporting a changed offer, which would cause the client to start a new key.
+		if existing, retryErr := s.paymentOrderForRetry(actor.ID, idempotencyKey, productID, providerID, requestedMethod); existing != nil || retryErr != nil {
+			return existing, retryErr
+		}
+		if err != nil || !product.Enabled {
+			return nil, BadAuthRequest("充值商品不存在或已停用")
+		}
+		return nil, paymentProductChanged()
+	}
+	if product.Kind != "" && product.Kind != model.TopupProductKindCredits && product.Kind != model.TopupProductKindStorage {
+		return nil, BadAuthRequest("支付商品类型无效")
 	}
 	// 积分功能关闭时积分商品不可购买；存储空间商品不依赖积分功能。
 	if topupProductKind(product.Kind) == model.TopupProductKindCredits {
@@ -230,6 +265,8 @@ func (s *Service) CreatePaymentOrder(ctx context.Context, actor *model.User, req
 	}
 	now := time.Now()
 	order := &model.PaymentOrder{
+		ProductRevision: product.Revision, ReferenceAmountFen: product.ReferenceAmountFen, PromotionDisplay: product.PromotionDisplay,
+		BonusCreditsMicrocredits: product.BonusCreditsMicrocredits, BonusStorageBytes: product.BonusStorageBytes,
 		ID: newID(), UserID: actor.ID, IdempotencyKey: idempotencyKey, MerchantOrderNo: newID(),
 		ProductID: product.ID, ProductName: product.Name, ProductKind: topupProductKind(product.Kind),
 		StorageBytes: product.StorageBytes, StorageDurationDays: product.StorageDurationDays, ProviderID: provider.Descriptor().ID,
@@ -240,6 +277,9 @@ func (s *Service) CreatePaymentOrder(ctx context.Context, actor *model.User, req
 		ExpiresAt: now.Add(time.Duration(config.CloseAfterMinutes) * time.Minute),
 	}
 	order, created, err := s.repo.CreatePaymentOrderWithProductReservation(order)
+	if errors.Is(err, repository.ErrPaymentProductChanged) {
+		return nil, paymentProductChanged()
+	}
 	if errors.Is(err, repository.ErrTopupUnavailable) {
 		return nil, NewAppError(http.StatusConflict, "充值商品当前不可购买")
 	}
@@ -250,12 +290,22 @@ func (s *Service) CreatePaymentOrder(ctx context.Context, actor *model.User, req
 		view := paymentOrderView(*order)
 		return &view, nil
 	}
-	checkout, err := provider.CreateOrder(ctx, values, paymentCreateRequest(order, product.Name, values, config.ID))
+	createRequest, err := paymentCreateRequest(order, product.Name, values, config.ID)
+	if err != nil {
+		_ = s.repo.SetPaymentOrderCreateFailure(order.ID, safePaymentError(err))
+		return nil, err
+	}
+	checkout, err := provider.CreateOrder(ctx, values, createRequest)
 	if err != nil {
 		_ = s.repo.SetPaymentOrderCreateFailure(order.ID, safePaymentError(err))
 		return nil, WrapAppError(http.StatusBadGateway, "支付渠道下单失败，请稍后重试", err)
 	}
-	if err := s.repo.SetPaymentOrderCheckout(order.ID, checkout.Mode, checkout.Value, checkout.ExpiresAt); err != nil {
+	checkoutAmount, err := paymentCheckoutAmount(order.ProviderID, values, checkout, createRequest.AmountFen)
+	if err != nil {
+		_ = s.repo.SetPaymentOrderCreateFailure(order.ID, safePaymentError(err))
+		return nil, err
+	}
+	if err := s.repo.SetPaymentOrderCheckout(order, checkout.Mode, checkout.Value, checkout.ExpiresAt, checkoutAmount); err != nil {
 		_ = s.repo.SetPaymentOrderCreateFailure(order.ID, safePaymentError(err))
 		return nil, err
 	}
@@ -290,15 +340,29 @@ func resolvePaymentMethod(methods []PaymentMethodView, requested string) (string
 	return "", BadAuthRequest("所选支付方式不可用，请刷新后重试")
 }
 
-// paymentCreateRequest 按订单快照组装渠道下单请求；首次下单与重建收银台共用，保证金额、货币和方式不漂移。
-func paymentCreateRequest(order *model.PaymentOrder, description string, values payment.Config, configID string) payment.CreateRequest {
+// 用原商品金额与汇率快照重建请求，避免把网关调整后的实收金额再次交给网关调整。
+func paymentCreateRequest(order *model.PaymentOrder, description string, values payment.Config, configID string) (payment.CreateRequest, error) {
+	amount, _, err := convertPaymentAmount(order.AmountFen, order.Currency, order.ChargeCurrency, order.ExchangeRateMicros)
+	if err != nil {
+		return payment.CreateRequest{}, err
+	}
 	baseURL := strings.TrimRight(values["publicBaseUrl"], "/")
 	return payment.CreateRequest{
-		MerchantOrderNo: order.MerchantOrderNo, Description: description, AmountFen: order.ChargeAmountFen,
+		MerchantOrderNo: order.MerchantOrderNo, Description: description, AmountFen: amount,
 		Currency: order.ChargeCurrency, Method: order.PaymentMethod, ExpiresAt: order.ExpiresAt,
 		NotifyURL: baseURL + "/api/payments/notify/" + url.PathEscape(order.ProviderID) + "/" + url.PathEscape(configID),
 		ReturnURL: baseURL + "/api/payments/return/" + url.PathEscape(order.ProviderID) + "?orderId=" + url.QueryEscape(order.ID),
+	}, nil
+}
+
+func paymentCheckoutAmount(providerID string, values payment.Config, checkout payment.Checkout, requestedAmount int64) (int64, error) {
+	if checkout.AmountFen == 0 {
+		return requestedAmount, nil
 	}
+	if providerID != "epay" || strings.TrimSpace(values["version"]) == "1" || strings.TrimSpace(values["submitMode"]) == "submit" || checkout.Mode != "qr_code" || checkout.AmountFen < 0 || checkout.AmountFen > 9_007_199_254_740_991 {
+		return 0, NewAppError(http.StatusBadGateway, "支付渠道返回的收款金额无效")
+	}
+	return checkout.AmountFen, nil
 }
 
 func (s *Service) PaymentOrder(actor *model.User, id string) (*PaymentOrderView, error) {
@@ -326,8 +390,22 @@ func (s *Service) PaymentOrders(actor *model.User, page, limit int) (*PaymentOrd
 		return nil, err
 	}
 	views := make([]PaymentOrderView, 0, len(orders))
+	orderIDs := make([]string, 0, len(orders))
 	for _, order := range orders {
 		views = append(views, paymentOrderView(order))
+		if order.Status == model.PaymentOrderCredited {
+			orderIDs = append(orderIDs, order.ID)
+		}
+	}
+	invoices, err := s.repo.PaymentInvoiceSummariesForOrders(actor.ID, orderIDs)
+	if err != nil {
+		return nil, err
+	}
+	for index := range views {
+		if invoice, ok := invoices[views[index].ID]; ok {
+			views[index].InvoiceStatus = invoice.Status
+			views[index].InvoiceDeliveryStatus = invoice.DeliveryStatus
+		}
 	}
 	return &PaymentOrderPage{Orders: views, Total: total, Page: page, Limit: limit}, nil
 }
@@ -381,11 +459,19 @@ func (s *Service) RefreshPaymentCheckout(ctx context.Context, actor *model.User,
 	} else if !errors.Is(queryErr, payment.ErrOrderNotFound) {
 		return nil, WrapAppError(http.StatusBadGateway, "刷新支付收银台前查单失败，请稍后重试", queryErr)
 	}
-	checkout, err := provider.CreateOrder(ctx, values, paymentCreateRequest(order, order.ProductName, values, config.ID))
+	createRequest, err := paymentCreateRequest(order, order.ProductName, values, config.ID)
+	if err != nil {
+		return nil, err
+	}
+	checkout, err := provider.CreateOrder(ctx, values, createRequest)
 	if err != nil {
 		return nil, WrapAppError(http.StatusBadGateway, "刷新支付收银台失败，请稍后重试", err)
 	}
-	if err := s.repo.SetPaymentOrderCheckout(order.ID, checkout.Mode, checkout.Value, checkout.ExpiresAt); err != nil {
+	checkoutAmount, err := paymentCheckoutAmount(order.ProviderID, values, checkout, createRequest.AmountFen)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.repo.SetPaymentOrderCheckout(order, checkout.Mode, checkout.Value, checkout.ExpiresAt, checkoutAmount); err != nil {
 		return nil, err
 	}
 	order, err = s.repo.PaymentOrder(order.ID)
@@ -640,12 +726,12 @@ func (s *Service) paymentRuntimeForOrder(order *model.PaymentOrder) (payment.Pro
 	return provider, config, values, err
 }
 
-// topupProductKind 把迁移前或未填写的类型视为积分商品。
+// 空类型仅对应迁移前的积分商品；显式类型不降级成积分。
 func topupProductKind(kind model.TopupProductKind) model.TopupProductKind {
-	if kind == model.TopupProductKindStorage {
-		return kind
+	if kind == "" {
+		return model.TopupProductKindCredits
 	}
-	return model.TopupProductKindCredits
+	return kind
 }
 
 func paymentOrderView(order model.PaymentOrder) PaymentOrderView {
@@ -662,6 +748,8 @@ func paymentOrderView(order model.PaymentOrder) PaymentOrderView {
 		}
 	}
 	return PaymentOrderView{
+		ProductRevision: order.ProductRevision, ReferenceAmountFen: order.ReferenceAmountFen, PromotionDisplay: order.PromotionDisplay,
+		BonusCreditsMicrocredits: order.BonusCreditsMicrocredits, BonusStorageBytes: order.BonusStorageBytes,
 		ID: order.ID, UserID: order.UserID, MerchantOrderNo: order.MerchantOrderNo, ProductID: order.ProductID, ProductName: order.ProductName,
 		ProductKind: topupProductKind(order.ProductKind), StorageBytes: order.StorageBytes, StorageDurationDays: order.StorageDurationDays,
 		ProviderID: order.ProviderID, PaymentMethod: order.PaymentMethod, AmountFen: order.AmountFen, Currency: order.Currency,

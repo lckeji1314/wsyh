@@ -15,7 +15,7 @@ import (
 
 const CurrentSchemaVersion int64 = 119
 const SchemaLedgerFormat int64 = 2
-const CurrentCustomSchemaVersion int64 = 129
+const CurrentCustomSchemaVersion int64 = 137
 
 const baselineSchemaChecksum = "sha256:open-ai-canvas-schema-v1-20260830"
 const schemaMigrationAppliedAtIndexChecksum = "sha256:schema-migrations-applied-at-index-v2-20260830"

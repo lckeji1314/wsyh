@@ -3,13 +3,14 @@ import { Button, Pagination, Skeleton } from "antd";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { PaymentInvoiceAction } from "@/components/payment/payment-invoice-dialog";
 import { currentLocale } from "@/i18n";
 import { formatPaymentAmount, listPaymentOrders } from "@/services/api/payments";
 import { useUserStore } from "@/stores/use-user-store";
 
 export const paymentOrdersQueryKey = ["payment-orders"] as const;
 
-export function PaymentOrdersPanel({ onOpen }: { onOpen: (id: string) => void }) {
+export function PaymentOrdersPanel({ onOpen, onInvoice }: { onOpen: (id: string) => void; onInvoice: (id: string) => void }) {
     const { t } = useTranslation();
     const userId = useUserStore((state) => state.user?.id);
     const [page, setPage] = useState(1);
@@ -41,9 +42,10 @@ export function PaymentOrdersPanel({ onOpen }: { onOpen: (id: string) => void })
                                     <p className="text-sm text-muted-foreground">{order.merchantOrderNo}</p>
                                     <small>{new Date(order.createdAt).toLocaleString(currentLocale())}</small>
                                 </div>
-                                <div className="flex items-center gap-3">
-                                    <span>{formatPaymentAmount(order.amountFen, order.currency)}</span>
+                                <div className="flex flex-wrap items-center gap-3">
+                                    <span>{order.providerId === "epay" && order.checkout.mode === "qr_code" ? formatPaymentAmount(order.chargeAmountFen, order.chargeCurrency) : formatPaymentAmount(order.amountFen, order.currency)}</span>
                                     <span>{t(`account.payment.status.${order.status}`)}</span>
+                                    <PaymentInvoiceAction eligible={order.status === "credited"} status={order.invoiceStatus} deliveryStatus={order.invoiceDeliveryStatus} onOpen={() => onInvoice(order.id)} />
                                     <Button onClick={() => onOpen(order.id)}>{t(order.status === "pending" ? "account.payment.continuePayment" : "account.payment.viewOrder")}</Button>
                                 </div>
                             </li>

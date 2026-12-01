@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -17,11 +18,13 @@ import (
 	"net"
 	"net/mail"
 	"net/smtp"
+	"net/textproto"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"yingce/backend/internal/emailtpl"
 	"yingce/backend/internal/kernel"
 
@@ -440,9 +443,16 @@ const smtpSessionTimeout = 45 * time.Second
 
 // OutgoingMail 是一封待发送的系统邮件；Text 必须完整可读，HTML 可为空。
 type OutgoingMail struct {
-	Subject string
-	Text    string
-	HTML    string
+	Subject     string
+	Text        string
+	HTML        string
+	Attachments []MailAttachment
+}
+
+type MailAttachment struct {
+	Name        string
+	ContentType string
+	Data        []byte
 }
 
 type smtpStageError struct {
@@ -452,6 +462,17 @@ type smtpStageError struct {
 
 func (e *smtpStageError) Error() string { return "smtp " + e.stage + ": " + e.err.Error() }
 func (e *smtpStageError) Unwrap() error { return e.err }
+
+// EmailDeliveryUncertain reports a lost SMTP confirmation after DATA began.
+// A negative SMTP reply is a definite refusal; a successful DATA reply is final.
+func EmailDeliveryUncertain(err error) bool {
+	var stageErr *smtpStageError
+	if !errors.As(err, &stageErr) || (stageErr.stage != "write_body" && stageErr.stage != "finish_data") {
+		return false
+	}
+	var reply *textproto.Error
+	return !errors.As(err, &reply) || reply.Code < 400 || reply.Code >= 600
+}
 
 func smtpEncryption(setting EmailSettingValue) string {
 	// 465 是隐式 TLS 端口，按 STARTTLS 连接只会超时；这里按端口纠正，其余端口尊重配置。
@@ -521,7 +542,6 @@ func sendSMTPMail(setting EmailSettingValue, recipient string, mailItem Outgoing
 	}
 	stage = "write_body"
 	if _, err := wc.Write(buildMIMEMessage(setting, recipient, mailItem, time.Now())); err != nil {
-		_ = wc.Close()
 		return err
 	}
 	stage = "finish_data"
@@ -529,10 +549,12 @@ func sendSMTPMail(setting EmailSettingValue, recipient string, mailItem Outgoing
 		return err
 	}
 	stage = "quit"
-	return client.Quit()
+	// DATA was accepted. A lost QUIT reply must not turn this into a retryable send.
+	_ = client.Quit()
+	return nil
 }
 
-// buildMIMEMessage 生成 multipart/alternative 邮件。Date 与 Message-ID 是 RFC 5322 必填头，
+// buildMIMEMessage 保留纯文本/alternative 正文，有附件时再加 mixed 外层。Date 与 Message-ID 是 RFC 5322 必填头，
 // 缺失时 QQ 邮箱、Gmail 等会提高垃圾邮件评分。
 func buildMIMEMessage(setting EmailSettingValue, recipient string, mailItem OutgoingMail, now time.Time) []byte {
 	from := mail.Address{Name: setting.FromName, Address: setting.FromEmail}
@@ -550,12 +572,33 @@ func buildMIMEMessage(setting EmailSettingValue, recipient string, mailItem Outg
 	header("MIME-Version", "1.0")
 	header("Auto-Submitted", "auto-generated")
 	header("X-Auto-Response-Suppress", "All")
+	if len(mailItem.Attachments) > 0 {
+		boundary := "=_yc_" + kernel.NewID()
+		header("Content-Type", mime.FormatMediaType("multipart/mixed", map[string]string{"boundary": boundary}))
+		b.WriteString("\r\n--" + boundary + "\r\n")
+		writeMIMEBody(&b, mailItem)
+		for _, attachment := range mailItem.Attachments {
+			b.WriteString("--" + boundary + "\r\n")
+			header("Content-Type", mime.FormatMediaType(attachment.ContentType, map[string]string{"name": attachment.Name}))
+			header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": attachment.Name}))
+			header("Content-Transfer-Encoding", "base64")
+			b.WriteString("\r\n" + wrapBase64(attachment.Data))
+		}
+		b.WriteString("--" + boundary + "--\r\n")
+	} else {
+		writeMIMEBody(&b, mailItem)
+	}
+	return []byte(b.String())
+}
+
+func writeMIMEBody(b *strings.Builder, mailItem OutgoingMail) {
+	header := func(key, value string) { b.WriteString(key + ": " + value + "\r\n") }
 	if strings.TrimSpace(mailItem.HTML) == "" {
 		header("Content-Type", "text/plain; charset=UTF-8")
 		header("Content-Transfer-Encoding", "base64")
 		b.WriteString("\r\n")
-		b.WriteString(wrapBase64(mailItem.Text))
-		return []byte(b.String())
+		b.WriteString(wrapBase64([]byte(mailItem.Text)))
+		return
 	}
 	boundary := "=_yc_" + kernel.NewID()
 	header("Content-Type", `multipart/alternative; boundary="`+boundary+`"`)
@@ -564,14 +607,13 @@ func buildMIMEMessage(setting EmailSettingValue, recipient string, mailItem Outg
 		b.WriteString("--" + boundary + "\r\n")
 		b.WriteString("Content-Type: " + part.kind + "; charset=UTF-8\r\n")
 		b.WriteString("Content-Transfer-Encoding: base64\r\n\r\n")
-		b.WriteString(wrapBase64(part.body))
+		b.WriteString(wrapBase64([]byte(part.body)))
 	}
 	b.WriteString("--" + boundary + "--\r\n")
-	return []byte(b.String())
 }
 
-func wrapBase64(value string) string {
-	encoded := base64.StdEncoding.EncodeToString([]byte(value))
+func wrapBase64(value []byte) string {
+	encoded := base64.StdEncoding.EncodeToString(value)
 	var b strings.Builder
 	for len(encoded) > 76 {
 		b.WriteString(encoded[:76] + "\r\n")
@@ -590,9 +632,11 @@ const (
 	EmailPurposeEmailChanged      = "email_changed"
 	EmailPurposeTest              = "test"
 	EmailPurposeConsumptionReport = "consumption_report"
+	EmailPurposePaymentInvoice    = "payment_invoice"
 	emailLogStatusSent            = "sent"
 	emailLogStatusFailed          = "failed"
 	emailLogStatusSkipped         = "skipped"
+	emailLogStatusUnknown         = "unknown"
 )
 
 // EmailDelivery 描述一次投递的业务上下文，用于发送记录。
@@ -605,19 +649,24 @@ type EmailDelivery struct {
 
 func (s *Service) deliverEmail(setting EmailSettingValue, delivery EmailDelivery) error {
 	started := time.Now()
-	var err error
-	if s.mailSender != nil {
-		err = s.mailSender(setting, delivery.Recipient, delivery.Mail.Subject, delivery.Mail.Text)
-	} else {
-		err = sendSMTPMail(setting, delivery.Recipient, delivery.Mail)
+	err := validateMailAttachments(delivery)
+	if err == nil {
+		if s.mailSender != nil {
+			err = s.mailSender(setting, delivery.Recipient, delivery.Mail)
+		} else {
+			err = sendSMTPMail(setting, delivery.Recipient, delivery.Mail)
+		}
 	}
 	entry := model.EmailLog{ID: kernel.NewID(), UserID: delivery.UserID, Purpose: delivery.Purpose, Recipient: delivery.Recipient, Subject: logSubject(delivery.Mail.Subject), Status: emailLogStatusSent, SMTPHost: setting.Host, DurationMS: time.Since(started).Milliseconds(), CreatedAt: started}
 	if err != nil {
-		reason := smtpLogError(err, setting, delivery.Recipient, delivery.Mail.Subject, delivery.Mail.Text)
+		reason := smtpLogError(err, setting, delivery.Recipient, delivery.Mail)
 		slog.Error("smtp email delivery failed",
 			"host", setting.Host, "port", setting.Port, "encryption", setting.Encryption,
 			"recipient", maskedEmail(delivery.Recipient), "error", reason)
 		entry.Status = emailLogStatusFailed
+		if EmailDeliveryUncertain(err) {
+			entry.Status = emailLogStatusUnknown
+		}
 		entry.Reason = truncateRunes(reason, 500)
 		var stageErr *smtpStageError
 		if errors.As(err, &stageErr) {
@@ -626,6 +675,26 @@ func (s *Service) deliverEmail(setting EmailSettingValue, delivery EmailDelivery
 	}
 	s.appendEmailLog(&entry)
 	return err
+}
+
+func validateMailAttachments(delivery EmailDelivery) error {
+	if len(delivery.Mail.Attachments) == 0 {
+		return nil
+	}
+	if delivery.Purpose != EmailPurposePaymentInvoice {
+		return errors.New("该邮件用途不支持附件")
+	}
+	total := 0
+	for _, attachment := range delivery.Mail.Attachments {
+		total += len(attachment.Data)
+		if strings.TrimSpace(attachment.Name) == "" || len(attachment.Name) > 200 || strings.ContainsAny(attachment.Name, `/\`) || strings.IndexFunc(attachment.Name, unicode.IsControl) >= 0 || !strings.HasSuffix(strings.ToLower(attachment.Name), ".pdf") {
+			return errors.New("邮件附件文件名无效")
+		}
+		if attachment.ContentType != "application/pdf" || !bytes.HasPrefix(attachment.Data, []byte("%PDF-")) || total > 10<<20 {
+			return errors.New("邮件附件必须是总大小不超过 10 MB 的 PDF")
+		}
+	}
+	return nil
 }
 
 // recordSkippedEmail 记录按规则未投递的请求（如找回密码时账号不存在），方便管理员排查“收不到邮件”。
@@ -679,12 +748,28 @@ func (s *Service) EmailBrandName() string {
 
 var emailCodeLogPattern = regexp.MustCompile(`[0-9]{6}`)
 
-func smtpLogError(err error, setting EmailSettingValue, recipient, subject, body string) string {
+func smtpLogError(err error, setting EmailSettingValue, recipient string, mailItem OutgoingMail) string {
+	if len(mailItem.Attachments) > 0 {
+		// A server reply may echo any fragment of a private PDF. Keep only protocol metadata.
+		detail := "邮件附件投递失败"
+		if EmailDeliveryUncertain(err) {
+			detail = "邮件投递结果未知，请核对后再决定是否重发"
+		}
+		var reply *textproto.Error
+		if errors.As(err, &reply) {
+			detail += fmt.Sprintf("（SMTP %d）", reply.Code)
+		}
+		var stageErr *smtpStageError
+		if errors.As(err, &stageErr) {
+			return "smtp " + stageErr.stage + ": " + detail
+		}
+		return detail
+	}
 	// SMTP replies can echo credentials, addresses or message content. Redact
 	// those values before logging while preserving the status and failure detail.
-	secrets := []string{setting.Password, setting.Username, setting.FromEmail, recipient, subject, body,
+	secrets := []string{setting.Password, setting.Username, setting.FromEmail, recipient, mailItem.Subject, mailItem.Text, mailItem.HTML,
 		"\x00" + setting.Username + "\x00" + setting.Password}
-	secrets = append(secrets, emailCodeLogPattern.FindAllString(body, -1)...)
+	secrets = append(secrets, emailCodeLogPattern.FindAllString(mailItem.Text, -1)...)
 	values := make([]string, 0, len(secrets)*2)
 	for _, secret := range secrets {
 		if secret != "" {

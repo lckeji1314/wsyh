@@ -4,10 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"mime/multipart"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"yingce/backend/internal/assets"
@@ -506,8 +510,14 @@ func normalizeAnnouncementInput(req CreateAnnouncementRequest) (string, string, 
 type CreateBannerAnnouncementRequest struct {
 	Title string `json:"title"`
 	// TitleRuns 是标题的样式分段；非空时 Title 由分段文本拼接得出，请求里的 Title 只作兼容兜底。
-	TitleRuns []model.BannerTitleRun `json:"titleRuns"`
-	// NoticeType 通知类型，决定通知条底色；空值按默认类型（公告）处理。
+	TitleRuns     []model.BannerTitleRun `json:"titleRuns"`
+	StylePreset   string                 `json:"stylePreset"`
+	Palette       *model.BannerPalette   `json:"palette"`
+	LabelText     string                 `json:"labelText"`
+	CTALabel      string                 `json:"ctaLabel"`
+	CountdownMode string                 `json:"countdownMode"`
+	CountdownAt   *time.Time             `json:"countdownAt"`
+	// NoticeType 是内容分类，空值按默认类型（公告）处理。
 	// 图标素材（emoji）内嵌在 TitleRuns 的文本里，不单独存字段。
 	NoticeType string     `json:"noticeType"`
 	Link       string     `json:"link"`
@@ -526,15 +536,19 @@ type BannerAnnouncementPage struct {
 	Limit   int                        `json:"pageSize"`
 }
 
-func (s *Service) ActiveBannerAnnouncements() ([]model.BannerAnnouncement, error) {
-	banners, err := s.repo.ActiveBannerAnnouncements(time.Now())
+type ActiveBannerAnnouncementFeed struct {
+	Banners      []model.BannerAnnouncement `json:"banners"`
+	ServerTime   time.Time                  `json:"serverTime"`
+	NextChangeAt *time.Time                 `json:"nextChangeAt"`
+}
+
+func (s *Service) ActiveBannerAnnouncements() (*ActiveBannerAnnouncementFeed, error) {
+	now := time.Now().UTC()
+	banners, nextChange, err := s.repo.ActiveBannerAnnouncements(now)
 	if err != nil {
 		return nil, err
 	}
-	if banners == nil {
-		banners = []model.BannerAnnouncement{}
-	}
-	return banners, nil
+	return &ActiveBannerAnnouncementFeed{Banners: banners, ServerTime: now, NextChangeAt: nextChange}, nil
 }
 
 func (s *Service) AdminBannerAnnouncementPage(actor *model.User, query AdminListQuery) (*BannerAnnouncementPage, error) {
@@ -681,24 +695,119 @@ func bannerTitleRunsText(runs []model.BannerTitleRun) string {
 }
 
 func normalizeBannerLink(link string) (string, error) {
+	if strings.IndexFunc(link, unicode.IsControl) >= 0 {
+		return "", BadAuthRequest("跳转链接不能包含控制字符")
+	}
 	link = strings.TrimSpace(link)
 	if link == "" {
 		return "", nil
 	}
-	lower := strings.ToLower(link)
-	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
-		if utf8.RuneCountInString(link) > 500 {
-			return "", BadAuthRequest("跳转链接不能超过 500 个字符")
-		}
+	if strings.HasPrefix(link, "//") {
+		return "", BadAuthRequest("跳转链接不能使用协议相对地址")
+	}
+	if utf8.RuneCountInString(link) > 500 {
+		return "", BadAuthRequest("跳转链接不能超过 500 个字符")
+	}
+	decoded, err := url.PathUnescape(link)
+	if err != nil || strings.Contains(decoded, "\\") || strings.IndexFunc(decoded, unicode.IsControl) >= 0 {
+		return "", BadAuthRequest("跳转链接含无效转义、反斜杠或控制字符")
+	}
+	parsed, err := url.Parse(link)
+	if err != nil || parsed.User != nil {
+		return "", BadAuthRequest("跳转链接无效或包含登录凭据")
+	}
+	if strings.HasPrefix(link, "/") && parsed.Host == "" && !strings.HasPrefix(parsed.Path, "//") {
 		return link, nil
 	}
-	if strings.HasPrefix(link, "/") {
-		if utf8.RuneCountInString(link) > 500 {
-			return "", BadAuthRequest("站内路径不能超过 500 个字符")
-		}
+	if (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Hostname() != "" {
 		return link, nil
 	}
 	return "", BadAuthRequest("跳转链接仅支持 http(s) 外链或以 / 开头的站内路径")
+}
+
+var bannerStylePresets = map[string]struct{}{
+	"aurora": {}, "ocean": {}, "sunset": {}, "festival": {}, "graphite": {},
+	"fireworks": {}, "premiere": {}, "winter": {}, "blossom": {}, "obsidian": {},
+}
+
+func normalizeBannerPresentation(req *CreateBannerAnnouncementRequest, link string) error {
+	req.StylePreset = strings.ToLower(strings.TrimSpace(req.StylePreset))
+	if req.StylePreset == "" {
+		req.StylePreset = "graphite"
+	}
+	if _, ok := bannerStylePresets[req.StylePreset]; !ok {
+		return BadAuthRequest("公告样式模板无效")
+	}
+	for _, field := range []struct {
+		name  string
+		value *string
+		limit int
+	}{{"标签", &req.LabelText, 16}, {"行动按钮", &req.CTALabel, 20}} {
+		if strings.IndexFunc(*field.value, unicode.IsControl) >= 0 {
+			return BadAuthRequest(fmt.Sprintf("公告%s不能包含控制字符", field.name))
+		}
+		*field.value = strings.TrimSpace(*field.value)
+		if utf8.RuneCountInString(*field.value) > field.limit {
+			return BadAuthRequest(fmt.Sprintf("公告%s最多%d个字符且不能换行", field.name, field.limit))
+		}
+	}
+	if req.CTALabel != "" && link == "" {
+		return BadAuthRequest("设置行动按钮文字时必须填写跳转链接")
+	}
+	if req.StartsAt != nil && req.EndsAt != nil && !req.EndsAt.After(*req.StartsAt) {
+		return BadAuthRequest("展示结束时间必须晚于开始时间")
+	}
+	req.CountdownMode = strings.ToLower(strings.TrimSpace(req.CountdownMode))
+	switch req.CountdownMode {
+	case "", "none":
+		req.CountdownMode, req.CountdownAt = "none", nil
+	case "start", "end":
+		if req.CountdownAt == nil || req.CountdownAt.IsZero() {
+			return BadAuthRequest("开启倒计时时必须填写目标时间")
+		}
+	default:
+		return BadAuthRequest("倒计时模式仅支持 none、start 或 end")
+	}
+	for _, field := range []**time.Time{&req.StartsAt, &req.EndsAt, &req.CountdownAt} {
+		if *field != nil {
+			value := (*field).UTC()
+			*field = &value
+		}
+	}
+	if req.Palette == nil {
+		return nil
+	}
+	palette := *req.Palette
+	for _, color := range []*string{&palette.Background, &palette.Gradient, &palette.Foreground, &palette.Accent} {
+		*color = strings.ToUpper(strings.TrimSpace(*color))
+		if !isBannerTitleHexColor(*color) {
+			return BadAuthRequest("自定义配色的四个颜色均须为不透明 #RRGGBB 格式")
+		}
+	}
+	for _, background := range []string{palette.Background, palette.Gradient} {
+		if bannerColorContrast(palette.Foreground, background) < 4.5 {
+			return BadAuthRequest("自定义文字颜色与两个背景色的对比度均须达到4.5:1，请调整配色")
+		}
+	}
+	req.Palette = &palette
+	return nil
+}
+
+func bannerColorContrast(foreground, background string) float64 {
+	luminance := func(color string) float64 {
+		value, _ := strconv.ParseUint(color[1:], 16, 24)
+		channels := []float64{float64(value>>16) / 255, float64((value>>8)&255) / 255, float64(value&255) / 255}
+		for i, channel := range channels {
+			if channel <= 0.04045 {
+				channels[i] = channel / 12.92
+			} else {
+				channels[i] = math.Pow((channel+0.055)/1.055, 2.4)
+			}
+		}
+		return channels[0]*0.2126 + channels[1]*0.7152 + channels[2]*0.0722
+	}
+	first, second := luminance(foreground), luminance(background)
+	return (math.Max(first, second) + 0.05) / (math.Min(first, second) + 0.05)
 }
 
 // 通知类型的取值白名单。
@@ -737,6 +846,9 @@ func (s *Service) CreateBannerAnnouncement(actor *model.User, req CreateBannerAn
 	if err != nil {
 		return nil, err
 	}
+	if err := normalizeBannerPresentation(&req, link); err != nil {
+		return nil, err
+	}
 	noticeType, err := normalizeBannerNoticeType(req.NoticeType)
 	if err != nil {
 		return nil, err
@@ -745,11 +857,10 @@ func (s *Service) CreateBannerAnnouncement(actor *model.User, req CreateBannerAn
 	if status != "active" && status != "disabled" {
 		return nil, BadAuthRequest("通知状态无效，仅支持 active 或 disabled")
 	}
-	if req.StartsAt != nil && req.EndsAt != nil && req.EndsAt.Before(*req.StartsAt) {
-		return nil, BadAuthRequest("有效期结束时间不能早于开始时间")
-	}
-	now := time.Now()
+	now := time.Now().UTC()
 	banner := &model.BannerAnnouncement{
+		StylePreset: req.StylePreset, Palette: req.Palette, LabelText: req.LabelText, CTALabel: req.CTALabel,
+		CountdownMode: req.CountdownMode, CountdownAt: req.CountdownAt,
 		ID:         newID(),
 		Title:      title,
 		TitleRuns:  titleRuns,
@@ -788,6 +899,9 @@ func (s *Service) UpdateBannerAnnouncement(actor *model.User, id string, req Upd
 	if err != nil {
 		return nil, err
 	}
+	if err := normalizeBannerPresentation(&req, link); err != nil {
+		return nil, err
+	}
 	noticeType, err := normalizeBannerNoticeType(req.NoticeType)
 	if err != nil {
 		return nil, err
@@ -796,9 +910,8 @@ func (s *Service) UpdateBannerAnnouncement(actor *model.User, id string, req Upd
 	if status != "active" && status != "disabled" {
 		return nil, BadAuthRequest("通知状态无效，仅支持 active 或 disabled")
 	}
-	if req.StartsAt != nil && req.EndsAt != nil && req.EndsAt.Before(*req.StartsAt) {
-		return nil, BadAuthRequest("有效期结束时间不能早于开始时间")
-	}
+	banner.StylePreset, banner.Palette, banner.LabelText, banner.CTALabel = req.StylePreset, req.Palette, req.LabelText, req.CTALabel
+	banner.CountdownMode, banner.CountdownAt = req.CountdownMode, req.CountdownAt
 	banner.Title = title
 	banner.TitleRuns = titleRuns
 	banner.NoticeType = noticeType
@@ -807,7 +920,7 @@ func (s *Service) UpdateBannerAnnouncement(actor *model.User, id string, req Upd
 	banner.SortOrder = req.SortOrder
 	banner.StartsAt = req.StartsAt
 	banner.EndsAt = req.EndsAt
-	banner.UpdatedAt = time.Now()
+	banner.UpdatedAt = time.Now().UTC()
 
 	if err := s.repo.UpdateBannerAnnouncement(banner); err != nil {
 		return nil, err

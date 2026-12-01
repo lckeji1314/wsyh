@@ -43,6 +43,9 @@ func TestVideoTokenChannelQuoteAgreesWithTaskBilling(t *testing.T) {
 				t.Fatalf("QuoteChannelModel() error = %v", err)
 			}
 			assertVideoTokenQuote(t, quote, test.wantCost)
+			if quote.LogicalModelID != "" {
+				t.Fatalf("direct channel quote changed model identity: %+v", quote)
+			}
 			assertVideoQuoteHasNoFinancialWrites(t, db)
 
 			input := quoteInput(intent, channelModel.ModelKey)

@@ -8,27 +8,33 @@ import (
 
 // WalletHistoryEntry is a read projection: one billing order or one standalone credit entry.
 type WalletHistoryEntry struct {
-	ID                   string              `json:"id"`
-	Type                 string              `json:"type"`
-	AmountMicrocredits   int64               `json:"amountMicrocredits"`
-	Model                string              `json:"model,omitempty"`
-	Scene                string              `json:"scene,omitempty"`
-	Note                 string              `json:"note,omitempty"`
-	CreatedAt            time.Time           `json:"createdAt"`
-	BillingOrderID       string              `json:"billingOrderId,omitempty"`
-	BillingStatus        model.BillingStatus `json:"billingStatus,omitempty"`
-	ReservedMicrocredits int64               `json:"reservedMicrocredits"`
-	ChargedMicrocredits  int64               `json:"chargedMicrocredits"`
-	RefundedMicrocredits int64               `json:"refundedMicrocredits"`
-	PaymentProviderID    string              `json:"paymentProviderId,omitempty"`
-	PaymentProviderName  string              `json:"paymentProviderName,omitempty" gorm:"-"`
+	ID                    string              `json:"id"`
+	Type                  string              `json:"type"`
+	AmountMicrocredits    int64               `json:"amountMicrocredits"`
+	Model                 string              `json:"model,omitempty"`
+	Scene                 string              `json:"scene,omitempty"`
+	Note                  string              `json:"note,omitempty"`
+	CreatedAt             time.Time           `json:"createdAt"`
+	BillingOrderID        string              `json:"billingOrderId,omitempty"`
+	BillingStatus         model.BillingStatus `json:"billingStatus,omitempty"`
+	ReservedMicrocredits  int64               `json:"reservedMicrocredits"`
+	ChargedMicrocredits   int64               `json:"chargedMicrocredits"`
+	RefundedMicrocredits  int64               `json:"refundedMicrocredits"`
+	PaymentProviderID     string              `json:"paymentProviderId,omitempty"`
+	PaymentProviderName   string              `json:"paymentProviderName,omitempty" gorm:"-"`
+	PaymentOrderID        string              `json:"paymentOrderId,omitempty"`
+	InvoiceEligible       bool                `json:"invoiceEligible"`
+	InvoiceStatus         string              `json:"invoiceStatus,omitempty" gorm:"-"`
+	InvoiceDeliveryStatus string              `json:"invoiceDeliveryStatus,omitempty" gorm:"-"`
 }
 
 func (r *Repository) WalletHistory(userID string, entryType string, limit int, offset int) ([]WalletHistoryEntry, int64, error) {
 	ledger := r.db.Model(&model.CreditLedgerEntry{}).
 		Select(`credit_ledger_entries.id, credit_ledger_entries.type, amount_microcredits, model, scene, note, credit_ledger_entries.created_at,
 			'' AS billing_order_id, '' AS billing_status, 0 AS reserved_microcredits,
-			0 AS charged_microcredits, 0 AS refunded_microcredits, COALESCE(payment_orders.provider_id, '') AS payment_provider_id`).
+			0 AS charged_microcredits, 0 AS refunded_microcredits, COALESCE(payment_orders.provider_id, '') AS payment_provider_id,
+			CASE WHEN credit_ledger_entries.type = 'payment_topup' THEN COALESCE(payment_orders.id, '') ELSE '' END AS payment_order_id,
+			CASE WHEN credit_ledger_entries.type = 'payment_topup' AND payment_orders.status = 'credited' AND payment_orders.product_kind IN ('credits', 'storage') AND payment_orders.charge_amount_fen > 0 THEN TRUE ELSE FALSE END AS invoice_eligible`).
 		Joins("LEFT JOIN payment_orders ON payment_orders.id = credit_ledger_entries.payment_order_id AND payment_orders.user_id = credit_ledger_entries.user_id").
 		Where("credit_ledger_entries.account_id = ? AND billing_order_id = ? AND type <> ?", model.PersonalCreditAccountID(userID), "", model.CreditLedgerReserve)
 	orders := r.db.Model(&model.BillingOrder{}).
@@ -41,7 +47,7 @@ func (r *Repository) WalletHistory(userID string, entryType string, limit int, o
 			created_at, id AS billing_order_id, status AS billing_status,
 			reserved_amount_microcredits AS reserved_microcredits,
 			actual_amount_microcredits AS charged_microcredits,
-			refunded_amount_microcredits AS refunded_microcredits, '' AS payment_provider_id`).
+			refunded_amount_microcredits AS refunded_microcredits, '' AS payment_provider_id, '' AS payment_order_id, FALSE AS invoice_eligible`).
 		Where("billing_account_id = ?", model.PersonalCreditAccountID(userID))
 	switch entryType {
 	case "income":

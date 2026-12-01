@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/textproto"
@@ -34,7 +35,7 @@ func TestEmailDeliveryLogsFailureWithoutSecrets(t *testing.T) {
 		detail += " " + secret + " " + base64.StdEncoding.EncodeToString([]byte(secret))
 	}
 	deliveryErr := errors.New(detail)
-	svc := New(nil, nil, func(EmailSettingValue, string, string, string) error { return deliveryErr })
+	svc := New(nil, nil, func(EmailSettingValue, string, OutgoingMail) error { return deliveryErr })
 	if err := svc.deliverEmail(setting, EmailDelivery{Recipient: recipient, Mail: OutgoingMail{Subject: subject, Text: body}}); err != deliveryErr {
 		t.Fatalf("delivery error was changed: %v", err)
 	}
@@ -56,10 +57,97 @@ func TestEmailDeliveryLogsFailureWithoutSecrets(t *testing.T) {
 			t.Fatalf("SMTP log contains sensitive value %q", secret)
 		}
 	}
-	svc.SetMailSender(func(EmailSettingValue, string, string, string) error { return nil })
+	svc.SetMailSender(func(EmailSettingValue, string, OutgoingMail) error { return nil })
 	output.Reset()
 	if err := svc.deliverEmail(setting, EmailDelivery{Recipient: recipient, Mail: OutgoingMail{Subject: subject, Text: body}}); err != nil || output.Len() != 0 {
 		t.Fatalf("successful delivery produced an error/log: %v %s", err, output.String())
+	}
+}
+
+func TestSMTPDataAcceptanceDistinguishesUnknownAndQuitFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name, dataReply, finalReply, quitReply string
+		unknown, success                       bool
+	}{
+		{name: "data_rejected", dataReply: "554 refused\r\n"},
+		{name: "body_rejected", dataReply: "354 send message\r\n", finalReply: "550 rejected after body\r\n"},
+		{name: "confirmation_lost", dataReply: "354 send message\r\n", unknown: true},
+		{name: "quit_disconnected", dataReply: "354 send message\r\n", finalReply: "250 queued\r\n", success: true},
+		{name: "quit_rejected", dataReply: "354 send message\r\n", finalReply: "250 queued\r\n", quitReply: "500 quit failed\r\n", success: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			done := make(chan error, 1)
+			go func() {
+				conn, err := listener.Accept()
+				if err != nil {
+					done <- err
+					return
+				}
+				defer conn.Close()
+				_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+				reader := bufio.NewReader(conn)
+				for _, step := range []struct{ command, reply string }{
+					{"", "220 localhost\r\n"}, {"EHLO ", "250 localhost\r\n"}, {"MAIL FROM:", "250 OK\r\n"}, {"RCPT TO:", "250 OK\r\n"}, {"DATA", tc.dataReply},
+				} {
+					if step.command != "" {
+						line, err := reader.ReadString('\n')
+						if err != nil || !strings.HasPrefix(line, step.command) {
+							done <- fmt.Errorf("expected %s, got %q: %v", step.command, line, err)
+							return
+						}
+					}
+					if _, err := io.WriteString(conn, step.reply); err != nil {
+						done <- err
+						return
+					}
+				}
+				if strings.HasPrefix(tc.dataReply, "554") {
+					done <- nil
+					return
+				}
+				body, err := io.ReadAll(textproto.NewReader(reader).DotReader())
+				if err != nil || !bytes.Contains(body, []byte("multipart/mixed")) || !bytes.Contains(body, []byte("application/pdf")) {
+					done <- fmt.Errorf("invalid invoice MIME: %v", err)
+					return
+				}
+				if tc.finalReply == "" {
+					done <- nil
+					return
+				}
+				if _, err := io.WriteString(conn, tc.finalReply); err != nil {
+					done <- err
+					return
+				}
+				if tc.success {
+					line, err := reader.ReadString('\n')
+					if err != nil || !strings.HasPrefix(line, "QUIT") {
+						done <- fmt.Errorf("expected QUIT: %q, %v", line, err)
+						return
+					}
+					if tc.quitReply != "" {
+						_, err = io.WriteString(conn, tc.quitReply)
+						if err != nil {
+							done <- err
+							return
+						}
+					}
+				}
+				done <- nil
+			}()
+			setting := EmailSettingValue{Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, Encryption: "none", FromEmail: "sender@example.com"}
+			err = sendSMTPMail(setting, "reader@example.com", OutgoingMail{Subject: "Invoice", Text: "See attachment", Attachments: []MailAttachment{{Name: "invoice.pdf", ContentType: "application/pdf", Data: []byte("%PDF-1.7\nlocal stub")}}})
+			if serverErr := <-done; serverErr != nil {
+				t.Fatal(serverErr)
+			}
+			if (err == nil) != tc.success || EmailDeliveryUncertain(err) != tc.unknown {
+				t.Fatalf("outcome err=%v unknown=%v", err, EmailDeliveryUncertain(err))
+			}
+		})
 	}
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import { BANNER_STYLE_PRESETS } from "@/lib/announcements/banner-notice";
 import {
     BANNER_TITLE_FONT_FAMILIES,
     bannerTitleCharCount,
@@ -79,20 +80,20 @@ describe("通知标题对比度检查", () => {
         expect(bannerTitleContrastRatio("#FFFFFF", "")).toBeNull();
     });
 
-    test("通知条底色 token 的白字对比度必须达到 AA（改 token 时同步更新此处）", () => {
-        // globals.css 的 --palette-banner-notice-500 / -700（「公告」类型）；默认标题为白色 12px 正文，需 >= 4.5:1。
-        // 四种类型的完整覆盖见 test/banner-notice.test.ts。
-        expect(bannerTitleContrastRatio("#FFFFFF", "#5C67E2")).toBeGreaterThanOrEqual(4.5);
-        expect(bannerTitleContrastRatio("#FFFFFF", "#3F4590")).toBeGreaterThanOrEqual(4.5);
+    test("全部预设的正文通过两个背景端点检查，标题独立颜色仍单独校验", () => {
+        for (const { palette } of BANNER_STYLE_PRESETS) {
+            for (const background of [palette.background, palette.gradient]) {
+                expect(bannerTitleContrastRatio(palette.foreground, background)).toBeGreaterThanOrEqual(4.5);
+                const runs = [{ text: "默认正文" }, { text: "可读", color: palette.foreground }, { text: "独立低对比色", color: background }];
+                expect(lowContrastBannerTitleColors(runs, background)).toEqual([background]);
+                expect(bannerTitleRunStyle(runs[0]!)).toEqual({});
+                expect(bannerTitleRunStyle(runs[2]!)).toEqual({ color: background });
+            }
+        }
     });
 
     test("挑出对比度不足的颜色并去重，默认无色不参与检查", () => {
-        const runs = [
-            { text: "低", color: "#808BF5" },
-            { text: "也低", color: "#808BF5" },
-            { text: "足够", color: "#FFFFFF" },
-            { text: "没设颜色" },
-        ];
+        const runs = [{ text: "低", color: "#808BF5" }, { text: "也低", color: "#808BF5" }, { text: "足够", color: "#FFFFFF" }, { text: "没设颜色" }];
         expect(lowContrastBannerTitleColors(runs, "#5C67E2")).toEqual(["#808BF5"]);
         expect(lowContrastBannerTitleColors(runs, "#3F4590")).toEqual(["#808BF5"]);
         expect(lowContrastBannerTitleColors([{ text: "足够", color: "#FFFFFF" }], "#5C67E2")).toEqual([]);

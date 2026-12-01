@@ -185,7 +185,10 @@ func TestWechatRegistrationRequiresVerificationAndRollsBackIdentityConflicts(t *
 		t.Fatal("verification bypass accepted")
 	}
 	var delivered string
-	s.SetMailSender(func(_ EmailSettingValue, _, _, body string) error { delivered = codeFromEmailBody(body); return nil })
+	s.SetMailSender(func(_ EmailSettingValue, _ string, mailItem OutgoingMail) error {
+		delivered = codeFromEmailBody(mailItem.Text)
+		return nil
+	})
 	if err := s.SendRegistrationEmailCode("creator@example.com"); err != nil {
 		t.Fatal(err)
 	}

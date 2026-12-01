@@ -5,8 +5,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 
-import { WalletTopupPanel, type TopupCategory } from "@/components/layout/workspace-wallet-topup";
+import { WalletTopupPanel, topupProductPurchasable } from "@/components/layout/workspace-wallet-topup";
 import { WalletHistoryRow } from "@/components/layout/workspace-wallet-history-row";
+import { PaymentInvoiceDialog } from "@/components/payment/payment-invoice-dialog";
 import { usePaymentOrderFlow } from "@/components/payment/use-payment-order-flow";
 import { PaymentOrdersPanel, paymentOrdersQueryKey } from "@/components/payment/payment-orders-panel";
 import { AppModal } from "@/components/ui/product/app-modal";
@@ -87,7 +88,7 @@ export function WorkspaceWalletModal({
     onClose: () => void;
     creditsEnabled?: boolean;
     initialTab?: WalletModalTab;
-    initialCategory?: TopupCategory;
+    initialCategory?: TopupProductKind;
     pendingPaymentOrderId?: string;
     paymentInvalid?: boolean;
 }) {
@@ -95,10 +96,13 @@ export function WorkspaceWalletModal({
     const { message } = App.useApp();
     const navigate = useNavigate();
     const queryClient = useQueryClient();
-    const redeemPurchaseUrl = useAppearanceStore((state) => state.appearance.redeemPurchaseUrl);
+    const redeemPurchaseUrl = useAppearanceStore((state) => state.appearance.redeemPurchaseUrl).trim();
+    const redeemEnabled = creditsEnabled && Boolean(redeemPurchaseUrl);
+    const [invoiceOrderId, setInvoiceOrderId] = useState("");
     const [tab, setTab] = useState<WalletModalTab>("topup");
-    const [focusKind, setFocusKind] = useState<TopupProductKind | undefined>();
-    const [focusToken, setFocusToken] = useState(0);
+    const userId = useUserStore((state) => state.user?.id);
+    const [activeKind, setActiveKind] = useState<TopupProductKind>(initialCategory === "storage" || !creditsEnabled ? "storage" : "credits");
+    const activeKindRef = useRef(activeKind);
     const [walletResult, setWalletResult] = useState<{ type: WalletHistoryType; data: WalletSummary } | null>(null);
     const [walletLoading, setWalletLoading] = useState(false);
     const [walletError, setWalletError] = useState("");
@@ -107,18 +111,20 @@ export function WorkspaceWalletModal({
     const [paymentOptions, setPaymentOptions] = useState<PaymentOption[]>([]);
     const [usdCnyRate, setUsdCnyRate] = useState("");
     const [paymentsLoading, setPaymentsLoading] = useState(false);
+    const [paymentsError, setPaymentsError] = useState("");
     const [selectedProductId, setSelectedProductId] = useState("");
     const [selectedOptionKey, setSelectedOptionKey] = useState("");
     const [code, setCode] = useState("");
     const [redeeming, setRedeeming] = useState(false);
     const requestSequence = useRef(0);
+    const configSequence = useRef(0);
     const storageQuery = useAccountFileStorageUsage(open);
     const grantsQuery = useQuery({ queryKey: storageGrantsQueryKey, queryFn: listMyStorageGrants, enabled: open });
     const storageMeter = accountStorageMeter(storageQuery.data);
 
-    const selectedProduct = useMemo(() => products.find((item) => item.id === selectedProductId), [products, selectedProductId]);
+    const selectedProduct = useMemo(() => products.find((item) => item.id === selectedProductId && item.kind === activeKind), [products, selectedProductId, activeKind]);
     const selectedOption = useMemo(() => paymentOptions.find((item) => item.key === selectedOptionKey), [paymentOptions, selectedOptionKey]);
-    const activeTab: WalletModalTab = creditsEnabled || tab === "orders" ? tab : "topup";
+    const activeTab: WalletModalTab = tab === "redeem" && !redeemEnabled ? "topup" : creditsEnabled || tab === "orders" ? tab : "topup";
     const historyType = activeTab === "income" ? "income" : "expenses";
     const wallet = walletResult?.data;
     const historyWallet = walletResult?.type === historyType ? wallet : undefined;
@@ -144,31 +150,50 @@ export function WorkspaceWalletModal({
         void reloadWallet(1, nextTab === "income" ? "income" : "expenses");
     };
 
+    const reloadPaymentConfig = async () => {
+        const sequence = ++configSequence.current;
+        setPaymentsLoading(true);
+        setPaymentsError("");
+        try {
+            const [productResult, providerResult, settingsResult] = await Promise.all([listTopupProducts(), listPaymentProviders(), getPaymentSettings()]);
+            if (sequence !== configSequence.current) return;
+            const enabledProducts = productResult.products.filter((item) => item.enabled);
+            const usableProviders = providerResult.providers.filter((item) => item.enabled && item.pluginEnabled && item.configured);
+            const options = paymentOptionsFromProviders(usableProviders);
+            setProducts(enabledProducts);
+            setPaymentOptions(options);
+            setUsdCnyRate(settingsResult.settings.usdCnyRate || "");
+            const preferred = enabledProducts.filter((item) => item.kind === activeKindRef.current);
+            setSelectedProductId((current) => (preferred.some((item) => item.id === current) ? current : preferred.find((item) => topupProductPurchasable(item, Date.now()))?.id || ""));
+            setSelectedOptionKey((current) => (current && options.some((item) => item.key === current) ? current : options[0]?.key || ""));
+        } catch (error) {
+            if (sequence === configSequence.current) setPaymentsError(error instanceof Error ? error.message : t("account.wallet.configLoadFailed"));
+        } finally {
+            if (sequence === configSequence.current) setPaymentsLoading(false);
+        }
+    };
+
+    useEffect(() => {
+        setInvoiceOrderId("");
+    }, [userId, open]);
+
     useEffect(() => {
         if (!open) return;
+        const kind = initialCategory === "storage" || !creditsEnabled ? "storage" : "credits";
+        activeKindRef.current = kind;
+        setActiveKind(kind);
         setTab(initialTab || "topup");
-        setFocusKind(initialCategory && initialCategory !== "all" ? initialCategory : undefined);
         setPage(1);
+        setWalletResult(null);
+        setProducts([]);
+        setSelectedProductId("");
         void reloadWallet(1, initialTab === "income" ? "income" : "expenses");
-        setPaymentsLoading(true);
-        Promise.all([listTopupProducts(), listPaymentProviders(), getPaymentSettings()])
-            .then(([productResult, providerResult, settingsResult]) => {
-                const enabledProducts = productResult.products.filter((item) => item.enabled);
-                const usableProviders = providerResult.providers.filter((item) => item.enabled && item.pluginEnabled && item.configured);
-                const options = paymentOptionsFromProviders(usableProviders);
-                setProducts(enabledProducts);
-                setPaymentOptions(options);
-                setUsdCnyRate(settingsResult.settings.usdCnyRate || "");
-                // 从容量入口进入时优先选中存储空间套餐。
-                const preferred = enabledProducts.filter((item) => !initialCategory || initialCategory === "all" || item.kind === initialCategory);
-                setSelectedProductId((current) =>
-                    current && enabledProducts.some((item) => item.id === current) && !initialCategory ? current : preferred.find((item) => item.canPurchase)?.id || enabledProducts.find((item) => item.canPurchase)?.id || "",
-                );
-                setSelectedOptionKey((current) => (current && options.some((item) => item.key === current) ? current : options[0]?.key || ""));
-            })
-            .catch((error) => message.error(error instanceof Error ? error.message : t("account.wallet.configLoadFailed")))
-            .finally(() => setPaymentsLoading(false));
-    }, [open]);
+        void reloadPaymentConfig();
+        return () => {
+            requestSequence.current += 1;
+            configSequence.current += 1;
+        };
+    }, [open, userId, initialCategory, initialTab, creditsEnabled]);
 
     useEffect(() => {
         if (!open || !paymentInvalid) return;
@@ -189,7 +214,7 @@ export function WorkspaceWalletModal({
         await announceWalletUpdated();
     };
 
-    const payment = usePaymentOrderFlow({ onGranted: announceGranted });
+    const payment = usePaymentOrderFlow({ onGranted: announceGranted, onProductChanged: reloadPaymentConfig });
 
     useEffect(() => {
         if (payment.order) void queryClient.invalidateQueries({ queryKey: paymentOrdersQueryKey });
@@ -214,6 +239,7 @@ export function WorkspaceWalletModal({
     }, [open, pendingPaymentOrderId]);
 
     const redeem = async () => {
+        if (!redeemEnabled) return;
         const normalized = code.trim().toLowerCase();
         if (normalized.length !== 32) {
             message.error(t("account.wallet.redeemCodeInvalid"));
@@ -233,25 +259,27 @@ export function WorkspaceWalletModal({
     };
 
     const startPayment = async () => {
+        if (paymentsLoading || paymentsError || payment.creating) return;
         if (!selectedProduct || !selectedOption) {
             message.error(t("account.wallet.selectRequired"));
             return;
         }
-        if (!selectedProduct.canPurchase) {
+        if (!topupProductPurchasable(selectedProduct, Date.now())) {
             message.error(t("account.wallet.productUnavailable"));
+            void reloadPaymentConfig();
             return;
         }
-        await payment.start(selectedProduct.id, selectedOption.providerId, selectedOption.method);
+        await payment.start(selectedProduct.id, selectedOption.providerId, selectedOption.method, selectedProduct.revision);
     };
 
-    // 定位到某类套餐：滚动到分组，并在当前选中项不属于该类时改选该类第一个可买套餐。
     const focusProducts = (kind: TopupProductKind) => {
+        if (payment.creating) return;
         setTab("topup");
-        setFocusKind(kind);
-        setFocusToken((value) => value + 1);
+        activeKindRef.current = kind;
+        setActiveKind(kind);
         if (selectedProduct?.kind === kind) return;
-        const next = products.find((item) => item.kind === kind && item.canPurchase);
-        if (next) setSelectedProductId(next.id);
+        const next = products.find((item) => item.kind === kind && topupProductPurchasable(item, Date.now()));
+        setSelectedProductId(next?.id || "");
     };
 
     const account = wallet?.account;
@@ -262,16 +290,12 @@ export function WorkspaceWalletModal({
 
     return (
         <>
-            <AppModal flush open={open} title={null} footer={null} centered width="min(920px, calc(100vw - 28px))" onCancel={onClose} rootClassName="workspace-wallet-modal">
-                <div className="workspace-wallet-shell">
+            <AppModal flush open={open} title={null} footer={null} centered width="min(1000px, calc(100vw - 24px))" onCancel={onClose} rootClassName="workspace-wallet-modal">
+                <div className={activeTab === "topup" ? "workspace-wallet-shell is-topup" : "workspace-wallet-shell"}>
                     <header className="workspace-wallet-header">
                         <div>
-                            <span className="workspace-wallet-kicker">
-                                <Coins />
-                                {creditsEnabled ? t("nav.tools.wallet") : t("account.wallet.topupCenter")}
-                            </span>
-                            <h2>{creditsEnabled ? t("account.wallet.title") : t("account.wallet.titleStorage")}</h2>
-                            <p>{creditsEnabled ? t("account.wallet.description") : t("account.wallet.descriptionStorage")}</p>
+                            <h2>{activeTab === "topup" && creditsEnabled ? t("nav.tools.wallet") : creditsEnabled ? t("account.wallet.title") : t("account.wallet.titleStorage")}</h2>
+                            {activeTab !== "topup" ? <p>{creditsEnabled ? t("account.wallet.description") : t("account.wallet.descriptionStorage")}</p> : null}
                         </div>
                         <div className="workspace-wallet-stats">
                             {creditsEnabled ? (
@@ -323,10 +347,12 @@ export function WorkspaceWalletModal({
                         </button>
                         {creditsEnabled ? (
                             <>
-                                <button type="button" role="tab" aria-selected={activeTab === "redeem"} onClick={() => setTab("redeem")}>
-                                    <TicketCheck />
-                                    {t("account.wallet.tabRedeem")}
-                                </button>
+                                {redeemEnabled ? (
+                                    <button type="button" role="tab" aria-selected={activeTab === "redeem"} onClick={() => setTab("redeem")}>
+                                        <TicketCheck />
+                                        {t("account.wallet.tabRedeem")}
+                                    </button>
+                                ) : null}
                                 <button type="button" role="tab" aria-selected={activeTab === "income"} onClick={() => openHistory("income")}>
                                     <Coins />
                                     {t("account.wallet.tabIncome")}
@@ -340,21 +366,24 @@ export function WorkspaceWalletModal({
                     </div>
 
                     {activeTab === "orders" ? (
-                        <PaymentOrdersPanel onOpen={(id) => void payment.showOrder(id)} />
+                        <PaymentOrdersPanel onOpen={(id) => void payment.showOrder(id)} onInvoice={setInvoiceOrderId} />
                     ) : activeTab === "topup" ? (
                         <WalletTopupPanel
                             loading={paymentsLoading}
+                            error={paymentsError}
                             products={products}
                             paymentOptions={paymentOptions}
                             usdCnyRate={usdCnyRate}
-                            focusKind={focusKind}
-                            focusToken={focusToken}
+                            activeKind={activeKind}
+                            onKindChange={focusProducts}
+                            creditsEnabled={creditsEnabled}
                             selectedProduct={selectedProduct}
                             onSelectProduct={setSelectedProductId}
                             selectedOptionKey={selectedOptionKey}
                             onSelectOption={setSelectedOptionKey}
                             creating={payment.creating}
                             onPay={() => void startPayment()}
+                            onRefresh={() => void reloadPaymentConfig()}
                             storageUsage={storageQuery.data}
                             storageGrants={grantsQuery.data?.grants || []}
                             onCleanAssets={() => {
@@ -362,7 +391,7 @@ export function WorkspaceWalletModal({
                                 navigate("/assets");
                             }}
                         />
-                    ) : activeTab === "redeem" ? (
+                    ) : activeTab === "redeem" && redeemEnabled ? (
                         <div className="workspace-wallet-content is-redeem">
                             <section className="workspace-wallet-section is-redeem">
                                 <div className="workspace-wallet-section-heading">
@@ -413,7 +442,7 @@ export function WorkspaceWalletModal({
                                 ) : historyWallet?.entries.length ? (
                                     <div className="workspace-wallet-ledger">
                                         {historyWallet.entries.map((entry) => (
-                                            <WalletHistoryRow key={`${entry.type}:${entry.id}`} entry={entry} />
+                                            <WalletHistoryRow key={`${entry.type}:${entry.id}`} entry={entry} onInvoice={setInvoiceOrderId} />
                                         ))}
                                     </div>
                                 ) : (
@@ -456,6 +485,16 @@ export function WorkspaceWalletModal({
                 </div>
             </AppModal>
 
+            {invoiceOrderId ? (
+                <PaymentInvoiceDialog
+                    key={`${userId}:${invoiceOrderId}`}
+                    orderId={invoiceOrderId}
+                    onClose={() => setInvoiceOrderId("")}
+                    onSaved={async () => {
+                        await Promise.all([queryClient.invalidateQueries({ queryKey: paymentOrdersQueryKey }), reloadWallet(page)]);
+                    }}
+                />
+            ) : null}
             {payment.dialog}
         </>
     );

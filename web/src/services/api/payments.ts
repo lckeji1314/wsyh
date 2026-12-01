@@ -1,4 +1,5 @@
 import { ApiError, compactApiParams, http } from "@/services/api/request";
+import type { PaymentInvoiceStatus, PaymentInvoiceDeliveryStatus } from "@/services/api/payment-invoices";
 
 export type PaymentProvider = {
     id: "wechat-native" | "alipay-page-pay" | string;
@@ -24,20 +25,28 @@ export type PaymentMethod = {
 };
 
 export type TopupSaleStrategy = "unlimited" | "periodic" | "inventory" | "timed";
+export type TopupPromotionDisplay = "none" | "amount" | "discount";
 
 /** credits 发放积分；storage 扩容账号文件容量，storageDurationDays 为 0 表示永久。 */
 export type TopupProductKind = "credits" | "storage";
 
 export type TopupProduct = {
     id: string;
+    revision: number;
     name: string;
-    description?: string;
     kind: TopupProductKind;
     /** 售价，单位是 currency 的最小单位（分 / 美分）。 */
     amountFen: number;
+    referenceAmountFen: number;
+    promotionDisplay: TopupPromotionDisplay;
+    badgeText: string;
+    badgeColor: string;
+    featured: boolean;
     currency: PaymentCurrency;
     creditsMicrocredits: number;
+    bonusCreditsMicrocredits: number;
     storageBytes: number;
+    bonusStorageBytes: number;
     storageDurationDays: number;
     enabled: boolean;
     sortOrder: number;
@@ -59,23 +68,30 @@ export type TopupProduct = {
 export type PaymentOrderStatus = "created" | "pending" | "closing" | "closed" | "credited" | "create_failed";
 
 export type PaymentOrder = {
+    invoiceStatus?: PaymentInvoiceStatus;
+    invoiceDeliveryStatus?: PaymentInvoiceDeliveryStatus;
     id: string;
     userId?: string;
     merchantOrderNo: string;
     productId: string;
+    productRevision: number;
     productName: string;
     productKind: TopupProductKind;
     providerId: string;
     paymentMethod?: string;
     /** 商品售价快照。 */
     amountFen: number;
+    referenceAmountFen: number;
+    promotionDisplay: TopupPromotionDisplay;
     currency: "CNY" | string;
     /** 向渠道实际收取的金额与货币；跨币种时由 exchangeRate（1 USD 兑换的 CNY）换算。 */
     chargeAmountFen: number;
     chargeCurrency: string;
     exchangeRate?: string;
     creditsMicrocredits: number;
+    bonusCreditsMicrocredits: number;
     storageBytes?: number;
+    bonusStorageBytes: number;
     storageDurationDays?: number;
     status: PaymentOrderStatus;
     providerStatus?: string;
@@ -124,7 +140,7 @@ export function listTopupProducts() {
     return http.get<{ products: TopupProduct[] }>("/payments/products");
 }
 
-export function createPaymentOrder(input: { productId: string; providerId: string; method?: string; idempotencyKey: string }) {
+export function createPaymentOrder(input: { productId: string; productRevision: number; providerId: string; method?: string; idempotencyKey: string }) {
     return http.post<{ order: PaymentOrder }>("/payments/orders", input);
 }
 
@@ -180,8 +196,27 @@ export function listAdminTopupProducts() {
     return http.get<{ products: TopupProduct[] }>("/admin/payments/products");
 }
 
-export type TopupProductInput = Pick<TopupProduct, "name" | "kind" | "amountFen" | "currency" | "creditsMicrocredits" | "storageBytes" | "storageDurationDays" | "enabled" | "sortOrder" | "saleStrategy"> & {
-    description?: string;
+export type TopupProductInput = Pick<
+    TopupProduct,
+    | "revision"
+    | "name"
+    | "kind"
+    | "amountFen"
+    | "referenceAmountFen"
+    | "promotionDisplay"
+    | "badgeText"
+    | "badgeColor"
+    | "featured"
+    | "currency"
+    | "creditsMicrocredits"
+    | "bonusCreditsMicrocredits"
+    | "storageBytes"
+    | "bonusStorageBytes"
+    | "storageDurationDays"
+    | "enabled"
+    | "sortOrder"
+    | "saleStrategy"
+> & {
     periodDays?: number;
     periodPurchaseLimit?: number;
     stockTotal?: number;

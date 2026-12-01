@@ -1,19 +1,15 @@
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useReducedMotion } from "motion/react";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 
 import { getActiveBanners, type BannerAnnouncement } from "@/services/api/announcements";
-import {
-    BannerAnnouncementLinkHint,
-    BannerAnnouncementTitle,
-    bannerAnnouncementBarStyle,
-} from "@/components/layout/banner-announcement-content";
+import { BannerAnnouncementArtwork, BannerAnnouncementContent, bannerAnnouncementBarStyle } from "@/components/layout/banner-announcement-content";
 import { useUserStore } from "@/stores/use-user-store";
 
-const BANNER_AUTO_SLIDE_MS = 4000;
+const BANNER_AUTO_SLIDE_MS = 6000;
 const BANNER_DISMISS_STORAGE_PREFIX = "yingce.banner-announcements.dismissed";
 
 export function BannerAnnouncementsSlider() {
@@ -21,27 +17,81 @@ export function BannerAnnouncementsSlider() {
     const navigate = useNavigate();
     const reducedMotion = useReducedMotion();
     const userId = useUserStore((state) => state.user?.id);
-    const [currentIndex, setCurrentIndex] = useState(0);
+    const [currentId, setCurrentId] = useState("");
     const [dismissed, setDismissed] = useState(false);
+    const [hovered, setHovered] = useState(false);
+    const [focused, setFocused] = useState(false);
+    const [visible, setVisible] = useState(() => document.visibilityState === "visible");
+    const [clock, setClock] = useState(Date.now);
+    const bannerRef = useRef<HTMLDivElement>(null);
 
-    const { data } = useQuery({
+    const { data, dataUpdatedAt, refetch } = useQuery({
         queryKey: ["active-banner-announcements"],
         queryFn: getActiveBanners,
         staleTime: 60_000,
         refetchInterval: 3 * 60_000,
     });
 
-    const banners = data?.banners || [];
-    const fingerprint = bannerFeedFingerprint(banners);
+    const now = clock + (data ? Date.parse(data.serverTime) - dataUpdatedAt : 0);
+    const banners = (data?.banners || []).filter((banner) => (!banner.endsAt || Date.parse(banner.endsAt) > now) && (banner.countdownMode !== "end" || !banner.countdownAt || Date.parse(banner.countdownAt) > now));
+    const fingerprint = bannerFeedFingerprint(data?.banners || []);
+    const sequence = banners.map((banner) => banner.id).join("|");
+    const currentIndex = Math.max(
+        0,
+        banners.findIndex((banner) => banner.id === currentId),
+    );
     const hasLink = Boolean(banners[currentIndex % Math.max(banners.length, 1)]?.link);
+    const counting = banners.some((banner) => banner.countdownMode !== "none" && banner.countdownAt && Date.parse(banner.countdownAt) > now);
+    const nextLocalExpiry = Math.min(
+        ...banners
+            .flatMap((banner) => [banner.endsAt, banner.countdownMode === "end" ? banner.countdownAt : null])
+            .map((value) => (value ? Date.parse(value) : NaN))
+            .filter((value) => Number.isFinite(value) && value > now),
+    );
 
     useEffect(() => {
-        if (banners.length <= 1) return;
-        const timer = window.setInterval(() => {
-            setCurrentIndex((prev) => (prev + 1) % banners.length);
-        }, BANNER_AUTO_SLIDE_MS);
+        const update = () => {
+            setVisible(document.visibilityState === "visible");
+            setClock(Date.now());
+        };
+        document.addEventListener("visibilitychange", update);
+        return () => document.removeEventListener("visibilitychange", update);
+    }, []);
+
+    useEffect(() => {
+        setClock(Date.now());
+        if (!visible || dismissed || !counting) return;
+        const timer = window.setInterval(() => setClock(Date.now()), 1000);
         return () => window.clearInterval(timer);
-    }, [banners.length]);
+    }, [visible, dismissed, counting, dataUpdatedAt]);
+
+    // Known expiry times remain authoritative when the boundary refresh fails.
+    useEffect(() => {
+        if (!visible || dismissed || counting || !Number.isFinite(nextLocalExpiry)) return;
+        const timer = window.setTimeout(() => setClock(Date.now()), Math.max(1, Math.min(nextLocalExpiry - now, 2_147_000_000)));
+        return () => window.clearTimeout(timer);
+    }, [visible, dismissed, counting, nextLocalExpiry, now]);
+
+    useEffect(() => {
+        if (!visible || dismissed || !data?.nextChangeAt) return;
+        const delay = Date.parse(data.nextChangeAt) - Date.parse(data.serverTime) - (Date.now() - dataUpdatedAt);
+        const timer = window.setTimeout(
+            () => {
+                setClock(Date.now());
+                void refetch();
+            },
+            Math.max(25, Math.min(delay + 25, 2_147_000_000)),
+        );
+        return () => window.clearTimeout(timer);
+    }, [visible, dismissed, data, dataUpdatedAt, refetch]);
+
+    useEffect(() => {
+        if (banners.length <= 1 || !visible || dismissed || hovered || focused || reducedMotion) return;
+        const timer = window.setTimeout(() => {
+            setCurrentId(banners[(currentIndex + 1) % banners.length].id);
+        }, BANNER_AUTO_SLIDE_MS);
+        return () => window.clearTimeout(timer);
+    }, [sequence, banners.length, currentIndex, visible, dismissed, hovered, focused, reducedMotion]);
 
     const handleClick = () => {
         const current = banners[currentIndex % Math.max(banners.length, 1)];
@@ -53,12 +103,14 @@ export function BannerAnnouncementsSlider() {
         navigate(current.link);
     };
 
-    // banners 数量变化时把下标收拢到有效范围，避免残留越界值。
+    // Keep the current notice through feed reordering; only choose again when it disappears.
     useEffect(() => {
-        if (banners.length > 0 && currentIndex >= banners.length) {
-            setCurrentIndex(0);
+        if (!banners.some((banner) => banner.id === currentId)) {
+            setCurrentId(banners[0]?.id || "");
+            setFocused(Boolean(bannerRef.current?.contains(document.activeElement)));
+            if (!banners.length) setHovered(false);
         }
-    }, [banners.length, currentIndex]);
+    }, [sequence, currentId]);
 
     // 关闭状态按「用户 + 通知快照」记录：后台新增或重新编辑通知后快照变化，通知条会再次出现。
     useEffect(() => {
@@ -68,52 +120,56 @@ export function BannerAnnouncementsSlider() {
     const handleDismiss = () => {
         rememberBannerDismissal(userId, fingerprint);
         setDismissed(true);
+        setHovered(false);
+        setFocused(false);
     };
 
     if (!banners.length || dismissed) return null;
     const currentBanner = banners[currentIndex % banners.length];
 
-    // 底色随每条通知的类型切换：加过渡让不同风格的条目轮播时平滑换色，与标题动画节奏一致。
     return (
         <div
-            className="relative flex min-h-10 w-full shrink-0 items-center justify-center px-4 py-2 text-white transition-colors duration-200 ease-out"
-            style={bannerAnnouncementBarStyle(currentBanner.noticeType)}
+            ref={bannerRef}
+            className="announcement-banner"
+            data-preset={currentBanner.stylePreset}
+            style={bannerAnnouncementBarStyle(currentBanner)}
+            role="region"
+            aria-label={t("account.layout.banner.region")}
+            onMouseEnter={() => setHovered(true)}
+            onMouseLeave={() => setHovered(false)}
+            onFocusCapture={() => setFocused(true)}
+            onBlurCapture={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+            }}
         >
-            <button
-                type="button"
-                onClick={handleClick}
-                disabled={!hasLink}
-                className="group flex h-full w-full min-w-0 items-center justify-center px-8 transition-opacity enabled:hover:opacity-90 disabled:cursor-default"
-                title={hasLink ? t("account.layout.banner.viewDetails") : undefined}
-            >
-                <span className="flex min-w-0 items-center justify-center gap-2">
-                    {/* 标题内容区：通过外层弹性居中对齐，不用固定高度控制 */}
-                    <span className="relative flex min-w-0 items-center justify-center">
-                        <AnimatePresence mode="wait">
-                            <motion.span
-                                key={currentBanner.id}
-                                initial={reducedMotion ? { opacity: 0, y: 0 } : { opacity: 0, y: 10 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                exit={reducedMotion ? { opacity: 0, y: 0 } : { opacity: 0, y: -10 }}
-                                transition={{ duration: 0.2, ease: "easeOut" }}
-                                className="inline-flex items-center justify-center truncate font-semibold tracking-wide drop-shadow-sm"
-                            >
-                                <BannerAnnouncementTitle runs={currentBanner.titleRuns} fallbackText={currentBanner.title} />
-                            </motion.span>
-                        </AnimatePresence>
-                    </span>
-                    {hasLink ? <BannerAnnouncementLinkHint chevronClassName="size-3.5 opacity-80 transition-opacity duration-150 group-hover:opacity-100" /> : null}
-                </span>
-            </button>
-            <button
-                type="button"
-                onClick={handleDismiss}
-                aria-label={t("account.layout.banner.dismiss")}
-                title={t("common.close")}
-                className="absolute right-3 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-full text-white transition-colors hover:bg-white/20"
-            >
-                <X className="size-3.5" aria-hidden="true" />
-            </button>
+            <BannerAnnouncementArtwork preset={currentBanner.stylePreset} />
+            {hasLink ? (
+                <button key={currentBanner.id} type="button" className="banner-content banner-slide" onClick={handleClick}>
+                    <BannerAnnouncementContent banner={currentBanner} now={now} />
+                </button>
+            ) : (
+                <div key={currentBanner.id} className="banner-content banner-slide">
+                    <BannerAnnouncementContent banner={currentBanner} now={now} />
+                </div>
+            )}
+            <div className="banner-controls">
+                {banners.length > 1 ? (
+                    <>
+                        <button className="banner-control banner-step" type="button" aria-label={t("account.layout.banner.previous")} onClick={() => setCurrentId(banners[(currentIndex - 1 + banners.length) % banners.length].id)}>
+                            <ChevronLeft aria-hidden="true" />
+                        </button>
+                        <span className="banner-position" aria-live="off">
+                            {(currentIndex % banners.length) + 1}/{banners.length}
+                        </span>
+                        <button className="banner-control banner-step" type="button" aria-label={t("account.layout.banner.next")} onClick={() => setCurrentId(banners[(currentIndex + 1) % banners.length].id)}>
+                            <ChevronRight aria-hidden="true" />
+                        </button>
+                    </>
+                ) : null}
+                <button type="button" onClick={handleDismiss} aria-label={t("account.layout.banner.dismiss")} className="banner-control">
+                    <X aria-hidden="true" />
+                </button>
+            </div>
         </div>
     );
 }

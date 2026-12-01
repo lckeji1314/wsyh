@@ -107,8 +107,8 @@ func TestRegisterAcceptedTermsCreatesEmailUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	var code string
-	svc.SetMailSender(func(_ EmailSettingValue, _, _ string, body string) error {
-		code = codeFromEmailBody(body)
+	svc.SetMailSender(func(_ EmailSettingValue, _ string, mailItem OutgoingMail) error {
+		code = codeFromEmailBody(mailItem.Text)
 		return nil
 	})
 	if err := svc.SendRegistrationEmailCode("member@example.com"); err != nil {

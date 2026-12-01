@@ -18,9 +18,9 @@ func TestRegistrationDomainPolicyChecksSendingAndRegistration(t *testing.T) {
 	}
 	var deliveredCode string
 	sends := 0
-	svc.SetMailSender(func(_ EmailSettingValue, _, _ string, body string) error {
+	svc.SetMailSender(func(_ EmailSettingValue, _ string, mailItem OutgoingMail) error {
 		sends++
-		deliveredCode = codeFromEmailBody(body)
+		deliveredCode = codeFromEmailBody(mailItem.Text)
 		return nil
 	})
 	if err := svc.SendRegistrationEmailCode("member@blocked.example"); err == nil || !strings.Contains(err.Error(), "白名单") {

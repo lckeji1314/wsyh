@@ -1,6 +1,7 @@
 import { http } from "@/services/api/request";
 import type { ModelTag } from "@/lib/model-tags";
 import type { AuthLoginMode } from "@/services/api/auth";
+import type { PaymentInvoiceStatus, PaymentInvoiceDeliveryStatus } from "@/services/api/payment-invoices";
 
 export type RedeemAllowedCapability = "" | "image" | "video";
 
@@ -58,6 +59,10 @@ export type WalletBillingEntry = {
 };
 
 export type WalletCreditEntry = Pick<CreditLedgerEntry, "id" | "type" | "amountMicrocredits" | "model" | "scene" | "note" | "createdAt"> & {
+    paymentOrderId?: string;
+    invoiceEligible?: boolean;
+    invoiceStatus?: PaymentInvoiceStatus;
+    invoiceDeliveryStatus?: PaymentInvoiceDeliveryStatus;
     paymentProviderId?: string;
     paymentProviderName?: string;
 };

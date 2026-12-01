@@ -40,8 +40,8 @@ func newConsumptionReportTestService(t *testing.T) (*Service, *gorm.DB, *[]repor
 	}
 	mails := &[]reportMail{}
 	repo := repository.New(db)
-	domain := auth.New(repo, nil, func(_ auth.EmailSettingValue, recipient, subject, body string) error {
-		*mails = append(*mails, reportMail{recipient, subject, body})
+	domain := auth.New(repo, nil, func(_ auth.EmailSettingValue, recipient string, mailItem auth.OutgoingMail) error {
+		*mails = append(*mails, reportMail{recipient, mailItem.Subject, mailItem.Text})
 		return nil
 	})
 	return &Service{repo: repo, coordinator: coordinator, auth: domain}, db, mails

@@ -2,6 +2,7 @@ package repository
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ var (
 	ErrPaymentTradeNoConflict    = errors.New("该支付流水号已被使用")
 	ErrPaymentCreditOverflow     = errors.New("积分余额超出上限，无法入账")
 	ErrTopupUnavailable          = errors.New("充值商品当前不可购买")
+	ErrPaymentProductChanged     = errors.New("商品价格或权益已更新，请刷新后重新确认")
 )
 
 // Credit balances are serialized to JavaScript clients as JSON numbers.
@@ -48,6 +50,7 @@ func (r *Repository) TopupProduct(id string) (*model.TopupProduct, error) {
 }
 
 func (r *Repository) CreateTopupProduct(product *model.TopupProduct) error {
+	product.Revision = 1
 	return r.db.Create(product).Error
 }
 
@@ -61,12 +64,20 @@ func (r *Repository) UpdateTopupProduct(id string, build func(existing *model.To
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&existing, "id = ?", strings.TrimSpace(id)).Error; err != nil {
 			return err
 		}
+		revision := existing.Revision
 		product, err := build(&existing)
 		if err != nil {
 			return err
 		}
+		if product.Revision != revision || revision <= 0 || revision == math.MaxInt64 {
+			return ErrPaymentProductChanged
+		}
+		product.Revision = revision + 1
 		return tx.Model(&model.TopupProduct{}).Where("id = ?", existing.ID).Updates(map[string]any{
-			"name": product.Name, "description": product.Description, "amount_fen": product.AmountFen, "currency": product.Currency,
+			"revision": product.Revision, "reference_amount_fen": product.ReferenceAmountFen, "promotion_display": product.PromotionDisplay,
+			"badge_text": product.BadgeText, "badge_color": product.BadgeColor, "featured": product.Featured,
+			"bonus_credits_microcredits": product.BonusCreditsMicrocredits, "bonus_storage_bytes": product.BonusStorageBytes,
+			"name": product.Name, "amount_fen": product.AmountFen, "currency": product.Currency,
 			"kind": product.Kind, "storage_bytes": product.StorageBytes, "storage_duration_days": product.StorageDurationDays,
 			"credits_microcredits": product.CreditsMicrocredits, "enabled": product.Enabled,
 			"sort_order": product.SortOrder, "sale_strategy": product.SaleStrategy,
@@ -117,9 +128,15 @@ func (r *Repository) CreatePaymentOrderWithProductReservation(order *model.Payme
 		// 同一幂等键的重试直接返回原订单：不能被下面的限购/库存检查拦下，
 		// 尤其是周期限购已把这笔待付款订单计入名额。
 		if err := tx.First(&existing, "user_id = ? AND idempotency_key = ?", order.UserID, order.IdempotencyKey).Error; err == nil {
+			if existing.ProductID != order.ProductID || existing.ProviderID != order.ProviderID || existing.PaymentMethod != order.PaymentMethod {
+				return ErrPaymentOrderStateConflict
+			}
 			return nil
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
+		}
+		if order.ProductRevision <= 0 || order.ProductRevision != product.Revision {
+			return ErrPaymentProductChanged
 		}
 		now := time.Now()
 		if !product.Enabled {
@@ -163,6 +180,9 @@ func (r *Repository) CreatePaymentOrderWithProductReservation(order *model.Payme
 		if err := tx.First(&existing, "user_id = ? AND idempotency_key = ?", order.UserID, order.IdempotencyKey).Error; err != nil {
 			return err
 		}
+		if existing.ProductID != order.ProductID || existing.ProviderID != order.ProviderID || existing.PaymentMethod != order.PaymentMethod {
+			return ErrPaymentOrderStateConflict
+		}
 		if order.StockReserved {
 			if err := tx.Model(&model.TopupProduct{}).Where("id = ?", order.ProductID).Updates(map[string]any{"stock_remaining": gorm.Expr("stock_remaining + 1"), "updated_at": now}).Error; err != nil {
 				return err
@@ -179,11 +199,16 @@ func (r *Repository) CreatePaymentOrderWithProductReservation(order *model.Payme
 	return order, true, nil
 }
 
-func (r *Repository) SetPaymentOrderCheckout(id string, checkoutMode, checkoutValue string, checkoutExpiresAt time.Time) error {
+func (r *Repository) SetPaymentOrderCheckout(order *model.PaymentOrder, checkoutMode, checkoutValue string, checkoutExpiresAt time.Time, chargeAmountFen int64) error {
+	if order == nil || chargeAmountFen <= 0 {
+		return ErrPaymentEvidenceMismatch
+	}
+	// A slower concurrent refresh must not replace a newer QR code or its payable amount.
 	updated := r.db.Model(&model.PaymentOrder{}).
-		Where("id = ? AND status IN ?", id, []model.PaymentOrderStatus{model.PaymentOrderCreated, model.PaymentOrderCreateFailed, model.PaymentOrderPending}).
+		Where("id = ? AND status IN ?", order.ID, []model.PaymentOrderStatus{model.PaymentOrderCreated, model.PaymentOrderCreateFailed, model.PaymentOrderPending}).
+		Where("COALESCE(checkout_value, '') = ? AND charge_amount_fen = ?", order.CheckoutValue, order.ChargeAmountFen).
 		Updates(map[string]any{
-			"status": model.PaymentOrderPending, "checkout_mode": checkoutMode, "checkout_value": checkoutValue,
+			"status": model.PaymentOrderPending, "checkout_mode": checkoutMode, "checkout_value": checkoutValue, "charge_amount_fen": chargeAmountFen,
 			"checkout_expires_at": &checkoutExpiresAt, "last_error": "", "updated_at": time.Now(),
 		})
 	if updated.Error != nil {
@@ -310,8 +335,19 @@ func (r *Repository) CompletePaymentOrder(providerID, merchantOrderNo string, ev
 		if order.ChargeAmountFen != evidence.AmountFen || order.ChargeCurrency != evidence.Currency || strings.TrimSpace(evidence.ProviderTradeNo) == "" {
 			return ErrPaymentEvidenceMismatch
 		}
-		storageOrder := order.ProductKind == model.TopupProductKindStorage
-		if order.AmountFen <= 0 || (storageOrder && order.StorageBytes <= 0) || (!storageOrder && order.CreditsMicrocredits <= 0) {
+		if order.AmountFen <= 0 {
+			return ErrPaymentOrderStateConflict
+		}
+		switch order.ProductKind {
+		case model.TopupProductKindStorage:
+			if order.StorageBytes <= 0 || order.BonusStorageBytes < 0 || order.BonusStorageBytes >= order.StorageBytes || order.BonusCreditsMicrocredits != 0 {
+				return ErrPaymentOrderStateConflict
+			}
+		case "", model.TopupProductKindCredits:
+			if order.CreditsMicrocredits <= 0 || order.BonusCreditsMicrocredits < 0 || order.BonusCreditsMicrocredits >= order.CreditsMicrocredits || order.BonusStorageBytes != 0 {
+				return ErrPaymentOrderStateConflict
+			}
+		default:
 			return ErrPaymentOrderStateConflict
 		}
 		if order.Status == model.PaymentOrderCredited {
@@ -329,12 +365,15 @@ func (r *Repository) CompletePaymentOrder(providerID, merchantOrderNo string, ev
 		}
 		referenceKey := "payment:" + providerID + ":" + merchantOrderNo
 		now := time.Now()
-		if storageOrder {
+		switch order.ProductKind {
+		case model.TopupProductKindStorage:
 			if err := grantPaymentStorage(tx, &order, referenceKey, now); err != nil {
 				return err
 			}
-		} else if err := creditPaymentTopup(tx, &order, referenceKey, now); err != nil {
-			return err
+		default:
+			if err := creditPaymentTopup(tx, &order, referenceKey, now); err != nil {
+				return err
+			}
 		}
 		paidAt := evidence.PaidAt
 		if paidAt.IsZero() {

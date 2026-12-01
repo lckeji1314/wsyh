@@ -1,7 +1,7 @@
 import { compactApiParams, http } from "./request";
 
-export type EmailLogPurpose = "registration" | "password_reset" | "verification" | "profile_email" | "email_changed" | "test" | "consumption_report";
-export type EmailLogStatus = "sent" | "failed" | "skipped";
+export type EmailLogPurpose = "registration" | "password_reset" | "verification" | "profile_email" | "email_changed" | "test" | "consumption_report" | "payment_invoice";
+export type EmailLogStatus = "sent" | "failed" | "skipped" | "unknown";
 
 export type EmailLog = {
     id: string;

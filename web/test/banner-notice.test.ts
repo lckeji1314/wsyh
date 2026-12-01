@@ -1,15 +1,29 @@
 import { describe, expect, test } from "bun:test";
+import { createInstance } from "i18next";
+import { createElement, type ComponentProps } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { I18nextProvider } from "react-i18next";
 
+import { BannerAnnouncementContent } from "@/components/layout/banner-announcement-content";
+import { zhCN } from "@/i18n/messages/areas/account/zh-CN";
 import {
     BANNER_NOTICE_DEFAULT_TYPE,
     BANNER_NOTICE_EMOJI_GROUPS,
     BANNER_NOTICE_EMOJIS,
     BANNER_NOTICE_TYPE_VALUES,
     BANNER_NOTICE_TYPES,
-    bannerNoticeSurfaceCSS,
+    BANNER_STYLE_DEFAULT_PRESET,
+    BANNER_STYLE_PRESETS,
+    bannerAccentForeground,
+    bannerCountdownParts,
     bannerNoticeTypeLabel,
+    bannerPaletteContrast,
+    bannerStylePresetMeta,
+    isBannerPalette,
     normalizeBannerNoticeType,
+    resolveBannerPalette,
     searchBannerNoticeEmojis,
+    type BannerPalette,
 } from "@/lib/announcements/banner-notice";
 import { bannerTitleContrastRatio } from "@/lib/announcements/banner-title";
 
@@ -35,15 +49,15 @@ describe("通知类型", () => {
         expect(normalizeBannerNoticeType(" ACTIVITY ")).toBe("activity");
     });
 
-    test("每种类型都有中文名与独立的底色 token", () => {
-        const vars = BANNER_NOTICE_TYPES.map((item) => item.surfaceVar);
-        expect(new Set(vars).size).toBe(vars.length);
+    test("每种内容分类都有中文名且不改变所选配色", () => {
+        const preset = bannerStylePresetMeta("ocean");
         for (const type of BANNER_NOTICE_TYPES) {
             expect(bannerNoticeTypeLabel(type.key)).toBe(type.label);
-            expect(bannerNoticeSurfaceCSS(type.key)).toBe(`var(${type.surfaceVar})`);
+            expect(type.label.trim()).not.toBe("");
+            const banner = { noticeType: type.key, stylePreset: preset.key, palette: null };
+            expect(resolveBannerPalette(banner)).toEqual(preset.palette);
         }
-        // 未知类型也必须拿到可用底色，不能渲染成透明条。
-        expect(bannerNoticeSurfaceCSS("rainbow")).toBe(bannerNoticeSurfaceCSS(BANNER_NOTICE_DEFAULT_TYPE));
+        expect(bannerNoticeTypeLabel("rainbow")).toBe(bannerNoticeTypeLabel(BANNER_NOTICE_DEFAULT_TYPE));
     });
 });
 
@@ -80,11 +94,7 @@ describe("emoji 图标素材库", () => {
     test("emoji 是普通文本：标题纯文本拼接函数必须原样保留它", async () => {
         // 防止未来有人给 run.text 做字符过滤，把 emoji 丢掉。
         const { bannerTitlePlainText } = await import("@/lib/announcements/banner-title");
-        const runs = [
-            { text: "🔥", fontSize: 20 },
-            { text: "限时", color: "#FFE58F" },
-            { text: "大促" },
-        ];
+        const runs = [{ text: "🔥", fontSize: 20 }, { text: "限时", color: "#FFE58F" }, { text: "大促" }];
         expect(bannerTitlePlainText(runs as never)).toBe("🔥限时大促");
     });
 });
@@ -100,12 +110,13 @@ describe("与后端白名单保持一致", () => {
         expect(goSource).toContain(`bannerNoticeDefaultType = "${BANNER_NOTICE_DEFAULT_TYPE}"`);
     });
 
+    test("样式模板的后端白名单逐项等于全部前端预设", async () => {
+        const goSource = await readSource("../../backend/internal/app/announcement.go");
+        expect(new Set(goMapKeys(goSource, "bannerStylePresets"))).toEqual(new Set(BANNER_STYLE_PRESETS.map((preset) => preset.key)));
+    });
+
     test("后端不保存独立图标字段：emoji 必须内嵌在标题分段里", async () => {
-        const [goModel, goApp, goRepo] = await Promise.all([
-            readSource("../../backend/internal/model/models_project.go"),
-            readSource("../../backend/internal/app/announcement.go"),
-            readSource("../../backend/internal/repository/announcement.go"),
-        ]);
+        const [goModel, goApp, goRepo] = await Promise.all([readSource("../../backend/internal/model/models_project.go"), readSource("../../backend/internal/app/announcement.go"), readSource("../../backend/internal/repository/announcement.go")]);
         // 防止 icon 字段被加回来却没人维护白名单：图标的存储形态就是 TitleRuns 的文本。
         expect(goModel).not.toMatch(/\bIcon\s+string/);
         expect(goApp).not.toContain("normalizeBannerIcon");
@@ -113,35 +124,135 @@ describe("与后端白名单保持一致", () => {
     });
 });
 
-describe("通知条主题色", () => {
-    test("四种类型在明暗两档都满足白字对比度要求", async () => {
-        const css = await readSource("../src/styles/globals.css");
-        const value = (token: string) => {
-            const match = css.match(new RegExp(`--${token}:\\s*(#[0-9a-fA-F]{6})`));
-            if (!match) throw new Error(`globals.css 缺少 --${token}`);
-            return match[1];
-        };
-        for (const type of BANNER_NOTICE_TYPES) {
-            // 浅色档是正文级底色，必须达到 WCAG AA 的 4.5:1；
-            // 深色档统一压到 7:1 以上，避免暗色主题里底色过亮。
-            const light = value(`palette-banner-${type.key}-500`);
-            const dark = value(`palette-banner-${type.key}-700`);
-            expect(bannerTitleContrastRatio("#FFFFFF", light)).toBeGreaterThanOrEqual(4.5);
-            expect(bannerTitleContrastRatio("#FFFFFF", dark)).toBeGreaterThanOrEqual(7);
+describe("通知条样式与配色", () => {
+    const palette: BannerPalette = { background: "#000000", gradient: "#222222", foreground: "#FFFFFF", accent: "#000000" };
+
+    test("十种预设都有完整可读配色，默认使用石墨", () => {
+        expect(BANNER_STYLE_DEFAULT_PRESET).toBe("graphite");
+        expect(BANNER_STYLE_PRESETS.map((preset) => preset.key).sort()).toEqual(["aurora", "blossom", "festival", "fireworks", "graphite", "obsidian", "ocean", "premiere", "sunset", "winter"]);
+        for (const preset of BANNER_STYLE_PRESETS) {
+            expect(preset.label.trim()).not.toBe("");
+            expect(bannerStylePresetMeta(preset.key)).toEqual(preset);
+            expect(isBannerPalette(preset.palette)).toBe(true);
+            expect(bannerPaletteContrast(preset.palette).valid).toBe(true);
+            expect(resolveBannerPalette({ stylePreset: preset.key, palette: null })).toEqual(preset.palette);
         }
     });
 
-    test("前台与预览都引用按类型取值的语义 token", async () => {
-        const [globals, adminUi] = await Promise.all([readSource("../src/styles/globals.css"), readSource("../src/styles/admin-ui.css")]);
-        for (const type of BANNER_NOTICE_TYPES) {
-            // surfaceVar 自带 `--` 前缀，拼接时不要再加一次。
-            const name = type.surfaceVar.replace(/^--/, "");
-            // 语义层明暗各定义一次：:root 一次、.dark 一次。
-            const semantic = new RegExp(`--${name}: var\\(--palette-banner-${type.key}-\\d00\\)`, "g");
-            expect(globals.match(semantic)?.length).toBe(2);
-            // 后台预览强制两套底色，不受页面当前主题影响。
-            expect(adminUi).toContain(`--${name}: var(--palette-banner-${type.key}-500)`);
-            expect(adminUi).toContain(`--${name}: var(--palette-banner-${type.key}-700)`);
+    test("完整自定义配色覆盖预设，不修改预设自身", () => {
+        const preset = bannerStylePresetMeta("aurora");
+        const original = { ...preset.palette };
+        expect(resolveBannerPalette({ stylePreset: preset.key, palette })).toEqual(palette);
+        expect(preset.palette).toEqual(original);
+        expect(resolveBannerPalette({ stylePreset: preset.key, palette: null })).toEqual(original);
+    });
+
+    test("四个颜色必须完整且为不透明六位 HEX", () => {
+        expect(isBannerPalette({ ...palette, foreground: "#ffffff" })).toBe(true);
+        for (const value of [undefined, null, {}, { background: "#000000" }]) {
+            expect(isBannerPalette(value)).toBe(false);
+            expect(bannerPaletteContrast(value)).toEqual({ foreground: null, valid: false });
         }
+        for (const field of ["background", "gradient", "foreground", "accent"] as const) {
+            for (const color of [undefined, "", "#FFF", "#FFFF", "#FFFFFFFF", "rgb(255,255,255)", "transparent", "#FFFFFF;background:red"]) {
+                const invalid = { ...palette, [field]: color };
+                expect(isBannerPalette(invalid)).toBe(false);
+                expect(bannerPaletteContrast(invalid)).toEqual({ foreground: null, valid: false });
+            }
+        }
+    });
+
+    test("正文取两个背景端点的最低对比度，强调色不承担正文角色", () => {
+        expect(bannerPaletteContrast(palette)).toEqual({ foreground: bannerTitleContrastRatio("#FFFFFF", "#222222"), valid: true });
+        for (const field of ["background", "gradient"] as const) {
+            expect(bannerPaletteContrast({ ...palette, [field]: "#FFFFFF" })).toEqual({ foreground: 1, valid: false });
+        }
+        expect(bannerPaletteContrast({ ...palette, background: "#FFFFFF", gradient: "#EEEEEE", foreground: "#000000", accent: "#FFFFFF" }).valid).toBe(true);
+        for (const accent of ["#000000", "#FFFFFF", "#777777", "#808080", ...BANNER_STYLE_PRESETS.map((preset) => preset.palette.accent)]) {
+            expect(bannerTitleContrastRatio(bannerAccentForeground(accent), accent)).toBeGreaterThanOrEqual(4.5);
+        }
+        expect(bannerAccentForeground("#000000")).toBe("#FFFFFF");
+        expect(bannerAccentForeground("#FFFFFF")).toBe("#000000");
+    });
+});
+
+describe("通知条倒计时", () => {
+    const target = "2026-12-02T00:00:00Z";
+    const targetTime = Date.parse(target);
+
+    test("关闭、缺失或无效时间不显示倒计时", () => {
+        expect(bannerCountdownParts({ countdownMode: "none", countdownAt: target }, targetTime)).toBeNull();
+        for (const countdownMode of ["start", "end"] as const) {
+            for (const countdownAt of [null, "", "invalid"]) {
+                expect(bannerCountdownParts({ countdownMode, countdownAt }, targetTime)).toBeNull();
+            }
+            expect(bannerCountdownParts({ countdownMode, countdownAt: target }, Number.NaN)).toBeNull();
+            expect(bannerCountdownParts({ countdownMode, countdownAt: target }, Number.POSITIVE_INFINITY)).toBeNull();
+        }
+    });
+
+    test("到点前的不足一秒仍计为一秒，到点及过期不产生负数", () => {
+        for (const countdownMode of ["start", "end"] as const) {
+            const banner = { countdownMode, countdownAt: target };
+            expect(bannerCountdownParts(banner, targetTime - 1)).toEqual({ mode: countdownMode, expired: false, totalSeconds: 1, days: 0, hours: 0, minutes: 0, seconds: 1 });
+            for (const now of [targetTime, targetTime + 1, targetTime + 86_400_000]) {
+                expect(bannerCountdownParts(banner, now)).toEqual({ mode: countdownMode, expired: true, totalSeconds: 0, days: 0, hours: 0, minutes: 0, seconds: 0 });
+            }
+        }
+    });
+
+    test("跨天分解与时区换算一致，展示时间窗口不替代倒计时目标", () => {
+        const now = targetTime - 93_784_000;
+        const banner = { countdownMode: "start" as const, countdownAt: target, startsAt: "2020-01-01T00:00:00Z", endsAt: "2030-01-01T00:00:00Z" };
+        const expected = { mode: "start", expired: false, totalSeconds: 93_784, days: 1, hours: 2, minutes: 3, seconds: 4 };
+        expect(bannerCountdownParts(banner, now)).toEqual(expected);
+        expect(bannerCountdownParts({ ...banner, countdownAt: "2026-12-02T08:00:00+08:00" }, now)).toEqual(expected);
+    });
+});
+
+describe("前台与后台共用的通知内容", () => {
+    const locale = createInstance();
+    void locale.init({ lng: "zh-CN", resources: { "zh-CN": { translation: { account: zhCN } } }, initAsync: false, interpolation: { escapeValue: false } });
+    const banner: ComponentProps<typeof BannerAnnouncementContent>["banner"] = {
+        title: "限时创作福利",
+        stylePreset: "festival",
+        titleRuns: [{ text: "限时创作福利" }],
+        labelText: "限时活动",
+        link: "/wallet",
+        ctaLabel: "立即查看",
+        countdownMode: "end",
+        countdownAt: "2026-12-02T00:00:00Z",
+    };
+    const targetTime = Date.parse(banner.countdownAt!);
+    const render = (input: typeof banner, now = targetTime - 1000) => renderToStaticMarkup(createElement(I18nextProvider, { i18n: locale }, createElement(BannerAnnouncementContent, { banner: input, now })));
+
+    test("倒计时排在标签、标题与行动入口前面", () => {
+        const markup = render(banner);
+        const positions = ["banner-countdown", "banner-label", "banner-title", "banner-action"].map((className) => markup.indexOf(`class="${className}"`));
+        for (const position of positions) expect(position).toBeGreaterThanOrEqual(0);
+        for (let index = 1; index < positions.length; index++) expect(positions[index]!).toBeGreaterThan(positions[index - 1]!);
+        expect(markup).toContain('role="timer"');
+        for (const text of ["距结束", banner.labelText, banner.title, banner.ctaLabel]) expect(markup).toContain(text);
+    });
+
+    test("开始与结束到点显示各自状态并停止显示数字", () => {
+        for (const [countdownMode, expected, other] of [
+            ["start", "已开始", "已结束"],
+            ["end", "已结束", "已开始"],
+        ] as const) {
+            const markup = render({ ...banner, countdownMode }, targetTime);
+            expect(markup).toContain(expected);
+            expect(markup).not.toContain(other);
+            expect(markup).not.toContain('class="banner-countdown-digits"');
+            expect(markup).toContain(banner.title);
+        }
+    });
+
+    test("没有链接时不渲染行动入口，关闭倒计时后保留标题", () => {
+        const markup = render({ ...banner, link: "", countdownMode: "none", countdownAt: null });
+        expect(markup).not.toContain('class="banner-action"');
+        expect(markup).not.toContain(banner.ctaLabel);
+        expect(markup).not.toContain('role="timer"');
+        expect(markup).toContain(banner.title);
     });
 });

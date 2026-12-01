@@ -120,11 +120,45 @@ func TestPaymentSettlementCurrency(t *testing.T) {
 	}
 }
 
-func TestPaymentCreateRequestUsesChargeSnapshot(t *testing.T) {
-	order := &model.PaymentOrder{ID: "o1", MerchantOrderNo: "m1", ProviderID: "epay", AmountFen: 999, Currency: "USD", ChargeAmountFen: 7193, ChargeCurrency: "CNY", PaymentMethod: "wxpay"}
-	request := paymentCreateRequest(order, "100 积分", payment.Config{"publicBaseUrl": "https://pay.example/"}, "cfg")
-	if request.AmountFen != 7193 || request.Currency != "CNY" || request.Method != "wxpay" ||
+func TestPaymentCreateRequestKeepsOriginalAmountAfterGatewayAdjustment(t *testing.T) {
+	order := &model.PaymentOrder{ID: "o1", MerchantOrderNo: "m1", ProviderID: "epay", AmountFen: 999, Currency: "USD", ChargeAmountFen: 7194, ChargeCurrency: "CNY", ExchangeRateMicros: 7_200_000, PaymentMethod: "wxpay"}
+	request, err := paymentCreateRequest(order, "100 积分", payment.Config{"publicBaseUrl": "https://pay.example/"}, "cfg")
+	if err != nil || request.AmountFen != 7193 || request.Currency != "CNY" || request.Method != "wxpay" ||
 		request.NotifyURL != "https://pay.example/api/payments/notify/epay/cfg" || request.ReturnURL != "https://pay.example/api/payments/return/epay?orderId=o1" {
 		t.Fatalf("request = %#v", request)
+	}
+	order.Currency = "CNY"
+	order.AmountFen = 1000
+	order.ChargeAmountFen = 1001
+	order.ExchangeRateMicros = 0
+	request, err = paymentCreateRequest(order, "套餐", payment.Config{}, "cfg")
+	if err != nil || request.AmountFen != 1000 {
+		t.Fatalf("adjustment compounded on refresh: %+v %v", request, err)
+	}
+}
+
+func TestPaymentCheckoutAmountOnlyAcceptsEpayV1QR(t *testing.T) {
+	checkout := payment.Checkout{Mode: "qr_code", AmountFen: 1001}
+	if amount, err := paymentCheckoutAmount("epay", payment.Config{}, checkout, 1000); err != nil || amount != 1001 {
+		t.Fatalf("gateway amount: %d %v", amount, err)
+	}
+	if amount, err := paymentCheckoutAmount("epay", payment.Config{}, payment.Checkout{Mode: "qr_code"}, 1000); err != nil || amount != 1000 {
+		t.Fatalf("missing amount: %d %v", amount, err)
+	}
+	for _, item := range []struct {
+		provider string
+		config   payment.Config
+		checkout payment.Checkout
+	}{
+		{"wechat-native", nil, checkout},
+		{"epay", payment.Config{"version": "1"}, checkout},
+		{"epay", payment.Config{"submitMode": "submit"}, checkout},
+		{"epay", nil, payment.Checkout{Mode: "redirect", AmountFen: 1001}},
+		{"epay", nil, payment.Checkout{Mode: "qr_code", AmountFen: -1}},
+		{"epay", nil, payment.Checkout{Mode: "qr_code", AmountFen: 9_007_199_254_740_992}},
+	} {
+		if _, err := paymentCheckoutAmount(item.provider, item.config, item.checkout, 1000); err == nil {
+			t.Fatalf("unexpected amount override accepted: %+v", item)
+		}
 	}
 }

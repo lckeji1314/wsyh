@@ -4,6 +4,14 @@
 
 易支付渠道协议全部封装在本插件内：V1 下单默认 `POST /mapi.php`（MD5），查单 `GET /api.php?act=order`；V2 下单 `POST /api/pay/create`（RSA，`method=jump`），异步通知为 form/JSON，成功应答 `success`。配置字段包括 `publicBaseUrl`、`pid`、`key`、`gateway`、`submitMode`、`settlementCurrency`、`payTypes`、`version`、`checkoutMode`、`privateKey`、`platformPublicKey`。
 
+### V1 二维码实付金额
+
+`version=0`、`submitMode=api`（或未配置）且下单响应实际返回本地二维码时，插件读取顶层 `money`，按网关结算货币精确换算为最小货币单位，并通过可选的 `Checkout.amountFen` 返回宿主。宿主将其与本次收银入口一起保存，用于实付展示及回调、查单、对账核验；商品标价与积分、存储到账权益不随之变化。
+
+`money` 支持十进制字符串或 JSON 数字，必须大于零且最多两位小数。字段不存在时不返回 `amountFen`，宿主沿用原金额；字段存在但为空、`null`、非法格式、非正数、精度超过两位或超出整数范围时，返回 `epay_invalid_checkout_amount`，不能静默退回原金额。重建收银入口继续提交原下单金额，避免把上次网关调整后的金额再次作为下单金额。
+
+该规则只应用于实际 `qr_code` 收银响应。配置为跳转、未返回二维码而改为跳转、`submit.php` 页面跳转及 V2 均不采用下单响应中的 `money`。
+
 ### submit.php 页面跳转
 
 `submitMode=submit` 时插件不在服务端调用网关，而是按 `pid`、`type`、`out_trade_no`、`notify_url`、`return_url`、`name`、`money` 计算 MD5 签名，生成 `{gateway}/submit.php?...` 作为跳转地址；宿主经 `/api/payments/orders/:id/checkout` 302 到该地址，网关在买家浏览器内按设备选择支付页，因此不传 `device`。地址只含签名，不含商户密钥。该方式只支持 V1/MD5 和 `redirect` 收银方式；查单、关单和通知校验与 `mapi.php` 方式相同。
@@ -32,7 +40,7 @@ V1 关单先查单：已支付订单返回付款凭据，未付款订单只关�
   "apiVersion": "yingce.plugin/v1",
   "id": "official-payment-epay",
   "name": "易支付",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "author": "Epay",
   "description": "易支付适配器，支持 V1/MD5（mapi.php 接口或 submit.php 页面跳转）与 V2/RSA，可同时启用支付宝/微信/QQ/USDT 等多种支付方式。",
   "enabled": true,

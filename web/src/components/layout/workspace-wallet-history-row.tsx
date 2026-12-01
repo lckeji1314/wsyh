@@ -1,6 +1,7 @@
 import { Coins, CreditCard } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { PaymentInvoiceAction } from "@/components/payment/payment-invoice-dialog";
 import { formatCredits } from "@/constant/credits";
 import { currentLocale } from "@/i18n";
 import { generationErrorMessage } from "@/lib/generation-error";
@@ -20,7 +21,7 @@ const ledgerTitleKeys = {
     checkin_bonus: "account.wallet.ledger.checkinBonus",
 } satisfies Record<WalletCreditEntry["type"], string>;
 
-export function WalletHistoryRow({ entry }: { entry: WalletHistoryEntry }) {
+export function WalletHistoryRow({ entry, onInvoice }: { entry: WalletHistoryEntry; onInvoice?: (orderId: string) => void }) {
     const { t } = useTranslation();
     const billing = entry.type === "billing" ? entry : null;
     const positive = entry.type !== "billing" && entry.amountMicrocredits > 0;
@@ -72,10 +73,15 @@ export function WalletHistoryRow({ entry }: { entry: WalletHistoryEntry }) {
             </div>
             <time dateTime={entry.createdAt}>{new Date(entry.createdAt).toLocaleString(currentLocale(), { hour12: false })}</time>
             {entry.type !== "billing" ? (
-                <b className={positive ? "is-income" : "is-consume"}>
-                    {positive ? "+" : ""}
-                    {formatCredits(entry.amountMicrocredits, 6)}
-                </b>
+                <div className="workspace-wallet-ledger-actions">
+                    <b className={positive ? "is-income" : "is-consume"}>
+                        {positive ? "+" : ""}
+                        {formatCredits(entry.amountMicrocredits, 6)}
+                    </b>
+                    {entry.type === "payment_topup" && entry.paymentOrderId && onInvoice ? (
+                        <PaymentInvoiceAction eligible={Boolean(entry.invoiceEligible)} status={entry.invoiceStatus} deliveryStatus={entry.invoiceDeliveryStatus} onOpen={() => onInvoice(entry.paymentOrderId!)} />
+                    ) : null}
+                </div>
             ) : null}
         </article>
     );

@@ -18,7 +18,7 @@ func TestCompletePaymentOrderGrantsCreditsExactlyOnce(t *testing.T) {
 		ID: "payment-order-1", UserID: "user-1", IdempotencyKey: "idem-1", MerchantOrderNo: "merchant-order-1",
 		ProductID: "product-1", ProductName: "100 积分", ProviderID: "wechat-native", PluginID: "plugin-1",
 		ProviderConfigID: "config-1", ProviderConfigVersion: 1, AmountFen: 100, Currency: "CNY", ChargeAmountFen: 100, ChargeCurrency: "CNY",
-		CreditsMicrocredits: 100_000_000, Status: model.PaymentOrderPending, ExpiresAt: time.Now().Add(time.Hour),
+		CreditsMicrocredits: 100_000_000, BonusCreditsMicrocredits: 20_000_000, Status: model.PaymentOrderPending, ExpiresAt: time.Now().Add(time.Hour),
 	}
 	if err := db.Create(&order).Error; err != nil {
 		t.Fatal(err)
@@ -56,6 +56,53 @@ func TestCompletePaymentOrderGrantsCreditsExactlyOnce(t *testing.T) {
 	conflictingEvidence.ProviderTradeNo = "wechat-trade-other"
 	if _, _, err := repo.CompletePaymentOrder(order.ProviderID, order.MerchantOrderNo, conflictingEvidence); !errors.Is(err, ErrPaymentEvidenceMismatch) {
 		t.Fatalf("conflicting trade number error = %v, want %v", err, ErrPaymentEvidenceMismatch)
+	}
+}
+
+func TestGatewayCheckoutAmountIsAtomicAndControlsSettlement(t *testing.T) {
+	db := openPaymentTestDB(t)
+	repo := New(db)
+	order := model.PaymentOrder{
+		ID: "epay-money", UserID: "epay-user", IdempotencyKey: "epay-money", MerchantOrderNo: "epay-money",
+		ProductID: "product", ProductName: "积分套餐", ProviderID: "epay", AmountFen: 1000, Currency: "CNY",
+		ChargeAmountFen: 1000, ChargeCurrency: "CNY", CreditsMicrocredits: 110_000_000,
+		BonusCreditsMicrocredits: 10_000_000, Status: model.PaymentOrderCreated, ExpiresAt: time.Now().Add(time.Hour),
+	}
+	if err := db.Create(&order).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []int64{0, -1} {
+		if err := repo.SetPaymentOrderCheckout(&order, "qr_code", "weixin://wxpay/bizpayurl?pr=test", order.ExpiresAt, invalid); !errors.Is(err, ErrPaymentEvidenceMismatch) {
+			t.Fatalf("invalid charge accepted: %d %v", invalid, err)
+		}
+	}
+	if err := repo.SetPaymentOrderCheckout(&order, "qr_code", "weixin://wxpay/bizpayurl?pr=test", order.ExpiresAt, 1001); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := repo.PaymentOrder(order.ID)
+	if err != nil || stored.Status != model.PaymentOrderPending || stored.ChargeAmountFen != 1001 || stored.AmountFen != 1000 || stored.CreditsMicrocredits != 110_000_000 || stored.BonusCreditsMicrocredits != 10_000_000 {
+		t.Fatalf("invalid checkout snapshot: %+v %v", stored, err)
+	}
+	if err := repo.SetPaymentOrderCheckout(&order, "qr_code", "weixin://stale", order.ExpiresAt, 1002); !errors.Is(err, ErrPaymentOrderStateConflict) {
+		t.Fatalf("slower refresh overwrote newer checkout: %v", err)
+	}
+	evidence := PaymentEvidence{ProviderTradeNo: "epay-trade", ProviderStatus: "TRADE_SUCCESS", AmountFen: 1000, Currency: "CNY", PaidAt: time.Now()}
+	if _, _, err := repo.CompletePaymentOrder(order.ProviderID, order.MerchantOrderNo, evidence); !errors.Is(err, ErrPaymentEvidenceMismatch) {
+		t.Fatalf("original amount incorrectly credited: %v", err)
+	}
+	evidence.AmountFen = 1001
+	for attempt := 0; attempt < 2; attempt++ {
+		completed, granted, err := repo.CompletePaymentOrder(order.ProviderID, order.MerchantOrderNo, evidence)
+		if err != nil || granted != (attempt == 0) || completed.Status != model.PaymentOrderCredited || completed.ChargeAmountFen != 1001 {
+			t.Fatalf("settlement %d: %+v %v %v", attempt, completed, granted, err)
+		}
+	}
+	if err := repo.SetPaymentOrderCheckout(stored, "qr_code", "weixin://changed", order.ExpiresAt, 1002); !errors.Is(err, ErrPaymentOrderStateConflict) {
+		t.Fatalf("settled order charge overwritten: %v", err)
+	}
+	var account model.CreditAccount
+	if err := db.First(&account, "user_id = ?", order.UserID).Error; err != nil || account.AvailableMicrocredits != 110_000_000 {
+		t.Fatalf("grant changed with gateway amount: %+v %v", account, err)
 	}
 }
 
@@ -404,6 +451,117 @@ func TestAdminPaymentOrdersSearchUserIdentity(t *testing.T) {
 	identities, err := repo.UsersByIDs([]string{"user-alice", "missing-user"})
 	if err != nil || len(identities) != 1 || identities["user-alice"].Email != "alice@example.com" {
 		t.Fatalf("identities=%v err=%v", identities, err)
+	}
+}
+
+func TestPaymentStorageBonusIsIncludedInSingleGrant(t *testing.T) {
+	db := openPaymentTestDB(t)
+	if err := db.AutoMigrate(&model.UserStorageGrant{}); err != nil {
+		t.Fatal(err)
+	}
+	order := model.PaymentOrder{ID: "storage-order", UserID: "storage-user", IdempotencyKey: "storage-order", MerchantOrderNo: "storage-order", ProductID: "storage", ProductKind: model.TopupProductKindStorage, ProductRevision: 3, AmountFen: 100, Currency: "CNY", ChargeAmountFen: 100, ChargeCurrency: "CNY", StorageBytes: 12 << 30, BonusStorageBytes: 2 << 30, StorageDurationDays: 31, Status: model.PaymentOrderPending, ProviderID: "provider"}
+	if err := db.Create(&order).Error; err != nil {
+		t.Fatal(err)
+	}
+	repo := New(db)
+	evidence := PaymentEvidence{ProviderTradeNo: "storage-trade", AmountFen: 100, Currency: "CNY", PaidAt: time.Now().Add(-time.Hour)}
+	for _, first := range []bool{true, false} {
+		got, granted, err := repo.CompletePaymentOrder(order.ProviderID, order.MerchantOrderNo, evidence)
+		if err != nil || granted != first || got.BonusStorageBytes != 2<<30 {
+			t.Fatalf("first=%v grant=%v order=%+v err=%v", first, granted, got, err)
+		}
+	}
+	var grants []model.UserStorageGrant
+	if err := db.Find(&grants).Error; err != nil || len(grants) != 1 || grants[0].Bytes != 12<<30 || grants[0].DurationDays != 31 || grants[0].ExpiresAt == nil || !grants[0].ExpiresAt.Equal(grants[0].StartsAt.Add(31*24*time.Hour)) {
+		t.Fatalf("storage total or duration changed: %+v %v", grants, err)
+	}
+}
+
+func TestPaymentInvoiceOwnershipRevisionAndDeliveryLease(t *testing.T) {
+	db := openPaymentTestDB(t)
+	if err := db.AutoMigrate(&model.PaymentInvoiceRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	repo := New(db)
+	for _, order := range []model.PaymentOrder{
+		{ID: "paid", UserID: "owner", IdempotencyKey: "paid", MerchantOrderNo: "paid", ProductName: "Original", ProductKind: model.TopupProductKindCredits, Status: model.PaymentOrderCredited, ChargeAmountFen: 1001, ChargeCurrency: "CNY"},
+		{ID: "pending", UserID: "owner", IdempotencyKey: "pending", MerchantOrderNo: "pending", Status: model.PaymentOrderPending, ChargeAmountFen: 1000},
+	} {
+		if err := db.Create(&order).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	input := model.PaymentInvoiceRequest{BuyerType: "personal", InvoiceType: "ordinary", Title: "Owner", Email: "owner@example.invalid"}
+	if _, err := repo.SavePaymentInvoiceApplication("other", "paid", 0, input); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("other owner: %v", err)
+	}
+	if _, err := repo.SavePaymentInvoiceApplication("owner", "pending", 0, input); !errors.Is(err, ErrInvoiceOrder) {
+		t.Fatalf("unpaid: %v", err)
+	}
+	row, err := repo.SavePaymentInvoiceApplication("owner", "paid", 0, input)
+	if err != nil || row.Revision != 1 || row.Order.ChargeAmountFen != 1001 {
+		t.Fatalf("request=%+v err=%v", row, err)
+	}
+	if _, err := repo.SavePaymentInvoiceApplication("owner", "paid", 0, input); !errors.Is(err, ErrInvoiceChanged) {
+		t.Fatalf("duplicate: %v", err)
+	}
+	if err := repo.UpdatePaymentInvoice(row.ID, 1, []string{"pending"}, map[string]any{"status": "processing"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.SavePaymentInvoiceApplication("owner", "paid", 2, input); !errors.Is(err, ErrInvoiceState) {
+		t.Fatalf("processing editable: %v", err)
+	}
+	if err := repo.UpdatePaymentInvoice(row.ID, 2, []string{"processing"}, map[string]any{"status": "rejected", "rejection_reason": "Correct title"}); err != nil {
+		t.Fatal(err)
+	}
+	input.Title = "Corrected"
+	row, err = repo.SavePaymentInvoiceApplication("owner", "paid", 3, input)
+	if err != nil || row.Revision != 4 || row.Status != "pending" || row.RejectionReason != "" {
+		t.Fatalf("resubmit=%+v %v", row, err)
+	}
+	if err := repo.UpdatePaymentInvoice(row.ID, 4, []string{"pending"}, map[string]any{"status": "issued"}); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := repo.ClaimPaymentInvoiceDelivery(row.ID, 5)
+	if err != nil || claimed.DeliveryStatus != "sending" || claimed.Revision != 6 {
+		t.Fatalf("claim=%+v %v", claimed, err)
+	}
+	if _, err := repo.ClaimPaymentInvoiceDelivery(row.ID, 5); !errors.Is(err, ErrInvoiceChanged) {
+		t.Fatalf("duplicate send: %v", err)
+	}
+	past := time.Now().UTC().Add(-91 * time.Second)
+	if err := db.Model(&model.PaymentInvoiceRequest{}).Where("id = ?", row.ID).UpdateColumn("sending_at", past).Error; err != nil {
+		t.Fatal(err)
+	}
+	summaries, err := repo.PaymentInvoiceSummariesForOrders("owner", []string{"paid"})
+	if err != nil || summaries["paid"].DeliveryStatus != "unknown" || summaries["paid"].Revision != 7 {
+		t.Fatalf("lease=%+v %v", summaries, err)
+	}
+	if err := repo.FinishPaymentInvoiceDelivery(row.ID, claimed.SendingToken, "sent", ""); !errors.Is(err, ErrInvoiceChanged) {
+		t.Fatalf("expired worker overwrote outcome: %v", err)
+	}
+	second, err := repo.ClaimPaymentInvoiceDelivery(row.ID, 7)
+	if err != nil || second.SendingToken == claimed.SendingToken {
+		t.Fatalf("new attempt=%+v %v", second, err)
+	}
+	if err := repo.FinishPaymentInvoiceDelivery(row.ID, second.SendingToken, "sent", ""); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := repo.PaymentInvoiceForOrder("owner", "paid")
+	if err != nil || stored.Status != "issued" || stored.DeliveryStatus != "sent" || stored.SentAt == nil {
+		t.Fatalf("sent=%+v %v", stored, err)
+	}
+	foreign, err := repo.PaymentInvoiceSummariesForOrders("other", []string{"paid"})
+	if err != nil || len(foreign) != 0 {
+		t.Fatalf("foreign summaries=%+v %v", foreign, err)
+	}
+	var count int64
+	if err := db.Model(&model.PaymentInvoiceRequest{}).Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("requests=%d %v", count, err)
+	}
+	var order model.PaymentOrder
+	if err := db.First(&order, "id = ?", "paid").Error; err != nil || order.Status != model.PaymentOrderCredited || order.ChargeAmountFen != 1001 {
+		t.Fatalf("payment changed=%+v %v", order, err)
 	}
 }
 

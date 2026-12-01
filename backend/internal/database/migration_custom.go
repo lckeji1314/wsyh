@@ -59,10 +59,195 @@ var customSchemaMigrations = []migration{
 		}
 		return nil
 	}},
+	{version: 133, name: "retire_membership", checksum: "sha256:retire-membership-v133", apply: migrateRetireMembership},
+	{version: 134, name: "wallet_product_offers", checksum: "sha256:wallet-product-offers-v134", apply: migrateWalletProductOffers},
+	{version: 135, name: "retire_wallet_product_copy", checksum: "sha256:retire-wallet-product-copy-v135", apply: migrateRetireWalletProductCopy},
+	{version: 136, name: "payment_invoice_requests", checksum: "sha256:payment-invoice-requests-v136", apply: func(tx *gorm.DB) error { return tx.AutoMigrate(&model.PaymentInvoiceRequest{}) }},
+	{version: 137, name: "banner_presentation_countdown", checksum: "sha256:banner-presentation-countdown-v137", apply: migrateBannerPresentationCountdown},
+}
+
+func migrateBannerPresentationCountdown(tx *gorm.DB) error {
+	if !tx.Migrator().HasTable(&model.BannerAnnouncement{}) {
+		return tx.AutoMigrate(&model.BannerAnnouncement{})
+	}
+	hadStylePreset := tx.Migrator().HasColumn(&model.BannerAnnouncement{}, "StylePreset")
+	for _, field := range []string{"StylePreset", "Palette", "LabelText", "CTALabel", "CountdownMode", "CountdownAt"} {
+		if !tx.Migrator().HasColumn(&model.BannerAnnouncement{}, field) {
+			if err := tx.Migrator().AddColumn(&model.BannerAnnouncement{}, field); err != nil {
+				return fmt.Errorf("添加公告展示字段 %s：%w", field, err)
+			}
+		}
+	}
+	// Only legacy rows need a presentation inferred from their former visual type.
+	if hadStylePreset {
+		return nil
+	}
+	return tx.Exec(`UPDATE banner_announcements SET style_preset = CASE notice_type
+		WHEN 'notice' THEN 'aurora'
+		WHEN 'activity' THEN 'festival'
+		WHEN 'update' THEN 'ocean'
+		WHEN 'warning' THEN 'sunset'
+		ELSE 'graphite' END`).Error
+}
+
+// Keep migration 134 executable without restoring removed runtime fields.
+type walletProductCopyV134 struct {
+	SellingPoints string `gorm:"column:selling_points;type:text;not null;default:'[]'"`
+}
+
+func (walletProductCopyV134) TableName() string { return "topup_products" }
+
+func migrateRetireWalletProductCopy(tx *gorm.DB) error {
+	if !tx.Migrator().HasTable("topup_products") {
+		return nil
+	}
+	for _, column := range []string{"description", "selling_points"} {
+		if tx.Migrator().HasColumn("topup_products", column) {
+			if err := tx.Exec("ALTER TABLE topup_products DROP COLUMN " + column).Error; err != nil {
+				return fmt.Errorf("移除套餐介绍字段 %s：%w", column, err)
+			}
+		}
+	}
+	return nil
+}
+
+func migrateWalletProductOffers(tx *gorm.DB) error {
+	for _, target := range []struct {
+		entity any
+		fields []string
+	}{
+		{&model.TopupProduct{}, []string{"Revision", "ReferenceAmountFen", "PromotionDisplay", "BadgeText", "BadgeColor", "Featured", "BonusCreditsMicrocredits", "BonusStorageBytes"}},
+		{&walletProductCopyV134{}, []string{"SellingPoints"}},
+		{&model.PaymentOrder{}, []string{"ProductRevision", "ReferenceAmountFen", "PromotionDisplay", "BonusCreditsMicrocredits", "BonusStorageBytes"}},
+	} {
+		if !tx.Migrator().HasTable(target.entity) {
+			continue
+		}
+		for _, field := range target.fields {
+			if !tx.Migrator().HasColumn(target.entity, field) {
+				if err := tx.Migrator().AddColumn(target.entity, field); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// A retired, never-published feature may be removed only before it has any
+// financial history. Refuse instead of erasing an entitlement or guessing a refund.
+func migrateRetireMembership(tx *gorm.DB) error {
+	for _, table := range []string{"membership_credit_allocations", "membership_credit_ledgers", "membership_credit_grants", "membership_subscription_terms"} {
+		if !tx.Migrator().HasTable(table) {
+			continue
+		}
+		var count int64
+		if err := tx.Table(table).Count(&count).Error; err != nil {
+			return err
+		}
+		if count != 0 {
+			return fmt.Errorf("会员退场前发现 %s 有 %d 条权益或资金记录，拒绝删除", table, count)
+		}
+	}
+	if tx.Migrator().HasTable("payment_orders") {
+		query := tx.Table("payment_orders").Where("product_kind = ?", "membership")
+		for _, column := range []string{"membership_offer_id", "membership_snapshot_json"} {
+			if tx.Migrator().HasColumn("payment_orders", column) {
+				query = query.Or("COALESCE(" + column + ", '') <> ''")
+			}
+		}
+		if tx.Migrator().HasTable("topup_products") {
+			query = query.Or("product_id IN (?)", tx.Table("topup_products").Select("id").Where("kind = ?", "membership"))
+		}
+		var count int64
+		if err := query.Count(&count).Error; err != nil {
+			return err
+		}
+		if count != 0 {
+			return fmt.Errorf("会员退场前发现 %d 条关联支付订单，拒绝删除", count)
+		}
+	}
+	if tx.Migrator().HasTable("credit_ledger_entries") {
+		var count int64
+		if err := tx.Table("credit_ledger_entries").Where("type IN ?", []string{"membership_grant", "membership_expire"}).Count(&count).Error; err != nil {
+			return err
+		}
+		if count != 0 {
+			return fmt.Errorf("会员退场前发现 %d 条会员积分流水，拒绝删除", count)
+		}
+	}
+	if tx.Migrator().HasTable("billing_orders") {
+		for _, column := range []string{"model_credit_reserved_microcredits", "model_credit_consumed_microcredits", "model_credit_refunded_microcredits", "expired_refund_microcredits", "membership_discount_basis_points"} {
+			if !tx.Migrator().HasColumn("billing_orders", column) {
+				continue
+			}
+			query := tx.Table("billing_orders").Where("COALESCE(" + column + ", 0) <> 0")
+			if column == "membership_discount_basis_points" {
+				query = query.Where(column+" <> ?", 10000)
+			}
+			var count int64
+			if err := query.Count(&count).Error; err != nil {
+				return err
+			}
+			if count != 0 {
+				return fmt.Errorf("会员退场前发现账单 %s 有非空会员资金，拒绝删除", column)
+			}
+		}
+	}
+	if tx.Migrator().HasTable("membership_offers") && tx.Migrator().HasTable("topup_products") {
+		var count int64
+		if err := tx.Table("membership_offers AS offers").Joins("JOIN topup_products p ON p.id = offers.product_id").Where("COALESCE(p.kind, '') <> ?", "membership").Count(&count).Error; err != nil {
+			return err
+		}
+		if count != 0 {
+			return errors.New("会员规格引用了其他类型商品，拒绝删除")
+		}
+	}
+	if tx.Migrator().HasTable("topup_products") {
+		if err := tx.Exec("DELETE FROM topup_products WHERE kind = ?", "membership").Error; err != nil {
+			return err
+		}
+	}
+	for _, table := range []string{"membership_credit_allocations", "membership_credit_ledgers", "membership_credit_grants", "membership_subscription_terms", "membership_offers", "membership_plans"} {
+		if tx.Migrator().HasTable(table) {
+			if err := tx.Migrator().DropTable(table); err != nil {
+				return err
+			}
+		}
+	}
+	for _, target := range []struct{ table, column string }{
+		{"payment_orders", "membership_offer_id"},
+		{"payment_orders", "membership_snapshot_json"},
+		{"billing_orders", "membership_channel_model_id"},
+		{"billing_orders", "logical_model_id"},
+		{"billing_orders", "model_credit_reserved_microcredits"},
+		{"billing_orders", "model_credit_consumed_microcredits"},
+		{"billing_orders", "model_credit_refunded_microcredits"},
+		{"billing_orders", "expired_refund_microcredits"},
+		{"billing_orders", "wallet_refunded_microcredits"},
+		{"billing_orders", "membership_discount_basis_points"},
+	} {
+		if !tx.Migrator().HasTable(target.table) || !tx.Migrator().HasColumn(target.table, target.column) {
+			continue
+		}
+		index := "idx_" + target.table + "_" + target.column
+		if tx.Migrator().HasIndex(target.table, index) {
+			if err := tx.Migrator().DropIndex(target.table, index); err != nil {
+				return err
+			}
+		}
+		if err := tx.Exec("ALTER TABLE " + target.table + " DROP COLUMN " + target.column).Error; err != nil {
+			return fmt.Errorf("移除会员专属列 %s.%s：%w", target.table, target.column, err)
+		}
+	}
+	return nil
 }
 
 // Retired migrations remain verifiable for existing databases; new databases do not execute or record them.
 var retiredCustomSchemaMigrations = []migration{
+	{version: 130, name: "membership_plans_and_entitlements", checksum: "sha256:membership-plans-and-entitlements-v130"},
+	{version: 131, name: "membership_channel_model_identity", checksum: "sha256:membership-channel-model-identity-v131"},
+	{version: 132, name: "membership_badge_color", checksum: "sha256:membership-badge-color-v132"},
 	{version: 105, name: "novel_creation", checksum: "sha256:novel-creation-v105-20261114"},
 	{version: 106, name: "novel_skill_category", checksum: "sha256:novel-skill-category-v106-20261114"},
 	{version: 107, name: "novel_chapter_workspace", checksum: "sha256:novel-chapter-workspace-v107-20261114"},

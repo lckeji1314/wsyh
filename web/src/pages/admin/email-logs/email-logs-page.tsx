@@ -23,12 +23,14 @@ export const emailPurposeLabels: Record<EmailLogPurpose, string> = {
     email_changed: "邮箱变更通知",
     test: "测试邮件",
     consumption_report: "消费日报",
+    payment_invoice: "电子发票",
 };
 
-const statusMeta: Record<EmailLogStatus, { label: string; tone: "success" | "error" | "neutral" }> = {
+const statusMeta: Record<EmailLogStatus, { label: string; tone: "success" | "error" | "neutral" | "warning" }> = {
     sent: { label: "已投递", tone: "success" },
     failed: { label: "发送失败", tone: "error" },
     skipped: { label: "未发送", tone: "neutral" },
+    unknown: { label: "待核对", tone: "warning" },
 };
 
 const stageLabels: Record<string, string> = {

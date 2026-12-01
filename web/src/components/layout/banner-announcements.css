@@ -1,0 +1,399 @@
+.announcement-banner {
+    position: relative;
+    isolation: isolate;
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: 52px;
+    padding: var(--space-2) var(--space-4);
+    color: var(--banner-fg);
+    background: linear-gradient(110deg, var(--banner-bg), var(--banner-gradient));
+    border-bottom: 1px solid color-mix(in srgb, var(--banner-fg) 16%, transparent);
+}
+.announcement-banner::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(ellipse 25% 150% at 94% -70%, color-mix(in srgb, var(--banner-accent) 22%, transparent), transparent), linear-gradient(180deg, color-mix(in srgb, var(--banner-fg) 4%, transparent), transparent 45%);
+}
+.announcement-banner[data-preset="aurora"]::before {
+    background: radial-gradient(ellipse 32% 160% at 12% 160%, color-mix(in srgb, var(--banner-accent) 18%, transparent), transparent), radial-gradient(ellipse 26% 180% at 95% -80%, color-mix(in srgb, var(--banner-accent) 25%, transparent), transparent);
+}
+.announcement-banner[data-preset="ocean"]::before,
+.announcement-banner[data-preset="festival"]::before {
+    background:
+        radial-gradient(circle at 7% 45%, color-mix(in srgb, var(--banner-accent) 35%, transparent) 1px, transparent 2px), radial-gradient(circle at 92% 70%, color-mix(in srgb, var(--banner-accent) 26%, transparent) 1.5px, transparent 3px),
+        radial-gradient(ellipse 24% 180% at 100% -70%, color-mix(in srgb, var(--banner-accent) 20%, transparent), transparent);
+}
+.announcement-banner[data-preset="sunset"]::before {
+    background: radial-gradient(ellipse 26% 180% at 95% 135%, color-mix(in srgb, var(--banner-accent) 20%, transparent), transparent);
+}
+.announcement-banner[data-preset="fireworks"]::before {
+    background: radial-gradient(circle at 9% 18%, color-mix(in srgb, var(--banner-accent) 65%, transparent) 1px, transparent 2px), radial-gradient(circle at 81% 72%, color-mix(in srgb, var(--banner-accent) 40%, transparent) 1px, transparent 2px);
+}
+.announcement-banner[data-preset="premiere"]::before {
+    background: linear-gradient(115deg, transparent 4%, color-mix(in srgb, var(--banner-accent) 9%, transparent) 8%, transparent 17%, transparent 82%, color-mix(in srgb, var(--banner-accent) 9%, transparent) 92%, transparent);
+}
+.announcement-banner[data-preset="winter"]::before {
+    background: linear-gradient(135deg, color-mix(in srgb, var(--banner-fg) 5%, transparent), transparent 18%, transparent 87%, color-mix(in srgb, var(--banner-fg) 7%, transparent));
+}
+.announcement-banner[data-preset="blossom"]::before {
+    background: radial-gradient(ellipse 18% 220% at 0% 110%, color-mix(in srgb, var(--banner-accent) 10%, transparent), transparent), radial-gradient(ellipse 16% 220% at 100% -10%, color-mix(in srgb, var(--banner-accent) 8%, transparent), transparent);
+}
+.announcement-banner[data-preset="obsidian"]::before {
+    background: linear-gradient(
+        125deg,
+        transparent 6%,
+        color-mix(in srgb, var(--banner-accent) 10%, transparent) 6.1%,
+        transparent 6.3%,
+        transparent 9%,
+        color-mix(in srgb, var(--banner-accent) 14%, transparent) 9.1%,
+        transparent 9.3%,
+        transparent 89%,
+        color-mix(in srgb, var(--banner-accent) 12%, transparent) 89.1%,
+        transparent 89.3%
+    );
+}
+.banner-artwork {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    overflow: hidden;
+    border-radius: inherit;
+    pointer-events: none;
+    color: var(--banner-accent);
+}
+.banner-ornament {
+    position: absolute;
+    top: 50%;
+    width: 190px;
+    height: 80px;
+    transform: translateY(-50%);
+    opacity: 0.55;
+}
+.banner-ornament-leading {
+    inset-inline-start: 20px;
+}
+.banner-ornament-trailing {
+    inset-inline-end: clamp(92px, 12vw, 190px);
+    width: 110px;
+    opacity: 0.28;
+}
+.banner-motif-lines {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    stroke: currentColor;
+    stroke-width: 1;
+    stroke-linecap: round;
+    opacity: 0.5;
+}
+.banner-motif-main {
+    position: absolute;
+    top: 17px;
+    left: 10px;
+    width: 46px;
+    height: 46px;
+    transform: rotate(-14deg);
+    fill: color-mix(in srgb, var(--banner-accent) 12%, transparent);
+}
+.banner-motif-small {
+    position: absolute;
+    top: 12px;
+    right: 32px;
+    width: 23px;
+    height: 23px;
+    transform: rotate(12deg);
+}
+.banner-ornament-trailing .banner-motif-main {
+    top: 8px;
+    width: 58px;
+    height: 58px;
+    transform: rotate(16deg);
+}
+.banner-ornament-trailing .banner-motif-small {
+    top: 44px;
+    right: 0;
+    width: 20px;
+    height: 20px;
+    transform: rotate(-14deg);
+}
+.announcement-banner[data-preset="aurora"] .banner-motif-lines {
+    stroke-dasharray: 3 5;
+}
+.announcement-banner[data-preset="ocean"] .banner-motif-lines {
+    stroke-width: 0.6;
+}
+.announcement-banner[data-preset="sunset"] .banner-motif-lines {
+    stroke-width: 3;
+}
+.announcement-banner[data-preset="festival"] .banner-motif-lines {
+    stroke-width: 2;
+}
+.announcement-banner[data-preset="graphite"] .banner-ornament {
+    opacity: 0.2;
+}
+.announcement-banner[data-preset="fireworks"] .banner-ornament-leading .banner-motif-main {
+    top: 40px;
+    left: 87px;
+    width: 34px;
+    height: 34px;
+    transform: rotate(-8deg);
+}
+.announcement-banner[data-preset="fireworks"] .banner-motif-small {
+    top: 3px;
+    right: 8px;
+    width: 14px;
+    height: 14px;
+}
+.announcement-banner[data-preset="premiere"] .banner-ornament-leading .banner-motif-main {
+    top: 10px;
+    left: 63px;
+    width: 58px;
+    height: 58px;
+    transform: rotate(-6deg);
+    fill: var(--banner-bg);
+}
+.announcement-banner[data-preset="premiere"] .banner-motif-lines {
+    stroke-width: 2;
+}
+.announcement-banner[data-preset="winter"] .banner-ornament-leading .banner-motif-main {
+    top: 2px;
+    left: 0;
+    width: 60px;
+    height: 60px;
+    transform: rotate(8deg);
+    fill: none;
+}
+.announcement-banner[data-preset="winter"] .banner-ornament-trailing .banner-motif-main {
+    top: 18px;
+    transform: rotate(0);
+}
+.announcement-banner[data-preset="blossom"] .banner-ornament-leading .banner-motif-main {
+    top: 5px;
+    left: 5px;
+    width: 60px;
+    height: 60px;
+    transform: rotate(12deg);
+}
+.announcement-banner[data-preset="blossom"] .banner-motif-small {
+    top: 42px;
+    right: 6px;
+    transform: rotate(38deg);
+}
+.announcement-banner[data-preset="obsidian"] .banner-ornament-leading .banner-motif-main {
+    top: 18px;
+    left: 88px;
+    width: 44px;
+    height: 44px;
+    transform: rotate(0);
+    fill: var(--banner-bg);
+}
+.announcement-banner[data-preset="obsidian"] .banner-ornament-trailing .banner-motif-main {
+    transform: rotate(-8deg);
+}
+.banner-emblem {
+    width: 19px;
+    height: 19px;
+    flex-shrink: 0;
+    color: var(--banner-accent);
+}
+.banner-content {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-3);
+    flex: 1;
+    min-width: 0;
+    color: inherit;
+    font-size: var(--fs-ui);
+    line-height: 1.5;
+    text-align: start;
+    padding: 0;
+    border: 0;
+    background: none;
+}
+button.banner-content {
+    cursor: pointer;
+}
+.banner-title {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-weight: 600;
+}
+.banner-label {
+    flex-shrink: 0;
+    padding: 1px 6px;
+    border: 1px solid color-mix(in srgb, var(--banner-fg) 30%, transparent);
+    border-radius: var(--r-sm);
+    font-size: var(--fs-caption);
+}
+.banner-action {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    flex-shrink: 0;
+    padding: var(--space-1) var(--space-3);
+    min-height: 30px;
+    border-radius: var(--r-md);
+    background: var(--banner-accent);
+    color: var(--banner-action-ink);
+    font-weight: 600;
+    font-size: var(--fs-caption);
+}
+.banner-action svg {
+    width: 14px;
+    height: 14px;
+}
+.banner-countdown {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-shrink: 0;
+}
+.banner-countdown-label {
+    font-size: var(--fs-caption);
+}
+.banner-countdown-digits {
+    display: inline-flex;
+    gap: var(--space-1);
+    font-variant-numeric: tabular-nums;
+}
+.banner-time-cell {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 2px;
+    padding: 3px 5px;
+    border-radius: var(--r-sm);
+    background: color-mix(in srgb, var(--banner-fg) 9%, transparent);
+    border: 1px solid color-mix(in srgb, var(--banner-fg) 16%, transparent);
+}
+.banner-time-cell b {
+    min-width: 2ch;
+    text-align: center;
+    font-size: var(--fs-body);
+    font-weight: 600;
+}
+.banner-time-cell small {
+    font-size: var(--fs-caption);
+}
+.banner-controls {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--space-1);
+}
+.banner-control {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-full);
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+.banner-control:hover {
+    background: color-mix(in srgb, var(--banner-fg) 12%, transparent);
+}
+.banner-control svg {
+    width: 14px;
+    height: 14px;
+}
+.banner-control:focus-visible,
+.banner-content:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+.banner-position {
+    min-width: 3ch;
+    text-align: center;
+    font-size: var(--fs-caption);
+    font-variant-numeric: tabular-nums;
+}
+.banner-slide {
+    animation: banner-reveal 180ms ease-out;
+}
+@keyframes banner-reveal {
+    from {
+        opacity: 0.45;
+        transform: translateY(3px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+@media (max-width: 1100px) {
+    .banner-ornament {
+        opacity: 0.22;
+    }
+    .banner-content {
+        flex-wrap: wrap;
+        gap: var(--space-1) var(--space-2);
+    }
+    .banner-countdown {
+        gap: var(--space-1);
+    }
+}
+@media (max-width: 639px) {
+    .banner-ornament-leading {
+        inset-inline-start: -32px;
+    }
+    .banner-ornament-trailing {
+        inset-inline-end: 0;
+        opacity: 0.14;
+    }
+    .announcement-banner {
+        padding: var(--space-2) var(--space-3);
+        gap: var(--space-1);
+        align-items: center;
+        flex-wrap: wrap;
+    }
+    .banner-content {
+        justify-content: flex-start;
+        flex-basis: 100%;
+    }
+    .banner-countdown {
+        flex-basis: 100%;
+    }
+    .banner-title {
+        flex: 1 1 65%;
+    }
+    .banner-action {
+        min-height: 30px;
+    }
+    .banner-controls {
+        margin-inline-start: auto;
+    }
+    .banner-controls .banner-step:first-child {
+        display: none;
+    }
+    .banner-control {
+        width: 32px;
+        height: 32px;
+    }
+}
+@media (pointer: coarse) {
+    .banner-control {
+        width: 44px;
+        height: 44px;
+    }
+    .banner-content {
+        min-height: 44px;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .banner-slide {
+        animation: none;
+    }
+}
+.no-motion .banner-slide {
+    animation: none;
+}

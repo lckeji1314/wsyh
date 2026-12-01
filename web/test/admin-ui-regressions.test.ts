@@ -363,7 +363,10 @@ test("banner announcement editor keeps title styles through edit, save and statu
     expect(panel).toContain("<AdminModal");
     expect(panel).not.toContain("<Modal");
     // 非表单控件不能放进 Form.Item（会被注入 value/onChange/ref）。
-    expect(panel).toContain("<BannerNoticePreview runs={titleRuns} hasLink={Boolean(linkValue?.trim())} noticeType={noticeType} />");
+    expect(panel).toContain("<BannerNoticePreview banner={previewBanner} />");
+    for (const field of ["stylePreset", "palette", "labelText", "ctaLabel", "countdownMode", "countdownAt", "sortOrder"]) {
+        expect(panel).toContain(`${field}: banner.${field}`);
+    }
     // 通知类型在后台要有独立入口；emoji 图标不设独立字段，经编辑器「图标」按钮插入。
     expect(panel).toContain("<BannerNoticeTypeSelector");
     expect(panel).not.toContain("BannerNoticeIconPicker");
@@ -379,19 +382,20 @@ test("banner announcement editor keeps title styles through edit, save and statu
     expect(editorSource).toContain("insertContent(emoji)");
     expect(editorSource).not.toContain("BannerAnnouncementIcon");
     // 预览必须走前台同一份展示单元，否则「预览即前台」不成立。
-    expect(editorSource).toContain("bannerAnnouncementBarStyle(noticeType)");
+    expect(editorSource).toContain("bannerAnnouncementBarStyle(banner)");
+    expect(editorSource).toContain("<BannerAnnouncementContent banner={banner}");
 
-    // 前台通知条必须按分段渲染，不能退回纯文本；底色来自当前通知的类型，标题前不再有固定图标。
-    expect(sliderSource).toContain("BannerAnnouncementTitle");
-    expect(sliderSource).toContain("currentBanner.titleRuns");
-    expect(slider).toContain("bannerAnnouncementBarStyle(currentBanner.noticeType)");
+    // 前台与预览共用完整内容，富文本仍由共享内容渲染。
+    expect(sliderSource).toContain("BannerAnnouncementContent");
+    expect(contentSource).toContain("banner.titleRuns");
+    expect(slider).toContain("bannerAnnouncementBarStyle(currentBanner)");
     expect(slider).not.toContain("BannerAnnouncementIcon");
     expect(slider).not.toContain("notice-banner-surface");
 
     // 展示单元是唯一来源：底色、富文本标题、详情入口都在这里定义，前台与预览共用；
     // 图标素材是标题文本的一部分，展示单元不再单独处理图标。
     expect(contentSource).toContain("export function bannerAnnouncementBarStyle");
-    expect(contentSource).toContain("export function BannerAnnouncementLinkHint");
+    expect(contentSource).toContain("export function BannerAnnouncementContent");
     expect(contentSource).toContain("export function BannerAnnouncementTitle");
     expect(contentSource).not.toContain("BannerAnnouncementIcon");
 

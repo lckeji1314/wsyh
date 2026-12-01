@@ -7,8 +7,8 @@ export type WorkspaceWalletOpenDetail = {
     paymentInvalid?: boolean;
     /** 打开后所在的标签，默认“充值”。 */
     tab?: "topup" | "redeem" | "income" | "history" | "orders";
-    /** 充值页的商品分类，默认“全部”。 */
-    category?: "all" | "credits" | "storage";
+    /** 充值页的商品分类，默认积分套餐；积分功能关闭时使用存储套餐。 */
+    category?: "credits" | "storage";
 };
 
 /** 工作台任意入口打开积分中心弹窗，不再进入独立钱包页。 */

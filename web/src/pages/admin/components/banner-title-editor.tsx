@@ -2,15 +2,12 @@ import type { Editor } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { Button, ColorPicker } from "antd";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
-import { Eraser, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Eraser } from "lucide-react";
+import { useEffect, useState } from "react";
 
-import {
-    BannerAnnouncementLinkHint,
-    BannerAnnouncementTitle,
-    bannerAnnouncementBarStyle,
-} from "@/components/layout/banner-announcement-content";
-import { readBannerNoticeSurface, bannerNoticeTypeLabel } from "@/lib/announcements/banner-notice";
+import { BannerAnnouncementArtwork, BannerAnnouncementContent, bannerAnnouncementBarStyle } from "@/components/layout/banner-announcement-content";
+import { bannerPaletteContrast, bannerStylePresetMeta, resolveBannerPalette } from "@/lib/announcements/banner-notice";
+import type { BannerAnnouncement } from "@/services/api/announcements";
 import { BannerNoticeEmojiPopover } from "./banner-notice-emoji-picker";
 import { Select } from "@/components/ui/base/select";
 import {
@@ -91,10 +88,7 @@ export function BannerTitleEditor({ value, onChange }: { value: BannerTitleRun[]
                     aria-label="标题字号"
                     value={selectionStyle.fontSize ?? DEFAULT_OPTION}
                     onChange={(next) => applyStyle({ fontSize: next === DEFAULT_OPTION ? null : Number(next) })}
-                    options={[
-                        { value: DEFAULT_OPTION, label: `默认（${BANNER_TITLE_DEFAULT_FONT_SIZE}px）` },
-                        ...BANNER_TITLE_FONT_SIZES.map((size) => ({ value: size, label: `${size}px` })),
-                    ]}
+                    options={[{ value: DEFAULT_OPTION, label: `默认（${BANNER_TITLE_DEFAULT_FONT_SIZE}px）` }, ...BANNER_TITLE_FONT_SIZES.map((size) => ({ value: size, label: `${size}px` }))]}
                 />
                 <Select
                     size="small"
@@ -102,10 +96,7 @@ export function BannerTitleEditor({ value, onChange }: { value: BannerTitleRun[]
                     aria-label="标题字重"
                     value={selectionStyle.fontWeight ?? DEFAULT_OPTION}
                     onChange={(next) => applyStyle({ fontWeight: next === DEFAULT_OPTION ? null : Number(next) })}
-                    options={[
-                        { value: DEFAULT_OPTION, label: "默认字重" },
-                        ...BANNER_TITLE_FONT_WEIGHTS.map((item) => ({ value: item.value, label: `${item.label} ${item.value}` })),
-                    ]}
+                    options={[{ value: DEFAULT_OPTION, label: "默认字重" }, ...BANNER_TITLE_FONT_WEIGHTS.map((item) => ({ value: item.value, label: `${item.label} ${item.value}` }))]}
                 />
                 <Select
                     size="small"
@@ -163,53 +154,32 @@ export function BannerTitleEditor({ value, onChange }: { value: BannerTitleRun[]
 }
 
 /**
- * 前台效果预览：明暗两态各一条，按当前通知类型取各自主题下的真实底色。
- * 标题分段全部走前台同一份展示单元，因此预览即前台结果。
+ * 前台与后台只共享一份内容与配色；预览不响应跳转，避免编辑未保存时离开。
  */
-export function BannerNoticePreview({ runs, hasLink, noticeType }: { runs: BannerTitleRun[]; hasLink: boolean; noticeType: string }) {
-    const lightRef = useRef<HTMLDivElement | null>(null);
-    const darkRef = useRef<HTMLDivElement | null>(null);
-    const [backgrounds, setBackgrounds] = useState({ light: "", dark: "" });
-
+export function BannerNoticePreview({ banner }: { banner: Pick<BannerAnnouncement, "title" | "titleRuns" | "link" | "stylePreset" | "palette" | "labelText" | "ctaLabel" | "countdownMode" | "countdownAt"> }) {
+    const [now, setNow] = useState(Date.now);
     useEffect(() => {
-        // 底色由类型决定，切换类型后需要重新解析两个预览容器里的实际取值。
-        setBackgrounds({
-            light: readBannerNoticeSurface(noticeType, lightRef.current),
-            dark: readBannerNoticeSurface(noticeType, darkRef.current),
-        });
-    }, [noticeType]);
-
-    const themes = [
-        { key: "light", label: "浅色主题", background: backgrounds.light, ref: lightRef, className: "admin-banner-title-preview-light" },
-        { key: "dark", label: "深色主题", background: backgrounds.dark, ref: darkRef, className: "admin-banner-title-preview-dark" },
-    ] as const;
-
+        if (banner.countdownMode === "none" || !banner.countdownAt) return;
+        setNow(Date.now());
+        const timer = window.setInterval(() => setNow(Date.now()), 1000);
+        return () => window.clearInterval(timer);
+    }, [banner.countdownMode, banner.countdownAt]);
+    const palette = resolveBannerPalette(banner);
+    const lowContrast = [...new Set([palette.background, palette.gradient].flatMap((background) => lowContrastBannerTitleColors(banner.titleRuns, background)))];
+    const contrast = bannerPaletteContrast(palette);
+    const ended = banner.countdownMode === "end" && banner.countdownAt && Date.parse(banner.countdownAt) <= now;
     return (
         <div className="space-y-2">
-            {themes.map((theme) => {
-                const lowContrast = lowContrastBannerTitleColors(runs, theme.background);
-                return (
-                    <div key={theme.key} className="space-y-1">
-                        <div
-                            ref={theme.ref}
-                            className={`relative flex min-h-10 w-full items-center justify-center px-4 py-2 text-white ${theme.className}`}
-                            style={bannerAnnouncementBarStyle(noticeType)}
-                        >
-                            <span className="flex w-full min-w-0 items-center justify-center gap-2 px-8">
-                                <span className="min-w-0 truncate font-semibold">
-                                    <BannerAnnouncementTitle runs={runs} fallbackText="通知标题预览" />
-                                </span>
-                                {hasLink ? <BannerAnnouncementLinkHint /> : null}
-                            </span>
-                            <X className="absolute right-4 size-3.5 shrink-0 text-white" aria-hidden="true" />
-                        </div>
-                        <p className="text-[var(--fs-label)] text-foreground/45">
-                            {theme.label} · {bannerNoticeTypeLabel(noticeType)}
-                            {lowContrast.length ? ` · ${lowContrast.join("、")} 在该底色上对比度不足 4.5:1，建议调亮或调暗` : " · 对比度达标"}
-                        </p>
-                    </div>
-                );
-            })}
+            <div className="announcement-banner admin-banner-live-preview" data-preset={banner.stylePreset} style={bannerAnnouncementBarStyle(banner)}>
+                <BannerAnnouncementArtwork preset={banner.stylePreset} />
+                <div className="banner-content">
+                    <BannerAnnouncementContent banner={banner} now={now} />
+                </div>
+            </div>
+            <p className={`admin-banner-contrast${lowContrast.length || !contrast.valid ? " is-error" : ""}`}>
+                {bannerStylePresetMeta(banner.stylePreset).label} · {lowContrast.length ? `标题颜色 ${lowContrast.join("、")} 在部分背景上对比度不足 4.5:1` : contrast.valid ? "标题对比度达标" : "请先调整基础配色对比度"}
+            </p>
+            {ended ? <p className="admin-banner-contrast">倒计时已结束，保存后前台不会展示本条公告。</p> : null}
         </div>
     );
 }

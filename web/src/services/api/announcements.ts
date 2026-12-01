@@ -1,6 +1,6 @@
 import { http, apiBaseURL } from "@/services/api/request";
 import type { RemoteResource } from "@/services/api/resources";
-import type { BannerNoticeType } from "@/lib/announcements/banner-notice";
+import type { BannerCountdownMode, BannerNoticeType, BannerPalette, BannerStylePreset } from "@/lib/announcements/banner-notice";
 import type { BannerTitleRun } from "@/lib/announcements/banner-title";
 
 export type { BannerTitleRun };
@@ -35,7 +35,6 @@ export type AdminAnnouncementListParams = {
     page?: number;
     pageSize?: number;
 };
-
 
 export function getAnnouncementFeed() {
     return http.get<AnnouncementFeed>("/announcements");
@@ -83,8 +82,14 @@ export type BannerAnnouncement = {
     title: string;
     /** 标题样式分段；为空表示纯文本标题（取值白名单见 lib/announcements/banner-title）。 */
     titleRuns?: BannerTitleRun[];
-    /** 通知类型，决定通知条底色；未知值按「公告」处理。 */
+    /** 通知内容分类，与视觉模板独立。 */
     noticeType?: BannerNoticeType;
+    stylePreset: BannerStylePreset;
+    palette: BannerPalette | null;
+    labelText: string;
+    ctaLabel: string;
+    countdownMode: BannerCountdownMode;
+    countdownAt: string | null;
     link?: string;
     status: "active" | "disabled";
     sortOrder?: number;
@@ -106,6 +111,12 @@ export type AdminBannerPayload = {
     title: string;
     titleRuns?: BannerTitleRun[];
     noticeType?: BannerNoticeType;
+    stylePreset: BannerStylePreset;
+    palette: BannerPalette | null;
+    labelText: string;
+    ctaLabel: string;
+    countdownMode: BannerCountdownMode;
+    countdownAt: string | null;
     link?: string;
     status: "active" | "disabled";
     sortOrder?: number;
@@ -114,7 +125,7 @@ export type AdminBannerPayload = {
 };
 
 export function getActiveBanners() {
-    return http.get<{ banners: BannerAnnouncement[] }>("/banner-announcements");
+    return http.get<{ banners: BannerAnnouncement[]; serverTime: string; nextChangeAt: string | null }>("/banner-announcements");
 }
 
 export function listAdminBanners(params: AdminBannerListParams = {}) {

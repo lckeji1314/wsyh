@@ -57,6 +57,8 @@ type Checkout struct {
 	Mode      string
 	Value     string
 	ExpiresAt time.Time
+	// AmountFen is the provider's payable amount in the request currency; zero means not supplied.
+	AmountFen int64 `json:"amountFen,omitempty"`
 }
 
 type QueryRequest struct{ MerchantOrderNo string }

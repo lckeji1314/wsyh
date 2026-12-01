@@ -36,11 +36,11 @@ func TestPasswordResetChangesPasswordConsumesCodeAndRevokesSessions(t *testing.T
 	}
 
 	var deliveredCode string
-	svc.SetMailSender(func(_ EmailSettingValue, recipient string, subject string, body string) error {
-		if recipient != user.Email || !strings.HasSuffix(subject, " 是你的影策密码重置验证码") || !strings.HasPrefix(subject, codeFromEmailBody(body)+" ") {
-			t.Fatalf("unexpected reset email: recipient=%q subject=%q", recipient, subject)
+	svc.SetMailSender(func(_ EmailSettingValue, recipient string, mailItem OutgoingMail) error {
+		if recipient != user.Email || !strings.HasSuffix(mailItem.Subject, " 是你的影策密码重置验证码") || !strings.HasPrefix(mailItem.Subject, codeFromEmailBody(mailItem.Text)+" ") {
+			t.Fatalf("unexpected reset email: recipient=%q subject=%q", recipient, mailItem.Subject)
 		}
-		deliveredCode = codeFromEmailBody(body)
+		deliveredCode = codeFromEmailBody(mailItem.Text)
 		return nil
 	})
 	if err := svc.SendPasswordResetEmailCode(" Creator@Example.com "); err != nil {
@@ -105,7 +105,7 @@ func TestPasswordResetSendDoesNotRevealAccountEligibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	deliveries := 0
-	svc.SetMailSender(func(_ EmailSettingValue, _ string, _ string, _ string) error {
+	svc.SetMailSender(func(_ EmailSettingValue, _ string, _ OutgoingMail) error {
 		deliveries++
 		return nil
 	})
@@ -176,7 +176,7 @@ func TestPasswordResetDeliveryFailureRemovesUnusableCode(t *testing.T) {
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}
-	svc.SetMailSender(func(_ EmailSettingValue, _ string, _ string, _ string) error { return errors.New("smtp unavailable") })
+	svc.SetMailSender(func(_ EmailSettingValue, _ string, _ OutgoingMail) error { return errors.New("smtp unavailable") })
 	if err := svc.SendPasswordResetEmailCode(user.Email); err != nil {
 		t.Fatalf("delivery failure should keep the public response generic: %v", err)
 	}
@@ -242,8 +242,8 @@ func assertRegistrationAndPasswordResetEmailBrand(t *testing.T, fromName, wantNa
 		body      string
 	}
 	deliveries := make([]delivery, 0, 2)
-	svc.SetMailSender(func(setting EmailSettingValue, recipient string, subject string, body string) error {
-		deliveries = append(deliveries, delivery{fromName: setting.FromName, recipient: recipient, subject: subject, body: body})
+	svc.SetMailSender(func(setting EmailSettingValue, recipient string, mailItem OutgoingMail) error {
+		deliveries = append(deliveries, delivery{fromName: setting.FromName, recipient: recipient, subject: mailItem.Subject, body: mailItem.Text})
 		return nil
 	})
 	if err := svc.SendRegistrationEmailCode("new-member@example.com"); err != nil {

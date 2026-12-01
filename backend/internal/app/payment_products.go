@@ -3,12 +3,23 @@
 package app
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
+	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
+
+var topupBadgeColorPattern = regexp.MustCompile(`^#[0-9A-F]{6}$`)
+
+func paymentProductChanged() *AppError {
+	return &AppError{Status: http.StatusConflict, Code: http.StatusConflict, Reason: "payment_product_changed", Message: "商品价格或权益已更新，请刷新后重新确认"}
+}
 
 func (s *Service) TopupProducts(actor *model.User) ([]model.TopupProduct, error) {
 	if actor == nil {
@@ -109,6 +120,9 @@ func (s *Service) UpdateTopupProduct(actor *model.User, id string, request Topup
 	var product *model.TopupProduct
 	// 已售数量必须在锁住商品行之后计算，否则会覆盖并发下单扣减或关单退回的库存。
 	err := s.repo.UpdateTopupProduct(id, func(existing *model.TopupProduct) (*model.TopupProduct, error) {
+		if request.Revision <= 0 || request.Revision != existing.Revision {
+			return nil, repository.ErrPaymentProductChanged
+		}
 		// 类型决定发放的权益，已上架商品不允许改类型，避免历史订单与后台列表含义错位。
 		if topupProductKind(request.Kind) != topupProductKind(existing.Kind) {
 			return nil, BadAuthRequest("商品类型创建后不能修改，请新建商品")
@@ -125,8 +139,12 @@ func (s *Service) UpdateTopupProduct(actor *model.User, id string, request Topup
 			return nil, buildErr
 		}
 		product = built
+		product.Revision = existing.Revision
 		return built, nil
 	})
+	if errors.Is(err, repository.ErrPaymentProductChanged) {
+		return nil, paymentProductChanged()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -153,24 +171,54 @@ func topupProductFromRequest(id, actorID string, request TopupProductRequest, st
 	if request.AmountFen <= 0 || request.AmountFen > 100_000_000 {
 		return nil, BadAuthRequest("充值金额必须为 0.01 至 1,000,000 " + currency)
 	}
+	if request.ReferenceAmountFen < 0 || request.ReferenceAmountFen > 100_000_000 || request.ReferenceAmountFen > 0 && request.ReferenceAmountFen < request.AmountFen {
+		return nil, BadAuthRequest("参考价不能低于实售价，且不能超过 1,000,000 " + currency)
+	}
+	promotion := request.PromotionDisplay
+	if promotion == "" {
+		promotion = model.TopupPromotionNone
+	}
+	if promotion != model.TopupPromotionNone && promotion != model.TopupPromotionAmount && promotion != model.TopupPromotionDiscount {
+		return nil, BadAuthRequest("优惠展示方式无效")
+	}
+	if promotion != model.TopupPromotionNone && request.ReferenceAmountFen <= request.AmountFen {
+		return nil, BadAuthRequest("展示直减或折扣时，参考价必须高于实售价")
+	}
+	badge := strings.TrimSpace(request.BadgeText)
+	color := strings.ToUpper(strings.TrimSpace(request.BadgeColor))
+	if utf8.RuneCountInString(badge) > 12 || strings.ContainsAny(badge, "\r\n") {
+		return nil, BadAuthRequest("商品徽章最多 12 个字符且不能换行")
+	}
+	if color != "" && !topupBadgeColorPattern.MatchString(color) || badge != "" && color == "" {
+		return nil, BadAuthRequest("徽章颜色必须使用 #RRGGBB 格式")
+	}
+	if request.BonusCreditsMicrocredits < 0 || request.BonusStorageBytes < 0 {
+		return nil, BadAuthRequest("赠送额度不能小于零")
+	}
 	kind := topupProductKind(request.Kind)
 	if request.Kind != "" && request.Kind != model.TopupProductKindCredits && request.Kind != model.TopupProductKindStorage {
 		return nil, BadAuthRequest("商品类型无效")
 	}
 	switch kind {
 	case model.TopupProductKindStorage:
-		if request.CreditsMicrocredits != 0 {
+		if request.CreditsMicrocredits != 0 || request.BonusCreditsMicrocredits != 0 {
 			return nil, BadAuthRequest("存储空间商品不能同时发放积分")
 		}
 		if err := validStorageGrantSize(request.StorageBytes, request.StorageDurationDays); err != nil {
 			return nil, err
 		}
+		if request.BonusStorageBytes >= request.StorageBytes || request.BonusStorageBytes%(int64(1)<<30) != 0 {
+			return nil, BadAuthRequest("赠送容量必须是总容量中的一部分，且为整数 GB")
+		}
 	default:
-		if request.StorageBytes != 0 || request.StorageDurationDays != 0 {
+		if request.StorageBytes != 0 || request.StorageDurationDays != 0 || request.BonusStorageBytes != 0 {
 			return nil, BadAuthRequest("积分商品不能设置存储空间")
 		}
 		if request.CreditsMicrocredits <= 0 || request.CreditsMicrocredits > maxTopupCreditsMicrocredits {
 			return nil, BadAuthRequest("充值积分必须为 0.000001 至 10 亿积分")
+		}
+		if request.BonusCreditsMicrocredits >= request.CreditsMicrocredits {
+			return nil, BadAuthRequest("赠送积分必须小于总到账积分")
 		}
 	}
 	strategy := request.SaleStrategy
@@ -200,7 +248,10 @@ func topupProductFromRequest(id, actorID string, request TopupProductRequest, st
 		stockRemaining = request.StockTotal - consumed
 	}
 	return &model.TopupProduct{
-		ID: id, Name: name, Description: truncateRunes(strings.TrimSpace(request.Description), 500),
+		Revision: 1, ReferenceAmountFen: request.ReferenceAmountFen, PromotionDisplay: promotion,
+		BadgeText: badge, BadgeColor: color, Featured: request.Featured,
+		BonusCreditsMicrocredits: request.BonusCreditsMicrocredits, BonusStorageBytes: request.BonusStorageBytes,
+		ID: id, Name: name,
 		Kind: kind, AmountFen: request.AmountFen, Currency: currency, CreditsMicrocredits: request.CreditsMicrocredits,
 		StorageBytes: request.StorageBytes, StorageDurationDays: request.StorageDurationDays,
 		Enabled: request.Enabled, SortOrder: request.SortOrder, SaleStrategy: strategy,
