@@ -425,6 +425,7 @@ func migrations() []tableMigration {
 		migrateTable[model.TopupProduct]("topup_products"),
 		migrateTable[model.PaymentProviderConfig]("payment_provider_configs"),
 		migrateTable[model.PaymentOrder]("payment_orders"),
+		migrateTable[model.PaymentInvoiceRequest]("payment_invoice_requests"),
 		migrateTable[model.PaymentNotification]("payment_notifications"),
 		migrateTable[model.PaymentReconciliationRun]("payment_reconciliation_runs"),
 		migrateTable[model.PaymentReconciliationItem]("payment_reconciliation_items"),
