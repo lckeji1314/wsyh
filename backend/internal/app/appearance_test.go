@@ -215,6 +215,14 @@ func TestUpdateAppearancePersistsAuditsAndUsesVersionedPublicAssets(t *testing.T
 		t.Fatal(err)
 	}
 	writeAppearanceResourceFixtures(t, dataDir, resources)
+	for index := range resources {
+		if resources[index].MimeType != "image/png" {
+			continue
+		}
+		if _, err := svc.prepareAppearanceLogo(context.Background(), &resources[index], nil); err != nil {
+			t.Fatalf("prepare logo fixture %s: %v", resources[index].ID, err)
+		}
+	}
 
 	updated, err := svc.UpdateAppearance(admin, AppearanceSetting{
 		BrandName:                 "HIMA Studio",
@@ -617,7 +625,11 @@ func writeAppearanceResourceFixtures(t *testing.T, dataDir string, resources []m
 		if err := os.MkdirAll(filepath.Dir(filePath), 0o750); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filePath, []byte(resource.ID), 0o640); err != nil {
+		data := []byte(resource.ID)
+		if resource.MimeType == "image/png" {
+			data = appearanceLogoTestPNG(t, 32, 16)
+		}
+		if err := os.WriteFile(filePath, data, 0o640); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -275,24 +275,37 @@ async function connectCdp(cdpPort) {
         const readInteractiveBox = () =>
             evaluate(`(() => {
             const el = ${locatorExpression};
-            if (!(el instanceof HTMLElement)) return null;
+            const describe = (node) => node ? { tag: node.tagName, id: node.id || undefined, className: typeof node.className === "string" ? node.className : undefined, label: node.getAttribute?.("aria-label") || undefined } : null;
+            if (!(el instanceof HTMLElement)) return { point: null, reason: "target-missing-or-not-html", target: describe(el) };
             el.scrollIntoView({ block: "center", inline: "center" });
             const rect = el.getBoundingClientRect();
             const style = getComputedStyle(el);
-            if (rect.width <= 0 || rect.height <= 0 || style.display === "none" || style.visibility === "hidden" || style.pointerEvents === "none" || Number(style.opacity) <= 0 || el.matches(":disabled") || el.getAttribute("aria-disabled") === "true") return null;
+            const detail = { target: describe(el), rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height }, viewport: { width: innerWidth, height: innerHeight } };
+            if (rect.width <= 0 || rect.height <= 0 || style.display === "none" || style.visibility === "hidden" || style.pointerEvents === "none" || Number(style.opacity) <= 0 || el.matches(":disabled") || el.getAttribute("aria-disabled") === "true") {
+                return { ...detail, point: null, reason: "target-not-interactive", style: { display: style.display, visibility: style.visibility, pointerEvents: style.pointerEvents, opacity: style.opacity, disabled: el.matches(":disabled"), ariaDisabled: el.getAttribute("aria-disabled") } };
+            }
             // 入场缩放作用在弹窗祖先上，按钮本身的 opacity 和动画可能都是正常值。
             // 软件渲染可延迟首帧，让初始缩放坐标看似稳定；必须检查整条祖先链。
             for (let ancestor = el; ancestor; ancestor = ancestor.parentElement) {
                 const ancestorStyle = getComputedStyle(ancestor);
-                if (ancestorStyle.display === "none" || ancestorStyle.visibility === "hidden" || Number(ancestorStyle.opacity) <= 0) return null;
-                if (ancestor.getAnimations().some((animation) => animation.pending || animation.playState === "running")) return null;
+                if (ancestorStyle.display === "none" || ancestorStyle.visibility === "hidden" || Number(ancestorStyle.opacity) <= 0) {
+                    return { ...detail, point: null, reason: "ancestor-hidden", ancestor: describe(ancestor), style: { display: ancestorStyle.display, visibility: ancestorStyle.visibility, opacity: ancestorStyle.opacity } };
+                }
+                const animations = ancestor.getAnimations();
+                if (animations.some((animation) => animation.pending || animation.playState === "running")) {
+                    const finite = (value) => typeof value === "number" && !Number.isFinite(value) ? String(value) : value;
+                    return { ...detail, point: null, reason: "ancestor-animation", ancestor: describe(ancestor), animations: animations.slice(0, 8).map((animation) => {
+                        const timing = animation.effect?.getComputedTiming();
+                        return { name: animation.animationName || animation.transitionProperty || animation.id || undefined, pending: animation.pending, playState: animation.playState, currentTime: finite(animation.currentTime), timing: timing ? { delay: timing.delay, duration: finite(timing.duration), iterations: finite(timing.iterations), endTime: finite(timing.endTime), progress: timing.progress } : null };
+                    }) };
+                }
             }
             const x = rect.left + rect.width / 2;
             const y = rect.top + rect.height / 2;
-            if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return null;
+            if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return { ...detail, point: null, reason: "center-outside-viewport", center: { x, y } };
             const hit = document.elementFromPoint(x, y);
-            if (!hit || (hit !== el && !el.contains(hit))) return null;
-            return { x: Math.round(x), y: Math.round(y) };
+            if (!hit || (hit !== el && !el.contains(hit))) return { ...detail, point: null, reason: "center-obscured", center: { x, y }, hit: describe(hit) };
+            return { ...detail, point: { x: Math.round(x), y: Math.round(y) }, reason: "interactive", hit: describe(hit) };
         })()`);
         // 目标必须"站稳"再点：AntD 弹窗/抽屉有约 200ms 入场动画，只要求相邻两次读数相同
         // 会在动画刚开始、坐标还没动的那一拍就下判定，真正派发鼠标事件时控件已经移位 ——
@@ -302,8 +315,24 @@ async function connectCdp(cdpPort) {
         let hovered = null;
         let stableSince = 0;
         let box = null;
+        let lastSample = null;
+        let lastBlockedSample = null;
+        const blockedReasons = {};
+        let samples = 0;
+        let sampleTimeMs = 0;
+        let maxSampleMs = 0;
         while (Date.now() < deadline) {
-            const next = await readInteractiveBox();
+            const sampleStarted = Date.now();
+            lastSample = await readInteractiveBox();
+            const sampleMs = Date.now() - sampleStarted;
+            samples += 1;
+            sampleTimeMs += sampleMs;
+            maxSampleMs = Math.max(maxSampleMs, sampleMs);
+            const next = lastSample.point;
+            if (!next) {
+                lastBlockedSample = { ...lastSample, sampleMs };
+                blockedReasons[lastSample.reason] = (blockedReasons[lastSample.reason] || 0) + 1;
+            }
             if (next && previous && next.x === previous.x && next.y === previous.y) {
                 if (!stableSince) stableSince = Date.now();
                 if (Date.now() - stableSince >= 300) {
@@ -323,6 +352,9 @@ async function connectCdp(cdpPort) {
         }
         if (!box) {
             console.log(`      (click target not interactable: ${label})`);
+            console.log(
+                `      click diagnostic: ${JSON.stringify({ samples, sampleTimeMs, maxSampleMs, elapsedMs: Date.now() - (deadline - 8000), stableForMs: stableSince ? Date.now() - stableSince : 0, previous, hovered, blockedReasons, lastBlockedSample, lastSample })}`,
+            );
             return false;
         }
         const point = { x: box.x, y: box.y, button: "left", pointerType: "mouse" };
@@ -399,8 +431,37 @@ async function openUnifiedWorkbench(cdp, label) {
 async function addProp(cdp, name, label) {
     if (!(await cdp.click('[aria-label="场景对象列表"]'))) throw new Error(`${label}: 场景对象列表 button not clickable`);
     if (!(await cdp.click('[aria-label="添加到场景"]'))) throw new Error(`${label}: 添加到场景 button not clickable`);
-    if (!(await cdp.poll(`!!document.querySelector('.previs-add-dialog [role="tab"]')`, `${label} add dialog`, 10000))) throw new Error(`${label}: add dialog did not open`);
+    // Cold software rendering can hold the modal's first frame while its tabs
+    // already exist. Wait for the entrance before starting the 8s click guard.
+    const dialogReady = await cdp.poll(
+        `(() => {
+        const tab = document.querySelector('.previs-add-dialog [role="tab"]');
+        if (!(tab instanceof HTMLElement)) return false;
+        const rect = tab.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return false;
+        for (let ancestor = tab; ancestor; ancestor = ancestor.parentElement) {
+            const style = getComputedStyle(ancestor);
+            if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) <= 0) return false;
+            if (ancestor.getAnimations().some((animation) => animation.pending || animation.playState === "running")) return false;
+        }
+        return true;
+    })()`,
+        `${label} add dialog visible after entrance`,
+        20000,
+    );
+    if (!dialogReady) throw new Error(`${label}: add dialog did not finish its entrance`);
     if (!(await cdp.clickText("道具", '.previs-add-dialog [role="tab"]'))) throw new Error(`${label}: 道具 tab not clickable`);
+    // The first prop tab renders thumbnails synchronously after a short delay.
+    // Let that batch finish before measuring the category button's click readiness.
+    const propCardsReady = await cdp.poll(
+        `(() => {
+        const images = [...document.querySelectorAll('.previs-add-dialog__options .previs-add-dialog__thumb-img')];
+        return images.length > 0 && images.every((image) => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0);
+    })()`,
+        `${label} visible prop card thumbnails loaded`,
+        20000,
+    );
+    if (!propCardsReady) throw new Error(`${label}: prop card thumbnails did not finish loading`);
     if (!(await cdp.clickText("室内家具", ".previs-add-dialog button"))) throw new Error(`${label}: 室内家具 category not clickable`);
 
     const card = `[...document.querySelectorAll('.previs-add-dialog__card')].find((button) => (button.textContent || '').includes(${JSON.stringify(name)}) && button.getClientRects().length > 0)`;
@@ -410,6 +471,20 @@ async function addProp(cdp, name, label) {
     const confirmLabel = `加入「${name}」`;
     if (!(await cdp.clickText(confirmLabel, ".previs-add-dialog__footer button"))) throw new Error(`${label}: ${confirmLabel} button not clickable`);
     if (!(await cdp.poll(`!!document.querySelector(${JSON.stringify(`[aria-label="删除 ${name}"]`)})`, `${label} prop row`, 20000))) throw new Error(`${label}: ${name} row did not appear`);
+    // The object row updates before AntD's exit animation finishes. This modal
+    // uses destroyOnHidden, so its content disappears only after that transition.
+    const dialogClosed = await cdp.poll(
+        `(() => {
+        if (document.querySelector('.previs-add-dialog')) return false;
+        return [...document.querySelectorAll('.previs-add-dialog-root .ant-modal-mask, .previs-add-dialog-root .ant-modal-wrap')].every((overlay) => {
+            const style = getComputedStyle(overlay);
+            return overlay.getClientRects().length === 0 || style.display === "none" || style.visibility === "hidden";
+        });
+    })()`,
+        `${label} add dialog exit completed`,
+        20000,
+    );
+    if (!dialogClosed) throw new Error(`${label}: add dialog did not finish closing`);
 }
 
 async function smokeWorkbench(cdp, baseUrl) {
