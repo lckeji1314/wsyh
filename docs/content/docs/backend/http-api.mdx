@@ -698,7 +698,11 @@ CANVAS_BACKEND_DATA_DIR=/明确的数据目录 ./migrate-schema repair-canvas-re
 - `GET /public/appearance/live2d/:id/*file`：仅提供当前启用模型的数据文件。停用或更换后旧模型拒绝公开访问。成功为文件内容，失败为错误信封；响应带 `nosniff` 和私有、需重新验证的缓存策略。
 - `POST /admin/settings/appearance/avatar-bundles`：管理员 multipart `file` 导入状态动画 ZIP，受上传频率和配额限制。ZIP 最大 128 MiB、解压总量最大 384 MiB、最多 128 个条目；包含根目录 `avatar.json` 和其逐一引用的 MP4。成功信封 `data.bundle` 返回 `{ resourceId, manifest }`，不会自动启用。
 - `GET /admin/settings/appearance/avatar/:id/*file`：上传者可预览未启用包，其他管理员只能预览当前配置引用包中的 manifest 或 MP4。
-- `GET /public/appearance/avatar/:id/*file`：只提供当前启用动画包中经 manifest 引用的文件；MP4 支持 Range。公开 MP4 与 `avatar.json` 返回 `public, max-age=31536000, immutable`，容器 Nginx 在该路径已有后端缓存头时不再追加默认 `no-cache`；没有后端缓存头时仍补默认重新验证策略。停用或更换后，源站拒绝公开读取旧包，已缓存副本按其有效期保留，需要立即撤下时还应刷新对应缓存。此例外不包含个人助手、管理员预览、用户头像、Logo 或 Live2D 接口。
+- `GET /public/appearance/avatar/:id/*file`：只提供当前启用动画包中经 manifest 引用的文件；MP4 支持 Range。公开 MP4 与 `avatar.json` 返回 `public, max-age=31536000, immutable`，容器 Nginx 在该路径已有后端缓存头时不再追加默认 `no-cache`；没有后端缓存头时仍补默认重新验证策略。停用或更换后，源站拒绝公开读取旧包，已缓存副本按其有效期保留，需要立即撤下时还应刷新对应缓存。此例外不包含个人助手、管理员预览、用户头像或 Live2D 接口；Logo 使用下述独立规则。
+
+`GET/HEAD /public/appearance/assets/logo|logo-dark` 提供当前配置 Logo 的展示副本：最长边 512px、不放大小图、保留透明度。服务端先限制原件 5MB 和解码像素数量，再缩放；复用运行环境已有 FFmpeg 输出无损 WebP，仅当文件更小时采用。FFmpeg 不可用、编码失败或 WebP 更大时使用缩小后的 PNG，不新增原生编码依赖。新上传预先生成展示副本；已有配置首次读取时自动生成，无需重新上传。上传和缓存缺失共用两路转换限额，等待可取消；副本使用有容量上限和并发合并的进程内缓存，原件、资源 ID 和引用保护保持不变。公共外观中的两个 Logo 并行准备，共享 2 秒等待预算；预算耗尽时先返回不带内容版本的 Logo 入口，配置响应不继续等待图片处理。已开始的共享生成有独立的 10 秒期限，后续图片请求可继续等待同一次生成；无版本入口仍返回小图并采用重新验证策略。
+
+公共外观返回的 Logo URL 的 `v` 是实际展示字节的 SHA-256，响应 `ETag` 与之对应；仅版本匹配时返回 `public, max-age=31536000, immutable`，条件请求支持 `304`。不带 `v` 的入口使用 `public, no-cache`；过期版本以 `307` 指向当前内容版本并禁止缓存重定向，更换 Logo 后不会把新图片永久缓存到旧地址。只修改品牌文案不会改变图片 URL；取消配置后源站拒绝继续读取，已缓存副本仍按有效期保留。容器 Nginx 仅对这两个 Logo 路径采用后端缓存头，避免追加第二条 `Cache-Control`；视频、封面和其他 API 的策略不变。`access=1` 仍使用原资源访问描述合同。
 
 管理员资源列表增加 `kind=live2d` 筛选；引用中的模型禁止删除，清除外观引用后按既有资源删除流程清理。
 

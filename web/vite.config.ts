@@ -15,6 +15,15 @@ const buildTime = process.env.CANVAS_BUILD_TIME?.trim() || process.env.VITE_BUIL
 const appChangelog = readFileSync(resolve(webDir, "../CHANGELOG.md"), "utf8");
 const apiProxyTarget = process.env.VITE_API_PROXY_TARGET?.trim() || "http://127.0.0.1:8080";
 
+const uiLocaleModules: Record<string, string[]> = {
+    "zh-CN": ["zh_CN.js", "zh-cn.js"],
+    "en-US": ["en_US.js", "en.js"],
+    "fr-FR": ["fr_FR.js", "fr.js"],
+    "de-DE": ["de_DE.js", "de.js"],
+    "ja-JP": ["ja_JP.js", "ja.js"],
+    "ko-KR": ["ko_KR.js", "ko.js"],
+};
+
 export default defineConfig({
     plugins: [react(), resilientPreload(), startupChunks(), inspirationContent(webDir)],
     define: {
@@ -54,6 +63,29 @@ export default defineConfig({
                     includeDependenciesRecursively: false,
                     minSize: 40 * 1024,
                     groups: [
+                        // Locale modules must stay out of shared UI chunks: merging them can
+                        // execute the application before its language initialization finishes.
+                        ...Object.entries(uiLocaleModules).map(([locale, files]) => ({
+                            name: `ui-locale-${locale}`,
+                            test: (id: string) => /node_modules[\\/]/.test(id) && /[\\/]locale[\\/]/.test(id) && files.includes(id.split(/[\\/]/).at(-1) || ""),
+                            priority: 50,
+                            minSize: 0,
+                            includeDependenciesRecursively: false,
+                        })),
+                        {
+                            name: "ui-locale-common",
+                            test: /node_modules[\\/]@rc-component[\\/]picker[\\/](?:(?:es|lib)[\\/])?locale[\\/]common\.js$/,
+                            priority: 50,
+                            minSize: 0,
+                            includeDependenciesRecursively: false,
+                        },
+                        {
+                            name: "vendor-dayjs",
+                            test: /node_modules[\\/]dayjs[\\/]/,
+                            priority: 40,
+                            minSize: 0,
+                            includeDependenciesRecursively: false,
+                        },
                         {
                             // Shared interop helpers must not be emitted into a route entry:
                             // AntD would import that entry back and execute its bootstrap early.

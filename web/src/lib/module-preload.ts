@@ -7,6 +7,7 @@ export class PageResourceError extends Error {
         message: string,
         readonly status?: number,
         cause?: unknown,
+        readonly requiresReload = false,
     ) {
         super(message, { cause });
         this.name = "PageResourceError";
@@ -43,9 +44,12 @@ export function prioritizeModuleLoad(priority: ModuleLoadPriority) {
     drain();
 }
 
-/** Validate transport before native import, which can cache a failed module for this document. */
-export async function warmPreloadResources(urls: string[]) {
-    const priority = currentPriority;
+export function getModuleLoadPriority() {
+    return currentPriority;
+}
+
+/** Probe transport only after a browser load fails; successful imports need no second download. */
+export async function retryPageResources(urls: string[], priority = currentPriority) {
     const pending = urls.map((url) => {
         let download = requests.get(url);
         if (!download) {
@@ -70,6 +74,64 @@ export async function warmPreloadResources(urls: string[]) {
     });
     drain();
     await Promise.all(pending);
+}
+
+export async function importWithResourceRecovery<T>(load: () => Promise<T>, urls: string[], priority: ModuleLoadPriority): Promise<T> {
+    try {
+        return await load();
+    } catch (error) {
+        if (!isModuleTransportFailure(error)) throw error;
+        const failed = urls.filter((url) => error.message.includes(url));
+        const resources = failed.length ? failed : urls.filter((url) => !new URL(url).pathname.endsWith(".css"));
+        try {
+            await retryPageResources(resources, priority);
+        } catch (failure) {
+            if (failure instanceof PageResourceError) throw new PageResourceError(failure.resource, failure.message, failure.status, error, true);
+            throw failure;
+        }
+        try {
+            return await load();
+        } catch (failure) {
+            // Some browsers retain a rejected module map entry even after transport recovers.
+            if (!isModuleTransportFailure(failure)) throw failure;
+            throw new PageResourceError(resources[0] || "", "页面脚本未能恢复，请保存手头的内容后重新加载页面。", undefined, failure, true);
+        }
+    }
+}
+
+function isModuleTransportFailure(error: unknown): error is TypeError {
+    return error instanceof TypeError && /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Failed to load module script/i.test(error.message);
+}
+
+export function loadStylesheetWithRecovery(initialLink: HTMLLinkElement, url: string, priority: ModuleLoadPriority, clear: () => void): Promise<void> {
+    let link = initialLink;
+    const waitForLink = () =>
+        new Promise<void>((resolve, reject) => {
+            const loaded = () => {
+                link.removeEventListener("error", failed);
+                resolve();
+            };
+            const failed = () => {
+                link.removeEventListener("load", loaded);
+                reject(new PageResourceError(url, "页面样式加载失败"));
+            };
+            link.addEventListener("load", loaded, { once: true });
+            link.addEventListener("error", failed, { once: true });
+        });
+    return waitForLink()
+        .catch(async () => {
+            link.remove();
+            await retryPageResources([url], priority);
+            link = initialLink.cloneNode() as HTMLLinkElement;
+            const pending = waitForLink();
+            initialLink.ownerDocument.head.appendChild(link);
+            await pending;
+        })
+        .catch((error: unknown) => {
+            link.remove();
+            clear();
+            throw error;
+        });
 }
 
 function isForeground(download: Download) {

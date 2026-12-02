@@ -11,6 +11,7 @@ import { useUserStore } from "../../src/stores/use-user-store";
 import { personalAppearanceMessages } from "../../src/i18n/personal-appearance-messages";
 import { longyingInkTheme } from "../../src/themes/longying-ink";
 import { useThemePack } from "../../src/themes/use-theme-pack";
+import { registerThemePack } from "../../src/themes/registry";
 
 const dom = new Window({ url: "https://canvas.example/settings" });
 const originals = new Map<string, PropertyDescriptor | undefined>();
@@ -125,6 +126,15 @@ test("account avatar preferences never override the active site theme", async ()
     expect(output.dataset.bundle).toBe("site-bundle");
     expect(output.dataset.skin).toBe(DEFAULT_CLASSIC_SKIN.id);
     expect(useAppearanceStore.getState().appearance).toBe(updatedSite);
+
+    const pendingSkin = { ...siteSkin, id: "site-lazy-theme" };
+    await act(async () => useAppearanceStore.setState({ appearance: { ...site, activeSkin: pendingSkin } }));
+    expect(output.dataset.pack).toBe("");
+    await act(async () => registerThemePack({ ...longyingInkTheme, id: pendingSkin.id, skin: pendingSkin }));
+    expect(output.dataset.pack).toBe(pendingSkin.id);
+    await act(async () => useAppearanceStore.setState({ appearance: updatedSite }));
+    await act(async () => registerThemePack({ ...longyingInkTheme, id: "inactive-theme" }));
+    expect(output.dataset.pack).toBe("");
 });
 
 test("avatar preferences survive reload without restoring a personal theme", async () => {

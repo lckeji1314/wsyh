@@ -2,18 +2,28 @@ package app
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
+	"hash/crc32"
+	"image"
+	"image/color"
+	"image/png"
 	"math"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
@@ -429,7 +439,7 @@ func TestUploadAppearanceLogoAlwaysUsesServerLocalStorage(t *testing.T) {
 	}))
 	defer server.Close()
 	seedOSSEnabled(t, db, admin.ID, server.URL)
-	pngBytes := append([]byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a}, bytes.Repeat([]byte{0}, 32)...)
+	pngBytes := appearanceLogoTestPNG(t, 32, 16)
 
 	for _, slot := range []string{AppearanceAssetLogo, AppearanceAssetDarkLogo} {
 		resource, err := svc.UploadAppearanceAsset(admin, slot, multipartFileHeader(t, slot+".png", "image/png", pngBytes))
@@ -610,6 +620,145 @@ func writeAppearanceResourceFixtures(t *testing.T, dataDir string, resources []m
 		if err := os.WriteFile(filePath, []byte(resource.ID), 0o640); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func appearanceLogoTestPNG(t *testing.T, width, height int) []byte {
+	t.Helper()
+	source := image.NewNRGBA(image.Rect(0, 0, width, height))
+	for y := 0; y < height; y++ {
+		for x := width / 4; x < width; x++ {
+			source.SetNRGBA(x, y, color.NRGBA{R: uint8(x), G: uint8(y), B: uint8(x ^ y), A: 128})
+		}
+	}
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, source); err != nil {
+		t.Fatal(err)
+	}
+	return encoded.Bytes()
+}
+
+func TestAppearanceLogoShrinksExistingResourceWithoutChangingOriginal(t *testing.T) {
+	svc, db, dataDir, admin := newAppearanceTestService(t)
+	data := appearanceLogoTestPNG(t, 2048, 1024)
+	resource := model.Resource{ID: "existing-logo", UserID: admin.ID, Kind: "image", Status: model.ResourceStatusReady, Provider: "local", ObjectKey: "existing.png", MimeType: "image/png", Size: int64(len(data))}
+	if err := os.MkdirAll(filepath.Join(dataDir, "resources"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dataDir, "resources", resource.ObjectKey)
+	if err := os.WriteFile(path, data, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&resource).Error; err != nil {
+		t.Fatal(err)
+	}
+	setting := defaultAppearanceSetting()
+	setting.LogoResourceID = resource.ID
+	svc.appearanceLogos.init()
+	svc.appearanceLogos.conversions <- struct{}{}
+	svc.appearanceLogos.conversions <- struct{}{}
+	held := true
+	defer func() {
+		if held {
+			<-svc.appearanceLogos.conversions
+			<-svc.appearanceLogos.conversions
+		}
+	}()
+	blocked, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	if _, err := svc.buildAppearanceLogo(blocked, data); err != context.DeadlineExceeded {
+		t.Fatalf("saturated conversion gate did not honor cancellation: %v", err)
+	}
+	started := time.Now()
+	updated, err := svc.UpdateAppearance(admin, setting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(started); elapsed > 3*time.Second || updated.Public.LogoURL != appearanceAssetURL(AppearanceAssetLogo, "") {
+		t.Fatalf("busy logos blocked public configuration: elapsed=%v url=%s", elapsed, updated.Public.LogoURL)
+	}
+	<-svc.appearanceLogos.conversions
+	<-svc.appearanceLogos.conversions
+	held = false
+	output, mimeType, revision, err := svc.AppearanceLogo(AppearanceAssetLogo)
+	if err != nil {
+		t.Fatalf("configuration timeout cancelled the following image request: %v", err)
+	}
+	published, err := svc.Appearance()
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated.Public = *published
+	decoded, _, err := image.Decode(bytes.NewReader(output))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Bounds().Dx() != 512 || decoded.Bounds().Dy() != 256 || len(output) >= len(data) {
+		t.Fatalf("derived logo dimensions=%v bytes=%d original=%d", decoded.Bounds(), len(output), len(data))
+	}
+	_, _, _, clearAlpha := decoded.At(0, 0).RGBA()
+	_, _, _, semiAlpha := decoded.At(400, 100).RGBA()
+	if clearAlpha != 0 || semiAlpha != 128*257 {
+		t.Fatalf("alpha changed: clear=%d semi=%d", clearAlpha, semiAlpha)
+	}
+	digest := sha256.Sum256(output)
+	if revision != hex.EncodeToString(digest[:]) || updated.Public.LogoURL != appearanceAssetURL(AppearanceAssetLogo, revision) || updated.Public.DarkLogoURL != updated.Public.LogoURL {
+		t.Fatalf("content revision or single-logo fallback mismatch: %s", updated.Public.LogoURL)
+	}
+	original, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(original, data) {
+		t.Fatal("derivation modified the source resource")
+	}
+	setting.BrandName = "改名不重载 Logo"
+	renamed, err := svc.UpdateAppearance(admin, setting)
+	if err != nil || renamed.Public.LogoURL != updated.Public.LogoURL {
+		t.Fatalf("brand copy invalidated logo URL: %v", err)
+	}
+	if _, _, _, err := svc.AppearanceLogo("video"); err == nil {
+		t.Fatal("non-logo slot accepted")
+	}
+	t.Logf("logo: %d -> %d bytes, %s, 512x256", len(data), len(output), mimeType)
+}
+
+func TestAppearanceLogoPNGWithoutFFmpegAndRejectsInvalidImages(t *testing.T) {
+	t.Setenv("PATH", "")
+	logo, err := buildAppearanceLogo(context.Background(), appearanceLogoTestPNG(t, 1024, 512))
+	if err != nil || logo.mimeType != "image/png" {
+		t.Fatalf("PNG fallback: logo=%v err=%v", logo, err)
+	}
+	for _, data := range [][]byte{[]byte("not an image"), make([]byte, appearanceLogoMaxBytes+1)} {
+		if _, err := buildAppearanceLogo(context.Background(), data); err == nil {
+			t.Fatal("invalid or oversized logo accepted")
+		}
+	}
+	tooManyPixels := appearanceLogoTestPNG(t, 1, 1)
+	binary.BigEndian.PutUint32(tooManyPixels[16:20], 100000)
+	binary.BigEndian.PutUint32(tooManyPixels[20:24], 100000)
+	binary.BigEndian.PutUint32(tooManyPixels[29:33], crc32.ChecksumIEEE(tooManyPixels[12:29]))
+	if _, err := buildAppearanceLogo(context.Background(), tooManyPixels); err == nil || !strings.Contains(err.Error(), "像素") {
+		t.Fatalf("oversized dimensions reached image decoding: %v", err)
+	}
+	svc, db, _, admin := newAppearanceTestService(t)
+	malformed := append([]byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a}, bytes.Repeat([]byte{0}, 32)...)
+	if _, err := svc.UploadAppearanceAsset(admin, AppearanceAssetLogo, multipartFileHeader(t, "bad.png", "image/png", malformed)); err == nil {
+		t.Fatal("malformed logo upload accepted")
+	}
+	var count int64
+	if err := db.Model(&model.Resource{}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("rejected logo left a resource: count=%d err=%v", count, err)
+	}
+}
+
+func TestAppearanceLogoUsesAvailableWebPEncoder(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("FFmpeg unavailable; PNG fallback is covered separately")
+	}
+	logo, err := buildAppearanceLogo(context.Background(), appearanceLogoTestPNG(t, 1024, 512))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if logo.mimeType != "image/webp" {
+		t.Fatalf("FFmpeg did not produce a smaller WebP: %s", logo.mimeType)
 	}
 }
 

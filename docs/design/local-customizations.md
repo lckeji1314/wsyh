@@ -20,6 +20,7 @@
 
 | 内容 | 保留的行为 | 主要代码入口 |
 | --- | --- | --- |
+| 首页资源按需加载 | 正常脚本和样式加载不额外 fetch，仅失败时探测与恢复；保留缺失版本恢复和手动重载入口。文案按当前语言及中文兜底加载，业务入口等语言就绪再执行；控件语言、日期库和共享语言数据独立分包，不能反向拉起应用。经典皮肤不加载可选主题及字体，异步主题登记通知组件并重新应用当前画布配色；站点主题、个人助手偏好和语言切换刷新行为保持。首页仅保留已有的当前路由和导航意图预取 | `web/src/lib/module-preload.ts`、`web/build/resilient-preload.ts`、`web/src/main.tsx`、`web/src/i18n/`、`web/src/themes/`、`web/src/components/layout/app-providers.tsx`、`web/vite.config.ts` |
 | 常驻通知外观与时间 | 内容分类和视觉分开；十套外观包括蓝青极光、深海鎏金、暖金日落、节庆朱红、极简石墨、夜紫烟花、电影首映、银蓝冬日、奶油花笺、黑金礼遇，各配主题图标与静态纹样，可自定义纯色／渐变、文字和强调色。模板缩略图、前后台共用渲染，倒计时排最前，其后为主题图标、小标签、标题、行动入口；独立倒计时支持距开始／距结束，展示期另外设置。服务端时钟及最近边界控制刷新，结束型归零撤下；多条6秒切换，控件仅前后、位置和关闭，无暂停／播放按钮；悬停／焦点／隐藏页暂停，reduced-motion关闭自动切换。保持用户及feed关闭记录，当前公告按ID保留，排序和启停完整往返。定制137映射原类型外观，新增模板复用现有字段，不发布新活动 | `web/src/components/layout/banner-announcement*`、`web/src/lib/announcements/banner-notice.ts`、`web/src/pages/admin/components/admin-banner-announcements-panel.tsx`、`backend/internal/app/announcement.go` |
 | 工作区点阵与柔光 | 创作首页蓝光收至约45%宽、240px高，浅色9%／深色12%；点半径1.4px、22px网格。普通工作区共用静态点阵与140px局部鼠标响应，只有点阵轻微提亮，无移动光圈；按需rAF写坐标，静止无动画循环；离开、拖拽、后台、触屏和减少动态效果停跟随。底层不接收指针事件，不遮内容控件；画布和密集编辑器保留各自背景，清理旧首页点阵与外壳线网格 | `web/src/components/layout/workspace-pointer-field.tsx`、`app-top-nav.tsx`、`web/src/styles/workspace-product.css`、`web/src/pages/create/creation-product.css` |
 | 创作首页布局 | 个人创作首页保留生成/画布页签、32px标题、1040px内容宽和1vh上留白。生成区仅保留文本、图片、视频，初次进入和新建创作默认文本，不再恢复上次模式；图像和视频参数偏好继续保留。生成区Agent、关联项目及专用协议全部退场。无附件时左叠卡、右上文字，有附件时上方紧凑缩略图、下方文字；技能与@引用在输入内可用。生成/画布桌面页签248px宽、36px选项高；手机/触控页签228px宽，44px点击区内绘制36px轨道与32px选中面，保留蓝青与局部暖光的多色渐变，明暗分别调色；顶部柔光与点阵降低对比。输入表面16px圆角与两层短阴影，写作区和工具条左右统一20px、手机12px，参考叠卡72px并减小倾角。首页工具条将模式/模型/参数与技能/@/语音/优化分组，文本流式和思考等级收进参数弹层并显示当前摘要，忙碌时禁用，键盘打开和Escape回焦点；对话态与画布入口沿用原工具顺序。技能推荐继续横向滚动，32px弱底胶囊、名称使用不透明正文色，辅助信息保持弱层级；“换一组/更多技能”深色采用纯白、浅色采用不透明正文色；分类横向滚动不变。细边流光聚焦/非空时隐藏并遵循减少动态。画布入口展示新建和最多3个普通画布，不足3个补教程，教程/全部链接居中；紧凑输入首次聚焦展开后保持，模型/技能/素材弹层不触发收起。新标签交接保留选中模型与技能，将参考保存为真实节点后发送，原文显示与节点引用分离，重试不重建。12步教程使用暗遮罩和可操作目标高亮，跟随画布变换及门户菜单，支持暂停/返回/跳过；教学进度v2，旧6步进度重新开始但练习节点保留。团队入口保持原范围 | `web/src/pages/create/`、`components/creation-mode-menu.tsx`、`components/canvas/canvas-onboarding.tsx`、`lib/canvas/canvas-onboarding.ts`、`services/canvas-agent-launch.ts` |
@@ -70,7 +71,7 @@
 | --- | --- | --- |
 | 本地插件 | 保留 `baicheng-seedance`、`bby-h3`、`cangyuan-midjourney-direct`、`cangyuan-seedream-layers`、`openai-images-ratio`、`video-reference-urls`；保留 MiniMax Hailuo V2 的优化参数映射 | `plugin-packages/` 相应源码和发行包；`baicheng-seedance`、`cangyuan-midjourney-direct`、`video-reference-urls` 当前只有发行包 |
 | CDN 与地址缓存 | `cdnIncludeBucket`；按资源用途分发；配置变更触发当前页、跨标签及持久缓存失效；媒体刷新授权地址，按账号隔离 | `backend/internal/storage/delivery.go`、`objects.go`、`backend/internal/app/resource_access.go`、`web/src/services/api/resources.ts`、`web/src/hooks/use-resource-access-revision.ts` 及媒体调用方 |
-| 公开助手动画缓存 | 仅 `/api/public/appearance/avatar/` 在后端已有缓存头时不再追加默认重新验证策略，覆盖公开 MP4 和 `avatar.json`；其余路径及缺少后端缓存头的响应继续使用原有规则 | `nginx.conf` |
+| 公开外观资源缓存 | 公开助手动画及 `assets/logo`、`assets/logo-dark` 在后端已有缓存头时不追加默认重新验证策略。Logo 使用最长边512px、保留透明度的展示副本，优先采用更小的WebP，否则使用缩小PNG；旧图自动派生、原件和引用保留。仅实际内容版本匹配时长期缓存，旧版本跳转禁止缓存，未版本化入口重新验证；外观读取并行准备两图并限制等待预算，其余路径及缺少后端缓存头的响应继续使用原有规则 | `nginx.conf`、`backend/internal/app/appearance_logo.go`、`backend/internal/handler/appearance.go` |
 | 用户 IP 来源 | 登录与访问日志、兑换核销、按 IP 限流和 Turnstile 只读取 `X-Visitor-IP`，缺失保持空值，不回退其他标头或连接地址；入口提供可信标头，应用 Nginx 仅透传并用于访问日志 | `backend/internal/handler/`、`backend/internal/logging/http.go`、`nginx.conf` |
 | OSS 配置事务 | 配置、存储位置和启用状态原子提交；连接测试/发布使用版本条件拒绝迟到结果；旧资源固定创建时的存储位置 | `backend/internal/app/settings.go`、`storage_location.go`、`backend/internal/repository/repository_storage_resources.go`、平台/个人 OSS 表单 |
 | S3 浏览器上传 | 仅 `provider=s3` 短期签名 PUT；固定使用后台/个人配置的 S3 API Endpoint，不使用展示/CDN 自定义域名，不自动试两套地址；复用解密和存储选择，后端核验、条件复制、原子配额与完成登记；上传占用时间显式按微秒写入，完成及旧占用校验保持严格；可恢复失败以同一上传身份走原服务器路径；其他厂商及特殊系统素材保持原上传方式 | `web/src/services/api/resources.ts`、`backend/internal/handler/resource_direct_upload.go`、`resource_upload_session.go`、`backend/internal/app/resource_direct_upload.go`、`backend/internal/repository/resource_direct_upload.go`、`backend/internal/storage/s3_upload.go` |
@@ -617,3 +618,13 @@
 - 套餐折扣统一多语言插值合同，中文显示折数，其他语言使用对应优惠百分比；真实钱包组件覆盖中文五折与英文50%优惠。创作台新建画布补齐现有显式点击统计，不在自动恢复过程中重复计数。
 - 现有回归测试同步头像缓存、模型弹层重建、参考内容平铺轨道和紧凑钱包布局；任务重试先准备测试账户，余额断言等待真实查询完成。短剧创建包装器补齐65秒外层限制，覆盖其原有60秒子进程上限，子测试时限和断言未变；未增加测试文件或恢复退场交互。
 - 本次按用户要求在本地Linux容器完成发行验证和镜像构建，不调用GitHub Actions；独立BAT发布工具仅作为本地文件交付，不纳入仓库。
+
+### 2026-12-02：首页加载与公开 Logo 缓存优化
+
+- 正常动态加载交回浏览器原生模块预加载与导入，删除无条件二次下载；资源探测仅用于真实传输失败，保留503重试、CSS共享等待与失败清理、404/410版本恢复，以及浏览器缓存失败模块时的手动重载入口。首页继续使用当前路由和导航意图预取，本轮不改后台管理页的空闲预取。
+- 六语目录按语言聚合后懒加载，中文访问只加载中文，其他语言保留中文兜底；业务模块执行前等待文案就绪。控件语言、日期库和共享日期语言数据分别拆包，避免语言入口反向执行业务启动。原语言切换整页刷新、两份小型个人文案和完整目录测试继续保留。
+- 两套可选主题的代码、CSS和字体声明按当前站点皮肤加载；注册通知订阅组件，迟到的其他主题不会覆盖当前画布配色。经典主题、个人助手偏好、既有明暗切换与品牌配置保持。
+- 明暗 Logo 自动生成最长边512px、保留比例和透明度的展示副本，优先使用更小的无损WebP，缺少编码器等情况下使用缩小PNG；新上传预热，已有资源无需重传。输出内容哈希控制URL、ETag和长期缓存，旧版本重定向禁止缓存；原件及引用关系保持，无数据库迁移。上传与读取共用两路转换限制、派生缓存限制容量；外观读取等待最多2秒，超时先给未版本化小图入口，共享生成独立限时，后续图片读取可复用。
+- 前端最终生产构建与格式检查通过，产物依赖断言确认六种控件语言没有业务启动回边、经典主题启动不含可选主题字体或其他五语目录。对比修改前已有本地产物：中文语言相关资源（含运行库）1,118,417字节降至234,506字节，gzip 347,203降至84,965；启动CSS 1,236,505降至910,468字节，gzip 214,219降至126,034。这是产物对比，不是浏览器或线上耗时测量。
+- 预加载/启动/路由专项34项、语言/入口/外观专项32项、主题/外观专项19项通过（各组存在重叠，不合计）；钱包历史SSR6项及直接组件harness14项通过。钱包包装器仍因原有30秒子进程模块加载超时失败，未提高时限。后端使用已有C编译器启用CGO后，外观专项及最终Logo转换、透明度、原件保护、并发取消、等待预算、内容版本/304/替换专项通过；2048×1024透明PNG测试样本45,005字节缩为2,280字节WebP。原有公告视频Range用例因Windows目录同步返回拒绝访问失败，对应存储业务文件未改动，不宣称该用例通过。
+- API文档、主题维护说明和独立更新记录同步；未新增测试文件或删除已有文件。按用户要求没有启动本地预览，未覆盖真实浏览器的明暗主题、键盘、响应式、reduced-motion及性能计时；本机缺少Nginx，未运行代理配置验收。未提交、推送或部署，线上收益需发布后实测。

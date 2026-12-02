@@ -1,10 +1,12 @@
 package app
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -161,7 +163,7 @@ func (s *Service) Appearance() (*PublicAppearanceSetting, error) {
 		return nil, err
 	}
 	value = s.resolveAvailableAppearanceAssets(value)
-	return publicAppearanceSetting(setting, value), nil
+	return s.publicAppearanceWithLogos(setting, value), nil
 }
 
 func (s *Service) AdminAppearance(actor *model.User) (*AdminAppearanceSetting, error) {
@@ -175,7 +177,7 @@ func (s *Service) AdminAppearance(actor *model.User) (*AdminAppearanceSetting, e
 	value = s.resolveAvailableAppearanceAssets(value)
 	result := &AdminAppearanceSetting{
 		AppearanceSetting: value,
-		Public:            *publicAppearanceSetting(setting, value),
+		Public:            *s.publicAppearanceWithLogos(setting, value),
 		Configured:        setting != nil,
 	}
 	if setting != nil {
@@ -324,7 +326,27 @@ func (s *Service) UploadAppearanceAsset(actor *model.User, slot string, header *
 	// persistent resource directory so their availability and cost do not
 	// depend on the administrator's currently selected object storage.
 	if slot == AppearanceAssetLogo || slot == AppearanceAssetDarkLogo {
+		file, openErr := header.Open()
+		if openErr != nil {
+			return nil, openErr
+		}
+		data, readErr := io.ReadAll(io.LimitReader(file, appearanceLogoMaxBytes+1))
+		_ = file.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		logo, buildErr := s.buildAppearanceLogo(ctx, data)
+		if buildErr != nil {
+			return nil, buildErr
+		}
 		resource, err = s.uploadLocalResource(actor.ID, header, kind, 0, 0, 0)
+		if err == nil {
+			// Prewarm the same derived representation used for existing logos.
+			// Cache pressure does not change the successful source upload.
+			_, _ = s.prepareAppearanceLogo(ctx, resource, logo)
+		}
 	} else {
 		resource, err = s.UploadResource(actor.ID, header, kind, 0, 0, 0)
 	}
@@ -839,5 +861,9 @@ func (s *Service) appearanceIdentity() (string, string) {
 }
 
 func appearanceAssetURL(slot string, revision string) string {
-	return "/api/public/appearance/assets/" + url.PathEscape(slot) + "?v=" + url.QueryEscape(revision)
+	path := "/api/public/appearance/assets/" + url.PathEscape(slot)
+	if revision != "" {
+		path += "?v=" + url.QueryEscape(revision)
+	}
+	return path
 }

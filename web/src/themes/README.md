@@ -19,11 +19,11 @@ bun scripts/export-theme-skins.ts > theme-skins-install.js
 ## 扩展
 
 - `types.ts` 定义可选展示接口；`registry.ts` 按皮肤 ID 注册主题。
-- `load.ts` 自动加载每个主题子目录的 `index.ts`；主题缺失的能力回落到原组件。
+- `load.ts` 按当前站点皮肤加载对应主题的代码、样式与字体声明，经典皮肤不加载可选主题包；注册完成后订阅组件会更新。下载失败保留基础皮肤，下次外观刷新可重试。
 - `apply.ts` 在皮肤提交时应用画布预设与品牌 CSS 变量；切回无主题包的皮肤时还原原值。
 - 每套主题代码放在 `src/themes/<id>/`，静态文件放在 `public/themes/<id>/`。样式以 `html[data-skin="<id>"]` 或等价 `:root[data-skin="<id>"]` 限定。两套内置主题的皮肤数据由前端和后端共用，来源为 `backend/internal/app/appearance_theme_packs.json`。
 
-新增主题时复制结构并使用独立 ID，保证切换不会污染其他皮肤。没有对应主题包时，经典皮肤继续使用原来的组件和画布配色。
+新增主题时复制结构并使用独立 ID，在 `load.ts` 增加对应的动态加载入口，保证切换不会污染其他皮肤。没有对应主题包时，经典皮肤继续使用原来的组件和画布配色。
 
 主题代码遵循仓库 MIT 许可。插图及字体的来源与许可见 `public/themes/README.md`；字体许可证随各字体目录保留。
 

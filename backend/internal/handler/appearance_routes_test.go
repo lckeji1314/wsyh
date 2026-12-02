@@ -1,10 +1,15 @@
 package handler
 
 import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gorm.io/driver/sqlite"
@@ -103,5 +108,99 @@ func TestAppearanceUpdateAnnouncementMediaRangeAndDisabledAccess(t *testing.T) {
 	router.ServeHTTP(disabled, req)
 	if disabled.Code != 404 {
 		t.Fatalf("disabled public media: %d", disabled.Code)
+	}
+}
+
+func TestAppearanceLogoContentVersionCachingAndReplacement(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db, err := gorm.Open(sqlite.Open("file:appearance-logo-handler?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.MigrateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "resources"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range []string{"first-logo", "second-logo"} {
+		picture := image.NewNRGBA(image.Rect(0, 0, 1024, 512))
+		for y := 0; y < 512; y++ {
+			for x := 256; x < 1024; x++ {
+				picture.SetNRGBA(x, y, color.NRGBA{R: uint8(40 + i*100), G: 180, B: 90, A: 128})
+			}
+		}
+		var encoded bytes.Buffer
+		if err := png.Encode(&encoded, picture); err != nil {
+			t.Fatal(err)
+		}
+		resource := model.Resource{ID: id, UserID: "admin", Kind: "image", Status: model.ResourceStatusReady, Provider: "local", ObjectKey: id + ".png", MimeType: "image/png", Size: int64(encoded.Len())}
+		if err := db.Create(&resource).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "resources", resource.ObjectKey), encoded.Bytes(), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := service.New(repository.New(db), dir)
+	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
+	setting, err := svc.AdminAppearance(admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setting.LogoResourceID = "first-logo"
+	updated, err := svc.UpdateAppearance(admin, setting.AppearanceSetting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	RegisterAppearanceRoutes(router.Group("/api"), svc)
+	request := func(method, url, etag string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, url, nil)
+		if etag != "" {
+			req.Header.Set("If-None-Match", etag)
+		}
+		out := httptest.NewRecorder()
+		router.ServeHTTP(out, req)
+		return out
+	}
+	url := updated.Public.LogoURL
+	first := request(http.MethodGet, url, "")
+	if first.Code != 200 || first.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" || first.Header().Get("ETag") == "" {
+		t.Fatalf("versioned logo: %d %v", first.Code, first.Header())
+	}
+	config, _, err := image.DecodeConfig(bytes.NewReader(first.Body.Bytes()))
+	if err != nil || config.Width != 512 || config.Height != 256 {
+		t.Fatalf("logo representation: %v %v", config, err)
+	}
+	cached := request(http.MethodGet, url, first.Header().Get("ETag"))
+	if cached.Code != http.StatusNotModified || cached.Body.Len() != 0 || cached.Header().Get("Cache-Control") != first.Header().Get("Cache-Control") {
+		t.Fatalf("conditional logo: %d %v", cached.Code, cached.Header())
+	}
+	head := request(http.MethodHead, url, "")
+	if head.Code != http.StatusOK || head.Body.Len() != 0 || head.Header().Get("Content-Length") != first.Header().Get("Content-Length") {
+		t.Fatalf("HEAD logo: %d %v", head.Code, head.Header())
+	}
+	unversioned := request(http.MethodGet, "/api/public/appearance/assets/logo", "")
+	if unversioned.Code != 200 || strings.Contains(unversioned.Header().Get("Cache-Control"), "immutable") {
+		t.Fatalf("unversioned logo: %d %v", unversioned.Code, unversioned.Header())
+	}
+	setting.LogoResourceID = "second-logo"
+	replaced, err := svc.UpdateAppearance(admin, setting.AppearanceSetting)
+	if err != nil || replaced.Public.LogoURL == url {
+		t.Fatalf("replacement did not change URL: %v", err)
+	}
+	stale := request(http.MethodGet, url, first.Header().Get("ETag"))
+	if stale.Code != http.StatusTemporaryRedirect || stale.Header().Get("Location") != replaced.Public.LogoURL || stale.Header().Get("Cache-Control") != "no-store" || stale.Body.Len() != 0 {
+		t.Fatalf("stale logo URL: %d %v", stale.Code, stale.Header())
+	}
+	if _, err := svc.ResetAppearance(admin); err != nil {
+		t.Fatal(err)
+	}
+	removed := request(http.MethodGet, replaced.Public.LogoURL, "")
+	if removed.Code != http.StatusNotFound || removed.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("removed logo: %d %v", removed.Code, removed.Header())
 	}
 }

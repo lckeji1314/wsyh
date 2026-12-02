@@ -1,20 +1,8 @@
 import type { ReactNode } from "react";
-import { Suspense, useEffect, useLayoutEffect } from "react";
+import { Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { ConfigProvider } from "antd";
-import type { Locale as AntdLocale } from "antd/es/locale";
-import deDE from "antd/locale/de_DE";
-import enUS from "antd/locale/en_US";
-import frFR from "antd/locale/fr_FR";
-import jaJP from "antd/locale/ja_JP";
-import koKR from "antd/locale/ko_KR";
-import zhCN from "antd/locale/zh_CN";
 import dayjs from "dayjs";
-import "dayjs/locale/de";
-import "dayjs/locale/fr";
-import "dayjs/locale/ja";
-import "dayjs/locale/ko";
-import "dayjs/locale/zh-cn";
 import { I18nextProvider, useTranslation } from "react-i18next";
 
 import { AuthSessionHydrator } from "@/components/auth/auth-session-hydrator";
@@ -30,13 +18,11 @@ import { applyAppearanceMetadata, useAppearanceStore } from "@/stores/use-appear
 import { useUserStore } from "@/stores/use-user-store";
 import { refreshPublicAppearance } from "@/services/appearance-bootstrap";
 import { i18n } from "@/i18n";
-import type { AppLocale } from "@/i18n/locales";
+import { getUILocale, loadUILocale } from "@/i18n/ui-locale";
 import { useLocaleStore } from "@/stores/use-locale-store";
 import { applyThemePackCanvas } from "@/themes/apply";
-
-// antd 组件内置文案与 dayjs 日期格式随界面语言切换。
-const ANTD_LOCALES: Record<AppLocale, AntdLocale> = { "zh-CN": zhCN, "en-US": enUS, "fr-FR": frFR, "de-DE": deDE, "ja-JP": jaJP, "ko-KR": koKR };
-const DAYJS_LOCALES: Record<AppLocale, string> = { "zh-CN": "zh-cn", "en-US": "en", "fr-FR": "fr", "de-DE": "de", "ja-JP": "ja", "ko-KR": "ko" };
+import { loadThemePack } from "@/themes/load";
+import { useThemePack } from "@/themes/use-theme-pack";
 
 const ClientRootInit = preloadableLazy<{ children: ReactNode }>(() => import("@/components/layout/client-root-init").then((module) => ({ default: module.ClientRootInit })));
 
@@ -56,7 +42,26 @@ export function AppProviders({ children }: { children: ReactNode }) {
     const dark = theme === "dark";
     const appearance = useAppearanceStore((state) => state.appearance);
     const skin = useAppearanceStore((state) => state.appearance.activeSkin);
+    const themePack = useThemePack();
     const locale = useLocaleStore((state) => state.locale);
+    const [uiLocale, setUILocale] = useState(() => getUILocale(locale));
+    const [localeError, setLocaleError] = useState<unknown>();
+
+    useEffect(() => {
+        let active = true;
+        setLocaleError(undefined);
+        void loadUILocale(locale).then(
+            (value) => {
+                if (active) setUILocale(value);
+            },
+            (error: unknown) => {
+                if (active) setLocaleError(error);
+            },
+        );
+        return () => {
+            active = false;
+        };
+    }, [locale]);
 
     useEffect(() => {
         const root = document.documentElement;
@@ -73,8 +78,14 @@ export function AppProviders({ children }: { children: ReactNode }) {
 
     useLayoutEffect(() => {
         document.documentElement.lang = locale;
-        dayjs.locale(DAYJS_LOCALES[locale]);
-    }, [locale]);
+        if (uiLocale) dayjs.locale(uiLocale.dayjs);
+    }, [locale, uiLocale]);
+
+    useEffect(() => {
+        void loadThemePack(appearance.activeSkin.id).catch(() => {
+            // 可选主题下载失败时继续使用基础组件，下一次外观刷新再尝试。
+        });
+    }, [appearance]);
 
     useLayoutEffect(() => {
         document.documentElement.classList.toggle("dark", dark);
@@ -82,7 +93,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
         applyThemePackCanvas(skin.id);
         applySkinTheme(skin, theme);
         applyAppearanceMetadata(appearance);
-    }, [appearance, dark, theme, skin]);
+    }, [appearance, dark, theme, skin, themePack]);
 
     // DEV 复现台必须是同源本地确定性场景：AuthSessionHydrator 会打 /api/auth/session，
     // ClientRootInit 会打 /api/model-catalog，没有后端时产生真实 502，与导演台无关却会污染判据。
@@ -102,11 +113,14 @@ export function AppProviders({ children }: { children: ReactNode }) {
         };
     }, [isolateDevRepro]);
 
+    if (localeError) throw localeError;
+    if (!uiLocale) return <FullScreenLoader label={i18n.t("shell.preparing")} detail={i18n.t("shell.preparingDetail")} />;
+
     return (
         // 两个汉字的按钮（取消、确定）不再被 antd 拉开字距，与其他按钮的文字节奏一致。
         // I18nextProvider 放在最外层，antd 浮层与懒加载模块都能取到同一实例。
         <I18nextProvider i18n={i18n}>
-            <ConfigProvider locale={ANTD_LOCALES[locale]} theme={getAntThemeConfig(dark, skin)} wave={{ disabled: true }} button={{ autoInsertSpace: false }}>
+            <ConfigProvider locale={uiLocale.antd} theme={getAntThemeConfig(dark, skin)} wave={{ disabled: true }} button={{ autoInsertSpace: false }}>
                 <AppFeedbackProvider>
                     <QueryClientProvider client={appQueryClient}>
                         {isolateDevRepro ? (

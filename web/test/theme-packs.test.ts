@@ -4,6 +4,7 @@ import { canvasThemes } from "@/lib/canvas-theme";
 import { CANVAS_APPEARANCE_PRESETS, canvasAppearanceForPreset, resolveCanvasAppearance } from "@/lib/canvas/canvas-appearance";
 import { applyThemeBrandVariables, applyThemePackCanvas } from "@/themes/apply";
 import { themePackFor } from "@/themes/registry";
+import { loadThemePack } from "@/themes/load";
 import "@/themes/longying-ink";
 import { LONGYING_INK_SKIN_ID } from "@/themes/longying-ink/skin";
 
@@ -55,7 +56,11 @@ describe("云鹤仙观主题包", () => {
     afterEach(() => applyThemePackCanvas("classic"));
 
     test("与龙影水墨同时登记，互不覆盖；切换时先还原再套用", async () => {
-        await import("@/themes/yunhe-xianguan");
+        const [first, second] = await Promise.all([loadThemePack("yunhe-xianguan"), loadThemePack("yunhe-xianguan")]);
+        expect(first).toBe(second);
+        expect(await loadThemePack("classic")).toBeUndefined();
+        expect(await loadThemePack("site-custom")).toBeUndefined();
+        expect(await loadThemePack("toString")).toBeUndefined();
         const yunhe = themePackFor("yunhe-xianguan");
         expect(yunhe?.name).toBe("云鹤仙观");
         expect(yunhe?.copy?.loginTitle).toBe("欢迎回观");

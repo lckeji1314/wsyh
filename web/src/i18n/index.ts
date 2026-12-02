@@ -1,54 +1,64 @@
-import i18next, { type Resource } from "i18next";
+import i18next, { type BackendModule } from "i18next";
 import { initReactI18next } from "react-i18next";
 
 import { useLocaleStore } from "@/stores/use-locale-store";
-import { AREA_CATALOGS } from "./areas";
-import { DEFAULT_LOCALE, SUPPORTED_LOCALES, type AppLocale } from "./locales";
-import { deDE } from "./messages/de-DE";
-import { enUS } from "./messages/en-US";
-import { frFR } from "./messages/fr-FR";
-import { jaJP } from "./messages/ja-JP";
-import { koKR } from "./messages/ko-KR";
-import { zhCN } from "./messages/zh-CN";
+import { DEFAULT_LOCALE, isAppLocale, SUPPORTED_LOCALES, type AppLocale } from "./locales";
 import { personalAppearanceMessages } from "./personal-appearance-messages";
 import { personalAvatarMessages } from "./personal-avatar-messages";
 
-const CORE_CATALOGS: Record<AppLocale, object> = { "zh-CN": zhCN, "en-US": enUS, "fr-FR": frFR, "de-DE": deDE, "ja-JP": jaJP, "ko-KR": koKR };
+const CATALOG_LOADERS = {
+    "zh-CN": () => import("./catalogs/zh-CN"),
+    "en-US": () => import("./catalogs/en-US"),
+    "fr-FR": () => import("./catalogs/fr-FR"),
+    "de-DE": () => import("./catalogs/de-DE"),
+    "ja-JP": () => import("./catalogs/ja-JP"),
+    "ko-KR": () => import("./catalogs/ko-KR"),
+} satisfies Record<AppLocale, () => Promise<{ default: object }>>;
 
-/** 每种语言 = 公共目录 + 各页面区域目录（区域名作为顶级命名空间）。 */
-function buildResources(): Resource {
-    return Object.fromEntries(
-        SUPPORTED_LOCALES.map(({ code }) => [
-            code,
-            {
-                translation: {
-                    ...CORE_CATALOGS[code],
-                    personalAppearance: personalAppearanceMessages[code],
-                    personalAvatar: personalAvatarMessages[code],
-                    ...Object.fromEntries(Object.entries(AREA_CATALOGS).map(([area, catalog]) => [area, catalog[code]])),
-                },
-            },
-        ]),
-    );
-}
+const catalogBackend: BackendModule = {
+    type: "backend",
+    init() {},
+    read(language, _namespace, callback) {
+        if (!isAppLocale(language)) {
+            callback(new Error(`Unsupported interface language: ${language}`), false);
+            return;
+        }
+        void CATALOG_LOADERS[language]().then(
+            ({ default: catalog }) => callback(null, { ...catalog, personalAppearance: personalAppearanceMessages[language], personalAvatar: personalAvatarMessages[language] }),
+            (error: unknown) => callback(error instanceof Error ? error : new Error("Failed to load interface language"), false),
+        );
+    },
+};
 
 /**
  * 应用唯一的 i18next 实例。语言来自 useLocaleStore（本设备偏好，首次按浏览器语言），
- * 缺失的键回退到简体中文，保证未翻译的页面仍可用。资源随包内联，初始化同步完成。
+ * 只加载当前语言与简体中文兜底；应用入口等待初始化后，才执行含同步文案的业务模块。
  */
 export const i18n = i18next.createInstance();
 
-void i18n.use(initReactI18next).init({
-    resources: buildResources(),
-    lng: useLocaleStore.getState().locale,
-    fallbackLng: DEFAULT_LOCALE,
-    initAsync: false,
-    returnNull: false,
-    interpolation: { escapeValue: false },
+export const i18nReady = new Promise<void>((resolve, reject) => {
+    void i18n
+        .use(initReactI18next)
+        .use(catalogBackend)
+        .init(
+            {
+                lng: useLocaleStore.getState().locale,
+                fallbackLng: DEFAULT_LOCALE,
+                supportedLngs: SUPPORTED_LOCALES.map(({ code }) => code),
+                load: "currentOnly",
+                initAsync: false,
+                returnNull: false,
+                interpolation: { escapeValue: false },
+            },
+            (error: unknown) => {
+                if (error) reject(Array.isArray(error) ? error[0] : error);
+                else resolve();
+            },
+        );
 });
 
 useLocaleStore.subscribe((state, previous) => {
-    if (state.locale !== previous.locale) void i18n.changeLanguage(state.locale);
+    if (state.locale !== previous.locale) void i18n.changeLanguage(state.locale).catch((error: unknown) => console.error("Interface language change failed", error));
 });
 
 /** 当前界面语言；用于 Intl 日期与数字格式化。 */

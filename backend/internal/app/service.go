@@ -73,6 +73,7 @@ type Service struct {
 	routeHealthBlocked       map[string]time.Time
 	workers                  *platform.Worker
 	resourceThumbnails       resourceThumbnailWorker
+	appearanceLogos          appearanceLogoCache
 	updateManager            UpdateManager
 	readCachesOnce           sync.Once
 	concurrencyReadCache     *platform.BoundedReadCache[string, platform.RuntimeTaskPolicy]

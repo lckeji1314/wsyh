@@ -15,7 +15,7 @@ export function PageResourceErrorState({ error, onRetry }: { error: PageResource
             title={offline ? "网络连接中断" : "页面资源加载失败"}
             description={missing ? "页面文件已找不到。可以重试，或保存手头的内容后重新加载页面。" : offline ? "连接恢复后，请重试。" : error.message}
             action={onRetry ? <Button onClick={onRetry}>重试</Button> : undefined}
-            secondaryAction={missing || !onRetry ? <Button onClick={reloadAfterChunkFailure}>重新加载页面</Button> : undefined}
+            secondaryAction={missing || error.requiresReload || !onRetry ? <Button onClick={reloadAfterChunkFailure}>重新加载页面</Button> : undefined}
         />
     );
 }

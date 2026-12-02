@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { isIsolatedPrevisRepro } from "../src/lib/dev-repro";
 
 // Execute the real entry point; replace only its font, network and UI side effects.
-async function prepareEntry(dev, pathname) {
+async function prepareEntry(dev, pathname, { waitForLanguage = false, waitForUI = false } = {}) {
     const build = await Bun.build({
         entrypoints: [fileURLToPath(new URL("../src/main.tsx", import.meta.url))],
         target: "browser",
@@ -15,9 +15,11 @@ async function prepareEntry(dev, pathname) {
             {
                 name: "entry-side-effects",
                 setup(builder) {
-                    builder.onResolve({ filter: /^(@fontsource-variable\/|@\/services\/appearance-bootstrap$|\.\/(welcome-)?application$)/ }, ({ path }) => ({ path, namespace: "entry-test" }));
+                    builder.onResolve({ filter: /^(@fontsource-variable\/|@\/i18n(?:\/ui-locale)?$|@\/services\/appearance-bootstrap$|\.\/(welcome-)?application$)/ }, ({ path }) => ({ path, namespace: "entry-test" }));
                     builder.onLoad({ filter: /.*/, namespace: "entry-test" }, ({ path }) => {
                         if (path.startsWith("@fontsource-variable/")) return { contents: "", loader: "js" };
+                        if (path === "@/i18n") return { contents: 'export const i18nReady = languageReady; export const currentLocale = () => "zh-CN";', loader: "js" };
+                        if (path === "@/i18n/ui-locale") return { contents: 'export const loadUILocale = () => { events.push("ui-locale"); return uiReady; };', loader: "js" };
                         if (path === "@/services/appearance-bootstrap") {
                             return { contents: 'export function bootstrapAppearance() { events.push("appearance"); return appearanceReady; }', loader: "js" };
                         }
@@ -31,17 +33,42 @@ async function prepareEntry(dev, pathname) {
 
     const events = [];
     let resolveAppearance;
+    let resolveLanguage;
+    let rejectLanguage;
+    let resolveUI;
     let entryLoaded;
     const appearanceReady = new Promise((resolve) => (resolveAppearance = resolve));
+    const languageReady = new Promise((resolve, reject) => {
+        resolveLanguage = resolve;
+        rejectLanguage = reject;
+    });
+    const uiReady = new Promise((resolve) => (resolveUI = resolve));
+    if (!waitForLanguage) resolveLanguage();
+    if (!waitForUI) resolveUI();
     const loaded = new Promise((resolve) => (entryLoaded = resolve));
-    runInNewContext(await build.outputs[0].text(), { window: { location: { pathname } }, events, appearanceReady, entryLoaded });
-    return { events, resolveAppearance, loaded };
+    const failures = [];
+    runInNewContext(await build.outputs[0].text(), {
+        window: { location: { pathname }, dispatchEvent: (event) => failures.push(event.detail) },
+        CustomEvent: class {
+            constructor(type, options) {
+                this.type = type;
+                this.detail = options.detail;
+            }
+        },
+        console: { error() {} },
+        events,
+        appearanceReady,
+        languageReady,
+        uiReady,
+        entryLoaded,
+    });
+    return { events, resolveAppearance, resolveLanguage, rejectLanguage, resolveUI, loaded, failures };
 }
 
 test("DEV previs lab loads without calling the appearance backend", async () => {
     const entry = await prepareEntry(true, "/dev/previs-repro");
     await entry.loaded;
-    expect(entry.events).toEqual(["./application"]);
+    expect(entry.events).toEqual(["ui-locale", "./application"]);
 });
 
 for (const [dev, pathname] of [
@@ -54,10 +81,37 @@ for (const [dev, pathname] of [
     test(`appearance loads in parallel with normal startup: dev=${dev} path=${pathname}`, async () => {
         const entry = await prepareEntry(dev, pathname);
         await entry.loaded;
-        expect(entry.events).toEqual(["appearance", "./application"]);
+        expect(entry.events).toEqual(["appearance", "ui-locale", "./application"]);
         entry.resolveAppearance();
     });
 }
+
+test("business modules wait for both text and component locales", async () => {
+    const entry = await prepareEntry(false, "/", { waitForLanguage: true, waitForUI: true });
+    expect(entry.events).toEqual(["appearance", "ui-locale"]);
+    entry.resolveLanguage();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(entry.events).toEqual(["appearance", "ui-locale"]);
+    entry.resolveUI();
+    await entry.loaded;
+    expect(entry.events.at(-1)).toBe("./application");
+});
+
+test("welcome waits for text while keeping component locales unloaded", async () => {
+    const entry = await prepareEntry(false, "/welcome", { waitForLanguage: true, waitForUI: true });
+    expect(entry.events).toEqual(["appearance"]);
+    entry.resolveLanguage();
+    await entry.loaded;
+    expect(entry.events).toEqual(["appearance", "./welcome-application"]);
+});
+
+test("language loading failure reaches startup recovery without executing the app", async () => {
+    const entry = await prepareEntry(false, "/", { waitForLanguage: true });
+    entry.rejectLanguage(new Error("Language chunk unavailable"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(entry.events).toEqual(["appearance", "ui-locale"]);
+    expect(entry.failures).toHaveLength(1);
+});
 
 for (const pathname of ["/welcome", "/welcome/"]) {
     test(`public film entry remains independent: ${pathname}`, async () => {
