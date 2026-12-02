@@ -8,25 +8,39 @@ const source = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 test("welcome entry loads configured appearance", async () => {
     let calls = 0;
     const imports = [];
+    let resolveLanguage;
+    let entryLoaded;
+    let entryFailed;
+    const i18nReady = new Promise((resolve) => (resolveLanguage = resolve));
+    const loaded = new Promise((resolve, reject) => {
+        entryLoaded = resolve;
+        entryFailed = reject;
+    });
+    const appearanceReady = new Promise(() => {});
     const main = source("../src/main.tsx")
         .replace(/^import .*;\r?\n/gm, "")
         .replace(/import\.meta\.env\.DEV/g, "false")
         .replace(/import\(/g, "loadModule(");
     vm.runInNewContext(main, {
         window: { location: { pathname: "/welcome" } },
-        reportStartupLoadFailure(error) {
-            throw error;
-        },
-        isIsolatedDirectorRepro: () => false,
-        bootstrapAppearance: async () => {
+        reportStartupLoadFailure: entryFailed,
+        isIsolatedPrevisRepro: () => false,
+        i18nReady,
+        loadUILocale: () => assert.fail("welcome entry must not load component locales"),
+        bootstrapAppearance: () => {
             calls++;
+            return appearanceReady;
         },
         loadModule: async (name) => {
             imports.push(name);
+            entryLoaded();
         },
     });
-    await Promise.resolve();
     assert.equal(calls, 1, "welcome entry must bootstrap appearance");
+    assert.deepEqual(imports, [], "welcome entry must wait for its text locale");
+    resolveLanguage();
+    await loaded;
+    assert.equal(calls, 1, "welcome entry must not bootstrap appearance twice");
     assert.deepEqual(imports, ["./welcome-application"]);
 });
 

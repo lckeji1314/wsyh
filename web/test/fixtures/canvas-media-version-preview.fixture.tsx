@@ -20,6 +20,9 @@ for (const [key, value] of Object.entries({
     IS_REACT_ACT_ENVIRONMENT: true,
 }))
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+// 直接执行的子进程不走 Bun test preload，与应用入口一样先等待文案就绪。
+const { i18nReady } = await import("../../src/i18n");
+await i18nReady;
 // 只替换媒体加载，不替换真实版本面板、大图或事件处理。
 const loader = await import("../../src/services/canvas-image-loader");
 mock.module("@/services/canvas-image-loader", () => ({ ...loader, prepareCanvasImage: async () => {} }));
