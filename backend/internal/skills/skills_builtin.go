@@ -18,6 +18,7 @@ import (
 	builtinAssets "yingce/backend/builtin"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
 
 var builtinSkillFiles = builtinAssets.FS
@@ -119,18 +120,17 @@ func (s *Service) EnsureBuiltinSkills() error {
 			}
 			continue
 		}
-		edits := builtinSkillAdminEdits{info: current.AdminInfoEditedAt != nil, content: current.AdminContentEditedAt != nil}
-		if err := s.repo.UpdateBuiltinSkill(&item.skill, edits.seedColumns()); err != nil {
+		if err := s.repo.UpdateBuiltinSkill(&item.skill); err != nil {
 			return err
 		}
 		if current.ContentHash == item.archive.ContentHash && current.CurrentVersionID != "" {
 			continue
 		}
-		if current.AdminContentEditedAt != nil && current.CurrentVersionID != "" {
+		if current.AdminContentEditedAt != nil {
 			continue
 		}
 		current.Instruction = item.skill.Instruction
-		if err := s.addSkillArchiveVersion(&current, item.archive, "builtin", "", "", "", "", false); err != nil {
+		if err := s.addSkillArchiveVersion(&current, item.archive, "builtin", "", "", "", "", false, repository.SkillVersionWrite{RequireUneditedContent: true}); err != nil {
 			return fmt.Errorf("同步内置技能 %s 文件包失败: %w", item.skill.ID, err)
 		}
 	}
@@ -154,27 +154,6 @@ func (s *Service) createSeedSkill(item builtinSkillPackage) error {
 		_ = os.Remove(filepath.Join(s.dataDir, "skill-packages", filepath.FromSlash(packageKey)))
 	}
 	return err
-}
-
-// builtinSkillAdminEdits 标记管理员改过内置技能的哪一部分；被改过的列在启动同步时保留数据库里的值。
-type builtinSkillAdminEdits struct {
-	info    bool
-	content bool
-}
-
-func (edits builtinSkillAdminEdits) seedColumns() []string {
-	// status 不在任何分组里：管理员下架的内置技能重启后保持下架，新技能插入时仍为上架。
-	columns := []string{"owner_id", "author_name", "author_avatar_url", "source", "sort_weight", "is_private", "initial_like_count", "initial_added_count", "created_at"}
-	if !edits.info {
-		columns = append(columns, "name", "description", "tag", "markdown_url", "extra_info")
-	}
-	if !edits.content {
-		columns = append(columns, "instruction")
-	}
-	if !edits.info && !edits.content {
-		columns = append(columns, "updated_at")
-	}
-	return columns
 }
 
 func loadBuiltinSkillPackages(tombstones interface {

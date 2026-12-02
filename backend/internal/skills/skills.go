@@ -252,9 +252,7 @@ func (s *Service) CreateSkill(userID string, req SkillMutationRequest) (*SkillIt
 	if err != nil {
 		return nil, err
 	}
-	skill.ShowcaseMediaJSON = mediaJSON
-	skill.ExtraInfo = normalized.ExtraInfo
-	if err := s.repo.SaveSkill(skill); err != nil {
+	if err := s.repo.UpdateSkillFields(skill.ID, map[string]any{"showcase_media_json": mediaJSON, "extra_info": normalized.ExtraInfo}); err != nil {
 		return nil, err
 	}
 	return s.SkillDetail(userID, skill.ID)
@@ -273,18 +271,15 @@ func (s *Service) UpdateSkill(userID string, id string, req SkillMutationRequest
 	if err != nil {
 		return nil, err
 	}
-	skill.Name = normalized.SkillName
-	skill.Description = normalized.Description
-	skill.Tag = normalized.Tag
-	skill.IsPrivate = normalized.IsPrivate
-	skill.MarkdownURL = normalized.MarkdownURL
-	skill.ShowcaseMediaJSON = mediaJSON
-	skill.ExtraInfo = normalized.ExtraInfo
+	info := repository.SkillInfoUpdate{
+		Name: normalized.SkillName, Description: normalized.Description, Tag: normalized.Tag, IsPrivate: normalized.IsPrivate,
+		MarkdownURL: normalized.MarkdownURL, ShowcaseMediaJSON: mediaJSON, ExtraInfo: normalized.ExtraInfo,
+	}
 	if skill.SourceType == "markdown" || skill.SourceType == "builtin" || skill.SourceType == "" {
-		if err := s.updateSingleMarkdownSkill(skill, normalized); err != nil {
+		if err := s.updateSingleMarkdownSkill(skill, normalized, info); err != nil {
 			return nil, err
 		}
-	} else if err := s.repo.SaveSkill(skill); err != nil {
+	} else if err := s.repo.UpdateSkillInfo(skill, info); err != nil {
 		return nil, err
 	}
 	return s.SkillDetail(userID, skill.ID)

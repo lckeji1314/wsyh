@@ -249,12 +249,16 @@ func (s *Service) syncSkillPackageMetadata(skill *model.Skill, version *model.Sk
 	if !changed {
 		return nil
 	}
-	skill.CurrentVersionID = version.ID
-	skill.VersionLabel = version.VersionLabel
-	skill.ContentHash = version.ContentHash
-	skill.FileCount = len(files)
-	skill.TotalBytes = version.TotalBytes
-	return s.repo.SaveSkill(skill)
+	applied, err := s.repo.RepairSkillPackageMetadata(skill, version, len(files))
+	if err != nil {
+		return err
+	}
+	if !applied {
+		return skillVersionConflict("")
+	}
+	skill.CurrentVersionID, skill.VersionLabel, skill.ContentHash = version.ID, version.VersionLabel, version.ContentHash
+	skill.FileCount, skill.TotalBytes = len(files), version.TotalBytes
+	return nil
 }
 
 func validateSkillPackageManifest(skill *model.Skill, version *model.SkillVersion, files []model.SkillFile) error {

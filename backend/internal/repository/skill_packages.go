@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"time"
+
 	"yingce/backend/internal/model"
 
 	"gorm.io/gorm"
@@ -23,26 +25,47 @@ func (r *Repository) CreateSkillWithPackage(skill *model.Skill, version *model.S
 	})
 }
 
-func (r *Repository) AddSkillVersion(skill *model.Skill, version *model.SkillVersion, files []model.SkillFile) error {
-	return r.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(version).Error; err != nil {
-			return err
-		}
-		if len(files) > 0 {
-			if err := tx.Create(&files).Error; err != nil {
-				return err
-			}
-		}
-		return tx.Omit(skillStatusColumn).Save(skill).Error
-	})
+type SkillVersionWrite struct {
+	BaseVersionID          string
+	BaseSourceType         string
+	BaseContentHash        string
+	RequireUneditedContent bool
+	Info                   *SkillInfoUpdate
+	AdminContentEditedAt   *time.Time
 }
 
-// AddSkillVersionIfCurrent 以 current_version_id 做乐观锁：只有技能当前版本仍是 baseVersionID 时
-// 才写入新版本、文件清单和技能行；返回 false 表示已被并发修改，事务内不做任何写入。
-func (r *Repository) AddSkillVersionIfCurrent(skill *model.Skill, version *model.SkillVersion, files []model.SkillFile, baseVersionID string) (bool, error) {
+// CommitSkillVersion only writes package-owned columns. Explicit author edits
+// may include presentation fields in the same transaction; stale snapshots never do.
+func (r *Repository) CommitSkillVersion(skill *model.Skill, version *model.SkillVersion, files []model.SkillFile, write SkillVersionWrite) (bool, error) {
 	applied := false
 	err := r.db.Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&model.Skill{}).Where("id = ? AND current_version_id = ?", skill.ID, baseVersionID).Update("current_version_id", version.ID)
+		updates := map[string]any{
+			"instruction": skill.Instruction, "current_version_id": version.ID, "version_label": version.VersionLabel,
+			"content_hash": version.ContentHash, "file_count": version.FileCount, "total_bytes": version.TotalBytes,
+			"source_type": skill.SourceType, "source_url": skill.SourceURL, "source_ref": skill.SourceRef,
+			"source_subdir": skill.SourceSubdir, "source_commit": skill.SourceCommit, "auto_update": skill.AutoUpdate,
+			"sync_status": skill.SyncStatus, "sync_error": skill.SyncError, "last_checked_at": skill.LastCheckedAt,
+			"last_synced_at": skill.LastSyncedAt, "updated_at": time.Now(),
+		}
+		if write.Info != nil {
+			for column, value := range write.Info.columns() {
+				updates[column] = value
+			}
+		}
+		if write.AdminContentEditedAt != nil {
+			updates["admin_content_edited_at"] = write.AdminContentEditedAt
+		}
+		query := tx.Model(&model.Skill{}).
+			Where("id = ? AND owner_id = ? AND source = ? AND COALESCE(source_type, '') = ? AND COALESCE(current_version_id, '') = ? AND COALESCE(content_hash, '') = ?", skill.ID, skill.OwnerID, skill.Source, write.BaseSourceType, write.BaseVersionID, write.BaseContentHash)
+		if write.RequireUneditedContent {
+			query = query.Where("admin_content_edited_at IS NULL")
+		} else {
+			query = query.Where(map[string]any{"admin_content_edited_at": skill.AdminContentEditedAt})
+		}
+		if write.Info != nil {
+			query = query.Where(map[string]any{"admin_info_edited_at": skill.AdminInfoEditedAt})
+		}
+		result := query.UpdateColumns(updates)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -56,9 +79,6 @@ func (r *Repository) AddSkillVersionIfCurrent(skill *model.Skill, version *model
 			if err := tx.Create(&files).Error; err != nil {
 				return err
 			}
-		}
-		if err := tx.Omit(skillStatusColumn).Save(skill).Error; err != nil {
-			return err
 		}
 		applied = true
 		return nil
@@ -118,9 +138,12 @@ func (r *Repository) ApplyGitHubSkillSync(base *model.Skill, updates map[string]
 	return applied, err
 }
 
-// skillStatusColumn 只由 UpdateSkillStatus 修改：同步、编辑等整行保存可能持有下架前读出的旧行，不能把下架改回上架。
-const skillStatusColumn = "status"
-
-func (r *Repository) SaveSkill(skill *model.Skill) error {
-	return r.db.Omit(skillStatusColumn).Save(skill).Error
+func (r *Repository) RepairSkillPackageMetadata(skill *model.Skill, version *model.SkillVersion, fileCount int) (bool, error) {
+	result := r.db.Model(&model.Skill{}).
+		Where("id = ? AND owner_id = ? AND source = ? AND COALESCE(source_type, '') = ? AND COALESCE(current_version_id, '') = ? AND COALESCE(content_hash, '') = ?", skill.ID, skill.OwnerID, skill.Source, skill.SourceType, skill.CurrentVersionID, skill.ContentHash).
+		UpdateColumns(map[string]any{
+			"current_version_id": version.ID, "version_label": version.VersionLabel, "content_hash": version.ContentHash,
+			"file_count": fileCount, "total_bytes": version.TotalBytes,
+		})
+	return result.RowsAffected == 1, result.Error
 }

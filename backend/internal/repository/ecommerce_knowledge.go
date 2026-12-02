@@ -282,14 +282,24 @@ func (r *Repository) CreateEcommerceKnowledgeEntry(entry *model.EcommerceKnowled
 }
 
 // UpdateBuiltinEcommerceKnowledgeEntry replaces shipped content only when the
-// stored row still carries the expected hash. Review status is never touched,
+// stored content and provenance still match the inspected snapshot. Review status is never touched,
 // so an administrator's rejection survives a knowledge upgrade.
-func (r *Repository) UpdateBuiltinEcommerceKnowledgeEntry(id, expectedHash string, entry *model.EcommerceKnowledgeEntry) (bool, error) {
-	result := r.db.Model(&model.EcommerceKnowledgeEntry{}).Where("id = ? AND dedup_hash = ?", id, expectedHash).Updates(map[string]any{
+func (r *Repository) UpdateBuiltinEcommerceKnowledgeEntry(expected, entry *model.EcommerceKnowledgeEntry) (bool, error) {
+	query := r.db.Model(&model.EcommerceKnowledgeEntry{}).Where("id = ? AND dedup_hash = ? AND updated_at = ?", expected.ID, expected.DedupHash, expected.UpdatedAt)
+	for column, value := range map[string]string{
+		"source_id": expected.SourceID, "knowledge_domain": expected.KnowledgeDomain, "knowledge_type": expected.KnowledgeType,
+		"title": expected.Title, "content_json": expected.ContentJSON, "category": expected.Category,
+		"platforms_json": expected.PlatformsJSON, "languages_json": expected.LanguagesJSON, "regions_json": expected.RegionsJSON,
+		"tags_json": expected.TagsJSON, "source_url": expected.SourceURL, "source_commit": expected.SourceCommit,
+		"license": expected.License, "version": expected.Version,
+	} {
+		query = query.Where("COALESCE("+column+", '') = ?", value)
+	}
+	result := query.Updates(map[string]any{
 		"source_id": entry.SourceID, "knowledge_domain": entry.KnowledgeDomain, "knowledge_type": entry.KnowledgeType,
 		"title": entry.Title, "content_json": entry.ContentJSON, "category": entry.Category,
 		"platforms_json": entry.PlatformsJSON, "languages_json": entry.LanguagesJSON, "regions_json": entry.RegionsJSON,
-		"tags_json": entry.TagsJSON, "source_url": entry.SourceURL, "license": entry.License,
+		"tags_json": entry.TagsJSON, "source_url": entry.SourceURL, "source_commit": entry.SourceCommit, "license": entry.License,
 		"version": entry.Version, "dedup_hash": entry.DedupHash, "updated_at": time.Now().UTC(),
 	})
 	return result.RowsAffected == 1, result.Error

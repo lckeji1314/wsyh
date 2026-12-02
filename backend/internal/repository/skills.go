@@ -3,6 +3,7 @@ package repository
 import (
 	"errors"
 	"strings"
+	"time"
 
 	"yingce/backend/internal/model"
 
@@ -196,7 +197,37 @@ func (r *Repository) UpdateSkillStatus(id string, status int) error {
 
 // UpdateSkillFields 按列更新技能行，避免整行保存覆盖并发写入的状态或版本字段。
 func (r *Repository) UpdateSkillFields(id string, fields map[string]any) error {
-	return r.db.Model(&model.Skill{}).Where("id = ?", id).Updates(fields).Error
+	result := r.db.Model(&model.Skill{}).Where("id = ?", id).Updates(fields)
+	if result.Error == nil && result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return result.Error
+}
+
+type SkillInfoUpdate struct {
+	Name, Description, Tag                    string
+	MarkdownURL, ShowcaseMediaJSON, ExtraInfo string
+	IsPrivate                                 bool
+}
+
+func (info SkillInfoUpdate) columns() map[string]any {
+	return map[string]any{
+		"name": info.Name, "description": info.Description, "tag": info.Tag,
+		"markdown_url": info.MarkdownURL, "showcase_media_json": info.ShowcaseMediaJSON,
+		"extra_info": info.ExtraInfo, "is_private": info.IsPrivate,
+	}
+}
+
+func (r *Repository) UpdateSkillInfo(base *model.Skill, info SkillInfoUpdate) error {
+	updates := info.columns()
+	updates["updated_at"] = time.Now()
+	result := r.db.Model(&model.Skill{}).
+		Where("id = ? AND owner_id = ? AND source = ? AND COALESCE(source_type, '') = ?", base.ID, base.OwnerID, base.Source, base.SourceType).
+		UpdateColumns(updates)
+	if result.Error == nil && result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return result.Error
 }
 
 func (r *Repository) CreateSkill(skill *model.Skill, ownerState *model.UserSkillState) error {

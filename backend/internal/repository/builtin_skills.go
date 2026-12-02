@@ -69,8 +69,28 @@ func (r *Repository) BackfillBuiltinSkillShowcase(skill model.Skill) error {
 		UpdateColumn("showcase_media_json", skill.ShowcaseMediaJSON).Error
 }
 
-func (r *Repository) UpdateBuiltinSkill(skill *model.Skill, columns []string) error {
-	return r.db.Model(&model.Skill{}).Where("id = ? AND owner_id = ? AND source = ? AND source_type = 'builtin'", skill.ID, skill.OwnerID, skill.Source).Select(columns).Updates(skill).Error
+func (r *Repository) UpdateBuiltinSkill(skill *model.Skill) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		identity := "id = ? AND owner_id = ? AND source = ? AND source_type = 'builtin'"
+		if err := tx.Model(&model.Skill{}).Where(identity, skill.ID, skill.OwnerID, skill.Source).
+			UpdateColumns(map[string]any{
+				"author_name": skill.AuthorName, "author_avatar_url": skill.AuthorAvatarURL, "sort_weight": skill.SortWeight,
+				"is_private": skill.IsPrivate, "initial_like_count": skill.InitialLikeCount,
+				"initial_added_count": skill.InitialAddedCount, "created_at": skill.CreatedAt,
+			}).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.Skill{}).Where(identity, skill.ID, skill.OwnerID, skill.Source).
+			Where("admin_info_edited_at IS NULL").UpdateColumns(map[string]any{
+			"name": skill.Name, "description": skill.Description, "tag": skill.Tag,
+			"markdown_url": skill.MarkdownURL, "extra_info": skill.ExtraInfo,
+		}).Error; err != nil {
+			return err
+		}
+		return tx.Model(&model.Skill{}).Where(identity, skill.ID, skill.OwnerID, skill.Source).
+			Where("admin_info_edited_at IS NULL AND admin_content_edited_at IS NULL").
+			UpdateColumn("updated_at", skill.UpdatedAt).Error
+	})
 }
 
 func (r *Repository) BuiltinSkillTombstoned(skillID string) (bool, error) {

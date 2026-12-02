@@ -3,6 +3,7 @@ package app
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -79,8 +80,8 @@ func ecommerceBuiltinKnowledgeEntries() []model.EcommerceKnowledgeEntry {
 	return entries
 }
 
-// ecommerceKnowledgeContentHash covers every field the bootstrap owns. The ID
-// is included so two domains can never collide on the unique hash index.
+// Keep the historical content hash stable; provenance is compared separately.
+// The ID prevents collisions between equal content in different domains.
 func ecommerceKnowledgeContentHash(entry model.EcommerceKnowledgeEntry) string {
 	sum := sha256.Sum256([]byte(strings.Join([]string{entry.ID, entry.SourceID, entry.KnowledgeDomain, entry.KnowledgeType, entry.Category, entry.Title, entry.ContentJSON, entry.PlatformsJSON, entry.LanguagesJSON, entry.RegionsJSON, entry.TagsJSON}, "\x1f")))
 	return hex.EncodeToString(sum[:])
@@ -111,6 +112,34 @@ func ecommerceKnowledgeVersionNewer(shipped, stored string) bool {
 	return a[2] > b[2]
 }
 
+// The old upgrade wrote the new content and URL but omitted source_commit.
+// Only repair that known mismatch, not arbitrary same-version metadata edits.
+func ecommerceKnowledgeHasOmittedSourceCommit(stored, shipped model.EcommerceKnowledgeEntry) bool {
+	if stored.Version != shipped.Version || stored.DedupHash != shipped.DedupHash || stored.SourceURL != shipped.SourceURL || stored.License != shipped.License || stored.SourceCommit == shipped.SourceCommit || shipped.SourceCommit == "" {
+		return false
+	}
+	if shipped.KnowledgeDomain != "KB15" && shipped.KnowledgeDomain != "KB16" && shipped.KnowledgeDomain != "KB17" {
+		return false
+	}
+	var frozen struct {
+		SkillID      string `json:"skillId"`
+		SourceCommit string `json:"sourceCommit"`
+	}
+	if json.Unmarshal([]byte(stored.ContentJSON), &frozen) != nil || frozen.SourceCommit != shipped.SourceCommit || shipped.ID != strings.ToLower(shipped.KnowledgeDomain)+"-"+frozen.SkillID || shipped.SourceID != ecommerceBuiltinSourceID(shipped.KnowledgeDomain) {
+		return false
+	}
+	if stored.SourceCommit == "" {
+		return true
+	}
+	switch frozen.SkillID {
+	case "ecom-selling-point-infographic", "ecom-taobao-detail-long-image":
+		return stored.SourceCommit == "f4566fdc812584425728862ad8e08c90883d81ee"
+	case "ecom-product-shots-ad-creative":
+		return stored.SourceCommit == "063c508b0b7f4db5cda89f10bdf20df25026dfc5"
+	}
+	return false
+}
+
 type EcommerceKnowledgeBootstrapReport struct {
 	Shipped        int                         `json:"shipped"`
 	Inserted       []string                    `json:"inserted"`
@@ -125,7 +154,8 @@ type EcommerceKnowledgeBootstrapReport struct {
 // database in one transaction:
 //   - a missing ID is inserted;
 //   - a stored row whose hash still equals its content and whose version is
-//     older is upgraded in place (review status kept);
+//     older is upgraded in place, including provenance-only changes;
+//   - same-version provenance is repaired only for the known commit omission;
 //   - a stored row edited outside the bootstrap (hash mismatch) is preserved
 //     and reported, never overwritten;
 //   - any error rolls back the whole run.
@@ -181,15 +211,19 @@ func (s *Service) ensureBuiltinEcommerceKnowledge(entries []model.EcommerceKnowl
 			if err != nil {
 				return err
 			}
-			if stored.DedupHash == entry.DedupHash || !ecommerceKnowledgeVersionNewer(entry.Version, stored.Version) {
-				report.Unchanged++
-				continue
-			}
 			if ecommerceKnowledgeContentHash(*stored) != stored.DedupHash {
 				report.PreservedLocal = append(report.PreservedLocal, entry.ID)
 				continue
 			}
-			ok, err := tx.UpdateBuiltinEcommerceKnowledgeEntry(entry.ID, stored.DedupHash, &entry)
+			if !ecommerceKnowledgeVersionNewer(entry.Version, stored.Version) && !ecommerceKnowledgeHasOmittedSourceCommit(*stored, entry) {
+				if stored.Version == entry.Version && (stored.DedupHash != entry.DedupHash || stored.SourceURL != entry.SourceURL || stored.SourceCommit != entry.SourceCommit || stored.License != entry.License) {
+					report.PreservedLocal = append(report.PreservedLocal, entry.ID)
+				} else {
+					report.Unchanged++
+				}
+				continue
+			}
+			ok, err := tx.UpdateBuiltinEcommerceKnowledgeEntry(stored, &entry)
 			if err != nil {
 				return fmt.Errorf("升级知识 %s：%w", entry.ID, err)
 			}

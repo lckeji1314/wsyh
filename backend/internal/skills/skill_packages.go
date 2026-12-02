@@ -22,6 +22,7 @@ import (
 	"gorm.io/gorm"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
 
 const (
@@ -140,7 +141,7 @@ func (s *Service) EnsureSkillPackages() error {
 			if version.ContentHash == archive.ContentHash {
 				continue
 			}
-			if err := s.addSkillArchiveVersion(skill, archive, skillSourceTypeForRepair(skill), skill.SourceURL, skill.SourceRef, skill.SourceSubdir, skill.SourceCommit, skill.AutoUpdate); err != nil {
+			if err := s.addSkillArchiveVersion(skill, archive, skillSourceTypeForRepair(skill), skill.SourceURL, skill.SourceRef, skill.SourceSubdir, skill.SourceCommit, skill.AutoUpdate, repository.SkillVersionWrite{}); err != nil {
 				return fmt.Errorf("刷新技能 %s 文件包失败: %w", skill.ID, err)
 			}
 			continue
@@ -163,7 +164,7 @@ func (s *Service) EnsureSkillPackages() error {
 			log.Printf("技能 %s 文件包损坏且 legacy instruction 无法重建：%v", skill.ID, archiveErr)
 			continue
 		}
-		if err := s.addSkillArchiveVersion(skill, archive, skillSourceTypeForRepair(skill), skill.SourceURL, skill.SourceRef, skill.SourceSubdir, skill.SourceCommit, skill.AutoUpdate); err != nil {
+		if err := s.addSkillArchiveVersion(skill, archive, skillSourceTypeForRepair(skill), skill.SourceURL, skill.SourceRef, skill.SourceSubdir, skill.SourceCommit, skill.AutoUpdate, repository.SkillVersionWrite{}); err != nil {
 			return fmt.Errorf("修复技能 %s 文件包失败: %w", skill.ID, err)
 		}
 	}
@@ -320,16 +321,13 @@ func (s *Service) createSingleMarkdownSkill(userID string, req SkillMutationRequ
 	return s.createSkillFromArchive(userID, archive, SkillInstallRequest{Name: req.SkillName, Description: req.Description, Tag: req.Tag, IsPrivate: req.IsPrivate}, "markdown", req.MarkdownURL, "", "", "", false)
 }
 
-func (s *Service) updateSingleMarkdownSkill(skill *model.Skill, req SkillMutationRequest) error {
-	if strings.TrimSpace(req.Instruction) == "" {
-		return s.repo.SaveSkill(skill)
-	}
+func (s *Service) updateSingleMarkdownSkill(skill *model.Skill, req SkillMutationRequest, info repository.SkillInfoUpdate) error {
 	archive, err := archiveFromMarkdown([]byte(req.Instruction), req.SkillName, req.Description)
 	if err != nil {
 		return err
 	}
 	skill.Instruction = req.Instruction
-	return s.addSkillArchiveVersion(skill, archive, "markdown", req.MarkdownURL, "", "", "", false)
+	return s.addSkillArchiveVersion(skill, archive, "markdown", req.MarkdownURL, "", "", "", false, repository.SkillVersionWrite{Info: &info})
 }
 
 func (s *Service) createSkillFromArchive(userID string, archive skillPackageArchive, req SkillInstallRequest, sourceType string, sourceURL string, sourceRef string, sourceSubdir string, sourceCommit string, autoUpdate bool) (*SkillItem, error) {
@@ -384,7 +382,8 @@ func (s *Service) createSkillFromArchive(userID string, archive skillPackageArch
 	return s.SkillDetail(userID, skillID)
 }
 
-func (s *Service) addSkillArchiveVersion(skill *model.Skill, archive skillPackageArchive, sourceType string, sourceURL string, sourceRef string, sourceSubdir string, sourceCommit string, autoUpdate bool) error {
+func (s *Service) addSkillArchiveVersion(skill *model.Skill, archive skillPackageArchive, sourceType string, sourceURL string, sourceRef string, sourceSubdir string, sourceCommit string, autoUpdate bool, write repository.SkillVersionWrite) error {
+	write.BaseVersionID, write.BaseSourceType, write.BaseContentHash = skill.CurrentVersionID, skill.SourceType, skill.ContentHash
 	versionID := kernel.NewID()
 	packageKey, version, files, err := s.persistSkillArchive(skill.ID, versionID, archive, sourceCommit)
 	if err != nil {
@@ -401,9 +400,17 @@ func (s *Service) addSkillArchiveVersion(skill *model.Skill, archive skillPackag
 	}
 	version.VersionLabel = versionLabel
 	applySkillArchiveVersion(skill, version, archive, sourceType, sourceURL, sourceRef, sourceSubdir, sourceCommit, autoUpdate)
-	if err := s.repo.AddSkillVersion(skill, version, files); err != nil {
+	applied, err := s.repo.CommitSkillVersion(skill, version, files, write)
+	if err != nil || !applied {
 		_ = os.Remove(filepath.Join(s.dataDir, "skill-packages", filepath.FromSlash(packageKey)))
-		return err
+		if err != nil {
+			return err
+		}
+		latest, latestErr := s.repo.SkillAnyStatus(skill.ID)
+		if latestErr != nil {
+			return skillVersionConflict("")
+		}
+		return skillVersionConflict(latest.CurrentVersionID)
 	}
 	return nil
 }

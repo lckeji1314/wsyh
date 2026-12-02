@@ -8,9 +8,7 @@ package skills
 
 import (
 	"net/http"
-	"os"
 	"path"
-	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
@@ -18,6 +16,7 @@ import (
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/repository"
 )
 
 const (
@@ -149,10 +148,10 @@ func (s *Service) editSkillPackage(skill *model.Skill, req SkillPackageEditReque
 		sourceType = "zip"
 	}
 	skill.Instruction = string(next["SKILL.md"])
-	if adminEditedAt != nil {
-		skill.AdminContentEditedAt = adminEditedAt
+	if archive.Metadata.Version == "" {
+		archive.Metadata.Version = editedSkillVersionLabel()
 	}
-	if err := s.addSkillArchiveVersionIfCurrent(skill, archive, sourceType, baseVersionID); err != nil {
+	if err := s.addSkillArchiveVersion(skill, archive, sourceType, skill.SourceURL, skill.SourceRef, skill.SourceSubdir, "", false, repository.SkillVersionWrite{AdminContentEditedAt: adminEditedAt}); err != nil {
 		return nil, false, err
 	}
 	latest, err := s.repo.SkillAnyStatus(skill.ID)
@@ -164,37 +163,6 @@ func (s *Service) editSkillPackage(skill *model.Skill, req SkillPackageEditReque
 		return nil, false, err
 	}
 	return skillFileItems(saved), true, nil
-}
-
-func (s *Service) addSkillArchiveVersionIfCurrent(skill *model.Skill, archive skillPackageArchive, sourceType string, baseVersionID string) error {
-	versionID := kernel.NewID()
-	packageKey, version, files, err := s.persistSkillArchive(skill.ID, versionID, archive, "")
-	if err != nil {
-		return err
-	}
-	removePackage := func() {
-		_ = os.Remove(filepath.Join(s.dataDir, "skill-packages", filepath.FromSlash(packageKey)))
-	}
-	versionLabel := archive.Metadata.Version
-	if versionLabel == "" {
-		versionLabel = editedSkillVersionLabel()
-	}
-	version.VersionLabel = versionLabel
-	applySkillArchiveVersion(skill, version, archive, sourceType, skill.SourceURL, skill.SourceRef, skill.SourceSubdir, "", false)
-	applied, err := s.repo.AddSkillVersionIfCurrent(skill, version, files, baseVersionID)
-	if err != nil {
-		removePackage()
-		return err
-	}
-	if !applied {
-		removePackage()
-		latest, latestErr := s.repo.SkillAnyStatus(skill.ID)
-		if latestErr != nil {
-			return skillVersionConflict("")
-		}
-		return skillVersionConflict(latest.CurrentVersionID)
-	}
-	return nil
 }
 
 func applySkillFileOperation(files map[string][]byte, operation SkillPackageFileOperation) error {

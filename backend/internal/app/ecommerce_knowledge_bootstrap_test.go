@@ -245,3 +245,193 @@ func TestBuiltinKnowledgeFallbackOnlyForMissingSources(t *testing.T) {
 		}
 	}
 }
+
+func TestBuiltinKnowledgeMetadataUpgradePreservesLocalEdits(t *testing.T) {
+	svc, db := knowledgeTestService(t)
+	shipped := ecommerceBuiltinKnowledgeEntries()
+	metadataID, contentID, editedID := "kb03-color-theory", "kb15-ecom-selling-point-infographic", "kb05-headline-writing"
+	if _, err := svc.ensureBuiltinEcommerceKnowledge(shipped); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.repo.ReviewEcommerceKnowledgeEntry(metadataID, "rejected"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.repo.SetEcommerceKnowledgeSourceStatus("meiye-kb03", "disabled"); err != nil {
+		t.Fatal(err)
+	}
+	const editedURL = "https://example.com/local-editorial-source"
+	if err := db.Model(&model.EcommerceKnowledgeEntry{}).Where("id = ?", editedID).Update("source_url", editedURL).Error; err != nil {
+		t.Fatal(err)
+	}
+	upgrade := shippedWith(t, func(entries []model.EcommerceKnowledgeEntry) []model.EcommerceKnowledgeEntry {
+		for _, id := range []string{metadataID, contentID} {
+			entry := &entries[indexOfEntry(t, entries, id)]
+			entry.Version = strings.Split(entry.Version, "-v")[0] + "-v3-20261202"
+			entry.SourceURL += "?revision=3"
+			entry.License += " / corrected attribution"
+			if id != metadataID {
+				bumpEntry(entry, entry.Version, "upgraded content "+id)
+				entry.SourceCommit = strings.Repeat("a", 40)
+			}
+		}
+		return entries
+	})
+	report, err := svc.ensureBuiltinEcommerceKnowledge(upgrade)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Updated) != 2 || strings.Join(report.PreservedLocal, ",") != editedID {
+		t.Errorf("metadata upgrade did not distinguish local edits: %+v", report)
+	}
+	for _, id := range []string{metadataID, contentID} {
+		got, err := svc.repo.EcommerceKnowledgeEntryByID(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := upgrade[indexOfEntry(t, upgrade, id)]
+		if got.ContentJSON != want.ContentJSON || got.DedupHash != want.DedupHash || got.SourceURL != want.SourceURL || got.SourceCommit != want.SourceCommit || got.License != want.License || got.Version != want.Version {
+			t.Errorf("upgrade lost content or provenance for %s: %+v", id, got)
+		}
+		if id == metadataID && got.ReviewStatus != "rejected" {
+			t.Error("metadata upgrade changed the review decision")
+		}
+	}
+	edited, err := svc.repo.EcommerceKnowledgeEntryByID(editedID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edited.SourceURL != editedURL || edited.ContentJSON != shipped[indexOfEntry(t, shipped, editedID)].ContentJSON {
+		t.Errorf("local source metadata was overwritten: %+v", edited)
+	}
+	if source, err := svc.repo.EcommerceKnowledgeSource("meiye-kb03"); err != nil || source.Status != "disabled" {
+		t.Fatalf("disabled source changed: %+v %v", source, err)
+	}
+	if _, err := svc.ensureBuiltinEcommerceKnowledge(shipped); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := svc.repo.EcommerceKnowledgeEntryByID(metadataID); got.Version != upgrade[indexOfEntry(t, upgrade, metadataID)].Version {
+		t.Fatalf("older binary downgraded metadata: %+v", got)
+	}
+	again, err := svc.ensureBuiltinEcommerceKnowledge(upgrade)
+	if err != nil || len(again.Updated) != 0 {
+		t.Fatalf("repeat metadata upgrade changed rows: %+v %v", again, err)
+	}
+}
+
+func TestBuiltinKnowledgeRepairsKnownSourceCommitOmission(t *testing.T) {
+	svc, db := knowledgeTestService(t)
+	shipped := ecommerceBuiltinKnowledgeEntries()
+	const photosCommit = "f4566fdc812584425728862ad8e08c90883d81ee"
+	const shotsCommit = "063c508b0b7f4db5cda89f10bdf20df25026dfc5"
+	cases := []struct {
+		id     string
+		change func(*model.EcommerceKnowledgeEntry)
+		repair bool
+	}{
+		{"kb15-ecom-selling-point-infographic", func(entry *model.EcommerceKnowledgeEntry) { entry.SourceCommit = photosCommit }, true},
+		{"kb16-ecom-selling-point-infographic", func(entry *model.EcommerceKnowledgeEntry) { entry.SourceCommit = photosCommit }, true},
+		{"kb17-ecom-selling-point-infographic", func(entry *model.EcommerceKnowledgeEntry) { entry.SourceCommit = photosCommit }, true},
+		{"kb15-ecom-taobao-detail-long-image", func(entry *model.EcommerceKnowledgeEntry) {
+			entry.SourceCommit, entry.SourceURL = photosCommit, "https://example.com/custom-source"
+		}, false},
+		{"kb16-ecom-taobao-detail-long-image", func(entry *model.EcommerceKnowledgeEntry) { entry.SourceCommit = "administrator-revision" }, false},
+		{"kb17-ecom-taobao-detail-long-image", func(entry *model.EcommerceKnowledgeEntry) {
+			entry.SourceCommit, entry.ContentJSON = photosCommit, `{"guidance":"local content"}`
+		}, false},
+		{"kb15-ecom-product-shots-ad-creative", func(entry *model.EcommerceKnowledgeEntry) {
+			entry.SourceCommit, entry.Version = shotsCommit, "kb15-v9-20261202"
+		}, false},
+		{"kb16-ecom-product-shots-ad-creative", func(entry *model.EcommerceKnowledgeEntry) {
+			entry.ContentJSON = strings.ReplaceAll(entry.ContentJSON, entry.SourceCommit, shotsCommit)
+			entry.SourceCommit = shotsCommit
+			entry.SourceURL = "https://github.com/motiful/product-shots/blob/" + shotsCommit + "/skills/product-shots-ad-creative/SKILL.md"
+			entry.Version = "kb16-v1-20261101"
+			entry.DedupHash = ecommerceKnowledgeContentHash(*entry)
+		}, true},
+		{"kb17-ecom-product-shots-ad-creative", func(entry *model.EcommerceKnowledgeEntry) { entry.SourceCommit = "" }, true},
+	}
+	originals := map[string]model.EcommerceKnowledgeEntry{}
+	for _, tc := range cases {
+		entry := shipped[indexOfEntry(t, shipped, tc.id)]
+		tc.change(&entry)
+		entry.ReviewStatus = "rejected"
+		if err := db.Create(&entry).Error; err != nil {
+			t.Fatal(err)
+		}
+		originals[tc.id] = entry
+	}
+	// The source row may already claim the shipped version; it is not proof
+	// that an individual entry's provenance was actually written.
+	if err := svc.repo.CreateEcommerceKnowledgeSource(&model.EcommerceKnowledgeSource{ID: "meiye-kb15", Name: "existing", Version: "kb15-v2-20261125", Status: "disabled"}); err != nil {
+		t.Fatal(err)
+	}
+	report, err := svc.ensureBuiltinEcommerceKnowledge(shipped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Updated) != 5 {
+		t.Errorf("known omissions were not repaired: %+v", report)
+	}
+	for _, tc := range cases {
+		got, err := svc.repo.EcommerceKnowledgeEntryByID(tc.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := originals[tc.id]
+		if tc.repair {
+			want = shipped[indexOfEntry(t, shipped, tc.id)]
+		}
+		if got.SourceURL != want.SourceURL || got.SourceCommit != want.SourceCommit || got.License != want.License || got.Version != want.Version || got.ContentJSON != want.ContentJSON || got.DedupHash != want.DedupHash || got.ReviewStatus != "rejected" {
+			t.Errorf("wrong repair or lost local content for %s: %+v", tc.id, got)
+		}
+	}
+	if source, err := svc.repo.EcommerceKnowledgeSource("meiye-kb15"); err != nil || source.Status != "disabled" {
+		t.Fatalf("repair enabled a disabled source: %+v %v", source, err)
+	}
+	again, err := svc.ensureBuiltinEcommerceKnowledge(shipped)
+	if err != nil || len(again.Updated) != 0 {
+		t.Fatalf("repair was not idempotent: %+v %v", again, err)
+	}
+}
+
+func TestBuiltinKnowledgeUpdateRejectsStaleSnapshot(t *testing.T) {
+	svc, db := knowledgeTestService(t)
+	entry := ecommerceBuiltinKnowledgeEntries()[0]
+	entry.ReviewStatus = "rejected"
+	if err := db.Create(&entry).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, column := range []string{"title", "content_json", "source_url", "source_commit", "license", "version"} {
+		t.Run(column, func(t *testing.T) {
+			expected, err := svc.repo.EcommerceKnowledgeEntryByID(entry.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Deliberately preserve updated_at and dedup_hash: the actual fields
+			// must participate in the conditional write as well.
+			if err := db.Model(&model.EcommerceKnowledgeEntry{}).Where("id = ?", entry.ID).UpdateColumn(column, "changed-after-read").Error; err != nil {
+				t.Fatal(err)
+			}
+			ok, err := svc.repo.UpdateBuiltinEcommerceKnowledgeEntry(expected, &entry)
+			if err != nil || ok {
+				t.Fatalf("stale %s snapshot accepted: updated=%v err=%v", column, ok, err)
+			}
+		})
+	}
+	if err := db.Model(&model.EcommerceKnowledgeEntry{}).Where("id = ?", entry.ID).UpdateColumn("source_commit", nil).Error; err != nil {
+		t.Fatal(err)
+	}
+	expected, err := svc.repo.EcommerceKnowledgeEntryByID(entry.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repaired := *expected
+	repaired.SourceCommit = strings.Repeat("b", 40)
+	if ok, err := svc.repo.UpdateBuiltinEcommerceKnowledgeEntry(expected, &repaired); err != nil || !ok {
+		t.Fatalf("matching snapshot with nullable provenance rejected: %v %v", ok, err)
+	}
+	got, err := svc.repo.EcommerceKnowledgeEntryByID(entry.ID)
+	if err != nil || got.SourceCommit != repaired.SourceCommit || got.ReviewStatus != "rejected" {
+		t.Fatalf("conditional repair lost provenance or review state: %+v %v", got, err)
+	}
+}
