@@ -7,7 +7,7 @@ import { Link, useNavigate } from "react-router";
 import { ProjectPreview } from "@/components/canvas/canvas-project-card";
 import { RelativeTime } from "@/components/ui/product/relative-time";
 import { getActiveUserScope } from "@/lib/user-scope";
-import { trackSiteTrafficAction } from "@/lib/site-traffic";
+import { trackSiteTrafficAction } from "@/services/site-traffic";
 import { loadCanvasProjectPage } from "@/lib/workspace-route-modules";
 import { workspacePath } from "@/lib/workspace-routes";
 import { ensureCanvasOnboardingProject } from "@/lib/canvas/canvas-onboarding";
