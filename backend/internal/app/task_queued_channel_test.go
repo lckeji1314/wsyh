@@ -64,6 +64,9 @@ func TestQueuedCustomChannelRecheck(t *testing.T) {
 			if err := db.Create(task).Error; err != nil {
 				t.Fatal(err)
 			}
+			if err := db.Create(&model.CreditAccount{UserID: task.UserID, AvailableMicrocredits: 900, ReservedMicrocredits: 100}).Error; err != nil {
+				t.Fatal(err)
+			}
 			if tc.retry {
 				var err error
 				task, err = s.repo.RetryTaskWithBilling(task.UserID, task, nil, 10)
@@ -81,10 +84,8 @@ func TestQueuedCustomChannelRecheck(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			for _, value := range []any{&order, &model.CreditAccount{UserID: task.UserID, AvailableMicrocredits: 900, ReservedMicrocredits: 100}} {
-				if err := db.Create(value).Error; err != nil {
-					t.Fatal(err)
-				}
+			if err := db.Create(&order).Error; err != nil {
+				t.Fatal(err)
 			}
 			if err := db.Model(task).Update("billing_order_id", order.ID).Error; err != nil {
 				t.Fatal(err)

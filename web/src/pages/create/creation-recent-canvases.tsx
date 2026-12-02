@@ -7,6 +7,7 @@ import { Link, useNavigate } from "react-router";
 import { ProjectPreview } from "@/components/canvas/canvas-project-card";
 import { RelativeTime } from "@/components/ui/product/relative-time";
 import { getActiveUserScope } from "@/lib/user-scope";
+import { trackSiteTrafficAction } from "@/lib/site-traffic";
 import { loadCanvasProjectPage } from "@/lib/workspace-route-modules";
 import { workspacePath } from "@/lib/workspace-routes";
 import { ensureCanvasOnboardingProject } from "@/lib/canvas/canvas-onboarding";
@@ -52,6 +53,7 @@ export function CreationRecentCanvases({ onRequireLogin, composer }: { onRequire
     const createCanvas = () => {
         if (!userId) return onRequireLogin();
         if (!canvasHydrated || creatingRef.current) return;
+        trackSiteTrafficAction("new_canvas");
         const id = useCanvasStore.getState().createDraftProject("未命名画布");
         navigate(workspacePath(`/canvas/${id}`), { state: canvasDraftNavigationState(id) });
     };

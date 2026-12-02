@@ -38,6 +38,8 @@ const { WorkspaceWalletModal } = await import("../../src/components/layout/works
 const { apiClient, ApiError } = await import("../../src/services/api/request");
 const { useUserStore } = await import("../../src/stores/use-user-store");
 const { useAppearanceStore } = await import("../../src/stores/use-appearance-store");
+const { useLocaleStore } = await import("../../src/stores/use-locale-store");
+const { i18n } = await import("../../src/i18n");
 
 const { WorkspaceTopBar } = await import("../../src/components/layout/workspace-top-bar");
 
@@ -288,6 +290,21 @@ test("clean offers keep all seven amounts selectable with accurate grants and ac
         expect(featured.querySelector(".wallet-topup-card-value")?.textContent).toBe("400 积分");
         expect(featured.textContent).toContain("含赠送 50 积分");
         expect(featured.textContent).toContain("5 折");
+        const previousLocale = useLocaleStore.getState().locale;
+        const previousLanguage = i18n.language;
+        try {
+            await act(async () => {
+                useLocaleStore.setState({ locale: "en-US" });
+                await i18n.changeLanguage("en-US");
+            });
+            expect(featured.textContent).toContain("50% off");
+            expect(featured.textContent).not.toContain("{{");
+        } finally {
+            await act(async () => {
+                useLocaleStore.setState({ locale: previousLocale });
+                await i18n.changeLanguage(previousLanguage);
+            });
+        }
         expect(featured.querySelector("del")?.textContent).toMatch(/[¥￥]40$/);
         expect(topup.querySelector(".wallet-topup-copy, .wallet-topup-description, .wallet-topup-selling-points, .wallet-topup-copy-more, .wallet-topup-copy-popover")).toBeNull();
         const header = featured.querySelector(".wallet-topup-card-header")!;
@@ -684,7 +701,9 @@ async function renderBalance({ teamsEnabled = true, team = false, creditsEnabled
         reply: async (account: Partial<WalletSummary["account"]>) => {
             expect(replyWallet).toBeDefined();
             await act(async () => {
+                const pending = queryClient.getQueryCache().find({ queryKey: ["wallet-balance"] })?.promise;
                 replyWallet!(account);
+                await pending;
                 await new Promise((resolve) => setTimeout(resolve, 0));
             });
         },

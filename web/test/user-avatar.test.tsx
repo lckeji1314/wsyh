@@ -14,12 +14,15 @@ function renderAvatar(avatarUrl?: string) {
 }
 
 describe("shared user avatar image sources", () => {
-    test("renders authenticated profile images and linked HTTP avatars", () => {
-        for (const source of ["/api/auth/profile/avatar/user-1?v=012abc", "https://example.com/avatar.png", "http://example.com/avatar.jpg"]) {
+    test("renders linked HTTP avatars and defers private profile images until the authenticated cache loads", () => {
+        for (const source of ["https://example.com/avatar.png", "http://example.com/avatar.jpg"]) {
             const markup = renderAvatar(source);
             expect(markup).toContain(`<img src="${resolveUserAvatarURL(source, apiBaseURL)}"`);
             expect(markup).toContain("object-cover");
         }
+        const privateAvatar = renderAvatar("/api/auth/profile/avatar/user-1?v=012abc");
+        expect(privateAvatar).not.toContain("<img");
+        expect(privateAvatar).toContain("lucide-circle-user-round");
     });
 
     test("rejects unrelated relative URLs, traversal, protocol-relative and executable sources", () => {
@@ -118,7 +121,7 @@ describe("system avatar catalog and shared rendering", () => {
     });
 
     test("keeps custom images after remembering a preset preference", () => {
-        const markup = renderToStaticMarkup(<UserAvatar user={{ ...user, avatarMode: "custom", avatarPreset: "cat", avatarUrl: "/api/auth/profile/avatar/user-1?v=012abc" }} />);
+        const markup = renderToStaticMarkup(<UserAvatar user={{ ...user, avatarMode: "custom", avatarPreset: "cat", avatarUrl: "https://example.com/avatar.png" }} />);
         expect(markup).toContain("<img");
         expect(markup).not.toContain("lucide-cat");
         const legacyDefault = renderToStaticMarkup(<UserAvatar user={{ ...user, avatarMode: "default" }} />);

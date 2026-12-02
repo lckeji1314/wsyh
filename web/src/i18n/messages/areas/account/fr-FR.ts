@@ -295,7 +295,7 @@ export const frFR: DeepStringRecord<typeof zhCN> = {
             notAvailable: "Indisponible",
             recommended: "Recommandé",
             referencePrice: "Prix habituel",
-            discountValue: "−{{percent}} %",
+            discountValue: "−{{discount}} %",
             saveAmount: "Économisez {{amount}}",
             category: "Catégorie d’offre",
             totalDue: "Total à payer",

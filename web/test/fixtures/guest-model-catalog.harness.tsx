@@ -20,6 +20,7 @@ for (const [key, value] of Object.entries({
     Event: dom.Event,
     CustomEvent: dom.CustomEvent,
     ResizeObserver: dom.ResizeObserver,
+    IntersectionObserver: dom.IntersectionObserver,
     MutationObserver: dom.MutationObserver,
     getComputedStyle: dom.getComputedStyle.bind(dom),
     requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
@@ -169,9 +170,9 @@ const secondModel = "guest-catalog-second::sora-2";
 for (const scenario of [
     { name: "桌面每次打开都定位当前选中分类", width: 1280, multiple: true, value: secondModel, group: "另一个视频分类", option: "第二视频线路" },
     { name: "桌面没有选中模型时显示分类目录", width: 1280, multiple: true, value: "", group: "", option: "" },
-    { name: "手机多分类先显示目录，进入分类后可返回", width: 375, multiple: true, value: secondModel, group: "", option: "" },
+    { name: "手机多分类打开当前选中分类并保留切换入口", width: 375, multiple: true, value: secondModel, group: "另一个视频分类", option: "第二视频线路" },
     { name: "手机单分类直接显示当前模型", width: 375, multiple: false, value: model, group: "游客可见视频模型", option: "sora-2" },
-    { name: "手机单分类没有选中模型时仍直接显示可选模型", width: 375, multiple: false, value: "", group: "游客可见视频模型", option: "sora-2" },
+    { name: "手机单分类没有选中模型时显示分类入口", width: 375, multiple: false, value: "", group: "", option: "" },
 ]) {
     test(scenario.name, async () => {
         const previousWidth = dom.innerWidth;
@@ -191,7 +192,7 @@ for (const scenario of [
             );
             const trigger = host.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!;
             await act(async () => trigger.click());
-            const menu = document.querySelector<HTMLElement>('[role="listbox"][aria-label="选择模型"]')!;
+            let menu = document.querySelector<HTMLElement>('[role="listbox"][aria-label="选择模型"]')!;
             expect(trigger.getAttribute("aria-expanded")).toBe("true");
             expect(menu).not.toBeNull();
             if (scenario.group) {
@@ -205,12 +206,13 @@ for (const scenario of [
                     await act(async () => trigger.click());
                     expect(trigger.getAttribute("aria-expanded")).toBe("false");
                     await act(async () => trigger.click());
+                    menu = document.querySelector<HTMLElement>('[role="listbox"][aria-label="选择模型"]')!;
                     expect(menu.querySelector('button[aria-pressed="true"]')?.textContent).toContain(scenario.group);
                     expect(menu.querySelector('[role="option"][aria-selected="true"]')?.textContent).toContain(scenario.option);
                 }
             } else {
-                expect(menu.querySelectorAll("button[aria-pressed]")).toHaveLength(2);
-                expect(menu.querySelector('[role="option"]')).toBeNull();
+                expect(menu.querySelectorAll("button[aria-pressed]")).toHaveLength(scenario.multiple ? 2 : 1);
+                expect(Boolean(menu.querySelector('[role="option"]'))).toBe(false);
                 if (scenario.value) {
                     const category = menu.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')!;
                     expect(category.textContent).toContain("另一个视频分类");

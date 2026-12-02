@@ -292,7 +292,7 @@ export const koKR: DeepStringRecord<typeof zhCN> = {
             notAvailable: "구매 불가",
             recommended: "추천",
             referencePrice: "정상가",
-            discountValue: "{{percent}}% 할인",
+            discountValue: "{{discount}}% 할인",
             saveAmount: "{{amount}} 절약",
             category: "요금제 유형",
             totalDue: "결제 금액",

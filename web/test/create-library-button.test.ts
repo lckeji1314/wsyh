@@ -30,9 +30,10 @@ describe("creation library button", () => {
         expect(dockStart).toBeGreaterThanOrEqual(0);
         expect(dockEnd).toBeGreaterThan(dockStart);
         const dockSource = compactSource(source.slice(dockStart, dockEnd));
-        const modePickerIndex = dockSource.indexOf("<ModePicker mode={props.mode}");
+        const modePickerIndex = dockSource.indexOf("{modeControl}");
 
         expect(modePickerIndex).toBeGreaterThanOrEqual(0);
+        expect(source).toContain("<CreationModeMenu mode={props.mode}");
         expect(source).not.toContain("creation-composer-mode-row");
         expect(dockSource).not.toContain('aria-label="打开素材库选择参考内容"');
         expect(dockSource).not.toContain('aria-label="从本机上传附件"');
@@ -42,7 +43,7 @@ describe("creation library button", () => {
         expect(source).toContain("creation-submit-cost");
     });
 
-    test("uploads from the library without adding a reference before confirmation", () => {
+    test("media uploads await library confirmation while text files become direct references", () => {
         const source = readCreateSource();
         const pickerSource = readFileSync(resolve(import.meta.dir, "../src/components/assets/asset-library-picker-modal.tsx"), "utf8");
         const uploadStart = source.indexOf("const uploadLibraryAssets = async");
@@ -50,7 +51,10 @@ describe("creation library button", () => {
 
         expect(uploadStart).toBeGreaterThanOrEqual(0);
         expect(uploadEnd).toBeGreaterThan(uploadStart);
-        expect(source.slice(uploadStart, uploadEnd)).not.toContain("setAttachments");
+        const uploadSource = source.slice(uploadStart, uploadEnd);
+        expect(uploadSource).toContain("if (!asset) setAttachments");
+        expect(uploadSource).toContain('return asset ? addAsset(asset) : ""');
+        expect(uploadSource).toContain("assertCurrentUserSession(session)");
         expect(source).toContain("onUpload: uploadLibraryAssets");
         expect(source).not.toContain("onUpload={() => fileInputRef.current?.click()}");
         expect(source).toContain('t("create.page.uploadHintImage")');
@@ -83,30 +87,25 @@ describe("creation library button", () => {
         expect(canvasSource).toContain("onClick={() => onInsert(reference)}");
     });
 
-    test("参考内容层叠轨道支持折叠、展开和 Reorder 排序", () => {
+    test("参考内容轨道保留完整列表、Reorder 排序与独立删除", () => {
         const source = readCreateWorkspaceSource();
-        const styles = readFileSync(resolve(import.meta.dir, "../src/styles/globals.css"), "utf8");
+        const styles = readFileSync(resolve(import.meta.dir, "../src/pages/create/creation-entry.css"), "utf8");
 
-        expect(source).toContain('import { Reorder, LayoutGroup, motion, useReducedMotion } from "motion/react"');
+        expect(source).toContain('import { Reorder, motion, useReducedMotion } from "motion/react"');
         expect(source).toContain("<Reorder.Group");
         expect(source).toContain('axis="x"');
-        expect(source).toContain("values={visibleAttachments}");
-        expect(source).toContain("onReorder={reorderVisibleAttachments}");
+        expect(source).toContain("values={props.attachments}");
+        expect(source).toContain("onReorder={props.onReorderAttachments}");
         expect(source).toContain('className="creation-reference-card-remove"');
         expect(source).toContain("onPointerDownCapture");
         expect(source).toContain("event.stopPropagation()");
         expect(source).toContain("<Reorder.Item");
         expect(source).toContain('layout="position"');
-        expect(source).toContain("isExpanded");
-        expect(source).toContain("setReferencePanelExpanded");
-        expect(source).toContain("aria-label={`查看全部 ${props.attachments.length} 个参考内容`}");
-        expect(source).toContain('aria-label="收起素材面板"');
-        expect(source).toContain("清空全部素材");
-        expect(source).toContain('role="group"');
-        expect(source).toContain("aria-pressed={referenceFilter === filter.id}");
-        expect(source).toContain('{ id: "file", label: "文件", count: referenceCounts.file }');
+        expect(source).toContain('role="list"');
+        expect(source).toContain('aria-label="参考内容"');
+        expect(source).toContain("props.attachments.map((item)");
         expect(source).toContain("canDragReferences");
-        expect(source).toContain("creation-reference-track-wrapper");
+        expect(source).toContain("creation-reference-panel");
         expect(source).toContain("creation-reference-stack-card");
         expect(source).toContain("creation-reference-add-button");
         expect(source).toContain("addReferenceLabel");
@@ -122,15 +121,13 @@ describe("creation library button", () => {
         expect(source).toContain("provider={props.promptOptimizerProvider}");
         expect(styles).toContain(".creation-reference-track");
         expect(styles).toContain(".creation-reference-stack-card");
-        expect(styles).toContain("--stack-rotate: -7deg");
-        expect(styles).toContain(".creation-reference-track.is-expanded");
-        expect(styles).toContain(".creation-reference-stack-card:is(:hover, :focus-within) .creation-reference-card-content");
+        expect(styles).toContain("overflow-x: auto;");
+        expect(styles).toContain(".creation-reference-stack-card:is(:hover, :focus-within) .creation-reference-card-remove");
         expect(styles).toContain("@media (hover: none)");
         expect(styles).toMatch(/\.creation-reference-card-remove\s*\{\s*opacity:\s*1;\s*\}/);
         expect(styles).not.toMatch(/\.creation-reference-track:not\(\.is-expanded\)\s+\.creation-reference-stack-card:nth-child\(n\s*\+\s*5\)\s*\{\s*display:\s*block;\s*\}/);
-        expect(source).toContain("isExpanded: true");
-        expect(source).toContain("else if (!hadAttachments) setReferencePanelExpanded(true)");
-        expect(styles).toContain("creation-reference-filter-tabs button.is-active::after");
+        expect(source).not.toContain("setReferencePanelExpanded");
+        expect(source).not.toContain("referenceFilter");
     });
 
     test("resolves remote asset images from their stable resource key", () => {
@@ -181,12 +178,12 @@ describe("creation thread chrome", () => {
     test("docks the conversation toolbar into the workspace top bar and keeps a compact thread composer", () => {
         const workspace = readCreateWorkspaceSource();
         const topBar = readFileSync(resolve(import.meta.dir, "../src/components/layout/workspace-top-bar.tsx"), "utf8");
-        const product = readFileSync(resolve(import.meta.dir, "../src/styles/workspace-product.css"), "utf8");
+        const product = readFileSync(resolve(import.meta.dir, "../src/pages/create/creation-entry.css"), "utf8");
 
         expect(workspace).toContain("useWorkspaceTopBarMount");
         expect(workspace).toContain("createPortal(toolbar, mount)");
         expect(topBar).toContain("WorkspaceTopBarExtensionSlot");
-        expect(product).toContain(".creation-chat-dock .creation-mode-tabs");
+        expect(workspace).toContain("<CreationModeMenu mode={props.mode}");
         expect(product).not.toContain("creation-composer-mode-row");
     });
 

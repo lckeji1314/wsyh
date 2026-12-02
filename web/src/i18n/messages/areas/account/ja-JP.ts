@@ -294,7 +294,7 @@ export const jaJP: DeepStringRecord<typeof zhCN> = {
             notAvailable: "購入できません",
             recommended: "おすすめ",
             referencePrice: "通常価格",
-            discountValue: "{{percent}}% OFF",
+            discountValue: "{{discount}}% OFF",
             saveAmount: "{{amount}} お得",
             category: "プランの種類",
             totalDue: "お支払い額",

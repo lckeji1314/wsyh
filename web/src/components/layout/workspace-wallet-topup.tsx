@@ -49,7 +49,7 @@ function promotionLabel(product: TopupProduct) {
     const promotion = topupPromotion(product);
     if (!promotion) return "";
     return product.promotionDisplay === "discount"
-        ? translate("account.wallet.topup.discountValue", { discount: promotion.payRatioTenths.toLocaleString(currentLocale(), { maximumFractionDigits: 1 }), percent: promotion.discountPercent })
+        ? translate("account.wallet.topup.discountValue", { discount: (currentLocale() === "zh-CN" ? promotion.payRatioTenths : promotion.discountPercent).toLocaleString(currentLocale(), { maximumFractionDigits: 1 }) })
         : translate("account.wallet.topup.saveAmount", { amount: compactProductPrice(promotion.savingsAmountFen, product.currency) });
 }
 function compactProductPrice(amountFen: number, currency: string) {
