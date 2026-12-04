@@ -1,5 +1,5 @@
 import { modelCapabilityConfigFor, normalizeImageValue, videoDurationAllowed, type ImageCapabilityConfig, type VideoCapabilityConfig } from "@/lib/model-capabilities";
-import { imageHostControls, imageParameterAccepts, isSharedImageRatio, type ImageParameter } from "@/lib/image-parameters";
+import { imageHostControls, imageParameterAccepts, type ImageParameter } from "@/lib/image-parameters";
 import { resolveModelRequestConfig, type AiConfig } from "@/stores/use-config-store";
 import type { ModelProtocol } from "@/lib/model-protocols";
 import { currentGenerationBatchLimit } from "@/lib/generation-batch-limit";
@@ -46,12 +46,6 @@ export function preserveVideoSettings(profile: VideoCapabilityConfig, value: Vid
 // strict validation; an invalid/missing configured default is never invented.
 function parameterTypeValid(field: ImageParameter, value: unknown) {
     return imageParameterAccepts({ ...field, values: undefined, min: undefined, max: undefined, step: undefined, maxLength: undefined }, value);
-}
-
-function isPositivePixelSize(value: unknown) {
-    if (typeof value !== "string") return false;
-    const match = /^([1-9]\d*)x([1-9]\d*)$/i.exec(value.trim());
-    return Boolean(match && Number.isFinite(Number(match[1])) && Number.isFinite(Number(match[2])));
 }
 
 function adaptParameter(field: ImageParameter, raw: unknown) {
@@ -109,21 +103,14 @@ export function preserveImageSettings(profile: ImageCapabilityConfig, value: Ima
     if (present(result.imageResolution)) result.imageResolution = match(profile.resolution.values, result.imageResolution) ?? result.imageResolution;
     let extensions: Record<string, unknown> = {};
     let malformed = false;
-    let unresolvedSharedSize = false;
     if (value.imageParameters !== undefined) {
         try {
             const parsed = JSON.parse(value.imageParameters || "{}");
             if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
             extensions = parsed;
-            const sizeField = profile.parameters?.find((field) => field.name === "size" && field.enabled !== false);
-            const legacySharedSizeMirror = isSharedImageRatio(sizeField) && isPositivePixelSize(extensions.size);
-            if (legacySharedSizeMirror) {
-                if (sizeField && present(value.size) && imageParameterAccepts(sizeField, value.size)) delete extensions.size;
-                else unresolvedSharedSize = true;
-            }
             // Typed host mirrors can be stale, but broken types must still fail.
             if (profile.parameters?.some((field) => field.enabled !== false && imageHostControls.has(field.name) && extensions[field.name] !== undefined && !parameterTypeValid(field, extensions[field.name]))) {
-                result.imageParameters = legacySharedSizeMirror ? JSON.stringify(extensions) : value.imageParameters;
+                result.imageParameters = value.imageParameters;
                 malformed = true;
             }
         } catch {
@@ -153,9 +140,7 @@ export function preserveImageSettings(profile: ImageCapabilityConfig, value: Ima
                                 : text
                             : text;
             }
-            // A default must not become proof of an explicit ratio on the next
-            // normalization pass while the old pixel mirror is still unresolved.
-            const selected = field.name === "size" && unresolvedSharedSize ? (value.size ?? "") : adaptParameter(field, raw);
+            const selected = adaptParameter(field, raw);
             if (selected !== undefined) adapted[field.name] = selected;
         }
         for (const name of imageHostControls) {

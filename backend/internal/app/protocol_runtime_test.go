@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -306,6 +307,8 @@ func TestPluginRuntimeIsTheProtocolSourceOfTruth(t *testing.T) {
 }
 
 func TestPluginRuntimeDropsRemovedOfficialProtocol(t *testing.T) {
+	officialDir := t.TempDir()
+	t.Setenv("CANVAS_OFFICIAL_PLUGIN_DIR", officialDir)
 	staleManifest := json.RawMessage(`{"apiVersion":"yingce.plugin/v2","id":"removed-official-protocol","version":"1.0.0","name":"Removed Official Protocol","author":"Test","documentation":"# Removed\n\n## 影策运行时合同","contributes":{"providers":[{"id":"removed-official-protocol","label":"Removed","capabilities":["video"],"scopes":["canvas"],"create":{"method":"POST","path":"/tasks","body":{"prompt":{"$ref":"request.prompt"}}},"response":{"status":"pending"}}]}}`)
 	registryData, err := json.Marshal([]pluginRegistryRecord{{ID: "removed-official-protocol", Raw: staleManifest, Source: PluginOriginOfficial}})
 	if err != nil {
@@ -321,6 +324,120 @@ func TestPluginRuntimeDropsRemovedOfficialProtocol(t *testing.T) {
 	}
 	if _, ok := center.registrySnapshot().Resolve("removed-official-protocol"); ok {
 		t.Fatal("removed official protocol survived bootstrap")
+	}
+
+	const retiredID, retiredProvider, customID = "openai-images-ratio", "openai-image-ratio", "custom-images-ratio"
+	packageFor := func(id, provider, version, path string) []byte {
+		return testPluginPackage(t, []byte(fmt.Sprintf(`{"apiVersion":"yingce.plugin/v2","id":%q,"version":%q,"name":"Image lifecycle fixture","author":"Test","enabled":true,"documentation":"# Test","contributes":{"providers":[{"id":%q,"label":"Image fixture","capabilities":["image"],"scopes":["admin.system-channel","canvas"],"create":{"method":"POST","path":%q,"body":{"prompt":{"$ref":"request.prompt"}}},"response":{"status":"succeeded","images":{"$ref":"response.data"}}}]}}`, id, version, provider, path)))
+	}
+	versions := []struct {
+		version, path, digest string
+		data                  []byte
+	}{
+		{version: "1.0.0", path: "/v1/first/images"},
+		{version: "2.0.0", path: "/v1/second/images"},
+	}
+	officialPath := filepath.Join(officialDir, retiredID+".yingce-plugin")
+	for index := range versions {
+		version := &versions[index]
+		version.data = packageFor(retiredID, retiredProvider, version.version, version.path)
+		version.digest = pluginHash(version.data)
+		if index > 0 {
+			// Cached packages may share this inode; replacement must not overwrite their bytes.
+			if err := os.Remove(officialPath); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(officialPath, version.data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		center, err = newPluginRuntime(dataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	custom, err := center.install(packageFor(customID, customID, "1.0.0", "/v1/custom/images"), customID+".yingce-plugin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(officialPath); err != nil {
+		t.Fatal(err)
+	}
+	center, err = newPluginRuntime(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := center.readRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	retiredFound, customFound := false, false
+	for _, record := range stored {
+		switch record.ID {
+		case retiredID:
+			retiredFound = true
+			if !record.Withdrawn || record.PackageSHA256 != versions[1].digest || len(record.History) != 1 || record.History[0].SHA256 != versions[0].digest {
+				t.Fatalf("retired package lost its original releases: %#v", record)
+			}
+		case customID:
+			customFound = true
+			if record.Withdrawn || record.Source != PluginOriginUploaded || record.PackageSHA256 != custom.SHA256 {
+				t.Fatalf("custom protocol changed during built-in withdrawal: %#v", record)
+			}
+		case "removed-official-protocol":
+			t.Fatal("unpackaged stale record survived reconciliation")
+		}
+	}
+	if !retiredFound || !customFound {
+		t.Fatalf("registry records: retired=%t custom=%t", retiredFound, customFound)
+	}
+	for _, item := range center.list() {
+		if item.Manifest.ID == retiredID {
+			t.Fatal("withdrawn official plugin remained visible")
+		}
+	}
+	registry := center.registrySnapshot()
+	if _, ok := registry.Resolve(retiredProvider); ok {
+		t.Fatal("withdrawn official provider remained active")
+	}
+	svc := &Service{pluginRuntime: center}
+	customFound = false
+	for _, item := range svc.PluginProviderCatalog(string(protocol.SurfaceAdminSystemChannel), "image", true) {
+		if item.ID == retiredProvider {
+			t.Fatal("withdrawn official provider remained in the model catalog")
+		}
+		customFound = customFound || item.ID == customID && item.Enabled
+	}
+	if !customFound {
+		t.Fatal("uploaded replacement disappeared from the active catalog")
+	}
+	for _, version := range versions {
+		release, err := registry.BoundRelease(retiredProvider, version.digest)
+		if err != nil || release.Selectable || release.Version != version.version {
+			t.Fatalf("bound release %s = %#v, err=%v", version.version, release, err)
+		}
+		if _, err := selectModelRelease(registry, retiredProvider, version.digest); err == nil {
+			t.Fatal("withdrawn release remained selectable for new requests")
+		}
+		adapter, ok := release.Registry.Resolve(retiredProvider)
+		if !ok {
+			t.Fatal("bound release lost its provider")
+		}
+		spec, err := adapter.BuildCreate(t.Context(), protocol.RequestContext{Request: protocol.GenerationRequest{Capability: protocol.CapabilityImage, Model: "fixture", Prompt: "test"}})
+		if err != nil || spec.Path != version.path {
+			t.Fatalf("archived mapping changed: %#v, %v", spec, err)
+		}
+		parsed, err := adapter.ParseCreate(t.Context(), []byte(`{"data":[{"url":"https://example.test/result.png"}]}`))
+		if err != nil || parsed.Result == nil || len(parsed.Result.Images) != 1 {
+			t.Fatalf("archived response mapping unavailable: %#v, %v", parsed, err)
+		}
+		data, err := os.ReadFile(filepath.Join(center.packageDir, version.digest+".yingce-plugin"))
+		if err != nil || !bytes.Equal(data, version.data) {
+			t.Fatalf("original package %s changed: %v", version.version, err)
+		}
+	}
+	if _, err := selectModelRelease(registry, customID, custom.SHA256); err != nil {
+		t.Fatalf("uploaded replacement is not selectable: %v", err)
 	}
 }
 

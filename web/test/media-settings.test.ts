@@ -219,63 +219,6 @@ describe("媒体模型切换兼容设置", () => {
         expect(JSON.parse(preserveImageSettings(profile, { imageParameters: '{"seed":101}' }).imageParameters!)).toEqual({ seed: 1 });
     });
 
-    test("共享比例清理旧像素镜像，保留扩展参数并拒绝其他损坏的主机值", () => {
-        const profile = projectImageParameters(defaultModelCapabilityConfig().image!, [
-            { name: "size", label: "画幅比例", type: "string", values: ["1:1", "4:3", "16:9"], default: "1:1", encoding: "ratio", ratioScope: "shared" },
-            { name: "quality", label: "质量", type: "string", values: ["low", "medium", "high"], default: "medium" },
-            { name: "seed", label: "种子", type: "integer", min: 0, max: 100, default: 1 },
-        ]);
-        const source = { size: "4:3", quality: "medium", imageParameters: '{"size":"1024x1024","seed":42}' };
-        const preserved = preserveImageSettings(profile, source);
-        expect(preserved.size).toBe("4:3");
-        expect(JSON.parse(preserved.imageParameters!)).toEqual({ seed: 42 });
-        expect(imageSettingIssues(profile, source)).toEqual([]);
-
-        const malformed = preserveImageSettings(profile, { ...source, imageParameters: '{"size":"1024x1024","quality":42,"seed":42}' });
-        expect(JSON.parse(malformed.imageParameters!)).toEqual({ quality: 42, seed: 42 });
-        expect(imageSettingIssues(profile, { ...source, imageParameters: '{"size":"1024x1024","quality":42,"seed":42}' }).some((item) => item.field === "quality" && item.extension)).toBe(true);
-        expect(imageSettingIssues(profile, { ...source, imageParameters: '{"size":42}' }).some((item) => item.field === "size" && item.extension)).toBe(true);
-        for (const size of [undefined, "", "21:9", "1024x1024", "invalid"]) {
-            const unresolved = preserveImageSettings(profile, { ...source, size });
-            expect(imageSettingIssues(profile, unresolved).some((item) => item.field === "size" && item.extension)).toBe(true);
-            expect(preserveImageSettings(profile, unresolved)).toEqual(unresolved);
-        }
-        for (const size of [0, null, {}, [], "0x1024", "-1x1024", "invalid"]) {
-            expect(imageSettingIssues(profile, { ...source, imageParameters: JSON.stringify({ size }) }).some((item) => item.field === "size" && item.extension)).toBe(true);
-        }
-    });
-
-    test("共享比例在画布配置、报价与提交中一致使用显式选择，未选有效比例仍阻止提交", () => {
-        const image = projectImageParameters(defaultModelCapabilityConfig().image!, [
-            { name: "size", label: "画幅比例", type: "string", values: ["1:1", "4:3", "16:9"], default: "1:1", encoding: "ratio", ratioScope: "shared" },
-            { name: "seed", label: "种子", type: "integer", min: 0, max: 100, default: 1 },
-        ]);
-        const channel = createModelChannel({ id: "shared", scope: "system", interfaceType: "openai-image", models: ["B"], modelCosts: [{ model: "B", capability: "image", capabilityConfig: { version: 1, image }, unitPriceMicrocredits: 0 }] });
-        const config = { ...defaultConfig, channels: [channel], model: "shared::B", imageModel: "shared::B", size: "4:3", imageParameters: '{"size":"1024x1024","seed":42}', count: "1" };
-        const node: CanvasNodeData = { id: "image", type: CanvasNodeType.Image, title: "图片", position: { x: 0, y: 0 }, width: 300, height: 200, metadata: { model: config.model, size: config.size, imageParameters: config.imageParameters } };
-        const ui = buildNodeConfig(config, node, "image", { capability: "image" });
-        for (const current of [config, ui]) {
-            expect(mediaSettingIssues(current, "image")).toEqual([]);
-            expect(modelQuoteRequest(current, current.model, "image")?.intent.options).toMatchObject({ size: "4:3", seed: 42 });
-            expect(backendProviderConfig(current, "image")).toMatchObject({ size: "4:3", imageParameters: { size: "4:3", seed: 42 } });
-        }
-        for (const size of ["", "21:9", "1024x1024"]) {
-            const unresolved = resolvedMediaConfig({ ...config, size }, "image");
-            expect(modelQuoteRequest(unresolved, unresolved.model, "image")).toBeUndefined();
-            expect(() => backendProviderConfig(unresolved, "image")).toThrow("待调整");
-        }
-    });
-
-    test("标准像素尺寸协议继续按像素值处理，不使用共享比例清理规则", () => {
-        const profile = projectImageParameters(defaultModelCapabilityConfig().image!, [
-            { name: "size", label: "尺寸", type: "string", values: ["1024x1024", "1536x1024"], default: "1024x1024", encoding: "pixels" },
-            { name: "imageResolution", label: "分辨率", type: "string", values: ["1k", "2k"], default: "1k" },
-        ]);
-        const source = { size: "1536x1024", imageResolution: "2k", imageParameters: '{"size":"1024x1024"}' };
-        expect(preserveImageSettings(profile, source).size).toBe("1536x1024");
-        expect(imageSettingIssues(profile, source)).toEqual([]);
-    });
-
     test("画布保存重开保留原媒体、产出模型、提示词、扩展参数和同批显式值", () => {
         const node: CanvasNodeData = {
             id: "node",

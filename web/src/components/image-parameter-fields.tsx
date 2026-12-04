@@ -5,20 +5,7 @@ import { ImageSizePicker } from "./image-size-picker";
 import { protocolImageSizePresets } from "@/lib/protocol-image-presets";
 import { imageSingleSizeTier, imageSizeConfigWithPresets, imageSizePresets } from "@/lib/image-size-presets";
 import { Select } from "@/components/ui/base/select";
-import {
-    commonImageParameter,
-    imageHostControls,
-    imageParameterAccepts,
-    imageParameterRequest,
-    isSharedImageRatio,
-    isImageRatioToken,
-    normalizeImageRatio,
-    parseImageParameters,
-    updateImageParameterSchema,
-    updateImageParameterSize,
-    type ImageParameter,
-    type ImageParameterValue,
-} from "@/lib/image-parameters";
+import { commonImageParameter, imageHostControls, imageParameterAccepts, parseImageParameters, updateImageParameterSchema, updateImageParameterSize, type ImageParameter, type ImageParameterValue } from "@/lib/image-parameters";
 import type { ImageCapabilityConfig } from "@/lib/model-capabilities";
 import { cn } from "@/lib/utils";
 import { Check, ChevronDown, ChevronUp, Plus, Star } from "lucide-react";
@@ -175,9 +162,8 @@ export function ImageParameterFields({
         ),
     };
     const sizeField = profile.parameters?.find((p) => p.name === "size");
-    const sharedRatio = isSharedImageRatio(sizeField);
-    const usesSizePresets = !sharedRatio && (profile.resolution.supported || profile.size.parameter === "size" || sizeField?.encoding === "pixels" || profile.parameters?.some((p) => p.name === "imageResolution"));
-    const groupedSize = showSize && !sharedRatio && profile.size.parameter !== "none" && usesSizePresets && imageSizePresets(profile).length > 0;
+    const usesSizePresets = profile.resolution.supported || profile.size.parameter === "size" || sizeField?.encoding === "pixels" || profile.parameters?.some((p) => p.name === "imageResolution");
+    const groupedSize = showSize && profile.size.parameter !== "none" && usesSizePresets && imageSizePresets(profile).length > 0;
     const fields = (profile.parameters || []).filter(
         (p) =>
             p.enabled !== false &&
@@ -187,8 +173,6 @@ export function ImageParameterFields({
             (p.name !== "quality" || showQuality) &&
             (p.name !== "transparentBackground" || showTransparent),
     );
-    // 共享比例与分辨率互不影响：先选分辨率，再选对全部档位生效的画幅比例。
-    const orderedFields = sharedRatio ? [...fields.filter((field) => field.name === "imageResolution"), ...fields.filter((field) => field.name !== "imageResolution")] : fields;
     return (
         <div className="space-y-3" data-canvas-no-zoom onPointerDown={(event) => event.stopPropagation()}>
             {groupedSize ? (
@@ -203,7 +187,7 @@ export function ImageParameterFields({
                     }}
                 />
             ) : null}
-            {orderedFields.map((field) => {
+            {fields.map((field) => {
                 if (field.name === "count") {
                     const max = countLimit === undefined ? Number(field.max ?? profile.maxOutputs ?? 15) : Math.min(15, countLimit);
                     // 传了 countLimit 时 config.count 才是拆单数，参数里的 count 固定为每单 1 张。
@@ -434,8 +418,7 @@ export function ImageParameterSizeEditor({
     const [error, setError] = useState("");
     const field = profile.parameters!.find((p) => p.name === "size")!;
     const pixelSize = field.encoding === "pixels";
-    const sharedRatio = isSharedImageRatio(field);
-    const grouped = profile.resolution.supported && !sharedRatio;
+    const grouped = profile.resolution.supported;
     const singleTier = imageSingleSizeTier(profile);
     const tiers = grouped ? profile.resolution.values.filter((tier) => tier !== "auto") : [singleTier ?? ""];
     const updateField = (patch: Partial<ImageParameter>) =>
@@ -448,30 +431,22 @@ export function ImageParameterSizeEditor({
             ),
         );
     const updateSize = (size: ImageCapabilityConfig["size"]) => {
-        if (!grouped && !sharedRatio) {
+        if (!grouped) {
             const retained = (profile.size.presets || []).filter((p) => p.tier !== (singleTier ?? ""));
             const merged = imageSizeConfigWithPresets(profile, [...retained, ...(size.presets || [])]);
             onChange(updateImageParameterSize(profile, { ...merged, default: size.default, defaultTier: singleTier }));
         } else onChange(updateImageParameterSize(profile, size));
     };
-    const suggestedRatios = (declared.suggestedValues?.length ? declared.suggestedValues : declared.values) || [];
-    const ratios = [...new Set((sharedRatio ? [...suggestedRatios, ...profile.size.values] : [...(declared.values || []), ...profile.size.values]).map(String))];
+    const ratios = [...new Set([...(declared.values || []), ...profile.size.values].map(String))];
     const toggle = (ratio: string) => {
-        const enabled = profile.size.values.includes(ratio);
-        if (sharedRatio && enabled && profile.size.values.length <= 1) {
-            setError("至少保留一个画幅比例；如需停用请关闭上方尺寸参数开关");
-            return;
-        }
-        const values = enabled ? profile.size.values.filter((v) => v !== ratio) : [...profile.size.values, ratio];
+        const values = profile.size.values.includes(ratio) ? profile.size.values.filter((v) => v !== ratio) : [...profile.size.values, ratio];
         updateField({ values, default: values.includes(profile.size.default) ? profile.size.default : values[0] });
-        setError("");
     };
     const addRatio = () => {
-        const value = sharedRatio ? normalizeImageRatio(draft) : draft.trim().replace(/\s/g, "").replace("：", ":");
+        const value = draft.trim().replace(/\s/g, "").replace("：", ":");
         const parts = value.split(":").map(Number);
-        const valid = sharedRatio ? isImageRatioToken(value) : Boolean(value) && parts.length === 2 && parts.every((v) => Number.isFinite(v) && v > 0);
-        if (!valid) {
-            setError(sharedRatio ? "请输入正整数比例，例如 17:11" : "请输入正数比例，例如 17:11");
+        if (parts.length !== 2 || parts.some((v) => !Number.isFinite(v) || v <= 0)) {
+            setError("请输入正数比例，例如 17:11");
             return;
         }
         if (!profile.size.values.includes(value)) toggle(value);
@@ -485,7 +460,6 @@ export function ImageParameterSizeEditor({
             <div className="flex items-center justify-between gap-3">
                 <div>
                     <h3 className="text-sm font-medium">尺寸参数</h3>
-                    {sharedRatio ? <p className="text-xs text-foreground/55">所有分辨率共用以下比例</p> : null}
                 </div>
                 <Switch aria-label={`启用${field.label}`} disabled={disabled || definition.required} checked={field.enabled !== false} onChange={(enabled) => updateField({ enabled })} />
             </div>
@@ -499,7 +473,7 @@ export function ImageParameterSizeEditor({
                     <p role="status" className="image-size-hint">
                         请先在上方分辨率中选择支持的档位，再配置各档位的比例和尺寸。
                     </p>
-                ) : grouped || (pixelSize && !sharedRatio) ? (
+                ) : grouped || pixelSize ? (
                     <ImageSizePresetsEditor
                         profile={editorProfile}
                         tiers={tiers}
@@ -524,11 +498,6 @@ export function ImageParameterSizeEditor({
                     />
                 ) : (
                     <>
-                        {sharedRatio && !profile.size.values.length ? (
-                            <p role="status" className="image-size-hint">
-                                请至少添加一个画幅比例后再保存；前台只显示这里启用的比例。
-                            </p>
-                        ) : null}
                         <div className="image-size-picker">
                             <div className="image-size-ratios" role="group" aria-label="支持的宽高比">
                                 {ratios.map((ratio) => (

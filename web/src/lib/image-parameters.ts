@@ -20,9 +20,6 @@ export type ImageParameter = {
     binding?: string;
     encoding?: "pixels" | "ratio";
     models?: string[];
-    // 共享比例：同一份列表适用于全部分辨率档位，不再按档位投影像素预设。
-    ratioScope?: "shared";
-    suggestedValues?: ImageParameterValue[];
     enabled?: boolean;
 };
 
@@ -30,24 +27,8 @@ export function imageParameterAppliesTo(field: ImageParameter, model: string) {
     return !field.models?.length || field.models.includes(model.trim().replace(/^models\//, ""));
 }
 
-const imageRatioTokenPattern = /^[1-9]\d*:[1-9]\d*$/;
-
-export function isImageRatioToken(value: string) {
-    return value === "auto" || imageRatioTokenPattern.test(value);
-}
-
-export function normalizeImageRatio(value: string) {
-    const token = value.trim().replace(/\s+/g, "").replace(/：/g, ":");
-    return isImageRatioToken(token) ? token : "";
-}
-
-export function isSharedImageRatio(field?: ImageParameter | null) {
-    return field?.name === "size" && field.ratioScope === "shared";
-}
-
 export function imageParameterAccepts(field: ImageParameter, value: unknown): value is ImageParameterValue {
     if (field.type === "string" && (typeof value !== "string" || (field.maxLength !== undefined && value.length > field.maxLength))) return false;
-    if (isSharedImageRatio(field) && !isImageRatioToken(value as string)) return false;
     if (field.type === "boolean" && typeof value !== "boolean") return false;
     if (field.type === "number" || field.type === "integer") {
         if (typeof value !== "number" || !Number.isFinite(value) || (field.type === "integer" && !Number.isInteger(value))) return false;
@@ -126,16 +107,11 @@ export function imageParameterRequest(profile: ImageCapabilityConfig, config: { 
     }
     const size = profile.parameters.find((p) => p.name === "size" && p.enabled !== false);
     if (size && values.size !== undefined && !imageParameterAccepts(size, values.size)) {
-        if (isSharedImageRatio(size)) {
-            if (strict) throw new Error(`${size.label}超出模型支持范围`);
-            delete values.size;
-        } else {
-            const requestedTier = values.imageResolution === "auto" ? (profile.resolution.default !== "auto" ? profile.resolution.default : profile.size.defaultTier) : values.imageResolution;
-            const preset = profile.size.presets?.find((p) => (p.size === values.size || p.ratio === values.size) && (!requestedTier || p.tier === requestedTier));
-            if (preset) {
-                if (imageParameterAccepts(size, preset.size)) values.size = preset.size;
-                else if (imageParameterAccepts(size, preset.ratio)) values.size = preset.ratio;
-            }
+        const requestedTier = values.imageResolution === "auto" ? (profile.resolution.default !== "auto" ? profile.resolution.default : profile.size.defaultTier) : values.imageResolution;
+        const preset = profile.size.presets?.find((p) => (p.size === values.size || p.ratio === values.size) && (!requestedTier || p.tier === requestedTier));
+        if (preset) {
+            if (imageParameterAccepts(size, preset.size)) values.size = preset.size;
+            else if (imageParameterAccepts(size, preset.ratio)) values.size = preset.ratio;
         }
     }
     if (strict) {
@@ -155,7 +131,6 @@ export function projectImageParameters(profile: ImageCapabilityConfig, parameter
         return { supported: Boolean(p), values: (p?.values || []).map(String), default: String(p?.default ?? p?.values?.[0] ?? "auto") };
     };
     const size = active.get("size");
-    const sharedRatio = isSharedImageRatio(size);
     return {
         ...profile,
         parameters,
@@ -167,26 +142,21 @@ export function projectImageParameters(profile: ImageCapabilityConfig, parameter
         size: size
             ? {
                   ...profile.size,
-                  parameter: sharedRatio
-                      ? "aspect_ratio"
-                      : size.encoding
-                        ? (size.encoding === "pixels" || size.values?.some((v) => String(v).includes("x"))) && !size.values?.some((v) => String(v).includes(":"))
-                            ? "size"
-                            : "aspect_ratio"
-                        : profile.size.parameter === "none"
-                          ? "aspect_ratio"
-                          : profile.size.parameter,
+                  parameter: size.encoding
+                      ? (size.encoding === "pixels" || size.values?.some((v) => String(v).includes("x"))) && !size.values?.some((v) => String(v).includes(":"))
+                          ? "size"
+                          : "aspect_ratio"
+                      : profile.size.parameter === "none"
+                        ? "aspect_ratio"
+                        : profile.size.parameter,
                   values: (size.values || []).map(String),
                   default: String(size.default ?? size.values?.[0] ?? "auto"),
-                  allowCustom: !sharedRatio && !size.values?.length,
-                  defaultTier: sharedRatio ? undefined : profile.size.defaultTier,
-                  presets: sharedRatio
-                      ? []
-                      : profile.size.presets?.filter(
-                            (p) =>
-                                (!size.values?.length || size.values.includes(p.ratio) || size.values.includes(p.size)) &&
-                                (!active.has("imageResolution") || !active.get("imageResolution")?.values?.length || active.get("imageResolution")!.values!.includes(p.tier)),
-                        ),
+                  allowCustom: !size.values?.length,
+                  presets: profile.size.presets?.filter(
+                      (p) =>
+                          (!size.values?.length || size.values.includes(p.ratio) || size.values.includes(p.size)) &&
+                          (!active.has("imageResolution") || !active.get("imageResolution")?.values?.length || active.get("imageResolution")!.values!.includes(p.tier)),
+                  ),
               }
             : { ...profile.size, parameter: "none", values: [], default: "auto", allowCustom: false },
     };
@@ -202,16 +172,9 @@ export function updateImageParameterSize(profile: ImageCapabilityConfig, size: I
 
 export function updateImageParameterSchema(profile: ImageCapabilityConfig, parameters: ImageParameter[], definitions: ImageParameter[] = parameters, protocol?: string): ImageCapabilityConfig {
     const resolution = parameters.find((field) => field.name === "imageResolution");
-    const sizeField = parameters.find((field) => field.name === "size");
-    const sharedRatio = isSharedImageRatio(sizeField);
-    const size = sharedRatio
-        ? { ...profile.size, defaultTier: undefined, presets: [] }
-        : profile.resolution.supported && resolution?.enabled === false
-          ? { ...profile.size, defaultTier: profile.resolution.default === "auto" ? profile.size.defaultTier : profile.resolution.default }
-          : profile.size;
+    const size = profile.resolution.supported && resolution?.enabled === false ? { ...profile.size, defaultTier: profile.resolution.default === "auto" ? profile.size.defaultTier : profile.resolution.default } : profile.size;
     const next = projectImageParameters({ ...profile, size }, parameters);
-    // 共享比例与分辨率档位解耦：增删档位不再复制、补齐或裁剪比例列表。
-    if (sharedRatio) return next;
+    const sizeField = parameters.find((field) => field.name === "size");
     const wasSizeEnabled = profile.parameters?.some((field) => field.name === "size" && field.enabled !== false);
     const added = next.resolution.supported ? next.resolution.values.filter((tier) => !wasSizeEnabled || !profile.resolution.supported || !profile.resolution.values.includes(tier)) : [];
     // 在投影裁剪旧档位前提取已选比例；像素支持值通过已有精确预设还原比例。
@@ -233,16 +196,6 @@ export function initializeImageRatioDefaults(profile: ImageCapabilityConfig, def
     const field = profile.parameters?.find((p) => p.name === "size");
     const definition = definitions.find((p) => p.name === "size");
     if (!field || field.enabled === false || !definition) return profile;
-    if (isSharedImageRatio(definition) || isSharedImageRatio(field)) {
-        // 共享比例只维护一份列表：已保存的选择优先，新建模型使用插件建议项。
-        const suggested = (definition.suggestedValues?.length ? definition.suggestedValues : definition.values) || [];
-        const ratios = [...new Set((field.values?.length ? field.values : suggested).filter((ratio): ratio is string => typeof ratio === "string" && isImageRatioToken(ratio)))];
-        if (!ratios.length) return profile;
-        return projectImageParameters(
-            { ...profile, size: { ...profile.size, defaultTier: undefined, presets: [] } },
-            profile.parameters!.map((p) => (p.name === "size" ? { ...p, enabled: true, values: ratios, default: ratios.includes(String(p.default)) ? p.default : ratios[0] } : p)),
-        );
-    }
     const declaredPresets = protocolImageSizePresets(protocol);
     const ratios = preferredRatios.filter((ratio) => imageParameterAccepts(definition, ratio) || declaredPresets.some((p) => p.ratio === ratio && imageParameterAccepts(definition, p.size)));
     if (!ratios.length) return profile;
@@ -424,11 +377,10 @@ export function imageParameterConstraints(parameters: ImageParameter[]) {
     return Object.fromEntries(
         parameters
             .filter((p) => p.enabled !== false)
-            .map((p): [string, OptionConstraint] => {
-                // 共享比例只能选择管理员配置的项，空列表不能退化成任意值。
-                if (isSharedImageRatio(p)) return [p.name, { values: p.values || [] }];
-                return [p.name, p.values?.length ? { values: p.values } : p.type === "boolean" ? { values: [false, true] } : p.type === "string" || p.min === undefined || p.max === undefined ? { values: ["*"] } : { min: p.min, max: p.max, step: p.step }];
-            }),
+            .map((p): [string, OptionConstraint] => [
+                p.name,
+                p.values?.length ? { values: p.values } : p.type === "boolean" ? { values: [false, true] } : p.type === "string" || p.min === undefined || p.max === undefined ? { values: ["*"] } : { min: p.min, max: p.max, step: p.step },
+            ]),
     );
 }
 

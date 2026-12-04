@@ -57,7 +57,19 @@ func withTextResponseValidation(ctx context.Context, wire string, parser *stream
 		} else {
 			var payload map[string]interface{}
 			if err = json.Unmarshal(data, &payload); err == nil {
-				result, err = parseAgentToolPayload(payload, wire)
+				if wire == thinkingWireGemini {
+					// A JSON response is complete without an SSE terminal frame;
+					// validate it without emitting a second copy of its text.
+					complete := newStreamingAgentParser(wire, nil)
+					complete.terminal = true
+					complete.err = validateTextPayload(payload)
+					if complete.err == nil {
+						complete.consumeGeminiTextEvent(payload)
+					}
+					result, err = complete.result()
+				} else {
+					result, err = parseAgentToolPayload(payload, wire)
+				}
 			}
 		}
 		if err == nil && requireText && strings.TrimSpace(stringField(result, "text")) == "" {
@@ -162,7 +174,9 @@ func (p *streamingAgentParser) consumeEvent(eventName, data string) {
 		return
 	}
 	if raw == "[DONE]" {
-		p.terminal = true
+		if p.protocol != thinkingWireGemini {
+			p.terminal = true
+		}
 		return
 	}
 	var payload map[string]interface{}
@@ -179,8 +193,46 @@ func (p *streamingAgentParser) consumeEvent(eventName, data string) {
 		p.consumeResponsesEvent(eventName, payload)
 	case "claude-api":
 		p.consumeClaudeEvent(payload)
+	case thinkingWireGemini:
+		p.consumeGeminiTextEvent(payload)
 	default:
 		p.consumeChatCompletionEvent(payload)
+	}
+}
+
+// Gemini uses candidate finishReason rather than an OpenAI [DONE] marker.
+// Usage-only frames may follow the terminal candidate and must keep flowing.
+func (p *streamingAgentParser) consumeGeminiTextEvent(payload map[string]interface{}) {
+	if feedback, ok := payload["promptFeedback"].(map[string]interface{}); ok {
+		if reason := stringField(feedback, "blockReason"); reason != "" && reason != "BLOCK_REASON_UNSPECIFIED" {
+			p.err = fmt.Errorf("Gemini 请求被拦截：%s", reason)
+			return
+		}
+	}
+	for index, value := range interfaceSlice(payload["candidates"]) {
+		candidate, _ := value.(map[string]interface{})
+		if intField(candidate, "index", index) != 0 {
+			continue
+		}
+		content, _ := candidate["content"].(map[string]interface{})
+		for _, value := range interfaceSlice(content["parts"]) {
+			part, _ := value.(map[string]interface{})
+			text := stringField(part, "text")
+			if thought, _ := part["thought"].(bool); thought {
+				p.appendReasoning(text)
+			} else {
+				p.appendText(text)
+			}
+		}
+		reason := strings.ToLower(stringField(candidate, "finishReason"))
+		switch reason {
+		case "", "finish_reason_unspecified":
+		case "stop", "max_tokens":
+			p.terminal, p.finishReason = true, reason
+		default:
+			p.err = fmt.Errorf("Gemini 文本生成未正常完成：%s", stringField(candidate, "finishReason"))
+		}
+		break
 	}
 }
 

@@ -7,10 +7,16 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"yingce/backend/internal/model"
+	"yingce/backend/internal/protocol"
 )
 
 func TestDeclarativeTextStreaming(t *testing.T) {
@@ -192,5 +198,263 @@ func TestDeclarativeGeminiTextOutputLimit(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func declarativeGeminiTextRegistry(t *testing.T) *protocol.Registry {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "plugin-packages", "google-gemini-generate-content.yingce-plugin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := protocol.ParsePluginPackage(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var adapters []protocol.Adapter
+	for _, raw := range [][]byte{pkg.ManifestRaw, []byte(strings.ReplaceAll(string(pkg.ManifestRaw), "gemini-generate-content", "cangyuan-gemini-native"))} {
+		loaded, err := protocol.LoadInstalledProviders(raw, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		adapters = append(adapters, loaded...)
+	}
+	registry, err := protocol.NewRegistry(adapters...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return registry
+}
+
+func TestDeclarativeGeminiTextStreaming(t *testing.T) {
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
+	registry := declarativeGeminiTextRegistry(t)
+	for _, providerID := range []string{"gemini-generate-content", "cangyuan-gemini-native"} {
+		for _, scenario := range []string{"stream", "stream_disabled", "json_fallback"} {
+			t.Run(providerID+"/"+scenario, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				var calls atomic.Int32
+				firstDelta := make(chan struct{}, 1)
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					wantPath := "/v1beta/models/test-model:streamGenerateContent"
+					if scenario == "stream_disabled" {
+						wantPath = "/v1beta/models/test-model:generateContent"
+					}
+					if r.Method != http.MethodPost || r.URL.Path != wantPath {
+						t.Errorf("request = %s %s, want POST %s", r.Method, r.URL.Path, wantPath)
+					}
+					if scenario == "stream_disabled" {
+						if r.URL.Query().Has("alt") {
+							t.Errorf("non-stream request acquired alt: %s", r.URL.RawQuery)
+						}
+					} else if !reflect.DeepEqual(r.URL.Query()["alt"], []string{"sse"}) || r.Header.Get("Accept") != "text/event-stream" {
+						t.Errorf("stream negotiation = %s, Accept %q", r.URL.RawQuery, r.Header.Get("Accept"))
+					}
+					if r.Header.Get("x-goog-api-key") != "test-key" || r.Header.Get("Authorization") != "" {
+						t.Error("native Gemini authentication changed")
+					}
+					var body map[string]any
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+						t.Error(err)
+						return
+					}
+					for _, field := range []string{"stream", "stream_options", "messages", "max_tokens"} {
+						if _, exists := body[field]; exists {
+							t.Errorf("unexpected native request field %q", field)
+						}
+					}
+					config, _ := body["generationConfig"].(map[string]any)
+					if body["contents"] == nil || config["temperature"] != 0.25 || intFromAny(config["maxOutputTokens"]) != 512 {
+						t.Errorf("native request mapping lost: %#v", body)
+					}
+					if scenario != "stream" {
+						w.Header().Set("Content-Type", "application/json")
+						fmt.Fprint(w, `{"candidates":[{"content":{"parts":[{"thought":true,"text":"plan"},{"text":"hello"}]},"finishReason":"STOP"}]}`)
+						return
+					}
+					w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+					fmt.Fprint(w, "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\" Hello \"},{\"thought\":true,\"text\":\" plan \"}]}}]}\n\n")
+					w.(http.Flusher).Flush()
+					select {
+					case <-firstDelta:
+					case <-time.After(3 * time.Second):
+						t.Error("Gemini text was buffered until the response ended")
+					}
+					fmt.Fprint(w, "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"world\"},{\"text\":\"\\n\"}]},\"finishReason\":\"STOP\"}]}\n\n")
+					fmt.Fprint(w, "data: {\"usageMetadata\":{\"promptTokenCount\":200,\"candidatesTokenCount\":77}}\n\n")
+				}))
+				defer server.Close()
+				var text, reasoning strings.Builder
+				input := canvasGenerationInput{
+					Mode: "text", Prompt: "hello", StreamText: scenario != "stream_disabled", MaxOutputTokens: 512,
+					Config: providerConfig{BaseURL: server.URL, APIKey: "test-key", Model: "test-model", InterfaceType: providerID},
+					Metadata: map[string]any{"providerOptions": map[string]any{providerID: map[string]any{
+						"generationConfig": map[string]any{"temperature": 0.25},
+					}}},
+					OnTextDelta: func(delta string) {
+						text.WriteString(delta)
+						select {
+						case firstDelta <- struct{}{}:
+						default:
+						}
+					},
+					OnReasoningDelta: func(delta string) { reasoning.WriteString(delta) },
+				}
+				result, err := runTextTask(withProtocolRegistry(ctx, registry), input)
+				if err != nil {
+					t.Fatalf("runTextTask: %v", err)
+				}
+				if calls.Load() != 1 {
+					t.Fatalf("upstream calls = %d, want one", calls.Load())
+				}
+				if scenario == "stream" {
+					if result["text"] != " Hello world\n" || text.String() != " Hello world\n" || result["reasoning"] != " plan " || reasoning.String() != " plan " {
+						t.Fatalf("result = %#v, text deltas = %q, reasoning deltas = %q", result, text.String(), reasoning.String())
+					}
+				} else if result["text"] != "hello" || result["reasoning"] != "plan" || text.Len() != 0 || reasoning.Len() != 0 {
+					t.Fatalf("JSON response = %#v, deltas = %q / %q", result, text.String(), reasoning.String())
+				}
+			})
+		}
+	}
+}
+
+func TestDeclarativeGeminiTextStreamErrors(t *testing.T) {
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
+	registry := declarativeGeminiTextRegistry(t)
+	const partial = "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"partial\"}]}}]}\n\n"
+	for _, scenario := range []struct {
+		name, response, message, code, rawError string
+	}{
+		{name: "missing_terminal", response: partial, message: "结束标记"},
+		{name: "done_without_finish_reason", response: partial + "data: [DONE]\n\n", message: "结束标记"},
+		{name: "output_limit", response: partial + "data: {\"candidates\":[{\"finishReason\":\"MAX_TOKENS\"}]}\n\n", code: "text_output_limit"},
+		{name: "prompt_blocked", response: "data: {\"promptFeedback\":{\"blockReason\":\"SAFETY\"}}\n\n"},
+		{name: "candidate_blocked", response: partial + "data: {\"candidates\":[{\"finishReason\":\"SAFETY\"}]}\n\n"},
+		{name: "upstream_error", response: "data: {\"error\":{\"code\":429,\"message\":\"quota rejected\"}}\n\n", message: "模型服务额度不足", rawError: "quota rejected"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, scenario.response)
+			}))
+			defer server.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, err := runTextTask(withProtocolRegistry(ctx, registry), canvasGenerationInput{
+				Mode: "text", Prompt: "hello", StreamText: true,
+				Config: providerConfig{BaseURL: server.URL, APIKey: "test-key", Model: "test-model", InterfaceType: "gemini-generate-content"},
+			})
+			if err == nil || calls.Load() != 1 {
+				t.Fatalf("invalid stream: err = %v, calls = %d", err, calls.Load())
+			}
+			if scenario.message != "" && !strings.Contains(err.Error(), scenario.message) {
+				t.Fatalf("error = %q, want %q", err, scenario.message)
+			}
+			if scenario.rawError != "" {
+				var upstream providerPayloadError
+				if !errors.As(err, &upstream) || upstream.raw != scenario.rawError {
+					t.Fatalf("error = %v, want preserved upstream error %q", err, scenario.rawError)
+				}
+			}
+			if scenario.code != "" {
+				var responseErr providerTextResponseError
+				if !errors.As(err, &responseErr) || responseErr.code != scenario.code {
+					t.Fatalf("error = %v, want response code %q", err, scenario.code)
+				}
+			}
+		})
+	}
+}
+
+func TestDeclarativeGeminiTextStreamRequest(t *testing.T) {
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
+	registry := declarativeGeminiTextRegistry(t)
+	for _, scenario := range []struct {
+		name, path, mode   string
+		stream, wantStream bool
+	}{
+		{name: "v1beta", path: "/v1beta/models/test-model:generateContent", mode: "text", stream: true, wantStream: true},
+		{name: "v1", path: "/v1/models/test-model:generateContent", mode: "text", stream: true, wantStream: true},
+		{name: "disabled", path: "/v1beta/models/test-model:generateContent", mode: "text"},
+		{name: "vertex_unchanged", path: "/v1/projects/project/locations/region/publishers/google/models/test-model:generateContent", mode: "text", stream: true},
+		{name: "non_text_unchanged", path: "/v1beta/models/test-model:generateContent", mode: "image", stream: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			body := map[string]any{
+				"contents": []any{map[string]any{"role": "user", "parts": []any{
+					map[string]any{"text": "inspect"},
+					map[string]any{"inlineData": map[string]any{"mimeType": "image/png", "data": "QUJD"}},
+					map[string]any{"fileData": map[string]any{"mimeType": "video/mp4", "fileUri": "https://example.test/video.mp4"}},
+				}}},
+				"generationConfig": map[string]any{"temperature": 0.25, "maxOutputTokens": float64(128)},
+			}
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				wantPath := scenario.path
+				wantAlt := []string{"json", "json", "media"}
+				if scenario.wantStream {
+					wantPath = strings.TrimSuffix(wantPath, ":generateContent") + ":streamGenerateContent"
+					wantAlt = []string{"sse"}
+				}
+				query := r.URL.Query()
+				if r.URL.Path != wantPath || !reflect.DeepEqual(query["alt"], wantAlt) || !reflect.DeepEqual(query["trace"], []string{"path", "query"}) || query.Get("extra") != "kept" {
+					t.Errorf("request URL = %s, want path %s with alt %v and original query", r.URL.String(), wantPath, wantAlt)
+				}
+				if r.Header.Get("x-goog-api-key") != "test-key" || r.Header.Get("X-Extra") != "kept" || r.Header.Get("Authorization") != "" {
+					t.Error("request headers or authentication changed")
+				}
+				var gotBody map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil || !reflect.DeepEqual(gotBody, body) {
+					t.Errorf("request body = %#v, err = %v", gotBody, err)
+				}
+				if scenario.wantStream {
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprint(w, "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hello\"}]},\"finishReason\":\"STOP\"}]}\n\n")
+					fmt.Fprint(w, "data: {\"usageMetadata\":{\"promptTokenCount\":200,\"candidatesTokenCount\":77,\"cachedContentTokenCount\":3}}\n\n")
+				} else {
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprint(w, `{"candidates":[{"content":{"parts":[{"text":"hello"}]},"finishReason":"STOP"}]}`)
+				}
+			}))
+			defer server.Close()
+			query := map[string][]string{"alt": {"json", "media"}, "trace": {"query"}, "extra": {"kept"}}
+			spec := protocol.RequestSpec{
+				Method: http.MethodPost, Path: scenario.path + "?alt=json&trace=path", ContentType: "application/json",
+				Headers: map[string]string{"X-Extra": "kept"}, Query: query, Body: body,
+				Auth: protocol.ManifestAuth{Type: "google-api-key", Field: "apiKey"},
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			data, result, err := executeProtocolCreateRequest(withProtocolRegistry(ctx, registry), canvasGenerationInput{
+				Mode: scenario.mode, StreamText: scenario.stream, MaxOutputTokens: 512,
+				Config: providerConfig{BaseURL: server.URL, APIKey: "test-key", Model: "test-model", InterfaceType: "cangyuan-gemini-native"},
+			}, spec)
+			if err != nil || calls.Load() != 1 {
+				t.Fatalf("execute request: err = %v, calls = %d", err, calls.Load())
+			}
+			if !reflect.DeepEqual(query["alt"], []string{"json", "media"}) {
+				t.Fatalf("stream request mutated the reusable query map: %#v", query)
+			}
+			if !scenario.wantStream {
+				if result != nil {
+					t.Fatalf("non-stream request returned a stream result: %#v", result)
+				}
+				return
+			}
+			if result == nil || result.Text != "hello" {
+				t.Fatalf("stream result = %#v", result)
+			}
+			call := &model.ApiCallLog{Capability: "text"}
+			(&Service{}).EnrichAPICallLog(call, data)
+			if !call.UsageAvailable || call.InputTokens != 200 || call.OutputTokens != 77 || call.CachedTokens != 3 {
+				t.Fatalf("usage-only tail was not preserved: %#v", call)
+			}
+		})
 	}
 }

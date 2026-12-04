@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"yingce/backend/internal/model"
@@ -61,20 +63,31 @@ func executeProtocolCreateRequest(ctx context.Context, input canvasGenerationInp
 				spec.Body = body
 			}
 		}
-		data, err := executeProtocolRequest(ctx, input.Config, spec)
-		return data, nil, err
+		if input.Mode == "text" && input.AgentRequests == nil && input.StreamText && thinkingWire == thinkingWireGemini {
+			if streamSpec, ok := geminiTextStreamSpec(spec); ok {
+				spec, wire = streamSpec, thinkingWireGemini
+			}
+		}
+		if wire == "" {
+			data, err := executeProtocolRequest(ctx, input.Config, spec)
+			return data, nil, err
+		}
 	}
 	body := protocolBodyObject(spec.Body)
 	if body == nil {
 		return nil, nil, errors.New("声明式文本请求体必须是 JSON 对象")
 	}
-	applyTextThinking(body, input, wire)
+	if wire != thinkingWireGemini {
+		applyTextThinking(body, input, wire)
+	}
 	spec.Body = body
 	if !input.StreamText {
 		data, err := executeProtocolRequest(withTextResponseValidation(ctx, wire, nil, true), input.Config, spec)
 		return data, nil, err
 	}
-	body["stream"] = true
+	if wire != thinkingWireGemini {
+		body["stream"] = true
+	}
 	if wire == protocol.TextWireChatCompletion {
 		if err := ensureChatCompletionStreamUsage(body); err != nil {
 			return nil, nil, err
@@ -98,6 +111,44 @@ func executeProtocolCreateRequest(ctx context.Context, input canvasGenerationInp
 		return nil, nil, errors.New("流式文本接口没有返回内容")
 	}
 	return data, &protocol.Result{Text: text, Reasoning: stringField(parsed, "reasoning")}, nil
+}
+
+// Only the Developer API text endpoint opts into this local stream path;
+// plugin IDs, public wire metadata, Vertex and Agent routing stay independent.
+func geminiTextStreamSpec(spec protocol.RequestSpec) (protocol.RequestSpec, bool) {
+	if !strings.EqualFold(spec.Method, http.MethodPost) || !strings.EqualFold(strings.TrimSpace(strings.Split(spec.ContentType, ";")[0]), "application/json") {
+		return spec, false
+	}
+	path, err := url.Parse(spec.Path)
+	if err != nil || path.IsAbs() || path.Host != "" {
+		return spec, false
+	}
+	modelPath := ""
+	for _, prefix := range []string{"/v1beta/models/", "/v1/models/"} {
+		if strings.HasPrefix(path.Path, prefix) {
+			modelPath = strings.TrimPrefix(path.Path, prefix)
+			break
+		}
+	}
+	modelName, ok := strings.CutSuffix(modelPath, ":generateContent")
+	if !ok || modelName == "" || strings.ContainsAny(modelName, "/:") {
+		return spec, false
+	}
+	query, err := url.ParseQuery(path.RawQuery)
+	if err != nil {
+		return spec, false
+	}
+	path.Path = strings.TrimSuffix(path.Path, ":generateContent") + ":streamGenerateContent"
+	path.RawPath = ""
+	query.Del("alt")
+	path.RawQuery = query.Encode()
+	spec.Path = path.String()
+	spec.Query = maps.Clone(spec.Query)
+	if spec.Query == nil {
+		spec.Query = make(map[string][]string)
+	}
+	spec.Query["alt"] = []string{"sse"}
+	return spec, true
 }
 
 func runLegacyTextTask(ctx context.Context, input canvasGenerationInput) (map[string]interface{}, error) {

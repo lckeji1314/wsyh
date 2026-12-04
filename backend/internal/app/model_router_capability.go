@@ -270,13 +270,6 @@ func NormalizeCapabilitySpec(spec CapabilitySpec) (CapabilitySpec, error) {
 		}
 		hasValues := len(constraint.Values) > 0
 		hasRange := constraint.Min != nil || constraint.Max != nil || constraint.Step != nil
-		if spec.Capability == "image" && name == "size" && !hasValues && !hasRange {
-			for _, p := range spec.ImageParameters {
-				if p.Name == "size" && p.RatioScope == "shared" {
-					return spec, BadAuthRequest("画幅比例至少保留一个选项；清空后请先补充选项再保存")
-				}
-			}
-		}
 		if !hasValues && !hasRange {
 			return spec, BadAuthRequest("能力参数必须声明 values 或数值范围")
 		}

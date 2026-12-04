@@ -59,10 +59,9 @@
 | 模型名称 | 选择器、后台排序、任务和短剧使用渠道标签/真实模型名，避免仅展示分类 | `web/src/stores/config-model-options.ts`、`web/src/lib/drama/model-choice.ts`、`backend/internal/app/channel_order.go`、`model_catalog.go`、`drama_models.go` |
 | 按次分时计价 | 按北京时间、星期和时段选择售价，首条命中，任务创建锁价；模板、报价、展示和结算保持一致 | `backend/internal/model/token_price_rules.go`、`backend/internal/app/channel_model_pricing.go`、`channel_models_pricing.go`、`finance.go`、`logical_model_quote.go`、`web/src/lib/model-pricing.ts`、后台价格表单 |
 | 视频提示词优化与费用 | 能力、默认值、报价、任务/账单快照、审批和各生成入口传递优化开关；基础费用之外按次收取优化费；批量改基础价不清零优化费 | `backend/internal/app/model_capability*.go`、`cloud_agent_media*.go`、`finance.go`、`provider_protocol_request.go`、`backend/internal/model/models_finance.go`、`web/src/lib/model-capabilities.ts`、`model-pricing.ts`、`web/src/components/video-settings-panel.tsx`、`web/src/stores/use-config-store.ts` |
-| 图片共享画幅 | `ratioScope=shared` 跨分辨率共用管理员选项，公开能力和约束保持一致；不重新引入已替代的像素尺寸限制 | `backend/internal/protocol/image_parameters.go`、`types.go`、`backend/internal/app/image_parameters.go`、`model_capability*.go`、`web/src/lib/image-parameters.ts`、`web/src/components/image-parameter-fields.tsx` |
 | 管理员补录 Token 用量 | 校验真实输入/输出/缓存用量，按订单快照结算，并在服务端检查权限 | `backend/internal/app/finance.go`、`backend/internal/repository/finance_billing.go`、`web/src/pages/admin/` 账单组件、`web/src/services/api/wallet.ts` |
 | 待核对账单手动重试 | 事务锁定任务与账单；依据当前账单及最近提交证据决定是否能退款重试；证据不足或读取失败仍拒绝 | `backend/internal/app/task_lifecycle.go`、`task_billing.go`、`backend/internal/repository/finance.go`、`finance_billing.go` |
-| 文本响应及错误日志 | 空正文、仅思考、输出达到上限、响应不完整/非法明确失败；保留上游状态和用量；可能计费的响应校验失败进入核对；Gemini 输出上限传递 | `backend/internal/app/provider_text.go`、`provider_text_agent_stream.go`、`provider_text_stream.go`、`text_wire.go`、`provider_http_client.go`、`agent_model_failure.go`、`analytics_enrich.go`、`task_billing.go` |
+| 文本响应及错误日志 | 空正文、仅思考、输出达到上限、响应不完整/非法明确失败；保留上游状态和用量；可能计费的响应校验失败进入核对；Gemini 输出上限传递，普通文本按既有开关选择 Developer API 原生 SSE，关闭时保持非流式 | `backend/internal/app/provider_text.go`、`provider_text_agent_stream.go`、`provider_text_stream.go`、`text_wire.go`、`provider_http_client.go`、`agent_model_failure.go`、`analytics_enrich.go`、`task_billing.go` |
 
 直连任务首次领取及用户授权重试在数据库事务内写入 `not_sent` 尝试记录，崩溃接管和新一轮重试使用明确证据。旧无记录任务仍受 `Attempts > 1 && ProviderRequestID == ""` 保护，`submission_unknown` 或已接受却无恢复 ID 的请求继续阻断；不能仅凭 RouteRun 数字、清空 Attempts 或删除历史记录判定安全。主要入口为 `backend/internal/repository/repository_tasks.go`、`logical_models.go`、`finance.go` 和 `backend/internal/app/model_router_attempts.go`、`provider_submission.go`、`task_worker.go`。
 
@@ -70,7 +69,7 @@
 
 | 内容 | 保留的行为 | 主要代码入口 |
 | --- | --- | --- |
-| 本地插件 | 保留 `baicheng-seedance`、`bby-h3`、`cangyuan-midjourney-direct`、`cangyuan-seedream-layers`、`openai-images-ratio`、`video-reference-urls`；保留 MiniMax Hailuo V2 的优化参数映射 | `plugin-packages/` 相应源码和发行包；`baicheng-seedance`、`cangyuan-midjourney-direct`、`video-reference-urls` 当前只有发行包 |
+| 本地插件 | 保留 `baicheng-seedance`、`bby-h3`、`cangyuan-midjourney-direct`、`cangyuan-seedream-layers`、`video-reference-urls`；保留 MiniMax Hailuo V2 的优化参数映射 | `plugin-packages/` 相应源码和发行包；`baicheng-seedance`、`cangyuan-midjourney-direct`、`video-reference-urls` 当前只有发行包 |
 | CDN 与地址缓存 | `cdnIncludeBucket`；按资源用途分发；配置变更触发当前页、跨标签及持久缓存失效；媒体刷新授权地址，按账号隔离 | `backend/internal/storage/delivery.go`、`objects.go`、`backend/internal/app/resource_access.go`、`web/src/services/api/resources.ts`、`web/src/hooks/use-resource-access-revision.ts` 及媒体调用方 |
 | 公开外观资源缓存 | 公开助手动画及 `assets/logo`、`assets/logo-dark` 在后端已有缓存头时不追加默认重新验证策略。Logo 使用最长边512px、保留透明度的展示副本，优先采用更小的WebP，否则使用缩小PNG；旧图自动派生、原件和引用保留。仅实际内容版本匹配时长期缓存，旧版本跳转禁止缓存，未版本化入口重新验证；外观读取并行准备两图并限制等待预算，其余路径及缺少后端缓存头的响应继续使用原有规则 | `nginx.conf`、`backend/internal/app/appearance_logo.go`、`backend/internal/handler/appearance.go` |
 | 用户 IP 来源 | 登录与访问日志、兑换核销、按 IP 限流和 Turnstile 只读取 `X-Visitor-IP`，缺失保持空值，不回退其他标头或连接地址；入口提供可信标头，应用 Nginx 仅透传并用于访问日志 | `backend/internal/handler/`、`backend/internal/logging/http.go`、`nginx.conf` |
@@ -85,6 +84,7 @@
 
 ## 已退场或已采用官方实现
 
+- 图片共享比例定制已撤回，比例配置、能力投影、路由校验及旧尺寸处理恢复官方 `a2ecc6a083431886a9b78b5d78dce047fd7c6cc2` 的对应实现。自建插件使用 `encoding: "ratio"` 和 `values/default` 预置比例，可按分辨率配置相同或不同的选项；不再保留 `ratioScope`、`suggestedValues` 或共享列表兼容分支。预置 `openai-images-ratio` 的源码和发行包随后按确认清单移除，改由管理员在后台新建独立 ID 的协议；升级后旧内置插件自动撤下，历史归档保留用于已受理任务回查。原模型不会自动改绑，需选择新协议并检查各档位选项。
 - 会员套餐整套功能已按用户要求移除：购买页、我的会员、后台配置、徽章入口、专用积分与会员配额全部退场；定制133清理会员表、商品及专用字段，130–132只保留历史迁移身份校验。原充值、三类积分池、团队成员及钱包、用户组和独立存储购买继续保留，不根据下面的历史记录恢复会员入口或兼容实现。
 - 短剧技能原文导入改用官方 `SkillLibraryColumn`、`useSkillMethodFile` 与版本化方法读取链路，支持全库检索、长文件处理及按模型窗口选读；旧 `SkillSourcePicker` 和专用 API 包装按本轮确认清单退场，不保留两套选读入口。
 - 灵感静态目录、缩略图和旧 revision 常量改用官方离线内容包及独立更新/回退；本地自建灵感审核、快照与展示布局继续保留。旧首页灵感隧道按官方删除。
@@ -650,3 +650,23 @@
 - 真实Chrome复现预演点击误判：角色弹窗的页签已进入DOM，冷渲染时祖先仍透明且处于入场状态；切换道具后首批同步WebGL缩略图又会阻塞点击采样。测试先独立等待弹窗可见且入场完成、当前道具卡图片解码完成，添加后等弹窗及遮罩退场，再执行原8秒点击与hover稳定检查。没有禁用动画、合成按钮点击或跳过添加/撤销/关闭断言，也未修改产品组件。
 - 点击失败保留最后阻塞原因、坐标、祖先动画、命中元素和采样耗时，便于区分真实遮挡与环境延迟。测试进程只使用临时浏览器配置，结束清理自身进程与临时文件；未增加测试文件或修改CI门禁。版本发布仍须完整Quality checks通过后才构建和公开Release。
 - Linux下6项外观专项通过；诊断版及入场等待版完整Chrome E2E各75条通过，额外单核压力运行复现先后不同的首次渲染/关闭时序失败，未记为通过。最终等待版本在双核真实Chrome中复验添加、撤销和关闭19条全部通过；全场景和其余质量检查继续由正式发布工作流验证。
+
+### 2026-12-04：Gemini 普通文本原生流式
+
+- 普通文本生成复用后台模型 streaming 与本次请求 stream 的既有判定，对 Developer API 的 generateContent 请求在启用时切换 streamGenerateContent 并设置唯一 alt=sse；保留渠道、鉴权、请求体和其他查询参数，按路径识别以支持自定义插件身份。
+- 复用现有 SSE 解码及任务增量推送，分离正文和思考摘要，按 Gemini finishReason 判定终态并保留后续 usage 帧；完整 JSON 回退复用同次响应，不重新生成。原生错误与不完整流沿用已有文本响应校验。
+- 范围仅包含普通文本任务；非流式、Agent、Vertex、浏览器直接代理、媒体传递与计费归一规则保持。插件配置仅在聊天中提供，不新增或改写发行包；验证扩充既有专项文件。
+
+### 2026-12-04：图片比例配置恢复官方实现
+
+- 按确认范围撤回共享比例定制，七个前后端生产文件中的相关逻辑恢复官方 1.9.0 提交 `a2ecc6a083431886a9b78b5d78dce047fd7c6cc2`；三份现有测试恢复对应官方用例。混合文件保留视频提示词优化，Gemini 普通文本流式及其他未提交改动保持。
+- 比例插件改用官方 `values/default` 预置十三项比例，保留 `encoding: "ratio"`、异步轮询、URL 字符串参考图、输出格式和型号规则；版本提升到 1.1.5，同步源码文档、内嵌文档及发行包，避免改写同版包身份。
+- 不新增数据库兼容层，不操作真实模型配置或历史任务；启用多个分辨率的旧共享模型应检查并保存各档位的比例设置。没有删除文件、提交、推送或部署。
+- 验证：八个完整恢复文件与官方内容哈希一致，两个混合文件仅保留视频提示词优化差异；前端72项／539断言、完整构建、协议及不依赖SQLite的应用图片参数专项通过，插件包三个成员与源码一致。首次后端运行中的旧渠道计费与Gemini超宽比例两组数据库专项因本机CGO关闭无法启动SQLite，未记为通过；未做真实浏览器的明暗主题、响应式、键盘焦点、对比度、reduced-motion或真实供应商请求验收。
+
+### 2026-12-04：预置比例图片插件退场
+
+- 按用户确认删除 `openai-images-ratio` 的发行包、manifest、README 和接口文档四个专用文件，移除依赖该包的专用测试块，保留其他图片协议及测试。替代协议 JSON 在聊天提供，使用独立 ID `custom-images-ratio`，不再新增本地插件源码或发行包。
+- 沿用现有镜像复制和启动对账：发行目录缺失的内置请求插件自动标记撤下，不再出现在插件列表或可选协议中；历史摘要包仍供已受理任务回查，不能创建新的上游任务。后台自建协议为上传来源，不随内置包退场删除；没有新增专用清理分支、数据库迁移或模型自动改绑。
+- 扩充原有退场测试，覆盖真实包升级、删除和重启，以及两版归档保留、不可新选、原摘要解析和自建协议保留。没有运行实际部署、修改业务数据库或清理线上历史归档。
+- 验证：内置退场回归与官方协议包目录专项通过，打包目录扫描不再包含旧比例插件，格式和差异检查通过。替代JSON已核对独立ID、命名空间、比例枚举、JSON参考图、固定异步及轮询字段；未进行供应商请求或容器构建，升级行为由隔离临时目录的真实运行时测试验证。

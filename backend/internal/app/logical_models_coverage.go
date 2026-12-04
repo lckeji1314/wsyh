@@ -14,11 +14,6 @@ func validateProductSpecWithinRoutes(product CapabilitySpec, routeSpecs []Capabi
 			return BadAuthRequest("供应线路能力类型与前台模型不一致")
 		}
 	}
-	if normalizeCapability(product.Capability) == "image" {
-		if err := validateSharedImageRatioScope(routeSpecs); err != nil {
-			return err
-		}
-	}
 	if len(product.Operations) == 0 {
 		unrestricted := false
 		for _, routeSpec := range routeSpecs {
@@ -202,26 +197,4 @@ func boolValues(supportsTrue bool) OptionConstraint {
 
 func numericRange(minimum float64, maximum float64, step float64) OptionConstraint {
 	return OptionConstraint{Min: &minimum, Max: &maximum, Step: &step}
-}
-
-// 共享画幅比例与按分辨率分档的尺寸预设是两种互斥的配置模型；同一前台模型
-// 混用会让结果取决于路由顺序，保存时直接拒绝。
-func validateSharedImageRatioScope(routes []CapabilitySpec) error {
-	shared, tiered := false, false
-	for _, route := range routes {
-		for _, p := range route.ImageParameters {
-			if p.Name != "size" || !p.IsEnabled() {
-				continue
-			}
-			if p.RatioScope == "shared" {
-				shared = true
-			} else {
-				tiered = true
-			}
-		}
-	}
-	if shared && tiered {
-		return BadAuthRequest("图片路由不能混用共享画幅比例与按分辨率配置的尺寸，请统一后再保存")
-	}
-	return nil
 }
