@@ -14,6 +14,7 @@ import { deleteDrama, listDramas, type DramaListItem, type DramaStatus } from "@
 import { formatCredits, MediaThumb, STATUS_LABEL } from "./drama-shared";
 import { dramaSummaryQuery } from "@/lib/drama/drama-summary-query";
 import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
+import { MagnetDotField } from "@/components/ui/product/magnet-dot-field";
 import { RelativeTime } from "@/components/ui/product/relative-time";
 import "./drama.css";
 
@@ -118,7 +119,7 @@ export default function DramaListPage() {
         <WorkspacePage className="studio-collection-page drama-library">
             <div className="drama-root" {...dragProps}>
                 <div className="studio-band">
-                    <PageHeader title="短剧" description="上传一本小说，流水线自动改编、拆集、建角色、出分镜并合成成片。" meta={<span className="app-projects-header-meta">{total} 部</span>} actions={total ? actions : undefined} />
+                    <PageHeader title="短剧" meta={<span className="app-projects-header-meta">{total} 部</span>} actions={total ? actions : undefined} />
                     {total ? (
                         <CollectionToolbar
                             label="短剧浏览工具"
@@ -206,8 +207,10 @@ export default function DramaListPage() {
 
 /** 还没有作品时的上传引导；有作品后整页都可拖入，不再常驻占位。 */
 function UploadHero({ onPick, onPaste }: { onPick: () => void; onPaste: () => void }) {
+    const heroRef = useRef<HTMLDivElement>(null);
     return (
-        <div className="drama-drop drama-library-hero">
+        <div ref={heroRef} className="drama-drop drama-library-hero">
+            <MagnetDotField spacing={22} fallbackColumns={44} fallbackRows={16} radius={146} maxPull={11} dotSize={3} baseOpacity={0.21} listenRef={heroRef} className="drama-drop-magnet" />
             <span className="drama-drop-icon">
                 <BookOpenText className="size-7" />
             </span>

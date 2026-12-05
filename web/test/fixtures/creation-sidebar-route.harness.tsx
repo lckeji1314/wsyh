@@ -250,7 +250,7 @@ test("置顶优先并保留当前空对话，搜索内容包含消息正文和�
     expect(load).not.toHaveBeenCalled();
     expect(history.items.map((item) => item.id)).toEqual(["text", "video", "empty-active"]);
     expect(history.items[0].searchable).toContain("夜晚的海边分镜");
-    expect(history.items[0].searchable).toContain("文本");
+    expect(history.items[0].searchable).toContain("agent");
     expect(history.items[1].searchable).toContain("视频");
     expect(history.items[0].pinnedAt).toBe(pinned.pinnedAt);
     expect(history.activeId).toBe(empty.id);

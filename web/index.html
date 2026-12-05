@@ -4,10 +4,8 @@
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <meta name="description" content="AI 影视与短剧创作工作台" />
-        <!-- 不写内置品牌资源：首屏必须品牌中性，favicon 由 use-appearance-store 解析出外观后写入。
-             空 data URL 只是为了不让浏览器去请求 /favicon.ico（那会是一条 404）。 -->
         <link rel="icon" href="data:," />
-        <title>正在加载</title>
+        <title>创作工作台</title>
         <style>
             /* Fix layer order before production chunks can register utilities ahead of base. */
             @layer theme, base, components, utilities;
@@ -15,57 +13,89 @@
             html,
             body {
                 margin: 0;
-                background: #ffffff;
+                background: #eef1f7;
             }
-            /* 与 globals.css 的 .dark --background 一致；暗色主题下切页或首屏不透出白底。 */
             html.dark,
             html.dark body {
-                background: #0f0f11;
+                background: #08090e;
             }
             #boot-recovery {
                 position: fixed;
-                inset-inline: 24px;
-                top: calc(50% + 32px);
+                inset: 0;
+                z-index: 90;
+                display: grid;
+                place-items: center;
+                padding: 24px;
+                font:
+                    14px/1.6 -apple-system,
+                    BlinkMacSystemFont,
+                    "Segoe UI",
+                    sans-serif;
+                color: #18181b;
+            }
+            #boot-recovery[hidden] {
+                display: none;
+            }
+            .boot-recovery-card {
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                gap: 14px;
+                padding: 24px 28px;
+                border: 1px solid rgba(24, 24, 27, 0.1);
+                border-radius: 14px;
+                background: #ffffff;
+                box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.12);
                 text-align: center;
-                font: 16px/1.6 sans-serif;
-                color: #171717;
+            }
+            .boot-recovery-card p {
+                margin: 0;
+                color: inherit;
+                font-weight: 500;
             }
             #boot-recovery button {
-                padding: 8px 16px;
-                border: 1px solid currentColor;
+                height: 34px;
+                padding: 0 16px;
+                border: 1px solid rgba(24, 24, 27, 0.14);
                 border-radius: 8px;
-                background: transparent;
-                color: inherit;
-                font: inherit;
+                background: #18181b;
+                color: #fafafa;
+                font: 500 13px/1 inherit;
                 cursor: pointer;
             }
             html.dark #boot-recovery {
-                color: #f5f5f5;
+                color: #f4f4f5;
+            }
+            html.dark .boot-recovery-card {
+                border-color: rgba(255, 255, 255, 0.1);
+                background: #141417;
+                box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.55);
+            }
+            html.dark #boot-recovery button {
+                border-color: rgba(255, 255, 255, 0.14);
+                background: #fafafa;
+                color: #09090b;
             }
             #root:empty {
                 min-height: 100vh;
             }
-            /* 启动信号是 FullScreenLoader 里 .loading-signal 的镜像：同尺寸、同位置、同节奏，
-               并按同一 performance.now() 时钟对齐相位（见 body 内脚本），React 接管时扫光原地继续。
-               只用中性墨色，首屏保持品牌中性；改动时与 globals.css 的 .loading-signal 一起改。 */
+            /* 首屏静默顶边流光细线：不弹全屏遮罩与提示字，与 React 加载条共享同一时钟相位。 */
             #root:empty::before {
-                --boot-signal-ink: rgba(23, 23, 23, 0.8);
+                --boot-signal-ink: rgba(24, 24, 27, 0.72);
                 content: "";
                 position: fixed;
-                left: 50%;
-                top: 50%;
-                width: 112px;
+                inset: 0 0 auto 0;
+                z-index: 95;
                 height: 2px;
-                margin: -1px 0 0 -56px;
-                border-radius: 999px;
                 background:
-                    linear-gradient(90deg, transparent, var(--boot-signal-ink) 25%, var(--boot-signal-ink) 75%, transparent) -66.667% 0 / 40% 100% no-repeat,
-                    rgba(16, 16, 20, 0.1);
-                animation: boot-signal-sweep 1500ms cubic-bezier(0.35, 0.05, 0.65, 0.95) calc(-1 * var(--boot-signal-clock, 0ms)) infinite;
+                    linear-gradient(90deg, transparent, var(--boot-signal-ink) 35%, var(--boot-signal-ink) 65%, transparent) -66.667% 0 / 36% 100% no-repeat,
+                    rgba(24, 24, 27, 0.06);
+                animation: boot-signal-sweep 1400ms cubic-bezier(0.35, 0.05, 0.65, 0.95) calc(-1 * var(--boot-signal-clock, 0ms)) infinite;
+                pointer-events: none;
             }
             html.dark #root:empty::before {
-                --boot-signal-ink: rgba(245, 245, 245, 0.8);
-                background-color: rgba(244, 244, 246, 0.1);
+                --boot-signal-ink: rgba(250, 250, 250, 0.78);
+                background-color: rgba(255, 255, 255, 0.06);
             }
             @keyframes boot-signal-sweep {
                 from {
@@ -81,7 +111,7 @@
                     opacity: 0.35;
                 }
                 50% {
-                    opacity: 1;
+                    opacity: 0.95;
                 }
             }
             @media (prefers-reduced-motion: reduce) {
@@ -95,7 +125,7 @@
         <script>
             try {
                 var s = JSON.parse(localStorage.getItem("yingce:theme_store") || "{}");
-                var t = s.state && s.state.theme === "light" ? "light" : "dark";
+                var t = s.state && s.state.theme === "dark" ? "dark" : "light";
                 document.documentElement.classList.toggle("dark", t === "dark");
                 document.documentElement.style.colorScheme = t;
             } catch (e) {}
@@ -103,12 +133,13 @@
     </head>
     <body class="bg-background text-foreground antialiased">
         <div id="root"></div>
-        <section id="boot-recovery" role="status" aria-live="polite">
-            <p>正在打开创作空间</p>
-            <button type="button" hidden>重新加载</button>
+        <section id="boot-recovery" role="status" aria-live="polite" hidden>
+            <div class="boot-recovery-card">
+                <p></p>
+                <button type="button" hidden>重新加载</button>
+            </div>
         </section>
         <script>
-            // 放在 #root 之后：外链样式加载完、首帧绘制前才执行，启动信号从这一刻对齐 performance.now()。
             (() => {
                 const bootRoot = document.getElementById("root");
                 bootRoot.style.setProperty("--boot-signal-clock", performance.now() + "ms");
@@ -117,7 +148,6 @@
                 const retry = notice.querySelector("button");
                 const entrySelector = 'script[type="module"][src]';
                 let failed = false;
-                let slow = false;
                 let checkedVersion = false;
 
                 function reload() {
@@ -128,8 +158,10 @@
 
                 function updateMessage() {
                     const offline = navigator.onLine === false;
-                    message.textContent = offline ? "网络连接中断，请检查连接。" : failed ? "启动资源加载失败，请重试。" : slow ? "加载较慢，仍在继续…" : "正在打开创作空间";
-                    retry.hidden = !offline && !failed;
+                    const hasIssue = offline || failed;
+                    notice.hidden = !hasIssue;
+                    message.textContent = offline ? "网络连接中断，请检查连接。" : failed ? "启动资源加载失败，请重试。" : "";
+                    retry.hidden = !hasIssue;
                 }
 
                 async function showFailure(status) {
@@ -176,8 +208,7 @@
                 addEventListener("error", onScriptFailure, true);
                 updateMessage();
                 const bootTimer = setTimeout(() => {
-                    slow = true;
-                    updateMessage();
+                    if (!bootRoot.childNodes.length && navigator.onLine === false) updateMessage();
                 }, 20000);
                 const bootObserver = new MutationObserver(() => {
                     if (!bootRoot.childNodes.length) return;

@@ -3,12 +3,14 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"yingce/backend/internal/model"
@@ -60,30 +62,45 @@ func (s *Service) AdminTopupProducts(actor *model.User) ([]model.TopupProduct, e
 	return decorateTopupProducts(products, time.Now()), nil
 }
 
+func decorateTopupProduct(product *model.TopupProduct, now time.Time) {
+	product.Kind = topupProductKind(product.Kind)
+	if product.CardTheme == "" {
+		product.CardTheme = model.TopupCardThemeStandard
+	}
+	var perks []string
+	if strings.TrimSpace(product.PerksJSON) != "" {
+		_ = json.Unmarshal([]byte(product.PerksJSON), &perks)
+	}
+	if len(perks) > 0 {
+		product.Perks = perks
+	} else {
+		product.Perks = nil
+	}
+	if product.SaleStrategy == "" {
+		product.SaleStrategy = model.TopupSaleStrategyUnlimited
+	}
+	product.CanPurchase = product.Enabled
+	product.SaleStatus = "on_sale"
+	if !product.Enabled {
+		product.CanPurchase = false
+		product.SaleStatus = "disabled"
+	} else if product.SaleStrategy == model.TopupSaleStrategyInventory && product.StockRemaining <= 0 {
+		product.CanPurchase = false
+		product.SaleStatus = "sold_out"
+	} else if product.SaleStrategy == model.TopupSaleStrategyTimed {
+		if product.SaleStartAt != nil && now.Before(*product.SaleStartAt) {
+			product.CanPurchase = false
+			product.SaleStatus = "upcoming"
+		} else if product.SaleEndAt != nil && !now.Before(*product.SaleEndAt) {
+			product.CanPurchase = false
+			product.SaleStatus = "ended"
+		}
+	}
+}
+
 func decorateTopupProducts(products []model.TopupProduct, now time.Time) []model.TopupProduct {
 	for index := range products {
-		product := &products[index]
-		product.Kind = topupProductKind(product.Kind)
-		if product.SaleStrategy == "" {
-			product.SaleStrategy = model.TopupSaleStrategyUnlimited
-		}
-		product.CanPurchase = product.Enabled
-		product.SaleStatus = "on_sale"
-		if !product.Enabled {
-			product.CanPurchase = false
-			product.SaleStatus = "disabled"
-		} else if product.SaleStrategy == model.TopupSaleStrategyInventory && product.StockRemaining <= 0 {
-			product.CanPurchase = false
-			product.SaleStatus = "sold_out"
-		} else if product.SaleStrategy == model.TopupSaleStrategyTimed {
-			if product.SaleStartAt != nil && now.Before(*product.SaleStartAt) {
-				product.CanPurchase = false
-				product.SaleStatus = "upcoming"
-			} else if product.SaleEndAt != nil && !now.Before(*product.SaleEndAt) {
-				product.CanPurchase = false
-				product.SaleStatus = "ended"
-			}
-		}
+		decorateTopupProduct(&products[index], now)
 	}
 	return products
 }
@@ -109,6 +126,7 @@ func (s *Service) CreateTopupProduct(actor *model.User, request TopupProductRequ
 	if err := s.appendAdminAudit(actor, "topup_product.create", "topup_product", product.ID, "创建充值商品", map[string]any{"kind": product.Kind, "amountFen": product.AmountFen, "currency": product.Currency, "creditsMicrocredits": product.CreditsMicrocredits, "storageBytes": product.StorageBytes, "storageDurationDays": product.StorageDurationDays, "saleStrategy": product.SaleStrategy}); err != nil {
 		return nil, err
 	}
+	decorateTopupProduct(product, time.Now())
 	return product, nil
 }
 
@@ -151,7 +169,12 @@ func (s *Service) UpdateTopupProduct(actor *model.User, id string, request Topup
 	if err := s.appendAdminAudit(actor, "topup_product.update", "topup_product", product.ID, "更新充值商品", map[string]any{"kind": product.Kind, "enabled": product.Enabled, "saleStrategy": product.SaleStrategy}); err != nil {
 		return nil, err
 	}
-	return s.repo.TopupProduct(product.ID)
+	saved, err := s.repo.TopupProduct(product.ID)
+	if err != nil {
+		return nil, err
+	}
+	decorateTopupProduct(saved, time.Now())
+	return saved, nil
 }
 
 func topupProductFromRequest(id, actorID string, request TopupProductRequest, stockArgs ...int64) (*model.TopupProduct, error) {
@@ -191,6 +214,43 @@ func topupProductFromRequest(id, actorID string, request TopupProductRequest, st
 	}
 	if color != "" && !topupBadgeColorPattern.MatchString(color) || badge != "" && color == "" {
 		return nil, BadAuthRequest("徽章颜色必须使用 #RRGGBB 格式")
+	}
+	cardTheme := model.TopupCardTheme(strings.ToLower(strings.TrimSpace(string(request.CardTheme))))
+	if cardTheme == "" {
+		cardTheme = model.TopupCardThemeStandard
+	}
+	if cardTheme != model.TopupCardThemeStandard && cardTheme != model.TopupCardThemePopular && cardTheme != model.TopupCardThemeVIP && cardTheme != model.TopupCardThemeFlash {
+		return nil, BadAuthRequest("商品卡面主题无效")
+	}
+	subtitle := strings.TrimSpace(request.Subtitle)
+	if utf8.RuneCountInString(subtitle) > 60 || strings.IndexFunc(subtitle, unicode.IsControl) >= 0 {
+		return nil, BadAuthRequest("价值副标题最多 60 个字符且不能包含换行或控制字符")
+	}
+	urgencyText := strings.TrimSpace(request.UrgencyText)
+	if utf8.RuneCountInString(urgencyText) > 24 || strings.IndexFunc(urgencyText, unicode.IsControl) >= 0 {
+		return nil, BadAuthRequest("营销提示最多 24 个字符且不能包含换行或控制字符")
+	}
+	cleanedPerks := make([]string, 0, len(request.Perks))
+	for _, rawPerk := range request.Perks {
+		perk := strings.TrimSpace(rawPerk)
+		if perk == "" {
+			continue
+		}
+		if utf8.RuneCountInString(perk) > 24 || strings.IndexFunc(perk, unicode.IsControl) >= 0 {
+			return nil, BadAuthRequest("每条权益卖点最多 24 个字符且不能包含换行或控制字符")
+		}
+		cleanedPerks = append(cleanedPerks, perk)
+	}
+	if len(cleanedPerks) > 4 {
+		return nil, BadAuthRequest("权益卖点最多填写 4 条")
+	}
+	perksJSON := "[]"
+	if len(cleanedPerks) > 0 {
+		encoded, encodeErr := json.Marshal(cleanedPerks)
+		if encodeErr != nil {
+			return nil, encodeErr
+		}
+		perksJSON = string(encoded)
 	}
 	if request.BonusCreditsMicrocredits < 0 || request.BonusStorageBytes < 0 {
 		return nil, BadAuthRequest("赠送额度不能小于零")
@@ -250,6 +310,8 @@ func topupProductFromRequest(id, actorID string, request TopupProductRequest, st
 	return &model.TopupProduct{
 		Revision: 1, ReferenceAmountFen: request.ReferenceAmountFen, PromotionDisplay: promotion,
 		BadgeText: badge, BadgeColor: color, Featured: request.Featured,
+		CardTheme: cardTheme, Subtitle: subtitle, Perks: cleanedPerks, PerksJSON: perksJSON,
+		UrgencyText: urgencyText, ShowUnitValue: request.ShowUnitValue,
 		BonusCreditsMicrocredits: request.BonusCreditsMicrocredits, BonusStorageBytes: request.BonusStorageBytes,
 		ID: id, Name: name,
 		Kind: kind, AmountFen: request.AmountFen, Currency: currency, CreditsMicrocredits: request.CreditsMicrocredits,

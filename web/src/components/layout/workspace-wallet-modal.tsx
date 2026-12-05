@@ -10,6 +10,7 @@ import { WalletHistoryRow } from "@/components/layout/workspace-wallet-history-r
 import { PaymentInvoiceDialog } from "@/components/payment/payment-invoice-dialog";
 import { usePaymentOrderFlow } from "@/components/payment/use-payment-order-flow";
 import { PaymentOrdersPanel, paymentOrdersQueryKey } from "@/components/payment/payment-orders-panel";
+import { SegmentedControl } from "@/components/ui/base/segmented-control/segmented-control";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { formatCredits } from "@/constant/credits";
 import { useAccountFileStorageUsage } from "@/hooks/use-account-file-storage-usage";
@@ -290,12 +291,12 @@ export function WorkspaceWalletModal({
 
     return (
         <>
-            <AppModal flush open={open} title={null} footer={null} centered width="min(1000px, calc(100vw - 24px))" onCancel={onClose} rootClassName="workspace-wallet-modal">
+            <AppModal flush open={open} title={null} footer={null} centered width="min(1160px, calc(100vw - 32px))" onCancel={onClose} rootClassName="workspace-wallet-modal">
                 <div className={activeTab === "topup" ? "workspace-wallet-shell is-topup" : "workspace-wallet-shell"}>
                     <header className="workspace-wallet-header">
-                        <div>
-                            <h2>{activeTab === "topup" && creditsEnabled ? t("nav.tools.wallet") : creditsEnabled ? t("account.wallet.title") : t("account.wallet.titleStorage")}</h2>
-                            {activeTab !== "topup" ? <p>{creditsEnabled ? t("account.wallet.description") : t("account.wallet.descriptionStorage")}</p> : null}
+                        <div className="workspace-wallet-heading">
+                            <h2>{creditsEnabled ? t("nav.tools.wallet") : t("account.wallet.titleStorage")}</h2>
+                            <p>{creditsEnabled ? t("account.wallet.description") : t("account.wallet.descriptionStorage")}</p>
                         </div>
                         <div className="workspace-wallet-stats">
                             {creditsEnabled ? (
@@ -336,32 +337,48 @@ export function WorkspaceWalletModal({
                         </div>
                     </header>
 
-                    <div className="workspace-wallet-tabs" role="tablist" aria-label={t("nav.tools.wallet")}>
-                        <button type="button" role="tab" aria-selected={activeTab === "topup"} onClick={() => setTab("topup")}>
-                            <WalletCards />
-                            {t("account.wallet.tabTopup")}
-                        </button>
-                        <button type="button" role="tab" aria-selected={activeTab === "orders"} onClick={() => setTab("orders")}>
-                            <CreditCard />
-                            {t("account.payment.ordersTitle")}
-                        </button>
-                        {creditsEnabled ? (
-                            <>
-                                {redeemEnabled ? (
-                                    <button type="button" role="tab" aria-selected={activeTab === "redeem"} onClick={() => setTab("redeem")}>
-                                        <TicketCheck />
-                                        {t("account.wallet.tabRedeem")}
+                    <div className="workspace-wallet-nav-row">
+                        <div className="workspace-wallet-tabs" role="tablist" aria-label={t("nav.tools.wallet")}>
+                            <button type="button" role="tab" aria-selected={activeTab === "topup"} onClick={() => setTab("topup")}>
+                                <WalletCards />
+                                {t("account.wallet.tabTopup")}
+                            </button>
+                            <button type="button" role="tab" aria-selected={activeTab === "orders"} onClick={() => setTab("orders")}>
+                                <CreditCard />
+                                {t("account.payment.ordersTitle")}
+                            </button>
+                            {creditsEnabled ? (
+                                <>
+                                    {redeemEnabled ? (
+                                        <button type="button" role="tab" aria-selected={activeTab === "redeem"} onClick={() => setTab("redeem")}>
+                                            <TicketCheck />
+                                            {t("account.wallet.tabRedeem")}
+                                        </button>
+                                    ) : null}
+                                    <button type="button" role="tab" aria-selected={activeTab === "income"} onClick={() => openHistory("income")}>
+                                        <Coins />
+                                        {t("account.wallet.tabIncome")}
                                     </button>
-                                ) : null}
-                                <button type="button" role="tab" aria-selected={activeTab === "income"} onClick={() => openHistory("income")}>
-                                    <Coins />
-                                    {t("account.wallet.tabIncome")}
-                                </button>
-                                <button type="button" role="tab" aria-selected={activeTab === "history"} onClick={() => openHistory("history")}>
-                                    <History />
-                                    {t("account.wallet.tabHistory")}
-                                </button>
-                            </>
+                                    <button type="button" role="tab" aria-selected={activeTab === "history"} onClick={() => openHistory("history")}>
+                                        <History />
+                                        {t("account.wallet.tabHistory")}
+                                    </button>
+                                </>
+                            ) : null}
+                        </div>
+                        {activeTab === "topup" ? (
+                            <div className="wallet-topup-toolbar">
+                                <SegmentedControl
+                                    ariaLabel={t("account.wallet.topup.category")}
+                                    disabled={payment.creating}
+                                    value={activeKind}
+                                    onChange={focusProducts}
+                                    options={[
+                                        ...(creditsEnabled ? [{ value: "credits" as const, label: t("account.wallet.topup.kinds.credits.group"), icon: <Coins aria-hidden="true" /> }] : []),
+                                        { value: "storage", label: t("account.wallet.topup.kinds.storage.group"), icon: <HardDrive aria-hidden="true" /> },
+                                    ]}
+                                />
+                            </div>
                         ) : null}
                     </div>
 
@@ -375,8 +392,6 @@ export function WorkspaceWalletModal({
                             paymentOptions={paymentOptions}
                             usdCnyRate={usdCnyRate}
                             activeKind={activeKind}
-                            onKindChange={focusProducts}
-                            creditsEnabled={creditsEnabled}
                             selectedProduct={selectedProduct}
                             onSelectProduct={setSelectedProductId}
                             selectedOptionKey={selectedOptionKey}

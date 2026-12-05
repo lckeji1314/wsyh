@@ -107,7 +107,7 @@ export const enUS: Messages = {
             topup: "Top up / redeem",
             actions: "Account actions",
             settings: "Account & settings",
-            profileHome: "My profile",
+            profileHome: "Personal settings",
             feedback: "Feedback",
             teamCreation: "Team studio",
             personalSpace: "Personal space",

@@ -103,38 +103,47 @@
     border-top: 1px solid var(--workspace-border);
 }
 .space-credit-home {
-    margin-block: var(--space-6);
-    padding: var(--space-4);
-    border: 1px solid var(--workspace-border);
-    border-radius: var(--r-xl);
-    background: var(--workspace-surface);
+    margin: 0;
+    padding: 16px 20px;
+    border: 1px solid var(--user-border);
+    border-radius: 14px;
+    background: var(--user-surface);
+}
+.dark .space-credit-home {
+    background: rgba(255, 255, 255, 0.02);
 }
 .space-credit-home header {
     display: flex;
     justify-content: space-between;
-    align-items: start;
-    gap: var(--space-3);
-    padding: 0 var(--space-2) var(--space-3);
-    border-bottom: 1px solid var(--workspace-border);
+    align-items: center;
+    gap: 12px;
+    padding: 0 0 12px;
+    border-bottom: 1px solid var(--user-border);
 }
 .space-credit-home h2,
 .space-credit-home header a {
     display: inline-flex;
     align-items: center;
-    gap: var(--space-2);
+    gap: 6px;
 }
 .space-credit-home h2 {
-    font-size: var(--fs-body);
+    margin: 0;
+    color: var(--user-ink);
+    font-size: 14px;
     font-weight: 600;
 }
 .space-credit-home header a {
     flex: none;
-    color: var(--workspace-text-muted);
-    font-size: var(--fs-caption);
+    color: var(--user-ink-muted);
+    font-size: 12.5px;
+    transition: color 160ms ease;
+}
+.space-credit-home header a:hover {
+    color: var(--user-ink);
 }
 .space-credit-home-list {
     max-height: 19rem;
-    margin-top: var(--space-2);
+    margin-top: 8px;
 }
 @media (max-width: 540px) {
     .space-directory-row {

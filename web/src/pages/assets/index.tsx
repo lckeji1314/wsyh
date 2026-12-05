@@ -722,7 +722,7 @@ export default function AssetsPage() {
                             <h1>{source === "personal" && viewMode === "trash" ? t("library.assets.page.trashTitle") : t("library.assets.page.title")}</h1>
                             {source === "personal" ? <span aria-live="polite">{assetPageQuery.isPending && assetPageQuery.isFetching && !totalAssets ? "—" : t("library.assets.page.count", { count: totalAssets })}</span> : null}
                         </div>
-                        {source === "personal" ? <AssetStorageUsage /> : <p className="asset-official-description">查看来源与授权，将素材加入个人素材库。</p>}
+                        {source === "personal" ? <AssetStorageUsage /> : null}
                     </div>
                     {source === "personal" ? (
                         <div className="asset-workspace-actions">

@@ -13,7 +13,7 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-6);
-    padding-block: var(--space-2) var(--space-5);
+    padding-block: 0 var(--space-4);
 }
 
 .skills-page-heading {
@@ -23,17 +23,10 @@
 .skills-page-heading h1 {
     margin: 0;
     color: var(--user-ink);
-    font-size: var(--typ-display-sm);
+    font-size: 22px;
     font-weight: 600;
-    line-height: var(--lh-heading);
-    letter-spacing: var(--ls-title);
-}
-
-.skills-page-heading p {
-    margin: var(--space-2) 0 0;
-    color: var(--user-ink-muted);
-    font-size: var(--fs-ui);
-    line-height: 1.6;
+    line-height: 1.25;
+    letter-spacing: -0.03em;
 }
 
 .skills-page-tools {
@@ -45,7 +38,7 @@
 }
 
 .skills-page-tools .list-search-field {
-    width: 232px;
+    width: 240px;
     min-width: 160px;
 }
 
@@ -62,23 +55,27 @@
     border-bottom: 1px solid var(--user-border);
     overflow-x: auto;
     overscroll-behavior-inline: contain;
-    scrollbar-width: thin;
+    scrollbar-width: none;
+}
+
+.skills-scope-tabs::-webkit-scrollbar {
+    display: none;
 }
 
 .skills-scope-tab {
     display: inline-flex;
-    min-height: var(--space-12);
+    min-height: 40px;
     flex: 0 0 auto;
     align-items: center;
     justify-content: center;
-    gap: var(--space-2);
-    padding: var(--space-2) var(--space-1);
+    gap: 7px;
+    padding: 6px 2px;
     border: 0;
-    border-bottom: var(--space-half) solid transparent;
+    border-bottom: 2px solid transparent;
     background: transparent;
     color: var(--user-ink-muted);
     font: inherit;
-    font-size: var(--fs-body);
+    font-size: 13.5px;
     font-weight: 500;
     white-space: nowrap;
     cursor: pointer;
@@ -93,9 +90,15 @@
 }
 
 .skills-scope-tab small {
+    display: inline-flex;
+    height: 18px;
+    align-items: center;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--user-surface-muted);
     color: var(--user-ink-muted);
-    font-size: var(--fs-caption);
-    font-weight: 400;
+    font-size: 11px;
+    font-weight: 500;
     font-variant-numeric: tabular-nums;
 }
 
@@ -105,7 +108,12 @@
 }
 
 .skills-scope-tab[aria-pressed="true"] {
-    border-bottom-color: var(--user-ink);
+    border-bottom-color: var(--user-studio-accent, #6366f1);
+}
+
+.skills-scope-tab[aria-pressed="true"] small {
+    background: color-mix(in srgb, var(--user-studio-accent, #6366f1) 14%, transparent);
+    color: var(--user-studio-accent, #6366f1);
 }
 
 .skills-discovery {
@@ -487,9 +495,16 @@
 }
 
 .skills-filter-chip[aria-pressed="true"] {
-    border-color: var(--user-border-strong);
-    background: var(--skills-selected-surface);
+    border-color: rgba(99, 102, 241, 0.24);
+    background: linear-gradient(125deg, #ffffff 0%, #f5f3ff 52%, #f0f9ff 100%);
     color: var(--user-ink);
+    box-shadow: 0 2px 6px -2px rgba(79, 70, 229, 0.1);
+}
+
+.dark .skills-filter-chip[aria-pressed="true"] {
+    border-color: rgba(165, 180, 252, 0.24);
+    background: linear-gradient(125deg, rgba(129, 140, 248, 0.2) 0%, rgba(255, 255, 255, 0.08) 55%, rgba(56, 189, 248, 0.14) 100%);
+    box-shadow: 0 2px 8px -2px rgba(0, 0, 0, 0.35);
 }
 
 .skills-filter-row.is-secondary .skills-filter-chip {
@@ -571,11 +586,20 @@
     border-radius: var(--skills-card-radius);
     background: var(--user-surface);
     color: var(--user-ink);
-    box-shadow: var(--elevation-card);
+    box-shadow: var(--user-shadow-card);
     transition:
         transform var(--user-motion),
         border-color var(--user-motion),
+        box-shadow var(--user-motion),
         background var(--user-motion);
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .skill-card:hover {
+        transform: translateY(-2px);
+        border-color: var(--user-border-strong);
+        box-shadow: var(--user-shadow-hover);
+    }
 }
 
 .skill-card-media {

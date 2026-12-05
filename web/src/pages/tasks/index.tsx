@@ -430,7 +430,6 @@ export default function TasksPage() {
                 <div className="studio-band">
                     <PageHeader
                         title={t("library.tasks.page.title")}
-                        description={t("library.tasks.page.description")}
                         meta={
                             <span className="app-projects-header-meta">
                                 {t("library.tasks.page.taskCount", { count: taskStats.total })} · {t("library.tasks.filter.today")} {taskStats.today}

@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
 import { aceternityMotion } from "@/lib/aceternity-motion";
+import { cn } from "@/lib/utils";
 import { getAnnouncementFeed, markAnnouncementsRead } from "@/services/api/announcements";
 
 const AnnouncementTimelineModal = lazy(() => import("@/components/ui/aceternity/announcement-timeline-modal").then((module) => ({ default: module.AnnouncementTimelineModal })));
@@ -33,6 +34,7 @@ export function SystemAnnouncementCenter({ userId, className, style, showLabel =
     const reducedMotion = useReducedMotion();
     const queryClient = useQueryClient();
     const [open, setOpen] = useState(false);
+    const [ringKey, setRingKey] = useState(0);
     const [automaticPrompt, setAutomaticPrompt] = useState(false);
     const [dismissedFingerprint, setDismissedFingerprint] = useState("");
     const queryKey = ["system-announcements", userId] as const;
@@ -65,7 +67,7 @@ export function SystemAnnouncementCenter({ userId, className, style, showLabel =
         try {
             const result = await markAnnouncementsRead(feed.announcements.map((announcement) => announcement.id));
             const nextUnreadCount = Math.max(0, result.unreadCount || 0);
-            queryClient.setQueryData<AnnouncementFeed>(queryKey, (current) => current ? { ...current, unreadCount: nextUnreadCount } : current);
+            queryClient.setQueryData<AnnouncementFeed>(queryKey, (current) => (current ? { ...current, unreadCount: nextUnreadCount } : current));
             if (nextUnreadCount > 0) void queryClient.invalidateQueries({ queryKey });
         } catch {
             // 已读状态是辅助读路径，失败时保留角标，下一次打开或轮询会继续尝试同步。
@@ -85,15 +87,23 @@ export function SystemAnnouncementCenter({ userId, className, style, showLabel =
         <>
             <button
                 type="button"
-                className={className}
+                className={cn("workspace-bell-trigger", className)}
                 style={style}
-                onClick={() => void openAnnouncements()}
+                onMouseEnter={() => {
+                    if (!reducedMotion) setRingKey((current) => current + 1);
+                }}
+                onClick={() => {
+                    if (!reducedMotion) setRingKey((current) => current + 1);
+                    void openAnnouncements();
+                }}
                 aria-label={unreadCount ? t("account.layout.announcements.unreadLabel", { count: unreadCount }) : t("account.layout.announcements.title")}
                 title={t("account.layout.announcements.title")}
                 data-icon-only={showLabel ? undefined : true}
             >
-                <span className="relative shrink-0">
-                    <Bell className="size-4" />
+                <span className="relative inline-flex shrink-0 items-center justify-center leading-none">
+                    <span key={ringKey} className={cn("inline-flex items-center justify-center origin-[50%_2px]", ringKey > 0 && !reducedMotion && "is-ringing")}>
+                        <Bell className="size-4" />
+                    </span>
                     <AnimatePresence initial={false}>
                         {unreadCount > 0 ? (
                             <motion.span
@@ -111,7 +121,9 @@ export function SystemAnnouncementCenter({ userId, className, style, showLabel =
                 {showLabel ? (
                     <span className={`min-w-0 flex-1 items-center justify-between gap-2 whitespace-nowrap ${labelClassName || ""}`}>
                         <span>{t("account.layout.announcements.title")}</span>
-                        <Tag color={unreadCount > 0 ? "gold" : undefined} className="!m-0 !min-w-6 !px-2 !text-center !text-[var(--fs-micro)] !font-medium !leading-[18px] tabular-nums">{announcements.length}</Tag>
+                        <Tag color={unreadCount > 0 ? "gold" : undefined} className="!m-0 !min-w-6 !px-2 !text-center !text-[var(--fs-micro)] !font-medium !leading-[18px] tabular-nums">
+                            {announcements.length}
+                        </Tag>
                     </span>
                 ) : null}
             </button>
@@ -145,7 +157,7 @@ function announcementAutoPromptSuppressed(userId: string, fingerprint: string) {
     if (hasAnnouncementDismissalSession(userId, fingerprint)) return true;
     try {
         const value = localStorage.getItem(`${ANNOUNCEMENT_DISMISS_TODAY_PREFIX}.${userId}`);
-        const parsed = value ? JSON.parse(value) as { date?: string; fingerprint?: string } : null;
+        const parsed = value ? (JSON.parse(value) as { date?: string; fingerprint?: string }) : null;
         return parsed?.date === localDateKey() && parsed.fingerprint === fingerprint;
     } catch {
         return false;

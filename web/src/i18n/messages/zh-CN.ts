@@ -109,7 +109,7 @@ export const zhCN = {
             topup: "充值 / 兑换",
             actions: "账户操作",
             settings: "账户与设置",
-            profileHome: "个人主页",
+            profileHome: "个人设置",
             feedback: "问题反馈",
             teamCreation: "团队创作",
             personalSpace: "个人空间",

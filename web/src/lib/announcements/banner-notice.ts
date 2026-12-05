@@ -50,22 +50,65 @@ export function bannerNoticeTypeHint(value?: string | null) {
 /** 合法类型键，供后端白名单与前端一致性测试使用。 */
 export const BANNER_NOTICE_TYPE_VALUES = BANNER_NOTICE_TYPES.map((item) => item.key);
 
-export type BannerStylePreset = "aurora" | "ocean" | "sunset" | "festival" | "graphite" | "fireworks" | "premiere" | "winter" | "blossom" | "obsidian";
+export type BannerStylePreset =
+    | "aurora"
+    | "ocean"
+    | "sunset"
+    | "festival"
+    | "graphite"
+    | "fireworks"
+    | "premiere"
+    | "winter"
+    | "blossom"
+    | "obsidian"
+    | "nebula"
+    | "cyber"
+    | "champagne"
+    | "emerald"
+    | "coral"
+    | "spring"
+    | "lantern"
+    | "sakura"
+    | "dragonboat"
+    | "qixi"
+    | "midautumn"
+    | "national"
+    | "carnival";
+export type BannerStylePresetGroup = "classic" | "commerce" | "holiday";
 export type BannerPalette = { background: string; gradient: string; foreground: string; accent: string };
 export type BannerCountdownMode = "none" | "start" | "end";
 
+export const BANNER_STYLE_PRESET_GROUPS: readonly { key: BannerStylePresetGroup; label: string }[] = [
+    { key: "classic", label: "常规与科技" },
+    { key: "commerce", label: "尊享与大促" },
+    { key: "holiday", label: "全年佳节限定" },
+];
+
 export const BANNER_STYLE_DEFAULT_PRESET: BannerStylePreset = "graphite";
-export const BANNER_STYLE_PRESETS: readonly { key: BannerStylePreset; label: string; palette: BannerPalette }[] = [
-    { key: "aurora", label: "蓝青极光", palette: { background: "#092F35", gradient: "#123E4A", foreground: "#F1FDFF", accent: "#6EE7DB" } },
-    { key: "ocean", label: "深海鎏金", palette: { background: "#0B1931", gradient: "#173651", foreground: "#F6F9FF", accent: "#E6C783" } },
-    { key: "sunset", label: "暖金日落", palette: { background: "#40261D", gradient: "#613C26", foreground: "#FFF8EE", accent: "#FFD59A" } },
-    { key: "festival", label: "节庆朱红", palette: { background: "#451B21", gradient: "#712A33", foreground: "#FFF6EF", accent: "#FFCF88" } },
-    { key: "graphite", label: "极简石墨", palette: { background: "#1D222A", gradient: "#30363F", foreground: "#F7F9FC", accent: "#D7DEE8" } },
-    { key: "fireworks", label: "夜紫烟花", palette: { background: "#241736", gradient: "#3B2355", foreground: "#FCF6FF", accent: "#F3D39A" } },
-    { key: "premiere", label: "电影首映", palette: { background: "#30141D", gradient: "#4A2330", foreground: "#FFF5EC", accent: "#EBC49C" } },
-    { key: "winter", label: "银蓝冬日", palette: { background: "#E7F1F8", gradient: "#D5E6F0", foreground: "#183D53", accent: "#2E6787" } },
-    { key: "blossom", label: "奶油花笺", palette: { background: "#FBF5E8", gradient: "#F0E9D7", foreground: "#354735", accent: "#64734B" } },
-    { key: "obsidian", label: "黑金礼遇", palette: { background: "#151511", gradient: "#2A261C", foreground: "#FFF7E6", accent: "#D7B872" } },
+export const BANNER_STYLE_PRESETS: readonly { key: BannerStylePreset; group: BannerStylePresetGroup; label: string; palette: BannerPalette }[] = [
+    { key: "graphite", group: "classic", label: "极简石墨", palette: { background: "#1D222A", gradient: "#30363F", foreground: "#F7F9FC", accent: "#D7DEE8" } },
+    { key: "aurora", group: "classic", label: "蓝青极光", palette: { background: "#092F35", gradient: "#123E4A", foreground: "#F1FDFF", accent: "#6EE7DB" } },
+    { key: "ocean", group: "classic", label: "深海鎏金", palette: { background: "#0B1931", gradient: "#173651", foreground: "#F6F9FF", accent: "#E6C783" } },
+    { key: "nebula", group: "classic", label: "星云幻彩", palette: { background: "#16113A", gradient: "#2C1B58", foreground: "#F8F7FF", accent: "#7CF3FF" } },
+    { key: "cyber", group: "classic", label: "赛博霓虹", palette: { background: "#081922", gradient: "#122E3A", foreground: "#F2FFFC", accent: "#3BF5C4" } },
+    { key: "emerald", group: "classic", label: "翡翠流萤", palette: { background: "#0A2922", gradient: "#134438", foreground: "#F2FFF9", accent: "#7CF2B9" } },
+    { key: "winter", group: "classic", label: "银蓝冬日", palette: { background: "#E7F1F8", gradient: "#D5E6F0", foreground: "#183D53", accent: "#2E6787" } },
+    { key: "blossom", group: "classic", label: "奶油花笺", palette: { background: "#FBF5E8", gradient: "#F0E9D7", foreground: "#354735", accent: "#64734B" } },
+    { key: "obsidian", group: "commerce", label: "黑金礼遇", palette: { background: "#151511", gradient: "#2A261C", foreground: "#FFF7E6", accent: "#D7B872" } },
+    { key: "champagne", group: "commerce", label: "流光香槟", palette: { background: "#FDF7EC", gradient: "#F4E5CA", foreground: "#2F200B", accent: "#9A6214" } },
+    { key: "coral", group: "commerce", label: "炽焰狂欢", palette: { background: "#4C1222", gradient: "#7C1F35", foreground: "#FFF6F5", accent: "#FFD479" } },
+    { key: "premiere", group: "commerce", label: "电影首映", palette: { background: "#30141D", gradient: "#4A2330", foreground: "#FFF5EC", accent: "#EBC49C" } },
+    { key: "sunset", group: "commerce", label: "暖金日落", palette: { background: "#40261D", gradient: "#613C26", foreground: "#FFF8EE", accent: "#FFD59A" } },
+    { key: "festival", group: "commerce", label: "节庆朱红", palette: { background: "#451B21", gradient: "#712A33", foreground: "#FFF6EF", accent: "#FFCF88" } },
+    { key: "fireworks", group: "commerce", label: "夜紫烟花", palette: { background: "#241736", gradient: "#3B2355", foreground: "#FCF6FF", accent: "#F3D39A" } },
+    { key: "spring", group: "holiday", label: "新春赤金", palette: { background: "#5E0B15", gradient: "#8E1622", foreground: "#FFF7EC", accent: "#FFD166" } },
+    { key: "lantern", group: "holiday", label: "元宵花灯", palette: { background: "#3D1424", gradient: "#6B2338", foreground: "#FFF6EE", accent: "#FFB56B" } },
+    { key: "sakura", group: "holiday", label: "春樱漫舞", palette: { background: "#FFF2F5", gradient: "#FCE2E9", foreground: "#4A192C", accent: "#B8295C" } },
+    { key: "dragonboat", group: "holiday", label: "端午苍翠", palette: { background: "#0B332B", gradient: "#155243", foreground: "#F2FFF9", accent: "#E8C97A" } },
+    { key: "qixi", group: "holiday", label: "七夕星鹊", palette: { background: "#1D1542", gradient: "#382266", foreground: "#FAF7FF", accent: "#FF9EBB" } },
+    { key: "midautumn", group: "holiday", label: "中秋月华", palette: { background: "#0E1C36", gradient: "#1E355E", foreground: "#FFF9EC", accent: "#F6D275" } },
+    { key: "national", group: "holiday", label: "盛世华诞", palette: { background: "#630D12", gradient: "#941818", foreground: "#FFFBEB", accent: "#FDE047" } },
+    { key: "carnival", group: "holiday", label: "岁末狂欢", palette: { background: "#2E0F38", gradient: "#5B1647", foreground: "#FFF5FC", accent: "#47F5D0" } },
 ];
 
 export function bannerStylePresetMeta(preset: BannerStylePreset) {
@@ -146,6 +189,24 @@ export const BANNER_NOTICE_EMOJI_GROUPS: { key: string; label: string; emoji: { 
             { char: "💎", label: "宝石" },
             { char: "✨", label: "闪光" },
             { char: "⭐", label: "星星" },
+        ],
+    },
+    {
+        key: "festival",
+        label: "佳节",
+        emoji: [
+            { char: "🧧", label: "红包" },
+            { char: "🧨", label: "爆竹" },
+            { char: "🏮", label: "灯笼" },
+            { char: "🥮", label: "月饼" },
+            { char: "🌕", label: "满月" },
+            { char: "🐉", label: "祥龙" },
+            { char: "🌸", label: "樱花" },
+            { char: "🎄", label: "圣诞树" },
+            { char: "🎆", label: "烟花" },
+            { char: "🥂", label: "举杯" },
+            { char: "🍊", label: "大吉" },
+            { char: "🎋", label: "祈福竹" },
         ],
     },
     {

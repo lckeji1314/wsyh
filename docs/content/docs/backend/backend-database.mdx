@@ -5,6 +5,12 @@ description: 影策后端核心持久化表与状态边界
 
 # 后端数据库
 
+## 充值套餐营销展示扩展（定制迁移 138）
+
+`topup_products` 增加 `card_theme`（`standard`、`popular`、`vip`、`flash`，默认 `standard`）、`subtitle`（最多 60 字）、`perks_json`（JSON 字符串数组，最多 4 条、每条最多 24 字，默认 `[]`）、`urgency_text`（最多 24 字）和 `show_unit_value`（布尔，默认 `false`）。既有商品保持原售价、到账量、销售策略和修订号，不新增积分过期或订阅表，也不改动 `payment_orders`、`credit_accounts` 及流水结构。
+
+升级前备份数据库，运行新版 `migrate-schema up` 和 `migrate-schema verify`；回退旧版本时恢复升级前的备份。
+
 ## 常驻通知外观与倒计时（定制迁移 137）
 
 `banner_announcements` 增加 `style_preset`、`palette`、`label_text`、`cta_label`、`countdown_mode`、`countdown_at`。原 `notice_type` 保留内容分类，不再绑定固定四种底色。迁移首次加列时将现有公告映射到内置外观；标题分段、链接、排序、启停、展示期和用户数据不改写，不自动发布活动。

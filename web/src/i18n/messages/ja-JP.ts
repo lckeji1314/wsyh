@@ -108,7 +108,7 @@ export const jaJP: Messages = {
             topup: "チャージ / 引き換え",
             actions: "アカウント操作",
             settings: "アカウントと設定",
-            profileHome: "マイプロフィール",
+            profileHome: "個人設定",
             feedback: "フィードバック",
             teamCreation: "チーム制作",
             personalSpace: "個人スペース",

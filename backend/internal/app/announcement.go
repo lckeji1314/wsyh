@@ -728,6 +728,9 @@ func normalizeBannerLink(link string) (string, error) {
 var bannerStylePresets = map[string]struct{}{
 	"aurora": {}, "ocean": {}, "sunset": {}, "festival": {}, "graphite": {},
 	"fireworks": {}, "premiere": {}, "winter": {}, "blossom": {}, "obsidian": {},
+	"nebula": {}, "cyber": {}, "champagne": {}, "emerald": {}, "coral": {},
+	"spring": {}, "lantern": {}, "sakura": {}, "dragonboat": {},
+	"qixi": {}, "midautumn": {}, "national": {}, "carnival": {},
 }
 
 func normalizeBannerPresentation(req *CreateBannerAnnouncementRequest, link string) error {

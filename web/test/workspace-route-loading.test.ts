@@ -125,12 +125,12 @@ describe("workspace route loading", () => {
         expect(announcements).toContain('lazy(() => import("@/components/ui/aceternity/announcement-timeline-modal")');
     });
 
-    test("uses a quiet brand loader for initial hydration", () => {
+    test("uses a quiet top hairline loader for initial hydration without brand or copy mask", () => {
         const loader = source("../src/components/ui/aceternity/full-screen-loader.tsx");
         const css = source("../src/styles/globals.css");
 
-        expect(loader).toContain("full-screen-loader-mark");
         expect(loader).toContain("LoadingSignal");
+        expect(loader).not.toContain("full-screen-loader-copy");
         expect(loader).not.toContain("YINGCE STUDIO");
         expect(loader).not.toContain("loading-cue");
         expect(css).toContain("@keyframes loading-signal-sweep");
@@ -144,7 +144,8 @@ describe("workspace wallet entry", () => {
         const router = source("../src/router.tsx");
         const modules = source("../src/lib/workspace-route-modules.ts");
         const host = source("../src/components/layout/workspace-wallet-modal.tsx");
-        const palette = source("../src/components/layout/workspace-command-palette.tsx");
+        const shell = source("../src/components/layout/app-top-nav.tsx");
+        const sidebar = source("../src/components/layout/workspace-sidebar-nav.tsx");
         const canvasTopBar = source("../src/pages/canvas/canvas-project-top-bar.tsx");
         const topBar = source("../src/components/layout/workspace-top-bar.tsx");
         const css = source("../src/styles/globals.css");
@@ -156,8 +157,8 @@ describe("workspace wallet entry", () => {
         expect(modules).not.toContain("pages/wallet");
         expect(host).toContain('pathname !== "/wallet"');
         expect(host).toContain("openWorkspaceWallet");
-        expect(palette).toContain("run: () => openWorkspaceWallet()");
-        expect(palette).not.toContain('"/wallet"');
+        expect(shell).not.toContain("WorkspaceCommandPalette");
+        expect(sidebar).not.toContain("app-workspace-sidebar-search-pill");
         expect(canvasTopBar).toContain("openWorkspaceWallet()");
         expect(canvasTopBar).not.toContain('to="/wallet"');
         expect(topBar).toContain("openWorkspaceWallet()");

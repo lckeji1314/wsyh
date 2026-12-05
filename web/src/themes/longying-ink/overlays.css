@@ -465,7 +465,7 @@
     background: var(--ly-wash);
 }
 :root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal .workspace-wallet-tabs {
-    margin-top: 12px;
+    margin-top: 0;
     border-radius: var(--ly-r-control);
     background: var(--ly-wash);
     box-shadow: inset 0 0 0 1px var(--ly-hair);
@@ -498,9 +498,15 @@
     border-radius: var(--ly-r-card);
     box-shadow: var(--ly-shadow-sheet);
 }
-:root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal .wallet-topup-card.is-selected {
-    background: var(--ly-raised);
-    outline: 1px solid var(--ly-ink);
+:root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal .wallet-topup-card:not(.is-theme-vip).is-selected {
+    background: color-mix(in srgb, var(--card-accent, var(--ly-ink)) 10%, var(--ly-raised));
+    outline: 1px solid color-mix(in srgb, var(--card-accent, var(--ly-ink)) 65%, var(--ly-ink));
+}
+:root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal .wallet-topup-card.is-theme-vip {
+    color: #fdf6e7;
+}
+:root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal .wallet-topup-card.is-theme-vip.is-selected {
+    outline: 1.5px solid #f3c969;
 }
 :root[data-skin="longying-ink"] body.app-user-overlays .workspace-wallet-modal :is(.wallet-topup-chip, .wallet-topup-grants li) {
     border-radius: var(--ly-r-badge);

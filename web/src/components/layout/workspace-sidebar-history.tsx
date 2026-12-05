@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { App, Dropdown, Input } from "antd";
-import { ChevronDown, ChevronUp, Download, FileText, Image as ImageIcon, LoaderCircle, MoreHorizontal, PanelsTopLeft, Pencil, Pin, PinOff, Plus, Search, Trash2, Video } from "lucide-react";
+import { App, Dropdown } from "antd";
+import { Bot, ChevronDown, ChevronUp, Download, Image as ImageIcon, LoaderCircle, MoreHorizontal, PanelsTopLeft, Pencil, Pin, PinOff, Plus, Trash2, Video } from "lucide-react";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -65,7 +65,7 @@ function HistoryPagination({ hasMore, expanded, loading, failed, onMore, onColla
     );
 }
 
-const conversationIcons = { video: Video, image: ImageIcon, text: FileText };
+const conversationIcons = { video: Video, image: ImageIcon, text: Bot };
 
 function HistoryRow({
     title,
@@ -238,9 +238,7 @@ function ConversationHistory({ userId, onNavigate, source }: { userId: string; o
     const { t } = useTranslation();
     const history = useCreationSidebarHistory(userId, source);
     const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
-    const [keyword, setKeyword] = useState("");
-    const query = keyword.trim().toLowerCase();
-    const visibleItems = useMemo(() => (query ? history.items.filter((item) => item.searchable.includes(query)) : history.items), [history.items, query]);
+    const visibleItems = history.items;
     return (
         <HistorySection
             title={t("nav.sidebar.conversations")}
@@ -261,7 +259,6 @@ function ConversationHistory({ userId, onNavigate, source }: { userId: string; o
                             event.preventDefault();
                             history.onNew();
                         }
-                        setKeyword("");
                         setVisibleCount(PAGE_SIZE);
                         onNavigate();
                     }}
@@ -270,18 +267,6 @@ function ConversationHistory({ userId, onNavigate, source }: { userId: string; o
                 </Link>
             }
         >
-            <Input
-                className="workspace-history-search"
-                prefix={<Search aria-hidden />}
-                allowClear
-                value={keyword}
-                placeholder={t("create.history.searchPlaceholder")}
-                aria-label={t("create.history.searchLabel")}
-                onChange={(event) => {
-                    setKeyword(event.target.value);
-                    setVisibleCount(PAGE_SIZE);
-                }}
-            />
             {history.loading ? <HistorySkeleton /> : null}
             {history.error ? (
                 <div className="workspace-history-state" role="alert">
@@ -322,7 +307,7 @@ function ConversationHistory({ userId, onNavigate, source }: { userId: string; o
             </ul>
             {!history.loading && !visibleItems.length && !history.error ? (
                 <p className="workspace-history-state" role="status">
-                    {t(query ? "create.history.noMatch" : "nav.sidebar.noConversations")}
+                    {t("nav.sidebar.noConversations")}
                 </p>
             ) : null}
             <HistoryPagination hasMore={visibleItems.length > visibleCount} expanded={visibleCount > PAGE_SIZE} onMore={() => setVisibleCount((count) => count + PAGE_SIZE)} onCollapse={() => setVisibleCount(PAGE_SIZE)} />

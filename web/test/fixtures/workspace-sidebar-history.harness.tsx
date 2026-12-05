@@ -208,13 +208,13 @@ afterEach(async () => {
 });
 afterAll(() => dom.happyDOM.abort());
 
-test("两组首屏最多五条，创作对话用视频、图片、文本图标并链接到首页", async () => {
+test("两组首屏最多五条，创作对话用视频、图片、Agent 图标并链接到首页", async () => {
     await render();
     await eventually(() => expect(rows("画布项目")).toHaveLength(5));
     expect(rows("创作记录")).toHaveLength(5);
     expect(calls.map(({ page, pageSize }) => [page, pageSize])).toEqual([[1, 5]]);
     expect(calls[0].signal).toBeInstanceOf(AbortSignal);
-    expect([...section("创作记录").querySelectorAll('.workspace-history-thumb[role="img"]')].slice(0, 3).map((node) => node.getAttribute("aria-label"))).toEqual(["视频", "图片", "文本"]);
+    expect([...section("创作记录").querySelectorAll('.workspace-history-thumb[role="img"]')].slice(0, 3).map((node) => node.getAttribute("aria-label"))).toEqual(["视频", "图片", "Agent"]);
     await act(async () => section("创作记录").querySelectorAll<HTMLAnchorElement>("li a")[1].click());
     expect(host.querySelector("output")?.textContent).toBe("/?conversation=conversation-2");
     expect(navigated).toBe(1);
@@ -283,21 +283,13 @@ test("创作中阻止切换和新建，账号切换将两组重置为五条", as
     expect(calls.map((call) => call.page)).toEqual([1, 2, 1]);
 });
 
-test("对话全文搜索先过滤再分页，修改搜索词后重置首屏", async () => {
+test("侧边栏创作记录不渲染对话搜索框，新建对话重置分页到首屏", async () => {
     await render();
-    const search = section("创作记录").querySelector<HTMLInputElement>('input[aria-label="搜索历史对话"]')!;
-    await type(search, "海边分镜");
-    expect(rows("创作记录")).toHaveLength(5);
-    expect(section("创作记录").querySelector("li a")?.getAttribute("href")).toBe("/?conversation=conversation-6");
+    expect(section("创作记录").querySelector('input[aria-label="搜索历史对话"]')).toBeNull();
+    expect(section("创作记录").querySelector(".workspace-history-search")).toBeNull();
     await click("加载更多", "创作记录");
-    expect(rows("创作记录")).toHaveLength(7);
-    await type(search, "室内分镜");
-    expect(rows("创作记录")).toHaveLength(5);
-    expect(section("创作记录").querySelector("li a")?.getAttribute("href")).toBe("/?conversation=conversation-1");
-    await type(search, "不存在的内容");
-    expect(rows("创作记录")).toHaveLength(0);
-    expect(section("创作记录").textContent).toContain("没有找到匹配的对话");
-    await type(search, "");
+    expect(rows("创作记录")).toHaveLength(10);
+    await act(async () => section("创作记录").querySelector<HTMLAnchorElement>('a[aria-label="新建对话"]')!.click());
     expect(rows("创作记录")).toHaveLength(5);
 });
 

@@ -8,11 +8,19 @@ type PaymentReconciliationStatus string
 type PaymentReconciliationResult string
 type TopupSaleStrategy string
 type TopupPromotionDisplay string
+type TopupCardTheme string
 
 const (
 	TopupPromotionNone     TopupPromotionDisplay = "none"
 	TopupPromotionAmount   TopupPromotionDisplay = "amount"
 	TopupPromotionDiscount TopupPromotionDisplay = "discount"
+)
+
+const (
+	TopupCardThemeStandard TopupCardTheme = "standard"
+	TopupCardThemePopular  TopupCardTheme = "popular"
+	TopupCardThemeVIP      TopupCardTheme = "vip"
+	TopupCardThemeFlash    TopupCardTheme = "flash"
 )
 
 // TopupProductKind 决定支付成功后发放的权益：积分入账或账号文件容量扩容。
@@ -64,6 +72,12 @@ type TopupProduct struct {
 	BadgeText          string                `json:"badgeText" gorm:"size:12;not null;default:''"`
 	BadgeColor         string                `json:"badgeColor" gorm:"size:7;not null;default:''"`
 	Featured           bool                  `json:"featured" gorm:"not null;default:false"`
+	CardTheme          TopupCardTheme        `json:"cardTheme" gorm:"size:16;not null;default:'standard'"`
+	Subtitle           string                `json:"subtitle" gorm:"size:60;not null;default:''"`
+	Perks              []string              `json:"perks,omitempty" gorm:"-"`
+	PerksJSON          string                `json:"-" gorm:"column:perks_json;type:text;not null;default:'[]'"`
+	UrgencyText        string                `json:"urgencyText" gorm:"size:24;not null;default:''"`
+	ShowUnitValue      bool                  `json:"showUnitValue" gorm:"not null;default:false"`
 	// Bonus values are included in the total grant, never added a second time.
 	BonusCreditsMicrocredits int64            `json:"bonusCreditsMicrocredits" gorm:"not null;default:0"`
 	BonusStorageBytes        int64            `json:"bonusStorageBytes" gorm:"not null;default:0"`

@@ -35,7 +35,7 @@ describe("workspace sidebar checkin card", () => {
         expect(rule).toContain("padding: 0;");
         expect(rule).toContain("box-shadow: none;");
     });
-    test("uses the claim card colors without a light-blue stage", () => {
+    test("uses adaptive semantic surface tokens without a light-blue stage", () => {
         const card = readFileSync(resolve(import.meta.dir, "../src/components/layout/workspace-sidebar-checkin.tsx"), "utf8");
         const css = readFileSync(resolve(import.meta.dir, "../src/styles/globals.css"), "utf8");
         const block = css.match(/[^{}]*\.app-workspace-sidebar-checkin[^{}]*\{[^}]*\}/g)?.join("\n") || "";
@@ -45,9 +45,9 @@ describe("workspace sidebar checkin card", () => {
         expect(card).toMatch(/\{t\("account\.layout\.checkin\.offerBefore"\)\}\s*<em>\{amount\}<\/em>\s*\{t\("account\.layout\.checkin\.offerAfter"\)\}/);
         expect(accountZh.layout.checkin).toMatchObject({ offerBefore: "今日", offerAfter: "积分" });
         expect(card).toContain("checkinCredits()");
-        expect(block).toContain("background: #fff;");
-        expect(block).toContain("background: #171717;");
-        expect(block).toContain("color: #12c8a0;");
+        expect(block).toContain("background: var(--user-surface);");
+        expect(block).toContain("background: var(--user-ink);");
+        expect(block).toContain("color: #10b981;");
         expect(block).not.toMatch(/#(?:dbeafe|e8f1ff|eef4ff|e6f0ff|d6e8ff)/i);
     });
 });

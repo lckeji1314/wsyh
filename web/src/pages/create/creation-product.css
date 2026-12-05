@@ -1,12 +1,11 @@
 /* Creation-specific geometry. Shared controls still use the workspace tokens. */
 .creation-home {
     --creation-skill-action-ink: var(--user-ink);
-    /* 影棚级组件 token：只引用语义/原始 token，皮肤切换时自动跟随。 */
-    --creation-studio-radius: var(--user-radius-card);
+    --creation-studio-radius: 18px;
     --creation-studio-surface: var(--user-surface);
-    --creation-studio-border: var(--user-border);
-    --creation-studio-shadow: 0 2px 4px color-mix(in srgb, var(--color-neutral-950) 4%, transparent), 0 12px 28px -16px color-mix(in srgb, var(--color-neutral-950) 18%, transparent);
-    --creation-studio-frame: color-mix(in srgb, var(--user-ink) 12%, transparent);
+    --creation-studio-border: rgba(99, 102, 241, 0.14);
+    --creation-studio-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 18px 44px -16px rgba(30, 41, 59, 0.1);
+    --creation-studio-ambient: radial-gradient(ellipse 48% 260px at 38% -48px, rgba(99, 102, 241, 0.085), transparent 76%), radial-gradient(ellipse 46% 240px at 66% -56px, rgba(14, 165, 233, 0.065), transparent 76%);
     --creation-mode-track: color-mix(in srgb, var(--user-ink) 5%, var(--user-surface));
     --creation-mode-thumb: var(--user-surface);
     --creation-mode-thumb-border: var(--user-border);
@@ -15,9 +14,10 @@
 }
 .dark .creation-home {
     --creation-skill-action-ink: var(--color-neutral-0);
-    --creation-studio-shadow: 0 2px 4px color-mix(in srgb, var(--color-neutral-950) 22%, transparent), 0 12px 28px -16px color-mix(in srgb, var(--color-neutral-950) 38%, transparent);
+    --creation-studio-border: rgba(165, 180, 252, 0.14);
+    --creation-studio-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 24px 56px -18px rgba(0, 0, 0, 0.72);
+    --creation-studio-ambient: radial-gradient(ellipse 52% 280px at 38% -54px, rgba(129, 140, 248, 0.12), transparent 78%), radial-gradient(ellipse 48% 260px at 66% -62px, rgba(56, 189, 248, 0.085), transparent 78%);
     --creation-mode-track: color-mix(in srgb, var(--color-neutral-800) 62%, transparent);
-    --creation-studio-frame: color-mix(in srgb, var(--user-ink) 8%, transparent);
 }
 /* The home backdrop reaches behind the floating actions instead of starting below a header strip. */
 .app-workspace-stage:has(.creation-home[data-empty]) > .app-workspace-topbar {
@@ -31,6 +31,7 @@
 .app-user-workspace .creation-home[data-empty] {
     isolation: isolate;
     padding-top: var(--workspace-reference-topbar);
+    background-image: var(--creation-studio-ambient) !important;
 }
 .creation-home[data-empty] .creation-floating-prompt {
     top: calc(var(--workspace-reference-topbar) + var(--space-2));
@@ -44,7 +45,7 @@
     flex: 1 1 auto;
     overflow: auto;
     overscroll-behavior: contain;
-    padding: 1vh var(--space-3) var(--space-12);
+    padding: 2vh var(--space-3) var(--space-12);
 }
 .creation-home-scroll > * {
     width: 100%;
@@ -54,134 +55,153 @@
 .creation-home-scroll > .creation-launchpad {
     position: relative;
     isolation: isolate;
-    width: min(1040px, 100%);
+    width: min(980px, 100%);
     margin-inline: auto;
+}
+.creation-launchpad-magnet {
+    position: absolute;
+    top: -36px;
+    left: 50%;
+    z-index: -1;
+    width: min(1240px, calc(100vw - 64px));
+    height: 460px;
+    transform: translateX(-50%);
 }
 .creation-home-scroll > .inspiration-hall {
     max-width: 1360px;
 }
 .creation-start-heading {
-    margin: 0 auto var(--space-6);
+    margin: 0 auto var(--space-5);
     text-align: center;
 }
 .creation-start-heading h1 {
     margin: 0;
     color: var(--user-ink);
-    font-size: var(--typ-display-md);
-    font-weight: 500;
+    font-size: clamp(24px, 2.3vw, 32px);
+    font-weight: 600;
     letter-spacing: -0.035em;
-    line-height: 1.15;
+    line-height: 1.18;
     text-wrap: balance;
 }
 .creation-heading-accent {
-    color: var(--workspace-accent);
-    padding-bottom: 0.1em;
-    background-image: linear-gradient(90deg, transparent, currentColor 16%, currentColor 84%, transparent);
-    background-repeat: no-repeat;
-    background-position: center bottom;
-    background-size: 100% 1.5px;
-    -webkit-box-decoration-break: clone;
-    box-decoration-break: clone;
-    transition: color var(--user-motion);
+    background: linear-gradient(100deg, #6d28d9 6%, #4f46e5 44%, #0284c7 88%, #06b6d4 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
 }
-.creation-start-heading p {
-    margin: var(--space-3) 0 0;
-    color: var(--user-ink-muted);
-    font-size: var(--fs-ui);
-    letter-spacing: 0.01em;
-    line-height: 1.6;
+.dark .creation-heading-accent {
+    background: linear-gradient(100deg, #c4b5fd 6%, #818cf8 44%, #38bdf8 88%, #67e8f9 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
 }
 .creation-composer-stage {
     position: relative;
     isolation: isolate;
 }
-/* 创作卡拆成“模式胶囊 + 输入表面”：外壳只负责柔光与取景角标，表面负责边界和阴影。 */
 .creation-studio-shell {
     position: relative;
     isolation: isolate;
 }
-/* 取景角标：把原取景框图标精修成输入框外围四角的发丝线。 */
-.creation-studio-shell::after {
-    position: absolute;
-    z-index: 0;
-    inset: -14px;
-    background:
-        linear-gradient(var(--creation-studio-frame), var(--creation-studio-frame)) left top / 18px 1px no-repeat,
-        linear-gradient(var(--creation-studio-frame), var(--creation-studio-frame)) left top / 1px 18px no-repeat,
-        linear-gradient(var(--creation-studio-frame), var(--creation-studio-frame)) right top / 18px 1px no-repeat,
-        linear-gradient(var(--creation-studio-frame), var(--creation-studio-frame)) right top / 1px 18px no-repeat,
-        linear-gradient(var(--creation-studio-frame), var(--creation-studio-frame)) left bottom / 18px 1px no-repeat,
-        linear-gradient(var(--creation-studio-frame), var(--creation-studio-frame)) left bottom / 1px 18px no-repeat,
-        linear-gradient(var(--creation-studio-frame), var(--creation-studio-frame)) right bottom / 18px 1px no-repeat,
-        linear-gradient(var(--creation-studio-frame), var(--creation-studio-frame)) right bottom / 1px 18px no-repeat;
-    pointer-events: none;
-    content: "";
-}
 .creation-mode-panel {
     position: relative;
     z-index: 1;
+    isolation: isolate;
     overflow: hidden;
-    border: 1px solid transparent;
+    border: 1px solid var(--creation-studio-border);
     border-radius: var(--creation-studio-radius);
-    background:
-        linear-gradient(180deg, color-mix(in srgb, var(--color-neutral-0) 12%, var(--user-surface)) 0%, var(--user-surface) 30%) padding-box,
-        linear-gradient(var(--creation-studio-border), var(--creation-studio-border)) border-box;
-    box-shadow: var(--creation-studio-shadow);
-    transition: box-shadow var(--user-motion);
+    background: var(--creation-studio-surface);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.85),
+        var(--creation-studio-shadow);
+    transition:
+        border-color var(--user-motion),
+        box-shadow var(--user-motion);
 }
 .dark .creation-mode-panel {
-    background:
-        linear-gradient(180deg, color-mix(in srgb, var(--color-neutral-600) 12%, var(--user-surface)) 0%, var(--user-surface) 28%) padding-box,
-        linear-gradient(var(--creation-studio-border), var(--creation-studio-border)) border-box;
+    background: linear-gradient(180deg, rgba(165, 180, 252, 0.04) 0%, transparent 45%), var(--creation-studio-surface);
+    box-shadow:
+        inset 0 1px 0 rgba(196, 214, 255, 0.1),
+        var(--creation-studio-shadow);
 }
-/* 让内层 composer 透出面板的材质渐变。 */
-.creation-home .creation-mode-panel .creation-chat-composer.is-empty {
-    background: transparent !important;
-}
-.creation-mode-panel:focus-within {
-    box-shadow: var(--creation-studio-shadow);
-}
-/* A thin reflection travels along the inside edge; the writing surface stays quiet. */
-.creation-home .creation-chat-composer.is-empty::before {
+.creation-composer-aurora {
     position: absolute;
     inset: 0;
     z-index: 0;
-    content: "";
+    overflow: hidden;
+    border-radius: inherit;
     pointer-events: none;
-    opacity: 0;
-    background: linear-gradient(110deg, transparent 25%, color-mix(in srgb, var(--product-accent-cyan) 16%, transparent) 42%, color-mix(in srgb, var(--product-accent-blue) 12%, transparent) 52%, transparent 68%) 100% 0 / 240% 100% no-repeat;
-    mask-image: linear-gradient(to bottom, var(--color-neutral-950), transparent 24px, transparent calc(100% - 24px), var(--color-neutral-950));
-    animation: creation-input-edge 9s linear infinite paused;
-    transition: opacity 450ms ease;
 }
-.creation-home .creation-chat-composer.is-empty[data-composer-empty][data-composer-visible]:not(:focus-within):not(.is-reference-drag-over)::before {
+.creation-composer-aurora::before,
+.creation-composer-aurora::after {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(48px);
+    opacity: 0.72;
+    pointer-events: none;
+    content: "";
+    transition: opacity 280ms ease;
+    animation: creation-composer-aurora-float 16s ease-in-out infinite alternate;
+}
+.creation-composer-aurora::before {
+    top: -54px;
+    left: 12%;
+    width: 240px;
+    height: 150px;
+    background: radial-gradient(circle, rgba(99, 102, 241, 0.13) 0%, rgba(139, 92, 246, 0.06) 55%, transparent 75%);
+}
+.creation-composer-aurora::after {
+    right: 8%;
+    bottom: -62px;
+    width: 260px;
+    height: 160px;
+    background: radial-gradient(circle, rgba(14, 165, 233, 0.11) 0%, rgba(245, 158, 11, 0.06) 55%, transparent 75%);
+    animation-delay: -7s;
+}
+.dark .creation-composer-aurora::before {
+    background: radial-gradient(circle, rgba(129, 140, 248, 0.16) 0%, rgba(167, 139, 250, 0.08) 55%, transparent 76%);
+}
+.dark .creation-composer-aurora::after {
+    background: radial-gradient(circle, rgba(56, 189, 248, 0.13) 0%, rgba(251, 191, 36, 0.06) 55%, transparent 76%);
+}
+@keyframes creation-composer-aurora-float {
+    0% {
+        transform: translate3d(0, 0, 0) scale(1);
+    }
+    100% {
+        transform: translate3d(18px, 10px, 0) scale(1.08);
+    }
+}
+.creation-home .creation-mode-panel .creation-chat-composer.is-empty {
+    background: transparent !important;
+}
+.creation-mode-panel:focus-within .creation-composer-aurora::before,
+.creation-mode-panel:focus-within .creation-composer-aurora::after {
     opacity: 1;
-    animation-play-state: running;
 }
-@keyframes creation-input-edge {
-    to {
-        background-position: -100% 0;
-    }
+.creation-mode-panel:focus-within {
+    border-color: rgba(99, 102, 241, 0.36);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.92),
+        0 0 0 3px rgba(99, 102, 241, 0.1),
+        var(--creation-studio-shadow);
 }
-.no-motion .creation-home .creation-chat-composer.is-empty::before {
-    content: none;
-    animation: none;
-    transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-    .creation-home .creation-chat-composer.is-empty::before {
-        content: none;
-        animation: none;
-        transition: none;
-    }
+.dark .creation-mode-panel:focus-within {
+    border-color: rgba(165, 180, 252, 0.34);
+    box-shadow:
+        inset 0 1px 0 rgba(196, 214, 255, 0.14),
+        0 0 0 3px rgba(129, 140, 248, 0.14),
+        var(--creation-studio-shadow);
 }
 .creation-home-scroll > .creation-skill-recommendations {
     display: flex;
-    width: min(1040px, 100%);
-    max-width: 1040px;
+    width: min(980px, 100%);
+    max-width: 980px;
     align-items: center;
     gap: var(--space-3);
-    margin-top: var(--space-2);
+    margin-top: var(--space-3);
     color: var(--user-ink);
 }
 .creation-skill-content {
@@ -196,8 +216,7 @@
     gap: var(--space-1);
 }
 .creation-skill-actions button,
-.creation-skill-state button,
-.creation-skill-preview-actions button {
+.creation-skill-state button {
     display: inline-flex;
     min-height: var(--space-8);
     align-items: center;
@@ -221,16 +240,13 @@
     white-space: nowrap;
 }
 .creation-skill-actions button:hover:not(:disabled),
-.creation-skill-state button:hover:not(:disabled),
-.creation-skill-preview-actions button:hover:not(:disabled) {
+.creation-skill-state button:hover:not(:disabled) {
     background: var(--user-surface-muted);
 }
-.creation-skill-state button:hover:not(:disabled),
-.creation-skill-preview-actions button:hover:not(:disabled) {
+.creation-skill-state button:hover:not(:disabled) {
     color: var(--user-ink);
 }
-.creation-skill-recommendations button > svg,
-.creation-skill-preview-actions button > svg {
+.creation-skill-recommendations button > svg {
     width: var(--space-4);
     height: var(--space-4);
     flex-shrink: 0;
@@ -257,22 +273,25 @@
     max-width: 19rem;
     flex: 0 0 auto;
     align-items: center;
-    border: 1px solid color-mix(in srgb, var(--user-ink) 8%, transparent);
+    border: 1px solid var(--user-border);
     border-radius: var(--r-full);
-    background: color-mix(in srgb, var(--user-ink) 3%, var(--user-surface));
+    background: color-mix(in srgb, var(--user-surface) 88%, transparent);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
     color: var(--user-ink);
     transition:
         background-color var(--user-motion),
-        border-color var(--user-motion);
+        border-color var(--user-motion),
+        box-shadow var(--user-motion);
 }
 .creation-skill-chip:hover:not(:disabled),
 .creation-skill-chip[aria-expanded="true"] {
     border-color: var(--user-border-strong);
-    background: color-mix(in srgb, var(--user-ink) 6%, var(--user-surface));
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.06), rgba(14, 165, 233, 0.04)), var(--user-surface);
 }
 .creation-skill-chip[data-selected="true"] {
-    border-color: color-mix(in srgb, var(--workspace-accent) 30%, var(--user-border));
-    background: color-mix(in srgb, var(--workspace-accent) 9%, var(--user-surface));
+    border-color: rgba(99, 102, 241, 0.42);
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.14), rgba(14, 165, 233, 0.08)), var(--user-surface);
+    box-shadow: 0 2px 10px -3px rgba(99, 102, 241, 0.22);
 }
 .creation-skill-use {
     display: inline-flex;
@@ -295,10 +314,12 @@
     white-space: nowrap;
 }
 .creation-skill-use > svg {
-    color: var(--user-ink-muted);
+    color: var(--user-studio-accent, #6366f1);
+    opacity: 0.85;
 }
 .creation-skill-use[aria-pressed="true"] > svg {
-    color: var(--workspace-accent);
+    color: var(--user-studio-accent, #6366f1);
+    opacity: 1;
 }
 .creation-skill-recommendations button:focus-visible,
 .creation-skill-preview button:focus-visible {
@@ -344,53 +365,167 @@
 .creation-skill-skeleton:nth-child(2n) {
     width: 6rem;
 }
-.creation-skill-popover .creation-skill-popover-surface {
-    width: min(320px, calc(100vw - var(--space-8)));
-    padding: var(--space-4);
-    border: 1px solid var(--user-border);
-    border-radius: var(--r-lg);
-    background: var(--user-surface-raised);
+.creation-skill-popover .creation-skill-popover-surface,
+body.app-user-overlays .creation-skill-popover .creation-skill-popover-surface,
+body.app-product-overlays .creation-skill-popover .creation-skill-popover-surface {
+    width: min(312px, calc(100vw - var(--space-8)));
+    padding: 8px !important;
+    border: 1px solid var(--user-border) !important;
+    outline: 0 !important;
+    border-radius: 16px !important;
+    background: var(--user-surface-raised) !important;
+    box-shadow:
+        0 4px 12px -2px rgba(15, 23, 42, 0.08),
+        0 20px 44px -12px rgba(15, 23, 42, 0.16) !important;
+    filter: none !important;
     color: var(--user-ink);
+}
+.dark .creation-skill-popover .creation-skill-popover-surface,
+.dark body.app-user-overlays .creation-skill-popover .creation-skill-popover-surface,
+.dark body.app-product-overlays .creation-skill-popover .creation-skill-popover-surface {
+    border-color: rgba(196, 214, 255, 0.12) !important;
+    background: #181a22 !important;
+    box-shadow:
+        0 4px 12px -2px rgba(0, 0, 0, 0.45),
+        0 24px 48px -12px rgba(0, 0, 0, 0.72) !important;
+}
+.creation-skill-popover .creation-skill-popover-content {
+    padding: 0 !important;
+}
+.creation-skill-preview {
+    display: flex;
+    flex-direction: column;
+}
+.creation-skill-preview-cover {
+    position: relative;
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    padding: 0;
+    border: 1px solid color-mix(in srgb, var(--user-border) 80%, transparent);
+    border-radius: 11px;
+    background: var(--user-surface-muted);
+    overflow: hidden;
+    cursor: pointer;
+}
+.creation-skill-preview-cover > :is(img, video) {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: transform 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.creation-skill-preview-cover:hover:not(:disabled) > :is(img, video) {
+    transform: scale(1.03);
+}
+.creation-skill-preview-skeleton {
+    display: block;
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(110deg, var(--user-surface-muted) 25%, color-mix(in srgb, var(--user-ink) 6%, var(--user-surface-muted)) 50%, var(--user-surface-muted) 75%);
+    background-size: 200% 100%;
+    animation: creation-skill-cover-shimmer 1.4s ease-in-out infinite;
+}
+@keyframes creation-skill-cover-shimmer {
+    from {
+        background-position: 100% 0;
+    }
+    to {
+        background-position: -100% 0;
+    }
+}
+.creation-skill-preview-fallback {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    background: radial-gradient(circle at 65% 32%, rgba(99, 102, 241, 0.14), transparent 64%), linear-gradient(145deg, color-mix(in srgb, var(--user-studio-accent, #6366f1) 7%, var(--user-surface-muted)), var(--user-surface));
+    color: var(--user-ink-muted);
+}
+.creation-skill-preview-cover[data-accent="ecommerce"] .creation-skill-preview-fallback {
+    background: radial-gradient(circle at 65% 32%, rgba(245, 158, 11, 0.16), transparent 64%), linear-gradient(145deg, color-mix(in srgb, #f59e0b 8%, var(--user-surface-muted)), var(--user-surface));
+}
+.creation-skill-preview-cover[data-accent="drama"] .creation-skill-preview-fallback {
+    background: radial-gradient(circle at 65% 32%, rgba(14, 165, 233, 0.16), transparent 64%), linear-gradient(145deg, color-mix(in srgb, #0ea5e9 8%, var(--user-surface-muted)), var(--user-surface));
+}
+.creation-skill-preview-fallback > svg {
+    width: 28px;
+    height: 28px;
+    color: color-mix(in srgb, var(--user-studio-accent, #6366f1) 72%, var(--user-ink-muted));
+    stroke-width: 1.65;
+}
+.creation-skill-preview-fallback > small {
+    font-size: 11.5px;
+    color: var(--user-ink-muted);
+}
+.creation-skill-preview-body {
+    padding: 10px 6px 4px;
 }
 .creation-skill-preview h3 {
     margin: 0;
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: var(--user-ink);
-    font-size: var(--fs-heading);
+    font-size: 15px;
     font-weight: 600;
-    line-height: 1.5;
+    line-height: 1.4;
 }
-.creation-skill-preview-tag {
-    display: block;
-    margin-top: var(--space-1);
-    overflow-wrap: anywhere;
-    color: var(--user-ink-muted);
-    font-size: var(--fs-caption);
-}
-.creation-skill-preview p {
-    max-height: 9rem;
-    margin: var(--space-3) 0;
-    overflow: auto;
-    overflow-wrap: anywhere;
-    color: var(--user-ink-muted);
-    font-size: var(--fs-ui);
-    line-height: 1.7;
-    white-space: pre-wrap;
-}
-.creation-skill-preview-actions {
+.creation-skill-preview-footer {
     display: flex;
-    flex-wrap: wrap;
+    align-items: flex-end;
     justify-content: space-between;
-    align-items: center;
-    gap: var(--space-2);
+    gap: 10px;
+    margin-top: 5px;
 }
-.creation-skill-preview-actions button:first-child {
-    background: var(--button-tonal-bg);
+.creation-skill-preview-footer > p {
+    display: -webkit-box;
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    color: var(--user-ink-muted);
+    font-size: 12.5px;
+    line-height: 1.55;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+.creation-skill-preview-more {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 2px;
+    padding: 2px 4px;
+    margin-right: -4px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--user-ink-muted);
+    font: inherit;
+    font-size: 12.5px;
+    line-height: 1.5;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+        color var(--user-motion),
+        background-color var(--user-motion);
+}
+.creation-skill-preview-more > svg {
+    width: 14px;
+    height: 14px;
+    stroke-width: 1.85;
+}
+.creation-skill-preview-more:hover:not(:disabled) {
     color: var(--user-ink);
+    background: var(--user-surface-muted);
 }
 @media (hover: none), (pointer: coarse) {
     .creation-skill-recommendations button,
-    .creation-skill-preview-actions button {
+    .creation-skill-preview-more {
         min-height: 44px;
     }
 }
@@ -398,8 +533,11 @@
     .creation-skill-chip,
     .creation-skill-actions button,
     .creation-skill-state button,
-    .creation-skill-preview-actions button {
+    .creation-skill-preview-cover > :is(img, video),
+    .creation-skill-preview-skeleton,
+    .creation-skill-preview-more {
         transition: none;
+        animation: none;
     }
 }
 .creation-hall-loading {
@@ -814,6 +952,11 @@
     .creation-heading-accent {
         transition: none;
     }
+    .creation-composer-aurora::before,
+    .creation-composer-aurora::after {
+        animation: none;
+        transition: none;
+    }
     .app-user-workspace .creation-chat-composer,
     .app-user-workspace .creation-chat-control,
     .app-user-workspace .creation-voice-trigger.ant-btn,
@@ -824,6 +967,10 @@
 }
 .no-motion .creation-heading-accent {
     transition: none;
+}
+.no-motion .creation-composer-aurora::before,
+.no-motion .creation-composer-aurora::after {
+    animation: none;
 }
 
 /* 参数弹窗挂在 body overlays，必须直接用用户表面 token；描边由 Ant inner 的 1px border 造成。 */
@@ -1094,4 +1241,53 @@ html:not(.dark) .app-product-overlays .creation-control-popover-surface {
     color: var(--creation-text);
     font-size: 12px;
     pointer-events: none;
+}
+
+/* UI Moments #copy-morph: spring icon morph between Copy and Check. */
+.creation-user-message-copy {
+    position: relative;
+    overflow: hidden;
+}
+
+.creation-user-message-copy .creation-copy-morph-icon {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    transition:
+        transform 360ms cubic-bezier(0.3, 1.45, 0.5, 1),
+        opacity 220ms ease,
+        color 220ms ease;
+}
+
+.creation-user-message-copy .creation-copy-morph-icon > svg {
+    width: 14px;
+    height: 14px;
+}
+
+.creation-user-message-copy .creation-copy-morph-icon.is-copy {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+}
+
+.creation-user-message-copy .creation-copy-morph-icon.is-check {
+    opacity: 0;
+    color: var(--status-success, #10b981);
+    transform: scale(0.45) rotate(-18deg);
+}
+
+.creation-user-message-copy.is-copied .creation-copy-morph-icon.is-copy {
+    opacity: 0;
+    transform: scale(0.45) rotate(16deg);
+}
+
+.creation-user-message-copy.is-copied .creation-copy-morph-icon.is-check {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .creation-user-message-copy .creation-copy-morph-icon {
+        transition: none;
+    }
 }

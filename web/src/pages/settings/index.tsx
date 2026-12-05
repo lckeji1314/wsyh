@@ -146,7 +146,6 @@ export default function SettingsPage() {
                 <div className="settings-pane-header">
                     <div className="min-w-0">
                         <h2>{t("settings.sections.models.label")}</h2>
-                        <p>{t("account.settings.modelsDescription")}</p>
                     </div>
                 </div>
                 <div className="settings-section">
@@ -176,7 +175,6 @@ export default function SettingsPage() {
                 <div className="settings-pane-header">
                     <div className="min-w-0">
                         <h2>{t("settings.sections.agent-memory.label")}</h2>
-                        <p>{t("account.settings.agentMemoryDescription")}</p>
                     </div>
                 </div>
                 <div className="settings-section">
@@ -222,32 +220,26 @@ export default function SettingsPage() {
                     </div>
                 </div>
             ) : null}
-            <div className="settings-library-frame flex min-h-0 flex-1 flex-col md:flex-row">
-                <aside className="settings-nav-panel w-full shrink-0 md:w-[200px]">
-                    <nav className="thin-scrollbar flex gap-1 overflow-x-auto p-2 md:block md:p-2" aria-label={t("settings.nav")}>
+            <div className="settings-workspace-layout flex min-h-0 flex-1 flex-col md:flex-row">
+                <aside className="settings-nav-panel w-full shrink-0 md:w-[224px]">
+                    <div className="settings-nav-header hidden md:block">
+                        <h1>{t("settings.nav")}</h1>
+                    </div>
+                    <nav className="settings-nav-list thin-scrollbar flex gap-1 overflow-x-auto px-3 py-2 md:block md:px-3 md:py-2" aria-label={t("settings.nav")}>
                         {configSectionGroups.map((group) => {
                             const items = visibleConfigSections.filter((section) => section.group === group);
                             if (!items.length) return null;
                             return (
-                                <div key={group} className="settings-nav-group contents md:block md:space-y-1" role="group" aria-labelledby={`settings-nav-group-${group}`}>
+                                <div key={group} className="settings-nav-group contents md:block" role="group" aria-labelledby={`settings-nav-group-${group}`}>
                                     <p id={`settings-nav-group-${group}`} className="settings-nav-group-label hidden md:block">
                                         {t(`settings.groups.${group}`)}
                                     </p>
                                     {items.map((item) => {
                                         const selected = item.key === activeTab;
                                         return (
-                                            <button
-                                                key={item.key}
-                                                type="button"
-                                                className={`settings-nav-item flex h-9 shrink-0 items-center gap-2 rounded-md px-3 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-auto md:w-full md:items-start md:gap-3 md:py-2 ${selected ? "is-active" : "text-foreground/58 hover:bg-muted/55 hover:text-foreground"}`}
-                                                onClick={() => selectSection(item.key)}
-                                                aria-current={selected ? "page" : undefined}
-                                            >
-                                                <span className={`shrink-0 md:mt-0.5 ${selected ? "text-[var(--workspace-accent)]" : ""}`}>{item.icon}</span>
-                                                <span className="min-w-0">
-                                                    <span className="block whitespace-nowrap text-sm font-medium">{t(`settings.sections.${item.key}.label`)}</span>
-                                                    <span className="mt-1 hidden text-[var(--fs-label)] leading-4 text-current opacity-65 md:block">{t(`settings.sections.${item.key}.description`)}</span>
-                                                </span>
+                                            <button key={item.key} type="button" className={`settings-nav-item ${selected ? "is-active" : ""}`} onClick={() => selectSection(item.key)} aria-current={selected ? "page" : undefined}>
+                                                <span className="settings-nav-icon">{item.icon}</span>
+                                                <span className="settings-nav-title">{t(`settings.sections.${item.key}.label`)}</span>
                                             </button>
                                         );
                                     })}
@@ -257,8 +249,8 @@ export default function SettingsPage() {
                     </nav>
                 </aside>
                 <section className="settings-content flex min-h-0 min-w-0 flex-1 flex-col">
-                    <div className="app-workspace-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 md:px-6 md:py-5">
-                        <div className={`settings-pane-root ${activeTab === "prompts" ? "h-full w-full" : "mx-auto w-full max-w-none"}`}>{panes[activeTab]}</div>
+                    <div className="app-workspace-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 md:px-7 md:py-7">
+                        <div className={`settings-pane-root ${activeTab === "prompts" ? "h-full w-full" : "mx-auto w-full max-w-[1140px]"}`}>{panes[activeTab]}</div>
                     </div>
                 </section>
             </div>

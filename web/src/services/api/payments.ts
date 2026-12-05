@@ -26,6 +26,7 @@ export type PaymentMethod = {
 
 export type TopupSaleStrategy = "unlimited" | "periodic" | "inventory" | "timed";
 export type TopupPromotionDisplay = "none" | "amount" | "discount";
+export type TopupCardTheme = "standard" | "popular" | "vip" | "flash";
 
 /** credits 发放积分；storage 扩容账号文件容量，storageDurationDays 为 0 表示永久。 */
 export type TopupProductKind = "credits" | "storage";
@@ -42,6 +43,11 @@ export type TopupProduct = {
     badgeText: string;
     badgeColor: string;
     featured: boolean;
+    cardTheme?: TopupCardTheme;
+    subtitle?: string;
+    perks?: string[];
+    urgencyText?: string;
+    showUnitValue?: boolean;
     currency: PaymentCurrency;
     creditsMicrocredits: number;
     bonusCreditsMicrocredits: number;
@@ -217,6 +223,11 @@ export type TopupProductInput = Pick<
     | "sortOrder"
     | "saleStrategy"
 > & {
+    cardTheme?: TopupCardTheme;
+    subtitle?: string;
+    perks?: string[];
+    urgencyText?: string;
+    showUnitValue?: boolean;
     periodDays?: number;
     periodPurchaseLimit?: number;
     stockTotal?: number;

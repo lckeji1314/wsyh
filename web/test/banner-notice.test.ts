@@ -13,6 +13,7 @@ import {
     BANNER_NOTICE_TYPE_VALUES,
     BANNER_NOTICE_TYPES,
     BANNER_STYLE_DEFAULT_PRESET,
+    BANNER_STYLE_PRESET_GROUPS,
     BANNER_STYLE_PRESETS,
     bannerAccentForeground,
     bannerCountdownParts,
@@ -127,11 +128,38 @@ describe("与后端白名单保持一致", () => {
 describe("通知条样式与配色", () => {
     const palette: BannerPalette = { background: "#000000", gradient: "#222222", foreground: "#FFFFFF", accent: "#000000" };
 
-    test("十种预设都有完整可读配色，默认使用石墨", () => {
+    test("二十三种预设都有完整可读配色与分组，默认使用石墨", () => {
         expect(BANNER_STYLE_DEFAULT_PRESET).toBe("graphite");
-        expect(BANNER_STYLE_PRESETS.map((preset) => preset.key).sort()).toEqual(["aurora", "blossom", "festival", "fireworks", "graphite", "obsidian", "ocean", "premiere", "sunset", "winter"]);
+        expect(BANNER_STYLE_PRESET_GROUPS.map((group) => group.key)).toEqual(["classic", "commerce", "holiday"]);
+        expect(BANNER_STYLE_PRESETS.map((preset) => preset.key).sort()).toEqual([
+            "aurora",
+            "blossom",
+            "carnival",
+            "champagne",
+            "coral",
+            "cyber",
+            "dragonboat",
+            "emerald",
+            "festival",
+            "fireworks",
+            "graphite",
+            "lantern",
+            "midautumn",
+            "national",
+            "nebula",
+            "obsidian",
+            "ocean",
+            "premiere",
+            "qixi",
+            "sakura",
+            "spring",
+            "sunset",
+            "winter",
+        ]);
+        const groupKeys = new Set(BANNER_STYLE_PRESET_GROUPS.map((group) => group.key));
         for (const preset of BANNER_STYLE_PRESETS) {
             expect(preset.label.trim()).not.toBe("");
+            expect(groupKeys.has(preset.group)).toBe(true);
             expect(bannerStylePresetMeta(preset.key)).toEqual(preset);
             expect(isBannerPalette(preset.palette)).toBe(true);
             expect(bannerPaletteContrast(preset.palette).valid).toBe(true);

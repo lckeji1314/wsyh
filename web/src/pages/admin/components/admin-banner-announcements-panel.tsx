@@ -11,6 +11,7 @@ import { createAdminBanner, deleteAdminBanner, listAdminBanners, updateAdminBann
 import {
     BANNER_NOTICE_DEFAULT_TYPE,
     BANNER_STYLE_DEFAULT_PRESET,
+    BANNER_STYLE_PRESET_GROUPS,
     BANNER_STYLE_PRESETS,
     bannerNoticeTypeLabel,
     bannerPaletteContrast,
@@ -464,19 +465,26 @@ export default function AdminBannerAnnouncementsPanel({ createOpen, onCreateOpen
                     <section className="admin-banner-form-section" aria-labelledby="banner-style-heading">
                         <h3 id="banner-style-heading">外观样式</h3>
                         <Form.Item name="stylePreset" label="样式模板" rules={[{ required: true, message: "请选择样式模板" }]}>
-                            <Radio.Group className="admin-banner-preset-grid" aria-label="样式模板">
-                                {BANNER_STYLE_PRESETS.map((preset) => (
-                                    <Radio key={preset.key} value={preset.key} className="admin-banner-preset-choice">
-                                        <span className="announcement-banner admin-banner-preset-swatch" data-preset={preset.key} style={bannerAnnouncementBarStyle({ stylePreset: preset.key, palette: null })} aria-hidden="true">
-                                            <BannerAnnouncementArtwork preset={preset.key} />
-                                            <BannerAnnouncementEmblem preset={preset.key} />
-                                            <span className="admin-banner-sample-lines">
-                                                <i />
-                                                <i />
-                                            </span>
-                                        </span>
-                                        <span>{preset.label}</span>
-                                    </Radio>
+                            <Radio.Group className="admin-banner-preset-groups" aria-label="样式模板">
+                                {BANNER_STYLE_PRESET_GROUPS.map((group) => (
+                                    <div key={group.key} className="admin-banner-preset-group">
+                                        <span className="admin-banner-preset-group-title">{group.label}</span>
+                                        <div className="admin-banner-preset-grid">
+                                            {BANNER_STYLE_PRESETS.filter((preset) => preset.group === group.key).map((preset) => (
+                                                <Radio key={preset.key} value={preset.key} className="admin-banner-preset-choice">
+                                                    <span className="announcement-banner admin-banner-preset-swatch" data-preset={preset.key} style={bannerAnnouncementBarStyle({ stylePreset: preset.key, palette: null })} aria-hidden="true">
+                                                        <BannerAnnouncementArtwork preset={preset.key} />
+                                                        <BannerAnnouncementEmblem preset={preset.key} />
+                                                        <span className="admin-banner-sample-lines">
+                                                            <i />
+                                                            <i />
+                                                        </span>
+                                                    </span>
+                                                    <span>{preset.label}</span>
+                                                </Radio>
+                                            ))}
+                                        </div>
+                                    </div>
                                 ))}
                             </Radio.Group>
                         </Form.Item>

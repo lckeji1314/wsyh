@@ -128,7 +128,10 @@ export function SegmentedControl<V extends string = string>({ value, onChange, o
             {thumb !== null && !disabled && (
                 <span
                     aria-hidden="true"
-                    className={["app-segmented-thumb pointer-events-none absolute inset-y-0.5 left-0 z-0 bg-surface-strong transition-[transform,width] duration-200 ease-out motion-reduce:transition-none", SIZE_CLASS[size].thumb].join(" ")}
+                    className={[
+                        "app-segmented-thumb pointer-events-none absolute inset-y-0.5 left-0 z-0 bg-surface-strong transition-[transform,width] duration-300 ease-[cubic-bezier(0.3,1.45,0.5,1)] motion-reduce:transition-none",
+                        SIZE_CLASS[size].thumb,
+                    ].join(" ")}
                     style={{ transform: `translateX(${thumb.left}px)`, width: thumb.width }}
                 />
             )}

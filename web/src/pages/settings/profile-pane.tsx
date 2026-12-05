@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { App, Avatar, Button, Form, Input, Skeleton } from "antd";
-import { BadgeCheck, BarChart3, Crop, ImagePlus, KeyRound, Mail, RefreshCw, ShieldCheck } from "lucide-react";
+import { BadgeCheck, BarChart3, Crop, ImagePlus, KeyRound, Mail, RefreshCw, ShieldCheck, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
@@ -11,6 +11,7 @@ import { useAuthEntry } from "@/hooks/use-auth-entry";
 import { ImageCropDialog, type ImageCropRect } from "@/components/image-crop-dialog";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { Callout } from "@/components/ui/product/callout";
+import { MagnetDotField } from "@/components/ui/product/magnet-dot-field";
 import { SegmentedControl } from "@/components/ui/base/segmented-control";
 import { DEFAULT_USER_AVATARS } from "@/lib/default-user-avatars";
 import { cropProfileAvatar } from "@/services/profile-avatar";
@@ -56,6 +57,7 @@ export function ProfilePane() {
     const [defaultAvatarDraft, setDefaultAvatarDraft] = useState("person");
     const cropGeneration = useRef(0);
     const fileInput = useRef<HTMLInputElement>(null);
+    const heroRef = useRef<HTMLElement>(null);
     const [emailTicket, setEmailTicket] = useState<EmailTicket | null>(null);
     const [retryAt, setRetryAt] = useState(0);
     const [now, setNow] = useState(Date.now());
@@ -286,15 +288,6 @@ export function ProfilePane() {
 
     return (
         <div className="profile-pane">
-            <div className="settings-pane-header">
-                <div className="min-w-0">
-                    <h2>{t("settings.sections.profile.label")}</h2>
-                    <p>{t("account.settings.profile.description")}</p>
-                </div>
-                <Button icon={<RefreshCw className="size-4" />} loading={profileQuery.isFetching} disabled={!!pending} onClick={() => void profileQuery.refetch()}>
-                    {t("account.settings.profile.refresh")}
-                </Button>
-            </div>
             {profileQuery.isPending ? (
                 <Skeleton active paragraph={{ rows: 7 }} />
             ) : profileQuery.isError ? (
@@ -312,20 +305,47 @@ export function ProfilePane() {
                 </Callout>
             ) : profile ? (
                 <div className="profile-sections">
-                    <section className="profile-overview" aria-labelledby="profile-avatar-title">
-                        <div className="profile-overview-heading">
-                            <h3 id="profile-avatar-title">{t("account.settings.profile.avatarTitle")}</h3>
-                            <p>{t("account.settings.profile.avatarDescription")}</p>
-                        </div>
-                        <div className="profile-overview-main">
-                            <UserAvatar user={profile.user} className="profile-avatar-preview" />
-                            <div className="profile-overview-identity">
-                                <strong>{profile.user.displayName || profile.user.username}</strong>
-                                <span>{t("account.settings.profile.account", { username: profile.user.username })}</span>
+                    <section ref={heroRef} className="profile-hero" aria-label={t("settings.sections.profile.label")}>
+                        <div className="profile-hero-ambient" aria-hidden="true" />
+                        <MagnetDotField spacing={18} fallbackColumns={26} fallbackRows={7} radius={128} maxPull={10} dotSize={2.8} baseOpacity={0.23} maskVariant="right" listenRef={heroRef} className="profile-hero-magnet" />
+                        <div className="profile-hero-body">
+                            <div className="profile-hero-main">
+                                <button type="button" className="profile-avatar-trigger" disabled={!!pending} onClick={openAvatarDialog} aria-label={t("account.settings.profile.changeAvatar")}>
+                                    <UserAvatar user={profile.user} className="profile-avatar-preview" />
+                                    <span className="profile-avatar-overlay" aria-hidden="true">
+                                        <ImagePlus className="size-4" />
+                                    </span>
+                                </button>
+                                <div className="profile-hero-identity">
+                                    <div className="profile-hero-name-row">
+                                        <h2>{profile.user.displayName || profile.user.username}</h2>
+                                        <span className={`profile-role-badge${profile.user.role === "admin" ? " is-admin" : ""}`}>
+                                            <Sparkles className="size-3" aria-hidden="true" />
+                                            {profile.user.role === "admin" ? t("shell.account.admin") : t("shell.account.creator")}
+                                        </span>
+                                    </div>
+                                    <div className="profile-hero-meta">
+                                        <span className="profile-handle-chip">@{profile.user.username}</span>
+                                        {profile.user.email ? (
+                                            <>
+                                                <span className="profile-meta-dot" aria-hidden="true">
+                                                    ·
+                                                </span>
+                                                <span className={`profile-email-pill${profile.user.emailVerifiedAt ? " is-verified" : ""}`}>
+                                                    {profile.user.emailVerifiedAt ? <BadgeCheck className="size-3.5" /> : <Mail className="size-3.5" />}
+                                                    {profile.user.email}
+                                                </span>
+                                            </>
+                                        ) : null}
+                                    </div>
+                                </div>
                             </div>
-                            <Button type="primary" icon={<ImagePlus className="size-4" />} disabled={!!pending} onClick={openAvatarDialog}>
-                                {t("account.settings.profile.changeAvatar")}
-                            </Button>
+                            <div className="profile-hero-actions">
+                                <Button icon={<ImagePlus className="size-4" />} disabled={!!pending} onClick={openAvatarDialog}>
+                                    {t("account.settings.profile.changeAvatar")}
+                                </Button>
+                                <Button type="text" icon={<RefreshCw className="size-4" />} loading={profileQuery.isFetching} disabled={!!pending} aria-label={t("account.settings.profile.refresh")} onClick={() => void profileQuery.refetch()} />
+                            </div>
                         </div>
                     </section>
 
@@ -377,19 +397,17 @@ export function ProfilePane() {
                         </Callout>
                     ) : null}
 
-                    <div className="profile-security-heading">
+                    <div className="profile-section-header">
                         <h3>{t("account.settings.profile.securityTitle")}</h3>
-                        <p>{t("account.settings.profile.securityDescription")}</p>
                     </div>
                     <div className="profile-security-grid">
                         <section className="profile-security-card" aria-labelledby="profile-password-title">
                             <div className="profile-card-heading">
-                                <span className="profile-card-icon">
-                                    <KeyRound className="size-5" />
+                                <span className="profile-card-icon is-indigo">
+                                    <KeyRound className="size-4" />
                                 </span>
                                 <div>
                                     <h4 id="profile-password-title">{profile.hasPassword ? t("account.settings.profile.changePassword") : t("account.settings.profile.setPassword")}</h4>
-                                    <p>{t("account.settings.profile.passwordHint")}</p>
                                 </div>
                             </div>
                             <Form
@@ -449,12 +467,11 @@ export function ProfilePane() {
 
                         <section className="profile-security-card" aria-labelledby="profile-email-title">
                             <div className="profile-card-heading">
-                                <span className="profile-card-icon">
-                                    <Mail className="size-5" />
+                                <span className="profile-card-icon is-cyan">
+                                    <Mail className="size-4" />
                                 </span>
                                 <div>
                                     <h4 id="profile-email-title">{t("account.settings.profile.changeEmail")}</h4>
-                                    <p>{t("account.settings.profile.emailHint")}</p>
                                 </div>
                             </div>
                             <div className="profile-current-email">
@@ -663,24 +680,23 @@ function ConsumptionReportCard() {
     };
 
     return (
-        <section className="profile-security-card" aria-labelledby="profile-report-title">
-            <div className="profile-card-heading">
-                <span className="profile-card-icon">
-                    <BarChart3 className="size-5" />
-                </span>
-                <div>
-                    <h4 id="profile-report-title">{t("account.settings.profile.reportTitle")}</h4>
-                    <p>{t("account.settings.profile.reportHint")}</p>
+        <section className="profile-security-card profile-report-card" aria-labelledby="profile-report-title">
+            <div className="profile-report-main">
+                <div className="profile-card-heading">
+                    <span className="profile-card-icon is-emerald">
+                        <BarChart3 className="size-4" />
+                    </span>
+                    <div>
+                        <h4 id="profile-report-title">{t("account.settings.profile.reportTitle")}</h4>
+                        <p>{query.isLoading ? "..." : enabled && settings?.email ? t("account.settings.profile.reportOn", { email: settings.email }) : t("account.settings.profile.reportOff")}</p>
+                    </div>
                 </div>
-            </div>
-            {query.isLoading ? (
-                <Skeleton active paragraph={{ rows: 1 }} title={false} />
-            ) : (
-                <div className="profile-report-row">
-                    <span>{enabled && settings?.email ? t("account.settings.profile.reportOn", { email: settings.email }) : t("account.settings.profile.reportOff")}</span>
+                {query.isLoading ? (
+                    <Skeleton.Button active size="small" />
+                ) : (
                     <Switch checked={enabled} loading={saving} disabled={saving || (!enabled && !settings?.emailAvailable)} aria-label={t("account.settings.profile.reportToggle")} onChange={(next) => void toggle(next)} />
-                </div>
-            )}
+                )}
+            </div>
             {!query.isLoading && !enabled && settings && !settings.emailAvailable ? (
                 <Callout tone="warning" className="profile-feedback">
                     {t("account.settings.profile.reportUnavailable")}

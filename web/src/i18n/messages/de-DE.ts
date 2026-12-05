@@ -108,7 +108,7 @@ export const deDE: Messages = {
             topup: "Aufladen / einlösen",
             actions: "Kontoaktionen",
             settings: "Konto und Einstellungen",
-            profileHome: "Mein Profil",
+            profileHome: "Persönliche Einstellungen",
             feedback: "Feedback",
             teamCreation: "Teamstudio",
             personalSpace: "Persönlicher Bereich",

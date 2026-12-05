@@ -11,6 +11,7 @@ import { Trans, useTranslation } from "react-i18next";
 
 import type { AssetLibraryPickerItem } from "@/components/assets/asset-library-picker-modal";
 import { useWorkspaceSidebarExtension } from "@/components/layout/workspace-sidebar-extension";
+import { MagnetDotField } from "@/components/ui/product/magnet-dot-field";
 import { generationErrorCode, generationErrorMessage } from "@/lib/generation-error";
 import { creationMessageMayHaveExternalVideoResult } from "@/lib/creation-message-recovery";
 import { useGenerationBatchLimit } from "@/lib/generation-batch-limit";
@@ -98,6 +99,7 @@ import { declaredInspirationSources } from "@/lib/inspirations/catalog";
 import { fillablePrompt } from "@/lib/inspirations/resolve";
 import type { CreationInspiration } from "@/lib/inspirations/catalog";
 import { CreationRecentCanvases } from "./creation-recent-canvases";
+import { CreationFeatureShowcase } from "./creation-feature-showcase";
 import { CreationSkillPicker } from "./creation-skill-picker";
 import { openCanvasAgentLaunch, type CanvasAgentLaunchAttachment } from "@/services/canvas-agent-launch";
 import "./creation-entry.css";
@@ -1946,9 +1948,9 @@ export default function CreatePage() {
                         </AnimatePresence>
                         <main ref={threadScrollRef} onScroll={handleThreadScroll} className="creation-home-scroll creation-scrollbar">
                             <section ref={launchpadRef} className="creation-launchpad" data-active-mode={mode} aria-label={t("create.page.launchpadLabel")}>
+                                <MagnetDotField spacing={22} fallbackColumns={48} fallbackRows={18} radius={152} maxPull={11.5} dotSize={3} baseOpacity={0.22} listenRef={threadScrollRef} className="creation-launchpad-magnet" />
                                 <header className="creation-start-heading">
                                     <h1>{themeHomeHeading || <Trans i18nKey="create.page.heading" values={{ brand: brandName }} components={{ accent: <span className="creation-heading-accent" /> }} />}</h1>
-                                    <p>{t("create.page.subheading")}</p>
                                 </header>
                                 {!workspaceTeamId ? <CreationEntryTabs tab={entryTab} onChange={changeHomeTab} /> : null}
                                 {entryTab === "canvas" && !workspaceTeamId ? (
@@ -1964,6 +1966,7 @@ export default function CreatePage() {
                                     <div className="creation-composer-stage is-home-mode">
                                         <div className="creation-studio-shell">
                                             <div className="creation-mode-panel">
+                                                <div className="creation-composer-aurora" aria-hidden="true" />
                                                 <CreationComposer {...composerProps} variant="empty" />
                                             </div>
                                         </div>
@@ -1988,6 +1991,18 @@ export default function CreatePage() {
                                     onOpenSkill={(skillId) => navigate(`/skills?skillId=${encodeURIComponent(skillId)}`)}
                                     onOpenLibrary={() => navigate("/skills")}
                                     onRetry={loadAddedSkills}
+                                />
+                            ) : null}
+                            {!workspaceTeamId && entryTab === "generate" ? (
+                                <CreationFeatureShowcase
+                                    disabled={busy || referenceReplacementBusy || referenceDropBusy}
+                                    onRequireLogin={requireCreationLogin}
+                                    onQuickStart={(nextMode, promptSeed) => {
+                                        selectMode(nextMode);
+                                        if (promptSeed && !prompt.trim()) setPrompt(promptSeed);
+                                        threadScrollRef.current?.scrollTo({ top: 0, behavior: reducedMotion ? "auto" : "smooth" });
+                                        window.requestAnimationFrame(() => composerFocusRef.current?.focus({ preventScroll: true }));
+                                    }}
                                 />
                             ) : null}
                             <Suspense

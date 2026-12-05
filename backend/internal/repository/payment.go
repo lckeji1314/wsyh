@@ -76,6 +76,8 @@ func (r *Repository) UpdateTopupProduct(id string, build func(existing *model.To
 		return tx.Model(&model.TopupProduct{}).Where("id = ?", existing.ID).Updates(map[string]any{
 			"revision": product.Revision, "reference_amount_fen": product.ReferenceAmountFen, "promotion_display": product.PromotionDisplay,
 			"badge_text": product.BadgeText, "badge_color": product.BadgeColor, "featured": product.Featured,
+			"card_theme": product.CardTheme, "subtitle": product.Subtitle, "perks_json": product.PerksJSON,
+			"urgency_text": product.UrgencyText, "show_unit_value": product.ShowUnitValue,
 			"bonus_credits_microcredits": product.BonusCreditsMicrocredits, "bonus_storage_bytes": product.BonusStorageBytes,
 			"name": product.Name, "amount_fen": product.AmountFen, "currency": product.Currency,
 			"kind": product.Kind, "storage_bytes": product.StorageBytes, "storage_duration_days": product.StorageDurationDays,

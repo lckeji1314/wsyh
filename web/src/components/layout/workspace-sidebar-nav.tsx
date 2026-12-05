@@ -1,5 +1,4 @@
-import { ShoppingBag } from "lucide-react";
-import { ChevronRight, Image as ImageIcon, PanelLeftClose, Users, Video, Wallet } from "lucide-react";
+import { ChevronRight, Image as ImageIcon, PanelLeftClose, ShoppingBag, Users, Video, Wallet } from "lucide-react";
 import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
@@ -30,7 +29,7 @@ export type WorkspaceNavItem = {
     shortcut?: string;
     badge?: string | number;
     isNew?: boolean;
-    action?: "search" | "logout";
+    action?: "logout";
     children?: WorkspaceNavItem[];
 };
 
@@ -145,23 +144,7 @@ function WorkspaceBrand({ collapsed, onNavigate, onExpand, onCollapse }: { colla
     );
 }
 
-function NavItem({
-    item,
-    activeId,
-    onSelect,
-    onOpenSearch,
-    onLogout,
-    level = 0,
-    collapsed = false,
-}: {
-    item: WorkspaceNavItem;
-    activeId: string;
-    onSelect: (id: string) => void;
-    onOpenSearch: () => void;
-    onLogout: () => void;
-    level?: number;
-    collapsed?: boolean;
-}) {
+function NavItem({ item, activeId, onSelect, onLogout, level = 0, collapsed = false }: { item: WorkspaceNavItem; activeId: string; onSelect: (id: string) => void; onLogout: () => void; level?: number; collapsed?: boolean }) {
     const { t } = useTranslation();
     const isActive = activeId === item.id || (item.id === "settings" && activeId.startsWith("settings:"));
     const hasChildren = Boolean(item.children?.length);
@@ -202,10 +185,6 @@ function NavItem({
     const activePill = isActive ? <motion.span layoutId="workspace-nav-active-pill" className="app-workspace-nav-active-pill" aria-hidden transition={{ duration: reducedMotion ? 0 : 0.18, ease: aceternityMotion.easing.enter }} /> : null;
 
     const handleClick = () => {
-        if (item.action === "search") {
-            onOpenSearch();
-            return;
-        }
         if (item.action === "logout") {
             onLogout();
             return;
@@ -261,7 +240,7 @@ function NavItem({
                 <div className={cn("grid transition-[grid-template-rows,opacity] duration-200 ease-in-out", isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")}>
                     <div className="relative flex min-h-0 flex-col gap-0.5 overflow-hidden pt-0.5">
                         {item.children!.map((child) => (
-                            <NavItem key={child.id} item={child} activeId={activeId} onSelect={onSelect} onOpenSearch={onOpenSearch} onLogout={onLogout} level={level + 1} collapsed={false} />
+                            <NavItem key={child.id} item={child} activeId={activeId} onSelect={onSelect} onLogout={onLogout} level={level + 1} collapsed={false} />
                         ))}
                     </div>
                 </div>
@@ -270,7 +249,7 @@ function NavItem({
     );
 }
 
-function NavGroup({ group, activeId, onNavigate, onOpenSearch, onLogout, collapsed }: { group: WorkspaceNavGroup; activeId: string; onNavigate: () => void; onOpenSearch: () => void; onLogout: () => void; collapsed: boolean }) {
+function NavGroup({ group, activeId, onNavigate, onLogout, collapsed }: { group: WorkspaceNavGroup; activeId: string; onNavigate: () => void; onLogout: () => void; collapsed: boolean }) {
     const hasActive = group.items.some((item) => item.id === activeId || (item.id === "settings" && activeId.startsWith("settings:")));
     const [isOpen, setIsOpen] = useState(true);
 
@@ -282,7 +261,7 @@ function NavGroup({ group, activeId, onNavigate, onOpenSearch, onLogout, collaps
     const content = (
         <div className="flex flex-col gap-1">
             {group.items.map((item) => (
-                <NavItem key={item.id} item={item} activeId={activeId} onSelect={onNavigate} onOpenSearch={onOpenSearch} onLogout={onLogout} collapsed={collapsed} />
+                <NavItem key={item.id} item={item} activeId={activeId} onSelect={onNavigate} onLogout={onLogout} collapsed={collapsed} />
             ))}
         </div>
     );
@@ -317,7 +296,7 @@ export function workspaceNavActiveId(pathname: string, section?: string | null) 
     return slug === "settings" && section ? `settings:${section}` : slug;
 }
 
-export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExpand, onCollapse }: { collapsed: boolean; onNavigate: () => void; onOpenSearch: () => void; onExpand: () => void; onCollapse: () => void }) {
+export function WorkspaceSidebarNav({ collapsed, onNavigate, onExpand, onCollapse }: { collapsed: boolean; onNavigate: () => void; onExpand: () => void; onCollapse: () => void }) {
     const { pathname } = useLocation();
     const [searchParams] = useSearchParams();
     const features = useUserStore((state) => state.features);
@@ -395,7 +374,7 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
                     ref={scrollRef}
                     onScroll={handleScroll}
                     className={cn(
-                        "app-workspace-sidebar-scroll-area flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-3 pb-3 pt-7",
+                        "app-workspace-sidebar-scroll-area flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-3 pb-3 pt-4",
                         collapsed && "is-collapsed",
                         scrollState.hasTopFade && "has-top-fade",
                         scrollState.hasBottomFade && "has-bottom-fade",
@@ -404,7 +383,7 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
                     <div ref={sectionsRef} className="app-workspace-sidebar-sections">
                         <nav className="app-workspace-sidebar-navigation" aria-label={t("nav.sections.create")}>
                             {groups.map((group, index) => (
-                                <NavGroup key={index} group={group} activeId={activeId} onNavigate={onNavigate} onOpenSearch={onOpenSearch} onLogout={() => void handleLogout()} collapsed={collapsed} />
+                                <NavGroup key={index} group={group} activeId={activeId} onNavigate={onNavigate} onLogout={() => void handleLogout()} collapsed={collapsed} />
                             ))}
                         </nav>
                         {!teamId && activeId === "home" ? <WorkspaceSidebarExtensionSlot /> : null}

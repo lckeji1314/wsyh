@@ -5,7 +5,7 @@ import { creationMessageNeedsResultSync } from "./creation-conversations";
 import { creationMessageMayHaveExternalVideoResult } from "@/lib/creation-message-recovery";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import lumiAvatarUrl from "@/assets/lumi-avatar.webp?no-inline";
-import { AlertCircle, AlertTriangle, CircleStop, CloudOff, Copy, Download, FileText, Film, Image as ImageIcon, ImageOff, Maximize2, Music2, Pencil, RefreshCw, RotateCcw, UserRound, X, type LucideIcon, Blocks } from "lucide-react";
+import { AlertCircle, AlertTriangle, Check, CircleStop, CloudOff, Copy, Download, FileText, Film, Image as ImageIcon, ImageOff, Maximize2, Music2, Pencil, RefreshCw, RotateCcw, UserRound, X, type LucideIcon, Blocks } from "lucide-react";
 import { GenerationToolCard, type GenerationToolStatus } from "@/components/ai/generation-tool-card";
 import { GenerationPhaseSteps } from "@/components/ai/generation-phase-steps";
 import { MessageReasoning } from "@/components/ai/message-reasoning";
@@ -191,7 +191,10 @@ export function CreationUserMessage({ item, shotNumber, onEditUserMessage }: { i
     const [previewUrl, setPreviewUrl] = useState("");
     const [previewStorageKey, setPreviewStorageKey] = useState<string | undefined>(undefined);
     const [previewType, setPreviewType] = useState<"image" | "video">("image");
+    const [copied, setCopied] = useState(false);
+    const copyResetTimer = useRef(0);
     const copyText = useCopyText();
+    useEffect(() => () => window.clearTimeout(copyResetTimer.current), []);
     const visiblePrompt = displayCanvasResourceMentions(item.content, item.references || []);
     const user = useUserStore((state) => state.user);
     return (
@@ -254,9 +257,24 @@ export function CreationUserMessage({ item, shotNumber, onEditUserMessage }: { i
                 </div>
             ) : null}
             <div className="creation-user-message-actions">
-                <Tooltip title="复制提示词">
-                    <button type="button" className="creation-user-message-copy" aria-label="复制提示词" onClick={() => copyText(visiblePrompt, "提示词已复制")}>
-                        <Copy />
+                <Tooltip title={copied ? "已复制" : "复制提示词"}>
+                    <button
+                        type="button"
+                        className={`creation-user-message-copy${copied ? " is-copied" : ""}`}
+                        aria-label={copied ? "提示词已复制" : "复制提示词"}
+                        onClick={() => {
+                            copyText(visiblePrompt, "提示词已复制");
+                            setCopied(true);
+                            window.clearTimeout(copyResetTimer.current);
+                            copyResetTimer.current = window.setTimeout(() => setCopied(false), 1500);
+                        }}
+                    >
+                        <span className="creation-copy-morph-icon is-copy" aria-hidden="true">
+                            <Copy />
+                        </span>
+                        <span className="creation-copy-morph-icon is-check" aria-hidden="true">
+                            <Check />
+                        </span>
                     </button>
                 </Tooltip>
                 <Tooltip title="编辑并重新发送">

@@ -108,7 +108,7 @@ export const frFR: Messages = {
             topup: "Recharger / échanger",
             actions: "Actions du compte",
             settings: "Compte et paramètres",
-            profileHome: "Mon profil",
+            profileHome: "Paramètres personnels",
             feedback: "Commentaires",
             teamCreation: "Studio d’équipe",
             personalSpace: "Espace personnel",

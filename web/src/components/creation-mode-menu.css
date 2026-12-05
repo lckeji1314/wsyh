@@ -5,10 +5,10 @@
     flex: 0 0 auto;
     gap: var(--space-2);
     padding: var(--space-2) var(--space-3);
-    border: 0;
+    border: 1px solid color-mix(in srgb, var(--user-studio-accent, #6366f1) 18%, transparent);
     border-radius: var(--user-radius-button);
-    background: color-mix(in srgb, var(--product-accent-cyan) 10%, var(--user-surface));
-    color: var(--product-accent-cyan);
+    background: color-mix(in srgb, var(--user-studio-accent, #6366f1) 10%, var(--user-surface));
+    color: var(--user-studio-accent, #4f46e5);
     font: inherit;
     font-size: var(--fs-ui);
     font-weight: 500;
@@ -16,10 +16,12 @@
     cursor: pointer;
     transition:
         background var(--user-motion),
+        border-color var(--user-motion),
         color var(--user-motion);
 }
 .creation-mode-menu-trigger:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--product-accent-cyan) 17%, var(--user-surface));
+    border-color: color-mix(in srgb, var(--user-studio-accent, #6366f1) 30%, transparent);
+    background: color-mix(in srgb, var(--user-studio-accent, #6366f1) 16%, var(--user-surface));
 }
 .creation-mode-menu-trigger > svg {
     width: 16px;

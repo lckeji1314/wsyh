@@ -7,7 +7,7 @@ description: 信封、错误码与 OpenAPI
 
 ## 常驻通知展示
 
-沿用 `/banner-announcements` 与 `/admin/banner-announcements` 接口。公告包含 `stylePreset`（`aurora/ocean/sunset/festival/graphite/fireworks/premiere/winter/blossom/obsidian`）、可空 `palette`（`background/gradient/foreground/accent` 四个不透明六位HEX）、`labelText`（16字）、`ctaLabel`（20字）、`countdownMode`（`none/start/end`）和可空 `countdownAt`。通知类型只表示内容分类；外观与分类独立。
+沿用 `/banner-announcements` 与 `/admin/banner-announcements` 接口。公告包含 `stylePreset`（`aurora/ocean/sunset/festival/graphite/fireworks/premiere/winter/blossom/obsidian/nebula/cyber/champagne/emerald/coral/spring/lantern/sakura/dragonboat/qixi/midautumn/national/carnival` 共 23 套）、可空 `palette`（`background/gradient/foreground/accent` 四个不透明六位HEX）、`labelText`（16字）、`ctaLabel`（20字）、`countdownMode`（`none/start/end`）和可空 `countdownAt`。通知类型只表示内容分类；外观与分类独立。
 
 自定义文字色对两个渐变端点均须达到4.5:1，强调色用于装饰和按钮背景；按钮文字自动选可读黑白。CTA文案需要有效链接，链接只接受安全站内路径或HTTP(S)，不接受协议相对、反斜杠、控制字符或带凭据地址。倒计时启用必须填写独立目标，关闭清空目标，展示期仍由`startsAt/endsAt`控制。
 
@@ -17,7 +17,7 @@ description: 信封、错误码与 OpenAPI
 
 积分中心继续提供一次性积分充值与存储扩容。商品读取和管理复用 `/payments/products` 与 `/admin/payments/products`，不增加会员订阅或模型权限。
 
-商品包含 `referenceAmountFen`（同币种参考价，0不展示）、`promotionDisplay`（`none`、`amount`、`discount`）、`badgeText`、`badgeColor`（不透明六位HEX）、`featured`，以及 `bonusCreditsMicrocredits`、`bonusStorageBytes` 和 `revision`。参考价不得低于售价；徽章最多12字，为纯文本。套餐介绍 `description` 与卖点 `sellingPoints` 已退场，商品读取和增改合同不再包含这两个字段。优惠金额与折扣由实际售价和参考价推导；只有真实限时商品展示活动倒计时。
+商品包含 `referenceAmountFen`（同币种参考价，0不展示）、`promotionDisplay`（`none`、`amount`、`discount`）、`badgeText`、`badgeColor`（不透明六位HEX）、`featured`、`cardTheme`（`standard`、`popular`、`vip`、`flash`）、`subtitle`（60字）、`perks`（最多4条，每条24字）、`urgencyText`（24字）、`showUnitValue`（自动展示加赠比例与单价折算），以及 `bonusCreditsMicrocredits`、`bonusStorageBytes` 和 `revision`。参考价不得低于售价；徽章最多12字，为纯文本。优惠金额与折扣由实际售价和参考价推导；只有真实限时商品展示秒级活动倒计时，库存商品展示剩余进度。积分不设到期扣回。
 
 `creditsMicrocredits` 和 `storageBytes` 始终表示实际到账总量；赠送字段只是其中的组成部分，基础量等于总量减赠送量。赠送不能为负或达到总量，另一商品类型的赠送字段必须为0。积分总量一次入账，不新增独立赠分期限；赠送容量与整包同一有效期。存储期限按到账起N天计算，0表示永久，多次购买分别生效和到期。
 

@@ -1,64 +1,3 @@
-/* One aligned dot field behind ordinary workspace pages; content surfaces stay opaque. */
-.app-workspace-stage.has-pointer-field {
-    isolation: isolate;
-}
-.app-user-workspace .app-workspace-stage.has-pointer-field > .workspace-route-content > :is(.app-user-content, .settings-page, .plugins-page, .creation-home) {
-    background: transparent !important;
-}
-.workspace-pointer-field {
-    --workspace-field-dot: color-mix(in srgb, var(--product-accent-cyan) 14%, transparent);
-    --workspace-field-active-dot: color-mix(in srgb, var(--product-accent-cyan) 22%, transparent);
-    --workspace-field-glow: color-mix(in srgb, var(--product-accent-cyan) 9%, transparent);
-    --workspace-pointer-x: 0px;
-    --workspace-pointer-y: 0px;
-    --workspace-pointer-active: 0;
-    position: absolute;
-    z-index: -1;
-    inset: 0;
-    overflow: hidden;
-    pointer-events: none;
-    contain: paint;
-}
-.dark .workspace-pointer-field {
-    --workspace-field-glow: color-mix(in srgb, var(--product-accent-cyan) 12%, transparent);
-}
-.app-workspace-stage:has(.creation-home[data-empty]) > .workspace-pointer-field {
-    background: radial-gradient(ellipse 45% 240px at 50% -80px, var(--workspace-field-glow), transparent 80%);
-}
-.workspace-pointer-field::before,
-.workspace-pointer-field::after {
-    position: absolute;
-    pointer-events: none;
-    content: "";
-}
-.workspace-pointer-field::before {
-    inset: 0;
-    background: radial-gradient(circle, var(--workspace-field-dot) 1.4px, transparent 1.8px) 0 0 / 22px 22px;
-    mask-image: radial-gradient(ellipse 70% 360px at 50% 0, var(--color-neutral-950), transparent 100%);
-}
-.workspace-pointer-field::after {
-    top: 0;
-    left: 0;
-    width: 280px;
-    height: 280px;
-    background-image: radial-gradient(circle, var(--workspace-field-active-dot) 1.4px, transparent 1.8px);
-    background-size: 22px 22px;
-    background-position: calc(140px - var(--workspace-pointer-x)) calc(140px - var(--workspace-pointer-y));
-    transform: translate3d(calc(var(--workspace-pointer-x) - 140px), calc(var(--workspace-pointer-y) - 140px), 0);
-    mask-image: radial-gradient(circle at center, var(--color-neutral-950) 16%, transparent 70%);
-    opacity: var(--workspace-pointer-active);
-    transition: opacity 160ms ease-out;
-}
-.no-motion .workspace-pointer-field::after {
-    display: none;
-}
-@media (prefers-reduced-motion: reduce), (pointer: coarse), (hover: none) {
-    .workspace-pointer-field::after {
-        display: none;
-        transition: none;
-    }
-}
-
 /* Shared product components. Page files own composition; these rules own material,
    control geometry and interaction. Spatial canvas and admin layouts stay isolated. */
 .app-user-workspace .studio-collection-page > div {
@@ -179,6 +118,7 @@
     height: 100%;
 }
 .canvas-collection-card:is(:hover, :focus-within) .canvas-collection-preview-media :is(img, video) {
+    transform: scale(1.028);
 }
 /* 顶部柔和压暗：浮在封面上的多选/更多按钮在亮图上依然清晰，仅 hover 时出现。 */
 .canvas-collection-preview::after {
@@ -443,6 +383,10 @@
     transition: transform 250ms var(--product-ease, ease-out);
 }
 .canvas-collection-card:is(:hover, :focus-within) .canvas-project-placeholder-tile {
+    transform: translateY(-2px) scale(1.04);
+    box-shadow:
+        0 0 0 1px var(--user-border-strong),
+        0 6px 14px -4px rgba(79, 70, 229, 0.14);
 }
 .canvas-project-placeholder-tile svg {
     width: 20px;
@@ -694,20 +638,28 @@
     .app-product-workspace .story-launcher-input.ant-input::placeholder {
         color: var(--user-ink-soft) !important;
     }
-    /* 内容卡：默认无边无影，hover/focus-within 只把表面压深一级，不位移。 */
+    /* 内容卡：带微光细描边与顶部镜面高光，hover/focus-within 点亮冷蓝边缘并浮现柔和景深。 */
     .app-user-workspace .product-collection-card {
         overflow: hidden;
         border: 0 !important;
         border-radius: var(--user-radius-card) !important;
         background: var(--user-surface) !important;
         color: var(--user-ink) !important;
-        box-shadow: none !important;
-        transition: background var(--user-motion);
+        box-shadow:
+            inset 0 1px 0 rgba(255, 255, 255, 0.05),
+            inset 0 0 0 1px var(--user-border),
+            var(--user-shadow-card) !important;
+        transition:
+            background var(--user-motion),
+            box-shadow var(--user-motion);
     }
     .app-user-workspace .product-collection-card:hover,
     .app-user-workspace .product-collection-card:focus-within {
         background: var(--user-card-hover) !important;
-        box-shadow: none !important;
+        box-shadow:
+            inset 0 1px 0 rgba(255, 255, 255, 0.12),
+            inset 0 0 0 1px var(--user-border-strong),
+            var(--user-shadow-hover) !important;
     }
     .app-user-workspace .product-collection-card.is-selected {
         outline: 2px solid var(--user-accent);
@@ -939,6 +891,20 @@
     color: var(--user-ink-muted) !important;
     font-size: 12px !important;
     line-height: 1.5 !important;
+}
+
+.app-product-workspace .app-page-header-meta {
+    display: inline-flex;
+    height: 22px;
+    align-items: center;
+    padding: 0 8px;
+    border: 1px solid var(--user-border);
+    border-radius: 999px;
+    background: var(--user-surface-muted);
+    color: var(--user-ink-muted);
+    font-size: 11.5px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
 }
 
 .app-product-workspace .app-page-header > div:last-child {
@@ -1240,37 +1206,50 @@
         grid-template-columns: minmax(0, 1fr);
     }
 }
-/* 内容库分段筛选：创作历史状态栏与视图共用同一组几何。
-   轨道 34px（紧凑 28px）+ 3px 内衬，选中块为卡片表面，计数为弱化等宽数字。 */
-.app-product-workspace :is(.collection-toolbar, .task-center-statusbar) .app-segmented {
+/* 内容库分段筛选与页面分段切换（含素材库「我的素材 / 官方素材」）：
+   轨道 34px（紧凑 28px）+ 3px 内衬，弹簧滑动选中块，明暗对比清晰。 */
+.app-user-workspace .app-segmented {
     width: fit-content;
     max-width: 100%;
     height: var(--user-control-height);
     align-items: stretch;
-    border-radius: var(--user-radius-button);
+    border: 1px solid var(--user-border);
+    border-radius: 10px;
     background: var(--user-surface-muted);
-    padding: 4px;
+    padding: 3px;
 }
-.app-product-workspace :is(.collection-toolbar, .task-center-statusbar) .app-segmented.is-sm {
+.dark .app-user-workspace .app-segmented {
+    border-color: rgba(196, 214, 255, 0.12);
+    background: rgba(255, 255, 255, 0.045);
+}
+.app-user-workspace .app-segmented.is-sm {
     height: var(--user-control-height-sm);
     padding: 2px;
-    border-radius: var(--user-radius-button-sm);
+    border-radius: 8px;
 }
-.app-product-workspace :is(.collection-toolbar, .task-center-statusbar) .app-segmented-thumb {
-    inset-block: 4px;
-    border-radius: 4px;
+.app-user-workspace .app-segmented-thumb {
+    inset-block: 3px;
+    border-radius: 7px;
     background: var(--user-surface);
-    box-shadow: none;
+    box-shadow:
+        0 1px 3px rgba(15, 23, 42, 0.09),
+        0 0 0 0.5px rgba(15, 23, 42, 0.06);
 }
-.app-product-workspace :is(.collection-toolbar, .task-center-statusbar) .app-segmented.is-sm .app-segmented-thumb {
+.dark .app-user-workspace .app-segmented-thumb {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.09));
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.16),
+        0 2px 8px -2px rgba(0, 0, 0, 0.45);
+}
+.app-user-workspace .app-segmented.is-sm .app-segmented-thumb {
     inset-block: 2px;
-    border-radius: 4px;
+    border-radius: 6px;
 }
-.app-product-workspace :is(.collection-toolbar, .task-center-statusbar) .app-segmented-item {
+.app-user-workspace .app-segmented-item {
     min-height: 0;
     gap: 8px;
-    border-radius: 8px;
-    padding-inline: 8px;
+    border-radius: 7px;
+    padding-inline: 12px;
     color: var(--user-ink-muted);
     font-size: var(--user-button-font-size);
     font-weight: var(--user-button-font-weight);
@@ -1278,23 +1257,24 @@
         color var(--product-state) var(--product-ease),
         background var(--product-state) var(--product-ease);
 }
-.app-product-workspace :is(.collection-toolbar, .task-center-statusbar) .app-segmented.is-sm .app-segmented-item {
-    padding-inline: 8px;
-    border-radius: 4px;
+.app-user-workspace .app-segmented.is-sm .app-segmented-item {
+    padding-inline: 9px;
+    border-radius: 6px;
     font-size: var(--fs-caption);
 }
-.app-product-workspace :is(.collection-toolbar, .task-center-statusbar) .app-segmented-item svg {
+.app-user-workspace .app-segmented-item svg {
     width: 14px;
     height: 14px;
     stroke-width: var(--user-button-icon-stroke);
 }
-.app-product-workspace :is(.collection-toolbar, .task-center-statusbar) .app-segmented-item:not(:disabled):hover {
+.app-user-workspace .app-segmented-item:not(:disabled):hover {
     background: transparent;
     color: var(--user-ink);
 }
-.app-product-workspace :is(.collection-toolbar, .task-center-statusbar) .app-segmented-item[aria-checked="true"] {
+.app-user-workspace .app-segmented-item[aria-checked="true"] {
     background: transparent;
     color: var(--user-ink);
+    font-weight: 600;
     box-shadow: none;
 }
 .app-product-workspace .app-segmented-count {
@@ -1367,11 +1347,38 @@
     position: absolute;
     inset: 0;
     z-index: 0;
-    border: 1px solid color-mix(in srgb, var(--user-ink) 3%, transparent);
-    border-radius: var(--r-md) !important;
-    background: color-mix(in srgb, var(--user-ink) 7%, transparent) !important;
-    box-shadow: none;
+    border: 1px solid rgba(165, 180, 252, 0.16);
+    border-radius: 9px !important;
+    background: linear-gradient(100deg, rgba(129, 140, 248, 0.14) 0%, rgba(255, 255, 255, 0.065) 55%, rgba(56, 189, 248, 0.08) 100%) !important;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.08),
+        0 2px 8px -2px rgba(0, 0, 0, 0.28);
     pointer-events: none;
+}
+.app-user-workspace .app-workspace-nav-active-pill::before {
+    position: absolute;
+    left: 2px;
+    top: 7px;
+    bottom: 7px;
+    width: 2.5px;
+    border-radius: 999px;
+    background: linear-gradient(180deg, #818cf8 0%, #38bdf8 100%);
+    box-shadow: 0 0 8px rgba(129, 140, 248, 0.55);
+    content: "";
+}
+html:not(.dark) .app-user-workspace .app-workspace-nav-active-pill {
+    border-color: rgba(99, 102, 241, 0.18);
+    background: linear-gradient(100deg, rgba(238, 242, 255, 0.92) 0%, #ffffff 56%, rgba(240, 249, 255, 0.9) 100%) !important;
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.9),
+        0 2px 8px -2px rgba(79, 70, 229, 0.1);
+}
+html:not(.dark) .app-user-workspace .app-workspace-nav-active-pill::before {
+    background: linear-gradient(180deg, #4f46e5 0%, #0ea5e9 100%);
+    box-shadow: 0 0 6px rgba(79, 70, 229, 0.32);
+}
+.app-user-workspace .app-workspace-sidebar-nav.is-collapsed .app-workspace-nav-active-pill::before {
+    display: none;
 }
 .app-user-workspace .app-workspace-nav-link > :not(.app-workspace-nav-active-pill) {
     position: relative;
@@ -1394,10 +1401,12 @@
 .app-user-workspace .app-workspace-nav-icon svg {
     color: currentColor !important;
     opacity: 1 !important;
+    transition: color 160ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 .app-user-workspace .app-workspace-nav-link.is-active .app-workspace-nav-icon {
     background: transparent;
     box-shadow: none;
+    color: var(--user-studio-accent, #6366f1);
 }
 
 .creation-floating-prompt {
@@ -1883,39 +1892,10 @@
     }
 }
 
-/* 侧栏与顶栏：细边界、顶部微光和更清晰的选中态。 */
-.app-user-workspace .app-workspace-sidebar {
-    border-right: 1px solid color-mix(in srgb, var(--user-border) 65%, transparent) !important;
-    background: linear-gradient(180deg, color-mix(in srgb, var(--workspace-accent) 3%, var(--user-page-bg)) 0%, var(--user-page-bg) 44%) !important;
-}
-.app-user-workspace .app-workspace-nav-link.is-active::before {
-    position: absolute;
-    top: 50%;
-    left: -7px;
-    width: 2px;
-    height: 15px;
-    border-radius: var(--r-full);
-    background: var(--workspace-accent);
-    opacity: 0.9;
-    transform: translateY(-50%);
-    content: "";
-}
+/* 侧栏：与沉降外壳融为一体，不加硬分割线与彩光渐变；选中态由滑动胶囊承载。 */
 .app-user-workspace .app-workspace-nav-group-label {
     color: var(--user-ink-soft) !important;
-    font-size: var(--fs-label) !important;
-    font-weight: 500 !important;
-    letter-spacing: 0.02em !important;
-}
-/* 亮色框架：侧栏从白色页面里分出层次，导航文字加深。 */
-html:not(.dark) .app-user-workspace .app-workspace-sidebar {
-    background: linear-gradient(180deg, color-mix(in oklab, var(--workspace-accent) 3%, var(--color-neutral-100)) 0%, color-mix(in oklab, var(--workspace-accent) 1%, var(--color-neutral-50)) 100%) !important;
-    border-right-color: color-mix(in srgb, var(--user-ink) 9%, transparent) !important;
-}
-html:not(.dark) .app-user-workspace .app-workspace-nav-group-label,
-html:not(.dark) .app-user-workspace .app-workspace-nav-group-toggle {
-    color: color-mix(in srgb, var(--user-ink) 64%, transparent) !important;
-}
-html:not(.dark) .app-user-workspace .app-workspace-nav-active-pill {
-    border-color: color-mix(in srgb, var(--user-ink) 5%, transparent);
-    background: color-mix(in srgb, var(--user-ink) 8%, transparent) !important;
+    font-size: 11px !important;
+    font-weight: 600 !important;
+    letter-spacing: 0.04em !important;
 }

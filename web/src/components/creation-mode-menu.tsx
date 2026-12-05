@@ -1,10 +1,10 @@
 import { Dropdown } from "antd";
-import { Check, ChevronDown, Film, Image, MessageSquareText } from "lucide-react";
+import { Bot, Check, ChevronDown, Film, Image } from "lucide-react";
 import type { CreationMode } from "@/lib/creation-mode";
 import "./creation-mode-menu.css";
 
 const modes = [
-    { key: "text" as const, label: "文本模式", icon: MessageSquareText },
+    { key: "text" as const, label: "Agent 模式", icon: Bot },
     { key: "image" as const, label: "图片模式", icon: Image },
     { key: "video" as const, label: "视频模式", icon: Film },
 ];

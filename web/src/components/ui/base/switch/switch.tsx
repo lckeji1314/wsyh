@@ -84,11 +84,11 @@ export function Switch({ size = "md", checked: checkedProp, defaultChecked = fal
             disabled={disabled}
             onClick={handleClick}
             className={cn(
-                "group/switch relative inline-flex shrink-0 select-none items-center align-middle transition-colors motion-reduce:transition-none",
-                "data-[state=on]:bg-foreground",
-                "data-[state=off]:bg-surface-tertiary data-[state=off]:ring-1 data-[state=off]:ring-inset data-[state=off]:ring-foreground/15",
+                "group/switch relative inline-flex shrink-0 select-none items-center align-middle transition-[background-color,box-shadow] duration-250 ease-out motion-reduce:transition-none",
+                "data-[state=on]:bg-emerald-500 dark:data-[state=on]:bg-emerald-500 data-[state=on]:shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]",
+                "data-[state=off]:bg-slate-200/95 dark:data-[state=off]:bg-white/14 data-[state=off]:ring-1 data-[state=off]:ring-inset data-[state=off]:ring-slate-900/16 dark:data-[state=off]:ring-white/18",
                 "focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
-                "disabled:cursor-not-allowed disabled:opacity-45",
+                "disabled:cursor-not-allowed disabled:opacity-55",
                 loading && "cursor-wait",
                 geometry.root,
                 hasText && size === "md" && geometry.hasTextRoot,
@@ -100,14 +100,14 @@ export function Switch({ size = "md", checked: checkedProp, defaultChecked = fal
             {unCheckedChildren !== undefined ? (
                 <span
                     aria-hidden="true"
-                    className={cn("absolute top-1/2 right-1.5 -translate-y-1/2 text-xs leading-none font-medium transition-opacity motion-reduce:transition-none", checked ? "text-foreground/55 opacity-0" : "text-foreground/55 opacity-100")}
+                    className={cn("absolute top-1/2 right-1.5 -translate-y-1/2 text-xs leading-none font-medium transition-opacity motion-reduce:transition-none", checked ? "text-foreground/55 opacity-0" : "text-foreground/65 opacity-100")}
                 >
                     {unCheckedChildren}
                 </span>
             ) : null}
             {/* 开态文案（左侧，反色） */}
             {checkedChildren !== undefined ? (
-                <span aria-hidden="true" className={cn("absolute top-1/2 left-1.5 -translate-y-1/2 text-xs leading-none font-medium transition-opacity motion-reduce:transition-none", checked ? "text-background opacity-100" : "text-background opacity-0")}>
+                <span aria-hidden="true" className={cn("absolute top-1/2 left-1.5 -translate-y-1/2 text-xs leading-none font-medium transition-opacity motion-reduce:transition-none", checked ? "text-white opacity-100" : "text-white opacity-0")}>
                     {checkedChildren}
                 </span>
             ) : null}
@@ -115,10 +115,10 @@ export function Switch({ size = "md", checked: checkedProp, defaultChecked = fal
                 aria-hidden="true"
                 data-state={checked ? "on" : "off"}
                 className={cn(
-                    "sc-switch-thumb absolute left-0.5 top-1/2 grid -translate-y-1/2 place-items-center rounded-full border border-border/80 bg-surface-strong transition-transform duration-150 ease-out motion-reduce:transition-none",
+                    "sc-switch-thumb absolute left-0.5 top-1/2 grid -translate-y-1/2 place-items-center rounded-full border border-slate-900/12 bg-white shadow-[0_1px_3px_rgba(15,23,42,0.2)] transition-transform duration-350 ease-[cubic-bezier(0.3,1.45,0.5,1)] motion-reduce:transition-none dark:border-white/20",
                     thumbClass,
                     checked ? "origin-right" : "origin-left",
-                    !disabled && !loading && "motion-safe:group-active/switch:scale-x-110",
+                    !disabled && !loading && "motion-safe:group-active/switch:scale-x-125 motion-safe:group-active/switch:scale-y-90",
                 )}
             >
                 {loading ? <span className="size-2.5 rounded-full border-[1.5px] border-foreground border-t-transparent motion-safe:animate-spin" /> : null}

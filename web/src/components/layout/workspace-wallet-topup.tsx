@@ -1,16 +1,15 @@
 import { Button, Skeleton } from "antd";
-import { Check, ChevronDown, CircleAlert, Coins, FolderOpen, HardDrive } from "lucide-react";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Check, ChevronDown, CircleAlert, Clock, Crown, Flame, FolderOpen, Sparkles, Zap } from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
 import { PaymentBrandIcon } from "@/components/payment-brand-icons";
-import { SegmentedControl } from "@/components/ui/base/segmented-control";
 import { Select } from "@/components/ui/base/select";
 import { formatCredits } from "@/constant/credits";
 import { currentLocale, translate } from "@/i18n";
 import { accountStorageMeter, accountStorageStateMessage, formatStorageCapacity, formatStorageDate } from "@/lib/account-storage-usage";
 import { estimatePaymentCharge, type PaymentOption } from "@/lib/payment-options";
-import { topupBadgeForeground, topupGrantParts, topupPromotion } from "@/lib/topup-product";
+import { normalizeTopupCardTheme, topupBadgeForeground, topupGrantParts, topupPromotion, topupTimedCountdownParts, topupUnitPrice } from "@/lib/topup-product";
 import { cn } from "@/lib/utils";
 import { formatPaymentAmount, type TopupProduct, type TopupProductKind } from "@/services/api/payments";
 import type { AccountFileStorageUsage } from "@/services/api/resources";
@@ -42,7 +41,14 @@ function availabilityLabel(product: TopupProduct, now: number) {
     if (state === "sold_out") return translate("account.wallet.topup.soldOut");
     if (product.saleStrategy === "inventory") return translate("account.wallet.topup.stockRemaining", { count: product.stockRemaining ?? 0 });
     if (product.saleStrategy === "periodic") return translate("account.wallet.topup.periodicLimit", { days: product.periodDays, limit: product.periodPurchaseLimit });
-    if (product.saleStrategy === "timed" && product.saleEndAt) return translate("account.wallet.topup.endsAt", { time: date(product.saleEndAt) });
+    if (product.saleStrategy === "timed" && product.saleEndAt) {
+        const countdown = topupTimedCountdownParts(product.saleEndAt, now);
+        if (countdown) {
+            const timeText = countdown.days > 0 ? translate("account.wallet.topup.countdownDaysClock", { days: countdown.days, clock: countdown.clock }) : countdown.clock;
+            return translate("account.wallet.topup.countdownEnds", { time: timeText });
+        }
+        return translate("account.wallet.topup.endsAt", { time: date(product.saleEndAt) });
+    }
     return !product.canPurchase ? translate("account.wallet.topup.notAvailable") : "";
 }
 function promotionLabel(product: TopupProduct) {
@@ -55,27 +61,70 @@ function promotionLabel(product: TopupProduct) {
 function compactProductPrice(amountFen: number, currency: string) {
     return new Intl.NumberFormat(currentLocale(), { style: "currency", currency, minimumFractionDigits: amountFen % 100 === 0 ? 0 : 2, maximumFractionDigits: 2 }).format(amountFen / 100);
 }
+function formatUnitRate(value: number, currency: string) {
+    const decimals = value < 0.1 ? 3 : 2;
+    return new Intl.NumberFormat(currentLocale(), { style: "currency", currency, minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(value);
+}
 function grantPartValue(product: TopupProduct, amount: number) {
     return product.kind === "storage" ? formatStorageCapacity(amount) : translate("account.wallet.topup.creditsValue", { amount: formatCredits(amount, 6) });
 }
 
-function ProductCard({ product, selected, busy, now, onSelect }: { product: TopupProduct; selected: boolean; busy: boolean; now: number; onSelect: () => void }) {
+export function WalletProductPreviewCard({ product, selected, busy = false, now, onSelect }: { product: TopupProduct; selected: boolean; busy?: boolean; now: number; onSelect?: () => void }) {
     const { t } = useTranslation();
     const available = topupProductPurchasable(product, now);
+    const state = saleState(product, now);
     const availability = availabilityLabel(product, now);
     const grant = topupGrantParts(product);
     const promotion = topupPromotion(product);
     const badgeInk = topupBadgeForeground(product.badgeColor);
+    const theme = normalizeTopupCardTheme(product.cardTheme);
     const duration = product.kind === "storage" ? (product.storageDurationDays ? t("account.wallet.topup.storageTerm", { days: product.storageDurationDays }) : t("account.wallet.topup.permanent")) : "";
     const bonus = grant.bonus > 0 ? t("account.wallet.topup.bonusIncluded", { bonus: grantPartValue(product, grant.bonus) }) : "";
-    const label = [product.name, compactProductPrice(product.amountFen, product.currency), topupProductValue(product), bonus, promotionLabel(product), duration, availability].filter(Boolean).join("，");
+    const unitRate = product.showUnitValue ? topupUnitPrice(product) : null;
+    const unitRateLabel = unitRate ? t(unitRate.unit === "GB" ? "account.wallet.topup.unitPerGB" : "account.wallet.topup.unitPerCredit", { price: formatUnitRate(unitRate.value, unitRate.currency) }) : "";
+    const bonusRateLabel = product.showUnitValue && grant.bonusPercent > 0 ? t("account.wallet.topup.bonusRate", { percent: grant.bonusPercent }) : "";
+    const subtitle = product.subtitle?.trim() || "";
+    const urgencyText = product.urgencyText?.trim() || "";
+    const perks = (product.perks || [])
+        .map((item) => item.trim())
+        .filter(Boolean)
+        .slice(0, 4);
+    const stockRatio = product.saleStrategy === "inventory" && product.stockTotal && product.stockTotal > 0 && state !== "sold_out" ? Math.max(4, Math.min(100, Math.round(((product.stockRemaining ?? 0) / product.stockTotal) * 100))) : null;
+    const timedActive = product.saleStrategy === "timed" && state !== "ended" && state !== "upcoming" && Boolean(product.saleEndAt);
+
+    const handlePointerMove = (event: PointerEvent<HTMLButtonElement>) => {
+        const rect = event.currentTarget.getBoundingClientRect();
+        event.currentTarget.style.setProperty("--mx", `${event.clientX - rect.left}px`);
+        event.currentTarget.style.setProperty("--my", `${event.clientY - rect.top}px`);
+    };
+
+    const label = [product.name, compactProductPrice(product.amountFen, product.currency), topupProductValue(product), bonus, promotionLabel(product), subtitle, duration, urgencyText, availability].filter(Boolean).join("，");
+    const themeIcon = theme === "vip" ? <Crown aria-hidden="true" /> : theme === "flash" ? <Zap aria-hidden="true" /> : theme === "popular" || product.featured ? <Sparkles aria-hidden="true" /> : null;
+
     return (
-        <button type="button" className={cn("wallet-topup-card", product.featured && "is-featured", selected && "is-selected")} aria-label={label} aria-pressed={selected} disabled={!available || busy} onClick={onSelect}>
+        <button
+            type="button"
+            data-card-theme={theme}
+            className={cn("wallet-topup-card", `is-theme-${theme}`, product.featured && "is-featured", selected && "is-selected", (perks.length > 0 || Boolean(subtitle)) && "has-merchandising")}
+            aria-label={label}
+            aria-pressed={selected}
+            disabled={!available || busy}
+            onPointerMove={handlePointerMove}
+            onClick={onSelect}
+        >
             <span className="wallet-topup-card-header">
                 {product.badgeText ? (
                     <span className="wallet-topup-card-badges">
                         <span className="wallet-topup-chip is-custom" style={badgeInk ? ({ "--wallet-badge-bg": product.badgeColor, "--wallet-badge-fg": badgeInk } as CSSProperties) : undefined}>
+                            {themeIcon}
                             {product.badgeText}
+                        </span>
+                    </span>
+                ) : theme !== "standard" ? (
+                    <span className="wallet-topup-card-badges">
+                        <span className={cn("wallet-topup-chip", `is-theme-pill-${theme}`)}>
+                            {themeIcon}
+                            {theme === "vip" ? t("account.wallet.topup.themeVip") : theme === "flash" ? t("account.wallet.topup.themeFlash") : t("account.wallet.topup.recommended")}
                         </span>
                     </span>
                 ) : null}
@@ -86,17 +135,65 @@ function ProductCard({ product, selected, busy, now, onSelect }: { product: Topu
                     </span>
                 </span>
             </span>
-            <span className="wallet-topup-price-line">
-                <strong>{compactProductPrice(product.amountFen, product.currency)}</strong>
-                {promotion ? <del aria-label={t("account.wallet.topup.referencePrice")}>{compactProductPrice(promotion.referenceAmountFen, product.currency)}</del> : null}
-                {promotion ? <span className="wallet-topup-promotion">{promotionLabel(product)}</span> : null}
+
+            <span className="wallet-topup-card-core">
+                <span className="wallet-topup-price-line">
+                    <strong>{compactProductPrice(product.amountFen, product.currency)}</strong>
+                    {promotion ? <del aria-label={t("account.wallet.topup.referencePrice")}>{compactProductPrice(promotion.referenceAmountFen, product.currency)}</del> : null}
+                    {promotion ? <span className="wallet-topup-promotion">{promotionLabel(product)}</span> : null}
+                </span>
+
+                <span className="wallet-topup-card-grant">
+                    <span className="wallet-topup-card-value">{topupProductValue(product)}</span>
+                    {bonus ? <span className="wallet-topup-grant-bonus">{bonus}</span> : null}
+                </span>
+
+                {bonusRateLabel || unitRateLabel ? (
+                    <span className="wallet-topup-value-pills">
+                        {bonusRateLabel ? <span className="wallet-topup-rate-pill is-bonus">{bonusRateLabel}</span> : null}
+                        {unitRateLabel ? <span className="wallet-topup-rate-pill is-unit">{unitRateLabel}</span> : null}
+                    </span>
+                ) : null}
             </span>
-            <span className="wallet-topup-card-grant">
-                <span className="wallet-topup-card-value">{topupProductValue(product)}</span>
-                {bonus ? <span className="wallet-topup-grant-bonus">{bonus}</span> : null}
-            </span>
-            {duration ? <span className="wallet-topup-duration">{duration}</span> : null}
-            {availability ? <span className="wallet-topup-availability">{availability}</span> : null}
+
+            {subtitle || perks.length ? (
+                <span className="wallet-topup-card-detail">
+                    {subtitle ? <span className="wallet-topup-subtitle">{subtitle}</span> : null}
+                    {perks.length ? (
+                        <span className="wallet-topup-perks">
+                            {perks.map((perk, index) => (
+                                <span key={`${index}:${perk}`} className="wallet-topup-perk-item">
+                                    <Check aria-hidden="true" />
+                                    <span>{perk}</span>
+                                </span>
+                            ))}
+                        </span>
+                    ) : null}
+                </span>
+            ) : null}
+
+            {duration || urgencyText || availability ? (
+                <span className="wallet-topup-card-meta">
+                    {duration ? <span className="wallet-topup-duration">{duration}</span> : null}
+                    {urgencyText ? (
+                        <span className="wallet-topup-urgency">
+                            <Flame aria-hidden="true" />
+                            {urgencyText}
+                        </span>
+                    ) : null}
+                    {availability ? (
+                        <span className={cn("wallet-topup-availability", timedActive && "is-live-countdown")}>
+                            {timedActive ? <Clock aria-hidden="true" /> : null}
+                            {availability}
+                        </span>
+                    ) : null}
+                    {stockRatio !== null ? (
+                        <span className="wallet-topup-stock-bar" aria-hidden="true">
+                            <span style={{ width: `${stockRatio}%` }} />
+                        </span>
+                    ) : null}
+                </span>
+            ) : null}
         </button>
     );
 }
@@ -158,8 +255,6 @@ export function WalletTopupPanel({
     paymentOptions,
     usdCnyRate,
     activeKind,
-    onKindChange,
-    creditsEnabled,
     selectedProduct,
     onSelectProduct,
     selectedOptionKey,
@@ -177,8 +272,6 @@ export function WalletTopupPanel({
     paymentOptions: PaymentOption[];
     usdCnyRate?: string;
     activeKind: TopupProductKind;
-    onKindChange: (kind: TopupProductKind) => void;
-    creditsEnabled: boolean;
     selectedProduct?: TopupProduct;
     onSelectProduct: (id: string) => void;
     selectedOptionKey: string;
@@ -194,6 +287,9 @@ export function WalletTopupPanel({
     const [now, setNow] = useState(Date.now);
     const onRefreshRef = useRef(onRefresh);
     onRefreshRef.current = onRefresh;
+
+    const hasTimedProducts = products.some((product) => product.saleStrategy === "timed" && (product.saleStartAt || product.saleEndAt));
+
     useEffect(() => {
         const current = Date.now();
         setNow(current);
@@ -214,26 +310,23 @@ export function WalletTopupPanel({
         );
         return () => window.clearTimeout(timer);
     }, [products]);
+
+    useEffect(() => {
+        if (!hasTimedProducts) return;
+        const ticker = window.setInterval(() => setNow(Date.now()), 1000);
+        return () => window.clearInterval(ticker);
+    }, [hasTimedProducts]);
+
     const visible = products.filter((product) => product.kind === activeKind);
     const selected = selectedProduct?.kind === activeKind ? selectedProduct : undefined;
+    const selectedPromo = selected ? topupPromotion(selected) : null;
     const option = paymentOptions.find((item) => item.key === selectedOptionKey);
     const chargeFor = (item: PaymentOption) => (selected ? estimatePaymentCharge(selected.amountFen, selected.currency, item.settlementCurrency, usdCnyRate) : null);
     const charge = option ? chargeFor(option) : null;
     const canPay = Boolean(selected && topupProductPurchasable(selected, now) && charge && !error && !loading);
+
     return (
         <div className={cn("workspace-wallet-content", "wallet-topup", `is-${activeKind}`)}>
-            <div className="wallet-topup-toolbar">
-                <SegmentedControl
-                    ariaLabel={t("account.wallet.topup.category")}
-                    disabled={creating}
-                    value={activeKind}
-                    onChange={onKindChange}
-                    options={[
-                        ...(creditsEnabled ? [{ value: "credits" as const, label: t("account.wallet.topup.kinds.credits.group"), icon: <Coins aria-hidden="true" /> }] : []),
-                        { value: "storage", label: t("account.wallet.topup.kinds.storage.group"), icon: <HardDrive aria-hidden="true" /> },
-                    ]}
-                />
-            </div>
             {error ? (
                 <div className="wallet-topup-error" role="alert">
                     <CircleAlert aria-hidden="true" />
@@ -251,7 +344,7 @@ export function WalletTopupPanel({
                     ) : visible.length ? (
                         <div className="wallet-topup-grid">
                             {visible.map((product) => (
-                                <ProductCard key={product.id} product={product} selected={selected?.id === product.id} busy={creating || loading} now={now} onSelect={() => onSelectProduct(product.id)} />
+                                <WalletProductPreviewCard key={product.id} product={product} selected={selected?.id === product.id} busy={creating || loading} now={now} onSelect={() => onSelectProduct(product.id)} />
                             ))}
                         </div>
                     ) : !error ? (
@@ -268,6 +361,12 @@ export function WalletTopupPanel({
                     <div className="wallet-topup-pay-amount" aria-live="polite">
                         <span>{t("account.wallet.topup.totalDue")}</span>
                         <strong>{charge ? formatPaymentAmount(charge.amountFen, charge.currency) : "—"}</strong>
+                        {selected && charge ? (
+                            <span className="wallet-topup-pay-tags">
+                                {selectedPromo ? <em className="wallet-topup-pay-saved">{t("account.wallet.topup.checkoutSaved", { amount: compactProductPrice(selectedPromo.savingsAmountFen, selected.currency) })}</em> : null}
+                                <i className="wallet-topup-pay-grant">{t("account.wallet.topup.checkoutGrant", { grant: topupProductValue(selected) })}</i>
+                            </span>
+                        ) : null}
                     </div>
                     <div className="wallet-topup-pay-options">
                         <fieldset className="wallet-topup-payment-options" aria-label={t("account.wallet.topup.paymentMethod")}>
@@ -291,7 +390,7 @@ export function WalletTopupPanel({
                             options={paymentOptions.map((item) => ({ value: item.key, label: item.name, disabled: !chargeFor(item) }))}
                         />
                     </div>
-                    <Button type="primary" size="large" loading={creating} disabled={!canPay} onClick={onPay}>
+                    <Button type="primary" size="large" className="wallet-topup-submit-btn" loading={creating} disabled={!canPay} onClick={onPay}>
                         {t("account.wallet.topup.confirmPayment")}
                     </Button>
                 </footer>

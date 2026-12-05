@@ -1,0 +1,48 @@
+.magnet-dot-field {
+    --magnet-spring: cubic-bezier(0.3, 1.45, 0.5, 1);
+    display: grid;
+    grid-template-columns: repeat(var(--magnet-cols, 24), 1fr);
+    grid-template-rows: repeat(var(--magnet-rows, 10), 1fr);
+    place-items: center;
+    padding: 14px;
+    user-select: none;
+    pointer-events: none;
+    overflow: visible;
+}
+
+.magnet-dot-field.is-interactive {
+    pointer-events: auto;
+}
+
+.magnet-dot-field-node {
+    width: var(--magnet-dot-size, 3px);
+    height: var(--magnet-dot-size, 3px);
+    border-radius: 999px;
+    background: var(--magnet-dot-color, color-mix(in srgb, var(--user-studio-accent, #4f46e5) 68%, var(--user-ink, #0f172a)));
+    opacity: calc((var(--magnet-base-opacity, 0.22) + var(--p, 0) * 0.72) * var(--edge, 1));
+    transform: translate3d(var(--x, 0px), var(--y, 0px), 0) scale(calc(1 + var(--p, 0) * 1.55));
+    transition:
+        transform 480ms var(--magnet-spring),
+        opacity 320ms ease,
+        background-color 220ms ease;
+    will-change: transform, opacity;
+}
+
+.magnet-dot-field.is-tracking .magnet-dot-field-node {
+    transition:
+        transform 85ms cubic-bezier(0.16, 1, 0.3, 1),
+        opacity 110ms ease;
+}
+
+.dark .magnet-dot-field-node {
+    background: var(--magnet-dot-color-dark, color-mix(in srgb, #a5b4fc 74%, #38bdf8));
+    opacity: calc((var(--magnet-base-opacity-dark, 0.19) + var(--p, 0) * 0.72) * var(--edge, 1));
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .magnet-dot-field-node,
+    .magnet-dot-field.is-tracking .magnet-dot-field-node {
+        transform: none !important;
+        transition: none !important;
+    }
+}

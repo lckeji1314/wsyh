@@ -69,6 +69,11 @@ type TopupProductRequest struct {
 	BadgeText                string                      `json:"badgeText"`
 	BadgeColor               string                      `json:"badgeColor"`
 	Featured                 bool                        `json:"featured"`
+	CardTheme                model.TopupCardTheme        `json:"cardTheme"`
+	Subtitle                 string                      `json:"subtitle"`
+	Perks                    []string                    `json:"perks"`
+	UrgencyText              string                      `json:"urgencyText"`
+	ShowUnitValue            bool                        `json:"showUnitValue"`
 	BonusCreditsMicrocredits int64                       `json:"bonusCreditsMicrocredits"`
 	BonusStorageBytes        int64                       `json:"bonusStorageBytes"`
 	Name                     string                      `json:"name"`

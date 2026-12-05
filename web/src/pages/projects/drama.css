@@ -144,45 +144,73 @@
 
 .drama-drop {
     position: relative;
+    isolation: isolate;
+    overflow: hidden;
     flex: 1;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 16px;
-    min-height: 360px;
-    padding: 40px 24px;
-    border-radius: var(--radius-2xl);
-    border: 1.5px dashed var(--drama-line-strong);
-    background: radial-gradient(70% 60% at 50% 0%, var(--workspace-accent-soft), transparent 70%), var(--drama-sunken);
+    min-height: 372px;
+    padding: 44px 28px;
+    border-radius: 18px;
+    border: 1px solid var(--user-border, var(--drama-line-strong));
+    background: radial-gradient(64% 58% at 50% -10%, rgba(99, 102, 241, 0.09), rgba(14, 165, 233, 0.04) 48%, transparent 74%), var(--user-surface, var(--surface));
+    box-shadow: var(--user-shadow-card, none);
     text-align: center;
     transition:
-        border-color 0.15s,
-        background-color 0.15s;
+        border-color 180ms ease,
+        box-shadow 180ms ease,
+        background-color 180ms ease;
+}
+.dark .drama-drop {
+    background: radial-gradient(64% 58% at 50% -10%, rgba(129, 140, 248, 0.14), rgba(56, 189, 248, 0.06) 48%, transparent 74%), var(--user-surface, #151821);
+}
+.drama-drop-magnet {
+    position: absolute;
+    inset: 4px;
+    z-index: -1;
 }
 .drama-drop.is-over {
-    border-color: var(--workspace-accent);
-    background-color: var(--workspace-accent-soft);
+    border-color: var(--user-studio-accent, var(--workspace-accent));
+    box-shadow:
+        0 0 0 3px rgba(99, 102, 241, 0.14),
+        var(--user-shadow-hover, none);
 }
 .drama-drop h2 {
+    margin: 0;
+    color: var(--user-ink, var(--foreground));
     font-size: var(--fs-title);
     font-weight: 600;
+    letter-spacing: -0.02em;
 }
 .drama-drop p {
+    margin: 0;
     font-size: var(--fs-body);
-    color: var(--drama-muted);
+    color: var(--user-ink-muted, var(--drama-muted));
     max-width: 560px;
     line-height: 1.7;
 }
 .drama-drop-icon {
     display: grid;
     place-items: center;
-    width: 72px;
-    height: 72px;
-    border-radius: 16px;
-    background: var(--surface);
-    box-shadow: var(--shadow-md);
-    color: var(--workspace-accent);
+    width: 68px;
+    height: 68px;
+    border-radius: 18px;
+    border: 1px solid rgba(99, 102, 241, 0.2);
+    background: linear-gradient(145deg, rgba(99, 102, 241, 0.11), rgba(14, 165, 233, 0.06)), var(--user-surface, var(--surface));
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.7),
+        0 10px 24px -10px rgba(79, 70, 229, 0.22);
+    color: var(--user-studio-accent, var(--workspace-accent));
+}
+.dark .drama-drop-icon {
+    border-color: rgba(165, 180, 252, 0.24);
+    background: linear-gradient(145deg, rgba(129, 140, 248, 0.18), rgba(56, 189, 248, 0.08)), var(--user-surface-raised, #1b1f2b);
+    box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.1),
+        0 12px 28px -10px rgba(0, 0, 0, 0.55);
 }
 .drama-drop-steps {
     display: flex;
@@ -196,12 +224,12 @@
     align-items: center;
     gap: 8px;
     height: 32px;
-    padding: 0 16px 0 8px;
+    padding: 0 14px 0 7px;
     border-radius: 999px;
-    background: var(--surface);
-    border: 1px solid var(--drama-line);
+    background: var(--user-surface-muted, var(--surface));
+    border: 1px solid var(--user-border, var(--drama-line));
     font-size: var(--fs-label);
-    color: var(--drama-muted);
+    color: var(--user-ink-muted, var(--drama-muted));
 }
 .drama-drop-steps b {
     display: grid;
@@ -209,9 +237,13 @@
     width: 20px;
     height: 20px;
     border-radius: 999px;
-    background: var(--workspace-accent-soft);
-    color: var(--workspace-accent);
+    background: rgba(99, 102, 241, 0.12);
+    color: var(--user-studio-accent, var(--workspace-accent));
     font-size: 11px;
+    font-weight: 600;
+}
+.dark .drama-drop-steps b {
+    background: rgba(129, 140, 248, 0.2);
 }
 
 .drama-compose {

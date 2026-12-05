@@ -61,8 +61,8 @@ export default function DiagnosticsPanel({ taskId, projectId }: DiagnosticsPanel
 
     return (
         <div className="settings-pane diagnostics-page">
-            <div className="settings-section max-w-4xl pb-8">
-                <header className="border-b border-border/60 pb-6 pt-1">
+            <div className="settings-section w-full pb-8">
+                <header className="border-b border-border/80 pb-6 pt-1">
                     <div className="mb-3 flex items-center gap-2 text-[var(--fs-tiny)] font-semibold tracking-[0.12em] text-foreground/42">
                         <span className="h-px w-6 bg-[var(--workspace-accent)]" aria-hidden="true" />
                         <span>{t("account.settings.diagnostics.kicker")}</span>
@@ -85,18 +85,18 @@ export default function DiagnosticsPanel({ taskId, projectId }: DiagnosticsPanel
                 </header>
 
                 <div className="mt-6 space-y-4">
-                    <section className="rounded-xl border border-border/70 bg-background/55 p-4 sm:p-5" aria-labelledby="diagnostic-window-heading">
-                        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/55 pb-4">
+                    <section className="rounded-2xl border border-[var(--user-border)] bg-[var(--user-surface)] p-5 shadow-[var(--user-shadow-card)] sm:p-6" aria-labelledby="diagnostic-window-heading">
+                        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--user-border)] pb-4">
                             <div>
                                 <div className="flex items-center gap-2 text-sm font-semibold text-foreground/85">
                                     <Clock3 className="size-4 text-foreground/55" strokeWidth={1.8} aria-hidden="true" />
                                     <h3 id="diagnostic-window-heading">{t("account.settings.diagnostics.scopeTitle")}</h3>
                                 </div>
-                                <p className="mt-1 text-xs leading-5 text-foreground/48">{t("account.settings.diagnostics.scopeDescription")}</p>
+                                <p className="mt-1 text-xs leading-5 text-foreground/55">{t("account.settings.diagnostics.scopeDescription")}</p>
                             </div>
-                            <span className="rounded-full bg-foreground/[.045] px-2 py-1 text-[var(--fs-tiny)] font-medium text-foreground/48">{t("account.settings.diagnostics.maxRange")}</span>
+                            <span className="rounded-full border border-[var(--user-border)] bg-[var(--user-surface-muted)] px-2.5 py-1 text-[var(--fs-tiny)] font-medium text-foreground/60">{t("account.settings.diagnostics.maxRange")}</span>
                         </div>
-                        <div className="mt-4 grid gap-4 md:grid-cols-[minmax(0,230px)_minmax(0,1fr)] md:items-end">
+                        <div className="mt-4 grid gap-4 md:grid-cols-[minmax(0,240px)_minmax(0,1fr)] md:items-end">
                             <label className="block">
                                 <span className="mb-2 block text-xs font-semibold text-foreground/65">{t("account.settings.diagnostics.range")}</span>
                                 <Select
@@ -110,12 +110,12 @@ export default function DiagnosticsPanel({ taskId, projectId }: DiagnosticsPanel
                                     }}
                                 />
                             </label>
-                            <div className="rounded-lg border border-border/55 bg-foreground/[.025] px-4 py-3" aria-live="polite">
-                                <div className="flex items-center gap-2 text-sm font-medium text-foreground/78">
+                            <div className="rounded-xl border border-[var(--user-border)] bg-[var(--user-surface-muted)] px-4 py-3" aria-live="polite">
+                                <div className="flex items-center gap-2 text-sm font-medium text-foreground/82">
                                     <Activity className="size-4 text-emerald-500" strokeWidth={1.8} aria-hidden="true" />
                                     <span>{t("account.settings.diagnostics.records")}</span>
                                 </div>
-                                <div className="mt-3 grid grid-cols-3 divide-x divide-border/55">
+                                <div className="mt-3 grid grid-cols-3 divide-x divide-[var(--user-border)]">
                                     <DiagnosticMetric label={t("account.settings.diagnostics.clientEvents")} value={loadingPreview ? t("account.settings.diagnostics.loading") : t("account.settings.diagnostics.max500")} />
                                     <DiagnosticMetric label={t("account.settings.diagnostics.tasks")} value={loadingPreview ? t("account.settings.diagnostics.loading") : preview ? String(preview.taskCount) : t("account.settings.diagnostics.pending")} />
                                     <DiagnosticMetric
@@ -127,15 +127,15 @@ export default function DiagnosticsPanel({ taskId, projectId }: DiagnosticsPanel
                         </div>
                     </section>
 
-                    <section className="rounded-xl border border-border/70 bg-background/55 p-4 sm:p-5" aria-labelledby="diagnostic-description-heading">
+                    <section className="rounded-2xl border border-[var(--user-border)] bg-[var(--user-surface)] p-5 shadow-[var(--user-shadow-card)] sm:p-6" aria-labelledby="diagnostic-description-heading">
                         <div className="flex items-start gap-2">
                             <FileText className="mt-0.5 size-4 text-foreground/55" strokeWidth={1.8} aria-hidden="true" />
                             <div>
                                 <div className="flex items-center gap-2 text-sm font-semibold text-foreground/85">
                                     <h3 id="diagnostic-description-heading">{t("account.settings.diagnostics.problemTitle")}</h3>
-                                    <span className="rounded-full bg-foreground/[.045] px-2 py-0.5 text-[var(--fs-tiny)] font-medium text-foreground/42">{t("account.settings.diagnostics.optional")}</span>
+                                    <span className="rounded-full border border-[var(--user-border)] bg-[var(--user-surface-muted)] px-2 py-0.5 text-[var(--fs-tiny)] font-medium text-foreground/55">{t("account.settings.diagnostics.optional")}</span>
                                 </div>
-                                <p className="mt-1 text-xs leading-5 text-foreground/48">{t("account.settings.diagnostics.problemDescription")}</p>
+                                <p className="mt-1 text-xs leading-5 text-foreground/55">{t("account.settings.diagnostics.problemDescription")}</p>
                             </div>
                         </div>
                         <label className="mt-4 block" htmlFor="diagnostic-description">

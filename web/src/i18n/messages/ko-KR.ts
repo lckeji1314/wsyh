@@ -108,7 +108,7 @@ export const koKR: Messages = {
             topup: "충전 / 교환",
             actions: "계정 작업",
             settings: "계정 및 설정",
-            profileHome: "내 프로필",
+            profileHome: "개인 설정",
             feedback: "피드백",
             teamCreation: "팀 제작",
             personalSpace: "개인 공간",

@@ -11140,6 +11140,24 @@ html[data-magicui-theme-vt="active"] .admin-shell * {
     gap: 0 16px;
 }
 
+.admin-banner-preset-groups {
+    display: grid;
+    gap: 16px;
+    width: 100%;
+}
+
+.admin-banner-preset-group {
+    display: grid;
+    gap: 8px;
+}
+
+.admin-banner-preset-group-title {
+    color: var(--admin-text-secondary);
+    font-size: var(--fs-label);
+    font-weight: 600;
+    line-height: 1.4;
+}
+
 .admin-banner-preset-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));

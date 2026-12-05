@@ -64,6 +64,21 @@ var customSchemaMigrations = []migration{
 	{version: 135, name: "retire_wallet_product_copy", checksum: "sha256:retire-wallet-product-copy-v135", apply: migrateRetireWalletProductCopy},
 	{version: 136, name: "payment_invoice_requests", checksum: "sha256:payment-invoice-requests-v136", apply: func(tx *gorm.DB) error { return tx.AutoMigrate(&model.PaymentInvoiceRequest{}) }},
 	{version: 137, name: "banner_presentation_countdown", checksum: "sha256:banner-presentation-countdown-v137", apply: migrateBannerPresentationCountdown},
+	{version: 138, name: "topup_product_merchandising", checksum: "sha256:topup-product-merchandising-v138", apply: migrateTopupProductMerchandising},
+}
+
+func migrateTopupProductMerchandising(tx *gorm.DB) error {
+	if !tx.Migrator().HasTable(&model.TopupProduct{}) {
+		return nil
+	}
+	for _, field := range []string{"CardTheme", "Subtitle", "PerksJSON", "UrgencyText", "ShowUnitValue"} {
+		if !tx.Migrator().HasColumn(&model.TopupProduct{}, field) {
+			if err := tx.Migrator().AddColumn(&model.TopupProduct{}, field); err != nil {
+				return fmt.Errorf("添加商品营销展示字段 %s：%w", field, err)
+			}
+		}
+	}
+	return nil
 }
 
 func migrateBannerPresentationCountdown(tx *gorm.DB) error {

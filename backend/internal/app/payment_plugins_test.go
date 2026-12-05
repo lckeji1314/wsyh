@@ -120,9 +120,17 @@ func TestTopupProductCreditAmountStaysWithinSafeLimit(t *testing.T) {
 }
 
 func TestTopupProductMarketingAndBonusValidation(t *testing.T) {
-	base := TopupProductRequest{Name: "套餐", Kind: model.TopupProductKindCredits, AmountFen: 100, Currency: "CNY", ReferenceAmountFen: 200, PromotionDisplay: model.TopupPromotionDiscount, BadgeText: "推荐", BadgeColor: "#a17fc3", Featured: true, CreditsMicrocredits: 120_000_000, BonusCreditsMicrocredits: 20_000_000}
+	base := TopupProductRequest{
+		Name: "套餐", Kind: model.TopupProductKindCredits, AmountFen: 100, Currency: "CNY",
+		ReferenceAmountFen: 200, PromotionDisplay: model.TopupPromotionDiscount,
+		BadgeText: "推荐", BadgeColor: "#a17fc3", Featured: true,
+		CardTheme: "VIP", Subtitle: "约可生成 150 条高清短剧镜头",
+		Perks:       []string{"全模型通用", "赠金立即到账", "支持开票"},
+		UrgencyText: "限时加赠", ShowUnitValue: true,
+		CreditsMicrocredits: 120_000_000, BonusCreditsMicrocredits: 20_000_000,
+	}
 	product, err := topupProductFromRequest("id", "admin", base)
-	if err != nil || product.Revision != 1 || product.BadgeColor != "#A17FC3" || product.CreditsMicrocredits != 120_000_000 {
+	if err != nil || product.Revision != 1 || product.BadgeColor != "#A17FC3" || product.CreditsMicrocredits != 120_000_000 || product.CardTheme != model.TopupCardThemeVIP || len(product.Perks) != 3 || !product.ShowUnitValue {
 		t.Fatalf("product=%+v err=%v", product, err)
 	}
 	for _, tc := range []struct {
@@ -139,6 +147,12 @@ func TestTopupProductMarketingAndBonusValidation(t *testing.T) {
 		{"invalid_color", func(r *TopupProductRequest) { r.BadgeColor = "#FFF" }},
 		{"alpha_color", func(r *TopupProductRequest) { r.BadgeColor = "#12345678" }},
 		{"missing_color", func(r *TopupProductRequest) { r.BadgeColor = "" }},
+		{"invalid_theme", func(r *TopupProductRequest) { r.CardTheme = "diamond" }},
+		{"long_subtitle", func(r *TopupProductRequest) { r.Subtitle = strings.Repeat("字", 61) }},
+		{"newline_subtitle", func(r *TopupProductRequest) { r.Subtitle = "第一行\n第二行" }},
+		{"too_many_perks", func(r *TopupProductRequest) { r.Perks = []string{"1", "2", "3", "4", "5"} }},
+		{"long_perk", func(r *TopupProductRequest) { r.Perks = []string{strings.Repeat("益", 25)} }},
+		{"long_urgency", func(r *TopupProductRequest) { r.UrgencyText = strings.Repeat("促", 25) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			input := base

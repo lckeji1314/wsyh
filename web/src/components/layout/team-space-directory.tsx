@@ -172,7 +172,6 @@ export function PersonalSpaceCreditOverview() {
                         <Layers2 className="size-4" aria-hidden />
                         我的空间积分
                     </h2>
-                    <p>每个空间单独扣费，公共待分配积分由所有者划拨。</p>
                 </div>
                 <Link to="/teams">
                     管理空间 <ArrowUpRight className="size-3.5" aria-hidden />

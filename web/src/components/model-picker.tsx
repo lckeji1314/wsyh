@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { Check, ChevronDown, ChevronLeft, Coins } from "lucide-react";
+import { Bot, Check, ChevronDown, ChevronLeft, Coins } from "lucide-react";
 import { Popover } from "antd";
 import { usePopoverAnchorAlign } from "@/hooks/use-popover-anchor-align";
 
@@ -411,7 +411,7 @@ export function ModelPicker({
                 >
                     <span className="canvas-model-picker-label flex min-w-0 items-center gap-2">
                         <span className="canvas-model-picker-trigger-icon">
-                            <ModelIcon config={config} model={current} />
+                            <ModelIcon config={config} model={current} capability={capability} />
                         </span>
                         <span className="canvas-model-picker-trigger-text min-w-0 flex-1 truncate">
                             {current ? (
@@ -453,7 +453,7 @@ function focusPickerOption(target: HTMLButtonElement | null | undefined) {
 }
 
 function emptyModelLabel(config: AiConfig, capability?: ModelCapability) {
-    const label = capability === "image" ? "生图" : capability === "video" ? "视频" : capability === "text" ? "文本" : capability === "audio" ? "音频" : "";
+    const label = capability === "image" ? "生图" : capability === "video" ? "视频" : capability === "text" ? "Agent" : capability === "audio" ? "音频" : "";
     if (capability && config.models.length) return `暂无支持当前输入的${label}模型`;
     return config.models.length ? `暂无匹配的${label}模型` : "当前没有可用模型，请联系管理员或检查模型配置";
 }
@@ -497,7 +497,7 @@ export function ModelLabel({
     return (
         <span className="flex w-full min-w-0 items-center gap-2 overflow-hidden py-0">
             <span className="canvas-model-picker-option-logo grid size-6 shrink-0 place-items-center">
-                <ModelIcon config={config} model={model} />
+                <ModelIcon config={config} model={model} capability={capability} />
             </span>
             <span className="min-w-0 flex-1 overflow-hidden">
                 <span className="canvas-model-picker-option-heading">
@@ -840,9 +840,11 @@ function modelMenuMeta(model: string, capability?: ModelCapability): { descripti
     if (name.includes("claude")) return { description: "长文本、推理与创意写作", time: "10s" };
     if (name.includes("gemini")) return { description: "多模态理解与快速文本生成", time: "10s" };
     if (name.includes("deepseek")) return { description: "推理、代码和结构化文本", time: "10s" };
-    return { description: capability === "text" ? "文本生成模型" : "当前模型", time: "10s" };
+    return { description: capability === "text" ? "Agent 模型" : "当前模型", time: "10s" };
 }
 
-export function ModelIcon({ config, model, icon }: { config?: AiConfig; model?: string; icon?: string }) {
-    return <ModelLogo icon={icon || (config && model ? modelIcon(config, model) : "")} size={14} />;
+export function ModelIcon({ config, model, icon, capability }: { config?: AiConfig; model?: string; icon?: string; capability?: ModelCapability }) {
+    const resolved = icon || (config && model ? modelIcon(config, model) : "");
+    if (!resolved && capability === "text") return <Bot className="shrink-0 text-foreground/65" size={15} aria-hidden />;
+    return <ModelLogo icon={resolved} size={14} />;
 }

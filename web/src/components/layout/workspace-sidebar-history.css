@@ -72,21 +72,6 @@
     min-width: 0;
 }
 
-.workspace-history-search.ant-input-affix-wrapper {
-    margin-block: var(--space-1) var(--space-2);
-    border-color: var(--user-border);
-    border-radius: var(--r-md);
-    background: transparent;
-    color: var(--user-ink-muted);
-    font-size: var(--fs-caption);
-}
-
-.workspace-history-search .ant-input-prefix svg {
-    width: var(--user-icon-size);
-    height: var(--user-icon-size);
-    color: var(--user-ink-soft);
-}
-
 .workspace-history-row {
     position: relative;
     border-radius: var(--r-md);

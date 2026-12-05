@@ -561,7 +561,6 @@ export default function SkillsPage() {
                 <header className="skills-page-header">
                     <div className="skills-page-heading">
                         <h1>技能库</h1>
-                        <p>把提示词、角色设定和创作方法，变成随时可用的能力。</p>
                     </div>
                     <div className="skills-page-tools">
                         <ListSearchInput

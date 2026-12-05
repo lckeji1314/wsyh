@@ -47,7 +47,7 @@ import "./creation-scrollbars.css";
 import { CreationAttachmentThumbnail, CreationMediaPreviewModal } from "./creation-workspace-messages";
 
 export { CreationMessageView } from "./creation-workspace-messages";
-export { CreationEmptyBanner, CreationEmptySuggest, CreationFeaturedWorks } from "./creation-workspace-empty";
+export { CreationEmptySuggest } from "./creation-workspace-empty";
 
 const CanvasPromptOptimizerDrawer = lazy(() => import("@/components/canvas/canvas-prompt-optimizer-drawer").then((module) => ({ default: module.CanvasPromptOptimizerDrawer })));
 
@@ -423,7 +423,7 @@ export function CreationComposer(props: ComposerProps) {
             capability={props.mode}
             requirements={props.modelRequirements}
             className="creation-model-picker"
-            placeholder={`选择${modeLabels[props.mode]}模型`}
+            placeholder={props.mode === "text" ? "选择 Agent 模型" : `选择${modeLabels[props.mode]}模型`}
             showSelectedPrice={false}
             showOptionPrices
             variant="creation"
@@ -777,7 +777,7 @@ function TextSettingsMenu({
                     id={panelId}
                     className="creation-text-settings"
                     role="dialog"
-                    aria-label="文本参数"
+                    aria-label="Agent 参数"
                     onKeyDown={(event) => {
                         if (event.key !== "Escape") return;
                         event.preventDefault();
@@ -806,7 +806,7 @@ function TextSettingsMenu({
                 aria-haspopup="dialog"
                 aria-expanded={open && !disabled}
                 aria-controls={open && !disabled ? panelId : undefined}
-                aria-label={`文本参数：${levels.length ? `思考${thinkingLabel}` : "思考不可调节"}，${streamingLabel}`}
+                aria-label={`Agent 参数：${levels.length ? `思考${thinkingLabel}` : "思考不可调节"}，${streamingLabel}`}
                 onKeyDown={(event) => {
                     if (event.key !== "ArrowDown" || disabled) return;
                     event.preventDefault();

@@ -10,8 +10,9 @@ import { Eye, Plus, RefreshCw, Search, Settings2, XCircle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 
 import { PaginationBar } from "@/pages/admin/components/admin-ui";
+import { WalletProductPreviewCard } from "@/components/layout/workspace-wallet-topup";
 import { paymentOrderGrantLabel } from "@/lib/payment-order-grant";
-import { topupBadgeForeground } from "@/lib/topup-product";
+import { normalizeTopupCardTheme, topupBadgeForeground } from "@/lib/topup-product";
 import {
     closeAdminPaymentOrder,
     exportAdminPaymentOrders,
@@ -38,6 +39,7 @@ import {
     type PaymentReconciliationFilters,
     type PaymentReconciliationItem,
     type PaymentReconciliationRun,
+    type TopupCardTheme,
     type TopupProduct,
     type TopupProductInput,
     type TopupPromotionDisplay,
@@ -71,6 +73,11 @@ type ProductFormValues = {
     badgeText?: string;
     badgeColor?: string;
     featured: boolean;
+    cardTheme: TopupCardTheme;
+    subtitle?: string;
+    perksText?: string;
+    urgencyText?: string;
+    showUnitValue: boolean;
     storageDurationMode?: "permanent" | "days";
     storageDurationDays?: number;
     enabled: boolean;
@@ -138,6 +145,7 @@ export default function AdminPaymentsPage() {
     const selectedProductKind = Form.useWatch("kind", productForm) || "credits";
     const selectedStorageDurationMode = Form.useWatch("storageDurationMode", productForm) || "permanent";
     const selectedProductCurrency: PaymentCurrency = Form.useWatch("currency", productForm) || defaultCurrency;
+    const watchedProductValues = Form.useWatch([], productForm);
 
     const [orders, setOrders] = useState<AdminPaymentOrder[]>([]);
     const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
@@ -321,6 +329,11 @@ export default function AdminPaymentsPage() {
                       badgeText: product.badgeText,
                       badgeColor: product.badgeColor || "#D5B574",
                       featured: product.featured,
+                      cardTheme: normalizeTopupCardTheme(product.cardTheme),
+                      subtitle: product.subtitle || "",
+                      perksText: (product.perks || []).join("\n"),
+                      urgencyText: product.urgencyText || "",
+                      showUnitValue: Boolean(product.showUnitValue),
                       storageDurationMode: product.storageDurationDays ? "days" : "permanent",
                       storageDurationDays: product.storageDurationDays || undefined,
                       enabled: product.enabled,
@@ -346,6 +359,11 @@ export default function AdminPaymentsPage() {
                       badgeText: "",
                       badgeColor: "#D5B574",
                       featured: false,
+                      cardTheme: "standard",
+                      subtitle: "",
+                      perksText: "",
+                      urgencyText: "",
+                      showUnitValue: true,
                       storageDurationMode: "days",
                       storageDurationDays: 30,
                       saleStrategy: "unlimited",
@@ -1220,6 +1238,50 @@ export default function AdminPaymentsPage() {
                             <Form.Item name="featured" label="推荐套餐" valuePropName="checked" extra="突出展示该套餐，不代表销量或成交排名。">
                                 <Switch />
                             </Form.Item>
+                            <div className="admin-product-fields">
+                                <Form.Item name="cardTheme" label="卡面视觉主题" extra="黑金尊享适合高客单大额档，限时秒杀适合促销档。">
+                                    <Select
+                                        options={[
+                                            { value: "standard", label: "标准雅致卡" },
+                                            { value: "popular", label: "主推琥珀流光卡" },
+                                            { value: "vip", label: "黑金尊享卡（高价值档）" },
+                                            { value: "flash", label: "限时秒杀卡（大促氛围）" },
+                                        ]}
+                                    />
+                                </Form.Item>
+                                <Form.Item name="showUnitValue" label="自动展示划算度折算" valuePropName="checked" extra="开启后自动显示「多送 +XX%」与单价折算。">
+                                    <Switch />
+                                </Form.Item>
+                            </div>
+                            <Form.Item name="subtitle" label="价值副标题（可选）" extra="把抽象积分转化为具象创作产出，最多 60 字。" rules={[{ max: 60, message: "副标题最多 60 个字" }]}>
+                                <Input maxLength={60} placeholder="例如：约可生成 150 条高清短剧镜头 · 高频创作者首选" />
+                            </Form.Item>
+                            <Form.Item
+                                name="perksText"
+                                label="权益卖点清单（可选，每行一条，最多 4 条）"
+                                extra="前端以精致勾选列表展示，建议填写永久有效、赠金秒到账、支持开票等承诺。"
+                                rules={[
+                                    {
+                                        validator: (_, value?: string) => {
+                                            const lines = parsePerksLines(value);
+                                            if (lines.length > 4) return Promise.reject(new Error("最多填写 4 条权益卖点"));
+                                            if (lines.some((line) => [...line].length > 24)) return Promise.reject(new Error("每条卖点最多 24 个字"));
+                                            return Promise.resolve();
+                                        },
+                                    },
+                                ]}
+                            >
+                                <Input.TextArea autoSize={{ minRows: 2, maxRows: 4 }} placeholder={"全站影视与生图模型通用\n积分永久有效不清零\n赠送积分支付后立即到账"} />
+                            </Form.Item>
+                            <Form.Item name="urgencyText" label="紧迫感/促销短语（可选）" extra="显示在卡片底部，最多 24 字。" rules={[{ max: 24, message: "促销短语最多 24 个字" }]}>
+                                <Input maxLength={24} placeholder="例如：首充必选 · 充得多省得多" />
+                            </Form.Item>
+                            <div className="admin-product-live-preview">
+                                <span className="admin-product-live-preview-label">前台卡片实时预览</span>
+                                <div className="admin-product-live-preview-stage wallet-topup">
+                                    <WalletProductPreviewCard product={previewTopupProductFromValues(watchedProductValues, productDrawer || undefined, defaultCurrency)} selected now={Date.now()} />
+                                </div>
+                            </div>
                         </section>
                         <section className="admin-product-section" aria-labelledby="product-availability">
                             <h2 id="product-availability">销售限制</h2>
@@ -1386,6 +1448,56 @@ function formatDateTime(value: string) {
     return dayjs(value).format("YYYY-MM-DD HH:mm:ss");
 }
 
+function parsePerksLines(value?: string) {
+    return (value || "")
+        .split(/\r?\n/)
+        .map((item) => item.trim())
+        .filter(Boolean);
+}
+
+function previewTopupProductFromValues(values: Partial<ProductFormValues> | undefined, existing: TopupProduct | undefined, defaultCurrency: PaymentCurrency): TopupProduct {
+    const input = productInputFromValues(values || {}, existing?.revision || 1, defaultCurrency);
+    const totalStock = input.stockTotal || 100;
+    return {
+        id: existing?.id || "preview",
+        revision: input.revision || 1,
+        name: input.name || "套餐预览",
+        kind: input.kind,
+        amountFen: Math.max(1, input.amountFen || 1000),
+        referenceAmountFen: input.referenceAmountFen,
+        promotionDisplay: input.promotionDisplay,
+        badgeText: input.badgeText,
+        badgeColor: input.badgeColor,
+        featured: input.featured,
+        cardTheme: input.cardTheme,
+        subtitle: input.subtitle,
+        perks: input.perks,
+        urgencyText: input.urgencyText,
+        showUnitValue: input.showUnitValue,
+        currency: input.currency,
+        creditsMicrocredits: input.kind === "credits" ? Math.max(1_000_000, input.creditsMicrocredits || 10_000_000) : 0,
+        bonusCreditsMicrocredits: input.bonusCreditsMicrocredits,
+        storageBytes: input.kind === "storage" ? Math.max(1024 ** 3, input.storageBytes || 10 * 1024 ** 3) : 0,
+        bonusStorageBytes: input.bonusStorageBytes,
+        storageDurationDays: input.storageDurationDays,
+        enabled: true,
+        sortOrder: input.sortOrder,
+        saleStrategy: input.saleStrategy,
+        periodDays: input.periodDays,
+        periodPurchaseLimit: input.periodPurchaseLimit,
+        stockTotal: totalStock,
+        stockRemaining: existing?.saleStrategy === "inventory" && existing.stockRemaining !== undefined ? existing.stockRemaining : Math.max(1, Math.round(totalStock * 0.35)),
+        saleStartAt: input.saleStartAt,
+        saleEndAt: input.saleEndAt,
+        saleStatus: "on_sale",
+        canPurchase: true,
+        createdBy: existing?.createdBy || "admin",
+        updatedBy: "admin",
+        createdAt: existing?.createdAt || "",
+        updatedAt: existing?.updatedAt || "",
+    };
+}
+
 function productInputFromValues(values: Partial<ProductFormValues>, revision: number, defaultCurrency: PaymentCurrency): TopupProductInput {
     const storage = values.kind === "storage";
     const bonusCreditsMicrocredits = storage ? 0 : Math.round((values.bonusCredits || 0) * 1_000_000);
@@ -1401,6 +1513,11 @@ function productInputFromValues(values: Partial<ProductFormValues>, revision: nu
         badgeText: values.badgeText?.trim() || "",
         badgeColor: values.badgeColor?.trim().toUpperCase() || "",
         featured: Boolean(values.featured),
+        cardTheme: normalizeTopupCardTheme(values.cardTheme),
+        subtitle: values.subtitle?.trim() || "",
+        perks: parsePerksLines(values.perksText).slice(0, 4),
+        urgencyText: values.urgencyText?.trim() || "",
+        showUnitValue: Boolean(values.showUnitValue),
         creditsMicrocredits: storage ? 0 : Math.round((values.credits || 0) * 1_000_000) + bonusCreditsMicrocredits,
         bonusCreditsMicrocredits,
         storageBytes: storage ? Math.round(values.storageGB || 0) * 1024 ** 3 + bonusStorageBytes : 0,

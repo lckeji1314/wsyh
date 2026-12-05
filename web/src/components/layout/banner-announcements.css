@@ -1,6 +1,7 @@
 .announcement-banner {
     position: relative;
     isolation: isolate;
+    overflow: hidden;
     display: flex;
     flex: 0 0 auto;
     align-items: center;
@@ -8,8 +9,9 @@
     min-height: 52px;
     padding: var(--space-2) var(--space-4);
     color: var(--banner-fg);
-    background: linear-gradient(110deg, var(--banner-bg), var(--banner-gradient));
+    background: linear-gradient(112deg, var(--banner-bg), var(--banner-gradient));
     border-bottom: 1px solid color-mix(in srgb, var(--banner-fg) 16%, transparent);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--banner-fg) 8%, transparent);
 }
 .announcement-banner::before {
     content: "";
@@ -17,46 +19,120 @@
     z-index: -1;
     inset: 0;
     pointer-events: none;
-    background: radial-gradient(ellipse 25% 150% at 94% -70%, color-mix(in srgb, var(--banner-accent) 22%, transparent), transparent), linear-gradient(180deg, color-mix(in srgb, var(--banner-fg) 4%, transparent), transparent 45%);
+    background:
+        radial-gradient(ellipse 30% 170% at 92% -60%, color-mix(in srgb, var(--banner-accent) 26%, transparent), transparent 72%), radial-gradient(ellipse 24% 150% at 8% 150%, color-mix(in srgb, var(--banner-accent) 16%, transparent), transparent 70%),
+        linear-gradient(180deg, color-mix(in srgb, var(--banner-fg) 5%, transparent), transparent 50%);
 }
 .announcement-banner[data-preset="aurora"]::before {
-    background: radial-gradient(ellipse 32% 160% at 12% 160%, color-mix(in srgb, var(--banner-accent) 18%, transparent), transparent), radial-gradient(ellipse 26% 180% at 95% -80%, color-mix(in srgb, var(--banner-accent) 25%, transparent), transparent);
+    background:
+        radial-gradient(ellipse 36% 180% at 14% 155%, color-mix(in srgb, var(--banner-accent) 24%, transparent), transparent 70%), radial-gradient(ellipse 32% 190% at 90% -70%, color-mix(in srgb, var(--banner-accent) 30%, transparent), transparent 72%);
 }
 .announcement-banner[data-preset="ocean"]::before,
 .announcement-banner[data-preset="festival"]::before {
     background:
-        radial-gradient(circle at 7% 45%, color-mix(in srgb, var(--banner-accent) 35%, transparent) 1px, transparent 2px), radial-gradient(circle at 92% 70%, color-mix(in srgb, var(--banner-accent) 26%, transparent) 1.5px, transparent 3px),
-        radial-gradient(ellipse 24% 180% at 100% -70%, color-mix(in srgb, var(--banner-accent) 20%, transparent), transparent);
+        radial-gradient(circle at 7% 45%, color-mix(in srgb, var(--banner-accent) 42%, transparent) 1.5px, transparent 3px), radial-gradient(circle at 92% 70%, color-mix(in srgb, var(--banner-accent) 34%, transparent) 1.5px, transparent 3px),
+        radial-gradient(ellipse 28% 190% at 96% -65%, color-mix(in srgb, var(--banner-accent) 26%, transparent), transparent 72%);
 }
 .announcement-banner[data-preset="sunset"]::before {
-    background: radial-gradient(ellipse 26% 180% at 95% 135%, color-mix(in srgb, var(--banner-accent) 20%, transparent), transparent);
+    background:
+        radial-gradient(ellipse 34% 200% at 90% 135%, color-mix(in srgb, var(--banner-accent) 28%, transparent), transparent 70%), radial-gradient(ellipse 26% 160% at 12% -45%, color-mix(in srgb, var(--banner-accent) 18%, transparent), transparent 72%);
+}
+.announcement-banner[data-preset="graphite"]::before {
+    background:
+        linear-gradient(125deg, transparent 14%, color-mix(in srgb, var(--banner-accent) 8%, transparent) 22%, transparent 32%), radial-gradient(ellipse 28% 160% at 90% -55%, color-mix(in srgb, var(--banner-accent) 20%, transparent), transparent 72%);
 }
 .announcement-banner[data-preset="fireworks"]::before {
-    background: radial-gradient(circle at 9% 18%, color-mix(in srgb, var(--banner-accent) 65%, transparent) 1px, transparent 2px), radial-gradient(circle at 81% 72%, color-mix(in srgb, var(--banner-accent) 40%, transparent) 1px, transparent 2px);
+    background:
+        radial-gradient(circle at 9% 22%, color-mix(in srgb, var(--banner-accent) 68%, transparent) 1.5px, transparent 3px), radial-gradient(circle at 83% 72%, color-mix(in srgb, var(--banner-accent) 48%, transparent) 1.5px, transparent 3px),
+        radial-gradient(ellipse 30% 180% at 88% -60%, color-mix(in srgb, var(--banner-accent) 26%, transparent), transparent 72%);
 }
 .announcement-banner[data-preset="premiere"]::before {
-    background: linear-gradient(115deg, transparent 4%, color-mix(in srgb, var(--banner-accent) 9%, transparent) 8%, transparent 17%, transparent 82%, color-mix(in srgb, var(--banner-accent) 9%, transparent) 92%, transparent);
+    background: linear-gradient(115deg, transparent 4%, color-mix(in srgb, var(--banner-accent) 11%, transparent) 9%, transparent 18%, transparent 81%, color-mix(in srgb, var(--banner-accent) 11%, transparent) 91%, transparent);
 }
 .announcement-banner[data-preset="winter"]::before {
-    background: linear-gradient(135deg, color-mix(in srgb, var(--banner-fg) 5%, transparent), transparent 18%, transparent 87%, color-mix(in srgb, var(--banner-fg) 7%, transparent));
+    background:
+        radial-gradient(ellipse 30% 180% at 88% -50%, color-mix(in srgb, var(--banner-accent) 16%, transparent), transparent 72%),
+        linear-gradient(135deg, color-mix(in srgb, var(--banner-fg) 6%, transparent), transparent 22%, transparent 84%, color-mix(in srgb, var(--banner-fg) 8%, transparent));
 }
 .announcement-banner[data-preset="blossom"]::before {
-    background: radial-gradient(ellipse 18% 220% at 0% 110%, color-mix(in srgb, var(--banner-accent) 10%, transparent), transparent), radial-gradient(ellipse 16% 220% at 100% -10%, color-mix(in srgb, var(--banner-accent) 8%, transparent), transparent);
+    background:
+        radial-gradient(ellipse 24% 220% at 4% 115%, color-mix(in srgb, var(--banner-accent) 15%, transparent), transparent 72%), radial-gradient(ellipse 22% 220% at 96% -15%, color-mix(in srgb, var(--banner-accent) 14%, transparent), transparent 72%);
 }
 .announcement-banner[data-preset="obsidian"]::before {
-    background: linear-gradient(
-        125deg,
-        transparent 6%,
-        color-mix(in srgb, var(--banner-accent) 10%, transparent) 6.1%,
-        transparent 6.3%,
-        transparent 9%,
-        color-mix(in srgb, var(--banner-accent) 14%, transparent) 9.1%,
-        transparent 9.3%,
-        transparent 89%,
-        color-mix(in srgb, var(--banner-accent) 12%, transparent) 89.1%,
-        transparent 89.3%
-    );
+    background:
+        radial-gradient(ellipse 32% 180% at 88% -60%, color-mix(in srgb, var(--banner-accent) 24%, transparent), transparent 70%),
+        linear-gradient(
+            125deg,
+            transparent 6%,
+            color-mix(in srgb, var(--banner-accent) 12%, transparent) 6.1%,
+            transparent 6.4%,
+            transparent 9%,
+            color-mix(in srgb, var(--banner-accent) 16%, transparent) 9.1%,
+            transparent 9.4%,
+            transparent 89%,
+            color-mix(in srgb, var(--banner-accent) 14%, transparent) 89.1%,
+            transparent 89.4%
+        );
 }
+.announcement-banner[data-preset="nebula"]::before {
+    background: radial-gradient(ellipse 34% 200% at 18% 150%, rgb(168 85 247 / 0.28), transparent 70%), radial-gradient(ellipse 32% 190% at 88% -55%, color-mix(in srgb, var(--banner-accent) 34%, transparent), transparent 72%);
+}
+.announcement-banner[data-preset="cyber"]::before {
+    background:
+        repeating-linear-gradient(90deg, color-mix(in srgb, var(--banner-accent) 5%, transparent) 0 1px, transparent 1px 28px), radial-gradient(ellipse 32% 190% at 90% -50%, color-mix(in srgb, var(--banner-accent) 28%, transparent), transparent 72%);
+}
+.announcement-banner[data-preset="champagne"]::before {
+    background:
+        radial-gradient(ellipse 32% 200% at 12% -45%, color-mix(in srgb, var(--banner-accent) 15%, transparent), transparent 72%), radial-gradient(ellipse 30% 190% at 92% 145%, color-mix(in srgb, var(--banner-accent) 14%, transparent), transparent 72%);
+}
+.announcement-banner[data-preset="emerald"]::before {
+    background:
+        radial-gradient(circle at 14% 28%, color-mix(in srgb, var(--banner-accent) 45%, transparent) 1.5px, transparent 4px), radial-gradient(circle at 84% 68%, color-mix(in srgb, var(--banner-accent) 38%, transparent) 1.5px, transparent 4px),
+        radial-gradient(ellipse 34% 190% at 90% -60%, color-mix(in srgb, var(--banner-accent) 28%, transparent), transparent 72%);
+}
+.announcement-banner[data-preset="coral"]::before {
+    background:
+        linear-gradient(118deg, transparent 10%, color-mix(in srgb, var(--banner-accent) 14%, transparent) 18%, transparent 26%), radial-gradient(ellipse 34% 200% at 92% -55%, color-mix(in srgb, var(--banner-accent) 32%, transparent), transparent 70%);
+}
+.announcement-banner[data-preset="spring"]::before {
+    background:
+        radial-gradient(circle at 10% 30%, color-mix(in srgb, var(--banner-accent) 52%, transparent) 1.5px, transparent 3.5px), radial-gradient(circle at 86% 68%, color-mix(in srgb, var(--banner-accent) 44%, transparent) 1.5px, transparent 3.5px),
+        radial-gradient(ellipse 36% 200% at 92% -55%, color-mix(in srgb, var(--banner-accent) 34%, transparent), transparent 72%), radial-gradient(ellipse 28% 170% at 10% 145%, color-mix(in srgb, var(--banner-accent) 22%, transparent), transparent 70%);
+}
+.announcement-banner[data-preset="lantern"]::before {
+    background:
+        radial-gradient(circle at 18% 18%, color-mix(in srgb, var(--banner-accent) 30%, transparent), transparent 36%), radial-gradient(circle at 82% 14%, color-mix(in srgb, var(--banner-accent) 28%, transparent), transparent 34%),
+        radial-gradient(ellipse 34% 180% at 50% -70%, color-mix(in srgb, var(--banner-accent) 24%, transparent), transparent 72%);
+}
+.announcement-banner[data-preset="sakura"]::before {
+    background:
+        radial-gradient(ellipse 32% 200% at 8% -35%, color-mix(in srgb, var(--banner-accent) 14%, transparent), transparent 72%), radial-gradient(ellipse 30% 210% at 94% 135%, color-mix(in srgb, var(--banner-accent) 16%, transparent), transparent 70%);
+}
+.announcement-banner[data-preset="dragonboat"]::before {
+    background:
+        radial-gradient(ellipse 34% 190% at 14% 155%, color-mix(in srgb, var(--banner-accent) 22%, transparent), transparent 72%), radial-gradient(ellipse 32% 190% at 90% -55%, color-mix(in srgb, var(--banner-accent) 28%, transparent), transparent 72%);
+}
+.announcement-banner[data-preset="qixi"]::before {
+    background:
+        radial-gradient(circle at 12% 26%, color-mix(in srgb, var(--banner-accent) 58%, transparent) 1.5px, transparent 3px), radial-gradient(circle at 78% 24%, color-mix(in srgb, var(--banner-accent) 50%, transparent) 1.5px, transparent 3px),
+        radial-gradient(ellipse 42% 190% at 50% 155%, color-mix(in srgb, var(--banner-accent) 24%, transparent), transparent 70%), radial-gradient(ellipse 30% 180% at 90% -55%, rgb(192 132 252 / 0.28), transparent 72%);
+}
+.announcement-banner[data-preset="midautumn"]::before {
+    background:
+        radial-gradient(circle at 88% 36%, color-mix(in srgb, var(--banner-accent) 34%, transparent), transparent 28%), radial-gradient(circle at 14% 32%, color-mix(in srgb, var(--banner-accent) 48%, transparent) 1.5px, transparent 3px),
+        radial-gradient(ellipse 32% 180% at 12% 145%, color-mix(in srgb, var(--banner-accent) 18%, transparent), transparent 72%);
+}
+.announcement-banner[data-preset="national"]::before {
+    background:
+        linear-gradient(116deg, transparent 8%, color-mix(in srgb, var(--banner-accent) 14%, transparent) 16%, transparent 25%), radial-gradient(circle at 86% 28%, color-mix(in srgb, var(--banner-accent) 56%, transparent) 1.5px, transparent 3.5px),
+        radial-gradient(ellipse 36% 200% at 92% -55%, color-mix(in srgb, var(--banner-accent) 34%, transparent), transparent 70%);
+}
+.announcement-banner[data-preset="carnival"]::before {
+    background:
+        radial-gradient(ellipse 34% 200% at 16% 150%, rgb(244 63 94 / 0.26), transparent 70%), radial-gradient(ellipse 34% 190% at 90% -55%, color-mix(in srgb, var(--banner-accent) 30%, transparent), transparent 72%),
+        linear-gradient(122deg, transparent 22%, color-mix(in srgb, var(--banner-accent) 10%, transparent) 30%, transparent 38%);
+}
+
 .banner-artwork {
     position: absolute;
     inset: 0;
@@ -66,142 +142,219 @@
     pointer-events: none;
     color: var(--banner-accent);
 }
+
+/* Specular ambient light sweep across the banner */
+.banner-sheen {
+    position: absolute;
+    inset: -20% 0;
+    pointer-events: none;
+    background: linear-gradient(108deg, transparent 36%, color-mix(in srgb, var(--banner-accent) 12%, transparent) 48%, color-mix(in srgb, var(--banner-fg) 10%, transparent) 51%, transparent 63%);
+    transform: translateX(-120%);
+    animation: banner-sheen-sweep 8.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@keyframes banner-sheen-sweep {
+    0%,
+    62% {
+        transform: translateX(-120%);
+    }
+    100% {
+        transform: translateX(120%);
+    }
+}
+
 .banner-ornament {
     position: absolute;
     top: 50%;
-    width: 190px;
+    width: 210px;
     height: 80px;
     transform: translateY(-50%);
-    opacity: 0.55;
+    opacity: 0.62;
 }
 .banner-ornament-leading {
-    inset-inline-start: 20px;
+    inset-inline-start: 16px;
+    animation: banner-ornament-float 7s ease-in-out infinite;
 }
 .banner-ornament-trailing {
-    inset-inline-end: clamp(92px, 12vw, 190px);
-    width: 110px;
-    opacity: 0.28;
+    inset-inline-end: clamp(92px, 11vw, 184px);
+    width: 150px;
+    opacity: 0.36;
+    animation: banner-ornament-float-reverse 8.5s ease-in-out infinite;
 }
+@keyframes banner-ornament-float {
+    0%,
+    100% {
+        transform: translateY(-50%) translateX(0);
+    }
+    50% {
+        transform: translateY(-53%) translateX(3px);
+    }
+}
+@keyframes banner-ornament-float-reverse {
+    0%,
+    100% {
+        transform: translateY(-50%) translateX(0);
+    }
+    50% {
+        transform: translateY(-47%) translateX(-3px);
+    }
+}
+
 .banner-motif-lines {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
     stroke: currentColor;
-    stroke-width: 1;
+    stroke-width: 1.25;
     stroke-linecap: round;
-    opacity: 0.5;
+    stroke-linejoin: round;
+    opacity: 0.56;
+}
+.banner-motif-lines.is-mirror {
+    transform: scaleX(-1);
+    opacity: 0.42;
+}
+.banner-motif-ribbon {
+    fill: color-mix(in srgb, var(--banner-accent) 12%, transparent);
+    stroke: none;
 }
 .banner-motif-main {
     position: absolute;
-    top: 17px;
+    top: 16px;
     left: 10px;
     width: 46px;
     height: 46px;
-    transform: rotate(-14deg);
-    fill: color-mix(in srgb, var(--banner-accent) 12%, transparent);
+    transform: rotate(-12deg);
+    fill: color-mix(in srgb, var(--banner-accent) 14%, transparent);
 }
 .banner-motif-small {
     position: absolute;
-    top: 12px;
-    right: 32px;
-    width: 23px;
-    height: 23px;
+    top: 11px;
+    right: 30px;
+    width: 22px;
+    height: 22px;
     transform: rotate(12deg);
 }
 .banner-ornament-trailing .banner-motif-main {
-    top: 8px;
-    width: 58px;
-    height: 58px;
-    transform: rotate(16deg);
+    top: 10px;
+    left: auto;
+    right: 26px;
+    width: 52px;
+    height: 52px;
+    transform: rotate(14deg);
 }
 .banner-ornament-trailing .banner-motif-small {
     top: 44px;
-    right: 0;
-    width: 20px;
-    height: 20px;
+    right: 2px;
+    width: 19px;
+    height: 19px;
     transform: rotate(-14deg);
 }
+
 .announcement-banner[data-preset="aurora"] .banner-motif-lines {
-    stroke-dasharray: 3 5;
+    stroke-dasharray: 4 5;
 }
 .announcement-banner[data-preset="ocean"] .banner-motif-lines {
-    stroke-width: 0.6;
+    stroke-width: 1;
 }
 .announcement-banner[data-preset="sunset"] .banner-motif-lines {
-    stroke-width: 3;
+    stroke-width: 1.6;
 }
 .announcement-banner[data-preset="festival"] .banner-motif-lines {
-    stroke-width: 2;
+    stroke-width: 1.6;
 }
 .announcement-banner[data-preset="graphite"] .banner-ornament {
-    opacity: 0.2;
+    opacity: 0.36;
 }
 .announcement-banner[data-preset="fireworks"] .banner-ornament-leading .banner-motif-main {
-    top: 40px;
-    left: 87px;
-    width: 34px;
-    height: 34px;
+    top: 38px;
+    left: 84px;
+    width: 36px;
+    height: 36px;
     transform: rotate(-8deg);
 }
-.announcement-banner[data-preset="fireworks"] .banner-motif-small {
-    top: 3px;
-    right: 8px;
-    width: 14px;
-    height: 14px;
-}
 .announcement-banner[data-preset="premiere"] .banner-ornament-leading .banner-motif-main {
-    top: 10px;
-    left: 63px;
-    width: 58px;
-    height: 58px;
+    top: 11px;
+    left: 62px;
+    width: 54px;
+    height: 54px;
     transform: rotate(-6deg);
     fill: var(--banner-bg);
 }
-.announcement-banner[data-preset="premiere"] .banner-motif-lines {
-    stroke-width: 2;
-}
 .announcement-banner[data-preset="winter"] .banner-ornament-leading .banner-motif-main {
-    top: 2px;
-    left: 0;
-    width: 60px;
-    height: 60px;
+    top: 6px;
+    left: 4px;
+    width: 54px;
+    height: 54px;
     transform: rotate(8deg);
     fill: none;
 }
-.announcement-banner[data-preset="winter"] .banner-ornament-trailing .banner-motif-main {
-    top: 18px;
-    transform: rotate(0);
-}
 .announcement-banner[data-preset="blossom"] .banner-ornament-leading .banner-motif-main {
-    top: 5px;
-    left: 5px;
-    width: 60px;
-    height: 60px;
+    top: 8px;
+    left: 6px;
+    width: 54px;
+    height: 54px;
     transform: rotate(12deg);
-}
-.announcement-banner[data-preset="blossom"] .banner-motif-small {
-    top: 42px;
-    right: 6px;
-    transform: rotate(38deg);
 }
 .announcement-banner[data-preset="obsidian"] .banner-ornament-leading .banner-motif-main {
     top: 18px;
-    left: 88px;
+    left: 86px;
     width: 44px;
     height: 44px;
     transform: rotate(0);
     fill: var(--banner-bg);
 }
-.announcement-banner[data-preset="obsidian"] .banner-ornament-trailing .banner-motif-main {
-    transform: rotate(-8deg);
+.announcement-banner[data-preset="cyber"] .banner-motif-lines {
+    stroke-width: 1.5;
+}
+.announcement-banner[data-preset="coral"] .banner-motif-lines {
+    stroke-width: 1.75;
+}
+.announcement-banner[data-preset="spring"] .banner-motif-lines,
+.announcement-banner[data-preset="national"] .banner-motif-lines {
+    stroke-width: 1.5;
+}
+.announcement-banner[data-preset="midautumn"] .banner-motif-lines,
+.announcement-banner[data-preset="qixi"] .banner-motif-lines {
+    stroke-width: 1.2;
+}
+.announcement-banner[data-preset="sakura"] .banner-ornament-leading .banner-motif-main {
+    top: 12px;
+    left: 8px;
+    width: 48px;
+    height: 48px;
+    transform: rotate(10deg);
+}
+
+/* Glassmorphic pulsing emblem shell */
+.banner-emblem-shell {
+    display: inline-grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--banner-accent) 16%, transparent);
+    border: 1px solid color-mix(in srgb, var(--banner-accent) 34%, transparent);
+    box-shadow: 0 0 12px color-mix(in srgb, var(--banner-accent) 22%, transparent);
+    animation: banner-emblem-pulse 3.6s ease-in-out infinite;
+}
+@keyframes banner-emblem-pulse {
+    0%,
+    100% {
+        box-shadow: 0 0 10px color-mix(in srgb, var(--banner-accent) 18%, transparent);
+    }
+    50% {
+        box-shadow: 0 0 18px color-mix(in srgb, var(--banner-accent) 36%, transparent);
+    }
 }
 .banner-emblem {
-    width: 19px;
-    height: 19px;
+    width: 16px;
+    height: 16px;
     flex-shrink: 0;
     color: var(--banner-accent);
 }
+
 .banner-content {
     display: flex;
     align-items: center;
@@ -224,31 +377,52 @@ button.banner-content {
     min-width: 0;
     overflow-wrap: anywhere;
     font-weight: 600;
+    letter-spacing: 0.005em;
 }
 .banner-label {
     flex-shrink: 0;
-    padding: 1px 6px;
-    border: 1px solid color-mix(in srgb, var(--banner-fg) 30%, transparent);
-    border-radius: var(--r-sm);
-    font-size: var(--fs-caption);
+    padding: 2px 8px;
+    border: 1px solid color-mix(in srgb, var(--banner-accent) 42%, color-mix(in srgb, var(--banner-fg) 24%, transparent));
+    background: color-mix(in srgb, var(--banner-accent) 12%, transparent);
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
 }
 .banner-action {
+    position: relative;
+    overflow: hidden;
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
     flex-shrink: 0;
-    padding: var(--space-1) var(--space-3);
+    padding: 4px 12px;
     min-height: 30px;
-    border-radius: var(--r-md);
+    border-radius: 999px;
     background: var(--banner-accent);
     color: var(--banner-action-ink);
     font-weight: 600;
     font-size: var(--fs-caption);
+    box-shadow: 0 2px 10px -2px color-mix(in srgb, var(--banner-accent) 50%, transparent);
+    transition:
+        transform 180ms cubic-bezier(0.3, 1.45, 0.5, 1),
+        box-shadow 180ms ease;
+}
+button.banner-content:hover .banner-action,
+a.banner-content:hover .banner-action {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 14px -2px color-mix(in srgb, var(--banner-accent) 65%, transparent);
 }
 .banner-action svg {
     width: 14px;
     height: 14px;
+    transition: transform 180ms ease;
 }
+button.banner-content:hover .banner-action svg,
+a.banner-content:hover .banner-action svg {
+    transform: translateX(2px);
+}
+
 .banner-countdown {
     display: inline-flex;
     align-items: center;
@@ -257,30 +431,35 @@ button.banner-content {
 }
 .banner-countdown-label {
     font-size: var(--fs-caption);
+    font-weight: 600;
+    opacity: 0.92;
 }
 .banner-countdown-digits {
     display: inline-flex;
-    gap: var(--space-1);
+    gap: 4px;
     font-variant-numeric: tabular-nums;
 }
 .banner-time-cell {
     display: inline-flex;
     align-items: baseline;
     gap: 2px;
-    padding: 3px 5px;
-    border-radius: var(--r-sm);
-    background: color-mix(in srgb, var(--banner-fg) 9%, transparent);
-    border: 1px solid color-mix(in srgb, var(--banner-fg) 16%, transparent);
+    padding: 3px 6px;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--banner-fg) 11%, transparent);
+    border: 1px solid color-mix(in srgb, var(--banner-fg) 20%, transparent);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--banner-fg) 10%, transparent);
 }
 .banner-time-cell b {
     min-width: 2ch;
     text-align: center;
     font-size: var(--fs-body);
-    font-weight: 600;
+    font-weight: 700;
 }
 .banner-time-cell small {
-    font-size: var(--fs-caption);
+    font-size: 11px;
+    opacity: 0.85;
 }
+
 .banner-controls {
     display: flex;
     flex-shrink: 0;
@@ -298,9 +477,10 @@ button.banner-content {
     background: transparent;
     color: inherit;
     cursor: pointer;
+    transition: background-color 150ms ease;
 }
 .banner-control:hover {
-    background: color-mix(in srgb, var(--banner-fg) 12%, transparent);
+    background: color-mix(in srgb, var(--banner-fg) 14%, transparent);
 }
 .banner-control svg {
     width: 14px;
@@ -317,8 +497,25 @@ button.banner-content {
     font-size: var(--fs-caption);
     font-variant-numeric: tabular-nums;
 }
+
+/* Keep admin thumbnail swatches crisp and compact */
+.admin-banner-preset-swatch .banner-sheen,
+.admin-banner-preset-swatch .banner-ornament-leading,
+.admin-banner-preset-swatch .banner-ornament-trailing,
+.admin-banner-preset-swatch .banner-emblem-shell {
+    animation: none;
+}
+.admin-banner-preset-swatch .banner-emblem-shell {
+    width: 22px;
+    height: 22px;
+}
+.admin-banner-preset-swatch .banner-emblem {
+    width: 13px;
+    height: 13px;
+}
+
 .banner-slide {
-    animation: banner-reveal 180ms ease-out;
+    animation: banner-reveal 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 @keyframes banner-reveal {
     from {
@@ -330,9 +527,10 @@ button.banner-content {
         transform: translateY(0);
     }
 }
+
 @media (max-width: 1100px) {
     .banner-ornament {
-        opacity: 0.22;
+        opacity: 0.25;
     }
     .banner-content {
         flex-wrap: wrap;
@@ -348,7 +546,7 @@ button.banner-content {
     }
     .banner-ornament-trailing {
         inset-inline-end: 0;
-        opacity: 0.14;
+        opacity: 0.16;
     }
     .announcement-banner {
         padding: var(--space-2) var(--space-3);
@@ -390,10 +588,22 @@ button.banner-content {
     }
 }
 @media (prefers-reduced-motion: reduce) {
-    .banner-slide {
+    .banner-slide,
+    .banner-sheen,
+    .banner-ornament-leading,
+    .banner-ornament-trailing,
+    .banner-emblem-shell {
         animation: none;
     }
+    .banner-action,
+    .banner-action svg {
+        transition: none;
+    }
 }
-.no-motion .banner-slide {
+.no-motion .banner-slide,
+.no-motion .banner-sheen,
+.no-motion .banner-ornament-leading,
+.no-motion .banner-ornament-trailing,
+.no-motion .banner-emblem-shell {
     animation: none;
 }

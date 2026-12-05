@@ -366,9 +366,28 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
                     <WorkspaceState
                         icon="empty"
                         kind={hasFilters ? "no-results" : "first-use"}
-                        title={hasFilters && search.trim() ? `没有找到与“${search.trim()}”相关的灵感` : "没有符合条件的灵感"}
-                        description={catalog?.hallEnabled === false && !hasFilters ? "外部灵感目录已关闭，你仍可新建灵感。" : "试试其他分类或关键词。"}
-                        action={hasFilters ? <Button onClick={resetFilters}>清除筛选</Button> : undefined}
+                        title={hasFilters && search.trim() ? `没有找到与“${search.trim()}”相关的灵感` : "暂无灵感内容"}
+                        description={hasFilters ? "试试其他分类或关键词。" : undefined}
+                        action={
+                            hasFilters ? (
+                                <Button onClick={resetFilters}>清除筛选</Button>
+                            ) : (
+                                <Button
+                                    icon={<Plus className="size-3.5" />}
+                                    onClick={() => {
+                                        if (!userId) {
+                                            openAuth();
+                                            return;
+                                        }
+                                        createKey.current = createClientUUID();
+                                        setEditing(null);
+                                        setEditorOpen(true);
+                                    }}
+                                >
+                                    新建灵感
+                                </Button>
+                            )
+                        }
                     />
                 )}
             </div>

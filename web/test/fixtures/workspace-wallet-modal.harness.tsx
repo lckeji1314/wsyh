@@ -251,6 +251,11 @@ test("clean offers keep all seven amounts selectable with accurate grants and ac
         badgeText: "限时加赠",
         badgeColor: "#953975",
         featured: true,
+        cardTheme: "vip" as const,
+        subtitle: "约可生成 150 条高清短剧镜头",
+        perks: ["全站影视模型通用", "赠金立即到账"],
+        urgencyText: "首充必选",
+        showUnitValue: true,
         amountFen: 2000,
         creditsMicrocredits: 400_000_000,
         bonusCreditsMicrocredits: 50_000_000,
@@ -289,6 +294,10 @@ test("clean offers keep all seven amounts selectable with accurate grants and ac
         expect(featured.textContent).toContain("推荐");
         expect(featured.querySelector(".wallet-topup-card-value")?.textContent).toBe("400 积分");
         expect(featured.textContent).toContain("含赠送 50 积分");
+        expect(featured.getAttribute("data-card-theme")).toBe("vip");
+        expect(featured.textContent).toContain("约可生成 150 条高清短剧镜头");
+        expect(featured.textContent).toContain("全站影视模型通用");
+        expect(featured.textContent).toContain("多送 +14%");
         expect(featured.textContent).toContain("5 折");
         const previousLocale = useLocaleStore.getState().locale;
         const previousLanguage = i18n.language;

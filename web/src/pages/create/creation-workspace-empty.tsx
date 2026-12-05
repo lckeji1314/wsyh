@@ -1,55 +1,13 @@
-// 创作页空态：横幅、已安装技能与精选作品。
+// 创作页空态：常用技能快捷推荐与悬停封面预览。
 
-import { useAppearanceStore } from "@/stores/use-appearance-store";
-import type { CreationMode } from "./creation-assets";
-import { ArrowUp, ArrowUpRight, Bookmark, Check, ChevronDown, ChevronRight, RefreshCw, Sparkles } from "lucide-react";
+import { ArrowUpRight, Boxes, Check, ChevronRight, Clapperboard, Megaphone, Palette, Puzzle, RefreshCw, ShoppingBag, Sparkles, type LucideIcon } from "lucide-react";
+import { useReducedMotion } from "motion/react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import type { Skill } from "@/services/api/skills";
-import { curatedInspirations, inspirationSourceOf, inspirationSources } from "@/lib/inspirations/catalog";
-import { modeLabels } from "./creation-types";
-import { Button, Popover } from "antd";
+import { getSkill, type Skill, type SkillShowcaseMedia } from "@/services/api/skills";
+import { getActiveUserScope } from "@/lib/user-scope";
+import { useUserStore } from "@/stores/use-user-store";
+import { Popover } from "antd";
 import { useTranslation } from "react-i18next";
-import { translate } from "@/i18n";
-
-export const creationEmptyBannerFrames = [
-    {
-        src: "/short-drama-styles/cyberpunk-neon.jpg",
-        get caption() {
-            return translate("create.empty.frameNeon");
-        },
-    },
-    {
-        src: "/short-drama-styles/suspense-noir.jpg",
-        get caption() {
-            return translate("create.empty.frameAlley");
-        },
-    },
-    {
-        src: "/short-drama-styles/retro-hong-kong.jpg",
-        get caption() {
-            return translate("create.empty.frameRooftop");
-        },
-    },
-];
-
-export function CreationEmptyBanner() {
-    const { t } = useTranslation();
-    const brandName = useAppearanceStore((state) => state.appearance.brandName);
-    return (
-        <div className="creation-empty-art" aria-hidden="true">
-            {creationEmptyBannerFrames.map((frame, index) => (
-                <figure key={frame.caption} className={`creation-empty-art-frame ${index === 1 ? "is-main" : index === 0 ? "is-back" : "is-front"}`}>
-                    <img src={frame.src} alt="" />
-                    <span>{frame.caption}</span>
-                </figure>
-            ))}
-            <span className="creation-empty-art-caption">
-                <span>{brandName}</span>
-                {t("create.empty.bannerTagline")}
-            </span>
-        </div>
-    );
-}
 
 const SKILL_RECOMMENDATION_COUNT = 6;
 const skillCategoryKeys: Record<string, string> = {
@@ -59,6 +17,47 @@ const skillCategoryKeys: Record<string, string> = {
     social: "library.skills.category.social",
     others: "library.skills.category.others",
 };
+
+const skillCategoryIcons: Record<string, LucideIcon> = {
+    drama: Clapperboard,
+    ecommerce: ShoppingBag,
+    creative: Palette,
+    social: Megaphone,
+    others: Puzzle,
+};
+
+const skillShowcaseCache = new Map<string, { scope: string; versionId: string; media: SkillShowcaseMedia[] }>();
+const skillShowcaseInflight = new Map<string, Promise<SkillShowcaseMedia[]>>();
+
+useUserStore.subscribe((state, previous) => {
+    if (state.hydrated !== previous.hydrated || state.user?.id !== previous.user?.id) {
+        skillShowcaseCache.clear();
+        skillShowcaseInflight.clear();
+    }
+});
+
+function loadSkillShowcaseMedia(skill: Skill): Promise<SkillShowcaseMedia[]> {
+    if (skill.showcaseMedia?.length) return Promise.resolve(skill.showcaseMedia);
+    const scope = getActiveUserScope();
+    const key = `${scope}:${skill.skillId}:${skill.versionId}`;
+    const cached = skillShowcaseCache.get(key);
+    if (cached && cached.scope === scope) return Promise.resolve(cached.media);
+    const existing = skillShowcaseInflight.get(key);
+    if (existing) return existing;
+    const request = getSkill(skill.skillId)
+        .then(({ skill: detail }) => {
+            const media = detail.showcaseMedia || [];
+            if (getActiveUserScope() === scope) {
+                skillShowcaseCache.set(key, { scope, versionId: skill.versionId, media });
+            }
+            return media;
+        })
+        .finally(() => {
+            skillShowcaseInflight.delete(key);
+        });
+    skillShowcaseInflight.set(key, request);
+    return request;
+}
 
 function sampleSkillIds(ids: string[], previous: string[] = []) {
     const shuffled = [...ids];
@@ -137,8 +136,8 @@ export function CreationEmptySuggest({ skills, status, selectedSkillIds, disable
                     </div>
                 ) : !recommended.length ? (
                     <div className="creation-skill-state">
-                        <span>{t("create.empty.skills.empty")}</span>
                         <button type="button" onClick={onOpenLibrary} disabled={disabled}>
+                            <Sparkles aria-hidden="true" />
                             {t("create.empty.skills.add")}
                             <ArrowUpRight aria-hidden="true" />
                         </button>
@@ -184,6 +183,7 @@ export function CreationEmptySuggest({ skills, status, selectedSkillIds, disable
 
 function CreationSkillChip({ skill, selected, disabled, open, onOpenChange, onUse, onDetails }: { skill: Skill; selected: boolean; disabled: boolean; open: boolean; onOpenChange: (open: boolean) => void; onUse: () => void; onDetails: () => void }) {
     const { t } = useTranslation();
+    const reducedMotion = useReducedMotion();
     const previewId = useId();
     const anchorRef = useRef<HTMLButtonElement>(null);
     const previewRef = useRef<HTMLElement>(null);
@@ -193,7 +193,46 @@ function CreationSkillChip({ skill, selected, disabled, open, onOpenChange, onUs
     const previewDismissedRef = useRef(false);
     const dismissRef = useRef(onOpenChange);
     dismissRef.current = onOpenChange;
+
+    const scope = getActiveUserScope();
+    const cacheKey = `${scope}:${skill.skillId}:${skill.versionId}`;
+    const initialMedia = skill.showcaseMedia?.length ? skill.showcaseMedia : skillShowcaseCache.get(cacheKey)?.media;
+    const [mediaState, setMediaState] = useState<{ key: string; status: "loading" | "ready"; media: SkillShowcaseMedia[] }>(() => (initialMedia ? { key: cacheKey, status: "ready", media: initialMedia } : { key: cacheKey, status: "loading", media: [] }));
+    const [failedMediaUrl, setFailedMediaUrl] = useState("");
+
     const categoryKey = Object.hasOwn(skillCategoryKeys, skill.tag) ? skillCategoryKeys[skill.tag] : undefined;
+    const CategoryIcon = skillCategoryIcons[skill.tag] || Boxes;
+
+    const prefetchMedia = () => {
+        if (disabled || skill.showcaseMedia?.length || skillShowcaseCache.has(cacheKey)) return;
+        void loadSkillShowcaseMedia(skill).catch(() => undefined);
+    };
+
+    useEffect(() => {
+        if (!open) return;
+        if (skill.showcaseMedia?.length) {
+            setMediaState({ key: cacheKey, status: "ready", media: skill.showcaseMedia });
+            return;
+        }
+        const cached = skillShowcaseCache.get(cacheKey);
+        if (cached && cached.scope === scope) {
+            setMediaState({ key: cacheKey, status: "ready", media: cached.media });
+            return;
+        }
+        let cancelled = false;
+        setMediaState({ key: cacheKey, status: "loading", media: [] });
+        loadSkillShowcaseMedia(skill)
+            .then((media) => {
+                if (!cancelled) setMediaState({ key: cacheKey, status: "ready", media });
+            })
+            .catch(() => {
+                if (!cancelled) setMediaState({ key: cacheKey, status: "ready", media: [] });
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [open, cacheKey, scope, skill]);
+
     const useSkill = () => {
         previewDismissedRef.current = true;
         focusPreviewRef.current = false;
@@ -237,6 +276,10 @@ function CreationSkillChip({ skill, selected, disabled, open, onOpenChange, onUs
         };
     }, [open]);
 
+    const currentMedia = mediaState.key === cacheKey ? mediaState.media : initialMedia || [];
+    const mediaLoading = mediaState.key === cacheKey ? mediaState.status === "loading" : !initialMedia;
+    const activeMedia = currentMedia.find((item) => item.type === "video" && item.showcaseUrl && item.showcaseUrl !== failedMediaUrl) || currentMedia.find((item) => item.type === "image" && item.showcaseUrl && item.showcaseUrl !== failedMediaUrl);
+
     return (
         <Popover
             open={open}
@@ -245,12 +288,12 @@ function CreationSkillChip({ skill, selected, disabled, open, onOpenChange, onUs
                 if (next || !previewRef.current?.contains(document.activeElement)) onOpenChange(next);
             }}
             trigger="hover"
-            mouseEnterDelay={0.2}
+            mouseEnterDelay={0.16}
             mouseLeaveDelay={0.15}
             placement="bottomLeft"
             arrow={false}
             destroyOnHidden
-            classNames={{ root: "creation-skill-popover", container: "creation-skill-popover-surface" }}
+            classNames={{ root: "creation-skill-popover", container: "creation-skill-popover-surface", content: "creation-skill-popover-content" }}
             content={
                 open ? (
                     <article
@@ -263,20 +306,41 @@ function CreationSkillChip({ skill, selected, disabled, open, onOpenChange, onUs
                             if (!event.currentTarget.contains(event.relatedTarget) && event.relatedTarget !== anchorRef.current) onOpenChange(false);
                         }}
                     >
-                        <h3 id={`${previewId}-title`}>{skill.skillName}</h3>
-                        {skill.tag ? <span className="creation-skill-preview-tag">{categoryKey ? t(categoryKey) : skill.tag}</span> : null}
-                        <p>{skill.description.trim() || t("create.empty.skills.descriptionMissing")}</p>
-                        <div className="creation-skill-preview-actions">
-                            <button type="button" onClick={useSkill} disabled={disabled || selected}>
-                                {selected ? t("create.empty.skills.selected") : t("create.empty.skills.useAction")}
-                            </button>
-                            <button type="button" onClick={onDetails} disabled={disabled}>
-                                {t("create.empty.skills.details")}
-                                <ArrowUpRight aria-hidden="true" />
-                            </button>
+                        <button
+                            type="button"
+                            className="creation-skill-preview-cover"
+                            data-accent={skill.tag || "others"}
+                            disabled={disabled}
+                            aria-label={selected ? `${skill.skillName}，${t("create.empty.skills.selected")}` : t("create.empty.skills.use", { name: skill.skillName })}
+                            onClick={useSkill}
+                        >
+                            {mediaLoading ? (
+                                <span className="creation-skill-preview-skeleton" aria-hidden="true" />
+                            ) : activeMedia?.type === "video" ? (
+                                <SkillHoverVideo url={activeMedia.showcaseUrl} reducedMotion={Boolean(reducedMotion)} onError={() => setFailedMediaUrl(activeMedia.showcaseUrl)} />
+                            ) : activeMedia?.type === "image" ? (
+                                <img src={activeMedia.showcaseUrl} alt="" decoding="async" onError={() => setFailedMediaUrl(activeMedia.showcaseUrl)} />
+                            ) : (
+                                <span className="creation-skill-preview-fallback" aria-hidden="true">
+                                    <CategoryIcon aria-hidden="true" />
+                                    {categoryKey ? <small>{t(categoryKey)}</small> : null}
+                                </span>
+                            )}
+                        </button>
+                        <div className="creation-skill-preview-body">
+                            <h3 id={`${previewId}-title`}>{skill.skillName}</h3>
+                            <div className="creation-skill-preview-footer">
+                                <p>{skill.description.trim() || t("create.empty.skills.descriptionMissing")}</p>
+                                <button type="button" className="creation-skill-preview-more" onClick={onDetails} disabled={disabled}>
+                                    <span>{t("create.empty.skills.intro")}</span>
+                                    <ChevronRight aria-hidden="true" />
+                                </button>
+                            </div>
                         </div>
                     </article>
-                ) : null
+                ) : (
+                    <span aria-hidden="true" />
+                )
             }
         >
             <button
@@ -293,12 +357,14 @@ function CreationSkillChip({ skill, selected, disabled, open, onOpenChange, onUs
                 aria-controls={open ? previewId : undefined}
                 onPointerEnter={(event) => {
                     previewDismissedRef.current = event.pointerType !== "mouse";
+                    if (event.pointerType === "mouse") prefetchMedia();
                 }}
                 onPointerDown={() => {
                     pointerFocusRef.current = true;
                     previewDismissedRef.current = true;
                 }}
                 onFocus={() => {
+                    prefetchMedia();
                     if (suppressNextFocusRef.current || pointerFocusRef.current) {
                         suppressNextFocusRef.current = false;
                         pointerFocusRef.current = false;
@@ -330,83 +396,31 @@ function CreationSkillChip({ skill, selected, disabled, open, onOpenChange, onUs
     );
 }
 
-export function CreationFeaturedWorks({ onStartPrompt }: { onStartPrompt: (mode: CreationMode, prompt: string) => void }) {
-    const { t } = useTranslation();
-    const [filter, setFilter] = useState<"all" | CreationMode>("all");
-    const [limit, setLimit] = useState(12);
-    const filtered = curatedInspirations.filter((item): item is (typeof curatedInspirations)[number] & { mode: CreationMode } => item.mode !== "canvas" && (filter === "all" || item.mode === filter));
-    // 只列出真正用到的外部来源；原创条目不写来源声明。
-    const declaredSources = Array.from(new Set(curatedInspirations.map((item) => item.sourceId ?? "original")))
-        .map((id) => inspirationSources[id])
-        .filter((source) => source.notice);
+function SkillHoverVideo({ url, reducedMotion, onError }: { url: string; reducedMotion: boolean; onError: () => void }) {
+    const videoRef = useRef<HTMLVideoElement>(null);
+    useEffect(() => {
+        const video = videoRef.current;
+        if (!video || reducedMotion) return;
+        void video.play().catch(() => undefined);
+        return () => video.pause();
+    }, [url, reducedMotion]);
+
     return (
-        <section className="creation-featured-works" aria-labelledby="creation-featured-title">
-            <div className="creation-featured-heading">
-                <div>
-                    <h2 id="creation-featured-title">{t("create.empty.featuredTitle")}</h2>
-                </div>
-                <p>{t("create.empty.featuredSummary", { count: curatedInspirations.length })}</p>
-            </div>
-            <div className="creation-inspiration-filters" role="group" aria-label={t("create.empty.filterLabel")}>
-                {(["all", "video", "image", "text"] as const).map((value) => (
-                    <button
-                        key={value}
-                        type="button"
-                        aria-pressed={filter === value}
-                        onClick={() => {
-                            setFilter(value);
-                            setLimit(12);
-                        }}
-                    >
-                        {value === "all" ? t("create.empty.allInspirations") : modeLabels[value]}
-                        <span>{curatedInspirations.filter((item) => value === "all" || item.mode === value).length}</span>
-                    </button>
-                ))}
-            </div>
-            <div className="creation-featured-layout">
-                {filtered.slice(0, limit).map((item, index) => (
-                    <button key={item.title} type="button" className={`product-collection-card creation-featured-card ${index === 0 ? "is-featured-hero" : ""}`} onClick={() => onStartPrompt(item.mode, item.prompt)}>
-                        <span className="creation-featured-media">
-                            <img src={item.image} alt="" loading="lazy" />
-                            <span className="creation-inspiration-overlay">
-                                <ArrowUp />
-                                {t("create.inspiration.useIdea")}
-                            </span>
-                        </span>
-                        <span className="creation-featured-copy">
-                            <strong>{item.title}</strong>
-                            <span>{item.description}</span>
-                            <em>
-                                <Bookmark />
-                                {inspirationSourceOf(item).label} · {modeLabels[item.mode]}
-                            </em>
-                        </span>
-                    </button>
-                ))}
-            </div>
-            <footer className="creation-inspiration-footer">
-                {limit < filtered.length ? (
-                    <Button onClick={() => setLimit((count) => count + 12)}>
-                        {t("create.empty.showMore")}
-                        <ChevronDown />
-                    </Button>
-                ) : (
-                    <span>{t("create.empty.allShown", { count: filtered.length })}</span>
-                )}
-                <details>
-                    <summary>{t("create.empty.sourcesSummary")}</summary>
-                    {declaredSources.map((source) => (
-                        <div key={source.name ?? source.label}>
-                            <p>{source.notice}</p>
-                            {source.repository ? (
-                                <a href={source.repository} target="_blank" rel="noreferrer">
-                                    {source.name} · {source.license}
-                                </a>
-                            ) : null}
-                        </div>
-                    ))}
-                </details>
-            </footer>
-        </section>
+        <video
+            ref={videoRef}
+            src={url}
+            muted
+            loop
+            playsInline
+            preload="metadata"
+            aria-hidden="true"
+            onLoadedMetadata={(event) => {
+                const video = event.currentTarget;
+                if (reducedMotion && Number.isFinite(video.duration) && video.duration > 0) {
+                    video.currentTime = Math.min(0.15, video.duration / 2);
+                }
+            }}
+            onError={onError}
+        />
     );
 }
