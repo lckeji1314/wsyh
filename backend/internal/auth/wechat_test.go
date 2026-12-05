@@ -189,7 +189,7 @@ func TestWechatRegistrationRequiresVerificationAndRollsBackIdentityConflicts(t *
 		delivered = codeFromEmailBody(mailItem.Text)
 		return nil
 	})
-	if err := s.SendRegistrationEmailCode("creator@example.com"); err != nil {
+	if err := s.SendRegistrationEmailCode(EmailCodeRequest{Email: "creator@example.com"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&model.UserIdentity{ID: "conflict", UserID: admin.ID, Provider: "wechat", Subject: "wx1234567890123456:openid-verified"}).Error; err != nil {

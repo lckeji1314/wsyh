@@ -69,6 +69,7 @@
 
 | 内容 | 保留的行为 | 主要代码入口 |
 | --- | --- | --- |
+| 登录注册人机验证 | 后台「登录与注册」统一选择关闭、Turnstile 或极验第四代；沿用已保存的 Turnstile 配置，两个服务的密钥分别加密保存，浏览器只读取当前服务公开 ID。极验 bind 模式在业务提交前挑战，每次受保护动作均由服务端以固定 HTTPS 地址、HMAC-SHA256 签名和 5 秒超时二次校验；缺失、过期、重复、错误或网络异常不放行。覆盖密码/验证码登录、普通/微信注册补全及公开登录/注册/找回密码发码；个人绑定和重置密码最终验证码规则不变。配置切换、取消、卸载与迟到回调不提交旧验证结果，注册成功后的会话恢复不重复注册 | `backend/internal/auth/captcha.go`、`geetest.go`、`turnstile.go`、`auth.go`、`verification.go`、`email.go`、`password_reset.go`、`web/src/components/auth/`、`web/src/pages/admin/components/captcha-settings-section.tsx`、`web/src/services/api/captcha.ts` |
 | 本地插件 | 保留 `baicheng-seedance`、`bby-h3`、`cangyuan-midjourney-direct`、`cangyuan-seedream-layers`、`video-reference-urls`；保留 MiniMax Hailuo V2 的优化参数映射 | `plugin-packages/` 相应源码和发行包；`baicheng-seedance`、`cangyuan-midjourney-direct`、`video-reference-urls` 当前只有发行包 |
 | CDN 与地址缓存 | `cdnIncludeBucket`；按资源用途分发；配置变更触发当前页、跨标签及持久缓存失效；媒体刷新授权地址，按账号隔离 | `backend/internal/storage/delivery.go`、`objects.go`、`backend/internal/app/resource_access.go`、`web/src/services/api/resources.ts`、`web/src/hooks/use-resource-access-revision.ts` 及媒体调用方 |
 | 公开外观资源缓存 | 公开助手动画及 `assets/logo`、`assets/logo-dark` 在后端已有缓存头时不追加默认重新验证策略。Logo 使用最长边512px、保留透明度的展示副本，优先采用更小的WebP，否则使用缩小PNG；旧图自动派生、原件和引用保留。仅实际内容版本匹配时长期缓存，旧版本跳转禁止缓存，未版本化入口重新验证；外观读取并行准备两图并限制等待预算，其余路径及缺少后端缓存头的响应继续使用原有规则 | `nginx.conf`、`backend/internal/app/appearance_logo.go`、`backend/internal/handler/appearance.go` |
@@ -701,3 +702,11 @@
 - 重构积分中心前台界面与收银台（`workspace-wallet-topup.tsx`、`workspace-wallet-topup.css`、`workspace-wallet-modal.tsx`、`payment-orders-panel.tsx`、`globals.css`、`overlays.css`）：统一全部页签的稳定弹窗宽度（`min(1160px, calc(100vw - 32px))`）与高度（`min(92dvh, 920px)`）、固定标题副标题与微卡资产余额头，并将充值页的「积分套餐 / 存储空间套餐」与一级页签同行右对齐排布，消除页签切换位移并释放纵向空间；充值卡片采用三段式呼吸层级（顶部价格积分折算区 + 中部虚线分隔双行副标题与勾选权益区 + 底部沉底催促倒计时与库存区，桌面完整呈现两整排 8 档卡片），引入指针跟随径向聚光灯与 1px 遮罩流光描边、弹簧确认态、主推琥珀/黑金尊享/限时秒杀分层卡面、加赠比例与单价折算胶囊、勾选权益清单，以及真实限时商品秒级跳动倒计时与限量库存进度条；底部收银台增加「已省金额 + 到账额度」摘要胶囊与微光扫过确认按钮；管理后台套餐编辑抽屉同步新增对应输入项与前台同源实时卡片预览。
 - 升级常驻通知视觉、动态微效与全年佳节模板（`banner-notice.ts`、`banner-announcement-content.tsx`、`banner-announcements.css`、`admin-banner-announcements-panel.tsx`、`admin-ui.css`、`announcement.go`）：重构原有 10 套模板为双层景深矢量丝带与精细构图，引入柔和斜向流光掠影、毛玻璃呼吸光环主题徽标与晶格倒计时牌；新增 `nebula`（星云幻彩）、`cyber`（赛博霓虹）、`champagne`（流光香槟）、`emerald`（翡翠流萤）、`coral`（炽焰狂欢）5 套动态商业模板，以及覆盖全年节庆的 `spring`（新春赤金）、`lantern`（元宵花灯）、`sakura`（春樱漫舞）、`dragonboat`（端午苍翠）、`qixi`（七夕星鹊）、`midautumn`（中秋月华）、`national`（盛世华诞）、`carnival`（岁末狂欢）8 套限定模板（共 23 套，遵循 `prefers-reduced-motion`），补充“佳节”表情素材分组，并将后台样式模板选择器按「常规与科技 / 尊享与大促 / 全年佳节限定」三组排布。
 - 验证：后端商品营销字段与常驻通知模板专项测试、前端通知预设与钱包专项测试、Prettier 格式化、`bun run lint` 与 `bun run build` 执行核验。
+
+### 2026-12-06：极验第四代与统一人机验证配置
+
+- 将人机验证配置归入后台「登录与注册」，可选择关闭、Turnstile、极验第四代。复用现有系统设置记录并保护已有 Turnstile ID、密钥和启用状态，保存后由单一 provider 决定验证服务；极验验证 ID 可公开，密钥加密存储且不回传，空密钥保留已有值。原外观页入口及旧 Turnstile 管理接口退场。
+- 极验使用官方脚本与 bind 模式；服务端依据配置，以 HMAC-SHA256 签名调用固定 HTTPS 校验地址，禁止重定向，5 秒超时，异常不放行。每次业务操作独立验证，由极验检查凭据过期与重复使用，不自建不完整的重放缓存。
+- 保护密码登录、验证码登录、普通注册、微信注册补全，以及公开登录/注册发短信和邮件、旧注册邮件入口与找回密码发码。保留个人联系方式绑定、找回密码最终验证码校验和注册成功后只恢复会话的语义。取消挑战不发请求；迟到回调、卸载或切换方式后的旧发码响应不能覆盖新表单。
+- 合并官方变更时保留统一验证入口和全部服务层保护点、两个提供商互斥配置与密钥保留、前后端请求类型和 OpenAPI 合同。对应 `.changes` 记录随功能维护。
+- 验证：后端认证专项（含子场景 61 项）与接口路由专项通过；前端认证交互、注册/微信恢复、密码找回及既有后台/登录入口回归通过，前端构建通过。真实后台检查配置读取、服务选择、必填错误、撤销、明暗主题与窄屏；密钥保存/空值保留用真实组件配模拟接口验证。未使用真实极验密钥做端到端挑战、未发送真实短信或邮件，未全量测量对比度或第三方组件 reduced-motion。
