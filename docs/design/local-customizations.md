@@ -69,6 +69,7 @@
 
 | 内容 | 保留的行为 | 主要代码入口 |
 | --- | --- | --- |
+| 数据库定时备份 | 后台独立配置计划、本地/平台/独立对象存储及两端保留数，默认关闭。SQLite分步在线副本，PostgreSQL单任务无压缩导出、短锁等待和迁移协调；固定缓冲、限速、取消、磁盘空间预检与4GiB密文上限。age标准加密，恢复私钥独立下载不入DB/备份；备份含DB及.settings-key，不含素材。持久任务唯一时间槽与单活跃槽、续租、崩溃恢复；每次冻结backup范围存储地址凭据，仅按精确对象键清理。新备份成功才淘汰旧成功备份，上传失败保留有限本地失败副本，localKeep=0仅成功上传后删除；HostUpdater排除定时备份目录防重复归档 | `backend/internal/backup/`、`backend/internal/app/database_backup*.go`、`backend/internal/repository/database_backup.go`、`backend/internal/model/models_database_backup.go`、`backend/internal/handler/admin_database_backup.go`、`web/src/pages/admin/settings/database-backup-settings-page.tsx` |
 | 登录注册人机验证 | 后台「登录与注册」统一选择关闭、Turnstile 或极验第四代；沿用已保存的 Turnstile 配置，两个服务的密钥分别加密保存，浏览器只读取当前服务公开 ID。极验 bind 模式在业务提交前挑战，每次受保护动作均由服务端以固定 HTTPS 地址、HMAC-SHA256 签名和 5 秒超时二次校验；缺失、过期、重复、错误或网络异常不放行。覆盖密码/验证码登录、普通/微信注册补全及公开登录/注册/找回密码发码；个人绑定和重置密码最终验证码规则不变。配置切换、取消、卸载与迟到回调不提交旧验证结果，注册成功后的会话恢复不重复注册 | `backend/internal/auth/captcha.go`、`geetest.go`、`turnstile.go`、`auth.go`、`verification.go`、`email.go`、`password_reset.go`、`web/src/components/auth/`、`web/src/pages/admin/components/captcha-settings-section.tsx`、`web/src/services/api/captcha.ts` |
 | 本地插件 | 保留 `baicheng-seedance`、`bby-h3`、`cangyuan-midjourney-direct`、`cangyuan-seedream-layers`、`video-reference-urls`；保留 MiniMax Hailuo V2 的优化参数映射 | `plugin-packages/` 相应源码和发行包；`baicheng-seedance`、`cangyuan-midjourney-direct`、`video-reference-urls` 当前只有发行包 |
 | CDN 与地址缓存 | `cdnIncludeBucket`；按资源用途分发；配置变更触发当前页、跨标签及持久缓存失效；媒体刷新授权地址，按账号隔离 | `backend/internal/storage/delivery.go`、`objects.go`、`backend/internal/app/resource_access.go`、`web/src/services/api/resources.ts`、`web/src/hooks/use-resource-access-revision.ts` 及媒体调用方 |
@@ -710,3 +711,11 @@
 - 保护密码登录、验证码登录、普通注册、微信注册补全，以及公开登录/注册发短信和邮件、旧注册邮件入口与找回密码发码。保留个人联系方式绑定、找回密码最终验证码校验和注册成功后只恢复会话的语义。取消挑战不发请求；迟到回调、卸载或切换方式后的旧发码响应不能覆盖新表单。
 - 合并官方变更时保留统一验证入口和全部服务层保护点、两个提供商互斥配置与密钥保留、前后端请求类型和 OpenAPI 合同。对应 `.changes` 记录随功能维护。
 - 验证：后端认证专项（含子场景 61 项）与接口路由专项通过；前端认证交互、注册/微信恢复、密码找回及既有后台/登录入口回归通过，前端构建通过。真实后台检查配置读取、服务选择、必填错误、撤销、明暗主题与窄屏；密钥保存/空值保留用真实组件配模拟接口验证。未使用真实极验密钥做端到端挑战、未发送真实短信或邮件，未全量测量对比度或第三方组件 reduced-motion。
+
+### 2026-12-06：低负载数据库定时备份
+
+- 新增后台数据库备份页面、API、持久任务表和定制迁移 139，默认关闭；每日/每周/间隔计划采用时区与持久时间槽，单活跃任务、分布式续租与取消，配置 revision CAS。SQLite 使用分步在线副本，PostgreSQL 单进程无压缩导出、短锁等待、迁移协调和归档目录检查；固定缓冲、限速、空间预检、4 GiB 密文上限，不把速度限制描述成数据库 CPU 上限。
+- 复用现有对象存储协议，独立 backup 范围冻结地址与凭据；平台、独立存储和本地互斥，下载私有回源，清理仅精确对象键。本地/远端分别保留最新 N，上传失败保留有限失败副本并保护旧成功备份，取消时已上传的密文也纳入保留。大备份使用浏览器原生附件下载，不读入完整 Blob。
+- age 流式加密数据库与存在时的 `.settings-key`，恢复私钥独立文件和下载接口，不进入数据库或定时备份包；密钥原子发布、导出指纹绑定，其他实例不得抢领无法解密身份对应的任务。租约失效禁止写成功状态，重启按受管任务找回密文和清理中断临时目录。镜像增加 PostgreSQL 17 客户端，Host Updater 排除定时备份目录，保持原升级回退范围。
+- 合并时保留备份入口、单任务与密钥身份约束、备份范围存储快照、只在新成功后清理及错误不可吞没的语义；源码功能、迁移/转换清单和接口文档同步维护。
+- 验证：真实并发 SQLite 在线备份→age 解密→隔离恢复及完整性测试通过；应用层 9 项备份专项通过，覆盖保留 0/N、失败保护、存储快照、受限删除、取消和租约；升级备份目录排除专项通过。前端仅本次 5 文件的隔离工作区构建通过，主工作区 lint 通过；主工作区完整构建曾被并行修改的懒加载类型错误阻断。未进行真实 PostgreSQL/云厂商联调、生产镜像构建和完整浏览器明暗主题/响应式/对比度验收。

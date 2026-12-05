@@ -65,6 +65,7 @@ var customSchemaMigrations = []migration{
 	{version: 136, name: "payment_invoice_requests", checksum: "sha256:payment-invoice-requests-v136", apply: func(tx *gorm.DB) error { return tx.AutoMigrate(&model.PaymentInvoiceRequest{}) }},
 	{version: 137, name: "banner_presentation_countdown", checksum: "sha256:banner-presentation-countdown-v137", apply: migrateBannerPresentationCountdown},
 	{version: 138, name: "topup_product_merchandising", checksum: "sha256:topup-product-merchandising-v138", apply: migrateTopupProductMerchandising},
+	{version: 139, name: "database_backup_jobs", checksum: "sha256:database-backup-jobs-v139", apply: func(tx *gorm.DB) error { return tx.AutoMigrate(&model.DatabaseBackup{}) }},
 }
 
 func migrateTopupProductMerchandising(tx *gorm.DB) error {

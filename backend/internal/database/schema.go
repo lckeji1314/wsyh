@@ -87,6 +87,7 @@ func Models() []any {
 		&model.AdminAuditEvent{},
 		&model.UserDailyActivity{},
 		&model.SystemSetting{},
+		&model.DatabaseBackup{},
 		&model.PluginPlatformState{},
 		&model.UserPluginState{},
 		&model.ArkPrivateAssetBinding{},
