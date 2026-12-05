@@ -4,7 +4,7 @@ import { useNavigate } from "react-router";
 
 import { WorkspacePage } from "@/components/layout/workspace-page";
 import { WorkspaceErrorState, WorkspaceLoadingState, WorkspaceState } from "@/components/layout/workspace-state";
-import { refreshFeatureAvailability } from "@/lib/user-session";
+import { getFeatureAvailability } from "@/services/api/auth";
 import { useUserStore } from "@/stores/use-user-store";
 
 type FeatureKey = "shortDramaEnabled" | "taskCenterEnabled" | "creditsEnabled" | "teamsEnabled" | "frontendModelsEnabled" | "pluginCenterEnabled" | "imageWorkbenchEnabled" | "videoWorkbenchEnabled";
@@ -30,7 +30,10 @@ export function RequireFeature({ feature, children }: { feature: FeatureKey; chi
     useEffect(() => {
         let cancelled = false;
         setError("");
-        refreshFeatureAvailability()
+        getFeatureAvailability()
+            .then((payload) => {
+                useUserStore.getState().setFeatures(payload.features);
+            })
             .catch((reason) => {
                 if (!cancelled) setError(reason instanceof Error ? reason.message : "读取功能开放状态失败");
             })

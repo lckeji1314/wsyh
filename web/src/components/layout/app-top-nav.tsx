@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 
@@ -10,15 +10,68 @@ import { WorkspaceTopBar } from "@/components/layout/workspace-top-bar";
 import { WorkspaceTopBarExtensionProvider } from "@/components/layout/workspace-top-bar-extension";
 import { WorkspaceSidebarExtensionProvider } from "@/components/layout/workspace-sidebar-extension";
 import { WorkspaceStorageLimitNotice } from "@/components/layout/workspace-storage-limit-notice";
-import { WorkspaceWalletHost } from "@/components/layout/workspace-wallet-modal";
 import { GenerationSuccessNotifier } from "@/components/layout/generation-success-notifier";
 import { useWorkspaceDocumentTitle } from "@/hooks/use-workspace-document-title";
+import { preloadableLazy } from "@/lib/preloadable-lazy";
 import { cn } from "@/lib/utils";
+import { openWorkspaceWallet, WORKSPACE_WALLET_OPEN_EVENT, type WorkspaceWalletOpenDetail } from "@/lib/workspace-wallet";
 import { isSpatialWorkbenchPath, workspacePagePath } from "@/lib/workspace-routes";
 import { useCanvasUiStore } from "@/stores/canvas/use-canvas-ui-store";
 import { useUserStore } from "@/stores/use-user-store";
 
 const CanvasDeleteProjectsDialog = lazy(() => import("@/components/canvas/canvas-delete-projects-dialog").then((module) => ({ default: module.CanvasDeleteProjectsDialog })));
+type WorkspaceWalletModalProps = ComponentProps<typeof import("@/components/layout/workspace-wallet-modal").WorkspaceWalletModal>;
+const LazyWorkspaceWalletModal = preloadableLazy<WorkspaceWalletModalProps>(() => import("@/components/layout/workspace-wallet-modal").then((module) => ({ default: module.WorkspaceWalletModal })));
+
+export const preloadWorkspaceWalletModal = LazyWorkspaceWalletModal.preload;
+
+function DeferredWorkspaceWalletHost() {
+    const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
+    const loggedIn = useUserStore((state) => Boolean(state.user));
+    const { pathname, search } = useLocation();
+    const navigate = useNavigate();
+    const [open, setOpen] = useState(false);
+    const [requested, setRequested] = useState(false);
+    const [openDetail, setOpenDetail] = useState<WorkspaceWalletOpenDetail>({});
+
+    useEffect(() => {
+        const handleOpen = (raw: Event) => {
+            setOpenDetail((raw as CustomEvent<WorkspaceWalletOpenDetail>).detail || {});
+            setRequested(true);
+            setOpen(true);
+        };
+        window.addEventListener(WORKSPACE_WALLET_OPEN_EVENT, handleOpen);
+        return () => window.removeEventListener(WORKSPACE_WALLET_OPEN_EVENT, handleOpen);
+    }, []);
+
+    useEffect(() => {
+        if (pathname !== "/wallet") return;
+        const params = new URLSearchParams(search);
+        openWorkspaceWallet({
+            paymentOrderId: params.get("paymentOrder") || undefined,
+            paymentInvalid: params.get("payment") === "invalid",
+        });
+        navigate("/", { replace: true });
+    }, [navigate, pathname, search]);
+
+    if (!loggedIn || !requested) return null;
+    return (
+        <Suspense fallback={null}>
+            <LazyWorkspaceWalletModal
+                open={open}
+                creditsEnabled={creditsEnabled}
+                initialTab={openDetail.tab}
+                initialCategory={openDetail.category}
+                pendingPaymentOrderId={openDetail.paymentOrderId}
+                paymentInvalid={openDetail.paymentInvalid}
+                onClose={() => {
+                    setOpen(false);
+                    setOpenDetail({});
+                }}
+            />
+        </Suspense>
+    );
+}
 
 export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     const { t } = useTranslation();
@@ -127,7 +180,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
                     <CanvasDeleteProjectsDialog key={userId || "guest"} />
                 </Suspense>
             ) : null}
-            <WorkspaceWalletHost />
+            <DeferredWorkspaceWalletHost />
             <WorkspaceStorageLimitNotice />
             <GenerationSuccessNotifier />
             <ModelSetupGuide hidden={episodeCut || pathname === "/login" || pathname === "/register" || pathname.startsWith("/admin") || pathname.startsWith("/teams")} />

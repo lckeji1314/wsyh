@@ -488,29 +488,47 @@
     align-items: center;
     justify-content: center;
     padding: 0;
-    border: 1px solid color-mix(in srgb, var(--color-neutral-0) 16%, transparent);
-    border-radius: var(--r-lg);
-    background: color-mix(in srgb, var(--color-neutral-950) 82%, transparent);
+    border: 1px solid rgb(255 255 255 / 0.14);
+    border-radius: 12px;
+    background: rgb(12 13 18 / 0.62);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
     color: var(--color-neutral-0);
     cursor: pointer;
     touch-action: manipulation;
+    box-shadow: 0 6px 20px -8px rgb(0 0 0 / 0.55);
     transition:
         background-color var(--user-motion),
-        color var(--user-motion);
+        border-color var(--user-motion),
+        color var(--user-motion),
+        transform var(--user-motion);
 }
 .inspiration-detail-information-toggle {
     width: auto;
-    gap: var(--space-2);
-    padding-inline: var(--space-4);
+    height: 38px;
+    gap: 7px;
+    padding-inline: 14px;
+    border-radius: 999px;
     font: inherit;
-    font-size: var(--fs-ui);
+    font-size: 13px;
+    font-weight: 500;
 }
-:is(.inspiration-detail-back, .inspiration-icon-button, .inspiration-detail-information-toggle) > svg {
-    width: var(--space-5);
-    height: var(--space-5);
+.inspiration-detail-information-toggle[aria-pressed="true"] {
+    border-color: rgb(255 255 255 / 0.34);
+    background: rgb(255 255 255 / 0.16);
+    color: #ffffff;
+}
+:is(.inspiration-detail-back, .inspiration-icon-button) > svg {
+    width: 18px;
+    height: 18px;
+}
+.inspiration-detail-information-toggle > svg {
+    width: 15px;
+    height: 15px;
 }
 :is(.inspiration-detail-back, .inspiration-icon-button, .inspiration-detail-information-toggle):hover:not(:disabled) {
-    background: var(--color-neutral-800);
+    background: rgb(28 30 38 / 0.84);
+    border-color: rgb(255 255 255 / 0.28);
 }
 :is(.inspiration-detail-back, .inspiration-icon-button, .inspiration-detail-information-toggle):focus-visible {
     outline: var(--stroke-2) solid var(--color-neutral-0);
@@ -595,19 +613,23 @@
 }
 .inspiration-detail-actions .ant-btn {
     min-height: var(--space-11, 44px);
-    padding-inline: var(--space-4);
-    border-color: color-mix(in srgb, var(--color-neutral-0) 18%, transparent);
-    background: color-mix(in srgb, var(--color-neutral-950) 78%, transparent);
+    padding-inline: 18px;
+    border-radius: 12px;
+    border-color: rgb(255 255 255 / 0.18);
+    background: rgb(14 15 20 / 0.68);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
     color: var(--color-neutral-0);
-    box-shadow: none;
+    font-weight: 500;
+    box-shadow: 0 6px 20px -8px rgb(0 0 0 / 0.55);
 }
 .inspiration-detail-actions .ant-btn:not(:disabled):hover {
-    background: var(--color-neutral-800);
-    border-color: var(--color-neutral-500);
+    background: rgb(30 32 42 / 0.88);
+    border-color: rgb(255 255 255 / 0.34);
     color: var(--color-neutral-0);
 }
 .inspiration-detail-layout[data-information-open="true"] .inspiration-detail-footer {
-    visibility: hidden;
+    right: calc(max(var(--inspiration-viewer-inset), env(safe-area-inset-right)) + 416px);
 }
 .inspiration-detail-review,
 .inspiration-detail-hint {
@@ -627,45 +649,198 @@
 }
 .inspiration-detail-information {
     position: absolute;
-    top: calc(max(var(--space-5), env(safe-area-inset-top)) + 56px);
+    top: calc(max(var(--space-5), env(safe-area-inset-top)) + 50px);
     right: max(var(--inspiration-viewer-inset), env(safe-area-inset-right));
-    bottom: calc(var(--inspiration-viewer-controls) + var(--space-4));
-    width: min(420px, calc(100% - var(--inspiration-viewer-inset) * 2));
-    padding: var(--space-5);
-    overflow: auto;
-    overscroll-behavior: contain;
-    border: 1px solid var(--color-neutral-700);
-    border-radius: var(--r-xl);
-    background: var(--color-neutral-900);
-    color: var(--color-neutral-300);
+    bottom: calc(var(--inspiration-viewer-controls) + var(--space-3));
+    width: min(396px, calc(100% - var(--inspiration-viewer-inset) * 2));
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid rgb(255 255 255 / 0.12);
+    border-radius: 18px;
+    background: linear-gradient(165deg, rgb(22 24 31 / 0.84) 0%, rgb(13 14 19 / 0.88) 100%);
+    backdrop-filter: blur(28px) saturate(1.25);
+    -webkit-backdrop-filter: blur(28px) saturate(1.25);
+    box-shadow:
+        0 24px 64px -16px rgb(0 0 0 / 0.72),
+        inset 0 1px 0 rgb(255 255 255 / 0.1);
+    color: rgb(244 244 246 / 0.88);
     font-size: var(--fs-caption);
     line-height: 1.6;
+    animation: inspiration-panel-enter 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes inspiration-panel-enter {
+    from {
+        opacity: 0;
+        transform: translateX(12px) scale(0.985);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0) scale(1);
+    }
 }
 .inspiration-detail-information-head {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
-    margin-bottom: var(--space-4);
+    padding: 15px 18px 13px;
+    border-bottom: 1px solid rgb(255 255 255 / 0.08);
 }
 .inspiration-detail-information-head h3 {
     margin: 0;
-    font-size: var(--fs-heading);
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
     color: var(--color-neutral-0);
 }
-.inspiration-detail-information-body {
-    display: grid;
-    gap: var(--space-4);
-    padding-top: var(--space-2);
+.inspiration-detail-close-chip {
+    display: inline-grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 1px solid rgb(255 255 255 / 0.1);
+    border-radius: 9px;
+    background: rgb(255 255 255 / 0.05);
+    color: rgb(244 244 246 / 0.78);
+    cursor: pointer;
+    transition:
+        background-color 150ms ease,
+        border-color 150ms ease,
+        color 150ms ease;
 }
-.inspiration-detail-information-body .inspiration-reference-section h3,
-.inspiration-detail-information-body .inspiration-reference-preview figcaption,
+.inspiration-detail-close-chip:hover {
+    background: rgb(255 255 255 / 0.12);
+    border-color: rgb(255 255 255 / 0.22);
+    color: #ffffff;
+}
+.inspiration-detail-close-chip:focus-visible {
+    outline: var(--stroke-2) solid var(--color-neutral-0);
+    outline-offset: 2px;
+}
+.inspiration-detail-close-chip svg {
+    width: 15px;
+    height: 15px;
+}
+.inspiration-detail-information-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    padding: 16px 18px 20px;
+}
+.inspiration-detail-description {
+    margin: 0;
+    color: rgb(244 244 246 / 0.82);
+    font-size: 13px;
+    line-height: 1.65;
+}
+.inspiration-detail-information-body .inspiration-reference-section h3 {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    font-size: 12.5px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    color: rgb(244 244 246 / 0.76);
+}
+.inspiration-reference-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 18px;
+    padding-inline: 6px;
+    border-radius: 999px;
+    background: rgb(255 255 255 / 0.1);
+    color: rgb(255 255 255 / 0.88);
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+.inspiration-detail-information-body .inspiration-reference-preview figcaption {
+    color: rgb(244 244 246 / 0.78);
+}
 .inspiration-detail-information-body .inspiration-reference-preview a {
-    color: var(--color-neutral-200);
+    padding: 2px 8px;
+    min-height: 24px;
+    border-radius: 6px;
+    border: 1px solid rgb(255 255 255 / 0.1);
+    background: rgb(255 255 255 / 0.05);
+    color: rgb(244 244 246 / 0.86);
+    text-decoration: none;
+    font-size: 11.5px;
+    transition:
+        background-color 150ms ease,
+        border-color 150ms ease,
+        color 150ms ease;
+}
+.inspiration-detail-information-body .inspiration-reference-preview a:hover {
+    background: rgb(255 255 255 / 0.13);
+    border-color: rgb(255 255 255 / 0.22);
+    color: #ffffff;
+}
+.inspiration-detail-information-body .inspiration-reference-preview a svg {
+    width: 12px;
+    height: 12px;
 }
 .inspiration-detail-information-body .inspiration-prompt-block {
-    background: var(--color-neutral-900);
-    color: var(--color-neutral-200);
+    max-height: 240px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid rgb(255 255 255 / 0.08);
+    background: rgb(0 0 0 / 0.34);
+    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35);
+    color: rgb(248 250 252 / 0.92);
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    line-height: 1.68;
+}
+.inspiration-detail-information-body .inspiration-reference-media {
+    border-radius: 11px;
+    border: 1px solid rgb(255 255 255 / 0.1);
+    background: rgb(0 0 0 / 0.42);
+}
+.inspiration-copy-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding-inline: 10px;
+    border-radius: 8px;
+    border: 1px solid rgb(255 255 255 / 0.14);
+    background: rgb(255 255 255 / 0.07);
+    color: rgb(255 255 255 / 0.92);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+        background-color 150ms ease,
+        border-color 150ms ease,
+        color 150ms ease;
+}
+.inspiration-copy-pill:hover {
+    background: rgb(255 255 255 / 0.15);
+    border-color: rgb(255 255 255 / 0.28);
+}
+.inspiration-copy-pill[data-copied] {
+    border-color: rgb(52 211 153 / 0.45);
+    background: rgb(16 185 129 / 0.18);
+    color: #6ee7b7;
+}
+.inspiration-copy-pill:focus-visible {
+    outline: var(--stroke-2) solid var(--color-neutral-0);
+    outline-offset: 2px;
+}
+.inspiration-copy-pill svg {
+    width: 13px;
+    height: 13px;
 }
 .inspiration-source-link,
 .inspiration-prompt-heading {
@@ -851,6 +1026,10 @@
     .inspiration-detail-information {
         bottom: var(--space-4);
     }
+    .inspiration-detail-layout[data-information-open="true"] .inspiration-detail-footer {
+        visibility: hidden;
+        right: max(var(--inspiration-viewer-inset), env(safe-area-inset-right));
+    }
     .inspiration-detail-identity {
         gap: var(--space-2);
     }
@@ -869,8 +1048,13 @@
     .inspiration-detail-back,
     .inspiration-detail-chrome,
     .inspiration-detail-information-toggle,
+    .inspiration-detail-close-chip,
+    .inspiration-copy-pill,
     .inspiration-icon-button {
         transition: none;
+    }
+    .inspiration-detail-information {
+        animation: none;
     }
     .inspiration-card:hover {
         transform: none;
@@ -879,8 +1063,11 @@
         transform: none;
     }
 }
-.no-motion :is(.inspiration-hall-category, .inspiration-card, .inspiration-card-cover img, .inspiration-card-video, .inspiration-card-play, .inspiration-detail-back, .inspiration-icon-button) {
+.no-motion :is(.inspiration-hall-category, .inspiration-card, .inspiration-card-cover img, .inspiration-card-video, .inspiration-card-play, .inspiration-detail-back, .inspiration-detail-close-chip, .inspiration-copy-pill, .inspiration-icon-button) {
     transition: none;
+}
+.no-motion .inspiration-detail-information {
+    animation: none;
 }
 .no-motion .inspiration-hall-modes :is(.app-segmented-thumb, .app-segmented-item) {
     transition: none;

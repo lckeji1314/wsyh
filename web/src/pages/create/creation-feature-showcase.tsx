@@ -201,6 +201,7 @@ export function CreationFeatureShowcase({ disabled = false, onRequireLogin, onQu
     }, [features.ecommerceEnabled, features.imageWorkbenchEnabled, features.shortDramaEnabled, features.videoWorkbenchEnabled, t]);
 
     const [activeIndex, setActiveIndex] = useState(0);
+    const [warmedSlides, setWarmedSlides] = useState(false);
     const [hovered, setHovered] = useState(false);
     const [focused, setFocused] = useState(false);
     const [pageVisible, setPageVisible] = useState(() => (typeof document === "undefined" ? true : document.visibilityState === "visible"));
@@ -208,6 +209,17 @@ export function CreationFeatureShowcase({ disabled = false, onRequireLogin, onQu
     const safeIndex = banners.length ? activeIndex % banners.length : 0;
     const currentBanner = banners[safeIndex];
     const autoPlaying = banners.length > 1 && pageVisible && !hovered && !focused && !reducedMotion && !disabled;
+
+    useEffect(() => {
+        if (warmedSlides || banners.length <= 1) return;
+        const warm = () => setWarmedSlides(true);
+        if (typeof window.requestIdleCallback === "function") {
+            const handle = window.requestIdleCallback(warm, { timeout: 1800 });
+            return () => window.cancelIdleCallback(handle);
+        }
+        const timer = window.setTimeout(warm, 1200);
+        return () => window.clearTimeout(timer);
+    }, [banners.length, warmedSlides]);
 
     useEffect(() => {
         const handleVisibility = () => setPageVisible(document.visibilityState === "visible");
@@ -263,11 +275,13 @@ export function CreationFeatureShowcase({ disabled = false, onRequireLogin, onQu
                     data-autoplay={autoPlaying || undefined}
                     onMouseEnter={() => {
                         setHovered(true);
+                        setWarmedSlides(true);
                         warmDestination(currentBanner.to);
                     }}
                     onMouseLeave={() => setHovered(false)}
                     onFocusCapture={() => {
                         setFocused(true);
+                        setWarmedSlides(true);
                         warmDestination(currentBanner.to);
                     }}
                     onBlurCapture={(event) => {
@@ -279,7 +293,19 @@ export function CreationFeatureShowcase({ disabled = false, onRequireLogin, onQu
                         <span className="creation-showcase-slides" aria-live="off">
                             {banners.map((banner, index) => {
                                 const isCurrent = index === safeIndex;
-                                return <img key={banner.id} src={banner.imageUrl} alt="" decoding="async" loading={index === 0 ? "eager" : "lazy"} data-active={isCurrent || undefined} aria-hidden={!isCurrent} className="creation-showcase-slide-image" />;
+                                const shouldLoad = isCurrent || warmedSlides;
+                                return (
+                                    <img
+                                        key={banner.id}
+                                        src={shouldLoad ? banner.imageUrl : undefined}
+                                        alt=""
+                                        decoding="async"
+                                        loading={index === 0 ? "eager" : "lazy"}
+                                        data-active={isCurrent || undefined}
+                                        aria-hidden={!isCurrent}
+                                        className="creation-showcase-slide-image"
+                                    />
+                                );
                             })}
                         </span>
                         <span className="creation-showcase-banner-scrim" aria-hidden="true" />

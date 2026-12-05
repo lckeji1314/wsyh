@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { currentLocale } from "@/i18n";
 
 import { SystemAnnouncementCenter } from "@/components/layout/system-announcement-center";
+import { preloadWorkspaceWalletModal } from "@/components/layout/app-top-nav";
 import { WorkspaceAccountMenu } from "@/components/layout/workspace-account-menu";
 import { WorkspaceTopBarExtensionSlot } from "@/components/layout/workspace-top-bar-extension";
 import { LanguageMenu } from "@/components/layout/language-menu";
@@ -45,7 +46,20 @@ export function WorkspaceTopBar({ sidebarOpen, onToggleSidebar }: { sidebarOpen:
             <WorkspaceTopBarExtensionSlot />
             <div className="app-workspace-topbar-actions">
                 {creditsEnabled && user ? (
-                    <button type="button" className="app-workspace-topbar-credit-pill" aria-haspopup={teamId ? undefined : "dialog"} aria-label={creditLabel} title={creditLabel} onClick={() => openWorkspaceWallet()}>
+                    <button
+                        type="button"
+                        className="app-workspace-topbar-credit-pill"
+                        aria-haspopup={teamId ? undefined : "dialog"}
+                        aria-label={creditLabel}
+                        title={creditLabel}
+                        onPointerEnter={() => {
+                            if (!teamId) void preloadWorkspaceWalletModal();
+                        }}
+                        onFocus={() => {
+                            if (!teamId) void preloadWorkspaceWalletModal();
+                        }}
+                        onClick={() => openWorkspaceWallet()}
+                    >
                         <Coins className="app-workspace-credit-icon" size={20} strokeWidth={1.8} stroke={`url(#${creditGradientId})`} aria-hidden>
                             <defs>
                                 <linearGradient id={creditGradientId} x1="3" y1="2" x2="21" y2="22" gradientUnits="userSpaceOnUse">

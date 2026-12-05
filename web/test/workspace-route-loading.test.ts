@@ -155,8 +155,10 @@ describe("workspace wallet entry", () => {
         expect(router).not.toMatch(/\bWalletPage\b/);
         expect(router).not.toContain("loadWalletPage");
         expect(modules).not.toContain("pages/wallet");
-        expect(host).toContain('pathname !== "/wallet"');
-        expect(host).toContain("openWorkspaceWallet");
+        expect(host).toContain("WorkspaceWalletModal");
+        expect(shell).toContain('pathname !== "/wallet"');
+        expect(shell).toContain("openWorkspaceWallet");
+        expect(shell).toContain('preloadableLazy(() => import("@/components/layout/workspace-wallet-modal")');
         expect(shell).not.toContain("WorkspaceCommandPalette");
         expect(sidebar).not.toContain("app-workspace-sidebar-search-pill");
         expect(canvasTopBar).toContain("openWorkspaceWallet()");

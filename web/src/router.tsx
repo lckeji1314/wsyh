@@ -8,15 +8,16 @@ import { RequireSkillAdmin } from "@/components/auth/require-skill-admin";
 // 功能开关守卫包在页面 Suspense 之外，懒加载会让整个工作区退回全屏加载页；体积很小，直接静态引入。
 import { RequireFeature } from "@/components/auth/require-feature";
 import { FullScreenLoader, WorkspaceRouteLoader } from "@/components/ui/aceternity/full-screen-loader";
-import { StudioOpening } from "@/pages/projects/studio/studio-opening";
 import { workspaceRoutePages } from "@/lib/workspace-route-modules";
 import { preloadableLazy } from "@/lib/preloadable-lazy";
-import { CanvasRefreshShell } from "@/pages/canvas/canvas-refresh-shell";
-import { AuthScene } from "@/pages/auth/auth-scene";
 import RouteErrorPage from "@/pages/route-error";
 import { isGuestWorkspacePath } from "@/lib/guest-workspace";
 import { teamIdFromPath } from "@/lib/team-query-keys";
 import { workspacePagePath, workspaceTeamId } from "@/lib/workspace-routes";
+
+const AuthScene = preloadableLazy<object>(() => import("@/pages/auth/auth-scene").then((module) => ({ default: module.AuthScene })));
+const StudioOpening = preloadableLazy<object>(() => import("@/pages/projects/studio/studio-opening").then((module) => ({ default: module.StudioOpening })));
+const CanvasRefreshShell = preloadableLazy<object>(() => import("@/pages/canvas/canvas-refresh-shell").then((module) => ({ default: module.CanvasRefreshShell })));
 
 const AdminPage = preloadableLazy(() => import("@/pages/admin"));
 const EcommerceManagementPage = lazyAdminPage(() => import("@/pages/admin/ecommerce-management-page"));
@@ -146,7 +147,7 @@ function devRoutes() {
 
 const routes: RouteObject[] = [
     {
-        element: <AuthScene />,
+        element: fullScreenDeferred(<AuthScene />),
         errorElement: <RouteErrorPage />,
         children: [
             { path: "/login", element: fullScreenDeferred(<LoginPage />) },

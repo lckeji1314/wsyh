@@ -1,5 +1,5 @@
 import { App, Button, Dropdown, Image } from "antd";
-import { ArrowLeft, ArrowUpRight, Copy, ExternalLink, Heart, Info, MoreHorizontal, Pencil, Share2, Trash2, UserRound, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Check, Copy, ExternalLink, Heart, Info, MoreHorizontal, Pencil, Share2, Trash2, UserRound, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent } from "react";
 
 import { Tooltip } from "@/components/ui/base/tooltip";
@@ -43,6 +43,8 @@ export function InspirationDetailModal({
     const [managementOpen, setManagementOpen] = useState(false);
     const [immersive, setImmersive] = useState(false);
     const [chromeFocused, setChromeFocused] = useState(false);
+    const [copied, setCopied] = useState(false);
+    const copiedTimerRef = useRef<number | null>(null);
     const informationId = useId();
     const informationToggleRef = useRef<HTMLButtonElement>(null);
     const informationCloseRef = useRef<HTMLButtonElement>(null);
@@ -59,14 +61,33 @@ export function InspirationDetailModal({
         setManagementOpen(false);
         setImmersive(false);
         setChromeFocused(false);
+        setCopied(false);
+        if (copiedTimerRef.current !== null) {
+            window.clearTimeout(copiedTimerRef.current);
+            copiedTimerRef.current = null;
+        }
     }, [item ? catalogIdOf(item) : ""]);
+    useEffect(
+        () => () => {
+            if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+        },
+        [],
+    );
     useEffect(() => {
         if (informationOpen) informationCloseRef.current?.focus();
     }, [informationOpen]);
 
     const copyPrompt = (text: string) => {
         void navigator.clipboard.writeText(text).then(
-            () => message.success("提示词已复制"),
+            () => {
+                setCopied(true);
+                if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+                copiedTimerRef.current = window.setTimeout(() => {
+                    setCopied(false);
+                    copiedTimerRef.current = null;
+                }, 1800);
+                message.success("提示词已复制");
+            },
             () => message.error("复制失败，请手动选中文本"),
         );
     };
@@ -96,6 +117,7 @@ export function InspirationDetailModal({
                         type="button"
                         className="inspiration-detail-information-toggle"
                         aria-expanded={informationOpen}
+                        aria-pressed={informationOpen}
                         aria-controls={informationOpen ? informationId : undefined}
                         onClick={() => setInformationOpen((open) => !open)}
                     >
@@ -167,11 +189,11 @@ export function InspirationDetailModal({
             {showInformation && informationOpen ? (
                 <section id={informationId} className="inspiration-detail-information" aria-label="作品信息">
                     <div className="inspiration-detail-information-head">
-                        <h3>作品信息</h3>
+                        <h3>创作参数与素材</h3>
                         <button
                             ref={informationCloseRef}
                             type="button"
-                            className="inspiration-icon-button"
+                            className="inspiration-detail-close-chip"
                             aria-label="关闭作品信息"
                             onClick={() => {
                                 setInformationOpen(false);
@@ -182,7 +204,7 @@ export function InspirationDetailModal({
                         </button>
                     </div>
                     <div className="inspiration-detail-information-body">
-                        {item.description ? <p>{item.description}</p> : null}
+                        {item.description ? <p className="inspiration-detail-description">{item.description}</p> : null}
                         {showSources && item.sourceUrl ? (
                             <a className="inspiration-source-link" href={item.sourceUrl} target="_blank" rel="noreferrer">
                                 查看来源 <ExternalLink aria-hidden="true" />
@@ -192,16 +214,19 @@ export function InspirationDetailModal({
                             <section className="inspiration-reference-section">
                                 <div className="inspiration-prompt-heading">
                                     <h3>提示词</h3>
-                                    <Button size="small" icon={<Copy className="size-3.5" />} onClick={() => copyPrompt(item.prompt)}>
-                                        复制
-                                    </Button>
+                                    <button type="button" className="inspiration-copy-pill" data-copied={copied || undefined} onClick={() => copyPrompt(item.prompt)}>
+                                        {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+                                        <span>{copied ? "已复制" : "复制"}</span>
+                                    </button>
                                 </div>
                                 <div className="inspiration-prompt-block">{item.prompt}</div>
                             </section>
                         ) : null}
                         {item.references?.length ? (
                             <section className="inspiration-reference-section">
-                                <h3>参考素材 · {item.references.length}</h3>
+                                <h3>
+                                    参考素材 <span className="inspiration-reference-count">{item.references.length}</span>
+                                </h3>
                                 <div className="inspiration-reference-grid">
                                     {item.references.map((reference, index) => (
                                         <InspirationReferencePreview key={`${reference.kind}:${reference.resourceId ?? reference.url}`} reference={reference} index={index} />
