@@ -10,13 +10,19 @@ afterEach(() => {
 });
 
 describe("canvas theme ownership", () => {
-    test("default workspace aliases share the white semantic background", async () => {
+    test("workspace surface colors stay scoped without replacing the canvas background", async () => {
         const css = await Bun.file(new URL("../src/styles/globals.css", import.meta.url)).text();
         expect(css.match(/--background:\s*(#[a-f0-9]+);/i)?.[1].toUpperCase()).toBe("#FFFFFF");
-        expect(css).toContain("--user-page-bg: var(--background)");
+        const lightWorkspace = css.match(/\.app-user-workspace,\s*\.app-user-overlays\s*\{([^}]*)\}/)?.[1] ?? "";
+        const darkWorkspace = css.match(/\.dark \.app-user-workspace,\s*\.dark \.app-user-overlays\s*\{([^}]*)\}/)?.[1] ?? "";
+        expect(lightWorkspace).toContain("--user-shell-bg: #eef1f7;");
+        expect(lightWorkspace).toContain("--user-page-bg: #f8fafd;");
+        expect(darkWorkspace).toContain("--user-shell-bg: #08090e;");
+        expect(darkWorkspace).toContain("--user-page-bg: #0f1117;");
+        for (const workspace of [lightWorkspace, darkWorkspace]) expect(workspace).not.toMatch(/--(?:background|workspace-canvas):/);
+        expect(css).toContain("--workspace-canvas: var(--background)");
         expect(css).not.toContain("--workspace-canvas: #f4f4f5");
         expect(css).toContain("--background: #0f0f11");
-        expect(css).toContain("--user-page-bg: #151517");
     });
 
     test("defaults to black while allowing an explicit light theme", () => {

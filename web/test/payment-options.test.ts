@@ -33,7 +33,9 @@ describe("topup offer presentation", () => {
     });
 
     test("bonus remains a subset of a single total grant", () => {
-        expect(topupGrantParts({ ...credits("offer", 1000, 1200), bonusCreditsMicrocredits: 200_000_000 })).toEqual({ total: 1_200_000_000, base: 1_000_000_000, bonus: 200_000_000 });
+        // 加赠比例以基础额度为分母；赠送仍包含在一次到账总额中。
+        expect(topupGrantParts({ ...credits("offer", 1000, 1200), bonusCreditsMicrocredits: 200_000_000 })).toEqual({ total: 1_200_000_000, base: 1_000_000_000, bonus: 200_000_000, bonusPercent: 20 });
+        expect(topupGrantParts(credits("no-bonus", 1000, 1000)).bonusPercent).toBe(0);
         expect(paymentOrderGrantLabel({ productKind: "credits", creditsMicrocredits: 1_200_000_000, bonusCreditsMicrocredits: 200_000_000 })).toBe("1,200 积分（含赠送 200）");
         expect(paymentOrderGrantLabel({ productKind: "storage", creditsMicrocredits: 0, storageBytes: 120 * 1024 ** 3, bonusStorageBytes: 20 * 1024 ** 3, storageDurationDays: 30 })).toBe("120 GB 存储空间（含赠送 20 GB） · 30 天，到账起算");
     });

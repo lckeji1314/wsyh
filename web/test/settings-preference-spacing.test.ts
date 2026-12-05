@@ -18,12 +18,14 @@ test("settings page drops the page header copy and audio preference blocks", () 
 });
 
 test("wallet tabs and preference blocks keep a visible gap from neighboring surfaces", () => {
-    const css = readFileSync(resolve(import.meta.dir, "../src/styles/globals.css"), "utf8");
-    // 标签栏自身不留上下外边距：上方间距来自页头底部 12px 内边距，下方来自内容区 12px 外边距。
+    const css = readFileSync(resolve(import.meta.dir, "../src/styles/globals.css"), "utf8").replace(/\r\n/g, "\n");
+    // 标签与套餐分类共用导航行：行外边距提供顶部间隔，内容区外边距提供下方间隔。
     const rule = (selector: string) => css.split(`\n${selector} {`)[1]?.split("}")[0] ?? "";
-    expect(rule(".workspace-wallet-header")).toContain("padding: var(--space-5) 56px var(--space-4) var(--space-6);");
-    expect(rule(".workspace-wallet-tabs")).toContain("margin: 0 24px;");
-    expect(rule(".workspace-wallet-content")).toContain("margin: 12px 24px 20px;");
+    expect(rule(".workspace-wallet-header")).toContain("padding: 18px 56px 14px 24px;");
+    expect(rule(".workspace-wallet-nav-row")).toContain("margin: 12px 24px 0;");
+    expect(rule(".workspace-wallet-nav-row")).toContain("gap: 10px 16px;");
+    expect(rule(".workspace-wallet-tabs")).toContain("margin: 0;");
+    expect(rule(".workspace-wallet-content")).toContain("margin: 12px 24px 18px;");
     expect(css.split(".settings-preference-heading {")[1]?.split("}")[0]).toContain("margin-bottom: var(--space-5);");
     expect(css).toContain(".app-user-workspace.settings-page .settings-preference-block {\n    padding: 20px 20px 12px;");
 });
