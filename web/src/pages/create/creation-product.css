@@ -523,10 +523,18 @@ body.app-product-overlays .creation-skill-popover .creation-skill-popover-surfac
     color: var(--user-ink);
     background: var(--user-surface-muted);
 }
-@media (hover: none), (pointer: coarse) {
+@media (hover: none) and (min-width: 721px), (pointer: coarse) and (min-width: 721px) {
     .creation-skill-recommendations button,
     .creation-skill-preview-more {
         min-height: 44px;
+    }
+}
+@media (pointer: coarse) and (max-width: 720px) {
+    .creation-skill-use {
+        min-height: 36px;
+    }
+    .creation-skill-preview-more {
+        min-height: 38px;
     }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -551,13 +559,40 @@ body.app-product-overlays .creation-skill-popover .creation-skill-popover-surfac
 
 @media (max-width: 720px) {
     .creation-home-scroll {
-        padding: 1vh var(--space-4) var(--space-8);
+        padding: 1vh var(--space-3) calc(var(--space-16) + env(safe-area-inset-bottom, 0px));
     }
     .creation-start-heading {
-        margin-bottom: var(--space-4);
+        margin-bottom: var(--space-3);
+        padding-inline: var(--space-2);
+    }
+    .creation-start-heading h1 {
+        font-size: clamp(20px, 5.4vw, 26px);
+        letter-spacing: -0.025em;
+        line-height: 1.24;
     }
     .creation-studio-shell::after {
         display: none;
+    }
+    .creation-home-scroll > .creation-skill-recommendations {
+        flex-wrap: wrap;
+        gap: var(--space-1) var(--space-2);
+        margin-top: var(--space-2);
+    }
+    .creation-skill-content {
+        flex: 1 1 100%;
+    }
+    .creation-skill-list {
+        mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent 100%);
+        -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent 100%);
+        padding-inline-end: var(--space-4);
+    }
+    .creation-skill-actions {
+        margin-inline-start: auto;
+    }
+    .creation-skill-actions button {
+        min-height: 32px;
+        padding-inline: 6px;
+        font-size: var(--fs-caption);
     }
 }
 .creation-home .creation-empty-composer[hidden] {

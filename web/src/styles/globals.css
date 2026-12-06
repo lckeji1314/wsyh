@@ -23023,16 +23023,77 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     }
 }
 
-.app-user-workspace .app-workspace-sidebar {
-    width: var(--workspace-reference-sidebar) !important;
-    flex-basis: var(--workspace-reference-sidebar) !important;
-    background: transparent !important;
-    border-right: 0 !important;
-    transition: none;
+@media (min-width: 1024px) {
+    .app-user-workspace .app-workspace-sidebar {
+        width: var(--workspace-reference-sidebar) !important;
+        flex-basis: var(--workspace-reference-sidebar) !important;
+        background: transparent !important;
+        border-right: 0 !important;
+        transition: none;
+    }
+    .app-user-workspace .app-workspace-sidebar.is-collapsed {
+        width: var(--workspace-reference-collapsed) !important;
+        flex-basis: var(--workspace-reference-collapsed) !important;
+    }
 }
-.app-user-workspace .app-workspace-sidebar.is-collapsed {
-    width: var(--workspace-reference-collapsed) !important;
-    flex-basis: var(--workspace-reference-collapsed) !important;
+
+@media (max-width: 1023px) {
+    .app-user-workspace .app-workspace-sidebar-scrim {
+        position: fixed;
+        inset: 0;
+        z-index: calc(var(--z-drawer) - 1);
+        background: rgb(8 10 16 / 0.48);
+        backdrop-filter: blur(4px);
+        -webkit-backdrop-filter: blur(4px);
+    }
+    .app-user-workspace .app-workspace-sidebar {
+        position: fixed !important;
+        inset: 0 auto 0 0 !important;
+        z-index: var(--z-drawer) !important;
+        visibility: hidden;
+        width: min(276px, calc(100vw - 48px)) !important;
+        flex-basis: auto !important;
+        padding-top: env(safe-area-inset-top, 0px);
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+        border: 0 !important;
+        border-right: 1px solid var(--user-border) !important;
+        border-radius: 0 var(--r-2xl) var(--r-2xl) 0 !important;
+        background-color: var(--user-surface, #ffffff) !important;
+        box-shadow: var(--elevation-overlay) !important;
+        transform: translateX(-104%);
+        transition:
+            transform var(--motion-dur-enter) var(--motion-ease-out),
+            visibility 0ms linear var(--motion-dur-enter) !important;
+    }
+    .dark .app-user-workspace .app-workspace-sidebar {
+        background-color: var(--user-surface, #151821) !important;
+        border-right-color: var(--user-border-strong) !important;
+    }
+    :root[data-skin="longying-ink"] .app-user-workspace .app-workspace-sidebar {
+        background-color: var(--ly-sheet, var(--user-surface)) !important;
+        border-right-color: var(--ly-hair, var(--user-border)) !important;
+    }
+    :root[data-skin="yunhe-xianguan"] .app-user-workspace .app-workspace-sidebar {
+        background-color: #eef3f1 !important;
+    }
+    :root[data-skin="yunhe-xianguan"].dark .app-user-workspace .app-workspace-sidebar {
+        background-color: #111b20 !important;
+    }
+    .app-user-workspace .app-workspace-sidebar.is-mobile-expanded {
+        visibility: visible;
+        transform: translateX(0);
+        transition:
+            transform var(--motion-dur-enter) var(--motion-ease-out),
+            visibility 0ms linear 0ms !important;
+    }
+    .app-user-workspace .app-workspace-sidebar .app-workspace-sidebar-nav {
+        width: 100% !important;
+        background: transparent !important;
+    }
+    .app-user-workspace .app-workspace-shell:has(.app-workspace-sidebar.is-mobile-expanded) .app-workspace-mobile-menu {
+        opacity: 0;
+        pointer-events: none;
+    }
 }
 .app-user-workspace .app-workspace-sidebar-scroll-area {
     padding: 12px 10px 12px !important;
@@ -23590,16 +23651,13 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
         padding-inline: 12px !important;
         gap: var(--space-1);
     }
-    .app-user-workspace .app-workspace-sidebar {
-        width: 180px !important;
-    }
     .app-user-workspace .creation-home > .creation-empty-workspace {
         width: calc(100% - 24px) !important;
-        padding-top: 28px !important;
+        padding-top: 24px !important;
         padding-bottom: 40px !important;
     }
     .app-user-workspace .creation-home-heading h1 {
-        font-size: 28px !important;
+        font-size: clamp(20px, 5.5vw, 26px) !important;
     }
     .app-user-workspace .creation-launchpad > .creation-mode-capsule .creation-chat-control {
         min-width: 0 !important;
@@ -23607,12 +23665,12 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     }
     .app-user-workspace .creation-chat-writing-surface,
     .app-user-workspace .creation-chat-composer.is-empty .creation-chat-writing-surface {
-        min-height: 220px !important;
-        padding: 20px 16px 12px !important;
+        min-height: 184px !important;
+        padding: 18px 14px 10px !important;
     }
     .app-user-workspace .creation-chat-editor textarea,
     .app-user-workspace .creation-chat-mention-editor {
-        min-height: 110px !important;
+        min-height: 92px !important;
         font-size: 15px !important;
     }
 }

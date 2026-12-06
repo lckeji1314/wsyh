@@ -1122,9 +1122,27 @@
     }
 }
 @container inspiration-hall (max-width: 720px) {
+    .inspiration-hall-feeds {
+        max-width: 100%;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        overscroll-behavior-inline: contain;
+        scrollbar-width: none;
+    }
+    .inspiration-hall-feeds::-webkit-scrollbar {
+        display: none;
+    }
     .inspiration-hall-controls {
         flex: 1 1 100%;
         margin-inline-start: 0;
+    }
+    .inspiration-hall-media-switch {
+        max-width: 100%;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+    .inspiration-hall-media-switch::-webkit-scrollbar {
+        display: none;
     }
     .inspiration-hall-secondary {
         flex: 1 1 auto;
