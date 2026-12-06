@@ -475,18 +475,29 @@ type BannerPalette struct {
 	Accent     string `json:"accent"`
 }
 
+// BannerRecurringSchedule 描述每周固定星期开启的活动窗口（按北京时间 UTC+8 计算）。
+// 例如：Weekdays=[4,5]、StartMinute=0、EndMinute=1440 表示每周四 00:00 至周五 24:00 连续开启（AdjacentContinuous=true 时合并相邻天）。
+type BannerRecurringSchedule struct {
+	Weekdays           []int `json:"weekdays"`           // 1=周一 ... 7=周日（去重升序）
+	StartMinute        int   `json:"startMinute"`        // 0..1439（例如 0 表示 00:00，1200 表示 20:00）
+	EndMinute          int   `json:"endMinute"`          // 1..1440（必须大于 StartMinute，1440 表示当天 24:00）
+	WarmupHours        int   `json:"warmupHours"`        // 0..168；0 表示活动外隐藏，168 表示全周常驻预告（未开始时倒计时显示「距开始」）
+	AdjacentContinuous bool  `json:"adjacentContinuous"` // 相邻勾选日（且 00:00-24:00 时）合并为连续活动窗口，如周四至周五
+}
+
 type BannerAnnouncement struct {
 	ID    string `json:"id" gorm:"primaryKey;size:36"`
 	Title string `json:"title" gorm:"size:120"` // 纯文本标题，由 TitleRuns 拼接得出，供列表展示和关键字检索
 	// TitleRuns 是标题的样式分段，前端按段渲染；持久化在 title_runs 文本列，由仓储层显式编解码。
-	TitleRuns     []BannerTitleRun `json:"titleRuns,omitempty" gorm:"-"`
-	TitleRunsJSON string           `json:"-" gorm:"column:title_runs;type:text"`
-	StylePreset   string           `json:"stylePreset" gorm:"size:24;not null;default:graphite"`
-	Palette       *BannerPalette   `json:"palette" gorm:"serializer:json;type:text"`
-	LabelText     string           `json:"labelText" gorm:"size:16;not null;default:''"`
-	CTALabel      string           `json:"ctaLabel" gorm:"size:20;not null;default:''"`
-	CountdownMode string           `json:"countdownMode" gorm:"size:8;not null;default:none"`
-	CountdownAt   *time.Time       `json:"countdownAt"`
+	TitleRuns     []BannerTitleRun         `json:"titleRuns,omitempty" gorm:"-"`
+	TitleRunsJSON string                   `json:"-" gorm:"column:title_runs;type:text"`
+	StylePreset   string                   `json:"stylePreset" gorm:"size:24;not null;default:graphite"`
+	Palette       *BannerPalette           `json:"palette" gorm:"serializer:json;type:text"`
+	LabelText     string                   `json:"labelText" gorm:"size:16;not null;default:''"`
+	CTALabel      string                   `json:"ctaLabel" gorm:"size:20;not null;default:''"`
+	CountdownMode string                   `json:"countdownMode" gorm:"size:12;not null;default:none"`
+	CountdownAt   *time.Time               `json:"countdownAt"`
+	Schedule      *BannerRecurringSchedule `json:"schedule,omitempty" gorm:"serializer:json;column:schedule_json;type:text"`
 	// NoticeType 是内容分类，与视觉模板独立。
 	NoticeType string     `json:"noticeType" gorm:"size:24"`
 	Link       string     `json:"link" gorm:"size:500"`        // 点击跳转目标：http(s) 外链或 / 开头的站内路径；空表示不可点击

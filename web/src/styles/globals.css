@@ -23746,6 +23746,12 @@ html:not(.dark) .app-user-workspace :where(.ant-input:focus, .ant-input-affix-wr
     outline: none !important;
 }
 
+/* AntD 6 单选/AutoComplete 在输入搜索词时会把外层 .ant-select-content-has-search-value 设为 color: transparent，
+   必须显式恢复内层 .ant-select-input 的前景色，避免亮暗主题下输入文字不可见。 */
+:where(.ant-select, .ant-auto-complete) .ant-select-input {
+    color: var(--popover-foreground, var(--foreground)) !important;
+}
+
 :where(.ant-select:focus-visible, .ant-tree-select:focus-visible, .ant-cascader-picker:focus-visible, .ant-auto-complete:focus-visible) {
     outline: 2px solid var(--unified-select-focus) !important;
     outline-offset: 2px;

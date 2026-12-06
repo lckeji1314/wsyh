@@ -49,6 +49,51 @@ func (r *Repository) TopupProduct(id string) (*model.TopupProduct, error) {
 	return &product, r.db.First(&product, "id = ?", strings.TrimSpace(id)).Error
 }
 
+// ActivePeriodicProductOrderCounts 统计当前用户在各周期限购商品滚动窗口内占用的有效订单数。
+// 口径与 CreatePaymentOrderWithProductReservation 保持一致：未关闭的待支付订单与已入账订单均计入名额。
+func (r *Repository) ActivePeriodicProductOrderCounts(userID string, products []model.TopupProduct, now time.Time) (map[string]int64, error) {
+	userID = strings.TrimSpace(userID)
+	if userID == "" || len(products) == 0 {
+		return nil, nil
+	}
+	var productIDs []string
+	maxDays := 0
+	cutoffs := make(map[string]time.Time, len(products))
+	for _, product := range products {
+		if product.SaleStrategy != model.TopupSaleStrategyPeriodic || product.PeriodDays <= 0 || product.PeriodPurchaseLimit <= 0 {
+			continue
+		}
+		productIDs = append(productIDs, product.ID)
+		cutoffs[product.ID] = now.Add(-time.Duration(product.PeriodDays) * 24 * time.Hour)
+		if product.PeriodDays > maxDays {
+			maxDays = product.PeriodDays
+		}
+	}
+	if len(productIDs) == 0 {
+		return nil, nil
+	}
+	var orders []struct {
+		ProductID string    `gorm:"column:product_id"`
+		CreatedAt time.Time `gorm:"column:created_at"`
+	}
+	err := r.db.Model(&model.PaymentOrder{}).
+		Select("product_id, created_at").
+		Where("user_id = ? AND product_id IN ? AND status IN ? AND created_at >= ?", userID, productIDs, []model.PaymentOrderStatus{
+			model.PaymentOrderCreated, model.PaymentOrderPending, model.PaymentOrderClosing, model.PaymentOrderCreateFailed, model.PaymentOrderCredited,
+		}, now.Add(-time.Duration(maxDays)*24*time.Hour)).
+		Find(&orders).Error
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[string]int64, len(productIDs))
+	for _, order := range orders {
+		if cutoff, ok := cutoffs[order.ProductID]; ok && !order.CreatedAt.Before(cutoff) {
+			counts[order.ProductID]++
+		}
+	}
+	return counts, nil
+}
+
 func (r *Repository) CreateTopupProduct(product *model.TopupProduct) error {
 	product.Revision = 1
 	return r.db.Create(product).Error

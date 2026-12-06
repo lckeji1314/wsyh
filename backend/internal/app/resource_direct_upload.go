@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -128,8 +129,8 @@ func (s *Service) BeginDirectUpload(userID string, input DirectUploadInput, iden
 	if err != nil {
 		return nil, err
 	}
-	if input.Size >= megabytes(policy.Resource.ResourceUploadMB) {
-		return nil, BadAuthRequest("文件超过单次上传限制")
+	if input.Size > megabytes(policy.Resource.ResourceUploadMB) {
+		return nil, BadAuthRequest(fmt.Sprintf("单个上传文件不能超过 %dMB", policy.Resource.ResourceUploadMB))
 	}
 	limit, err := s.storedFileLimit(userID, policy)
 	if err != nil {

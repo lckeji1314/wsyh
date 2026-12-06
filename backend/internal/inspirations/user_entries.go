@@ -228,13 +228,19 @@ func normalizeUserEntry(input UserEntryInput) (*model.UserInspiration, error) {
 		if entry.CanvasID == "" || entry.CanvasSnapshot == "" {
 			return nil, kernel.BadAuthRequest("请选择有效画布")
 		}
-		entry.Image, entry.CoverResourceID, entry.WorkURL, entry.WorkResourceID, entry.Prompt = "", "", "", "", ""
+		entry.Prompt = ""
 		input.References = nil
 	} else {
 		entry.CanvasID, entry.CanvasSnapshot, entry.CanvasResources = "", "", nil
 		if entry.Mode == "image" {
 			entry.Image, entry.CoverResourceID = entry.WorkURL, entry.WorkResourceID
 		}
+	}
+	if entry.CoverResourceID != "" {
+		entry.Image = ""
+	}
+	if entry.WorkResourceID != "" {
+		entry.WorkURL = ""
 	}
 	for _, field := range []struct {
 		name, value string
@@ -319,6 +325,9 @@ func (s *Service) validateUserEntryResources(entry *model.UserInspiration) error
 	}
 	if id := entry.WorkResourceID; id != "" {
 		allowed := map[string]bool{entry.Mode: true}
+		if entry.Mode == "canvas" {
+			allowed = map[string]bool{"image": true, "video": true}
+		}
 		if err := s.validateUserEntryResource(entry.OwnerID, id, allowed); err != nil {
 			return err
 		}

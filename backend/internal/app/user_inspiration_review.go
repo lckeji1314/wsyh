@@ -161,7 +161,8 @@ func (s *Service) CopyInspirationCanvas(actor *model.User, id string, revision i
 			return nil, err
 		}
 		source, body := delivery.Resource, delivery.Stream.Body
-		if source.Size <= 0 || source.Size > megabytes(policy.Resource.ResourceUploadMB) {
+		maxInspirationResourceMB := max(policy.Resource.ResourceUploadMB, 200)
+		if source.Size <= 0 || source.Size > megabytes(maxInspirationResourceMB) {
 			body.Close()
 			return nil, kernel.BadAuthRequest("画布素材超过当前上传限制")
 		}

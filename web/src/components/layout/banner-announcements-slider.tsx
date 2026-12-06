@@ -1,3 +1,4 @@
+import { App } from "antd";
 import { useReducedMotion } from "motion/react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -7,6 +8,10 @@ import { useTranslation } from "react-i18next";
 
 import { getActiveBanners, type BannerAnnouncement } from "@/services/api/announcements";
 import { BannerAnnouncementArtwork, BannerAnnouncementContent, bannerAnnouncementBarStyle } from "@/components/layout/banner-announcement-content";
+import { bannerCountdownParts, isBannerCurrentlyVisible, resolveWeeklyBannerSchedule } from "@/lib/announcements/banner-notice";
+import { openWorkspaceWallet } from "@/lib/workspace-wallet";
+import { ApiError } from "@/services/api/request";
+import { checkinCredits } from "@/services/api/wallet";
 import { useUserStore } from "@/stores/use-user-store";
 
 const BANNER_AUTO_SLIDE_MS = 6000;
@@ -14,6 +19,7 @@ const BANNER_DISMISS_STORAGE_PREFIX = "yingce.banner-announcements.dismissed";
 
 export function BannerAnnouncementsSlider() {
     const { t } = useTranslation();
+    const { message } = App.useApp();
     const navigate = useNavigate();
     const reducedMotion = useReducedMotion();
     const userId = useUserStore((state) => state.user?.id);
@@ -23,6 +29,7 @@ export function BannerAnnouncementsSlider() {
     const [focused, setFocused] = useState(false);
     const [visible, setVisible] = useState(() => document.visibilityState === "visible");
     const [clock, setClock] = useState(Date.now);
+    const checkinBusyRef = useRef(false);
     const bannerRef = useRef<HTMLDivElement>(null);
 
     const { data, dataUpdatedAt, refetch } = useQuery({
@@ -33,7 +40,7 @@ export function BannerAnnouncementsSlider() {
     });
 
     const now = clock + (data ? Date.parse(data.serverTime) - dataUpdatedAt : 0);
-    const banners = (data?.banners || []).filter((banner) => (!banner.endsAt || Date.parse(banner.endsAt) > now) && (banner.countdownMode !== "end" || !banner.countdownAt || Date.parse(banner.countdownAt) > now));
+    const banners = (data?.banners || []).filter((banner) => isBannerCurrentlyVisible(banner, now));
     const fingerprint = bannerFeedFingerprint(data?.banners || []);
     const sequence = banners.map((banner) => banner.id).join("|");
     const currentIndex = Math.max(
@@ -41,11 +48,16 @@ export function BannerAnnouncementsSlider() {
         banners.findIndex((banner) => banner.id === currentId),
     );
     const hasLink = Boolean(banners[currentIndex % Math.max(banners.length, 1)]?.link);
-    const counting = banners.some((banner) => banner.countdownMode !== "none" && banner.countdownAt && Date.parse(banner.countdownAt) > now);
+    const counting = banners.some((banner) => {
+        const parts = bannerCountdownParts(banner, now);
+        return Boolean(parts && !parts.expired);
+    });
     const nextLocalExpiry = Math.min(
-        ...banners
-            .flatMap((banner) => [banner.endsAt, banner.countdownMode === "end" ? banner.countdownAt : null])
-            .map((value) => (value ? Date.parse(value) : NaN))
+        ...(data?.banners || [])
+            .flatMap((banner) => {
+                const weekly = banner.countdownMode === "weekly" ? resolveWeeklyBannerSchedule(banner.schedule, now) : null;
+                return [banner.startsAt ? Date.parse(banner.startsAt) : NaN, banner.endsAt ? Date.parse(banner.endsAt) : NaN, banner.countdownAt ? Date.parse(banner.countdownAt) : NaN, weekly ? weekly.targetMs : NaN];
+            })
             .filter((value) => Number.isFinite(value) && value > now),
     );
 
@@ -95,12 +107,54 @@ export function BannerAnnouncementsSlider() {
 
     const handleClick = () => {
         const current = banners[currentIndex % Math.max(banners.length, 1)];
-        if (!current?.link) return;
-        if (/^https?:\/\//i.test(current.link)) {
-            window.open(current.link, "_blank", "noopener,noreferrer");
+        const rawLink = current?.link?.trim();
+        if (!rawLink) return;
+        if (/^https?:\/\//i.test(rawLink)) {
+            window.open(rawLink, "_blank", "noopener,noreferrer");
             return;
         }
-        navigate(current.link);
+        if (rawLink === "/wallet" || rawLink.startsWith("/wallet?")) {
+            const [, query = ""] = rawLink.split("?", 2);
+            const params = new URLSearchParams(query);
+            if (params.get("action") === "checkin") {
+                if (!userId) {
+                    navigate("/login");
+                    return;
+                }
+                if (checkinBusyRef.current) return;
+                checkinBusyRef.current = true;
+                void (async () => {
+                    try {
+                        await checkinCredits();
+                        window.dispatchEvent(new CustomEvent("wallet:updated"));
+                        message.success(t("account.layout.checkin.success"));
+                    } catch (error) {
+                        window.dispatchEvent(new CustomEvent("wallet:updated"));
+                        if (error instanceof ApiError && error.status === 409) {
+                            message.info("今天已经签到过了，已为你打开积分明细");
+                            openWorkspaceWallet({ tab: "income" });
+                            return;
+                        }
+                        message.error(error instanceof Error ? error.message : t("account.layout.checkin.failed"));
+                    } finally {
+                        checkinBusyRef.current = false;
+                    }
+                })();
+                return;
+            }
+            if (!userId) {
+                navigate("/login");
+                return;
+            }
+            const tabParam = params.get("tab");
+            const categoryParam = params.get("category");
+            openWorkspaceWallet({
+                tab: tabParam === "topup" || tabParam === "redeem" || tabParam === "income" || tabParam === "history" || tabParam === "orders" ? tabParam : "topup",
+                category: categoryParam === "credits" || categoryParam === "storage" ? categoryParam : undefined,
+            });
+            return;
+        }
+        navigate(rawLink);
     };
 
     // Keep the current notice through feed reordering; only choose again when it disappears.

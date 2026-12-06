@@ -52,7 +52,11 @@ export function WorkspaceWalletHost() {
     useEffect(() => {
         if (pathname !== "/wallet") return;
         const params = new URLSearchParams(search);
+        const tabParam = params.get("tab");
+        const categoryParam = params.get("category");
         openWorkspaceWallet({
+            tab: tabParam === "topup" || tabParam === "redeem" || tabParam === "income" || tabParam === "history" || tabParam === "orders" ? tabParam : undefined,
+            category: categoryParam === "credits" || categoryParam === "storage" ? categoryParam : undefined,
             paymentOrderId: params.get("paymentOrder") || undefined,
             paymentInvalid: params.get("payment") === "invalid",
         });
@@ -158,14 +162,15 @@ export function WorkspaceWalletModal({
         try {
             const [productResult, providerResult, settingsResult] = await Promise.all([listTopupProducts(), listPaymentProviders(), getPaymentSettings()]);
             if (sequence !== configSequence.current) return;
-            const enabledProducts = productResult.products.filter((item) => item.enabled);
+            const now = Date.now();
+            const enabledProducts = productResult.products.filter((item) => item.enabled && topupProductPurchasable(item, now));
             const usableProviders = providerResult.providers.filter((item) => item.enabled && item.pluginEnabled && item.configured);
             const options = paymentOptionsFromProviders(usableProviders);
             setProducts(enabledProducts);
             setPaymentOptions(options);
             setUsdCnyRate(settingsResult.settings.usdCnyRate || "");
             const preferred = enabledProducts.filter((item) => item.kind === activeKindRef.current);
-            setSelectedProductId((current) => (preferred.some((item) => item.id === current) ? current : preferred.find((item) => topupProductPurchasable(item, Date.now()))?.id || ""));
+            setSelectedProductId((current) => (preferred.some((item) => item.id === current) ? current : preferred[0]?.id || ""));
             setSelectedOptionKey((current) => (current && options.some((item) => item.key === current) ? current : options[0]?.key || ""));
         } catch (error) {
             if (sequence === configSequence.current) setPaymentsError(error instanceof Error ? error.message : t("account.wallet.configLoadFailed"));
@@ -209,10 +214,10 @@ export function WorkspaceWalletModal({
 
     const announceGranted = async (order: PaymentOrder) => {
         if (order.productKind === "storage") {
-            await Promise.all([queryClient.invalidateQueries({ queryKey: accountFileStorageUsageQueryKey }), queryClient.invalidateQueries({ queryKey: storageGrantsQueryKey })]);
+            await Promise.all([queryClient.invalidateQueries({ queryKey: accountFileStorageUsageQueryKey }), queryClient.invalidateQueries({ queryKey: storageGrantsQueryKey }), reloadPaymentConfig()]);
             return;
         }
-        await announceWalletUpdated();
+        await Promise.all([announceWalletUpdated(), reloadPaymentConfig()]);
     };
 
     const payment = usePaymentOrderFlow({ onGranted: announceGranted, onProductChanged: reloadPaymentConfig });

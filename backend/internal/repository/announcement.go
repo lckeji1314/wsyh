@@ -91,25 +91,137 @@ func (r *Repository) ActiveBannerAnnouncements(now time.Time) ([]model.BannerAnn
 	decodeBannerTitleRuns(banners)
 	active := make([]model.BannerAnnouncement, 0, len(banners))
 	var nextChange *time.Time
+	recordBoundary := func(boundary *time.Time) {
+		if boundary != nil && boundary.After(now) && (nextChange == nil || boundary.Before(*nextChange)) {
+			value := boundary.UTC()
+			nextChange = &value
+		}
+	}
 	for _, banner := range banners {
 		// SQLite compares offset timestamps as text; compare instants in Go so legacy offsets remain correct.
 		if banner.EndsAt != nil && !banner.EndsAt.After(now) {
 			continue
 		}
+		if banner.CountdownMode == "weekly" && banner.Schedule != nil {
+			resolved, visible, phaseBoundary := resolveWeeklyBannerSchedule(banner, now)
+			recordBoundary(banner.StartsAt)
+			recordBoundary(banner.EndsAt)
+			recordBoundary(phaseBoundary)
+			if visible && (banner.StartsAt == nil || !banner.StartsAt.After(now)) {
+				active = append(active, resolved)
+			}
+			continue
+		}
+		if banner.CountdownMode == "auto" {
+			recordBoundary(banner.StartsAt)
+			recordBoundary(banner.EndsAt)
+			recordBoundary(banner.CountdownAt)
+			resolved := banner
+			switch {
+			case banner.CountdownAt != nil && banner.CountdownAt.After(now):
+				resolved.CountdownMode = "start"
+			case banner.EndsAt != nil && banner.EndsAt.After(now):
+				resolved.CountdownMode = "end"
+				endTarget := banner.EndsAt.UTC()
+				resolved.CountdownAt = &endTarget
+			default:
+				resolved.CountdownMode = "none"
+				resolved.CountdownAt = nil
+			}
+			if banner.StartsAt == nil || !banner.StartsAt.After(now) {
+				active = append(active, resolved)
+			}
+			continue
+		}
 		if banner.CountdownMode == "end" && (banner.CountdownAt == nil || !banner.CountdownAt.After(now)) {
 			continue
 		}
-		for _, boundary := range []*time.Time{banner.StartsAt, banner.EndsAt, banner.CountdownAt} {
-			if boundary != nil && boundary.After(now) && (nextChange == nil || boundary.Before(*nextChange)) {
-				value := boundary.UTC()
-				nextChange = &value
-			}
-		}
+		recordBoundary(banner.StartsAt)
+		recordBoundary(banner.EndsAt)
+		recordBoundary(banner.CountdownAt)
 		if banner.StartsAt == nil || !banner.StartsAt.After(now) {
 			active = append(active, banner)
 		}
 	}
 	return active, nextChange, nil
+}
+
+var bannerBeijingZone = time.FixedZone("CST", 8*3600)
+
+// resolveWeeklyBannerSchedule 按北京时间计算每周循环通知的当前阶段：
+// 若当前处在活动时段内，展示「距结束」；若处在活动开始前的预热期内，展示「距开始」；否则隐藏并在下一边界唤醒。
+func resolveWeeklyBannerSchedule(banner model.BannerAnnouncement, now time.Time) (model.BannerAnnouncement, bool, *time.Time) {
+	sched := banner.Schedule
+	if sched == nil || len(sched.Weekdays) == 0 || sched.StartMinute < 0 || sched.EndMinute <= sched.StartMinute || sched.EndMinute > 1440 {
+		return banner, false, nil
+	}
+	daySet := make(map[int]bool, len(sched.Weekdays))
+	for _, wd := range sched.Weekdays {
+		if wd >= 1 && wd <= 7 {
+			daySet[wd] = true
+		}
+	}
+	if len(daySet) == 0 {
+		return banner, false, nil
+	}
+	bjNow := now.In(bannerBeijingZone)
+	todayStart := time.Date(bjNow.Year(), bjNow.Month(), bjNow.Day(), 0, 0, 0, 0, bannerBeijingZone)
+
+	type timeWindow struct {
+		start time.Time
+		end   time.Time
+	}
+	raw := make([]timeWindow, 0, 16)
+	for offset := -8; offset <= 15; offset++ {
+		day := todayStart.AddDate(0, 0, offset)
+		isoWeekday := int(day.Weekday())
+		if isoWeekday == 0 {
+			isoWeekday = 7
+		}
+		if !daySet[isoWeekday] {
+			continue
+		}
+		winStart := day.Add(time.Duration(sched.StartMinute) * time.Minute)
+		winEnd := day.Add(time.Duration(sched.EndMinute) * time.Minute)
+		raw = append(raw, timeWindow{start: winStart, end: winEnd})
+	}
+	if len(raw) == 0 {
+		return banner, false, nil
+	}
+	merged := make([]timeWindow, 0, len(raw))
+	canMergeAdjacent := sched.AdjacentContinuous && sched.StartMinute == 0 && sched.EndMinute == 1440
+	for _, win := range raw {
+		if canMergeAdjacent && len(merged) > 0 && merged[len(merged)-1].end.Equal(win.start) {
+			merged[len(merged)-1].end = win.end
+			continue
+		}
+		merged = append(merged, win)
+	}
+
+	resolved := banner
+	for _, win := range merged {
+		if !now.Before(win.start) && now.Before(win.end) {
+			endUTC := win.end.UTC()
+			resolved.CountdownMode = "end"
+			resolved.CountdownAt = &endUTC
+			return resolved, true, &endUTC
+		}
+		if win.start.After(now) {
+			startUTC := win.start.UTC()
+			if sched.WarmupHours <= 0 {
+				return resolved, false, &startUTC
+			}
+			warmupStart := win.start.Add(-time.Duration(sched.WarmupHours) * time.Hour)
+			if !now.Before(warmupStart) {
+				resolved.CountdownMode = "start"
+				resolved.CountdownAt = &startUTC
+				return resolved, true, &startUTC
+			}
+			warmupUTC := warmupStart.UTC()
+			return resolved, false, &warmupUTC
+		}
+	}
+	return banner, false, nil
 }
 
 func (r *Repository) AdminBannerAnnouncements(keyword string, status string, limit int, offset int) ([]model.BannerAnnouncement, int64, error) {
@@ -194,6 +306,14 @@ func (r *Repository) UpdateBannerAnnouncement(banner *model.BannerAnnouncement) 
 		}
 		palette = string(encoded)
 	}
+	var schedule any
+	if banner.Schedule != nil {
+		encoded, err := json.Marshal(banner.Schedule)
+		if err != nil {
+			return err
+		}
+		schedule = string(encoded)
+	}
 	updates := map[string]any{
 		"style_preset":   banner.StylePreset,
 		"palette":        palette,
@@ -201,6 +321,7 @@ func (r *Repository) UpdateBannerAnnouncement(banner *model.BannerAnnouncement) 
 		"cta_label":      banner.CTALabel,
 		"countdown_mode": banner.CountdownMode,
 		"countdown_at":   banner.CountdownAt,
+		"schedule_json":  schedule,
 		"sort_order":     banner.SortOrder,
 		"title":          banner.Title,
 		"title_runs":     banner.TitleRunsJSON,

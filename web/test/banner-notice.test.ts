@@ -22,7 +22,9 @@ import {
     bannerStylePresetMeta,
     isBannerPalette,
     normalizeBannerNoticeType,
+    recommendedBannerTitleColors,
     resolveBannerPalette,
+    resolveWeeklyBannerSchedule,
     searchBannerNoticeEmojis,
     type BannerPalette,
 } from "@/lib/announcements/banner-notice";
@@ -235,6 +237,81 @@ describe("通知条倒计时", () => {
         const expected = { mode: "start", expired: false, totalSeconds: 93_784, days: 1, hours: 2, minutes: 3, seconds: 4 };
         expect(bannerCountdownParts(banner, now)).toEqual(expected);
         expect(bannerCountdownParts({ ...banner, countdownAt: "2026-12-02T08:00:00+08:00" }, now)).toEqual(expected);
+    });
+
+    test("双阶段 auto 模式在开始前显示距开始，开始后无缝切换为距结束", () => {
+        const startAt = "2026-12-03T12:00:00Z";
+        const endAt = "2026-12-04T12:00:00Z";
+        const startMs = Date.parse(startAt);
+        const endMs = Date.parse(endAt);
+        const banner = { countdownMode: "auto" as const, countdownAt: startAt, endsAt: endAt };
+        expect(bannerCountdownParts(banner, startMs - 3600_000)).toEqual({
+            mode: "start",
+            expired: false,
+            totalSeconds: 3600,
+            days: 0,
+            hours: 1,
+            minutes: 0,
+            seconds: 0,
+        });
+        expect(bannerCountdownParts(banner, startMs)).toEqual({
+            mode: "end",
+            expired: false,
+            totalSeconds: 86400,
+            days: 1,
+            hours: 0,
+            minutes: 0,
+            seconds: 0,
+        });
+        expect(bannerCountdownParts(banner, endMs)).toEqual({
+            mode: "end",
+            expired: true,
+            totalSeconds: 0,
+            days: 0,
+            hours: 0,
+            minutes: 0,
+            seconds: 0,
+        });
+    });
+
+    test("按周循环活动（每周四至周五连续）未到时显示距开始，开启后显示距结束", () => {
+        const schedule = { weekdays: [4, 5], startMinute: 0, endMinute: 1440, warmupHours: 48, adjacentContinuous: true };
+        // 2026-12-02 12:00 +08:00 是周三中午（距离周四 00:00 还有 12 小时）
+        const wedNoon = Date.parse("2026-12-02T12:00:00+08:00");
+        const thuNoon = Date.parse("2026-12-03T12:00:00+08:00");
+        const monNoon = Date.parse("2026-11-30T12:00:00+08:00");
+
+        expect(resolveWeeklyBannerSchedule(schedule, monNoon)?.visible).toBe(false);
+        expect(bannerCountdownParts({ countdownMode: "weekly", countdownAt: null, schedule }, wedNoon)).toEqual({
+            mode: "start",
+            expired: false,
+            totalSeconds: 12 * 3600,
+            days: 0,
+            hours: 12,
+            minutes: 0,
+            seconds: 0,
+        });
+        // 周四中午进入连续窗口，应倒计时至周五 24:00（剩余 36 小时 = 1天 12小时）
+        expect(bannerCountdownParts({ countdownMode: "weekly", countdownAt: null, schedule }, thuNoon)).toEqual({
+            mode: "end",
+            expired: false,
+            totalSeconds: 36 * 3600,
+            days: 1,
+            hours: 12,
+            minutes: 0,
+            seconds: 0,
+        });
+    });
+
+    test("根据模板底色生成的推荐文字配色全部满足双端点 ≥ 4.5:1 对比度", () => {
+        for (const preset of BANNER_STYLE_PRESETS) {
+            const swatches = recommendedBannerTitleColors({ stylePreset: preset.key, palette: null });
+            expect(swatches.length).toBeGreaterThanOrEqual(4);
+            for (const swatch of swatches) {
+                expect(bannerTitleContrastRatio(swatch.color, preset.palette.background)).toBeGreaterThanOrEqual(4.5);
+                expect(bannerTitleContrastRatio(swatch.color, preset.palette.gradient)).toBeGreaterThanOrEqual(4.5);
+            }
+        }
     });
 });
 

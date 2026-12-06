@@ -36,19 +36,39 @@ func (s *Service) TopupProducts(actor *model.User) ([]model.TopupProduct, error)
 		return nil, err
 	}
 	// 积分功能关闭时只隐藏积分商品，存储空间商品照常售卖。
-	visible := make([]model.TopupProduct, 0, len(products))
+	now := time.Now()
+	candidates := make([]model.TopupProduct, 0, len(products))
 	for _, product := range products {
 		if topupProductKind(product.Kind) == model.TopupProductKindCredits && !creditsEnabled {
 			continue
 		}
-		visible = append(visible, product)
+		candidates = append(candidates, product)
+	}
+	periodicCounts, err := s.repo.ActivePeriodicProductOrderCounts(actor.ID, candidates, now)
+	if err != nil {
+		return nil, err
+	}
+	decorated := decorateTopupProducts(candidates, now)
+	// 前台只返回当前账号真正可购买的套餐：周期限购已满、售罄、限时未开始或已结束均直接关闭显示。
+	purchasable := make([]model.TopupProduct, 0, len(decorated))
+	for _, product := range decorated {
+		if product.SaleStrategy == model.TopupSaleStrategyPeriodic && product.PeriodDays > 0 && product.PeriodPurchaseLimit > 0 {
+			if periodicCounts[product.ID] >= int64(product.PeriodPurchaseLimit) {
+				product.CanPurchase = false
+				product.SaleStatus = "limit_reached"
+			}
+		}
+		if !product.CanPurchase {
+			continue
+		}
+		purchasable = append(purchasable, product)
 	}
 	settings, err := s.paymentSettings()
 	if err != nil {
 		return nil, err
 	}
-	sortTopupProductsByCurrency(visible, settings.DefaultCurrency)
-	return decorateTopupProducts(visible, time.Now()), nil
+	sortTopupProductsByCurrency(purchasable, settings.DefaultCurrency)
+	return purchasable, nil
 }
 
 func (s *Service) AdminTopupProducts(actor *model.User) ([]model.TopupProduct, error) {

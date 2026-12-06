@@ -138,6 +138,7 @@ export default function AdminPaymentsPage() {
     const [providerForm] = Form.useForm<ProviderFormValues>();
 
     const [productDrawer, setProductDrawer] = useState<TopupProduct | null | undefined>();
+    const [productPreviewCollapsed, setProductPreviewCollapsed] = useState(false);
     const [productSaving, setProductSaving] = useState(false);
     const [productForm] = Form.useForm<ProductFormValues>();
     const selectedPromotion = Form.useWatch("promotionDisplay", productForm) || "none";
@@ -1109,6 +1110,19 @@ export default function AdminPaymentsPage() {
                 }
             >
                 <div className="admin-product-editor">
+                    <aside className="admin-product-live-preview is-sticky" aria-label="前台卡片实时预览">
+                        <div className="admin-product-live-preview-head">
+                            <span className="admin-product-live-preview-label">前台卡片实时预览 · 修改任意字段即时同步</span>
+                            <Button size="small" type="text" onClick={() => setProductPreviewCollapsed((prev) => !prev)}>
+                                {productPreviewCollapsed ? "展开预览" : "收起预览"}
+                            </Button>
+                        </div>
+                        {!productPreviewCollapsed ? (
+                            <div className="admin-product-live-preview-stage wallet-topup">
+                                <WalletProductPreviewCard product={previewTopupProductFromValues(watchedProductValues, productDrawer || undefined, defaultCurrency)} selected now={Date.now()} />
+                            </div>
+                        ) : null}
+                    </aside>
                     <Form form={productForm} layout="vertical" requiredMark="optional" className="admin-product-form">
                         <section className="admin-product-section" aria-labelledby="product-information">
                             <h2 id="product-information">商品信息</h2>
@@ -1253,12 +1267,12 @@ export default function AdminPaymentsPage() {
                                     <Switch />
                                 </Form.Item>
                             </div>
-                            <Form.Item name="subtitle" label="价值副标题（可选）" extra="把抽象积分转化为具象创作产出，最多 60 字。" rules={[{ max: 60, message: "副标题最多 60 个字" }]}>
+                            <Form.Item name="subtitle" label="价值副标题" extra="把抽象积分转化为具象创作产出，最多 60 字。" rules={[{ max: 60, message: "副标题最多 60 个字" }]}>
                                 <Input maxLength={60} placeholder="例如：约可生成 150 条高清短剧镜头 · 高频创作者首选" />
                             </Form.Item>
                             <Form.Item
                                 name="perksText"
-                                label="权益卖点清单（可选，每行一条，最多 4 条）"
+                                label="权益卖点清单（每行一条，最多 4 条）"
                                 extra="前端以精致勾选列表展示，建议填写永久有效、赠金秒到账、支持开票等承诺。"
                                 rules={[
                                     {
@@ -1273,15 +1287,9 @@ export default function AdminPaymentsPage() {
                             >
                                 <Input.TextArea autoSize={{ minRows: 2, maxRows: 4 }} placeholder={"全站影视与生图模型通用\n积分永久有效不清零\n赠送积分支付后立即到账"} />
                             </Form.Item>
-                            <Form.Item name="urgencyText" label="紧迫感/促销短语（可选）" extra="显示在卡片底部，最多 24 字。" rules={[{ max: 24, message: "促销短语最多 24 个字" }]}>
+                            <Form.Item name="urgencyText" label="紧迫感/促销短语" extra="显示在卡片底部，最多 24 字。" rules={[{ max: 24, message: "促销短语最多 24 个字" }]}>
                                 <Input maxLength={24} placeholder="例如：首充必选 · 充得多省得多" />
                             </Form.Item>
-                            <div className="admin-product-live-preview">
-                                <span className="admin-product-live-preview-label">前台卡片实时预览</span>
-                                <div className="admin-product-live-preview-stage wallet-topup">
-                                    <WalletProductPreviewCard product={previewTopupProductFromValues(watchedProductValues, productDrawer || undefined, defaultCurrency)} selected now={Date.now()} />
-                                </div>
-                            </div>
                         </section>
                         <section className="admin-product-section" aria-labelledby="product-availability">
                             <h2 id="product-availability">销售限制</h2>

@@ -20,7 +20,7 @@ func (s *Service) reserveUserUploadQuota(userID string, size int64) (string, err
 	if err != nil {
 		return "", err
 	}
-	return s.reserveUserStoredFileQuota(userID, size, megabytes(policy.Resource.ResourceUploadMB), megabytes(policy.Resource.DailyUploadMB), storedLimit, fmt.Sprintf("单个上传文件必须小于 %dMB", policy.Resource.ResourceUploadMB))
+	return s.reserveUserStoredFileQuota(userID, size, megabytes(policy.Resource.ResourceUploadMB)+1, megabytes(policy.Resource.DailyUploadMB), storedLimit, fmt.Sprintf("单个上传文件不能超过 %dMB", policy.Resource.ResourceUploadMB))
 }
 
 // 分片和普通上传使用相同的单文件上限。
@@ -33,8 +33,8 @@ func (s *Service) ReserveChunkUploadSession(userID, id string, size int64, expir
 	if err != nil {
 		return err
 	}
-	if size <= 0 || size >= megabytes(policy.Resource.ResourceUploadMB) {
-		return BadAuthRequest(fmt.Sprintf("单个上传文件必须小于 %dMB", policy.Resource.ResourceUploadMB))
+	if size <= 0 || size > megabytes(policy.Resource.ResourceUploadMB) {
+		return BadAuthRequest(fmt.Sprintf("单个上传文件不能超过 %dMB", policy.Resource.ResourceUploadMB))
 	}
 	if !expires.After(time.Now()) || maxSessions <= 0 {
 		return BadAuthRequest("上传会话参数无效")
@@ -100,8 +100,8 @@ func (s *Service) reserveRetryUploadQuota(userID string, size int64) (string, er
 	if size <= 0 {
 		return "", BadAuthRequest("上传文件不能为空")
 	}
-	if size >= megabytes(policy.Resource.ResourceUploadMB) {
-		return "", BadAuthRequest(fmt.Sprintf("单个上传文件必须小于 %dMB", policy.Resource.ResourceUploadMB))
+	if size > megabytes(policy.Resource.ResourceUploadMB) {
+		return "", BadAuthRequest(fmt.Sprintf("单个上传文件不能超过 %dMB", policy.Resource.ResourceUploadMB))
 	}
 	day := time.Now().UTC().Format("2006-01-02")
 	s.storageMu.Lock()

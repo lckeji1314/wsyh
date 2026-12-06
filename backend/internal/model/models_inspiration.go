@@ -39,6 +39,7 @@ type UserInspiration struct {
 	CoverResourceID string                 `json:"coverResourceId,omitempty" gorm:"size:80"`
 	WorkURL         string                 `json:"workUrl" gorm:"size:2000"`
 	WorkResourceID  string                 `json:"workResourceId,omitempty" gorm:"size:80"`
+	WorkKind        string                 `json:"workKind,omitempty" gorm:"-"`
 	Prompt          string                 `json:"prompt" gorm:"type:text"`
 	Category        string                 `json:"category,omitempty" gorm:"size:80"`
 	References      []InspirationReference `json:"references" gorm:"serializer:json;type:text"`

@@ -47,6 +47,7 @@ export type UserInspiration = Omit<UserInspirationInput, "clientId" | "mode" | "
     mode: "image" | "video" | "canvas" | "text";
     image: string;
     workUrl: string;
+    workKind?: "image" | "video";
     prompt: string;
     canvas?: InspirationCanvas;
     canvasPrepared: boolean;

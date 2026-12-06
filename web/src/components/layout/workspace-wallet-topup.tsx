@@ -31,7 +31,7 @@ function saleState(product: TopupProduct, now: number) {
 }
 export function topupProductPurchasable(product: TopupProduct, now: number) {
     const state = saleState(product, now);
-    return product.canPurchase && state !== "upcoming" && state !== "ended" && state !== "sold_out";
+    return product.canPurchase && state !== "upcoming" && state !== "ended" && state !== "sold_out" && state !== "limit_reached";
 }
 function availabilityLabel(product: TopupProduct, now: number) {
     const state = saleState(product, now);
@@ -317,13 +317,20 @@ export function WalletTopupPanel({
         return () => window.clearInterval(ticker);
     }, [hasTimedProducts]);
 
-    const visible = products.filter((product) => product.kind === activeKind);
-    const selected = selectedProduct?.kind === activeKind ? selectedProduct : undefined;
+    const visible = products.filter((product) => product.kind === activeKind && topupProductPurchasable(product, now));
+    const selected = selectedProduct?.kind === activeKind && topupProductPurchasable(selectedProduct, now) ? selectedProduct : visible[0];
     const selectedPromo = selected ? topupPromotion(selected) : null;
     const option = paymentOptions.find((item) => item.key === selectedOptionKey);
     const chargeFor = (item: PaymentOption) => (selected ? estimatePaymentCharge(selected.amountFen, selected.currency, item.settlementCurrency, usdCnyRate) : null);
     const charge = option ? chargeFor(option) : null;
     const canPay = Boolean(selected && topupProductPurchasable(selected, now) && charge && !error && !loading);
+
+    useEffect(() => {
+        if (!visible.length) return;
+        if (!selectedProduct || selectedProduct.kind !== activeKind || !topupProductPurchasable(selectedProduct, now)) {
+            onSelectProduct(visible[0]!.id);
+        }
+    }, [activeKind, now, onSelectProduct, selectedProduct, visible]);
 
     return (
         <div className={cn("workspace-wallet-content", "wallet-topup", `is-${activeKind}`)}>

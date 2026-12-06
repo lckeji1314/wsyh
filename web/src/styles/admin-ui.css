@@ -11227,6 +11227,117 @@ html[data-magicui-theme-vt="active"] .admin-shell * {
     margin-bottom: 8px;
 }
 
+.admin-banner-sticky-preview {
+    margin-bottom: 16px;
+    padding: 12px 14px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--admin-card-border);
+    background: var(--admin-layer-1);
+}
+
+.admin-banner-sticky-preview-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.admin-banner-sticky-preview-header strong {
+    font-size: var(--fs-label);
+    font-weight: 600;
+    color: var(--admin-text-primary);
+}
+
+.admin-banner-sticky-preview-header span {
+    font-size: var(--fs-micro);
+    color: var(--admin-text-secondary);
+}
+
+.admin-banner-quick-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: -8px;
+    margin-bottom: 16px;
+}
+
+.admin-banner-quick-links-label {
+    font-size: var(--fs-label);
+    color: var(--admin-text-secondary);
+    margin-right: 2px;
+}
+
+.admin-banner-quick-links .ant-btn.is-active {
+    background: var(--control-selected-bg);
+    border-color: var(--control-selected-border);
+    color: var(--control-selected-fg);
+}
+
+.admin-banner-weekly-box {
+    margin-bottom: 16px;
+    padding: 14px 16px 2px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--admin-card-border);
+    background: var(--admin-layer-1);
+}
+
+.admin-banner-title-recommended-colors {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.admin-banner-title-recommended-label {
+    font-size: var(--fs-micro);
+    color: var(--admin-text-secondary);
+}
+
+.admin-banner-title-color-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: var(--r-full);
+    border: 1px solid var(--admin-card-border);
+    background: var(--admin-layer-1);
+    color: var(--admin-text-primary);
+    font-size: var(--fs-micro);
+    line-height: 1;
+    cursor: pointer;
+    transition:
+        border-color 150ms ease,
+        background-color 150ms ease;
+}
+
+.admin-banner-title-color-chip:hover {
+    border-color: color-mix(in srgb, var(--foreground) 28%, var(--admin-card-border));
+    background: color-mix(in srgb, var(--foreground) 5%, var(--admin-layer-1));
+}
+
+.admin-banner-title-color-chip.is-active {
+    border-color: var(--control-selected-border);
+    background: var(--control-selected-bg);
+    color: var(--control-selected-fg);
+}
+
+.admin-banner-title-color-chip:focus-visible {
+    outline: 2px solid var(--control-focus-ring);
+    outline-offset: 1px;
+}
+
+.admin-banner-title-color-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 1px solid rgb(0 0 0 / 0.18);
+    flex-shrink: 0;
+}
+
 @media (max-width: 540px) {
     .admin-banner-form-columns,
     .admin-banner-colors {

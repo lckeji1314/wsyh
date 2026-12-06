@@ -1,6 +1,6 @@
 import { http, apiBaseURL } from "@/services/api/request";
 import type { RemoteResource } from "@/services/api/resources";
-import type { BannerCountdownMode, BannerNoticeType, BannerPalette, BannerStylePreset } from "@/lib/announcements/banner-notice";
+import type { BannerCountdownMode, BannerNoticeType, BannerPalette, BannerRecurringSchedule, BannerStylePreset } from "@/lib/announcements/banner-notice";
 import type { BannerTitleRun } from "@/lib/announcements/banner-title";
 
 export type { BannerTitleRun };
@@ -90,6 +90,7 @@ export type BannerAnnouncement = {
     ctaLabel: string;
     countdownMode: BannerCountdownMode;
     countdownAt: string | null;
+    schedule?: BannerRecurringSchedule | null;
     link?: string;
     status: "active" | "disabled";
     sortOrder?: number;
@@ -117,6 +118,7 @@ export type AdminBannerPayload = {
     ctaLabel: string;
     countdownMode: BannerCountdownMode;
     countdownAt: string | null;
+    schedule?: BannerRecurringSchedule | null;
     link?: string;
     status: "active" | "disabled";
     sortOrder?: number;

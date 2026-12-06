@@ -76,7 +76,37 @@ export type BannerStylePreset =
     | "carnival";
 export type BannerStylePresetGroup = "classic" | "commerce" | "holiday";
 export type BannerPalette = { background: string; gradient: string; foreground: string; accent: string };
-export type BannerCountdownMode = "none" | "start" | "end";
+export type BannerCountdownMode = "none" | "start" | "end" | "auto" | "weekly";
+
+export type BannerRecurringSchedule = {
+    /** 1=周一 ... 7=周日 */
+    weekdays: number[];
+    /** 0..1439（从 00:00 起的分钟数） */
+    startMinute: number;
+    /** 1..1440（1440 表示当日 24:00） */
+    endMinute: number;
+    /** 活动前预热展示时长（小时）：0=活动外隐藏，168=全周常驻显示「距开始」 */
+    warmupHours: number;
+    /** 全天活动且勾选相邻星期（如周四、周五）时，合并为一段连续活动窗口 */
+    adjacentContinuous: boolean;
+};
+
+export const BANNER_WEEKDAY_OPTIONS: readonly { value: number; label: string; shortLabel: string }[] = [
+    { value: 1, label: "每周一", shortLabel: "周一" },
+    { value: 2, label: "每周二", shortLabel: "周二" },
+    { value: 3, label: "每周三", shortLabel: "周三" },
+    { value: 4, label: "每周四", shortLabel: "周四" },
+    { value: 5, label: "每周五", shortLabel: "周五" },
+    { value: 6, label: "每周六", shortLabel: "周六" },
+    { value: 7, label: "每周日", shortLabel: "周日" },
+];
+
+export const BANNER_QUICK_LINKS: readonly { key: string; label: string; link: string; defaultCta: string; hint: string }[] = [
+    { key: "topup-credits", label: "打开积分充值", link: "/wallet?tab=topup&category=credits", defaultCta: "立即充值", hint: "点击直接弹出积分充值窗口" },
+    { key: "topup-storage", label: "打开存储扩容", link: "/wallet?tab=topup&category=storage", defaultCta: "扩容空间", hint: "点击直接弹出存储空间套餐窗口" },
+    { key: "daily-checkin", label: "立即签到领积分", link: "/wallet?action=checkin", defaultCta: "立即签到", hint: "点击直接领取今日签到积分（已签则打开积分明细）" },
+    { key: "redeem", label: "兑换码中心", link: "/wallet?tab=redeem", defaultCta: "去兑换", hint: "点击直接弹出兑换码窗口" },
+];
 
 export const BANNER_STYLE_PRESET_GROUPS: readonly { key: BannerStylePresetGroup; label: string }[] = [
     { key: "classic", label: "常规与科技" },
@@ -134,13 +164,103 @@ export function bannerAccentForeground(accent: string): "#000000" | "#FFFFFF" {
     return (bannerTitleContrastRatio("#000000", accent) ?? 0) >= (bannerTitleContrastRatio("#FFFFFF", accent) ?? 0) ? "#000000" : "#FFFFFF";
 }
 
-export function bannerCountdownParts(banner: { countdownMode: BannerCountdownMode; countdownAt: string | null }, now = Date.now()) {
-    if (banner.countdownMode === "none" || !banner.countdownAt) return null;
-    const target = Date.parse(banner.countdownAt);
-    if (!Number.isFinite(target) || !Number.isFinite(now)) return null;
+const BEIJING_OFFSET_MS = 8 * 3600_000;
+
+/**
+ * 计算按周循环时间表在任意时刻的前台展示状态（按北京时间 UTC+8 计算，与后端 resolveWeeklyBannerSchedule 同源）。
+ */
+export function resolveWeeklyBannerSchedule(schedule: BannerRecurringSchedule | null | undefined, now = Date.now()): { visible: boolean; mode: "start" | "end"; targetMs: number } | null {
+    if (!schedule || !Array.isArray(schedule.weekdays) || !schedule.weekdays.length || !Number.isFinite(now)) return null;
+    const startMinute = Math.trunc(schedule.startMinute);
+    const endMinute = Math.trunc(schedule.endMinute);
+    if (startMinute < 0 || endMinute <= startMinute || endMinute > 1440) return null;
+    const daySet = new Set(schedule.weekdays.map((d) => Math.trunc(d)).filter((d) => d >= 1 && d <= 7));
+    if (!daySet.size) return null;
+
+    // 转换到 UTC+8 自然日零点（再转回 UTC 毫秒数），不受浏览器所在机器时区影响
+    const bjShifted = new Date(now + BEIJING_OFFSET_MS);
+    const bjMidnightUtcMs = Date.UTC(bjShifted.getUTCFullYear(), bjShifted.getUTCMonth(), bjShifted.getUTCDate()) - BEIJING_OFFSET_MS;
+
+    const raw: { start: number; end: number }[] = [];
+    for (let offset = -8; offset <= 15; offset++) {
+        const dayStartMs = bjMidnightUtcMs + offset * 86_400_000;
+        const bjDay = new Date(dayStartMs + BEIJING_OFFSET_MS).getUTCDay();
+        const isoWeekday = bjDay === 0 ? 7 : bjDay;
+        if (!daySet.has(isoWeekday)) continue;
+        raw.push({
+            start: dayStartMs + startMinute * 60_000,
+            end: dayStartMs + endMinute * 60_000,
+        });
+    }
+    if (!raw.length) return null;
+
+    const canMerge = Boolean(schedule.adjacentContinuous && startMinute === 0 && endMinute === 1440);
+    const merged: { start: number; end: number }[] = [];
+    for (const win of raw) {
+        const last = merged[merged.length - 1];
+        if (canMerge && last && last.end === win.start) {
+            last.end = win.end;
+        } else {
+            merged.push({ ...win });
+        }
+    }
+
+    const warmupHours = Math.max(0, Math.min(168, Math.trunc(schedule.warmupHours || 0)));
+    for (const win of merged) {
+        if (now >= win.start && now < win.end) {
+            return { visible: true, mode: "end", targetMs: win.end };
+        }
+        if (win.start > now) {
+            if (warmupHours <= 0) return { visible: false, mode: "start", targetMs: win.start };
+            const warmupStart = win.start - warmupHours * 3600_000;
+            if (now >= warmupStart) return { visible: true, mode: "start", targetMs: win.start };
+            return { visible: false, mode: "start", targetMs: warmupStart };
+        }
+    }
+    return null;
+}
+
+export type BannerCountdownInput = {
+    countdownMode: BannerCountdownMode;
+    countdownAt: string | null;
+    endsAt?: string | null;
+    schedule?: BannerRecurringSchedule | null;
+};
+
+export function bannerCountdownParts(banner: BannerCountdownInput, now = Date.now()) {
+    if (!Number.isFinite(now) || banner.countdownMode === "none") return null;
+    let resolvedMode: "start" | "end";
+    let target: number;
+
+    if (banner.countdownMode === "weekly") {
+        const state = resolveWeeklyBannerSchedule(banner.schedule, now);
+        if (!state || !state.visible) return null;
+        resolvedMode = state.mode;
+        target = state.targetMs;
+    } else if (banner.countdownMode === "auto") {
+        if (!banner.countdownAt) return null;
+        const startTarget = Date.parse(banner.countdownAt);
+        const endTarget = banner.endsAt ? Date.parse(banner.endsAt) : Number.NaN;
+        if (!Number.isFinite(startTarget)) return null;
+        if (startTarget > now) {
+            resolvedMode = "start";
+            target = startTarget;
+        } else if (Number.isFinite(endTarget)) {
+            resolvedMode = "end";
+            target = endTarget;
+        } else {
+            return null;
+        }
+    } else {
+        if (!banner.countdownAt) return null;
+        target = Date.parse(banner.countdownAt);
+        if (!Number.isFinite(target)) return null;
+        resolvedMode = banner.countdownMode;
+    }
+
     const totalSeconds = Math.max(0, Math.ceil((target - now) / 1000));
     return {
-        mode: banner.countdownMode,
+        mode: resolvedMode,
         expired: target <= now,
         totalSeconds,
         days: Math.floor(totalSeconds / 86400),
@@ -148,6 +268,91 @@ export function bannerCountdownParts(banner: { countdownMode: BannerCountdownMod
         minutes: Math.floor((totalSeconds % 3600) / 60),
         seconds: totalSeconds % 60,
     };
+}
+
+export function isBannerCurrentlyVisible(
+    banner: {
+        startsAt?: string | null;
+        endsAt?: string | null;
+        countdownMode: BannerCountdownMode;
+        countdownAt: string | null;
+        schedule?: BannerRecurringSchedule | null;
+    },
+    now = Date.now(),
+): boolean {
+    if (banner.startsAt && Date.parse(banner.startsAt) > now) return false;
+    if (banner.endsAt && Date.parse(banner.endsAt) <= now) return false;
+    if (banner.countdownMode === "end") {
+        return Boolean(banner.countdownAt && Date.parse(banner.countdownAt) > now);
+    }
+    if (banner.countdownMode === "auto") {
+        if (banner.endsAt) return Date.parse(banner.endsAt) > now;
+        return Boolean(banner.countdownAt && Date.parse(banner.countdownAt) > now);
+    }
+    if (banner.countdownMode === "weekly") {
+        return Boolean(resolveWeeklyBannerSchedule(banner.schedule, now)?.visible);
+    }
+    return true;
+}
+
+export type BannerRecommendedTitleColor = {
+    color: string;
+    label: string;
+    contrast: number;
+};
+
+const DARK_BG_CANDIDATE_SWATCHES: readonly { color: string; label: string }[] = [
+    { color: "#FFE58F", label: "流光暖金" },
+    { color: "#FFD166", label: "琥珀金黄" },
+    { color: "#7CF3FF", label: "冰晶极光" },
+    { color: "#7CF2B9", label: "翡翠薄荷" },
+    { color: "#FFB56B", label: "落日珊瑚" },
+    { color: "#FF9EBB", label: "星云樱粉" },
+    { color: "#D3ADF7", label: "幻彩星紫" },
+    { color: "#FFFFFF", label: "纯净亮白" },
+];
+
+const LIGHT_BG_CANDIDATE_SWATCHES: readonly { color: string; label: string }[] = [
+    { color: "#B8295C", label: "绯红醒目" },
+    { color: "#9A4D08", label: "焦糖琥珀" },
+    { color: "#0F5B78", label: "深海青蓝" },
+    { color: "#1E5E3A", label: "苍翠松绿" },
+    { color: "#5B2C86", label: "皇家深紫" },
+    { color: "#991B1B", label: "庆典朱红" },
+    { color: "#1D222A", label: "极简深墨" },
+];
+
+/**
+ * 根据当前选中的常驻通知模板（或自定义背景渐变）自动推荐一组高对比度（≥ 4.5:1）标题重点字配色。
+ * 第一项为当前模板默认正文色，第二项优先放入当前模板专属强调色（若对比度达标），随后补充协调高对比色。
+ */
+export function recommendedBannerTitleColors(banner: { stylePreset: BannerStylePreset; palette: BannerPalette | null }): BannerRecommendedTitleColor[] {
+    const palette = resolveBannerPalette(banner);
+    const minRatio = (hex: string) => {
+        const r1 = bannerTitleContrastRatio(hex, palette.background);
+        const r2 = bannerTitleContrastRatio(hex, palette.gradient);
+        if (r1 === null || r2 === null) return 0;
+        return Math.min(r1, r2);
+    };
+    const isLightSurface = (bannerTitleContrastRatio("#000000", palette.background) ?? 0) >= (bannerTitleContrastRatio("#FFFFFF", palette.background) ?? 0);
+    const candidates: { color: string; label: string }[] = [
+        { color: palette.foreground.toUpperCase(), label: "模板正文原色" },
+        { color: palette.accent.toUpperCase(), label: "模板专属强调色" },
+        ...(isLightSurface ? LIGHT_BG_CANDIDATE_SWATCHES : DARK_BG_CANDIDATE_SWATCHES),
+    ];
+
+    const seen = new Set<string>();
+    const results: BannerRecommendedTitleColor[] = [];
+    for (const item of candidates) {
+        const hex = item.color.toUpperCase();
+        if (seen.has(hex)) continue;
+        const contrast = minRatio(hex);
+        if (contrast < 4.5) continue;
+        seen.add(hex);
+        results.push({ color: hex, label: item.label, contrast: Number(contrast.toFixed(1)) });
+        if (results.length >= 8) break;
+    }
+    return results;
 }
 
 /**

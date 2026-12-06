@@ -36,6 +36,10 @@ unzip database-backup.zip -d database-backup
 
 先在隔离空库验证恢复。SQLite 打开副本执行 `PRAGMA quick_check`；PostgreSQL 使用兼容的 `pg_restore --list database-backup/database.dump` 查看目录，再用 `pg_restore --no-owner --dbname=<隔离空库连接> database-backup/database.dump` 恢复。正式恢复须停止所有写入进程，并恢复同一包内的数据库与 `.settings-key`，再启动匹配版本应用；不要覆盖正在运行的业务库。备份 SHA-256 针对密文，离线校验后再解密。恢复后继续定时备份时，将原恢复私钥以 `database-backup-key.txt` 保存在数据目录并限制为仅服务账号可读写，不能重新生成不同密钥代替已导出的身份。
 
+## 常驻通知周期活动时间表与双阶段倒计时（定制迁移 140）
+
+`banner_announcements` 新增可空 JSON 列 `schedule_json`（保存每周循环时间表：`weekdays`、`startMinute`、`endMinute`、`warmupHours`、`adjacentContinuous`），并将 `countdown_mode` 扩展为支持 `none`、`start`、`end`、`auto`（单次活动自动双阶段：到达 `countdown_at` 前显示「距开始」，到达后自动切换为以 `ends_at` 为目标的「距结束」）和 `weekly`（按北京时间每周指定星期及时段循环，活动预热期显示「距开始」，活动进行期自动显示「距结束」）。历史通知保持原有 `countdown_mode` 且 `schedule_json` 为空，不改写既有记录。
+
 ## 充值套餐营销展示扩展（定制迁移 138）
 
 `topup_products` 增加 `card_theme`（`standard`、`popular`、`vip`、`flash`，默认 `standard`）、`subtitle`（最多 60 字）、`perks_json`（JSON 字符串数组，最多 4 条、每条最多 24 字，默认 `[]`）、`urgency_text`（最多 24 字）和 `show_unit_value`（布尔，默认 `false`）。既有商品保持原售价、到账量、销售策略和修订号，不新增积分过期或订阅表，也不改动 `payment_orders`、`credit_accounts` 及流水结构。

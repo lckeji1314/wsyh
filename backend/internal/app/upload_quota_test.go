@@ -9,8 +9,13 @@ import (
 
 func TestReserveUserUploadQuotaRejectsSingleFileAtLimit(t *testing.T) {
 	svc := newResourceTestService(t)
-	_, err := svc.reserveUserUploadQuota("user-1", megabytes(defaultRuntimePolicy().Resource.ResourceUploadMB))
-	if err == nil || !strings.Contains(err.Error(), "小于 50MB") {
+	if day, err := svc.reserveUserUploadQuota("user-1", megabytes(defaultRuntimePolicy().Resource.ResourceUploadMB)); err != nil {
+		t.Fatalf("reserveUserUploadQuota() at exact 200MB limit failed = %v", err)
+	} else {
+		svc.releaseUserUploadQuota("user-1", day, megabytes(defaultRuntimePolicy().Resource.ResourceUploadMB))
+	}
+	_, err := svc.reserveUserUploadQuota("user-1", megabytes(defaultRuntimePolicy().Resource.ResourceUploadMB)+1)
+	if err == nil || !strings.Contains(err.Error(), "不能超过 200MB") {
 		t.Fatalf("reserveUserUploadQuota() error = %v", err)
 	}
 }

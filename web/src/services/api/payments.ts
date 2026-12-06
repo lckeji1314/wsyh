@@ -63,7 +63,7 @@ export type TopupProduct = {
     stockRemaining?: number;
     saleStartAt?: string;
     saleEndAt?: string;
-    saleStatus?: "disabled" | "on_sale" | "upcoming" | "ended" | "sold_out" | string;
+    saleStatus?: "disabled" | "on_sale" | "upcoming" | "ended" | "sold_out" | "limit_reached" | string;
     canPurchase: boolean;
     createdBy: string;
     updatedBy: string;

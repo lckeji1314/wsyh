@@ -143,6 +143,20 @@ func (s *Service) decorateUserInspirations(entries []model.UserInspiration) erro
 	if err != nil {
 		return err
 	}
+	resourceKinds := map[string]string{}
+	resourceIDs := []string{}
+	seenResources := map[string]bool{}
+	for _, entry := range entries {
+		if entry.WorkResourceID != "" && !seenResources[entry.WorkResourceID] {
+			seenResources[entry.WorkResourceID] = true
+			resourceIDs = append(resourceIDs, entry.WorkResourceID)
+		}
+	}
+	for _, id := range resourceIDs {
+		if resource, resErr := s.repo.Resource(id); resErr == nil && resource != nil {
+			resourceKinds[id] = resource.Kind
+		}
+	}
 	for index := range entries {
 		entry := &entries[index]
 		user := users[entry.OwnerID]
@@ -152,17 +166,46 @@ func (s *Service) decorateUserInspirations(entries []model.UserInspiration) erro
 		} else if user.AvatarMode != "default" && inspirations.ValidUserEntryMediaURL(avatars[entry.OwnerID]) {
 			entry.Author.AvatarURL = avatars[entry.OwnerID]
 		}
-		decorateUserInspiration(entry)
+		decorateUserInspiration(entry, resourceKinds)
 	}
 	return nil
 }
 
-func decorateUserInspiration(entry *model.UserInspiration) {
+func inferInspirationMediaKind(rawURL string) string {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	target := strings.ToLower(strings.TrimSpace(rawURL))
+	if err == nil && parsed.Path != "" {
+		target = strings.ToLower(parsed.Path)
+	}
+	for _, ext := range []string{".mp4", ".webm", ".mov", ".m4v", ".ogv"} {
+		if strings.HasSuffix(target, ext) {
+			return "video"
+		}
+	}
+	if strings.TrimSpace(rawURL) != "" {
+		return "image"
+	}
+	return ""
+}
+
+func decorateUserInspiration(entry *model.UserInspiration, resourceKinds map[string]string) {
+	workKind := ""
+	switch entry.Mode {
+	case "image", "video":
+		workKind = entry.Mode
+	case "canvas":
+		if entry.WorkResourceID != "" {
+			workKind = resourceKinds[entry.WorkResourceID]
+		}
+		if workKind != "image" && workKind != "video" && entry.WorkURL != "" {
+			workKind = inferInspirationMediaKind(entry.WorkURL)
+		}
+	}
 	cover := entry.Image
 	if entry.CoverResourceID != "" {
 		cover = inspirationResourceURL(entry, entry.CoverResourceID)
 	}
-	if cover == "" && entry.Mode == "image" {
+	if cover == "" && (entry.Mode == "image" || (entry.Mode == "canvas" && workKind == "image")) {
 		if entry.WorkResourceID != "" {
 			cover = inspirationResourceURL(entry, entry.WorkResourceID)
 		}
@@ -193,14 +236,35 @@ func decorateUserInspiration(entry *model.UserInspiration) {
 		}
 		entry.CanvasPrepared = entry.CanvasSnapshot != "" && json.Unmarshal([]byte(entry.CanvasSnapshot), &snapshot) == nil
 		entry.Canvas = &model.UserInspirationCanvas{ID: entry.CanvasID, Title: kernel.DefaultString(snapshot.Title, "画布"), Revision: entry.Revision}
-		if entry.Image == "" && entry.CanvasPrepared {
+		if entry.CanvasPrepared {
+			var fallbackImageID, fallbackVideoID string
 			for _, node := range snapshot.Nodes {
 				resourceID := assets.ResourceID(node.Metadata.Content)
-				if node.Type == "image" && resourceID != "" && slices.Contains(entry.CanvasResources, resourceID) {
-					entry.Image = inspirationResourceURL(entry, resourceID)
+				if resourceID == "" || !slices.Contains(entry.CanvasResources, resourceID) {
+					continue
+				}
+				if node.Type == "image" && fallbackImageID == "" {
+					fallbackImageID = resourceID
+				} else if node.Type == "video" && fallbackVideoID == "" {
+					fallbackVideoID = resourceID
+				}
+				if fallbackImageID != "" && fallbackVideoID != "" {
 					break
+				}
+			}
+			if entry.Image == "" && fallbackImageID != "" {
+				entry.Image = inspirationResourceURL(entry, fallbackImageID)
+			}
+			if entry.WorkURL == "" {
+				if fallbackVideoID != "" {
+					entry.WorkURL = inspirationResourceURL(entry, fallbackVideoID)
+					workKind = "video"
+				} else if fallbackImageID != "" {
+					entry.WorkURL = inspirationResourceURL(entry, fallbackImageID)
+					workKind = "image"
 				}
 			}
 		}
 	}
+	entry.WorkKind = workKind
 }

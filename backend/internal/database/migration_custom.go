@@ -66,6 +66,19 @@ var customSchemaMigrations = []migration{
 	{version: 137, name: "banner_presentation_countdown", checksum: "sha256:banner-presentation-countdown-v137", apply: migrateBannerPresentationCountdown},
 	{version: 138, name: "topup_product_merchandising", checksum: "sha256:topup-product-merchandising-v138", apply: migrateTopupProductMerchandising},
 	{version: 139, name: "database_backup_jobs", checksum: "sha256:database-backup-jobs-v139", apply: func(tx *gorm.DB) error { return tx.AutoMigrate(&model.DatabaseBackup{}) }},
+	{version: 140, name: "banner_recurring_schedule", checksum: "sha256:banner-recurring-schedule-v140", apply: migrateBannerRecurringSchedule},
+}
+
+func migrateBannerRecurringSchedule(tx *gorm.DB) error {
+	if !tx.Migrator().HasTable(&model.BannerAnnouncement{}) {
+		return nil
+	}
+	if !tx.Migrator().HasColumn(&model.BannerAnnouncement{}, "Schedule") {
+		if err := tx.Migrator().AddColumn(&model.BannerAnnouncement{}, "Schedule"); err != nil {
+			return fmt.Errorf("添加常驻通知周期时间表字段：%w", err)
+		}
+	}
+	return nil
 }
 
 func migrateTopupProductMerchandising(tx *gorm.DB) error {

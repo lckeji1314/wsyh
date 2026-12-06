@@ -62,7 +62,7 @@ func TestChunkAdmissionReservesBeforeBody(t *testing.T) {
 		router.ServeHTTP(w, req)
 		return w
 	}
-	w := call("POST", "/api/resources/uploads", `{"fileName":"large.txt","size":1048576}`)
+	w := call("POST", "/api/resources/uploads", `{"fileName":"large.txt","size":1048577}`)
 	if w.Code != 400 {
 		t.Fatalf("oversize admission status=%d body=%s", w.Code, w.Body.String())
 	}

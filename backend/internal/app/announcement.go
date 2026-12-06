@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -510,13 +511,14 @@ func normalizeAnnouncementInput(req CreateAnnouncementRequest) (string, string, 
 type CreateBannerAnnouncementRequest struct {
 	Title string `json:"title"`
 	// TitleRuns 是标题的样式分段；非空时 Title 由分段文本拼接得出，请求里的 Title 只作兼容兜底。
-	TitleRuns     []model.BannerTitleRun `json:"titleRuns"`
-	StylePreset   string                 `json:"stylePreset"`
-	Palette       *model.BannerPalette   `json:"palette"`
-	LabelText     string                 `json:"labelText"`
-	CTALabel      string                 `json:"ctaLabel"`
-	CountdownMode string                 `json:"countdownMode"`
-	CountdownAt   *time.Time             `json:"countdownAt"`
+	TitleRuns     []model.BannerTitleRun         `json:"titleRuns"`
+	StylePreset   string                         `json:"stylePreset"`
+	Palette       *model.BannerPalette           `json:"palette"`
+	LabelText     string                         `json:"labelText"`
+	CTALabel      string                         `json:"ctaLabel"`
+	CountdownMode string                         `json:"countdownMode"`
+	CountdownAt   *time.Time                     `json:"countdownAt"`
+	Schedule      *model.BannerRecurringSchedule `json:"schedule"`
 	// NoticeType 是内容分类，空值按默认类型（公告）处理。
 	// 图标素材（emoji）内嵌在 TitleRuns 的文本里，不单独存字段。
 	NoticeType string     `json:"noticeType"`
@@ -763,13 +765,29 @@ func normalizeBannerPresentation(req *CreateBannerAnnouncementRequest, link stri
 	req.CountdownMode = strings.ToLower(strings.TrimSpace(req.CountdownMode))
 	switch req.CountdownMode {
 	case "", "none":
-		req.CountdownMode, req.CountdownAt = "none", nil
+		req.CountdownMode, req.CountdownAt, req.Schedule = "none", nil, nil
 	case "start", "end":
+		req.Schedule = nil
 		if req.CountdownAt == nil || req.CountdownAt.IsZero() {
 			return BadAuthRequest("开启倒计时时必须填写目标时间")
 		}
+	case "auto":
+		req.Schedule = nil
+		if req.CountdownAt == nil || req.CountdownAt.IsZero() {
+			return BadAuthRequest("双阶段自动倒计时必须填写活动开始时刻")
+		}
+		if req.EndsAt == nil || req.EndsAt.IsZero() || !req.EndsAt.After(*req.CountdownAt) {
+			return BadAuthRequest("双阶段自动倒计时必须设置晚于活动开始时刻的结束时间（有效期结束时刻）")
+		}
+	case "weekly":
+		req.CountdownAt = nil
+		normalizedSchedule, schedErr := normalizeBannerRecurringSchedule(req.Schedule)
+		if schedErr != nil {
+			return schedErr
+		}
+		req.Schedule = normalizedSchedule
 	default:
-		return BadAuthRequest("倒计时模式仅支持 none、start 或 end")
+		return BadAuthRequest("倒计时模式仅支持 none、start、end、auto 或 weekly")
 	}
 	for _, field := range []**time.Time{&req.StartsAt, &req.EndsAt, &req.CountdownAt} {
 		if *field != nil {
@@ -794,6 +812,37 @@ func normalizeBannerPresentation(req *CreateBannerAnnouncementRequest, link stri
 	}
 	req.Palette = &palette
 	return nil
+}
+
+func normalizeBannerRecurringSchedule(sched *model.BannerRecurringSchedule) (*model.BannerRecurringSchedule, error) {
+	if sched == nil || len(sched.Weekdays) == 0 {
+		return nil, BadAuthRequest("周期活动至少需要选择一个星期日（周一至周日）")
+	}
+	seen := make(map[int]struct{}, len(sched.Weekdays))
+	weekdays := make([]int, 0, len(sched.Weekdays))
+	for _, wd := range sched.Weekdays {
+		if wd < 1 || wd > 7 {
+			return nil, BadAuthRequest("周期活动星期取值必须在 1（周一）至 7（周日）之间")
+		}
+		if _, ok := seen[wd]; !ok {
+			seen[wd] = struct{}{}
+			weekdays = append(weekdays, wd)
+		}
+	}
+	sort.Ints(weekdays)
+	if sched.StartMinute < 0 || sched.StartMinute >= 1440 || sched.EndMinute <= sched.StartMinute || sched.EndMinute > 1440 {
+		return nil, BadAuthRequest("周期活动结束时刻必须晚于开始时刻（00:00 至 24:00）")
+	}
+	if sched.WarmupHours < 0 || sched.WarmupHours > 168 {
+		return nil, BadAuthRequest("活动前预热倒计时时长需在 0 至 168 小时之间")
+	}
+	return &model.BannerRecurringSchedule{
+		Weekdays:           weekdays,
+		StartMinute:        sched.StartMinute,
+		EndMinute:          sched.EndMinute,
+		WarmupHours:        sched.WarmupHours,
+		AdjacentContinuous: sched.AdjacentContinuous,
+	}, nil
 }
 
 func bannerColorContrast(foreground, background string) float64 {
@@ -863,7 +912,7 @@ func (s *Service) CreateBannerAnnouncement(actor *model.User, req CreateBannerAn
 	now := time.Now().UTC()
 	banner := &model.BannerAnnouncement{
 		StylePreset: req.StylePreset, Palette: req.Palette, LabelText: req.LabelText, CTALabel: req.CTALabel,
-		CountdownMode: req.CountdownMode, CountdownAt: req.CountdownAt,
+		CountdownMode: req.CountdownMode, CountdownAt: req.CountdownAt, Schedule: req.Schedule,
 		ID:         newID(),
 		Title:      title,
 		TitleRuns:  titleRuns,
@@ -914,7 +963,7 @@ func (s *Service) UpdateBannerAnnouncement(actor *model.User, id string, req Upd
 		return nil, BadAuthRequest("通知状态无效，仅支持 active 或 disabled")
 	}
 	banner.StylePreset, banner.Palette, banner.LabelText, banner.CTALabel = req.StylePreset, req.Palette, req.LabelText, req.CTALabel
-	banner.CountdownMode, banner.CountdownAt = req.CountdownMode, req.CountdownAt
+	banner.CountdownMode, banner.CountdownAt, banner.Schedule = req.CountdownMode, req.CountdownAt, req.Schedule
 	banner.Title = title
 	banner.TitleRuns = titleRuns
 	banner.NoticeType = noticeType

@@ -71,9 +71,9 @@ function ReviewContent({ entry }: { entry: UserInspiration }) {
                 <section>
                     <h3>作品</h3>
                     <div className="admin-inspiration-work">
-                        {entry.mode === "video" ? (
+                        {entry.mode === "video" || entry.workKind === "video" ? (
                             <video key={entry.workUrl} src={entry.workUrl} poster={entry.image} controls preload="metadata" playsInline />
-                        ) : entry.mode === "image" ? (
+                        ) : entry.mode === "image" || entry.workKind === "image" ? (
                             <Image src={entry.workUrl} alt={entry.title} />
                         ) : (
                             <a href={entry.workUrl} target="_blank" rel="noreferrer">

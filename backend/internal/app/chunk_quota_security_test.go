@@ -8,8 +8,8 @@ import (
 
 func TestChunkQuotaRejectsSingleFileLimit(t *testing.T) {
 	svc := newResourceTestService(t)
-	if _, err := svc.reserveChunkedUploadQuota("user-1", megabytes(defaultRuntimePolicy().Resource.ResourceUploadMB)); err == nil {
-		t.Fatal("chunked upload accepted a file at the exclusive single-file limit")
+	if _, err := svc.reserveChunkedUploadQuota("user-1", megabytes(defaultRuntimePolicy().Resource.ResourceUploadMB)+1); err == nil {
+		t.Fatal("chunked upload accepted a file above the single-file limit")
 	}
 }
 

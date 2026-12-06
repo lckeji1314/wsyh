@@ -115,6 +115,7 @@ export function usePaymentOrderFlow({ onGranted, onProductChanged }: { onGranted
             if (!current()) return;
             idempotencyKey.current = "";
             setOrder(result.order);
+            void onProductChangedRef.current?.();
             await settle(result.order, current);
             if (!current()) return;
             if (result.order.checkout.mode === "redirect" && result.order.checkout.url) {
@@ -189,7 +190,10 @@ export function usePaymentOrderFlow({ onGranted, onProductChanged }: { onGranted
             if (!current()) return;
             setOrder(result.order);
             if (result.order.status === "credited") await settle(result.order, current);
-            else if (result.order.status === "closed") message.success(t("account.payment.orderClosed"));
+            else if (result.order.status === "closed") {
+                message.success(t("account.payment.orderClosed"));
+                void onProductChangedRef.current?.();
+            }
         } catch (error) {
             if (current()) message.error(error instanceof Error ? error.message : t("account.payment.closeFailed"));
         } finally {

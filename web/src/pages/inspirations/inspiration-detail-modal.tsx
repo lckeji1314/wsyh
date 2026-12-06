@@ -12,6 +12,12 @@ import { useUserStore } from "@/stores/use-user-store";
 const VideoPlayer = lazy(() => import("@/components/video-player").then((module) => ({ default: module.VideoPlayer })));
 const InspirationVideoControls = lazy(() => import("./inspiration-video-controls").then((module) => ({ default: module.InspirationVideoControls })));
 
+export function isInspirationVideoWork(item: CreationInspiration): boolean {
+    if (!item.workUrl) return false;
+    if (item.mode === "video" || item.workKind === "video") return true;
+    return (item.mode === "canvas" || Boolean(item.canvasId)) && /\.(?:mp4|webm|mov|m4v|ogv)(?:[?#]|$)/i.test(item.workUrl);
+}
+
 export function InspirationDetailModal({
     item,
     favorite,
@@ -257,7 +263,7 @@ export function InspirationDetailModal({
             }}
         >
             {item ? (
-                <div className="inspiration-detail-layout" data-video={Boolean(item.mode === "video" && item.workUrl)} data-information-open={showInformation && informationOpen} data-management-open={managementOpen} data-immersive={immersive}>
+                <div className="inspiration-detail-layout" data-video={isInspirationVideoWork(item)} data-information-open={showInformation && informationOpen} data-management-open={managementOpen} data-immersive={immersive}>
                     <InspirationDetailMedia key={`${catalogIdOf(item)}:${item.revision ?? ""}`} item={item} immersive={immersive} onImmersiveChange={setImmersive} keepVisible={informationOpen || managementOpen || chromeFocused}>
                         {chrome}
                     </InspirationDetailMedia>
@@ -282,7 +288,8 @@ function InspirationAuthorAvatar({ url }: { url?: string }) {
 
 function InspirationDetailMedia({ item, children, immersive, onImmersiveChange, keepVisible }: { item: CreationInspiration; children: ReactNode; immersive: boolean; onImmersiveChange: (value: boolean) => void; keepVisible: boolean }) {
     const [failed, setFailed] = useState(false);
-    if (!failed && item.mode === "video" && item.workUrl) {
+    const isVideo = isInspirationVideoWork(item);
+    if (!failed && isVideo && item.workUrl) {
         return (
             <Suspense
                 fallback={
@@ -309,7 +316,7 @@ function InspirationDetailMedia({ item, children, immersive, onImmersiveChange, 
             </Suspense>
         );
     }
-    const image = item.mode === "image" ? item.workUrl || item.image : item.image;
+    const image = item.mode === "image" || (!isVideo && item.mode === "canvas" && item.workUrl) ? item.workUrl || item.image : item.image;
     return (
         <>
             <div className="inspiration-detail-stage">
@@ -322,7 +329,7 @@ function InspirationDetailMedia({ item, children, immersive, onImmersiveChange, 
                 ) : image ? (
                     <img className="inspiration-detail-image" src={image} alt={item.title} decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
                 ) : (
-                    <MediaPlaceholder label={item.mode === "canvas" ? "画布作品" : "暂无作品预览"} />
+                    <MediaPlaceholder label={item.mode === "canvas" ? "画布工作流模板（点击右下角查看制作过程）" : "暂无作品预览"} />
                 )}
             </div>
             {children}
@@ -330,14 +337,15 @@ function InspirationDetailMedia({ item, children, immersive, onImmersiveChange, 
     );
 }
 
-export function InspirationCover({ image, defer = false }: { image: string; defer?: boolean }) {
+export function InspirationCover({ image, fallbackVideoUrl, defer = false }: { image: string; fallbackVideoUrl?: string; defer?: boolean }) {
     const imgRef = useRef<HTMLImageElement>(null);
+    const videoHostRef = useRef<HTMLSpanElement>(null);
     const [nearViewport, setNearViewport] = useState(false);
     const [failed, setFailed] = useState(false);
     const shouldLoad = !defer || nearViewport || typeof IntersectionObserver === "undefined";
 
     useEffect(() => {
-        const target = imgRef.current;
+        const target = image ? imgRef.current : videoHostRef.current;
         if (shouldLoad || !target) return;
         // Assign src near the card so the browser's larger native prefetch window
         // doesn't request distant covers before the user reaches them.
@@ -352,15 +360,20 @@ export function InspirationCover({ image, defer = false }: { image: string; defe
         );
         observer.observe(target);
         return () => observer.disconnect();
-    }, [shouldLoad]);
+    }, [image, shouldLoad]);
 
-    return failed ? (
-        <MediaPlaceholder failed />
-    ) : image ? (
-        <img ref={imgRef} src={shouldLoad ? image : undefined} alt="" loading={defer ? "lazy" : "eager"} decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />
-    ) : (
-        <MediaPlaceholder label="暂无封面" />
-    );
+    if (failed) return <MediaPlaceholder failed />;
+    if (image) {
+        return <img ref={imgRef} src={shouldLoad ? image : undefined} alt="" loading={defer ? "lazy" : "eager"} decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
+    }
+    if (fallbackVideoUrl) {
+        return (
+            <span ref={videoHostRef} className="inspiration-cover-video-host">
+                {shouldLoad ? <video src={fallbackVideoUrl} muted playsInline preload="metadata" aria-hidden="true" tabIndex={-1} onError={() => setFailed(true)} /> : null}
+            </span>
+        );
+    }
+    return <MediaPlaceholder label="暂无封面" />;
 }
 
 export function InspirationReferencePreview({ reference, index }: { reference: InspirationReference; index: number }) {

@@ -17,7 +17,15 @@ function sameDraft(entry: UserInspiration, input: UserInspirationInput) {
     if (entry.title !== input.title.trim() || entry.mode !== input.mode || (entry.category ?? "") !== (input.category ?? "").trim()) return false;
     // Canvas snapshots and image covers are derived by the server. Comparing
     // those fields with an omitted input would submit a second revision.
-    if (input.mode === "canvas") return entry.canvasId === input.canvasId;
+    if (input.mode === "canvas") {
+        return (
+            entry.canvasId === input.canvasId &&
+            (entry.coverResourceId ?? "") === (input.coverResourceId ?? "") &&
+            (input.coverResourceId ? true : !(input.image || "").trim() || entry.image === input.image?.trim()) &&
+            (entry.workResourceId ?? "") === (input.workResourceId ?? "") &&
+            (input.workResourceId ? true : !(input.workUrl || "").trim() || entry.workUrl === input.workUrl?.trim())
+        );
+    }
     return (
         entry.prompt === (input.prompt || "").trim() &&
         (input.mode === "image" || ((entry.coverResourceId ?? "") === (input.coverResourceId ?? "") && (input.coverResourceId ? true : !(input.image || "").trim() || entry.image === input.image?.trim()))) &&

@@ -351,16 +351,26 @@ test("clean offers keep all seven amounts selectable with accurate grants and ac
     }
 });
 
-test("expired sales and unsupported currencies block payment while supported conversion shows the charge", async () => {
-    for (const options of [{ products: [{ ...basicProduct, saleStrategy: "timed" as const, saleEndAt: "2020-01-01T00:00:00Z" }] }, { products: [basicProduct], settlementCurrency: "USD" }, { products: [basicProduct], creditsEnabled: false }]) {
+test("expired, sold-out, or limit-reached sales hide from user recharge grid while supported conversion shows the charge", async () => {
+    for (const options of [
+        { products: [{ ...basicProduct, saleStrategy: "timed" as const, saleEndAt: "2020-01-01T00:00:00Z" }] },
+        { products: [{ ...basicProduct, saleStrategy: "inventory" as const, stockTotal: 10, stockRemaining: 0, saleStatus: "sold_out" as const, canPurchase: false }] },
+        { products: [{ ...basicProduct, saleStrategy: "periodic" as const, periodDays: 30, periodPurchaseLimit: 1, saleStatus: "limit_reached" as const, canPurchase: false }] },
+        { products: [basicProduct], settlementCurrency: "USD" },
+        { products: [basicProduct], creditsEnabled: false },
+    ]) {
         const modal = await renderWallet("topup", options);
         try {
             expect(document.querySelector<HTMLButtonElement>(".wallet-topup-pay .ant-btn")?.disabled).toBe(true);
             if (options.creditsEnabled === false) {
                 expect(document.querySelector(".wallet-topup-group-empty")?.textContent).toContain("暂未上架存储空间套餐");
                 expect(document.querySelector('.wallet-topup-toolbar [role="radio"]')?.textContent).toBe("存储空间套餐");
-            } else if (options.settlementCurrency) expect(document.querySelector(".wallet-topup-payment-note")?.textContent).toContain("暂不支持购买 CNY 套餐");
-            else expect(document.querySelector<HTMLButtonElement>(".wallet-topup-card")?.disabled).toBe(true);
+            } else if (options.settlementCurrency) {
+                expect(document.querySelector(".wallet-topup-payment-note")?.textContent).toContain("暂不支持购买 CNY 套餐");
+            } else {
+                expect(document.querySelector(".wallet-topup-card")).toBeNull();
+                expect(document.querySelector(".wallet-topup-group-empty")?.textContent).toContain("暂未上架积分套餐");
+            }
             expect(modal.creates).toHaveLength(0);
         } finally {
             await modal.close();

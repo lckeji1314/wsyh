@@ -230,13 +230,19 @@ export function bannerAnnouncementBarStyle(banner: Pick<BannerAnnouncement, "sty
     } as CSSProperties;
 }
 
-export function BannerAnnouncementContent({ banner, now = Date.now() }: { banner: Pick<BannerAnnouncement, "title" | "titleRuns" | "stylePreset" | "link" | "ctaLabel" | "labelText" | "countdownMode" | "countdownAt">; now?: number }) {
+export function BannerAnnouncementContent({
+    banner,
+    now = Date.now(),
+}: {
+    banner: Pick<BannerAnnouncement, "title" | "titleRuns" | "stylePreset" | "link" | "ctaLabel" | "labelText" | "countdownMode" | "countdownAt" | "endsAt" | "schedule">;
+    now?: number;
+}) {
     const { t } = useTranslation();
     const countdown = bannerCountdownParts(banner, now);
     return (
         <>
             {countdown ? (
-                <span className="banner-countdown" role="timer" aria-label={`${t(countdown.mode === "start" ? "account.layout.banner.starts" : "account.layout.banner.ends")} ${banner.countdownAt}`}>
+                <span className="banner-countdown" role="timer" aria-label={`${t(countdown.mode === "start" ? "account.layout.banner.starts" : "account.layout.banner.ends")}${banner.countdownAt ? ` ${banner.countdownAt}` : ""}`}>
                     <span className="banner-countdown-label">
                         {t(countdown.expired ? (countdown.mode === "start" ? "account.layout.banner.started" : "account.layout.banner.ended") : countdown.mode === "start" ? "account.layout.banner.starts" : "account.layout.banner.ends")}
                     </span>
