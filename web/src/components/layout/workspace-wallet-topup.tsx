@@ -1,8 +1,11 @@
 import { Button, Skeleton } from "antd";
-import { Check, ChevronDown, CircleAlert, Clock, Crown, Flame, FolderOpen, Sparkles, Zap } from "lucide-react";
+import { Check, ChevronDown, CircleAlert, Clock, Crown, Flame, FolderOpen, Gift, ShieldCheck, Sparkles, Zap } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
+import { MembershipSchedule } from "@/components/payment/membership";
+import type { MembershipStatus } from "@/services/api/membership";
+import { paymentOrderGrantLabel } from "@/lib/payment-order-grant";
 import { PaymentBrandIcon } from "@/components/payment-brand-icons";
 import { Select } from "@/components/ui/base/select";
 import { formatCredits } from "@/constant/credits";
@@ -19,6 +22,10 @@ import "./workspace-wallet-topup.css";
 const SALE_TIME_FORMAT: Intl.DateTimeFormatOptions = { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" };
 
 export function topupProductValue(product: TopupProduct) {
+    if (product.kind === "membership") {
+        if (product.creditsMicrocredits > 0) return paymentOrderGrantLabel({ ...product, productKind: product.kind });
+        return [translate("membership.duration", { days: product.membershipDays }), translate("membership.access", { group: product.membershipGroup })].join(" · ");
+    }
     return product.kind === "storage" ? `+${formatStorageCapacity(product.storageBytes)}` : translate("account.wallet.topup.creditsValue", { amount: formatCredits(product.creditsMicrocredits, 6) });
 }
 
@@ -198,6 +205,39 @@ export function WalletProductPreviewCard({ product, selected, busy = false, now,
     );
 }
 
+function MembershipCard({ product, selected, busy, onSelect }: { product: TopupProduct; selected: boolean; busy: boolean; onSelect: () => void }) {
+    const { t } = useTranslation();
+    return (
+        <button type="button" className="wallet-membership-card" data-plan={product.id} aria-pressed={selected} disabled={busy || !product.canPurchase} onClick={onSelect}>
+            <span className="wallet-membership-heading">
+                <span className="wallet-membership-emblem" aria-hidden="true">
+                    <Crown />
+                </span>
+                <strong>{product.name}</strong>
+                <span className="wallet-membership-choice" aria-hidden="true">
+                    {selected && <Check />}
+                </span>
+            </span>
+            <span className="wallet-membership-rate">
+                <b>{formatPaymentAmount(product.amountFen, product.currency)}</b>
+                <span>/ {t("membership.duration", { days: product.membershipDays })}</span>
+            </span>
+            <span className="wallet-membership-benefits">
+                <span>
+                    <ShieldCheck aria-hidden="true" />
+                    {t("membership.access", { group: product.membershipGroup })}
+                </span>
+                {product.creditsMicrocredits > 0 && (
+                    <span>
+                        <Gift aria-hidden="true" />
+                        {t("membership.cardBonus", { credits: formatCredits(product.creditsMicrocredits, 6) })}
+                    </span>
+                )}
+            </span>
+        </button>
+    );
+}
+
 function StorageSummary({ usage, grants, onCleanAssets }: { usage?: AccountFileStorageUsage; grants: UserStorageGrant[]; onCleanAssets: () => void }) {
     const { t } = useTranslation();
     const meter = accountStorageMeter(usage);
@@ -252,6 +292,8 @@ export function WalletTopupPanel({
     loading,
     error,
     products,
+    membership,
+    membershipError,
     paymentOptions,
     usdCnyRate,
     activeKind,
@@ -269,6 +311,8 @@ export function WalletTopupPanel({
     loading: boolean;
     error: string;
     products: TopupProduct[];
+    membership?: MembershipStatus;
+    membershipError?: string;
     paymentOptions: PaymentOption[];
     usdCnyRate?: string;
     activeKind: TopupProductKind;
@@ -317,13 +361,14 @@ export function WalletTopupPanel({
         return () => window.clearInterval(ticker);
     }, [hasTimedProducts]);
 
-    const visible = products.filter((product) => product.kind === activeKind && topupProductPurchasable(product, now));
+    const visible = products.filter((product) => product.kind === activeKind && topupProductPurchasable(product, now)).sort((a, b) => (activeKind === "membership" ? (a.membershipDays ?? a.sortOrder) - (b.membershipDays ?? b.sortOrder) : 0));
     const selected = selectedProduct?.kind === activeKind && topupProductPurchasable(selectedProduct, now) ? selectedProduct : visible[0];
     const selectedPromo = selected ? topupPromotion(selected) : null;
     const option = paymentOptions.find((item) => item.key === selectedOptionKey);
     const chargeFor = (item: PaymentOption) => (selected ? estimatePaymentCharge(selected.amountFen, selected.currency, item.settlementCurrency, usdCnyRate) : null);
     const charge = option ? chargeFor(option) : null;
-    const canPay = Boolean(selected && topupProductPurchasable(selected, now) && charge && !error && !loading);
+    const canPay = Boolean(selected && topupProductPurchasable(selected, now) && charge && !error && !loading && (selected.kind !== "membership" || (membership?.salesEnabled && !membershipError)));
+    const categoryKey = activeKind === "membership" ? "membership" : `account.wallet.topup.kinds.${activeKind}`;
 
     useEffect(() => {
         if (!visible.length) return;
@@ -344,20 +389,25 @@ export function WalletTopupPanel({
                 </div>
             ) : null}
             <div className="wallet-topup-body">
-                <section className="wallet-topup-groups" aria-label={t(`account.wallet.topup.kinds.${activeKind}.group`)}>
+                <section className="wallet-topup-groups" aria-label={t(`${categoryKey}.group`)}>
                     {activeKind === "storage" ? <StorageSummary usage={storageUsage} grants={storageGrants} onCleanAssets={onCleanAssets} /> : null}
+                    {activeKind === "membership" ? membershipError ? <p role="alert">{membershipError}</p> : membership && <MembershipSchedule state={membership} selected={selected} /> : null}
                     {loading && !products.length ? (
                         <Skeleton active paragraph={{ rows: 4 }} />
                     ) : visible.length ? (
                         <div className="wallet-topup-grid">
-                            {visible.map((product) => (
-                                <WalletProductPreviewCard key={product.id} product={product} selected={selected?.id === product.id} busy={creating || loading} now={now} onSelect={() => onSelectProduct(product.id)} />
-                            ))}
+                            {visible.map((product) =>
+                                product.kind === "membership" ? (
+                                    <MembershipCard key={product.id} product={product} selected={selected?.id === product.id} busy={creating || loading} onSelect={() => onSelectProduct(product.id)} />
+                                ) : (
+                                    <WalletProductPreviewCard key={product.id} product={product} selected={selected?.id === product.id} busy={creating || loading} now={now} onSelect={() => onSelectProduct(product.id)} />
+                                ),
+                            )}
                         </div>
                     ) : !error ? (
                         <div className="wallet-topup-group-empty">
                             <CircleAlert aria-hidden="true" />
-                            <strong>{t(`account.wallet.topup.kinds.${activeKind}.empty`)}</strong>
+                            <strong>{t(`${categoryKey}.empty`)}</strong>
                             <span>{t("account.wallet.topup.emptyCategoryHint")}</span>
                         </div>
                     ) : null}

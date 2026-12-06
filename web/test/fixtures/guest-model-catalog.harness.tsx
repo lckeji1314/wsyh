@@ -11,6 +11,7 @@ for (const [key, value] of Object.entries({
     HTMLElement: dom.HTMLElement,
     HTMLBodyElement: dom.HTMLBodyElement,
     HTMLHtmlElement: dom.HTMLHtmlElement,
+    HTMLAnchorElement: dom.HTMLAnchorElement,
     HTMLInputElement: dom.HTMLInputElement,
     HTMLTextAreaElement: dom.HTMLTextAreaElement,
     Element: dom.Element,

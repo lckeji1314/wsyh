@@ -14,21 +14,25 @@ export function openTeamInvitations() {
     window.dispatchEvent(new Event(OPEN_INVITATIONS_EVENT));
 }
 
+export function useTeamInvitations(userId: string, enabled: boolean) {
+    return useQuery({
+        queryKey: teamKeys.invitations(userId),
+        queryFn: ({ signal }) => listMyTeamInvitations(signal),
+        enabled: Boolean(userId) && enabled,
+        staleTime: 15_000,
+        refetchOnWindowFocus: true,
+        retry: false,
+        refetchInterval: () => (document.visibilityState === "visible" ? 60_000 : false),
+    });
+}
+
 export function TeamInvitationCenter() {
     const userId = useUserStore((state) => state.user?.id) || "";
     const [open, setOpen] = useState(false);
     const [acceptedTeam, setAcceptedTeam] = useState<string>();
     const queryClient = useQueryClient();
     const { message } = App.useApp();
-    const invitations = useQuery({
-        queryKey: teamKeys.invitations(userId),
-        queryFn: ({ signal }) => listMyTeamInvitations(signal),
-        enabled: Boolean(userId),
-        staleTime: 15_000,
-        refetchOnWindowFocus: true,
-        retry: false,
-        refetchInterval: () => (document.visibilityState === "visible" ? 60_000 : false),
-    });
+    const invitations = useTeamInvitations(userId, true);
     useEffect(() => {
         if (!(invitations.error instanceof ApiError) || invitations.error.reason !== "team_feature_disabled") return;
         const session = useUserStore.getState();

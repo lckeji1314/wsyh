@@ -7,6 +7,7 @@ import { accountStorageMeter } from "@/lib/account-storage-usage";
 import { settingsPath } from "@/lib/settings-navigation";
 import { teamCredits, teamIdFromPath } from "@/lib/team-query-keys";
 import { useUserStore } from "@/stores/use-user-store";
+import { useTeamInvitations } from "./team-invitation-center";
 import { UserAvatar } from "./user-avatar";
 import { UserGroupAvatarRing, UserGroupBadge } from "./user-group-badge";
 import "./workspace-account-card.css";
@@ -15,6 +16,8 @@ import "./workspace-account-card.css";
 export function WorkspaceAccountCard({ onNavigate, onOpenFeedback }: { onNavigate: () => void; onOpenFeedback?: () => void }) {
     const user = useUserStore((state) => state.user);
     const referralAvailable = useUserStore((state) => state.referralAvailable);
+    const invitations = useTeamInvitations(user?.id || "", false);
+    const pendingInvitationCount = invitations.isError ? 0 : (invitations.data?.length ?? 0);
     const teamsEnabled = useUserStore((state) => state.features.teamsEnabled);
     const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
     const { t } = useTranslation();
@@ -91,8 +94,17 @@ export function WorkspaceAccountCard({ onNavigate, onOpenFeedback }: { onNavigat
                     </button>
                 ) : null}
                 {teamsEnabled ? (
-                    <Link to="/teams" onClick={onNavigate} className="workspace-account-card-team" aria-busy={creditsEnabled && overview.isFetching}>
-                        <Users aria-hidden />
+                    <Link
+                        to="/teams"
+                        onClick={onNavigate}
+                        className="workspace-account-card-team"
+                        aria-label={pendingInvitationCount ? `${t("shell.account.teamCreation")}，${pendingInvitationCount} 个待处理邀请` : undefined}
+                        aria-busy={creditsEnabled && overview.isFetching}
+                    >
+                        <span className="relative shrink-0">
+                            <Users aria-hidden />
+                            {pendingInvitationCount > 0 ? <span className="absolute -right-1 -top-1 size-2 rounded-full border border-[var(--user-surface)] bg-[var(--status-error)]" aria-hidden /> : null}
+                        </span>
                         <span className="workspace-account-card-copy">
                             <strong>{t("shell.account.teamCreation")}</strong>
                             {creditsEnabled ? (

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { App, Button, Input, Skeleton } from "antd";
-import { ChevronLeft, ChevronRight, CircleAlert, Coins, CreditCard, HardDrive, History, RefreshCw, TicketCheck, WalletCards } from "lucide-react";
+import { ChevronLeft, ChevronRight, CircleAlert, Coins, CreditCard, Crown, HardDrive, History, RefreshCw, TicketCheck, WalletCards } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
@@ -9,6 +9,8 @@ import { WalletTopupPanel, topupProductPurchasable } from "@/components/layout/w
 import { WalletHistoryRow } from "@/components/layout/workspace-wallet-history-row";
 import { PaymentInvoiceDialog } from "@/components/payment/payment-invoice-dialog";
 import { usePaymentOrderFlow } from "@/components/payment/use-payment-order-flow";
+import { membershipQueryKey, refreshMembershipAccess } from "@/components/payment/membership";
+import { getMembership } from "@/services/api/membership";
 import { PaymentOrdersPanel, paymentOrdersQueryKey } from "@/components/payment/payment-orders-panel";
 import { SegmentedControl } from "@/components/ui/base/segmented-control/segmented-control";
 import { AppModal } from "@/components/ui/product/app-modal";
@@ -56,7 +58,7 @@ export function WorkspaceWalletHost() {
         const categoryParam = params.get("category");
         openWorkspaceWallet({
             tab: tabParam === "topup" || tabParam === "redeem" || tabParam === "income" || tabParam === "history" || tabParam === "orders" ? tabParam : undefined,
-            category: categoryParam === "credits" || categoryParam === "storage" ? categoryParam : undefined,
+            category: categoryParam === "credits" || categoryParam === "storage" || categoryParam === "membership" ? categoryParam : undefined,
             paymentOrderId: params.get("paymentOrder") || undefined,
             paymentInvalid: params.get("payment") === "invalid",
         });
@@ -106,7 +108,7 @@ export function WorkspaceWalletModal({
     const [invoiceOrderId, setInvoiceOrderId] = useState("");
     const [tab, setTab] = useState<WalletModalTab>("topup");
     const userId = useUserStore((state) => state.user?.id);
-    const [activeKind, setActiveKind] = useState<TopupProductKind>(initialCategory === "storage" || !creditsEnabled ? "storage" : "credits");
+    const [activeKind, setActiveKind] = useState<TopupProductKind>(initialCategory === "membership" ? "membership" : initialCategory === "storage" || !creditsEnabled ? "storage" : "credits");
     const activeKindRef = useRef(activeKind);
     const [walletResult, setWalletResult] = useState<{ type: WalletHistoryType; data: WalletSummary } | null>(null);
     const [walletLoading, setWalletLoading] = useState(false);
@@ -124,6 +126,8 @@ export function WorkspaceWalletModal({
     const requestSequence = useRef(0);
     const configSequence = useRef(0);
     const storageQuery = useAccountFileStorageUsage(open);
+    const membershipEnd = useUserStore((state) => state.userGroup?.membershipEndsAt);
+    const membership = useQuery({ queryKey: [...membershipQueryKey, userId], queryFn: getMembership, enabled: open && (Boolean(membershipEnd) || products.some((p) => p.kind === "membership")) });
     const grantsQuery = useQuery({ queryKey: storageGrantsQueryKey, queryFn: listMyStorageGrants, enabled: open });
     const storageMeter = accountStorageMeter(storageQuery.data);
 
@@ -185,7 +189,7 @@ export function WorkspaceWalletModal({
 
     useEffect(() => {
         if (!open) return;
-        const kind = initialCategory === "storage" || !creditsEnabled ? "storage" : "credits";
+        const kind = initialCategory === "membership" ? "membership" : initialCategory === "storage" || !creditsEnabled ? "storage" : "credits";
         activeKindRef.current = kind;
         setActiveKind(kind);
         setTab(initialTab || "topup");
@@ -213,6 +217,10 @@ export function WorkspaceWalletModal({
     };
 
     const announceGranted = async (order: PaymentOrder) => {
+        if (order.productKind === "membership") {
+            await Promise.all([announceWalletUpdated(), membership.refetch({ throwOnError: true }), refreshMembershipAccess(), queryClient.invalidateQueries({ queryKey: ["drama-models"] }), reloadPaymentConfig()]);
+            return;
+        }
         if (order.productKind === "storage") {
             await Promise.all([queryClient.invalidateQueries({ queryKey: accountFileStorageUsageQueryKey }), queryClient.invalidateQueries({ queryKey: storageGrantsQueryKey }), reloadPaymentConfig()]);
             return;
@@ -275,7 +283,11 @@ export function WorkspaceWalletModal({
             void reloadPaymentConfig();
             return;
         }
-        await payment.start(selectedProduct.id, selectedOption.providerId, selectedOption.method, selectedProduct.revision);
+        if (selectedProduct.kind === "membership" && (!membership.data?.salesEnabled || membership.isError)) {
+            message.error(membership.error?.message || t("account.wallet.productUnavailable"));
+            return;
+        }
+        await payment.start(selectedProduct.id, selectedOption.providerId, selectedOption.method, selectedProduct.revision, selectedProduct.kind === "membership" ? selectedProduct.updatedAt : undefined);
     };
 
     const focusProducts = (kind: TopupProductKind) => {
@@ -380,6 +392,9 @@ export function WorkspaceWalletModal({
                                     onChange={focusProducts}
                                     options={[
                                         ...(creditsEnabled ? [{ value: "credits" as const, label: t("account.wallet.topup.kinds.credits.group"), icon: <Coins aria-hidden="true" /> }] : []),
+                                        ...(products.some((product) => product.kind === "membership") || membershipEnd || membership.data?.periods.length || membership.error
+                                            ? [{ value: "membership" as const, label: t("membership.group"), icon: <Crown aria-hidden="true" /> }]
+                                            : []),
                                         { value: "storage", label: t("account.wallet.topup.kinds.storage.group"), icon: <HardDrive aria-hidden="true" /> },
                                     ]}
                                 />
@@ -394,6 +409,8 @@ export function WorkspaceWalletModal({
                             loading={paymentsLoading}
                             error={paymentsError}
                             products={products}
+                            membership={membership.data}
+                            membershipError={membership.error?.message}
                             paymentOptions={paymentOptions}
                             usdCnyRate={usdCnyRate}
                             activeKind={activeKind}

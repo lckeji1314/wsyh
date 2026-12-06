@@ -51,17 +51,19 @@ export function reportResourcePreviewFailure(url: string) {
     if (refreshed) previewFailureListeners.forEach((listener) => listener());
 }
 
-export function useResolvedCanvasResourceReferences(references: CanvasResourceReference[], options?: { projectId?: string }) {
+export function useResolvedCanvasResourceReferences(references: CanvasResourceReference[], options?: { projectId?: string; resolvePreviews?: boolean }) {
     const accessRevision = useResourceAccessRevision();
     const projectId = options?.projectId;
+    const resolvePreviews = options?.resolvePreviews ?? true;
     const [refreshEpoch, setRefreshEpoch] = useState(0);
     useEffect(() => {
+        if (!resolvePreviews) return;
         const listener = () => setRefreshEpoch((value) => value + 1);
         previewFailureListeners.add(listener);
         return () => {
             previewFailureListeners.delete(listener);
         };
-    }, []);
+    }, [resolvePreviews]);
     const requests = useMemo(
         () =>
             references.flatMap((reference) => {
@@ -73,7 +75,7 @@ export function useResolvedCanvasResourceReferences(references: CanvasResourceRe
     const [resolvedById, setResolvedById] = useState<Record<string, ResolvedPreview>>({});
 
     useEffect(() => {
-        if (!requests.length) return;
+        if (!resolvePreviews || !requests.length) return;
         let cancelled = false;
         void Promise.all(
             requests.map(async ({ reference, identity }) => ({
@@ -97,16 +99,18 @@ export function useResolvedCanvasResourceReferences(references: CanvasResourceRe
         return () => {
             cancelled = true;
         };
-    }, [accessRevision, projectId, requests, refreshEpoch]);
+    }, [accessRevision, projectId, requests, refreshEpoch, resolvePreviews]);
 
     return useMemo(
         () =>
-            references.map((reference) => {
-                const identity = previewIdentity(reference, projectId);
-                const resolved = identity ? resolvedById[reference.id] : undefined;
-                return resolved?.identity === identity && resolved.url !== reference.previewUrl ? { ...reference, previewUrl: resolved.url } : reference;
-            }),
-        [projectId, references, resolvedById],
+            !resolvePreviews
+                ? references
+                : references.map((reference) => {
+                      const identity = previewIdentity(reference, projectId);
+                      const resolved = identity ? resolvedById[reference.id] : undefined;
+                      return resolved?.identity === identity && resolved.url !== reference.previewUrl ? { ...reference, previewUrl: resolved.url } : reference;
+                  }),
+        [projectId, references, resolvePreviews, resolvedById],
     );
 }
 

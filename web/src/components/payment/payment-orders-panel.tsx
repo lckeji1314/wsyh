@@ -49,7 +49,12 @@ export function PaymentOrdersPanel({ onOpen, onInvoice }: { onOpen: (id: string)
                                         {order.providerId === "epay" && order.checkout.mode === "qr_code" ? formatPaymentAmount(order.chargeAmountFen, order.chargeCurrency) : formatPaymentAmount(order.amountFen, order.currency)}
                                     </span>
                                     <span className={cn("workspace-wallet-order-status", `is-${order.status}`)}>{t(`account.payment.status.${order.status}`)}</span>
-                                    <PaymentInvoiceAction eligible={order.status === "credited"} status={order.invoiceStatus} deliveryStatus={order.invoiceDeliveryStatus} onOpen={() => onInvoice(order.id)} />
+                                    <PaymentInvoiceAction
+                                        eligible={order.status === "credited" && (order.productKind === "credits" || order.productKind === "storage")}
+                                        status={order.invoiceStatus}
+                                        deliveryStatus={order.invoiceDeliveryStatus}
+                                        onOpen={() => onInvoice(order.id)}
+                                    />
                                     <Button size="small" type={order.status === "pending" ? "primary" : "default"} onClick={() => onOpen(order.id)}>
                                         {t(order.status === "pending" ? "account.payment.continuePayment" : "account.payment.viewOrder")}
                                     </Button>

@@ -6,6 +6,7 @@ import { imageResolutionUsesQuality, imageSizePresets } from "@/lib/image-size-p
 import { createPortal } from "react-dom";
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { Button, Popover } from "antd";
+import { useTranslation } from "react-i18next";
 import { useWorkspaceTopBarMount } from "@/components/layout/workspace-top-bar-extension";
 import { Tooltip } from "@/components/ui/base/tooltip";
 import { Switch } from "@/components/ui/base/switch";
@@ -213,6 +214,7 @@ function clampCreationPromptHeight(height: number) {
 }
 
 export function CreationComposer(props: ComposerProps) {
+    const { t } = useTranslation();
     const mentionActions = useRef<CanvasResourceMentionTextareaActions | null>(null);
     const [referenceDragOver, setReferenceDragOver] = useState(false);
     const [previewUrl, setPreviewUrl] = useState("");
@@ -585,7 +587,7 @@ export function CreationComposer(props: ComposerProps) {
                             value={props.prompt}
                             references={props.references}
                             mentionMenuWidth={400}
-                            mentionMenuLabels={{ connected: "当前参考内容", search: "搜索技能或参考内容" }}
+                            mentionMenuLabels={{ connected: t("create.references.currentTitle"), search: "搜索技能或参考内容" }}
                             sendOnEnter
                             onFocus={props.onPromptFocus}
                             onChange={props.setPrompt}

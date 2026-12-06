@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState, type ComponentProps, type ReactNod
 import { useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 
+import { useMembershipBoundary } from "@/components/payment/membership";
 import { BannerAnnouncementsSlider } from "@/components/layout/banner-announcements-slider";
 import { ModelSetupGuide } from "@/components/layout/model-setup-guide";
 import { WorkspaceSidebarNav } from "@/components/layout/workspace-sidebar-nav";
@@ -26,6 +27,7 @@ const LazyWorkspaceWalletModal = preloadableLazy<WorkspaceWalletModalProps>(() =
 export const preloadWorkspaceWalletModal = LazyWorkspaceWalletModal.preload;
 
 function DeferredWorkspaceWalletHost() {
+    useMembershipBoundary();
     const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
     const loggedIn = useUserStore((state) => Boolean(state.user));
     const { pathname, search } = useLocation();
@@ -47,7 +49,11 @@ function DeferredWorkspaceWalletHost() {
     useEffect(() => {
         if (pathname !== "/wallet") return;
         const params = new URLSearchParams(search);
+        const tabParam = params.get("tab");
+        const categoryParam = params.get("category");
         openWorkspaceWallet({
+            tab: tabParam === "topup" || tabParam === "redeem" || tabParam === "income" || tabParam === "history" || tabParam === "orders" ? tabParam : undefined,
+            category: categoryParam === "credits" || categoryParam === "storage" || categoryParam === "membership" ? categoryParam : undefined,
             paymentOrderId: params.get("paymentOrder") || undefined,
             paymentInvalid: params.get("payment") === "invalid",
         });
@@ -103,6 +109,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     const showGlobalTopBar = !hideChrome;
     const spatialWorkbench = isSpatialWorkbenchPath(pathname);
     const creationWorkspace = pagePath === "/" || pagePath === "/create";
+    const studioAurora = !hideChrome && !creationWorkspace && !/^\/(?:assets|skills|inspirations|settings|login|register)(?:\/|$)/.test(pagePath);
 
     useEffect(() => {
         if (dramaStudio) setMobileSidebarExpanded(false);
@@ -155,7 +162,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
         <>
             <WorkspaceTopBarExtensionProvider>
                 <WorkspaceSidebarExtensionProvider collapsed={desktopSidebarCollapsed && !mobileSidebarExpanded} onExpand={expandDesktopSidebar} onNavigate={handleNavClick}>
-                    <div className={cn("app-workspace-shell flex h-dvh min-h-0 w-full flex-col overflow-hidden", spatialWorkbench && "is-spatial", creationWorkspace && "is-creation-workspace")}>
+                    <div className={cn("app-workspace-shell flex h-dvh min-h-0 w-full flex-col overflow-hidden", spatialWorkbench && "is-spatial", creationWorkspace && "is-creation-workspace", studioAurora && "is-studio-aurora")}>
                         {!hideChrome && mobileSidebarExpanded ? <button type="button" className="app-workspace-sidebar-scrim lg:hidden" aria-label={t("shell.collapseSidebar")} onClick={() => setMobileSidebarExpanded(false)} /> : null}
 
                         {showGlobalTopBar ? <BannerAnnouncementsSlider /> : null}
@@ -168,8 +175,17 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
                             ) : null}
 
                             <div className="app-workspace-stage relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                                {studioAurora ? (
+                                    <div className="creation-aurora-backdrop is-studio" aria-hidden="true">
+                                        <span className="creation-aurora-orb is-1" />
+                                        <span className="creation-aurora-orb is-2" />
+                                        <span className="creation-aurora-orb is-3" />
+                                        <span className="creation-aurora-orb is-4" />
+                                        <span className="creation-aurora-frost" />
+                                    </div>
+                                ) : null}
                                 {showGlobalTopBar ? <WorkspaceTopBar sidebarOpen={isMobileViewport() ? mobileSidebarExpanded : !desktopSidebarCollapsed} onToggleSidebar={toggleSidebar} /> : null}
-                                <div className={cn("relative min-h-0 min-w-0 flex-1 overflow-hidden", showGlobalTopBar && "workspace-route-content")}>{children}</div>
+                                <div className={cn("relative min-h-0 min-w-0 flex-1 overflow-hidden", studioAurora && "z-10", showGlobalTopBar && "workspace-route-content")}>{children}</div>
                             </div>
                         </div>
                     </div>

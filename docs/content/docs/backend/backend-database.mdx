@@ -5,6 +5,12 @@ description: 影策后端核心持久化表与状态边界
 
 # 后端数据库
 
+## 会员卡（扩展迁移 5）
+
+会员卡使用 `yingce_schema_migrations` 第 5 步 `membership_cards`，不增加旧订阅表或专用积分池。用户增加 `membership_until`；商品增加 `membership_days`、`membership_group`；支付订单增加对应权益快照及 `membership_starts_at`、`membership_ends_at`，并索引时段终点。周、月、季、年卡按已入账订单生成独立的用户组生效时段，赠分进入普通通用积分。
+
+迁移仍先执行主线账本，再执行定制账本，最后执行扩展账本。定制 133 清理旧会员结构后才执行新的第 5 步，已完成的 133 保留身份与校验值，不重跑也不修改其历史内容。空库和升级库均须执行 `migrate-schema up` 与 `migrate-schema verify`；上线前备份，回退时使用匹配的应用与数据备份。
+
 ## 数据库定时备份（定制迁移 139）
 
 后台「系统设置 → 数据库备份」提供每日、每周或按小时定时备份、立即备份、取消及密文下载。默认关闭，初始计划为 `Asia/Shanghai` 时区每日 03:00，本地保留 3 份、远端保留 7 份、输出和上传速度上限 5 MiB/s、总时限 60 分钟。仅本地、复用平台对象存储、独立对象存储三种目的地互斥；独立存储支持现有阿里云 OSS、腾讯 COS、七牛 Kodo、火山 TOS 和 S3 兼容配置。
@@ -58,7 +64,7 @@ unzip database-backup.zip -d database-backup
 
 `payment_orders` 保存 `product_revision`、参考价、优惠展示和赠送组成。旧订单版本记0表示创建时未记录版本，原订单金额、总权益和支付状态不变。赠送量包含在现有总量字段中，不另发一笔积分或容量；后台更新与下单都在商品锁内检查版本，已创建订单继续使用自己的快照。
 
-升级前备份，运行新版 `migrate-schema up` 和 `migrate-schema verify`；回退需恢复对应旧版数据库。会员退场状态保持，迁移不重建会员表。
+升级前备份，运行新版 `migrate-schema up` 和 `migrate-schema verify`；回退需恢复对应旧版数据库。此迁移不重建旧会员表；按期绑定用户组的新会员卡由独立扩展迁移 5 接入。
 
 ## 套餐介绍与卖点退场（定制迁移 135）
 
@@ -73,6 +79,26 @@ unzip database-backup.zip -d database-backup
 PDF只记录服务器生成的私有文件键、文件名、大小和校验值，物理内容位于数据目录的 `payment-invoices/`，不进入素材资源或公开对象存储。发送状态、尝试时间、结果及脱敏错误独立存储，版本条件更新防止重复受理或并发发信；中途失联的发送保留为待核对状态。
 
 迁移只建新表和索引，不新增申请、订单、余额或流水。升级前备份数据库；新表已有申请或文件后，回退必须同时保留这些资料，不能直接恢复旧整库覆盖后续记录。
+
+## 发现广场与模板复刻（Schema 121）
+
+版本 121 `discover_canvases` 新增发现广场快照、点赞和一键同款任务三张表。迁移使用 `AutoMigrate`，同时登记 SQLite → PostgreSQL 迁移清单。升级前备份数据库和后端数据目录，再运行新版 `migrate-schema up` 与 `migrate-schema verify`。回退时恢复匹配版本的数据库和媒体备份，不能直接删除迁移记录。
+
+| 表 | 作用与边界 |
+| --- | --- |
+| `discover_canvases` | 管理员从源画布生成的脱敏快照。`source_canvas_id`、`source_user_id` 标识来源，`snapshot_payload_json` 保存冻结后的画布 JSON，`snapshot_resource_ids_json` 保存媒体白名单，`cover_resource_id` 必须属于该白名单。`status` 为 `draft`、`published` 或 `unpublished`，`deleted_at` 软删除。快照冻结节点、资源引用、统计和排序字段，源画布后续编辑不会改写已上架内容。 |
+| `discover_canvas_likes` | `discover_id + user_id` 唯一，记录登录用户点赞，删除发现记录时由业务层一并处理。 |
+| `discover_canvas_clones` | 记录当前用户的一键同款任务、进度、复制资产数量和新画布 ID。`status` 为 `running`、`succeeded` 或 `failed`，失败时保留脱敏错误和回滚后的状态。 |
+
+上架和刷新快照时，服务端逐项验证资源属于源画布用户、已发布官方资源或该画布保留的官方引用，拒绝跨用户资源和 `previsScenes` 等尚未支持重映射的内容。快照资源参加发现记录的删除保护。公开预览只允许读取已发布快照白名单中的资源，管理员草稿预览另走管理员权限；一键同款把媒体对象、资源、资产、版本和表示复制到目标用户，并在事务内重映射画布 JSON，失败时清理已写入对象，源资源不被移动或共享。
+
+## 短剧批产流水线（Schema 120）
+
+迁移 `drama_batch_pipeline` 为 `drama_episodes` 增加单集保真标记 `passthrough`，为 `drama_shots` 增加原始镜号 `source_number` 和带索引的撤销截止时间 `delete_after`。原镜号与可重排的 `position` 独立保存。截止时间使用 UTC，调度器在到期后清理镜头，暂停的作品也会清理。
+
+`drama_segments.reference_order_json` 保存按设定或资源 ID 排列的关联项。`drama_jobs.auto_retry`、`retry_limit`、`next_retry_at` 保存当前自动重试次数、此轮上限与最早重发时间。并发、附图配额、默认导入模式与确认偏好保存在作品的 `settings_json`。既有分集继续采用原导入方式，新策略默认重试三次。
+
+前后端与迁移一起升级。关闭自动迁移的实例运行 `migrate-schema up` 和 `migrate-schema verify`。回退前应待延迟删除及重试队列收尾，并使用匹配的应用版本与数据库备份。
 
 ## 兑换码单账号限兑与能力池（Schema 111）
 
@@ -116,9 +142,9 @@ PDF只记录服务器生成的私有文件键、文件名、大小和校验值�
 
 `drama_cast_category` 为 `drama_casts` 增加可空的 `category` 列，最多 32 个字符。已有资产在界面显示为「未分类」。基础设定保存分类，造型从所属角色读取。单独调整分类只更新该字段与修改时间，生成任务仍使用原先的素材版本。升级现有库时先备份，再运行新版 `migrate-schema up` 和 `migrate-schema verify`。需要还原旧数据库版本时使用升级前的备份。
 
-## 会员功能退场（定制迁移 133）
+## 旧会员功能退场（定制迁移 133）
 
-会员套餐、购买、发放、模型专用积分及会员配额已退场。130–132 只保留原迁移账本身份与校验和；新库不执行这些历史迁移，也不创建会员表。
+旧会员套餐、模型专用积分及会员配额已退场。130–132 只保留原迁移账本身份与校验和；新库不执行这些历史迁移，也不创建旧会员表。新的官方会员卡以用户组生效时段及普通积分实现，不恢复旧订阅与专用积分池。
 
 定制133在同一事务内删除无支付引用的会员商品、六张会员专用表，以及支付订单和计费订单中的会员专用列及索引。团队成员关系使用的 `membership_id`、普通充值、图片／视频积分池、用户组、存储扩容和已有非会员账务不变。若发现会员订单、订阅、积分批次或实际会员资金，迁移明确失败，须先处理权益和账务，不自动抹除余额。
 
@@ -195,7 +221,7 @@ Agent 根任务准入按用户在同一数据库事务计数；PostgreSQL 使用
 
 ## 官方素材扩展
 
-官方素材使用独立的 `yingce_schema_migrations` 四步扩展链，保留主线迁移版本与校验值。表包括 `official_assets`、`official_asset_imports` 和 `official_asset_recommendations`。角色快照及推荐授权版本、时间保存在扩展字段中。项目现有 `migrate-schema` 命令执行迁移，启动检查同时要求主线与扩展链完整。
+官方素材使用独立的 `yingce_schema_migrations` 前四步扩展链，保留主线迁移版本与校验值。表包括 `official_assets`、`official_asset_imports` 和 `official_asset_recommendations`。角色快照及推荐授权版本、时间保存在扩展字段中。项目现有 `migrate-schema` 命令执行迁移，启动检查同时要求主线与扩展链完整。
 
 官方媒体由画布引用共享资源，不自动复制到个人库。推荐和官方快照参与资源保留检查。下架后的已有引用按用户、画布及服务端保存记录判断权限。升级前备份数据库与媒体；回滚使用匹配版本及备份，不直接删除迁移记录或共享资源。
 
@@ -472,6 +498,10 @@ SQL 清理不涉及浏览器本机的对话缓存，也不删除其他业务共�
 
 ## 用户分组与多币种计价（Schema 75）
 
+会员模块使用独立的 `yingce_schema_migrations` 第 5 项 `membership_cards`。新增 `topup_products.membership_days/membership_group`，会员商品类型为 `membership`；`payment_orders` 保存相同字段并在到账时写入 `membership_starts_at/membership_ends_at`。生效区间包含起点、不含终点。按用户行锁顺延时段，更新 `users.membership_until`（最后一个已购时段的终点），以 `membership_bonus` 记赠分，与支付终态同事务提交。历史用户的期限为空，`users.user_group` 始终保存基础组。开关使用 `system_settings.membership_sales`（键名，布尔 JSON 值）；缺省关闭。有关联卡、待发放订单或未到期时段的分组禁止删除。
+
+升级沿用标准数据库迁移，主线 Schema 编号不变。业务停用可关闭销售并继续履约。已售卡的数据库不能直接配旧版后端运行，旧版本不能识别会员商品；跨版本回滚需配套恢复升级前备份，并核对备份之后的支付订单。
+
 版本 75 `user_groups_pricing_currency` 新增两张表并补充 6 列，旧数据计费结果不变：
 
 | 表 / 列 | 用途 | 关键边界 |
@@ -701,13 +731,13 @@ S3 浏览器直传复用 `resources` 与 `upload_reservations`，不增加表或
 
 `auth_sessions.reauthenticated_at` 记录当前会话的 Linux.do 重新核验时间，有效 5 分钟；`o_auth_states.reauth_user_id/reauth_session_id` 绑定发起重新核验的账号及会话。重新核验只允许原绑定的第三方身份，不创建账号或新登录会话。`auth_verifications.session_id/credential_hash` 将 `profile_email` 用途的验证码绑定到当前用户、当前会话和密码状态。密码、邮箱修改及旧会话撤销在同一事务提交；登录会话签发同时检查账号凭据，阻止并发旧密码登录在撤销之后再创建会话。升级执行 `migrate-schema up` / `verify`，禁止手工修改既有迁移记录。
 
-迁移账本格式为 2：`schema_migrations` 跟随官方编号，当前版本 119；`custom_schema_migrations` 独立保存定制迁移，当前版本 129。官方 101–108 对应创作对话历史、微信 OAuth、MCP 租户边界、Agent 存储限制、图片用量计费、团队工作区、公司小组和共享工作区内容；109 保存模型请求插件发行版绑定，110 保存 Agent 冷历史归档，111 增加兑换限制与专用积分池，112 增加短剧资产分类，113 增加单集重写状态，114 保存日志协议快照，115–116 保存单集对白模式与取材窗口，117 增加制作设置方案，118 保存段视频剪辑出点，119 补入创作 MCP 模板。定制账本的 101–104、121–124、128–129 保留原编号与校验值；已退场的定制 105–120、125–127 仅验证既有记录，新库不执行也不伪造这些历史。后续官方更新保留官方编号，新增定制迁移只追加到定制账本，不能再占用官方编号或修改已执行迁移的校验值。
+迁移账本格式为 2：`schema_migrations` 跟随官方编号，当前版本 121；`custom_schema_migrations` 独立保存定制迁移，当前版本 140。官方 101–108 对应创作对话历史、微信 OAuth、MCP 租户边界、Agent 存储限制、图片用量计费、团队工作区、公司小组和共享工作区内容；109 保存模型请求插件发行版绑定，110 保存 Agent 冷历史归档，111 增加兑换限制与专用积分池，112 增加短剧资产分类，113 增加单集重写状态，114 保存日志协议快照，115–116 保存单集对白模式与取材窗口，117 增加制作设置方案，118 保存段视频剪辑出点，119 补入创作 MCP 模板，120 增加短剧批产流水线，121 增加公开画布发现。定制账本的历史编号与校验值继续保留；已退场的定制 105–120、125–127、130–132 仅验证既有记录，新库不执行也不伪造这些历史。后续官方更新保留官方编号，新增定制迁移只追加到定制账本，不能再占用官方编号或修改已执行迁移的校验值。
 
 旧混合账本通过 `migrate-schema up` 一次性转换：先核对迁移名称、校验值、相关结构和目标记录冲突，将本地记录移入定制账本，再把已执行的官方 123–130 归位为 101–108。记录的执行时间保留，已执行的业务迁移不重跑；123–127 的两套已知历史校验值仅在转换时识别，转换后按官方身份严格校验。整个过程位于同一事务内，PostgreSQL 同时持有迁移锁；遇到未知记录、校验不符或冲突即回滚。`migrate-schema verify` 和就绪检查同时校验全部账本，不以单个最大版本号代替完整校验。状态中的 `current/expected` 表示官方版本，`customCurrent/customExpected` 表示定制版本，`ledgerFormat` 表示账本格式。
 
 升级前必须备份整库，并在副本上核对网站配置、模型配置和业务数据。这里的 130 到 108 是旧混合编号向官方编号归位，不是数据库降级；发布检查按账本格式及官方、定制版本分别判断，仍拒绝不受支持的历史或版本倒退。旧程序不支持转换后的账本，回退必须恢复升级前匹配的整库备份，不能直接切回旧程序或手工改版本号。
 
-官方素材和推荐能力继续使用独立的 `yingce_schema_migrations` 账本，当前包含 4 条记录，其职责不被定制迁移占用。早期素材迁移记录只有在名称、校验和、相关表及字段全部精确匹配时，才转换到这个独立账本；未知名称、校验和不符、结构不完整或目标账本已有记录都会中止升级。新版本仍通过 `migrate-schema up` / `verify` 完成迁移，不能手工删除或改写任一账本。
+官方素材、推荐和会员卡能力继续使用独立的 `yingce_schema_migrations` 账本，当前包含 5 条记录，第 5 条为 `membership_cards`，其职责不被定制迁移占用。早期素材迁移记录只有在名称、校验和、相关表及字段全部精确匹配时，才转换到这个独立账本；未知名称、校验和不符、结构不完整或目标账本已有记录都会中止升级。新版本仍通过 `migrate-schema up` / `verify` 完成迁移，不能手工删除或改写任一账本。
 
 定制版本 104 `retire_workbench_skill_bindings` 将 `workbench_tools`、`workbench_presets` 中非空的 `skill_refs_json` 更新为 `[]`，仅对实际清除绑定的记录递增 `version` 并更新 `updated_at`。名称、提示词、工具能力、分类、启停状态和预设归属保持不变。清理在迁移事务中执行，重复运行不会再次修改已清空的记录；缺少相关表或绑定列时跳过。
 
@@ -1037,7 +1067,7 @@ Schema 32 为 `channel_models` 新增 `tags`（TEXT、NOT NULL、默认 `'[]'`�
 
 迁移 47 依赖 46，新增 skill_curation_roots 与 skill_curation_root_assignments；保留原五个根 ID，根停用时使用派生默认桶。
 
-迁移 106 `novel_skill_category` 在现有根目录中幂等补充 `novel / 小说创作`，不新增表或列，不恢复其他被删除的分类。已有规范 ID 保留原配置；同名自定义根在保留显示配置的同时规范 ID，并更新 `skill_curation_categories.root_tag` 和 `skill_curation_root_assignments.root_id` 引用。目录变化递增策展 revision。当前根表为空时回落包含小说创作的六类。
+历史定制迁移 106 `novel_skill_category` 曾在根目录中幂等补充 `novel / 小说创作`，不新增表或列；已有规范 ID 保留原配置，同名自定义根在保留显示配置的同时规范 ID，并更新 `skill_curation_categories.root_tag` 和 `skill_curation_root_assignments.root_id` 引用，目录变化递增策展 revision。该迁移已随小说模块退场，仅保留原名称和校验值验证历史记录，新库不重放。当前根表为空时回落短剧影视、电商营销、创意设计、社媒内容、其他五类。
 
 小说输出语言和写作技能引用保存在已有 `novel_projects.settings_json` 中，分别为 `language` 和 `writingSkill`；模型执行凭据不进入该字段，仍由通用任务输入的加密机制保存。
 

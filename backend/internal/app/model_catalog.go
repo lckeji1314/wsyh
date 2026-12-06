@@ -100,11 +100,17 @@ type PublicChannelModelPriceTier struct {
 	Resolution                          string              `json:"resolution"`
 	VideoSeconds                        int                 `json:"videoSeconds"`
 	BillingMode                         string              `json:"billingMode"`
+	PriceCurrency                       string              `json:"priceCurrency"`
 	UnitPriceMicrocredits               int64               `json:"unitPriceMicrocredits"`
+	UnitPriceCredits                    string              `json:"priceCredits,omitempty"`
 	InputTokenPriceMicrocredits         int64               `json:"inputTokenPriceMicrocredits"`
+	InputTokenPriceCredits              string              `json:"inputPriceCredits,omitempty"`
 	OutputTokenPriceMicrocredits        int64               `json:"outputTokenPriceMicrocredits"`
+	OutputTokenPriceCredits             string              `json:"outputPriceCredits,omitempty"`
 	CachedTokenPriceMicrocredits        int64               `json:"cachedTokenPriceMicrocredits"`
+	CachedTokenPriceCredits             string              `json:"cachedPriceCredits,omitempty"`
 	CacheWriteTokenPriceMicrocredits    int64               `json:"cacheWriteTokenPriceMicrocredits"`
+	CacheWriteTokenPriceCredits         string              `json:"cacheWritePriceCredits,omitempty"`
 	// TokenPriceRules 是启用中的按次或文本 Token 分时规则（东八区），单价已换算为当前分组实扣微积分。
 	TokenPriceRules []model.TokenPriceRule `json:"tokenPriceRules,omitempty"`
 	// 带参考视频的价格只在模型开启参考视频计费时发布，否则为 0。
@@ -244,6 +250,7 @@ func (s *Service) sanitizeChannelModel(cm *model.ChannelModel) (PublicChannelMod
 			Resolution:                          tier.Resolution,
 			VideoSeconds:                        tier.VideoSeconds,
 			BillingMode:                         tier.BillingMode,
+			PriceCurrency:                       cm.PriceCurrency,
 			UnitPriceMicrocredits:               tier.UnitPriceMicrocredits,
 			InputTokenPriceMicrocredits:         tier.InputTokenPriceMicrocredits,
 			OutputTokenPriceMicrocredits:        tier.OutputTokenPriceMicrocredits,

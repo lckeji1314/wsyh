@@ -5,6 +5,7 @@ import { useLocaleStore } from "@/stores/use-locale-store";
 import { DEFAULT_LOCALE, isAppLocale, SUPPORTED_LOCALES, type AppLocale } from "./locales";
 import { personalAppearanceMessages } from "./personal-appearance-messages";
 import { personalAvatarMessages } from "./personal-avatar-messages";
+import { membershipMessages } from "./membership-messages";
 
 const CATALOG_LOADERS = {
     "zh-CN": () => import("./catalogs/zh-CN"),
@@ -24,7 +25,7 @@ const catalogBackend: BackendModule = {
             return;
         }
         void CATALOG_LOADERS[language]().then(
-            ({ default: catalog }) => callback(null, { ...catalog, personalAppearance: personalAppearanceMessages[language], personalAvatar: personalAvatarMessages[language] }),
+            ({ default: catalog }) => callback(null, { ...catalog, personalAppearance: personalAppearanceMessages[language], personalAvatar: personalAvatarMessages[language], membership: membershipMessages[language] }),
             (error: unknown) => callback(error instanceof Error ? error : new Error("Failed to load interface language"), false),
         );
     },

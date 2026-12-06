@@ -29,9 +29,11 @@ export type TopupPromotionDisplay = "none" | "amount" | "discount";
 export type TopupCardTheme = "standard" | "popular" | "vip" | "flash";
 
 /** credits 发放积分；storage 扩容账号文件容量，storageDurationDays 为 0 表示永久。 */
-export type TopupProductKind = "credits" | "storage";
+export type TopupProductKind = "credits" | "storage" | "membership";
 
 export type TopupProduct = {
+    membershipGroup?: string;
+    membershipDays?: number;
     id: string;
     revision: number;
     name: string;
@@ -76,6 +78,10 @@ export type PaymentOrderStatus = "created" | "pending" | "closing" | "closed" | 
 export type PaymentOrder = {
     invoiceStatus?: PaymentInvoiceStatus;
     invoiceDeliveryStatus?: PaymentInvoiceDeliveryStatus;
+    membershipGroup?: string;
+    membershipDays?: number;
+    membershipStartsAt?: string;
+    membershipEndsAt?: string;
     id: string;
     userId?: string;
     merchantOrderNo: string;
@@ -146,7 +152,7 @@ export function listTopupProducts() {
     return http.get<{ products: TopupProduct[] }>("/payments/products");
 }
 
-export function createPaymentOrder(input: { productId: string; productRevision: number; providerId: string; method?: string; idempotencyKey: string }) {
+export function createPaymentOrder(input: { productId: string; productRevision: number; providerId: string; method?: string; idempotencyKey: string; membershipVersion?: string }) {
     return http.post<{ order: PaymentOrder }>("/payments/orders", input);
 }
 
