@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ApiCallLog } from "../src/services/api/auth";
+import { getLogColumns } from "../src/pages/admin/logs/log-columns";
 import { moduleGroupSource } from "./helpers/module-group-source";
 
 function compactSource(source: string) {
@@ -290,7 +291,6 @@ test("admin tables keep requested filters and actions in the intended positions"
 });
 
 test("请求日志按记录时间展示，在排障视图直接显示作品尺寸、执行和结果", async () => {
-    const { getLogColumns } = await import("../src/pages/admin/logs/log-columns");
     const columns = getLogColumns(
         "troubleshoot",
         () => {},
@@ -313,8 +313,6 @@ test("请求日志按记录时间展示，在排障视图直接显示作品尺�
 });
 
 test("request logs display user credit billing independently from upstream cost", async () => {
-    const { getLogColumns } = await import("../src/pages/admin/logs/log-columns");
-
     for (const view of ["billing", "all"] as const) {
         const columns = getLogColumns(
             view,
