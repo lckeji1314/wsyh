@@ -1007,7 +1007,14 @@ func (s *Service) requeueDramaJobsForChangedTextModel(projectID string, settings
 			}
 			continue
 		}
-		if task.Status != model.TaskStatusSucceeded || dramaTextTaskUsesChoice(task, choice) {
+		if task.Status != model.TaskStatusSucceeded {
+			continue
+		}
+		sameModel, err := dramaTextTaskUsesChoice(task, choice)
+		if err != nil {
+			return err
+		}
+		if sameModel {
 			continue
 		}
 		payload, payloadChanged, err := refreshDramaJobTextModel(job, choice)
@@ -1067,16 +1074,28 @@ func dramaTextChoiceForJob(models DramaModels, kind string) (DramaModelChoice, b
 	}
 }
 
-func dramaTextTaskUsesChoice(task *model.Task, choice DramaModelChoice) bool {
+func dramaTextTaskUsesChoice(task *model.Task, choice DramaModelChoice) (bool, error) {
 	if choice.LogicalModelID != "" {
-		return task.LogicalModelID != "" && task.LogicalModelID == choice.LogicalModelID
+		return task.LogicalModelID != "" && task.LogicalModelID == choice.LogicalModelID, nil
+	}
+	if task.LogicalModelID != "" {
+		return false, nil
+	}
+	if task.ProtocolBindingJSON != "" {
+		binding, err := decodeTaskProtocolBinding(task.ProtocolBindingJSON)
+		if err != nil {
+			return false, fmt.Errorf("读取原文本任务渠道身份失败：%w", err)
+		}
+		if binding.ChannelID != strings.TrimSpace(choice.ChannelID) {
+			return false, nil
+		}
 	}
 	// Very old tasks did not persist a model identity. Keep their replay behavior
 	// because there is no reliable evidence that the model changed.
 	if strings.TrimSpace(task.Model) == "" {
-		return true
+		return true, nil
 	}
-	return dramaModelKeyMatches(strings.TrimSpace(task.Model), strings.TrimSpace(choice.ChannelID), strings.TrimSpace(choice.ModelKey))
+	return dramaModelKeyMatches(strings.TrimSpace(task.Model), strings.TrimSpace(choice.ChannelID), strings.TrimSpace(choice.ModelKey)), nil
 }
 
 // dramaModelKeyMatches accepts both the current channel model key and the

@@ -226,3 +226,77 @@ func TestDramaPaidVideoResultSurvivesDeletedSegment(t *testing.T) {
 		t.Fatalf("late result recreated the deleted segment: count=%d err=%v", count, err)
 	}
 }
+
+func TestDramaPaidVideoResultPreservesNewGeneration(t *testing.T) {
+	for _, status := range []string{model.DramaMediaQueued, model.DramaMediaRunning} {
+		t.Run(status, func(t *testing.T) {
+			svc, fake := newDramaTestService(t)
+			summary := createTestDrama(t, svc, DramaReviewAuto)
+			projectID := summary.Project.ID
+			episode := model.DramaEpisode{ID: "new-video-episode", ProjectID: projectID, Number: 1, Stage: model.DramaEpisodeVideo, Revision: 1}
+			shot := model.DramaShot{ID: "new-video-shot", ProjectID: projectID, EpisodeID: episode.ID, SegmentIndex: 0, DurationMs: 5000, Action: "new action"}
+			segment := model.DramaSegment{ID: "new-video-segment", ProjectID: projectID, EpisodeID: episode.ID, SegmentIndex: 0, Revision: 2, PromptStatus: model.DramaMediaReady, VideoStatus: model.DramaMediaQueued, VideoPrompt: "new prompt", PromptSeconds: 5}
+			job := model.DramaJob{ID: "new-video-job", ProjectID: projectID, EpisodeID: episode.ID, ShotID: segment.ID, Kind: model.DramaJobSegmentVideo, Status: model.DramaJobQueued}
+			for _, row := range []any{&episode, &shot, &segment, &job} {
+				if err := fake.db.Create(row).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			production, err := svc.repo.DramaProduction(projectID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := lateAssetRun(svc, &summary.Project, production)
+			var newTask *model.Task
+			submit := func() {
+				t.Helper()
+				task, skipped, err := run.submitSegmentVideo(&job)
+				if err != nil || skipped || task == nil {
+					t.Fatalf("new video request was lost: task=%+v skipped=%v err=%v", task, skipped, err)
+				}
+				if err := bindDramaRunningTask(svc.repo, &job, task.ID); err != nil {
+					t.Fatal(err)
+				}
+				newTask = task
+			}
+			if status == model.DramaMediaRunning {
+				submit()
+			}
+			oldResource := fake.resource("usr-drama", "video", "video/mp4")
+			oldTask := &model.Task{ID: "paid-old-video", Prompt: "old prompt", ResultJSON: `{"mode":"video","video":{"resourceId":"` + oldResource + `"}}`}
+			payload, err := json.Marshal(dramaRevisionPayload{Revision: 1, Seconds: 5})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := run.applySegmentVideo(&model.DramaJob{ShotID: segment.ID, PayloadJSON: string(payload)}, oldTask); err != nil {
+				t.Fatal(err)
+			}
+			current, err := svc.repo.DramaSegment(projectID, segment.ID)
+			if err != nil || current.VideoStatus != status || current.VideoResourceID != "" || current.Revision != segment.Revision {
+				t.Fatalf("late result changed the new generation: %+v %v", current, err)
+			}
+			takes, err := svc.repo.DramaTakes(projectID, segment.ID, "video", 10)
+			if err != nil || len(takes) != 1 || takes[0].TaskID != oldTask.ID || takes[0].ResourceID != oldResource {
+				t.Fatalf("late paid output not retained: %+v %v", takes, err)
+			}
+			if status == model.DramaMediaQueued {
+				submit()
+			}
+			requests := dramaVideoRequests(fake)
+			if len(requests) != 1 || requests[0].Model != fakeDramaModels.Video.ModelKey || requests[0].Input["config"].(map[string]any)["channelId"] != fakeDramaModels.Video.ChannelID {
+				t.Fatalf("new generation did not use the selected model exactly once: %+v", requests)
+			}
+			if err := run.syncRunningJob(&job); err != nil {
+				t.Fatal(err)
+			}
+			current, err = svc.repo.DramaSegment(projectID, segment.ID)
+			if err != nil || current.VideoResourceID != dramaTaskResource(newTask) || current.VideoStatus != model.DramaMediaReady || current.TailFrameResourceID == "" {
+				t.Fatalf("new video did not finish normally: %+v %v", current, err)
+			}
+			finished, err := svc.repo.DramaJob(projectID, job.ID)
+			if err != nil || finished.Status != model.DramaJobSucceeded || finished.TaskID != newTask.ID {
+				t.Fatalf("new job did not finish normally: %+v %v", finished, err)
+			}
+		})
+	}
+}

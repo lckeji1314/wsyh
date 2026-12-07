@@ -757,8 +757,9 @@ func (r *dramaRun) applySegmentVideo(job *model.DramaJob, task *model.Task) erro
 	if !current {
 		// A paid task can finish after the user edits this segment. Keep the result
 		// visible when the newer revision has no video yet, while marking it stale
-		// so it cannot be used as the current continuity source.
-		if segment != nil && segment.VideoResourceID == "" {
+		// so it cannot be used as the current continuity source. A newer generation
+		// keeps its queued/running state; the old result remains in take history.
+		if segment != nil && segment.VideoResourceID == "" && segment.VideoStatus != model.DramaMediaQueued && segment.VideoStatus != model.DramaMediaRunning {
 			_, err := r.s.repo.UpdateDramaSegmentRevision(segment.ID, segment.Revision, map[string]any{
 				"video_resource_id": resourceID, "video_seconds": seconds,
 				"video_content_duration_ms": payload.ContentDurationMs, "video_status": model.DramaMediaStale,
