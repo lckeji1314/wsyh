@@ -193,3 +193,36 @@ func TestDramaPaidVideoResultRemainsVisibleAfterRevisionChange(t *testing.T) {
 		t.Fatalf("paid stale result was not retained: %+v %v", takes, err)
 	}
 }
+
+func TestDramaPaidVideoResultSurvivesDeletedSegment(t *testing.T) {
+	svc, fake := newDramaTestService(t)
+	summary := createTestDrama(t, svc, DramaReviewAuto)
+	segment := model.DramaSegment{ID: "deleted-paid-segment", ProjectID: summary.Project.ID, EpisodeID: "deleted-paid-episode", Revision: 1}
+	if err := fake.db.Create(&segment).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := fake.db.Delete(&segment).Error; err != nil {
+		t.Fatal(err)
+	}
+	resourceID := fake.resource("usr-drama", "video", "video/mp4")
+	payload, err := json.Marshal(dramaRevisionPayload{Revision: segment.Revision, Seconds: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := &model.Task{ID: "paid-deleted-segment-video", Prompt: "paid video", ResultJSON: `{"mode":"video","video":{"resourceId":"` + resourceID + `"}}`}
+	job := &model.DramaJob{ShotID: segment.ID, PayloadJSON: string(payload)}
+	run := &dramaRun{s: svc, project: &summary.Project}
+	for range 2 {
+		if err := run.applySegmentVideo(job, task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	takes, err := svc.repo.DramaTakes(summary.Project.ID, segment.ID, "video", 10)
+	if err != nil || len(takes) != 1 || takes[0].ResourceID != resourceID || takes[0].TaskID != task.ID {
+		t.Fatalf("deleted segment must retain its paid result exactly once: %+v %v", takes, err)
+	}
+	var count int64
+	if err := fake.db.Model(&model.DramaSegment{}).Where("id = ?", segment.ID).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("late result recreated the deleted segment: count=%d err=%v", count, err)
+	}
+}
