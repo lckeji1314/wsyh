@@ -106,6 +106,7 @@ export type ImageCapabilityConfig = {
 
 export type VideoCapabilityConfig = {
     modeLimits?: VideoModelModes[string];
+    draft?: { resolution: string; finalResolutions: string[]; referenceOnly?: boolean };
     references: {
         promptMaxChars: number;
         minImages: number;
@@ -459,7 +460,8 @@ export function defaultImageCapabilityConfig(protocol?: ModelProtocol, model = "
 }
 
 export function officialVideoCapabilityPreset(protocol?: ModelProtocol, model = "", release?: ModelProtocolDefinition): VideoCapabilityConfig | undefined {
-    const preset = videoModelPresets.find((entry) => entry.provider === protocol && entry.models.includes(model.trim())) ?? videoModelPresets.find((entry) => entry.provider === protocol && entry.models.includes("*"));
+    const lookupProtocol = protocol === "volcengine-ark-agent-plan-video" ? "volcengine-ark-video" : protocol;
+    const preset = videoModelPresets.find((entry) => entry.provider === lookupProtocol && entry.models.includes(model.trim())) ?? videoModelPresets.find((entry) => entry.provider === lookupProtocol && entry.models.includes("*"));
     if (!preset) return undefined;
     const video = structuredClone(preset.video) as VideoCapabilityConfig;
     const modes = release?.videoModes?.[model.trim()];
@@ -544,8 +546,11 @@ export function defaultModelCapabilityConfig(protocol?: ModelProtocol, model = "
     }
     if (protocol === "volcengine-ark-video" || protocol === "volcengine-ark-agent-plan-video" || protocol === "newapi-channel-1") video.resolutions = ["480p", "720p", "1080p"];
     if (protocol === "volcengine-ark-video" || protocol === "volcengine-ark-agent-plan-video") {
+        video.references.maxTotalVideoDurationSeconds = video.references.maxTotalAudioDurationSeconds = 15;
+        video.duration = { selection: "range", min: 1, max: 15, step: 1, default: 5 };
+        video.ratios = ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"];
         video.watermark = { supported: true, default: false };
-        video.operations.push("reference_to_video", "audio_to_video");
+        video.operations.push("reference_to_video");
     }
     if (protocol === "newapi") video.references.maxImages = 1;
     if (protocol === "novita-video") {
@@ -637,7 +642,7 @@ export function modelCapabilityConfigFor(
     const modelName = separator >= 0 ? model.slice(separator + 2) : model;
     const channel = config.channels.find((item) => item.id === channelId) || config.channels.find((item) => item.models.includes(modelName));
     const cost = channel?.modelCosts?.find((item) => item.model === modelName);
-    const fallback = defaultModelCapabilityConfig(cost?.protocol || channel?.interfaceType, modelName);
+    const fallback = defaultModelCapabilityConfig(cost?.protocol ?? channel?.interfaceType, modelName);
     if (!cost?.capabilityConfig) return fallback;
     const capabilityConfig = normalizeModelCapabilityConfig(cost.capabilityConfig);
     const text = capabilityConfig.text ? { ...fallback.text!, ...capabilityConfig.text, references: { ...fallback.text!.references, ...capabilityConfig.text.references } } : fallback.text;
@@ -673,6 +678,10 @@ export function modelCapabilityConfigFor(
         : fallback.image;
     const image = configuredImageProfile ? normalizeLegacyImageResolutionConfig(cost?.protocol, configuredImageProfile) : fallback.image;
     return { ...fallback, ...capabilityConfig, text, image, video };
+}
+
+export function videoDraftCapabilityFor(config: Parameters<typeof modelCapabilityConfigFor>[0], model: string) {
+    return modelCapabilityConfigFor(config, model).video?.draft;
 }
 
 // 工作流字段是供应商参数的唯一事实来源；不能用普通视频模型的固定清晰度列表覆盖它。

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { App, Button } from "antd";
 import { Clapperboard, Eye, FileText, Image as ImageIcon, LockKeyhole, Send, Video } from "lucide-react";
 import { nanoid } from "nanoid";
@@ -23,7 +23,7 @@ import { useCanvasThemeStore } from "@/stores/canvas/use-canvas-theme-store";
 import { CanvasNodeType, type CanvasNodeData, type Position, type ViewportTransform } from "@/types/canvas";
 
 type ContextMenu = { x: number; y: number; world: Position; nodeId?: string };
-type DragState = { primaryId: string; nodeIds: string[]; startX: number; startY: number; origins: Map<string, Position>; moved: boolean };
+type DragState = { primaryId: string; nodeIds: string[]; startX: number; startY: number; origins: Map<string, Position>; moved: boolean; pointerId?: number; captureTarget?: Element };
 
 export type ReadOnlyCanvasStageProps = {
     project: PublicCanvasShareProject;
@@ -67,6 +67,14 @@ export function ReadOnlyCanvasStage({
     const [toolbarNodeId, setToolbarNodeId] = useState<string | null>(null);
     const [dragOffset, setDragOffset] = useState<Position | null>(null);
     const [contextMenu, setContextMenu] = useState<ContextMenu | null>(null);
+
+    const cancelDrag = useCallback(() => {
+        const drag = dragRef.current;
+        dragRef.current = null;
+        setDragOffset(null);
+        document.body.style.cursor = "default";
+        if (drag?.pointerId !== undefined && drag.captureTarget?.hasPointerCapture(drag.pointerId)) drag.captureTarget.releasePointerCapture(drag.pointerId);
+    }, []);
 
     const unauthorized = useCallback(() => message.warning(readOnlyMessage), [message, readOnlyMessage]);
     const infoNode = nodes.find((node) => node.id === infoNodeId) || null;
@@ -126,6 +134,7 @@ export function ReadOnlyCanvasStage({
     );
 
     useEffect(() => {
+        cancelDrag();
         const nextNodes = (project.nodes || []).map(ensureMediaNodeMinimumSize);
         setNodes(nextNodes);
         setConnections(project.connections || []);
@@ -142,7 +151,7 @@ export function ReadOnlyCanvasStage({
         const initial = project.viewport || { x: 0, y: 0, k: 1 };
         viewportRef.current = initial;
         setViewport(initial);
-    }, [autoFit, colorTheme, fitNodesToContainer, project]);
+    }, [autoFit, cancelDrag, colorTheme, fitNodesToContainer, project]);
 
     useEffect(() => {
         if (!refreshedNodes) return;
@@ -156,16 +165,17 @@ export function ReadOnlyCanvasStage({
     }, [refreshedNodes]);
 
     useEffect(() => {
-        const onMove = (event: MouseEvent) => {
+        const ownsEvent = (drag: DragState, event: MouseEvent | PointerEvent) => (drag.pointerId === undefined ? !("pointerId" in event) : "pointerId" in event && event.pointerId === drag.pointerId);
+        const onMove = (event: MouseEvent | PointerEvent) => {
             const drag = dragRef.current;
-            if (!drag) return;
+            if (!drag || !ownsEvent(drag, event)) return;
             const next = { x: (event.clientX - drag.startX) / viewportRef.current.k, y: (event.clientY - drag.startY) / viewportRef.current.k };
             if (Math.abs(event.clientX - drag.startX) > 3 || Math.abs(event.clientY - drag.startY) > 3) drag.moved = true;
             setDragOffset(next);
         };
-        const onUp = (event: MouseEvent) => {
+        const onUp = (event: MouseEvent | PointerEvent) => {
             const drag = dragRef.current;
-            if (!drag) return;
+            if (!drag || !ownsEvent(drag, event)) return;
             const offset = { x: (event.clientX - drag.startX) / viewportRef.current.k, y: (event.clientY - drag.startY) / viewportRef.current.k };
             if (drag.moved)
                 setNodes((current) =>
@@ -175,19 +185,60 @@ export function ReadOnlyCanvasStage({
                     }),
                 );
             else setInfoNodeId(drag.primaryId);
-            dragRef.current = null;
-            setDragOffset(null);
-            document.body.style.cursor = "default";
+            cancelDrag();
+        };
+        const onPointerDown = (event: PointerEvent) => {
+            if (event.pointerType === "touch" && !event.isPrimary && dragRef.current?.pointerId !== undefined) cancelDrag();
+        };
+        const onPointerCancel = (event: PointerEvent) => {
+            if (dragRef.current?.pointerId === event.pointerId) cancelDrag();
         };
         window.addEventListener("mousemove", onMove);
         window.addEventListener("mouseup", onUp);
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointerdown", onPointerDown, true);
+        window.addEventListener("pointercancel", onPointerCancel);
+        window.addEventListener("lostpointercapture", onPointerCancel);
+        window.addEventListener("blur", cancelDrag);
         return () => {
             window.removeEventListener("mousemove", onMove);
             window.removeEventListener("mouseup", onUp);
-            document.body.style.cursor = "default";
+            window.removeEventListener("pointermove", onMove);
+            window.removeEventListener("pointerup", onUp);
+            window.removeEventListener("pointerdown", onPointerDown, true);
+            window.removeEventListener("pointercancel", onPointerCancel);
+            window.removeEventListener("lostpointercapture", onPointerCancel);
+            window.removeEventListener("blur", cancelDrag);
+            cancelDrag();
             if (toolbarTimerRef.current) clearTimeout(toolbarTimerRef.current);
         };
-    }, []);
+    }, [cancelDrag]);
+
+    const startNodeDrag = (event: ReactMouseEvent | ReactPointerEvent, node: CanvasNodeData, dragged = [node]) => {
+        event.stopPropagation();
+        if (event.button !== 0 || ("isPrimary" in event && !event.isPrimary)) return;
+        if (event.target instanceof Node && !event.currentTarget.contains(event.target)) return;
+        const touch = "pointerType" in event && event.pointerType === "touch" ? event : undefined;
+        if (touch && event.target instanceof Element && event.target.closest("button,input,textarea,select,a[href],[contenteditable='true'],[data-canvas-no-zoom],[data-canvas-wheel-scroll]")) return;
+        if (touch) {
+            touch.preventDefault();
+            touch.currentTarget.setPointerCapture(touch.pointerId);
+        }
+        setSelectedNodeId(node.id);
+        setContextMenu(null);
+        dragRef.current = {
+            primaryId: node.id,
+            nodeIds: dragged.map((item) => item.id),
+            startX: event.clientX,
+            startY: event.clientY,
+            origins: new Map(dragged.map((item) => [item.id, item.position])),
+            moved: false,
+            pointerId: touch?.pointerId,
+            captureTarget: touch?.currentTarget,
+        };
+        document.body.style.cursor = "grabbing";
+    };
 
     useEffect(() => {
         const onKeyDown = (event: KeyboardEvent) => {
@@ -362,15 +413,7 @@ export function ReadOnlyCanvasStage({
                             isSelected={selectedNodeId === node.id}
                             isDropTarget={false}
                             readOnly
-                            onMouseDown={(event, nodeId) => {
-                                event.stopPropagation();
-                                if (event.button !== 0) return;
-                                setSelectedNodeId(nodeId);
-                                setContextMenu(null);
-                                const dragged = [node, ...(frameChildrenById.get(nodeId) || [])];
-                                dragRef.current = { primaryId: nodeId, nodeIds: dragged.map((item) => item.id), startX: event.clientX, startY: event.clientY, origins: new Map(dragged.map((item) => [item.id, item.position])), moved: false };
-                                document.body.style.cursor = "grabbing";
-                            }}
+                            onMouseDown={(event, nodeId) => startNodeDrag(event, node, [node, ...(frameChildrenById.get(nodeId) || [])])}
                             onResize={() => undefined}
                             onToggleCollapsed={toggleFrame}
                             onFolderStyleChange={() => undefined}
@@ -392,16 +435,7 @@ export function ReadOnlyCanvasStage({
                             showImageInfo={false}
                             readOnly
                             renderNodeContent={renderSharedNode}
-                            onMouseDown={(event, nodeId) => {
-                                event.stopPropagation();
-                                if (event.button !== 0) return;
-                                const target = nodes.find((item) => item.id === nodeId);
-                                if (!target) return;
-                                setSelectedNodeId(nodeId);
-                                setContextMenu(null);
-                                dragRef.current = { primaryId: nodeId, nodeIds: [nodeId], startX: event.clientX, startY: event.clientY, origins: new Map([[nodeId, target.position]]), moved: false };
-                                document.body.style.cursor = "grabbing";
-                            }}
+                            onMouseDown={(event) => startNodeDrag(event, node)}
                             onHoverStart={keepToolbar}
                             onHoverEnd={hideToolbar}
                             onConnectStart={unauthorized}

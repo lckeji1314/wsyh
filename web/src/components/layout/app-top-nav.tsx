@@ -14,6 +14,7 @@ import { WorkspaceStorageLimitNotice } from "@/components/layout/workspace-stora
 import { GenerationSuccessNotifier } from "@/components/layout/generation-success-notifier";
 import { useWorkspaceDocumentTitle } from "@/hooks/use-workspace-document-title";
 import { preloadableLazy } from "@/lib/preloadable-lazy";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { cn } from "@/lib/utils";
 import { openWorkspaceWallet, WORKSPACE_WALLET_OPEN_EVENT, type WorkspaceWalletOpenDetail } from "@/lib/workspace-wallet";
 import { isSpatialWorkbenchPath, workspacePagePath } from "@/lib/workspace-routes";
@@ -88,6 +89,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     const userId = useUserStore((state) => state.user?.id);
     const sessionHydrated = useUserStore((state) => state.hydrated);
     const deleteDialogOpen = useCanvasUiStore((state) => state.deleteProjectIds.length > 0);
+    const mobileViewport = useMediaQuery("(max-width: 1023px)");
     useWorkspaceDocumentTitle();
 
     useEffect(() => {
@@ -110,15 +112,25 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     const spatialWorkbench = isSpatialWorkbenchPath(pathname);
     const creationWorkspace = pagePath === "/" || pagePath === "/create";
     const studioAurora = !hideChrome && !creationWorkspace && !/^\/(?:assets|skills|inspirations|settings|login|register)(?:\/|$)/.test(pagePath);
+    const effectiveSidebarCollapsed = !mobileViewport && desktopSidebarCollapsed;
 
     useEffect(() => {
-        if (dramaStudio) setMobileSidebarExpanded(false);
-    }, [dramaStudio]);
+        setMobileSidebarExpanded(false);
+    }, [pathname, search, mobileViewport]);
 
-    const isMobileViewport = () => window.innerWidth < 1024;
+    useEffect(() => {
+        if (!mobileViewport || !mobileSidebarExpanded) return;
+        const closeOnEscape = (event: KeyboardEvent) => {
+            if (event.key !== "Escape" || event.defaultPrevented) return;
+            setMobileSidebarExpanded(false);
+            document.querySelector<HTMLButtonElement>(".app-workspace-mobile-menu")?.focus();
+        };
+        window.addEventListener("keydown", closeOnEscape);
+        return () => window.removeEventListener("keydown", closeOnEscape);
+    }, [mobileViewport, mobileSidebarExpanded]);
 
     const toggleSidebar = () => {
-        if (isMobileViewport()) {
+        if (mobileViewport) {
             setMobileSidebarExpanded((current) => !current);
             return;
         }
@@ -135,7 +147,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     };
 
     const collapseSidebar = () => {
-        if (isMobileViewport()) {
+        if (mobileViewport) {
             setMobileSidebarExpanded(false);
             return;
         }
@@ -144,7 +156,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     };
 
     const handleNavClick = () => {
-        if (isMobileViewport()) setMobileSidebarExpanded(false);
+        if (mobileViewport) setMobileSidebarExpanded(false);
     };
 
     useEffect(() => {
@@ -161,7 +173,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     return (
         <>
             <WorkspaceTopBarExtensionProvider>
-                <WorkspaceSidebarExtensionProvider collapsed={desktopSidebarCollapsed && !mobileSidebarExpanded} onExpand={expandDesktopSidebar} onNavigate={handleNavClick}>
+                <WorkspaceSidebarExtensionProvider collapsed={effectiveSidebarCollapsed} onExpand={expandDesktopSidebar} onNavigate={handleNavClick}>
                     <div className={cn("app-workspace-shell flex h-dvh min-h-0 w-full flex-col overflow-hidden", spatialWorkbench && "is-spatial", creationWorkspace && "is-creation-workspace", studioAurora && "is-studio-aurora")}>
                         {!hideChrome && mobileSidebarExpanded ? <button type="button" className="app-workspace-sidebar-scrim lg:hidden" aria-label={t("shell.collapseSidebar")} onClick={() => setMobileSidebarExpanded(false)} /> : null}
 
@@ -169,8 +181,8 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
 
                         <div className="app-workspace-main-row flex min-h-0 min-w-0 flex-1 overflow-hidden">
                             {!hideChrome ? (
-                                <aside className={cn("app-workspace-sidebar flex h-full shrink-0 flex-col overflow-hidden", mobileSidebarExpanded && "is-mobile-expanded", desktopSidebarCollapsed && !mobileSidebarExpanded && "is-collapsed")}>
-                                    <WorkspaceSidebarNav collapsed={desktopSidebarCollapsed && !mobileSidebarExpanded} onNavigate={handleNavClick} onExpand={expandDesktopSidebar} onCollapse={collapseSidebar} />
+                                <aside className={cn("app-workspace-sidebar flex h-full shrink-0 flex-col overflow-hidden", mobileSidebarExpanded && "is-mobile-expanded", effectiveSidebarCollapsed && "is-collapsed")}>
+                                    <WorkspaceSidebarNav collapsed={effectiveSidebarCollapsed} onNavigate={handleNavClick} onExpand={expandDesktopSidebar} onCollapse={collapseSidebar} />
                                 </aside>
                             ) : null}
 
@@ -184,7 +196,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
                                         <span className="creation-aurora-frost" />
                                     </div>
                                 ) : null}
-                                {showGlobalTopBar ? <WorkspaceTopBar sidebarOpen={isMobileViewport() ? mobileSidebarExpanded : !desktopSidebarCollapsed} onToggleSidebar={toggleSidebar} /> : null}
+                                {showGlobalTopBar ? <WorkspaceTopBar sidebarOpen={mobileViewport ? mobileSidebarExpanded : !effectiveSidebarCollapsed} onToggleSidebar={toggleSidebar} /> : null}
                                 <div className={cn("relative min-h-0 min-w-0 flex-1 overflow-hidden", studioAurora && "z-10", showGlobalTopBar && "workspace-route-content")}>{children}</div>
                             </div>
                         </div>

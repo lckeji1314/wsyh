@@ -1,6 +1,6 @@
 import { Button, Popover, Spin } from "antd";
 import { Switch } from "@/components/ui/base/switch";
-import { ArrowUpRight, LogOut, Moon, Sun } from "lucide-react";
+import { ArrowUpRight, Coins, LogOut, Moon, Sun, Users } from "lucide-react";
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -14,11 +14,13 @@ import { UserAvatar } from "./user-avatar";
 import { UserGroupAvatarRing } from "./user-group-badge";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
+import { openSpaceDirectory } from "./team-space-directory";
+import { openWorkspaceWallet } from "@/lib/workspace-wallet";
 
 const FeedbackModal = lazy(() => import("@/components/feedback/feedback-modal").then((module) => ({ default: module.FeedbackModal })));
 
 /** 顶部账户菜单包含账户卡片、版本和主题偏好。 */
-export function WorkspaceAccountMenu() {
+export function WorkspaceAccountMenu({ showSpaceCredits = false, showWallet = false }: { showSpaceCredits?: boolean; showWallet?: boolean }) {
     const theme = useThemeStore((state) => state.theme);
     const setTheme = useThemeStore((state) => state.setTheme);
     const user = useUserStore((state) => state.user);
@@ -47,6 +49,7 @@ export function WorkspaceAccountMenu() {
             <Popover
                 trigger="click"
                 placement="bottomRight"
+                align={{ overflow: { shiftX: true, shiftY: true } }}
                 arrow={false}
                 rootClassName="workspace-account-popover"
                 open={menuOpen}
@@ -86,6 +89,32 @@ export function WorkspaceAccountMenu() {
                         />
 
                         <div className="workspace-topbar-account-section">
+                            {showWallet ? (
+                                <button
+                                    type="button"
+                                    className="workspace-account-menu-row"
+                                    onClick={() => {
+                                        setMenuOpen(false);
+                                        openWorkspaceWallet();
+                                    }}
+                                >
+                                    <Coins aria-hidden />
+                                    <span className="workspace-account-menu-label">{t("nav.tools.wallet")}</span>
+                                </button>
+                            ) : null}
+                            {showSpaceCredits ? (
+                                <button
+                                    type="button"
+                                    className="workspace-account-menu-row"
+                                    onClick={() => {
+                                        setMenuOpen(false);
+                                        openSpaceDirectory();
+                                    }}
+                                >
+                                    <Users aria-hidden />
+                                    <span className="workspace-account-menu-label">查看各空间额度</span>
+                                </button>
+                            ) : null}
                             <AppChangelogButton className="workspace-account-menu-row" showLabel showVersion versionClassName="workspace-account-menu-version" />
                             <label className="workspace-account-menu-row workspace-topbar-account-theme">
                                 {theme === "dark" ? <Moon aria-hidden /> : <Sun aria-hidden />}

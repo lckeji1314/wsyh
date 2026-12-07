@@ -322,6 +322,7 @@ func manifestRequestValues(request GenerationRequest) map[string]any {
 	outputValue, _ := requestAsManifestValue(output)
 	providerOptionsValue, _ := requestAsManifestValue(request.ProviderOptions)
 	promptOptimizationValue, _ := requestAsManifestValue(request.PromptOptimization)
+	draftValue, _ := requestAsManifestValue(request.VideoDraft)
 	if providerOptionsValue == nil {
 		providerOptionsValue = map[string]any{}
 	}
@@ -355,6 +356,7 @@ func manifestRequestValues(request GenerationRequest) map[string]any {
 		"output":             outputValue,
 		"providerOptions":    providerOptionsValue,
 		"extra":              request.Extra,
+		"videoDraft":         draftValue,
 	}
 }
 

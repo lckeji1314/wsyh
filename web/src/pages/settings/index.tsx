@@ -1,7 +1,7 @@
 import { App, Button } from "antd";
 import { ArrowLeft, Boxes, Bug, Cloud, Inbox, MessageSquareText, RadioTower, ShieldCheck, SlidersHorizontal, UserRound, Workflow, BookMarked } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 
@@ -64,6 +64,7 @@ export default function SettingsPage() {
     const requestedSectionEnabled = requestedSection !== "runninghub" || runningHubPluginEnabled;
     const initialSection = isConfigSection(requestedSection) && requestedSectionEnabled ? requestedSection : "profile";
     const [activeTab, setActiveTab] = useState<ConfigSectionKey>(initialSection === "channels" && !customChannelsEnabled ? "models" : initialSection);
+    const navigationRef = useRef<HTMLElement>(null);
     const config = useConfigStore((state) => state.config);
     const effectiveConfig = useEffectiveConfig();
     const updateConfig = useConfigStore((state) => state.updateConfig);
@@ -84,6 +85,24 @@ export default function SettingsPage() {
     );
 
     const isVisibleConfigSection = (value: string | null): value is ConfigSectionKey => isConfigSection(value) && visibleConfigSections.some((section) => section.key === value);
+
+    useEffect(() => {
+        const navigation = navigationRef.current;
+        if (!navigation) return;
+        const revealCurrent = () => {
+            if (!window.matchMedia("(max-width: 767px)").matches) return;
+            const current = navigation.querySelector<HTMLElement>("[aria-current=page]");
+            if (!current) return;
+            const bounds = navigation.getBoundingClientRect();
+            const item = current.getBoundingClientRect();
+            if (item.left < bounds.left) navigation.scrollLeft += item.left - bounds.left;
+            else if (item.right > bounds.right) navigation.scrollLeft += item.right - bounds.right;
+        };
+        revealCurrent();
+        const observer = new ResizeObserver(revealCurrent);
+        observer.observe(navigation);
+        return () => observer.disconnect();
+    }, [activeTab, visibleConfigSections]);
 
     useEffect(() => {
         if (isVisibleConfigSection(requestedSection)) {
@@ -225,7 +244,7 @@ export default function SettingsPage() {
                     <div className="settings-nav-header hidden md:block">
                         <h1>{t("settings.nav")}</h1>
                     </div>
-                    <nav className="settings-nav-list thin-scrollbar flex gap-1 overflow-x-auto px-3 py-2 md:block md:px-3 md:py-2" aria-label={t("settings.nav")}>
+                    <nav ref={navigationRef} className="settings-nav-list thin-scrollbar flex gap-1 overflow-x-auto px-3 py-2 md:block md:px-3 md:py-2" aria-label={t("settings.nav")}>
                         {configSectionGroups.map((group) => {
                             const items = visibleConfigSections.filter((section) => section.group === group);
                             if (!items.length) return null;

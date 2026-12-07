@@ -2327,6 +2327,18 @@
         .canvas-topbar-project-context {
             display: none;
         }
+
+        .canvas-topbar .canvas-mobile-actions-trigger,
+        .canvas-topbar .app-workspace-account-trigger,
+        .canvas-topbar-project-cluster .canvas-topbar-action {
+            min-width: 44px;
+            min-height: 44px;
+        }
+
+        .canvas-mobile-actions-menu .ant-dropdown-menu-item,
+        .canvas-project-menu .ant-dropdown-menu-item {
+            min-height: 44px;
+        }
     }
 
     /* 画布短剧侧栏：把设定、分集和制作台入口收敛成低干扰的精修导航。 */
@@ -23295,7 +23307,7 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
         gap: var(--space-half);
     }
     .app-user-workspace .app-workspace-topbar .app-workspace-topbar-icon-button {
-        width: 32px;
+        width: 44px;
         height: 44px;
     }
     .app-user-workspace .app-workspace-topbar-credit-pill {
@@ -23305,7 +23317,7 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 }
 @media (max-width: 359px) {
     .app-user-workspace .app-workspace-topbar .app-workspace-topbar-icon-button {
-        width: 28px;
+        width: 44px;
     }
     .app-user-workspace .app-workspace-topbar-credit-pill {
         padding-inline: var(--space-1);

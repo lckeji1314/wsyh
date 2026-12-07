@@ -30,7 +30,7 @@ for (const [key, value] of Object.entries({
 }))
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
 
-const { act, createRef } = await import("react");
+const { act, createRef, useState } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router");
 const { App, ConfigProvider } = await import("antd");
@@ -167,6 +167,66 @@ const secondChannel = createModelChannel({
     modelCosts: channel.modelCosts!.map((cost) => ({ ...cost, channelId: "guest-catalog-second", displayName: "另一个视频分类", channelLabel: "第二视频线路" })),
 });
 const secondModel = "guest-catalog-second::sora-2";
+
+test("视频模型普通与样片选项独立切换，并保留本地真实模型名", async () => {
+    const draftProfile = structuredClone(profile);
+    draftProfile.video!.draft = { resolution: "300p", finalResolutions: ["720p", "1080p"] };
+    const draftChannel = createModelChannel({ ...channel, modelCosts: channel.modelCosts!.map((cost) => ({ ...cost, capabilityConfig: draftProfile })) });
+    const draftConfig = normalizeConfigSnapshot({ config: { ...defaultConfig, channels: [draftChannel], model, videoModel: model } }).config;
+    useUserStore.setState({ user: null, hydrated: true });
+    const selections: boolean[] = [];
+    const models: string[] = [];
+    function Picker() {
+        const [draft, setDraft] = useState(false);
+        return (
+            <ModelPicker
+                config={draftConfig}
+                value={model}
+                capability="video"
+                showSelectedPrice={false}
+                videoDraftMode={draft}
+                onChange={(value) => models.push(value)}
+                onVideoDraftModeChange={(enabled) => {
+                    selections.push(enabled);
+                    setDraft(enabled);
+                }}
+            />
+        );
+    }
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+        await act(async () =>
+            root.render(
+                <ConfigProvider theme={{ token: { motion: false } }}>
+                    <Picker />
+                </ConfigProvider>,
+            ),
+        );
+        const trigger = host.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!;
+        await act(async () => trigger.click());
+        let options = [...document.querySelectorAll<HTMLButtonElement>('[role="listbox"][aria-label="选择模型"] [role="option"]')];
+        expect(options).toHaveLength(2);
+        expect(options[0].getAttribute("aria-selected")).toBe("true");
+        expect(options[1].textContent).toContain("样片模式");
+        await act(async () => options[1].click());
+        expect(selections).toEqual([true]);
+        expect(models).toEqual([model]);
+        expect(trigger.textContent).toContain("sora-2（样片模式）");
+        await act(async () => trigger.click());
+        options = [...document.querySelectorAll<HTMLButtonElement>('[role="listbox"][aria-label="选择模型"] [role="option"]')];
+        expect(options[0].getAttribute("aria-selected")).toBe("false");
+        expect(options[1].getAttribute("aria-selected")).toBe("true");
+        await act(async () => options[0].click());
+        expect(selections).toEqual([true, false]);
+        expect(trigger.textContent).toContain("sora-2");
+        expect(trigger.textContent).not.toContain("样片模式");
+    } finally {
+        await act(async () => root.unmount());
+        host.remove();
+    }
+});
 
 for (const scenario of [
     { name: "桌面每次打开都定位当前选中分类", width: 1280, multiple: true, value: secondModel, group: "另一个视频分类", option: "第二视频线路" },
