@@ -720,7 +720,8 @@ async function renderBalance({ teamsEnabled = true, team = false, creditsEnabled
         reply: async (account: Partial<WalletSummary["account"]>) => {
             expect(replyWallet).toBeDefined();
             await act(async () => {
-                const pending = queryClient.getQueryCache().find({ queryKey: ["wallet-balance"] })?.promise;
+                const pending = queryClient.getQueryCache().find({ queryKey: ["wallet-balance", "member"] })?.promise;
+                expect(pending).toBeDefined();
                 replyWallet!(account);
                 await pending;
                 await new Promise((resolve) => setTimeout(resolve, 0));
