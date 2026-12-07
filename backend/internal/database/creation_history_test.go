@@ -356,15 +356,21 @@ func TestSplitMigrationLedgerRecognizesCanonicalFutureIdentity(t *testing.T) {
 	for _, withCustomHistory := range []bool{false, true} {
 		t.Run(fmt.Sprintf("custom_history_%v", withCustomHistory), func(t *testing.T) {
 			db := splitLedgerDatabase(t)
+			// Freeze the collision at the historical 108 -> 109 boundary so newer
+			// official releases cannot remove the retired identity under test.
+			const collisionVersion int64 = 109
 			var sameIdentity migration
 			for _, item := range retiredCustomSchemaMigrations {
-				if item.version == CurrentSchemaVersion+1 {
+				if item.version == collisionVersion {
 					sameIdentity = item
 					break
 				}
 			}
 			if sameIdentity.name == "" {
 				t.Fatal("matching retired custom migration missing")
+			}
+			if err := db.Where("version >= ?", collisionVersion).Delete(&schemaMigration{}).Error; err != nil {
+				t.Fatal(err)
 			}
 			row := schemaMigration{Version: sameIdentity.version, Name: sameIdentity.name, Checksum: sameIdentity.checksum, AppliedAt: time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC)}
 			if withCustomHistory {
@@ -380,7 +386,13 @@ func TestSplitMigrationLedgerRecognizesCanonicalFutureIdentity(t *testing.T) {
 			}
 			original := schemaMigrations
 			t.Cleanup(func() { schemaMigrations = original })
-			schemaMigrations = append(append([]migration(nil), original...), sameIdentity)
+			schemaMigrations = nil
+			for _, item := range original {
+				if item.version < collisionVersion {
+					schemaMigrations = append(schemaMigrations, item)
+				}
+			}
+			schemaMigrations = append(schemaMigrations, sameIdentity)
 			officialBefore := ledgerRows(t, db, "schema_migrations")
 			customBefore := ledgerRows(t, db, "custom_schema_migrations")
 			for attempt := 0; attempt < 2; attempt++ {
