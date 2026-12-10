@@ -2,7 +2,17 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { catalogIdOf, type CreationInspiration } from "@/lib/inspirations/catalog";
-import { createUserInspiration, deleteUserInspiration, getUserInspiration, listUserInspirations, updateUserInspiration, type InspirationReference, type UserInspiration, type UserInspirationInput } from "@/services/api/inspirations";
+import {
+    createUserInspiration,
+    deleteUserInspiration,
+    getUserInspiration,
+    listUserInspirations,
+    updateUserInspiration,
+    type InspirationReference,
+    type UserInspiration,
+    type UserInspirationInput,
+    type UserInspirationSummary,
+} from "@/services/api/inspirations";
 import { useUserStore } from "@/stores/use-user-store";
 
 function sameReferences(left: InspirationReference[] | undefined, right: InspirationReference[] | undefined) {
@@ -70,11 +80,26 @@ export function useUserInspirations(userId: string | undefined, enabled: boolean
 
     function remember(entry: UserInspiration, allowInsert = false) {
         if (!isCurrent()) return;
-        queryClient.setQueryData<UserInspiration[]>(queryKey, (current = []) => {
+        const summary: UserInspirationSummary = {
+            id: entry.id,
+            ownerId: entry.ownerId,
+            author: entry.author,
+            title: entry.title,
+            category: entry.category,
+            mode: entry.mode,
+            image: entry.image,
+            workUrl: entry.workUrl,
+            workKind: entry.workKind,
+            hasCanvas: Boolean(entry.canvasId),
+            hasReferences: Boolean(entry.references?.length),
+            status: entry.status,
+            revision: entry.revision,
+        };
+        queryClient.setQueryData<UserInspirationSummary[]>(queryKey, (current = []) => {
             const index = current.findIndex((item) => item.id === entry.id);
-            if (index < 0) return allowInsert ? [entry, ...current] : current;
+            if (index < 0) return allowInsert ? [summary, ...current] : current;
             if (current[index].revision > entry.revision) return current;
-            return current.map((item, position) => (position === index ? entry : item));
+            return current.map((item, position) => (position === index ? summary : item));
         });
     }
 
@@ -114,17 +139,17 @@ export function useUserInspirations(userId: string | undefined, enabled: boolean
         return mutate(async () => {
             await deleteUserInspiration(id);
             assertCurrent();
-            queryClient.setQueryData<UserInspiration[]>(queryKey, (current = []) => current.filter((item) => item.id !== id));
+            queryClient.setQueryData<UserInspirationSummary[]>(queryKey, (current = []) => current.filter((item) => item.id !== id));
         });
     }
 
-    async function detail(item: CreationInspiration) {
+    async function detail(item: CreationInspiration, signal?: AbortSignal) {
         if (!item.ownerId) return item;
         assertCurrentReader();
-        const entry = await getUserInspiration(catalogIdOf(item));
+        const entry = await getUserInspiration(catalogIdOf(item), signal);
         assertCurrentReader();
-        remember(entry);
-        return entry;
+        if (entry.revision !== item.revision || entry.status !== item.status) throw new Error("灵感已更新，请重新打开");
+        return { ...item, ...entry };
     }
 
     return { query, busy, isCurrent, save, remove, detail };

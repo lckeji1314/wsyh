@@ -14,6 +14,7 @@ import { isFreshInspiration, localDayKey, orderInspirationsByLatest, orderInspir
 import { resolveInspirations } from "@/lib/inspirations/resolve";
 import { loadInspirationCatalog, type InspirationCatalog } from "@/services/inspiration-catalog";
 import type { UserInspirationInput } from "@/services/api/inspirations";
+import { ApiError } from "@/services/api/request";
 import { useInspirationStore } from "@/stores/use-inspiration-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { InspirationCover, InspirationDetailModal, isInspirationVideoWork } from "./inspiration-detail-modal";
@@ -37,13 +38,13 @@ function collectCategoryChoices(items: CreationInspiration[], labelOf: (item: Cr
 
 function isFeaturedInspiration(item: CreationInspiration): boolean {
     if (item.featured) return true;
-    if (item.ownerId && item.status === "approved" && (item.mode === "canvas" || item.canvasId || Boolean(item.references?.length))) return true;
+    if (item.ownerId && item.status === "approved" && (item.mode === "canvas" || item.hasCanvas || Boolean(item.references?.length) || item.hasReferences)) return true;
     return !item.ownerId && Boolean(item.references?.length);
 }
 
 function matchesMediaFilter(item: CreationInspiration, filter: InspirationMediaFilter): boolean {
     if (filter === "all") return true;
-    if (filter === "canvas") return item.mode === "canvas" || Boolean(item.canvasId);
+    if (filter === "canvas") return item.mode === "canvas" || Boolean(item.canvasId || item.hasCanvas);
     if (filter === "video") return isInspirationVideoWork(item) || item.mode === "video";
     return item.mode === "image" || ((item.mode === "canvas" || Boolean(item.canvasId)) && item.workKind === "image");
 }
@@ -99,14 +100,17 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
     const [pageSize, setPageSize] = useState(30);
 
     const [detail, setDetail] = useState<CreationInspiration | null>(null);
+    const [detailLoading, setDetailLoading] = useState(false);
+    const [detailError, setDetailError] = useState("");
     const [editorOpen, setEditorOpen] = useState(false);
     const [editing, setEditing] = useState<CreationInspiration | null>(null);
     const createKey = useRef("");
-    const openRequest = useRef(0);
+    const detailController = useRef<AbortController | null>(null);
     const confirmation = useRef<ReturnType<typeof modal.confirm> | null>(null);
     useEffect(
         () => () => {
             confirmation.current?.destroy();
+            detailController.current?.abort();
         },
         [],
     );
@@ -152,16 +156,19 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
     }, [feedTab, mediaFilter, category, debouncedSearch, pageSize, dayKey]);
 
     const overlay = useMemo(() => ({ overrides }), [overrides]);
-    const serverEntries = remote.query.data ?? [];
+    const serverEntries = useMemo<CreationInspiration[]>(() => (remote.query.data ?? []).map((item) => ({ ...item, prompt: "" })), [remote.query.data]);
     const resolved = useMemo<CreationInspiration[]>(() => [...serverEntries, ...resolveInspirations(catalog?.entries ?? [], overlay)], [catalog, overlay, serverEntries]);
     const favoriteSet = useMemo(() => new Set(favorites), [favorites]);
 
     useEffect(() => {
         if (!detail?.ownerId || !remote.query.data) return;
         const current = remote.query.data.find((item) => item.id === detail.id);
-        if (!current) setDetail(null);
-        else if (current !== detail) setDetail(current);
-    }, [detail, remote.query.data]);
+        if (!current || current.revision !== detail.revision || current.status !== detail.status) {
+            detailController.current?.abort();
+            setDetail(null);
+            message.info(current ? "灵感已更新，请重新打开" : "灵感已不可见");
+        }
+    }, [detail, remote.query.data, message]);
 
     const categoryLabels = useMemo(() => {
         const map = new Map<string, Map<string, string>>();
@@ -182,7 +189,7 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
 
     // 编辑器使用全部已有分类，浏览筛选只约束大厅中的内容。
     const categoryChoices = useMemo(() => collectCategoryChoices(resolved, categoryLabel), [categoryLabel, resolved]);
-    const hasCanvasEntries = useMemo(() => resolved.some((item) => item.mode === "canvas" || Boolean(item.canvasId)), [resolved]);
+    const hasCanvasEntries = useMemo(() => resolved.some((item) => item.mode === "canvas" || Boolean(item.canvasId || item.hasCanvas)), [resolved]);
 
     const nowMs = Date.now();
     const visible = useMemo(() => {
@@ -252,13 +259,27 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
     );
 
     const handleOpen = async (item: CreationInspiration) => {
-        const request = ++openRequest.current;
+        detailController.current?.abort();
+        const controller = new AbortController();
+        detailController.current = controller;
+        setDetail(item);
+        setDetailError("");
+        setDetailLoading(Boolean(item.ownerId));
         try {
-            const current = await remote.detail(item);
-            if (remote.isCurrent() && request === openRequest.current) setDetail(current);
+            const current = await remote.detail(item, controller.signal);
+            if (remote.isCurrent() && !controller.signal.aborted) {
+                setDetail(current);
+                setDetailLoading(false);
+            }
         } catch (error) {
-            if (!remote.isCurrent()) return;
-            message.error(error instanceof Error ? error.message : "读取灵感失败，请重试");
+            if (!remote.isCurrent() || controller.signal.aborted) return;
+            setDetailLoading(false);
+            if (error instanceof ApiError && (error.status === 404 || error.code === 404)) {
+                setDetail(null);
+                message.error("灵感已不可见");
+            } else {
+                setDetailError(error instanceof Error ? error.message : "读取灵感失败，请重试");
+            }
             void remote.query.refetch();
         }
     };
@@ -459,11 +480,16 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
             </div>
             <InspirationDetailModal
                 item={detail}
+                detailLoading={detailLoading}
+                detailError={detailError}
+                onRetryDetail={() => {
+                    if (detail) void handleOpen(detail);
+                }}
                 canFavorite={localReady}
                 busy={remote.busy}
                 favorite={detail ? favoriteSet.has(catalogIdOf(detail)) : false}
                 onClose={() => {
-                    openRequest.current += 1;
+                    detailController.current?.abort();
                     setDetail(null);
                 }}
                 onUse={handleUse}

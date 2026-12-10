@@ -23,6 +23,9 @@ export function InspirationDetailModal({
     favorite,
     canFavorite,
     busy,
+    detailLoading,
+    detailError,
+    onRetryDetail,
     onClose,
     onUse,
     onEdit,
@@ -34,6 +37,9 @@ export function InspirationDetailModal({
     favorite: boolean;
     canFavorite: boolean;
     busy: boolean;
+    detailLoading: boolean;
+    detailError: string;
+    onRetryDetail: () => void;
     onClose: () => void;
     onUse: (item: CreationInspiration) => void;
     onEdit: (item: CreationInspiration) => void;
@@ -56,11 +62,11 @@ export function InspirationDetailModal({
     const informationCloseRef = useRef<HTMLButtonElement>(null);
     const source = item ? inspirationSourceOf(item) : null;
     const owned = Boolean(item?.ownerId && item.ownerId === userId);
-    const hasCanvas = Boolean(item && (item.mode === "canvas" || item.canvasId));
+    const hasCanvas = Boolean(item && (item.mode === "canvas" || item.canvasId || item.hasCanvas));
     const canUse = hasCanvas ? Boolean(item?.id && item.canvasPrepared && item.canvas && item.revision) : Boolean(item?.prompt.trim());
     const canShare = Boolean(item && (!item.ownerId || item.status === "approved"));
     const authorName = item?.author?.name || item?.credit || source?.name || "未署名作者";
-    const showInformation = Boolean(item?.description || item?.prompt.trim() || item?.references?.length || (showSources && item?.sourceUrl));
+    const showInformation = Boolean(detailLoading || detailError || item?.description || item?.prompt.trim() || item?.references?.length || (showSources && item?.sourceUrl));
 
     useEffect(() => {
         setInformationOpen(false);
@@ -146,19 +152,21 @@ export function InspirationDetailModal({
                             <span>{item.status === "rejected" ? item.reviewNote || "请修改作品后重新提交。" : "审核通过后，其他人就能看到这份作品。"}</span>
                         </div>
                     ) : null}
-                    {hasCanvas && !canUse ? <p className="inspiration-detail-hint">制作过程暂不可用，请等待审核后查看。</p> : !canUse ? <p className="inspiration-detail-hint">作者暂未提供制作过程。</p> : null}
+                    {!detailLoading && !detailError && (hasCanvas && !canUse ? <p className="inspiration-detail-hint">制作过程暂不可用，请等待审核后查看。</p> : !canUse ? <p className="inspiration-detail-hint">作者暂未提供制作过程。</p> : null)}
                 </div>
                 <div className="inspiration-detail-actions">
                     <Button
                         type="primary"
                         icon={<ArrowUpRight className="size-4" />}
-                        disabled={!canUse || busy}
+                        loading={detailLoading}
+                        disabled={(!canUse && !detailError) || busy}
                         onClick={() => {
+                            if (detailError) return onRetryDetail();
                             setUsingPrompt(true);
                             onUse(item);
                         }}
                     >
-                        查看制作过程
+                        {detailError ? "重试加载制作信息" : "查看制作过程"}
                     </Button>
                     <Tooltip title={favorite ? "取消点赞" : "点赞"}>
                         <button type="button" className="inspiration-icon-button" disabled={!canFavorite || busy} aria-label={favorite ? "取消点赞" : "点赞"} aria-pressed={favorite} onClick={() => onToggleFavorite(item)}>
@@ -180,7 +188,7 @@ export function InspirationDetailModal({
                             menu={{
                                 onClick: () => setManagementOpen(false),
                                 items: [
-                                    { key: "edit", label: "编辑作品", icon: <Pencil className="size-4" />, disabled: busy, onClick: () => onEdit(item) },
+                                    { key: "edit", label: "编辑作品", icon: <Pencil className="size-4" />, disabled: busy || detailLoading || Boolean(detailError), onClick: () => onEdit(item) },
                                     { key: "delete", label: "删除作品", icon: <Trash2 className="size-4" />, disabled: busy, danger: true, onClick: () => onDelete(item) },
                                 ],
                             }}
@@ -210,6 +218,15 @@ export function InspirationDetailModal({
                         </button>
                     </div>
                     <div className="inspiration-detail-information-body">
+                        {detailLoading ? <p role="status">正在加载制作信息…</p> : null}
+                        {detailError ? (
+                            <p role="alert">
+                                {detailError}{" "}
+                                <Button size="small" onClick={onRetryDetail}>
+                                    重试
+                                </Button>
+                            </p>
+                        ) : null}
                         {item.description ? <p className="inspiration-detail-description">{item.description}</p> : null}
                         {showSources && item.sourceUrl ? (
                             <a className="inspiration-source-link" href={item.sourceUrl} target="_blank" rel="noreferrer">

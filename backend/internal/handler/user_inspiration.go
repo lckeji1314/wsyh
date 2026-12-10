@@ -30,7 +30,17 @@ func RegisterUserInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		ok(c, gin.H{"entries": entries})
+		summaries := make([]gin.H, 0, len(entries))
+		for _, entry := range entries {
+			summaries = append(summaries, gin.H{
+				"id": entry.ID, "ownerId": entry.OwnerID, "title": entry.Title,
+				"category": entry.Category, "mode": entry.Mode, "image": entry.Image,
+				"workUrl": entry.WorkURL, "workKind": entry.WorkKind,
+				"hasCanvas": entry.CanvasID != "", "hasReferences": len(entry.References) > 0,
+				"status": entry.Status, "revision": entry.Revision, "author": entry.Author,
+			})
+		}
+		ok(c, gin.H{"entries": summaries})
 	})
 	group.GET("/:id", func(c *gin.Context) {
 		userID, err := userInspirationReaderID(c, svc)
@@ -43,7 +53,13 @@ func RegisterUserInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		ok(c, entry)
+		ok(c, gin.H{
+			"revision": entry.Revision, "status": entry.Status, "prompt": entry.Prompt, "references": entry.References,
+			"canvasId": entry.CanvasID, "canvas": entry.Canvas, "canvasPrepared": entry.CanvasPrepared,
+			"reviewNote":      entry.ReviewNote,
+			"coverResourceId": entry.CoverResourceID, "workResourceId": entry.WorkResourceID,
+			"workFromCanvas": entry.WorkFromCanvas, "coverFromCanvas": entry.CoverFromCanvas,
+		})
 	})
 	group.GET("/:id/canvas", func(c *gin.Context) {
 		actor, revision, valid := inspirationReadContext(c, svc, c.Query("revision"))

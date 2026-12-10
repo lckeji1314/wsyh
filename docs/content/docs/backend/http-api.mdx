@@ -271,8 +271,8 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 | 接口 | 入参与结果 |
 | --- | --- |
-| `GET /api/inspirations` | `data={entries}`，按创建时间倒序、ID 升序；详情读取不改变列表位置 |
-| `GET /api/inspirations/:id` | 返回可读条目；他人的未通过投稿返回 404 |
+| `GET /api/inspirations` | `data={entries}`，按创建时间倒序、ID 升序；条目仅含 `id/ownerId/author/title/category/mode/image/workUrl/workKind/hasCanvas/hasReferences/status/revision` |
+| `GET /api/inspirations/:id` | 返回 `revision/status/prompt/references/canvasId/canvas/canvasPrepared/reviewNote/coverResourceId/workResourceId/workFromCanvas/coverFromCanvas`；不重复返回列表展示字段和作者信息，他人的未通过投稿返回 404 |
 | `POST /api/inspirations` | 创建待审灵感，返回完整条目；可带 `clientId`，相同作者重试返回原记录 |
 | `PUT /api/inspirations/:id` | 作者提交当前 `revision` 全量替换可编辑字段，修订号递增并重新待审；旧修订返回 409 |
 | `DELETE /api/inspirations/:id` | 作者删除自己的条目，返回 `{ok:true}`；不删除原媒体或画布 |
@@ -288,7 +288,7 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 新建、编辑、列表、详情和只读画布中的托管媒体均复用通用存储地址解析：OSS/CDN 文件由浏览器直接加载，本地文件沿用通用公开资源地址，不经过灵感专用媒体接口。审核、下架与删除只决定灵感记录是否可见，不撤销已经返回的文件链接。编辑使用资源 ID 更新关联，展示地址不写回数据库；画布自动提取的作品和封面分别带 `workFromCanvas`、`coverFromCanvas`，编辑时继续保持自动提取。
 
-返回条目包含 `ownerId`、安全的 `author={id,name,avatarUrl?}`、`status/revision/reviewNote/reviewedBy/reviewedAt` 和内容字段。画布另带 `canvas={id,title,revision}` 与 `canvasPrepared`。审核状态为 `pending/approved/rejected`；修改已公开条目后立即撤出公共列表，不保留旧版并行展示。审核仅批准管理员实际读取的修订，冲突须刷新后重新检查。
+列表提供预览地址、筛选标记和安全的 `author={id,name,avatarUrl?}`；打开作品立即显示作者昵称并加载头像，制作详情异步读取提示词、参考素材与画布关联信息，详情的 `revision/status` 必须与列表一致。用户投稿按名称和分类搜索；内置目录仍支持提示词正文搜索。创建、更新和管理员审核仍返回完整条目。审核状态为 `pending/approved/rejected`；修改已公开条目后立即撤出公共列表，不保留旧版并行展示。审核仅批准管理员实际读取的修订，冲突须刷新后重新检查。
 
 画布快照在灵感本身持久保存，使用画布公开清洗算法去掉聊天、任务与敏感字段，资源 ID 单独记录白名单；原画布后续编辑不改变已提交内容。展示封面取快照中的首张可展示图片，无图则使用占位。复制会将托管资源保存到使用者自己的存储，原灵感修改或撤下不会影响已经复制的资源。旧关联画布需要管理员先准备快照再批准，GET 不会自动创建公开分享或修改数据。
 

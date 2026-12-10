@@ -309,7 +309,7 @@ paths:
       tags: [inspirations]
       summary: 读取已审核灵感与本人投稿
       security: [{}, { sessionCookie: [] }]
-      description: 游客只读取 approved；登录用户另包含本人 pending/rejected。data={entries}。无效会话不降级游客，返回 no-store。
+      description: 游客只读取 approved；登录用户另包含本人 pending/rejected。data={entries}，每条返回 id、ownerId、author、title、category、mode、image、workUrl、workKind、hasCanvas、hasReferences、status、revision，author 含昵称与头像地址，不含提示词或素材详情。无效会话不降级游客，返回 no-store。
       responses:
         "200": { $ref: "#/components/responses/Envelope" }
         "401": { $ref: "#/components/responses/Error" }
@@ -333,6 +333,7 @@ paths:
       tags: [inspirations]
       summary: 读取已审核或本人灵感
       security: [{}, { sessionCookie: [] }]
+      description: 返回 revision、status、prompt、references、canvasId、canvas、canvasPrepared、reviewNote、coverResourceId、workResourceId、workFromCanvas、coverFromCanvas，不重复返回列表展示字段或作者信息；revision 与 status 供客户端检查是否与列表一致，画布快照需另行读取。
       responses:
         "200": { $ref: "#/components/responses/Envelope" }
         "404": { $ref: "#/components/responses/Error" }

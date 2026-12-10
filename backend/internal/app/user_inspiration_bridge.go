@@ -25,8 +25,22 @@ func (s *Service) UserInspirations(userID string) ([]model.UserInspiration, erro
 	if err != nil {
 		return nil, err
 	}
-	if err := s.decorateUserInspirations(entries); err != nil {
+	if err := s.decorateInspirationAuthors(entries); err != nil {
 		return nil, err
+	}
+	resourceIDs := []string{}
+	for _, entry := range entries {
+		resourceIDs = append(resourceIDs, entry.CoverResourceID, entry.WorkResourceID)
+		if entry.CanvasID != "" {
+			resourceIDs = append(resourceIDs, entry.CanvasResources...)
+		}
+	}
+	resources, err := s.inspirationResources(resourceIDs)
+	if err != nil {
+		return nil, err
+	}
+	for index := range entries {
+		decorateUserInspiration(&entries[index], resources)
 	}
 	return entries, nil
 }
@@ -125,18 +139,7 @@ func (s *Service) decorateSingleUserInspiration(entry *model.UserInspiration) (*
 }
 
 func (s *Service) decorateUserInspirations(entries []model.UserInspiration) error {
-	if len(entries) == 0 {
-		return nil
-	}
-	ids, seen := []string{}, map[string]bool{}
-	for _, entry := range entries {
-		if !seen[entry.OwnerID] {
-			ids = append(ids, entry.OwnerID)
-			seen[entry.OwnerID] = true
-		}
-	}
-	users, avatars, err := s.repo.InspirationAuthors(ids)
-	if err != nil {
+	if err := s.decorateInspirationAuthors(entries); err != nil {
 		return err
 	}
 	resourceIDs := []string{}
@@ -152,6 +155,27 @@ func (s *Service) decorateUserInspirations(entries []model.UserInspiration) erro
 		return err
 	}
 	for index := range entries {
+		decorateUserInspiration(&entries[index], resources)
+	}
+	return nil
+}
+
+func (s *Service) decorateInspirationAuthors(entries []model.UserInspiration) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	ids, seen := []string{}, map[string]bool{}
+	for _, entry := range entries {
+		if !seen[entry.OwnerID] {
+			ids = append(ids, entry.OwnerID)
+			seen[entry.OwnerID] = true
+		}
+	}
+	users, avatars, err := s.repo.InspirationAuthors(ids)
+	if err != nil {
+		return err
+	}
+	for index := range entries {
 		entry := &entries[index]
 		user := users[entry.OwnerID]
 		entry.Author = &model.InspirationAuthor{ID: entry.OwnerID, Name: kernel.DefaultString(user.DisplayName, kernel.DefaultString(user.Username, "已注销用户"))}
@@ -160,7 +184,6 @@ func (s *Service) decorateUserInspirations(entries []model.UserInspiration) erro
 		} else if user.AvatarMode != "default" && inspirations.ValidUserEntryMediaURL(avatars[entry.OwnerID]) {
 			entry.Author.AvatarURL = avatars[entry.OwnerID]
 		}
-		decorateUserInspiration(entry, resources)
 	}
 	return nil
 }

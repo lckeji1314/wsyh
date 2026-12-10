@@ -65,6 +65,9 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 	router, db, ownerCookie := profileHandlerFixture(t, "sqlite")
 	RegisterUserInspirationRoutes(router.Group("/api"), runtimeService)
 	RegisterInspirationFeedRoutes(router.Group("/api"), runtimeService)
+	if err := db.Model(&model.User{}).Where("id = ?", "profile-user").Updates(map[string]any{"display_name": "灵感作者", "avatar_mode": "custom", "avatar_version": "preview-avatar"}).Error; err != nil {
+		t.Fatal(err)
+	}
 	for _, role := range []model.UserRole{model.UserRoleUser, model.UserRoleAdmin} {
 		id := "inspiration-" + string(role)
 		if err := db.Create(&model.User{ID: id, Username: id, Role: role, Status: model.UserStatusActive}).Error; err != nil {
@@ -125,7 +128,33 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 	list(readerCookie, entry.ID)
 	list(adminCookie, entry.ID)
 	list("", entry.ID)
-	request("GET", route, "", "", 200)
+	var listed struct {
+		Entries []map[string]any `json:"entries"`
+	}
+	if err := json.Unmarshal(request("GET", "/api/inspirations", "", "", 200), &listed); err != nil || len(listed.Entries) != 1 {
+		t.Fatalf("read list: %#v, %v", listed, err)
+	}
+	for _, key := range []string{"prompt", "references", "canvas", "canvasId", "coverResourceId", "workResourceId"} {
+		if _, present := listed.Entries[0][key]; present {
+			t.Fatalf("list unexpectedly contains %s: %#v", key, listed.Entries[0])
+		}
+	}
+	if listed.Entries[0]["image"] != "https://example.com/work.png" || listed.Entries[0]["workUrl"] != "https://example.com/work.png" {
+		t.Fatalf("list lost preview URLs: %#v", listed.Entries[0])
+	}
+	listedAuthor, valid := listed.Entries[0]["author"].(map[string]any)
+	if !valid || listedAuthor["id"] != entry.OwnerID || listedAuthor["name"] != "灵感作者" || listedAuthor["avatarUrl"] != entry.Author.AvatarURL || entry.Author.AvatarURL == "" {
+		t.Fatalf("list lost preview author: %#v", listed.Entries[0])
+	}
+	var detail map[string]any
+	if err := json.Unmarshal(request("GET", route, "", "", 200), &detail); err != nil || detail["prompt"] != "所有人可见" || detail["revision"] != float64(1) || detail["status"] != model.InspirationApproved {
+		t.Fatalf("detail contract=%#v, error=%v", detail, err)
+	}
+	for _, key := range []string{"id", "title", "category", "image", "workUrl", "mode", "ownerId", "author"} {
+		if _, present := detail[key]; present {
+			t.Fatalf("detail unexpectedly repeats %s: %#v", key, detail)
+		}
+	}
 	request("POST", "/api/inspirations", draft, "", 401)
 	request("PUT", route, draft, "", 401)
 	request("DELETE", route, "", "", 401)
@@ -154,7 +183,7 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 	request("POST", "/api/admin/inspirations/"+entry.ID+"/review", `{"revision":2,"approved":true}`, adminCookie, 200)
 	list("", entry.ID)
 	var readerEntry model.UserInspiration
-	if err := json.Unmarshal(request("GET", route, "", readerCookie, 200), &readerEntry); err != nil || readerEntry.Title != "HTTP 公开灵感 2" || readerEntry.Prompt != "所有人可见" {
+	if err := json.Unmarshal(request("GET", route, "", readerCookie, 200), &readerEntry); err != nil || readerEntry.Revision != 2 || readerEntry.Prompt != "所有人可见" {
 		t.Fatalf("public detail after update=%#v, error=%v", readerEntry, err)
 	}
 	request("PATCH", "/api/admin/settings/inspiration-feed", `{"hallEnabled":false,"enabled":false}`, adminCookie, 200)

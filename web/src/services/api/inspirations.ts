@@ -63,6 +63,13 @@ export type UserInspiration = Omit<UserInspirationInput, "clientId" | "mode" | "
     updatedAt: string;
 };
 
+export type UserInspirationSummary = Pick<UserInspiration, "id" | "ownerId" | "title" | "category" | "mode" | "image" | "workUrl" | "workKind" | "status" | "revision" | "author"> & {
+    hasCanvas: boolean;
+    hasReferences: boolean;
+};
+
+export type UserInspirationDetail = Pick<UserInspiration, "revision" | "status" | "prompt" | "references" | "canvasId" | "canvas" | "canvasPrepared" | "reviewNote" | "coverResourceId" | "workResourceId" | "workFromCanvas" | "coverFromCanvas">;
+
 function inspirationMedia(entry: UserInspiration): UserInspiration {
     return {
         ...entry,
@@ -73,12 +80,20 @@ function inspirationMedia(entry: UserInspiration): UserInspiration {
     };
 }
 
-export async function listUserInspirations(signal?: AbortSignal): Promise<UserInspiration[]> {
-    return (await http.get<{ entries: UserInspiration[] }>("/inspirations", { signal })).entries.map(inspirationMedia);
+export async function listUserInspirations(signal?: AbortSignal): Promise<UserInspirationSummary[]> {
+    return (await http.get<{ entries: UserInspirationSummary[] }>("/inspirations", { signal })).entries.map((entry) => ({
+        ...entry,
+        image: resolveResourceAccessURL(entry.image),
+        workUrl: resolveResourceAccessURL(entry.workUrl),
+        author: { ...entry.author, avatarUrl: entry.author.avatarUrl ? resolveResourceAccessURL(entry.author.avatarUrl) : undefined },
+    }));
 }
 
 export function getUserInspiration(id: string, signal?: AbortSignal) {
-    return http.get<UserInspiration>(`/inspirations/${encodeURIComponent(id)}`, { signal }).then(inspirationMedia);
+    return http.get<UserInspirationDetail>(`/inspirations/${encodeURIComponent(id)}`, { signal }).then((entry) => ({
+        ...entry,
+        references: entry.references?.map((reference) => ({ ...reference, url: resolveResourceAccessURL(reference.url) })),
+    }));
 }
 
 export function createUserInspiration(input: UserInspirationInput, signal?: AbortSignal) {

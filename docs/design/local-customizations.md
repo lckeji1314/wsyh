@@ -47,6 +47,7 @@
 | --- | --- | --- |
 | 大厅布局和偏好 | 四列 16:10 封面与封面下标题，左上分类角标，右上按需展示「画布同款 / 精选 / 上新」微章；顶部双层发现工具栏：首层左侧为「每日推荐 / 精选佳作 / 最新上架 / 我的点赞」分段发现页签，右侧为「全部 / 视频 / 图片 / 画布同款」类型轻筛选、搜索框与主强调色「发布灵感」按钮，次层为平铺分类胶囊行；深色分类和作品标题纯白，浅色采用不透明正文色；封面分类始终为纯白13px/500，70%深色底确保明亮封面上清晰；作品区最大 1360px。封面不显示点赞/分享，视频及含视频成片的画布灵感均可悬停预览（无独立图片封面时以视频元数据首帧兜底）；详情为完整视口作品层，视频/图片（含画布灵感的视频或图片成片）按原比例居中完整展示，画布灵感右下「查看制作过程」仍进入对应修订的只读画布快照；播放器保留 Vidstack 引擎并使用灵感专用控件，2px 长进度线、透明播放/音量/清屏/全屏按钮固定底部，左下真实作者头像、昵称和标题，右下制作/点赞/分享浮在画面之上，播放空闲时随控件隐藏；作品信息默认收起到右侧暗色磨砂抽屉浮层（配独立内凹提示词舱、一键复制已复制状态胶囊及圆角内描边参考素材卡片，桌面端展开时保留左下作品署名与操作并自动让出面板宽度，窄屏自动收起），作者编辑/删除收进向上展开的次级菜单，打开时位于播放控件之上；不增加顶部其它作品缩略条或重复类型/分类。点赞仍为账号隔离的本地收藏，不展示累计数；分享只开放审核通过的自建作品。详情读取与编辑按 ID 原位更新，不因点击而置顶；本地外部目录编辑入口移除 | `web/src/pages/inspirations/index.tsx`、`inspiration-detail-modal.tsx`、`inspirations.css`、`use-user-inspirations.ts`、`web/src/stores/use-inspiration-store.ts` |
 | 大厅总开关 | 管理员可停止外部目录加载，自建灵感不因关闭大厅被删除 | `backend/internal/inspirations/feed.go`、`web/src/services/inspiration-catalog.ts`、`web/src/pages/admin/components/inspiration-feed-row.tsx` |
+| 自建灵感轻量预览 | 用户投稿列表只返回预览与筛选信息，含作者昵称和头像地址；点击后立即展示媒体及作者并异步读取不重复展示字段的制作详情，修订变化或下架时关闭过期详情，编辑保留资源标识；用户投稿搜索按名称和分类，静态目录仍可搜索提示词 | `backend/internal/handler/user_inspiration.go`、`web/src/services/api/inspirations.ts`、`web/src/pages/inspirations/` |
 | 服务端自建灵感与审核 | 作者由后端登录身份写入，响应附真实昵称/头像；新建和编辑均待审，公众只读通过版本，作者可读本人待审/拒绝，管理员独立审核作品、素材与画布；编辑、审核按修订号校验；默认普通资源与灵感媒体上传上限放宽至 ≤ 200 MB（分片与直传均含边界）。编辑弹窗采用 `AppModal flush` 产品外壳与「图片作品 / 视频短片 / 画布模板」三向模式卡，分类字段使用高对比度输入配已有分类快捷胶囊点选，媒体采用 16:9 预览上传舱（图片仅作品、视频配双栏成片与截帧封面）；画布模板除冻结清洗快照及资源白名单外，支持可选指定视频/图片展示成片与封面（支持从视频成片截帧），未指定时服务端自动从画布快照提取首个图片封面与视频/图片节点成片并返回 `workKind`，不自动公开实时分享；预览和复制绑定同一修订，复制媒体进入使用者自己的存储。旧自建迁待审、旧文本可读但编辑须转换，旧关联画布由管理员显式准备快照；托管作品/封面/参考与快照资源均受引用保护，外部链接仍可能站外变更 | `backend/internal/inspirations/user_entries.go`、`backend/internal/app/user_inspiration_bridge.go`、`user_inspiration_review.go`、`upload_quota.go`、`backend/internal/platform/runtime_policy.go`、`backend/internal/handler/user_inspiration.go`、`backend/internal/canvas/canvas_share.go`、`backend/internal/repository/user_inspiration.go`、`resource_reference.go`、`backend/internal/model/models_inspiration.go`、`backend/internal/database/migration_custom.go`、`web/src/services/api/inspirations.ts`、`web/src/pages/inspirations/`、`web/src/pages/admin/inspirations/`、`web/src/pages/canvas/shared.tsx` |
 
 游客读取已审核自建灵感与内置目录是两个独立入口，都须回归。写操作继续要求相应身份和归属，管理员只能批准实际检查的修订。
@@ -787,3 +788,9 @@
 ### 2026-12-10：移除公开外观请求的4秒自动取消
 
 - 删除前端外观初始化及刷新专用的超时常量、定时器与取消控制器，较慢的成功响应仍可更新站点名称和Logo；保留原有异步启动、刷新请求合并及失败处理。
+
+### 2026-12-10：灵感作品预览与制作信息分开加载
+
+- 自建灵感列表只返回预览和筛选所需字段，详情不重复返回展示数据；点击后立即展示图片或视频，异步加载提示词、素材及画布信息，编辑继续保留资源标识。
+- 保留公开及作者可见性和修订一致性；用户投稿搜索按名称、分类匹配，静态目录搜索行为保持。
+- 作者昵称和头像地址随轻量列表返回，打开预览不再等待制作信息后替换默认作者；详情移除重复作者字段，新建和编辑后的列表缓存同步保留作者信息。
