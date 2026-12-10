@@ -1,5 +1,6 @@
 import type { PublicCanvasShare } from "./canvas-share";
-import { apiBaseURL, compactApiParams, http } from "./request";
+import { compactApiParams, http } from "./request";
+import { resolveResourceAccessURL } from "./resources";
 
 export type InspirationReferenceKind = "image" | "video" | "audio";
 
@@ -7,7 +8,7 @@ export type InspirationReference = {
     kind: InspirationReferenceKind;
     /** 外链地址；由已上传素材引用时可为空。 */
     url: string;
-    /** 已上传/资产库素材的资源标识；服务端按此重新签名公开地址。 */
+    /** 已上传/资产库素材的资源标识；服务端按此返回存储展示地址。 */
     resourceId?: string;
 };
 
@@ -48,6 +49,8 @@ export type UserInspiration = Omit<UserInspirationInput, "clientId" | "mode" | "
     image: string;
     workUrl: string;
     workKind?: "image" | "video";
+    workFromCanvas?: boolean;
+    coverFromCanvas?: boolean;
     prompt: string;
     canvas?: InspirationCanvas;
     canvasPrepared: boolean;
@@ -60,17 +63,13 @@ export type UserInspiration = Omit<UserInspirationInput, "clientId" | "mode" | "
     updatedAt: string;
 };
 
-function inspirationMediaURL(url: string) {
-    return url.startsWith("/api/inspirations/") ? `${String(apiBaseURL).replace(/\/+$/, "")}${url.slice(4)}` : url;
-}
-
 function inspirationMedia(entry: UserInspiration): UserInspiration {
     return {
         ...entry,
-        image: inspirationMediaURL(entry.image),
-        workUrl: inspirationMediaURL(entry.workUrl),
-        author: { ...entry.author, avatarUrl: entry.author.avatarUrl ? inspirationMediaURL(entry.author.avatarUrl) : undefined },
-        references: entry.references?.map((reference) => ({ ...reference, url: inspirationMediaURL(reference.url) })),
+        image: resolveResourceAccessURL(entry.image),
+        workUrl: resolveResourceAccessURL(entry.workUrl),
+        author: { ...entry.author, avatarUrl: entry.author.avatarUrl ? resolveResourceAccessURL(entry.author.avatarUrl) : undefined },
+        references: entry.references?.map((reference) => ({ ...reference, url: resolveResourceAccessURL(reference.url) })),
     };
 }
 
@@ -115,7 +114,7 @@ export function prepareAdminInspirationCanvas(id: string, revision: number) {
 export function getInspirationCanvas(id: string, revision: number, signal?: AbortSignal) {
     return http.get<PublicCanvasShare>(`/inspirations/${encodeURIComponent(id)}/canvas`, { params: { revision }, signal }).then((result) => ({
         ...result,
-        project: JSON.parse(JSON.stringify(result.project, (_key, value) => (typeof value === "string" ? inspirationMediaURL(value) : value))) as PublicCanvasShare["project"],
+        project: JSON.parse(JSON.stringify(result.project, (_key, value) => (typeof value === "string" && value.startsWith("/api/") ? resolveResourceAccessURL(value) : value))) as PublicCanvasShare["project"],
     }));
 }
 

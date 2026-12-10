@@ -46,7 +46,7 @@ export function useSkillCuration(active = true) {
         setError("");
         getSkillCuration()
             .then((data) => {
-                if (!cancelled) setResult({ scope, data });
+                if (!cancelled) setResult((current) => (current?.scope === scope && JSON.stringify(current.data) === JSON.stringify(data) ? current : { scope, data }));
             })
             .catch(() => {
                 if (!cancelled) {

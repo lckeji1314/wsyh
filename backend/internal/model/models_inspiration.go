@@ -40,6 +40,8 @@ type UserInspiration struct {
 	WorkURL         string                 `json:"workUrl" gorm:"size:2000"`
 	WorkResourceID  string                 `json:"workResourceId,omitempty" gorm:"size:80"`
 	WorkKind        string                 `json:"workKind,omitempty" gorm:"-"`
+	WorkFromCanvas  bool                   `json:"workFromCanvas,omitempty" gorm:"-"`
+	CoverFromCanvas bool                   `json:"coverFromCanvas,omitempty" gorm:"-"`
 	Prompt          string                 `json:"prompt" gorm:"type:text"`
 	Category        string                 `json:"category,omitempty" gorm:"size:80"`
 	References      []InspirationReference `json:"references" gorm:"serializer:json;type:text"`

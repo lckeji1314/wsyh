@@ -86,7 +86,9 @@ export type Skill = {
 export type SkillAgentMode = "auto" | "manual";
 
 /** /skills/added 只返回运行时目录需要的引用字段，不携带编辑器和同步详情。 */
-export type AddedSkillReference = Pick<Skill, "skillId" | "skillName" | "description" | "versionId" | "version" | "tag" | "isLike" | "isAdded" | "isOwner" | "libraryCategoryId" | "agentMode">;
+export type AddedSkillReference = Pick<Skill, "skillId" | "skillName" | "description" | "versionId" | "version" | "tag" | "isLike" | "isAdded" | "isOwner" | "libraryCategoryId" | "agentMode"> & {
+    showcaseMedia: Pick<SkillShowcaseMedia, "type" | "showcaseUrl">[];
+};
 
 /** 按行业推荐的内置技能（GET /skills/recommendations）。 */
 export type SkillRecommendationItem = {
@@ -336,7 +338,7 @@ function normalizeAddedSkillReference(skill: AddedSkillReference): Skill {
         ownerUid: "",
         effectiveUser: { name: "", avatarUrl: "", uid: "" },
         originalSkillId: null,
-        showcaseMedia: [],
+        showcaseMedia: skill.showcaseMedia.map((media) => ({ ...media, showcaseUri: "" })),
         addedCount: 0,
         isTest: false,
         extraInfo: "",

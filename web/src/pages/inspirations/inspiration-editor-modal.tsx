@@ -11,7 +11,7 @@ import { assetCategoryLabel } from "@/lib/asset-category";
 import type { CreationInspiration } from "@/lib/inspirations/catalog";
 import { MAX_INSPIRATION_REFERENCES, inspirationReferenceLabels, normalizeInspirationReferences, normalizeInspirationReferenceUrl } from "@/lib/inspirations/references";
 import type { UserInspirationInput } from "@/services/api/inspirations";
-import { resolveResourceAccessURL, resourceFileUrl, resourceIdFromStorageKey, uploadResourceFile } from "@/services/api/resources";
+import { getResourceAccess, resolveResourceAccessURL, resourceIdFromStorageKey, resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
 import { listRemoteCanvasProjectsPage } from "@/services/api/user-data";
 import { loadAssetsForUse } from "@/services/user-data-sync";
 import { useAssetStore, type Asset } from "@/stores/use-asset-store";
@@ -39,7 +39,7 @@ const ENTRY_MODES: { value: EntryMode; label: string; summary: string; icon: typ
 ];
 
 function mediaPreview(value: MediaValue) {
-    const source = value.previewUrl?.trim() || (value.resourceId ? resourceFileUrl(value.resourceId) : value.url.trim());
+    const source = value.previewUrl?.trim() || value.url.trim();
     return source ? resolveResourceAccessURL(source) : "";
 }
 
@@ -52,15 +52,8 @@ function platformResourceId(url?: string) {
     return /\/api\/(?:public\/)?resources\/([A-Za-z0-9_-]{1,80})\/file(?:[?#]|$)/.exec(url ?? "")?.[1] ?? "";
 }
 
-/** 自己刚创建或已审核灵感里的版本代理地址（/api/inspirations/:id/revisions/:rev/resources/:rid）还原回底层资源 ID。 */
-function inspirationRevisionResourceId(url?: string) {
-    return /\/(?:api\/)?inspirations\/[^/]+\/revisions\/\d+\/resources\/([A-Za-z0-9_-]{1,80})(?:[?#]|$)/.exec(url ?? "")?.[1] ?? "";
-}
-
 function mediaInput(value: MediaValue): { resourceId?: string; url: string } {
     if (value.resourceId) return { resourceId: value.resourceId, url: "" };
-    const revisionResource = inspirationRevisionResourceId(value.url);
-    if (revisionResource) return { resourceId: revisionResource, url: "" };
     const url = normalizeInspirationReferenceUrl(value.url);
     const resourceId = platformResourceId(url);
     return resourceId ? { resourceId, url: "" } : { url };
@@ -71,15 +64,9 @@ function assetResourceId(asset: Asset, picked?: AssetLibraryPickerItem) {
     return resourceIdFromStorageKey(storageKey) || resourceIdFromStorageKey(picked?.imageStorageKey) || picked?.officialAsset?.resourceId || "";
 }
 
-function assetPreview(asset: Asset, picked?: AssetLibraryPickerItem) {
-    if (asset.kind === "image") return asset.data.dataUrl || asset.coverUrl || picked?.imageUrl || "";
-    if (asset.kind === "video" || asset.kind === "audio") return asset.data.url || asset.coverUrl || picked?.imageUrl || "";
-    return picked?.imageUrl || "";
-}
-
 function referencedMedia(reference: NonNullable<CreationInspiration["references"]>[number]): MediaValue {
-    const resourceId = reference.resourceId || platformResourceId(reference.url) || inspirationRevisionResourceId(reference.url);
-    return { resourceId, url: resourceId ? "" : reference.url, previewUrl: reference.url || (resourceId ? resourceFileUrl(resourceId) : ""), kind: reference.kind };
+    const resourceId = reference.resourceId || platformResourceId(reference.url);
+    return { resourceId, url: resourceId ? "" : reference.url, previewUrl: reference.url, kind: reference.kind };
 }
 
 function resolveInitialEntryMode(item: CreationInspiration | null): EntryMode | undefined {
@@ -91,11 +78,7 @@ function resolveInitialEntryMode(item: CreationInspiration | null): EntryMode | 
 
 function resolveInitialCanvasWorkKind(item: CreationInspiration | null): "none" | "video" | "image" {
     if (!item || (item.mode !== "canvas" && !item.canvasId)) return "none";
-    if (!item.workResourceId && (!item.workUrl || Boolean(inspirationRevisionResourceId(item.workUrl) && !item.workResourceId))) {
-        if (!item.workUrl) return "none";
-        // 若是服务端从画布节点自动派生的回退地址（没有持久化的 workResourceId 且是修订资源路由），编辑态默认保持“自动从画布提取”。
-        if (inspirationRevisionResourceId(item.workUrl)) return "none";
-    }
+    if (item.workFromCanvas || (!item.workResourceId && !item.workUrl)) return "none";
     if (item.workKind === "video" || item.workKind === "image") return item.workKind;
     return /\.(?:mp4|webm|mov|m4v|ogv)(?:[?#]|$)/i.test(item.workUrl ?? "") ? "video" : "image";
 }
@@ -122,7 +105,7 @@ function toWorkValue(item: CreationInspiration | null): MediaValue {
 function toCoverValue(item: CreationInspiration | null): MediaValue {
     if (!item) return EMPTY_MEDIA;
     if (item.mode === "canvas" || item.canvasId) {
-        if (!item.coverResourceId && (!item.image || Boolean(inspirationRevisionResourceId(item.image)))) return EMPTY_MEDIA;
+        if (item.coverFromCanvas || (!item.coverResourceId && !item.image)) return EMPTY_MEDIA;
         const resourceId = item.coverResourceId || platformResourceId(item.image);
         return { resourceId, url: resourceId ? "" : (item.image ?? ""), previewUrl: item.image, kind: "image" };
     }
@@ -182,7 +165,8 @@ function MediaField({
         onBusyChange(1);
         try {
             const resource = await uploadResourceFile(file, kind, { fileName: file.name });
-            onChange({ resourceId: resource.id, url: "", previewUrl: resourceFileUrl(resource.id), kind, label: file.name });
+            const access = await getResourceAccess(resourceStorageKey(resource.id));
+            onChange({ resourceId: resource.id, url: "", previewUrl: access.url, kind, label: file.name });
             setLinkMode(false);
         } catch (error) {
             message.error(error instanceof Error ? error.message : "素材上传失败，请稍后重试");
@@ -442,7 +426,8 @@ export function InspirationEditorModal({
             if (asset.status === "archived" || asset.kind !== slot.kind) throw new Error("素材已归档或与所选类型不符");
             const resourceId = assetResourceId(asset, picked);
             if (!resourceId) throw new Error("这个素材还没有同步到云端，请重新上传后再选择");
-            const value: MediaValue = { resourceId, url: "", previewUrl: assetPreview(asset, picked) || resourceFileUrl(resourceId), kind: slot.kind, label: asset.title };
+            const access = await getResourceAccess(resourceStorageKey(resourceId));
+            const value: MediaValue = { resourceId, url: "", previewUrl: access.url, kind: slot.kind, label: asset.title };
             if (slot.type === "reference") setReferences((current) => current.map((reference, index) => (index === slot.index ? { ...reference, value } : reference)));
             else if (slot.type === "cover") setCover(value);
             else setWork(value);
@@ -476,7 +461,8 @@ export function InspirationEditorModal({
             context.drawImage(video, 0, 0, canvas.width, canvas.height);
             const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => (value ? resolve(value) : reject(new Error("截取失败，请换一帧"))), "image/jpeg", 0.92));
             const resource = await uploadResourceFile(blob, "image", { fileName: `inspiration-cover-${Date.now()}.jpg` });
-            setCover({ resourceId: resource.id, url: "", previewUrl: resourceFileUrl(resource.id), kind: "image", label: "视频截帧封面" });
+            const access = await getResourceAccess(resourceStorageKey(resource.id));
+            setCover({ resourceId: resource.id, url: "", previewUrl: access.url, kind: "image", label: "视频截帧封面" });
             setFrameOpen(false);
         } catch (captureError) {
             setFrameError(captureError instanceof Error && captureError.name === "SecurityError" ? "该视频不允许跨域读取画面，请上传封面或填写封面链接。" : captureError instanceof Error ? captureError.message : "截取失败，请稍后重试");

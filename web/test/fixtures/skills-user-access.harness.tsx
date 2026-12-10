@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
 import type { DramaAssetSettings, DramaSkillRef } from "@/services/api/drama";
 import type { Skill } from "@/services/api/skills";
+import type { SkillCuration } from "@/services/api/skill-curation";
 
 const dom = new Window({ url: "https://skills.example.com/skills" });
 const globals = new Map<string, PropertyDescriptor | undefined>();
@@ -34,9 +35,10 @@ const { App, ConfigProvider } = await import("antd");
 const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
 const { apiClient } = await import("@/services/api/request");
 const { updateAdminSkillInfo } = await import("@/services/api/admin-skills");
-const { listSkillFiles } = await import("@/services/api/skills");
+const { listAddedSkills, listSkillFiles } = await import("@/services/api/skills");
 const { useUserStore } = await import("@/stores/use-user-store");
 const { default: SkillsPage } = await import("@/pages/skills");
+const { CreationEmptySuggest } = await import("@/pages/create/creation-workspace-empty");
 const { SkillEditorDrawer } = await import("@/pages/skills/skill-editor-drawer");
 const { PromptSkillField } = await import("@/pages/projects/prompt-skill");
 const { DramaTextSteps } = await import("@/pages/projects/step-settings");
@@ -92,9 +94,11 @@ let root: ReturnType<typeof createRoot>;
 let host: HTMLDivElement;
 let request: ReturnType<typeof spyOn<typeof apiClient, "request">>;
 let catalogSkill: Skill;
+let curation: SkillCuration;
 
 beforeEach(() => {
     catalogSkill = skill;
+    curation = { enabled: false, revision: 0, categories: [], assignments: [] };
     useUserStore.setState({ hydrated: true, user: { id: "member", username: "member", displayName: "Member", role: "user", status: "active" } });
     request = spyOn(apiClient, "request").mockImplementation((async (config) => {
         let data: unknown;
@@ -109,8 +113,8 @@ beforeEach(() => {
         } else if (config.url === "/dramas/settings-presets/recommended") data = { id: "dialogue-driven", name: "自然叙事 · 智能分段", settings: Object.fromEntries(Object.entries(presetMethods).map(([step, method]) => [`${step}Skill`, method])) };
         else if (config.url === "/skills/recommendations") data = { industries: [] };
         else if (config.url === "/dramas/models") data = { options: { text: [], image: [], video: [] } };
-        else if (config.url === "/skills/added") data = { skills: [catalogSkill] };
-        else if (config.url === "/skills/curation") data = { enabled: false, revision: 0, categories: [], assignments: [] };
+        else if (config.url === "/skills/added") data = { skills: [{ ...catalogSkill, showcaseMedia: catalogSkill.showcaseMedia.map(({ type, showcaseUrl }) => ({ type, showcaseUrl })) }] };
+        else if (config.url === "/skills/curation") data = structuredClone(curation);
         else if (config.url === "/skills/library-categories") data = { categories: [], totalCount: 1, uncategorizedCount: 1 };
         else if (config.url === "/skills/legacy-owned/files") data = { files: [file, { ...file, path: "references/h3-format.md" }, { ...file, path: "references/long-guide.md", size: 600_000 }, { ...file, path: "scripts/tests/case05_general_bad.md" }] };
         else if (config.url === "/skills/legacy-owned/file") data = { file: { file, content: config.params?.path === "references/h3-format.md" ? "字".repeat(3999) : "# 工作法正文", binary: false } };
@@ -135,6 +139,61 @@ afterAll(() => {
         if (descriptor) Object.defineProperty(globalThis, key, descriptor);
         else Reflect.deleteProperty(globalThis, key);
     }
+});
+
+test("返回技能页时分类未变不重查列表，分类或关联变化时仍刷新", async () => {
+    await act(async () =>
+        root.render(
+            <MemoryRouter>
+                <App>
+                    <SkillsPage />
+                </App>
+            </MemoryRouter>,
+        ),
+    );
+    const listReads = () => request.mock.calls.filter(([config]) => config.url?.startsWith("/skills?") && new URLSearchParams(config.url.split("?")[1]).get("pageSize") === "20").length;
+    const curationReads = () => request.mock.calls.filter(([config]) => config.url === "/skills/curation").length;
+    const initialLists = listReads();
+    const initialCuration = curationReads();
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(curationReads()).toBe(initialCuration + 1);
+    expect(listReads()).toBe(initialLists);
+
+    curation = { ...curation, enabled: true, revision: 1, roots: [{ id: "drama", name: "最新分类", iconKey: "film", sortOrder: 0, enabled: true }] };
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(host.textContent).toContain("最新分类");
+    expect(listReads()).toBe(initialLists + 1);
+
+    curation = { ...curation, rootAssignments: [{ skillId: skill.skillId, rootId: "drama" }] };
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(listReads()).toBe(initialLists + 2);
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    expect(listReads()).toBe(initialLists + 2);
+});
+
+test.each([
+    { name: "图片", media: [cover], selector: "img", url: cover.showcaseUrl },
+    { name: "视频", media: [clip], selector: "video", url: clip.showcaseUrl },
+    { name: "默认封面", media: [], selector: ".creation-skill-preview-fallback", url: null },
+])("首页技能聚焦直接显示$name，不请求技能详情", async ({ media, selector, url }) => {
+    catalogSkill = { ...skill, showcaseMedia: media };
+    const { skills } = await listAddedSkills();
+    await act(async () =>
+        root.render(
+            <App>
+                <CreationEmptySuggest skills={skills} status="ready" selectedSkillIds={[]} onUseSkill={() => {}} onOpenSkill={() => {}} onOpenLibrary={() => {}} onRetry={() => {}} />
+            </App>,
+        ),
+    );
+    const chip = host.querySelector<HTMLButtonElement>(".creation-skill-chip")!;
+    await act(async () => chip.focus());
+    const preview = document.querySelector(".creation-skill-preview")!;
+    expect(preview).not.toBeNull();
+    expect(preview.querySelector(selector)).not.toBeNull();
+    if (url) expect(preview.querySelector(selector)?.getAttribute("src")).toBe(url);
+    expect(request.mock.calls.map(([config]) => config.url)).toEqual(["/skills/added"]);
+    await act(async () => document.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(chip.getAttribute("aria-expanded")).toBe("false");
 });
 
 test("普通用户能在真实技能页浏览正文，旧技能所有者也没有上传或编辑入口", async () => {

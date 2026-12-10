@@ -116,10 +116,6 @@ func (s *Service) prepareUserInspirationInput(userID string, input *UserInspirat
 	return nil
 }
 
-func inspirationResourceURL(entry *model.UserInspiration, resourceID string) string {
-	return "/api/inspirations/" + url.PathEscape(entry.ID) + "/revisions/" + strconv.FormatInt(entry.Revision, 10) + "/resources/" + url.PathEscape(resourceID)
-}
-
 func (s *Service) decorateSingleUserInspiration(entry *model.UserInspiration) (*model.UserInspiration, error) {
 	entries := []model.UserInspiration{*entry}
 	if err := s.decorateUserInspirations(entries); err != nil {
@@ -143,19 +139,17 @@ func (s *Service) decorateUserInspirations(entries []model.UserInspiration) erro
 	if err != nil {
 		return err
 	}
-	resourceKinds := map[string]string{}
 	resourceIDs := []string{}
-	seenResources := map[string]bool{}
 	for _, entry := range entries {
-		if entry.WorkResourceID != "" && !seenResources[entry.WorkResourceID] {
-			seenResources[entry.WorkResourceID] = true
-			resourceIDs = append(resourceIDs, entry.WorkResourceID)
+		resourceIDs = append(resourceIDs, entry.CoverResourceID, entry.WorkResourceID)
+		resourceIDs = append(resourceIDs, entry.CanvasResources...)
+		for _, reference := range entry.References {
+			resourceIDs = append(resourceIDs, reference.ResourceID)
 		}
 	}
-	for _, id := range resourceIDs {
-		if resource, resErr := s.repo.Resource(id); resErr == nil && resource != nil {
-			resourceKinds[id] = resource.Kind
-		}
+	resources, err := s.inspirationResources(resourceIDs)
+	if err != nil {
+		return err
 	}
 	for index := range entries {
 		entry := &entries[index]
@@ -166,9 +160,33 @@ func (s *Service) decorateUserInspirations(entries []model.UserInspiration) erro
 		} else if user.AvatarMode != "default" && inspirations.ValidUserEntryMediaURL(avatars[entry.OwnerID]) {
 			entry.Author.AvatarURL = avatars[entry.OwnerID]
 		}
-		decorateUserInspiration(entry, resourceKinds)
+		decorateUserInspiration(entry, resources)
 	}
 	return nil
+}
+
+func (s *Service) inspirationResources(ids []string) (map[string]model.Resource, error) {
+	ids = slices.Compact(slices.Sorted(slices.Values(ids)))
+	if len(ids) > 0 && ids[0] == "" {
+		ids = ids[1:]
+	}
+	resources, err := s.repo.ResourcesByIDs(ids)
+	if err != nil {
+		return nil, err
+	}
+	resolved := make(map[string]model.Resource, len(resources))
+	for _, resource := range resources {
+		if resource.Status != model.ResourceStatusReady {
+			continue
+		}
+		access, err := s.resolveResourceAccess(&resource, ResourceAccessOptions{Purpose: assets.PurposeDisplay})
+		if err != nil {
+			return nil, err
+		}
+		resource.PublicURL = access.URL
+		resolved[resource.ID] = resource
+	}
+	return resolved, nil
 }
 
 func inferInspirationMediaKind(rawURL string) string {
@@ -188,14 +206,14 @@ func inferInspirationMediaKind(rawURL string) string {
 	return ""
 }
 
-func decorateUserInspiration(entry *model.UserInspiration, resourceKinds map[string]string) {
+func decorateUserInspiration(entry *model.UserInspiration, resources map[string]model.Resource) {
 	workKind := ""
 	switch entry.Mode {
 	case "image", "video":
 		workKind = entry.Mode
 	case "canvas":
 		if entry.WorkResourceID != "" {
-			workKind = resourceKinds[entry.WorkResourceID]
+			workKind = resources[entry.WorkResourceID].Kind
 		}
 		if workKind != "image" && workKind != "video" && entry.WorkURL != "" {
 			workKind = inferInspirationMediaKind(entry.WorkURL)
@@ -203,11 +221,11 @@ func decorateUserInspiration(entry *model.UserInspiration, resourceKinds map[str
 	}
 	cover := entry.Image
 	if entry.CoverResourceID != "" {
-		cover = inspirationResourceURL(entry, entry.CoverResourceID)
+		cover = resources[entry.CoverResourceID].PublicURL
 	}
 	if cover == "" && (entry.Mode == "image" || (entry.Mode == "canvas" && workKind == "image")) {
 		if entry.WorkResourceID != "" {
-			cover = inspirationResourceURL(entry, entry.WorkResourceID)
+			cover = resources[entry.WorkResourceID].PublicURL
 		}
 		if cover == "" {
 			cover = entry.WorkURL
@@ -215,14 +233,14 @@ func decorateUserInspiration(entry *model.UserInspiration, resourceKinds map[str
 	}
 	entry.Image = cover
 	if entry.WorkResourceID != "" {
-		entry.WorkURL = inspirationResourceURL(entry, entry.WorkResourceID)
+		entry.WorkURL = resources[entry.WorkResourceID].PublicURL
 	}
 	for index := range entry.References {
 		resourceID := entry.References[index].ResourceID
 		if resourceID == "" {
 			continue
 		}
-		entry.References[index].URL = inspirationResourceURL(entry, resourceID)
+		entry.References[index].URL = resources[resourceID].PublicURL
 	}
 	if entry.CanvasID != "" {
 		var snapshot struct {
@@ -253,14 +271,17 @@ func decorateUserInspiration(entry *model.UserInspiration, resourceKinds map[str
 				}
 			}
 			if entry.Image == "" && fallbackImageID != "" {
-				entry.Image = inspirationResourceURL(entry, fallbackImageID)
+				entry.Image = resources[fallbackImageID].PublicURL
+				entry.CoverFromCanvas = true
 			}
 			if entry.WorkURL == "" {
 				if fallbackVideoID != "" {
-					entry.WorkURL = inspirationResourceURL(entry, fallbackVideoID)
+					entry.WorkURL = resources[fallbackVideoID].PublicURL
+					entry.WorkFromCanvas = true
 					workKind = "video"
 				} else if fallbackImageID != "" {
-					entry.WorkURL = inspirationResourceURL(entry, fallbackImageID)
+					entry.WorkURL = resources[fallbackImageID].PublicURL
+					entry.WorkFromCanvas = true
 					workKind = "image"
 				}
 			}

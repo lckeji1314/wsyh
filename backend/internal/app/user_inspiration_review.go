@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"slices"
 	"strings"
 	"time"
 
@@ -110,7 +109,11 @@ func (s *Service) InspirationCanvas(actor *model.User, id string, revision int64
 	if entry.CanvasSnapshot == "" {
 		return nil, kernel.NotFound("灵感画布尚未准备")
 	}
-	project, err := canvas.RenderInspirationCanvas(entry.CanvasSnapshot, func(id string) string { return inspirationResourceURL(entry, id) })
+	resources, err := s.inspirationResources(entry.CanvasResources)
+	if err != nil {
+		return nil, err
+	}
+	project, err := canvas.RenderInspirationCanvas(entry.CanvasSnapshot, func(id string) string { return resources[id].PublicURL })
 	if err != nil {
 		return nil, err
 	}
@@ -156,16 +159,19 @@ func (s *Service) CopyInspirationCanvas(actor *model.User, id string, revision i
 		}
 	}()
 	for _, sourceID := range entry.CanvasResources {
-		delivery, err := s.InspirationResource(actor, id, revision, sourceID, "")
+		source, err := s.inspirationSnapshotResource(entry.OwnerID, entry.CanvasID, sourceID)
 		if err != nil {
 			return nil, err
 		}
-		source, body := delivery.Resource, delivery.Stream.Body
 		maxInspirationResourceMB := max(policy.Resource.ResourceUploadMB, 200)
 		if source.Size <= 0 || source.Size > megabytes(maxInspirationResourceMB) {
-			body.Close()
 			return nil, kernel.BadAuthRequest("画布素材超过当前上传限制")
 		}
+		stream, err := s.openResourceRange(source.UserID, source, "")
+		if err != nil {
+			return nil, err
+		}
+		body := stream.Body
 		day, err := s.reserveUserUploadQuota(actor.ID, source.Size)
 		if err != nil {
 			body.Close()
@@ -228,39 +234,6 @@ func (s *Service) inspirationSnapshotResource(ownerID, canvasID, resourceID stri
 		return nil, kernel.BadAuthRequest("画布资源尚未就绪")
 	}
 	return resource, nil
-}
-
-func (s *Service) InspirationResource(actor *model.User, id string, revision int64, resourceID, rangeHeader string) (*ResourceDelivery, error) {
-	entry, err := s.readableInspiration(actor, id, revision)
-	if err != nil {
-		return nil, err
-	}
-	allowed := resourceID != "" && (resourceID == entry.CoverResourceID || resourceID == entry.WorkResourceID || slices.Contains(entry.CanvasResources, resourceID))
-	for _, reference := range entry.References {
-		allowed = allowed || (resourceID != "" && reference.ResourceID == resourceID)
-	}
-	if !allowed {
-		return nil, kernel.NotFound("灵感素材不存在")
-	}
-	resource, err := s.repo.Resource(resourceID)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, kernel.NotFound("灵感素材不存在")
-		}
-		return nil, err
-	}
-	if resource.UserID != entry.OwnerID && !slices.Contains(entry.CanvasResources, resourceID) {
-		return nil, kernel.NotFound("灵感素材不存在")
-	}
-	if resource.Status != model.ResourceStatusReady {
-		return nil, kernel.NotFound("灵感素材不可用")
-	}
-	stream, err := s.openResourceRange(resource.UserID, resource, rangeHeader)
-	if err != nil {
-		return nil, err
-	}
-	// Always proxy through the revision gate; a long-lived CDN URL would outlive moderation.
-	return &ResourceDelivery{Resource: resource, Stream: stream, Access: &assets.ResourceAccess{ResourceID: resource.ID, Delivery: assets.DeliveryProxy, RequestedVariant: assets.VariantOriginal, ActualVariant: assets.VariantOriginal}}, nil
 }
 
 func (s *Service) InspirationAuthorAvatar(actor *model.User, id string, revision int64, version string) ([]byte, error) {

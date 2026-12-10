@@ -82,8 +82,8 @@ export type AgentAvatarBundleImport = {
     manifest: AgentAvatarBundleManifest;
 };
 
-export async function getPublicAppearance(signal?: AbortSignal) {
-    const result = await http.get<{ appearance: PublicAppearance }>("/public/appearance", { signal });
+export async function getPublicAppearance() {
+    const result = await http.get<{ appearance: PublicAppearance }>("/public/appearance");
     return result.appearance;
 }
 

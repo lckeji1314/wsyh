@@ -80,21 +80,6 @@ func RegisterUserInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, gin.H{"project": project})
 	})
-	group.GET("/:id/revisions/:revision/resources/:resourceId", func(c *gin.Context) {
-		actor, revision, valid := inspirationReadContext(c, svc, c.Param("revision"))
-		if !valid {
-			return
-		}
-		if !enforceRateLimit(c, "inspiration-resource:"+c.GetHeader("X-Visitor-IP"), 300, time.Minute) {
-			return
-		}
-		delivery, err := svc.InspirationResource(actor, c.Param("id"), revision, c.Param("resourceId"), c.GetHeader("Range"))
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		serveResourceDelivery(c, delivery, "private, no-store", "")
-	})
 	group.GET("/:id/author-avatar", func(c *gin.Context) {
 		actor, revision, valid := inspirationReadContext(c, svc, c.Query("revision"))
 		if !valid {

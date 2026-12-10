@@ -104,8 +104,8 @@ describe("inspiration reference links", () => {
         expect(new Set(attachments.map((item) => item.id)).size).toBe(4);
     });
 
-    test("another author's controlled reference is read and uploaded for the current account", async () => {
-        const controlledURL = "/api/inspirations/user:shared/revisions/3/resources/source-image";
+    test("another author's OSS reference is read directly and uploaded for the current account", async () => {
+        const sourceURL = "https://media.example.com/source-image.png";
         const read = spyOn(globalThis, "fetch").mockResolvedValue(new Response(new Uint8Array([1, 2, 3]), { headers: { "Content-Type": "image/png", "Content-Length": "3" } }));
         const upload = spyOn(resourceAPI, "uploadResourceFile").mockResolvedValue({
             id: "reader-image",
@@ -121,11 +121,10 @@ describe("inspiration reference links", () => {
             size: 3,
         });
         try {
-            const attachments = await creationInspirationAttachments({ ...draft, id: "user:shared", ownerId: "author", revision: 3, references: [{ kind: "image", resourceId: "source-image", url: controlledURL }] }, new AbortController().signal);
+            const attachments = await creationInspirationAttachments({ ...draft, id: "user:shared", ownerId: "author", revision: 3, references: [{ kind: "image", resourceId: "source-image", url: sourceURL }] }, new AbortController().signal);
             expect(read).toHaveBeenCalledTimes(1);
-            expect(String(read.mock.calls[0][0])).toContain("/api/inspirations/user:shared/revisions/3/resources/source-image");
-            expect(read.mock.calls[0][1]?.credentials).toBe("include");
-            expect(read.mock.calls[0][1]?.redirect).toBe("error");
+            expect(String(read.mock.calls[0][0])).toBe(sourceURL);
+            expect(read.mock.calls[0][1]?.credentials).toBe("omit");
             expect(upload).toHaveBeenCalledTimes(1);
             expect(upload.mock.calls[0][2]?.expectedUserId).toBe("reader");
             expect(upload.mock.calls[0][2]?.idempotencyKey).toBe("inspiration:user:shared:3:source-image");
@@ -137,14 +136,15 @@ describe("inspiration reference links", () => {
         }
     });
 
-    test("another author's private resource cannot be adopted without a matching reviewed URL", async () => {
-        await expect(creationInspirationAttachments({ ...draft, id: "user:shared", ownerId: "author", revision: 3, references: [{ kind: "image", resourceId: "source-image", url: "" }] }, new AbortController().signal)).rejects.toThrow("可授权");
-        await expect(
-            creationInspirationAttachments(
-                { ...draft, id: "user:shared", ownerId: "author", revision: 4, references: [{ kind: "image", resourceId: "source-image", url: "/api/inspirations/user:shared/revisions/3/resources/source-image" }] },
-                new AbortController().signal,
-            ),
-        ).rejects.toThrow("版本不匹配");
+    test("another author's resource needs a public file URL before it can be copied", async () => {
+        await expect(creationInspirationAttachments({ ...draft, id: "user:shared", ownerId: "author", revision: 3, references: [{ kind: "image", resourceId: "source-image", url: "" }] }, new AbortController().signal)).rejects.toThrow("公开地址");
+    });
+
+    test("the author's own OSS reference stays a direct URL with its stable resource identity", async () => {
+        const source = { kind: "image" as const, resourceId: "image-two", url: "https://media.example.com/image-two.png" };
+        const attachments = await creationInspirationAttachments({ ...draft, ownerId: "reader", references: [source] }, new AbortController().signal);
+        expect(attachments[0].url).toBe(source.url);
+        expect(attachments[0].storageKey).toBe("resource:image-two");
     });
 
     test("platform signed links become stable while unsafe and duplicate links are rejected", () => {

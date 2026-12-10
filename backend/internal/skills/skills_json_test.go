@@ -60,20 +60,41 @@ func TestParseShowcaseMediaAcceptsStoredSnakeCase(t *testing.T) {
 }
 
 func TestAddedSkillReferenceJSONExcludesEditorAndSyncPayload(t *testing.T) {
-	body, err := json.Marshal(AddedSkillReference{
-		SkillID: "skill-1", SkillName: "镜头拆解", Description: "用于镜头规划", VersionID: "v1",
-		Version: "1.0.0", Tag: "creative", IsAdded: true,
-	})
+	svc, _, _, member, created := newSkillAuthorizationTest(t)
+	if err := svc.repo.UpdateSkillFields(created.SkillID, map[string]any{
+		"showcase_media_json": `[{"type":"image","showcaseUri":"internal-image","showcaseUrl":"https://example.com/cover.webp"},{"type":"video","showcaseUri":"internal-video","showcaseUrl":"https://example.com/clip.mp4"}]`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := svc.AddedSkills(member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reference *AddedSkillReference
+	for index := range items {
+		if items[index].SkillID == created.SkillID {
+			reference = &items[index]
+		} else if items[index].ShowcaseMedia == nil || len(items[index].ShowcaseMedia) != 0 {
+			t.Fatalf("skill without preview must return an empty array: %+v", items[index])
+		}
+	}
+	if reference == nil || len(reference.ShowcaseMedia) != 2 {
+		t.Fatalf("missing installed skill previews: %+v", reference)
+	}
+	if reference.ShowcaseMedia[0].Type != "image" || reference.ShowcaseMedia[0].ShowcaseURL != "https://example.com/cover.webp" || reference.ShowcaseMedia[1].Type != "video" || reference.ShowcaseMedia[1].ShowcaseURL != "https://example.com/clip.mp4" {
+		t.Fatalf("unexpected preview metadata: %+v", reference.ShowcaseMedia)
+	}
+	body, err := json.Marshal(reference)
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := string(body)
-	for _, key := range []string{"instruction", "extraInfo", "showcaseMedia", "sourceUrl", "syncStatus", "effectiveUser"} {
+	for _, key := range []string{"instruction", "extraInfo", "showcaseUri", "sourceUrl", "syncStatus", "effectiveUser"} {
 		if strings.Contains(text, `"`+key+`"`) {
 			t.Fatalf("added skill reference contains %s: %s", key, text)
 		}
 	}
-	for _, key := range []string{"skillId", "skillName", "versionId", "tag", "isAdded"} {
+	for _, key := range []string{"skillId", "skillName", "versionId", "tag", "isAdded", "showcaseMedia"} {
 		if !strings.Contains(text, `"`+key+`"`) {
 			t.Fatalf("added skill reference misses %s: %s", key, text)
 		}

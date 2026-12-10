@@ -363,7 +363,19 @@ test("普通用户保留已选技能，读取正文后交给规划任务", async
     invalidateAddedSkillsCache();
     const channel = createModelChannel({ id: "system-text", name: "Text", scope: "system", models: ["text"], apiFormat: "openai", interfaceType: "chat-completion", apiKey: "system", baseUrl: "/api/test" });
     const config = { ...defaultConfig, channels: [channel], model: "system-text::text", textModel: "system-text::text" };
-    const skill: AddedSkillReference = { skillId: "member-installed", skillName: "图片策划方法", description: "编排主体与光线", versionId: "v1", version: "1", tag: "creative", isLike: false, isAdded: true, isOwner: false, agentMode: "manual" };
+    const skill: AddedSkillReference = {
+        skillId: "member-installed",
+        skillName: "图片策划方法",
+        description: "编排主体与光线",
+        versionId: "v1",
+        version: "1",
+        tag: "creative",
+        isLike: false,
+        isAdded: true,
+        isOwner: false,
+        agentMode: "manual",
+        showcaseMedia: [],
+    };
     const file = { path: "SKILL.md", kind: "markdown", mimeType: "text/markdown", size: 50, sha256: "skill-hash" };
     const h = harness({ ...initialCreativeState(), selectedSkillIds: [skill.skillId] }, "paused", [], undefined, config);
     const request = spyOn(apiClient, "request").mockImplementation((async (input) => {

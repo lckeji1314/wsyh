@@ -44,6 +44,11 @@ func TestUserInspirationWriteRoutesRequireLoginAndDisableCaching(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	RegisterUserInspirationRoutes(router.Group("/api"), &service.Service{})
+	for _, route := range router.Routes() {
+		if strings.Contains(route.Path, "/revisions/") && strings.Contains(route.Path, "/resources/") {
+			t.Fatalf("retired inspiration media proxy is still registered: %s", route.Path)
+		}
+	}
 	for _, route := range []struct{ method, path string }{
 		{"POST", "/api/inspirations"}, {"PUT", "/api/inspirations/user:test"}, {"DELETE", "/api/inspirations/user:test"},
 	} {

@@ -1,5 +1,5 @@
 import { catalogIdOf, type CreationInspiration } from "@/lib/inspirations/catalog";
-import { inspirationReferenceLabels, inspirationReferenceResourceId, inspirationReferenceUrl, normalizeInspirationReferences, resolveInspirationRevisionReference } from "@/lib/inspirations/references";
+import { inspirationReferenceLabels, inspirationReferenceResourceId, inspirationReferenceUrl, normalizeInspirationReferences } from "@/lib/inspirations/references";
 import { assertCurrentUserSession, captureUserSession } from "@/lib/user-scope";
 import { resourceFileUrl, resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
 import { useUserStore } from "@/stores/use-user-store";
@@ -9,12 +9,7 @@ export async function creationInspirationAttachments(item: CreationInspiration, 
     const session = captureUserSession();
     const userId = useUserStore.getState().user?.id;
     const references = item.references || [];
-    const normalized = normalizeInspirationReferences(
-        references.map((reference) => {
-            const controlled = reference.url ? resolveInspirationRevisionReference(reference.url) : undefined;
-            return controlled && !reference.resourceId ? { ...reference, resourceId: controlled.resourceId } : reference;
-        }),
-    );
+    const normalized = normalizeInspirationReferences(references);
     const assertCurrent = () => {
         assertCurrentUserSession(session);
         if (signal.aborted || session.signal.aborted || useUserStore.getState().user?.id !== userId) throw new DOMException("灵感使用已取消", "AbortError");
@@ -25,7 +20,6 @@ export async function creationInspirationAttachments(item: CreationInspiration, 
     for (const [index, reference] of normalized.entries()) {
         assertCurrent();
         const source = references[index];
-        const controlled = source?.url ? resolveInspirationRevisionReference(source.url) : undefined;
         let resourceId = inspirationReferenceResourceId(reference);
         let url = inspirationReferenceUrl(source || reference);
         let type = reference.kind === "image" ? "image/png" : reference.kind === "video" ? "video/mp4" : "audio/mpeg";
@@ -33,21 +27,17 @@ export async function creationInspirationAttachments(item: CreationInspiration, 
         let width: number | undefined;
         let height: number | undefined;
         let durationMs: number | undefined;
-        if (controlled) {
-            if ((resourceId && resourceId !== controlled.resourceId) || controlled.inspirationId !== catalogIdOf(item) || controlled.revision !== item.revision) throw new Error("灵感参考素材版本不匹配，请刷新后重试");
-            resourceId = controlled.resourceId;
-        }
         if (resourceId && item.ownerId !== userId) {
             if (!userId) throw new Error("请先登录后使用包含参考素材的灵感");
-            if (!controlled) throw new Error("参考素材缺少可授权的灵感地址，请刷新后重试");
+            if (!source?.url) throw new Error("参考素材缺少公开地址，请刷新后重试");
             const uploadMB = useUserStore.getState().runtimeLimits.resourceUploadMB;
             if (!Number.isFinite(uploadMB) || uploadMB <= 0) throw new Error("上传限制尚未就绪，请刷新后重试");
-            const blob = await readControlledReference(controlled.url, reference.kind, uploadMB * 1024 * 1024, AbortSignal.any([signal, session.signal, AbortSignal.timeout(60_000)]));
+            const blob = await readInspirationReference(url, reference.kind, uploadMB * 1024 * 1024, AbortSignal.any([signal, session.signal, AbortSignal.timeout(60_000)]));
             assertCurrent();
             const uploaded = await uploadResourceFile(blob, reference.kind, {
-                fileName: `${reference.kind}-${controlled.resourceId}`,
+                fileName: `${reference.kind}-${resourceId}`,
                 expectedUserId: session.userId,
-                idempotencyKey: `inspiration:${controlled.inspirationId}:${controlled.revision}:${controlled.resourceId}`,
+                idempotencyKey: `inspiration:${catalogIdOf(item)}:${item.revision ?? 0}:${resourceId}`,
                 signal,
             });
             assertCurrent();
@@ -59,7 +49,7 @@ export async function creationInspirationAttachments(item: CreationInspiration, 
             height = uploaded.height;
             durationMs = uploaded.durationMs;
         }
-        if (resourceId) url = resourceFileUrl(resourceId);
+        if (resourceId && (item.ownerId !== userId || !url)) url = resourceFileUrl(resourceId);
         attachments.push({
             id: `inspiration:${item.id || item.title}:${index}`,
             name: `${inspirationReferenceLabels[reference.kind]} ${++counts[reference.kind]}`,
@@ -78,8 +68,8 @@ export async function creationInspirationAttachments(item: CreationInspiration, 
     return attachments;
 }
 
-async function readControlledReference(url: string, kind: "image" | "video" | "audio", maxBytes: number, signal: AbortSignal) {
-    const response = await fetch(url, { credentials: "include", redirect: "error", referrerPolicy: "no-referrer", signal });
+async function readInspirationReference(url: string, kind: "image" | "video" | "audio", maxBytes: number, signal: AbortSignal) {
+    const response = await fetch(url, { credentials: "omit", referrerPolicy: "no-referrer", signal });
     if (!response.ok) {
         await response.body?.cancel();
         throw new Error(`参考素材读取失败（HTTP ${response.status}）`);

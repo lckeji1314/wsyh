@@ -3,9 +3,7 @@
 import { ArrowUpRight, Boxes, Check, ChevronRight, Clapperboard, Megaphone, Palette, Puzzle, RefreshCw, ShoppingBag, Sparkles, type LucideIcon } from "lucide-react";
 import { useReducedMotion } from "motion/react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { getSkill, type Skill, type SkillShowcaseMedia } from "@/services/api/skills";
-import { getActiveUserScope } from "@/lib/user-scope";
-import { useUserStore } from "@/stores/use-user-store";
+import type { Skill } from "@/services/api/skills";
 import { Popover } from "antd";
 import { useTranslation } from "react-i18next";
 
@@ -25,39 +23,6 @@ const skillCategoryIcons: Record<string, LucideIcon> = {
     social: Megaphone,
     others: Puzzle,
 };
-
-const skillShowcaseCache = new Map<string, { scope: string; versionId: string; media: SkillShowcaseMedia[] }>();
-const skillShowcaseInflight = new Map<string, Promise<SkillShowcaseMedia[]>>();
-
-useUserStore.subscribe((state, previous) => {
-    if (state.hydrated !== previous.hydrated || state.user?.id !== previous.user?.id) {
-        skillShowcaseCache.clear();
-        skillShowcaseInflight.clear();
-    }
-});
-
-function loadSkillShowcaseMedia(skill: Skill): Promise<SkillShowcaseMedia[]> {
-    if (skill.showcaseMedia?.length) return Promise.resolve(skill.showcaseMedia);
-    const scope = getActiveUserScope();
-    const key = `${scope}:${skill.skillId}:${skill.versionId}`;
-    const cached = skillShowcaseCache.get(key);
-    if (cached && cached.scope === scope) return Promise.resolve(cached.media);
-    const existing = skillShowcaseInflight.get(key);
-    if (existing) return existing;
-    const request = getSkill(skill.skillId)
-        .then(({ skill: detail }) => {
-            const media = detail.showcaseMedia || [];
-            if (getActiveUserScope() === scope) {
-                skillShowcaseCache.set(key, { scope, versionId: skill.versionId, media });
-            }
-            return media;
-        })
-        .finally(() => {
-            skillShowcaseInflight.delete(key);
-        });
-    skillShowcaseInflight.set(key, request);
-    return request;
-}
 
 function sampleSkillIds(ids: string[], previous: string[] = []) {
     const shuffled = [...ids];
@@ -194,44 +159,10 @@ function CreationSkillChip({ skill, selected, disabled, open, onOpenChange, onUs
     const dismissRef = useRef(onOpenChange);
     dismissRef.current = onOpenChange;
 
-    const scope = getActiveUserScope();
-    const cacheKey = `${scope}:${skill.skillId}:${skill.versionId}`;
-    const initialMedia = skill.showcaseMedia?.length ? skill.showcaseMedia : skillShowcaseCache.get(cacheKey)?.media;
-    const [mediaState, setMediaState] = useState<{ key: string; status: "loading" | "ready"; media: SkillShowcaseMedia[] }>(() => (initialMedia ? { key: cacheKey, status: "ready", media: initialMedia } : { key: cacheKey, status: "loading", media: [] }));
     const [failedMediaUrl, setFailedMediaUrl] = useState("");
 
     const categoryKey = Object.hasOwn(skillCategoryKeys, skill.tag) ? skillCategoryKeys[skill.tag] : undefined;
     const CategoryIcon = skillCategoryIcons[skill.tag] || Boxes;
-
-    const prefetchMedia = () => {
-        if (disabled || skill.showcaseMedia?.length || skillShowcaseCache.has(cacheKey)) return;
-        void loadSkillShowcaseMedia(skill).catch(() => undefined);
-    };
-
-    useEffect(() => {
-        if (!open) return;
-        if (skill.showcaseMedia?.length) {
-            setMediaState({ key: cacheKey, status: "ready", media: skill.showcaseMedia });
-            return;
-        }
-        const cached = skillShowcaseCache.get(cacheKey);
-        if (cached && cached.scope === scope) {
-            setMediaState({ key: cacheKey, status: "ready", media: cached.media });
-            return;
-        }
-        let cancelled = false;
-        setMediaState({ key: cacheKey, status: "loading", media: [] });
-        loadSkillShowcaseMedia(skill)
-            .then((media) => {
-                if (!cancelled) setMediaState({ key: cacheKey, status: "ready", media });
-            })
-            .catch(() => {
-                if (!cancelled) setMediaState({ key: cacheKey, status: "ready", media: [] });
-            });
-        return () => {
-            cancelled = true;
-        };
-    }, [open, cacheKey, scope, skill]);
 
     const useSkill = () => {
         previewDismissedRef.current = true;
@@ -276,8 +207,7 @@ function CreationSkillChip({ skill, selected, disabled, open, onOpenChange, onUs
         };
     }, [open]);
 
-    const currentMedia = mediaState.key === cacheKey ? mediaState.media : initialMedia || [];
-    const mediaLoading = mediaState.key === cacheKey ? mediaState.status === "loading" : !initialMedia;
+    const currentMedia = skill.showcaseMedia;
     const activeMedia = currentMedia.find((item) => item.type === "video" && item.showcaseUrl && item.showcaseUrl !== failedMediaUrl) || currentMedia.find((item) => item.type === "image" && item.showcaseUrl && item.showcaseUrl !== failedMediaUrl);
 
     return (
@@ -314,9 +244,7 @@ function CreationSkillChip({ skill, selected, disabled, open, onOpenChange, onUs
                             aria-label={selected ? `${skill.skillName}，${t("create.empty.skills.selected")}` : t("create.empty.skills.use", { name: skill.skillName })}
                             onClick={useSkill}
                         >
-                            {mediaLoading ? (
-                                <span className="creation-skill-preview-skeleton" aria-hidden="true" />
-                            ) : activeMedia?.type === "video" ? (
+                            {activeMedia?.type === "video" ? (
                                 <SkillHoverVideo url={activeMedia.showcaseUrl} reducedMotion={Boolean(reducedMotion)} onError={() => setFailedMediaUrl(activeMedia.showcaseUrl)} />
                             ) : activeMedia?.type === "image" ? (
                                 <img src={activeMedia.showcaseUrl} alt="" decoding="async" onError={() => setFailedMediaUrl(activeMedia.showcaseUrl)} />
@@ -357,14 +285,12 @@ function CreationSkillChip({ skill, selected, disabled, open, onOpenChange, onUs
                 aria-controls={open ? previewId : undefined}
                 onPointerEnter={(event) => {
                     previewDismissedRef.current = event.pointerType !== "mouse";
-                    if (event.pointerType === "mouse") prefetchMedia();
                 }}
                 onPointerDown={() => {
                     pointerFocusRef.current = true;
                     previewDismissedRef.current = true;
                 }}
                 onFocus={() => {
-                    prefetchMedia();
                     if (suppressNextFocusRef.current || pointerFocusRef.current) {
                         suppressNextFocusRef.current = false;
                         pointerFocusRef.current = false;

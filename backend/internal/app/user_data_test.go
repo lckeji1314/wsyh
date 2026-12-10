@@ -15,7 +15,9 @@ import (
 	"yingce/backend/internal/canvas"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/outbound/outboundtest"
 	"yingce/backend/internal/repository"
+	"yingce/backend/internal/storage"
 )
 
 func TestUserInspirationsOwnershipAndImport(t *testing.T) {
@@ -145,7 +147,7 @@ func TestUserInspirationReferenceLinksPersistAndValidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := newInspirationTestService(t, db)
-	resource := model.Resource{ID: "inspiration-image", UserID: "owner", Kind: "image", Status: model.ResourceStatusReady}
+	resource := model.Resource{ID: "inspiration-image", UserID: "owner", Kind: "image", Status: model.ResourceStatusReady, Provider: "local", MimeType: "image/png"}
 	if err := db.Create(&resource).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +163,7 @@ func TestUserInspirationReferenceLinksPersistAndValidate(t *testing.T) {
 	}
 	input.Revision = entry.Revision
 	stored, err := svc.UserInspiration("owner", entry.ID)
-	if err != nil || len(stored.References) != 4 || stored.References[2].ResourceID != "inspiration-image" || !strings.Contains(stored.References[2].URL, "/revisions/1/resources/") {
+	if err != nil || len(stored.References) != 4 || stored.References[2].ResourceID != "inspiration-image" || !strings.HasPrefix(stored.References[2].URL, "/api/public/resources/inspiration-image/file?") {
 		t.Fatalf("references lost: %#v %v", stored, err)
 	}
 	if _, err := svc.UserInspiration("reader", entry.ID); err == nil {
@@ -199,6 +201,87 @@ func TestUserInspirationReferenceLinksPersistAndValidate(t *testing.T) {
 	stored, err = svc.UserInspiration("owner", entry.ID)
 	if err != nil || len(stored.References) != 0 {
 		t.Fatalf("references not cleared: %#v %v", stored, err)
+	}
+}
+
+func TestUserInspirationDirectMediaURLsFollowEditsAndVisibility(t *testing.T) {
+	outboundtest.PublicDNS(t, "oss-cn-test.aliyuncs.com", "media.example.com")
+	db := newInspirationReferenceTestDB(t)
+	if err := db.AutoMigrate(&model.UserInspiration{}, &model.Resource{}, &model.SystemSetting{}, &model.UserOSSSetting{}, &model.StorageLocation{}); err != nil {
+		t.Fatal(err)
+	}
+	svc := newInspirationTestService(t, db)
+	setting, _ := json.Marshal(ossSettingValue{Enabled: true, Provider: "aliyun", Endpoint: "https://oss-cn-test.aliyuncs.com", Bucket: "media", CDNBaseURL: "https://media.example.com", AccessKeyID: "test-id", AccessKeySecret: "test-secret", Delivery: storage.DeliverySettings{CDNAuthMode: "public"}})
+	if err := svc.repo.SaveSystemSetting(&model.SystemSetting{Key: ossSettingKey, ValueJSON: string(setting)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"old-cover", "new-cover", "old-video", "new-video", "reference"} {
+		kind, mime := "image", "image/png"
+		if strings.HasSuffix(id, "video") {
+			kind, mime = "video", "video/mp4"
+		}
+		if err := db.Create(&model.Resource{ID: id, UserID: "owner", Provider: "aliyun", Endpoint: "https://oss-cn-test.aliyuncs.com", Bucket: "media", ObjectKey: id, Kind: kind, MimeType: mime, Status: model.ResourceStatusReady}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	input := UserInspirationInput{Title: "直接展示", Mode: "video", CoverResourceID: "old-cover", WorkResourceID: "old-video", References: []model.InspirationReference{{Kind: "image", ResourceID: "reference"}}}
+	entry, err := svc.CreateUserInspiration("owner", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry.Image != "https://media.example.com/old-cover" || entry.WorkURL != "https://media.example.com/old-video" || entry.References[0].URL != "https://media.example.com/reference" {
+		t.Fatalf("create did not return direct media URLs: %#v", entry)
+	}
+	if _, err := svc.ReviewInspiration(&model.User{ID: "admin", Role: model.UserRoleAdmin}, entry.ID, 1, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := svc.UserInspirations("")
+	if err != nil || len(entries) != 1 || entries[0].WorkURL != entry.WorkURL {
+		t.Fatalf("public list lost direct URLs: %#v, %v", entries, err)
+	}
+	input.Revision, input.CoverResourceID, input.WorkResourceID = 1, "new-cover", "new-video"
+	updated, err := svc.UpdateUserInspiration("owner", entry.ID, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Image != "https://media.example.com/new-cover" || updated.WorkURL != "https://media.example.com/new-video" || updated.Status != model.InspirationPending {
+		t.Fatalf("edit did not replace media URLs: %#v", updated)
+	}
+	entries, err = svc.UserInspirations("")
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("pending edit is publicly visible: %#v, %v", entries, err)
+	}
+	if _, err := svc.ReviewInspiration(&model.User{ID: "admin", Role: model.UserRoleAdmin}, entry.ID, 2, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := svc.UserInspiration("", entry.ID)
+	if err != nil || detail.WorkURL != updated.WorkURL || detail.Image != updated.Image {
+		t.Fatalf("public detail did not show edited media: %#v, %v", detail, err)
+	}
+	persisted, err := svc.repo.UserInspiration(entry.ID)
+	if err != nil || persisted.WorkURL != "" || persisted.Image != "" || persisted.WorkResourceID != "new-video" {
+		t.Fatalf("display URLs leaked into persistence: %#v, %v", persisted, err)
+	}
+	if _, err := svc.repo.Resource("old-video"); err != nil {
+		t.Fatalf("editing removed the previous file: %v", err)
+	}
+	template := &model.UserInspiration{ID: "user:canvas", OwnerID: "owner", Mode: "canvas", CanvasID: "canvas", Status: model.InspirationApproved, Revision: 1,
+		CanvasSnapshot:  `{"title":"流程","nodes":[{"type":"image","metadata":{"content":"resource:reference"}},{"type":"video","metadata":{"content":"resource:new-video"}}]}`,
+		CanvasResources: []string{"reference", "new-video"}}
+	if _, err := svc.repo.CreateUserInspiration(template); err != nil {
+		t.Fatal(err)
+	}
+	detail, err = svc.UserInspiration("", template.ID)
+	if err != nil || !detail.WorkFromCanvas || !detail.CoverFromCanvas || detail.WorkURL != updated.WorkURL || detail.Image != "https://media.example.com/reference" {
+		t.Fatalf("automatic canvas media lost source or direct URLs: %#v, %v", detail, err)
+	}
+	preview, err := svc.InspirationCanvas(nil, template.ID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(preview.Project)
+	if strings.Contains(string(payload), "resource:") || !strings.Contains(string(payload), detail.WorkURL) || !strings.Contains(string(payload), detail.Image) {
+		t.Fatalf("canvas preview did not use direct media URLs: %s", payload)
 	}
 }
 

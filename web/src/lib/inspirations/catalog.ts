@@ -71,12 +71,14 @@ export type CreationInspiration = {
     /** 上游分类 id，标签表见 内容包的 inspirations/manifest.json。 */
     category?: string;
     references?: InspirationReference[];
-    /** 已上传素材的封面引用；image 此时是服务端签名后的展示地址。 */
+    /** 已上传素材的封面引用；image 此时是存储展示地址。 */
     coverResourceId?: string;
     /** 作品地址；视频打开后播放它，图片模式是原图，画布模式可选展示成片。 */
     workUrl?: string;
     workResourceId?: string;
     workKind?: "image" | "video";
+    workFromCanvas?: boolean;
+    coverFromCanvas?: boolean;
     /** 已审核作品版本对应的画布预览；作者也可预览自己待审的版本。 */
     canvasId?: string;
     canvas?: InspirationCanvas;

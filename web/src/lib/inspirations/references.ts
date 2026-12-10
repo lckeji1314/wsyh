@@ -60,38 +60,10 @@ export function normalizeInspirationReferences(input: unknown): InspirationRefer
 export function inspirationReferenceUrl(reference: InspirationReference): string {
     const raw = reference.url.trim();
     if (raw) {
-        const revision = resolveInspirationRevisionReference(raw);
-        if (revision) return revision.url;
-        // 服务端已经签发的公开地址是访客可直接读取的展示地址，不能再改写成私有资源路径。
+        if (reference.resourceId) return resolveResourceAccessURL(raw);
         if (/^\/api\/public\/resources\/[A-Za-z0-9_-]{1,80}\/file(?:[?#]|$)/.test(raw)) return resolveResourceAccessURL(raw);
         return resolveResourceAccessURL(normalizeInspirationReferenceUrl(raw));
     }
     const resourceId = inspirationReferenceResourceId(reference);
     return resourceId ? resourceFileUrl(resourceId) : "";
-}
-
-// Read-only delivery URLs preserve revision-bound authorization. They must not
-// enter normalizeInspirationReferenceUrl, which validates user-authored input.
-export function resolveInspirationRevisionReference(value: string): { url: string; resourceId: string; inspirationId: string; revision: number } | undefined {
-    if (value.length > 2000 || /[\\\s]/.test(value) || value.startsWith("//") || !/^(?:https?:\/\/|\/)/i.test(value)) return;
-    if (/(?:^|\/)(?:\.|%2e){1,2}(?:\/|[?#]|$)/i.test(value)) return;
-    const origin = typeof window !== "undefined" && window.location?.origin ? window.location.origin : "https://inspiration.invalid";
-    try {
-        const url = new URL(value, origin);
-        const api = new URL(String(apiBaseURL), origin);
-        if (!/^https?:$/.test(url.protocol) || !/^https?:$/.test(api.protocol) || api.username || api.password || url.username || url.password || url.search || url.hash || (url.origin !== origin && url.origin !== api.origin)) return;
-        const apiPath = api.pathname.replace(/\/+$/, "");
-        const path = url.origin === api.origin && url.pathname.startsWith(`${apiPath}/inspirations/`) ? `/api${url.pathname.slice(apiPath.length)}` : url.pathname;
-        const match = /^\/api\/inspirations\/([^/]+)\/revisions\/([1-9]\d*)\/resources\/([A-Za-z0-9_-]{1,80})$/.exec(path);
-        if (!match) return;
-        const inspirationId = decodeURIComponent(match[1]);
-        const revision = Number(match[2]);
-        if (!/^user:[A-Za-z0-9_-]{1,59}$/.test(inspirationId) || !Number.isSafeInteger(revision)) return;
-        api.pathname = `${apiPath}${path.slice("/api".length)}`;
-        api.search = "";
-        api.hash = "";
-        return { url: api.toString(), resourceId: match[3], inspirationId, revision };
-    } catch {
-        return;
-    }
 }

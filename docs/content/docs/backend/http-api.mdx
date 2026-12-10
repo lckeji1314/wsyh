@@ -267,7 +267,7 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 ## 用户自建灵感
 
-自建灵感保存在服务器。创建者由登录身份写入，客户端不能指定；新建和每次修改均进入 `pending`，管理员审核通过后才公开。公共列表包含 `approved` 和登录作者本人的待审、拒绝条目，详情同样检查权限。只有作者可以编辑或删除；管理员通过独立审核入口读取全部投稿。无效 Cookie 或账号错配仍返回认证错误，不降级为游客。接口及托管媒体均禁缓存。
+自建灵感保存在服务器。创建者由登录身份写入，客户端不能指定；新建和每次修改均进入 `pending`，管理员审核通过后才公开。公共列表包含 `approved` 和登录作者本人的待审、拒绝条目，详情同样检查权限。只有作者可以编辑或删除；管理员通过独立审核入口读取全部投稿。无效 Cookie 或账号错配仍返回认证错误，不降级为游客。灵感业务接口禁缓存；媒体直接使用现有存储分发地址，缓存规则由 OSS/CDN 或通用资源接口决定。
 
 | 接口 | 入参与结果 |
 | --- | --- |
@@ -282,10 +282,11 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 | `POST /api/admin/inspirations/:id/prepare-canvas` | `{revision}`；为旧关联画布显式准备固定快照，递增修订并保持待审，返回 `{entry}` |
 | `GET /api/inspirations/:id/canvas?revision=N` | 返回固定版本 `{project}`；作者、管理员可预览待审，公众只可看通过版本 |
 | `POST /api/inspirations/:id/canvas/copy` | 登录后提交 `{revision}`，将清洗快照及媒体复制为本人画布，返回 `{project}`；遵守素材上传、存储及结构额度 |
-| `GET /api/inspirations/:id/revisions/:revision/resources/:resourceId` | 检查当前修订、审核状态和资源白名单后代理媒体，支持 Range；不返回脱离审核的长期签名地址 |
 | `GET /api/inspirations/:id/author-avatar?revision=N&v=版本` | 在灵感可读且头像版本有效时返回作者自上传头像，不公开用户邮箱 |
 
-新写入的 `mode` 只接受 `image/video/canvas`，标题最多 200 字、分类 80 字。图片提交作品地址或资源 ID，作品直接作为封面；视频另需封面，可用上传、素材库、公开链接或前端截帧。画布提交 `canvasId`，由后端检查归属并冻结，作品、封面、参考素材及提示词均不采纳。普通作品可填写最多 100000 字的提示词和最多 30 个 `{kind,url,resourceId?}` 有序参考素材。一句话描述已移除，旧文本仍可读取，编辑时必须改选图片、视频或画布。
+新写入的 `mode` 只接受 `image/video/canvas`，标题最多 200 字、分类 80 字。图片提交作品地址或资源 ID，作品直接作为封面；视频另需封面，可用上传、素材库、公开链接或前端截帧。画布提交 `canvasId`，由后端检查归属并冻结，可指定展示成片和封面；未指定时从快照自动提取，参考素材及提示词不采纳。普通作品可填写最多 100000 字的提示词和最多 30 个 `{kind,url,resourceId?}` 有序参考素材。一句话描述已移除，旧文本仍可读取，编辑时必须改选图片、视频或画布。
+
+新建、编辑、列表、详情和只读画布中的托管媒体均复用通用存储地址解析：OSS/CDN 文件由浏览器直接加载，本地文件沿用通用公开资源地址，不经过灵感专用媒体接口。审核、下架与删除只决定灵感记录是否可见，不撤销已经返回的文件链接。编辑使用资源 ID 更新关联，展示地址不写回数据库；画布自动提取的作品和封面分别带 `workFromCanvas`、`coverFromCanvas`，编辑时继续保持自动提取。
 
 返回条目包含 `ownerId`、安全的 `author={id,name,avatarUrl?}`、`status/revision/reviewNote/reviewedBy/reviewedAt` 和内容字段。画布另带 `canvas={id,title,revision}` 与 `canvasPrepared`。审核状态为 `pending/approved/rejected`；修改已公开条目后立即撤出公共列表，不保留旧版并行展示。审核仅批准管理员实际读取的修订，冲突须刷新后重新检查。
 
@@ -1243,6 +1244,7 @@ Agent 已不再注入、召回或写入下列经验条目，记忆设置页只�
 
 | 路径 | 请求与结果 |
 | --- | --- |
+| `GET /api/skills/added` | 当前用户已加入及自建的技能轻量目录：`{ skills: [{ skillId, skillName, description, versionId, version, tag, isLike, isAdded, isOwner, agentMode?, showcaseMedia: [{ type, showcaseUrl }] }] }`。媒体类型为 `image` 或 `video`，无媒体返回 `[]`；不含 `showcaseUri`、技能正文、作者或来源同步详情。创作台悬停/键盘聚焦预览直接使用这些地址，不另请求技能详情；详情、编辑和文件工作台继续按需读取详情接口 |
 | `GET /api/skills/recommendations` | 按行业分组的内置推荐技能：`{ industries: [{ industryId, name, description, icon, skills: [{ skillId, skillName, description, tag, reason, isAdded }], installedCount }], installedTotal }`；已删除或停用的技能不出现，`installedTotal` 供前端决定是否主动提示 |
 | `POST /api/skills/recommendations/:industryId/install` | `{ skillIds }`，为空时安装该行业全部推荐，一次最多 12 个；不在该行业推荐里、已安装或不可用的技能计入 `skipped`，返回 `{ industryId, installed, skipped }` |
 | `PATCH /api/skills/:id/agent-mode` | `{ mode: "auto" \| "manual" }`，只能改自己已安装或自建的技能；`manual` 的技能不进 Agent 的自动发现目录，只在点名或为对话固定时使用。返回 `{ skill }` |

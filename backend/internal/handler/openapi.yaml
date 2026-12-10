@@ -382,20 +382,6 @@ paths:
         "200": { description: "data={project:CanvasProject}；媒体复制受上传与存储额度限制，失败不生成半成品画布" }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
-  /inspirations/{id}/revisions/{revision}/resources/{resourceId}:
-    get:
-      tags: [inspirations]
-      summary: 读取审核修订内的作品、封面、参考或画布媒体
-      security: [{}, { sessionCookie: [] }]
-      description: 每次校验当前修订、审核状态、作者/管理员权限及资源白名单。支持 Range，禁止缓存，不跳转长期签名地址。
-      parameters:
-        - { in: path, name: id, required: true, schema: { type: string } }
-        - { in: path, name: revision, required: true, schema: { type: integer, minimum: 1 } }
-        - { in: path, name: resourceId, required: true, schema: { type: string } }
-      responses:
-        "200": { description: 媒体字节 }
-        "206": { description: 媒体字节范围 }
-        "404": { $ref: "#/components/responses/Error" }
   /inspirations/{id}/author-avatar:
     get:
       tags: [inspirations]
@@ -2496,6 +2482,16 @@ paths:
         "200": { description: 标准信封 data 为完整工具 }
         "400": { description: 参数无效或预览资源不符合要求 }
         "401": { description: 未登录 }
+  /skills/added:
+    get:
+      tags: [skills]
+      summary: 获取当前用户已加入及自建的技能轻量目录
+      description: 用于创作台、画布 Agent 和技能选择；预览直接使用返回的媒体地址。
+      responses:
+        "200":
+          description: "标准信封 data 为 {skills}；每项包含 skillId、skillName、description、versionId、version、tag、isLike、isAdded、isOwner、agentMode（可选）及 showcaseMedia。showcaseMedia 为数组，每项只含 type（image 或 video）和 showcaseUrl，无媒体时为 []；不返回 showcaseUri、正文、作者或来源同步详情。"
+        "401": { description: 未登录 }
+        "403": { description: 账号已停用 }
   /skills/presets:
     get:
       tags: [skills]

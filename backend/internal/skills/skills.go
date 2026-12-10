@@ -89,20 +89,24 @@ type SkillItem struct {
 }
 
 // AddedSkillReference is the small contract used by the runtime catalog.
-// The full SkillItem contains editor, sync, author and showcase fields that
-// are only needed by the skill detail/market pages, not when selecting an
-// installed skill for a generation request.
+// It includes preview media without editor, sync or author payloads.
 type AddedSkillReference struct {
-	SkillID     string `json:"skillId"`
-	SkillName   string `json:"skillName"`
-	Description string `json:"description"`
-	VersionID   string `json:"versionId"`
-	Version     string `json:"version"`
-	Tag         string `json:"tag"`
-	IsLike      bool   `json:"isLike"`
-	IsAdded     bool   `json:"isAdded"`
-	IsOwner     bool   `json:"isOwner"`
-	AgentMode   string `json:"agentMode,omitempty"`
+	SkillID       string                    `json:"skillId"`
+	SkillName     string                    `json:"skillName"`
+	Description   string                    `json:"description"`
+	VersionID     string                    `json:"versionId"`
+	Version       string                    `json:"version"`
+	Tag           string                    `json:"tag"`
+	IsLike        bool                      `json:"isLike"`
+	IsAdded       bool                      `json:"isAdded"`
+	IsOwner       bool                      `json:"isOwner"`
+	AgentMode     string                    `json:"agentMode,omitempty"`
+	ShowcaseMedia []AddedSkillShowcaseMedia `json:"showcaseMedia"`
+}
+
+type AddedSkillShowcaseMedia struct {
+	Type        string `json:"type"`
+	ShowcaseURL string `json:"showcaseUrl"`
 }
 
 type SkillCategory struct {
@@ -215,10 +219,15 @@ func (s *Service) AddedSkills(userID string) ([]AddedSkillReference, error) {
 	}
 	references := make([]AddedSkillReference, 0, len(items))
 	for _, item := range items {
+		media := make([]AddedSkillShowcaseMedia, 0, len(item.ShowcaseMedia))
+		for _, preview := range item.ShowcaseMedia {
+			media = append(media, AddedSkillShowcaseMedia{Type: preview.Type, ShowcaseURL: preview.ShowcaseURL})
+		}
 		references = append(references, AddedSkillReference{
 			SkillID: item.SkillID, SkillName: item.SkillName, Description: item.Description,
 			VersionID: item.VersionID, Version: item.Version, Tag: item.Tag,
 			IsLike: item.IsLike, IsAdded: item.IsAdded, IsOwner: item.IsOwner, AgentMode: item.AgentMode,
+			ShowcaseMedia: media,
 		})
 	}
 	return references, nil

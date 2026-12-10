@@ -1,7 +1,36 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 
 import { apiClient } from "@/services/api/request";
 import { addSkill, listAddedSkills } from "@/services/api/skills";
+
+test("added skills retain image and video URLs without reading full details", async () => {
+    const showcaseMedia = [
+        { type: "image", showcaseUrl: "https://media.example.com/cover.webp" },
+        { type: "video", showcaseUrl: "https://media.example.com/clip.mp4" },
+    ];
+    const request = spyOn(apiClient, "request").mockResolvedValue({
+        data: {
+            code: 0,
+            data: {
+                skills: [
+                    { skillId: "preview", skillName: "预览技能", versionId: "v1", showcaseMedia },
+                    { skillId: "empty", skillName: "无封面技能", versionId: "v1", showcaseMedia: [] },
+                ],
+            },
+            msg: "ok",
+        },
+        status: 200,
+        headers: {},
+    });
+    try {
+        const result = await listAddedSkills();
+        expect(result.skills[0].showcaseMedia).toEqual(showcaseMedia.map((media) => ({ ...media, showcaseUri: "" })));
+        expect(result.skills[1].showcaseMedia).toEqual([]);
+        expect(request.mock.calls.map(([config]) => config.url)).toEqual(["/skills/added"]);
+    } finally {
+        request.mockRestore();
+    }
+});
 
 test("added Skills retries a transient backend proxy failure", async () => {
     const original = apiClient.request;
