@@ -3,6 +3,8 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { scopedLocalStorage } from "@/lib/user-scope";
 
+export type CreationModePreference = "text" | "image" | "video";
+
 export type CreationImagePreferences = {
     model?: string;
     imageParameters?: string;
@@ -20,6 +22,7 @@ export type CreationVideoPreferences = {
 };
 
 export type CreationComposerPreferences = {
+    mode?: CreationModePreference;
     image?: CreationImagePreferences;
     video?: CreationVideoPreferences;
 };
@@ -27,6 +30,7 @@ export type CreationComposerPreferences = {
 type CreationPreferencesStore = {
     hydrated: boolean;
     preferences: CreationComposerPreferences;
+    rememberMode: (mode: CreationModePreference) => void;
     rememberImageSettings: (settings: CreationImagePreferences) => void;
     rememberVideoSettings: (settings: CreationVideoPreferences) => void;
 };
@@ -63,12 +67,17 @@ function normalizeVideoPreferences(value: unknown): CreationVideoPreferences | u
     return Object.keys(preferences).length ? preferences : undefined;
 }
 
+function isCreationModePreference(value: unknown): value is CreationModePreference {
+    return value === "text" || value === "image" || value === "video";
+}
+
 export function normalizeCreationComposerPreferences(value: unknown): CreationComposerPreferences {
     if (!value || typeof value !== "object" || Array.isArray(value)) return {};
     const raw = value as Record<string, unknown>;
     const image = normalizeImagePreferences(raw.image);
     const video = normalizeVideoPreferences(raw.video);
     return {
+        ...(isCreationModePreference(raw.mode) ? { mode: raw.mode } : {}),
         ...(image ? { image } : {}),
         ...(video ? { video } : {}),
     };
@@ -79,6 +88,7 @@ export const useCreationPreferencesStore = create<CreationPreferencesStore>()(
         (set) => ({
             hydrated: false,
             preferences: {},
+            rememberMode: (mode) => set((state) => ({ preferences: { ...state.preferences, mode } })),
             rememberImageSettings: (settings) => set((state) => ({ preferences: { ...state.preferences, image: { ...state.preferences.image, ...settings } } })),
             rememberVideoSettings: (settings) => set((state) => ({ preferences: { ...state.preferences, video: { ...state.preferences.video, ...settings } } })),
         }),

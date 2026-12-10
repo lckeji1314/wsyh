@@ -47,15 +47,17 @@ export default function ReferralPage() {
     const total = records.data?.total ?? 0;
 
     return (
-        <WorkspacePage className="referral-page">
-            <PageHeader
-                title="推广中心"
-                actions={
-                    <Button icon={<RefreshCw className="size-3.5" />} loading={overview.isFetching} onClick={refresh}>
-                        刷新
-                    </Button>
-                }
-            />
+        <WorkspacePage className="studio-collection-page referral-page">
+            <div className="studio-band">
+                <PageHeader
+                    title="推广中心"
+                    actions={
+                        <Button icon={<RefreshCw className="size-3.5" />} loading={overview.isFetching} onClick={refresh}>
+                            刷新
+                        </Button>
+                    }
+                />
+            </div>
             <div className="mt-4 grid gap-4">
                 {overview.isPending ? (
                     <Skeleton active paragraph={{ rows: 4 }} />

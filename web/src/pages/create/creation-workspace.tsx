@@ -13,11 +13,11 @@ import { Switch } from "@/components/ui/base/switch";
 import { Reorder, motion, useReducedMotion } from "motion/react";
 import { THINKING_LEVEL_LABELS, type ThinkingLevel, type ThinkingRequest } from "@/lib/text-thinking";
 import { ThinkingLevelSlider } from "@/components/thinking-level-slider";
-import { ArrowUp, AtSign, BookOpen, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Clock3, LoaderCircle, Maximize2, Plus, SlidersHorizontal, Trash2, Waves, X, PenLine } from "lucide-react";
+import { ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Clock3, LoaderCircle, Maximize2, Plus, SlidersHorizontal, Trash2, Waves, X, PenLine } from "lucide-react";
 
 import { WorkingGlow } from "@/components/ai/working-indicator";
 import { formatVideoResolutionLabel as videoResolutionLabel } from "@/lib/video-generation-options";
-import { CanvasResourceMentionTextarea, type CanvasResourceMentionTextareaActions } from "@/components/canvas/canvas-resource-mention-textarea";
+import { CanvasResourceMentionTextarea } from "@/components/canvas/canvas-resource-mention-textarea";
 import { VoiceRecordingButton } from "@/components/conversation/voice-recording-button";
 import { HoverBorderGradient } from "@/components/ui/aceternity/hover-border-gradient";
 import { SpotlightSurface } from "@/components/ui/aceternity/spotlight-surface";
@@ -169,7 +169,6 @@ type ComposerProps = {
     onModeChange: (mode: CreationMode) => void;
     canvasEntry?: boolean;
     compact?: boolean;
-    onOpenSkills?: () => void;
     model: string;
     modelRequirements: ModelRequirements;
     videoProfile: VideoCapabilityConfig;
@@ -215,7 +214,6 @@ function clampCreationPromptHeight(height: number) {
 
 export function CreationComposer(props: ComposerProps) {
     const { t } = useTranslation();
-    const mentionActions = useRef<CanvasResourceMentionTextareaActions | null>(null);
     const [referenceDragOver, setReferenceDragOver] = useState(false);
     const [previewUrl, setPreviewUrl] = useState("");
     const [previewStorageKey, setPreviewStorageKey] = useState<string | undefined>(undefined);
@@ -383,19 +381,6 @@ export function CreationComposer(props: ComposerProps) {
     }, [embedded, composerSurface]);
     const homeToolbar = embedded && !props.canvasEntry;
     const modeControl = !workspaceTeamId && !props.canvasEntry ? <CreationModeMenu mode={props.mode} disabled={interactionBusy} onChange={props.onModeChange} /> : null;
-    const skillControls = (
-        <>
-            {props.onOpenSkills ? (
-                <button type="button" className="creation-chat-control is-action" onClick={props.onOpenSkills} disabled={interactionBusy}>
-                    <BookOpen />
-                    <span>技能</span>
-                </button>
-            ) : null}
-            <button type="button" className="creation-chat-control is-action creation-mention-action" aria-label="引用技能或参考内容" disabled={interactionBusy} onClick={() => mentionActions.current?.openReferencePicker()}>
-                <AtSign />
-            </button>
-        </>
-    );
     const utilityControls = (
         <>
             {!embedded && referencesSupported && !props.attachments.length ? (
@@ -582,7 +567,6 @@ export function CreationComposer(props: ComposerProps) {
                 <div className="creation-chat-editor">
                     <div className="creation-chat-editor-input" style={props.variant === "empty" ? { height: promptHeight } : undefined}>
                         <CanvasResourceMentionTextarea
-                            actionsRef={mentionActions}
                             ref={props.composerFocusRef}
                             value={props.prompt}
                             references={props.references}
@@ -619,7 +603,6 @@ export function CreationComposer(props: ComposerProps) {
                                 {parameterControls}
                             </div>
                             <div className="creation-chat-control-group is-auxiliary">
-                                {skillControls}
                                 {utilityControls}
                                 {clearControl}
                             </div>
@@ -627,7 +610,6 @@ export function CreationComposer(props: ComposerProps) {
                     ) : (
                         <>
                             {modeControl}
-                            {skillControls}
                             <div className="creation-chat-control-group">{utilityControls}</div>
                             <span className="creation-dock-divider" aria-hidden="true" />
                             <div className="creation-chat-control-group">{modelControl}</div>

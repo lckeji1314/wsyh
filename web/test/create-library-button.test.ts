@@ -162,13 +162,18 @@ describe("creation library button", () => {
 });
 
 describe("creation homepage default mode", () => {
-    test("opens new creation on text without restoring a previous mode", () => {
+    test("defaults to Agent mode on first open while preserving existing conversation and chosen mode", () => {
         const source = readCreateSource();
+        const workspace = readCreateWorkspaceSource();
         expect(source).toContain("import { defaultCreationMode, modeLabels,");
         expect(defaultCreationMode).toBe("text");
-        expect(normalizeCreationComposerPreferences({ mode: "video", image: { ratio: "4:3" }, video: { seconds: "8" } })).toEqual({ image: { ratio: "4:3" }, video: { seconds: "8" } });
-        expect(source).toContain("setMode(defaultCreationMode)");
-        expect(source).not.toContain("rememberMode");
+        expect(normalizeCreationComposerPreferences({ mode: "video", image: { ratio: "4:3" }, video: { seconds: "8" } })).toEqual({ mode: "video", image: { ratio: "4:3" }, video: { seconds: "8" } });
+        expect(normalizeCreationComposerPreferences({ mode: "invalid" })).toEqual({});
+        expect(source).toContain("rememberMode(next)");
+        expect(source).toContain("applyConversationModelAndMode");
+        expect(source).not.toContain("CreationSkillPicker");
+        expect(workspace).not.toContain("creation-mention-action");
+        expect(workspace).not.toContain("onOpenSkills");
         const menu = readFileSync(resolve(import.meta.dir, "../src/components/creation-mode-menu.tsx"), "utf8");
         expect(menu).not.toContain('key: "agent"');
     });

@@ -135,6 +135,7 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    border: 1px solid var(--user-border);
     border-radius: var(--user-radius-card);
     background: var(--user-surface);
 }

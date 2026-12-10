@@ -539,33 +539,6 @@
     width: 14px;
     height: 14px;
 }
-.creation-skill-picker {
-    display: grid;
-    gap: var(--space-3);
-}
-.creation-skill-picker-list {
-    display: grid;
-    max-height: 45vh;
-    overflow-y: auto;
-    gap: var(--space-2);
-}
-.creation-skill-picker-list button {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-    padding: var(--space-3);
-    border: 1px solid var(--user-border);
-    border-radius: var(--r-md);
-    background: var(--user-surface);
-    color: var(--user-ink);
-    text-align: left;
-    cursor: pointer;
-}
-.creation-skill-picker-list button[aria-pressed="true"] {
-    background: var(--control-selected-bg);
-    border-color: var(--control-selected-border);
-}
 @media (hover: none) {
     .creation-home .creation-reference-card-remove {
         opacity: 1;

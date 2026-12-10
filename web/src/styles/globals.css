@@ -23057,14 +23057,18 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
     background: var(--user-page-bg);
 }
 
-.app-user-workspace .app-workspace-shell:not(.is-spatial) .app-workspace-stage {
+:root:not([data-skin="longying-ink"]) .app-user-workspace .app-workspace-shell.is-spatial:not(.is-creation-workspace) .app-workspace-stage {
     position: relative;
     background-image: var(--user-stage-horizon);
     background-repeat: no-repeat;
 }
 
+:root:not([data-skin="longying-ink"]) .app-user-workspace .app-workspace-shell.is-spatial:not(.is-creation-workspace) :is(.app-user-content, .app-workspace-grid, .workspace-route-content, .wb-shell, .ecs-shell, .plugins-page) {
+    background: transparent;
+}
+
 @media (min-width: 1024px) {
-    .app-user-workspace .app-workspace-shell:not(.is-spatial) .app-workspace-stage {
+    :root:not([data-skin="longying-ink"]) .app-user-workspace .app-workspace-shell.is-spatial:not(.is-creation-workspace) .app-workspace-stage {
         margin: 8px 8px 8px 0;
         border-radius: 14px;
         box-shadow: var(--user-stage-ring);

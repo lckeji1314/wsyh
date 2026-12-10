@@ -1,9 +1,11 @@
 .referral-page-link-card,
 .referral-page-stat,
 .referral-page-records {
-    border: 1px solid var(--card-border);
-    border-radius: var(--card-radius);
-    background: var(--card-surface);
+    border: 1px solid var(--user-border);
+    border-radius: var(--user-radius-card);
+    background: var(--user-surface);
+    color: var(--user-ink);
+    box-shadow: var(--user-shadow-card);
 }
 
 .referral-page-link-card {
@@ -13,12 +15,13 @@
 }
 
 .referral-page-link-card h2 {
+    color: var(--user-ink);
     font-size: var(--text-label);
     font-weight: 600;
 }
 
 .referral-page-link-card p {
-    color: var(--text-secondary);
+    color: var(--user-ink-muted);
     font-size: var(--text-caption);
     line-height: 1.6;
 }
@@ -35,6 +38,7 @@
 }
 
 .referral-page-code {
+    color: var(--user-ink);
     font-variant-numeric: tabular-nums;
     letter-spacing: 0.08em;
 }
@@ -52,11 +56,12 @@
 }
 
 .referral-page-stat span {
-    color: var(--text-secondary);
+    color: var(--user-ink-muted);
     font-size: var(--text-caption);
 }
 
 .referral-page-stat strong {
+    color: var(--user-ink);
     font-size: var(--text-xl);
     font-variant-numeric: tabular-nums;
     font-weight: 600;
@@ -72,7 +77,7 @@
     gap: var(--space-3);
     grid-template-columns: minmax(0, 1fr) auto;
     padding: var(--space-3) 0;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--user-border);
     font-size: var(--text-ui);
 }
 
@@ -83,18 +88,19 @@
 .referral-page-record-row small {
     display: block;
     margin-top: 2px;
-    color: var(--text-tertiary);
+    color: var(--user-ink-soft);
     font-size: var(--text-caption);
 }
 
 .referral-page-record-row b {
+    color: var(--user-ink);
     font-variant-numeric: tabular-nums;
     font-weight: 600;
 }
 
 .referral-page-empty {
     padding: var(--space-8) 0;
-    color: var(--text-tertiary);
+    color: var(--user-ink-soft);
     font-size: var(--text-caption);
     text-align: center;
 }

@@ -1162,24 +1162,20 @@
     }
 }
 
-/* Studio Aurora material for the plugin directory. */
-:root:not([data-skin="longying-ink"]) .app-workspace-shell.is-spatial .plugins-page {
-    background: transparent;
-}
 :root:not([data-skin="longying-ink"]) .plugins-sidebar-item.is-active {
     background: var(--user-surface-muted);
     color: var(--user-ink);
     box-shadow: none;
 }
 :root:not([data-skin="longying-ink"]) .plugin-card {
-    border: 0;
+    border: 1px solid var(--user-border);
     background: var(--user-surface);
     box-shadow: none;
     transform: none;
 }
 :root:not([data-skin="longying-ink"]) .plugin-card:hover,
 :root:not([data-skin="longying-ink"]) .plugin-card:focus-within {
-    border: 0;
+    border-color: var(--user-border-strong);
     background: var(--user-card-hover);
     box-shadow: none;
     transform: none;

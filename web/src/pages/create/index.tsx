@@ -100,7 +100,6 @@ import { fillablePrompt } from "@/lib/inspirations/resolve";
 import type { CreationInspiration } from "@/lib/inspirations/catalog";
 import { CreationRecentCanvases } from "./creation-recent-canvases";
 import { CreationFeatureShowcase } from "./creation-feature-showcase";
-import { CreationSkillPicker } from "./creation-skill-picker";
 import { openCanvasAgentLaunch, type CanvasAgentLaunchAttachment } from "@/services/canvas-agent-launch";
 import "./creation-entry.css";
 import { createCreationSubmitGate } from "./creation-submit-gate";
@@ -158,6 +157,23 @@ function writeComposerPref(key: string, value: boolean) {
     }
 }
 
+function readRequestedConversationId(): string {
+    if (typeof window === "undefined") return "";
+    return new URLSearchParams(window.location.search).get("conversation")?.trim() || "";
+}
+
+function resolveInitialConversationId(conversations: readonly CreationConversation[]): string {
+    if (!conversations.length) return "";
+    const requested = readRequestedConversationId();
+    if (requested && requested !== "new" && conversations.some((item) => item.id === requested)) return requested;
+    return (conversations.find((item) => item.messages.length > 0) || conversations[0]).id;
+}
+
+function resolvePreferredCreationMode(): CreationMode {
+    if (workspaceTeamId) return "text";
+    return useCreationPreferencesStore.getState().preferences.mode || defaultCreationMode;
+}
+
 export default function CreatePage() {
     const sidebarExtension = useWorkspaceSidebarExtension();
     const { t } = useTranslation();
@@ -166,14 +182,17 @@ export default function CreatePage() {
     const [entryTab, setEntryTab] = useState<"generate" | "canvas">("generate");
     const [canvasLaunchBusy, setCanvasLaunchBusy] = useState(false);
     const canvasLaunchRef = useRef(false);
-    const [skillsOpen, setSkillsOpen] = useState(false);
-    const generateModeRef = useRef<CreationMode>(defaultCreationMode);
+    const initialMode = resolvePreferredCreationMode();
+    const generateModeRef = useRef<CreationMode>(initialMode);
+    const manualModeChangedRef = useRef(false);
+    const restoredConversationKeyRef = useRef("");
     const [openingCanvas, setOpeningCanvas] = useState(false);
     const openingCanvasRef = useRef(false);
     const brandName = useAppearanceStore((state) => state.appearance.brandName);
     const themeHomeHeading = useThemePack()?.copy?.homeHeading;
     const config = useEffectiveConfig();
     const composerPreferencesHydrated = useCreationPreferencesStore((state) => state.hydrated);
+    const rememberMode = useCreationPreferencesStore((state) => state.rememberMode);
     const rememberImageSettings = useCreationPreferencesStore((state) => state.rememberImageSettings);
     const rememberVideoSettings = useCreationPreferencesStore((state) => state.rememberVideoSettings);
     const promptOptimizerInstallation = usePluginStore((state) => state.installations.find((item) => item.manifest.id === PROMPT_OPTIMIZER_PLUGIN_ID));
@@ -196,7 +215,7 @@ export default function CreatePage() {
     const conversationsRef = useRef<CreationConversation[]>(initialConversationSnapshot || []);
     const pinOperationsRef = useRef(new Map<string, symbol>());
     const renameOperationsRef = useRef(new Map<string, symbol>());
-    const [activeId, setActiveId] = useState(() => initialConversationSnapshot?.[0]?.id || "");
+    const [activeId, setActiveId] = useState(() => resolveInitialConversationId(initialConversationSnapshot || []));
     const activeIdRef = useRef(activeId);
     const [hydrated, setHydrated] = useState(() => Boolean(initialConversationSnapshot?.length));
     const [conversationStorageReady, setConversationStorageReady] = useState(false);
@@ -231,7 +250,7 @@ export default function CreatePage() {
     const effectiveHomeHallMode: HomeHallMode = userId ? storeHomeHallMode : publicHomeHall?.homeHallMode || storeHomeHallMode;
     const inspirationSourcesVisible = userId ? storeInspirationSourcesVisible : (publicHomeHall?.inspirationSourcesVisible ?? storeInspirationSourcesVisible);
     const [conversationScope, setConversationScope] = useState<string | null>(() => (initialConversationSnapshot ? activeConversationScope : null));
-    const [mode, setMode] = useState<CreationMode>(defaultCreationMode);
+    const [mode, setMode] = useState<CreationMode>(initialMode);
     const [prompt, setPrompt] = useState("");
     const [attachments, setAttachments] = useState<CreationAttachment[]>([]);
     const promptRef = useRef(prompt);
@@ -335,15 +354,41 @@ export default function CreatePage() {
     promptRef.current = prompt;
     attachmentsRef.current = attachments;
 
+    const applyConversationModelAndMode = useCallback(
+        (conversation: CreationConversation) => {
+            const latestWithMode = [...conversation.messages].reverse().find((message) => Boolean(message.mode));
+            if (latestWithMode?.mode) {
+                const nextMode: CreationMode = workspaceTeamId ? "text" : latestWithMode.mode;
+                generateModeRef.current = nextMode;
+                setMode(nextMode);
+                const latestModelForMode = [...conversation.messages].reverse().find((message) => message.mode === nextMode && Boolean(message.model))?.model;
+                if (latestModelForMode) {
+                    const currentConfig = useConfigStore.getState().config;
+                    const available = selectableModelsByCapability(config, nextMode);
+                    const modelField = nextMode === "text" ? "textModel" : nextMode === "image" ? "imageModel" : "videoModel";
+                    if (available.includes(latestModelForMode) && currentConfig[modelField] !== latestModelForMode) {
+                        updateConfig(modelField, latestModelForMode);
+                    }
+                }
+                return;
+            }
+            const fallbackMode = resolvePreferredCreationMode();
+            generateModeRef.current = fallbackMode;
+            setMode(fallbackMode);
+        },
+        [config, updateConfig],
+    );
+
     const activeConversation = useMemo(() => (conversationScope === activeConversationScope ? conversations.find((item) => item.id === activeId) || conversations[0] : undefined), [activeConversationScope, activeId, conversationScope, conversations]);
     useEffect(() => {
         if (!activeConversation) return;
-        const latest = activeConversation.messages.at(-1);
+        const restoreKey = `${activeConversationScope}:${activeConversation.id}:${activeConversation.messages.length > 0 ? "messages" : "empty"}`;
+        if (restoredConversationKeyRef.current === restoreKey) return;
+        restoredConversationKeyRef.current = restoreKey;
         setEntryTab("generate");
-        setMode(latest?.mode || defaultCreationMode);
-        // Restore on selection, without overriding manual choices on stream updates.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeConversation?.id, activeConversationScope]);
+        applyConversationModelAndMode(activeConversation);
+        // Restore on conversation selection / initial message hydration without overriding manual choices during stream updates.
+    }, [activeConversation, activeConversationScope, applyConversationModelAndMode]);
     const preferredModel = mode === "text" ? config.textModel : mode === "image" ? config.imageModel : config.videoModel;
     const hasPrompt = Boolean(prompt.trim());
     const modelRequirements = useMemo<ModelRequirements>(
@@ -447,7 +492,12 @@ export default function CreatePage() {
     useEffect(() => {
         if (!composerPreferencesHydrated || composerPreferencesInitialized) return;
         setComposerPreferencesInitialized(true);
-    }, [composerPreferencesHydrated, composerPreferencesInitialized]);
+        if (!manualModeChangedRef.current && (!activeConversation || activeConversation.messages.length === 0)) {
+            const preferred = resolvePreferredCreationMode();
+            generateModeRef.current = preferred;
+            if (entryTab !== "canvas") setMode(preferred);
+        }
+    }, [activeConversation, composerPreferencesHydrated, composerPreferencesInitialized, entryTab]);
 
     useEffect(() => {
         if (!composerPreferencesHydrated || !composerPreferencesInitialized || mode !== "image") return;
@@ -505,7 +555,10 @@ export default function CreatePage() {
             conversationsRef.current = next;
             writeCreationConversationSnapshot(scope, next);
             setConversations(next);
-            setActiveId((current) => (next.some((item) => item.id === current) ? current : next[0].id));
+            setActiveId((current) => {
+                if (current && next.some((item) => item.id === current)) return current;
+                return resolveInitialConversationId(next);
+            });
             setConversationScope(scope);
         };
         const session = new CreationHistorySync({
@@ -642,21 +695,6 @@ export default function CreatePage() {
         await saveConversationHistory(next);
     }, []);
 
-    useEffect(() => {
-        setSkillsOpen(false);
-    }, [activeConversation?.id, activeConversationScope]);
-    const toggleSkill = (skill: Skill) => {
-        if (!canUseSkills || !skill.isAdded) return;
-        const reference = mentionReferences.find((item) => item.skill?.skillId === skill.skillId);
-        setPrompt((current) =>
-            reference && selectedCreationReferences(current, [reference]).length ? removeCreationReferenceTokens(current, [reference]) : `${current}${current && !/\s$/.test(current) ? " " : ""}${canvasSkillMentionToken(skill.skillId)} `,
-        );
-    };
-    const openSkills = () => {
-        if (!requireCreationLogin()) return;
-        loadAddedSkills();
-        setSkillsOpen(true);
-    };
     const changeHomeTab = (next: "generate" | "canvas") => {
         if (busy || next === entryTab) return;
         if (next === "canvas") {
@@ -906,7 +944,9 @@ export default function CreatePage() {
         setEntryTab("generate");
         generateModeRef.current = next;
         if (workspaceTeamId && next !== "text") return;
+        manualModeChangedRef.current = true;
         setMode(next);
+        rememberMode(next);
         const nextModels = selectableModelsByCapability(config, next);
         const current = next === "text" ? config.textModel : next === "image" ? config.imageModel : config.videoModel;
         if (!nextModels.includes(current) && nextModels[0]) {
@@ -1559,8 +1599,10 @@ export default function CreatePage() {
     const startNewConversation = () => {
         if (busy || openingCanvas || !conversationStorageReady) return activeId;
         const next = newConversation();
-        setMode(defaultCreationMode);
-        generateModeRef.current = defaultCreationMode;
+        const nextMode = resolvePreferredCreationMode();
+        restoredConversationKeyRef.current = `${activeConversationScope}:${next.id}:empty`;
+        setMode(nextMode);
+        generateModeRef.current = nextMode;
         setEntryTab("generate");
         followLatestMessageRef.current = true;
         setConversations((current) => [next, ...current]);
@@ -1618,9 +1660,10 @@ export default function CreatePage() {
     const selectConversation = (conversation: CreationConversation) => {
         if (busy || openingCanvas || !conversationStorageReady) return;
         followLatestMessageRef.current = true;
+        restoredConversationKeyRef.current = `${activeConversationScope}:${conversation.id}:${conversation.messages.length > 0 ? "messages" : "empty"}`;
         setActiveId(conversation.id);
         setEntryTab("generate");
-        setMode(conversation.messages.at(-1)?.mode || defaultCreationMode);
+        applyConversationModelAndMode(conversation);
         setPrompt("");
         setAttachments([]);
         setDraftReferences([]);
@@ -1907,13 +1950,15 @@ export default function CreatePage() {
         onOpenLibrary: openReferenceLibrary,
         onModeChange: selectMode,
         canvasEntry: entryTab === "canvas",
-        onOpenSkills: canUseSkills ? openSkills : undefined,
         model: selectedModel,
         modelRequirements,
         imageProfile,
         videoProfile,
         config: generationConfig,
-        onModelChange: (value: string) => updateConfig(mode === "text" ? "textModel" : mode === "image" ? "imageModel" : "videoModel", value),
+        onModelChange: (value: string) => {
+            updateConfig(mode === "text" ? "textModel" : mode === "image" ? "imageModel" : "videoModel", value);
+            if (mode === "image") rememberImageSettings({ model: value });
+        },
         ratio,
         setRatio: setComposerRatio,
         seconds,
@@ -2124,17 +2169,6 @@ export default function CreatePage() {
                       sidebarExtension.mount,
                   )
                 : null}
-            {skillsOpen ? (
-                <CreationSkillPicker
-                    open
-                    skills={addedSkills}
-                    selectedIds={selectedCreationReferences(prompt, mentionReferences).flatMap((reference) => (reference.skill ? [reference.skill.skillId] : []))}
-                    status={skillLoadStatus}
-                    onToggle={toggleSkill}
-                    onClose={() => setSkillsOpen(false)}
-                    onRetry={loadAddedSkills}
-                />
-            ) : null}
             {libraryOpen ? (
                 <Suspense fallback={null}>
                     <AssetLibraryPickerModal

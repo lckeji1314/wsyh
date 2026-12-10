@@ -2,13 +2,17 @@
     position: relative;
     min-width: 0;
     padding: 12px;
+    border: 1px solid var(--user-border);
     border-radius: var(--user-radius-card, 16px);
     background: var(--user-surface);
     color: var(--user-ink);
-    transition: background-color var(--user-motion);
+    transition:
+        background-color var(--user-motion),
+        border-color var(--user-motion);
 }
 .team-space-card:hover,
 .team-space-card:focus-within {
+    border-color: var(--user-border-strong);
     background: var(--user-card-hover);
 }
 .team-space-head {
@@ -104,6 +108,7 @@
 }
 .team-stat-card {
     min-width: 0;
+    border: 1px solid var(--user-border);
     border-radius: var(--user-radius-card, 16px);
     padding: 16px 18px;
     background: var(--user-surface);
@@ -171,13 +176,6 @@
 :root:not([data-skin="longying-ink"]) .teams-page .team-space-card {
     min-height: 156px;
     padding: var(--space-3);
-    background: color-mix(in srgb, var(--user-surface) 74%, transparent);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-}
-:root:not([data-skin="longying-ink"]) .teams-page .team-space-card:hover,
-:root:not([data-skin="longying-ink"]) .teams-page .team-space-card:focus-within {
-    background: color-mix(in srgb, var(--user-card-hover) 88%, transparent);
 }
 :root:not([data-skin="longying-ink"]) .teams-page .team-group-list {
     margin-top: var(--space-3);
@@ -185,10 +183,10 @@
 }
 :root:not([data-skin="longying-ink"]) .teams-page .team-group-link {
     min-height: 36px;
-    background: color-mix(in srgb, var(--user-surface-muted) 44%, transparent);
+    background: var(--user-surface-muted);
 }
 :root:not([data-skin="longying-ink"]) .teams-page .team-group-link:hover {
-    background: color-mix(in srgb, var(--user-surface-muted) 82%, transparent);
+    background: var(--user-surface-hover);
 }
 :root:not([data-skin="longying-ink"]) .teams-page .team-create-group {
     margin: var(--space-3) 8px 0;

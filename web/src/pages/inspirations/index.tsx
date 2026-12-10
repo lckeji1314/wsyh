@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import { PaginationBar } from "@/components/layout/workspace-page";
+import { UserAvatar } from "@/components/layout/user-avatar";
 import { WorkspaceErrorState, WorkspaceLoadingState, WorkspaceState } from "@/components/layout/workspace-state";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useAuthEntry } from "@/hooks/use-auth-entry";
@@ -15,9 +16,10 @@ import { resolveInspirations } from "@/lib/inspirations/resolve";
 import { loadInspirationCatalog, type InspirationCatalog } from "@/services/inspiration-catalog";
 import type { UserInspirationInput } from "@/services/api/inspirations";
 import { ApiError } from "@/services/api/request";
+import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { useInspirationStore } from "@/stores/use-inspiration-store";
-import { useUserStore } from "@/stores/use-user-store";
-import { InspirationCover, InspirationDetailModal, isInspirationVideoWork } from "./inspiration-detail-modal";
+import { useUserStore, type LocalUser } from "@/stores/use-user-store";
+import { InspirationCover, InspirationDetailModal, isInspirationVideoWork, resolveInspirationAuthorName } from "./inspiration-detail-modal";
 import { InspirationEditorModal, type InspirationCategoryChoice } from "./inspiration-editor-modal";
 import { useUserInspirations } from "./use-user-inspirations";
 import "./inspirations.css";
@@ -73,6 +75,8 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
     const { message, modal } = App.useApp();
     const { openAuth } = useAuthEntry();
     const navigate = useNavigate();
+    const currentUser = useUserStore((state) => state.user);
+    const brandName = useAppearanceStore((state) => state.appearance.brandName);
 
     const overrides = useInspirationStore((state) => state.overrides);
     const favorites = useInspirationStore((state) => state.favorites);
@@ -455,7 +459,19 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
                         <div className="inspiration-gallery">
                             {paged.map((item) => {
                                 const id = catalogIdOf(item);
-                                return <InspirationCard key={id} item={item} category={categoryLabel(item)} owned={item.ownerId === userId} fresh={isFreshInspiration(item, nowMs)} onOpen={() => void handleOpen(item)} />;
+                                const owned = Boolean(item.ownerId && item.ownerId === userId);
+                                return (
+                                    <InspirationCard
+                                        key={id}
+                                        item={item}
+                                        category={categoryLabel(item)}
+                                        authorName={resolveInspirationAuthorName(item, brandName)}
+                                        owned={owned}
+                                        currentUser={owned ? currentUser : null}
+                                        fresh={isFreshInspiration(item, nowMs)}
+                                        onOpen={() => void handleOpen(item)}
+                                    />
+                                );
                             })}
                         </div>
                         <PaginationBar current={currentPage} pageSize={pageSize} total={visible.length} pageSizeOptions={[30, 60, 90]} onChange={handlePageChange} />
@@ -516,7 +532,24 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
     );
 }
 
-function InspirationCard({ item, category, owned, fresh, onOpen }: { item: CreationInspiration; category: string; owned: boolean; fresh: boolean; onOpen: () => void }) {
+function InspirationCardAvatar({ avatarUrl, authorName, currentUser }: { avatarUrl?: string; authorName: string; currentUser: LocalUser | null }) {
+    const [failed, setFailed] = useState(false);
+    useEffect(() => {
+        setFailed(false);
+    }, [avatarUrl]);
+
+    if (currentUser) {
+        return <UserAvatar user={currentUser} className="inspiration-card-avatar" iconClassName="size-3" />;
+    }
+    const initial = Array.from(authorName.replace(/^@+/, "").trim())[0]?.toUpperCase() || "创";
+    return (
+        <span className="inspiration-card-avatar" aria-hidden="true">
+            {avatarUrl && !failed ? <img src={avatarUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : <span>{initial}</span>}
+        </span>
+    );
+}
+
+function InspirationCard({ item, category, authorName, owned, currentUser, fresh, onOpen }: { item: CreationInspiration; category: string; authorName: string; owned: boolean; currentUser: LocalUser | null; fresh: boolean; onOpen: () => void }) {
     const videoRef = useRef<HTMLVideoElement>(null);
     const [previewing, setPreviewing] = useState(false);
     const [videoFailed, setVideoFailed] = useState(false);
@@ -545,7 +578,7 @@ function InspirationCard({ item, category, owned, fresh, onOpen }: { item: Creat
             <button
                 type="button"
                 className="inspiration-card-open"
-                aria-label={`查看灵感：${item.title}`}
+                aria-label={`查看灵感：${item.title}（${authorName}）`}
                 aria-haspopup="dialog"
                 onClick={onOpen}
                 onMouseEnter={() => {
@@ -591,12 +624,20 @@ function InspirationCard({ item, category, owned, fresh, onOpen }: { item: Creat
                         </span>
                     ) : null}
                 </span>
-                <span className="inspiration-card-title">{item.title}</span>
-                {owned && item.status && item.status !== "approved" ? (
-                    <span className="inspiration-card-review" data-status={item.status}>
-                        {item.status === "rejected" ? "未通过" : "审核中"}
+                <span className="inspiration-card-body">
+                    <span className="inspiration-card-title">{item.title}</span>
+                    <span className="inspiration-card-meta">
+                        <span className="inspiration-card-author">
+                            <InspirationCardAvatar avatarUrl={item.author?.avatarUrl} authorName={authorName} currentUser={currentUser} />
+                            <span className="inspiration-card-author-name">{authorName}</span>
+                        </span>
+                        {owned && item.status && item.status !== "approved" ? (
+                            <span className="inspiration-card-review" data-status={item.status}>
+                                {item.status === "rejected" ? "未通过" : "审核中"}
+                            </span>
+                        ) : null}
                     </span>
-                ) : null}
+                </span>
             </button>
         </article>
     );
