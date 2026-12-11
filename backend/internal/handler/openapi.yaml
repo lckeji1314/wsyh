@@ -47,6 +47,109 @@ tags:
   - name: pose-library
     description: 站点姿势库：浏览、选用，管理员导入与图片同步
 paths:
+  /inspirations/query:
+    post:
+      tags: [inspirations]
+      security: [{}, { sessionCookie: [] }]
+      summary: 按本机收藏列表与媒体条件分页查询灵感
+      description: 只读查询，不保存收藏。最多5000个favoriteIds，作品可见性仍由服务端校验，先筛选排序后分页，data={entries,page,pageSize,hasMore}。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                page: { type: integer, minimum: 1, maximum: 10000, default: 1 }
+                pageSize: { type: integer, minimum: 1, maximum: 100, default: 24 }
+                feed: { type: string, enum: [recommended, latest, featured, favorites] }
+                media: { type: string, enum: [all, image, video, canvas] }
+                q: { type: string, maxLength: 100 }
+                category: { type: string, maxLength: 80 }
+                favoriteIds: { type: array, maxItems: 5000, items: { type: string, maxLength: 64 } }
+      responses:
+        "200": { $ref: "#/components/responses/Envelope" }
+        "400": { $ref: "#/components/responses/Error" }
+  /admin/inspiration-sponsors/{id}/stats:
+    get:
+      tags: [admin, inspirations]
+      summary: 读取每日赞助统计
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+        - { in: query, name: from, required: true, schema: { type: string, format: date } }
+        - { in: query, name: to, required: true, schema: { type: string, format: date } }
+      responses:
+        "200": { description: "data={days:[{sponsorId,day,impressions,clicks}],timezone:Asia/Shanghai}，最多366天，无事件日期无行" }
+        "403": { $ref: "#/components/responses/Error" }
+  /admin/inspiration-sponsors/{id}:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string } }
+    put:
+      tags: [admin, inspirations]
+      summary: 更新赞助配置
+      description: 完整提交并携带当前revision，关联灵感只允许已审核内容。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InspirationSponsorInput" }
+      responses:
+        "200": { $ref: "#/components/responses/Envelope" }
+        "409": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [admin, inspirations]
+      summary: 下线并软删除赞助
+      parameters:
+        - { in: query, name: revision, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200": { description: "data={deleted:true}，保留历史统计" }
+        "409": { $ref: "#/components/responses/Error" }
+  /admin/inspiration-sponsors:
+    get:
+      tags: [admin, inspirations]
+      summary: 分页读取赞助配置
+      parameters:
+        - { in: query, name: page, schema: { type: integer, minimum: 1, maximum: 10000, default: 1 } }
+        - { in: query, name: pageSize, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200": { description: "data={entries,total,page,pageSize}" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [admin, inspirations]
+      summary: 创建赞助配置
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InspirationSponsorInput" }
+      responses:
+        "200": { $ref: "#/components/responses/Envelope" }
+        "403": { $ref: "#/components/responses/Error" }
+  /inspiration-sponsors/{id}/events:
+    post:
+      tags: [inspirations]
+      security: []
+      summary: 记录去重赞助曝光或点击
+      description: 必须先加载赞助列表取得访客Cookie；校验本站Origin。按北京时间日/访客/赞助/事件去重，只供运营参考。
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [revision, type], properties: { revision: { type: integer, minimum: 1 }, type: { type: string, enum: [impression, click] } } }
+      responses:
+        "200": { description: "data={accepted:boolean}，重复事件为false" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /inspiration-sponsors:
+    get:
+      tags: [inspirations]
+      security: []
+      summary: 读取有效赞助卡片
+      description: 最多3条，关联灵感须approved。建立匿名HttpOnly访客Cookie，no-store。公开仅展示字段，label固定赞助。
+      responses:
+        "200": { description: "data={entries:[{id,title,description,sponsorName,coverUrl,targetUrl,position,revision,label}]}" }
   /admin/email-batches:
     get:
       tags: [admin]
@@ -357,7 +460,14 @@ paths:
       tags: [inspirations]
       summary: 读取已审核灵感与本人投稿
       security: [{}, { sessionCookie: [] }]
-      description: 游客只读取 approved；登录用户另包含本人 pending/rejected。data={entries}，每条返回 id、ownerId、author、title、category、mode、image、workUrl、workKind、hasCanvas、hasReferences、status、revision，author 含昵称与头像地址，不含提示词或素材详情。无效会话不降级游客，返回 no-store。
+      description: 游客只读取approved；登录用户另包含本人pending/rejected。data={entries,page,pageSize,hasMore}，摘要只返回展示字段及hasCanvas/hasReferences；不读取提示词正文、参考数组或画布快照。无效会话不降级游客，no-store。
+      parameters:
+        - { in: query, name: feed, schema: { type: string, enum: [recommended, latest, featured] } }
+        - { in: query, name: media, schema: { type: string, enum: [all, image, video, canvas] } }
+        - { in: query, name: page, schema: { type: integer, minimum: 1, maximum: 10000, default: 1 } }
+        - { in: query, name: pageSize, schema: { type: integer, minimum: 1, maximum: 100, default: 24 } }
+        - { in: query, name: q, schema: { type: string, maxLength: 100 } }
+        - { in: query, name: category, schema: { type: string, maxLength: 80 } }
       responses:
         "200": { $ref: "#/components/responses/Envelope" }
         "401": { $ref: "#/components/responses/Error" }
@@ -6282,6 +6392,21 @@ components:
               kind: { type: string, enum: [image, video, audio] }
               url: { type: string, maxLength: 2000 }
               resourceId: { type: string, maxLength: 80 }
+    InspirationSponsorInput:
+      type: object
+      required: [title, sponsorName, coverUrl, targetUrl, position, enabled, startsAt, endsAt]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 120 }
+        description: { type: string, maxLength: 240 }
+        sponsorName: { type: string, minLength: 1, maxLength: 120 }
+        coverUrl: { type: string, maxLength: 2000 }
+        targetUrl: { type: string, maxLength: 2000 }
+        inspirationId: { type: string, maxLength: 64 }
+        position: { type: integer, minimum: 0, maximum: 100 }
+        enabled: { type: boolean }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        revision: { type: integer, minimum: 1, description: 修改时必填 }
     UserInspiration:
       type: object
       required: [id, ownerId, mode, title, status, revision, createdAt, updatedAt]

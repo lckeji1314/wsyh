@@ -80,13 +80,19 @@ function inspirationMedia(entry: UserInspiration): UserInspiration {
     };
 }
 
-export async function listUserInspirations(signal?: AbortSignal): Promise<UserInspirationSummary[]> {
-    return (await http.get<{ entries: UserInspirationSummary[] }>("/inspirations", { signal })).entries.map((entry) => ({
-        ...entry,
-        image: resolveResourceAccessURL(entry.image),
-        workUrl: resolveResourceAccessURL(entry.workUrl),
-        author: { ...entry.author, avatarUrl: entry.author.avatarUrl ? resolveResourceAccessURL(entry.author.avatarUrl) : undefined },
-    }));
+export type InspirationQuery = { page?: number; pageSize?: number; q?: string; category?: string; feed?: "recommended" | "latest" | "featured" | "favorites"; media?: "all" | "image" | "video" | "canvas"; favoriteIds?: string[] };
+export type InspirationPage = { entries: UserInspirationSummary[]; page: number; pageSize: number; hasMore: boolean };
+export async function listUserInspirations(signal?: AbortSignal, params: InspirationQuery = {}): Promise<InspirationPage> {
+    const page = params.feed === "favorites" ? await http.post<InspirationPage>("/inspirations/query", params, { signal }) : await http.get<InspirationPage>("/inspirations", { params: compactApiParams(params), signal });
+    return {
+        ...page,
+        entries: page.entries.map((entry) => ({
+            ...entry,
+            image: resolveResourceAccessURL(entry.image),
+            workUrl: resolveResourceAccessURL(entry.workUrl),
+            author: { ...entry.author, avatarUrl: entry.author.avatarUrl ? resolveResourceAccessURL(entry.author.avatarUrl) : undefined },
+        })),
+    };
 }
 
 export function getUserInspiration(id: string, signal?: AbortSignal) {

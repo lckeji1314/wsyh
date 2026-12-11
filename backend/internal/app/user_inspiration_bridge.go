@@ -27,8 +27,8 @@ func (s *Service) userInspirationDomain() *inspirations.Service {
 	return inspirations.New(s.repo, platformHost{svc: s})
 }
 
-func (s *Service) UserInspirations(userID string) ([]model.UserInspiration, error) {
-	entries, err := s.userInspirationDomain().UserEntries(userID)
+func (s *Service) UserInspirations(userID string, options ...model.InspirationQuery) ([]model.UserInspiration, error) {
+	entries, err := s.userInspirationDomain().UserEntries(userID, options...)
 	if err != nil {
 		return nil, err
 	}
@@ -38,9 +38,7 @@ func (s *Service) UserInspirations(userID string) ([]model.UserInspiration, erro
 	resourceIDs := []string{}
 	for _, entry := range entries {
 		resourceIDs = append(resourceIDs, entry.CoverResourceID, entry.WorkResourceID)
-		if entry.CanvasID != "" {
-			resourceIDs = append(resourceIDs, entry.CanvasResources...)
-		}
+		resourceIDs = append(resourceIDs, assets.ResourceID(entry.PreviewImage), assets.ResourceID(entry.PreviewVideo))
 	}
 	resources, err := s.inspirationResources(resourceIDs)
 	if err != nil {
@@ -153,6 +151,7 @@ func (s *Service) decorateUserInspirations(entries []model.UserInspiration) erro
 	for _, entry := range entries {
 		resourceIDs = append(resourceIDs, entry.CoverResourceID, entry.WorkResourceID)
 		resourceIDs = append(resourceIDs, entry.CanvasResources...)
+		resourceIDs = append(resourceIDs, assets.ResourceID(entry.PreviewImage), assets.ResourceID(entry.PreviewVideo))
 		for _, reference := range entry.References {
 			resourceIDs = append(resourceIDs, reference.ResourceID)
 		}
@@ -324,4 +323,22 @@ func decorateUserInspiration(entry *model.UserInspiration, resources map[string]
 		}
 	}
 	entry.WorkKind = workKind
+	media := func(value string) string {
+		if id := assets.ResourceID(value); id != "" {
+			return resources[id].PublicURL
+		}
+		return value
+	}
+	if entry.Image == "" {
+		entry.Image = media(entry.PreviewImage)
+	}
+	if entry.WorkURL == "" {
+		if value := media(entry.PreviewVideo); value != "" {
+			entry.WorkURL = value
+			entry.WorkKind = "video"
+		} else if value := media(entry.PreviewImage); value != "" {
+			entry.WorkURL = value
+			entry.WorkKind = "image"
+		}
+	}
 }

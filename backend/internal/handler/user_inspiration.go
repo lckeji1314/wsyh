@@ -19,16 +19,36 @@ func RegisterUserInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
 		c.Header("Cache-Control", "no-store")
 		c.Next()
 	})
-	group.GET("", func(c *gin.Context) {
+	list := func(c *gin.Context) {
 		userID, err := userInspirationReaderID(c, svc)
 		if err != nil {
 			failService(c, err)
 			return
 		}
-		entries, err := svc.UserInspirations(userID)
+		query := model.InspirationQuery{Page: 1, PageSize: 24}
+		var parseErr error
+		if c.Request.Method == http.MethodPost {
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 400<<10)
+			parseErr = decodeWorkbenchJSON(c, &query)
+		} else {
+			parseErr = c.ShouldBindQuery(&query)
+		}
+		if parseErr != nil {
+			failService(c, service.BadAuthRequest("分页参数无效"))
+			return
+		}
+		if query.Page < 1 || query.PageSize < 1 {
+			failService(c, service.BadAuthRequest("分页参数无效"))
+			return
+		}
+		entries, err := svc.UserInspirations(userID, query)
 		if err != nil {
 			failService(c, err)
 			return
+		}
+		hasMore := len(entries) > query.PageSize
+		if hasMore {
+			entries = entries[:query.PageSize]
 		}
 		summaries := make([]gin.H, 0, len(entries))
 		for _, entry := range entries {
@@ -36,12 +56,14 @@ func RegisterUserInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
 				"id": entry.ID, "ownerId": entry.OwnerID, "title": entry.Title,
 				"category": entry.Category, "mode": entry.Mode, "image": entry.Image,
 				"workUrl": entry.WorkURL, "workKind": entry.WorkKind,
-				"hasCanvas": entry.CanvasID != "", "hasReferences": len(entry.References) > 0,
+				"hasCanvas": entry.HasCanvas, "hasReferences": entry.HasReferences,
 				"status": entry.Status, "revision": entry.Revision, "author": entry.Author,
 			})
 		}
-		ok(c, gin.H{"entries": summaries})
-	})
+		ok(c, gin.H{"entries": summaries, "page": query.Page, "pageSize": query.PageSize, "hasMore": hasMore})
+	}
+	group.GET("", list)
+	group.POST("/query", list)
 	group.GET("/:id", func(c *gin.Context) {
 		userID, err := userInspirationReaderID(c, svc)
 		if err != nil {

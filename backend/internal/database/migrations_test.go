@@ -29,6 +29,121 @@ func TestRetireDiscoverAndExternalInspirationsUpgrade(t *testing.T) {
 	assertRetireDiscoverUpgrade(t, db)
 }
 
+func TestInspirationPlaybackMigrationPreservesExistingSnapshot(t *testing.T) {
+	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"}, &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = connection.Close() })
+	if err := db.AutoMigrate(&model.UserInspiration{}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := `{"nodes":[{"type":"image","metadata":{"content":"https://example.com/image.png"}},{"type":"video","metadata":{"content":"https://example.com/video.mp4"}}]}`
+	row := model.UserInspiration{ID: "legacy", OwnerID: "owner", Mode: "canvas", Title: "Legacy", CanvasID: "canvas", CanvasSnapshot: snapshot, Status: model.InspirationApproved, Revision: 7}
+	if err := db.Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := migrateInspirationPlayback(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var saved model.UserInspiration
+	if err := db.First(&saved, "id = ?", row.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if saved.CanvasSnapshot != snapshot || saved.Revision != 7 || saved.Status != model.InspirationApproved || saved.PreviewVideo != "https://example.com/video.mp4" || saved.PreviewImage != "https://example.com/image.png" {
+		t.Fatalf("migration changed content: %#v", saved)
+	}
+	if db.Migrator().HasColumn(&model.UserInspiration{}, "has_references") {
+		t.Fatal("computed summary field persisted")
+	}
+}
+
+func TestRetireInspirationSourcesPreservesPreviewSponsorsAndMigrationHistory(t *testing.T) {
+	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"}, &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = connection.Close() })
+	if err := MigrateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	// Recreate the applied V143-V145 boundary without changing their ledger rows.
+	if err := db.AutoMigrate(&userInspirationV143{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Where("version = ?", 146).Delete(&customSchemaMigration{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	snapshot := `{"nodes":[{"type":"image","metadata":{"content":"https://example.com/image.png"}}]}`
+	row := model.UserInspiration{ID: "retained", OwnerID: "owner", Mode: "canvas", Title: "Retained", CanvasID: "canvas", CanvasSnapshot: snapshot, PreviewImage: "https://example.com/image.png", Status: model.InspirationApproved, Revision: 3}
+	if err := db.Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	sponsor := model.InspirationSponsor{ID: "retained-sponsor", Title: "Sponsor", SponsorName: "Partner", InspirationID: row.ID, StartsAt: time.Now().Add(-time.Hour), EndsAt: time.Now().Add(time.Hour), Revision: 2}
+	if err := db.Create(&sponsor).Error; err != nil {
+		t.Fatal(err)
+	}
+	stat := model.InspirationSponsorDaily{SponsorID: sponsor.ID, Day: "2026-12-11", Impressions: 6, Clicks: 2}
+	if err := db.Create(&stat).Error; err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := MigrateSchema(db); err != nil {
+			t.Fatal(err)
+		}
+		if err := RequireSchemaVersion(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var saved model.UserInspiration
+	if err := db.First(&saved, "id = ?", row.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if saved.CanvasSnapshot != snapshot || saved.PreviewImage != row.PreviewImage || saved.Revision != 3 || saved.Status != model.InspirationApproved {
+		t.Fatal("retirement changed retained work")
+	}
+	for _, column := range []string{"playback_source", "douyin_video_id", "source_url", "source_author", "source_inspiration_id"} {
+		if db.Migrator().HasColumn(&userInspirationV143{}, column) {
+			t.Fatalf("retired column remains: %s", column)
+		}
+	}
+	for _, index := range []string{"idx_inspiration_public_page", "idx_inspiration_owner_page"} {
+		if !db.Migrator().HasIndex(&model.UserInspiration{}, index) {
+			t.Fatalf("pagination index missing: %s", index)
+		}
+	}
+	if db.Migrator().HasIndex(&userInspirationV143{}, "idx_user_inspirations_source_inspiration_id") {
+		t.Fatal("retired source index remains")
+	}
+	var savedStat model.InspirationSponsorDaily
+	if err := db.First(&savedStat, "sponsor_id = ? AND day = ?", stat.SponsorID, stat.Day).Error; err != nil || savedStat.Impressions != 6 || savedStat.Clicks != 2 {
+		t.Fatalf("sponsor statistics changed: %v", err)
+	}
+	for _, version := range []int64{143, 144} {
+		var ledger customSchemaMigration
+		if err := db.First(&ledger, "version = ?", version).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range customSchemaMigrations {
+			if item.version == version {
+				if err := validateMigrationRecord(schemaMigration(ledger), item); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+}
+
 func assertRetireDiscoverUpgrade(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	if err := MigrateSchema(db); err != nil {

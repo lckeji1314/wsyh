@@ -12,6 +12,22 @@ import (
 	"yingce/backend/internal/storage"
 )
 
+func TestInspirationPreviewKeepsSnapshotResourceBoundary(t *testing.T) {
+	entry := model.UserInspiration{
+		CanvasResources: []string{"allowed"},
+		CanvasSnapshot:  `{"nodes":[{"type":"image","metadata":{"content":"/api/resources/blocked/file"}},{"type":"image","metadata":{"content":"/api/resources/allowed/file"}},{"type":"video","metadata":{"content":"https://example.com/video.mp4"}}]}`,
+	}
+	RefreshInspirationPreview(&entry)
+	if entry.PreviewImage != "/api/resources/allowed/file" || entry.PreviewVideo != "https://example.com/video.mp4" {
+		t.Fatalf("preview bypassed snapshot boundary: %#v", entry)
+	}
+	entry.CanvasSnapshot = ""
+	RefreshInspirationPreview(&entry)
+	if entry.PreviewImage != "" || entry.PreviewVideo != "" {
+		t.Fatal("removed snapshot left a stale preview")
+	}
+}
+
 func testReadyResource(provider string) *model.Resource {
 	return &model.Resource{
 		ID: "resource-1", UserID: "user-1", Provider: provider, ObjectKey: "users/user-1/image/test.png",

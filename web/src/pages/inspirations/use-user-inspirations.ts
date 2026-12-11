@@ -9,6 +9,8 @@ import {
     listUserInspirations,
     updateUserInspiration,
     type InspirationReference,
+    type InspirationPage,
+    type InspirationQuery,
     type UserInspiration,
     type UserInspirationInput,
     type UserInspirationSummary,
@@ -46,9 +48,9 @@ function sameDraft(entry: UserInspiration, input: UserInspirationInput) {
 }
 
 /** 服务端内容只留在当前账号或游客的查询缓存。 */
-export function useUserInspirations(userId: string | undefined, enabled: boolean) {
+export function useUserInspirations(userId: string | undefined, enabled: boolean, params: InspirationQuery = {}) {
     const queryClient = useQueryClient();
-    const queryKey = ["user-inspirations", userId ?? "guest"] as const;
+    const queryKey = ["user-inspirations", userId ?? "guest", params] as const;
     const mounted = useRef(true);
     const inFlight = useRef(false);
     const [busy, setBusy] = useState(false);
@@ -61,7 +63,7 @@ export function useUserInspirations(userId: string | undefined, enabled: boolean
     const isCurrent = useCallback(() => mounted.current && useUserStore.getState().hydrated && useUserStore.getState().user?.id === userId, [userId]);
     const query = useQuery({
         queryKey,
-        queryFn: ({ signal }) => listUserInspirations(signal),
+        queryFn: ({ signal }) => listUserInspirations(signal, params),
         enabled,
         staleTime: 0,
         gcTime: 0,
@@ -78,7 +80,7 @@ export function useUserInspirations(userId: string | undefined, enabled: boolean
         return userId;
     }
 
-    function remember(entry: UserInspiration, allowInsert = false) {
+    function remember(entry: UserInspiration) {
         if (!isCurrent()) return;
         const summary: UserInspirationSummary = {
             id: entry.id,
@@ -95,11 +97,12 @@ export function useUserInspirations(userId: string | undefined, enabled: boolean
             status: entry.status,
             revision: entry.revision,
         };
-        queryClient.setQueryData<UserInspirationSummary[]>(queryKey, (current = []) => {
-            const index = current.findIndex((item) => item.id === entry.id);
-            if (index < 0) return allowInsert ? [summary, ...current] : current;
-            if (current[index].revision > entry.revision) return current;
-            return current.map((item, position) => (position === index ? summary : item));
+        queryClient.setQueryData<InspirationPage>(queryKey, (current) => {
+            if (!current) return current;
+            const index = current.entries.findIndex((item) => item.id === entry.id);
+            // New entries must be positioned by the server for the selected page and filters.
+            if (index < 0 || current.entries[index].revision > entry.revision) return current;
+            return { ...current, entries: current.entries.map((item, position) => (position === index ? summary : item)) };
         });
     }
 
@@ -130,7 +133,7 @@ export function useUserInspirations(userId: string | undefined, enabled: boolean
                 entry = await updateUserInspiration(entry.id, { ...input, revision: entry.revision });
                 assertCurrent();
             }
-            remember(entry, !item?.ownerId);
+            remember(entry);
             return entry;
         });
     }
@@ -139,7 +142,7 @@ export function useUserInspirations(userId: string | undefined, enabled: boolean
         return mutate(async () => {
             await deleteUserInspiration(id);
             assertCurrent();
-            queryClient.setQueryData<UserInspirationSummary[]>(queryKey, (current = []) => current.filter((item) => item.id !== id));
+            queryClient.setQueryData<InspirationPage>(queryKey, (current) => (current ? { ...current, entries: current.entries.filter((item) => item.id !== id) } : current));
         });
     }
 
@@ -151,5 +154,13 @@ export function useUserInspirations(userId: string | undefined, enabled: boolean
         return { ...item, ...entry };
     }
 
-    return { query, busy, isCurrent, save, remove, detail };
+    return {
+        query: { ...query, data: query.data?.entries },
+        pagination: query.data ? { page: query.data.page, pageSize: query.data.pageSize, hasMore: query.data.hasMore } : undefined,
+        busy,
+        isCurrent,
+        save,
+        remove,
+        detail,
+    };
 }

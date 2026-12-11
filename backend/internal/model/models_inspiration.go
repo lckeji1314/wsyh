@@ -30,6 +30,10 @@ const (
 // UserInspiration 保存用户自建灵感；ClientID 仅用于同一作者的创建重试去重。
 // 只有审核通过的修订公开可读；作者和管理员可以读取待审内容。
 type UserInspiration struct {
+	PreviewImage    string                 `json:"-" gorm:"size:2000"`
+	PreviewVideo    string                 `json:"-" gorm:"size:2000"`
+	HasReferences   bool                   `json:"-" gorm:"->;-:migration"`
+	HasCanvas       bool                   `json:"-" gorm:"->;-:migration"`
 	ID              string                 `json:"id" gorm:"primaryKey;size:64"`
 	OwnerID         string                 `json:"ownerId" gorm:"size:36;not null;index;uniqueIndex:idx_user_inspirations_owner_client,priority:1"`
 	ClientID        *string                `json:"-" gorm:"size:200;uniqueIndex:idx_user_inspirations_owner_client,priority:2"`

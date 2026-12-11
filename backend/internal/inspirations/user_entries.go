@@ -33,8 +33,47 @@ type UserEntryInput struct {
 	CanvasResources []string                     `json:"-"`
 }
 
-func (s *Service) UserEntries(readerID string) ([]model.UserInspiration, error) {
-	return s.repo.UserInspirations(readerID)
+func (s *Service) UserEntries(readerID string, options ...model.InspirationQuery) ([]model.UserInspiration, error) {
+	q := model.InspirationQuery{Page: 1, PageSize: 24}
+	if len(options) > 0 {
+		q = options[0]
+	}
+	if q.Page == 0 {
+		q.Page = 1
+	}
+	if q.PageSize == 0 {
+		q.PageSize = 24
+	}
+	q.Search = strings.TrimSpace(q.Search)
+	q.Category = strings.TrimSpace(q.Category)
+	if q.Feed != "" && q.Feed != "recommended" && q.Feed != "latest" && q.Feed != "featured" && q.Feed != "favorites" {
+		return nil, kernel.BadAuthRequest("灵感排序无效")
+	}
+	if q.Media != "" && q.Media != "all" && q.Media != "image" && q.Media != "video" && q.Media != "canvas" {
+		return nil, kernel.BadAuthRequest("媒体类型无效")
+	}
+	if len(q.FavoriteIDs) > 5000 {
+		return nil, kernel.BadAuthRequest("一次最多查询5000条收藏")
+	}
+	if q.Feed != "favorites" && len(q.FavoriteIDs) > 0 {
+		return nil, kernel.BadAuthRequest("仅收藏筛选允许提交作品编号")
+	}
+	seen := make(map[string]bool, len(q.FavoriteIDs))
+	ids := make([]string, 0, len(q.FavoriteIDs))
+	for _, id := range q.FavoriteIDs {
+		if !strings.HasPrefix(id, "user:") || len(id) <= 5 || len(id) > 64 {
+			return nil, kernel.BadAuthRequest("收藏作品编号无效")
+		}
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	q.FavoriteIDs = ids
+	if q.Page < 1 || q.Page > 10000 || q.PageSize < 1 || q.PageSize > 100 || utf8.RuneCountInString(q.Search) > 100 || utf8.RuneCountInString(q.Category) > 80 {
+		return nil, kernel.BadAuthRequest("分页或筛选参数无效")
+	}
+	return s.repo.UserInspirations(readerID, q)
 }
 
 func (s *Service) UserEntry(readerID string, id string) (*model.UserInspiration, error) {
@@ -47,6 +86,11 @@ func (s *Service) UserEntry(readerID string, id string) (*model.UserInspiration,
 	}
 	if entry.Status != model.InspirationApproved && (readerID == "" || entry.OwnerID != readerID) {
 		return nil, kernel.NotFound("灵感不存在")
+	}
+	if entry.OwnerID != readerID {
+		entry.ReviewNote = ""
+		entry.ReviewedBy = ""
+		entry.ReviewedAt = nil
 	}
 	return entry, nil
 }

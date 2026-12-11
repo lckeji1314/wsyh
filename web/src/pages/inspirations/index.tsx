@@ -1,25 +1,41 @@
+import { useQuery } from "@tanstack/react-query";
 import { Alert, App, Button } from "antd";
-import { Award, Clock, Flame, Heart, Play, Plus, Sparkles, Workflow } from "lucide-react";
+import { Award, ChevronLeft, ChevronRight, Clock, Flame, Heart, Play, Plus, Sparkles, Workflow } from "lucide-react";
 import { ListSearchInput } from "@/components/ui/base/list-search-input";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 
-import { PaginationBar } from "@/components/layout/workspace-page";
 import { UserAvatar } from "@/components/layout/user-avatar";
 import { WorkspaceErrorState, WorkspaceLoadingState, WorkspaceState } from "@/components/layout/workspace-state";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useAuthEntry } from "@/hooks/use-auth-entry";
 import { createClientUUID } from "@/lib/client-id";
 import { catalogIdOf, type CreationInspiration } from "@/lib/inspirations/catalog";
+import { getInspirationSponsors, type InspirationSponsorCard as InspirationSponsorCardData } from "@/services/api/inspiration-sponsors";
 import type { UserInspirationInput } from "@/services/api/inspirations";
 import { ApiError } from "@/services/api/request";
 import { useInspirationStore } from "@/stores/use-inspiration-store";
 import { useUserStore, type LocalUser } from "@/stores/use-user-store";
 import { InspirationCover, InspirationDetailModal, isInspirationVideoWork, resolveInspirationAuthorName } from "./inspiration-detail-modal";
 import { InspirationEditorModal, type InspirationCategoryChoice } from "./inspiration-editor-modal";
+import { InspirationSponsorCard } from "./inspiration-sponsor-card";
 import { useUserInspirations } from "./use-user-inspirations";
 import { useInspirationActions } from "./use-inspiration-actions";
 import "./inspirations.css";
+
+const PAGE_SIZE_OPTIONS = [24, 48, 72] as const;
+
+type InspirationGallerySlot = { kind: "inspiration"; item: CreationInspiration } | { kind: "sponsor"; card: InspirationSponsorCardData };
+
+function interleaveSponsorCards(items: CreationInspiration[], sponsors: InspirationSponsorCardData[]): InspirationGallerySlot[] {
+    const slots: InspirationGallerySlot[] = items.map((item) => ({ kind: "inspiration", item }));
+    if (!items.length || !sponsors.length) return slots;
+    for (const card of sponsors) {
+        const targetIndex = Math.min(Math.max(0, card.position - 1), slots.length);
+        slots.splice(targetIndex, 0, { kind: "sponsor", card });
+    }
+    return slots;
+}
 
 type InspirationFeedTab = "recommended" | "featured" | "latest" | "favorites";
 type InspirationMediaFilter = "all" | "video" | "image" | "canvas";
@@ -37,13 +53,6 @@ function collectCategoryChoices(items: CreationInspiration[], labelOf: (item: Cr
 
 function isFeaturedInspiration(item: CreationInspiration): boolean {
     return item.status === "approved" && (item.mode === "canvas" || item.hasCanvas || Boolean(item.references?.length) || Boolean(item.hasReferences));
-}
-
-function matchesMediaFilter(item: CreationInspiration, filter: InspirationMediaFilter): boolean {
-    if (filter === "all") return true;
-    if (filter === "canvas") return item.mode === "canvas" || Boolean(item.canvasId || item.hasCanvas);
-    if (filter === "video") return isInspirationVideoWork(item) || item.mode === "video";
-    return item.mode === "image" || ((item.mode === "canvas" || Boolean(item.canvasId)) && item.workKind === "image");
 }
 
 export function InspirationHall({ onUse }: { onUse: (item: CreationInspiration) => void }) {
@@ -65,7 +74,6 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
     const { share: handleShare, toggleFavorite: handleToggleFavorite } = useInspirationActions();
 
     const [shouldLoad, setShouldLoad] = useState(false);
-    const remote = useUserInspirations(userId, shouldLoad);
     const localReady = hydrated && !hydrationError;
     const sectionRef = useRef<HTMLElement>(null);
 
@@ -75,7 +83,29 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
     const [search, setSearch] = useState("");
     const debouncedSearch = useDebouncedValue(search, 250);
     const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(30);
+    const [pageSize, setPageSize] = useState<number>(24);
+
+    const serverQueryText = debouncedSearch.trim().slice(0, 100);
+    const serverCategory = category === "all" ? undefined : category.trim().slice(0, 80) || undefined;
+    const remoteParams = useMemo(
+        () => ({
+            page,
+            pageSize,
+            feed: feedTab,
+            media: mediaFilter,
+            ...(feedTab === "favorites" ? { favoriteIds: favorites } : {}),
+            ...(serverQueryText ? { q: serverQueryText } : {}),
+            ...(serverCategory ? { category: serverCategory } : {}),
+        }),
+        [page, pageSize, serverCategory, serverQueryText, feedTab, mediaFilter, favorites],
+    );
+    const remote = useUserInspirations(userId, shouldLoad, remoteParams);
+    const sponsorsQuery = useQuery({
+        queryKey: ["inspiration-sponsors", userId ?? "guest"],
+        queryFn: ({ signal }) => getInspirationSponsors(signal).then((result) => result.entries),
+        enabled: shouldLoad,
+        staleTime: 60_000,
+    });
 
     const [detail, setDetail] = useState<CreationInspiration | null>(null);
     const [detailLoading, setDetailLoading] = useState(false);
@@ -132,44 +162,43 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
 
     const categoryLabel = useCallback((item: CreationInspiration) => item.category?.trim() || "未分类", []);
 
-    // 编辑器使用全部已有分类，浏览筛选只约束大厅中的内容。
-    const categoryChoices = useMemo(() => collectCategoryChoices(entries, categoryLabel), [categoryLabel, entries]);
-    const hasCanvasEntries = useMemo(() => entries.some((item) => item.mode === "canvas" || Boolean(item.canvasId || item.hasCanvas)), [entries]);
-
-    const visible = useMemo(() => {
-        const keyword = debouncedSearch.trim().toLowerCase();
-        const filtered = entries.filter((item) => {
-            if (feedTab === "favorites" && !favoriteSet.has(catalogIdOf(item))) return false;
-            if (feedTab === "featured" && !isFeaturedInspiration(item)) return false;
-            if (!matchesMediaFilter(item, mediaFilter)) return false;
-            if (category !== "all" && (item.category?.trim() ?? "") !== category) return false;
-            if (!keyword) return true;
-            const haystack = [item.title, item.prompt, item.category, categoryLabel(item)].join(" ").toLowerCase();
-            return haystack.includes(keyword);
-        });
-
-        if (feedTab === "favorites") {
-            const orderMap = new Map(favorites.map((id, index) => [id, index]));
-            return [...filtered].sort((left, right) => (orderMap.get(catalogIdOf(left)) ?? 0) - (orderMap.get(catalogIdOf(right)) ?? 0));
-        }
-
-        if (feedTab === "latest") return filtered;
-
-        // 用户自己的投稿优先展示，其余公开作品沿用服务端的上架顺序。
-        const own = filtered.filter((item) => item.ownerId === userId);
-        const shared = filtered.filter((item) => item.ownerId !== userId);
-        return [...own, ...shared];
-    }, [entries, debouncedSearch, feedTab, favoriteSet, favorites, mediaFilter, category, categoryLabel, userId]);
-
-    const lastPage = Math.max(1, Math.ceil(visible.length / pageSize));
-    const currentPage = Math.min(page, lastPage);
-    const paged = useMemo(() => visible.slice((currentPage - 1) * pageSize, currentPage * pageSize), [visible, currentPage, pageSize]);
+    // 保留已观测到的分类选项，避免翻页或选中某个分类后无法切回其他分类。
+    const [knownCategories, setKnownCategories] = useState<InspirationCategoryChoice[]>([]);
+    const pageCategories = useMemo(() => collectCategoryChoices(entries, categoryLabel), [categoryLabel, entries]);
     useEffect(() => {
-        setPage((current) => Math.min(current, lastPage));
-    }, [lastPage]);
+        if (!pageCategories.length) return;
+        setKnownCategories((previous) => {
+            const merged = new Map(previous.map((item) => [item.value, item.label]));
+            let changed = false;
+            for (const choice of pageCategories) {
+                if (!merged.has(choice.value)) {
+                    merged.set(choice.value, choice.label);
+                    changed = true;
+                }
+            }
+            if (!changed) return previous;
+            return [...merged.entries()].sort((left, right) => left[1].localeCompare(right[1], "zh-Hans-CN")).map(([value, label]) => ({ value, label }));
+        });
+    }, [pageCategories]);
+    const categoryChoices = useMemo(() => {
+        if (category === "all" || knownCategories.some((item) => item.value === category)) return knownCategories;
+        return [{ value: category, label: category }, ...knownCategories];
+    }, [category, knownCategories]);
+    const hasCanvasEntries = true;
+
+    const visible = entries;
+
+    const activeSponsors = useMemo(() => {
+        if (page !== 1 || feedTab === "favorites" || mediaFilter !== "all" || category !== "all" || Boolean(serverQueryText)) return [];
+        return sponsorsQuery.data ?? [];
+    }, [category, feedTab, mediaFilter, page, serverQueryText, sponsorsQuery.data]);
+
+    const galleryItems = useMemo(() => interleaveSponsorCards(visible, activeSponsors), [activeSponsors, visible]);
+    const hasMore = Boolean(remote.pagination?.hasMore);
 
     const handlePageChange = (next: number, size: number) => {
-        setPage(next);
+        const clampedPage = Math.max(1, Math.min(10000, next));
+        setPage(clampedPage);
         setPageSize(size);
         window.requestAnimationFrame(() => {
             sectionRef.current?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
@@ -343,27 +372,69 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
                     <div className="inspiration-hall-deferred" aria-hidden="true" />
                 ) : !hydrated || remote.query.isPending ? (
                     <WorkspaceLoadingState label="正在准备灵感" rows={3} />
-                ) : paged.length ? (
+                ) : galleryItems.length ? (
                     <>
                         <div className="inspiration-gallery">
-                            {paged.map((item) => {
+                            {galleryItems.map((slot) => {
+                                if (slot.kind === "sponsor") {
+                                    return <InspirationSponsorCard key={`sponsor-${slot.card.id}-${slot.card.revision}`} card={slot.card} />;
+                                }
+                                const item = slot.item;
                                 const id = catalogIdOf(item);
                                 const owned = Boolean(item.ownerId && item.ownerId === userId);
                                 return <InspirationCard key={id} item={item} category={categoryLabel(item)} authorName={resolveInspirationAuthorName(item)} owned={owned} currentUser={owned ? currentUser : null} onOpen={() => void handleOpen(item)} />;
                             })}
                         </div>
-                        <PaginationBar current={currentPage} pageSize={pageSize} total={visible.length} pageSizeOptions={[30, 60, 90]} onChange={handlePageChange} />
+                        <nav className="inspiration-pagination" aria-label="灵感分页">
+                            <div className="inspiration-pagination-actions">
+                                <div className="inspiration-pagination-sizes" role="group" aria-label="每页显示条数">
+                                    {PAGE_SIZE_OPTIONS.map((size) => (
+                                        <button key={size} type="button" aria-pressed={pageSize === size} disabled={remote.query.isFetching} onClick={() => handlePageChange(1, size)}>
+                                            {size} 条/页
+                                        </button>
+                                    ))}
+                                </div>
+                                <Button size="small" icon={<ChevronLeft className="size-3.5" />} disabled={page <= 1 || remote.query.isFetching} onClick={() => handlePageChange(page - 1, pageSize)}>
+                                    上一页
+                                </Button>
+                                <span className="inspiration-pagination-page">{page}</span>
+                                <Button size="small" disabled={!hasMore || remote.query.isFetching} onClick={() => handlePageChange(page + 1, pageSize)}>
+                                    <span className="inline-flex items-center gap-1">
+                                        <span>下一页</span>
+                                        <ChevronRight className="size-3.5" aria-hidden="true" />
+                                    </span>
+                                </Button>
+                            </div>
+                        </nav>
                     </>
                 ) : remote.query.isError ? null : (
                     <WorkspaceState
                         icon="empty"
-                        kind={hasFilters ? "no-results" : "first-use"}
-                        title={feedTab === "favorites" && !favorites.length ? "还没有点赞收藏的灵感" : hasFilters && search.trim() ? `没有找到与“${search.trim()}”相关的灵感` : hasFilters ? "当前筛选下暂无匹配灵感" : "还没有用户发布的灵感"}
+                        kind={hasFilters || page > 1 ? "no-results" : "first-use"}
+                        title={
+                            page > 1
+                                ? `第 ${page} 页暂无更多灵感`
+                                : feedTab === "favorites" && !favorites.length
+                                  ? "还没有点赞收藏的灵感"
+                                  : hasFilters && search.trim()
+                                    ? `没有找到与“${search.trim()}”相关的灵感`
+                                    : hasFilters
+                                      ? "当前筛选下暂无匹配灵感"
+                                      : "还没有用户发布的灵感"
+                        }
                         description={
-                            feedTab === "favorites" && !favorites.length ? "浏览喜欢的大片或画布模板时点击心形图标，就能在这里随时回看。" : hasFilters ? "试试切换其他类型、分类或清空搜索词。" : "发布你的图片、视频或画布作品，审核通过后会展示在这里。"
+                            page > 1
+                                ? "可以返回上一页继续浏览，或调整筛选条件。"
+                                : feedTab === "favorites" && !favorites.length
+                                  ? "浏览喜欢的大片或画布模板时点击心形图标，就能在这里随时回看。"
+                                  : hasFilters
+                                    ? "试试切换其他类型、分类或清空搜索词。"
+                                    : "发布你的图片、视频或画布作品，审核通过后会展示在这里。"
                         }
                         action={
-                            hasFilters ? (
+                            page > 1 ? (
+                                <Button onClick={() => handlePageChange(page - 1, pageSize)}>返回上一页</Button>
+                            ) : hasFilters ? (
                                 <Button onClick={resetFilters}>查看全部推荐</Button>
                             ) : (
                                 <Button type="primary" icon={<Plus className="size-3.5" />} onClick={openCreator}>

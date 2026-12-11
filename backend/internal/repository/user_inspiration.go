@@ -2,7 +2,9 @@ package repository
 
 import (
 	"errors"
+	"fmt"
 	"strings"
+	"yingce/backend/internal/assets"
 	"yingce/backend/internal/model"
 
 	"gorm.io/gorm"
@@ -11,13 +13,54 @@ import (
 
 var ErrInspirationRevisionConflict = errors.New("inspiration revision changed")
 
-func (r *Repository) UserInspirations(readerID string) ([]model.UserInspiration, error) {
+func (r *Repository) UserInspirations(readerID string, options ...model.InspirationQuery) ([]model.UserInspiration, error) {
+	filter := model.InspirationQuery{Page: 1, PageSize: 24}
+	if len(options) > 0 {
+		filter = options[0]
+	}
 	entries := []model.UserInspiration{}
 	query := r.db.Where("status = ?", model.InspirationApproved)
 	if readerID != "" {
 		query = r.db.Where("status = ? OR owner_id = ?", model.InspirationApproved, readerID)
 	}
-	err := query.Order("created_at desc, id asc").Find(&entries).Error
+	query = query.Order("created_at desc, id asc")
+	if filter.Category != "" {
+		query = query.Where("category = ?", filter.Category)
+	}
+	if filter.Feed == "favorites" {
+		if len(filter.FavoriteIDs) == 0 {
+			return entries, nil
+		}
+		query = query.Where("id IN ?", filter.FavoriteIDs)
+		ranks := make([]string, 0, len(filter.FavoriteIDs))
+		values := make([]any, 0, len(filter.FavoriteIDs))
+		for index, id := range filter.FavoriteIDs {
+			ranks = append(ranks, fmt.Sprintf("WHEN ? THEN %d", index))
+			values = append(values, id)
+		}
+		query = query.Clauses(clause.OrderBy{Expression: clause.Expr{SQL: "CASE id " + strings.Join(ranks, " ") + " END", Vars: values}})
+	} else if readerID != "" && (filter.Feed == "recommended" || filter.Feed == "featured") {
+		query = query.Clauses(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN owner_id = ? THEN 0 ELSE 1 END, created_at DESC, id ASC", Vars: []any{readerID}}})
+	}
+	if filter.Feed == "featured" {
+		query = query.Where("status = ? AND (mode = 'canvas' OR COALESCE(canvas_id,'') <> '' OR COALESCE(\"references\",'') NOT IN ('','[]','null'))", model.InspirationApproved)
+	}
+	switch filter.Media {
+	case "canvas":
+		query = query.Where("mode = 'canvas' OR COALESCE(canvas_id,'') <> ''")
+	case "video", "image":
+		canvasKind := `COALESCE((SELECT kind FROM resources WHERE resources.id = user_inspirations.work_resource_id),'')`
+		effectiveKind := "CASE WHEN work_resource_id <> '' THEN " + canvasKind + " WHEN work_url <> '' THEN CASE WHEN LOWER(work_url) LIKE '%.mp4%' OR LOWER(work_url) LIKE '%.webm%' OR LOWER(work_url) LIKE '%.mov%' OR LOWER(work_url) LIKE '%.m4v%' OR LOWER(work_url) LIKE '%.ogv%' THEN 'video' ELSE 'image' END WHEN COALESCE(preview_video,'') <> '' THEN 'video' WHEN COALESCE(preview_image,'') <> '' THEN 'image' ELSE '' END"
+		query = query.Where("(mode = ? OR (mode = 'canvas' AND ("+effectiveKind+") = ?))", filter.Media, filter.Media)
+	}
+	if filter.Search != "" {
+		literal := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(strings.ToLower(filter.Search))
+		query = query.Where("LOWER(title) LIKE ? ESCAPE '!'", "%"+literal+"%")
+	}
+	projection := []string{"id", "owner_id", "mode", "title", "image", "cover_resource_id", "work_url", "work_resource_id", "category", "canvas_id", "status", "revision", "preview_image", "preview_video",
+		"COALESCE(\"references\",'') NOT IN ('','[]','null') AS has_references",
+		"COALESCE(canvas_id,'') <> '' AS has_canvas"}
+	err := query.Select(projection).Offset((filter.Page - 1) * filter.PageSize).Limit(filter.PageSize + 1).Find(&entries).Error
 	return entries, err
 }
 
@@ -38,7 +81,7 @@ func (r *Repository) AdminUserInspirations(status, search string, page, pageSize
 		return nil, 0, err
 	}
 	entries := []model.UserInspiration{}
-	err := query().Order("updated_at desc, id asc").Offset((page - 1) * pageSize).Limit(pageSize).Find(&entries).Error
+	err := query().Omit("canvas_snapshot", "canvas_resources", "prompt", "references").Order("updated_at desc, id asc").Offset((page - 1) * pageSize).Limit(pageSize).Find(&entries).Error
 	return entries, total, err
 }
 
@@ -49,6 +92,7 @@ func (r *Repository) UserInspiration(id string) (*model.UserInspiration, error) 
 }
 
 func (r *Repository) CreateUserInspiration(entry *model.UserInspiration) (*model.UserInspiration, error) {
+	assets.RefreshInspirationPreview(entry)
 	query := r.db
 	if entry.ClientID != nil {
 		query = query.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "owner_id"}, {Name: "client_id"}}, DoNothing: true})
@@ -66,13 +110,14 @@ func (r *Repository) CreateUserInspiration(entry *model.UserInspiration) (*model
 }
 
 func (r *Repository) UpdateUserInspiration(entry *model.UserInspiration, expectedRevision int64, expectedStatus string, audit *model.AdminAuditEvent) error {
+	assets.RefreshInspirationPreview(entry)
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		query := tx.Model(&model.UserInspiration{}).Where("id = ? AND owner_id = ? AND revision = ?", entry.ID, entry.OwnerID, expectedRevision)
 		if expectedStatus != "" {
 			query = query.Where("status = ?", expectedStatus)
 		}
 		result := query.
-			Select("mode", "title", "image", "cover_resource_id", "work_url", "work_resource_id", "prompt", "category", "references", "canvas_id", "canvas_snapshot", "canvas_resources", "status", "revision", "review_note", "reviewed_by", "reviewed_at", "updated_at").Updates(entry)
+			Select("mode", "title", "image", "cover_resource_id", "work_url", "work_resource_id", "prompt", "category", "references", "canvas_id", "canvas_snapshot", "canvas_resources", "status", "revision", "review_note", "reviewed_by", "reviewed_at", "updated_at", "preview_image", "preview_video").Updates(entry)
 		if result.Error != nil {
 			return result.Error
 		}

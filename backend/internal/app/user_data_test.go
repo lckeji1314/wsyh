@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -19,6 +20,110 @@ import (
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/storage"
 )
+
+func TestInspirationPaginationAndSponsorDelivery(t *testing.T) {
+	db := newInspirationReferenceTestDB(t)
+	if err := db.AutoMigrate(&model.UserInspiration{}, &model.InspirationSponsor{}, &model.InspirationSponsorDaily{}, &model.InspirationSponsorReceipt{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Resource{}); err != nil {
+		t.Fatal(err)
+	}
+	svc := newInspirationTestService(t, db)
+	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive}
+	input := UserInspirationInput{Mode: "video", Title: "Video", Category: "video", Image: "https://example.com/cover.png", WorkURL: "https://example.com/video.mp4"}
+	entry, err := svc.CreateUserInspiration("owner", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ReviewInspiration(admin, entry.ID, 1, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	template, err := svc.CreateUserInspiration("owner", UserInspirationInput{Mode: "image", Title: "Template", Category: "image", WorkURL: "https://example.com/work.png", Prompt: strings.Repeat("prompt", 2000)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ReviewInspiration(admin, template.ID, 1, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := svc.UserInspirations("", model.InspirationQuery{Page: 1, PageSize: 24, Search: "Template", Category: "image"})
+	if err != nil || len(rows) != 1 || rows[0].Prompt != "" || rows[0].CanvasSnapshot != "" {
+		t.Fatalf("list fetched heavy payload: %#v %v", rows, err)
+	}
+	first, err := svc.UserInspirations("", model.InspirationQuery{Page: 1, PageSize: 1})
+	if err != nil || len(first) != 2 {
+		t.Fatalf("page must include one lookahead: %#v %v", first, err)
+	}
+	second, err := svc.UserInspirations("", model.InspirationQuery{Page: 2, PageSize: 1})
+	if err != nil || len(second) != 1 || second[0].ID != first[1].ID {
+		t.Fatalf("second page: %#v %v", second, err)
+	}
+	filtered, err := svc.UserInspirations("", model.InspirationQuery{Page: 1, PageSize: 1, Feed: "favorites", FavoriteIDs: []string{entry.ID, template.ID}})
+	if err != nil || len(filtered) != 2 || filtered[0].ID != entry.ID {
+		t.Fatalf("favorite rank: %#v %v", filtered, err)
+	}
+	filtered, err = svc.UserInspirations("", model.InspirationQuery{Page: 2, PageSize: 1, Feed: "favorites", FavoriteIDs: []string{entry.ID, template.ID}})
+	if err != nil || len(filtered) != 1 || filtered[0].ID != template.ID {
+		t.Fatalf("favorite second page: %#v %v", filtered, err)
+	}
+	filtered, err = svc.UserInspirations("", model.InspirationQuery{Page: 1, PageSize: 1, Media: "image"})
+	if err != nil || len(filtered) != 1 || filtered[0].ID != template.ID {
+		t.Fatalf("media filtered before pagination: %#v %v", filtered, err)
+	}
+	hidden, err := svc.CreateUserInspiration("private-owner", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filtered, err = svc.UserInspirations("", model.InspirationQuery{Page: 1, PageSize: 24, Feed: "favorites", FavoriteIDs: []string{hidden.ID, entry.ID}})
+	if err != nil || len(filtered) != 1 || filtered[0].ID != entry.ID {
+		t.Fatal("favorite filter bypassed visibility")
+	}
+	now := time.Now()
+	draft := InspirationSponsorInput{Title: "Partner", SponsorName: "Studio", CoverURL: "https://example.com/card.png", TargetURL: "https://example.com/offer", StartsAt: now.Add(-time.Hour), EndsAt: now.Add(time.Hour), Enabled: true}
+	if _, err := svc.SaveInspirationSponsor(nil, "", draft); err == nil {
+		t.Fatal("non-admin created sponsor")
+	}
+	sponsor, err := svc.SaveInspirationSponsor(admin, "", draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cards, err := svc.InspirationSponsors()
+	if err != nil || len(cards) != 1 || cards[0].Label != "赞助" {
+		t.Fatalf("delivery: %#v %v", cards, err)
+	}
+	visitor := strings.Repeat("a", 64)
+	for i := 0; i < 2; i++ {
+		accepted, err := svc.RecordInspirationSponsorEvent(sponsor.ID, 1, "impression", visitor)
+		if err != nil || accepted != (i == 0) {
+			t.Fatalf("dedupe %d: %v %v", i, accepted, err)
+		}
+	}
+	if accepted, err := svc.RecordInspirationSponsorEvent(sponsor.ID, 1, "click", visitor); err != nil || !accepted {
+		t.Fatal(err)
+	}
+	day := now.In(sponsorTimezone).Format("2006-01-02")
+	stats, err := svc.InspirationSponsorStats(admin, sponsor.ID, day, day)
+	if err != nil || len(stats) != 1 || stats[0].Impressions != 1 || stats[0].Clicks != 1 {
+		t.Fatalf("stats: %#v %v", stats, err)
+	}
+	draft.InspirationID = entry.ID
+	draft.TargetURL = "/inspirations/" + entry.ID
+	draft.Revision = sponsor.Revision
+	sponsor, err = svc.SaveInspirationSponsor(admin, sponsor.ID, draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.UserInspiration{}).Where("id = ?", entry.ID).Update("status", model.InspirationPending).Error; err != nil {
+		t.Fatal(err)
+	}
+	cards, err = svc.InspirationSponsors()
+	if err != nil || len(cards) != 0 {
+		t.Fatal("sponsor bypassed review")
+	}
+	if _, err := svc.RecordInspirationSponsorEvent(sponsor.ID, sponsor.Revision, "click", visitor); err == nil {
+		t.Fatal("unpublished sponsor accepted event")
+	}
+}
 
 func TestUserInspirationsOwnershipAndImport(t *testing.T) {
 	db := newInspirationReferenceTestDB(t)

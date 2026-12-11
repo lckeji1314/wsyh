@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"yingce/backend/internal/assets"
 
 	"yingce/backend/internal/model"
 
@@ -73,6 +74,78 @@ var customSchemaMigrations = []migration{
 	{version: 142, name: "admin_email_batches", checksum: "sha256:admin-email-batches-v142", apply: func(tx *gorm.DB) error {
 		return tx.AutoMigrate(&model.EmailBatch{}, &model.EmailBatchRecipient{})
 	}},
+	{version: 143, name: "inspiration_playback_sources", checksum: "sha256:inspiration-playback-sources-v143", apply: migrateInspirationPlayback},
+	{version: 144, name: "inspiration_sponsors", checksum: "sha256:inspiration-sponsors-v144", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.InspirationSponsor{}, &model.InspirationSponsorDaily{}, &model.InspirationSponsorReceipt{})
+	}},
+	{version: 146, name: "retire_inspiration_external_sources", checksum: "sha256:retire-inspiration-external-sources-v146", apply: migrateRetireInspirationExternalSources},
+}
+
+// V143 has already been applied locally. Retain its ledger identity and schema
+// only for migration replay; these fields are not part of the runtime model.
+type userInspirationV143 struct {
+	model.UserInspiration
+	PlaybackSource      string `gorm:"size:16;not null;default:file"`
+	DouyinVideoID       string `gorm:"size:32"`
+	SourceURL           string `gorm:"size:2000"`
+	SourceAuthor        string `gorm:"size:160"`
+	SourceInspirationID string `gorm:"size:64;index:idx_user_inspirations_source_inspiration_id"`
+}
+
+func (userInspirationV143) TableName() string { return "user_inspirations" }
+
+func migrateInspirationPlayback(tx *gorm.DB) error {
+	if err := tx.AutoMigrate(&userInspirationV143{}); err != nil {
+		return err
+	}
+	if err := tx.Model(&model.UserInspiration{}).Where("playback_source IS NULL OR playback_source = ''").UpdateColumn("playback_source", "file").Error; err != nil {
+		return err
+	}
+	// Keyset batches keep migration memory bounded even when snapshots are large.
+	last := ""
+	for {
+		rows := []model.UserInspiration{}
+		if err := tx.Select("id", "canvas_snapshot", "canvas_resources").Where("id > ? AND canvas_snapshot <> ''", last).Order("id").Limit(25).Find(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			break
+		}
+		for index := range rows {
+			row := &rows[index]
+			assets.RefreshInspirationPreview(row)
+			if err := tx.Model(&model.UserInspiration{}).Where("id = ?", row.ID).UpdateColumns(map[string]any{"preview_image": row.PreviewImage, "preview_video": row.PreviewVideo}).Error; err != nil {
+				return err
+			}
+			last = row.ID
+		}
+	}
+	for _, statement := range []string{
+		"CREATE INDEX IF NOT EXISTS idx_inspiration_public_page ON user_inspirations (status, created_at DESC, id)",
+		"CREATE INDEX IF NOT EXISTS idx_inspiration_owner_page ON user_inspirations (owner_id, created_at DESC, id)",
+	} {
+		if err := tx.Exec(statement).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func migrateRetireInspirationExternalSources(tx *gorm.DB) error {
+	if !tx.Migrator().HasTable(&model.UserInspiration{}) {
+		return nil
+	}
+	if err := tx.Exec("DROP INDEX IF EXISTS idx_user_inspirations_source_inspiration_id").Error; err != nil {
+		return err
+	}
+	for _, column := range []string{"playback_source", "douyin_video_id", "source_url", "source_author", "source_inspiration_id"} {
+		if tx.Migrator().HasColumn(&userInspirationV143{}, column) {
+			if err := tx.Exec("ALTER TABLE user_inspirations DROP COLUMN " + column).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func migrateRetireDiscoverAndExternalInspirations(tx *gorm.DB) error {
@@ -613,6 +686,16 @@ func validateMixedMigrationStructure(tx *gorm.DB, name string) error {
 	var tables []any
 	var columns []columnCheck
 	switch name {
+	case "inspiration_playback_sources":
+		columns = []columnCheck{{&model.UserInspiration{}, []string{"preview_image", "preview_video"}, false}}
+	case "retire_inspiration_external_sources":
+		for _, column := range []string{"playback_source", "douyin_video_id", "source_url", "source_author", "source_inspiration_id"} {
+			if tx.Migrator().HasColumn(&userInspirationV143{}, column) {
+				return fmt.Errorf("灵感退场字段尚未清理：%s", column)
+			}
+		}
+	case "inspiration_sponsors":
+		tables = []any{&model.InspirationSponsor{}, &model.InspirationSponsorDaily{}, &model.InspirationSponsorReceipt{}}
 	case "user_inspirations":
 		tables = []any{&model.UserInspiration{}}
 		columns = []columnCheck{{&model.UserInspiration{}, []string{"owner_id", "client_id"}, false}}
