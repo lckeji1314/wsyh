@@ -6,7 +6,6 @@ import { defineConfig } from "vite";
 
 import { startupChunks } from "./build/startup-chunks";
 import { resilientPreload } from "./build/resilient-preload";
-import { inspirationContent } from "./build/inspiration-content";
 
 const webDir = dirname(fileURLToPath(import.meta.url));
 const appVersion = process.env.CANVAS_BUILD_VERSION?.trim() || readFileSync(resolve(webDir, "../VERSION"), "utf8").trim();
@@ -25,7 +24,7 @@ const uiLocaleModules: Record<string, string[]> = {
 };
 
 export default defineConfig({
-    plugins: [react(), resilientPreload(), startupChunks(), inspirationContent(webDir)],
+    plugins: [react(), resilientPreload(), startupChunks()],
     worker: { format: "es" },
     define: {
         __APP_VERSION__: JSON.stringify(appVersion),

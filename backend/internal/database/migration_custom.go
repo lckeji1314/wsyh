@@ -1,8 +1,10 @@
 package database
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"yingce/backend/internal/model"
@@ -67,6 +69,47 @@ var customSchemaMigrations = []migration{
 	{version: 138, name: "topup_product_merchandising", checksum: "sha256:topup-product-merchandising-v138", apply: migrateTopupProductMerchandising},
 	{version: 139, name: "database_backup_jobs", checksum: "sha256:database-backup-jobs-v139", apply: func(tx *gorm.DB) error { return tx.AutoMigrate(&model.DatabaseBackup{}) }},
 	{version: 140, name: "banner_recurring_schedule", checksum: "sha256:banner-recurring-schedule-v140", apply: migrateBannerRecurringSchedule},
+	{version: 141, name: "retire_discover_and_external_inspirations", checksum: "sha256:retire-discover-external-inspirations-v141", apply: migrateRetireDiscoverAndExternalInspirations},
+}
+
+func migrateRetireDiscoverAndExternalInspirations(tx *gorm.DB) error {
+	if tx.Migrator().HasTable(&model.SystemSetting{}) {
+		var setting model.SystemSetting
+		err := tx.Where("key = ?", "feature_availability").Take(&setting).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		if err == nil && strings.TrimSpace(setting.ValueJSON) != "" {
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(setting.ValueJSON), &fields); err != nil || fields == nil {
+				return errors.New("功能开放配置格式无效，停止清理发现与外部灵感")
+			}
+			_, hadHall := fields["homeHallMode"]
+			_, hadSources := fields["inspirationSourcesVisible"]
+			if hadHall || hadSources {
+				delete(fields, "homeHallMode")
+				delete(fields, "inspirationSourcesVisible")
+				payload, err := json.Marshal(fields)
+				if err != nil {
+					return err
+				}
+				if err := tx.Model(&model.SystemSetting{}).Where("key = ?", setting.Key).UpdateColumn("value_json", string(payload)).Error; err != nil {
+					return err
+				}
+			}
+		}
+		if err := tx.Where("key IN ?", []string{"inspiration_feed", "inspiration_feed_sync"}).Delete(&model.SystemSetting{}).Error; err != nil {
+			return err
+		}
+	}
+	// Only retired catalog records are removed. Cloned user canvases, resources,
+	// inspirations and the immutable migration ledgers remain untouched.
+	for _, table := range []string{"discover_canvas_likes", "discover_canvas_clones", "discover_canvases", "inspiration_feed_entries"} {
+		if err := tx.Migrator().DropTable(table); err != nil {
+			return fmt.Errorf("清理退场灵感表 %s：%w", table, err)
+		}
+	}
+	return nil
 }
 
 func migrateBannerRecurringSchedule(tx *gorm.DB) error {

@@ -67,17 +67,11 @@ description: 信封、错误码与 OpenAPI
 
 部署入口须提供可信的 `X-Visitor-IP` 并覆盖访客自行提交的同名头；应用 Nginx 只透传该值，不生成替代 IP。Nginx 访问日志同样读取该头，缺失时显示 `-`。来源安全校验使用的直接连接对端地址仅用于判断代理和协议，不作为用户 IP。
 
-## 发现广场与首页展示模式
+## 灵感入口边界
 
-`GET /api/public/home-hall` 可匿名读取首页展示模式，返回 `homeHallMode`（`inspirations`、`discover` 或 `both`）和 `inspirationSourcesVisible`。响应带 `Cache-Control: no-store`。旧配置没有该字段时按 `inspirations` 处理。
+首页与灵感页只读取用户自建投稿。官方发现广场、发现画布管理和外部灵感目录已退场，`/api/public/home-hall`、`/api/public/discover/*`、`/api/discover/*`、`/api/admin/discover/*`、`/api/public/inspirations/feed` 和 `/api/admin/settings/inspiration-feed`（含 `/sync`）均不再注册。
 
-管理员通过 `GET/PATCH /api/admin/settings/features` 读取或更新 `homeHallMode`。PATCH 使用完整功能配置对象，省略字段保留当前值，非法模式返回 400。`GET /api/features` 的 `data.features.homeHallMode` 供已登录首页选择布局。
-
-发现广场公开接口不要求登录，统一使用业务信封。`GET /api/public/discover/canvases` 支持 `page`、`pageSize`、`category`、`q` 和 `sort` 查询，返回已上架的卡片、分类计数和分页信息。`GET /api/public/discover/canvases/:id` 返回脱敏的只读画布快照。画布引用的媒体通过 `GET /api/public/discover/canvases/:id/resources/:resourceId/file` 读取，服务端只允许快照资源白名单并支持 `Range`。公开列表、详情和媒体入口按客户端 IP 限流。
-
-登录用户可以调用 `POST /api/discover/canvases/:id/like` 幂等切换点赞，并调用 `POST /api/discover/canvases/:id/clone` 创建一键同款任务。复刻会预检存储配额，为当前用户物理复制媒体、创建独立资产并重映射画布引用。小模板同步完成，大模板返回 `cloneId`，通过 `GET /api/discover/clones/:cloneId` 轮询 `running`、`succeeded` 或 `failed` 状态。复刻只读取已上架模板，源资源缺失、未就绪或无权访问时拒绝创建。
-
-管理员接口位于 `/api/admin/discover`。`GET /source-canvases` 查询可上架的源画布，`GET /canvases` 和 `GET /canvases/:id` 查询草稿及上下架状态，`POST /canvases` 创建脱敏快照，`PATCH /canvases/:id` 更新元数据或刷新快照，`PATCH /canvases/:id/publish` 与 `/unpublish` 切换发布状态，`DELETE /canvases/:id` 软删除。后台预览媒体使用 `/canvases/:id/resources/:resourceId/file`，所有写操作和媒体读取都在服务端复核管理员权限。上架时逐项校验源画布资源归属，封面必须来自该快照，预演场景暂不支持固化并会明确拒绝。
+功能配置不再提供 `homeHallMode`、`inspirationSourcesVisible` 开关。用户投稿继续使用下文的 `/api/inspirations` 与 `/api/admin/inspirations`，真实作者身份与权限不受外部来源署名退场影响。
 
 ## 短剧批产流水线
 
@@ -288,24 +282,17 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 新建、编辑、列表、详情和只读画布中的托管媒体均复用通用存储地址解析：OSS/CDN 文件由浏览器直接加载，本地文件沿用通用公开资源地址，不经过灵感专用媒体接口。审核、下架与删除只决定灵感记录是否可见，不撤销已经返回的文件链接。编辑使用资源 ID 更新关联，展示地址不写回数据库；画布自动提取的作品和封面分别带 `workFromCanvas`、`coverFromCanvas`，编辑时继续保持自动提取。
 
-列表提供预览地址、筛选标记和安全的 `author={id,name,avatarUrl?}`；打开作品立即显示作者昵称并加载头像，制作详情异步读取提示词、参考素材与画布关联信息，详情的 `revision/status` 必须与列表一致。用户投稿按名称和分类搜索；内置目录仍支持提示词正文搜索。创建、更新和管理员审核仍返回完整条目。审核状态为 `pending/approved/rejected`；修改已公开条目后立即撤出公共列表，不保留旧版并行展示。审核仅批准管理员实际读取的修订，冲突须刷新后重新检查。
+列表提供预览地址、筛选标记和安全的 `author={id,name,avatarUrl?}`；打开作品立即显示作者昵称并加载头像，制作详情异步读取提示词、参考素材与画布关联信息，详情的 `revision/status` 必须与列表一致。用户投稿按名称和分类搜索，不再合并或搜索外部案例目录。创建、更新和管理员审核仍返回完整条目。审核状态为 `pending/approved/rejected`；修改已公开条目后立即撤出公共列表，不保留旧版并行展示。审核仅批准管理员实际读取的修订，冲突须刷新后重新检查。
 
 画布快照在灵感本身持久保存，使用画布公开清洗算法去掉聊天、任务与敏感字段，资源 ID 单独记录白名单；原画布后续编辑不改变已提交内容。展示封面取快照中的首张可展示图片，无图则使用占位。复制会将托管资源保存到使用者自己的存储，原灵感修改或撤下不会影响已经复制的资源。旧关联画布需要管理员先准备快照再批准，GET 不会自动创建公开分享或修改数据。
 
 媒体支持作者已有资源或公开 HTTP(S) 固定地址。资源必须属于作者并且类型与状态有效；外链继续拒绝私网、本地地址、凭据和临时签名。外部站点仍可替换其链接内容，本系统固定的是托管资源和画布快照。作品、封面、参考和画布快照资源均纳入删除引用保护；删除灵感只解除引用。
 
-点赞沿用按账号隔离的浏览器收藏，不代表服务端累计数量。分享只开放已通过投稿；外部目录保留原来源署名，不开放个人改写入口。后台 `hallEnabled` 只控制外部目录，不影响用户投稿审核。
+点赞沿用按账号隔离的浏览器收藏，不代表服务端累计数量。分享只开放已通过投稿；保留用户昵称与头像，外部目录及其来源署名、上新开关均已移除。
 
-## 灵感上新
+## 旧灵感数据升级清理
 
-后端每 6 小时从 GitHub 拉取 YouMind 提示词库（两个 `README_zh.md`）和 awesome-seedance（`data/cases.json`、`data/case-taxonomy.json`），经出站 SSRF 客户端下载，只收正文已是中文的条目。上次有来源失败时 1 小时后重试；多实例部署通过协调器锁只让一个实例同步。服务器访问 GitHub 需要正常 DNS，必要时配置 `HTTPS_PROXY`。后台可单独关闭灵感大厅：关闭后前台不再加载外部灵感目录，只保留用户自建的灵感。数据表见 [后端数据库](/docs/backend/backend-database)。
-
-| 接口 | 入参与结果 |
-| --- | --- |
-| `GET /api/public/inspirations/feed` | 匿名可读，按 IP 每分钟 120 次。返回 `data={hallEnabled,enabled,entries,categories,syncedAt?}`；`entries` 按首次收录时间倒序，最多 3000 条，每条带 `addedAt`（首次收录）与可选的 `publishedAt`；`categories` 为来源 → 分类码 → 中文名。`hallEnabled=false` 时前台不加载外部目录、只保留用户自建灵感；`enabled=false` 时 `entries` 为空。结果在进程内缓存 5 分钟 |
-| `GET /api/admin/settings/inspiration-feed` | 管理员。返回 `data.status={hallEnabled,enabled,intervalHours,lastAttemptAt?,lastSuccessAt?,nextSyncAt?,lastError?,trigger?,sources[],total,bySource}`，`sources[]` 为 `{sourceId,upstream,accepted,created,updated,error?}` |
-| `PATCH /api/admin/settings/inspiration-feed` | 管理员。`{ hallEnabled?: boolean, enabled?: boolean }`，至少提交一个字段，全缺时返回 400；分别控制前台是否加载外部目录、是否同步上新。写入审计，返回最新 `status` |
-| `POST /api/admin/settings/inspiration-feed/sync` | 管理员。立即同步，与请求解绑，最长约 8 分钟；部分来源失败返回 200 并在 `lastError`、`sources[].error` 说明；全部失败返回 502；已关闭或已有同步在进行返回 409。写入审计 |
+定制迁移 141 清理外部上新条目、发现画布快照、发现点赞和复刻任务，以及它们的专用设置。用户自建投稿、审核修订、原画布、已经复制的作品、媒体文件和通用审计保留。详见[灵感管理与升级清理](../overview/inspiration-content)及[后端数据库](/docs/backend/backend-database)。
 
 ## 姿势库
 

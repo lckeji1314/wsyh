@@ -1,6 +1,7 @@
 package database
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -14,6 +15,139 @@ import (
 	"gorm.io/gorm"
 	_ "modernc.org/sqlite"
 )
+
+func TestRetireDiscoverAndExternalInspirationsUpgrade(t *testing.T) {
+	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"}, &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = connection.Close() })
+	assertRetireDiscoverUpgrade(t, db)
+}
+
+func assertRetireDiscoverUpgrade(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	if err := MigrateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	retiredTables := []string{"discover_canvases", "discover_canvas_likes", "discover_canvas_clones", "inspiration_feed_entries"}
+	for _, table := range retiredTables {
+		if db.Migrator().HasTable(table) {
+			t.Fatalf("fresh database recreated retired table %s", table)
+		}
+		for _, value := range Models() {
+			parsed := &gorm.Statement{DB: db}
+			if err := parsed.Parse(value); err != nil {
+				t.Fatal(err)
+			}
+			if parsed.Schema.Table == table {
+				t.Fatalf("retired table %s remains in active models", table)
+			}
+		}
+	}
+	// Reconstruct the pre-retirement tables and ledger while retaining all
+	// unrelated migrations. This exercises the real upgrade entry point.
+	if err := db.AutoMigrate(&model.DiscoverCanvas{}, &model.DiscoverCanvasLike{}, &model.DiscoverCanvasClone{}, &model.InspirationFeedEntry{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range retiredTables {
+		if table == "inspiration_feed_entries" {
+			if err := db.Create(&model.InspirationFeedEntry{ID: "external", SourceID: "youmind", Mode: "image", Title: "外部", Image: "/old.webp", Prompt: "external", ContentHash: "hash", FirstSeenAt: time.Now()}).Error; err != nil {
+				t.Fatal(err)
+			}
+		} else if err := db.Table(table).Create(map[string]any{"id": "retired"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Where("version = ?", 141).Delete(&customSchemaMigration{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	features := `{"homeHallMode":"both","inspirationSourcesVisible":true,"creditsEnabled":false,"custom":{"number":9007199254740993}}`
+	for _, setting := range []model.SystemSetting{
+		{Key: "inspiration_feed", ValueJSON: `{"enabled":true}`},
+		{Key: "inspiration_feed_sync", ValueJSON: `{"lastError":"old"}`},
+		{Key: "feature_availability", ValueJSON: features, UpdatedBy: "original-admin"},
+		{Key: "unrelated-setting", ValueJSON: `{"keep":true}`},
+	} {
+		if err := db.Save(&setting).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, status := range []string{model.InspirationPending, model.InspirationApproved, model.InspirationRejected} {
+		entry := model.UserInspiration{ID: "user:" + status, OwnerID: "owner", Mode: "canvas", Title: status, Status: status, Revision: 7, CanvasID: "user-canvas", CanvasSnapshot: `{"nodes":[]}`, CanvasResources: []string{"user-resource"}, References: []model.InspirationReference{{Kind: "image", ResourceID: "user-resource"}}}
+		if err := db.Create(&entry).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Create(&model.Resource{ID: "user-resource", UserID: "owner", ObjectKey: "user-upload.webp"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.CanvasProject{ID: "user-canvas", UserID: "owner", Title: "Copied canvas", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
+		t.Fatal(err)
+	}
+	var before []model.UserInspiration
+	if err := db.Order("id").Find(&before).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.SystemSetting{}).Where("key = ?", "feature_availability").UpdateColumn("value_json", "not-json").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := MigrateSchema(db); err == nil {
+		t.Fatal("invalid feature configuration must abort cleanup")
+	}
+	for _, table := range retiredTables {
+		var count int64
+		if err := db.Table(table).Count(&count).Error; err != nil || count != 1 {
+			t.Fatalf("failed migration changed %s: count=%d err=%v", table, count, err)
+		}
+	}
+	if err := db.Model(&model.SystemSetting{}).Where("key = ?", "feature_availability").UpdateColumn("value_json", features).Error; err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := MigrateSchema(db); err != nil {
+			t.Fatal(err)
+		}
+		if err := RequireSchemaVersion(db); err != nil {
+			t.Fatal(err)
+		}
+		for _, table := range retiredTables {
+			if db.Migrator().HasTable(table) {
+				t.Fatalf("retired table %s survived/reappeared", table)
+			}
+		}
+	}
+	var after []model.UserInspiration
+	if err := db.Order("id").Find(&after).Error; err != nil || !reflect.DeepEqual(before, after) {
+		t.Fatalf("user inspirations changed: %v", err)
+	}
+	for _, table := range []string{"resources", "canvas_projects"} {
+		var count int64
+		if err := db.Table(table).Where("user_id = ?", "owner").Count(&count).Error; err != nil || count != 1 {
+			t.Fatalf("user content changed in %s: %d %v", table, count, err)
+		}
+	}
+	var deleted int64
+	if err := db.Model(&model.SystemSetting{}).Where("key IN ?", []string{"inspiration_feed", "inspiration_feed_sync"}).Count(&deleted).Error; err != nil || deleted != 0 {
+		t.Fatalf("external settings survived: %d %v", deleted, err)
+	}
+	var setting model.SystemSetting
+	if err := db.Where("key = ?", "feature_availability").First(&setting).Error; err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(setting.ValueJSON), &fields); err != nil || len(fields) != 2 || string(fields["creditsEnabled"]) != "false" || string(fields["custom"]) != `{"number":9007199254740993}` || setting.UpdatedBy != "original-admin" {
+		t.Fatalf("unrelated flags changed: %s %v", setting.ValueJSON, err)
+	}
+	var historical int64
+	if err := db.Table("schema_migrations").Where("version IN ?", []int64{87, 121}).Count(&historical).Error; err != nil || historical != 2 {
+		t.Fatalf("historical ledger identities removed: %d %v", historical, err)
+	}
+}
 
 func createUnrelatedUpgradeTables(t *testing.T, db *gorm.DB) {
 	t.Helper()

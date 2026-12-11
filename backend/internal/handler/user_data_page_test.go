@@ -64,7 +64,6 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 	t.Setenv("REDIS_URL", "")
 	router, db, ownerCookie := profileHandlerFixture(t, "sqlite")
 	RegisterUserInspirationRoutes(router.Group("/api"), runtimeService)
-	RegisterInspirationFeedRoutes(router.Group("/api"), runtimeService)
 	if err := db.Model(&model.User{}).Where("id = ?", "profile-user").Updates(map[string]any{"display_name": "灵感作者", "avatar_mode": "custom", "avatar_version": "preview-avatar"}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -185,14 +184,6 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 	var readerEntry model.UserInspiration
 	if err := json.Unmarshal(request("GET", route, "", readerCookie, 200), &readerEntry); err != nil || readerEntry.Revision != 2 || readerEntry.Prompt != "所有人可见" {
 		t.Fatalf("public detail after update=%#v, error=%v", readerEntry, err)
-	}
-	request("PATCH", "/api/admin/settings/inspiration-feed", `{"hallEnabled":false,"enabled":false}`, adminCookie, 200)
-	var feed struct {
-		HallEnabled bool              `json:"hallEnabled"`
-		Entries     []json.RawMessage `json:"entries"`
-	}
-	if err := json.Unmarshal(request("GET", "/api/public/inspirations/feed", "", "", 200), &feed); err != nil || feed.HallEnabled || len(feed.Entries) != 0 {
-		t.Fatalf("disabled external feed=%#v, error=%v", feed, err)
 	}
 	var deleted struct {
 		OK bool `json:"ok"`

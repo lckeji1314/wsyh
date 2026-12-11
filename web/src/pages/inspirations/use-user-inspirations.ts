@@ -144,7 +144,6 @@ export function useUserInspirations(userId: string | undefined, enabled: boolean
     }
 
     async function detail(item: CreationInspiration, signal?: AbortSignal) {
-        if (!item.ownerId) return item;
         assertCurrentReader();
         const entry = await getUserInspiration(catalogIdOf(item), signal);
         assertCurrentReader();

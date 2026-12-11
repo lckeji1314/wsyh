@@ -17,7 +17,7 @@ import (
 )
 
 func (s *Service) AdminInspirations(actor *model.User, status, search string, page, pageSize int) (*AdminInspirationPage, error) {
-	result, err := s.inspirationFeedDomain().AdminUserEntries(actor, status, search, page, pageSize)
+	result, err := s.userInspirationDomain().AdminUserEntries(actor, status, search, page, pageSize)
 	if err != nil {
 		return nil, err
 	}
@@ -28,7 +28,7 @@ func (s *Service) AdminInspirations(actor *model.User, status, search string, pa
 }
 
 func (s *Service) AdminInspiration(actor *model.User, id string) (*model.UserInspiration, error) {
-	entry, err := s.inspirationFeedDomain().AdminUserEntry(actor, id)
+	entry, err := s.userInspirationDomain().AdminUserEntry(actor, id)
 	if err != nil {
 		return nil, err
 	}
@@ -36,7 +36,7 @@ func (s *Service) AdminInspiration(actor *model.User, id string) (*model.UserIns
 }
 
 func (s *Service) ReviewInspiration(actor *model.User, id string, revision int64, approved bool, note string) (*model.UserInspiration, error) {
-	entry, err := s.inspirationFeedDomain().ReviewUserEntry(actor, id, revision, approved, note)
+	entry, err := s.userInspirationDomain().ReviewUserEntry(actor, id, revision, approved, note)
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +51,7 @@ func (s *Service) PrepareInspirationCanvas(actor *model.User, id string, revisio
 	}
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
-	entry, err := s.inspirationFeedDomain().AdminUserEntry(actor, id)
+	entry, err := s.userInspirationDomain().AdminUserEntry(actor, id)
 	if err != nil {
 		return nil, err
 	}

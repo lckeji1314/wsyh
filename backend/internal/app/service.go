@@ -91,7 +91,7 @@ type Service struct {
 	canvasRealtime           *canvas.RealtimeHub
 	workbench                *workbench.Service
 	poseLibrary              *poselibrary.Service
-	inspirationFeed          *inspirations.Service
+	userInspirations         *inspirations.Service
 	piRunnerMu               sync.Mutex
 	piRunnerWg               sync.WaitGroup
 	piRunners                map[string]context.CancelFunc
@@ -190,7 +190,7 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 	service.canvasRealtime = canvasRealtime
 	service.workbench = workbench.New(service.repo, workbenchAdminGate{svc: service}, workbenchAdminGate{svc: service})
 	service.poseLibrary = poselibrary.New(service.repo, service.dataDir, poseLibraryAdminGate{svc: service})
-	service.inspirationFeed = inspirations.New(service.repo, inspirationFeedAdminGate{svc: service}, service.inspirationFeedLock, service.runWorkerLoop)
+	service.userInspirations = inspirations.New(service.repo, platformHost{svc: service})
 	service.platform = platform.New(service.repo, coordinator, platformHost{svc: service})
 	return service
 }
@@ -219,7 +219,6 @@ func (s *Service) StartWorker() {
 	s.startBillingAutoRefundWorker()
 	s.startArkPortraitWorker()
 	s.startDramaScheduler()
-	s.startInspirationFeedWorker()
 	s.startConsumptionReportWorker()
 	s.startFeishuFeedbackWorker()
 	s.startDatabaseBackupWorker()

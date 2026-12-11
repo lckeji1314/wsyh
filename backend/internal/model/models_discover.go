@@ -1,38 +1,10 @@
 package model
 
-import (
-	"encoding/json"
-	"strings"
-	"time"
-)
+import "time"
 
 type DiscoverCanvasStatus string
 
-const (
-	DiscoverCanvasStatusDraft       DiscoverCanvasStatus = "draft"
-	DiscoverCanvasStatusPublished   DiscoverCanvasStatus = "published"
-	DiscoverCanvasStatusUnpublished DiscoverCanvasStatus = "unpublished"
-)
-
-func (s DiscoverCanvasStatus) IsValid() bool {
-	switch s {
-	case DiscoverCanvasStatusDraft, DiscoverCanvasStatusPublished, DiscoverCanvasStatusUnpublished:
-		return true
-	default:
-		return false
-	}
-}
-
-const (
-	DiscoverCloneStatusRunning   = "running"
-	DiscoverCloneStatusSucceeded = "succeeded"
-	DiscoverCloneStatusFailed    = "failed"
-)
-
-// DiscoverCanvas 是管理员上架到「发现广场」的画布模板快照。
-//
-// 软删除约定：DeletedAt 为普通 *time.Time，查询须显式过滤 deleted_at IS NULL。
-// 上架时冻结脱敏快照与资源白名单，隔离原作者后续编辑或删除对广场的影响。
+// These schemas only replay historical migration 121; custom migration 141 drops their tables.
 type DiscoverCanvas struct {
 	ID                      string               `json:"id" gorm:"primaryKey;size:36"`
 	SourceCanvasID          string               `json:"sourceCanvasId" gorm:"index;size:80"`
@@ -89,39 +61,3 @@ type DiscoverCanvasClone struct {
 }
 
 func (DiscoverCanvasClone) TableName() string { return "discover_canvas_clones" }
-
-func EncodeDiscoverStringSlice(items []string) string {
-	seen := make(map[string]struct{}, len(items))
-	out := make([]string, 0, len(items))
-	for _, item := range items {
-		item = strings.TrimSpace(item)
-		if item == "" {
-			continue
-		}
-		if _, ok := seen[item]; ok {
-			continue
-		}
-		seen[item] = struct{}{}
-		out = append(out, item)
-	}
-	if len(out) == 0 {
-		return "[]"
-	}
-	raw, err := json.Marshal(out)
-	if err != nil {
-		return "[]"
-	}
-	return string(raw)
-}
-
-func DecodeDiscoverStringSlice(raw string) []string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return []string{}
-	}
-	var out []string
-	if err := json.Unmarshal([]byte(raw), &out); err != nil || out == nil {
-		return []string{}
-	}
-	return out
-}

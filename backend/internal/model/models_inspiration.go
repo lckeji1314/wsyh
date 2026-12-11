@@ -60,8 +60,7 @@ type UserInspiration struct {
 	UpdatedAt       time.Time              `json:"updatedAt"`
 }
 
-// InspirationFeedEntry 是从上游提示词库定时同步的灵感条目，即灵感大厅的「上新」。
-// ID 与前端静态目录同形（"<来源>:<上游标识>"）：前端按 ID 去重，静态目录已有的条目以静态目录为准。
+// InspirationFeedEntry only replays migrations 87 and 124; migration 141 drops the table.
 type InspirationFeedEntry struct {
 	ID          string     `json:"id" gorm:"primaryKey;size:200"`
 	SourceID    string     `json:"sourceId" gorm:"size:32;not null;index"`

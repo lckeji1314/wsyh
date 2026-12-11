@@ -140,7 +140,6 @@ export const enUS: DeepStringRecord<typeof zhCN> = {
         allInspirations: "All ideas",
         showMore: "Show more ideas",
         allShown: "Showing all {{count}} ideas",
-        sourcesSummary: "Template and cover credits",
     },
     history: {
         today: "Today",

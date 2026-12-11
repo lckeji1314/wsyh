@@ -138,7 +138,6 @@ export const zhCN = {
         allInspirations: "全部灵感",
         showMore: "展开更多灵感",
         allShown: "已展示全部 {{count}} 个创意",
-        sourcesSummary: "模板与封面来源",
     },
     history: {
         today: "今天",

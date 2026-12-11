@@ -1,94 +1,61 @@
-import { afterEach, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { loadInspirationFiles } from "../scripts/inspiration-content.mjs";
+import { expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
-const webRoot = resolve(import.meta.dir, "..");
-const packageName = "inspiration-content-v1.zip";
-const temporaryDirs: string[] = [];
+const root = resolve(import.meta.dir, "../..");
+const source = (path: string) => readFileSync(resolve(root, path), "utf8");
 
-function workspace() {
-    const directory = mkdtempSync(join(tmpdir(), "yingce-content-test-"));
-    temporaryDirs.push(directory);
-    return directory;
-}
+test("frontend builds and image startup do not install or fetch external inspiration catalogs", () => {
+    const dockerfile = source("Dockerfile");
+    const vite = source("web/vite.config.ts");
+    const entrypoint = source("docker/canvas-web-entrypoint.sh");
 
-afterEach(() => {
-    for (const directory of temporaryDirs.splice(0)) rmSync(directory, { recursive: true, force: true });
+    expect(dockerfile).not.toMatch(/inspiration-installer|inspiration-content|canvas-inspiration|CANVAS_PACKAGED_INSPIRATIONS/);
+    expect(vite).not.toContain("inspirationContent");
+    expect(entrypoint).not.toMatch(/inspiration-content|canvas-inspiration-store|install-inspirations|rollback-inspirations/);
+    for (const path of ["web/bootstrap/inspiration-content-v1.zip", "web/inspiration-content.lock.json", "web/scripts/import-inspirations.mjs", "docker/canvas-inspiration-update.sh"]) {
+        expect(existsSync(resolve(root, path)), path).toBe(false);
+    }
+
+    expect(dockerfile).toContain("COPY --from=web-build /app/web/dist /opt/canvas-release");
+    expect(entrypoint).toContain('mv -f "$stage/index.html" "$html_dir/index.html"');
+    expect(entrypoint).toContain(".canvas-assets-previous");
+    expect(entrypoint).toContain('find "$html_dir/assets" -type f');
+    expect(entrypoint).not.toContain(".canvas-inspirations");
 });
 
-function cli(...args: string[]) {
-    const result = Bun.spawnSync([process.execPath, join(webRoot, "scripts/inspiration-content.mjs"), ...args]);
-    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
-}
-
-test("the source bootstrap installs offline and repacks byte-for-byte with a full release lock", () => {
-    const directory = workspace();
-    const material = join(directory, "public");
-    const output = join(directory, packageName);
-    const updatedLock = join(directory, "next.json");
-    const bytes = readFileSync(join(webRoot, "bootstrap", packageName));
-    const lock = {
-        schemaVersion: 1,
-        version: "2026.10.13",
-        repository: "ddcat-ai/open-ai-canvas",
-        file: packageName,
-        sha256: createHash("sha256").update(bytes).digest("hex"),
-        sizeBytes: bytes.length,
-        sources: { seedance: 767, haohaoxue: 297, youmind: 255 },
-        thumbnails: 355,
-    };
-    const initialLock = join(directory, "initial.json");
-    writeFileSync(initialLock, JSON.stringify(lock));
-    cli("prepare", "--lock", initialLock, "--offline", "--cache", join(directory, "cache"), "--out", material);
-    cli("pack", "--input", material, "--out", output, "--write-lock", updatedLock, "--version", lock.version, "--repository", lock.repository);
-    const published = JSON.parse(readFileSync(updatedLock, "utf8"));
-    expect(lock).toMatchObject(published);
-    expect(readFileSync(join(directory, "cache", `${lock.sha256}.zip`)).equals(readFileSync(output))).toBe(true);
-    expect(readFileSync(`${output}.sha256`, "utf8")).toBe(`${lock.sha256}  ${packageName}\n`);
-    expect(existsSync(join(material, "inspirations/gallery-pool.json"))).toBe(false);
+test("user inspiration details and read-only canvases remain SPA deep links", () => {
+    const nginx = source("nginx.conf");
+    for (const path of ["/inspirations", "/inspirations/"]) {
+        const block = nginx.slice(nginx.indexOf(`location = ${path} {`)).split("}", 1)[0];
+        expect(block).toContain("try_files /index.html =404;");
+    }
+    const route = nginx.match(/location ~ (\^\/inspirations\/\S+)\s*\{([^}]+)\}/);
+    expect(route).not.toBeNull();
+    expect(route![2]).toContain("try_files /index.html =404;");
+    const pattern = new RegExp(route![1]);
+    for (const path of ["/inspirations/user:abc", "/inspirations/user%3Aabc/canvas?revision=2", "/inspirations/user:abc/canvas/"]) {
+        expect(pattern.test(decodeURIComponent(path.split("?", 1)[0])), path).toBe(true);
+    }
+    for (const path of ["/inspirations/manifest.json", "/inspirations/credits.txt", "/inspirations/user:abc/unknown"]) {
+        expect(pattern.test(path), path).toBe(false);
+    }
 });
 
-test("a fork installs its pinned content release, and its cache supports a second offline install", async () => {
-    const directory = workspace();
-    const root = join(directory, "web");
-    const catalog = join(directory, "material/inspirations");
-    const output = join(directory, packageName);
-    const lock = join(root, "inspiration-content.lock.json");
-    mkdirSync(catalog, { recursive: true });
-    mkdirSync(join(root, "bootstrap"), { recursive: true });
-    copyFileSync(join(webRoot, "bootstrap", packageName), join(root, "bootstrap", packageName));
-    const revisions = Object.fromEntries(["seedance", "haohaoxue", "youmind"].map((source) => [source, { revision: "fixture-1", count: 1 }]));
-    writeFileSync(join(catalog, "manifest.json"), JSON.stringify({ sources: revisions }));
-    for (const source of Object.keys(revisions)) {
-        const entries = [{ id: `${source}:1`, sourceId: source, title: "开场", prompt: "镜头沿岸边向前。", image: "https://example.com/cover.webp" }];
-        writeFileSync(join(catalog, `${source}.json`), JSON.stringify({ source, ...revisions[source], entries }));
+test("old media references stay readable while external catalog endpoints are retired", () => {
+    const nginx = source("nginx.conf");
+    const media = nginx.match(/location ~\* (\^\/\(\?:inspirations\|inspiration-thumbs\)\/\S+)\s*\{([^}]+)\}/);
+    expect(media).not.toBeNull();
+    expect(media![2]).toContain("try_files $uri /.canvas-inspirations/current$uri =404;");
+    const pattern = new RegExp(media![1], "i");
+    for (const path of ["/inspirations/manual.png", "/inspiration-thumbs/seedance/kept.webp", "/inspirations/legacy/clip.mp4"]) {
+        expect(pattern.test(path), path).toBe(true);
     }
-    cli("pack", "--input", join(directory, "material"), "--out", output, "--write-lock", lock, "--version", "2026.11.25.1", "--repository", "example-org/fork");
-    const urls: string[] = [];
-    const actualFetch = globalThis.fetch;
-    try {
-        globalThis.fetch = Object.assign(async (url: string | URL | Request) => {
-            urls.push(String(url));
-            return new Response(readFileSync(output));
-        }, actualFetch);
-        const files = await loadInspirationFiles(root);
-        expect(Object.keys(files)).toHaveLength(5);
-        expect(new TextDecoder().decode(files["inspirations/credits.txt"])).toContain("CC BY 4.0");
-        expect(urls).toEqual(["https://github.com/example-org/fork/releases/download/inspirations-v1-2026.11.25.1/inspiration-content-v1.zip"]);
-    } finally {
-        globalThis.fetch = actualFetch;
+    for (const path of ["/inspirations/seedance.json", "/inspirations/credits.txt", "/inspiration-thumbs/index.html"]) {
+        expect(pattern.test(path), path).toBe(false);
     }
-    const installed = join(directory, "installed.zip");
-    cli("prepare", "--lock", lock, "--cache", join(directory, ".local/cache/inspiration-content"), "--offline", "--package", installed);
-    expect(readFileSync(output).equals(readFileSync(installed))).toBe(true);
-
-    const broken = readFileSync(output);
-    broken[0] ^= 1;
-    writeFileSync(output, broken);
-    const checksumBefore = readFileSync(installed);
-    expect(() => cli("prepare", "--lock", lock, "--cache", join(directory, "empty-cache"), "--offline", "--archive", output, "--package", installed)).toThrow("SHA-256");
-    expect(readFileSync(installed).equals(checksumBefore)).toBe(true);
+    for (const path of ["/inspirations/", "/inspiration-thumbs/"]) {
+        const block = nginx.slice(nginx.indexOf(`location ${path} {`)).split("}", 1)[0];
+        expect(block).toContain("return 404;");
+    }
 });

@@ -6,6 +6,9 @@ type DirectUploadInput = app.DirectUploadInput
 type DirectUploadReply = app.DirectUploadReply
 type DirectUploadState = app.DirectUploadState
 
+type UserInspirationInput = app.UserInspirationInput
+type AdminInspirationPage = app.AdminInspirationPage
+
 type AgentAvatarBundleManifest = app.AgentAvatarBundleManifest
 type AgentAvatarBundleImport = app.AgentAvatarBundleImport
 type Live2DImport = app.Live2DImport

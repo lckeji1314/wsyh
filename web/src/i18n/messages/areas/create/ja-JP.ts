@@ -140,7 +140,6 @@ export const jaJP: DeepStringRecord<typeof zhCN> = {
         allInspirations: "すべてのアイデア",
         showMore: "さらにアイデアを表示",
         allShown: "全 {{count}} 個のアイデアを表示しています",
-        sourcesSummary: "テンプレートとカバーの出典",
     },
     history: {
         today: "今日",

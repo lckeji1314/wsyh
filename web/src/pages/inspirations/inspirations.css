@@ -1064,21 +1064,10 @@
     width: 13px;
     height: 13px;
 }
-.inspiration-source-link,
 .inspiration-prompt-heading {
     display: flex;
     align-items: center;
     gap: var(--space-2);
-}
-.inspiration-source-link {
-    width: fit-content;
-    color: var(--color-neutral-200);
-    text-decoration: underline;
-    text-underline-offset: var(--space-1);
-}
-.inspiration-source-link svg {
-    width: var(--space-4);
-    height: var(--space-4);
 }
 .inspiration-prompt-heading {
     justify-content: space-between;

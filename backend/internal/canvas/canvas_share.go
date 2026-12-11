@@ -293,13 +293,13 @@ func canvasShareTokenHash(token string) string {
 func publicCanvasProject(project *model.CanvasProject, token string) (map[string]any, map[string]bool, error) {
 	return publicCanvasProjectWithBuilder(project, func(resourceID string) string {
 		return sharedCanvasResourceURL(token, resourceID)
-	}, false)
+	})
 }
 
 // CaptureInspirationCanvas freezes the same public-safe fields as a canvas share,
 // retaining resource identities rather than mutable share tokens or signed URLs.
 func CaptureInspirationCanvas(project *model.CanvasProject) (string, []string, error) {
-	value, references, err := publicCanvasProjectWithBuilder(project, func(id string) string { return "resource:" + id }, false)
+	value, references, err := publicCanvasProjectWithBuilder(project, func(id string) string { return "resource:" + id })
 	if err != nil {
 		return "", nil, err
 	}
@@ -364,67 +364,7 @@ func (s *Service) CopyInspirationCanvas(userID string, project map[string]any) (
 	return copy, nil
 }
 
-// BuildDiscoverSnapshot 从源画布提取并固化脱敏后的发现广场快照，
-// 保留规范化 "resource:<id>" 引用与节点白名单元数据，剥离密钥、任务态与原资产归属。
-func BuildDiscoverSnapshot(project *model.CanvasProject) (string, []string, int, error) {
-	var source map[string]any
-	if project == nil || json.Unmarshal([]byte(project.PayloadJSON), &source) != nil {
-		return "", nil, 0, errors.New("分享画布数据格式无效")
-	}
-	if scenes, ok := source["previsScenes"].([]any); ok && len(scenes) > 0 {
-		return "", nil, 0, errors.New("发现广场暂不支持包含预演场景的画布")
-	}
-	result, allowedResources, err := publicCanvasProjectWithBuilder(project, func(resourceID string) string {
-		return "resource:" + resourceID
-	}, true)
-	if err != nil {
-		return "", nil, 0, err
-	}
-	encoded, err := json.Marshal(result)
-	if err != nil {
-		return "", nil, 0, err
-	}
-	resourceSet := make(map[string]struct{}, len(allowedResources))
-	for id := range allowedResources {
-		resourceSet[id] = struct{}{}
-	}
-	if refs, refErr := assets.CollectDocumentResourceReferences(string(encoded)); refErr == nil {
-		for _, ref := range refs {
-			if ref.ResourceID != "" {
-				resourceSet[ref.ResourceID] = struct{}{}
-			}
-		}
-	}
-	nodes, _ := result["nodes"].([]any)
-	return string(encoded), assets.SortedIDs(resourceSet), len(nodes), nil
-}
-
-// RenderDiscoverSnapshotForPreview 将发现广场快照中的资源占位符改写为受控的公开预览 URL。
-func RenderDiscoverSnapshotForPreview(discoverID string, snapshotJSON string) (map[string]any, map[string]bool, error) {
-	return RenderDiscoverSnapshotWithURLBuilder(snapshotJSON, func(resourceID string) string {
-		return DiscoverCanvasResourceURL(discoverID, resourceID)
-	})
-}
-
-// RenderDiscoverSnapshotWithURLBuilder 允许自定义预览资源 URL（如管理员预览草稿/已下架快照）。
-func RenderDiscoverSnapshotWithURLBuilder(snapshotJSON string, buildURL func(resourceID string) string) (map[string]any, map[string]bool, error) {
-	var source map[string]any
-	if strings.TrimSpace(snapshotJSON) == "" || json.Unmarshal([]byte(snapshotJSON), &source) != nil {
-		return nil, nil, errors.New("发现画布快照格式无效")
-	}
-	project := &model.CanvasProject{
-		ID:          kernel.StringValue(source["id"]),
-		Title:       kernel.StringValue(source["title"]),
-		PayloadJSON: snapshotJSON,
-	}
-	return publicCanvasProjectWithBuilder(project, buildURL, false)
-}
-
-func DiscoverCanvasResourceURL(discoverID string, resourceID string) string {
-	return "/api/public/discover/canvases/" + discoverID + "/resources/" + resourceID + "/file"
-}
-
-func publicCanvasProjectWithBuilder(project *model.CanvasProject, buildURL func(string) string, preserveResourceKeys bool) (map[string]any, map[string]bool, error) {
+func publicCanvasProjectWithBuilder(project *model.CanvasProject, buildURL func(string) string) (map[string]any, map[string]bool, error) {
 	var source map[string]any
 	if project == nil || json.Unmarshal([]byte(project.PayloadJSON), &source) != nil {
 		return nil, nil, errors.New("分享画布数据格式无效")
@@ -449,7 +389,7 @@ func publicCanvasProjectWithBuilder(project *model.CanvasProject, buildURL func(
 	rawNodes, _ := source["nodes"].([]any)
 	nodes := make([]any, 0, len(rawNodes))
 	for _, rawNode := range rawNodes {
-		if node, ok := publicCanvasNodeWithBuilder(rawNode, buildURL, preserveResourceKeys, allowedResources); ok {
+		if node, ok := publicCanvasNodeWithBuilder(rawNode, buildURL, allowedResources); ok {
 			nodes = append(nodes, node)
 		}
 	}
@@ -511,7 +451,7 @@ func publicCanvasConnections(value any) []any {
 	return result
 }
 
-func publicCanvasNodeWithBuilder(value any, buildURL func(string) string, preserveResourceKeys bool, allowedResources map[string]bool) (map[string]any, bool) {
+func publicCanvasNodeWithBuilder(value any, buildURL func(string) string, allowedResources map[string]bool) (map[string]any, bool) {
 	node, _ := value.(map[string]any)
 	if node == nil || kernel.StringValue(node["id"]) == "" || kernel.StringValue(node["type"]) == "" {
 		return nil, false
@@ -554,35 +494,19 @@ func publicCanvasNodeWithBuilder(value any, buildURL func(string) string, preser
 		}
 		if voiceID != "" {
 			allowedResources[voiceID] = true
-			if preserveResourceKeys {
-				publicMetadata["characterVoiceSampleResourceId"] = voiceID
-			} else {
-				publicMetadata["characterVoiceSampleUrl"] = buildURL(voiceID)
-			}
+			publicMetadata["characterVoiceSampleUrl"] = buildURL(voiceID)
 		}
 	}
 	if resourceID := assets.ResourceID(kernel.StringValue(metadata["storageKey"])); resourceID != "" {
 		allowedResources[resourceID] = true
-		if preserveResourceKeys {
-			publicMetadata["storageKey"] = "resource:" + resourceID
-			publicMetadata["content"] = "resource:" + resourceID
-		} else {
-			publicMetadata["content"] = buildURL(resourceID)
-		}
+		publicMetadata["content"] = buildURL(resourceID)
 	} else if resourceID := assets.ResourceID(kernel.StringValue(metadata["content"])); resourceID != "" {
 		allowedResources[resourceID] = true
-		if preserveResourceKeys {
-			publicMetadata["storageKey"] = "resource:" + resourceID
-			publicMetadata["content"] = "resource:" + resourceID
-		} else {
-			publicMetadata["content"] = buildURL(resourceID)
-		}
+		publicMetadata["content"] = buildURL(resourceID)
 	} else if nodeType := kernel.StringValue(node["type"]); nodeType == "image" || nodeType == "video" || nodeType == "audio" {
 		delete(publicMetadata, "content")
 	}
-	if !preserveResourceKeys {
-		delete(publicMetadata, "storageKey")
-	}
+	delete(publicMetadata, "storageKey")
 	result["metadata"] = publicMetadata
 	return result, true
 }

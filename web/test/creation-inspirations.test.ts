@@ -1,71 +1,12 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
 import localforage from "localforage";
 import { creationInspirationAttachments } from "../src/pages/create/creation-inspirations";
-import { curatedInspirations, inspirationSources } from "../src/lib/inspirations/catalog";
 import { inspirationReferenceResourceId, inspirationReferenceUrl, normalizeInspirationReferences, normalizeInspirationReferenceUrl } from "../src/lib/inspirations/references";
-import { resolveInspirations } from "../src/lib/inspirations/resolve";
 import { resourceFileUrl } from "../src/services/api/resources";
 import * as resourceAPI from "../src/services/api/resources";
 import { useUserStore } from "../src/stores/use-user-store";
 import { flushInspirationPersistence, hydrateInspirationScope, INSPIRATION_STORE_KEY, prepareInspirationScope, useInspirationStore } from "../src/stores/use-inspiration-store";
 import { captureUserSession, setActiveUserScope, withUserScopedPersistenceSuppressed } from "../src/lib/user-scope";
-
-describe("curated creation inspirations", () => {
-    test("all templates have unique titles, usable prompts and local cover assets", () => {
-        expect(curatedInspirations.length).toBe(22);
-        expect(new Set(curatedInspirations.map((item) => item.title)).size).toBe(22);
-        for (const item of curatedInspirations) {
-            expect(["image", "video", "text"]).toContain(item.mode);
-            expect(item.prompt.length).toBeGreaterThan(35);
-            expect(existsSync(resolve(import.meta.dir, "../public", item.image.slice(1)))).toBe(true);
-        }
-    });
-    test("adapted prompts retain provenance and the data license", () => {
-        expect(curatedInspirations.filter((item) => item.sourceId === "chatgpt-prompts").length).toBe(8);
-        const source = inspirationSources["chatgpt-prompts"];
-        expect(source.license).toBe("CC0-1.0");
-        expect(source.revision).toMatch(/^[a-f0-9]{40}$/);
-        expect(source.notice).toContain("不代表实际生成结果");
-    });
-});
-
-describe("inspiration category editing", () => {
-    const builtIn = {
-        id: "seedance:category-edit",
-        title: "分类编辑",
-        description: "分类保存校验",
-        image: "/cover.webp",
-        mode: "image" as const,
-        prompt: "保留分类编辑以外的内容。",
-        category: "原分类",
-        sourceId: "seedance" as const,
-    };
-
-    test("category can be cleared while empty title and undefined fields keep existing values", () => {
-        const previous = useInspirationStore.getState();
-        try {
-            useInspirationStore.setState({ scope: "alice", overrides: {}, favorites: [] });
-            useInspirationStore.getState().updateEntry(builtIn.id, { category: "" });
-            expect(resolveInspirations([builtIn], useInspirationStore.getState()).map((item) => item.category)).toEqual([""]);
-
-            useInspirationStore.getState().updateEntry(builtIn.id, { category: "  新分类  ", title: "", prompt: undefined });
-            expect(useInspirationStore.getState().overrides[builtIn.id]).toEqual({ category: "新分类" });
-            const resolved = resolveInspirations([builtIn], useInspirationStore.getState())[0];
-            expect(resolved.title).toBe(builtIn.title);
-            expect(resolved.category).toBe("新分类");
-            expect(resolved.sourceId).toBe("seedance");
-
-            useInspirationStore.getState().updateEntry(builtIn.id, { description: "", prompt: "" });
-            const cleared = resolveInspirations([builtIn], useInspirationStore.getState())[0];
-            expect(cleared.description).toBe("");
-            expect(cleared.prompt).toBe("");
-        } finally {
-            useInspirationStore.setState(previous);
-        }
-    });
-});
 
 describe("inspiration reference links", () => {
     let previousUser: ReturnType<typeof useUserStore.getState>;
@@ -169,7 +110,7 @@ describe("inspiration reference links", () => {
 
 describe("inspiration account isolation", () => {
     const key = (scope: string) => `${INSPIRATION_STORE_KEY}:user:${scope}`;
-    const snapshot = (favorites: string[] = []) => JSON.stringify({ state: { overrides: {}, favorites }, version: 0 });
+    const snapshot = (favorites: string[] = []) => JSON.stringify({ state: { favorites }, version: 0 });
     const snapshots = new Map<string, string>();
     let windowDescriptor: PropertyDescriptor | undefined;
     let previous: ReturnType<typeof useInspirationStore.getState>;
@@ -207,7 +148,7 @@ describe("inspiration account isolation", () => {
 
         prepareInspirationScope("bob");
         expect(useInspirationStore.getState().favorites).toEqual([]);
-        expect(useInspirationStore.getState().overrides).toEqual({});
+        expect(useInspirationStore.getState()).not.toHaveProperty("overrides");
         await flushInspirationPersistence();
         await hydrateInspirationScope("bob");
         expect(useInspirationStore.getState().favorites).toEqual([]);
@@ -224,20 +165,20 @@ describe("inspiration account isolation", () => {
     test("a delayed read cannot replace a newer session even after returning to the same account", async () => {
         const delayed = Promise.withResolvers<string | null>();
         read.mockImplementationOnce(() => delayed.promise);
-        snapshots.set(key("alice"), snapshot(["current"]));
+        snapshots.set(key("alice"), snapshot(["user:current"]));
         prepareInspirationScope("alice");
         const oldRead = hydrateInspirationScope("alice");
         prepareInspirationScope("bob");
         await hydrateInspirationScope("bob");
         prepareInspirationScope("alice");
         await hydrateInspirationScope("alice");
-        delayed.resolve(snapshot(["stale"]));
+        delayed.resolve(snapshot(["user:stale"]));
         await oldRead;
         expect(useInspirationStore.getState().scope).toBe("alice");
-        expect(useInspirationStore.getState().favorites).toEqual(["current"]);
+        expect(useInspirationStore.getState().favorites).toEqual(["user:current"]);
     });
 
-    test("hydration keeps only supported override fields and ignores retired preferences", async () => {
+    test("hydration keeps only user inspiration favorites and discards retired catalog preferences", async () => {
         snapshots.set(
             key("alice"),
             JSON.stringify({
@@ -245,7 +186,7 @@ describe("inspiration account isolation", () => {
                     custom: "obsolete",
                     hidden: ["seedance:one"],
                     overrides: { "seedance:one": { title: " 新标题 ", category: "", promptZh: "旧中文", tags: ["旧标签"], ratio: "16:9" } },
-                    favorites: ["seedance:one"],
+                    favorites: ["seedance:one", "user:kept", "original:entry"],
                 },
                 version: 0,
             }),
@@ -254,8 +195,8 @@ describe("inspiration account isolation", () => {
         await hydrateInspirationScope("alice");
         const state = useInspirationStore.getState();
         expect(state.hydrationError).toBeNull();
-        expect(state.favorites).toEqual(["seedance:one"]);
-        expect(state.overrides).toEqual({ "seedance:one": { title: "新标题", category: "" } });
+        expect(state.favorites).toEqual(["user:kept"]);
+        expect(state).not.toHaveProperty("overrides");
         expect(state).not.toHaveProperty("hidden");
         expect(state).not.toHaveProperty("custom");
     });
@@ -266,7 +207,7 @@ describe("inspiration account isolation", () => {
         await hydrateInspirationScope("alice");
         expect(useInspirationStore.getState().hydrated).toBe(true);
         expect(useInspirationStore.getState().hydrationError).toBeTruthy();
-        useInspirationStore.getState().toggleFavorite("example");
+        useInspirationStore.getState().toggleFavorite("user:example");
         await flushInspirationPersistence();
         expect(snapshots.get(key("alice"))).toBe("not-json");
     });

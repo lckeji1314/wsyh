@@ -390,16 +390,14 @@ HTTP 请求 -> handler -> service（稳定导入面 / 别名）-> app（组合�
 
 `skill_curation_roots.go` 扩展动态根维护、有效根查询和空表回落；数据库迁移 47 接续 46。
 
-## 创作首页与灵感库
+## 创作首页与用户自建灵感
 
-- `web/src/pages/inspirations/`：创作首页共用的灵感画廊、作品舞台详情、紧凑编辑弹窗、主样式与 `inspiration-editor.css`；`use-user-inspirations.ts` 负责账号范围内查询与原位详情更新。
+- `web/src/pages/inspirations/`：首页共用的用户作品画廊、原比例媒体详情、编辑弹窗与样式；`use-user-inspirations.ts` 负责账号范围查询。
 - `web/src/pages/admin/inspirations/`：投稿列表、作者/作品/参考素材预览和修订审核；`services/api/inspirations.ts` 为用户及后台接口，`pages/canvas/shared.tsx` 复用只读画布渲染固定灵感修订。
-- 用户投稿：`backend/internal/inspirations/user_entries.go` 校验与审核，`app/user_inspiration_bridge.go` 冻结画布和补作者展示，`app/user_inspiration_review.go` 管理审核、受控媒体与复制；`handler/user_inspiration.go` 接口，`repository/user_inspiration.go` 条件更新，`canvas/canvas_share.go` 清洗快照，`repository/resource_reference.go` 保护作品与快照资源，定制迁移 129 增加审核与固定快照。
-- `web/src/lib/inspirations/catalog.ts`、`resolve.ts`、`daily-order.ts`：来源登记表、条目类型与解析、原创条目及每日推荐顺序。
-- `web/src/services/inspiration-catalog.ts`：按需读取同源内容包，并与后端上新按条目 ID 合并。
-- `web/src/stores/use-inspiration-store.ts`：按账号保存本地收藏及历史外部目录改写；前台不再提供本地改写入口，用户投稿以服务器审核结果为准。
-- `web/scripts/import-inspirations.mjs` 在工作目录生成数据，`web/scripts/inspiration-content.mjs` 按 `web/inspiration-content.lock.json` 打包、校验和解包。Vite 和 Web 镜像使用同一份内容。[图库发布与回退](../overview/inspiration-content)
-- 灵感上新：`backend/internal/inspirations/`（`sources.go` 上游解析，与导入脚本同一套 ID 规则；`sync.go` 定时与手动同步；`feed.go` 公开接口与后台状态）、`app/inspiration_feed_bridge.go`、`handler/inspiration_feed.go`、`repository/inspiration_feed.go`；前端 `services/api/inspiration-feed.ts`、`services/inspiration-catalog.ts`（合并去重）、`pages/admin/components/inspiration-feed-row.tsx`（功能开放页的开关与立即同步）。
+- 用户投稿：`backend/internal/inspirations/service.go`、`user_entries.go` 管理投稿归属与审核，`app/user_inspiration_bridge.go` 冻结画布并补齐作者/媒体展示，`app/user_inspiration_review.go` 管理审核、预览与复制；`handler/user_inspiration.go` 注册接口，`repository/user_inspiration.go` 条件更新，`canvas/canvas_share.go` 清洗和渲染快照，`repository/resource_reference.go` 保护作品与快照资源。
+- `web/src/lib/inspirations/catalog.ts` 定义用户作品视图类型，`references.ts` 处理参考素材；筛选与推荐顺序留在灵感页面。`web/src/stores/use-inspiration-store.ts` 只保存按账号隔离的用户灵感点赞，不再加载外部目录改写和隐藏记录。
+- 官方发现广场、发现画布后台、外部来源页/署名、目录导入、定时上新和内容包构建/更新入口均已退场；部署不再下载或恢复外部目录。旧 Web 卷仅保留已有作品引用的媒体 URL 可读。
+- 定制迁移 141 在 `backend/internal/database/migration_custom.go` 清理四张专属表和旧设置，保留用户作品、媒体和历史迁移账本。操作边界见[灵感管理与升级清理](../overview/inspiration-content)。
 
 ## 画布外观
 

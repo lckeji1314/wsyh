@@ -104,3 +104,42 @@ func postgresDSNWithSearchPath(dsn string, schemaName string) (string, error) {
 	parsed.RawQuery = query.Encode()
 	return parsed.String(), nil
 }
+
+func TestPostgresRetireDiscoverAndExternalInspirationsUpgrade(t *testing.T) {
+	dsn := strings.TrimSpace(os.Getenv("CANVAS_TEST_POSTGRES_DSN"))
+	if dsn == "" {
+		t.Skip("CANVAS_TEST_POSTGRES_DSN is not configured")
+	}
+	base, err := Open(Config{Driver: "postgres", DSN: dsn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseSQL, err := base.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer baseSQL.Close()
+	name := fmt.Sprintf("retire_external_inspirations_%d", time.Now().UnixNano())
+	if err := base.Exec(`CREATE SCHEMA "` + name + `"`).Error; err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := base.Exec(`DROP SCHEMA IF EXISTS "` + name + `" CASCADE`).Error; err != nil {
+			t.Error(err)
+		}
+	}()
+	testDSN, err := postgresDSNWithSearchPath(dsn, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(Config{Driver: "postgres", DSN: testDSN})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	assertRetireDiscoverUpgrade(t, db)
+}

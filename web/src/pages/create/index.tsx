@@ -95,8 +95,6 @@ import { CreationComposer, CreationEmptySuggest, CreationMessageView, CreationEn
 import { CreationHistorySidebar } from "./creation-workspace-history";
 import { creationInspirationAttachments } from "./creation-inspirations";
 import { appendCreationReference, creationAttachmentFromResult, type CreationReferenceDrop } from "./creation-reference-drop";
-import { declaredInspirationSources } from "@/lib/inspirations/catalog";
-import { fillablePrompt } from "@/lib/inspirations/resolve";
 import type { CreationInspiration } from "@/lib/inspirations/catalog";
 import { CreationRecentCanvases } from "./creation-recent-canvases";
 import { CreationFeatureShowcase } from "./creation-feature-showcase";
@@ -106,16 +104,12 @@ import { createCreationSubmitGate } from "./creation-submit-gate";
 import { useCreationConversationRoute } from "./use-creation-conversation-route";
 import { creationVideoConfig, creationVideoSettings } from "./creation-generation-config";
 import { trackSiteTrafficAction } from "@/services/site-traffic";
-import { SegmentedControl } from "@/components/ui/base/segmented-control";
-import { getPublicHomeHallConfig } from "@/services/api/auth";
-import type { HomeHallMode } from "@/stores/use-user-store";
 
 const AssetLibraryPickerModal = lazy(() => import("@/components/assets/asset-library-picker-modal").then((module) => ({ default: module.AssetLibraryPickerModal })));
 const InspirationHall = lazy(() => import("@/pages/inspirations"));
 const MemoizedInspirationHall = memo(function InspirationHallSection({ onUse }: { onUse: (item: CreationInspiration) => void }) {
     return <InspirationHall onUse={onUse} />;
 });
-const DiscoverHall = lazy(() => import("@/pages/discover"));
 const loadCreationRuntime = () => import("./creation-runtime");
 type CreationRuntime = Awaited<ReturnType<typeof loadCreationRuntime>>;
 const emptySkills: Skill[] = [];
@@ -224,31 +218,6 @@ export default function CreatePage() {
     const historySessionRef = useRef<CreationHistorySync | null>(null);
     const historyTimerRef = useRef<number | null>(null);
     const remoteHistorySnapshots = useRef(new WeakSet<CreationConversation[]>());
-    const storeInspirationSourcesVisible = useUserStore((state) => state.features.inspirationSourcesVisible);
-    const storeHomeHallMode = useUserStore((state) => state.features.homeHallMode);
-    const [publicHomeHall, setPublicHomeHall] = useState<{ homeHallMode: HomeHallMode; inspirationSourcesVisible: boolean } | null>(null);
-    const [bothActiveHall, setBothActiveHall] = useState<"discover" | "inspirations">("discover");
-
-    useEffect(() => {
-        if (workspaceTeamId || userId) {
-            setPublicHomeHall(null);
-            return;
-        }
-        let active = true;
-        void getPublicHomeHallConfig()
-            .then((res) => {
-                if (active) setPublicHomeHall(res);
-            })
-            .catch(() => {
-                // 保持默认配置兜底
-            });
-        return () => {
-            active = false;
-        };
-    }, [userId]);
-
-    const effectiveHomeHallMode: HomeHallMode = userId ? storeHomeHallMode : publicHomeHall?.homeHallMode || storeHomeHallMode;
-    const inspirationSourcesVisible = userId ? storeInspirationSourcesVisible : (publicHomeHall?.inspirationSourcesVisible ?? storeInspirationSourcesVisible);
     const [conversationScope, setConversationScope] = useState<string | null>(() => (initialConversationSnapshot ? activeConversationScope : null));
     const [mode, setMode] = useState<CreationMode>(initialMode);
     const [prompt, setPrompt] = useState("");
@@ -314,7 +283,7 @@ export default function CreatePage() {
                 assertCurrentUserSession(session);
                 if (controller.signal.aborted || inspirationUseRef.current !== controller) return;
                 setEntryTab("generate");
-                startPromptRef.current?.(item.mode, fillablePrompt(item), prepared);
+                startPromptRef.current?.(item.mode, item.prompt.trim(), prepared);
             } catch (error) {
                 if (!controller.signal.aborted && inspirationUseRef.current === controller && !(error instanceof DOMException && error.name === "AbortError")) toast.error(error instanceof Error ? error.message : "参考素材准备失败，请重试");
             } finally {
@@ -2086,19 +2055,6 @@ export default function CreatePage() {
                                     }}
                                 />
                             ) : null}
-                            {!workspaceTeamId && effectiveHomeHallMode === "both" ? (
-                                <div className="mx-auto mt-8 flex w-[min(1180px,100%)] items-center justify-between gap-3">
-                                    <SegmentedControl
-                                        ariaLabel="切换发现广场与灵感大厅"
-                                        value={bothActiveHall}
-                                        onChange={(value) => setBothActiveHall(value as "discover" | "inspirations")}
-                                        options={[
-                                            { label: "发现广场 · 画布模板", value: "discover" },
-                                            { label: "灵感大厅 · 提示词库", value: "inspirations" },
-                                        ]}
-                                    />
-                                </div>
-                            ) : null}
                             <Suspense
                                 fallback={
                                     <div className="creation-hall-loading" role="status">
@@ -2106,8 +2062,7 @@ export default function CreatePage() {
                                     </div>
                                 }
                             >
-                                {!workspaceTeamId && (effectiveHomeHallMode === "discover" || (effectiveHomeHallMode === "both" && bothActiveHall === "discover")) ? <DiscoverHall /> : null}
-                                {!workspaceTeamId && (effectiveHomeHallMode === "inspirations" || (effectiveHomeHallMode === "both" && bothActiveHall === "inspirations")) ? <MemoizedInspirationHall onUse={handleUseInspiration} /> : null}
+                                {!workspaceTeamId ? <MemoizedInspirationHall onUse={handleUseInspiration} /> : null}
                             </Suspense>
                         </main>
                     </>

@@ -6,20 +6,15 @@ import { Tooltip } from "@/components/ui/base/tooltip";
 import { UserAvatar } from "@/components/layout/user-avatar";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { MediaPlaceholder } from "@/components/ui/product/media-placeholder";
-import { catalogIdOf, inspirationSourceOf, type CreationInspiration, type InspirationReference } from "@/lib/inspirations/catalog";
+import { catalogIdOf, type CreationInspiration, type InspirationReference } from "@/lib/inspirations/catalog";
 import { inspirationReferenceLabels, inspirationReferenceUrl } from "@/lib/inspirations/references";
-import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { useUserStore } from "@/stores/use-user-store";
 
 const VideoPlayer = lazy(() => import("@/components/video-player").then((module) => ({ default: module.VideoPlayer })));
 const InspirationVideoControls = lazy(() => import("./inspiration-video-controls").then((module) => ({ default: module.InspirationVideoControls })));
 
-export function resolveInspirationAuthorName(item: CreationInspiration | null | undefined, brandName?: string): string {
-    if (!item) return "";
-    const direct = item.author?.name?.trim() || item.credit?.trim();
-    if (direct) return direct;
-    const source = inspirationSourceOf(item);
-    return source?.name?.trim() || brandName?.trim() || "官方精选";
+export function resolveInspirationAuthorName(item: CreationInspiration | null | undefined): string {
+    return item?.author?.name?.trim() || "创作者";
 }
 
 export function isInspirationVideoWork(item: CreationInspiration): boolean {
@@ -60,8 +55,6 @@ export function InspirationDetailModal({
     const { message } = App.useApp();
     const currentUser = useUserStore((state) => state.user);
     const userId = currentUser?.id;
-    const brandName = useAppearanceStore((state) => state.appearance.brandName);
-    const showSources = useUserStore((state) => state.features.inspirationSourcesVisible);
     const [usingPrompt, setUsingPrompt] = useState(false);
     const [informationOpen, setInformationOpen] = useState(false);
     const [managementOpen, setManagementOpen] = useState(false);
@@ -72,13 +65,12 @@ export function InspirationDetailModal({
     const informationId = useId();
     const informationToggleRef = useRef<HTMLButtonElement>(null);
     const informationCloseRef = useRef<HTMLButtonElement>(null);
-    const source = item ? inspirationSourceOf(item) : null;
     const owned = Boolean(item?.ownerId && item.ownerId === userId);
     const hasCanvas = Boolean(item && (item.mode === "canvas" || item.canvasId || item.hasCanvas));
     const canUse = hasCanvas ? Boolean(item?.id && item.canvasPrepared && item.canvas && item.revision) : Boolean(item?.prompt.trim());
-    const canShare = Boolean(item && (!item.ownerId || item.status === "approved"));
-    const authorName = resolveInspirationAuthorName(item, brandName);
-    const showInformation = Boolean(detailLoading || detailError || item?.description || item?.prompt.trim() || item?.references?.length || (showSources && item?.sourceUrl));
+    const canShare = Boolean(item?.id && item.status === "approved");
+    const authorName = resolveInspirationAuthorName(item);
+    const showInformation = Boolean(detailLoading || detailError || item?.description || item?.prompt.trim() || item?.references?.length);
 
     useEffect(() => {
         setInformationOpen(false);
@@ -156,7 +148,6 @@ export function InspirationDetailModal({
                     <div className="inspiration-detail-author">
                         {owned && currentUser ? <UserAvatar user={currentUser} className="inspiration-detail-avatar" iconClassName="size-3.5" /> : <InspirationAuthorAvatar key={item.author?.avatarUrl || authorName} url={item.author?.avatarUrl} />}
                         <span>{authorName}</span>
-                        {showSources && source?.license ? <small>{source.license}</small> : null}
                     </div>
                     {owned && item.status && item.status !== "approved" ? (
                         <div className="inspiration-detail-review" role="status" data-status={item.status}>
@@ -240,11 +231,6 @@ export function InspirationDetailModal({
                             </p>
                         ) : null}
                         {item.description ? <p className="inspiration-detail-description">{item.description}</p> : null}
-                        {showSources && item.sourceUrl ? (
-                            <a className="inspiration-source-link" href={item.sourceUrl} target="_blank" rel="noreferrer">
-                                查看来源 <ExternalLink aria-hidden="true" />
-                            </a>
-                        ) : null}
                         {item.prompt.trim() ? (
                             <section className="inspiration-reference-section">
                                 <div className="inspiration-prompt-heading">

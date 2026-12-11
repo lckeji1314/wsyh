@@ -140,7 +140,6 @@ export const koKR: DeepStringRecord<typeof zhCN> = {
         allInspirations: "모든 아이디어",
         showMore: "아이디어 더 보기",
         allShown: "아이디어 {{count}}개를 모두 표시했습니다",
-        sourcesSummary: "템플릿 및 표지 출처",
     },
     history: {
         today: "오늘",

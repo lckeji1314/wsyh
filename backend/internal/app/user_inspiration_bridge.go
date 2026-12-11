@@ -20,8 +20,15 @@ import (
 type UserInspirationInput = inspirations.UserEntryInput
 type AdminInspirationPage = inspirations.AdminUserEntryPage
 
+func (s *Service) userInspirationDomain() *inspirations.Service {
+	if s.userInspirations != nil {
+		return s.userInspirations
+	}
+	return inspirations.New(s.repo, platformHost{svc: s})
+}
+
 func (s *Service) UserInspirations(userID string) ([]model.UserInspiration, error) {
-	entries, err := s.inspirationFeedDomain().UserEntries(userID)
+	entries, err := s.userInspirationDomain().UserEntries(userID)
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +53,7 @@ func (s *Service) UserInspirations(userID string) ([]model.UserInspiration, erro
 }
 
 func (s *Service) UserInspiration(userID, id string) (*model.UserInspiration, error) {
-	entry, err := s.inspirationFeedDomain().UserEntry(userID, id)
+	entry, err := s.userInspirationDomain().UserEntry(userID, id)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +66,7 @@ func (s *Service) CreateUserInspiration(userID string, input UserInspirationInpu
 	if err := s.prepareUserInspirationInput(userID, &input); err != nil {
 		return nil, err
 	}
-	entry, err := s.inspirationFeedDomain().CreateUserEntry(userID, input)
+	entry, err := s.userInspirationDomain().CreateUserEntry(userID, input)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +95,7 @@ func (s *Service) UpdateUserInspiration(userID, id string, input UserInspiration
 	if err := s.prepareUserInspirationInput(userID, &input); err != nil {
 		return nil, err
 	}
-	entry, err := s.inspirationFeedDomain().UpdateUserEntry(userID, id, input)
+	entry, err := s.userInspirationDomain().UpdateUserEntry(userID, id, input)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +105,7 @@ func (s *Service) UpdateUserInspiration(userID, id string, input UserInspiration
 func (s *Service) DeleteUserInspiration(userID, id string) error {
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
-	return s.inspirationFeedDomain().DeleteUserEntry(userID, id)
+	return s.userInspirationDomain().DeleteUserEntry(userID, id)
 }
 
 func (s *Service) prepareUserInspirationInput(userID string, input *UserInspirationInput) error {

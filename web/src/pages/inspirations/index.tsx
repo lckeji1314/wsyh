@@ -11,12 +11,8 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useAuthEntry } from "@/hooks/use-auth-entry";
 import { createClientUUID } from "@/lib/client-id";
 import { catalogIdOf, type CreationInspiration } from "@/lib/inspirations/catalog";
-import { isFreshInspiration, localDayKey, orderInspirationsByLatest, orderInspirationsForToday } from "@/lib/inspirations/daily-order";
-import { resolveInspirations } from "@/lib/inspirations/resolve";
-import { loadInspirationCatalog, type InspirationCatalog } from "@/services/inspiration-catalog";
 import type { UserInspirationInput } from "@/services/api/inspirations";
 import { ApiError } from "@/services/api/request";
-import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { useInspirationStore } from "@/stores/use-inspiration-store";
 import { useUserStore, type LocalUser } from "@/stores/use-user-store";
 import { InspirationCover, InspirationDetailModal, isInspirationVideoWork, resolveInspirationAuthorName } from "./inspiration-detail-modal";
@@ -39,9 +35,7 @@ function collectCategoryChoices(items: CreationInspiration[], labelOf: (item: Cr
 }
 
 function isFeaturedInspiration(item: CreationInspiration): boolean {
-    if (item.featured) return true;
-    if (item.ownerId && item.status === "approved" && (item.mode === "canvas" || item.hasCanvas || Boolean(item.references?.length) || item.hasReferences)) return true;
-    return !item.ownerId && Boolean(item.references?.length);
+    return item.status === "approved" && (item.mode === "canvas" || item.hasCanvas || Boolean(item.references?.length) || Boolean(item.hasReferences));
 }
 
 function matchesMediaFilter(item: CreationInspiration, filter: InspirationMediaFilter): boolean {
@@ -49,19 +43,6 @@ function matchesMediaFilter(item: CreationInspiration, filter: InspirationMediaF
     if (filter === "canvas") return item.mode === "canvas" || Boolean(item.canvasId || item.hasCanvas);
     if (filter === "video") return isInspirationVideoWork(item) || item.mode === "video";
     return item.mode === "image" || ((item.mode === "canvas" || Boolean(item.canvasId)) && item.workKind === "image");
-}
-
-/** 标签页隔夜后回到前台时换成新的一天，推荐顺序随之轮换，不必刷新页面。 */
-function useLocalDayKey(): string {
-    const [dayKey, setDayKey] = useState(() => localDayKey());
-    useEffect(() => {
-        const refresh = () => {
-            if (document.visibilityState === "visible") setDayKey(localDayKey());
-        };
-        document.addEventListener("visibilitychange", refresh);
-        return () => document.removeEventListener("visibilitychange", refresh);
-    }, []);
-    return dayKey;
 }
 
 export function InspirationHall({ onUse }: { onUse: (item: CreationInspiration) => void }) {
@@ -76,20 +57,15 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
     const { openAuth } = useAuthEntry();
     const navigate = useNavigate();
     const currentUser = useUserStore((state) => state.user);
-    const brandName = useAppearanceStore((state) => state.appearance.brandName);
 
-    const overrides = useInspirationStore((state) => state.overrides);
     const favorites = useInspirationStore((state) => state.favorites);
     const hydrated = useInspirationStore((state) => state.hydrated);
     const hydrationError = useInspirationStore((state) => state.hydrationError);
     const toggleFavorite = useInspirationStore((state) => state.toggleFavorite);
 
-    const [catalog, setCatalog] = useState<InspirationCatalog | null>(null);
-    const [shouldLoadCatalog, setShouldLoadCatalog] = useState(false);
-    const remote = useUserInspirations(userId, shouldLoadCatalog);
+    const [shouldLoad, setShouldLoad] = useState(false);
+    const remote = useUserInspirations(userId, shouldLoad);
     const localReady = hydrated && !hydrationError;
-    const [loadError, setLoadError] = useState("");
-    const [reloadKey, setReloadKey] = useState(0);
     const sectionRef = useRef<HTMLElement>(null);
 
     const [feedTab, setFeedTab] = useState<InspirationFeedTab>("recommended");
@@ -97,7 +73,6 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
     const [category, setCategory] = useState("all");
     const [searchParams, setSearchParams] = useSearchParams();
     const sharedHandled = useRef("");
-    const dayKey = useLocalDayKey();
     const [search, setSearch] = useState("");
     const debouncedSearch = useDebouncedValue(search, 250);
     const [page, setPage] = useState(1);
@@ -123,13 +98,13 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
         const section = sectionRef.current;
         if (!section) return;
         if (typeof IntersectionObserver === "undefined") {
-            setShouldLoadCatalog(true);
+            setShouldLoad(true);
             return;
         }
         const observer = new IntersectionObserver(
             ([entry]) => {
                 if (!entry?.isIntersecting) return;
-                setShouldLoadCatalog(true);
+                setShouldLoad(true);
                 observer.disconnect();
             },
             { rootMargin: "240px" },
@@ -138,30 +113,12 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
         return () => observer.disconnect();
     }, []);
 
-    useEffect(() => {
-        if (!shouldLoadCatalog) return;
-        let cancelled = false;
-        setLoadError("");
-        loadInspirationCatalog()
-            .then((loaded) => {
-                if (!cancelled) setCatalog(loaded);
-            })
-            .catch((error) => {
-                if (!cancelled) setLoadError(error instanceof Error ? error.message : "灵感目录加载失败");
-            });
-        return () => {
-            cancelled = true;
-        };
-    }, [shouldLoadCatalog, reloadKey]);
-
-    // 筛选条件或推荐日期一变就回第一页，否则会停在一个已经不存在的位置上。
+    // 筛选条件一变就回第一页，避免停在不存在的位置。
     useEffect(() => {
         setPage(1);
-    }, [feedTab, mediaFilter, category, debouncedSearch, pageSize, dayKey]);
+    }, [feedTab, mediaFilter, category, debouncedSearch, pageSize]);
 
-    const overlay = useMemo(() => ({ overrides }), [overrides]);
-    const serverEntries = useMemo<CreationInspiration[]>(() => (remote.query.data ?? []).map((item) => ({ ...item, prompt: "" })), [remote.query.data]);
-    const resolved = useMemo<CreationInspiration[]>(() => [...serverEntries, ...resolveInspirations(catalog?.entries ?? [], overlay)], [catalog, overlay, serverEntries]);
+    const entries = useMemo<CreationInspiration[]>(() => (remote.query.data ?? []).map((item) => ({ ...item, prompt: "" })), [remote.query.data]);
     const favoriteSet = useMemo(() => new Set(favorites), [favorites]);
 
     useEffect(() => {
@@ -174,31 +131,15 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
         }
     }, [detail, remote.query.data, message]);
 
-    const categoryLabels = useMemo(() => {
-        const map = new Map<string, Map<string, string>>();
-        for (const [sourceId, options] of Object.entries(catalog?.categoriesBySource ?? {})) {
-            map.set(sourceId, new Map(options.map((option) => [option.id, option.label])));
-        }
-        return map;
-    }, [catalog]);
-
-    const categoryLabel = useCallback(
-        (item: CreationInspiration) => {
-            const code = item.category?.trim();
-            if (!code) return "未分类";
-            return categoryLabels.get(item.sourceId ?? "original")?.get(code) ?? code;
-        },
-        [categoryLabels],
-    );
+    const categoryLabel = useCallback((item: CreationInspiration) => item.category?.trim() || "未分类", []);
 
     // 编辑器使用全部已有分类，浏览筛选只约束大厅中的内容。
-    const categoryChoices = useMemo(() => collectCategoryChoices(resolved, categoryLabel), [categoryLabel, resolved]);
-    const hasCanvasEntries = useMemo(() => resolved.some((item) => item.mode === "canvas" || Boolean(item.canvasId || item.hasCanvas)), [resolved]);
+    const categoryChoices = useMemo(() => collectCategoryChoices(entries, categoryLabel), [categoryLabel, entries]);
+    const hasCanvasEntries = useMemo(() => entries.some((item) => item.mode === "canvas" || Boolean(item.canvasId || item.hasCanvas)), [entries]);
 
-    const nowMs = Date.now();
     const visible = useMemo(() => {
         const keyword = debouncedSearch.trim().toLowerCase();
-        const filtered = resolved.filter((item) => {
+        const filtered = entries.filter((item) => {
             if (feedTab === "favorites" && !favoriteSet.has(catalogIdOf(item))) return false;
             if (feedTab === "featured" && !isFeaturedInspiration(item)) return false;
             if (!matchesMediaFilter(item, mediaFilter)) return false;
@@ -213,26 +154,13 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
             return [...filtered].sort((left, right) => (orderMap.get(catalogIdOf(left)) ?? 0) - (orderMap.get(catalogIdOf(right)) ?? 0));
         }
 
-        if (feedTab === "latest") {
-            const ownAndShared = filtered.filter((item) => Boolean(item.ownerId));
-            const builtIn = filtered.filter((item) => !item.ownerId);
-            return [...ownAndShared, ...orderInspirationsByLatest(builtIn, dayKey)];
-        }
+        if (feedTab === "latest") return filtered;
 
-        if (feedTab === "featured") {
-            const own = filtered.filter((item) => userId && item.ownerId === userId);
-            const shared = filtered.filter((item) => item.ownerId && item.ownerId !== userId);
-            const explicitFeatured = filtered.filter((item) => !item.ownerId && item.featured);
-            const richReference = filtered.filter((item) => !item.ownerId && !item.featured);
-            return [...own, ...shared, ...orderInspirationsForToday(explicitFeatured, dayKey, nowMs), ...orderInspirationsForToday(richReference, dayKey, nowMs)];
-        }
-
-        // 每日推荐：自建条目固定在最前，刚建好的条目不会被打散到后面几页；内置条目按当天顺序轮换，上新排在前面。
-        const own = filtered.filter((item) => userId && item.ownerId === userId);
-        const shared = filtered.filter((item) => item.ownerId && item.ownerId !== userId);
-        const builtIn = filtered.filter((item) => !item.ownerId);
-        return [...own, ...shared, ...orderInspirationsForToday(builtIn, dayKey, nowMs)];
-    }, [resolved, debouncedSearch, feedTab, favoriteSet, favorites, mediaFilter, category, categoryLabel, dayKey, userId, nowMs]);
+        // 用户自己的投稿优先展示，其余公开作品沿用服务端的上架顺序。
+        const own = filtered.filter((item) => item.ownerId === userId);
+        const shared = filtered.filter((item) => item.ownerId !== userId);
+        return [...own, ...shared];
+    }, [entries, debouncedSearch, feedTab, favoriteSet, favorites, mediaFilter, category, categoryLabel, userId]);
 
     const lastPage = Math.max(1, Math.ceil(visible.length / pageSize));
     const currentPage = Math.min(page, lastPage);
@@ -291,15 +219,15 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
     // 分享链接里的 inspiration 参数：目录就绪后打开对应详情，再把参数从地址栏移除，避免刷新重复弹出。
     useEffect(() => {
         const shared = searchParams.get("inspiration");
-        if (!shared || sharedHandled.current === shared || !resolved.length) return;
-        const item = resolved.find((entry) => catalogIdOf(entry) === shared);
+        if (!shared || sharedHandled.current === shared || !entries.length) return;
+        const item = entries.find((entry) => catalogIdOf(entry) === shared);
         if (!item) return;
         sharedHandled.current = shared;
         void handleOpen(item);
         const next = new URLSearchParams(searchParams);
         next.delete("inspiration");
         setSearchParams(next, { replace: true });
-    }, [resolved, searchParams, setSearchParams]);
+    }, [entries, searchParams, setSearchParams]);
 
     const handleDelete = (item: CreationInspiration) => {
         const id = catalogIdOf(item);
@@ -345,7 +273,7 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
 
     const handleShare = useCallback(
         async (item: CreationInspiration) => {
-            if (item.ownerId && item.status !== "approved") return;
+            if (item.status !== "approved") return;
             const url = `${window.location.origin}${window.location.pathname}?inspiration=${encodeURIComponent(catalogIdOf(item))}#creation-inspirations`;
             try {
                 await navigator.clipboard.writeText(`${item.title}\n${url}`);
@@ -445,14 +373,13 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
             <div className="inspiration-hall-results">
                 {hydrationError ? (
                     <div className="mb-4">
-                        <Alert type="warning" showIcon title="灵感偏好读取失败" description="收藏与目录改写暂不可用，请刷新页面重试。服务器灵感仍可使用。" />
+                        <Alert type="warning" showIcon title="灵感偏好读取失败" description="点赞收藏暂不可用，请刷新页面重试。服务器灵感仍可使用。" />
                     </div>
                 ) : null}
                 {remote.query.isError ? <WorkspaceErrorState compact title="服务器灵感加载失败" description={remote.query.error.message} onRetry={() => void remote.query.refetch()} /> : null}
-                {loadError ? <WorkspaceErrorState compact title="外部灵感目录加载失败" description={loadError} onRetry={() => setReloadKey((key) => key + 1)} /> : null}
-                {!shouldLoadCatalog ? (
+                {!shouldLoad ? (
                     <div className="inspiration-hall-deferred" aria-hidden="true" />
-                ) : (!catalog && !loadError) || !hydrated || remote.query.isPending ? (
+                ) : !hydrated || remote.query.isPending ? (
                     <WorkspaceLoadingState label="正在准备灵感" rows={3} />
                 ) : paged.length ? (
                     <>
@@ -460,28 +387,19 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
                             {paged.map((item) => {
                                 const id = catalogIdOf(item);
                                 const owned = Boolean(item.ownerId && item.ownerId === userId);
-                                return (
-                                    <InspirationCard
-                                        key={id}
-                                        item={item}
-                                        category={categoryLabel(item)}
-                                        authorName={resolveInspirationAuthorName(item, brandName)}
-                                        owned={owned}
-                                        currentUser={owned ? currentUser : null}
-                                        fresh={isFreshInspiration(item, nowMs)}
-                                        onOpen={() => void handleOpen(item)}
-                                    />
-                                );
+                                return <InspirationCard key={id} item={item} category={categoryLabel(item)} authorName={resolveInspirationAuthorName(item)} owned={owned} currentUser={owned ? currentUser : null} onOpen={() => void handleOpen(item)} />;
                             })}
                         </div>
                         <PaginationBar current={currentPage} pageSize={pageSize} total={visible.length} pageSizeOptions={[30, 60, 90]} onChange={handlePageChange} />
                     </>
-                ) : remote.query.isError || loadError ? null : (
+                ) : remote.query.isError ? null : (
                     <WorkspaceState
                         icon="empty"
                         kind={hasFilters ? "no-results" : "first-use"}
-                        title={feedTab === "favorites" && !favorites.length ? "还没有点赞收藏的灵感" : hasFilters && search.trim() ? `没有找到与“${search.trim()}”相关的灵感` : hasFilters ? "当前筛选下暂无匹配灵感" : "暂无灵感内容"}
-                        description={feedTab === "favorites" && !favorites.length ? "浏览喜欢的大片或画布模板时点击心形图标，就能在这里随时回看。" : hasFilters ? "试试切换其他类型、分类或清空搜索词。" : undefined}
+                        title={feedTab === "favorites" && !favorites.length ? "还没有点赞收藏的灵感" : hasFilters && search.trim() ? `没有找到与“${search.trim()}”相关的灵感` : hasFilters ? "当前筛选下暂无匹配灵感" : "还没有用户发布的灵感"}
+                        description={
+                            feedTab === "favorites" && !favorites.length ? "浏览喜欢的大片或画布模板时点击心形图标，就能在这里随时回看。" : hasFilters ? "试试切换其他类型、分类或清空搜索词。" : "发布你的图片、视频或画布作品，审核通过后会展示在这里。"
+                        }
                         action={
                             hasFilters ? (
                                 <Button onClick={resetFilters}>查看全部推荐</Button>
@@ -549,7 +467,7 @@ function InspirationCardAvatar({ avatarUrl, authorName, currentUser }: { avatarU
     );
 }
 
-function InspirationCard({ item, category, authorName, owned, currentUser, fresh, onOpen }: { item: CreationInspiration; category: string; authorName: string; owned: boolean; currentUser: LocalUser | null; fresh: boolean; onOpen: () => void }) {
+function InspirationCard({ item, category, authorName, owned, currentUser, onOpen }: { item: CreationInspiration; category: string; authorName: string; owned: boolean; currentUser: LocalUser | null; onOpen: () => void }) {
     const videoRef = useRef<HTMLVideoElement>(null);
     const [previewing, setPreviewing] = useState(false);
     const [videoFailed, setVideoFailed] = useState(false);
@@ -594,13 +512,9 @@ function InspirationCard({ item, category, authorName, owned, currentUser, fresh
                             <Workflow aria-hidden="true" />
                             画布同款
                         </span>
-                    ) : item.featured ? (
+                    ) : isFeaturedInspiration(item) ? (
                         <span className="inspiration-card-pill" data-kind="featured">
                             精选
-                        </span>
-                    ) : fresh ? (
-                        <span className="inspiration-card-pill" data-kind="fresh">
-                            上新
                         </span>
                     ) : null}
                     {canPreviewVideo ? (

@@ -47,6 +47,9 @@ func main() {
 	if err := verifySQLite(source); err != nil {
 		log.Fatalf("SQLite 完整性检查失败：%v", err)
 	}
+	if err := database.RequireSchemaVersion(source); err != nil {
+		log.Fatalf("请先备份并使用当前版本 migrate-schema up 升级 SQLite 源库，再执行转库：%v", err)
+	}
 	if err := verifyMigrationCoverage(source); err != nil {
 		log.Fatalf("迁移表清单检查失败：%v", err)
 	}
@@ -496,9 +499,6 @@ func migrations() []tableMigration {
 		migrateTable[model.CanvasSnapshot]("canvas_snapshots"),
 		migrateTable[model.CanvasSnapshotResource]("canvas_snapshot_resources"),
 		migrateTable[model.CanvasShare]("canvas_shares"),
-		migrateTable[model.DiscoverCanvas]("discover_canvases"),
-		migrateTable[model.DiscoverCanvasLike]("discover_canvas_likes"),
-		migrateTable[model.DiscoverCanvasClone]("discover_canvas_clones"),
 		migrateTable[model.PromptTemplate]("prompt_templates"),
 		migrateTable[model.UserPromptCustomization]("user_prompt_customizations"),
 		migrateTable[model.Announcement]("announcements"),
@@ -512,7 +512,6 @@ func migrations() []tableMigration {
 		migrateTable[model.Task]("tasks"),
 		migrateTable[model.WorkbenchTool]("workbench_tools"),
 		migrateTable[model.WorkbenchPreset]("workbench_presets"),
-		migrateTable[model.InspirationFeedEntry]("inspiration_feed_entries"),
 		migrateTable[model.UserInspiration]("user_inspirations"),
 		migrateTable[model.PoseLibrarySource]("pose_library_sources"),
 		migrateTable[model.PoseLibraryItem]("pose_library_items"),
