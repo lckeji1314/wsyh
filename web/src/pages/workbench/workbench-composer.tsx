@@ -388,6 +388,7 @@ export function PromptSection({
     onChoosePreset,
     onTogglePhrase,
     onClear,
+    templateForm,
 }: {
     kind: WorkbenchKind;
     tool: WorkbenchTool | null;
@@ -399,6 +400,7 @@ export function PromptSection({
     onChoosePreset: (preset: WorkbenchPromptPreset) => void;
     onTogglePhrase: (phrase: string) => void;
     onClear: () => void;
+    templateForm?: ReactNode;
 }) {
     const [group, setGroup] = useState(inspirations[0]?.key || "");
     const activeGroup = inspirations.find((item) => item.key === group) || inspirations[0];
@@ -439,16 +441,18 @@ export function PromptSection({
                 </div>
             ) : null}
             {preset?.summary ? <p className="wb-muted-note">{preset.summary}</p> : null}
-            <div className="wb-prompt">
-                {editor}
-                <div className="wb-prompt-meta">
-                    <span className={cn(prompt.length > maxChars * 0.9 && "is-warning")}>
-                        {prompt.length.toLocaleString("zh-CN")} / {maxChars.toLocaleString("zh-CN")}
-                    </span>
-                    <span>输入 @ 引用素材 · ⌘ / Ctrl + Enter 生成</span>
+            {templateForm || (
+                <div className="wb-prompt">
+                    {editor}
+                    <div className="wb-prompt-meta">
+                        <span className={cn(prompt.length > maxChars * 0.9 && "is-warning")}>
+                            {prompt.length.toLocaleString("zh-CN")} / {maxChars.toLocaleString("zh-CN")}
+                        </span>
+                        <span>输入 @ 引用素材 · ⌘ / Ctrl + Enter 生成</span>
+                    </div>
                 </div>
-            </div>
-            {activeGroup ? (
+            )}
+            {!templateForm && activeGroup ? (
                 <div className="wb-inspire">
                     <div className="wb-inspire-tabs" role="tablist" aria-label="灵感词分类">
                         {inspirations.map((item) => (

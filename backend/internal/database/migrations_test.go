@@ -29,6 +29,49 @@ func TestRetireDiscoverAndExternalInspirationsUpgrade(t *testing.T) {
 	assertRetireDiscoverUpgrade(t, db)
 }
 
+func TestWorkbenchTemplateFieldsMigrationPreservesPresets(t *testing.T) {
+	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"}, &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = connection.Close() })
+	if err := db.AutoMigrate(&model.WorkbenchPreset{}); err != nil {
+		t.Fatal(err)
+	}
+	preset := model.WorkbenchPreset{ID: "existing", ToolID: "tool", Name: "已有预设", PromptTemplate: "管理员自己的正文", Version: 7, Enabled: true}
+	if err := db.Create(&preset).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrator().DropColumn(&model.WorkbenchPreset{}, "FieldsJSON"); err != nil {
+		t.Fatal(err)
+	}
+	var apply func(*gorm.DB) error
+	for _, step := range customSchemaMigrations {
+		if step.name == "workbench_template_fields" {
+			apply = step.apply
+		}
+	}
+	if apply == nil {
+		t.Fatal("template fields migration missing")
+	}
+	for range 2 {
+		if err := apply(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var saved model.WorkbenchPreset
+	if err := db.First(&saved, "id = ?", preset.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !db.Migrator().HasColumn(&model.WorkbenchPreset{}, "FieldsJSON") || saved.PromptTemplate != preset.PromptTemplate || saved.Version != 7 || !saved.Enabled {
+		t.Fatalf("existing preset changed: %+v", saved)
+	}
+}
+
 func TestInspirationPlaybackMigrationPreservesExistingSnapshot(t *testing.T) {
 	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"}, &gorm.Config{})
 	if err != nil {

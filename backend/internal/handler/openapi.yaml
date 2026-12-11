@@ -5879,7 +5879,7 @@ paths:
     post:
       tags: [workbench]
       summary: 创建工作台生成任务
-      description: 仅接受模型选择意图、资源 ID、提示词和允许的生成参数；toolId 可选，服务端校验开关、所选工具、资源、模型能力和账单，不接受客户端 providerConfig、密钥或上游 URL。
+      description: 接受模型选择意图、资源 ID、提示词或模板填写值和允许的生成参数。模板模式使用服务端保存的字段与正文编译，客户端不得覆盖字段定义；有字段的预设必须提交工具与预设版本，版本改变返回 409。服务端校验开关、资源、模型能力和账单，不接受客户端 providerConfig、密钥或上游 URL。
       requestBody:
         required: true
         content:
@@ -5895,7 +5895,12 @@ paths:
                   description: 电商工作台提交时关联当前用户的电商项目；服务端校验归属，并对新生成应用电商总开关，图片还需生图开关，视频仅需商品视频开关，不依赖独立影视创作开关。
                 toolId: { type: string }
                 presetId: { type: string }
-                prompt: { type: string, minLength: 1, maxLength: 32000 }
+                prompt: { type: string, description: 自由编辑时的最终提示词；模板模式由服务端编译，不信任此字段的预览值。编译结果继续受所选模型的提示词长度限制。 }
+                templateMode: { type: string, enum: [template, free] }
+                templateValues:
+                  $ref: "#/components/schemas/WorkbenchTemplateValues"
+                toolVersion: { type: integer, minimum: 1 }
+                presetVersion: { type: integer, minimum: 1 }
                 model: { type: string }
                 logicalModelId: { type: string }
                 channelId:
@@ -5963,6 +5968,8 @@ paths:
           $ref: "#/components/responses/Error"
         "403":
           $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
   /admin/workbench/tools:
     get:
       tags: [workbench, admin]
@@ -5976,6 +5983,38 @@ paths:
           $ref: "#/components/responses/Envelope"
         "403":
           $ref: "#/components/responses/Error"
+    post:
+      tags: [workbench, admin]
+      summary: 新建工作台工具及预设
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorkbenchToolInput" }
+      responses:
+        "200": { $ref: "#/components/responses/Envelope" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /admin/workbench/tools/{id}:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: { type: string }
+    patch:
+      tags: [workbench, admin]
+      summary: 更新工作台工具及预设字段
+      description: 预设字段随预设保存并递增版本。保存时校验字段唯一性、占位符、默认值、选项及素材槽位绑定。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorkbenchToolInput" }
+      responses:
+        "200": { $ref: "#/components/responses/Envelope" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /tasks:
     servers: *workspaceContentServers
     get:
@@ -5985,6 +6024,7 @@ paths:
     post:
       tags: [tasks]
       summary: 创建生成任务
+      description: 工作台的用户渠道任务在 input.metadata.workbench 提交模板模式、填写值与工具/预设版本；同时要求 metadata.source=workbench 和一致的 workbenchKind。服务端从存储预设及真实引用编译，不接受客户端字段定义覆盖。
       requestBody:
         required: true
         content:
@@ -6302,6 +6342,84 @@ components:
       in: cookie
       name: open_ai_canvas_session
   schemas:
+    WorkbenchTemplateValues:
+      type: object
+      description: 按字段稳定 key 提交填写值。素材字段不传 URL 或值，使用 references 的 slotKey 绑定真实资源。false 和 0 是有效值。
+      additionalProperties:
+        oneOf:
+          - { type: string }
+          - { type: number }
+          - { type: boolean }
+          - type: array
+            items: { type: string }
+    WorkbenchTemplateField:
+      type: object
+      additionalProperties: false
+      required: [key, label, type]
+      properties:
+        key: { type: string, minLength: 1, maxLength: 64, description: 稳定字段标识，允许字母、汉字、数字、下划线和短横线，首字符不得是数字；模板使用双花括号引用该标识 }
+        label: { type: string, minLength: 1, maxLength: 120 }
+        type: { type: string, enum: [text, textarea, select, multiselect, number, boolean, media] }
+        required: { type: boolean, default: false }
+        defaultValue:
+          oneOf:
+            - { type: string }
+            - { type: number }
+            - { type: boolean }
+            - type: array
+              items: { type: string }
+        options:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [label, value]
+            properties:
+              label: { type: string }
+              value: { type: string }
+        help: { type: string, maxLength: 500 }
+        min: { type: number }
+        max: { type: number }
+        maxLength: { type: integer, minimum: 1, maximum: 12000 }
+        slotKey: { type: string, description: 素材字段绑定工具 inputContract.slots 中的稳定 key }
+        prefix: { type: string, maxLength: 500, description: 字段值非空时添加的前缀；可选描述应将标题放入此前缀 }
+        suffix: { type: string, maxLength: 500 }
+        trueText: { type: string, maxLength: 500, description: 开关开启时的文本，缺省为是 }
+        falseText: { type: string, maxLength: 500, description: 开关关闭时的文本，缺省为否 }
+    WorkbenchPresetInput:
+      type: object
+      required: [name, promptTemplate]
+      properties:
+        id: { type: string }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        summary: { type: string, maxLength: 500 }
+        promptTemplate: { type: string, minLength: 1, maxLength: 12000 }
+        fields:
+          type: array
+          maxItems: 30
+          items: { $ref: "#/components/schemas/WorkbenchTemplateField" }
+        defaultParameters: { type: object, additionalProperties: true }
+        enabled: { type: boolean }
+        sortOrder: { type: integer }
+    WorkbenchToolInput:
+      type: object
+      required: [kind, name]
+      properties:
+        kind: { type: string, enum: [image, video] }
+        categoryId: { type: string }
+        name: { type: string }
+        subtitle: { type: string }
+        description: { type: string }
+        iconResourceId: { type: string }
+        coverResourceId: { type: string }
+        sortOrder: { type: integer }
+        capability: { type: object, additionalProperties: true }
+        guide: { type: object, additionalProperties: true }
+        enabled: { type: boolean }
+        presets:
+          type: array
+          items: { $ref: "#/components/schemas/WorkbenchPresetInput" }
     DatabaseBackupSettingRequest:
       type: object
       required: [enabled, schedule, storage, localKeepCount, remoteKeepCount, maxRateMiB, timeoutMinutes, revision]

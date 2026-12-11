@@ -16,6 +16,10 @@ type TaskInput struct {
 	Kind               string          `json:"kind"`
 	ToolID             string          `json:"toolId"`
 	PresetID           string          `json:"presetId,omitempty"`
+	ToolVersion        int             `json:"toolVersion,omitempty"`
+	PresetVersion      int             `json:"presetVersion,omitempty"`
+	TemplateMode       string          `json:"templateMode,omitempty"`
+	TemplateValues     map[string]any  `json:"templateValues,omitempty"`
 	Workbench          *TaskWorkbench  `json:"workbench,omitempty"`
 	Prompt             string          `json:"prompt"`
 	Model              string          `json:"model,omitempty"`
@@ -85,6 +89,24 @@ type TaskResolution struct {
 }
 
 func (s *Service) ResolveTask(userID string, req TaskInput) (*TaskResolution, error) {
+	resolved, err := s.ResolveInput(userID, req)
+	if err != nil {
+		return nil, err
+	}
+	modelName, logicalModelID, channelID, providerConfig, err := resolveModelInput(req)
+	if err != nil {
+		return nil, err
+	}
+	if len(providerConfig) == 0 || containsSensitiveURL(providerConfig) {
+		return nil, kernel.BadAuthRequest("必须提供有效的系统模型选择")
+	}
+	resolved.Input["config"] = providerConfig
+	resolved.Model, resolved.LogicalModelID, resolved.ChannelID = modelName, logicalModelID, channelID
+	return resolved, nil
+}
+
+// ResolveInput validates and compiles workbench input before either task entry selects a model.
+func (s *Service) ResolveInput(userID string, req TaskInput) (*TaskResolution, error) {
 	toolID := strings.TrimSpace(req.ToolID)
 	presetID := strings.TrimSpace(req.PresetID)
 	if req.Workbench != nil && (req.Workbench.Kind != req.Kind || strings.TrimSpace(req.Workbench.ToolID) != toolID || (strings.TrimSpace(req.Workbench.PresetID) != "" && strings.TrimSpace(req.Workbench.PresetID) != presetID)) {
@@ -108,18 +130,33 @@ func (s *Service) ResolveTask(userID string, req TaskInput) (*TaskResolution, er
 			return nil, kernel.BadAuthRequest("所选工具与工作台类型不匹配")
 		}
 	}
-	if strings.TrimSpace(req.Prompt) == "" && (tool == nil || toolRequiresPrompt(tool)) {
-		return nil, kernel.BadAuthRequest("当前工具需要填写提示词")
-	}
-	modelName, logicalModelID, channelID, providerConfig, err := resolveModelInput(req)
+	fields, err := presetFields(preset)
 	if err != nil {
 		return nil, err
 	}
-	if len(providerConfig) == 0 {
-		return nil, kernel.BadAuthRequest("必须提供可执行模型配置")
+	if preset != nil {
+		if err := validatePresetForTool(tool, preset); err != nil {
+			return nil, err
+		}
 	}
-	if containsSensitiveURL(providerConfig) {
-		return nil, kernel.BadAuthRequest("浏览器不能直接提交模型配置、URL 或凭据")
+	if req.ToolVersion < 0 || req.PresetVersion < 0 || req.ToolVersion != 0 && tool == nil || req.PresetVersion != 0 && preset == nil {
+		return nil, kernel.BadAuthRequest("模板版本参数无效")
+	}
+	if len(fields) > 0 && (req.ToolVersion == 0 || req.PresetVersion == 0) || tool != nil && req.ToolVersion != 0 && req.ToolVersion != tool.Version || preset != nil && req.PresetVersion != 0 && req.PresetVersion != preset.Version {
+		return nil, kernel.NewAppError(409, "工具或模板已更新，请重新选择当前模板后提交")
+	}
+	mode := req.TemplateMode
+	if mode == "" {
+		mode = "free"
+		if len(fields) > 0 {
+			mode = "template"
+		}
+	}
+	if mode != "free" && mode != "template" {
+		return nil, kernel.BadAuthRequest("模板填写模式无效")
+	}
+	if mode == "template" && len(fields) == 0 {
+		return nil, kernel.BadAuthRequest("所选预设未配置模板字段，请切换自由编辑模式")
 	}
 	if len(req.References) > 20 {
 		return nil, kernel.BadAuthRequest("参考素材数量超出限制")
@@ -167,6 +204,16 @@ func (s *Service) ResolveTask(userID string, req TaskInput) (*TaskResolution, er
 			return nil, err
 		}
 	}
+	prompt, values, err := compileTemplate(preset, fields, mode, req.TemplateValues, refs, req.Prompt)
+	if err != nil {
+		return nil, err
+	}
+	if prompt == "" && (tool == nil || toolRequiresPrompt(tool)) {
+		return nil, kernel.BadAuthRequest("当前工具需要填写提示词")
+	}
+	if len(prompt) > 256000 {
+		return nil, kernel.BadAuthRequest("模板生成的提示词过长")
+	}
 	metadata := map[string]any{"source": "workbench", "workbenchKind": req.Kind}
 	operation := "image"
 	if req.Kind == KindVideo {
@@ -181,7 +228,7 @@ func (s *Service) ResolveTask(userID string, req TaskInput) (*TaskResolution, er
 			}
 		}
 	}
-	workbenchSnapshot := map[string]any{"kind": req.Kind, "parameters": parameters}
+	workbenchSnapshot := map[string]any{"kind": req.Kind, "parameters": parameters, "templateMode": mode, "templateFields": fields, "templateValues": values, "renderedPrompt": prompt}
 	snapshotReferences := make([]map[string]any, 0, len(refs))
 	for _, ref := range refs {
 		reference := map[string]any{"resourceId": ref.ResourceID, "kind": ref.Kind}
@@ -194,6 +241,9 @@ func (s *Service) ResolveTask(userID string, req TaskInput) (*TaskResolution, er
 		snapshotReferences = append(snapshotReferences, reference)
 	}
 	workbenchSnapshot["references"] = snapshotReferences
+	if preset != nil {
+		workbenchSnapshot["templatePrompt"] = preset.PromptTemplate
+	}
 	if batch != nil {
 		workbenchSnapshot["batch"] = batch
 	}
@@ -202,7 +252,7 @@ func (s *Service) ResolveTask(userID string, req TaskInput) (*TaskResolution, er
 		workbenchSnapshot["toolId"], workbenchSnapshot["toolName"], workbenchSnapshot["toolVersion"] = tool.ID, tool.Name, tool.Version
 	}
 	metadata["workbench"] = workbenchSnapshot
-	input := map[string]any{"mode": req.Kind, "prompt": strings.TrimSpace(req.Prompt), "config": providerConfig, "metadata": metadata}
+	input := map[string]any{"mode": req.Kind, "prompt": prompt, "metadata": metadata}
 	if len(refs) > 0 {
 		imageRefs, videoRefs, audioRefs := []map[string]any{}, []map[string]any{}, []map[string]any{}
 		for _, ref := range refs {
@@ -242,8 +292,9 @@ func (s *Service) ResolveTask(userID string, req TaskInput) (*TaskResolution, er
 		workbenchSnapshot := meta["workbench"].(map[string]any)
 		workbenchSnapshot["presetId"], workbenchSnapshot["presetName"], workbenchSnapshot["presetVersion"] = preset.ID, preset.Name, preset.Version
 		workbenchSnapshot["presetPrompt"] = preset.PromptTemplate
+		workbenchSnapshot["templatePrompt"] = preset.PromptTemplate
 	}
-	return &TaskResolution{TaskType: map[string]string{KindImage: "canvas_image", KindVideo: "canvas_video"}[req.Kind], Operation: operation, Input: input, Parameters: parameters, Prompt: strings.TrimSpace(req.Prompt), Model: modelName, LogicalModelID: logicalModelID, ChannelID: channelID, Tool: tool, Preset: preset}, nil
+	return &TaskResolution{TaskType: map[string]string{KindImage: "canvas_image", KindVideo: "canvas_video"}[req.Kind], Operation: operation, Input: input, Parameters: parameters, Prompt: prompt, Tool: tool, Preset: preset}, nil
 }
 
 func videoOperation(refs []TaskReference) string {

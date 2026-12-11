@@ -1,4 +1,5 @@
 import { createClientUUID } from "@/lib/client-id";
+import { validateWorkbenchTemplateDefinition } from "@/lib/workbench-template";
 import { App, Button, Form, Input, InputNumber, Select, Switch, Upload } from "antd";
 import { AdminModal } from "@/pages/admin/ui/overlays";
 import { AdminFieldTag, AdminRecordCell } from "@/pages/admin/ui/record";
@@ -26,6 +27,7 @@ import {
 } from "@/services/api/workbench";
 
 import "./workbench-tools.css";
+import { WorkbenchPresetEditor } from "./workbench-preset-editor";
 
 type ToolDraft = {
     id?: string;
@@ -109,7 +111,10 @@ function makeDraft(tool: WorkbenchTool): ToolDraft {
         recommendationOrder: tool.recommendationOrder || 0,
         inputContract: { ...contract, slots: contract.slots.map((slot) => ({ ...slot })) },
         resultExample: { ...tool.resultExample, imageResourceIds: tool.resultExample?.imageResourceIds || [] },
-        presets: tool.presets.map((preset) => ({ ...preset })),
+        presets: tool.presets.map((preset) => ({
+            ...preset,
+            fields: preset.fields?.map((field) => ({ ...field, options: field.options?.map((option) => ({ ...option })), defaultValue: Array.isArray(field.defaultValue) ? [...field.defaultValue] : field.defaultValue })),
+        })),
         savedPresetIds: tool.presets.map((preset) => preset.id),
     };
 }
@@ -290,6 +295,13 @@ export default function WorkbenchToolsPage() {
         if (draft.presets.some((preset) => !preset.name.trim() || !preset.promptTemplate.trim())) {
             message.warning("请补齐预设名称和提示词");
             return;
+        }
+        for (const preset of draft.presets) {
+            const issues = validateWorkbenchTemplateDefinition(preset.promptTemplate, preset.fields || [], slots);
+            if (issues.length) {
+                message.warning(`预设“${preset.name}”：${issues[0]}`);
+                return;
+            }
         }
         setSaving(true);
         try {
@@ -614,29 +626,28 @@ export default function WorkbenchToolsPage() {
                         <header>
                             <div>
                                 <strong>预设提示词</strong>
-                                <small>与工具一起保存；已保存的预设可停用，历史记录保留。</small>
+                                <small>提示词、填写字段和素材绑定与工具一起保存；已保存的预设可停用，历史记录保留。</small>
                             </div>
                             <Button
                                 size="small"
                                 disabled={draft.presets.length >= 50}
                                 icon={<Plus className="size-3.5" />}
-                                onClick={() => setDraft((current) => ({ ...current, presets: [...current.presets, { id: createClientUUID(), name: "", promptTemplate: "", summary: "", enabled: true }] }))}
+                                onClick={() => setDraft((current) => ({ ...current, presets: [...current.presets, { id: createClientUUID(), name: "", promptTemplate: "", summary: "", enabled: true, fields: [] }] }))}
                             >
                                 添加预设
                             </Button>
                         </header>
                         {draft.presets.map((preset, index) => (
-                            <div className="admin-workbench-preset-row" key={preset.id}>
-                                <Input aria-label={`预设 ${index + 1} 名称`} placeholder="预设名称" value={preset.name} onChange={(event) => updatePreset(preset.id, { name: event.target.value })} />
-                                <Input aria-label={`预设 ${index + 1} 简介`} placeholder="一句话说明" value={preset.summary} onChange={(event) => updatePreset(preset.id, { summary: event.target.value })} />
-                                <Input.TextArea aria-label={`预设 ${index + 1} 提示词`} rows={3} placeholder="提示词模板" value={preset.promptTemplate} onChange={(event) => updatePreset(preset.id, { promptTemplate: event.target.value })} />
-                                <Switch aria-label={`启用预设 ${index + 1}`} checked={preset.enabled} onChange={(enabled) => updatePreset(preset.id, { enabled })} />
-                                {!draft.savedPresetIds.includes(preset.id) && (
-                                    <Button danger size="small" onClick={() => setDraft((current) => ({ ...current, presets: current.presets.filter((item) => item.id !== preset.id) }))}>
-                                        移除
-                                    </Button>
-                                )}
-                            </div>
+                            <WorkbenchPresetEditor
+                                key={preset.id}
+                                preset={preset}
+                                index={index}
+                                slots={draft.inputContract.slots}
+                                disabled={editorBusy}
+                                removable={!draft.savedPresetIds.includes(preset.id)}
+                                onChange={(patch) => updatePreset(preset.id, patch)}
+                                onRemove={() => setDraft((current) => ({ ...current, presets: current.presets.filter((item) => item.id !== preset.id) }))}
+                            />
                         ))}
                     </section>
                 </Form>

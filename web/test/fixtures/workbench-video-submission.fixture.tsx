@@ -34,13 +34,16 @@ mock.module("@/stores/use-config-store", () => ({ ...stores, useEffectiveConfig:
 const api = await import("../../src/services/api/workbench");
 const requests: Parameters<typeof api.createWorkbenchTask>[0][] = [];
 const directoryProjects: Array<string | undefined> = [];
+let directoryTools: api.WorkbenchTool[] = [];
+let directoryFailure = "";
 let submitReply: ((input: Parameters<typeof api.createWorkbenchTask>[0]) => Promise<Awaited<ReturnType<typeof api.createWorkbenchTask>>>) | undefined;
 let resolveReference: (id: string) => Promise<string | undefined> = async (id) => `https://media.example/${id}.png`;
 mock.module("@/services/api/workbench", () => ({
     ...api,
     listWorkbenchTools: async (_kind: string, _signal?: AbortSignal, _admin?: boolean, ecommerceProjectId?: string) => {
         directoryProjects.push(ecommerceProjectId);
-        return { tools: [] };
+        if (directoryFailure) throw new Error(directoryFailure);
+        return { tools: directoryTools };
     },
     listWorkbenchTasks: async () => [],
     resolveWorkbenchResourceURL: (id: string) => resolveReference(id),
@@ -51,6 +54,7 @@ mock.module("@/services/api/workbench", () => ({
     },
 }));
 const taskApi = await import("../../src/services/api/task-center");
+const { ApiError } = await import("../../src/services/api/request");
 const taskRequests: Parameters<typeof taskApi.createGenerationTask>[0][] = [];
 let pendingDetail: ((task: Awaited<ReturnType<typeof taskApi.queryGenerationTask>>) => void) | undefined;
 mock.module("@/services/api/task-center", () => ({
@@ -84,6 +88,15 @@ mock.module("@/services/api/logical-models", () => ({
     },
 }));
 const composer = await import("../../src/pages/workbench/workbench-composer");
+const templateFormModule = await import("../../src/pages/workbench/workbench-template-form");
+const OriginalTemplateForm = templateFormModule.WorkbenchTemplateForm;
+let templateForm: Parameters<typeof OriginalTemplateForm>[0] | undefined;
+mock.module("../../src/pages/workbench/workbench-template-form", () => ({
+    WorkbenchTemplateForm: (props: Parameters<typeof OriginalTemplateForm>[0]) => {
+        templateForm = props;
+        return <OriginalTemplateForm {...props} />;
+    },
+}));
 let submit: undefined | (() => void);
 let setPrompt: undefined | ((value: string) => void);
 let currentPrompt = "";
@@ -166,6 +179,7 @@ try {
                 const input = task.input;
                 assert.equal(input.metadata.ecommerceProjectId, ecommerceProjectId);
                 assert.equal(input.metadata.source, "workbench");
+                assert.equal(input.prompt, "测试提示词");
                 continue;
             }
             const request = requests.pop();
@@ -189,6 +203,120 @@ try {
             host.remove();
         }
     }
+    for (const custom of [false, true]) {
+        config.channels[0].scope = custom ? "user" : "system";
+        directoryTools = [
+            {
+                id: "template-tool",
+                version: 4,
+                kind: "video",
+                categoryId: "people",
+                name: "口播模板",
+                subtitle: "",
+                description: "",
+                sortOrder: 0,
+                enabled: true,
+                presets: [
+                    {
+                        id: "template-preset",
+                        version: 2,
+                        name: "人物口播",
+                        promptTemplate: "说：{{台词}}。{{字幕}}；次数{{次数}}",
+                        fields: [
+                            { key: "台词", label: "台词", type: "textarea", required: true, defaultValue: "默认台词" },
+                            { key: "字幕", label: "字幕", type: "boolean", falseText: "不加字幕" },
+                            { key: "次数", label: "次数", type: "number", min: 0 },
+                        ],
+                    },
+                ],
+            },
+        ];
+        const host = document.createElement("div");
+        document.body.append(host);
+        const root = createRoot(host);
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        try {
+            await act(async () =>
+                root.render(
+                    <QueryClientProvider client={client}>
+                        <MemoryRouter initialEntries={["/?tool=template-tool"]}>
+                            <WorkbenchPage kind="video" />
+                        </MemoryRouter>
+                    </QueryClientProvider>,
+                ),
+            );
+            assert.ok(templateForm);
+            assert.equal(templateForm.values.台词, "默认台词");
+            await act(async () => {
+                templateForm!.onChange("台词", "这是{{字幕}}原文");
+                templateForm!.onChange("字幕", false);
+                templateForm!.onChange("次数", 0);
+            });
+            assert.equal(templateForm!.prompt, "说：这是{{字幕}}原文。不加字幕；次数0");
+            assert.equal(host.querySelector("textarea")?.value, "这是{{字幕}}原文");
+            await act(async () => submit!());
+            const customTask = custom ? taskRequests.pop() : undefined;
+            const intent = custom ? customTask?.input.metadata.workbench : requests.pop();
+            assert.ok(intent, errors.join(";"));
+            assert.equal(intent.templateMode, "template");
+            assert.equal(intent.toolVersion, 4);
+            assert.equal(intent.presetVersion, 2);
+            assert.deepEqual(intent.templateValues, { 台词: "这是{{字幕}}原文", 字幕: false, 次数: 0 });
+            if (!custom) assert.equal(intent.prompt, "说：这是{{字幕}}原文。不加字幕；次数0");
+            else assert.equal(customTask!.input.prompt, "说：这是{{字幕}}原文。不加字幕；次数0");
+            await act(async () => templateForm!.onFreeEdit());
+            await act(async () => setPrompt!("自由编辑后的描述"));
+            await act(async () => submit!());
+            const customFreeTask = custom ? taskRequests.pop() : undefined;
+            const freeIntent = custom ? customFreeTask?.input.metadata.workbench : requests.pop();
+            assert.equal(freeIntent.templateMode, "free");
+            assert.equal(freeIntent.presetVersion, 2);
+            if (!custom) assert.equal(freeIntent.prompt, "自由编辑后的描述");
+            else assert.equal(customFreeTask!.input.prompt, "自由编辑后的描述");
+            if (!custom) {
+                const oldTool = directoryTools[0];
+                directoryTools = [{ ...oldTool, version: 5, presets: oldTool.presets.map((item) => ({ ...item, version: 3, promptTemplate: "新版：{{台词}}。{{字幕}}；次数{{次数}}" })) }];
+                directoryFailure = "fixture directory offline";
+                let conflictSubmissions = 0;
+                submitReply = async () => {
+                    conflictSubmissions += 1;
+                    throw new ApiError("工具或模板已更新", { status: 409, code: 409, reason: "conflict" });
+                };
+                await act(async () => submit!());
+                assert.equal(conflictSubmissions, 1, "refresh must not resubmit a paid task");
+                assert.equal(currentPrompt, "自由编辑后的描述", "conflict refresh keeps manual text");
+                assert.ok(host.textContent?.includes("模板列表刷新失败"));
+                assert.equal(
+                    Array.from(host.querySelectorAll("button")).some((button) => button.textContent === "载入当前模板"),
+                    false,
+                    "failed refresh cannot reload the stale list",
+                );
+                directoryFailure = "";
+                const refreshButton = Array.from(host.querySelectorAll("button")).find((button) => button.textContent === "刷新模板列表");
+                assert.ok(refreshButton);
+                await act(async () => refreshButton.click());
+                assert.equal(currentPrompt, "自由编辑后的描述", "successful refresh keeps current text until explicit replacement");
+                assert.equal(conflictSubmissions, 1);
+                const loadButton = Array.from(host.querySelectorAll("button")).find((button) => button.textContent === "载入当前模板");
+                assert.ok(loadButton);
+                await act(async () => loadButton.click());
+                assert.deepEqual(templateForm!.values, { 台词: "这是{{字幕}}原文", 字幕: false, 次数: 0 });
+                assert.equal(templateForm!.prompt, "新版：这是{{字幕}}原文。不加字幕；次数0");
+                submitReply = undefined;
+                await act(async () => submit!());
+                assert.equal(requests.at(-1)?.toolVersion, 5);
+                assert.equal(requests.at(-1)?.presetVersion, 3);
+                assert.equal(requests.at(-1)?.templateMode, "template");
+            }
+        } finally {
+            directoryFailure = "";
+            submitReply = undefined;
+            await act(async () => root.unmount());
+            client.clear();
+            host.remove();
+        }
+    }
+    directoryTools = [];
     config.channels[0].scope = "system";
     const host = document.createElement("div");
     document.body.append(host);

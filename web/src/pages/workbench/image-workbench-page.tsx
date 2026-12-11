@@ -14,6 +14,7 @@ import { normalizeCanvasNodeMentionTokens, type CanvasResourceReference } from "
 import { audioUploadTitleFromFileName } from "@/lib/audio-upload-title";
 import { createClientUUID } from "@/lib/client-id";
 import { togglePromptPhrase } from "@/lib/prompt-phrases";
+import { compileWorkbenchTemplate, mergeWorkbenchTemplateValues } from "@/lib/workbench-template";
 import { imageQualityLabel } from "@/lib/image-quality";
 import { imageResolutionUsesQuality } from "@/lib/image-size-presets";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
@@ -24,9 +25,23 @@ import { creationVideoConfig } from "@/pages/create/creation-generation-config";
 import { resolveBrowserMediaDownloadHref, startBrowserDownload } from "@/services/browser-download";
 import { prepareBackendGenerationTask } from "@/services/api/generation-task";
 import { quoteModel } from "@/services/api/logical-models";
+import { ApiError } from "@/services/api/request";
 import { resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
 import { cancelGenerationTask, createGenerationTask, queryGenerationTask, retryGenerationTask, type GenerationTask } from "@/services/api/task-center";
-import { capabilitySupportedModes, createWorkbenchTask, listWorkbenchTasks, listWorkbenchTools, resolveWorkbenchResourceURL, type WorkbenchKind, type WorkbenchPromptPreset, type WorkbenchReferenceSlot, type WorkbenchTool } from "@/services/api/workbench";
+import {
+    capabilitySupportedModes,
+    createWorkbenchTask,
+    listWorkbenchTasks,
+    listWorkbenchTools,
+    resolveWorkbenchResourceURL,
+    type WorkbenchKind,
+    type WorkbenchPromptPreset,
+    type WorkbenchReferenceSlot,
+    type WorkbenchTool,
+    type WorkbenchTemplateMode,
+    type WorkbenchTemplateValues,
+    type WorkbenchTemplateSelection,
+} from "@/services/api/workbench";
 import { useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
 import { logicalModelIDForConfig, modelSelectionLabel, modelOptionName, resolveModelChannel, resolveModelRequestConfig, selectableModelsByCapability, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
@@ -50,6 +65,7 @@ import { missingWorkbenchInput, workbenchPromptRequired, workbenchVideoOperation
 import { WORKBENCH_INSPIRATIONS, WORKBENCH_SPEC_TIPS, workbenchQuickTools, workbenchRatioUsage } from "./workbench-presets";
 import { SceneLibraryModal } from "./workbench-scene-library";
 import { WorkbenchViewer } from "./workbench-viewer";
+import { WorkbenchTemplateForm } from "./workbench-template-form";
 import "./workbench.css";
 
 export { filterWorkbenchTools } from "./workbench-presets";
@@ -64,7 +80,7 @@ const DETAIL_CONCURRENCY = 3;
 type MediaKind = WorkbenchReference["kind"];
 
 /** 提交那一刻冻结的请求；“继续提交剩余”使用同一份参数，不受之后编辑影响。 */
-type BatchRequest = {
+type BatchRequest = WorkbenchTemplateSelection & {
     kind: WorkbenchKind;
     ecommerceProjectId?: string;
     route: "workbench" | "tasks";
@@ -190,7 +206,14 @@ export function WorkbenchPage({
     const [tool, setTool] = useState<WorkbenchTool | null>(null);
     const [preset, setPreset] = useState<WorkbenchPromptPreset | null>(null);
     const [presetPending, setPresetPending] = useState<WorkbenchPromptPreset | null>(null);
-    const [prompt, setPrompt] = useState("");
+    const [freePrompt, setPrompt] = useState("");
+    const [templateMode, setTemplateMode] = useState<WorkbenchTemplateMode>("free");
+    const [templateValues, setTemplateValues] = useState<WorkbenchTemplateValues>({});
+    const [restoredTemplateVersion, setRestoredTemplateVersion] = useState<{ toolVersion?: number; presetVersion?: number } | null>(null);
+    const [templateRefreshRequired, setTemplateRefreshRequired] = useState(false);
+    const selectedTemplateRef = useRef({ toolId: tool?.id, presetId: preset?.id, toolVersion: tool?.version, presetVersion: preset?.version });
+    selectedTemplateRef.current = { toolId: tool?.id, presetId: preset?.id, toolVersion: tool?.version, presetVersion: preset?.version };
+    const templateCarry = useRef<{ fields: WorkbenchPromptPreset["fields"]; values: WorkbenchTemplateValues }>({ fields: [], values: {} });
     const [references, setReferencesState] = useState<WorkbenchReference[]>([]);
     const referencesRef = useRef<WorkbenchReference[]>([]);
     const setReferences = useCallback((update: WorkbenchReference[] | ((current: WorkbenchReference[]) => WorkbenchReference[])) => {
@@ -199,6 +222,9 @@ export function WorkbenchPage({
         setReferencesState(next);
     }, []);
     useEffect(() => () => referencesRef.current.forEach(revokeReferencePreview), []);
+    const templateActive = templateMode === "template" && Boolean(preset?.fields?.length);
+    const templateResult = useMemo(() => compileWorkbenchTemplate({ template: preset?.promptTemplate || "", fields: preset?.fields || [], values: templateValues, references }), [preset, references, templateValues]);
+    const prompt = templateActive ? templateResult.prompt : freePrompt;
     const fileRef = useRef<HTMLInputElement>(null);
     const [uploadSlotKey, setUploadSlotKey] = useState<string | undefined>();
     const [assetPicker, setAssetPicker] = useState<{ slotKey?: string } | null>(null);
@@ -670,7 +696,19 @@ export function WorkbenchPage({
 
     // ---------- 场景与提示词 ----------
     // 提示词为空，或仍是当前预设原文（用户没改过），切换时可以直接替换；改过的内容先确认再动。
-    const promptReplaceable = () => !prompt.trim() || (preset !== null && prompt.trim() === preset.promptTemplate.trim());
+    const promptReplaceable = () => templateActive || !prompt.trim() || (preset !== null && prompt.trim() === preset.promptTemplate.trim());
+
+    const loadPreset = (next: WorkbenchPromptPreset | null) => {
+        const previousFields = preset?.fields || templateCarry.current.fields || [];
+        const previousValues = preset?.fields ? templateValues : templateCarry.current.values;
+        setTemplateValues(mergeWorkbenchTemplateValues(previousFields, previousValues, next?.fields || []));
+        setTemplateMode(next?.fields?.length ? "template" : "free");
+        setPreset(next);
+        setRestoredTemplateVersion(null);
+        setTemplateRefreshRequired(false);
+        templateCarry.current = { fields: [], values: {} };
+        setPrompt(next?.fields?.length ? "" : next?.promptTemplate || "");
+    };
 
     // 切换场景后提示词必须跟着新场景走：未改动的模板直接换成新场景的预设（新场景没有预设则清空），
     // 用户改过的内容弹出“替换 / 追加 / 返回”确认，不能静默保留上一个场景的模板。
@@ -680,15 +718,23 @@ export function WorkbenchPage({
         setPresetPending(null);
         if (!nextPreset) {
             setPreset(null);
+            setTemplateMode("free");
+            setTemplateValues({});
+            setRestoredTemplateVersion(null);
+            setTemplateRefreshRequired(false);
+            templateCarry.current = { fields: [], values: {} };
             if (replaceable) setPrompt("");
             return;
         }
         if (replaceable) {
-            setPrompt(nextPreset.promptTemplate);
-            setPreset(nextPreset);
+            loadPreset(nextPreset);
             return;
         }
+        templateCarry.current = { fields: preset?.fields || [], values: templateValues };
         setPreset(null);
+        setTemplateMode("free");
+        setRestoredTemplateVersion(null);
+        setTemplateRefreshRequired(false);
         setPresetPending(nextPreset);
     };
 
@@ -702,7 +748,7 @@ export function WorkbenchPage({
         [imageProfile, kind, videoProfile],
     );
 
-    /** 换场景时尽量保留已上传素材：按媒体类型放进新场景的槽位，放不下的才移除。 */
+    /** 换场景时只保留仍绑定原槽位且符合新合同的素材。 */
     const reassignReferences = (next: WorkbenchTool | null) => {
         const slots = next?.inputContract?.slots || [];
         const used = new Map<string, number>();
@@ -716,7 +762,7 @@ export function WorkbenchPage({
                 continue;
             }
             const fits = (slot: WorkbenchReferenceSlot) => slot.mediaTypes.includes(reference.kind) && (used.get(slot.key) || 0) < slot.maxCount;
-            const slot = slots.find((item) => item.key === reference.slotKey && fits(item)) || slots.find(fits);
+            const slot = slots.find((item) => item.key === reference.slotKey && fits(item));
             if (!slot) {
                 dropped.push(reference);
                 continue;
@@ -757,9 +803,9 @@ export function WorkbenchPage({
     }, [searchParams, tools]);
 
     const choosePreset = (next: WorkbenchPromptPreset) => {
+        if (tool) setTool(tools.find((item) => item.id === tool.id) || tool);
         if (promptReplaceable()) {
-            setPrompt(next.promptTemplate);
-            setPreset(next);
+            loadPreset(next);
             return;
         }
         setPresetPending(next);
@@ -767,8 +813,17 @@ export function WorkbenchPage({
 
     const applyPreset = (mode: "replace" | "append") => {
         if (!presetPending) return;
-        setPrompt((current) => (mode === "append" ? `${current.trimEnd()}\n${presetPending.promptTemplate}` : presetPending.promptTemplate));
-        setPreset(presetPending);
+        if (tool) setTool(tools.find((item) => item.id === tool.id) || tool);
+        if (mode === "replace") loadPreset(presetPending);
+        else {
+            setPrompt((current) => `${current.trimEnd()}\n${presetPending.promptTemplate}`);
+            setPreset(presetPending);
+            setTemplateMode("free");
+            setTemplateValues({});
+            setRestoredTemplateVersion(null);
+            setTemplateRefreshRequired(false);
+            templateCarry.current = { fields: [], values: {} };
+        }
         setPresetPending(null);
     };
 
@@ -941,6 +996,11 @@ export function WorkbenchPage({
         setTool(null);
         setPreset(null);
         setPresetPending(null);
+        setTemplateMode("free");
+        setTemplateValues({});
+        setRestoredTemplateVersion(null);
+        setTemplateRefreshRequired(false);
+        templateCarry.current = { fields: [], values: {} };
         setPrompt("");
         setCount(1);
         if (kind === "image") rememberImageSettings({ count: "1" });
@@ -1013,23 +1073,35 @@ export function WorkbenchPage({
     const settingsError = mediaSettingIssues(composerConfig, kind, selectedModel)
         .map((item) => item.message)
         .join("；");
-    const disabledReason = settingsError
-        ? settingsError
-        : !selectedModel
-          ? `先选择${kindLabel}模型`
-          : missingInput
-            ? `请上传“${missingInput.name || "必填素材"}”`
-            : references.some((reference) => reference.uploading)
-              ? "素材上传中，请稍候"
-              : references.some((reference) => reference.error)
-                ? "请移除上传失败的素材"
-                : promptRequired && !prompt.trim()
-                  ? "请填写画面描述"
-                  : undefined;
+    const currentTemplateTool = tool ? tools.find((item) => item.id === tool.id) : null;
+    const currentTemplatePreset = currentTemplateTool?.presets.find((item) => item.id === preset?.id);
+    const templateVersionChanged = Boolean(
+        restoredTemplateVersion && (!currentTemplateTool || !currentTemplatePreset || currentTemplateTool.version !== restoredTemplateVersion.toolVersion || currentTemplatePreset.version !== restoredTemplateVersion.presetVersion),
+    );
+    const staleTemplate = templateRefreshRequired || templateVersionChanged;
+    const disabledReason = staleTemplate
+        ? "模板已更新或停用，请选择当前模板后再提交"
+        : settingsError
+          ? settingsError
+          : !selectedModel
+            ? `先选择${kindLabel}模型`
+            : missingInput
+              ? `请上传“${missingInput.name || "必填素材"}”`
+              : references.some((reference) => reference.uploading)
+                ? "素材上传中，请稍候"
+                : references.some((reference) => reference.error)
+                  ? "请移除上传失败的素材"
+                  : templateActive && templateResult.issues.length
+                    ? templateResult.issues[0]
+                    : promptRequired && !prompt.trim()
+                      ? "请填写画面描述"
+                      : undefined;
 
     const buildBatchRequest = (): BatchRequest | string => {
+        if (staleTemplate) return "模板已更新或停用，请选择当前模板后再提交";
         if (settingsError) return settingsError;
-        const submittedPrompt = normalizeCanvasNodeMentionTokens(prompt.trim(), promptReferences);
+        if (templateActive && templateResult.issues.length) return templateResult.issues[0];
+        const submittedPrompt = templateActive ? prompt.trim() : normalizeCanvasNodeMentionTokens(prompt.trim(), promptReferences);
         if (promptRequired && !submittedPrompt) return "请填写画面描述";
         const missing = missingWorkbenchInput(tool, references);
         if (missing) return `请上传“${missing.name || "必填素材"}”`;
@@ -1077,6 +1149,7 @@ export function WorkbenchPage({
             ...(logicalModelId ? { logicalModelId } : channel?.id ? { channelId: channel.id } : {}),
             ...(tool ? { toolId: tool.id } : {}),
             ...(tool && preset ? { presetId: preset.id } : {}),
+            ...(tool && preset?.fields?.length ? { templateMode, templateValues: { ...templateValues }, toolVersion: tool.version, presetVersion: preset.version } : {}),
             parameters,
             references: readyReferences,
             generationConfig,
@@ -1095,6 +1168,7 @@ export function WorkbenchPage({
                 ...(request.ecommerceProjectId ? { ecommerceProjectId: request.ecommerceProjectId } : {}),
                 ...(request.toolId ? { toolId: request.toolId } : {}),
                 ...(request.presetId ? { presetId: request.presetId } : {}),
+                ...(request.templateMode ? { templateMode: request.templateMode, templateValues: request.templateValues, toolVersion: request.toolVersion, presetVersion: request.presetVersion } : {}),
                 prompt: request.prompt,
                 model: request.model,
                 ...(request.logicalModelId ? { logicalModelId: request.logicalModelId } : { channelId: request.channelId }),
@@ -1129,7 +1203,15 @@ export function WorkbenchPage({
                 ),
                 ...(request.toolId ? { workbenchToolId: request.toolId, workbenchToolName: tools.find((item) => item.id === request.toolId)?.name || "" } : {}),
                 ...(request.presetId ? { workbenchPresetId: request.presetId } : {}),
-                workbench: { kind: request.kind, ...(request.toolId ? { toolId: request.toolId } : {}), ...(request.presetId ? { presetId: request.presetId } : {}), parameters, references: referenceSnapshot, batch },
+                workbench: {
+                    kind: request.kind,
+                    ...(request.toolId ? { toolId: request.toolId } : {}),
+                    ...(request.presetId ? { presetId: request.presetId } : {}),
+                    ...(request.templateMode ? { templateMode: request.templateMode, templateValues: request.templateValues, toolVersion: request.toolVersion, presetVersion: request.presetVersion } : {}),
+                    parameters,
+                    references: referenceSnapshot,
+                    batch,
+                },
             },
         });
         const created = await createGenerationTask({ ...taskInput, ...(request.ecommerceProjectId ? { projectId: request.ecommerceProjectId } : {}), ...(request.videoOperation ? { operation: request.videoOperation } : {}) });
@@ -1137,6 +1219,8 @@ export function WorkbenchPage({
     };
 
     const runBatchSubmission = async (batchId: string, indices: number[]) => {
+        const ownerEpoch = composerEpoch.current;
+        const ownerProject = currentEcommerceProject.current;
         setBusy(true);
         updateLocalBatch(batchId, (batch) => ({ ...batch, submitting: true, error: undefined, states: batch.states.map((state, index) => (indices.includes(index) ? "pending" : state)) }));
         let created = 0;
@@ -1156,6 +1240,22 @@ export function WorkbenchPage({
                     failure = errorMessage(error, "任务提交失败");
                     const remaining = new Set(indices.slice(position));
                     updateLocalBatch(batchId, (batch) => ({ ...batch, error: failure, states: batch.states.map((state, itemIndex) => (remaining.has(itemIndex) ? "failed" : state)) }));
+                    const selected = selectedTemplateRef.current;
+                    if (
+                        local.request.templateMode &&
+                        error instanceof ApiError &&
+                        (error.code === 409 || error.status === 409 || error.reason === "conflict") &&
+                        ownerEpoch === composerEpoch.current &&
+                        ownerProject === currentEcommerceProject.current &&
+                        selected.toolId === local.request.toolId &&
+                        selected.presetId === local.request.presetId &&
+                        selected.toolVersion === local.request.toolVersion &&
+                        selected.presetVersion === local.request.presetVersion
+                    ) {
+                        setRestoredTemplateVersion({ toolVersion: local.request.toolVersion, presetVersion: local.request.presetVersion });
+                        setTemplateRefreshRequired(true);
+                        loadDirectory();
+                    }
                     break;
                 }
             }
@@ -1300,9 +1400,25 @@ export function WorkbenchPage({
             updateConfig("model", restoredModel);
         }
         setTool(restoredTool);
-        setPreset(restoredPreset);
+        const templateSnapshot =
+            snapshot.templateFields?.length && snapshot.templatePrompt !== undefined && snapshot.presetId
+                ? ({
+                      id: snapshot.presetId,
+                      name: snapshot.presetName || restoredPreset?.name || "历史模板",
+                      summary: restoredPreset?.summary,
+                      promptTemplate: snapshot.templatePrompt,
+                      fields: snapshot.templateFields,
+                      version: snapshot.presetVersion,
+                  } satisfies WorkbenchPromptPreset)
+                : null;
+        setPreset(templateSnapshot || restoredPreset);
+        setTemplateMode(templateSnapshot ? snapshot.templateMode || "template" : "free");
+        setTemplateValues(snapshot.templateValues || {});
+        setRestoredTemplateVersion(templateSnapshot ? { toolVersion: snapshot.toolVersion, presetVersion: snapshot.presetVersion } : null);
+        setTemplateRefreshRequired(false);
+        templateCarry.current = { fields: [], values: {} };
         setPresetPending(null);
-        setPrompt(detail.prompt || first.prompt || "");
+        setPrompt(snapshot.renderedPrompt || detail.prompt || first.prompt || "");
         setUploadSlotKey(undefined);
         referencesRef.current.forEach(revokeReferencePreview);
         const restoredReferences = await Promise.all(
@@ -1626,7 +1742,37 @@ export function WorkbenchPage({
                             onClear={() => {
                                 setPrompt("");
                                 setPreset(null);
+                                setTemplateMode("free");
+                                setTemplateValues({});
+                                setRestoredTemplateVersion(null);
+                                setTemplateRefreshRequired(false);
+                                templateCarry.current = { fields: [], values: {} };
                             }}
+                            templateForm={
+                                templateActive && preset ? (
+                                    <WorkbenchTemplateForm
+                                        key={`${preset.id}:${preset.version || 0}`}
+                                        fields={preset.fields || []}
+                                        values={templateValues}
+                                        slots={tool?.inputContract?.slots || []}
+                                        fieldIssues={templateResult.fieldIssues}
+                                        prompt={prompt}
+                                        maxChars={promptMaxChars}
+                                        allowFreeEdit={!staleTemplate}
+                                        onChange={(key, value) =>
+                                            setTemplateValues((current) => {
+                                                const next = { ...current };
+                                                Object.defineProperty(next, key, { value: value ?? "", enumerable: true, configurable: true, writable: true });
+                                                return next;
+                                            })
+                                        }
+                                        onFreeEdit={() => {
+                                            setPrompt(prompt);
+                                            setTemplateMode("free");
+                                        }}
+                                    />
+                                ) : undefined
+                            }
                             editor={
                                 <CanvasResourceMentionTextarea
                                     aria-label="画面描述，可输入 @ 引用素材"
@@ -1643,6 +1789,28 @@ export function WorkbenchPage({
                                 />
                             }
                         />
+                        {staleTemplate ? (
+                            <div className="wb-template-version-note" role="status">
+                                <p>模板已更新或停用，你填写的内容和素材已保留。载入当前模板并确认后再生成。</p>
+                                {directoryError ? <p role="alert">模板列表刷新失败：{directoryError}。请重试刷新，已填写内容不会清空。</p> : null}
+                                <Button loading={directoryLoading} onClick={() => loadDirectory()}>
+                                    刷新模板列表
+                                </Button>
+                                {currentTemplatePreset && !directoryLoading && !directoryError && (!templateRefreshRequired || templateVersionChanged) ? (
+                                    <Button
+                                        onClick={() => {
+                                            if (currentTemplateTool) {
+                                                reassignReferences(currentTemplateTool);
+                                                setTool(currentTemplateTool);
+                                            }
+                                            loadPreset(currentTemplatePreset);
+                                        }}
+                                    >
+                                        载入当前模板
+                                    </Button>
+                                ) : null}
+                            </div>
+                        ) : null}
                         <ComposerSection title="模型与规格" hint="可选参数随模型变化">
                             {models.length ? (
                                 <ModelPicker
@@ -1801,15 +1969,21 @@ export function WorkbenchPage({
                     <Button key="cancel" onClick={() => setPresetPending(null)}>
                         返回
                     </Button>,
-                    <Button key="append" onClick={() => applyPreset("append")}>
-                        追加到末尾
-                    </Button>,
+                    !presetPending?.fields?.length ? (
+                        <Button key="append" onClick={() => applyPreset("append")}>
+                            追加到末尾
+                        </Button>
+                    ) : null,
                     <Button key="replace" type="primary" onClick={() => applyPreset("replace")}>
                         替换
                     </Button>,
                 ]}
             >
-                {presetPending ? <p className="wb-modal-copy">将应用“{presetPending.name}”模板。可以替换当前描述，也可以追加到末尾。</p> : null}
+                {presetPending ? (
+                    <p className="wb-modal-copy">
+                        将应用“{presetPending.name}”模板。{presetPending.fields?.length ? "当前自由描述将被替换为模板表单，请先保留需要的内容。" : "可以替换当前描述，也可以追加到末尾。"}
+                    </p>
+                ) : null}
             </AppModal>
         </WorkspacePage>
     );

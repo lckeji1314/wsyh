@@ -33,6 +33,87 @@
     --wb-thumb: color-mix(in srgb, var(--user-ink) 12%, var(--user-surface-muted));
 }
 
+.wb-template-form,
+.wb-template-field,
+.wb-template-preview-body {
+    display: grid;
+    gap: var(--space-2);
+    min-width: 0;
+}
+.wb-template-form {
+    gap: var(--space-4);
+}
+.wb-template-form .wb-muted-note {
+    color: var(--wb-ink);
+}
+.wb-template-field .wb-field-label {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    color: var(--wb-ink);
+}
+.wb-template-required {
+    color: var(--wb-ink-2);
+    font-size: var(--fs-caption);
+    font-weight: normal;
+}
+.wb-template-error {
+    margin: 0;
+    color: var(--color-status-error, var(--status-error));
+    font-size: var(--fs-caption);
+    overflow-wrap: anywhere;
+}
+.wb-template-version-note {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border-radius: var(--r-md);
+    background: var(--wb-muted);
+    color: var(--wb-ink-2);
+    font-size: var(--fs-caption);
+    line-height: 1.6;
+}
+.wb-template-version-note p {
+    margin: 0;
+}
+.wb-template-preview {
+    padding-block: var(--space-3);
+    border-top: 1px solid var(--wb-line);
+}
+.wb-template-preview summary {
+    min-height: 36px;
+    color: var(--wb-ink-2);
+    cursor: pointer;
+    font-size: var(--fs-caption);
+    line-height: 1.6;
+}
+.wb-template-preview summary span {
+    margin-inline-start: var(--space-2);
+    font-variant-numeric: tabular-nums;
+}
+.wb-template-preview summary:focus-visible {
+    outline: 2px solid var(--wb-selected-line);
+    outline-offset: 2px;
+}
+.wb-template-preview-text {
+    margin: 0;
+    padding: var(--space-3);
+    border-radius: var(--r-md);
+    background: var(--wb-muted);
+    color: var(--wb-ink);
+    font-size: var(--fs-caption);
+    line-height: 1.7;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 20rem;
+    overflow-y: auto;
+}
+@media (max-width: 640px) {
+    .wb-template-preview summary {
+        min-height: 44px;
+    }
+}
+
 /* ---------- 页面骨架 ---------- */
 .wb-page {
     display: flex;

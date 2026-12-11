@@ -1090,6 +1090,12 @@ Schema 32 为 `channel_models` 新增 `tags`（TEXT、NOT NULL、默认 `'[]'`�
 
 小说输出语言和写作技能引用保存在已有 `novel_projects.settings_json` 中，分别为 `language` 和 `writingSkill`；模型执行凭据不进入该字段，仍由通用任务输入的加密机制保存。
 
+### 工作台模板字段
+
+定制版本 148 `workbench_template_fields` 为 `workbench_presets` 增加 `fields_json`（text），保存每条预设的字段定义。类型、必填、默认值、选项、文本/数字约束、输出前后缀和素材槽位绑定均随预设版本维护；空数组表示普通自由文本预设，不改写原提示词和默认生成参数。
+
+用户填写值保存在任务输入的 `metadata.workbench`，与 `templateFields`、`templatePrompt`、`templateMode`、`renderedPrompt`、工具/预设版本及资源引用一起形成执行快照，不增加独立填写记录表。模板字段不保存临时签名地址，媒体仍通过资源 ID 和稳定 `slotKey` 关联。已有任务重试继续使用原输入快照，不重新读取当前预设覆盖历史。
+
 ### 参考素材发送策略
 
 渠道默认策略保存于 `system_settings` 的 `channel_media_transport:<channelId>`，与渠道编辑在同一事务提交；未提交字段保持已有值。模型覆盖保存在已有 `capability_config_json.mediaTransport`。字段 `image`、`audio`、`video` 分别支持 `inherit`、`protocol`、`url`、`base64`；不新增数据表、列或迁移版本。渠道复制、导入导出保留策略，不包含素材签名或凭证。执行时由后端重新读取管理员配置，客户端任务不能覆盖系统渠道策略。

@@ -5,14 +5,43 @@ import { observeGenerationTaskStatus, observeGenerationTaskStatuses } from "@/se
 
 export type WorkbenchKind = "image" | "video";
 
+export type WorkbenchTemplateValue = string | number | boolean | string[];
+export type WorkbenchTemplateValues = Record<string, WorkbenchTemplateValue>;
+export type WorkbenchTemplateMode = "template" | "free";
+export type WorkbenchTemplateField = {
+    key: string;
+    label: string;
+    type: "text" | "textarea" | "select" | "multiselect" | "number" | "boolean" | "media";
+    required?: boolean;
+    defaultValue?: WorkbenchTemplateValue;
+    options?: Array<{ label: string; value: string }>;
+    help?: string;
+    min?: number;
+    max?: number;
+    maxLength?: number;
+    slotKey?: string;
+    prefix?: string;
+    suffix?: string;
+    trueText?: string;
+    falseText?: string;
+};
+
+export type WorkbenchTemplateSelection = {
+    templateValues?: WorkbenchTemplateValues;
+    templateMode?: WorkbenchTemplateMode;
+    toolVersion?: number;
+    presetVersion?: number;
+};
+
 export type WorkbenchPromptPreset = {
     id: string;
     name: string;
     summary?: string;
     promptTemplate: string;
+    fields?: WorkbenchTemplateField[];
+    version?: number;
     enabled?: boolean;
     defaultParameters?: Record<string, unknown>;
-    requiredVariables?: string[];
     sortOrder?: number;
 };
 
@@ -47,6 +76,7 @@ export type WorkbenchResultExample = {
 
 export type WorkbenchTool = {
     id: string;
+    version?: number;
     kind: WorkbenchKind;
     categoryId: string;
     name: string;
@@ -76,7 +106,7 @@ export type WorkbenchToolDirectory = {
     tools: WorkbenchTool[];
 };
 
-export type CreateWorkbenchTaskInput = {
+export type CreateWorkbenchTaskInput = WorkbenchTemplateSelection & {
     ecommerceProjectId?: string;
     kind: WorkbenchKind;
     toolId?: string;
@@ -187,6 +217,7 @@ export function saveAdminWorkbenchTool(input: SaveAdminWorkbenchToolInput) {
                       name: preset.name,
                       summary: preset.summary || "",
                       promptTemplate: preset.promptTemplate,
+                      fields: preset.fields || [],
                       enabled: preset.enabled !== false,
                       sortOrder: preset.sortOrder || 0,
                       defaultParameters: preset.defaultParameters || {},
@@ -202,6 +233,7 @@ export type SaveAdminWorkbenchPresetInput = {
     name: string;
     summary?: string;
     promptTemplate: string;
+    fields?: WorkbenchTemplateField[];
     defaultParameters?: Record<string, unknown>;
     sortOrder: number;
     enabled: boolean;

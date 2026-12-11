@@ -22,6 +22,7 @@
 
 | 内容 | 保留的行为 | 主要代码入口 |
 | --- | --- | --- |
+| 工作台模板字段 | 图像和视频工作台的每个预设可声明文本、多行、单选、多选、数字、开关和素材字段；严格 `{{key}}` 占位符按字段一次替换，素材通过稳定槽位绑定真实资源。后台支持字段编辑和试填预览，前台自动表单、完整提示词预览和自由编辑；系统模型及个人渠道均由服务端校验预设版本、字段和资源，任务保存当时模板及填写快照，重试保持原输入 | `backend/internal/workbench/`、`app/workbench_bridge.go`、`model/models_workbench.go`、定制迁移 148；`web/src/pages/admin/workbench-tools/`、`pages/workbench/`、`lib/workbench-template.ts`、`services/api/workbench.ts` |
 | 外部 Agent MCP | 独立 `/api/mcp` Streamable HTTP；个人设置采用“快速接入 / 令牌管理 / 操作审批”，通过带指南 SHA-256 与15分钟一次性凭证的安装提示词自动接入，移除手工客户端配置展示。`wsyh_mcp_` 客户端凭据继承可编辑授权的功能、画布、有效期和IP/CIDR名单，原密钥仅哈希保存；旧 `yc_mcp_` 停用并通过原授权重新安装。权限修订和事务准入防止旧请求越权，IP遵循可信入口X-Visitor-IP约定。外部Agent自己规划，媒体保留独立网站审批、报价、幂等扣费和后台回写 | `backend/internal/app/mcp_server_*.go`、`mcp-install-guide.md`、`backend/internal/handler/mcp_server*.go`、`backend/internal/repository/mcp_server*.go`、`backend/internal/model/models_mcp_server.go`、`web/src/pages/settings/mcp-*` |
 | 内置资料同步写入 | 技能正文版本、基本信息和包统计分别限定写入列，版本提交核对来源身份、原版本/内容哈希及管理员正文标记，明确的作者信息与正文同事务保存；内置展示更新实时检查管理员信息标记。首次升级和历史新正文旧封面状态都能一次启动补齐，不复活已删除技能。电商内置知识新版同时更新来源链接/提交/许可；相同版本仅修复可证实的旧提交遗漏，人工正文、审核、停用与未知同版差异保留 | `backend/internal/skills/`、`backend/internal/repository/skill_packages.go`、`builtin_skills.go`、`skills.go`、`ecommerce_knowledge.go`、`backend/internal/app/ecommerce_knowledge_bootstrap.go` |
 | 首页资源按需加载 | 正常脚本和样式加载不额外 fetch，仅失败时探测与恢复；保留缺失版本恢复和手动重载入口。文案按当前语言及中文兜底加载，业务入口等语言就绪再执行；控件语言、日期库和共享语言数据独立分包，不能反向拉起应用。`RequireFeature` 直接调用轻量 `getFeatureAvailability` 而不静态引入 `user-session.ts`，避免将画布与富文本依赖拉入首屏启动包；路由层按需懒加载 `AuthScene`、`StudioOpening`、`CanvasRefreshShell`，工作区壳层延后首次触发再挂载 `WorkspaceWalletModal`（顶栏积分胶囊悬停/聚焦预取），创作首页轮播仅首张海报立即加载、其余空闲预热。经典皮肤不加载可选主题及字体，异步主题登记通知组件并重新应用当前画布配色；站点主题、个人助手偏好和语言切换刷新行为保持。首页仅保留已有的当前路由和导航意图预取 | `web/src/lib/module-preload.ts`、`web/build/resilient-preload.ts`、`web/src/main.tsx`、`web/src/router.tsx`、`web/src/components/auth/require-feature.tsx`、`web/src/components/layout/app-top-nav.tsx`、`workspace-top-bar.tsx`、`web/src/pages/create/creation-feature-showcase.tsx`、`web/src/i18n/`、`web/src/themes/`、`web/src/components/layout/app-providers.tsx`、`web/vite.config.ts` |
@@ -919,3 +920,11 @@
 - 收藏、精选与媒体筛选在分页前由服务端执行，收藏沿用本地顺序；GET列表和只读POST收藏查询共用可见性限制与摘要响应。
 - 曝光仅在卡片可见且页面未隐藏时记录，失败允许重试，按北京时间跨日重新记录；统计仍仅用于运营参考。
 - 独立提交只包含143、144、146迁移；开发工作区其他功能的迁移保持原状，验证使用隔离数据库。
+
+### 2026-12-11：工作台模板占位符、独立字段和素材绑定
+
+- 在现有图像/视频工作台预设上增加可配置字段：短文本、多行文本、单选、多选、数字、开关、素材引用。每个预设独立维护字段及默认值；素材复用工具输入槽位，不另建上传或任务系统。
+- 后台字段编辑支持排序、占位符插入、字段改名同步、默认值/必填/选项/范围/输出前后缀配置与试填预览。前台按字段显示表单，提供完整提示词预览与转自由编辑；切换场景仅按稳定槽位保留素材，避免人物图误绑定商品图。
+- 服务端在系统模型和个人渠道两种入口统一校验真实预设、版本、填写类型、素材归属与槽位，严格单次替换占位符，不递归解析填写文本。0和false保留；缺失、非法值、模板版本更新分别明确报错。通用任务必须携带一致的工作台来源与功能范围，不通过后补标记绕过功能开关。
+- 定制迁移148新增workbench_presets.fields_json，保留原预设正文、启停和版本；任务快照及公开详情返回原模板、字段、填写值与素材关系。历史模板已更新时显示旧内容并要求选择当前模板后再提交；原任务重试仍使用原输入。
+- 合并官方更新时保护上述字段合同、两条提交路径及历史投影；本次不增加条件表达式、脚本、拖拽布局或独立数字人模块，不修改模型执行和计费规则。接口与数据库专题文档、OpenAPI和独立更新记录同步维护。

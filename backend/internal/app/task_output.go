@@ -395,6 +395,26 @@ func publicWorkbenchInput(input map[string]any) map[string]any {
 	if presetID := strings.TrimSpace(stringValue(metadata["workbenchPresetId"])); presetID != "" {
 		result["presetId"] = presetID
 	}
+	for _, key := range []string{"toolVersion", "presetVersion"} {
+		if value, ok := workbenchInteger(snapshot[key], 1_000_000_000); ok {
+			result[key] = value
+		}
+	}
+	for _, key := range []string{"toolName", "presetName", "templatePrompt", "renderedPrompt"} {
+		if value, ok := snapshot[key].(string); ok {
+			result[key] = value
+		}
+	}
+	if mode := stringValue(snapshot["templateMode"]); mode == "template" || mode == "free" {
+		result["templateMode"] = mode
+	}
+	// These fields were normalized by workbench admission and are needed for exact historical editing.
+	if fields, ok := snapshot["templateFields"].([]any); ok {
+		result["templateFields"] = fields
+	}
+	if values, ok := snapshot["templateValues"].(map[string]any); ok {
+		result["templateValues"] = values
+	}
 	result["references"] = publicWorkbenchReferences(snapshot["references"], input)
 	if batch, ok := snapshot["batch"].(map[string]any); ok {
 		id := strings.TrimSpace(stringValue(batch["id"]))

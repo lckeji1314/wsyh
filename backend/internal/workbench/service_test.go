@@ -50,6 +50,44 @@ func newWorkbenchTest(t *testing.T) (*Service, *gorm.DB, *allowAdmin) {
 	return New(repository.New(db), admin, resourceAccessStub{}), db, admin
 }
 
+func TestWorkbenchTemplateSchemaPersistsAndRejectsInvalidBindings(t *testing.T) {
+	s, _, _ := newWorkbenchTest(t)
+	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin}
+	tool, err := s.CreateTool(admin, ToolInput{Kind: KindVideo, CategoryID: "people", Name: "口播", Enabled: true, Capability: json.RawMessage(`{"inputContract":{"slots":[{"key":"person","name":"人物","mediaTypes":["image"],"maxCount":1}]}}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := []TemplateField{{Key: "人物", Label: "人物", Type: "media", SlotKey: "person"}, {Key: "台词", Label: "台词", Type: "textarea", Required: true}}
+	preset, err := s.CreatePreset(admin, PresetInput{ToolID: tool.ID, Name: "标准口播", PromptTemplate: "{{人物}}说：{{台词}}", Fields: fields, Enabled: true})
+	if err != nil || len(preset.Fields) != 2 {
+		t.Fatalf("preset=%+v error=%v", preset, err)
+	}
+	tools, err := s.PublicTools(KindVideo)
+	if err != nil || len(tools) != 1 || len(tools[0].Presets[0].Fields) != 2 || tools[0].Presets[0].Fields[0].SlotKey != "person" {
+		t.Fatalf("published schema=%+v error=%v", tools, err)
+	}
+	for _, tc := range []struct {
+		name, prompt string
+		fields       []TemplateField
+	}{
+		{"unknown token", "{{未知}}", []TemplateField{{Key: "文本", Label: "文本", Type: "text"}}},
+		{"duplicate", "{{文本}}", []TemplateField{{Key: "文本", Label: "文本", Type: "text"}, {Key: "文本", Label: "文本2", Type: "text"}}},
+		{"invalid key", "{{1name}}", []TemplateField{{Key: "1name", Label: "文本", Type: "text"}}},
+		{"unbound media", "{{人物}}", []TemplateField{{Key: "人物", Label: "人物", Type: "media", SlotKey: "missing"}}},
+		{"invalid default", "{{语气}}", []TemplateField{{Key: "语气", Label: "语气", Type: "select", Options: []TemplateOption{{Label: "平静", Value: "calm"}}, DefaultValue: "angry"}}},
+		{"malformed token", "{{文本}} {{", []TemplateField{{Key: "文本", Label: "文本", Type: "text"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := s.CreatePreset(admin, PresetInput{ToolID: tool.ID, Name: tc.name, PromptTemplate: tc.prompt, Fields: tc.fields, Enabled: true}); err == nil {
+				t.Fatal("invalid schema accepted")
+			}
+		})
+	}
+	if _, err := s.UpdateTool(admin, tool.ID, ToolInput{Kind: KindVideo, CategoryID: "people", Name: "口播", Enabled: true, Capability: json.RawMessage(`{"inputContract":{"slots":[]}}`)}); err == nil {
+		t.Fatal("removing a slot used by an enabled template must fail")
+	}
+}
+
 func TestWorkbenchAdminCRUDAuditsAndPublishesSafeDirectory(t *testing.T) {
 	s, db, audit := newWorkbenchTest(t)
 	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin}

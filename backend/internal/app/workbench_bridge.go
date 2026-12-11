@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"strings"
 
 	"yingce/backend/internal/assets"
@@ -145,6 +146,79 @@ func (s *Service) CreateWorkbenchTask(userID string, req WorkbenchTaskInput, tra
 	}
 	resolved.Model = modelName
 	return s.CreateTask(userID, CreateTaskRequest{ProjectID: projectID, Type: resolved.TaskType, Operation: resolved.Operation, Prompt: resolved.Prompt, Model: resolved.Model, LogicalModelID: resolved.LogicalModelID, Input: resolved.Input, TraceID: traceID, RequestID: requestID, workbenchKind: req.Kind})
+}
+
+// The generic tasks endpoint also accepts workbench submissions from configured user channels.
+// Compile against the stored preset and actual authorized media, never a client-provided schema.
+func (s *Service) prepareWorkbenchTemplateTask(userID, taskType string, input map[string]any, prompt string) (string, error) {
+	metadata, _ := input["metadata"].(map[string]any)
+	if metadata == nil || metadata["workbench"] == nil {
+		return prompt, nil
+	}
+	snapshot, ok := metadata["workbench"].(map[string]any)
+	if !ok {
+		return "", BadAuthRequest("工作台模板参数必须是对象")
+	}
+	encoded, err := json.Marshal(snapshot)
+	if err != nil {
+		return "", BadAuthRequest("工作台模板参数无效")
+	}
+	var request workbench.TaskInput
+	if err := json.Unmarshal(encoded, &request); err != nil {
+		return "", BadAuthRequest("工作台模板字段或版本格式无效")
+	}
+	if taskType != "canvas_"+request.Kind || request.Kind != stringValue(input["mode"]) {
+		return "", BadAuthRequest("工作台模板与生成任务类型不匹配")
+	}
+	if metadata["source"] != "workbench" || stringValue(metadata["workbenchKind"]) != request.Kind {
+		return "", BadAuthRequest("工作台模板必须携带一致的来源和功能范围")
+	}
+	request.Prompt = prompt
+	request.References = nil
+	for _, media := range []struct{ key, kind string }{{"referenceImages", "image"}, {"referenceVideos", "video"}, {"referenceAudios", "audio"}} {
+		value, exists := input[media.key]
+		if !exists || value == nil {
+			continue
+		}
+		items, ok := value.([]any)
+		if !ok {
+			return "", BadAuthRequest("工作台参考素材格式无效")
+		}
+		for _, item := range items {
+			reference, ok := item.(map[string]any)
+			if !ok {
+				return "", BadAuthRequest("工作台参考素材格式无效")
+			}
+			resourceID := strings.TrimSpace(stringValue(reference["resourceId"]))
+			storageKey := strings.TrimSpace(stringValue(reference["storageKey"]))
+			if strings.HasPrefix(storageKey, "resource:") {
+				storageID := strings.TrimPrefix(storageKey, "resource:")
+				if resourceID != "" && resourceID != storageID {
+					return "", BadAuthRequest("工作台参考素材身份不一致")
+				}
+				resourceID = storageID
+			}
+			if resourceID == "" {
+				return "", BadAuthRequest("工作台素材必须先上传并登记资源")
+			}
+			request.References = append(request.References, workbench.TaskReference{ResourceID: resourceID, Kind: media.kind, Role: stringValue(reference["role"]), SlotKey: stringValue(reference["slotKey"])})
+		}
+	}
+	resolved, err := s.workbenchDomain().ResolveInput(userID, request)
+	if err != nil {
+		return "", err
+	}
+	// Keep the already-normalized media payload intact: it can carry provider-relevant
+	// dimensions and media metadata. ResolveInput separately verifies each real resource,
+	// owner, type, and slot before any generation admission or billing.
+	for _, key := range []string{"workbenchToolId", "workbenchToolName", "workbenchToolVersion", "workbenchPresetId", "workbenchPresetName", "workbenchPresetVersion", "workbenchPresetPrompt", "videoStartFrameNodeId", "videoEndFrameNodeId"} {
+		delete(metadata, key)
+	}
+	for key, value := range resolved.Input["metadata"].(map[string]any) {
+		metadata[key] = value
+	}
+	input["prompt"] = resolved.Prompt
+	return resolved.Prompt, nil
 }
 
 func (s *Service) WorkbenchTasks(userID, kind string, activeOnly bool, limit int) ([]TaskSummary, error) {

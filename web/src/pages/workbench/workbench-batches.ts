@@ -1,6 +1,6 @@
 import { playbackVariantUrl, resourceFileUrl, resourceIdFromStorageKey } from "@/services/api/resources";
 import type { GenerationTask } from "@/services/api/task-center";
-import type { WorkbenchKind } from "@/services/api/workbench";
+import type { WorkbenchKind, WorkbenchTemplateField, WorkbenchTemplateValues, WorkbenchTemplateMode } from "@/services/api/workbench";
 
 /** 一次提交的作品数上限：图片宫格最多 12 张，视频最多 8 条。实际上限还受模型单次张数和账号并发约束。 */
 export const IMAGE_BATCH_MAX = 12;
@@ -244,6 +244,13 @@ export type WorkbenchTaskSnapshot = {
     toolName?: string;
     presetId?: string;
     presetName?: string;
+    toolVersion?: number;
+    presetVersion?: number;
+    templateMode?: WorkbenchTemplateMode;
+    templateFields?: WorkbenchTemplateField[];
+    templateValues?: WorkbenchTemplateValues;
+    templatePrompt?: string;
+    renderedPrompt?: string;
     parameters: Record<string, unknown>;
     references: WorkbenchTaskReferenceSnapshot[];
 };
@@ -277,6 +284,13 @@ export function workbenchTaskSnapshot(task: GenerationTask): WorkbenchTaskSnapsh
         ...(toolName ? { toolName } : {}),
         ...(typeof snapshot.presetId === "string" ? { presetId: snapshot.presetId } : typeof metadata.workbenchPresetId === "string" ? { presetId: metadata.workbenchPresetId } : {}),
         ...(presetName ? { presetName } : {}),
+        ...(typeof snapshot.toolVersion === "number" ? { toolVersion: snapshot.toolVersion } : {}),
+        ...(typeof snapshot.presetVersion === "number" ? { presetVersion: snapshot.presetVersion } : {}),
+        ...(snapshot.templateMode === "template" || snapshot.templateMode === "free" ? { templateMode: snapshot.templateMode } : {}),
+        ...(Array.isArray(snapshot.templateFields) ? { templateFields: snapshot.templateFields } : {}),
+        ...(snapshot.templateValues && typeof snapshot.templateValues === "object" && !Array.isArray(snapshot.templateValues) ? { templateValues: snapshot.templateValues } : {}),
+        ...(typeof snapshot.templatePrompt === "string" ? { templatePrompt: snapshot.templatePrompt } : {}),
+        ...(typeof snapshot.renderedPrompt === "string" ? { renderedPrompt: snapshot.renderedPrompt } : {}),
         parameters: rawParameters as Record<string, unknown>,
         references,
     };

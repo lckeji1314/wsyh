@@ -1,10 +1,115 @@
 package workbench
 
 import (
+	"encoding/json"
+	"errors"
 	"testing"
 
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 )
+
+func TestWorkbenchTemplatePureContract(t *testing.T) {
+	fields := []TemplateField{{Key: "台词", Label: "台词", Type: "text", Required: true}, {Key: "计数", Label: "计数", Type: "number", Required: true}, {Key: "配乐", Label: "配乐", Type: "boolean", Required: true}, {Key: "人物", Label: "人物", Type: "media", SlotKey: "person", Required: true}, {Key: "备注", Label: "备注", Type: "text", Prefix: "备注：", Suffix: "。"}}
+	preset := &model.WorkbenchPreset{PromptTemplate: "{{台词}}|{{计数}}|{{配乐}}|{{人物}}|{{备注}}"}
+	checked, err := normalizeTemplateFields(fields, preset.PromptTemplate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := []TaskReference{{Kind: "image", SlotKey: "other"}, {Kind: "image", SlotKey: "person"}, {Kind: "audio", SlotKey: "person"}}
+	values := map[string]any{"台词": "保留{{计数}}", "计数": 0, "配乐": false}
+	compiled, normalized, err := compileTemplate(preset, checked, "template", values, refs, "untrusted")
+	if err != nil || compiled != "保留{{计数}}|0|否|@图片2、@音频1|" || normalized["配乐"] != false {
+		t.Fatalf("compiled=%q values=%+v err=%v", compiled, normalized, err)
+	}
+	compiled, _, err = compileTemplate(preset, checked, "free", nil, refs, "自由正文")
+	if err != nil || compiled != "自由正文" {
+		t.Fatalf("free mode=%q err=%v", compiled, err)
+	}
+	for _, content := range []string{"{{台词}} {{未知}}", "{{ 台词 }}", "{{台词}} {{"} {
+		if _, err := normalizeTemplateFields(fields[:1], content); err == nil {
+			t.Fatalf("invalid template accepted: %q", content)
+		}
+	}
+	if _, _, err := compileTemplate(preset, checked, "template", values, nil, ""); err == nil {
+		t.Fatal("required media missing")
+	}
+	if _, _, err := compileTemplate(preset, checked, "free", map[string]any{"unknown": "x"}, refs, "free"); err == nil {
+		t.Fatal("unknown values accepted")
+	}
+}
+
+func TestWorkbenchTemplateCompilationAndSnapshots(t *testing.T) {
+	s, db, _ := newWorkbenchTest(t)
+	tool := model.WorkbenchTool{ID: "tool", Kind: KindVideo, Name: "口播", Enabled: true, Version: 3, CapabilityJSON: `{"inputContract":{"slots":[{"key":"person","name":"人物","mediaTypes":["image","audio"],"maxCount":3}]}}`}
+	fields := []TemplateField{
+		{Key: "台词", Label: "台词", Type: "textarea", Required: true},
+		{Key: "数量", Label: "数量", Type: "number", Required: true},
+		{Key: "配乐", Label: "配乐", Type: "boolean", Required: true, TrueText: "有配乐", FalseText: "无配乐"},
+		{Key: "情绪", Label: "情绪", Type: "multiselect", Options: []TemplateOption{{Label: "开心", Value: "happy"}, {Label: "平静", Value: "calm"}}},
+		{Key: "人物", Label: "人物", Type: "media", SlotKey: "person", Required: true},
+		{Key: "补充", Label: "补充", Type: "text", Prefix: "补充：", Suffix: "。"},
+	}
+	encoded, _ := json.Marshal(fields)
+	preset := model.WorkbenchPreset{ID: "preset", ToolID: "tool", Name: "模板", Enabled: true, Version: 5, PromptTemplate: "{{台词}}|{{数量}}|{{配乐}}|{{情绪}}|{{人物}}|{{补充}}", FieldsJSON: string(encoded)}
+	for _, record := range []any{&tool, &preset, &model.Resource{ID: "image", UserID: "user", Kind: "image", Status: model.ResourceStatusReady}, &model.Resource{ID: "audio", UserID: "user", Kind: "audio", Status: model.ResourceStatusReady}} {
+		if err := db.Create(record).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	request := TaskInput{Kind: KindVideo, ToolID: "tool", PresetID: "preset", ToolVersion: 3, PresetVersion: 5, TemplateMode: "template", Prompt: "forged client prompt", Model: "video", ChannelID: "channel", TemplateValues: map[string]any{"台词": "{{数量}}原样台词", "数量": 0, "配乐": false, "情绪": []string{"calm", "happy"}}, References: []TaskReference{{ResourceID: "image", Kind: "image", SlotKey: "person"}, {ResourceID: "audio", Kind: "audio", SlotKey: "person"}}}
+	resolved, err := s.ResolveTask("user", request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "{{数量}}原样台词|0|无配乐|calm、happy|@图片1、@音频1|"
+	if resolved.Prompt != want {
+		t.Fatalf("prompt=%q want=%q", resolved.Prompt, want)
+	}
+	snapshot := resolved.Input["metadata"].(map[string]any)["workbench"].(map[string]any)
+	if snapshot["renderedPrompt"] != want || snapshot["templatePrompt"] != preset.PromptTemplate || len(snapshot["templateFields"].([]TemplateField)) != len(fields) {
+		t.Fatalf("snapshot=%+v", snapshot)
+	}
+	for _, tc := range []struct {
+		name     string
+		change   func(*TaskInput)
+		conflict bool
+	}{
+		{"old version", func(req *TaskInput) { req.PresetVersion = 4 }, true},
+		{"missing version", func(req *TaskInput) { req.ToolVersion = 0 }, true},
+		{"unknown mode", func(req *TaskInput) { req.TemplateMode = "script" }, false},
+		{"missing required", func(req *TaskInput) { req.TemplateValues = map[string]any{} }, false},
+		{"unknown value", func(req *TaskInput) { req.TemplateValues = map[string]any{"unknown": "x"} }, false},
+		{"invalid number", func(req *TaskInput) { req.TemplateValues = map[string]any{"数量": "0"} }, false},
+		{"missing media", func(req *TaskInput) { req.References = nil }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			changed := request
+			tc.change(&changed)
+			_, err := s.ResolveTask("user", changed)
+			if err == nil {
+				t.Fatal("invalid request accepted")
+			}
+			if tc.conflict {
+				var appErr *kernel.AppError
+				if !errors.As(err, &appErr) || appErr.Status != 409 {
+					t.Fatalf("expected 409, got %v", err)
+				}
+			}
+		})
+	}
+	request.TemplateMode, request.Prompt, request.TemplateValues = "free", "自由修改后的正文", nil
+	resolved, err = s.ResolveTask("user", request)
+	if err != nil || resolved.Prompt != request.Prompt {
+		t.Fatalf("free mode=%+v error=%v", resolved, err)
+	}
+	if err := db.Model(&model.WorkbenchTool{}).Where("id = ?", tool.ID).Update("capability_json", `{"inputContract":{"slots":[]}}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ResolveTask("user", request); err == nil {
+		t.Fatal("stale media slot must be rejected even in free mode")
+	}
+}
 
 func TestResolveVideoTaskOperationUsesReferenceRoles(t *testing.T) {
 	s, db, _ := newWorkbenchTest(t)

@@ -10,6 +10,89 @@ import (
 	"yingce/backend/internal/workbench"
 )
 
+func TestWorkbenchTemplateGenericAdmissionUsesStoredSchema(t *testing.T) {
+	s, db, _, _ := creationTestService(t)
+	if err := db.AutoMigrate(&model.WorkbenchTool{}, &model.WorkbenchPreset{}); err != nil {
+		t.Fatal(err)
+	}
+	tool := model.WorkbenchTool{ID: "template-tool", Kind: "video", Name: "模板工具", Version: 2, Enabled: true, CapabilityJSON: `{"inputContract":{"slots":[{"key":"person","name":"人物","mediaTypes":["image"],"maxCount":1,"required":true,"minCount":1}]}}`}
+	preset := model.WorkbenchPreset{ID: "template-preset", ToolID: tool.ID, Name: "模板", Version: 3, Enabled: true, PromptTemplate: "{{人物}}说{{台词}}", FieldsJSON: `[{"key":"人物","label":"人物","type":"media","slotKey":"person","required":true},{"key":"台词","label":"台词","type":"textarea","required":true}]`}
+	for _, record := range []any{&tool, &preset, &model.Resource{ID: "template-person", UserID: "user", Kind: "image", Status: model.ResourceStatusReady}, &model.Resource{ID: "template-foreign", UserID: "other", Kind: "image", Status: model.ResourceStatusReady}} {
+		if err := db.Create(record).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	newInput := func() map[string]any {
+		return map[string]any{"mode": "video", "prompt": "client override", "config": map[string]any{"channelId": "custom-channel"}, "referenceImages": []any{map[string]any{"storageKey": "resource:template-person", "slotKey": "person"}}, "metadata": map[string]any{"source": "workbench", "workbenchKind": "video", "workbench": map[string]any{"kind": "video", "toolId": tool.ID, "presetId": preset.ID, "toolVersion": 2, "presetVersion": 3, "templateMode": "template", "templateValues": map[string]any{"台词": "你好{{人物}}"}, "templateFields": []any{}, "templatePrompt": "forged schema", "renderedPrompt": "forged output"}}}
+	}
+	input := newInput()
+	prompt, err := s.prepareWorkbenchTemplateTask("user", "canvas_video", input, "client override")
+	if err != nil || prompt != "@图片1说你好{{人物}}" || input["prompt"] != prompt {
+		t.Fatalf("prompt=%q input=%+v error=%v", prompt, input, err)
+	}
+	snapshot := input["metadata"].(map[string]any)["workbench"].(map[string]any)
+	if snapshot["templatePrompt"] != preset.PromptTemplate || len(snapshot["templateFields"].([]workbench.TemplateField)) != 2 {
+		t.Fatalf("untrusted snapshot survived: %+v", snapshot)
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(map[string]any)
+	}{
+		{"values must be object", func(input map[string]any) {
+			input["metadata"].(map[string]any)["workbench"].(map[string]any)["templateValues"] = []any{"forged"}
+		}},
+		{"old version", func(input map[string]any) {
+			input["metadata"].(map[string]any)["workbench"].(map[string]any)["presetVersion"] = 1
+		}},
+		{"unknown mode", func(input map[string]any) {
+			input["metadata"].(map[string]any)["workbench"].(map[string]any)["templateMode"] = "run"
+		}},
+		{"foreign real media", func(input map[string]any) {
+			input["referenceImages"].([]any)[0].(map[string]any)["storageKey"] = "resource:template-foreign"
+		}},
+		{"forged snapshot media", func(input map[string]any) {
+			delete(input, "referenceImages")
+			input["metadata"].(map[string]any)["workbench"].(map[string]any)["references"] = []any{map[string]any{"resourceId": "template-person", "kind": "image", "slotKey": "person"}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := newInput()
+			tc.mutate(input)
+			if _, err := s.prepareWorkbenchTemplateTask("user", "canvas_video", input, "client override"); err == nil {
+				t.Fatal("invalid workbench submission accepted")
+			}
+		})
+	}
+	// Both system and user-channel task submissions cross this admission check before billing.
+	features := defaultFeatureAvailability()
+	features.VideoWorkbenchEnabled = true
+	saveAdmissionFeatures(t, s, features)
+	for _, channelID := range []string{"system-channel", "custom-channel"} {
+		input := newInput()
+		input["config"].(map[string]any)["channelId"] = channelID
+		input["metadata"].(map[string]any)["workbench"].(map[string]any)["presetVersion"] = 1
+		_, err := s.CreateTask("user", CreateTaskRequest{Type: "canvas_video", Prompt: "client override", Input: input})
+		if err == nil || !strings.Contains(err.Error(), "模板已更新") {
+			t.Fatalf("channel %s should reject stale template before model admission, got %v", channelID, err)
+		}
+	}
+	features.VideoWorkbenchEnabled = false
+	saveAdmissionFeatures(t, s, features)
+	input = newInput()
+	if _, err := s.CreateTask("user", CreateTaskRequest{Type: "canvas_video", Prompt: "client override", Input: input}); err == nil || !strings.Contains(err.Error(), "暂未开放") {
+		t.Fatalf("disabled workbench was not rejected: %v", err)
+	}
+	features.VideoWorkbenchEnabled = true
+	saveAdmissionFeatures(t, s, features)
+	for _, key := range []string{"source", "workbenchKind"} {
+		input := newInput()
+		delete(input["metadata"].(map[string]any), key)
+		if _, err := s.CreateTask("user", CreateTaskRequest{Type: "canvas_video", Prompt: "client override", Input: input}); err == nil || !strings.Contains(err.Error(), "来源和功能范围") {
+			t.Fatalf("missing %s bypassed workbench admission: %v", key, err)
+		}
+	}
+}
+
 func TestCreateWorkbenchVideoTaskUsesReferenceModeAndPrice(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
 	profile := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceMiniMaxVideo), "MiniMax-H3")

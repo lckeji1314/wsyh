@@ -35,6 +35,29 @@ func TestTaskForOutputRedactsRoutingAndSecrets(t *testing.T) {
 	}
 }
 
+func TestTaskOutputPreservesWorkbenchTemplateRestoreFields(t *testing.T) {
+	task := model.Task{InputJSON: `{"mode":"video","metadata":{"source":"workbench","workbenchKind":"video","workbenchToolId":"tool","workbenchPresetId":"preset","workbench":{"kind":"video","toolVersion":4,"presetVersion":6,"toolName":"口播","presetName":"标准","templateMode":"template","templateFields":[{"key":"台词","label":"台词","type":"textarea","required":true}],"templateValues":{"台词":"你好{{保持原样}}","count":0,"flag":false},"templatePrompt":"人物说{{台词}}","renderedPrompt":"人物说你好{{保持原样}}","config":{"apiKey":"nested-private-key"}}},"config":{"apiKey":"private-provider-key"}}`}
+	output := publicTaskInputJSON(task.InputJSON)
+	var input map[string]any
+	if err := json.Unmarshal([]byte(output), &input); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := input["workbench"].(map[string]any)
+	if snapshot["toolVersion"] != float64(4) || snapshot["presetVersion"] != float64(6) || snapshot["templateMode"] != "template" || snapshot["templatePrompt"] != "人物说{{台词}}" || snapshot["renderedPrompt"] != "人物说你好{{保持原样}}" {
+		t.Fatalf("template identity lost: %+v", snapshot)
+	}
+	values := snapshot["templateValues"].(map[string]any)
+	if values["flag"] != false || values["count"] != float64(0) || len(snapshot["templateFields"].([]any)) != 1 {
+		t.Fatalf("template fields lost: %+v", snapshot)
+	}
+	if _, exists := snapshot["config"]; exists {
+		t.Fatal("provider config leaked into public workbench restore data")
+	}
+	if strings.Contains(output, "private-provider-key") {
+		t.Fatal("provider credential leaked")
+	}
+}
+
 func TestTaskForOutputRedactsHistoricalFailure(t *testing.T) {
 	task := model.Task{Error: `模型服务暂时不可用（HTTP 503）；上游：{"error":{"code":"model_not_found","message":"request id abc at https://private.example/task_abc123"}}`, ProviderCancelError: "取消失败 task_abc123"}
 	output := taskForOutput(task)

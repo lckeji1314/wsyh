@@ -62,6 +62,10 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	if err := s.requireTaskGenerationFeatures(userID, req.ProjectID, taskType, req.Operation, req.workbenchKind, normalizedInput); err != nil {
 		return nil, err
 	}
+	prompt, err = s.prepareWorkbenchTemplateTask(userID, taskType, normalizedInput, prompt)
+	if err != nil {
+		return nil, err
+	}
 	prompt, err = s.prepareEcommerceWorkbenchTask(userID, normalizedInput, prompt)
 	if err != nil {
 		return nil, err

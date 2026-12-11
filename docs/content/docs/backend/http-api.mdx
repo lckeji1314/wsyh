@@ -436,6 +436,31 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 后台渠道模型可分别设置参考视频（`video.references.maxVideos`、`video.references.maxTotalVideoDurationSeconds`）和参考音频（`video.references.maxAudios`、`video.references.maxTotalAudioDurationSeconds`）的最多段数与合计时长上限。每次请求对视频和音频各自累加已知毫秒数，超过对应的段数或合计时长上限返回 400。省略合计上限时沿用该模型的官方预设，显式设置 `0` 表示不设合计上限。旧配置的单段时长需要通过新的合计时长字段重新设置。
 
+## 工作台模板字段与素材绑定
+
+管理员在工作台工具的预设中配置 `fields`，提示词用 `{{字段key}}` 引用。每个预设最多 30 个字段，支持 `text`、`textarea`、`select`、`multiselect`、`number`、`boolean`、`media`。字段包含稳定 `key`、显示名 `label`、必填、默认值、说明、选项、数字范围或文本长度限制；选择字段最多 50 个选项。修改显示名不改变绑定，修改 key 时需要同步模板中的占位符。
+
+素材字段的 `slotKey` 绑定工具已有 `inputContract.slots`。真实文件仍通过 `references` 提交资源 ID 与槽位，服务端校验归属、类型、就绪状态和数量后，按各媒体类型的实际顺序生成引用标记。素材地址、文件名和客户端传入的字段定义不能代替真实素材绑定。
+
+```json
+{
+  "promptTemplate": "以{{人物}}为主体，说出以下台词：{{台词}}。{{场景}}",
+  "fields": [
+    { "key": "人物", "label": "人物参考", "type": "media", "slotKey": "person", "required": true },
+    { "key": "台词", "label": "口播台词", "type": "textarea", "required": true, "maxLength": 1000 },
+    { "key": "场景", "label": "场景补充", "type": "text", "prefix": "场景：", "suffix": "。" }
+  ]
+}
+```
+
+`POST /api/workbench/tasks` 新增 `templateMode`、`templateValues`、`toolVersion`、`presetVersion`。`template` 模式由服务端读取真实预设并编译；`free` 模式使用用户自由编辑的 `prompt`，不再让字段变化覆盖正文。包含字段的预设在两种模式下都需要匹配的工具与预设版本，版本已变返回 409；必填缺失、选项/类型错误、未声明变量或素材绑定失效返回 400。没有字段的普通预设继续使用自由提示词。
+
+文本中的占位符只替换一次，不执行表达式，也不再次解释用户填写值中的双花括号。数值 `0` 和开关 `false` 是有效值；多选按填写顺序以顿号连接；开关通过 `trueText` / `falseText` 输出文字，缺省为“是”/“否”。可选字段为空时输出空文本，`prefix` / `suffix` 也一并省略；需要省略的标题和标点应配置在字段前后缀中。
+
+用户渠道通过 `POST /api/tasks` 提交时，将同样的模板模式、填写值和版本放在 `input.metadata.workbench`，同时携带 `metadata.source=workbench` 和一致的 `workbenchKind`。服务端同样校验与编译，不能通过另一入口绕过。模型参数继续使用 `parameters` / 原生成配置，不与模板填写值混合。
+
+任务的 `metadata.workbench` 保存 `templateFields`、`templateValues`、`templateMode`、`templatePrompt`、`renderedPrompt` 和素材关系。历史再次使用先恢复当时的填写内容；新提交仍需确认当前模板版本。失败重试复用原任务输入，不重新套用管理员后改的模板。
+
 ## 工作台批量生成的批次标识
 
 一次生成多张图片或多条视频时，页面把请求拆成多个任务（视频每条一个任务，图片按模型单次张数拆分），逐个调用 `POST /api/workbench/tasks`，每个请求带上同一个批次：
@@ -444,7 +469,7 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 { "batch": { "id": "3f6c…", "index": 0, "count": 3 } }
 ```
 
-`id` 为 8–64 位字母、数字、`-` 或 `_`，`count` 为 1–20，`index` 从 0 开始且小于 `count`；字段非法时 `POST /api/workbench/tasks` 返回 400。批次只写入任务输入的 `metadata.workbench.batch`，用于列表分组，不参与调度、准入和计费，每个任务仍各自校验、预占积分与结算。浏览器自定义渠道走 `POST /api/tasks` 时把同样的对象放在 `input.metadata.workbench.batch`；该入口不校验批次，非法批次在列表中按单任务展示。
+`id` 为 8–64 位字母、数字、`-` 或 `_`，`count` 为 1–20，`index` 从 0 开始且小于 `count`；字段非法时返回 400。批次写入任务输入的 `metadata.workbench.batch`，用于列表分组，不参与调度和计费，每个任务仍各自校验、预占积分与结算。浏览器自定义渠道走 `POST /api/tasks` 时把同样的对象放在 `input.metadata.workbench.batch`，通过一致的工作台来源和范围校验后复用同一批次校验；历史中已有的非法批次在列表按单任务展示。
 
 `GET /api/workbench/tasks` 与 `GET /api/tasks` 的列表项对 `metadata.source=workbench` 且批次合法的任务返回 `clientContext.batchId`、`batchIndex`、`batchCount`（`batchIndex` 为 0 时省略）；任务详情的 `inputJson.workbench.batch` 保留同一批次。旧任务没有批次，页面按单任务展示。
 

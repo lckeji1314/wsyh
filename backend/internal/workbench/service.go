@@ -63,6 +63,7 @@ type PresetInput struct {
 	Name              string          `json:"name"`
 	Summary           string          `json:"summary"`
 	PromptTemplate    string          `json:"promptTemplate"`
+	Fields            []TemplateField `json:"fields"`
 	DefaultParameters json.RawMessage `json:"defaultParameters"`
 	SortOrder         int             `json:"sortOrder"`
 	Enabled           bool            `json:"enabled"`
@@ -130,6 +131,7 @@ type PresetView struct {
 	Name              string          `json:"name"`
 	Summary           string          `json:"summary"`
 	PromptTemplate    string          `json:"promptTemplate"`
+	Fields            []TemplateField `json:"fields"`
 	DefaultParameters json.RawMessage `json:"defaultParameters,omitempty"`
 	SortOrder         int             `json:"sortOrder"`
 	Enabled           bool            `json:"enabled"`
@@ -199,7 +201,7 @@ func (s *Service) CreateTool(actor *model.User, req ToolInput) (*ToolView, error
 	}
 	item.ID, item.CreatedBy, item.UpdatedBy = kernel.NewID(), actor.ID, actor.ID
 	item.Version, item.CreatedAt, item.UpdatedAt = 1, time.Now(), time.Now()
-	presets, err := s.normalizeToolPresets(actor.ID, item.ID, req.Presets)
+	presets, err := s.normalizeToolPresets(actor.ID, item, req.Presets)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +234,7 @@ func (s *Service) UpdateTool(actor *model.User, id string, req ToolInput) (*Tool
 	}
 	item.ID, item.CreatedBy, item.CreatedAt = before.ID, before.CreatedBy, before.CreatedAt
 	item.UpdatedBy, item.UpdatedAt, item.Version = actor.ID, time.Now(), before.Version+1
-	presets, err := s.normalizeToolPresets(actor.ID, item.ID, req.Presets)
+	presets, err := s.normalizeToolPresets(actor.ID, item, req.Presets)
 	if err != nil {
 		return nil, err
 	}
@@ -260,6 +262,15 @@ func (s *Service) SetToolEnabled(actor *model.User, id string, enabled bool) err
 		if err := s.validateToolResources(actor.ID, item.IconResourceID, item.CoverResourceID, item.CapabilityJSON, item.GuideJSON); err != nil {
 			return err
 		}
+		presets, err := s.repo.WorkbenchPresets(item.ID, true)
+		if err != nil {
+			return err
+		}
+		for index := range presets {
+			if err := validatePresetForTool(item, &presets[index]); err != nil {
+				return err
+			}
+		}
 	}
 	before := item.Enabled
 	item.Enabled, item.UpdatedBy, item.UpdatedAt, item.Version = enabled, actor.ID, time.Now(), item.Version+1
@@ -279,6 +290,9 @@ func (s *Service) CreatePreset(actor *model.User, req PresetInput) (*PresetView,
 	}
 	item, err := normalizePreset(req)
 	if err != nil {
+		return nil, err
+	}
+	if err := validatePresetForTool(tool, item); err != nil {
 		return nil, err
 	}
 	item.ID, item.CreatedBy, item.UpdatedBy = kernel.NewID(), actor.ID, actor.ID
@@ -308,6 +322,13 @@ func (s *Service) UpdatePreset(actor *model.User, id string, req PresetInput) (*
 	if item.ToolID != before.ToolID {
 		return nil, kernel.BadAuthRequest("预设所属工具不可更改")
 	}
+	tool, err := s.repo.WorkbenchTool(item.ToolID)
+	if err != nil {
+		return nil, err
+	}
+	if err := validatePresetForTool(tool, item); err != nil {
+		return nil, err
+	}
 	item.ID, item.CreatedBy, item.CreatedAt = before.ID, before.CreatedBy, before.CreatedAt
 	item.Version, item.UpdatedBy, item.UpdatedAt = before.Version+1, actor.ID, time.Now()
 	if err := s.repo.SaveWorkbenchPreset(item); err != nil {
@@ -328,8 +349,14 @@ func (s *Service) SetPresetEnabled(actor *model.User, id string, enabled bool) e
 	if err != nil {
 		return err
 	}
-	if _, err := s.repo.WorkbenchTool(item.ToolID); err != nil {
+	tool, err := s.repo.WorkbenchTool(item.ToolID)
+	if err != nil {
 		return err
+	}
+	if enabled {
+		if err := validatePresetForTool(tool, item); err != nil {
+			return err
+		}
 	}
 	before := item.Enabled
 	item.Enabled, item.Version, item.UpdatedBy, item.UpdatedAt = enabled, item.Version+1, actor.ID, time.Now()
@@ -362,8 +389,18 @@ func (s *Service) audit(actor *model.User, action, id, summary string, data any)
 	return s.admin.AppendAudit(actor, action, "workbench", id, summary, data)
 }
 
-func (s *Service) normalizeToolPresets(actorID, toolID string, inputs *[]ToolPresetInput) (*[]model.WorkbenchPreset, error) {
+func (s *Service) normalizeToolPresets(actorID string, tool *model.WorkbenchTool, inputs *[]ToolPresetInput) (*[]model.WorkbenchPreset, error) {
+	toolID := tool.ID
 	if inputs == nil {
+		existing, err := s.repo.WorkbenchPresets(toolID, true)
+		if err != nil {
+			return nil, err
+		}
+		for index := range existing {
+			if err := validatePresetForTool(tool, &existing[index]); err != nil {
+				return nil, err
+			}
+		}
 		return nil, nil
 	}
 	if len(*inputs) > 50 {
@@ -375,6 +412,9 @@ func (s *Service) normalizeToolPresets(actorID, toolID string, inputs *[]ToolPre
 		input.ToolID = toolID
 		item, err := normalizePreset(input.PresetInput)
 		if err != nil {
+			return nil, err
+		}
+		if err := validatePresetForTool(tool, item); err != nil {
 			return nil, err
 		}
 		item.ID = strings.TrimSpace(input.ID)
@@ -541,6 +581,15 @@ func normalizePreset(req PresetInput) (*model.WorkbenchPreset, error) {
 		return nil, kernel.BadAuthRequest("预设排序值无效")
 	}
 	var err error
+	fields, err := normalizeTemplateFields(req.Fields, item.PromptTemplate)
+	if err != nil {
+		return nil, err
+	}
+	encodedFields, err := json.Marshal(fields)
+	if err != nil {
+		return nil, err
+	}
+	item.FieldsJSON = string(encodedFields)
 	item.DefaultParamsJSON, err = optionalJSONObject(req.DefaultParameters)
 	if err != nil {
 		return nil, fmt.Errorf("defaultParameters: %w", err)
@@ -598,6 +647,7 @@ func resultExampleView(example ResultExample) ResultExampleView {
 }
 
 func presetView(item model.WorkbenchPreset) PresetView {
+	fields, _ := presetFields(&item)
 	return PresetView{ID: item.ID, ToolID: item.ToolID, Name: item.Name, Summary: item.Summary, PromptTemplate: item.PromptTemplate,
-		DefaultParameters: json.RawMessage(item.DefaultParamsJSON), SortOrder: item.SortOrder, Enabled: item.Enabled, Version: item.Version, UpdatedAt: item.UpdatedAt}
+		Fields: fields, DefaultParameters: json.RawMessage(item.DefaultParamsJSON), SortOrder: item.SortOrder, Enabled: item.Enabled, Version: item.Version, UpdatedAt: item.UpdatedAt}
 }

@@ -79,6 +79,9 @@ var customSchemaMigrations = []migration{
 		return tx.AutoMigrate(&model.InspirationSponsor{}, &model.InspirationSponsorDaily{}, &model.InspirationSponsorReceipt{})
 	}},
 	{version: 146, name: "retire_inspiration_external_sources", checksum: "sha256:retire-inspiration-external-sources-v146", apply: migrateRetireInspirationExternalSources},
+	{version: 148, name: "workbench_template_fields", checksum: "sha256:workbench-template-fields-v148", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.WorkbenchPreset{})
+	}},
 }
 
 // V143 has already been applied locally. Retain its ledger identity and schema

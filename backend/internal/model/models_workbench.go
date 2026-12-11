@@ -35,6 +35,7 @@ type WorkbenchPreset struct {
 	Name              string    `json:"name" gorm:"size:120;not null"`
 	Summary           string    `json:"summary" gorm:"size:500"`
 	PromptTemplate    string    `json:"promptTemplate" gorm:"type:text"`
+	FieldsJSON        string    `json:"fieldsJson" gorm:"type:text"`
 	DefaultParamsJSON string    `json:"defaultParameters" gorm:"type:text"`
 	SortOrder         int       `json:"sortOrder" gorm:"not null;default:0;index:idx_workbench_presets_tool_enabled_sort,priority:3"`
 	Enabled           bool      `json:"enabled" gorm:"index:idx_workbench_presets_tool_enabled_sort,priority:2"`
