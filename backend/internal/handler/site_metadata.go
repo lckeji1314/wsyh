@@ -28,15 +28,7 @@ func RegisterSiteMetadataRoutes(r *gin.Engine, svc *service.Service) {
 		c.Data(http.StatusOK, "text/plain; charset=utf-8", []byte(buildRobots(origin)))
 	})
 	r.GET("/sitemap.xml", func(c *gin.Context) {
-		features, err := svc.FeatureAvailability()
-		if err != nil {
-			failService(c, err)
-			return
-		}
 		paths := []string{"/", "/create", "/login", "/register"}
-		if features.WelcomeEnabled {
-			paths = append(paths, "/welcome")
-		}
 		body, err := buildSitemap(requestOrigin(c), paths)
 		if err != nil {
 			fail(c, http.StatusInternalServerError, err)

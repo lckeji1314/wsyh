@@ -31,7 +31,6 @@ const (
 )
 
 type FeatureAvailability struct {
-	WelcomeEnabled               bool `json:"welcomeEnabled"`
 	ShortDramaEnabled            bool `json:"shortDramaEnabled"`
 	TaskCenterEnabled            bool `json:"taskCenterEnabled"`
 	CreditsEnabled               bool `json:"creditsEnabled"`
@@ -57,7 +56,6 @@ type PublicFeatureAvailability struct {
 func DefaultFeatureAvailability() FeatureAvailability {
 	// 缺少配置时沿用产品默认值。团队空间须由管理员明确开启。
 	return FeatureAvailability{
-		WelcomeEnabled:               true,
 		ShortDramaEnabled:            true,
 		TaskCenterEnabled:            true,
 		CreditsEnabled:               true,

@@ -2070,7 +2070,7 @@
     .app-workspace-sidebar,
     .app-workspace-stage {
         border: 0;
-        border-radius: var(--r-xl);
+        border-radius: 0;
         box-shadow: none;
     }
 
@@ -23075,14 +23075,6 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 
 :root:not([data-skin="longying-ink"]) .app-user-workspace .app-workspace-shell.is-spatial:not(.is-creation-workspace) :is(.app-user-content, .app-workspace-grid, .workspace-route-content, .wb-shell, .ecs-shell, .plugins-page) {
     background: transparent;
-}
-
-@media (min-width: 1024px) {
-    :root:not([data-skin="longying-ink"]) .app-user-workspace .app-workspace-shell.is-spatial:not(.is-creation-workspace) .app-workspace-stage {
-        margin: 8px 8px 8px 0;
-        border-radius: 14px;
-        box-shadow: var(--user-stage-ring);
-    }
 }
 
 @media (min-width: 1024px) {

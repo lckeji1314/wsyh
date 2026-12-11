@@ -97,14 +97,6 @@ test("business modules wait for both text and component locales", async () => {
     expect(entry.events.at(-1)).toBe("./application");
 });
 
-test("welcome waits for text while keeping component locales unloaded", async () => {
-    const entry = await prepareEntry(false, "/welcome", { waitForLanguage: true, waitForUI: true });
-    expect(entry.events).toEqual(["appearance"]);
-    entry.resolveLanguage();
-    await entry.loaded;
-    expect(entry.events).toEqual(["appearance", "./welcome-application"]);
-});
-
 test("language loading failure reaches startup recovery without executing the app", async () => {
     const entry = await prepareEntry(false, "/", { waitForLanguage: true });
     entry.rejectLanguage(new Error("Language chunk unavailable"));
@@ -112,15 +104,6 @@ test("language loading failure reaches startup recovery without executing the ap
     expect(entry.events).toEqual(["appearance", "ui-locale"]);
     expect(entry.failures).toHaveLength(1);
 });
-
-for (const pathname of ["/welcome", "/welcome/"]) {
-    test(`public film entry remains independent: ${pathname}`, async () => {
-        const entry = await prepareEntry(false, pathname);
-        await entry.loaded;
-        // 欢迎页沿用站点外观（#683），但外观请求不阻塞欢迎页入口加载。
-        expect(entry.events).toEqual(["appearance", "./welcome-application"]);
-    });
-}
 
 test("provider isolation shares the exact DEV-only route boundary", () => {
     expect(isIsolatedPrevisRepro(true, "/dev/previs-repro")).toBe(true);

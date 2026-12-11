@@ -877,7 +877,7 @@ CANVAS_BACKEND_DATA_DIR=/明确的数据目录 ./migrate-schema repair-canvas-re
 前端站内登录入口、受保护页面的未登录跳转与退出登录后的去向按 `loginMode` 分发。弹窗模式下直达 `/login`、`/register`、`/forgot-password`（推广链接 `?ref=`、Linux.do 回跳 `?oauth_error=`、书签）会回到可公开访问的页面并打开对应视图，登录成功后进入 `next`。读取 `/auth/settings` 失败时前端退回独立页面。首页创作输入框的未发送内容只在内存中，该入口在两种模式下都使用弹窗。
 ## 站点皮肤主按钮
 
-部署根路径提供搜索引擎元数据：`GET /robots.txt` 返回抓取规则和当前域名的站点地图地址，`GET /sitemap.xml` 返回公开首页、登录注册页以及启用欢迎页的 XML 站点地图。两者不使用 `/api` JSON 信封，站点地图按请求中的转发协议和 Host 生成绝对 URL。
+部署根路径提供搜索引擎元数据：`GET /robots.txt` 返回抓取规则和当前域名的站点地图地址，`GET /sitemap.xml` 返回公开首页、登录注册页的 XML 站点地图。两者不使用 `/api` JSON 信封，站点地图按请求中的转发协议和 Host 生成绝对 URL。
 
 ### 画布配置、更新公告、状态动画包与 Live2D（外观合同版本 11）
 
@@ -1148,11 +1148,9 @@ operations 的结构化配额在提交事务内实时统计账号的素材/画�
 
 `POST /auth/register` 接受可选 `referralCode`（来自推广链接 `/register?ref=推广码`）。推广码无效、推广人当时无资格或绑定写入失败时注册照常成功，只是不记录归属。积分充值订单入账后按当时设置计算返佣：`floor(到账积分 × 比例 / 10000)`，以积分写入推广人账户，流水类型 `referral_commission`；同一订单只返佣一次，存储空间订单不返佣。
 
-## 欢迎页开放配置
+## 公开欢迎页退场
 
-`GET /public/welcome` 无需登录，信封 `data` 仅包含布尔值 `welcomeEnabled`，响应禁用缓存。读取失败按标准错误信封返回。
-
-管理员通过 `GET/PATCH /admin/settings/features` 读取和保存 `welcomeEnabled`，默认 `true`，与其他功能开关一起存入 `system_settings` 的 `feature_availability` JSON，并记录管理员审计。关闭后新访问 `/welcome` 的浏览器跳转到 `/`。
+独立 `/welcome` 欢迎页、`GET /public/welcome` 和功能配置字段 `welcomeEnabled` 已移除，站点地图不再登记该页面。首页创作工作区和现有登录注册入口保持原有行为。
 
 ## 云端 Agent
 

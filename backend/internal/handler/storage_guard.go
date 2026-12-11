@@ -12,6 +12,8 @@ import (
 // 只读期间仍允许的写请求：账号、支付扩容、管理、删除腾空间，以及只读语义的 POST 查询。
 // 其余非 GET 请求一律视为内容写入；新增写接口默认受只读约束，确需放行时在此登记。
 var storageReadOnlyExemptPrefixes = []string{
+	"/mcp-access/",  // 授权管理与撤销不因文件容量冻结；MCP 业务写入按 Bearer 身份独立校验。
+	"/mcp-install/", // 安装交接不写画布、不提交生成；独立校验一次性凭证。
 	"/auth/",
 	"/payments/",
 	"/wallet/",
@@ -23,6 +25,7 @@ var storageReadOnlyExemptPrefixes = []string{
 }
 
 var storageReadOnlyExemptRoutes = map[string]struct{}{
+	"/mcp":                             {}, // 仅接受 Bearer；每个业务工具按实际作用单独检查容量。
 	"/traffic/events":                  {},
 	"/assets/batch-delete":             {},
 	"/assets/batch":                    {},

@@ -136,6 +136,17 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 	preview(ownerCookie, model.InspirationPending, entry.Title, 1)
 	request("GET", route+"/preview", "", "", 404)
 	request("GET", route+"/preview", "", readerCookie, 404)
+	request("GET", "/api/admin/inspirations?status=pending&page=1&pageSize=20", "", readerCookie, 403)
+	var adminListed struct {
+		Entries  []model.UserInspiration `json:"entries"`
+		Total    int64                   `json:"total"`
+		Page     int                     `json:"page"`
+		PageSize int                     `json:"pageSize"`
+	}
+	adminRaw := request("GET", "/api/admin/inspirations?status=pending&page=1&pageSize=20", "", adminCookie, 200)
+	if err := json.Unmarshal(adminRaw, &adminListed); err != nil || adminListed.Total != 1 || adminListed.Page != 1 || adminListed.PageSize != 20 || len(adminListed.Entries) != 1 || adminListed.Entries[0].ID != entry.ID || adminListed.Entries[0].Prompt != "" || adminListed.Entries[0].References == nil || len(adminListed.Entries[0].References) != 0 {
+		t.Fatalf("admin pending list=%s, parsed=%#v, error=%v", adminRaw, adminListed, err)
+	}
 	request("POST", "/api/admin/inspirations/"+entry.ID+"/review", `{"revision":1,"approved":true}`, readerCookie, 403)
 	request("POST", "/api/admin/inspirations/"+entry.ID+"/review", `{"revision":1,"approved":true}`, adminCookie, 200)
 	list(readerCookie, entry.ID)

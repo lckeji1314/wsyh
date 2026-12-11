@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/database"
+	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
@@ -54,11 +56,26 @@ func TestMCPInstallationPromptExchangePolicyAndIP(t *testing.T) {
 	}
 	svc := service.New(repository.New(db), dataDir)
 	t.Cleanup(func() { _ = svc.Close() })
+	usage, err := svc.AccountFileStorageUsage("install-user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Create(&model.Resource{ID: "install-over-capacity", UserID: "install-user", ObjectKey: "install-over-capacity", Status: model.ResourceStatusReady, Size: usage.TotalBytes + 1}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err = repository.New(db).MarkUserStorageOverLimit("install-user", time.Now().Add(-8*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if usage, err = svc.AccountFileStorageUsage("install-user"); err != nil || !usage.ReadOnly {
+		t.Fatalf("installation fixture did not enter storage read-only state: usage=%#v err=%v", usage, err)
+	}
 	previous := runtimeService
 	ConfigureRuntime(svc)
 	t.Cleanup(func() { ConfigureRuntime(previous) })
 	router := gin.New()
-	RegisterMCPServerRoutes(router.Group("/api"), svc)
+	api := router.Group("/api")
+	api.Use(StorageReadOnlyGuard(svc))
+	RegisterMCPServerRoutes(api, svc)
 	request := func(method, path string, body any, bearer, ip string, cookie bool, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		encoded, _ := json.Marshal(body)
@@ -139,7 +156,7 @@ func TestMCPInstallationPromptExchangePolicyAndIP(t *testing.T) {
 	badClaim := map[string]any{"claimId": "claim-stable-00000000000001", "clientName": "Codex", "guideSHA256": strings.Repeat("0", 64)}
 	request("POST", "/api/mcp-install/redeem", badClaim, ticket, "203.0.113.22", false, 400)
 	var credential service.MCPInstallationCredential
-	decode(request("POST", "/api/mcp-install/redeem", claim, ticket, "203.0.113.22", false, 200), &credential)
+	decode(request("POST", "/api/mcp-install/redeem", claim, ticket, "203.0.113.22", true, 200), &credential)
 	if !strings.HasPrefix(credential.Credential, "wsyh_mcp_") || credential.Credential == created.Token || credential.Endpoint != installInput["endpoint"] {
 		t.Fatal("invalid client credential")
 	}
@@ -158,6 +175,16 @@ func TestMCPInstallationPromptExchangePolicyAndIP(t *testing.T) {
 	principal, err := svc.AuthenticateMCPAccessToken(credential.Credential, "203.0.113.22")
 	if err != nil {
 		t.Fatal(err)
+	}
+	initialize := map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "storage-readonly-test", "version": "1"}}}
+	request("POST", "/api/mcp", initialize, credential.Credential, "203.0.113.22", true, 200)
+	if _, err := svc.MCPCallTool(context.Background(), principal, "capabilities_get", json.RawMessage(`{}`)); err != nil {
+		t.Fatalf("storage read-only state blocked MCP reads: %v", err)
+	}
+	_, writeErr := svc.MCPCallTool(context.Background(), principal, "canvas_create", json.RawMessage(`{"title":"Blocked canvas","idempotencyKey":"storage-readonly-create"}`))
+	var storageErr *service.AppError
+	if !errors.As(writeErr, &storageErr) || storageErr.Reason != kernel.ReasonStorageReadOnly {
+		t.Fatalf("MCP write bypassed storage read-only state: %v", writeErr)
 	}
 	decode(request("GET", "/api/mcp-access/installations/"+installation.ID, nil, "", "", true, 200), &status)
 	if status.Status != "claimed" {

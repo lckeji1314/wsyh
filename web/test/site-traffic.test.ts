@@ -584,15 +584,11 @@ describe("site traffic page lifecycle and privacy", () => {
 describe("site traffic explicit production wiring", () => {
     const source = (path: string) => readFile(new URL(`../src/${path}`, import.meta.url), "utf8");
 
-    test("main and standalone welcome own installation outside StrictMode and dispose on HMR", async () => {
+    test("main owns installation outside StrictMode and disposes on HMR", async () => {
         const main = await source("application.tsx");
         expect(main).toContain("const disposeTraffic = installSiteTrafficCollector(router)");
         expect(main.indexOf("installSiteTrafficCollector(router)")).toBeGreaterThan(main.indexOf("</React.StrictMode>"));
         expect(main).toContain("import.meta.hot.dispose(disposeTraffic)");
-        const welcome = await source("welcome-application.tsx");
-        expect(welcome).toContain("disposeTraffic = installSiteTrafficCollector()");
-        expect(welcome.indexOf("disposeTraffic = installSiteTrafficCollector()")).toBeGreaterThan(welcome.indexOf("welcomeEnabled !== true"));
-        expect(welcome).toContain("disposeTraffic?.()");
         expect(await source("lib/site-traffic.ts")).not.toMatch(/from ["'].*services/);
     });
 

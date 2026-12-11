@@ -2051,7 +2051,6 @@ export default function CreatePage() {
                                     <div className="creation-composer-stage is-home-mode">
                                         <div className="creation-studio-shell">
                                             <div className="creation-mode-panel">
-                                                <div className="creation-composer-aurora" aria-hidden="true" />
                                                 <CreationComposer {...composerProps} variant="empty" />
                                             </div>
                                         </div>

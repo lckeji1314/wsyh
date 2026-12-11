@@ -81,8 +81,16 @@ func (r *Repository) AdminUserInspirations(status, search string, page, pageSize
 		return nil, 0, err
 	}
 	entries := []model.UserInspiration{}
-	err := query().Omit("canvas_snapshot", "canvas_resources", "prompt", "references").Order("updated_at desc, id asc").Offset((page - 1) * pageSize).Limit(pageSize).Find(&entries).Error
-	return entries, total, err
+	projection := []string{"id", "owner_id", "mode", "title", "image", "cover_resource_id", "work_url", "work_resource_id", "category", "canvas_id", "status", "revision", "review_note", "reviewed_by", "reviewed_at", "created_at", "updated_at", "preview_image", "preview_video"}
+	if err := query().Select(projection).Order("updated_at desc, id asc").Offset((page - 1) * pageSize).Limit(pageSize).Find(&entries).Error; err != nil {
+		return nil, 0, err
+	}
+	for index := range entries {
+		if entries[index].References == nil {
+			entries[index].References = []model.InspirationReference{}
+		}
+	}
+	return entries, total, nil
 }
 
 func (r *Repository) UserInspiration(id string) (*model.UserInspiration, error) {

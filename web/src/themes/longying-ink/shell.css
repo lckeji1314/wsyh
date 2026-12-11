@@ -26,7 +26,7 @@
 }
 @media (min-width: 1024px) {
     :root[data-skin="longying-ink"] .app-user-workspace .app-workspace-shell.is-spatial {
-        --workspace-shell-gutter: 8px;
+        --workspace-shell-gutter: 0px;
         --workspace-page: var(--ly-desk);
         background-color: var(--ly-desk);
     }
@@ -35,9 +35,9 @@
     }
     :root[data-skin="longying-ink"] .app-user-workspace .app-workspace-shell.is-spatial .app-workspace-stage {
         --workspace-page: var(--ly-stage);
-        border-radius: 12px;
+        border-radius: 0;
         background-color: var(--ly-stage);
-        box-shadow: var(--ly-shadow-stage);
+        box-shadow: none;
     }
     :root[data-skin="longying-ink"] .app-user-workspace .app-workspace-shell.is-spatial .app-workspace-topbar {
         background: transparent;
