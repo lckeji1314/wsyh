@@ -4,6 +4,7 @@ import { agentNodeEntranceDelay } from "@/lib/canvas/agent-canvas-entrance";
 import {
     AlertCircle,
     BookOpenCheck,
+    Box,
     Check,
     ChevronRight,
     Clapperboard,
@@ -162,7 +163,7 @@ export const CanvasNode = React.memo(function CanvasNode({
     const hasAudioContent = data.type === CanvasNodeType.Audio && Boolean(data.metadata?.content || data.metadata?.storageKey);
     const mediaDimensionLabel = formatMediaDimensionLabel(data, hasImageContent || hasVideoContent);
     const isComposerNode = data.type === CanvasNodeType.Config;
-    const hasMediaContent = hasImageContent || hasVideoContent || hasAudioContent;
+    const hasMediaContent = hasImageContent || hasVideoContent || hasAudioContent || (data.type === CanvasNodeType.Model && Boolean(data.metadata?.storageKey || data.metadata?.content));
     const producedModelStored = data.metadata?.producedModel;
     const showProducedModel = showImageInfo && hasMediaContent && Boolean(producedModelStored);
     const isBatchRoot = data.type === CanvasNodeType.Image && Boolean(data.metadata?.isBatchRoot) && (batchCount > 1 || Boolean(data.metadata?.imageLayerGroup));
@@ -841,6 +842,7 @@ function nodeTypeIcon(node: CanvasNodeData) {
     if (type === CanvasNodeType.Image) return ImageIcon;
     if (type === CanvasNodeType.Video) return Video;
     if (type === CanvasNodeType.Audio) return Music2;
+    if (type === CanvasNodeType.Model) return Box;
     if (type === CanvasNodeType.Drawing) return Pencil;
     if (type === CanvasNodeType.Script) return Clapperboard;
     if (type === CanvasNodeType.Config) return Settings2;

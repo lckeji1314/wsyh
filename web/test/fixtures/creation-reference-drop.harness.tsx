@@ -109,6 +109,8 @@ test("文件与生成图片拖到编辑区均追加；标签替换只消费一�
         imageProfile: capability.image!,
         config: defaultConfig,
         onModelChange: noop,
+        onGenerationConfigChange: noop,
+        onReferenceRoleChange: noop,
         ratio: "1:1",
         setRatio: noop,
         seconds: "5",

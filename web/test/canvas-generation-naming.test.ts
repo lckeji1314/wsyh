@@ -17,6 +17,13 @@ afterEach(() => mock.restore());
 const executors = { image: executeImageGeneration, video: executeVideoGeneration, audio: executeAudioGeneration };
 const noop = () => {};
 
+test("audio text results regenerate in place and preserve their text while waiting", async () => {
+    const source: CanvasNodeData = { ...createCanvasNode(CanvasNodeType.Text, { x: 0, y: 0 }), title: "转写结果", metadata: { generationMode: "audio", content: "上一版转写", audioParameters: '{"language":"zh"}' } };
+    const result = await generate("audio", source, "");
+    expect(result.nodes).toHaveLength(1);
+    expect(result.nodes[0]).toMatchObject({ id: source.id, type: CanvasNodeType.Text, metadata: { content: "上一版转写", generationMode: "audio", status: "loading" } });
+});
+
 async function generate(mode: keyof typeof executors, source: CanvasNodeData, prompt: string, live = source, count = 1) {
     const nodes = { current: [live] };
     const controller = new AbortController();

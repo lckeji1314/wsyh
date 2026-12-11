@@ -9,6 +9,8 @@ import type { CloudAgentInterjectionState } from "@/services/cloud-agent-convers
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { AIMessageMarkdown } from "@/components/ai/ai-message-markdown";
+import { GenerationResultContent } from "@/components/generation-result-content";
+import type { BackendGenerationResult } from "@/services/api/generation-task";
 import { AgentMemoryUpdateCard, AgentSkillSuggestionCard } from "./canvas-cloud-agent-memory-cards";
 import { AgentReplyOptionCards } from "./canvas-agent-reply-options";
 import { extractAgentReplyOptions, type AgentReplyOptions } from "@/lib/canvas/agent-reply-options";
@@ -611,6 +613,9 @@ export const AgentChatMessage = memo(function AgentChatMessage({
                                 <AIMessageMarkdown className="agent-answer-prose" isStreaming={isStreaming} streamingAnimation="none" components={markdownComponents}>
                                     {agentMarkdownText}
                                 </AIMessageMarkdown>
+                            ) : null}
+                            {objectField(item.detail, "kind") === "creation-handoff" && objectField(item.detail, "result") && typeof objectField(item.detail, "result") === "object" ? (
+                                <GenerationResultContent result={{ ...(objectField(item.detail, "result") as BackendGenerationResult), text: undefined, data: undefined }} />
                             ) : null}
                             {showReplyOptions && replyOptions && onReplyOption ? <AgentReplyOptionCards options={replyOptions.options} disabled={replyOptionsDisabled} onSelect={(option) => onReplyOption(option.text)} /> : null}
                         </>

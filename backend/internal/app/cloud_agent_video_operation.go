@@ -36,6 +36,9 @@ func cloudAgentVideoCatalogMatches(intent *ModelRequestIntent, operations []stri
 }
 
 func (s *Service) resolveCloudAgentMediaOperation(a cloudAgentMediaArgs, refs map[string]any) (string, error) {
+	if a.Mode == "model" && a.ModelOperation != "" {
+		return a.ModelOperation, nil
+	}
 	if a.Mode != "video" {
 		return cloudAgentMediaOperation(a.Mode, refs), nil
 	}

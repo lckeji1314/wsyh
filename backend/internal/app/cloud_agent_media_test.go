@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"gorm.io/gorm"
+	"yingce/backend/internal/canvas/contract"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 )
@@ -41,6 +42,38 @@ func agentMediaFixture(t *testing.T) (*Service, *gorm.DB, cloudAgentMediaArgs) {
 	audio := true
 	a := cloudAgentMediaArgs{Mode: "video", Prompt: "镜头1，参考图1是英雄，参考图2是叮当猫", ChannelID: "channel", ChannelModelKey: "seedance-test", Duration: 12, Size: "9:16", VideoGenerateAudio: &audio, SnapshotHash: creationHash(doc), NodeID: "video-shot-1", Title: "镜头1视频", SourceNodeID: "shot-1", ReferenceNodeIDs: []string{"hero", "cat"}}
 	return s, db, a
+}
+
+func TestCloudAgentModelGenerationContractRoundTrip(t *testing.T) {
+	args := cloudAgentMediaArgs{Mode: "model", ModelOperation: "multiview_to_model", ModelParameters: `{"texture":false,"face_limit":500}`, ChannelID: "channel", ChannelModelKey: "model", ReferenceNodeIDs: []string{"first", "second"}, ModelReferenceViews: map[string]string{"first": "front", "second": "back"}}
+	refs := map[string]any{"referenceImages": []any{map[string]any{"id": "first", "storageKey": "resource:one"}, map[string]any{"id": "second", "storageKey": "resource:two"}}}
+	if err := applyCloudAgentModelViews(&args, refs); err != nil {
+		t.Fatal(err)
+	}
+	spec, err := cloudAgentGenerationSpec(args, refs, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ := json.Marshal(spec)
+	decoded, err := contract.Decode(encoded)
+	if err != nil || decoded.Mode != "model" || *decoded.Options.ModelOperation != "multiview_to_model" || decoded.ReferenceBindings[1].Role != "back" {
+		t.Fatalf("lost model contract: %+v %v", decoded, err)
+	}
+	meta, err := decoded.NodeMetadata()
+	if err != nil || meta["modelReferenceViews"].(map[string]string)["second"] != "back" {
+		t.Fatalf("lost model view mirror: %+v %v", meta, err)
+	}
+	config := decoded.Options.TaskConfig()
+	if config["modelParameters"].(map[string]any)["texture"] != false {
+		t.Fatal("false provider option was lost")
+	}
+	args.ModelReferenceViews["second"] = "front"
+	if err := applyCloudAgentModelViews(&args, refs); err == nil {
+		t.Fatal("duplicate model view accepted")
+	}
+	if !cloudAgentGenerationModeSupported("model") {
+		t.Fatal("model task adapter unavailable")
+	}
 }
 
 func TestCloudAgentCreditsLabelPreservesSmallAmounts(t *testing.T) {

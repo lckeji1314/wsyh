@@ -28,13 +28,14 @@ type CapabilityImageSize struct {
 }
 
 type CapabilitySpec struct {
-	ImageParameters []protocol.ImageParameter   `json:"imageParameters"`
-	Version         int                         `json:"version"`
-	Capability      string                      `json:"capability"`
-	Operations      []string                    `json:"operations,omitempty"`
-	Inputs          map[string]InputConstraint  `json:"inputs,omitempty"`
-	Options         map[string]OptionConstraint `json:"options,omitempty"`
-	ImageSize       *CapabilityImageSize        `json:"imageSize,omitempty"`
+	ImageParameters []protocol.ImageParameter       `json:"imageParameters"`
+	Audio           *protocol.AudioCapabilityConfig `json:"audio,omitempty"`
+	Version         int                             `json:"version"`
+	Capability      string                          `json:"capability"`
+	Operations      []string                        `json:"operations,omitempty"`
+	Inputs          map[string]InputConstraint      `json:"inputs,omitempty"`
+	Options         map[string]OptionConstraint     `json:"options,omitempty"`
+	ImageSize       *CapabilityImageSize            `json:"imageSize,omitempty"`
 }
 
 type InputConstraint struct {
@@ -66,6 +67,9 @@ func ModelRequestIntentFromTaskInput(input map[string]any, taskType string, oper
 		capability = capabilityFromTaskType(taskType)
 	}
 	intent := ModelRequestIntent{Capability: capability, Operation: strings.TrimSpace(operation), Inputs: map[string]int{}, Options: map[string]any{}}
+	if capability == "model" {
+		intent.Operation = firstNonEmpty(stringValue(input["operation"]), intent.Operation)
+	}
 	for inputType, key := range map[string]string{"image": "referenceImages", "video": "referenceVideos", "audio": "referenceAudios"} {
 		if values, ok := input[key].([]any); ok {
 			intent.Inputs[inputType] = len(values)
@@ -288,6 +292,14 @@ func NormalizeCapabilitySpec(spec CapabilitySpec) (CapabilitySpec, error) {
 		normalizedOptions[name] = constraint
 	}
 	spec.Options = normalizedOptions
+	if spec.Audio != nil {
+		if spec.Capability != "audio" {
+			return spec, BadAuthRequest("音频合同仅适用于音频能力")
+		}
+		if err := protocol.ValidateAudioCapability(spec.Audio); err != nil {
+			return spec, BadAuthRequest(err.Error())
+		}
+	}
 	if spec.Capability == "image" && spec.ImageParameters != nil {
 		if err := protocol.ValidateImageParameters(spec.ImageParameters); err != nil {
 			return spec, BadAuthRequest(err.Error())
@@ -390,6 +402,9 @@ func MatchCapability(spec CapabilitySpec, intent ModelRequestIntent) CapabilityM
 		}
 	}
 	for name, value := range intent.Options {
+		if spec.Capability == "audio" && spec.Audio != nil {
+			continue
+		}
 		canonical := canonicalModelOptionName(spec.Capability, name)
 		if inactiveCapabilityOptionValue(canonical, value) {
 			continue

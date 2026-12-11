@@ -624,6 +624,11 @@ func (s *Service) newLogicalModelBillingOrder(userID string, task *model.Task, i
 	if logicalModel.PricePolicy != "unified" {
 		return nil, BadAuthRequest("当前模型价格策略无效")
 	}
+	if logicalModel.BillingMode == "per_second" {
+		if err := s.validateChannelAudioDurationPricing(channelModel); err != nil {
+			return nil, err
+		}
+	}
 	// 统一价以积分配置，只叠加分组倍率（不叠加全局积分策略倍率，保持统一价语义）。
 	access, err := s.userGroupAccess(userID)
 	if err != nil {
@@ -786,6 +791,11 @@ func (s *Service) newBillingOrderWithPriceTierAt(pricedAt time.Time, userID stri
 	}
 	if tier == nil {
 		return nil, BadAuthRequest("当前模型尚未配置所选规格的用户积分价格")
+	}
+	if tier.BillingMode == "per_second" {
+		if err := s.validateChannelAudioDurationPricing(item); err != nil {
+			return nil, err
+		}
 	}
 	quantity := int64(1)
 	amount := int64(0)

@@ -1,11 +1,11 @@
 // 创作页消息流：用户消息、媒体结果、生成中占位、引用素材与预览。
 
-import { conversationTimeFormatter, type CreationMessage } from "./creation-types";
+import { conversationTimeFormatter, modeLabels, type CreationMessage } from "./creation-types";
 import { creationMessageNeedsResultSync } from "./creation-conversations";
 import { creationMessageMayHaveExternalVideoResult } from "@/lib/creation-message-recovery";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import lumiAvatarUrl from "@/assets/lumi-avatar.webp?no-inline";
-import { AlertCircle, AlertTriangle, Check, CircleStop, CloudOff, Copy, Download, FileText, Film, Image as ImageIcon, ImageOff, Maximize2, Music2, Pencil, RefreshCw, RotateCcw, UserRound, X, type LucideIcon, Blocks } from "lucide-react";
+import { AlertCircle, AlertTriangle, Box, Check, CircleStop, CloudOff, Copy, Download, FileText, Film, Image as ImageIcon, ImageOff, Maximize2, Music2, Pencil, RefreshCw, RotateCcw, UserRound, X, type LucideIcon, Blocks } from "lucide-react";
 import { GenerationToolCard, type GenerationToolStatus } from "@/components/ai/generation-tool-card";
 import { GenerationPhaseSteps } from "@/components/ai/generation-phase-steps";
 import { MessageReasoning } from "@/components/ai/message-reasoning";
@@ -35,6 +35,7 @@ import { AppModal } from "@/components/ui/product/app-modal";
 import { creationResultEntries } from "./creation-result-urls";
 import { CREATION_IMAGE_DRAG_TYPE, type CreationImageDrag } from "./creation-reference-drop";
 import { useResourceAccessRevision, useResourceMediaRefresh } from "@/hooks/use-resource-access-revision";
+import { GenerationResultContent } from "@/components/generation-result-content";
 
 export function CreationMessageView({
     item,
@@ -78,8 +79,8 @@ export function CreationMessageView({
             <>
                 {shotNumber > 0 ? <span className="creation-shot-badge">镜 {shotNumber}</span> : null}
                 <img className="creation-message-mark" src={lumiAvatarUrl} width={26} height={26} alt="" aria-hidden="true" decoding="async" draggable={false} />
-                <strong>{mode === "image" ? "图像生成" : "视频生成"}</strong>
-                {item.status === "done" ? <span className="creation-message-progress-copy">你的{mode === "video" ? "视频" : "图像"}已创建</span> : null}
+                <strong>{mode === "image" ? "图像生成" : mode === "video" ? "视频生成" : `${modeLabels[mode]}生成`}</strong>
+                {item.status === "done" ? <span className="creation-message-progress-copy">{mode === "image" || mode === "video" ? `你的${mode === "video" ? "视频" : "图像"}已创建` : "创作已完成"}</span> : null}
                 {item.status === "done" ? (
                     <button type="button" className="creation-message-variant-action" onClick={onCreateVariant}>
                         <RefreshCw />
@@ -212,7 +213,7 @@ export function CreationUserMessage({ item, shotNumber, onEditUserMessage }: { i
                 )}
             </div>
             <div className="creation-user-message-copy-wrap">
-                <p>{visiblePrompt}</p>
+                <p>{visiblePrompt || (item.mode === "model" ? "根据参考图片生成 3D 模型" : item.mode === "audio" ? "按所选音频参数处理" : "")}</p>
             </div>
             {item.references?.length ? <CreationMessageReferences references={item.references} /> : null}
             {item.attachments?.length ? (
@@ -360,7 +361,7 @@ export function MediaResult({
             };
         }
         // 历史记录只把 URL 当作短期 hint；真正恢复依赖稳定 storageKey，展示 URL 由访问缓存按需续签。
-        const resolver = item.mode === "video" ? resolveMediaUrl : resolveImageUrl;
+        const resolver = item.mode === "image" ? resolveImageUrl : resolveMediaUrl;
         void Promise.all(
             resultStorageKeys.map(async (storageKey, index) => {
                 if (resourceIdFromStorageKey(storageKey)) {
@@ -402,6 +403,19 @@ export function MediaResult({
     const canContinueWithResults = expectedResultCount > 0 && resultAssetIds.length === expectedResultCount;
     if (item.status === "pending") return <CreationMediaPending item={item} refreshing={refreshingResult} onRefresh={onRefreshResult} onRetry={onRetryFailure} />;
     if ((item.status === "error" || item.status === "cancelled") && !expectedResultCount) return <CreationMediaFailure item={item} refreshing={refreshingResult} onRefresh={onRefreshResult} onRecoverMedia={onRecoverMedia} onRetry={onRetryFailure} />;
+    if ((item.mode === "audio" || item.mode === "model") && item.result)
+        return (
+            <div className="creation-media-result">
+                <GenerationResultContent result={item.result} />
+                {canContinueWithResults ? (
+                    <div className="creation-media-actions">
+                        <Button type="link" size="small" loading={openingCanvas} onClick={() => onContinueCanvas(resultAssetIds)}>
+                            添加到画布
+                        </Button>
+                    </div>
+                ) : null}
+            </div>
+        );
     // 远端结果首次解析中不显示空态，避免先闪「没有返回可预览结果」再出现结果。
     if (!expectedResultCount || (!displayResultUrls.length && !resolving))
         return (
@@ -542,7 +556,7 @@ export function MediaResult({
  */
 export function CreationMediaPending({ item, refreshing, onRefresh, onRetry }: { item: CreationMessage; refreshing: boolean; onRefresh: () => void; onRetry: () => void }) {
     const mode: CreationMode = item.mode || "image";
-    const kind = mode === "video" ? "video" : "image";
+    const kind = mode === "audio" ? "audio" : mode === "model" ? undefined : mode === "video" ? "video" : "image";
     const phase: GenerationPhase = item.taskIds?.length ? generationTaskPhase({ status: item.generationStatus || "running", stage: item.generationStage, mediaStage: item.generationMediaStage }) : "submitting";
     const uncertain = phase === "uncertain";
     const progress =
@@ -553,9 +567,9 @@ export function CreationMediaPending({ item, refreshing, onRefresh, onRetry }: {
             : null;
     const elapsed = useTaskElapsed(item.createdAt);
     const hint = generationPhaseHint(phase, kind, item.generationStage);
-    const aspectRatio = creationMediaAspectRatio(item.settings?.ratio, mode);
+    const aspectRatio = mode === "audio" || mode === "model" ? "3 / 1" : creationMediaAspectRatio(item.settings?.ratio, mode);
     const specs = creationPendingSpecs(item);
-    const Icon = mode === "video" ? Film : ImageIcon;
+    const Icon = mode === "audio" ? Music2 : mode === "model" ? Box : mode === "video" ? Film : ImageIcon;
     return (
         <div
             className={`creation-media-pending is-${mode}`}
@@ -610,6 +624,7 @@ function CreationResultMediaError({ label }: { label: string }) {
 }
 
 function creationPendingSpecs(item: CreationMessage) {
+    if (item.mode === "audio" || item.mode === "model") return modeLabels[item.mode];
     const settings = item.settings;
     if (!settings) return "";
     const ratio = settings.ratio && settings.ratio.toLowerCase() !== "auto" ? settings.ratio : "";

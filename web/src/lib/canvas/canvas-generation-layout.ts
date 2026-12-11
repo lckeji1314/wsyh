@@ -13,7 +13,7 @@ export function canGenerateImageInPlace(sourceNode: CanvasNodeData | undefined, 
     return canGenerateMediaInPlace(sourceNode, CanvasNodeType.Image, outputCount);
 }
 
-export function canGenerateMediaInPlace(sourceNode: CanvasNodeData | undefined, mediaType: typeof CanvasNodeType.Image | typeof CanvasNodeType.Video | typeof CanvasNodeType.Audio, outputCount = 1) {
+export function canGenerateMediaInPlace(sourceNode: CanvasNodeData | undefined, mediaType: typeof CanvasNodeType.Image | typeof CanvasNodeType.Video | typeof CanvasNodeType.Audio | typeof CanvasNodeType.Model, outputCount = 1) {
     if (sourceNode?.type !== mediaType) return false;
     if (sourceNode.metadata?.generationResultPlacement) return sourceNode.metadata.generationResultPlacement === "replace-node";
     if (!sourceNode.metadata?.content && !sourceNode.metadata?.storageKey) return true;

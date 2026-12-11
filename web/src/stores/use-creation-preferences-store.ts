@@ -2,8 +2,9 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import { scopedLocalStorage } from "@/lib/user-scope";
+import { isCreationMode, type CreationMode } from "@/lib/creation-mode";
 
-export type CreationModePreference = "text" | "image" | "video";
+export type CreationModePreference = CreationMode;
 
 export type CreationImagePreferences = {
     model?: string;
@@ -25,12 +26,14 @@ export type CreationComposerPreferences = {
     mode?: CreationModePreference;
     image?: CreationImagePreferences;
     video?: CreationVideoPreferences;
+    models?: Partial<Record<CreationMode, string>>;
 };
 
 type CreationPreferencesStore = {
     hydrated: boolean;
     preferences: CreationComposerPreferences;
     rememberMode: (mode: CreationModePreference) => void;
+    rememberModel: (mode: CreationMode, model: string) => void;
     rememberImageSettings: (settings: CreationImagePreferences) => void;
     rememberVideoSettings: (settings: CreationVideoPreferences) => void;
 };
@@ -68,7 +71,7 @@ function normalizeVideoPreferences(value: unknown): CreationVideoPreferences | u
 }
 
 function isCreationModePreference(value: unknown): value is CreationModePreference {
-    return value === "text" || value === "image" || value === "video";
+    return isCreationMode(value);
 }
 
 export function normalizeCreationComposerPreferences(value: unknown): CreationComposerPreferences {
@@ -80,6 +83,7 @@ export function normalizeCreationComposerPreferences(value: unknown): CreationCo
         ...(isCreationModePreference(raw.mode) ? { mode: raw.mode } : {}),
         ...(image ? { image } : {}),
         ...(video ? { video } : {}),
+        ...(raw.models && typeof raw.models === "object" && !Array.isArray(raw.models) ? { models: Object.fromEntries(Object.entries(raw.models).filter(([mode, model]) => isCreationMode(mode) && nonEmptyString(model))) } : {}),
     };
 }
 
@@ -89,6 +93,7 @@ export const useCreationPreferencesStore = create<CreationPreferencesStore>()(
             hydrated: false,
             preferences: {},
             rememberMode: (mode) => set((state) => ({ preferences: { ...state.preferences, mode } })),
+            rememberModel: (mode, model) => set((state) => ({ preferences: { ...state.preferences, models: { ...state.preferences.models, [mode]: model } } })),
             rememberImageSettings: (settings) => set((state) => ({ preferences: { ...state.preferences, image: { ...state.preferences.image, ...settings } } })),
             rememberVideoSettings: (settings) => set((state) => ({ preferences: { ...state.preferences, video: { ...state.preferences.video, ...settings } } })),
         }),

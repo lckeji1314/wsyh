@@ -3,6 +3,7 @@ import { getNodeAcceptedInputKinds, getNodeGenerationMode, getNodeInputKind, get
 import { readNodeGenerationSpec, resolveGenerationSelection } from "@/lib/canvas/generation-contract";
 import type { AiConfig } from "@/stores/use-config-store";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@/types/canvas";
+import { audioCapabilityForConfig } from "@/lib/audio-generation";
 
 type ConnectionCandidate = Pick<CanvasConnection, "fromNodeId" | "toNodeId">;
 type CanvasConnectionPolicyOptions = {
@@ -19,9 +20,7 @@ export function canvasConnectionError(config: AiConfig, nodes: CanvasNodeData[],
         const source = nodes.find((node) => node.id === candidate.fromNodeId);
         const sourceKind = source ? getNodeInputKind(source.type) : undefined;
         const isMediaConversion = target.type === CanvasNodeType.MediaConversion;
-        const hasAcceptedSource = isMediaConversion
-            ? source?.type === CanvasNodeType.Image || source?.type === CanvasNodeType.Video
-            : Boolean(sourceKind && acceptedInputKinds.includes(sourceKind));
+        const hasAcceptedSource = isMediaConversion ? source?.type === CanvasNodeType.Image || source?.type === CanvasNodeType.Video : Boolean(sourceKind && acceptedInputKinds.includes(sourceKind));
         if (!sourceKind || !hasAcceptedSource) {
             const labels = acceptedInputKinds.map(acceptedInputKindLabel).join("或");
             const targetLabel = isMediaConversion ? "转换" : target.type === CanvasNodeType.BatchTable ? "批量创作表" : labels;
@@ -29,11 +28,7 @@ export function canvasConnectionError(config: AiConfig, nodes: CanvasNodeData[],
         }
         const maxInputCount = getNodeMaxInputCount(target.type);
         if (maxInputCount) {
-            const inputCount = new Set(
-                [...connections, { id: "candidate", ...candidate }]
-                    .filter((connection) => connection.toNodeId === target.id)
-                    .map((connection) => connection.fromNodeId),
-            ).size;
+            const inputCount = new Set([...connections, { id: "candidate", ...candidate }].filter((connection) => connection.toNodeId === target.id).map((connection) => connection.fromNodeId)).size;
             if (inputCount > maxInputCount) return `${isMediaConversion ? "转换" : "当前"}节点最多连接 ${maxInputCount} 个输入`;
         }
     }
@@ -42,6 +37,7 @@ export function canvasConnectionError(config: AiConfig, nodes: CanvasNodeData[],
     const input = connectionInputSummary(target.id, nodes, connections, candidate);
     const visualInputCount = input.imageCount + input.characterCount;
 
+    if (mode === "model") return input.imageCount > 4 ? "3D 模型最多连接 4 张参考图片" : "";
     if (mode === "image") {
         if (input.videoCount > 0) return "图片生成节点不能连接参考视频";
         if (input.audioCount > 0) return "图片生成节点不能连接参考音频";
@@ -53,6 +49,13 @@ export function canvasConnectionError(config: AiConfig, nodes: CanvasNodeData[],
     if (mode === "text" && input.audioCount > 0) return "文本生成节点不能连接参考音频";
     if (mode === "audio") {
         const model = routedAudioModel(config, target, input);
+        const audio = audioCapabilityForConfig(config, model);
+        if (audio) {
+            if (input.imageCount > (audio.references.maxImages ?? 0)) return `当前音频模型最多连接 ${audio.references.maxImages ?? 0} 张图片`;
+            if (input.videoCount > (audio.references.maxVideos ?? 0)) return `当前音频模型最多连接 ${audio.references.maxVideos ?? 0} 个视频`;
+            if (input.audioCount > (audio.references.maxAudios ?? 0)) return `当前音频模型最多连接 ${audio.references.maxAudios ?? 0} 个音频`;
+            return "";
+        }
         if (isDoubaoAudioModel(config, model)) return doubaoAudioInputError(input);
         if (input.imageCount > 0 || input.videoCount > 0) return "音频生成节点不能连接参考图片或参考视频";
         if (input.characterCount > 1) return "角色配音一次只能连接一个角色卡";

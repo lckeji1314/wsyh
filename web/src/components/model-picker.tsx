@@ -27,6 +27,7 @@ type ModelPickerProps = {
     className?: string;
     popoverClassName?: string;
     fullWidth?: boolean;
+    disabled?: boolean;
     placeholder?: string;
     onMissingConfig?: () => void;
     showSelectedPrice?: boolean;
@@ -58,6 +59,7 @@ export function ModelPicker({
     className,
     popoverClassName,
     fullWidth = false,
+    disabled = false,
     placeholder = "选择模型",
     onMissingConfig,
     showSelectedPrice = true,
@@ -80,6 +82,9 @@ export function ModelPicker({
     const rawTheme = useActiveTheme();
     const theme = (canvasThemes[rawTheme as keyof typeof canvasThemes] ?? canvasThemes.dark) as CanvasTheme;
     const [open, setOpen] = useState(false);
+    useEffect(() => {
+        if (disabled) setOpen(false);
+    }, [disabled]);
     const popoverRef = usePopoverAnchorAlign(open);
     const [availableHeight, setAvailableHeight] = useState(0);
     const [activeGroupKey, setActiveGroupKey] = useState<string | null>(null);
@@ -173,6 +178,7 @@ export function ModelPicker({
     }, [open]);
 
     const setPickerOpen = (nextOpen: boolean) => {
+        if (nextOpen && disabled) return;
         if (nextOpen && !options.length && !catalogPending) onMissingConfig?.();
         if (nextOpen) window.dispatchEvent(new CustomEvent("model-picker-open", { detail: pickerId }));
         if (nextOpen) {
@@ -458,6 +464,7 @@ export function ModelPicker({
                     ref={triggerRef}
                     type="button"
                     className={cn("canvas-composer-model-picker", fullWidth ? "w-full" : "min-w-36 max-w-full", className)}
+                    disabled={disabled}
                     aria-haspopup="listbox"
                     aria-expanded={open}
                     aria-label={placeholder}
@@ -514,7 +521,7 @@ function focusPickerOption(target: HTMLButtonElement | null | undefined) {
 }
 
 function emptyModelLabel(config: AiConfig, capability?: ModelCapability) {
-    const label = capability === "image" ? "生图" : capability === "video" ? "视频" : capability === "text" ? "Agent" : capability === "audio" ? "音频" : "";
+    const label = capability === "image" ? "生图" : capability === "video" ? "视频" : capability === "text" ? "Agent" : capability === "audio" ? "音频" : capability === "model" ? "3D 模型" : "";
     if (capability && config.models.length) return `暂无支持当前输入的${label}模型`;
     return config.models.length ? `暂无匹配的${label}模型` : "当前没有可用模型，请联系管理员或检查模型配置";
 }

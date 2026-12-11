@@ -9,6 +9,37 @@ const copy = <T>(value: T): T => structuredClone(value);
 const message = (id: string, content = id): CreationMessage => ({ id, content, role: "assistant", status: "done", createdAt: "2026-10-24T01:00:00Z" });
 const conversation = (id: string, messages = [message("m1")]): CreationConversation => ({ id, title: id, updatedAt: "2026-10-24T01:00:00Z", messages });
 
+test("音频与3D历史保存参数、视角和结果身份，排除引用访问凭证", async () => {
+    const input: CreationMessage = {
+        ...message("audio"),
+        mode: "audio",
+        settings: {
+            ratio: "1:1",
+            seconds: "6",
+            quality: "auto",
+            videoQuality: "720",
+            count: "1",
+            audio: { audioParameters: '{"source_task_id":"job"}', audioVoice: "voice" },
+            model: { modelOperation: "multiview_to_model", modelParameters: '{"texture":true}' },
+        },
+        attachments: [{ id: "source", name: "track", type: "audio/mpeg", url: "https://signed.test/track", previewUrl: "", storageKey: "resource:track", metadata: { channelId: "channel", job_id: "job", audio_id: "track", token: "discard" } }],
+        result: {
+            output: "mixed",
+            text: "歌词",
+            audios: [
+                { storageKey: "resource:one", name: "人声" },
+                { storageKey: "resource:two", name: "伴奏" },
+            ],
+        },
+    };
+    const payload = historyMessagePayload(input);
+    expect(payload.settings).toEqual(input.settings);
+    expect(payload.result).toEqual(input.result);
+    expect(payload.attachments).toEqual([{ id: "source", name: "track", type: "audio/mpeg", storageKey: "resource:track", metadata: { channelId: "channel", job_id: "job", audio_id: "track" } }]);
+    const migrated = await creationHistoryMedia("user", new AbortController().signal, () => true)(input);
+    expect(migrated.result).toEqual(input.result);
+});
+
 test("云端历史合并保留本机置顶，取消置顶不会被远端旧内容恢复", async () => {
     const remote = server();
     const pinnedAt = "2026-11-20T00:00:00Z";

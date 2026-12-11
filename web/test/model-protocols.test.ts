@@ -1,6 +1,22 @@
 import { describe, expect, test } from "bun:test";
 
-import { modelProtocolSupportsTokenBilling } from "../src/lib/model-protocols";
+import { definitionForRelease, modelProtocolSupportsTokenBilling, type ModelProtocolDefinition } from "../src/lib/model-protocols";
+
+test("audio parameters follow the selected protocol release", () => {
+    const definition: ModelProtocolDefinition = {
+        value: "audio-test",
+        label: "音频",
+        capability: "audio",
+        create: "/speech",
+        contentType: "application/json",
+        media: "audio",
+        audio: { output: "audio", references: {}, parameters: [{ name: "voice", label: "音色", type: "string", default: "New" }] },
+        releases: [{ pluginId: "audio-test", version: "1.0.0", sha256: "old", current: false, create: "/old", audio: { output: "audio", references: {}, parameters: [{ name: "voice", label: "音色", type: "string", default: "Old" }] } }],
+    };
+    expect(definitionForRelease(definition, "old")?.audio?.parameters?.[0].default).toBe("Old");
+    expect(definitionForRelease(definition, "missing")).toBeUndefined();
+    expect(definitionForRelease({ ...definition, releases: [{ ...definition.releases![0], audio: null }] }, "old")?.audio).toBeUndefined();
+});
 
 describe("model protocol Token billing", () => {
     test("supports text and every video protocol", () => {

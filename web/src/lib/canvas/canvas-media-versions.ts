@@ -21,6 +21,8 @@ const MEDIA_KEYS = [
     "videoPreview",
     "imageRotation",
     "assetId",
+    "audioProviderMetadata",
+    "fileName",
 ] as const satisfies readonly (keyof CanvasMediaVersionMedia)[];
 
 const GENERATION_KEYS = ["prompt", "model", "producedModel", "size", "quality", "seconds", "references", "taskId", "taskDurationMs"] as const satisfies readonly (keyof CanvasMediaVersionGeneration)[];
@@ -32,7 +34,7 @@ type MediaVersionSource = CanvasMediaVersion["source"];
 
 export function isMediaVersionNode(node: CanvasNodeData | null | undefined): node is CanvasNodeData {
     if (!node) return false;
-    if (node.type !== CanvasNodeType.Image && node.type !== CanvasNodeType.Video && node.type !== CanvasNodeType.Audio) return false;
+    if (node.type !== CanvasNodeType.Image && node.type !== CanvasNodeType.Video && node.type !== CanvasNodeType.Audio && node.type !== CanvasNodeType.Model) return false;
     const metadata = node.metadata;
     return !metadata?.isBatchRoot && !metadata?.batchRootId && !metadata?.imageLayerGroup && !metadata?.imageLayer && !metadata?.layerExtraction;
 }

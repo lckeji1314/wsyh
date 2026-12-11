@@ -7,11 +7,14 @@ import { nodeSizeFromRatio } from "@/lib/canvas/canvas-node-size";
 import { nextCanvasVersionLabel } from "@/lib/canvas/canvas-layout";
 import { buildAudioGenerationMetadata, buildVideoGenerationMetadata, generationReferenceUrls, resetGenerationTaskMetadata, runCanvasGenerationTaskToConsumer, videoDraftFinalResolutions } from "@/lib/canvas/canvas-project-generation";
 import { canvasGenerationPromptMetadata } from "@/lib/canvas/canvas-generation-submission";
+import { generationSpecMetadata, specFromConfig } from "@/lib/canvas/generation-contract";
+import { modelGenerationReferences, MODEL_REFERENCE_VIEWS } from "@/lib/model-generation";
+import { resourceIdFromStorageKey } from "@/services/api/resources";
 import { getGenerationResourceNodes } from "@/lib/canvas/canvas-resource-references";
 import { mediaVersionFieldsBeforeReplace } from "@/lib/canvas/canvas-media-versions";
 import { restoreVideoDraftAfterUpgradeFailure } from "@/lib/canvas/canvas-task-state";
 import { producedModelCandidateForGeneration } from "@/lib/canvas/produced-model";
-import { isDoubaoAudioConfig, isEvoLinkSeedAudioConfig } from "@/lib/audio-generation";
+import { audioCapabilityForConfig, isDoubaoAudioConfig, isEvoLinkSeedAudioConfig } from "@/lib/audio-generation";
 import { formatVideoResolutionLabel } from "@/lib/video-generation-options";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
@@ -232,39 +235,76 @@ export async function executeVideoDraftUpgrade(
     }
 }
 
-export async function executeAudioGeneration({
-    nodeId,
-    sourceNode,
-    canvasNodes,
-    canvasConnections,
-    prompt,
-    effectivePrompt,
-    generationConfig,
-    generationContext,
-    controller,
-    projectId,
-    setNodes,
-    setConnections,
-    startGenerationRequest,
-    finishGenerationRequest,
-    bindGenerationTask,
-    applyGenerationTaskResult,
-    registerPendingNodeIds,
-    taskContext,
-    skillMetadata,
-    retryContext,
-}: CanvasGenerationExecution) {
-    const spec = NODE_DEFAULT_SIZE[CanvasNodeType.Audio];
+export async function executeAudioGeneration(execution: CanvasGenerationExecution) {
+    return executeSingleMediaGeneration(execution, "audio");
+}
+
+export async function executeModelGeneration(execution: CanvasGenerationExecution) {
+    return executeSingleMediaGeneration(execution, "model");
+}
+
+async function executeSingleMediaGeneration(
+    {
+        nodeId,
+        sourceNode,
+        canvasNodes,
+        canvasConnections,
+        prompt,
+        effectivePrompt,
+        generationConfig,
+        generationContext,
+        controller,
+        projectId,
+        setNodes,
+        setConnections,
+        startGenerationRequest,
+        finishGenerationRequest,
+        bindGenerationTask,
+        applyGenerationTaskResult,
+        registerPendingNodeIds,
+        taskContext,
+        skillMetadata,
+        retryContext,
+    }: CanvasGenerationExecution,
+    mode: "audio" | "model",
+) {
+    const nodeType = mode === "model" ? CanvasNodeType.Model : CanvasNodeType.Audio;
+    const spec = NODE_DEFAULT_SIZE[nodeType];
     // 空音频节点与已有生成结果都原位产出；旧音频进入版本历史，生成期间仍可试听。
-    const reuseSourceNode = canGenerateMediaInPlace(sourceNode, CanvasNodeType.Audio);
-    const isExistingAudioNode = sourceNode?.type === CanvasNodeType.Audio && Boolean(sourceNode.metadata?.content);
+    const textAudioResult = mode === "audio" && sourceNode?.type === CanvasNodeType.Text && sourceNode.metadata?.generationMode === "audio";
+    const reuseSourceNode = textAudioResult || canGenerateMediaInPlace(sourceNode, nodeType);
+    const isExistingAudioNode = sourceNode?.type === nodeType && Boolean(sourceNode.metadata?.content);
     const audioId = reuseSourceNode ? nodeId : nanoid();
     const parent = sourceNode?.position || { x: 0, y: 0 };
     const keptAudioTitle = reuseSourceNode ? manualNodeTitle(canvasNodes.find((node) => node.id === nodeId)) : undefined;
+    const modelReferences = mode === "model" ? modelGenerationReferences(generationConfig, generationContext.referenceImages) : [];
+    const modelSpec =
+        mode === "model"
+            ? specFromConfig(
+                  "model",
+                  prompt,
+                  generationConfig,
+                  modelReferences.map((image, order) => {
+                      const nodeId = canvasNodes.some((node) => node.id === image.id) ? image.id : undefined;
+                      const resourceId = resourceIdFromStorageKey(image.storageKey) || undefined;
+                      return {
+                          id: `model-reference:${image.id}`,
+                          nodeId,
+                          resourceId,
+                          ...(!nodeId && !resourceId ? { transientId: image.id } : {}),
+                          mediaType: "image",
+                          role: MODEL_REFERENCE_VIEWS.find((view) => view.value === image.role)?.value || "reference",
+                          order,
+                          resolution: "latest",
+                      };
+                  }),
+                  "append-sources",
+              )
+            : undefined;
     const audioNode: CanvasNodeData = {
         id: audioId,
-        type: CanvasNodeType.Audio,
-        title: keptAudioTitle ?? buildGenerationNodeTitle(effectivePrompt, "Generated Audio"),
+        type: textAudioResult ? CanvasNodeType.Text : nodeType,
+        title: keptAudioTitle ?? buildGenerationNodeTitle(effectivePrompt, mode === "model" ? "3D 模型" : "Generated Audio"),
         position: reuseSourceNode ? sourceNode!.position : { x: parent.x + (sourceNode?.width || spec.width) + 96, y: parent.y + ((sourceNode?.height || spec.height) - spec.height) / 2 },
         width: reuseSourceNode ? sourceNode!.width : spec.width,
         height: reuseSourceNode ? sourceNode!.height : spec.height,
@@ -275,7 +315,7 @@ export async function executeAudioGeneration({
             manualTitle: Boolean(keptAudioTitle),
             ...canvasGenerationPromptMetadata(prompt, effectivePrompt),
             status: NODE_STATUS_LOADING,
-            ...buildAudioGenerationMetadata(generationConfig),
+            ...(modelSpec ? generationSpecMetadata(modelSpec) : buildAudioGenerationMetadata(generationConfig)),
             ...skillMetadata,
         },
     };
@@ -297,8 +337,8 @@ export async function executeAudioGeneration({
                 projectId,
                 nodeId: audioId,
                 ...retryContext,
-                mode: "audio",
-                ...canvasAudioTaskInput(generationConfig, effectivePrompt, generationContext),
+                mode,
+                ...(mode === "model" ? { prompt: generationConfig.modelOperation === "text_to_model" ? effectivePrompt : "", referenceImages: modelReferences } : canvasAudioTaskInput(generationConfig, effectivePrompt, generationContext)),
                 config: generationConfig,
                 signal: controller.signal,
                 metadata: {
@@ -321,7 +361,12 @@ export async function executeAudioGeneration({
     }
 }
 
-export function canvasAudioTaskInput(config: CanvasGenerationExecution["generationConfig"], prompt: string, { referenceAudios, referenceImages }: Pick<CanvasGenerationExecution["generationContext"], "referenceAudios" | "referenceImages">) {
+export function canvasAudioTaskInput(
+    config: CanvasGenerationExecution["generationConfig"],
+    prompt: string,
+    { referenceAudios, referenceImages, referenceVideos = [] }: Pick<CanvasGenerationExecution["generationContext"], "referenceAudios" | "referenceImages"> & Partial<Pick<CanvasGenerationExecution["generationContext"], "referenceVideos">>,
+) {
+    if (audioCapabilityForConfig(config)) return { referenceImages, referenceAudios, referenceVideos, prompt };
     return { referenceImages, referenceAudios, prompt: doubaoAudioPrompt(config, prompt, referenceAudios.length, referenceImages.length) };
 }
 

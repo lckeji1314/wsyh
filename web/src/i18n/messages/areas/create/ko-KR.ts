@@ -49,11 +49,15 @@ export const koKR: DeepStringRecord<typeof zhCN> = {
         currentTitle: "현재 참고 내용",
     },
     mode: {
+        audio: "오디오",
+        model: "3D 모델",
         text: "Agent",
         image: "이미지",
         video: "영상",
     },
     shotScript: {
+        audio: "오디오 제작",
+        model: "3D 모델 제작",
         text: "창작 메모",
         image: "화면 지시",
         video: "숏 스크립트",

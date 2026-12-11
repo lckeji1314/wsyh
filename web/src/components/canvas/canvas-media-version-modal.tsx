@@ -2,11 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { useResourceAccessRevision, useResourceMediaRefresh } from "@/hooks/use-resource-access-revision";
 import { Button, Popconfirm } from "antd";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
-import { Check, Copy, ImageOff, LoaderCircle, Maximize2, SquareArrowOutUpRight, Trash2, X } from "lucide-react";
+import { Box, Check, Copy, ImageOff, LoaderCircle, Maximize2, SquareArrowOutUpRight, Trash2, X } from "lucide-react";
 import copyToClipboard from "copy-to-clipboard";
 import { useTranslation } from "react-i18next";
 
 import { CachedResourceImage } from "@/components/cached-resource-image";
+import { GenerationResultContent } from "@/components/generation-result-content";
 import { CanvasVideoPreviewImage } from "@/components/canvas/canvas-video-preview-image";
 import { CanvasImagePreview } from "@/components/canvas/canvas-image-preview";
 import { useVideoPlaybackUrl } from "@/components/canvas/canvas-node-media-content";
@@ -256,6 +257,12 @@ function StageMedia({ node, version, onPreview }: { node: CanvasNodeData; versio
     const preview = useMemo(() => mediaVersionPreviewNode(node, version), [node, version]);
     if (node.type === CanvasNodeType.Video) return <StageVideo node={preview} />;
     if (node.type === CanvasNodeType.Audio) return <StageAudio node={preview} />;
+    if (node.type === CanvasNodeType.Model)
+        return (
+            <div className="flex h-full items-center justify-center p-6">
+                <GenerationResultContent result={{ models: [{ url: version.media.content, storageKey: version.media.storageKey, fileName: version.media.fileName || `${node.title}.glb` }] }} />
+            </div>
+        );
     return (
         <div className="canvas-version-image relative size-full min-h-0 min-w-0" onDoubleClick={onPreview}>
             <CachedResourceImage
@@ -461,6 +468,11 @@ function VersionThumb({ node, version, selected, current, onHover, onSelect, onA
                         className="block size-full object-contain"
                         fallback={<ThumbFallback />}
                     />
+                ) : node.type === CanvasNodeType.Model ? (
+                    <span className="flex h-full flex-col items-center justify-center gap-1 text-xs">
+                        <Box className="size-6" aria-hidden="true" />
+                        3D 模型
+                    </span>
                 ) : node.type === CanvasNodeType.Video ? (
                     <CanvasVideoPreviewImage node={preview} alt="" loading="lazy" draggable={false} className="block size-full object-cover" fallback={<ThumbFallback />} />
                 ) : (

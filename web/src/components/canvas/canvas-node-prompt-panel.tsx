@@ -1,16 +1,19 @@
 import { mediaSettingIssues } from "@/lib/media-settings";
+import { audioCapabilityForConfig, audioParameterValuesForConfig } from "@/lib/audio-generation";
 import { modelCapabilityConfigFor, videoDraftCapabilityFor, videoProfileForOperation } from "@/lib/model-capabilities";
-import { InputNumber } from "antd";
+import { InputNumber, Popover } from "antd";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { Tooltip } from "@/components/ui/base/tooltip";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { ArrowUp, FileText, ImagePlus, LayoutList, LoaderCircle, Maximize2, Music2, Video, X, PenLine } from "lucide-react";
+import { ArrowUp, Box, FileText, ImagePlus, LayoutList, LoaderCircle, Maximize2, Music2, Video, X, PenLine } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { SegmentedControl } from "@/components/ui/base/segmented-control";
 
 import { ModelPicker } from "@/components/model-picker";
+import { ModelSettingsPanel } from "@/components/model-settings-panel";
 import { modelOptionName, resolveModelChannel, useEffectiveConfig } from "@/stores/use-config-store";
 import { canonicalGenerationMetadata, nodeGenerationPrompt } from "@/lib/canvas/generation-contract";
+import { getNodeGenerationMode } from "@/lib/canvas/node-registry";
 import { PROMPT_EDITOR_VIEWPORT_MARGIN } from "@/lib/canvas/canvas-prompt-editor-size";
 import { useCanvasPromptPreferencesStore } from "@/stores/canvas/use-canvas-prompt-preferences-store";
 import { CanvasPromptFontSizeControl } from "./canvas-prompt-font-size-control";
@@ -141,10 +144,10 @@ export function CanvasNodePromptPanel({
     const promptOptimizerInstallation = usePluginStore((state) => state.installations.find((item) => item.manifest.id === PROMPT_OPTIMIZER_PLUGIN_ID));
     const promptOptimizerEnabled = usePluginStore((state) => state.pluginStates[PROMPT_OPTIMIZER_PLUGIN_ID]?.effectiveEnabled ?? Boolean(state.installations.find((item) => item.manifest.id === PROMPT_OPTIMIZER_PLUGIN_ID)?.enabled));
     const simpleMode = workspaceMode === "simple";
-    const mode = defaultMode(node.type);
-    const showPromptTemplates = !simpleMode && mode !== "image";
+    const mode = getNodeGenerationMode(node) || defaultMode(node.type);
+    const showPromptTemplates = !simpleMode && mode !== "image" && mode !== "model";
     node = { ...node, metadata: canonicalGenerationMetadata(node, mode) };
-    const hasTextContent = node.type === CanvasNodeType.Text && Boolean(node.metadata?.content?.trim());
+    const hasTextContent = mode === "text" && node.type === CanvasNodeType.Text && Boolean(node.metadata?.content?.trim());
     const hasImageContent = node.type === CanvasNodeType.Image && Boolean(node.metadata?.content);
     const savedPrompt = nodeGenerationPrompt(node);
     const [prompt, setPrompt] = useState(savedPrompt);
@@ -208,6 +211,7 @@ export function CanvasNodePromptPanel({
     };
     const requirements: ModelRequirements = {
         capability: mode,
+        operation: mode === "model" ? node.metadata?.modelOperation || "text_to_model" : undefined,
         input: inputSummary,
         videoOperation: mode === "video" ? canvasVideoOperation(node, inputSummary) : undefined,
         videoSeconds: mode === "video" ? (node.metadata?.seconds ?? globalConfig.videoSeconds) : undefined,
@@ -226,6 +230,7 @@ export function CanvasNodePromptPanel({
                 audioVoice: node.metadata?.audioVoice ?? globalConfig.audioVoice,
                 audioFormat: node.metadata?.audioFormat || globalConfig.audioFormat,
                 audioSpeed: node.metadata?.audioSpeed || globalConfig.audioSpeed,
+                modelParameters: node.metadata?.modelParameters ?? globalConfig.modelParameters,
             },
             mode,
         ),
@@ -295,10 +300,20 @@ export function CanvasNodePromptPanel({
             : "";
     const mentionIssue = (videoMode === "text" || videoMode === "frames") && mediaMentions.some((item) => videoMode === "text" || !frameIds.includes(item.nodeId)) ? videoMediaMentionIssue(videoMode) : "";
     const remakeIssue = videoRemakeInputIssue(node.metadata, inputSummary.imageCount + inputSummary.characterCount, inputSummary.videoDurationsMs || [], config);
-    const videoIssue = remakeIssue || frameIssue || mentionIssue || (videoMode && config.model ? modelCompatibilityError(config, config.model, resolvedRequirements) : "");
+    const videoIssue = remakeIssue || frameIssue || mentionIssue || ((videoMode || mode === "model") && config.model ? modelCompatibilityError(config, config.model, resolvedRequirements) : "");
     const teamGenerationIssue = workspaceTeamId && mode !== "text" ? "团队空间当前仅支持文本生成，图片和视频模型暂不可用" : "";
     const hasDraftReferences = config.videoDraftMode && videoDraftCapabilityFor(config, config.model)?.referenceOnly && activeReferences.some((reference) => reference.kind !== "text");
-    const isSubmitDisabled = Boolean(settingsError || videoIssue || teamGenerationIssue || (!prompt.trim() && !hasDraftReferences) || isRunning);
+    const audioCapability = mode === "audio" ? audioCapabilityForConfig(config) : undefined;
+    let audioParameterError = "";
+    if (audioCapability) {
+        try {
+            audioParameterValuesForConfig(config);
+        } catch (error) {
+            audioParameterError = error instanceof Error ? error.message : "音频参数格式不正确";
+        }
+    }
+    const canSubmitWithoutPrompt = hasDraftReferences || audioCapability?.promptRequired === false || (mode === "model" && (config.modelOperation !== "text_to_model" || inputSummary.textCount > 0));
+    const isSubmitDisabled = Boolean(settingsError || videoIssue || teamGenerationIssue || audioParameterError || (!prompt.trim() && !canSubmitWithoutPrompt) || isRunning);
     const canExpandPrompt = mode === "image" || mode === "video";
     const canOptimizePrompt = Boolean(promptOptimizerProvider) && canExpandPrompt;
     const isPortraitTexture = mode === "image" && Boolean(node.metadata?.portraitTexture);
@@ -543,10 +558,10 @@ export function CanvasNodePromptPanel({
     );
 
     const renderSubmitButton = (expanded: boolean) => {
-        if (settingsError)
+        if (settingsError || audioParameterError)
             return (
-                <span role="alert" className="text-xs" title={settingsError}>
-                    {settingsError}
+                <span role="alert" className="text-xs" title={settingsError || audioParameterError}>
+                    {settingsError || audioParameterError}
                 </span>
             );
         const showCost = creditsEnabled && credits !== null;
@@ -693,6 +708,25 @@ export function CanvasNodePromptPanel({
                             buttonClassName="canvas-node-composer-settings-trigger [&>span]:min-w-0 [&_.lucide]:!size-3"
                             onConfigChange={(key, value) => onConfigChange(node.id, videoConfigPatch(key, value))}
                         />
+                    ) : mode === "model" ? (
+                        <Popover
+                            trigger="click"
+                            content={
+                                <div className="max-h-[60vh] w-72 overflow-y-auto" data-canvas-wheel-scroll>
+                                    <ModelSettingsPanel
+                                        config={config}
+                                        disabled={isRunning}
+                                        onChange={(patch) => onConfigChange(node.id, { modelOperation: patch.modelOperation ?? config.modelOperation, modelParameters: patch.modelParameters ?? config.modelParameters })}
+                                        references={activeReferences.filter((reference) => reference.kind === "image").map((reference) => ({ id: reference.nodeId, name: reference.title, role: node.metadata?.modelReferenceViews?.[reference.nodeId] }))}
+                                        onReferenceRoleChange={(id, role) => onConfigChange(node.id, { modelReferenceViews: { ...node.metadata?.modelReferenceViews, [id]: role } })}
+                                    />
+                                </div>
+                            }
+                        >
+                            <button type="button" className="canvas-node-composer-settings-trigger inline-flex shrink-0 items-center gap-1" disabled={isRunning}>
+                                模型参数
+                            </button>
+                        </Popover>
                     ) : mode === "audio" ? (
                         <CanvasAudioSettingsPopover
                             config={{ ...config, audioVoiceBindings: canvasAudioVoiceBindings(node.metadata) }}
@@ -729,8 +763,8 @@ export function CanvasNodePromptPanel({
                         onReplaceReferenceFiles={onReplaceReferenceFiles ? (oldReference, files) => onReplaceReferenceFiles(node.id, oldReference, files) : undefined}
                     />
                     <CanvasResourceMentionTextarea
-                        value={prompt}
-                        readOnly={Boolean(node.metadata?.locked)}
+                        value={mode === "model" && config.modelOperation !== "text_to_model" ? "" : prompt}
+                        readOnly={Boolean(node.metadata?.locked) || (mode === "model" && config.modelOperation !== "text_to_model")}
                         references={textareaReferences}
                         onSelectReference={onAddReference ? (reference, isCurrent) => onAddReference(node.id, reference, isCurrent) : undefined}
                         includeAssetLibrary
@@ -748,7 +782,7 @@ export function CanvasNodePromptPanel({
                                 : "thin-scrollbar h-full w-full resize-none overflow-y-auto border-none bg-transparent py-2 text-[var(--fs-body)] leading-5 !outline-none !ring-0 !shadow-none focus:!outline-none focus:!ring-0 focus:!shadow-none placeholder:text-current placeholder:opacity-35"
                         }
                         style={{ color: theme.node.text, outline: "none", boxShadow: "none", fontSize, lineHeight: 1.6 }}
-                        placeholder={selectedPresetPlaceholder || promptPlaceholder(mode, hasImageContent, hasTextContent)}
+                        placeholder={mode === "model" && config.modelOperation !== "text_to_model" ? "此方式只使用参考图片；在模型参数中分配视角" : selectedPresetPlaceholder || promptPlaceholder(mode, hasImageContent, hasTextContent)}
                         aria-label={`${modeDisplayName(mode)}提示词`}
                     />
                 </div>
@@ -839,5 +873,6 @@ function GenerationModeIcon({ mode }: { mode: CanvasNodeGenerationMode }) {
     if (mode === "image") return <ImagePlus className="size-3" />;
     if (mode === "video") return <Video className="size-3" />;
     if (mode === "audio") return <Music2 className="size-3" />;
+    if (mode === "model") return <Box className="size-3" />;
     return <FileText className="size-3" />;
 }

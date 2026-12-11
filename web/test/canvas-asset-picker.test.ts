@@ -4,10 +4,29 @@ import { resolve } from "node:path";
 import { describe, expect, test } from "bun:test";
 
 import { assetPickerItemsToInsertPayloads } from "@/components/canvas/asset-picker-modal";
-import { filterPickerItems, officialAssetMediaKind, pickerItemMediaKind, type AssetLibraryPickerItem } from "@/components/assets/asset-library-picker-modal";
-import type { ImageAsset, TextAsset } from "@/stores/use-asset-store";
+import { filterPickerItems, officialAssetMediaKind, pickerItemMediaKind, remoteAssetToPickerItem, type AssetLibraryPickerItem } from "@/components/assets/asset-library-picker-modal";
+import type { ImageAsset, ModelAsset, TextAsset } from "@/stores/use-asset-store";
 
 const timestamp = "2026-08-28T00:00:00.000Z";
+
+test("世界引擎复用素材选择器选择已有云端模型", () => {
+    const model: ModelAsset = {
+        id: "model-1",
+        kind: "model",
+        title: "木椅",
+        tags: [],
+        coverUrl: "",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        data: { url: "/api/resources/chair/file", storageKey: "resource:chair", fileName: "chair.glb", bytes: 200, mimeType: "model/gltf-binary" },
+    };
+    const item = remoteAssetToPickerItem(model, undefined, true);
+    expect(item.disabledReason).toBeUndefined();
+    expect(item.kindLabel).toBe("3D 模型");
+    expect(pickerItemMediaKind(item)).toBe("model");
+    expect(filterPickerItems([item], "all", "all", "木椅", "model")).toEqual([item]);
+    expect(filterPickerItems([item], "all", "all", "", "image")).toEqual([]);
+});
 
 describe("素材选择降级筛选", () => {
     const items: AssetLibraryPickerItem[] = [
@@ -108,7 +127,7 @@ describe("asset picker media kind", () => {
         };
 
         expect(pickerItemMediaKind(external)).toBe("audio");
-        // 角色卡、3D 模型这类条目没有媒体类型，媒体筛选生效时不应被当成图片留在列表里。
+        // 没有类型的条目不应被猜成图片。
         expect(pickerItemMediaKind(base)).toBeUndefined();
     });
 });

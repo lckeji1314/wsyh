@@ -9,7 +9,7 @@ export type ReferenceImage = {
     storageKey?: string;
     /** 方舟 asset 引用对应的原始资源，服务端仍核验归属与绑定。 */
     sourceResourceId?: string;
-    role?: "reference" | "first_frame" | "last_frame";
+    role?: "reference" | "first_frame" | "last_frame" | "front" | "left" | "back" | "right";
     slotKey?: string;
     bytes?: number;
     width?: number;

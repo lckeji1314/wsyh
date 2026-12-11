@@ -25,6 +25,43 @@ description: 基于声明式 .yingce-plugin 发行模型在后台配置、校验
 
 媒体引用的 `metadata.durationMs` 表示毫秒时长。没有测得时长的静态图片省略该键，图片的尺寸与存储标识仍可用于模板；有正时长的图片以及音视频引用沿用原有取值。
 
+## 3D 模型生成
+
+3D 协议使用能力 `model`，通过 `request.operation` 区分 `text_to_model`、`image_to_model`、`multiview_to_model`，参考图片继续使用 `request.images`。供应商参数放在 `request.providerOptions[providerId]`，模型结果映射到 `response.models`。支持自包含 GLB/glTF，复用现有任务轮询、下载转存和素材登记。
+
+官方 Tripo `1.0.2` 包位于 `plugin-packages/tripo-official.yingce-plugin`，作用域包含系统渠道、用户渠道、画布和首页创作（`creation`）。第三方文档对应的 `plugin-packages/cangyuan-tripo3d.protocol.json` 是可整体粘贴到高级 JSON 编辑器的单协议清单，无需另装第三方包。模型渠道选择“3D 模型”，配置按次价格，可按三种生成方式分别定价；上游积分字段不直接作为本平台积分售价。完整请求与响应校验示例见官方包内 README。
+
+首页、画布节点和素材生成窗口复用相同参数面板，选择的参数保存在 `modelParameters`，请求时合入当前绑定协议的参数命名空间。多视图使用 `front/left/back/right`，需要正面，视角不得重复；参考图片必须能通过公共 HTTP(S) 地址交付给 Tripo。Tripo 的图片和多视图操作不发送文本提示词，界面不提供无效的补充描述。结果在画布以模型文件卡片呈现，保存后可在世界引擎选择并加载；不新增画布内交互式 3D 预览。
+
+## 音频与音乐操作
+
+音频协议可在单个 Provider 下声明 `audio`，由首页音频模式、画布、任务与资源链路执行。接口路径不决定输出类型：音乐、变声、分轨、转写、音色登记和语音对话均可使用音频模式作为操作入口。
+
+```json
+{
+  "audio": {
+    "output": "audio",
+    "promptRequired": false,
+    "references": { "minAudios": 1, "maxAudios": 1, "maxImages": 0, "maxVideos": 0 },
+    "parameters": [
+      { "name": "voice_id", "label": "音色编号", "type": "string", "required": true },
+      { "name": "speed", "label": "语速", "type": "number", "min": 0.5, "max": 2, "default": 1 }
+    ]
+  }
+}
+```
+
+- `output` 支持 `audio`、`text`、`mixed`、`data`、`file`。分别交付音频、转写文字、文字与音频、音色等结构化资料、可下载文件。文本或资料结果在画布显示为文本节点，保留原音频操作参数用于再次生成；MIDI 只作为文件下载，不当作可播放音频。
+- `promptRequired` 缺省为 `true`。只处理素材或来源编号的操作可设为 `false`，无需填写占位提示词。
+- `parameters` 复用标量参数的 `values/min/max/step/maxLength/default/required/models`；`json` 接收对象或数组，`dialogue` 接收有序的 `{ "text": "台词", "voice": "音色编号" }` 数组，`min/max` 约束句数。`advanced` 控制高级折叠，`multiline` 控制长文本输入。
+- 参数值保存在节点的 `audioParameters`，请求时进入 `request.providerOptions.<协议 ID>.<参数名>`。使用已绑定的协议发行版本，按真实上游型号过滤 `models`；布尔 `false`、数字 `0`、小数时长和音色大小写保留原值。
+- `response.audios` 支持多音频，显式映射的逐项 `metadata` 跟随保存；`response.text/data/files/metadata` 承接其他结果。同一次任务的多首歌曲或分轨分别入库并显示在画布，重试保存沿用原任务。
+- 后续操作连接同渠道的上一首音频时，可从实际返回的 `metadata.job_id/audio_id` 预填 `source_task_id/source_audio_id`。轮询回执 ID 与歌曲来源编号是不同字段，不互相替代。也可手动输入来源编号。
+- 首页历史保留音频参数、受控的曲目来源身份与资源结果摘要，访问地址按资源重新解析。任务详情按实际输出提供播放、文本、资料或下载，不能仅因任务能力是 `audio` 就要求音频播放器。
+- 输出为 `text/data/file` 时不能配置按输出秒数计费，使用按次等适用价格。`audio/mixed` 保留首个已交付音频资源的实测时长结算；当前不新增按输入时长、累计音轨、字符或分钟计价。
+
+请求与响应仍通过原有 JSON、Multipart、二进制及轮询能力完成。新建协议时粘贴完整 JSON，再在「校验与发布」填写匹配的示例请求和响应；校验通过不代表已经调用真实供应商。普通 HTTP 语音对话可返回文字与完整音频，WebSocket 实时通话需要独立的实时会话能力。
+
 ## 发布、并发保护与模型绑定
 
 - 发布前必须对当前配置和示例完成校验。请求携带当前发行包的 `expectedSha256`（首次发布为空）；并发修改返回 HTTP 409，避免覆盖其他管理员的新版本。

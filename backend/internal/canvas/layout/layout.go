@@ -20,7 +20,7 @@ const (
 )
 
 // LaneOrder 是泳道的稳定顺序，决定从上到下的分区次序。
-var LaneOrder = []string{"text", "image", "video", "audio"}
+var LaneOrder = []string{"text", "image", "video", "audio", "model"}
 
 // Node 是排布所需的节点快照。Width/Height 为 0 时按默认尺寸补齐。
 type Node struct {

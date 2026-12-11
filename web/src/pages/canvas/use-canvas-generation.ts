@@ -1,4 +1,5 @@
 import { translate } from "@/i18n";
+import { generationTaskHasMediaResult } from "@/services/api/generation-task";
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { App } from "antd";
@@ -341,7 +342,7 @@ export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded,
                 if (!applied.updated || !applied.node) throw new Error(translate("canvasPage.taskRecovery.nodeMissing"));
                 setNodes((current) => commitCanvasGenerationResult(current, before, applied.node!, task.id, applied.additionalNodes));
             };
-            if (!task.outputs?.length && task.type === "canvas_text") {
+            if (!generationTaskHasMediaResult(task)) {
                 await applyStoredTaskResult();
                 return;
             }
@@ -633,7 +634,8 @@ export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded,
         if (!projectLoaded) return;
         nodes.forEach((node) => {
             const taskId = node.metadata?.taskId;
-            if (!taskId || !node.metadata?.content || node.metadata.status !== NODE_STATUS_SUCCESS || (node.type !== CanvasNodeType.Image && node.type !== CanvasNodeType.Video && node.type !== CanvasNodeType.Audio)) return;
+            if (!taskId || !node.metadata?.content || node.metadata.status !== NODE_STATUS_SUCCESS || (node.type !== CanvasNodeType.Image && node.type !== CanvasNodeType.Video && node.type !== CanvasNodeType.Audio && node.type !== CanvasNodeType.Model))
+                return;
             const saveKey = `${taskId}:${node.id}:${domainProjectId || "personal"}${node.metadata.imageLayerGroup ? `:${node.metadata.storageKey}` : ""}`;
             if (autoSavedTaskIdsRef.current.has(saveKey)) return;
             autoSavedTaskIdsRef.current.add(saveKey);

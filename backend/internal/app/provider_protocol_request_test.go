@@ -6,6 +6,34 @@ import (
 	"yingce/backend/internal/model"
 )
 
+func TestProtocolModelRequestKeepsOperationAndViewRoles(t *testing.T) {
+	input := canvasGenerationInput{
+		Mode: "model", Operation: "multiview_to_model",
+		Config:          providerConfig{InterfaceType: "model-provider", ModelParameters: map[string]any{"texture": false, "face_limit": 500}},
+		ReferenceImages: []providerMedia{{URL: "https://example.com/front.png", Role: "front"}, {URL: "https://example.com/back.png", Role: "back"}},
+		Metadata:        map[string]any{"providerOptions": map[string]any{"model-provider": map[string]any{"texture": true}}},
+	}
+	if err := validateModelTask(input); err != nil {
+		t.Fatal(err)
+	}
+	request := protocolRequestFromInput(input)
+	if request.Capability != "model" || request.Operation != "multiview_to_model" || len(request.Images) != 2 || request.Images[0].Role != "front" || request.Images[1].Role != "back" || request.Images[1].Order != 1 || request.ProviderOptions["model-provider"]["texture"] != false || request.ProviderOptions["model-provider"]["face_limit"] != 500 {
+		t.Fatalf("unexpected model request: %+v", request)
+	}
+	spec, err := CapabilitySpecFromModelCapabilityConfig(nil, "model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent := ModelRequestIntentFromTaskInput(map[string]any{"mode": "model", "operation": "multiview_to_model", "referenceImages": []any{map[string]any{}, map[string]any{}}}, "canvas_model", "")
+	if match := MatchCapability(spec, intent); !match.Matched {
+		t.Fatalf("model image inputs rejected: %+v", match)
+	}
+	input.Operation = "text_to_model"
+	if err := validateModelTask(input); err == nil {
+		t.Fatal("text-to-model accepted image-only request")
+	}
+}
+
 func TestProtocolRequestReferenceDurations(t *testing.T) {
 	request := protocolRequestFromInput(canvasGenerationInput{
 		Mode: "video",
@@ -38,6 +66,22 @@ func TestProtocolRequestReferenceDurations(t *testing.T) {
 		if got := tc.metadata["durationMs"]; got != tc.want {
 			t.Errorf("%s durationMs = %v, want %d", tc.kind, got, tc.want)
 		}
+	}
+}
+
+func TestProtocolRequestAudioParametersAndOriginMetadata(t *testing.T) {
+	request := protocolRequestFromInput(canvasGenerationInput{Mode: "audio", Config: providerConfig{InterfaceType: "music", AudioParameters: map[string]any{"instrumental": false, "seed": 0}}, Metadata: map[string]any{"providerOptions": map[string]any{"music": map[string]any{"instrumental": true, "title": "Title"}}}, ReferenceAudios: []providerMedia{{DurationMs: 90000, Metadata: map[string]any{"job_id": "job", "audio_id": "track"}}}})
+	options := request.ProviderOptions["music"]
+	if options["instrumental"] != false || options["seed"] != 0 || options["title"] != "Title" {
+		t.Fatalf("options=%#v", options)
+	}
+	if len(request.Audios) != 0 {
+		t.Fatal("empty references should remain omitted")
+	}
+	input := providerMedia{URL: "https://example.com/input.mp3", DurationMs: 90000, Metadata: map[string]any{"job_id": "job", "audio_id": "track"}}
+	reference := protocolMediaReference(input, "audio", 0)
+	if reference.Metadata["durationMs"] != int64(90000) || reference.Metadata["job_id"] != "job" || reference.Metadata["audio_id"] != "track" {
+		t.Fatalf("reference metadata=%#v", reference.Metadata)
 	}
 }
 

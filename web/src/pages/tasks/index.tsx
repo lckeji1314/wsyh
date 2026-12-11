@@ -46,7 +46,7 @@ import { Select } from "@/components/ui/base/select";
 
 import "./tasks-page.css";
 
-type TaskKindFilter = "all" | "text" | "image" | "video";
+type TaskKindFilter = "all" | "text" | "image" | "video" | "audio" | "model";
 type TaskViewMode = "list" | "grid";
 
 function preferenceKeys() {
@@ -504,6 +504,8 @@ export default function TasksPage() {
                                 { label: t("library.tasks.page.kindText"), value: "text" },
                                 { label: t("library.tasks.page.kindImage"), value: "image" },
                                 { label: t("library.tasks.page.kindVideo"), value: "video" },
+                                { label: "3D 模型", value: "model" },
+                                { label: "音频", value: "audio" },
                             ]}
                         />
                         <Select

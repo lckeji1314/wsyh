@@ -347,7 +347,12 @@ func validateCloudAgentResolvedMediaOptions(requested, resolvedInput map[string]
 			}
 		}
 	}
-	for _, key := range []string{"size", "imageResolution", "videoSeconds", "vquality", "quality", "count", "videoGenerateAudio", "videoPromptOptimization", "videoWatermark", "videoArkPrivateAssetUpload"} {
+	for _, field := range []string{"audioParameters", "modelParameters"} {
+		if value, exists := requested[field]; exists && !jsonValuesEqual(value, resolvedConfig[field]) {
+			return creationConflict("模型解析后的参数与审批内容不同")
+		}
+	}
+	for _, key := range []string{"size", "imageResolution", "videoSeconds", "vquality", "quality", "count", "videoGenerateAudio", "videoPromptOptimization", "videoWatermark", "videoArkPrivateAssetUpload", "modelOperation"} {
 		requestedValue := stringValue(requested[key])
 		if stringValue(resolvedInput["mode"]) == "image" && (key == "quality" || key == "imageResolution") && inactiveCapabilityOptionValue(key, requestedValue) {
 			continue

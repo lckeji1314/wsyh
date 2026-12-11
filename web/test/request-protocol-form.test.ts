@@ -53,6 +53,7 @@ describe("后台请求协议配置", () => {
         expect(protocolExampleResponse("video")).toMatchObject({ status: "succeeded", video_url: "https://example.com/result.mp4" });
         expect(protocolExampleResponse("image")).toMatchObject({ image_url: "https://example.com/result.png" });
         expect(protocolExampleResponse("audio")).toMatchObject({ audio_url: "https://example.com/result.mp3" });
+        expect(protocolExampleResponse("model")).toMatchObject({ model_url: "https://example.com/result.glb" });
         expect(protocolExampleResponse("text")).toMatchObject({ text: "示例文本" });
     });
 
@@ -71,6 +72,15 @@ describe("后台请求协议配置", () => {
         expect(responseExpressionPaths("固定文本")).toBeNull();
         expect(responseExpressionPaths({ $coalesce: [{ $ref: "response.url" }, { $map: {} }] })).toBeNull();
         expect(requestSourceExpression("output.duration")).toEqual({ $ref: "request.output.duration" });
+    });
+
+    test("第三方 3D 交付 JSON 可直接粘贴进协议管理", async () => {
+        const text = await Bun.file(new URL("../../plugin-packages/cangyuan-tripo3d.protocol.json", import.meta.url)).text();
+        const manifest = parseProtocolManifest(text);
+        expect(manifest.id).toBe("cangyuan-tripo3d");
+        expect(manifest.contributes.providers).toHaveLength(1);
+        expect(manifest.contributes.providers[0].capabilities).toEqual(["model"]);
+        expect(manifest.contributes.providers[0].response.models).toBeDefined();
     });
 
     test("高级 JSON 拒绝缺少请求或响应的结构", () => {

@@ -1,4 +1,5 @@
 import { translate } from "@/i18n";
+import { audioCapabilityForConfig } from "@/lib/audio-generation";
 import { isCanvasNodeGenerating } from "@/lib/canvas/canvas-node-task-state";
 import { useCallback, useRef, type Dispatch, type SetStateAction } from "react";
 import { App } from "antd";
@@ -29,7 +30,7 @@ import { CanvasNodeType, type CanvasBatchInputSnapshot, type CanvasConnection, t
 import { workspaceTeamId } from "@/lib/workspace-routes";
 
 import { executeImageGeneration } from "./canvas-image-generation-executor";
-import { executeAudioGeneration, executeVideoDraftUpgrade, executeVideoGeneration } from "./canvas-media-generation-executors";
+import { executeAudioGeneration, executeModelGeneration, executeVideoDraftUpgrade, executeVideoGeneration } from "./canvas-media-generation-executors";
 import { executeTextGeneration } from "./canvas-text-generation-executor";
 
 type UseCanvasGenerationExecutorOptions = {
@@ -203,7 +204,7 @@ export function useCanvasGenerationExecutor({
                         generationConfig = buildGenerationConfig(effectiveConfig, sourceNode, mode, requirements, false, referenceImageSize);
                         const compatibilityError = usesWorkflowProvider ? "" : modelCompatibilityError(generationConfig, generationConfig.model, requirements);
                         if (compatibilityError) throw new Error(translate("canvasPage.generation.modelIncompatible", { error: compatibilityError }));
-                        const referenceLimits = usesWorkflowProvider ? undefined : modelGroupReferenceLimits(effectiveConfig, generationConfig.model, mode, requirements);
+                        const referenceLimits = usesWorkflowProvider ? undefined : modelGroupReferenceLimits(generationConfig, generationConfig.model, mode, requirements);
                         rawGenerationContext = await hydrateNodeGenerationContext(baseContext, projectId, domainProjectId, mode, mode === "video" && Boolean(referenceLimits?.maxAudios), !promptOnly, referenceLimits, false);
                         const hydratedRequirements = generationModelRequirements(mode, rawGenerationContext, sourceNode, generationConfig);
                         generationConfig = buildGenerationConfig(effectiveConfig, sourceNode, mode, hydratedRequirements, false, referenceImageSize);
@@ -268,7 +269,7 @@ export function useCanvasGenerationExecutor({
                             return;
                         }
                     }
-                    if (mode === "audio" && generationContext.characterReferences.length) {
+                    if (mode === "audio" && !audioCapabilityForConfig(generationConfig) && generationContext.characterReferences.length) {
                         if (generationContext.characterReferences.length !== 1) {
                             message.error(translate("canvasPage.generation.voiceOneCharacter"));
                             resetUnsubmittedNode(NODE_STATUS_ERROR, generationFailureMetadata(new Error("音频生成需要一个角色参考"), prompt));
@@ -286,7 +287,7 @@ export function useCanvasGenerationExecutor({
                         }
                         generationConfig = { ...generationConfig, audioVoice: voice.voiceKey, audioInstructions: [voice.instructions, generationConfig.audioInstructions].filter(Boolean).join("；") };
                     }
-                    if (!effectivePrompt && (mode === "text" || mode === "audio")) {
+                    if (!effectivePrompt && (mode === "text" || (mode === "audio" && audioCapabilityForConfig(generationConfig)?.promptRequired !== false))) {
                         resetUnsubmittedNode();
                         finishGenerationRequest(nodeId, preparationController);
                         setRunningNodeId(null);
@@ -308,7 +309,7 @@ export function useCanvasGenerationExecutor({
                                       parameters: sourceNode?.metadata?.workflowParameters,
                                   }
                                 : undefined,
-                        operation: mode === "video" ? canvasVideoOperation(sourceNode, { ...generationContext, characterCount: generationContext.characterReferences.length }) : undefined,
+                        operation: mode === "model" ? generationConfig.modelOperation : mode === "video" ? canvasVideoOperation(sourceNode, { ...generationContext, characterCount: generationContext.characterReferences.length }) : undefined,
                         videoStartFrameNodeId: mode === "video" ? sourceNode?.metadata?.videoStartFrameNodeId : undefined,
                         videoEndFrameNodeId: mode === "video" ? sourceNode?.metadata?.videoEndFrameNodeId : undefined,
                         audioInstructions: generationConfig.audioInstructions,
@@ -432,6 +433,7 @@ export function useCanvasGenerationExecutor({
                         if (mode === "image") await executeImageGeneration(execution);
                         else if (mode === "video") await executeVideoGeneration(execution);
                         else if (mode === "audio") await executeAudioGeneration(execution);
+                        else if (mode === "model") await executeModelGeneration(execution);
                         else await executeTextGeneration(execution);
                         resetUnsubmittedNode();
                     } catch (error) {
@@ -505,6 +507,7 @@ function generationModelRequirements(
     return {
         capability: mode,
         input: summary,
+        operation: mode === "model" ? config.modelOperation || "text_to_model" : undefined,
         videoOperation: mode === "video" ? canvasVideoOperation(sourceNode, summary) : undefined,
         videoSeconds: config.videoSeconds,
         options: config.taskWorkflowProvider === "model" ? modelRequestOptions(config, mode) : undefined,

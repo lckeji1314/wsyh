@@ -20,6 +20,9 @@ const COPIED_MEDIA_RESULT_FIELDS = [
     "assetId",
     "producedModel",
     "producedModelCandidate",
+    "audioProviderMetadata",
+    "generationOutputIndex",
+    "fileName",
 ] as const satisfies ReadonlyArray<keyof CanvasNodeMetadata>;
 
 type IsolateCopiedNodeMetadataOptions = {
@@ -38,7 +41,7 @@ function clearCopiedMediaResultMetadata(metadata: CanvasNodeMetadata) {
 /** 剪贴板复制只携带媒体节点的生成配置和引用，不复制已生成的媒体结果。 */
 export function prepareCanvasNodeForClipboard(node: CanvasNodeData): CanvasNodeData {
     const metadata = node.metadata ? { ...node.metadata, frame: node.metadata.frame ? { ...node.metadata.frame } : undefined } : undefined;
-    if (metadata && (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio)) {
+    if (metadata && (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio || node.type === CanvasNodeType.Model)) {
         const cleared = resetGenerationTaskMetadata(metadata, "idle");
         clearCopiedMediaResultMetadata(cleared);
         return { ...node, position: { ...node.position }, metadata: cleared };
@@ -101,7 +104,7 @@ export function isolateCopiedNodeMetadata(node: CanvasNodeData, idMap: ReadonlyM
     const remapReference = options.preserveExternalReferences ? remapReferenceId : remapOwnedNodeId;
     const metadata = resetGenerationTaskMetadata(node.metadata, clearMediaResult ? "idle" : node.metadata?.content ? "success" : "idle");
     if (options.clearDramaBinding) delete metadata.dramaRef;
-    if (clearMediaResult && (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio)) {
+    if (clearMediaResult && (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio || node.type === CanvasNodeType.Model)) {
         clearCopiedMediaResultMetadata(metadata);
         if (node.type === CanvasNodeType.Video) {
             // 字幕时间轴绑定旧视频时长，参数变体生成新视频后不能继续沿用旧快照。
@@ -154,10 +157,30 @@ export function isolateCopiedNodeMetadata(node: CanvasNodeData, idMap: ReadonlyM
     delete metadata.mediaVersions;
     delete metadata.currentMediaVersionId;
     metadata.copiedFromNodeId = node.id;
-    if (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio) {
+    if (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio || node.type === CanvasNodeType.Model) {
         metadata.generationResultPlacement = "replace-node";
     }
     metadata.frame = node.metadata?.frame ? { ...node.metadata.frame } : undefined;
+    metadata.modelReferenceViews = node.metadata?.modelReferenceViews
+        ? Object.fromEntries(
+              Object.entries(node.metadata.modelReferenceViews).flatMap(([id, view]) => {
+                  const mapped = remapReference(id, idMap);
+                  return mapped ? [[mapped, view]] : [];
+              }),
+          )
+        : undefined;
+    if (metadata.generationSpec)
+        metadata.generationSpec = {
+            ...metadata.generationSpec,
+            options: { ...metadata.generationSpec.options },
+            referenceBindings: metadata.generationSpec.referenceBindings
+                .flatMap((binding) => {
+                    if (!binding.nodeId) return [{ ...binding }];
+                    const nodeId = remapReference(binding.nodeId, idMap);
+                    return nodeId ? [{ ...binding, id: `node:${nodeId}`, nodeId }] : [];
+                })
+                .map((binding, order) => ({ ...binding, order })),
+        };
     metadata.referenceSetId = remapReference(node.metadata?.referenceSetId, idMap);
     metadata.referenceAssetNodeIds = node.metadata?.referenceAssetNodeIds?.map((nodeId) => remapReference(nodeId, idMap)).filter((nodeId): nodeId is string => Boolean(nodeId));
     metadata.videoStartFrameNodeId = remapReferenceId(node.metadata?.videoStartFrameNodeId, idMap);

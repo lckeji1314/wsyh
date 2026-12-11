@@ -2,7 +2,7 @@ import { canvasNodeToAsset, declaredCanvasNodeAssetCategory, findCanvasNodeAsset
 import { canvasVideoAssetPreviewUrl } from "@/lib/canvas/canvas-media-preview";
 import { readImageMeta } from "@/lib/image-utils";
 import { parseAssetStorageDocumentRecovering } from "@/lib/asset-storage-revision";
-import { parseBackendGenerationResult, type BackendGenerationResult } from "@/services/api/generation-task";
+import { generationAudioProviderMetadata, generationResultAudios, parseBackendGenerationResult, type BackendGenerationResult } from "@/services/api/generation-task";
 import { ApiError } from "@/services/api/request";
 import { linkProjectAsset, moveProjectAsset, updateProjectAssetCategory } from "@/services/api/projects";
 import type { GenerationTask, GenerationTaskOutput } from "@/services/api/task-center";
@@ -358,29 +358,30 @@ function generationTaskResult(task: GenerationTask): BackendGenerationResult {
 
 export function projectGenerationTaskResult(task: GenerationTask, result?: BackendGenerationResult): GenerationTask {
     const projectedResult = result ?? generationTaskResult(task);
-    const outputs: GenerationTaskOutput[] = projectedResult.images?.length
-        ? projectedResult.images.map((image, outputIndex) => ({
-              outputIndex,
-              mediaType: "image" as const,
-              ...(image.storageKey ? { providerArtifactRef: image.storageKey } : {}),
-          }))
-        : projectedResult.video
-          ? [
-                {
-                    outputIndex: 0,
-                    mediaType: "video" as const,
-                    ...(projectedResult.video.storageKey ? { providerArtifactRef: projectedResult.video.storageKey } : {}),
-                },
-            ]
-          : projectedResult.audio
+    const outputs: GenerationTaskOutput[] = projectedResult.models?.length
+        ? projectedResult.models.map((model, outputIndex) => ({ ...task.outputs?.find((output) => output.outputIndex === outputIndex), outputIndex, mediaType: "model" as const, providerArtifactRef: model.storageKey }))
+        : projectedResult.images?.length
+          ? projectedResult.images.map((image, outputIndex) => ({
+                outputIndex,
+                mediaType: "image" as const,
+                ...(image.storageKey ? { providerArtifactRef: image.storageKey } : {}),
+            }))
+          : projectedResult.video
             ? [
                   {
                       outputIndex: 0,
-                      mediaType: "audio" as const,
-                      ...(projectedResult.audio.storageKey ? { providerArtifactRef: projectedResult.audio.storageKey } : {}),
+                      mediaType: "video" as const,
+                      ...(projectedResult.video.storageKey ? { providerArtifactRef: projectedResult.video.storageKey } : {}),
                   },
               ]
-            : (task.outputs?.map((output) => ({ ...output })) ?? []);
+            : generationResultAudios(projectedResult).length
+              ? generationResultAudios(projectedResult).map((audio, outputIndex) => ({
+                    ...task.outputs?.find((output) => output.outputIndex === outputIndex),
+                    outputIndex,
+                    mediaType: "audio" as const,
+                    ...(audio.storageKey ? { providerArtifactRef: audio.storageKey } : {}),
+                }))
+              : (task.outputs?.map((output) => ({ ...output })) ?? []);
 
     return {
         ...task,
@@ -492,6 +493,25 @@ async function generationOutputAsset(input: Parameters<MaterializeGenerationTask
         batchIndex: input.task.clientContext?.batchIndex,
     };
 
+    if (input.output.mediaType === "model") {
+        const model = result.models?.[input.output.outputIndex];
+        if (!model?.storageKey || !model.fileName || !model.mimeType || !Number.isFinite(model.bytes) || model.bytes <= 0) throw new Error("生成模型缺少完整的持久资源信息，请恢复任务结果后重试");
+        const url = await resolveMediaUrl(model.storageKey, model.url);
+        throwIfAborted(input.signal);
+        if (!url) throw new Error("生成模型资源不可用");
+        return {
+            kind: "model",
+            title,
+            category: "material",
+            coverUrl: model.previewUrl || input.task.previewPosterUrl || "",
+            tags: ["生成"],
+            status: "confirmed",
+            source: "生成任务",
+            metadata,
+            data: { url, storageKey: model.storageKey, bytes: model.bytes, mimeType: model.mimeType, fileName: model.fileName },
+        };
+    }
+
     if (input.output.mediaType === "image") {
         const image = result.images?.[input.output.outputIndex];
         if (!image) throw new Error("生成任务缺少图片输出");
@@ -557,7 +577,7 @@ async function generationOutputAsset(input: Parameters<MaterializeGenerationTask
         };
     }
 
-    const audio = result.audio;
+    const audio = generationResultAudios(result)[input.output.outputIndex];
     if (!audio) throw new Error("生成任务缺少音频输出");
     const stored = audio.storageKey
         ? {
@@ -582,13 +602,13 @@ async function generationOutputAsset(input: Parameters<MaterializeGenerationTask
     if (!stored.url) throw new Error("音频结果资源不可用");
     return {
         kind: "audio",
-        title,
+        title: audio.name || title,
         category: "material",
         coverUrl: "",
         tags: ["生成"],
         status: "confirmed",
         source: "生成任务",
-        metadata,
+        metadata: { ...metadata, audioProviderMetadata: generationAudioProviderMetadata(input.task, audio) },
         data: {
             url: stored.url,
             storageKey: stored.storageKey,
@@ -820,7 +840,7 @@ export function generationTaskMaterializedUrls(task: GenerationTask): string[] {
         const asset = output.materializedAssetId ? assets.find((candidate) => candidate.id === output.materializedAssetId) : undefined;
         if (!asset) return [];
         if (asset.kind === "image") return [asset.data.dataUrl || asset.coverUrl].filter(Boolean);
-        if (asset.kind === "video" || asset.kind === "audio") return [asset.data.url].filter(Boolean);
+        if (asset.kind === "video" || asset.kind === "audio" || asset.kind === "model") return [asset.data.url].filter(Boolean);
         return [];
     });
 }
@@ -833,7 +853,7 @@ export function generationTaskMaterializedStorageKeys(task: GenerationTask): str
     const assets = useAssetStore.getState().assets;
     return (task.outputs || []).flatMap((output) => {
         const asset = output.materializedAssetId ? assets.find((candidate) => candidate.id === output.materializedAssetId) : undefined;
-        const storageKey = asset && (asset.kind === "image" || asset.kind === "video" || asset.kind === "audio") ? asset.data.storageKey : "";
+        const storageKey = asset && (asset.kind === "image" || asset.kind === "video" || asset.kind === "audio" || asset.kind === "model") ? asset.data.storageKey : "";
         if (storageKey) return [storageKey];
         // 物化结果复用时（幂等命中、换标签页、素材尚未同步）本地索引里可能没有这条素材，
         // 结果自己带着稳定的 resource:<id>；丢掉它会把已经生成成功的结果判成无法读取，

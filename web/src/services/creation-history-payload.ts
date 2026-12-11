@@ -2,10 +2,10 @@ import type { CreationConversation, CreationMessage } from "@/pages/create/creat
 import type { HistoryDetail } from "./api/creation-history";
 
 const messageFields =
-    "id role mode content reasoning createdAt status model resultStorageKeys error generationErrorCode generationOperation attachments references settings taskIds clientOperationId retryOf attemptGroupId generationStage generationEffectKeys errorKind mediaRecoverable syncInterrupted".split(
+    "id role mode content reasoning createdAt status model result resultStorageKeys error generationErrorCode generationOperation attachments references settings taskIds clientOperationId retryOf attemptGroupId generationStage generationEffectKeys errorKind mediaRecoverable syncInterrupted".split(
         " ",
     );
-const referenceFields = "id name type storageKey previewStorageKey bytes width height durationMs nodeId kind label title text active sourceType assetId category mentionToken attachmentId toolId toolType toolIcon".split(" ");
+const referenceFields = "id name type storageKey previewStorageKey bytes width height durationMs nodeId kind label title text active sourceType assetId category mentionToken attachmentId toolId toolType toolIcon role".split(" ");
 function pick(value: Record<string, unknown>, keys: string[]) {
     return Object.fromEntries(keys.filter((key) => value[key] !== undefined).map((key) => [key, value[key]]));
 }
@@ -17,11 +17,12 @@ export function historyMessagePayload(message: CreationMessage): Record<string, 
         if (message[field])
             payload[field] = message[field]!.map((item) => {
                 const reference = pick(item as unknown as Record<string, unknown>, referenceFields);
+                if ("metadata" in item && item.metadata && typeof item.metadata === "object") reference.metadata = pick(item.metadata, ["channelId", "job_id", "audio_id", "track", "providerRequestId", "protocol"]);
                 if (reference.assetId && !reference.storageKey) delete reference.storageKey;
                 return reference;
             });
     }
-    if (message.settings) payload.settings = pick(message.settings, ["ratio", "seconds", "quality", "videoQuality", "videoPromptOptimization", "count"]);
+    if (message.settings) payload.settings = pick(message.settings, ["ratio", "seconds", "quality", "videoQuality", "videoPromptOptimization", "count", "audio", "model"]);
     return payload;
 }
 

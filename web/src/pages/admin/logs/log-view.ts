@@ -6,7 +6,7 @@ export function normalizeLogView(value: string | null): LogView {
     return value === "billing" || value === "all" ? value : "troubleshoot";
 }
 
-const capabilityLabels: Record<string, string> = { text: "文本", image: "图片", video: "视频", audio: "音频" };
+const capabilityLabels: Record<string, string> = { text: "文本", image: "图片", video: "视频", audio: "音频", model: "3D 模型" };
 const requestKindLabels = {
     create: "模型生成",
     poll: "状态查询",

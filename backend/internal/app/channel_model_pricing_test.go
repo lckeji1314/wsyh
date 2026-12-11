@@ -66,6 +66,19 @@ func TestNormalizeFixedRequestTimePriceRules(t *testing.T) {
 	}
 }
 
+func TestAudioOutputDurationPricingRequiresAudioOutput(t *testing.T) {
+	for _, output := range []string{"audio", "mixed", "text", "data", "file"} {
+		for _, mode := range []string{"fixed_request", "per_second"} {
+			raw := `{"version":1,"audio":{"output":"` + output + `","references":{}}}`
+			err := validateChannelModelTierCapabilities([]model.ChannelModelPriceTier{{BillingMode: mode}}, raw, "audio", "test-audio")
+			wantError := mode == "per_second" && output != "audio" && output != "mixed"
+			if (err != nil) != wantError {
+				t.Fatalf("%s/%s: err=%v", output, mode, err)
+			}
+		}
+	}
+}
+
 func seedRepricingModels(t *testing.T) (*Service, *gorm.DB, *model.User) {
 	t.Helper()
 	svc, db := newChannelModelTestService(t)

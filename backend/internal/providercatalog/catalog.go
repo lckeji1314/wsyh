@@ -248,7 +248,7 @@ func normalizeModel(m Model) (Model, error) {
 	}
 	m.Capability = strings.ToLower(strings.TrimSpace(m.Capability))
 	switch m.Capability {
-	case "text", "image", "video", "audio":
+	case "text", "image", "video", "audio", "model":
 	default:
 		return m, errors.New("capability 只能是 text、image、video、audio")
 	}

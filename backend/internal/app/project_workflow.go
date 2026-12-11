@@ -519,6 +519,12 @@ func (s *Service) RegisterTaskOutputFromTask(task model.Task) error {
 }
 
 func taskOutputMediaType(taskType string) string {
+	if taskType == "canvas_model" {
+		return "model"
+	}
+	if taskType == "canvas_audio" {
+		return "audio"
+	}
 	if strings.Contains(strings.ToLower(taskType), "video") {
 		return "video"
 	}
@@ -532,6 +538,17 @@ func taskOutputResource(raw string, taskType string) (string, string) {
 	var value any
 	if json.Unmarshal([]byte(raw), &value) != nil {
 		return "", ""
+	}
+	if result, ok := value.(map[string]any); ok {
+		if taskType == "canvas_model" {
+			return findTaskOutputResource(result["models"], "model")
+		}
+		if taskType == "canvas_audio" {
+			if audios, ok := result["audios"].([]any); ok && len(audios) > 0 {
+				return findTaskOutputResource(audios[0], "audio")
+			}
+			return findTaskOutputResource(result["audio"], "audio")
+		}
 	}
 	return findTaskOutputResource(value, taskOutputMediaType(taskType))
 }

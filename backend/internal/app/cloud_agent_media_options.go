@@ -51,7 +51,7 @@ func cloudAgentMediaDraftConfiguration(a cloudAgentMediaArgs, doc map[string]any
 		return nil, contract.Options{}, err
 	}
 	node := nodes[a.NodeID]
-	if node == nil || (a.Mode != "image" && a.Mode != "video" && a.Mode != "audio") {
+	if node == nil || (a.Mode != "image" && a.Mode != "video" && a.Mode != "audio" && a.Mode != "model") {
 		return nil, contract.Options{}, nil
 	}
 	meta, _ := node["metadata"].(map[string]any)
@@ -96,7 +96,7 @@ func cloudAgentMediaDraftConfiguration(a cloudAgentMediaArgs, doc map[string]any
 				}
 			}
 		}
-		for _, key := range []string{"size", "quality", "imageResolution", "imageParameters", "vquality"} {
+		for _, key := range []string{"size", "quality", "imageResolution", "imageParameters", "vquality", "modelOperation", "modelParameters"} {
 			if _, exists := config[key]; !exists {
 				config[key] = meta[key]
 			}
@@ -139,6 +139,7 @@ func applyCloudAgentMediaDraftOptions(a *cloudAgentMediaArgs, options contract.O
 		{"size", options.Size, &a.Size}, {"quality", options.Quality, &a.Quality},
 		{"imageResolution", options.ImageResolution, &a.ImageResolution}, {"imageParameters", options.ImageParameters, &a.ImageParameters},
 		{"quality", options.Resolution, &a.Quality},
+		{"modelOperation", options.ModelOperation, &a.ModelOperation}, {"modelParameters", options.ModelParameters, &a.ModelParameters},
 	} {
 		if field.stored != nil && !a.ConfigurationChange.includes(field.name) {
 			*field.target = *field.stored
@@ -158,6 +159,9 @@ func applyCloudAgentMediaDraftOptions(a *cloudAgentMediaArgs, options contract.O
 	}
 	if options.AudioMode != nil && a.AudioMode == "" {
 		a.AudioMode = *options.AudioMode
+	}
+	if options.AudioParameters != nil && a.AudioParameters == "" {
+		a.AudioParameters = *options.AudioParameters
 	}
 }
 

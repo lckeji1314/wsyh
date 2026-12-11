@@ -473,6 +473,14 @@ func (s *Service) logicalModelBundle(actor *model.User, id string, req LogicalMo
 	if pricePolicy == "unified" && billingMode == "per_second" && capability != "video" && capability != "audio" {
 		return nil, nil, nil, false, BadAuthRequest("只有视频或音频前台模型可以按秒计费")
 	}
+	if pricePolicy == "unified" && billingMode == "per_second" && capability == "audio" {
+		if err := validateAudioDurationPricing(req.CapabilitySpec.Audio); err != nil {
+			return nil, nil, nil, false, err
+		}
+	}
+	if capability == "model" && billingMode != "fixed_request" {
+		return nil, nil, nil, false, BadAuthRequest("3D 模型仅支持按次计费")
+	}
 	if pricePolicy == "unified" && billingMode == "token" {
 		if err := validateTokenPrices(capability, req.InputPriceMicrocredits, req.OutputPriceMicrocredits, req.CachedPriceMicrocredits, req.CacheWritePriceMicrocredits); err != nil {
 			return nil, nil, nil, false, err

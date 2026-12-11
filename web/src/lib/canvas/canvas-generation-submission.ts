@@ -93,9 +93,11 @@ function referenceIdentity(reference: GenerationReference) {
         id: reference.id,
         name: reference.name,
         type: reference.type,
+        role: "role" in reference ? reference.role : undefined,
         source: source.startsWith("data:") ? `data:${generationPromptFingerprint(source)}` : source,
         derivedSource: "source" in reference ? reference.source : undefined,
         durationMs: "durationMs" in reference ? reference.durationMs : undefined,
+        metadata: "metadata" in reference ? reference.metadata : undefined,
     };
 }
 

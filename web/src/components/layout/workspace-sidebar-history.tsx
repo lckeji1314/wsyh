@@ -1,6 +1,6 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { App, Dropdown } from "antd";
-import { Bot, ChevronDown, ChevronUp, Download, Image as ImageIcon, LoaderCircle, MoreHorizontal, PanelsTopLeft, Pencil, Pin, PinOff, Plus, Trash2, Video } from "lucide-react";
+import { Bot, Box, ChevronDown, ChevronUp, Download, Image as ImageIcon, LoaderCircle, MoreHorizontal, Music2, PanelsTopLeft, Pencil, Pin, PinOff, Plus, Trash2, Video } from "lucide-react";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -65,7 +65,7 @@ function HistoryPagination({ hasMore, expanded, loading, failed, onMore, onColla
     );
 }
 
-const conversationIcons = { video: Video, image: ImageIcon, text: Bot };
+const conversationIcons = { video: Video, image: ImageIcon, text: Bot, audio: Music2, model: Box };
 
 function HistoryRow({
     title,

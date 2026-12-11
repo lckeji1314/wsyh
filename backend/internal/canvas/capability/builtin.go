@@ -42,6 +42,9 @@ func BuiltinRegistry() *Registry {
 		generatedMediaDescriptor("audio", "2", "音频", 340, 120, "audio", ConnectionPolicy{
 			CanSource: true, CanTarget: true, CanReference: true, AcceptedInputKinds: []string{"text", "character", "image", "audio"},
 		}),
+		generatedMediaDescriptor("model", "1", "3D 模型", 420, 360, "model", ConnectionPolicy{
+			CanSource: true, CanTarget: true, AcceptedInputKinds: []string{"text", "image", "character"},
+		}),
 		characterDescriptor(),
 		{
 			Type: "frame", Version: "1", Label: "背板", DefaultWidth: 760, DefaultHeight: 520,
@@ -189,6 +192,14 @@ func generatedMediaSemantics(nodeType string) generatedMediaCapabilitySemantics 
 			NotIdealFor: []string{"承载分镜结构", "表达画面构图或镜头运动", "代替视频节点"},
 			Tradeoffs:   []string{"一个节点对应一个音频目标，可连接文字、角色及模型支持的参考图片或音频", "参考类型、组合、数量和价格须由模型目录及任务准入校验；配音必须提供参考音频"},
 			Actions:     []string{"generate_media", "update_prompt", "use_as_reference"},
+		}
+	case "model":
+		return generatedMediaCapabilitySemantics{
+			Purpose:     "通过文字、单张图片或多个视角生成并保存 3D 模型。",
+			GoodFor:     []string{"文字生成模型", "图片生成模型", "多视图生成模型", "世界引擎场景素材"},
+			NotIdealFor: []string{"动画或视频生成", "将模型文件作为图片参考"},
+			Tradeoffs:   []string{"生成方式、视角、参数与价格由所选协议和模型目录校验"},
+			Actions:     []string{"generate_media", "update_prompt"},
 		}
 	default:
 		return generatedMediaCapabilitySemantics{}

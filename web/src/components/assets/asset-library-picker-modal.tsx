@@ -1,7 +1,7 @@
 import { App, Button, Dropdown, Popconfirm } from "antd";
 import { useTranslation } from "react-i18next";
 import { AppModal } from "@/components/ui/product/app-modal";
-import { Check, ChevronDown, FileText, FolderOpen, HardDrive, Image as ImageIcon, Info, LibraryBig, LoaderCircle, Music2, Puzzle, RotateCcw, Search, Trash2, Upload, UserRound, Video, X } from "lucide-react";
+import { Box, Check, ChevronDown, FileText, FolderOpen, HardDrive, Image as ImageIcon, Info, LibraryBig, LoaderCircle, Music2, Puzzle, RotateCcw, Search, Trash2, Upload, UserRound, Video, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useUserStore } from "@/stores/use-user-store";
@@ -23,9 +23,10 @@ import { fetchOfficialAssets, importOfficialAssetToProject, type OfficialAsset }
 
 import "./asset-library-picker-modal.css";
 
-export type AssetPickerMediaKind = "image" | "video" | "audio" | "entity" | "text";
+export type AssetPickerMediaKind = "image" | "video" | "audio" | "entity" | "text" | "model";
 
 export const ASSET_PICKER_MEDIA_KIND_LABELS: Record<AssetPickerMediaKind, string> = {
+    model: "3D 模型",
     get image() {
         return translate("library.picker.kind.image");
     },
@@ -325,7 +326,7 @@ export function AssetLibraryPickerModal({
     const remoteItems = useMemo<AssetLibraryPickerItem[]>(() => {
         if (remoteQuery.data?.source === "project") return remoteQuery.data.assets.map(projectImageToPickerItem);
         return (remoteQuery.data?.assets || [])
-            .filter((asset) => asset.kind !== "model" && (asset.kind !== "entity" || (allowCharacters && asset.category === "character")))
+            .filter((asset) => (asset.kind !== "model" || remoteKind === "model" || mediaKinds.includes("model")) && (asset.kind !== "entity" || (allowCharacters && asset.category === "character")))
             .map((asset) =>
                 remoteAssetToPickerItem(
                     asset,
@@ -334,7 +335,7 @@ export function AssetLibraryPickerModal({
                     remoteItemDisabledReason?.(asset),
                 ),
             );
-    }, [acceptRemoteItems, allowCharacters, remoteItemDisabledReason, remoteQuery.data, items]);
+    }, [acceptRemoteItems, allowCharacters, remoteItemDisabledReason, remoteQuery.data, items, remoteKind, mediaKinds]);
     const uploadInputRef = useRef<HTMLInputElement>(null);
     const gridWrapRef = useRef<HTMLDivElement>(null);
     const pickedRemoteRef = useRef(new Map<string, AssetLibraryPickerItem>());
@@ -957,17 +958,20 @@ export function remoteAssetToPickerItem(asset: Asset, known: AssetLibraryPickerI
         title: asset.title,
         category: asset.category || "other",
         archived: asset.status === "archived",
-        kindLabel: translate(
-            asset.kind === "image"
-                ? "library.picker.kind.image"
-                : asset.kind === "video"
-                  ? "library.picker.kind.video"
-                  : asset.kind === "audio"
-                    ? "library.picker.kind.audio"
-                    : asset.kind === "entity"
-                      ? "library.picker.kind.character"
-                      : "library.picker.kind.text",
-        ),
+        kindLabel:
+            asset.kind === "model"
+                ? "3D 模型"
+                : translate(
+                      asset.kind === "image"
+                          ? "library.picker.kind.image"
+                          : asset.kind === "video"
+                            ? "library.picker.kind.video"
+                            : asset.kind === "audio"
+                              ? "library.picker.kind.audio"
+                              : asset.kind === "entity"
+                                ? "library.picker.kind.character"
+                                : "library.picker.kind.text",
+                  ),
         searchText: (asset.tags ?? []).join(" "),
         ...known,
         disabledReason: known?.disabledReason || (!known && !acceptRemoteItems ? translate("library.picker.notApplicable") : disabledReason),
@@ -989,11 +993,11 @@ function projectImageToPickerItem(asset: ProjectAsset): AssetLibraryPickerItem {
     };
 }
 
-// 角色卡、3D 模型等非媒体条目没有媒体类型，媒体筛选生效时不参与匹配。
+// 按资源类型匹配调用方可用的素材。
 export function pickerItemMediaKind(item: AssetLibraryPickerItem): AssetPickerMediaKind | undefined {
     if (item.mediaKind) return item.mediaKind;
     const kind = item.external?.item.kind || item.asset?.kind;
-    return kind === "image" || kind === "video" || kind === "audio" || kind === "text" ? kind : undefined;
+    return kind === "image" || kind === "video" || kind === "audio" || kind === "text" || kind === "model" ? kind : undefined;
 }
 
 function OfficialPickerCard({ item, importing, onImport, projectId }: { item: OfficialAsset; importing: boolean; onImport: () => void; projectId?: string }) {
@@ -1147,6 +1151,7 @@ function kindIcon(item: AssetLibraryPickerItem): ReactNode {
     if (kind === "entity") return <UserRound />;
     if (kind === "video") return <Video />;
     if (kind === "audio") return <Music2 />;
+    if (kind === "model") return <Box />;
     if (kind === "text") return <FileText />;
     if (kind) return <ImageIcon />;
     const label = item.kindLabel;

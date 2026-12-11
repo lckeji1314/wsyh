@@ -5,11 +5,13 @@ export const protocolCapabilities = [
     { value: "image", label: "图片" },
     { value: "text", label: "文本" },
     { value: "audio", label: "音频" },
+    { value: "model", label: "3D 模型" },
 ];
 
 export const requestSources = [
     { value: "model", label: "模型 ID" },
     { value: "prompt", label: "提示词" },
+    { value: "operation", label: "生成方式" },
     { value: "output.duration", label: "时长（秒）" },
     { value: "output.aspectRatio", label: "画幅比例" },
     { value: "output.resolution", label: "分辨率" },
@@ -146,6 +148,6 @@ export function protocolExampleResponse(capability: string) {
     return {
         id: "example-task",
         status: "succeeded",
-        ...(capability === "text" ? { text: "示例文本" } : { [capability + "_url"]: "https://example.com/result." + (capability === "image" ? "png" : capability === "audio" ? "mp3" : "mp4") }),
+        ...(capability === "text" ? { text: "示例文本" } : { [capability + "_url"]: "https://example.com/result." + (capability === "image" ? "png" : capability === "audio" ? "mp3" : capability === "model" ? "glb" : "mp4") }),
     };
 }

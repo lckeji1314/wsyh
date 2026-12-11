@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -139,7 +140,7 @@ func (s *Service) persistGeneratedMediaValueMode(userID string, value interface{
 
 func inlineMediaValue(item map[string]interface{}) string {
 	for _, key := range []string{"dataUrl", "content", "url", "coverUrl"} {
-		if text, ok := item[key].(string); ok && (strings.HasPrefix(text, "data:image/") || strings.HasPrefix(text, "data:video/") || strings.HasPrefix(text, "data:audio/")) {
+		if text, ok := item[key].(string); ok && (strings.HasPrefix(text, "data:image/") || strings.HasPrefix(text, "data:video/") || strings.HasPrefix(text, "data:audio/") || strings.HasPrefix(text, "data:model/")) {
 			return text
 		}
 	}
@@ -256,6 +257,12 @@ func validateRemoteResourceURL(rawURL string) (*url.URL, error) {
 }
 
 func extensionFromMimeType(mimeType string) string {
+	if mimeType == "model/gltf-binary" {
+		return "glb"
+	}
+	if mimeType == "model/gltf+json" {
+		return "gltf"
+	}
 	if strings.Contains(mimeType, "png") {
 		return "png"
 	}
@@ -281,6 +288,37 @@ func extensionFromMimeType(mimeType string) string {
 		return "wav"
 	}
 	return "bin"
+}
+
+// Generated models are stored as one portable resource; external glTF sidecars cannot be resolved after relocation.
+func generatedModelMimeType(reader io.ReaderAt, size int64) (string, error) {
+	var header [12]byte
+	if n, _ := reader.ReadAt(header[:], 0); n == len(header) && string(header[:4]) == "glTF" {
+		if binary.LittleEndian.Uint32(header[4:8]) != 2 || int64(binary.LittleEndian.Uint32(header[8:12])) != size {
+			return "", errors.New("上游返回的 GLB 文件版本或长度无效")
+		}
+		return "model/gltf-binary", nil
+	}
+	var document struct {
+		Asset struct {
+			Version string `json:"version"`
+		} `json:"asset"`
+		Buffers []struct {
+			URI string `json:"uri"`
+		} `json:"buffers"`
+		Images []struct {
+			URI string `json:"uri"`
+		} `json:"images"`
+	}
+	if err := json.NewDecoder(io.NewSectionReader(reader, 0, size)).Decode(&document); err != nil || document.Asset.Version != "2.0" {
+		return "", errors.New("上游返回的文件不是有效的 GLB 或 glTF 模型")
+	}
+	for _, source := range append(document.Buffers, document.Images...) {
+		if source.URI != "" && !strings.HasPrefix(source.URI, "data:") {
+			return "", errors.New("glTF 模型包含外部依赖，请使用包含纹理的 GLB 文件")
+		}
+	}
+	return "model/gltf+json", nil
 }
 
 func resourceFileExtension(fileName string, mimeType string, kind string) string {

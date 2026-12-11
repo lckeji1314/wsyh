@@ -74,8 +74,11 @@ function isCharacterReference(ctx: ToolContext) {
 function isEditableText(ctx: ToolContext) {
     return isText(ctx) && !isCharacterReference(ctx);
 }
+function hasModel(ctx: ToolContext) {
+    return ctx.node?.type === CanvasNodeType.Model && Boolean(ctx.nodeMetadata?.content || ctx.nodeMetadata?.storageKey);
+}
 function canOpenDialog(ctx: ToolContext) {
-    return isEditableText(ctx) || (isImage(ctx) && !isCanvasImageSourceNode(ctx.node)) || isVideo(ctx);
+    return isEditableText(ctx) || (isImage(ctx) && !isCanvasImageSourceNode(ctx.node)) || isVideo(ctx) || isAudio(ctx) || ctx.node?.type === CanvasNodeType.Model;
 }
 function simpleMode(ctx: ToolContext) {
     return ctx.workspaceMode === "simple";
@@ -289,20 +292,20 @@ export const nodeHoverToolbarTools: ToolDefinition[] = [
         defaultVisible: true,
         defaultOrder: 50,
         nodeToolbar: { group: "more", order: 40, section: "素材", description: "保存到我的素材库，供其他画布引用" },
-        applicable: (ctx) => hasImage(ctx) || hasVideo(ctx) || isEditableText(ctx),
+        applicable: (ctx) => hasImage(ctx) || hasVideo(ctx) || hasAudio(ctx) || hasModel(ctx) || isEditableText(ctx),
         run: (ctx) => ctx.handlers.onNodeSaveAsset(ctx.node!),
     },
     {
         id: "download",
         toolbar: "node-hover",
         category: "node-state",
-        label: (ctx) => (hasAudio(ctx) ? "下载音频" : hasVideo(ctx) ? "下载视频" : "下载图片"),
+        label: (ctx) => (hasModel(ctx) ? "下载模型" : hasAudio(ctx) ? "下载音频" : hasVideo(ctx) ? "下载视频" : "下载图片"),
         displayLabel: "下载",
         icon: <Download className="size-3.5" />,
         defaultVisible: true,
         defaultOrder: 60,
         nodeToolbar: { group: "utility", order: 20, section: "素材", description: "将当前媒体文件下载到设备" },
-        applicable: (ctx) => hasImage(ctx) || hasVideo(ctx) || hasAudio(ctx),
+        applicable: (ctx) => hasImage(ctx) || hasVideo(ctx) || hasAudio(ctx) || hasModel(ctx),
         run: (ctx) => ctx.handlers.onNodeDownload(ctx.node!),
     },
     {
@@ -474,6 +477,19 @@ export const nodeHoverToolbarTools: ToolDefinition[] = [
         defaultOrder: 150,
         nodeToolbar: { group: (ctx) => (hasAudio(ctx) ? "more" : "primary"), order: 45, section: "素材" },
         applicable: isAudio,
+        run: (ctx) => ctx.handlers.onNodeUpload(ctx.node!),
+    },
+    {
+        id: "uploadModel",
+        toolbar: "node-hover",
+        category: "node-state",
+        label: (ctx) => (hasModel(ctx) ? "替换模型" : "上传模型"),
+        displayLabel: "上传模型",
+        icon: <Upload className="size-3.5" />,
+        defaultVisible: true,
+        defaultOrder: 151,
+        nodeToolbar: { group: "more", order: 46, section: "素材" },
+        applicable: (ctx) => ctx.node?.type === CanvasNodeType.Model,
         run: (ctx) => ctx.handlers.onNodeUpload(ctx.node!),
     },
     // 节点锁定——独立分类，自动插入前置分隔符

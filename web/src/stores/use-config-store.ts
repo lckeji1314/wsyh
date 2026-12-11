@@ -161,6 +161,9 @@ export type AiConfig = {
     textModel: string;
     audioModel: string;
     audioMode?: string;
+    audioParameters?: string;
+    modelOperation?: "text_to_model" | "image_to_model" | "multiview_to_model";
+    modelParameters?: string;
     audioVoice: string;
     audioFormat: string;
     audioSpeed: string;
@@ -201,7 +204,7 @@ export type AiConfig = {
 };
 
 export const CONFIG_STORE_KEY = "open_ai_canvas:ai_config_store";
-export type ModelCapability = "image" | "video" | "text" | "audio";
+export type ModelCapability = "image" | "video" | "text" | "audio" | "model";
 const OPENAI_BASE_URL = "https://api.openai.com";
 const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com";
 const LEGACY_DEFAULT_MODEL_NAMES = new Set(["gpt-image-2", "grok-imagine-video", "gpt-5.5", "gpt-4o-mini-tts"]);
@@ -336,6 +339,7 @@ export function modelMatchesCapability(model: string, capability?: ModelCapabili
     if (capability === "image") return isImageModelName(model);
     if (capability === "video") return isVideoModelName(model);
     if (capability === "audio") return isAudioModelName(model);
+    if (capability === "model") return false;
     return isTextModelName(model);
 }
 

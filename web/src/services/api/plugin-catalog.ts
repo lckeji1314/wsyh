@@ -2,6 +2,7 @@ import { http } from "@/services/api/request";
 import { isTextWire, type ModelProtocolDefinition, type ProtocolCapability } from "@/lib/model-protocols";
 
 type PluginProviderCatalogItem = {
+    audio?: import("@/lib/audio-parameters").AudioCapabilityConfig;
     imageParameters?: import("@/lib/image-parameters").ImageParameter[];
     id: string;
     version: string;
@@ -75,6 +76,7 @@ function toProviderDefinition(item: PluginProviderCatalogItem): ModelProtocolDef
         baseUrl: item.baseUrl,
         parameters: item.parameters || [],
         imageParameters: item.imageParameters,
+        audio: item.audio,
         workflows: item.workflows || [],
         textWire: isTextWire(item.textWire) ? item.textWire : undefined,
         requiresSecretKey: item.requiresSecretKey === true,

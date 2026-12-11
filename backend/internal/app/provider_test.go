@@ -3013,6 +3013,33 @@ func TestProcessTaskValidatesInterfaceBeforeHydratingMedia(t *testing.T) {
 	}
 }
 
+func TestProcessTaskEmptyPromptFollowsGenerationOperation(t *testing.T) {
+	for _, tc := range []struct {
+		mode, operation, expectedError string
+	}{
+		{"model", "image_to_model", "不支持model生成"},
+		{"model", "multiview_to_model", "不支持model生成"},
+		{"model", "text_to_model", "prompt is required"},
+		{"model", "", "prompt is required"},
+		{"image", "image_to_model", "prompt is required"},
+		{"video", "multiview_to_model", "prompt is required"},
+		{"text", "", "prompt is required"},
+		{"audio", "", "prompt is required"},
+	} {
+		t.Run(tc.mode+"/"+tc.operation, func(t *testing.T) {
+			input := canvasGenerationInput{
+				Mode: tc.mode, Operation: tc.operation,
+				Config: providerConfig{BaseURL: "https://8.8.8.8/v1", APIKey: "key", Model: "text-model", InterfaceType: "chat-completion"},
+			}
+			raw, _ := json.Marshal(input)
+			_, err := (&Service{}).processCanvasGenerationTask(t.Context(), "user-1", "", "canvas_"+tc.mode, "", string(raw))
+			if err == nil || !strings.Contains(err.Error(), tc.expectedError) {
+				t.Fatalf("processCanvasGenerationTask() error = %v, want %s", err, tc.expectedError)
+			}
+		})
+	}
+}
+
 func TestResolveGenerationStyleExecutionUsesValidatedPromptAssets(t *testing.T) {
 	enabled := true
 	profile := styleProfileDocument{

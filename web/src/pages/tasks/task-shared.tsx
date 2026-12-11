@@ -1,4 +1,4 @@
-import { Coins, FileText, Image as ImageIcon, Video, type LucideIcon } from "lucide-react";
+import { Box, Coins, FileText, Image as ImageIcon, Music2, Video, type LucideIcon } from "lucide-react";
 
 import { CONTENT_MODERATION_ERROR_CODE, generationErrorMessage, isContentModerationError } from "@/lib/generation-error";
 import { taskBillingDisplay, taskBillingLabel } from "@/lib/generation-task-billing";
@@ -76,7 +76,9 @@ export function TaskStatusPill({ task, className = "" }: { task: GenerationTask;
     );
 }
 
-export function taskMediaKind(task: GenerationTask): "text" | "image" | "video" {
+export function taskMediaKind(task: GenerationTask): "text" | "image" | "video" | "audio" | "model" {
+    if (task.type === "canvas_model") return "model";
+    if (task.type === "canvas_audio") return "audio";
     const value = `${task.type} ${task.operation || ""}`.toLowerCase();
     if (value.includes("video") || value.includes("视频")) return "video";
     if (value.includes("image") || value.includes("图片") || value.includes("画面")) return "image";
@@ -85,7 +87,7 @@ export function taskMediaKind(task: GenerationTask): "text" | "image" | "video" 
 
 export function taskKindIcon(task: GenerationTask): LucideIcon {
     const kind = taskMediaKind(task);
-    return kind === "video" ? Video : kind === "image" ? ImageIcon : FileText;
+    return kind === "model" ? Box : kind === "audio" ? Music2 : kind === "video" ? Video : kind === "image" ? ImageIcon : FileText;
 }
 
 export function TaskDate({ value }: { value?: string }) {

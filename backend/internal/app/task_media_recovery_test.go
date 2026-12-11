@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"image"
@@ -34,7 +35,7 @@ func newMediaRecoveryTestService(t *testing.T, databases ...*gorm.DB) (*Service,
 	if err := database.MigrateSchema(db); err != nil {
 		t.Fatal(err)
 	}
-	return &Service{repo: repository.New(db), dataDir: t.TempDir(), activeCancels: make(map[string]context.CancelFunc)}, db
+	return &Service{repo: repository.New(db), dataDir: channelTestDataDir(t), activeCancels: make(map[string]context.CancelFunc)}, db
 }
 
 func mediaTestPNG(t *testing.T) []byte {
@@ -451,9 +452,9 @@ func TestMediaRecoveryAudioKeepsAllReturnedResults(t *testing.T) {
 	}
 	ctx := context.WithValue(withProviderAnalytics(context.Background(), s, *task), mediaExecutionTaskKey{}, *task)
 	result, handled, recoveryErr := recoverProtocolMedia(ctx, providerConfig{BaseURL: server.URL}, "audio", []protocol.MediaReference{
-		{URL: server.URL + "/voice.wav", MIMEType: "audio/mpeg"},
-		{URL: server.URL + "/emotion.wav", MIMEType: "audio/mpeg"},
-	})
+		{URL: server.URL + "/voice.wav", MIMEType: "audio/mpeg", Metadata: map[string]any{"audio_id": "one"}},
+		{URL: server.URL + "/emotion.wav", MIMEType: "audio/mpeg", Metadata: map[string]any{"audio_id": "two"}},
+	}, map[string]any{"mode": "audio", "output": "mixed", "text": "reply", "metadata": map[string]any{"job_id": "job"}})
 	if !handled || recoveryErr != nil {
 		t.Fatalf("handled=%v err=%v", handled, recoveryErr)
 	}
@@ -463,5 +464,99 @@ func TestMediaRecoveryAudioKeepsAllReturnedResults(t *testing.T) {
 	}
 	if _, ok := result["audio"]; !ok {
 		t.Fatal("legacy singular audio result missing")
+	}
+	if result["text"] != "reply" || result["metadata"].(map[string]any)["job_id"] != "job" || audios[1].(map[string]any)["metadata"].(map[string]any)["audio_id"] != "two" {
+		t.Fatalf("result details lost: %#v", result)
+	}
+	stored, err := s.repo.Task(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkpoint, err := s.decodeMediaCheckpoint(stored)
+	if err != nil || checkpoint.Details["text"] != "reply" {
+		t.Fatalf("checkpoint details=%#v err=%v", checkpoint, err)
+	}
+}
+
+func TestMediaRecoveryModelRestartsWithoutRegenerating(t *testing.T) {
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
+	s, db := newMediaRecoveryTestService(t)
+	jsonChunk := []byte(`{"asset":{"version":"2.0"},"scenes":[{}],"scene":0}`)
+	for len(jsonChunk)%4 != 0 {
+		jsonChunk = append(jsonChunk, ' ')
+	}
+	glb := make([]byte, 20+len(jsonChunk))
+	copy(glb, "glTF")
+	binary.LittleEndian.PutUint32(glb[4:], 2)
+	binary.LittleEndian.PutUint32(glb[8:], uint32(len(glb)))
+	binary.LittleEndian.PutUint32(glb[12:], uint32(len(jsonChunk)))
+	binary.LittleEndian.PutUint32(glb[16:], 0x4e4f534a)
+	copy(glb[20:], jsonChunk)
+	var downloads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("recovery attempted generation: %s", r.Method)
+		}
+		if downloads.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write(glb)
+	}))
+	defer server.Close()
+	config := providerConfig{BaseURL: server.URL}
+	task := seedMediaTask(t, db, config)
+	input, _ := json.Marshal(canvasGenerationInput{Mode: "model", Operation: "text_to_model", Config: config, Prompt: "robot"})
+	task.Type, task.InputJSON = "canvas_model", string(input)
+	if err := db.Model(task).Updates(map[string]any{"type": task.Type, "input_json": task.InputJSON}).Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(withProviderAnalytics(context.Background(), s, *task), mediaExecutionTaskKey{}, *task)
+	_, handled, failure := recoverProtocolMedia(ctx, config, "model", []protocol.MediaReference{{URL: server.URL + "/robot.glb", FileName: "robot.glb"}})
+	if !handled || failure == nil {
+		t.Fatalf("handled=%v failure=%v", handled, failure)
+	}
+	if err := s.handleMediaRecoveryFailure(task, failure); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(task).Update("next_poll_at", time.Now().Add(-time.Second)).Error; err != nil {
+		t.Fatal(err)
+	}
+	restarted := &Service{repo: s.repo, dataDir: s.dataDir, activeCancels: make(map[string]context.CancelFunc)}
+	claimed, err := restarted.repo.ClaimNextTask("worker-b", time.Minute)
+	if err != nil || claimed == nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if err := restarted.taskWorker().processClaimedTask(claimed, nil); err != nil {
+		t.Fatal(err)
+	}
+	completed, _ := s.repo.Task(task.ID)
+	if completed.Status != model.TaskStatusSucceeded || downloads.Load() != 2 {
+		t.Fatalf("model recovery failed: %+v downloads=%d", completed, downloads.Load())
+	}
+	var result struct {
+		Models []struct{ ResourceID, FileName, MimeType string }
+	}
+	if err := json.Unmarshal([]byte(completed.ResultJSON), &result); err != nil || len(result.Models) != 1 || result.Models[0].FileName != "robot.glb" || result.Models[0].MimeType != "model/gltf-binary" {
+		t.Fatalf("model result: %s err=%v", completed.ResultJSON, err)
+	}
+	resource, err := s.repo.ResourceForUser(task.UserID, result.Models[0].ResourceID)
+	if err != nil || resource.Kind != "model" || !strings.HasSuffix(resource.ObjectKey, ".glb") || resource.Size != int64(len(glb)) {
+		t.Fatalf("resource: %+v err=%v", resource, err)
+	}
+	var asset model.Asset
+	if err := db.First(&asset, "id = ?", generationMediaAssetID(task.ID, 0)).Error; err != nil || asset.Kind != "model" || !strings.Contains(asset.PayloadJSON, `"fileName":"robot.glb"`) {
+		t.Fatalf("asset: %+v err=%v", asset, err)
+	}
+	var count int64
+	db.Model(&model.BillingOrder{}).Count(&count)
+	if count != 0 {
+		t.Fatal("recovery created a new billing order")
+	}
+	for _, invalid := range [][]byte{mediaTestPNG(t), []byte(`{"asset":{"version":"2.0"},"buffers":[{"uri":"texture.bin"}]}`), append([]byte(nil), glb[:len(glb)-1]...)} {
+		if _, err := generatedModelMimeType(bytes.NewReader(invalid), int64(len(invalid))); err == nil {
+			t.Fatal("unsupported or truncated model accepted")
+		}
 	}
 }

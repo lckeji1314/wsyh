@@ -7,7 +7,7 @@ import { fitImageNodeSize, fitNodeSize, imageNodeSizeFromRatio, preserveImageNod
 import { compositeEmotionImage } from "@/lib/canvas/canvas-emotion";
 import { storeGeneratedAudio } from "@/services/api/audio";
 import { storeGeneratedVideo } from "@/services/api/video";
-import { parseBackendGenerationResult } from "@/services/api/generation-task";
+import { generationAudioProviderMetadata, generationResultAudios, generationTaskHasMediaResult, parseBackendGenerationResult, type BackendGenerationResult } from "@/services/api/generation-task";
 import type { GenerationTask, GenerationTaskOutput } from "@/services/api/task-center";
 import { resolveMediaUrl, resolveVideoMediaUrl, type UploadedFile } from "@/services/file-storage";
 import { resolveImageUrl, uploadImage, type UploadedImage } from "@/services/image-storage";
@@ -40,7 +40,8 @@ export function generationTaskNodeId(task: GenerationTask) {
 
 export function generationTaskMode(task: GenerationTask, fallback?: CanvasGenerationMode): CanvasGenerationMode {
     const inputMode = generationTaskInput(task)?.mode;
-    if (inputMode === "text" || inputMode === "image" || inputMode === "video" || inputMode === "audio") return inputMode;
+    if (inputMode === "text" || inputMode === "image" || inputMode === "video" || inputMode === "audio" || inputMode === "model") return inputMode;
+    if (task.type === "canvas_model") return "model";
     if (task.type === "canvas_text") return "text";
     if (task.type === "canvas_video") return "video";
     if (task.type === "canvas_audio") return "audio";
@@ -50,7 +51,7 @@ export function generationTaskMode(task: GenerationTask, fallback?: CanvasGenera
 
 export function generationTaskCanReloadResource(task: GenerationTask) {
     const mode = generationTaskMode(task);
-    return task.status === "succeeded" && (mode === "image" || mode === "video" || mode === "audio") && (Boolean(task.resultJson) || Boolean(task.outputs?.length));
+    return task.status === "succeeded" && (mode === "image" || mode === "video" || mode === "audio" || mode === "model") && (Boolean(task.resultJson) || Boolean(task.outputs?.length));
 }
 
 export function imageMetadata(image: UploadedImage): CanvasNodeMetadata {
@@ -173,7 +174,7 @@ export async function buildSourceImageLayerNodeResult(node: CanvasNodeData, imag
 }
 
 export async function buildGenerationTaskNodeResult(node: CanvasNodeData, task: GenerationTask, nodes: CanvasNodeData[] = [node], outputIndex = 0): Promise<CanvasNodeData> {
-    const mode = generationTaskMode(task, node.type === CanvasNodeType.Text ? "text" : node.type === CanvasNodeType.Video ? "video" : node.type === CanvasNodeType.Audio ? "audio" : "image");
+    const mode = generationTaskMode(task, node.type === CanvasNodeType.Text ? "text" : node.type === CanvasNodeType.Video ? "video" : node.type === CanvasNodeType.Audio ? "audio" : node.type === CanvasNodeType.Model ? "model" : "image");
     const prompt = node.metadata?.prompt || task.prompt;
     const result = parseBackendGenerationResult(task);
 
@@ -268,12 +269,55 @@ export async function buildGenerationTaskNodeResult(node: CanvasNodeData, task: 
         };
     }
 
+    if (mode === "model") {
+        const model = result.models?.[outputIndex];
+        if (!model?.storageKey || !model.fileName) throw new Error("后端任务没有返回可用的 3D 模型");
+        const content = await resolveMediaUrl(model.storageKey, model.url);
+        return {
+            ...node,
+            type: CanvasNodeType.Model,
+            metadata: applyGeneratedMediaResultMetadata(
+                node,
+                {
+                    content,
+                    storageKey: model.storageKey,
+                    fileName: model.fileName,
+                    mimeType: model.mimeType,
+                    bytes: model.bytes,
+                    status: "success",
+                    previewContent: model.previewUrl,
+                    assetId: task.outputs?.find((output) => output.outputIndex === outputIndex)?.materializedAssetId,
+                },
+                { prompt, ...completedTaskMetadata(task) },
+                task.model,
+            ),
+        };
+    }
+
     if (mode === "audio") {
-        if (!result.audio?.dataUrl) throw new Error("后端任务没有返回音频");
-        const audio = result.audio.storageKey
-            ? { url: await resolveMediaUrl(result.audio.storageKey, result.audio.dataUrl), storageKey: result.audio.storageKey, durationMs: result.audio.durationMs, bytes: result.audio.bytes || 0, mimeType: result.audio.mimeType || "audio/mpeg" }
-            : await storeGeneratedAudio(await (await fetch(result.audio.dataUrl)).blob(), result.audio.format || "mp3");
-        return { ...node, type: CanvasNodeType.Audio, metadata: applyGeneratedMediaResultMetadata(node, audioMetadata(audio), { prompt, ...completedTaskMetadata(task) }, task.model) };
+        const item = generationResultAudios(result)[outputIndex];
+        if (!item) {
+            const content = await audioResultText(result);
+            if (!content && !(result.output === "text" && typeof result.text === "string")) throw new Error("后端任务没有返回音频、文本或文件结果");
+            return audioResultTextNode(node, task, content, prompt);
+        }
+        const audio = item.storageKey
+            ? { url: await resolveMediaUrl(item.storageKey, item.dataUrl), storageKey: item.storageKey, durationMs: item.durationMs, bytes: item.bytes || 0, mimeType: item.mimeType || "audio/mpeg" }
+            : await storeGeneratedAudio(await (await fetch(item.dataUrl)).blob(), item.format || "mp3");
+        return {
+            ...node,
+            title: node.metadata?.manualTitle ? node.title : item.name || node.title,
+            type: CanvasNodeType.Audio,
+            metadata: {
+                ...applyGeneratedMediaResultMetadata(
+                    node,
+                    audioMetadata(audio),
+                    { prompt, ...completedTaskMetadata(task), audioProviderMetadata: generationAudioProviderMetadata(task, item), generationOutputIndex: outputIndex, audioEmptyResult: undefined },
+                    task.model,
+                ),
+                assetId: task.outputs?.find((output) => output.outputIndex === outputIndex)?.materializedAssetId,
+            },
+        };
     }
 
     if (!result.text) throw new Error("后端任务没有返回文本");
@@ -292,6 +336,44 @@ export async function buildGenerationTaskNodeResult(node: CanvasNodeData, task: 
             generationErrorCode: undefined,
             resourceReloadAvailable: undefined,
             failedPromptFingerprint: undefined,
+        },
+    };
+}
+
+async function audioResultText(result: BackendGenerationResult) {
+    const files = await Promise.all(
+        (result.files || []).map(async (file) => {
+            const url = file.storageKey ? await resolveMediaUrl(file.storageKey, file.dataUrl || file.url || "") : file.dataUrl || file.url;
+            return url ? `[${(file.name || "下载文件").replace(/[\[\]]/g, "")}](<${url}>)` : "";
+        }),
+    );
+    return [result.text, result.data !== undefined ? JSON.stringify(result.data, null, 2) : "", ...files].filter(Boolean).join("\n\n");
+}
+
+function audioResultTextNode(node: CanvasNodeData, task: GenerationTask, content: string, prompt: string): CanvasNodeData {
+    return {
+        ...node,
+        type: CanvasNodeType.Text,
+        width: NODE_DEFAULT_SIZE[CanvasNodeType.Text].width,
+        height: NODE_DEFAULT_SIZE[CanvasNodeType.Text].height,
+        metadata: {
+            ...node.metadata,
+            ...completedTaskMetadata(task),
+            generationMode: "audio",
+            generationSpec: undefined,
+            audioProviderMetadata: generationAudioProviderMetadata(task),
+            audioEmptyResult: !content,
+            content,
+            prompt,
+            richText: undefined,
+            storageKey: undefined,
+            assetId: undefined,
+            mimeType: undefined,
+            durationMs: undefined,
+            bytes: undefined,
+            mediaVersions: undefined,
+            currentMediaVersionId: undefined,
+            status: "success",
         },
     };
 }
@@ -364,8 +446,20 @@ export async function applyMaterializedGenerationTaskResultToNodes(nodes: Canvas
         result.images = images;
     } else if (asset.kind === "video") {
         result.video = { dataUrl: asset.data.url, ...asset.data };
+    } else if (asset.kind === "model") {
+        const models = [...(result.models || [])];
+        if (!asset.data.storageKey) throw new Error("模型素材缺少持久资源标识");
+        models[output.outputIndex] = { ...models[output.outputIndex], ...asset.data, storageKey: asset.data.storageKey };
+        result.models = models;
     } else if (asset.kind === "audio") {
-        result.audio = { dataUrl: asset.data.url, ...asset.data };
+        const audios = [...generationResultAudios(result)];
+        for (const item of task.outputs?.length ? task.outputs : [output]) {
+            const audioAsset = useAssetStore.getState().assets.find((candidate) => candidate.id === item.materializedAssetId);
+            if (!audioAsset || audioAsset.kind !== "audio") throw new Error("生成任务音频输出素材不存在");
+            audios[item.outputIndex] = { ...audios[item.outputIndex], dataUrl: audioAsset.data.url, ...audioAsset.data };
+        }
+        result.audios = audios;
+        result.audio = audios[0];
     } else {
         throw new Error("生成任务输出素材类型不支持画布节点");
     }
@@ -398,20 +492,26 @@ export async function applyMaterializedGenerationTaskResultToNodes(nodes: Canvas
 
 export function generationTaskOutputsApplied(node: CanvasNodeData, task: GenerationTask, nodes: CanvasNodeData[] = [node]) {
     if (batchOutputResultPending(node.metadata)) return false;
-    if (generationTaskMode(task) !== "text") {
+    if (generationTaskHasMediaResult(task)) {
         const assets = useAssetStore.getState().assets;
         const hasBoundAsset = (item: CanvasNodeData) => Boolean(item.metadata?.assetId && findCanvasNodeAsset(assets, item, task.projectId || "")?.id === item.metadata.assetId);
         if (!hasBoundAsset(node)) return false;
         if (
             node.metadata?.batchChildIds?.some((id) => {
                 const child = nodes.find((item) => item.id === id && item.metadata?.batchRootId === node.id);
-                return child ? !hasBoundAsset(child) : !node.metadata?.imageLayerGroup;
+                return child ? child.type !== CanvasNodeType.Text && !hasBoundAsset(child) : !node.metadata?.imageLayerGroup;
             })
         )
             return false;
     }
     if (node.metadata?.layerExtraction?.extractionTaskId === task.id && node.metadata.content) return true;
-    if (node.metadata?.taskId !== task.id || node.metadata.status !== "success" || !node.metadata.content) return false;
+    if (node.metadata?.taskId !== task.id || node.metadata.status !== "success" || (!node.metadata.content && !node.metadata.audioEmptyResult)) return false;
+    if (generationTaskMode(task) === "audio") {
+        if (node.metadata?.batchRootId) return true;
+        const result = parseBackendGenerationResult(task);
+        const count = Math.max(1, generationResultAudios(result).length) + (generationResultAudios(result).length && (result.text || result.data !== undefined || result.files?.length) ? 1 : 0);
+        return node.metadata.generationOutputCount === count;
+    }
     if (generationTaskMode(task) !== "image") return true;
     const count = parseBackendGenerationResult(task).images?.length || 1;
     return node.metadata.generationOutputCount === count || (count > 1 && (node.metadata.batchChildIds?.length || 0) >= count);
@@ -432,6 +532,38 @@ export function shouldRecoverCanvasImageOutputs(node: CanvasNodeData) {
 async function buildGenerationTaskNodeResults(node: CanvasNodeData, task: GenerationTask, nodes: CanvasNodeData[]) {
     if (generationTaskInput(task)?.metadata?.layerDecomposition) return buildImageLayerTaskResult(node, task, nodes);
     const resultNode = await buildGenerationTaskNodeResult(node, task, nodes);
+    if (generationTaskMode(task) === "audio") {
+        const result = parseBackendGenerationResult(task);
+        const audios = generationResultAudios(result);
+        const children: CanvasNodeData[] = [];
+        for (let index = 1; index < audios.length; index += 1) {
+            const id = `${node.id}:task:${task.id}:audio:${index}`;
+            const existing = nodes.find((item) => item.id === id);
+            const child = await buildGenerationTaskNodeResult({ ...node, ...existing, id, title: existing?.title || `${node.title} · ${index + 1}`, parentId: undefined }, task, nodes, index);
+            children.push({
+                ...child,
+                position: existing?.position || imageGenerationChildPosition(resultNode.position, resultNode.width, child, index - 1),
+                metadata: { ...child.metadata, batchRootId: node.id, batchChildIds: undefined, agentGenerationContinuation: undefined, generationOutputCount: 1, mediaVersions: undefined, currentMediaVersionId: undefined },
+            });
+        }
+        const text = audios.length ? await audioResultText(result) : "";
+        if (text) {
+            const id = `${node.id}:task:${task.id}:text`;
+            const existing = nodes.find((item) => item.id === id);
+            const child = audioResultTextNode(
+                { ...node, ...existing, id, title: existing?.title || `${node.title} · 文本结果`, metadata: { ...node.metadata, generationSpec: undefined, batchChildIds: undefined, batchRootId: node.id, agentGenerationContinuation: undefined } },
+                task,
+                text,
+                task.prompt,
+            );
+            children.push({
+                ...child,
+                position: existing?.position || imageGenerationChildPosition(resultNode.position, resultNode.width, child, children.length),
+                metadata: { ...child.metadata, generationMode: undefined, generationSpec: undefined, model: undefined, audioParameters: undefined },
+            });
+        }
+        return { node: { ...resultNode, metadata: { ...resultNode.metadata, batchChildIds: children.map((child) => child.id), imageBatchExpanded: true, generationOutputCount: 1 + children.length } }, additionalNodes: children };
+    }
     const images = generationTaskMode(task) === "image" ? parseBackendGenerationResult(task).images || [] : [];
     if (images.length <= 1) return { node: resultNode, additionalNodes: [] as CanvasNodeData[] };
     const children: CanvasNodeData[] = [];
@@ -691,7 +823,7 @@ export async function syncGenerationTaskToCanvasStore(task: GenerationTask) {
         const node = findGenerationTaskNode(project.nodes, task);
         if (!node) return false;
         if (generationTaskOutputsApplied(node, task, project.nodes)) return false;
-        if (generationTaskMode(task) !== "text") {
+        if (generationTaskHasMediaResult(task)) {
             const { consumeGenerationTaskNode } = await import("@/services/project-asset-sync");
             const { applyCanvasGenerationTaskNodeEffect } = await import("@/services/canvas-generation-consumer");
             const { attachNodeEffectKey } = await import("@/services/generation-task-materializer");

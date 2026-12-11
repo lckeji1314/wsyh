@@ -98,6 +98,35 @@ func requestProtocolTestCheck() RequestProtocolCheck {
 	}
 }
 
+func TestRequestProtocolModelDryRunMapsResultsAndRejectsPreviewOnlySuccess(t *testing.T) {
+	check := editRequestProtocolCheck(t, func(manifest *protocol.Manifest) {
+		provider := &manifest.Contributes.Providers[0]
+		provider.Capabilities = []protocol.Capability{protocol.CapabilityModel}
+		provider.Response.Videos = nil
+		provider.Response.Models = map[string]any{"$ref": "response.data.models"}
+		provider.Response.Images = map[string]any{"$ref": "response.data.preview"}
+	})
+	check.Request.Capability, check.Request.Operation = protocol.CapabilityModel, "image_to_model"
+	check.Response = json.RawMessage(`{"data":{"task_id":"existing-task","status":"SUCCESS","models":[{"url":"https://example.com/result.glb","fileName":"robot.glb","mimeType":"model/gltf-binary"}]}}`)
+	result, err := checkDeclarativeRequestProtocol(context.Background(), check)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed := result.Parsed.(protocol.PollResult)
+	if len(parsed.Result.Models) != 1 || parsed.Result.Models[0].FileName != "robot.glb" {
+		t.Fatalf("model output lost: %+v", parsed)
+	}
+	check.Response = json.RawMessage(`{"data":{"task_id":"existing-task","status":"pending","preview":"https://example.com/preview.png"}}`)
+	result, err = checkDeclarativeRequestProtocol(context.Background(), check)
+	if err != nil || result.Parsed.(protocol.PollResult).Status != protocol.StatusPending {
+		t.Fatalf("preview incorrectly completes model task: %+v, %v", result, err)
+	}
+	check.Response = json.RawMessage(`{"data":{"task_id":"existing-task","status":"SUCCESS","preview":"https://example.com/preview.png"}}`)
+	if _, err := checkDeclarativeRequestProtocol(context.Background(), check); err == nil {
+		t.Fatal("preview-only success accepted without a model")
+	}
+}
+
 func TestRequestProtocolCheckUsesProductionMappings(t *testing.T) {
 	svc, _ := requestProtocolTestService(t)
 	admin := &model.User{ID: "admin", Role: model.UserRoleAdmin}

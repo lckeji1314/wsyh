@@ -168,7 +168,7 @@ function canvasFallback(args: RecordValue | null): AgentApprovalPresentation {
 
 function mediaFallback(args: RecordValue | null, payload: RecordValue | null): AgentApprovalPresentation {
     const mode = text(args?.mode, 32).toLowerCase();
-    const type = mode === "video" ? "视频" : mode === "image" ? "图片" : mode === "audio" ? "音频" : "媒体";
+    const type = mode === "video" ? "视频" : mode === "image" ? "图片" : mode === "audio" ? "音频" : mode === "model" ? "3D 模型" : "媒体";
     const references = Array.isArray(args?.referenceNodeIds) ? args.referenceNodeIds.filter((id) => typeof id === "string") : [];
     const title = text(args?.title, 120) || `未命名${type}`;
     const details = [

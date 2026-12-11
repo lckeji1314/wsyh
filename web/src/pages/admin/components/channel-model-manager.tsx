@@ -515,6 +515,7 @@ export function ChannelModelManager({
                                 { label: "图片", value: "image" },
                                 { label: "视频", value: "video" },
                                 { label: "音频", value: "audio" },
+                                { label: "3D 模型", value: "model" },
                             ]}
                         />
                         <Select

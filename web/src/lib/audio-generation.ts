@@ -1,8 +1,54 @@
 import { doubaoAudioVoiceOptions, doubaoDefaultAudioVoice } from "@/lib/doubao-audio-voices";
-import { resolveModelRequestConfig } from "@/stores/use-config-store";
+import { modelOptionName, resolveModelChannel, resolveModelRequestConfig } from "@/stores/use-config-store";
 import type { AiConfig } from "@/stores/use-config-store";
+import type { ReferenceAudio } from "@/types/media";
+import { audioParameterIssue, audioParametersForModel, parseAudioParameters, type AudioCapabilityConfig } from "./audio-parameters";
 
 export { doubaoAudioVoiceOptions, doubaoDefaultAudioVoice };
+
+export function audioConfigWithSourceParameters(config: AiConfig, references: ReferenceAudio[]): AiConfig {
+    const audio = audioCapabilityForConfig(config);
+    if (!audio || !references.length) return config;
+    const channel = resolveModelChannel(config, config.model);
+    const source = references.find((reference) => reference.metadata?.channelId === channel.id && (reference.metadata.job_id || reference.metadata.audio_id))?.metadata;
+    if (!source) return config;
+    const values = audioParameterValuesForConfig(config, config.model, false);
+    const candidates: Record<string, unknown> = {
+        source_task_id: source.job_id,
+        source_audio_id: source.audio_id,
+        source_track: source.track,
+    };
+    for (const field of audio.parameters || []) {
+        if ((values[field.name] === undefined || values[field.name] === "") && candidates[field.name] !== undefined) values[field.name] = candidates[field.name];
+    }
+    return { ...config, audioParameters: JSON.stringify(values) };
+}
+
+export function audioCapabilityForConfig(config: AiConfig, model = config.model || config.audioModel): AudioCapabilityConfig | undefined {
+    const channel = resolveModelChannel(config, model);
+    const cost = channel.modelCosts?.find((item) => item.model === modelOptionName(model));
+    const capability = cost?.capabilityConfig?.audio || cost?.logicalCapabilitySpec?.audio;
+    return capability ? { ...capability, parameters: audioParametersForModel(capability, modelOptionName(model)) } : undefined;
+}
+
+export function audioParameterValuesForConfig(config: AiConfig, model = config.model || config.audioModel, validate = true): Record<string, unknown> {
+    const capability = audioCapabilityForConfig(config, model);
+    if (!capability) return {};
+    const channel = resolveModelChannel(config, model);
+    const configured = channel.modelCosts?.find((item) => item.model === modelOptionName(model))?.defaultOptions || {};
+    const stored = parseAudioParameters(config.audioParameters);
+    const values: Record<string, unknown> = {};
+    for (const field of capability.parameters || []) {
+        const value = Object.hasOwn(stored, field.name) ? stored[field.name] : Object.hasOwn(configured, field.name) ? configured[field.name] : field.default;
+        if (value === undefined) continue;
+        if (validate) {
+            const issue = audioParameterIssue(field, value, false);
+            if (issue) throw new Error(issue);
+        }
+        values[field.name] = value;
+    }
+    return values;
+}
 
 export const openAIAudioVoiceOptions = [
     { value: "alloy", label: "Alloy" },
@@ -139,6 +185,7 @@ export function audioFormatOptionsForConfig(config: AiConfig) {
 }
 
 export function normalizeAudioVoiceForConfig(config: AiConfig, value: string) {
+    if (audioCapabilityForConfig(config)) return String(value || "").trim();
     if (isEvoLinkSeedAudioConfig(config)) return "";
     const options = audioVoiceOptionsForConfig(config);
     const normalized = String(value || "").trim();
@@ -157,6 +204,7 @@ export function normalizeAudioVoiceForConfig(config: AiConfig, value: string) {
 }
 
 export function normalizeAudioFormatForConfig(config: AiConfig, value: string) {
+    if (audioCapabilityForConfig(config)) return value || "mp3";
     const options = audioFormatOptionsForConfig(config);
     return options.some((item) => item.value === value) ? value : "mp3";
 }
@@ -169,6 +217,18 @@ export function audioVoiceLabelForConfig(config: AiConfig, value: string) {
 }
 
 export function canvasAudioSource(config: AiConfig, referenceLabels: string[]) {
+    const capability = audioCapabilityForConfig(config);
+    if (capability) {
+        let values: Record<string, unknown>;
+        try {
+            values = audioParameterValuesForConfig(config);
+        } catch {
+            return { mode: "protocol", label: "参数待检查" };
+        }
+        const voice = values.voice_id || values.voice;
+        const output = { audio: "音频", mixed: "语音对话", text: "文本", data: "音色资料", file: "文件" }[capability.output];
+        return { mode: "protocol", label: voice ? `音色：${voice}` : referenceLabels.length ? `参考素材：${referenceLabels.length} 段` : output };
+    }
     const mode = config.audioMode === "tts" || config.audioMode === "unified_edit" ? config.audioMode : referenceLabels.length ? "unified_edit" : "tts";
     if (mode === "unified_edit" && referenceLabels.length) {
         return { mode, label: referenceLabels.length === 1 ? `参考音色：${referenceLabels[0]}` : `参考音色：${referenceLabels.length} 段` };

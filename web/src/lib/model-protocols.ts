@@ -1,7 +1,7 @@
 import type { ProtocolUpstreamKind } from "./plugins/protocol-upstream";
 
 export type ModelProtocol = string;
-export type ProtocolCapability = "text" | "image" | "video" | "audio";
+export type ProtocolCapability = "text" | "image" | "video" | "audio" | "model";
 export type ModelProtocolParameter = { name: string; type: string; required?: boolean; description?: string; values?: string[]; mapping?: string };
 export type ModelProtocolWorkflow = { id: string; label: string; providerId: string; capability: ProtocolCapability; parameters: ModelProtocolParameter[]; defaults?: Record<string, string | number | boolean> };
 /** 后端按插件 create 路径识别的文本请求格式；识别不出（插件自定义接口）时缺省。 */
@@ -16,6 +16,7 @@ export type ModelProtocolRelease = {
     create: string;
     poll?: string;
     imageParameters?: import("./image-parameters").ImageParameter[] | null;
+    audio?: import("./audio-parameters").AudioCapabilityConfig | null;
     workflows?: ModelProtocolWorkflow[];
     videoModes?: VideoModelModes;
     videoOutputs?: Record<string, VideoOutputLimit>;
@@ -38,6 +39,7 @@ export type ModelProtocolDefinition = {
     baseUrl?: string;
     parameters?: ModelProtocolParameter[];
     imageParameters?: import("./image-parameters").ImageParameter[];
+    audio?: import("./audio-parameters").AudioCapabilityConfig;
     workflows?: ModelProtocolWorkflow[];
     textWire?: TextWire;
     /** 插件 auth 声明了第二把密钥（Secret Key），渠道必须同时填写。 */
@@ -48,7 +50,17 @@ export function definitionForRelease(definition: ModelProtocolDefinition | undef
     const release = definition?.releases?.find((item) => item.sha256 === digest);
     if (!definition || !digest) return definition;
     if (!release) return undefined;
-    return { ...definition, version: release.version, create: release.create, poll: release.poll, imageParameters: release.imageParameters ?? undefined, workflows: release.workflows, videoModes: release.videoModes, videoOutputs: release.videoOutputs };
+    return {
+        ...definition,
+        version: release.version,
+        create: release.create,
+        poll: release.poll,
+        imageParameters: release.imageParameters ?? undefined,
+        audio: release.audio ?? undefined,
+        workflows: release.workflows,
+        videoModes: release.videoModes,
+        videoOutputs: release.videoOutputs,
+    };
 }
 
 export function isTextWire(value: unknown): value is TextWire {
@@ -56,8 +68,8 @@ export function isTextWire(value: unknown): value is TextWire {
 }
 
 export function protocolGroups(protocols: ModelProtocolDefinition[]) {
-    return (["text", "image", "video", "audio"] as ProtocolCapability[]).map((capability) => ({
-        label: { text: "文本", image: "图片", video: "视频", audio: "音频" }[capability],
+    return (["text", "image", "video", "audio", "model"] as ProtocolCapability[]).map((capability) => ({
+        label: { text: "文本", image: "图片", video: "视频", audio: "音频", model: "3D 模型" }[capability],
         options: protocols.filter((item) => item.capability === capability && item.enabled !== false).map((item) => ({ label: `${item.label} · ${item.create.replace(/^POST /, "")}`, value: item.value })),
     }));
 }

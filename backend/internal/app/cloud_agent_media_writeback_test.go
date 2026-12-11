@@ -213,3 +213,55 @@ func TestCloudAgentCapabilityGuidePublishesConnectionContracts(t *testing.T) {
 		}
 	}
 }
+
+func TestCloudAgentModelAndAudioResultWriteback(t *testing.T) {
+	for _, mode := range []string{"model", "audio"} {
+		t.Run(mode, func(t *testing.T) {
+			s, db, _ := agentMediaFixture(t)
+			task := &model.Task{ID: "media-output", UserID: "user", Type: "canvas_" + mode, Status: model.TaskStatusSucceeded}
+			descriptor, _ := cloudAgentNodeCapabilityForType(mode)
+			meta := descriptor.Metadata("draft")
+			meta["taskId"], meta["status"] = task.ID, "loading"
+			doc := map[string]any{"nodes": []any{map[string]any{"id": "target", "type": mode, "title": "result", "metadata": meta}}, "connections": []any{}}
+			raw, _ := json.Marshal(doc)
+			if err := db.Model(&model.CanvasProject{}).Where("id = ?", "agent-canvas").Update("payload_json", string(raw)).Error; err != nil {
+				t.Fatal(err)
+			}
+			if mode == "model" {
+				resource := &model.Resource{ID: "model-output", UserID: "user", Kind: "model", Status: model.ResourceStatusReady, MimeType: "model/gltf-binary", Size: 42}
+				if err := db.Create(resource).Error; err != nil {
+					t.Fatal(err)
+				}
+				asset := &model.Asset{ID: generationMediaAssetID(task.ID, 0), UserID: "user", Kind: "model", PayloadJSON: `{"kind":"model","data":{"storageKey":"resource:model-output","fileName":"model.glb","mimeType":"model/gltf-binary","bytes":42}}`}
+				if err := db.Create(asset).Error; err != nil {
+					t.Fatal(err)
+				}
+				task.ResultJSON = `{"mode":"model","models":[{"storageKey":"resource:model-output"}],"metadata":{"storageKey":"resource:wrong-source"}}`
+			} else {
+				task.ResultJSON = `{"mode":"audio","output":"text","text":"transcription"}`
+			}
+			policy, err := s.RuntimePolicy()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for attempt := 0; attempt < 2; attempt++ {
+				if _, err := completeCloudAgentMediaNode(s.repo, "user", "agent-canvas", "target", task, policy); err != nil {
+					t.Fatal(err)
+				}
+			}
+			canvas, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
+			stored, _ := creationDocument(canvas.PayloadJSON)
+			nodes, _ := creationObjects(stored["nodes"])
+			result := nodes["target"]["metadata"].(map[string]any)
+			if result["status"] != "success" {
+				t.Fatalf("not completed: %+v", result)
+			}
+			if mode == "model" && (result["storageKey"] != "resource:model-output" || result["fileName"] != "model.glb" || result["assetId"] != generationMediaAssetID(task.ID, 0)) {
+				t.Fatalf("model identity lost: %+v", result)
+			}
+			if mode == "audio" && (nodes["target"]["type"] != "text" || result["content"] != "transcription" || result["generationMode"] != "audio") {
+				t.Fatalf("transcription lost: %+v", result)
+			}
+		})
+	}
+}

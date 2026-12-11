@@ -101,7 +101,7 @@ export type ChannelModel = {
     description?: string;
     sortOrder?: number;
     icon: string;
-    capability: "text" | "image" | "video" | "audio" | "";
+    capability: "text" | "image" | "video" | "audio" | "model" | "";
     protocol?: import("@/lib/model-protocols").ModelProtocol;
     protocolRelease?: string;
     billingMode: "fixed_request" | "per_second" | "token" | "image_usage";

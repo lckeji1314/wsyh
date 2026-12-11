@@ -14,13 +14,14 @@ import { fetchOfficialAssetReference, type OfficialAsset, type OfficialAssetRefe
 import { resourceFileUrl } from "@/services/api/resources";
 import { compileCharacterReferencePrompt } from "@/lib/canvas/canvas-character-reference";
 
-type InsertableAsset = Extract<Asset, { kind: "text" | "image" | "video" | "audio" }>;
+type InsertableAsset = Extract<Asset, { kind: "text" | "image" | "video" | "audio" | "model" }>;
 
-export type InsertAssetPayload = { originalFileName?: string } & (
+export type InsertAssetPayload = { originalFileName?: string; audioProviderMetadata?: Record<string, unknown> } & (
     | { kind: "text"; content: string; title: string; assetId?: string }
     | { kind: "image"; dataUrl: string; title: string; url?: string; storageKey?: string; width?: number; height?: number; bytes?: number; mimeType?: string; assetId?: string; officialAssetId?: string }
     | { kind: "video"; url: string; title: string; storageKey?: string; width?: number; height?: number; durationMs?: number; hasAudio?: boolean; bytes?: number; mimeType?: string; assetId?: string; officialAssetId?: string }
     | { kind: "audio"; url: string; title: string; storageKey?: string; durationMs?: number; bytes?: number; mimeType?: string; assetId?: string; officialAssetId?: string }
+    | { kind: "model"; url: string; title: string; storageKey?: string; fileName: string; bytes?: number; mimeType?: string; assetId?: string }
     | {
           kind: "character";
           title: string;
@@ -52,7 +53,7 @@ export function AssetPickerModal({ open, multiple = true, onInsert, onClose }: P
     const { t } = useTranslation();
     const assets = useAssetStore((state) => state.assets);
     const externalAssetSources = useExternalAssetSources(open);
-    const insertableAssets = useMemo(() => assets.filter((asset): asset is InsertableAsset => asset.kind === "text" || asset.kind === "image" || asset.kind === "video" || asset.kind === "audio"), [assets]);
+    const insertableAssets = useMemo(() => assets.filter((asset): asset is InsertableAsset => asset.kind === "text" || asset.kind === "image" || asset.kind === "video" || asset.kind === "audio" || asset.kind === "model"), [assets]);
     const items = useMemo<AssetLibraryPickerItem[]>(
         () => [
             ...insertableAssets.map((asset) => ({
@@ -60,7 +61,7 @@ export function AssetPickerModal({ open, multiple = true, onInsert, onClose }: P
                 title: asset.title,
                 category: normalizeAssetCategory(asset.category),
                 archived: asset.status === "archived",
-                kindLabel: t(asset.kind === "image" ? "canvasA.media.image" : asset.kind === "video" ? "canvasA.media.video" : asset.kind === "audio" ? "canvasA.media.audio" : "canvasA.media.text"),
+                kindLabel: asset.kind === "model" ? "3D 模型" : t(asset.kind === "image" ? "canvasA.media.image" : asset.kind === "video" ? "canvasA.media.video" : asset.kind === "audio" ? "canvasA.media.audio" : "canvasA.media.text"),
                 mediaKind: asset.kind,
                 asset,
                 searchText: (asset.tags || []).join(" "),
@@ -78,7 +79,7 @@ export function AssetPickerModal({ open, multiple = true, onInsert, onClose }: P
             allowCharacters
             acceptRemoteItems
             open={open}
-            mediaKinds={["image", "video", "audio", "text"]}
+            mediaKinds={["image", "video", "audio", "text", "model"]}
             items={items}
             categoryLabels={{ ...categoryLabels, ...externalAssetSources.categoryLabels }}
             folders={externalAssetSources.folders}
@@ -119,7 +120,7 @@ export function assetPickerItemsToInsertPayloads(ids: string[], items: AssetLibr
         if (pickerItem.external) return externalAssetToInsertPayload(pickerItem.external);
         if (pickerItem.officialAsset) throw new Error("官方素材需要异步读取，请重新确认选择");
         const asset = pickerItem.asset;
-        if (!asset || (asset.kind !== "text" && asset.kind !== "image" && asset.kind !== "video" && asset.kind !== "audio")) {
+        if (!asset || (asset.kind !== "text" && asset.kind !== "image" && asset.kind !== "video" && asset.kind !== "audio" && asset.kind !== "model")) {
             throw new Error(translate("canvasA.assetPicker.notInsertable", { title: pickerItem.title }));
         }
         return { ...localAssetToInsertPayload(asset), originalFileName: typeof asset.metadata?.originalFileName === "string" ? asset.metadata.originalFileName : undefined };
@@ -173,8 +174,20 @@ function officialCharacterToInsertPayload(asset: OfficialAsset, reference: Offic
 }
 
 function localAssetToInsertPayload(asset: InsertableAsset): InsertAssetPayload {
+    if (asset.kind === "model") return { kind: "model", title: asset.title, assetId: asset.id, ...asset.data };
     if (asset.kind === "text") return { kind: "text", content: asset.data.content, title: asset.title, assetId: asset.id };
-    if (asset.kind === "audio") return { kind: "audio", url: asset.data.url, storageKey: asset.data.storageKey, title: asset.title, durationMs: asset.data.durationMs, bytes: asset.data.bytes, mimeType: asset.data.mimeType, assetId: asset.id };
+    if (asset.kind === "audio")
+        return {
+            kind: "audio",
+            url: asset.data.url,
+            storageKey: asset.data.storageKey,
+            title: asset.title,
+            durationMs: asset.data.durationMs,
+            bytes: asset.data.bytes,
+            mimeType: asset.data.mimeType,
+            assetId: asset.id,
+            audioProviderMetadata: asset.metadata?.audioProviderMetadata as Record<string, unknown> | undefined,
+        };
     if (asset.kind === "video")
         return {
             kind: "video",

@@ -5,6 +5,7 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -258,6 +259,20 @@ func enabledLogicalRouteSpecs(routes []cachedLogicalRoute) []CapabilitySpec {
 // Callers must pass only currently enabled routes; disabled or zero-weight
 // routes would otherwise advertise size tiers the public catalog cannot route.
 func capabilitySpecWithRoutePresets(spec CapabilitySpec, routes []CapabilitySpec) CapabilitySpec {
+	if spec.Capability == "audio" && len(routes) > 0 && routes[0].Audio != nil {
+		// Audio parameter names belong to one protocol. Do not combine unrelated
+		// vendor fields when a logical model deliberately has multiple routes.
+		consistent := true
+		for _, route := range routes[1:] {
+			consistent = consistent && reflect.DeepEqual(route.Audio, routes[0].Audio)
+		}
+		if consistent {
+			result := spec
+			result.Audio = routes[0].Audio
+			result.Inputs = routes[0].Inputs
+			return result
+		}
+	}
 	if spec.Capability == "image" {
 		for _, route := range routes {
 			if route.ImageParameters != nil {

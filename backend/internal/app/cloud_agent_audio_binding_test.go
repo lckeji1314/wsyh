@@ -1,9 +1,34 @@
 package app
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
+
+func TestCloudAgentAudioParametersSurviveGenerationContract(t *testing.T) {
+	args := cloudAgentMediaArgs{Mode: "audio", ChannelID: "channel", ChannelModelKey: "voice", AudioParameters: `{"dialogue":[{"voice":"Nova","text":"Hello"}],"effects":{"pitch":0},"instrumental":false}`}
+	spec, err := cloudAgentGenerationSpec(args, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := spec.Options.TaskConfig()
+	encoded, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var provider providerConfig
+	if err := json.Unmarshal(encoded, &provider); err != nil {
+		t.Fatal(err)
+	}
+	if provider.AudioParameters["instrumental"] != false || len(provider.AudioParameters["dialogue"].([]any)) != 1 {
+		t.Fatalf("parameters=%#v", provider.AudioParameters)
+	}
+	restored, err := cloudAgentGenerationSpec(cloudAgentMediaArgs{Mode: "audio", ChannelID: "channel", ChannelModelKey: "voice"}, nil, config)
+	if err != nil || restored.Options.AudioParameters == nil {
+		t.Fatalf("roundtrip: %#v error=%v", restored.Options, err)
+	}
+}
 
 func TestCloudAgentAudioModeRequiresClearReferenceIntent(t *testing.T) {
 	audioRefs := map[string]any{"referenceAudios": []any{map[string]any{"id": "audio-1"}}}

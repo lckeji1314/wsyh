@@ -61,6 +61,8 @@ export function PrevisAddDialog({
     onClose,
     onConfirm,
     onUploadModel,
+    onGenerateModel,
+    onChooseModel,
 }: {
     open: boolean;
     initialKind: PrevisAddKind;
@@ -72,6 +74,8 @@ export function PrevisAddDialog({
     onClose: () => void;
     onConfirm: (result: PrevisAddResult) => void;
     onUploadModel: () => void;
+    onGenerateModel: () => void;
+    onChooseModel: () => void;
 }) {
     const [kind, setKind] = useState<PrevisAddKind>(initialKind);
     const [actorTemplate, setActorTemplate] = useState<PrevisActorTemplate>(PREVIS_ACTOR_TEMPLATES[0]);
@@ -209,6 +213,12 @@ export function PrevisAddDialog({
                                     <FileUp className="size-3.5" />
                                     上传自己的角色模型（.glb / .gltf）
                                 </button>
+                                <button type="button" className="previs-add-dialog__link" onClick={onGenerateModel}>
+                                    生成 3D 模型
+                                </button>
+                                <button type="button" className="previs-add-dialog__link" onClick={onChooseModel}>
+                                    从素材库选择模型
+                                </button>
                             </>
                         ) : kind === "prop" ? (
                             <>
@@ -282,6 +292,12 @@ export function PrevisAddDialog({
                                 <button type="button" className="previs-add-dialog__link" onClick={onUploadModel}>
                                     <FileUp className="size-3.5" />
                                     上传本地模型（.glb / .gltf）
+                                </button>
+                                <button type="button" className="previs-add-dialog__link" onClick={onGenerateModel}>
+                                    生成 3D 模型
+                                </button>
+                                <button type="button" className="previs-add-dialog__link" onClick={onChooseModel}>
+                                    从素材库选择模型
                                 </button>
                             </>
                         ) : kind === "layout" ? (

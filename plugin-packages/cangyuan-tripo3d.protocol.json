@@ -1,0 +1,2478 @@
+{
+  "apiVersion": "yingce.plugin/v2",
+  "id": "cangyuan-tripo3d",
+  "name": "沧元算力 Tripo3D",
+  "version": "1.0.0",
+  "author": "影策 contributors",
+  "description": "沧元算力 Tripo3D 六型号三维生成协议。",
+  "documentation": "在请求协议管理中新建协议，将本 JSON 整体粘贴到高级 JSON。协议标识使用 cangyuan-tripo3d；渠道地址 https://direct-api.cangyuansuanli.cn，填写自己的 API Key。六个模型 ID 原样传递。按次定价由渠道配置；上游积分不是宿主 Token 用量。仅文生/单图/多视图生成与 GLB 结果，不提供后处理。tp1 参数少于普通路由，不支持的选项须留空；texture=false 时省略 pbr/texture_quality/delight。普通路由关闭贴图时同时发送 pbr=false。多视图须 2–4 张且含 front。图片须公网 URL。参考：https://ai.cangyuansuanli.cn/docs/chapters/tripo3d-3d",
+  "permissions": [
+    "generation.run",
+    "media.read"
+  ],
+  "runtime": {
+    "backend": "declarative"
+  },
+  "configuration": {
+    "fields": [
+      {
+        "name": "apiKey",
+        "type": "secret",
+        "label": "API Key",
+        "required": true
+      }
+    ]
+  },
+  "contributes": {
+    "providers": [
+      {
+        "id": "cangyuan-tripo3d",
+        "label": "沧元算力 Tripo3D",
+        "capabilities": [
+          "model"
+        ],
+        "scopes": [
+          "admin.system-channel",
+          "user.custom-channel",
+          "canvas",
+          "creation"
+        ],
+        "baseUrl": "https://direct-api.cangyuansuanli.cn",
+        "requiresPublicMediaUrls": true,
+        "detachedPolling": true,
+        "auth": {
+          "type": "bearer",
+          "field": "apiKey"
+        },
+        "parameters": [
+          {
+            "name": "model",
+            "type": "string",
+            "required": true,
+            "values": [
+              "tripo3d-v3.1",
+              "tripo3d-p1",
+              "tripo3d-p2",
+              "tp1-tripo3d-v3.1",
+              "tp1-tripo3d-p1",
+              "tp1-tripo3d-p2"
+            ],
+            "mapping": "model",
+            "description": "渠道填写所选模型的完整 ID。"
+          },
+          {
+            "name": "operation",
+            "type": "string",
+            "values": [
+              "text_to_model",
+              "image_to_model",
+              "multiview_to_model"
+            ],
+            "mapping": "mode",
+            "description": "文字生成、单图生成或多视图生成。"
+          },
+          {
+            "name": "prompt",
+            "type": "string",
+            "mapping": "prompt",
+            "description": "文生必填；普通路由最多 1024 字，tp1 路由最多 2000 字。"
+          },
+          {
+            "name": "images",
+            "type": "media[]",
+            "mapping": "image_url / inputs",
+            "description": "单图 1 张；多视图 2–4 张，front 必填，其他视角为 left/back/right。PNG、JPEG、WebP，单张不超过 20 MB。"
+          },
+          {
+            "name": "texture",
+            "type": "boolean",
+            "mapping": "texture",
+            "description": "生成彩色贴图，默认开启；关闭时同时关闭 PBR。"
+          },
+          {
+            "name": "pbr",
+            "type": "boolean",
+            "mapping": "pbr",
+            "description": "生成 PBR 材质，默认开启；仅贴图开启时有效。"
+          },
+          {
+            "name": "face_limit",
+            "type": "integer",
+            "mapping": "face_limit",
+            "description": "可留空自适应。H3.1 1–150万（detailed 200万）；P1 50–20000；P2 48–50000。tp1 下限 500，H3.1 standard 上限 100万。"
+          },
+          {
+            "name": "texture_quality",
+            "type": "string",
+            "values": [
+              "fast",
+              "standard",
+              "detailed",
+              "extreme"
+            ],
+            "mapping": "texture_quality",
+            "description": "贴图质量；tp1 路由不支持 fast。extreme 为 8K。"
+          },
+          {
+            "name": "geometry_quality",
+            "type": "string",
+            "values": [
+              "standard",
+              "detailed"
+            ],
+            "mapping": "geometry_quality",
+            "description": "仅 H3.1 支持；detailed 提高几何细节与面数上限。"
+          },
+          {
+            "name": "delight",
+            "type": "boolean",
+            "mapping": "delight",
+            "description": "贴图去光照。省略时采用上游默认值。"
+          },
+          {
+            "name": "negative_prompt",
+            "type": "string",
+            "mapping": "negative_prompt",
+            "description": "仅文生。普通路由最多 255 字；tp1 仅 H3.1 支持，最多 2000 字。"
+          },
+          {
+            "name": "model_seed",
+            "type": "integer",
+            "mapping": "model_seed",
+            "description": "几何随机种子。tp1 路由不支持。"
+          },
+          {
+            "name": "texture_seed",
+            "type": "integer",
+            "mapping": "texture_seed",
+            "description": "贴图随机种子。tp1 路由不支持。"
+          },
+          {
+            "name": "image_seed",
+            "type": "integer",
+            "mapping": "image_seed",
+            "description": "仅文生的内部参考图随机种子。tp1 路由不支持。"
+          },
+          {
+            "name": "texture_version",
+            "type": "string",
+            "values": [
+              "v3.5-20260815",
+              "v3.0-20250812"
+            ],
+            "mapping": "texture_version",
+            "description": "默认 v3.5；显式 v3.5 且未设置 delight 时，上游启用去光照。tp1 不支持。"
+          },
+          {
+            "name": "texture_alignment",
+            "type": "string",
+            "values": [
+              "original_image",
+              "geometry"
+            ],
+            "mapping": "texture_alignment",
+            "description": "仅图生与多视图：优先贴合原图或几何。tp1 不支持。"
+          },
+          {
+            "name": "orientation",
+            "type": "string",
+            "values": [
+              "default",
+              "align_image"
+            ],
+            "mapping": "orientation",
+            "description": "仅图生与多视图并且开启贴图时有效。tp1 不支持。"
+          },
+          {
+            "name": "enable_image_autofix",
+            "type": "boolean",
+            "mapping": "enable_image_autofix",
+            "description": "仅单图生成：补图与低清增强。tp1 不支持。"
+          },
+          {
+            "name": "auto_size",
+            "type": "boolean",
+            "mapping": "auto_size",
+            "description": "按真实尺寸缩放，单位米。tp1 不支持。"
+          },
+          {
+            "name": "export_uv",
+            "type": "boolean",
+            "mapping": "export_uv",
+            "description": "生成时展开 UV，默认开启。tp1 不支持。"
+          },
+          {
+            "name": "export_orientation",
+            "type": "string",
+            "values": [
+              "+x",
+              "-x",
+              "+y",
+              "-y"
+            ],
+            "mapping": "export_orientation",
+            "description": "导出朝向；计划继续后处理时留空。tp1 不支持。"
+          },
+          {
+            "name": "symmetry",
+            "type": "boolean",
+            "mapping": "symmetry",
+            "description": "仅 tp1-tripo3d-p2 支持左右对称。"
+          }
+        ],
+        "requestBindings": [
+          {
+            "name": "options",
+            "value": {
+              "$coalesce": [
+                {
+                  "$ref": "request.providerOptions.cangyuan-tripo3d"
+                },
+                {}
+              ]
+            }
+          },
+          {
+            "name": "tp1",
+            "value": {
+              "$in": [
+                {
+                  "$ref": "request.model"
+                },
+                [
+                  "tp1-tripo3d-v3.1",
+                  "tp1-tripo3d-p1",
+                  "tp1-tripo3d-p2"
+                ]
+              ]
+            }
+          },
+          {
+            "name": "hSeries",
+            "value": {
+              "$in": [
+                {
+                  "$ref": "request.model"
+                },
+                [
+                  "tripo3d-v3.1",
+                  "tp1-tripo3d-v3.1"
+                ]
+              ]
+            }
+          },
+          {
+            "name": "p1",
+            "value": {
+              "$in": [
+                {
+                  "$ref": "request.model"
+                },
+                [
+                  "tripo3d-p1",
+                  "tp1-tripo3d-p1"
+                ]
+              ]
+            }
+          },
+          {
+            "name": "images",
+            "value": {
+              "$sortByOrder": {
+                "$ref": "request.images"
+              }
+            }
+          },
+          {
+            "name": "operation",
+            "value": {
+              "$coalesce": [
+                {
+                  "$ref": "request.operation"
+                },
+                {
+                  "$if": {
+                    "condition": {
+                      "$gt": [
+                        {
+                          "$len": {
+                            "$ref": "bindings.images"
+                          }
+                        },
+                        1
+                      ]
+                    },
+                    "then": "multiview_to_model",
+                    "else": {
+                      "$if": {
+                        "condition": {
+                          "$gt": [
+                            {
+                              "$len": {
+                                "$ref": "bindings.images"
+                              }
+                            },
+                            0
+                          ]
+                        },
+                        "then": "image_to_model",
+                        "else": "text_to_model"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "textured",
+            "value": {
+              "$coalesce": [
+                {
+                  "$ref": "bindings.options.texture"
+                },
+                true
+              ]
+            }
+          },
+          {
+            "name": "namedViews",
+            "value": {
+              "$gt": [
+                {
+                  "$len": {
+                    "$filter": {
+                      "from": {
+                        "$ref": "bindings.images"
+                      },
+                      "as": "image",
+                      "where": {
+                        "$in": [
+                          {
+                            "$ref": "image.role"
+                          },
+                          [
+                            "front",
+                            "left",
+                            "back",
+                            "right"
+                          ]
+                        ]
+                      }
+                    }
+                  }
+                },
+                0
+              ]
+            }
+          },
+          {
+            "name": "front",
+            "value": {
+              "$first": {
+                "$map": {
+                  "from": {
+                    "$if": {
+                      "condition": {
+                        "$ref": "bindings.namedViews"
+                      },
+                      "then": {
+                        "$filter": {
+                          "from": {
+                            "$ref": "bindings.images"
+                          },
+                          "as": "image",
+                          "where": {
+                            "$eq": [
+                              {
+                                "$ref": "image.role"
+                              },
+                              "front"
+                            ]
+                          }
+                        }
+                      },
+                      "else": {
+                        "$filter": {
+                          "from": {
+                            "$ref": "bindings.images"
+                          },
+                          "as": "image",
+                          "where": {
+                            "$eq": [
+                              {
+                                "$ref": "imageIndex"
+                              },
+                              0
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "as": "image",
+                  "in": {
+                    "$ref": "image.value"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "name": "left",
+            "value": {
+              "$first": {
+                "$map": {
+                  "from": {
+                    "$if": {
+                      "condition": {
+                        "$ref": "bindings.namedViews"
+                      },
+                      "then": {
+                        "$filter": {
+                          "from": {
+                            "$ref": "bindings.images"
+                          },
+                          "as": "image",
+                          "where": {
+                            "$eq": [
+                              {
+                                "$ref": "image.role"
+                              },
+                              "left"
+                            ]
+                          }
+                        }
+                      },
+                      "else": {
+                        "$filter": {
+                          "from": {
+                            "$ref": "bindings.images"
+                          },
+                          "as": "image",
+                          "where": {
+                            "$eq": [
+                              {
+                                "$ref": "imageIndex"
+                              },
+                              1
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "as": "image",
+                  "in": {
+                    "$ref": "image.value"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "name": "back",
+            "value": {
+              "$first": {
+                "$map": {
+                  "from": {
+                    "$if": {
+                      "condition": {
+                        "$ref": "bindings.namedViews"
+                      },
+                      "then": {
+                        "$filter": {
+                          "from": {
+                            "$ref": "bindings.images"
+                          },
+                          "as": "image",
+                          "where": {
+                            "$eq": [
+                              {
+                                "$ref": "image.role"
+                              },
+                              "back"
+                            ]
+                          }
+                        }
+                      },
+                      "else": {
+                        "$filter": {
+                          "from": {
+                            "$ref": "bindings.images"
+                          },
+                          "as": "image",
+                          "where": {
+                            "$eq": [
+                              {
+                                "$ref": "imageIndex"
+                              },
+                              2
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "as": "image",
+                  "in": {
+                    "$ref": "image.value"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "name": "right",
+            "value": {
+              "$first": {
+                "$map": {
+                  "from": {
+                    "$if": {
+                      "condition": {
+                        "$ref": "bindings.namedViews"
+                      },
+                      "then": {
+                        "$filter": {
+                          "from": {
+                            "$ref": "bindings.images"
+                          },
+                          "as": "image",
+                          "where": {
+                            "$eq": [
+                              {
+                                "$ref": "image.role"
+                              },
+                              "right"
+                            ]
+                          }
+                        }
+                      },
+                      "else": {
+                        "$filter": {
+                          "from": {
+                            "$ref": "bindings.images"
+                          },
+                          "as": "image",
+                          "where": {
+                            "$eq": [
+                              {
+                                "$ref": "imageIndex"
+                              },
+                              3
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "as": "image",
+                  "in": {
+                    "$ref": "image.value"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "name": "viewInputs",
+            "value": [
+              {
+                "$if": {
+                  "condition": {
+                    "$ref": "bindings.front"
+                  },
+                  "then": {
+                    "front": {
+                      "$ref": "bindings.front"
+                    }
+                  },
+                  "else": null
+                }
+              },
+              {
+                "$if": {
+                  "condition": {
+                    "$ref": "bindings.left"
+                  },
+                  "then": {
+                    "left": {
+                      "$ref": "bindings.left"
+                    }
+                  },
+                  "else": null
+                }
+              },
+              {
+                "$if": {
+                  "condition": {
+                    "$ref": "bindings.back"
+                  },
+                  "then": {
+                    "back": {
+                      "$ref": "bindings.back"
+                    }
+                  },
+                  "else": null
+                }
+              },
+              {
+                "$if": {
+                  "condition": {
+                    "$ref": "bindings.right"
+                  },
+                  "then": {
+                    "right": {
+                      "$ref": "bindings.right"
+                    }
+                  },
+                  "else": null
+                }
+              }
+            ]
+          },
+          {
+            "name": "minFaces",
+            "value": {
+              "$if": {
+                "condition": {
+                  "$ref": "bindings.tp1"
+                },
+                "then": 500,
+                "else": {
+                  "$if": {
+                    "condition": {
+                      "$ref": "bindings.p1"
+                    },
+                    "then": 50,
+                    "else": {
+                      "$if": {
+                        "condition": {
+                          "$ref": "bindings.hSeries"
+                        },
+                        "then": 1,
+                        "else": 48
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "name": "maxFaces",
+            "value": {
+              "$if": {
+                "condition": {
+                  "$ref": "bindings.p1"
+                },
+                "then": 20000,
+                "else": {
+                  "$if": {
+                    "condition": {
+                      "$ref": "bindings.hSeries"
+                    },
+                    "then": {
+                      "$if": {
+                        "condition": {
+                          "$eq": [
+                            {
+                              "$ref": "bindings.options.geometry_quality"
+                            },
+                            "detailed"
+                          ]
+                        },
+                        "then": 2000000,
+                        "else": {
+                          "$if": {
+                            "condition": {
+                              "$ref": "bindings.tp1"
+                            },
+                            "then": 1000000,
+                            "else": 1500000
+                          }
+                        }
+                      }
+                    },
+                    "else": 50000
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "validations": [
+          {
+            "assert": {
+              "$in": [
+                {
+                  "$ref": "request.model"
+                },
+                [
+                  "tripo3d-v3.1",
+                  "tripo3d-p1",
+                  "tripo3d-p2",
+                  "tp1-tripo3d-v3.1",
+                  "tp1-tripo3d-p1",
+                  "tp1-tripo3d-p2"
+                ]
+              ]
+            },
+            "message": "请选择本协议支持的完整 Tripo 模型 ID。"
+          },
+          {
+            "assert": {
+              "$in": [
+                {
+                  "$ref": "bindings.operation"
+                },
+                [
+                  "text_to_model",
+                  "image_to_model",
+                  "multiview_to_model"
+                ]
+              ]
+            },
+            "message": "生成方式必须为 text_to_model、image_to_model 或 multiview_to_model。"
+          },
+          {
+            "assert": {
+              "$and": [
+                {
+                  "$eq": [
+                    {
+                      "$len": {
+                        "$ref": "request.videos"
+                      }
+                    },
+                    0
+                  ]
+                },
+                {
+                  "$eq": [
+                    {
+                      "$len": {
+                        "$ref": "request.audios"
+                      }
+                    },
+                    0
+                  ]
+                }
+              ]
+            },
+            "message": "Tripo 三维生成只接收文本和图片。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$not": {
+                    "$eq": [
+                      {
+                        "$ref": "bindings.operation"
+                      },
+                      "text_to_model"
+                    ]
+                  }
+                },
+                {
+                  "$and": [
+                    {
+                      "$gt": [
+                        {
+                          "$len": {
+                            "$trim": {
+                              "$ref": "request.prompt"
+                            }
+                          }
+                        },
+                        0
+                      ]
+                    },
+                    {
+                      "$lte": [
+                        {
+                          "$len": {
+                            "$ref": "request.prompt"
+                          }
+                        },
+                        {
+                          "$if": {
+                            "condition": {
+                              "$ref": "bindings.tp1"
+                            },
+                            "then": 2000,
+                            "else": 1024
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "$eq": [
+                        {
+                          "$len": {
+                            "$ref": "bindings.images"
+                          }
+                        },
+                        0
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "message": "文生模式需有效提示词且不接收图片；普通路由最多 1024 字，tp1 最多 2000 字。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$not": {
+                    "$eq": [
+                      {
+                        "$ref": "bindings.operation"
+                      },
+                      "image_to_model"
+                    ]
+                  }
+                },
+                {
+                  "$eq": [
+                    {
+                      "$len": {
+                        "$ref": "bindings.images"
+                      }
+                    },
+                    1
+                  ]
+                }
+              ]
+            },
+            "message": "单图模式须提供一张图片。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$not": {
+                    "$eq": [
+                      {
+                        "$ref": "bindings.operation"
+                      },
+                      "multiview_to_model"
+                    ]
+                  }
+                },
+                {
+                  "$and": [
+                    {
+                      "$gte": [
+                        {
+                          "$len": {
+                            "$ref": "bindings.images"
+                          }
+                        },
+                        2
+                      ]
+                    },
+                    {
+                      "$lte": [
+                        {
+                          "$len": {
+                            "$ref": "bindings.images"
+                          }
+                        },
+                        4
+                      ]
+                    },
+                    {
+                      "$gt": [
+                        {
+                          "$len": {
+                            "$ref": "bindings.front"
+                          }
+                        },
+                        0
+                      ]
+                    },
+                    {
+                      "$eq": [
+                        {
+                          "$len": {
+                            "$ref": "bindings.viewInputs"
+                          }
+                        },
+                        {
+                          "$len": {
+                            "$ref": "bindings.images"
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "message": "多视图须有 2–4 张图片且包含 front；视角不得重复。无视角标签时按 front、left、back、right 排序。"
+          },
+          {
+            "assert": {
+              "$eq": [
+                {
+                  "$len": {
+                    "$filter": {
+                      "from": {
+                        "$ref": "bindings.images"
+                      },
+                      "as": "image",
+                      "where": {
+                        "$not": {
+                          "$publicMediaUrl": {
+                            "$ref": "image.value"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                0
+              ]
+            },
+            "message": "参考图片须为可公开访问的 HTTP(S) 地址，不接收 base64 或本机地址。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$not": {
+                    "$ref": "bindings.namedViews"
+                  }
+                },
+                {
+                  "$eq": [
+                    {
+                      "$len": {
+                        "$filter": {
+                          "from": {
+                            "$ref": "bindings.images"
+                          },
+                          "as": "image",
+                          "where": {
+                            "$not": {
+                              "$in": [
+                                {
+                                  "$ref": "image.role"
+                                },
+                                [
+                                  "front",
+                                  "left",
+                                  "back",
+                                  "right"
+                                ]
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    },
+                    0
+                  ]
+                }
+              ]
+            },
+            "message": "使用命名视角时，每张图须指定 front、left、back 或 right。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$eq": [
+                    {
+                      "$omitEmpty": {
+                        "$ref": "bindings.options.face_limit"
+                      }
+                    },
+                    null
+                  ]
+                },
+                {
+                  "$and": [
+                    {
+                      "$eq": [
+                        {
+                          "$ref": "bindings.options.face_limit"
+                        },
+                        {
+                          "$toInt": {
+                            "$ref": "bindings.options.face_limit"
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "$gte": [
+                        {
+                          "$ref": "bindings.options.face_limit"
+                        },
+                        {
+                          "$ref": "bindings.minFaces"
+                        }
+                      ]
+                    },
+                    {
+                      "$lte": [
+                        {
+                          "$ref": "bindings.options.face_limit"
+                        },
+                        {
+                          "$ref": "bindings.maxFaces"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "message": "face_limit 超出所选型号和几何质量允许的整数范围。"
+          },
+          {
+            "assert": {
+              "$and": [
+                {
+                  "$eq": [
+                    {
+                      "$omitEmpty": {
+                        "$ref": "bindings.options.compress"
+                      }
+                    },
+                    null
+                  ]
+                },
+                {
+                  "$or": [
+                    {
+                      "$eq": [
+                        {
+                          "$omitEmpty": {
+                            "$ref": "bindings.options.quad"
+                          }
+                        },
+                        null
+                      ]
+                    },
+                    {
+                      "$eq": [
+                        {
+                          "$ref": "bindings.options.quad"
+                        },
+                        false
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "$or": [
+                    {
+                      "$eq": [
+                        {
+                          "$omitEmpty": {
+                            "$ref": "bindings.options.generate_parts"
+                          }
+                        },
+                        null
+                      ]
+                    },
+                    {
+                      "$eq": [
+                        {
+                          "$ref": "bindings.options.generate_parts"
+                        },
+                        false
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "message": "当前插件输出可直接预览的 GLB，不支持 quad、compress 或 generate_parts。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$not": {
+                    "$eq": [
+                      {
+                        "$ref": "bindings.operation"
+                      },
+                      "text_to_model"
+                    ]
+                  }
+                },
+                {
+                  "$or": [
+                    {
+                      "$eq": [
+                        {
+                          "$omitEmpty": {
+                            "$ref": "bindings.options.negative_prompt"
+                          }
+                        },
+                        null
+                      ]
+                    },
+                    {
+                      "$lte": [
+                        {
+                          "$len": {
+                            "$ref": "bindings.options.negative_prompt"
+                          }
+                        },
+                        {
+                          "$if": {
+                            "condition": {
+                              "$ref": "bindings.tp1"
+                            },
+                            "then": 2000,
+                            "else": 255
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "message": "negative_prompt 超过允许长度。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$eq": [
+                    {
+                      "$omitEmpty": {
+                        "$ref": "bindings.options.geometry_quality"
+                      }
+                    },
+                    null
+                  ]
+                },
+                {
+                  "$ref": "bindings.hSeries"
+                }
+              ]
+            },
+            "message": "geometry_quality 仅适用于 H3.1。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$not": {
+                    "$ref": "bindings.tp1"
+                  }
+                },
+                {
+                  "$not": {
+                    "$eq": [
+                      {
+                        "$ref": "bindings.options.texture_quality"
+                      },
+                      "fast"
+                    ]
+                  }
+                }
+              ]
+            },
+            "message": "tp1 路由不支持 fast 贴图质量。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$eq": [
+                    {
+                      "$omitEmpty": {
+                        "$ref": "bindings.options.texture"
+                      }
+                    },
+                    null
+                  ]
+                },
+                {
+                  "$in": [
+                    {
+                      "$ref": "bindings.options.texture"
+                    },
+                    [
+                      true,
+                      false
+                    ]
+                  ]
+                }
+              ]
+            },
+            "message": "texture 必须为布尔值。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$eq": [
+                    {
+                      "$omitEmpty": {
+                        "$ref": "bindings.options.pbr"
+                      }
+                    },
+                    null
+                  ]
+                },
+                {
+                  "$in": [
+                    {
+                      "$ref": "bindings.options.pbr"
+                    },
+                    [
+                      true,
+                      false
+                    ]
+                  ]
+                }
+              ]
+            },
+            "message": "pbr 必须为布尔值。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$eq": [
+                    {
+                      "$omitEmpty": {
+                        "$ref": "bindings.options.delight"
+                      }
+                    },
+                    null
+                  ]
+                },
+                {
+                  "$in": [
+                    {
+                      "$ref": "bindings.options.delight"
+                    },
+                    [
+                      true,
+                      false
+                    ]
+                  ]
+                }
+              ]
+            },
+            "message": "delight 必须为布尔值。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$eq": [
+                    {
+                      "$omitEmpty": {
+                        "$ref": "bindings.options.auto_size"
+                      }
+                    },
+                    null
+                  ]
+                },
+                {
+                  "$in": [
+                    {
+                      "$ref": "bindings.options.auto_size"
+                    },
+                    [
+                      true,
+                      false
+                    ]
+                  ]
+                }
+              ]
+            },
+            "message": "auto_size 必须为布尔值。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$eq": [
+                    {
+                      "$omitEmpty": {
+                        "$ref": "bindings.options.export_uv"
+                      }
+                    },
+                    null
+                  ]
+                },
+                {
+                  "$in": [
+                    {
+                      "$ref": "bindings.options.export_uv"
+                    },
+                    [
+                      true,
+                      false
+                    ]
+                  ]
+                }
+              ]
+            },
+            "message": "export_uv 必须为布尔值。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$eq": [
+                    {
+                      "$omitEmpty": {
+                        "$ref": "bindings.options.enable_image_autofix"
+                      }
+                    },
+                    null
+                  ]
+                },
+                {
+                  "$in": [
+                    {
+                      "$ref": "bindings.options.enable_image_autofix"
+                    },
+                    [
+                      true,
+                      false
+                    ]
+                  ]
+                }
+              ]
+            },
+            "message": "enable_image_autofix 必须为布尔值。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$eq": [
+                    {
+                      "$omitEmpty": {
+                        "$ref": "bindings.options.symmetry"
+                      }
+                    },
+                    null
+                  ]
+                },
+                {
+                  "$in": [
+                    {
+                      "$ref": "bindings.options.symmetry"
+                    },
+                    [
+                      true,
+                      false
+                    ]
+                  ]
+                }
+              ]
+            },
+            "message": "symmetry 必须为布尔值。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$eq": [
+                    {
+                      "$omitEmpty": {
+                        "$ref": "bindings.options.model_seed"
+                      }
+                    },
+                    null
+                  ]
+                },
+                {
+                  "$eq": [
+                    {
+                      "$ref": "bindings.options.model_seed"
+                    },
+                    {
+                      "$toInt": {
+                        "$ref": "bindings.options.model_seed"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            "message": "model_seed 必须为整数。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$eq": [
+                    {
+                      "$omitEmpty": {
+                        "$ref": "bindings.options.texture_seed"
+                      }
+                    },
+                    null
+                  ]
+                },
+                {
+                  "$eq": [
+                    {
+                      "$ref": "bindings.options.texture_seed"
+                    },
+                    {
+                      "$toInt": {
+                        "$ref": "bindings.options.texture_seed"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            "message": "texture_seed 必须为整数。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$eq": [
+                    {
+                      "$omitEmpty": {
+                        "$ref": "bindings.options.image_seed"
+                      }
+                    },
+                    null
+                  ]
+                },
+                {
+                  "$eq": [
+                    {
+                      "$ref": "bindings.options.image_seed"
+                    },
+                    {
+                      "$toInt": {
+                        "$ref": "bindings.options.image_seed"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            "message": "image_seed 必须为整数。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$eq": [
+                    {
+                      "$omitEmpty": {
+                        "$ref": "bindings.options.texture_quality"
+                      }
+                    },
+                    null
+                  ]
+                },
+                {
+                  "$in": [
+                    {
+                      "$ref": "bindings.options.texture_quality"
+                    },
+                    [
+                      "fast",
+                      "standard",
+                      "detailed",
+                      "extreme"
+                    ]
+                  ]
+                }
+              ]
+            },
+            "message": "texture_quality 不是支持的选项。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$eq": [
+                    {
+                      "$omitEmpty": {
+                        "$ref": "bindings.options.geometry_quality"
+                      }
+                    },
+                    null
+                  ]
+                },
+                {
+                  "$in": [
+                    {
+                      "$ref": "bindings.options.geometry_quality"
+                    },
+                    [
+                      "standard",
+                      "detailed"
+                    ]
+                  ]
+                }
+              ]
+            },
+            "message": "geometry_quality 不是支持的选项。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$eq": [
+                    {
+                      "$omitEmpty": {
+                        "$ref": "bindings.options.texture_version"
+                      }
+                    },
+                    null
+                  ]
+                },
+                {
+                  "$in": [
+                    {
+                      "$ref": "bindings.options.texture_version"
+                    },
+                    [
+                      "v3.5-20260815",
+                      "v3.0-20250812"
+                    ]
+                  ]
+                }
+              ]
+            },
+            "message": "texture_version 不是支持的选项。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$eq": [
+                    {
+                      "$omitEmpty": {
+                        "$ref": "bindings.options.texture_alignment"
+                      }
+                    },
+                    null
+                  ]
+                },
+                {
+                  "$in": [
+                    {
+                      "$ref": "bindings.options.texture_alignment"
+                    },
+                    [
+                      "original_image",
+                      "geometry"
+                    ]
+                  ]
+                }
+              ]
+            },
+            "message": "texture_alignment 不是支持的选项。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$eq": [
+                    {
+                      "$omitEmpty": {
+                        "$ref": "bindings.options.orientation"
+                      }
+                    },
+                    null
+                  ]
+                },
+                {
+                  "$in": [
+                    {
+                      "$ref": "bindings.options.orientation"
+                    },
+                    [
+                      "default",
+                      "align_image"
+                    ]
+                  ]
+                }
+              ]
+            },
+            "message": "orientation 不是支持的选项。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$eq": [
+                    {
+                      "$omitEmpty": {
+                        "$ref": "bindings.options.export_orientation"
+                      }
+                    },
+                    null
+                  ]
+                },
+                {
+                  "$in": [
+                    {
+                      "$ref": "bindings.options.export_orientation"
+                    },
+                    [
+                      "+x",
+                      "-x",
+                      "+y",
+                      "-y"
+                    ]
+                  ]
+                }
+              ]
+            },
+            "message": "export_orientation 不是支持的选项。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$not": {
+                    "$ref": "bindings.tp1"
+                  }
+                },
+                {
+                  "$and": [
+                    {
+                      "$eq": [
+                        {
+                          "$omitEmpty": {
+                            "$ref": "bindings.options.model_seed"
+                          }
+                        },
+                        null
+                      ]
+                    },
+                    {
+                      "$eq": [
+                        {
+                          "$omitEmpty": {
+                            "$ref": "bindings.options.texture_seed"
+                          }
+                        },
+                        null
+                      ]
+                    },
+                    {
+                      "$eq": [
+                        {
+                          "$omitEmpty": {
+                            "$ref": "bindings.options.image_seed"
+                          }
+                        },
+                        null
+                      ]
+                    },
+                    {
+                      "$eq": [
+                        {
+                          "$omitEmpty": {
+                            "$ref": "bindings.options.texture_version"
+                          }
+                        },
+                        null
+                      ]
+                    },
+                    {
+                      "$eq": [
+                        {
+                          "$omitEmpty": {
+                            "$ref": "bindings.options.texture_alignment"
+                          }
+                        },
+                        null
+                      ]
+                    },
+                    {
+                      "$eq": [
+                        {
+                          "$omitEmpty": {
+                            "$ref": "bindings.options.orientation"
+                          }
+                        },
+                        null
+                      ]
+                    },
+                    {
+                      "$eq": [
+                        {
+                          "$omitEmpty": {
+                            "$ref": "bindings.options.enable_image_autofix"
+                          }
+                        },
+                        null
+                      ]
+                    },
+                    {
+                      "$eq": [
+                        {
+                          "$omitEmpty": {
+                            "$ref": "bindings.options.auto_size"
+                          }
+                        },
+                        null
+                      ]
+                    },
+                    {
+                      "$eq": [
+                        {
+                          "$omitEmpty": {
+                            "$ref": "bindings.options.export_uv"
+                          }
+                        },
+                        null
+                      ]
+                    },
+                    {
+                      "$eq": [
+                        {
+                          "$omitEmpty": {
+                            "$ref": "bindings.options.export_orientation"
+                          }
+                        },
+                        null
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "message": "tp1 路由不接收随机种子、贴图版本、对齐、自动修复、尺寸或导出参数，请留空。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$not": {
+                    "$ref": "bindings.tp1"
+                  }
+                },
+                {
+                  "$ref": "bindings.hSeries"
+                },
+                {
+                  "$eq": [
+                    {
+                      "$omitEmpty": {
+                        "$ref": "bindings.options.negative_prompt"
+                      }
+                    },
+                    null
+                  ]
+                }
+              ]
+            },
+            "message": "tp1 的 P1/P2 不支持 negative_prompt。"
+          },
+          {
+            "assert": {
+              "$or": [
+                {
+                  "$eq": [
+                    {
+                      "$omitEmpty": {
+                        "$ref": "bindings.options.symmetry"
+                      }
+                    },
+                    null
+                  ]
+                },
+                {
+                  "$eq": [
+                    {
+                      "$ref": "request.model"
+                    },
+                    "tp1-tripo3d-p2"
+                  ]
+                }
+              ]
+            },
+            "message": "symmetry 仅适用于 tp1-tripo3d-p2。"
+          },
+          {
+            "assert": {
+              "$eq": [
+                {
+                  "$omitEmpty": {
+                    "$ref": "bindings.options.smart_low_poly"
+                  }
+                },
+                null
+              ]
+            },
+            "message": "第三方协议未公开 smart_low_poly，请使用 P1/P2 控制低多边形输出。"
+          }
+        ],
+        "create": {
+          "method": "POST",
+          "path": "/v1/3d/generations",
+          "originPath": true,
+          "contentType": "application/json",
+          "body": {
+            "model": {
+              "$ref": "request.model"
+            },
+            "mode": {
+              "$if": {
+                "condition": {
+                  "$eq": [
+                    {
+                      "$ref": "bindings.operation"
+                    },
+                    "text_to_model"
+                  ]
+                },
+                "then": "text-to-3d",
+                "else": {
+                  "$if": {
+                    "condition": {
+                      "$eq": [
+                        {
+                          "$ref": "bindings.operation"
+                        },
+                        "image_to_model"
+                      ]
+                    },
+                    "then": "image-to-3d",
+                    "else": "multiview-to-3d"
+                  }
+                }
+              }
+            },
+            "prompt": {
+              "$if": {
+                "condition": {
+                  "$eq": [
+                    {
+                      "$ref": "bindings.operation"
+                    },
+                    "text_to_model"
+                  ]
+                },
+                "then": {
+                  "$ref": "request.prompt"
+                },
+                "else": null
+              }
+            },
+            "image_url": {
+              "$if": {
+                "condition": {
+                  "$eq": [
+                    {
+                      "$ref": "bindings.operation"
+                    },
+                    "image_to_model"
+                  ]
+                },
+                "then": {
+                  "$ref": "bindings.images.0.value"
+                },
+                "else": null
+              }
+            },
+            "inputs": {
+              "$if": {
+                "condition": {
+                  "$eq": [
+                    {
+                      "$ref": "bindings.operation"
+                    },
+                    "multiview_to_model"
+                  ]
+                },
+                "then": {
+                  "$ref": "bindings.viewInputs"
+                },
+                "else": null
+              }
+            },
+            "texture": {
+              "$ref": "bindings.textured"
+            },
+            "pbr": {
+              "$if": {
+                "condition": {
+                  "$ref": "bindings.textured"
+                },
+                "then": {
+                  "$coalesce": [
+                    {
+                      "$ref": "bindings.options.pbr"
+                    },
+                    true
+                  ]
+                },
+                "else": {
+                  "$if": {
+                    "condition": {
+                      "$ref": "bindings.tp1"
+                    },
+                    "then": null,
+                    "else": false
+                  }
+                }
+              }
+            },
+            "face_limit": {
+              "$omitEmpty": {
+                "$ref": "bindings.options.face_limit"
+              }
+            },
+            "texture_quality": {
+              "$if": {
+                "condition": {
+                  "$ref": "bindings.textured"
+                },
+                "then": {
+                  "$omitEmpty": {
+                    "$ref": "bindings.options.texture_quality"
+                  }
+                },
+                "else": null
+              }
+            },
+            "delight": {
+              "$if": {
+                "condition": {
+                  "$ref": "bindings.textured"
+                },
+                "then": {
+                  "$ref": "bindings.options.delight"
+                },
+                "else": null
+              }
+            },
+            "geometry_quality": {
+              "$if": {
+                "condition": {
+                  "$ref": "bindings.hSeries"
+                },
+                "then": {
+                  "$omitEmpty": {
+                    "$ref": "bindings.options.geometry_quality"
+                  }
+                },
+                "else": null
+              }
+            },
+            "negative_prompt": {
+              "$if": {
+                "condition": {
+                  "$eq": [
+                    {
+                      "$ref": "bindings.operation"
+                    },
+                    "text_to_model"
+                  ]
+                },
+                "then": {
+                  "$omitEmpty": {
+                    "$ref": "bindings.options.negative_prompt"
+                  }
+                },
+                "else": null
+              }
+            },
+            "model_seed": {
+              "$if": {
+                "condition": {
+                  "$not": {
+                    "$ref": "bindings.tp1"
+                  }
+                },
+                "then": {
+                  "$ref": "bindings.options.model_seed"
+                },
+                "else": null
+              }
+            },
+            "texture_seed": {
+              "$if": {
+                "condition": {
+                  "$and": [
+                    {
+                      "$not": {
+                        "$ref": "bindings.tp1"
+                      }
+                    },
+                    {
+                      "$ref": "bindings.textured"
+                    }
+                  ]
+                },
+                "then": {
+                  "$ref": "bindings.options.texture_seed"
+                },
+                "else": null
+              }
+            },
+            "image_seed": {
+              "$if": {
+                "condition": {
+                  "$and": [
+                    {
+                      "$not": {
+                        "$ref": "bindings.tp1"
+                      }
+                    },
+                    {
+                      "$eq": [
+                        {
+                          "$ref": "bindings.operation"
+                        },
+                        "text_to_model"
+                      ]
+                    }
+                  ]
+                },
+                "then": {
+                  "$ref": "bindings.options.image_seed"
+                },
+                "else": null
+              }
+            },
+            "texture_version": {
+              "$if": {
+                "condition": {
+                  "$and": [
+                    {
+                      "$not": {
+                        "$ref": "bindings.tp1"
+                      }
+                    },
+                    {
+                      "$ref": "bindings.textured"
+                    }
+                  ]
+                },
+                "then": {
+                  "$omitEmpty": {
+                    "$ref": "bindings.options.texture_version"
+                  }
+                },
+                "else": null
+              }
+            },
+            "texture_alignment": {
+              "$if": {
+                "condition": {
+                  "$and": [
+                    {
+                      "$not": {
+                        "$ref": "bindings.tp1"
+                      }
+                    },
+                    {
+                      "$not": {
+                        "$eq": [
+                          {
+                            "$ref": "bindings.operation"
+                          },
+                          "text_to_model"
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "then": {
+                  "$omitEmpty": {
+                    "$ref": "bindings.options.texture_alignment"
+                  }
+                },
+                "else": null
+              }
+            },
+            "orientation": {
+              "$if": {
+                "condition": {
+                  "$and": [
+                    {
+                      "$not": {
+                        "$ref": "bindings.tp1"
+                      }
+                    },
+                    {
+                      "$not": {
+                        "$eq": [
+                          {
+                            "$ref": "bindings.operation"
+                          },
+                          "text_to_model"
+                        ]
+                      }
+                    },
+                    {
+                      "$ref": "bindings.textured"
+                    }
+                  ]
+                },
+                "then": {
+                  "$omitEmpty": {
+                    "$ref": "bindings.options.orientation"
+                  }
+                },
+                "else": null
+              }
+            },
+            "enable_image_autofix": {
+              "$if": {
+                "condition": {
+                  "$and": [
+                    {
+                      "$not": {
+                        "$ref": "bindings.tp1"
+                      }
+                    },
+                    {
+                      "$eq": [
+                        {
+                          "$ref": "bindings.operation"
+                        },
+                        "image_to_model"
+                      ]
+                    }
+                  ]
+                },
+                "then": {
+                  "$ref": "bindings.options.enable_image_autofix"
+                },
+                "else": null
+              }
+            },
+            "auto_size": {
+              "$if": {
+                "condition": {
+                  "$not": {
+                    "$ref": "bindings.tp1"
+                  }
+                },
+                "then": {
+                  "$ref": "bindings.options.auto_size"
+                },
+                "else": null
+              }
+            },
+            "export_uv": {
+              "$if": {
+                "condition": {
+                  "$not": {
+                    "$ref": "bindings.tp1"
+                  }
+                },
+                "then": {
+                  "$ref": "bindings.options.export_uv"
+                },
+                "else": null
+              }
+            },
+            "export_orientation": {
+              "$if": {
+                "condition": {
+                  "$not": {
+                    "$ref": "bindings.tp1"
+                  }
+                },
+                "then": {
+                  "$omitEmpty": {
+                    "$ref": "bindings.options.export_orientation"
+                  }
+                },
+                "else": null
+              }
+            },
+            "symmetry": {
+              "$if": {
+                "condition": {
+                  "$eq": [
+                    {
+                      "$ref": "request.model"
+                    },
+                    "tp1-tripo3d-p2"
+                  ]
+                },
+                "then": {
+                  "$ref": "bindings.options.symmetry"
+                },
+                "else": null
+              }
+            }
+          }
+        },
+        "poll": {
+          "method": "GET",
+          "path": "/v1/3d/generations/{{taskId}}",
+          "originPath": true
+        },
+        "response": {
+          "taskId": {
+            "$coalesce": [
+              {
+                "$ref": "response.id"
+              },
+              {
+                "$ref": "taskId"
+              }
+            ]
+          },
+          "status": {
+            "$if": {
+              "condition": false,
+              "then": "failed",
+              "else": {
+                "$if": {
+                  "condition": {
+                    "$eq": [
+                      {
+                        "$ref": "response.status"
+                      },
+                      "completed"
+                    ]
+                  },
+                  "then": {
+                    "$if": {
+                      "condition": {
+                        "$and": [
+                          {
+                            "$eq": [
+                              {
+                                "$ref": "response.status"
+                              },
+                              "completed"
+                            ]
+                          },
+                          {
+                            "$publicMediaUrl": {
+                              "$ref": "response.data.0.url"
+                            }
+                          }
+                        ]
+                      },
+                      "then": "succeeded",
+                      "else": "failed"
+                    }
+                  },
+                  "else": {
+                    "$if": {
+                      "condition": {
+                        "$in": [
+                          {
+                            "$ref": "response.status"
+                          },
+                          [
+                            "failed",
+                            "cancelled",
+                            "banned",
+                            "expired"
+                          ]
+                        ]
+                      },
+                      "then": "failed",
+                      "else": {
+                        "$if": {
+                          "condition": {
+                            "$in": [
+                              {
+                                "$ref": "response.status"
+                              },
+                              [
+                                "running",
+                                "in_progress"
+                              ]
+                            ]
+                          },
+                          "then": "running",
+                          "else": {
+                            "$if": {
+                              "condition": {
+                                "$or": [
+                                  {
+                                    "$eq": [
+                                      {
+                                        "$ref": "response.status"
+                                      },
+                                      "queued"
+                                    ]
+                                  },
+                                  {
+                                    "$and": [
+                                      {
+                                        "$eq": [
+                                          {
+                                            "$omitEmpty": {
+                                              "$ref": "response.status"
+                                            }
+                                          },
+                                          null
+                                        ]
+                                      },
+                                      {
+                                        "$gt": [
+                                          {
+                                            "$len": {
+                                              "$ref": "response.id"
+                                            }
+                                          },
+                                          0
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              },
+                              "then": "pending",
+                              "else": "running"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "message": {
+            "$coalesce": [
+              {
+                "$ref": "response.error.message"
+              },
+              {
+                "$ref": "response.message"
+              },
+              {
+                "$if": {
+                  "condition": {
+                    "$and": [
+                      {
+                        "$eq": [
+                          {
+                            "$ref": "response.status"
+                          },
+                          "completed"
+                        ]
+                      },
+                      {
+                        "$not": {
+                          "$and": [
+                            {
+                              "$eq": [
+                                {
+                                  "$ref": "response.status"
+                                },
+                                "completed"
+                              ]
+                            },
+                            {
+                              "$publicMediaUrl": {
+                                "$ref": "response.data.0.url"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  "then": "任务已完成但没有可下载的 GLB 模型地址。",
+                  "else": null
+                }
+              }
+            ]
+          },
+          "models": {
+            "$if": {
+              "condition": {
+                "$and": [
+                  {
+                    "$eq": [
+                      {
+                        "$ref": "response.status"
+                      },
+                      "completed"
+                    ]
+                  },
+                  {
+                    "$publicMediaUrl": {
+                      "$ref": "response.data.0.url"
+                    }
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "url": {
+                    "$ref": "response.data.0.url"
+                  },
+                  "mimeType": "model/gltf-binary",
+                  "fileName": "model.glb"
+                }
+              ],
+              "else": null
+            }
+          },
+          "images": {
+            "$if": {
+              "condition": {
+                "$and": [
+                  {
+                    "$and": [
+                      {
+                        "$eq": [
+                          {
+                            "$ref": "response.status"
+                          },
+                          "completed"
+                        ]
+                      },
+                      {
+                        "$publicMediaUrl": {
+                          "$ref": "response.data.0.url"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "$publicMediaUrl": {
+                      "$ref": "response.data.1.url"
+                    }
+                  }
+                ]
+              },
+              "then": [
+                {
+                  "url": {
+                    "$ref": "response.data.1.url"
+                  }
+                }
+              ],
+              "else": null
+            }
+          },
+          "errorPaths": [
+            "error.code"
+          ],
+          "resultEphemeral": true
+        }
+      }
+    ]
+  }
+}

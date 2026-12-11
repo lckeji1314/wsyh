@@ -18,6 +18,7 @@ export const NODE_DEFAULT_SIZE = {
     [CanvasNodeType.Config]: { width: 480, height: 390, title: "生成配置" },
     [CanvasNodeType.Video]: { width: 720, height: 405, title: "视频" },
     [CanvasNodeType.Audio]: { width: 340, height: 120, title: "Audio" },
+    [CanvasNodeType.Model]: { width: 400, height: 260, title: "3D 模型" },
     [CanvasNodeType.Frame]: { width: 760, height: 520, title: "未命名背板" },
     [CanvasNodeType.Panorama]: { width: 520, height: 300, title: "全景" },
     [CanvasNodeType.ColorGrade]: { width: 420, height: 360, title: "调色" },
@@ -65,6 +66,10 @@ export const NODE_SPECS = {
     [CanvasNodeType.Audio]: {
         ...NODE_DEFAULT_SIZE[CanvasNodeType.Audio],
         metadata: { content: "", status: "idle" },
+    },
+    [CanvasNodeType.Model]: {
+        ...NODE_DEFAULT_SIZE[CanvasNodeType.Model],
+        metadata: { content: "", status: "idle", modelOperation: "text_to_model", modelParameters: "{}" },
     },
     [CanvasNodeType.Frame]: {
         ...NODE_DEFAULT_SIZE[CanvasNodeType.Frame],

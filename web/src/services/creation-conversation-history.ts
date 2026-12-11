@@ -3,6 +3,7 @@ import { displayCanvasResourceMentions } from "@/lib/canvas/canvas-resource-refe
 import { getActiveUserScope } from "@/lib/user-scope";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
 import type { CreationConversation, CreationMode } from "@/pages/create/creation-types";
+import { isCreationMode } from "@/lib/creation-mode";
 import { readCreationConversationNavigation, readCreationConversationSnapshot, writeCreationConversationSnapshot } from "./creation-conversation-snapshot";
 import { loadCreationConversations } from "./creation-conversation-store";
 import { creationHistoryAPI } from "./api/creation-history";
@@ -111,7 +112,7 @@ export function creationConversationHistoryItems(conversations: CreationConversa
             let mode: CreationMode = "text";
             for (let index = conversation.messages.length - 1; index >= 0; index--) {
                 const candidate = conversation.messages[index].mode;
-                if (candidate === "video" || candidate === "image" || candidate === "text") {
+                if (isCreationMode(candidate)) {
                     mode = candidate;
                     break;
                 }
@@ -142,7 +143,8 @@ export function buildConversationExportMarkdown(conversation: CreationConversati
     const lines: string[] = [`# ${conversation.title.trim() || translate("create.conversation.untitled")}`, ""];
     for (const message of conversation.messages) {
         const stamp = formatConversationTime(message.createdAt);
-        const modeTag = message.mode && message.mode !== "text" ? (message.mode === "image" ? `[${translate("create.message.imageGeneration")}] ` : `[${translate("create.message.videoGeneration")}] `) : "";
+        const modeTag =
+            message.mode && message.mode !== "text" ? `[${message.mode === "audio" ? "音频创作" : message.mode === "model" ? "3D 模型" : translate(message.mode === "image" ? "create.message.imageGeneration" : "create.message.videoGeneration")}] ` : "";
         const speaker = message.role === "user" ? userName || translate("create.history.exportMe") : assistantName;
         if (message.role === "user") {
             const prompt = displayCanvasResourceMentions(message.content, message.references || []).trim();

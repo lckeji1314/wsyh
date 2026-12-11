@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ import (
 // Recovery is keyed by the task, not a second generation or billing order.
 type mediaCheckpoint struct {
 	Mode           string                `json:"mode"`
+	Details        map[string]any        `json:"details,omitempty"`
 	Items          []mediaCheckpointItem `json:"items"`
 	StartedAt      time.Time             `json:"startedAt"`
 	Attempts       int                   `json:"attempts"`
@@ -92,7 +94,7 @@ func (s *Service) decodeMediaCheckpoint(task *model.Task) (*mediaCheckpoint, err
 	if err := json.Unmarshal([]byte(plain), &checkpoint); err != nil {
 		return nil, err
 	}
-	if len(checkpoint.Items) == 0 || len(checkpoint.Items) > mediaCheckpointItemLimit(checkpoint.Mode) || (checkpoint.Mode != "image" && checkpoint.Mode != "video" && checkpoint.Mode != "audio") {
+	if len(checkpoint.Items) == 0 || len(checkpoint.Items) > mediaCheckpointItemLimit(checkpoint.Mode) || (checkpoint.Mode != "image" && checkpoint.Mode != "video" && checkpoint.Mode != "audio" && checkpoint.Mode != "model" && checkpoint.Mode != "file") {
 		return nil, errors.New("作品恢复信息无效")
 	}
 	return &checkpoint, nil
@@ -110,7 +112,7 @@ func (s *Service) saveMediaCheckpoint(task *model.Task, checkpoint *mediaCheckpo
 	return s.repo.SaveTaskMediaCheckpoint(task, encoded, stage)
 }
 
-func recoverProtocolMedia(ctx context.Context, config providerConfig, mode string, references []protocol.MediaReference) (map[string]interface{}, bool, error) {
+func recoverProtocolMedia(ctx context.Context, config providerConfig, mode string, references []protocol.MediaReference, details ...map[string]any) (map[string]interface{}, bool, error) {
 	metadata, ok := ctx.Value(providerAnalyticsKey{}).(providerAnalyticsContext)
 	if !ok || metadata.Service == nil || metadata.TaskID == "" {
 		return nil, false, nil
@@ -134,22 +136,59 @@ func recoverProtocolMedia(ctx context.Context, config providerConfig, mode strin
 		return result, true, err
 	}
 	checkpoint := &mediaCheckpoint{Mode: mode, StartedAt: time.Now()}
+	if len(details) > 0 {
+		checkpoint.Details = details[0]
+	}
+	if mode == "audio" {
+		if checkpoint.Details == nil {
+			checkpoint.Details = map[string]any{}
+		}
+		origin := map[string]any{}
+		if shared, ok := checkpoint.Details["metadata"].(map[string]any); ok {
+			for key, value := range shared {
+				origin[key] = value
+			}
+		}
+		origin["channelId"], origin["protocol"] = config.ChannelID, config.InterfaceType
+		if config.ChannelID == "" {
+			raw, decodeErr := s.decryptTaskInputJSON(task.InputJSON)
+			if decodeErr != nil {
+				return nil, true, decodeErr
+			}
+			var source struct {
+				Metadata struct {
+					ChannelID string `json:"audioChannelId"`
+				} `json:"metadata"`
+			}
+			if json.Unmarshal([]byte(raw), &source) == nil {
+				origin["channelId"] = source.Metadata.ChannelID
+			}
+		}
+		origin["providerRequestId"] = task.ProviderRequestID
+		checkpoint.Details["metadata"] = origin
+	}
 	for _, reference := range references {
 		if len(reference.URL) > 16_384 {
 			return nil, true, &mediaRecoveryError{stage: "checkpoint", cause: errors.New("上游媒体地址过长")}
 		}
-		item := mediaCheckpointItem{Reference: protocol.MediaReference{URL: reference.URL, MIMEType: reference.MIMEType, Name: reference.Name, Order: reference.Order, Metadata: reference.Metadata}}
+		item := mediaCheckpointItem{Reference: protocol.MediaReference{URL: reference.URL, MIMEType: reference.MIMEType, Name: reference.Name, FileName: reference.FileName, Order: reference.Order, Metadata: reference.Metadata}}
 		// Inline bytes are staged, never stored as a large base64 DB checkpoint.
 		if reference.DataURL != "" {
 			mimeType, data, decodeErr := decodeProviderDataURL(reference.DataURL)
 			if decodeErr != nil {
 				return nil, true, &mediaRecoveryError{stage: "checkpoint", cause: decodeErr}
 			}
+			if mode == "model" {
+				mimeType, decodeErr = generatedModelMimeType(bytes.NewReader(data), int64(len(data)))
+				if decodeErr != nil {
+					return nil, true, &mediaRecoveryError{stage: "checkpoint", cause: decodeErr}
+				}
+			}
 			policy, policyErr := s.RuntimePolicy()
 			if policyErr != nil {
 				return nil, true, &mediaRecoveryError{stage: "checkpoint", cause: policyErr}
 			}
-			if int64(len(data)) > min(megabytes(policy.Resource.GeneratedFileMB), mediaStagingBudget) || !strings.HasPrefix(mimeType, mode+"/") {
+			if int64(len(data)) > min(megabytes(policy.Resource.GeneratedFileMB), mediaStagingBudget) || mode != "file" && !strings.HasPrefix(mimeType, mode+"/") {
 				return nil, true, &mediaRecoveryError{stage: "checkpoint", cause: errors.New("生成文件类型或大小不符合限制")}
 			}
 			item.TempName, err = s.stageInlineMedia(data)
@@ -274,6 +313,9 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 		}
 		url := resourceFileURL(resource.ID)
 		output := map[string]interface{}{"dataUrl": url, "url": url, "resourceId": resource.ID, "storageKey": "resource:" + resource.ID, "mimeType": resource.MimeType, "bytes": resource.Size, "width": resource.Width, "height": resource.Height, "durationMs": resource.DurationMs}
+		if checkpoint.Mode == "model" {
+			output["fileName"] = protocolModelFileName(item.Reference, resource.MimeType)
+		}
 		if len(item.Reference.Metadata) > 0 {
 			output["metadata"] = item.Reference.Metadata
 		}
@@ -285,12 +327,19 @@ func (s *Service) materializeTaskMedia(ctx context.Context, task *model.Task, co
 	result = map[string]interface{}{"mode": checkpoint.Mode}
 	if checkpoint.Mode == "image" {
 		result["images"] = items
+	} else if checkpoint.Mode == "model" {
+		result["models"] = items
 	} else if checkpoint.Mode == "audio" {
 		result["audios"] = items
 		// Keep the legacy singular field for clients that render one audio result.
 		result["audio"] = items[0]
+	} else if checkpoint.Mode == "file" {
+		result["files"] = items
 	} else {
 		result[checkpoint.Mode] = items[0]
+	}
+	for key, value := range checkpoint.Details {
+		result[key] = value
 	}
 	return result, nil
 }

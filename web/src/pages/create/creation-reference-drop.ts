@@ -54,6 +54,6 @@ export function appendCreationReference(current: CreationAttachment[], next: Cre
     const duplicate = current.some((item) => item.id === next.id || (item.storageKey && next.storageKey && item.storageKey === next.storageKey) || (!item.storageKey && !next.storageKey && item.previewUrl && item.previewUrl === next.previewUrl));
     if (duplicate) return current;
     if (current.length >= maxAttachments) throw new Error(`当前模型最多支持 ${maxAttachments} 个参考内容`);
-    if (current.filter((item) => item.type.startsWith("image/")).length >= maxImages) throw new Error(`当前模型最多支持 ${maxImages} 张参考图`);
+    if (next.type.startsWith("image/") && current.filter((item) => item.type.startsWith("image/")).length >= maxImages) throw new Error(`当前模型最多支持 ${maxImages} 张参考图`);
     return [...current, next];
 }

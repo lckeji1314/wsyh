@@ -56,7 +56,7 @@ export async function applyCanvasImport(nodes: CanvasNodeData[], connections: Ca
 }
 
 function bindImportAsset(canvasId: string, node: CanvasNodeData): CanvasNodeData {
-    if (node.type !== CanvasNodeType.Image && node.type !== CanvasNodeType.Video && node.type !== CanvasNodeType.Audio) return node;
+    if (node.type !== CanvasNodeType.Image && node.type !== CanvasNodeType.Video && node.type !== CanvasNodeType.Audio && node.type !== CanvasNodeType.Model) return node;
     const store = useAssetStore.getState();
     const existing = findCanvasNodeAsset(store.assets, node, canvasId);
     const input = existing ? null : canvasNodeToAsset(node, { canvasId, source: "canvas-upload" });

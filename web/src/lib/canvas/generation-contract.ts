@@ -5,7 +5,11 @@ import { GENERATION_CONTRACT_VERSION, GENERATION_LIMITS, GENERATION_OPTION_FIELD
 export type { GenerationSpec, ModelSelection, ReferenceBinding } from "./generation-contract.generated";
 
 export function canvasGenerationMode(mode: string): GenerationSpec["mode"] | undefined {
-    return mode === "image" || mode === "video" || mode === "audio" ? mode : undefined;
+    return mode === "image" || mode === "video" || mode === "audio" || mode === "model" ? mode : undefined;
+}
+
+function nodeContractMode(node: Pick<CanvasNodeData, "type" | "metadata">) {
+    return node.type === "text" && node.metadata?.generationMode === "audio" ? "audio" : canvasGenerationMode(node.type);
 }
 
 function fieldError(path: string, message: string): never {
@@ -82,9 +86,9 @@ export function validateGenerationSpec(value: unknown): GenerationSpec {
         if (!ref.nodeId && !ref.resourceId && !ref.transientId) fieldError("referenceBindings", "缺少引用来源");
         if (ref.transientId && (ref.nodeId || ref.resourceId)) fieldError("referenceBindings", "临时引用不能混用其他来源");
         if (!["image", "video", "audio", "text"].includes(String(ref.mediaType))) fieldError("referenceBindings.mediaType", "未知参考类型");
-        if (!["reference", "source-text", "first-frame", "last-frame", "mask"].includes(String(ref.role))) fieldError("referenceBindings.role", "未知参考角色");
+        if (!["reference", "source-text", "first-frame", "last-frame", "mask", "front", "left", "back", "right"].includes(String(ref.role))) fieldError("referenceBindings.role", "未知参考角色");
         if (ref.role === "source-text" && ref.mediaType !== "text") fieldError("referenceBindings.role", "文本来源必须引用文本");
-        if (["first-frame", "last-frame", "mask"].includes(String(ref.role)) && ref.mediaType !== "image") fieldError("referenceBindings.role", "帧和遮罩必须引用图片");
+        if (["first-frame", "last-frame", "mask", "front", "left", "back", "right"].includes(String(ref.role)) && ref.mediaType !== "image") fieldError("referenceBindings.role", "视角、帧和遮罩必须引用图片");
         if (ref.resolution !== "latest" && ref.resolution !== "snapshot") fieldError("referenceBindings.resolution", "未知解析策略");
         ids.add(ref.id);
         orders.add(ref.order);
@@ -95,7 +99,7 @@ export function validateGenerationSpec(value: unknown): GenerationSpec {
 
 /** The single compatibility boundary for the existing flat canvas wire format. */
 export function readNodeGenerationSpec(node: Pick<CanvasNodeData, "type" | "metadata">): GenerationSpec | undefined {
-    const mode = canvasGenerationMode(node.type);
+    const mode = nodeContractMode(node);
     if (!mode) return undefined;
     const metadata = (node.metadata || {}) as Record<string, unknown>;
     const rawStored = metadata.generationSpec && typeof metadata.generationSpec === "object" && !Array.isArray(metadata.generationSpec) ? (metadata.generationSpec as Record<string, unknown>) : undefined;
@@ -152,7 +156,7 @@ export function readNodeGenerationSpec(node: Pick<CanvasNodeData, "type" | "meta
 }
 
 export function nodeGenerationPrompt(node: Pick<CanvasNodeData, "type" | "metadata">): string {
-    const mode = canvasGenerationMode(node.type);
+    const mode = nodeContractMode(node);
     if (mode) {
         try {
             const spec = readNodeGenerationSpec(node);
@@ -211,16 +215,24 @@ export function generationSpecMetadata(spec: GenerationSpec): CanvasNodeMetadata
         const value = spec.options[field.name as keyof Options];
         result[field.node] = value === undefined ? undefined : field.node === "count" ? value : String(value);
     }
+    if (spec.mode === "model") result.modelReferenceViews = Object.fromEntries(spec.referenceBindings.filter((binding) => binding.nodeId && ["front", "left", "back", "right"].includes(binding.role)).map((binding) => [binding.nodeId, binding.role]));
     if (spec.modelSelection?.kind === "channel") result.model = encodeChannelModel(spec.modelSelection.channelId, spec.modelSelection.modelKey);
     return result as CanvasNodeMetadata;
 }
 
 export function synchronizeGenerationSpec(node: CanvasNodeData, patch: Partial<CanvasNodeMetadata> = {}): CanvasNodeData {
     const metadata = { ...node.metadata, ...patch };
-    if (!canvasGenerationMode(node.type)) return { ...node, metadata };
+    if (!nodeContractMode({ ...node, metadata })) return { ...node, metadata };
     const current = readNodeGenerationSpec(node);
     if (!current) return { ...node, metadata };
     const next: GenerationSpec = { ...current, options: { ...current.options } };
+    if (current.mode === "model" && patch.modelReferenceViews) {
+        const retained = current.referenceBindings.filter((binding) => !binding.nodeId || (!Object.hasOwn(patch.modelReferenceViews!, binding.nodeId) && !["front", "left", "back", "right"].includes(binding.role)));
+        next.referenceBindings = [...retained, ...Object.entries(patch.modelReferenceViews).map(([nodeId, role]) => ({ id: `node:${nodeId}`, nodeId, mediaType: "image" as const, role, order: 0, resolution: "latest" as const }))].map((binding, order) => ({
+            ...binding,
+            order,
+        }));
+    }
     for (const field of GENERATION_OPTION_FIELDS) {
         if (!(field.modes as readonly string[]).includes(current.mode) || !Object.prototype.hasOwnProperty.call(patch, field.node)) continue;
         const value = patch[field.node as keyof CanvasNodeMetadata];
@@ -240,7 +252,7 @@ export function synchronizeGenerationSpec(node: CanvasNodeData, patch: Partial<C
 }
 
 export function bindingForNode(node: CanvasNodeData, order: number, previous?: ReferenceBinding): ReferenceBinding | undefined {
-    const mediaType = node.type === "text" ? "text" : canvasGenerationMode(node.type);
-    if (!mediaType) return undefined;
+    const mediaType = node.type === "text" ? "text" : node.type === "model" ? undefined : canvasGenerationMode(node.type);
+    if (!mediaType || mediaType === "model") return undefined;
     return { id: previous?.id || `node:${node.id}`, nodeId: node.id, mediaType, role: previous?.role || (mediaType === "text" ? "source-text" : "reference"), order, resolution: "latest" };
 }

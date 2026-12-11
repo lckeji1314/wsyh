@@ -1,14 +1,15 @@
 import type { ModelChannel } from "@/stores/use-config-store";
 
-export type ChannelCategory = "all" | "text" | "video" | "image";
+export type ChannelCategory = "all" | "text" | "video" | "image" | "model";
 export const channelCategories: { value: ChannelCategory; label: string }[] = [
     { value: "all", label: "全部" },
     { value: "text", label: "文本" },
     { value: "video", label: "视频" },
     { value: "image", label: "图片" },
+    { value: "model", label: "3D 模型" },
 ];
 export function normalizeChannelCategory(value: string | null): ChannelCategory {
-    return value === "text" || value === "video" || value === "image" ? value : "all";
+    return value === "text" || value === "video" || value === "image" || value === "model" ? value : "all";
 }
 
 export function openChannelWorkspace(channelId: string) {

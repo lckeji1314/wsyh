@@ -17,6 +17,31 @@ import { projectImageParameters, resolveImageParameters, type ImageParameter } f
 
 const definition = (value: string, capability: ModelProtocolDefinition["capability"], enabled = true): ModelProtocolDefinition => ({ value, capability, enabled, label: value, create: "POST /test", contentType: "application/json", media: "url" });
 
+test("只返回文字资料或文件的音频操作不能按输出秒数收费", () => {
+    const values = { ...initialChannelModelValues(null, []), capability: "audio" as const, protocol: "audio-fixture", priceTiers: [{ ...defaultPriceTier(), billingMode: "per_second" as const, unitPrice: 1 }] };
+    for (const output of ["text", "data", "file"] as const) {
+        const protocols = [{ ...definition("audio-fixture", "audio"), audio: { output, references: {} } }];
+        expect(() => validateChannelModelPrices({ ...values, protocols })).toThrow("请使用按次计费");
+        expect(() => validateChannelModelPrices({ ...values, protocols, priceTiers: [{ ...defaultPriceTier(), unitPrice: 1 }] })).not.toThrow();
+    }
+    for (const output of ["audio", "mixed"] as const) {
+        expect(() => validateChannelModelPrices({ ...values, protocols: [{ ...definition("audio-fixture", "audio"), audio: { output, references: {} } }] })).not.toThrow();
+    }
+});
+
+test("3D 渠道沿用协议选择和按生成方式的按次价格", () => {
+    const protocols = [definition("tripo3d", "model")];
+    const values = changeChannelModelCapability({ ...initialChannelModelValues(null, []), capability: "model", modelKey: "v3.1-20260211" }, protocols);
+    expect(values.protocol).toBe("tripo3d");
+    expect(values.capabilityConfig).toBeUndefined();
+    for (const operation of ["text_to_model", "image_to_model", "multiview_to_model"]) {
+        const priceTiers = [{ ...defaultPriceTier("advanced"), operation, unitPrice: 10 }];
+        expect(() => validateChannelModelPrices({ ...values, priceTiers })).not.toThrow();
+        expect(skuSelectorFromForm("model", priceTiers[0])).toEqual({ operation });
+    }
+    expect(() => validateChannelModelPrices({ ...values, priceTiers: [{ ...defaultPriceTier("advanced"), operation: "image_to_video", unitPrice: 10 }] })).toThrow("生成方式 image_to_video 与当前模型能力不匹配");
+});
+
 for (const shape of ["nil", "empty", "missing-size", "missing-encoding"] as const) {
     for (const pixelsToRatio of [true, false]) {
         test(`${shape} 参数声明，${pixelsToRatio ? "像素转比例" : "比例转像素"} 按目标端点编码并保留能力和价格`, () => {

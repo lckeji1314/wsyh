@@ -17,11 +17,12 @@ export function modeDisplayName(mode: CanvasNodeGenerationMode) {
     if (mode === "image") return "图片";
     if (mode === "video") return "视频";
     if (mode === "audio") return "音频";
+    if (mode === "model") return "3D 模型";
     return "文本";
 }
 
 export function defaultMode(type: CanvasNodeData["type"]): CanvasNodeGenerationMode {
-    return type === CanvasNodeType.Text || type === CanvasNodeType.Skill ? "text" : type === CanvasNodeType.Video ? "video" : type === CanvasNodeType.Audio ? "audio" : "image";
+    return type === CanvasNodeType.Text || type === CanvasNodeType.Skill ? "text" : type === CanvasNodeType.Model ? "model" : type === CanvasNodeType.Video ? "video" : type === CanvasNodeType.Audio ? "audio" : "image";
 }
 
 export function buildNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mode: CanvasNodeGenerationMode, requirements: ModelRequirements, referenceImage?: ImageDimensions): AiConfig {
@@ -84,6 +85,9 @@ export function buildNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mo
         videoPromptOptimization: defaults.videoPromptOptimization,
         videoWatermark: defaults.videoWatermark ?? globalConfig.videoWatermark ?? defaultConfig.videoWatermark,
         audioMode: node.metadata?.audioMode || "auto",
+        audioParameters: node.metadata?.audioParameters ?? globalConfig.audioParameters ?? "{}",
+        modelOperation: node.metadata?.modelOperation || "text_to_model",
+        modelParameters: node.metadata?.modelParameters ?? globalConfig.modelParameters ?? "{}",
         videoArkPrivateAssetUpload: node.metadata?.arkPrivateAssetUpload ?? globalConfig.videoArkPrivateAssetUpload ?? defaultConfig.videoArkPrivateAssetUpload,
         audioVoice: node.metadata?.audioVoice ?? globalConfig.audioVoice ?? defaultConfig.audioVoice,
         audioFormat: node.metadata?.audioFormat || globalConfig.audioFormat || defaultConfig.audioFormat,
@@ -109,6 +113,7 @@ export function buildNodeConfig(globalConfig: AiConfig, node: CanvasNodeData, mo
 export function promptPlaceholder(mode: CanvasNodeGenerationMode, hasImageContent: boolean, hasTextContent: boolean) {
     if (mode === "video") return "描述要生成的视频内容";
     if (mode === "audio") return "描述要生成的音频内容";
+    if (mode === "model") return "描述模型的主体、形状、材质与风格";
     if (mode === "image") return hasImageContent ? "输入新提示词，重新生成当前图片" : "描述要生成的图片内容";
     return hasTextContent ? "请输入你想要将本段文本修改成什么" : "请输入你想要生成的文本内容";
 }

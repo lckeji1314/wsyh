@@ -3,11 +3,13 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -63,6 +65,9 @@ func finishProtocolResult(ctx context.Context, config providerConfig, mode strin
 	if result == nil {
 		return nil, errors.New("声明式协议已完成但没有返回结果")
 	}
+	if mode == "audio" && result.Output != "" && !protocolResultHasOutput(mode, result) {
+		return nil, errors.New("声明式协议已完成但缺少声明的输出内容")
+	}
 	if mode == "text" {
 		output := map[string]interface{}{"mode": "text", "text": result.Text}
 		if strings.TrimSpace(result.Reasoning) != "" {
@@ -71,6 +76,8 @@ func finishProtocolResult(ctx context.Context, config providerConfig, mode strin
 		return output, nil
 	}
 	var references []protocol.MediaReference
+	mediaMode := mode
+	details := audioResultDetails(mode, result)
 	switch mode {
 	case "image":
 		references = result.Images
@@ -78,13 +85,21 @@ func finishProtocolResult(ctx context.Context, config providerConfig, mode strin
 		references = result.Videos
 	case "audio":
 		references = result.Audios
+		if result.Output == "file" {
+			references, mediaMode = result.Files, "file"
+		}
+		if result.Output == "text" || result.Output == "data" {
+			return details, nil
+		}
+	case "model":
+		references = result.Models
 	default:
 		return nil, fmt.Errorf("声明式协议不支持生成模式 %s", mode)
 	}
 	if len(references) == 0 {
 		return nil, errors.New("声明式协议已完成但没有返回媒体地址")
 	}
-	if output, handled, err := recoverProtocolMedia(ctx, config, mode, references); handled {
+	if output, handled, err := recoverProtocolMedia(ctx, config, mediaMode, references, details); handled {
 		if err == nil {
 			attachProtocolUsage(output, mode, result)
 		}
@@ -106,6 +121,14 @@ func finishProtocolResult(ctx context.Context, config providerConfig, mode strin
 			return nil, err
 		}
 		item := map[string]interface{}{"dataUrl": dataURL(mimeType, data), "mimeType": mimeType}
+		if mode == "model" {
+			mimeType, err = generatedModelMimeType(bytes.NewReader(data), int64(len(data)))
+			if err != nil {
+				return nil, err
+			}
+			item["dataUrl"], item["mimeType"] = dataURL(mimeType, data), mimeType
+			item["fileName"] = protocolModelFileName(reference, mimeType)
+		}
 		if len(reference.Metadata) > 0 {
 			item["metadata"] = reference.Metadata
 		}
@@ -120,8 +143,17 @@ func finishProtocolResult(ctx context.Context, config providerConfig, mode strin
 		output = map[string]interface{}{"mode": "image", "images": items}
 	case "video":
 		output = map[string]interface{}{"mode": "video", "video": items[0]}
+	case "model":
+		output = map[string]interface{}{"mode": "model", "models": items}
 	default:
-		output = map[string]interface{}{"mode": "audio", "audio": items[0]}
+		if mediaMode == "file" {
+			output = map[string]interface{}{"files": items}
+		} else {
+			output = map[string]interface{}{"audios": items, "audio": items[0]}
+		}
+	}
+	for key, value := range details {
+		output[key] = value
 	}
 	attachProtocolUsage(output, mode, result)
 	return output, nil
@@ -130,7 +162,7 @@ func finishProtocolResult(ctx context.Context, config providerConfig, mode strin
 // attachProtocolUsage 把视频结果的上游 usage（如输出时长、帧率）写入任务结果，
 // 供按实际输出时长结算时在资源未探测到时长时兜底。
 func attachProtocolUsage(output map[string]interface{}, mode string, result *protocol.Result) {
-	if output == nil || result == nil || (mode != "video" && mode != "image") || len(result.Usage) == 0 {
+	if output == nil || result == nil || len(result.Usage) == 0 {
 		return
 	}
 	output["usage"] = result.Usage
@@ -171,7 +203,7 @@ func finishProtocolAdapterResult(ctx context.Context, input canvasGenerationInpu
 		return nil, errors.New("声明式协议结果下载返回空内容")
 	}
 	mimeType = strings.TrimSpace(strings.Split(mimeType, ";")[0])
-	if mimeType == "application/json" || strings.HasSuffix(mimeType, "+json") {
+	if mimeType == "application/json" || strings.HasSuffix(mimeType, "+json") && mimeType != "model/gltf+json" {
 		state, parseErr := adapter.ParsePoll(ctx, protocol.PollContext{BaseURL: input.Config.BaseURL, Model: request.Model, Request: request, TaskID: taskID}, data)
 		if parseErr != nil {
 			return nil, fmt.Errorf("解析声明式协议结果清单失败：%w", parseErr)
@@ -190,7 +222,7 @@ func finishProtocolAdapterResult(ctx context.Context, input canvasGenerationInpu
 		if parseErr != nil {
 			return nil, parseErr
 		}
-		for _, media := range [][]protocol.MediaReference{state.Result.Images, state.Result.Videos, state.Result.Audios} {
+		for _, media := range [][]protocol.MediaReference{state.Result.Images, state.Result.Videos, state.Result.Audios, state.Result.Models, state.Result.Files} {
 			for index := range media {
 				if media[index].URL == "" {
 					continue
@@ -213,7 +245,7 @@ func finishProtocolAdapterResult(ctx context.Context, input canvasGenerationInpu
 	reference := protocol.MediaReference{DataURL: dataURL(mimeType, data), MIMEType: mimeType}
 	downloaded := &protocol.Result{}
 	if result != nil {
-		downloaded.Usage = result.Usage
+		*downloaded = *result
 	}
 	switch input.Mode {
 	case "image":
@@ -221,7 +253,16 @@ func finishProtocolAdapterResult(ctx context.Context, input canvasGenerationInpu
 	case "video":
 		downloaded.Videos = []protocol.MediaReference{reference}
 	case "audio":
-		downloaded.Audios = []protocol.MediaReference{reference}
+		if contract := adapter.Metadata().Audio; contract != nil {
+			downloaded.Output = contract.Output
+		}
+		if downloaded.Output == "file" {
+			downloaded.Files = []protocol.MediaReference{reference}
+		} else {
+			downloaded.Audios = []protocol.MediaReference{reference}
+		}
+	case "model":
+		downloaded.Models = []protocol.MediaReference{reference}
 	default:
 		return nil, fmt.Errorf("声明式协议结果下载不支持生成模式 %s", input.Mode)
 	}
@@ -267,7 +308,7 @@ func protocolResultEndpoint(adapter protocol.Adapter) (protocol.ResultAdapter, b
 
 // protocolResultReady 判断“已完成”的结果能否收尾：媒体任务要么已带媒体，要么有独立结果接口可下载。
 func protocolResultReady(mode string, result *protocol.Result, adapter protocol.Adapter) bool {
-	if mode != "video" && mode != "audio" && mode != "image" {
+	if mode != "video" && mode != "audio" && mode != "image" && mode != "model" {
 		return true
 	}
 	if protocolResultHasOutput(mode, result) {
@@ -289,7 +330,19 @@ func protocolResultHasOutput(mode string, result *protocol.Result) bool {
 	case "video":
 		return len(result.Videos) > 0
 	case "audio":
+		switch result.Output {
+		case "text":
+			return result.TextPresent || result.Text != ""
+		case "data":
+			return result.Data != nil
+		case "file":
+			return len(result.Files) > 0
+		case "mixed":
+			return len(result.Audios) > 0 && (result.TextPresent || result.Text != "")
+		}
 		return len(result.Audios) > 0
+	case "model":
+		return len(result.Models) > 0
 	default:
 		return false
 	}
@@ -312,6 +365,21 @@ func protocolMediaBytes(ctx context.Context, config providerConfig, reference pr
 		}
 	}
 	return nil, "", fmt.Errorf("声明式协议媒体结果下载失败：%w", err)
+}
+
+func protocolModelFileName(reference protocol.MediaReference, mimeType string) string {
+	name := strings.TrimSpace(reference.FileName)
+	if name == "" {
+		if parsed, err := url.Parse(reference.URL); err == nil {
+			name = path.Base(parsed.Path)
+		}
+	}
+	ext := "." + extensionFromMimeType(mimeType)
+	if name == "" || name == "." || name == "/" {
+		return "generated" + ext
+	}
+	name = path.Base(strings.ReplaceAll(name, "\\", "/"))
+	return strings.TrimSuffix(name, path.Ext(name)) + ext
 }
 
 func protocolMediaBytesOnce(ctx context.Context, config providerConfig, reference protocol.MediaReference) ([]byte, string, error) {

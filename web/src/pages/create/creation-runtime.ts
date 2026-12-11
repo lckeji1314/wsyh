@@ -1,5 +1,6 @@
 export { createGenerationBatchRetryContexts, createGenerationRetryContext, runGenerationOperationOnce } from "@/lib/canvas/canvas-project-generation";
 export { isGenerationTaskCancelled, runBackendGenerationTask, runBackendGenerationTaskBatch } from "@/services/api/generation-task";
+export { parseBackendGenerationResult } from "@/services/api/generation-task";
 export { isGenerationTaskTerminalError, queryGenerationTask, recoverGenerationTaskMedia, recoverMissingVideoResult, subscribeGenerationTasks } from "@/services/api/task-center";
 export { uploadMediaFile } from "@/services/file-storage";
 export { uploadImage } from "@/services/image-storage";

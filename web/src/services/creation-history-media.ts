@@ -67,7 +67,18 @@ export function creationHistoryMedia(scope: string, signal: AbortSignal, active:
         const urls = message.resultUrls || [];
         if (keys.length || urls.length) {
             payload.resultStorageKeys = [];
-            for (let i = 0; i < (keys.length || urls.length); i++) (payload.resultStorageKeys as string[]).push(await remoteKey(keys[i], urls[i], message.mode === "video" ? "video/mp4" : "image/png"));
+            for (let i = 0; i < (keys.length || urls.length); i++)
+                (payload.resultStorageKeys as string[]).push(await remoteKey(keys[i], urls[i], message.mode === "video" ? "video/mp4" : message.mode === "audio" ? "audio/mpeg" : message.mode === "model" ? "model/gltf-binary" : "image/png"));
+        }
+        if (message.result) {
+            const result = { ...message.result };
+            for (const field of ["audios", "files", "models"] as const) {
+                const entries = message.result[field];
+                if (!entries) continue;
+                const mapped = await Promise.all(entries.map(async (entry) => ({ ...entry, storageKey: await remoteKey(entry.storageKey, "", entry.mimeType) })));
+                Object.assign(result, { [field]: mapped });
+            }
+            payload.result = result;
         }
         assertActive();
         return payload;

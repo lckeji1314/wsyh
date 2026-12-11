@@ -105,6 +105,10 @@ func (a manifestAdapter) BuildCreate(_ context.Context, c RequestContext) (Reque
 	if err != nil {
 		return RequestSpec{}, err
 	}
+	request, err = ApplyAudioParameters(request, a.manifest.Metadata.ID, a.manifest.Metadata.Audio)
+	if err != nil {
+		return RequestSpec{}, err
+	}
 	finalizing := request.VideoDraft != nil && request.VideoDraft.TaskID != ""
 	operationSpec, sourceTaskID := a.manifest.Create, ""
 	if finalizing && a.manifest.FinalizeDraft != nil {
@@ -374,8 +378,10 @@ func binaryPayloadCreateResult(resultKind string, body []byte) (CreateResult, er
 		result.Images = []MediaReference{reference}
 	case "video":
 		result.Videos = []MediaReference{reference}
+	case "model":
+		result.Models = []MediaReference{reference}
 	default:
-		return CreateResult{}, fmt.Errorf("binary payload response requires resultKind image, video or audio, got %q", resultKind)
+		return CreateResult{}, fmt.Errorf("binary payload response requires resultKind image, video, audio or model, got %q", resultKind)
 	}
 	return CreateResult{Status: StatusSucceeded, Result: result}, nil
 }
@@ -452,8 +458,31 @@ func (a manifestAdapter) parse(payload map[string]any, c PollContext) CreateResu
 		Text:      manifestResponseString(response.Text, env),
 		Reasoning: manifestResponseString(response.Reasoning, env),
 	}
+	if a.manifest.Metadata.Audio != nil {
+		result.Output = a.manifest.Metadata.Audio.Output
+	}
+	if response.Text != nil {
+		value, err := evaluateManifestValue(response.Text, env)
+		result.TextPresent = err == nil && manifestResultValuePresent(value)
+	}
+	if response.Data != nil {
+		value, _ := evaluateManifestValue(response.Data, env)
+		if manifestResultValuePresent(value) {
+			result.Data = value
+		}
+	}
+	if response.Metadata != nil {
+		value, _ := evaluateManifestValue(response.Metadata, env)
+		result.Metadata = manifestObject(value)
+	}
 	if result.Text == "" {
 		result.Text = firstPathValue(payload, response.TextPaths...)
+	}
+	for _, path := range response.TextPaths {
+		if _, ok := pathValue(payload, path).(string); ok {
+			result.TextPresent = true
+			break
+		}
 	}
 	if result.Reasoning == "" {
 		result.Reasoning = firstPathValue(payload, response.ReasoningPaths...)
@@ -461,6 +490,8 @@ func (a manifestAdapter) parse(payload map[string]any, c PollContext) CreateResu
 	result.Images = manifestResponseMedia(response.Images, env, "image", response.ResultEphemeral)
 	result.Videos = manifestResponseMedia(response.Videos, env, "video", response.ResultEphemeral)
 	result.Audios = manifestResponseMedia(response.Audios, env, "audio", response.ResultEphemeral)
+	result.Models = manifestResponseMedia(response.Models, env, "model", response.ResultEphemeral)
+	result.Files = manifestResponseMedia(response.Files, env, "file", response.ResultEphemeral)
 	if response.Usage != nil {
 		if value, err := evaluateManifestValue(response.Usage, env); err == nil {
 			result.Usage = manifestObject(value)
@@ -476,20 +507,49 @@ func (a manifestAdapter) parse(payload map[string]any, c PollContext) CreateResu
 				result.Images = append(result.Images, item)
 			case "audio":
 				result.Audios = append(result.Audios, item)
+			case "model":
+				result.Models = append(result.Models, item)
 			default:
 				result.Videos = append(result.Videos, item)
 			}
 		}
 	}
-	if status == StatusPending && (result.Text != "" || len(result.Images) > 0 || len(result.Videos) > 0 || len(result.Audios) > 0) {
+	hasOutput := result.Text != "" || result.TextPresent || result.Data != nil || len(result.Files) > 0 || len(result.Images) > 0 || len(result.Videos) > 0 || len(result.Audios) > 0 || len(result.Models) > 0
+	if hasCapability(a.manifest.Metadata.Categories, CapabilityModel) {
+		hasOutput = len(result.Models) > 0
+	}
+	if statusText == "" && status == StatusPending && hasOutput {
 		status = StatusSucceeded
 	}
 	// 独立下载接口稍后提供媒体时，保留轮询中的实际时长和清晰度。
 	keepUsageForDownload := a.manifest.ResultOperation != nil && len(result.Usage) > 0
-	if result.Text == "" && result.Reasoning == "" && len(result.Images) == 0 && len(result.Videos) == 0 && len(result.Audios) == 0 && !keepUsageForDownload {
+	if result.Text == "" && !result.TextPresent && result.Data == nil && len(result.Files) == 0 && result.Reasoning == "" && len(result.Images) == 0 && len(result.Videos) == 0 && len(result.Audios) == 0 && len(result.Models) == 0 && !keepUsageForDownload {
 		result = nil
 	}
 	return CreateResult{TaskID: id, Status: status, Result: result, Message: message, Stage: stage, QueueAhead: queueAhead}
+}
+
+func manifestResultValuePresent(value any) bool {
+	switch item := value.(type) {
+	case nil:
+		return false
+	case []any:
+		for _, child := range item {
+			if manifestResultValuePresent(child) {
+				return true
+			}
+		}
+		return false
+	case map[string]any:
+		for _, child := range item {
+			if manifestResultValuePresent(child) {
+				return true
+			}
+		}
+		return false
+	default:
+		return true
+	}
 }
 
 func validateManifestRequest(rules []ManifestValidation, env map[string]any) error {
@@ -554,10 +614,13 @@ func mediaReferencesFromManifestValue(value any, kind string, ephemeral bool) []
 			reference := MediaReference{
 				ID: manifestString(typed["id"]), URL: manifestString(typed["url"]), DataURL: manifestString(typed["dataUrl"]),
 				Kind: defaultValue(manifestString(typed["kind"]), kind), Role: manifestString(typed["role"]), MIMEType: manifestString(typed["mimeType"]),
-				Name: manifestString(typed["name"]), Order: manifestInt(typed["order"]), Weight: manifestFloat(typed["weight"]), Ephemeral: ephemeral || manifestTruthy(typed["ephemeral"]),
+				Name: manifestString(typed["name"]), FileName: manifestString(typed["fileName"]), Order: manifestInt(typed["order"]), Weight: manifestFloat(typed["weight"]), Ephemeral: ephemeral || manifestTruthy(typed["ephemeral"]),
 			}
 			reference.Metadata = make(map[string]any)
 			metadata, _ := typed["metadata"].(map[string]any)
+			for key, value := range metadata {
+				reference.Metadata[key] = value
+			}
 			for _, key := range []string{"size", "z_index", "bounding_box", "description", "text_recognition", "background", "output_format"} {
 				if value, exists := typed[key]; exists {
 					reference.Metadata[key] = value

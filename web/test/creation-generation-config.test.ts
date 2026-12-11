@@ -1,10 +1,89 @@
 import { expect, test } from "bun:test";
 import { defaultModelCapabilityConfig } from "../src/lib/model-capabilities";
 import { modelQuoteRequest } from "../src/lib/model-pricing";
-import { creationVideoConfig, creationVideoSettings } from "../src/pages/create/creation-generation-config";
+import { creationAudioSettings, creationInputIssue, creationVideoConfig, creationVideoSettings } from "../src/pages/create/creation-generation-config";
 import { normalizeCreationComposerPreferences } from "../src/stores/use-creation-preferences-store";
 import { prepareBackendGenerationTask } from "../src/services/api/generation-task";
 import { defaultConfig, type AiConfig } from "../src/stores/use-config-store";
+import { canvasAudioSource } from "../src/lib/audio-generation";
+
+test("默认音频参数快照恢复会清除后来的修改，并保留自动模式", async () => {
+    const config: AiConfig = {
+        ...defaultConfig,
+        model: "audio::speech",
+        audioMode: undefined,
+        audioParameters: undefined,
+        channels: [
+            {
+                id: "audio",
+                name: "音频",
+                apiKey: "",
+                apiFormat: "openai",
+                baseUrl: "/api",
+                scope: "system",
+                models: ["speech"],
+                modelCosts: [
+                    {
+                        model: "speech",
+                        capability: "audio",
+                        billingMode: "fixed_request",
+                        unitPriceMicrocredits: 1,
+                        capabilityConfig: { ...defaultModelCapabilityConfig(), audio: { output: "audio", references: {}, parameters: [{ name: "temperature", label: "随机性", type: "number", default: 0.5 }] } },
+                    },
+                ],
+            },
+        ],
+    };
+    const first = await prepareBackendGenerationTask({ mode: "audio", prompt: "你好", config });
+    const snapshot = JSON.parse(JSON.stringify(creationAudioSettings(config)));
+    expect(JSON.parse(snapshot.audioParameters)).toEqual({ temperature: 0.5 });
+    config.channels[0].modelCosts![0].capabilityConfig!.audio!.parameters![0].default = 0.8;
+    const restored = { ...config, audioMode: "unified_edit", audioParameters: '{"temperature":1}', ...snapshot };
+    const retry = await prepareBackendGenerationTask({ mode: "audio", prompt: "你好", config: restored, retryOf: "first-task" });
+    expect(retry.input.config.audioParameters).toEqual(first.input.config.audioParameters);
+    expect(retry.input.config.audioParameters).toEqual({ temperature: 0.5 });
+    expect(restored.audioMode).toBe("");
+    for (const labels of [[], ["参考音轨"]]) expect(canvasAudioSource({ ...defaultConfig, audioMode: restored.audioMode }, labels).mode).toBe(canvasAudioSource({ ...defaultConfig, audioMode: undefined }, labels).mode);
+});
+
+test("首页空提示词按音频合同与3D生成方式校验", () => {
+    const config: AiConfig = {
+        ...defaultConfig,
+        model: "audio::transcribe",
+        channels: [
+            {
+                id: "audio",
+                name: "音频",
+                apiKey: "private",
+                apiFormat: "openai",
+                baseUrl: "/api",
+                models: ["transcribe"],
+                modelCosts: [
+                    {
+                        model: "transcribe",
+                        capability: "audio",
+                        billingMode: "fixed_request",
+                        unitPriceMicrocredits: 1,
+                        capabilityConfig: { ...defaultModelCapabilityConfig(), audio: { output: "text", promptRequired: false, references: { minAudios: 1, maxAudios: 1 } } },
+                    },
+                ],
+            },
+        ],
+    };
+    const audio = { id: "source", name: "source.wav", type: "audio/wav", url: "/source.wav", previewUrl: "/source.wav", storageKey: "resource:source" };
+    expect(creationInputIssue("audio", config, "", [])).toContain("参考音频");
+    expect(creationInputIssue("audio", config, "", [audio])).toBe("");
+    config.channels[0].modelCosts![0].capabilityConfig!.audio!.parameters = [{ name: "source_task_id", label: "来源任务", type: "string", required: true }];
+    expect(creationInputIssue("audio", config, "", [{ ...audio, metadata: { channelId: "audio", job_id: "source-job" } }])).toBe("");
+    expect(creationInputIssue("audio", config, "", [{ ...audio, metadata: { channelId: "other", job_id: "source-job" } }])).toContain("来源任务");
+    expect(creationInputIssue("model", { ...defaultConfig, modelOperation: "text_to_model" }, "", [])).toContain("模型描述");
+    const image = { id: "image", name: "front.png", type: "image/png", dataUrl: "/front.png", previewUrl: "/front.png" };
+    expect(creationInputIssue("model", { ...defaultConfig, modelOperation: "image_to_model" }, "", [image])).toBe("");
+    expect(creationInputIssue("model", { ...defaultConfig, modelOperation: "multiview_to_model" }, "", [image])).toContain("2–4");
+    expect(creationAudioSettings({ ...config, audioVoice: "voice-1", audioParameters: '{"source_task_id":"job-1"}' })).toMatchObject({ audioVoice: "voice-1", audioParameters: '{"source_task_id":"job-1"}' });
+    expect(creationAudioSettings(config)).not.toHaveProperty("channels");
+    expect(normalizeCreationComposerPreferences({ mode: "audio", models: { audio: "audio::transcribe", model: "tripo::v3" } })).toMatchObject({ mode: "audio", models: { audio: "audio::transcribe", model: "tripo::v3" } });
+});
 
 function videoConfig(generateAudio: { supported: boolean; default: boolean }): AiConfig {
     const capabilityConfig = defaultModelCapabilityConfig();

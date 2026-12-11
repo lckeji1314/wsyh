@@ -5,10 +5,41 @@ import { creationMessageMayHaveExternalVideoResult } from "@/lib/creation-messag
 import type { BackendGenerationResult } from "@/services/api/generation-task";
 import type { GenerationTask } from "@/services/api/task-center";
 import { creationAttachmentKind, type CreationAttachment } from "./creation-assets";
-import type { CreationConversation, CreationMessage, CreationShotRailEntry } from "./creation-types";
+import type { CreationConversation, CreationMessage, CreationResult, CreationShotRailEntry } from "./creation-types";
 
 type CreationRuntime = typeof import("./creation-runtime");
-export type PersistedCreationTask = GenerationTask & { creationResultUrls?: string[]; creationResultStorageKeys?: string[]; creationError?: string };
+export type PersistedCreationTask = GenerationTask & { creationResultUrls?: string[]; creationResultStorageKeys?: string[]; creationResult?: CreationResult; creationError?: string };
+
+function creationResultData(value: unknown): unknown {
+    if (typeof value === "string" && /^(https?:|blob:|data:)/i.test(value.trim())) return undefined;
+    if (Array.isArray(value)) return value.map(creationResultData).filter((item) => item !== undefined);
+    if (value && typeof value === "object")
+        return Object.fromEntries(
+            Object.entries(value)
+                .filter(([key]) => !/^(apikey|secretkey|authorization|cookie|headers|url|dataurl|audiourl|downloadurl|previewurl)$/i.test(key.replace(/[_-]/g, "")))
+                .flatMap(([key, item]) => {
+                    const safe = creationResultData(item);
+                    return safe === undefined ? [] : [[key, safe]];
+                }),
+        );
+    return value;
+}
+
+export function creationResultSnapshot(result: BackendGenerationResult, materializedKeys: string[] = []): CreationResult {
+    const audios = result.audios?.length ? result.audios : result.audio ? [result.audio] : [];
+    return {
+        ...(result.output ? { output: result.output } : {}),
+        ...(typeof result.text === "string" ? { text: result.text } : {}),
+        ...(result.data !== undefined ? { data: creationResultData(result.data) } : {}),
+        ...(audios.length ? { audios: audios.map(({ storageKey, name, mimeType, durationMs }, index) => ({ storageKey: storageKey || materializedKeys[index], name, mimeType, durationMs })) } : {}),
+        ...(result.files?.length ? { files: result.files.map(({ storageKey, name, mimeType }, index) => ({ storageKey: storageKey || materializedKeys[index], name, mimeType })) } : {}),
+        ...(result.models?.length ? { models: result.models.map(({ storageKey, fileName, mimeType, bytes }) => ({ storageKey, fileName, mimeType, bytes })) } : {}),
+    };
+}
+
+function creationResultHasContent(result: CreationResult | undefined) {
+    return Boolean(result && (typeof result.text === "string" || result.data !== undefined || result.files?.length || result.audios?.length || result.models?.length));
+}
 
 export function newConversation(): CreationConversation {
     return { id: createClientId(), title: translate("create.conversation.untitled"), updatedAt: new Date().toISOString(), messages: [] };
@@ -43,7 +74,7 @@ export function creationVideoShotOrdinal(shots: CreationShotRailEntry[], item: C
 
 export function completedCreationGenerationTask(
     runtime: CreationRuntime,
-    input: { taskId: string; task?: GenerationTask; mode: "image" | "video"; prompt: string; result: BackendGenerationResult; conversationId: string; messageId: string; batchIndex?: number; batchCount?: number },
+    input: { taskId: string; task?: GenerationTask; mode: "image" | "video" | "audio" | "model"; prompt: string; result: BackendGenerationResult; conversationId: string; messageId: string; batchIndex?: number; batchCount?: number },
 ): GenerationTask {
     const now = new Date().toISOString();
     const task = input.task ?? { id: input.taskId, type: input.mode, status: "succeeded" as const, prompt: input.prompt, attempts: 1, createdAt: now, updatedAt: now };
@@ -95,9 +126,9 @@ export async function materializeCreationTaskResults(runtime: CreationRuntime, t
                 const materialized = await runtime.runGenerationConsumer(signal, (managedSignal: AbortSignal) => runtime.materializeGenerationTaskAssets(task, managedSignal));
                 const creationResultUrls = runtime.generationTaskMaterializedUrls(materialized);
                 const creationResultStorageKeys = runtime.generationTaskMaterializedStorageKeys(materialized);
-                return creationResultUrls.length || creationResultStorageKeys.length
-                    ? { ...materialized, ...(creationResultUrls.length ? { creationResultUrls } : {}), ...(creationResultStorageKeys.length ? { creationResultStorageKeys } : {}) }
-                    : materialized;
+                const creationResult = task.type === "canvas_audio" || task.type === "canvas_model" ? creationResultSnapshot(runtime.parseBackendGenerationResult(task), creationResultStorageKeys) : undefined;
+                if (creationResult && [...(creationResult.audios || []), ...(creationResult.files || []), ...(creationResult.models || [])].some((entry) => !entry.storageKey)) throw new Error("生成结果尚未保存，请重新获取结果");
+                return { ...materialized, ...(creationResult ? { creationResult } : {}), ...(creationResultUrls.length ? { creationResultUrls } : {}), ...(creationResultStorageKeys.length ? { creationResultStorageKeys } : {}) };
             } catch (error) {
                 return { ...task, creationError: error instanceof Error ? error.message : translate("create.conversation.materializeFailed") };
             }
@@ -184,24 +215,33 @@ export function reconcileCreationTaskMessages(runtime: CreationRuntime, conversa
             const succeeded = matches.filter((task) => task.status === "succeeded");
             const resultUrls = Array.from(new Set(succeeded.flatMap(creationTaskResultUrls)));
             const resultStorageKeys = Array.from(new Set(succeeded.flatMap(creationTaskResultStorageKeys)));
+            const result = succeeded.find((task) => task.creationResult)?.creationResult;
             const failedCount = matches.filter((task) => task.status !== "succeeded" || Boolean(task.creationError)).length;
             const nextTaskIds = Array.from(new Set([...(message.taskIds || []), ...matches.map((task) => task.id)]));
             completedAt = matches.reduce((latest, task) => (conversationTimestamp(task.updatedAt) > conversationTimestamp(latest) ? task.updatedAt : latest), completedAt);
             conversationChanged = true;
             changed = true;
 
-            if (resultUrls.length || resultStorageKeys.length) {
+            if (resultUrls.length || resultStorageKeys.length || creationResultHasContent(result)) {
                 const content =
-                    message.mode === "video"
-                        ? translate("create.status.videoGenerated")
-                        : failedCount
-                          ? translate("create.status.imagesPartiallyGenerated", { done: resultStorageKeys.length || resultUrls.length, failed: failedCount })
-                          : translate("create.status.imageGenerated");
+                    result?.text ??
+                    (result?.data !== undefined
+                        ? JSON.stringify(result.data, null, 2)
+                        : message.mode === "audio"
+                          ? "音频任务已完成"
+                          : message.mode === "model"
+                            ? "3D 模型已生成"
+                            : message.mode === "video"
+                              ? translate("create.status.videoGenerated")
+                              : failedCount
+                                ? translate("create.status.imagesPartiallyGenerated", { done: resultStorageKeys.length || resultUrls.length, failed: failedCount })
+                                : translate("create.status.imageGenerated"));
                 return {
                     ...message,
                     ...clearedCreationSyncState,
                     status: "done" as const,
                     content,
+                    ...(result ? { result } : {}),
                     ...(resultUrls.length ? { resultUrls: Array.from(new Set([...(message.resultUrls || []), ...resultUrls])) } : {}),
                     ...(resultStorageKeys.length ? { resultStorageKeys: Array.from(new Set([...(message.resultStorageKeys || []), ...resultStorageKeys])) } : {}),
                     error: undefined,

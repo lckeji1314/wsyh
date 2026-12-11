@@ -47,11 +47,15 @@ export const zhCN = {
         currentTitle: "当前参考内容",
     },
     mode: {
+        audio: "音频",
+        model: "3D 模型",
         text: "Agent",
         image: "图片",
         video: "视频",
     },
     shotScript: {
+        audio: "音频创作",
+        model: "3D 模型创作",
         text: "创作思路",
         image: "画面指令",
         video: "镜头脚本",

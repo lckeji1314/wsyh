@@ -13,11 +13,12 @@ import (
 
 // ModelCapabilityConfig 是模型能力声明，不包含供应商字段名；协议适配器负责把统一参数映射到上游请求。
 type ModelCapabilityConfig struct {
-	MediaTransport *ReferenceMediaTransport `json:"mediaTransport,omitempty"`
-	Version        int                      `json:"version"`
-	Text           *TextCapabilityConfig    `json:"text,omitempty"`
-	Image          *ImageCapabilityConfig   `json:"image,omitempty"`
-	Video          *VideoCapabilityConfig   `json:"video,omitempty"`
+	MediaTransport *ReferenceMediaTransport                `json:"mediaTransport,omitempty"`
+	Version        int                                     `json:"version"`
+	Text           *TextCapabilityConfig                   `json:"text,omitempty"`
+	Image          *ImageCapabilityConfig                  `json:"image,omitempty"`
+	Video          *VideoCapabilityConfig                  `json:"video,omitempty"`
+	Audio          *protocolcontract.AudioCapabilityConfig `json:"audio,omitempty"`
 }
 
 type TextCapabilityConfig struct {
@@ -219,7 +220,7 @@ func normalizedChannelModelCapability(channelModel *model.ChannelModel, registri
 		}
 		registry = release.Registry
 	}
-	if channelModel.Capability == "audio" {
+	if channelModel.Capability == "model" {
 		return nil, nil
 	}
 	config, err := DecodeModelCapabilityConfig(channelModel.CapabilityConfigJSON)
@@ -252,10 +253,10 @@ func customMediaCapability(mode string, config providerConfig, registry *protoco
 }
 
 func NormalizeModelCapabilityConfigForModel(capability string, protocol string, modelName string, input *ModelCapabilityConfig, registries ...*protocolcontract.Registry) (*ModelCapabilityConfig, error) {
-	if capability == "audio" {
+	if capability == "model" {
 		return nil, nil
 	}
-	if capability != "text" && capability != "image" && capability != "video" {
+	if capability != "text" && capability != "image" && capability != "video" && capability != "audio" {
 		return nil, BadAuthRequest("不支持的渠道模型能力：" + capability)
 	}
 	var registry *protocolcontract.Registry
@@ -269,6 +270,14 @@ func NormalizeModelCapabilityConfigForModel(capability string, protocol string, 
 		if err != nil {
 			return nil, err
 		}
+	}
+	if capability == "audio" {
+		if registry != nil {
+			if adapter, ok := registry.Resolve(protocol); ok && adapter.Metadata().Audio != nil {
+				return &ModelCapabilityConfig{Version: 1, MediaTransport: transport, Audio: adapter.Metadata().Audio.ForModel(modelName)}, nil
+			}
+		}
+		return nil, nil
 	}
 	if capability == "text" {
 		if input == nil || input.Text == nil {
@@ -552,8 +561,20 @@ func applyModelSpecificVideoCapability(profile *VideoCapabilityConfig, protocol 
 // 渠道模型能力参数是唯一事实来源，前台模型供应线路直接引用该规格。
 func CapabilitySpecFromModelCapabilityConfig(config *ModelCapabilityConfig, capability string) (CapabilitySpec, error) {
 	spec := CapabilitySpec{Version: 1, Capability: capability, Inputs: map[string]InputConstraint{}, Options: map[string]OptionConstraint{}}
-	// 音频模型当前没有可编辑的渠道能力 JSON，使用空能力规格表示“无额外路由约束”。
+	if capability == "model" {
+		spec.Operations = []string{"text_to_model", "image_to_model", "multiview_to_model"}
+		addInputConstraint(spec.Inputs, "image", 0, 4)
+		return spec, nil
+	}
+	// 未声明音频合同的旧协议沿用原路由；新协议按真实输入能力投影。
 	if capability == "audio" {
+		if config != nil && config.Audio != nil {
+			spec.Audio = config.Audio
+			r := config.Audio.References
+			addInputConstraint(spec.Inputs, "audio", r.MinAudios, r.MaxAudios)
+			addInputConstraint(spec.Inputs, "image", 0, r.MaxImages)
+			addInputConstraint(spec.Inputs, "video", 0, r.MaxVideos)
+		}
 		return spec, nil
 	}
 	if config == nil {

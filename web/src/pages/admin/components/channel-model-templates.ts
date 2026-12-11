@@ -115,6 +115,7 @@ export function pricingDimensions(values: PricingContext): PricingDimension[] {
             if (image.size.parameter !== "none") add("size", "画幅 / 尺寸", image.size.values);
         }
     }
+    if (values.capability === "model") add("operation", "生成方式", ["text_to_model", "image_to_model", "multiview_to_model"]);
     if (values.capability === "video") {
         const video = values.capabilityConfig?.video;
         if (!video) return dimensions;

@@ -1,5 +1,65 @@
 import { describe, expect, test } from "bun:test";
-import { doubaoAudioVoiceOptions, isDoubaoAudioConfig, normalizeAudioSpeedValue, normalizeAudioVoiceForConfig, normalizeAudioVoiceValue } from "../src/lib/audio-generation";
+import {
+    audioCapabilityForConfig,
+    audioParameterValuesForConfig,
+    doubaoAudioVoiceOptions,
+    isDoubaoAudioConfig,
+    normalizeAudioFormatForConfig,
+    normalizeAudioSpeedValue,
+    normalizeAudioVoiceForConfig,
+    normalizeAudioVoiceValue,
+} from "../src/lib/audio-generation";
+import { audioParameterIssue, type AudioCapabilityConfig } from "../src/lib/audio-parameters";
+import { createModelChannel, defaultConfig } from "../src/stores/use-config-store";
+
+const declaredAudio: AudioCapabilityConfig = {
+    output: "audio",
+    promptRequired: false,
+    references: { maxAudios: 2 },
+    parameters: [
+        { name: "duration", label: "时长", type: "number", min: 0.5, default: 0.5 },
+        { name: "loop", label: "循环", type: "boolean", default: true },
+        { name: "seed", label: "种子", type: "integer", min: 0 },
+        { name: "voice", label: "音色", type: "string", default: "Nova" },
+        { name: "source_task_id", label: "来源", type: "string", required: true },
+        { name: "other", label: "另一型号", type: "string", models: ["other"] },
+    ],
+};
+const declaredConfig = {
+    ...defaultConfig,
+    model: "audio::music",
+    audioModel: "audio::music",
+    channels: [
+        createModelChannel({
+            id: "audio",
+            models: ["music"],
+            interfaceType: "custom-audio",
+            modelCosts: [{ model: "music", capability: "audio", protocol: "custom-audio", billingMode: "fixed_request", unitPriceMicrocredits: 0, capabilityConfig: { version: 1, audio: declaredAudio } }],
+        }),
+    ],
+};
+
+describe("declared audio parameters", () => {
+    test("preserves explicit false, zero, fractions and voice spelling", () => {
+        expect(audioParameterValuesForConfig({ ...declaredConfig, audioParameters: '{"loop":false,"seed":0}' })).toEqual({ duration: 0.5, loop: false, seed: 0, voice: "Nova" });
+        expect(audioCapabilityForConfig(declaredConfig)?.promptRequired).toBe(false);
+        expect(normalizeAudioVoiceForConfig(declaredConfig, "Nova")).toBe("Nova");
+        expect(normalizeAudioFormatForConfig(declaredConfig, "mp3_hq")).toBe("mp3_hq");
+    });
+    test("reports invalid data without blocking source metadata prefill", () => {
+        expect(() => audioParameterValuesForConfig({ ...declaredConfig, audioParameters: "{" })).toThrow("JSON");
+        expect(() => audioParameterValuesForConfig({ ...declaredConfig, audioParameters: '{"loop":"false"}' })).toThrow("循环");
+        expect(() => audioParameterValuesForConfig(declaredConfig)).not.toThrow();
+        expect(audioParameterValuesForConfig({ ...declaredConfig, audioParameters: '{"other":"hidden"}' })).not.toHaveProperty("other");
+    });
+    test("checks structured dialogue and JSON at the parameter boundary", () => {
+        const field = { name: "dialogue", label: "对白", type: "dialogue" as const, required: true, min: 1, max: 50 };
+        expect(audioParameterIssue(field, [{ text: "你好", voice: "Rachel" }])).toBe("");
+        expect(audioParameterIssue(field, [{ text: "你好", voice: "" }])).toContain("第 1 句");
+        expect(audioParameterIssue({ name: "effects", label: "音效", type: "json" }, "{")).toContain("JSON");
+        expect(audioParameterIssue({ name: "effects", label: "音效", type: "json" }, { pitch: 0 })).toBe("");
+    });
+});
 
 const config = (protocol: string) =>
     ({

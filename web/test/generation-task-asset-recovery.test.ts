@@ -6,7 +6,7 @@ import { materializeGenerationTaskAssets } from "@/services/project-asset-sync";
 import { initializeRemoteUserDataSession, resetRemoteUserDataSync } from "@/services/user-data-sync";
 import { createProviderNeutralGenerationTaskEffectStore } from "@/services/provider-neutral-generation-effects";
 import { ASSET_STORE_KEY, flushAssetStorePersistence, generationAssetId, useAssetStore, withAssetStorePersistenceSuppressed, type VideoAsset } from "@/stores/use-asset-store";
-import { applyMaterializedGenerationTaskResultToNodes } from "@/lib/canvas/canvas-generation-task-sync";
+import { applyMaterializedGenerationTaskResultToNodes, generationTaskOutputsApplied } from "@/lib/canvas/canvas-generation-task-sync";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
 const originalAdapter = apiClient.defaults.adapter;
@@ -96,6 +96,85 @@ afterEach(async () => {
 });
 
 describe("已完成生成资产恢复", () => {
+    test("3D 模型复用物化流程，重复恢复保持同一素材与文件信息", async () => {
+        const modelTask = {
+            ...task,
+            id: "task-model-recovery",
+            type: "canvas_model",
+            operation: "image_to_model",
+            prompt: "",
+            outputs: undefined,
+            resultJson: JSON.stringify({ mode: "model", models: [{ url: "/api/resources/model-recovered/file", storageKey: "resource:model-recovered", bytes: 512, mimeType: "model/gltf-binary", fileName: "character.glb" }] }),
+        };
+        apiClient.defaults.adapter = async (config) => {
+            if (config.url === "/resources/access") return { config, headers: {}, status: 200, statusText: "OK", data: { code: 0, data: { items: [{ access: { url: "https://media.example.test/character.glb", delivery: "origin" } }] }, msg: "ok" } };
+            if (config.url === "/assets/batch") return { config, headers: {}, status: 200, statusText: "OK", data: { code: 0, data: { assets: [] }, msg: "ok" } };
+            return { config, headers: {}, status: 200, statusText: "OK", data: { code: 0, data: {}, msg: "ok" } };
+        };
+        const first = await materializeGenerationTaskAssets(modelTask);
+        const second = await materializeGenerationTaskAssets(modelTask);
+        const id = await generationAssetId(`materialize:${modelTask.id}:0`);
+        expect(first.outputs).toEqual(second.outputs);
+        expect(first.outputs?.[0]).toMatchObject({ mediaType: "model", materializedAssetId: id });
+        expect(useAssetStore.getState().assets.filter((item) => item.id === id)).toHaveLength(1);
+        expect(useAssetStore.getState().assets.find((item) => item.id === id)).toMatchObject({ kind: "model", data: { storageKey: "resource:model-recovered", bytes: 512, mimeType: "model/gltf-binary", fileName: "character.glb" } });
+        const node: CanvasNodeData = { id: "model-node", type: CanvasNodeType.Model, title: "角色", position: { x: 12, y: 34 }, width: 400, height: 260, metadata: { status: "loading", taskId: modelTask.id, modelOperation: "image_to_model" } };
+        const restored = await applyMaterializedGenerationTaskResultToNodes([node], first, first.outputs![0], `model-node:${modelTask.id}`, node.id);
+        expect(restored.node?.metadata).toMatchObject({ status: "success", assetId: id, storageKey: "resource:model-recovered", fileName: "character.glb", modelOperation: "image_to_model" });
+        expect(generationTaskOutputsApplied(restored.node!, first, restored.nodes)).toBe(true);
+    });
+
+    test("3D 模型缺少持久资源时不登记成功素材", async () => {
+        const modelTask = {
+            ...task,
+            id: "task-model-incomplete",
+            type: "canvas_model",
+            outputs: undefined,
+            resultJson: JSON.stringify({ mode: "model", models: [{ url: "https://media.example.test/expired.glb", bytes: 512, mimeType: "model/gltf-binary", fileName: "expired.glb" }] }),
+        };
+        await expect(materializeGenerationTaskAssets(modelTask)).rejects.toThrow("生成模型缺少完整的持久资源信息");
+        expect(useAssetStore.getState().assets).toEqual([]);
+    });
+
+    test("all audio tracks and mixed text survive materialization and canvas recovery", async () => {
+        apiClient.defaults.adapter = async (config) => {
+            if (config.url === "/resources/access") return { config, headers: {}, status: 200, statusText: "OK", data: { code: 0, data: { items: [{ access: { url: "https://media.example.test/audio.mp3", delivery: "origin" } }] }, msg: "ok" } };
+            return { config, headers: {}, status: 200, statusText: "OK", data: { code: 0, data: {}, msg: "ok" } };
+        };
+        const audioTask = {
+            ...task,
+            id: "audio-multi",
+            type: "canvas_audio",
+            inputJson: JSON.stringify({ mode: "audio", config: { channelId: "cangyuan", interfaceType: "music" } }),
+            providerRequestId: "upstream-job",
+            outputs: [0, 1].map((outputIndex) => ({ outputIndex, mediaType: "audio" as const })),
+            resultJson: JSON.stringify({
+                mode: "audio",
+                output: "mixed",
+                text: "歌词正文",
+                metadata: { job_id: "upstream-job" },
+                audios: [0, 1].map((index) => ({ dataUrl: "https://media.example.test/audio.mp3", storageKey: `resource:audio-multi-${index}`, name: `歌曲 ${index + 1}`, mimeType: "audio/mpeg", metadata: { audio_id: `track-${index}` } })),
+            }),
+        };
+        const materialized = await materializeGenerationTaskAssets(audioTask);
+        expect(materialized.outputs).toHaveLength(2);
+        expect(new Set(materialized.outputs!.map((output) => output.materializedAssetId)).size).toBe(2);
+        const node: CanvasNodeData = { id: "audio-root", type: CanvasNodeType.Audio, title: "歌曲", position: { x: 0, y: 0 }, width: 320, height: 180, metadata: { taskId: audioTask.id, status: "loading" } };
+        const applied = await applyMaterializedGenerationTaskResultToNodes([node], materialized, materialized.outputs![0]!, "attach-audio", node.id);
+        expect(applied.nodes.filter((item) => item.type === CanvasNodeType.Audio)).toHaveLength(2);
+        expect(applied.nodes.filter((item) => item.type === CanvasNodeType.Text).map((item) => item.metadata?.content)).toEqual(["歌词正文"]);
+        expect(applied.nodes[0].metadata?.audioProviderMetadata).toMatchObject({ audio_id: "track-0", providerRequestId: "upstream-job", channelId: "cangyuan" });
+        expect(applied.nodes[1].metadata?.audioProviderMetadata).toMatchObject({ audio_id: "track-1" });
+        expect(generationTaskOutputsApplied(applied.node!, materialized, applied.nodes)).toBe(true);
+        const again = await applyMaterializedGenerationTaskResultToNodes(applied.nodes, materialized, materialized.outputs![0]!, "attach-audio", node.id);
+        expect(again.nodes).toHaveLength(3);
+        expect(
+            useAssetStore
+                .getState()
+                .assets.filter((item) => item.kind === "audio")
+                .map((item) => item.metadata?.audioProviderMetadata),
+        ).toHaveLength(2);
+    });
     test("完成effect中的资产ID尚未加载时，定点查询并用于真实画布结果投影", async () => {
         const requests: string[] = [];
         apiClient.defaults.adapter = async (config) => {

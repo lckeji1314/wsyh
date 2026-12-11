@@ -54,6 +54,32 @@ func TestCreationHistoryTextAssetOwnership(t *testing.T) {
 	}
 }
 
+func TestCreationHistoryMediaSettingsResultsAndOwnership(t *testing.T) {
+	s, db := historyTestService(t)
+	for _, resource := range []model.Resource{{ID: "audio-own", UserID: "u1", Kind: "audio", Status: model.ResourceStatusReady}, {ID: "model-own", UserID: "u1", Kind: "model", Status: model.ResourceStatusReady}, {ID: "foreign", UserID: "u2", Kind: "model", Status: model.ResourceStatusReady}} {
+		if err := db.Create(&resource).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	message := historyMessage("media", "completed", 0)
+	message.Data["mode"] = "model"
+	message.Data["settings"] = map[string]any{"audio": map[string]any{"audioParameters": `{"voice_id":"voice-a"}`}, "model": map[string]any{"modelOperation": "multiview_to_model", "modelParameters": `{"texture":false}`}}
+	message.Data["references"] = []any{map[string]any{"storageKey": "resource:audio-own", "metadata": map[string]any{"channelId": "channel", "job_id": "job", "track": float64(1)}}}
+	message.Data["result"] = map[string]any{"models": []any{map[string]any{"storageKey": "resource:model-own", "fileName": "model.glb", "mimeType": "model/gltf-binary", "bytes": float64(42)}}}
+	result := syncHistory(t, s, "media-settings", CreationHistoryMutation{Messages: []CreationHistoryMessage{message}})
+	if len(result.Messages) != 1 || result.Messages[0].Data["result"] == nil {
+		t.Fatal("media result did not round trip")
+	}
+	message.Data["result"] = map[string]any{"models": []any{map[string]any{"storageKey": "resource:foreign"}}}
+	if _, err := s.SyncCreationHistory("u1", "foreign-result", CreationHistoryMutation{Messages: []CreationHistoryMessage{message}}); err == nil {
+		t.Fatal("foreign result was accepted")
+	}
+	message.Data["result"] = map[string]any{"data": map[string]any{"download_url": "https://example.com/temporary"}}
+	if _, err := s.SyncCreationHistory("u1", "temporary-result", CreationHistoryMutation{Messages: []CreationHistoryMessage{message}}); err == nil {
+		t.Fatal("temporary result URL was accepted")
+	}
+}
+
 func syncHistory(t *testing.T, s *Service, id string, req CreationHistoryMutation) *CreationHistoryDetail {
 	t.Helper()
 	value, err := s.SyncCreationHistory("u1", id, req)

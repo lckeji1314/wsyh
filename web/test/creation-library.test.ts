@@ -13,6 +13,16 @@ function remoteItem(asset: Asset, mode: "text" | "image" | "video" = "text") {
 }
 
 describe("creation remote library", () => {
+    test("audio references retain provider source identity and obey the selected operation limits", () => {
+        const metadata = { channelId: "music-channel", job_id: "job-1", audio_id: "track-1", track: "vocals" };
+        const source = { ...audio, metadata: { audioProviderMetadata: metadata } };
+        const limits = { maxImages: 0, maxVideos: 0, maxAudios: 1 };
+        const attachment = creationLibrarySelectionToAttachments([source.id], [remoteItem(source)], "audio", limits)[0];
+        expect(attachment).toMatchObject({ metadata, storageKey: "resource:audio" });
+        expect(creationLibraryDisabledReason("audio", "image", limits)).toBe("当前音频模型不支持参考图片");
+        expect(creationLibraryDisabledReason("model", "image")).toBeUndefined();
+        expect(creationLibraryDisabledReason("model", "audio")).toBeDefined();
+    });
     test("uncached remote media can be selected and converted without a local asset record", () => {
         const items = [remoteItem(image), remoteItem(video), remoteItem(audio)];
         expect(items.every((item) => !item.disabledReason)).toBe(true);

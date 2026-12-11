@@ -198,6 +198,8 @@ func inputKindLabel(kind string) string {
 		return "视频"
 	case "audio":
 		return "音频"
+	case "model":
+		return "3D 模型"
 	case "character":
 		return "角色卡"
 	default:

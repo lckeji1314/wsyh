@@ -14,6 +14,20 @@ import (
 )
 
 func validateChannelModelTierCapabilities(tiers []model.ChannelModelPriceTier, rawCapabilityConfig string, capability string, protocol string) error {
+	if capability == "audio" {
+		config, err := DecodeModelCapabilityConfig(rawCapabilityConfig)
+		if err != nil {
+			return err
+		}
+		for _, tier := range tiers {
+			if tier.BillingMode == "per_second" && config != nil {
+				if err := validateAudioDurationPricing(config.Audio); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
 	if capability == "image" {
 		config, err := DecodeModelCapabilityConfig(rawCapabilityConfig)
 		if err != nil || config == nil || config.Image == nil {
@@ -87,6 +101,27 @@ func validateChannelModelTierCapabilities(tiers []model.ChannelModelPriceTier, r
 		}
 	}
 	return nil
+}
+
+func validateAudioDurationPricing(audio *protocolcontract.AudioCapabilityConfig) error {
+	if audio != nil && audio.Output != "audio" && audio.Output != "mixed" {
+		return BadAuthRequest("该音频操作不返回音频文件，不能按输出秒数计费，请使用按次计费")
+	}
+	return nil
+}
+
+func (s *Service) validateChannelAudioDurationPricing(item *model.ChannelModel) error {
+	if item.Capability != "audio" {
+		return nil
+	}
+	profile, err := normalizedChannelModelCapability(item, s.protocolRegistry())
+	if err != nil {
+		return err
+	}
+	if profile == nil {
+		return nil
+	}
+	return validateAudioDurationPricing(profile.Audio)
 }
 
 // syncLogicalModelsFromChannelModel 只失效路由目录。系统渠道 SKU 与前台模型目录

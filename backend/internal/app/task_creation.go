@@ -45,6 +45,16 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	if err != nil {
 		return nil, err
 	}
+	if taskType == "canvas_model" {
+		if normalizedInput["mode"] != "model" {
+			return nil, BadAuthRequest("3D 模型任务必须使用 model 模式")
+		}
+		operation := strings.TrimSpace(stringValue(normalizedInput["operation"]))
+		if req.Operation != "" && req.Operation != operation {
+			return nil, BadAuthRequest("3D 模型生成方式与任务操作不一致")
+		}
+		req.Operation = operation
+	}
 	draftBinding, err := s.prepareVideoDraftTask(userID, &req, normalizedInput)
 	if err != nil {
 		return nil, err
@@ -93,7 +103,7 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		prompt = processing.Prompt
 		normalizedInput["prompt"] = prompt
 	}
-	if prompt == "" {
+	if prompt == "" && taskType != "canvas_model" && normalizedInput["mode"] != "audio" {
 		return nil, errors.New("prompt is required")
 	}
 	// Fail admission before queueing or charging; the worker validates again in
@@ -151,6 +161,9 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	}
 	if err := s.requireCustomChannelsForTaskInput(normalizedInput); err != nil {
 		return nil, err
+	}
+	if normalizedInput["mode"] == "audio" && stringValue(normalizedInput["prompt"]) == "" {
+		normalizedInput["prompt"] = prompt
 	}
 	if err := s.ValidateTaskCapability(normalizedInput); err != nil {
 		return nil, err
@@ -472,12 +485,14 @@ func normalizeTaskInput(input map[string]any) (map[string]any, error) {
 		return nil, BadAuthRequest("任务输入格式无效")
 	}
 	if config, ok := normalized["config"].(map[string]any); ok {
-		if encoded, ok := config["imageParameters"].(string); ok {
-			var parameters map[string]any
-			if err := json.Unmarshal([]byte(encoded), &parameters); err != nil || parameters == nil {
-				return nil, BadAuthRequest("图片扩展参数必须为有效对象")
+		for _, field := range []string{"imageParameters", "audioParameters", "modelParameters"} {
+			if encoded, ok := config[field].(string); ok {
+				var parameters map[string]any
+				if err := json.Unmarshal([]byte(encoded), &parameters); err != nil || parameters == nil {
+					return nil, BadAuthRequest("扩展参数必须为有效对象")
+				}
+				config[field] = parameters
 			}
-			config["imageParameters"] = parameters
 		}
 	}
 	if snapshot, ok := normalized["canvasSnapshot"]; ok {
@@ -547,7 +562,7 @@ func (s *Service) createTextReplayTask(userID string, req CreateTaskRequest, nor
 // 其他任务类型必须是已实现的执行分支，避免未知类型落入假成功工作流。
 func validateTaskType(taskType string) error {
 	switch taskType {
-	case "text", "canvas_text", "canvas_image", "canvas_video", "canvas_audio":
+	case "text", "canvas_text", "canvas_image", "canvas_video", "canvas_audio", "canvas_model":
 		return nil
 	}
 	if strings.HasPrefix(taskType, "video_") && strings.TrimPrefix(taskType, "video_") != "" {

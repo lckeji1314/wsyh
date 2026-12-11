@@ -141,6 +141,8 @@ type cloudAgentMediaBatchArgs struct {
 	VideoGenerateAudio         *bool  `json:"videoGenerateAudio"`
 	VideoPromptOptimization    *bool  `json:"videoPromptOptimization,omitempty"`
 	ImageParameters            string `json:"imageParameters,omitempty"`
+	ModelOperation             string `json:"modelOperation,omitempty"`
+	ModelParameters            string `json:"modelParameters,omitempty"`
 	VideoWatermark             *bool  `json:"videoWatermark,omitempty"`
 	VideoArkPrivateAssetUpload *bool  `json:"videoArkPrivateAssetUpload,omitempty"`
 	Concurrency                int    `json:"concurrency"`
@@ -160,8 +162,8 @@ func decodeCloudAgentMediaBatchArgs(raw string) (cloudAgentMediaBatchArgs, error
 		return args, cloudAgentJSONArgumentError(err)
 	}
 	args.Mode = strings.ToLower(strings.TrimSpace(args.Mode))
-	if args.Mode != "image" && args.Mode != "video" && args.Mode != "audio" {
-		return args, cloudAgentFieldError("mode", "invalid_value", "批量生成只支持 image、video 或 audio；同一批只能是一种模式")
+	if !cloudAgentGenerationModeSupported(args.Mode) {
+		return args, cloudAgentFieldError("mode", "invalid_value", "批量生成模式不受支持；同一批只能是一种模式")
 	}
 	if len(args.Items) == 0 {
 		return args, cloudAgentFieldError("items", "required", "批量生成至少需要一个条目")
@@ -233,17 +235,18 @@ func cloudAgentMediaBatchItemArgs(doc map[string]any, args cloudAgentMediaBatchA
 		prompt = cloudAgentMediaBatchNodePrompt(node)
 	}
 	bound, isBound := cloudAgentDramaRefOf(node, nodes)
-	if prompt == "" && !(args.Mode == "video" && ((item.VideoTarget != nil && item.VideoTarget.Kind == "drama_segment") || (isBound && bound.Kind == "segment"))) {
+	if prompt == "" && args.Mode != "model" && args.Mode != "audio" && !(args.Mode == "video" && ((item.VideoTarget != nil && item.VideoTarget.Kind == "drama_segment") || (isBound && bound.Kind == "segment"))) {
 		return cloudAgentMediaArgs{}, cloudAgentFieldError(field("prompt"), "required", "占位节点没有提示词；请在条目里提供 prompt，或先用 canvas_apply_ops 写入节点提示词")
 	}
 	a := cloudAgentMediaArgs{
 		Mode: args.Mode, Prompt: prompt, LogicalModelID: args.LogicalModelID, ChannelID: args.ChannelID, ChannelModelKey: args.ChannelModelKey,
 		Size: args.Size, Quality: args.Quality, ImageResolution: args.ImageResolution, ImageParameters: args.ImageParameters, NodeID: item.NodeID,
+		ModelOperation: args.ModelOperation, ModelParameters: args.ModelParameters,
 		Title: strings.TrimSpace(stringValue(node["title"])), ReferenceNodeIDs: []string{},
 		VideoTarget: item.VideoTarget,
 	}
 	if a.Title == "" {
-		a.Title = map[string]string{"image": "图片创作", "video": "视频创作", "audio": "音频创作"}[args.Mode]
+		a.Title = map[string]string{"image": "图片创作", "video": "视频创作", "audio": "音频创作", "model": "3D 模型创作"}[args.Mode]
 	}
 	if args.Mode == "video" {
 		a.Duration = args.Duration

@@ -41,6 +41,7 @@ export type ModelCapabilityConfig = {
     text?: TextCapabilityConfig;
     image?: ImageCapabilityConfig;
     video?: VideoCapabilityConfig;
+    audio?: import("./audio-parameters").AudioCapabilityConfig;
 };
 
 export type TextCapabilityConfig = {

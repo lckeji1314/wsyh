@@ -218,6 +218,9 @@ export function useCanvasUpload({ canvasId, domainProjectId, nodesRef, selectedN
                     const uploaded = await uploadImage(file, onProgress, naturalSize);
                     metadata = imageMetadata(uploaded);
                     await warmUploadedImage(uploaded.storageKey);
+                } else if (placeholder.type === CanvasNodeType.Model) {
+                    const media = await uploadMediaFile(file, "model", onProgress);
+                    metadata = { content: media.url, storageKey: media.storageKey, bytes: media.bytes, mimeType: media.mimeType, fileName: file.name, status: "success" };
                 } else if (placeholder.type === CanvasNodeType.Text) {
                     const content = await file.text();
                     const resource = await uploadResourceFile(file, "file", { fileName: file.name }, onProgress);
@@ -435,15 +438,17 @@ export function useCanvasUpload({ canvasId, domainProjectId, nodesRef, selectedN
             const target = nodeId ? nodesRef.current.find((node) => node.id === nodeId) : null;
             if (imageInputRef.current) {
                 imageInputRef.current.accept =
-                    target?.type === CanvasNodeType.Image
-                        ? "image/*"
-                        : target?.type === CanvasNodeType.Video
-                          ? "video/*"
-                          : target?.type === CanvasNodeType.Audio
-                            ? "audio/*,.mp3,.wav"
-                            : target?.type === CanvasNodeType.Text
-                              ? "text/plain,text/markdown,.txt,.md,.markdown"
-                              : CANVAS_UPLOAD_ACCEPT;
+                    target?.type === CanvasNodeType.Model
+                        ? ".glb,.gltf,model/gltf-binary,model/gltf+json"
+                        : target?.type === CanvasNodeType.Image
+                          ? "image/*"
+                          : target?.type === CanvasNodeType.Video
+                            ? "video/*"
+                            : target?.type === CanvasNodeType.Audio
+                              ? "audio/*,.mp3,.wav"
+                              : target?.type === CanvasNodeType.Text
+                                ? "text/plain,text/markdown,.txt,.md,.markdown"
+                                : CANVAS_UPLOAD_ACCEPT;
             }
             imageInputRef.current?.click();
         },
@@ -516,7 +521,7 @@ export function useCanvasUpload({ canvasId, domainProjectId, nodesRef, selectedN
         async (nodeId: string, file: File, options?: Pick<FileNodeUploadOptions, "preserveSelection">) => {
             const currentNode = nodesRef.current.find((node) => node.id === nodeId);
             if (!currentNode || !uploadNodeType(file)) return false;
-            const typedNode = [CanvasNodeType.Image, CanvasNodeType.Video, CanvasNodeType.Audio, CanvasNodeType.Text].includes(currentNode.type as CanvasNodeType);
+            const typedNode = [CanvasNodeType.Image, CanvasNodeType.Video, CanvasNodeType.Audio, CanvasNodeType.Model, CanvasNodeType.Text].includes(currentNode.type as CanvasNodeType);
             if (typedNode && uploadNodeType(file) !== currentNode.type) return false;
             return Boolean(await createFileNode(file, currentNode.position, nodeId, options));
         },
@@ -598,7 +603,7 @@ export function useCanvasUpload({ canvasId, domainProjectId, nodesRef, selectedN
                 if (!file || !uploadNodeType(file)) return;
                 if (target?.nodeId) {
                     const targetNode = nodesRef.current.find((node) => node.id === target.nodeId);
-                    const compatible = targetNode && (targetNode.type === uploadNodeType(file) || ![CanvasNodeType.Image, CanvasNodeType.Video, CanvasNodeType.Audio, CanvasNodeType.Text].includes(targetNode.type as CanvasNodeType));
+                    const compatible = targetNode && (targetNode.type === uploadNodeType(file) || ![CanvasNodeType.Image, CanvasNodeType.Video, CanvasNodeType.Audio, CanvasNodeType.Model, CanvasNodeType.Text].includes(targetNode.type as CanvasNodeType));
                     if (!compatible) {
                         message.warning(translate("canvasPage.upload.sameTypeRequired"));
                         return;
@@ -729,6 +734,12 @@ export function useCanvasUpload({ canvasId, domainProjectId, nodesRef, selectedN
     }, []);
 
     const createAssetPayloadNode = useCallback(async (payload: InsertAssetPayload, center: Position) => {
+        if (payload.kind === "model") {
+            return {
+                ...createCanvasNode(CanvasNodeType.Model, center, { content: payload.url, storageKey: payload.storageKey, fileName: payload.fileName, mimeType: payload.mimeType, bytes: payload.bytes, assetId: payload.assetId, status: "success" }),
+                title: payload.title,
+            };
+        }
         if (payload.kind === "character") {
             // 角色卡是竖版海报式主视觉，默认用 3:4 竖幅。
             const width = 264;
@@ -788,6 +799,7 @@ export function useCanvasUpload({ canvasId, domainProjectId, nodesRef, selectedN
                     durationMs: payload.durationMs,
                     bytes: payload.bytes,
                     mimeType: payload.mimeType || "audio/mpeg",
+                    audioProviderMetadata: payload.audioProviderMetadata,
                     assetId: payload.assetId,
                     officialAssetId: payload.officialAssetId,
                     status: NODE_STATUS_SUCCESS,

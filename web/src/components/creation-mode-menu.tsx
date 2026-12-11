@@ -1,12 +1,27 @@
 import { Dropdown } from "antd";
-import { Bot, Check, ChevronDown, Film, Image } from "lucide-react";
+import { Bot, Box, Check, ChevronDown, Film, Image, Music2 } from "lucide-react";
 import type { CreationMode } from "@/lib/creation-mode";
+import { translate } from "@/i18n";
 import "./creation-mode-menu.css";
 
 const modes = [
     { key: "text" as const, label: "Agent 模式", icon: Bot },
     { key: "image" as const, label: "图片模式", icon: Image },
     { key: "video" as const, label: "视频模式", icon: Film },
+    {
+        key: "audio" as const,
+        get label() {
+            return translate("create.mode.audio");
+        },
+        icon: Music2,
+    },
+    {
+        key: "model" as const,
+        get label() {
+            return translate("create.mode.model");
+        },
+        icon: Box,
+    },
 ];
 
 export function CreationModeMenu({ mode, onChange, disabled = false }: { mode: CreationMode; onChange: (mode: CreationMode) => void; disabled?: boolean }) {

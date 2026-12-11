@@ -167,6 +167,15 @@ func cloudAgentResolvedMediaHash(task *model.Task) (string, error) {
 	if values, exists := config["imageParameters"]; exists {
 		public["imageParameters"] = values
 	}
+	if values, exists := config["audioParameters"]; exists {
+		public["audioParameters"] = values
+	}
+	if values, exists := config["modelParameters"]; exists {
+		public["modelParameters"] = values
+	}
+	if operation, exists := config["modelOperation"]; exists {
+		public["modelOperation"] = operation
+	}
 	for _, key := range []string{"channelId", "channelModelKey", "providerModelKey", "priceTierId", "model", "apiFormat", "interfaceType", "capabilityConfig", "size", "imageResolution", "quality", "transparentBackground", "count", "videoSeconds", "vquality", "videoGenerateAudio", "videoPromptOptimization", "videoWatermark", "audioMode", "audioVoice", "audioFormat", "audioSpeed", "audioInstructions"} {
 		if value, exists := config[key]; exists {
 			public[key] = value

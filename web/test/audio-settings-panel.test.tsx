@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AudioSettingsPanel } from "../src/components/audio-settings-panel";
-import { buildNodeConfig } from "../src/components/canvas/canvas-node-prompt-config";
+import { audioConfigPatch, buildNodeConfig } from "../src/components/canvas/canvas-node-prompt-config";
 import { canvasThemes } from "../src/lib/canvas-theme";
 import { createModelChannel, defaultConfig } from "../src/stores/use-config-store";
 import { readNodeGenerationSpec, specFromConfig, synchronizeGenerationSpec } from "../src/lib/canvas/generation-contract";
 import { CanvasNodeType, type CanvasNodeData } from "../src/types/canvas";
 import { canvasAudioSource } from "../src/lib/audio-generation";
+import type { AudioCapabilityConfig } from "../src/lib/audio-parameters";
 
 const theme = Object.values(canvasThemes)[0];
 const config = {
@@ -20,6 +21,42 @@ const config = {
 };
 
 describe("canvas audio settings", () => {
+    test("declared audio renders its controls and editable dialogue without legacy TTS controls", () => {
+        const audio: AudioCapabilityConfig = {
+            output: "audio",
+            references: {},
+            parameters: [
+                { name: "dialogue", label: "对白", type: "dialogue", required: true, max: 50 },
+                { name: "loop", label: "循环", type: "boolean" },
+                { name: "lyrics", label: "歌词", type: "string", multiline: true },
+                { name: "stability", label: "稳定度", type: "number", min: 0, max: 1, advanced: true },
+            ],
+        };
+        const declared = {
+            ...defaultConfig,
+            model: "custom::dialogue",
+            channels: [
+                createModelChannel({
+                    id: "custom",
+                    models: ["dialogue"],
+                    interfaceType: "custom-dialogue",
+                    modelCosts: [{ model: "dialogue", capability: "audio", protocol: "custom-dialogue", billingMode: "fixed_request", unitPriceMicrocredits: 0, capabilityConfig: { version: 1, audio } }],
+                }),
+            ],
+            audioParameters: JSON.stringify({ dialogue: [{ text: "请进", voice: "Rachel" }], loop: false }),
+        };
+        const html = renderToStaticMarkup(<AudioSettingsPanel config={declared} theme={theme} onConfigChange={() => {}} />);
+        expect(html).toContain("添加台词");
+        expect(html).toContain('aria-label="第 1 句音色 ID"');
+        expect(html).toContain("Rachel");
+        expect(html).toContain("更多参数");
+        expect(html).toMatch(/<textarea[^>]*aria-label="歌词"/);
+        expect(html).not.toContain('aria-label="常用音色"');
+        expect(html).not.toContain('aria-label="音频生成模式"');
+        const invalid = renderToStaticMarkup(<AudioSettingsPanel config={{ ...declared, audioParameters: "{" }} theme={theme} onConfigChange={() => {}} />);
+        expect(invalid).toContain("JSON 格式不正确");
+        expect(invalid).toContain("修正音频参数 JSON");
+    });
     test("stale voice bindings remain recoverable without crashing", () => {
         const html = renderToStaticMarkup(
             <AudioSettingsPanel
@@ -69,5 +106,15 @@ describe("canvas audio settings", () => {
         expect(readNodeGenerationSpec(edited)?.options.audioVoice).toBe("");
         expect(buildNodeConfig(global, edited, "audio", { capability: "audio" }).audioVoice).toBe("");
         expect(specFromConfig("audio", "你好", config).options.audioVoice).toBe("");
+    });
+    test("restores structured audio node parameters after saving and reopening", () => {
+        const global = { ...config, audioParameters: '{"voice":"global"}' };
+        const parameters = '{"voice":"Nova","loop":false,"duration":0.5,"dialogue":[{"text":"你好","voice":"Rachel"}]}';
+        const node = { id: "audio", type: CanvasNodeType.Audio, metadata: {} } as CanvasNodeData;
+        const edited = synchronizeGenerationSpec(node, audioConfigPatch("audioParameters", parameters));
+        expect(readNodeGenerationSpec(edited)?.options.audioParameters).toBe(parameters);
+        expect(buildNodeConfig(global, edited, "audio", { capability: "audio" }).audioParameters).toBe(parameters);
+        const cleared = synchronizeGenerationSpec(edited, audioConfigPatch("audioParameters", "{}"));
+        expect(buildNodeConfig(global, cleared, "audio", { capability: "audio" }).audioParameters).toBe("{}");
     });
 });

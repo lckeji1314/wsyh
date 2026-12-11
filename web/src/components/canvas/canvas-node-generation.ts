@@ -21,6 +21,7 @@ import type { ModelReferenceLimits } from "@/lib/model-selection";
 import type { Asset } from "@/stores/use-asset-store";
 import { arkAssetMatchesImage } from "@/lib/ark-assets";
 import { resourceIdFromStorageKey } from "@/services/api/resources";
+import { MODEL_REFERENCE_VIEWS } from "@/lib/model-generation";
 import { loadOfficialCharacterForGeneration } from "@/lib/canvas/official-character-generation";
 import { applyCharacterOutfitDefinition, resolveActiveCharacterOutfit } from "@/components/canvas/character-outfits";
 import { canvasAudioVoiceBindings, compileCanvasAudioVoiceBindings } from "@/lib/canvas/canvas-audio-voice-bindings";
@@ -80,6 +81,18 @@ export type NodeGenerationInput = {
 export function buildNodeGenerationContext(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[], prompt: string, assets: Asset[], promptOnly = false): NodeGenerationContext {
     let context = buildRawNodeGenerationContext(nodeId, nodes, connections, prompt, assets, promptOnly);
     const source = nodes.find((node) => node.id === nodeId);
+    if (source?.type === CanvasNodeType.Model) {
+        context = {
+            ...context,
+            referenceImages: context.referenceImages.map((image, index) => ({
+                ...image,
+                role:
+                    source.metadata?.modelReferenceViews?.[image.id] ||
+                    MODEL_REFERENCE_VIEWS.find((view) => view.value === source.metadata?.generationSpec?.referenceBindings.find((binding) => binding.nodeId === image.id)?.role)?.value ||
+                    MODEL_REFERENCE_VIEWS[index]?.value,
+            })),
+        };
+    }
     if (source && getNodeGenerationMode(source) === "audio" && source.metadata?.audioMode !== "tts") {
         const references = buildOrderedCanvasResourceReferences(
             buildNodeGenerationInputs(nodeId, nodes, connections)
@@ -778,6 +791,7 @@ function readReferenceVideo(node: CanvasNodeData): ReferenceVideo | null {
         width: node.metadata.naturalWidth,
         height: node.metadata.naturalHeight,
         durationMs: node.metadata.durationMs,
+        metadata: node.metadata.audioProviderMetadata,
     };
 }
 
@@ -791,5 +805,6 @@ function readReferenceAudio(node: CanvasNodeData): ReferenceAudio | null {
         storageKey: node.metadata.storageKey,
         bytes: node.metadata.bytes,
         durationMs: node.metadata.durationMs,
+        metadata: node.metadata.audioProviderMetadata,
     };
 }

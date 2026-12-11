@@ -256,10 +256,16 @@ func (s *Service) downloadTaskMedia(ctx context.Context, config providerConfig, 
 		return "", "", err
 	}
 	mimeType = normalizedMediaMimeType(response.Header.Get("Content-Type"), head)
+	if mode == "model" {
+		mimeType, err = generatedModelMimeType(file, size)
+		if err != nil {
+			return "", "", err
+		}
+	}
 	if mode == "audio" && mimeType == "application/ogg" {
 		mimeType = "audio/ogg"
 	}
-	if !strings.HasPrefix(mimeType, mode+"/") {
+	if mode != "file" && !strings.HasPrefix(mimeType, mode+"/") {
 		return "", "", errors.New("上游返回的内容不是有效的" + mode + "媒体")
 	}
 	if err = file.Sync(); err != nil {

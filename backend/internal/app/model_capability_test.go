@@ -6,6 +6,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"yingce/backend/internal/model"
+	"yingce/backend/internal/protocol"
 )
 
 func TestVideoPromptOptimizationCapability(t *testing.T) {
@@ -741,6 +744,43 @@ func TestCapabilitySpecFromModelCapabilityConfigAllowsAudioWithoutConfig(t *test
 	}
 	if spec.Capability != "audio" || len(spec.Inputs) != 0 || len(spec.Options) != 0 {
 		t.Fatalf("audio projection = %#v", spec)
+	}
+}
+
+func TestAudioCapabilityUsesBoundProtocolAndRawModel(t *testing.T) {
+	raw := []byte(`{"apiVersion":"yingce.plugin/v2","id":"audio-config","version":"1.0.0","name":"Audio config","contributes":{"providers":[{"id":"audio-config","label":"Audio config","capabilities":["audio"],"scopes":["canvas"],"audio":{"output":"audio","promptRequired":false,"references":{"maxAudios":2},"parameters":[{"name":"voice","label":"Voice","type":"string","models":["upstream-a"]},{"name":"other","label":"Other","type":"boolean","models":["upstream-b"]}]},"create":{"method":"POST","path":"/audio"},"response":{"audios":{"$ref":"response.audio"}}}]}}`)
+	adapters, err := protocol.LoadInstalledProviders(raw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := protocol.NewRegistry(adapters...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.RegisterRelease("audio-config", "1.0.0", "old", false, true, adapters, nil); err != nil {
+		t.Fatal(err)
+	}
+	item := &model.ChannelModel{Capability: "audio", ModelKey: "friendly-alias", ProviderModelKey: "upstream-a", Protocol: "audio-config", ProtocolRelease: "old"}
+	profile, err := normalizedChannelModelCapability(item, registry)
+	if err != nil || profile == nil || profile.Audio == nil || len(profile.Audio.Parameters) != 1 || profile.Audio.Parameters[0].Name != "voice" || len(profile.Audio.Parameters[0].Models) != 0 {
+		t.Fatalf("profile=%#v err=%v", profile, err)
+	}
+	spec, err := CapabilitySpecFromModelCapabilityConfig(profile, "audio")
+	if err != nil || spec.Inputs["audio"].Max != 2 || spec.Audio == nil {
+		t.Fatalf("spec=%#v err=%v", spec, err)
+	}
+	merged := capabilitySpecWithRoutePresets(CapabilitySpec{Capability: "audio"}, []CapabilitySpec{spec, spec})
+	if merged.Audio == nil || merged.Inputs["audio"].Max != 2 {
+		t.Fatalf("equivalent audio routes lost contract: %#v", merged)
+	}
+	service := &Service{pluginRuntime: &pluginRuntime{registry: registry}}
+	input := canvasGenerationInput{Mode: "audio", Config: providerConfig{InterfaceType: "audio-config", Model: "upstream-a"}, ReferenceAudios: []providerMedia{{StorageKey: "resource:sample"}}}
+	if err := service.validateAudioTask(input); err != nil {
+		t.Fatalf("resource-only audio admission: %v", err)
+	}
+	input.ReferenceAudios = append(input.ReferenceAudios, providerMedia{}, providerMedia{})
+	if err := service.validateAudioTask(input); err == nil {
+		t.Fatal("audio reference limit not enforced")
 	}
 }
 

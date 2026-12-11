@@ -18,11 +18,14 @@ export type Options = {
     watermark?: boolean;
     audioVoice?: string;
     audioMode?: string;
+    audioParameters?: string;
     audioFormat?: string;
     audioSpeed?: string;
     audioLanguage?: string;
     audioDialect?: string;
     audioInstructions?: string;
+    modelOperation?: "text_to_model" | "image_to_model" | "multiview_to_model";
+    modelParameters?: string;
 };
 
 export type ReferenceBinding = {
@@ -31,14 +34,14 @@ export type ReferenceBinding = {
     resourceId?: string;
     transientId?: string;
     mediaType: "image" | "video" | "audio" | "text";
-    role: "reference" | "source-text" | "first-frame" | "last-frame" | "mask";
+    role: "reference" | "source-text" | "first-frame" | "last-frame" | "mask" | "front" | "left" | "back" | "right";
     order: number;
     resolution: "latest" | "snapshot";
 };
 
 export type GenerationSpec = {
     version: number;
-    mode: "image" | "video" | "audio";
+    mode: "image" | "video" | "audio" | "model";
     prompt: string;
     modelSelection?: ModelSelection;
     options: Options;
@@ -141,6 +144,13 @@ export const GENERATION_OPTION_FIELDS = [
     {
         kind: "string",
         modes: ["audio"],
+        name: "audioParameters",
+        node: "audioParameters",
+        task: "audioParameters",
+    },
+    {
+        kind: "string",
+        modes: ["audio"],
         name: "audioFormat",
         node: "audioFormat",
         task: "audioFormat",
@@ -172,5 +182,19 @@ export const GENERATION_OPTION_FIELDS = [
         name: "audioInstructions",
         node: "audioInstructions",
         task: "audioInstructions",
+    },
+    {
+        kind: "string",
+        modes: ["model"],
+        name: "modelOperation",
+        node: "modelOperation",
+        task: "modelOperation",
+    },
+    {
+        kind: "string",
+        modes: ["model"],
+        name: "modelParameters",
+        node: "modelParameters",
+        task: "modelParameters",
     },
 ] as const;

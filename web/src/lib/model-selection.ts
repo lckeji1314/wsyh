@@ -4,6 +4,8 @@ import { videoResolutionComparisonKey } from "@/lib/video-generation-options";
 import { imageParameterRequest, imageParameterDefaults, imageParameterAccepts } from "./image-parameters";
 import { imageSizePresets } from "@/lib/image-size-presets";
 import { currentGenerationBatchLimit } from "./generation-batch-limit";
+import { audioCapabilityForConfig } from "./audio-generation";
+import { modelParameterValues } from "./model-generation";
 import { modelOptionName, PUBLIC_MODEL_CATALOG_ID, resolveModelChannel, resolveModelRequestConfig, selectableModelsByCapability, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
 
 export type ModelInputSummary = {
@@ -21,6 +23,7 @@ export type ModelRequirements = {
     capability?: ModelCapability;
     input?: ModelInputSummary;
     videoOperation?: string;
+    operation?: string;
     videoSeconds?: string;
     imageSize?: string;
     options?: Record<string, unknown>;
@@ -43,6 +46,8 @@ export type ModelReferenceLimits = {
  * 或 1 张参考图片，两者不能同时使用。
  */
 export function audioReferenceCapacity(config: AiConfig, model: string) {
+    const audio = audioCapabilityForConfig(config, model);
+    if (audio) return audio.references.maxAudios ?? 0;
     const protocol = audioProtocol(config, model);
     return protocol === "doubao-streaming-tts" || protocol === "evolink-seed-audio" ? 3 : 0;
 }
@@ -167,6 +172,11 @@ export function modelCompatibilityError(config: AiConfig, model: string, require
 
     if (!input) return "";
 
+    if (capability === "model") {
+        if (input.videoCount || input.audioCount) return "3D 模型仅支持参考图片";
+        return "";
+    }
+
     if (capability === "text") {
         const text = modelCapabilityConfigFor(config, model).text;
         if (input.imageCount > (text?.references.maxImages ?? 0)) return `最多支持 ${text?.references.maxImages ?? 0} 张参考图`;
@@ -175,6 +185,13 @@ export function modelCompatibilityError(config: AiConfig, model: string, require
         return "";
     }
 
+    const audio = audioCapabilityForConfig(config, model);
+    if (audio) {
+        if (input.imageCount > (audio.references.maxImages ?? 0)) return `当前音频模型最多支持 ${audio.references.maxImages ?? 0} 张参考图片`;
+        if (input.videoCount > (audio.references.maxVideos ?? 0)) return `当前音频模型最多支持 ${audio.references.maxVideos ?? 0} 个参考视频`;
+        if (input.audioCount > (audio.references.maxAudios ?? 0)) return `当前音频模型最多支持 ${audio.references.maxAudios ?? 0} 个参考音频`;
+        return "";
+    }
     if (isDoubaoAudioModel(config, model)) return doubaoAudioInputError(input);
     if (input.imageCount > 0 || input.videoCount > 0) return "音频模型不能连接参考图片或参考视频";
     if (input.characterCount > 1) return "角色配音一次只能引用一个角色卡";
@@ -201,6 +218,8 @@ export function modelPromptLengthError(config: AiConfig, model: string, capabili
 export function modelRequestOptions(config: AiConfig, capability: ModelCapability): Record<string, unknown> {
     config = resolvedMediaConfig(config, capability, config.model || (capability === "image" ? config.imageModel : config.videoModel));
     switch (capability) {
+        case "model":
+            return modelParameterValues(config);
         case "image": {
             const image = modelCapabilityConfigFor(config, config.model || config.imageModel).image!;
             const explicit = (value: string | undefined) => Boolean(value?.trim() && !["auto", "any"].includes(value.trim().toLowerCase()));
@@ -227,6 +246,7 @@ export function modelRequestOptions(config: AiConfig, capability: ModelCapabilit
         }
         case "audio":
             return {
+                ...(audioCapabilityForConfig(config) ? { audioParameters: config.audioParameters } : {}),
                 audioMode: config.audioMode,
                 audioVoice: config.audioVoice,
                 audioFormat: config.audioFormat,
@@ -261,7 +281,7 @@ function logicalModelCompatibilityError(spec: NonNullable<NonNullable<AiConfig["
         if (!constraint && count > 0) return `不支持${kind}输入`;
         if (constraint && (count < constraint.min || count > constraint.max)) return `${kind}输入需为 ${constraint.min}-${constraint.max} 个`;
     }
-    const operation = requirements.capability === "video" && input ? resolveVideoOperation(input, requirements.videoOperation) : requirements.videoOperation;
+    const operation = requirements.capability === "video" && input ? resolveVideoOperation(input, requirements.videoOperation) : requirements.operation || requirements.videoOperation;
     if (operation && spec.operations?.length && !spec.operations.includes(operation)) return "不支持当前生成模式";
     // 图片创作状态也会携带全局默认视频时长；这个字段只对视频模型有意义，
     // 不能把它拼进图片逻辑模型的能力匹配，否则图片模型会被误判为“不支持当前时长”。
@@ -467,6 +487,12 @@ export function maxModelInputCapacity(config: AiConfig, capability: "image" | "v
 }
 
 export function modelGroupReferenceLimits(config: AiConfig, selected: string, capability: ModelCapability, requirements?: ModelRequirements): ModelReferenceLimits | undefined {
+    if (capability === "audio") {
+        const audio = audioCapabilityForConfig(config, selected);
+        if (audio) return { maxImages: audio.references.maxImages ?? 0, maxVideos: audio.references.maxVideos ?? 0, maxAudios: audio.references.maxAudios ?? 0 };
+        return { maxImages: isDoubaoAudioModel(config, selected) ? 1 : 0, maxVideos: 0, maxAudios: config.audioMode === "tts" ? 0 : audioReferenceCapacity(config, selected) };
+    }
+    if (capability === "model") return { maxImages: config.modelOperation === "text_to_model" ? 0 : config.modelOperation === "image_to_model" ? 1 : 4, maxVideos: 0, maxAudios: 0 };
     if (capability !== "image" && capability !== "video") return undefined;
     const options = selectableModelsByCapability(config, capability);
     const selectedGroup = groupModelsByDisplayName(config, options).find((group) => group.models.includes(selected));

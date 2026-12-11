@@ -33,6 +33,7 @@ export enum CanvasNodeType {
     Config = "config",
     Video = "video",
     Audio = "audio",
+    Model = "model",
     Frame = "frame",
     Panorama = "panorama",
     ColorGrade = "colorgrade",
@@ -56,7 +57,7 @@ export type CanvasFolderTheme = "aurora" | "obsidian" | "ember" | "pearl";
 export type StoryboardShotDuration = "auto" | "5" | "10" | "15" | "30";
 export type StoryboardShotCount = "auto" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10";
 export type StoryboardVideoInputMode = "direct" | "keyframe";
-export type CanvasGenerationMode = "text" | "image" | "video" | "audio";
+export type CanvasGenerationMode = "text" | "image" | "video" | "audio" | "model";
 export type CanvasGenerationBatchMode = "storyboard_image" | "storyboard_video" | "action_board" | "batch_image";
 export type CanvasGenerationBatchStatus = "queued" | "running" | "partial_failed" | "completed" | "cancelled";
 export type CanvasGenerationBatchItemStatus = "waiting" | "submitting" | "queued" | "running" | "succeeded" | "failed" | "cancelled";
@@ -254,7 +255,7 @@ export type CanvasSkillSnapshot = {
 /** 媒体字段沿用 metadata 原字段名，资源引用扫描和本地缓存清理可直接识别 storageKey/content。 */
 export type CanvasMediaVersionMedia = Pick<
     CanvasNodeMetadata,
-    "content" | "storageKey" | "previewContent" | "mimeType" | "bytes" | "durationMs" | "hasAudio" | "waveform" | "waveformVersion" | "naturalWidth" | "naturalHeight" | "videoPreview" | "imageRotation" | "assetId"
+    "content" | "storageKey" | "previewContent" | "mimeType" | "bytes" | "durationMs" | "hasAudio" | "waveform" | "waveformVersion" | "naturalWidth" | "naturalHeight" | "videoPreview" | "imageRotation" | "assetId" | "audioProviderMetadata" | "fileName"
 >;
 
 export type CanvasMediaVersionGeneration = Pick<CanvasNodeMetadata, "prompt" | "model" | "producedModel" | "size" | "quality" | "seconds" | "references" | "taskId" | "taskDurationMs">;
@@ -400,6 +401,14 @@ export type CanvasNodeMetadata = {
     promptOptimization?: string;
     audioVoice?: string;
     audioMode?: string;
+    audioParameters?: string;
+    modelOperation?: "text_to_model" | "image_to_model" | "multiview_to_model";
+    modelParameters?: string;
+    modelReferenceViews?: Record<string, "front" | "left" | "back" | "right">;
+    fileName?: string;
+    audioProviderMetadata?: Record<string, unknown>;
+    audioEmptyResult?: boolean;
+    generationOutputIndex?: number;
     audioVoiceBindings?: Array<{ characterNodeId: string; audioNodeId: string }>;
     audioFormat?: string;
     audioSpeed?: string;

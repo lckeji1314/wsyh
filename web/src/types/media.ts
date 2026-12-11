@@ -1,4 +1,5 @@
 export type ReferenceVideo = {
+    metadata?: Record<string, unknown>;
     id: string;
     name: string;
     type: string;
@@ -13,6 +14,7 @@ export type ReferenceVideo = {
 };
 
 export type ReferenceAudio = {
+    metadata?: Record<string, unknown>;
     id: string;
     name: string;
     type: string;

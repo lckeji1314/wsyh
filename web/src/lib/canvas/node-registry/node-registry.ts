@@ -27,7 +27,10 @@ export function registerNodeDefinitions(defs: CanvasNodeDefinition[], ownerId = 
 
 /** Registers schema-driven canvas nodes from the unified plugin manifest. */
 export function registerPluginCanvasNodes(pluginId: string, nodes: PluginCanvasNodeContribution[]) {
-    registerNodeDefinitions(nodes.map((node) => canvasNodeDefinitionFromPlugin(pluginId, node)), pluginId);
+    registerNodeDefinitions(
+        nodes.map((node) => canvasNodeDefinitionFromPlugin(pluginId, node)),
+        pluginId,
+    );
 }
 
 /**
@@ -103,6 +106,7 @@ export function getNodeResourceKind(node: CanvasNodeData) {
 
 /** 该节点作为生成节点时的生成模式，不产生生成行为返回 null */
 export function getNodeGenerationMode(node: CanvasNodeData) {
+    if (node.type === "text" && node.metadata?.generationMode === "audio") return "audio";
     return definitions.get(node.type)?.generationMode?.(node) ?? null;
 }
 

@@ -10,6 +10,7 @@ import type { CanvasAudioVoiceBinding } from "@/lib/canvas/canvas-audio-voice-bi
 
 export type CanvasAudioSettingKey =
     | "audioMode"
+    | "audioParameters"
     | "audioVoice"
     | "audioFormat"
     | "audioSpeed"

@@ -30,6 +30,28 @@ description: 信封、错误码与 OpenAPI
 `GET /admin/inspiration-sponsors/:id/stats?from=YYYY-MM-DD&to=YYYY-MM-DD` 返回 `{days:[{sponsorId,day,impressions,clicks}],timezone:"Asia/Shanghai"}`，最多366天；无事件日期不返回行。统计是匿名去重的运营参考，不是实际人数、成交、收入或计费凭据。删除Cookie可改变匿名身份，首版不承诺反作弊结算。
 
 
+## 3D 模型任务
+
+沿用 `POST /tasks`、任务查询和 `POST /tasks/:id/recover-media`，不增加供应商专用生成接口。提交 `type: "canvas_model"`、`input.mode: "model"`，顶层及输入中的 `operation` 一致，取 `text_to_model`、`image_to_model` 或 `multiview_to_model`。
+
+文字模式需要非空提示词；单图为一张参考图；多视图为二至四张。图片继续使用 `referenceImages` 的资源引用，视角可用 `role: "front" | "left" | "back" | "right"`。模型、渠道、协议、专属参数及按次计费沿用已有合同。
+
+画布的 `generationSpec.mode` 支持 `model`，`options.modelOperation` 使用上述三种操作，`options.modelParameters` 是协议参数的 JSON 对象字符串。任务 `input.config.modelParameters` 接受对象或该对象字符串，在准入时统一解析；参数合入实际绑定协议的 `request.providerOptions[providerId]`。同时提供 `config.modelOperation` 时，必须与 `input.operation` 一致。`referenceBindings` 的图片角色增加 `front/left/back/right`，保存后同步为节点 `modelReferenceViews`（节点 ID 到视角的映射），恢复和重试沿用相同参考身份。
+
+成功任务的 `resultJson` 包含 `{mode: "model", models: [...]}`，各项为已转存的 `url`、`storageKey`、`resourceId`、`bytes`、`mimeType` 和 `fileName`。素材按已有生成任务身份登记为 `kind: "model"`，可以在素材库使用，或加入世界引擎。
+
+首页、画布、素材库和世界引擎共用此任务合同。画布模型节点保存 `assetId` 与对应 `storageKey`，展示模型文件信息及可用缩略图；交互式模型加载仍在世界引擎内。生成与从素材库选择已有模型是两个独立操作。
+
+站内 Agent 沿用 `model_list`、`generate_media` 与生成审批。3D 参数包括 `modelOperation`、JSON 对象字符串 `modelParameters`，以及将参考节点 ID 映射到视角的 `modelReferenceViews`；参数与参考进入生成摘要，结果写回模型节点和持久素材。音频沿用 `audioParameters`，按协议实际输出回写音频、文本或文件结果。
+
+## 音频操作输出与计价
+
+音频沿用 `canvas_audio` 任务。`input.config.audioParameters` 接受协议参数对象或 JSON 对象字符串，由绑定发行版的 `audio` 合同校验正文、参考数量和参数，再交给声明式请求执行器。声明 `promptRequired: false` 的操作允许空正文。
+
+`resultJson.output` 可为 `audio`、`text`、`mixed`、`data`、`file`，对应 `audios`、`text`、文字与音频、`data`、`files`。多音频按各自的资源身份保存；转写与资料结果无需伪造音频资源，文件结果通过现有资源接口下载。原任务结果保留完整输出，恢复不重复创建供应商任务。
+
+按输出秒数计费只适用于实际返回音频的操作。明确声明 `text/data/file` 输出时，渠道价格、前台模型统一价格、报价与建单拒绝 `per_second`；`fixed_request` 保持可用。`audio/mixed` 沿用已交付首个音频资源的实测时长结算，不能据此推断多音轨累计时长或输入音频时长计费。没有总时长依据时，前端只展示每秒单价，不将一秒单价作为本次总费用。
+
 ## 数据库备份
 
 以下路径位于 `/api` 下，全部要求管理员 Cookie，会在服务层再次校验管理员身份；配置不返回访问密钥或恢复私钥。
@@ -882,7 +904,14 @@ Agent 的 `generate_media`、`generate_media_batch` 和媒体审批设置使用�
 
 创作历史消息的 `settings.videoPromptOptimization` 沿用 `"true"` / `"false"`，随历史同步并在恢复消息参数时保留。历史参数仍按白名单保存，不接收 API Key 或渠道配置。
 
-创作历史使用文本、图片和视频消息合同，不保存 Agent 运行关联。文本素材附件可用 `assetId` 和 `type: "text/plain"` 引用本人已保存的文本素材；服务端校验素材归属及类型，不要求将正文再上传成文件资源。
+创作历史使用 `text/image/video/audio/model` 五种消息模式，不保存 Agent 运行关联。文本素材附件可用 `assetId` 和 `type: "text/plain"` 引用本人已保存的文本素材；服务端校验素材归属及类型，不要求将正文再上传成文件资源。
+
+音频与模型消息仍使用原历史同步接口和修订规则，增加以下受控字段：
+
+- `settings.audio`：音频模式、参数、音色、格式、语速、语言、方言、指令及现有情绪参数；不接收模型目录、渠道或密钥。`settings.model`：`modelOperation` 和 JSON 对象字符串 `modelParameters`。
+- 引用的 `role` 保留 3D 视角；音频引用的 `metadata` 只保存 `channelId/job_id/audio_id/track/providerRequestId/protocol` 字符串或数字身份。
+- `result` 保存 `output/text/data`，以及 `audios/files/models` 的持久资源摘要。媒体项必须有 `resource:` 格式的 `storageKey`，可带名称、文件名、MIME、字节数或时长；资源归属和就绪状态在服务端复验。`resultStorageKeys` 继续提供结果资源列表。
+- 历史不保存结果访问 URL、临时 Blob/Data URL、原始上游元数据或凭据；`data` 的这些字段同样不接受。重新打开时根据资源身份取得当前可用地址。
 
 价格档增加 `promptOptimizationPriceMicrocredits`，按所在价格档的币种填写每次费用，默认 0；逻辑模型统一定价使用同名字段。公开目录中的该价格已按用户分组换算为微积分。任务开启优化时，报价和预占在基本视频费用之外叠加一次优化费；成功结算按同一快照收取，失败沿用原有退款策略。按秒或 Token 重新结算时只重算基础费用，优化费不乘时长或 Token 数，不根据 `optimized_prompt` 返回内容决定是否收费。
 

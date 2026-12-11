@@ -18,6 +18,7 @@ import (
 
 type canvasGenerationInput struct {
 	Mode             string                 `json:"mode"`
+	Operation        string                 `json:"operation,omitempty"`
 	Prompt           string                 `json:"prompt"`
 	Config           providerConfig         `json:"config"`
 	ReferenceImages  []providerMedia        `json:"referenceImages"`
@@ -91,6 +92,9 @@ type providerConfig struct {
 	VideoWatermark          string                  `json:"videoWatermark"`
 	ArkPrivateAssetUpload   string                  `json:"videoArkPrivateAssetUpload"`
 	AudioVoice              string                  `json:"audioVoice"`
+	AudioParameters         map[string]any          `json:"audioParameters,omitempty"`
+	ModelOperation          string                  `json:"modelOperation,omitempty"`
+	ModelParameters         map[string]any          `json:"modelParameters,omitempty"`
 	AudioMode               string                  `json:"audioMode"`
 	AudioFormat             string                  `json:"audioFormat"`
 	AudioSpeed              string                  `json:"audioSpeed"`
@@ -115,20 +119,21 @@ const videoPollTimeout = time.Hour
 const maxProviderResponseBytes int64 = 64 << 20
 
 type providerMedia struct {
-	ID               string `json:"id"`
-	Name             string `json:"name"`
-	Type             string `json:"type"`
-	DataURL          string `json:"dataUrl"`
-	URL              string `json:"url"`
-	StorageKey       string `json:"storageKey"`
-	SourceResourceID string `json:"sourceResourceId,omitempty"`
-	Role             string `json:"role,omitempty"`
-	SlotKey          string `json:"slotKey,omitempty"`
-	MimeType         string `json:"mimeType"`
-	Bytes            int64  `json:"bytes"`
-	Width            int    `json:"width"`
-	Height           int    `json:"height"`
-	DurationMs       int64  `json:"durationMs"`
+	ID               string         `json:"id"`
+	Name             string         `json:"name"`
+	Type             string         `json:"type"`
+	DataURL          string         `json:"dataUrl"`
+	URL              string         `json:"url"`
+	StorageKey       string         `json:"storageKey"`
+	SourceResourceID string         `json:"sourceResourceId,omitempty"`
+	Role             string         `json:"role,omitempty"`
+	SlotKey          string         `json:"slotKey,omitempty"`
+	MimeType         string         `json:"mimeType"`
+	Bytes            int64          `json:"bytes"`
+	Width            int            `json:"width"`
+	Height           int            `json:"height"`
+	DurationMs       int64          `json:"durationMs"`
+	Metadata         map[string]any `json:"metadata,omitempty"`
 }
 
 type imageResponse struct {
@@ -162,9 +167,6 @@ func (s *Service) processCanvasGenerationTask(ctx context.Context, userID string
 			input.Prompt = appendStoryboardContinuity(input.Prompt, values["continuityFromPreviousShot"])
 		}
 	}
-	if strings.TrimSpace(input.Prompt) == "" {
-		return nil, errors.New("prompt is required")
-	}
 	// 将 @[tool:type:ID:label:icon] 令牌替换为对应工具的提示词文本
 	resolved, err := s.ResolveToolMentionTokens(userID, input.Mode, input.Prompt)
 	if err != nil {
@@ -177,6 +179,12 @@ func (s *Service) processCanvasGenerationTask(ctx context.Context, userID string
 		return nil, err
 	}
 	input.Config = config
+	if strings.TrimSpace(input.Prompt) == "" {
+		modelAllowsEmptyPrompt := input.Mode == "model" && (input.Operation == "image_to_model" || input.Operation == "multiview_to_model")
+		if !modelAllowsEmptyPrompt && (input.Mode != "audio" || audioCapabilityForConfig(config).RequiresPrompt()) {
+			return nil, errors.New("prompt is required")
+		}
+	}
 	if config.releaseWithdrawn && resumedProviderRequestID(ctx) == "" {
 		return nil, errors.New("原任务的插件已撤下，无法创建新的上游任务")
 	}
@@ -314,6 +322,11 @@ func (s *Service) processCanvasGenerationTask(ctx context.Context, userID string
 		return runVideoTask(ctx, input)
 	case "audio":
 		return runAudioTask(ctx, input)
+	case "model":
+		if err := validateModelTask(input); err != nil {
+			return nil, err
+		}
+		return runDeclarativeProtocolTask(ctx, input)
 	default:
 		return nil, fmt.Errorf("不支持的生成模式：%s", input.Mode)
 	}

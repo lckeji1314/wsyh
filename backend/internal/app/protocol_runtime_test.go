@@ -142,6 +142,42 @@ func TestPluginRuntimeRefreshesExistingOfficialPackageDocumentation(t *testing.T
 	t.Fatal("refreshed OpenAI Images plugin is missing")
 }
 
+func TestTripoUpgradeRetainsInstalledRelease(t *testing.T) {
+	const id = "tripo-official"
+	dataDir := t.TempDir()
+	packageDir := filepath.Join(dataDir, "plugin-packages")
+	if err := os.MkdirAll(packageDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	oldData := testPluginPackage(t, []byte(`{"apiVersion":"yingce.plugin/v2","id":"tripo-official","version":"1.0.0","name":"Tripo Official 3D","contributes":{"providers":[{"id":"tripo-official","label":"Tripo","capabilities":["model"],"scopes":["canvas"],"create":{"method":"POST","path":"/generation/text-to-model"},"response":{"status":"pending"}}]}}`))
+	oldPackage, err := protocol.ParsePluginPackage(oldData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := pluginHash(oldData)
+	packageName := digest + ".yingce-plugin"
+	if err := os.WriteFile(filepath.Join(packageDir, packageName), oldData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	center := &pluginRuntime{registryPath: filepath.Join(dataDir, "plugin_registry.json")}
+	if err := center.writeRegistry([]pluginRegistryRecord{{ID: id, Raw: oldPackage.ManifestRaw, Source: PluginOriginOfficial, PackagePath: packageName, PackageSHA256: digest}}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		current, err := newPluginRuntime(dataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		installed := current.plugins[id]
+		if installed.Metadata.Version == "1.0.0" || installed.SHA256 == digest {
+			t.Fatal("Tripo package replacement must publish a new version")
+		}
+		if _, err := current.verifiedRequestManifest(id, requestPackageVersion{Version: "1.0.0", SHA256: digest}, false); err != nil {
+			t.Fatalf("resolve original Tripo release: %v", err)
+		}
+	}
+}
+
 func TestSeedanceUpgradeRetainsInstalledRelease(t *testing.T) {
 	const id = "seedance-videos-compatible"
 	const deployedDigest = "8d61bc8635c3becf7fdd59e38dd763e2ee160a2287f0bded4494135aeb626e4d"

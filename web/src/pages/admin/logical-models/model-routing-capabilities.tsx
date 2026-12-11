@@ -38,6 +38,7 @@ const inputDefinitions: Record<CapabilityKind, Array<{ name: string; label: stri
         { name: "audio", label: "参考音频", unit: "个" },
     ],
     audio: [],
+    model: [{ name: "image", label: "参考图片", unit: "张" }],
 };
 
 const optionDefinitions: Record<CapabilityKind, Array<{ name: string; label: string; unit?: string }>> = {
@@ -62,6 +63,7 @@ const optionDefinitions: Record<CapabilityKind, Array<{ name: string; label: str
         { name: "audioSpeed", label: "语速", unit: "倍" },
         { name: "audioInstructions", label: "朗读指令" },
     ],
+    model: [],
 };
 
 function definitionsFor(capability: CapabilityKind, specs: CapabilitySpec[] = []): Array<{ name: string; label: string; unit?: string }> {
@@ -70,7 +72,7 @@ function definitionsFor(capability: CapabilityKind, specs: CapabilitySpec[] = []
 }
 
 export function capabilityLabel(value: CapabilityKind) {
-    return { text: "文本", image: "图片", video: "视频", audio: "音频" }[value];
+    return { text: "文本", image: "图片", video: "视频", audio: "音频", model: "3D 模型" }[value];
 }
 
 export function emptyCapabilitySpec(capability: CapabilityKind): CapabilitySpec {
@@ -150,6 +152,9 @@ export function capabilitySpecFromChannelModel(item?: ChannelModel): CapabilityS
                 videoWatermark: { values: video.watermark.supported ? [false, true] : [false] },
             }),
         };
+    }
+    if (capability === "model") {
+        return { version: 1, capability, operations: ["text_to_model", "image_to_model", "multiview_to_model"], inputs: { image: { min: 0, max: 4 } }, options: {} };
     }
     return emptyCapabilitySpec("audio");
 }
@@ -719,6 +724,9 @@ export function operationLabel(value: string) {
             camera_motion: "运镜调整",
             style_transfer: "风格迁移",
             audio_to_video: "音频生视频",
+            text_to_model: "文字生成 3D",
+            image_to_model: "图片生成 3D",
+            multiview_to_model: "多视图生成 3D",
         }[value] || value
     );
 }

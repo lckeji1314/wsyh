@@ -405,7 +405,7 @@ func (w *taskWorkerCoordinator) processClaimedTask(task *model.Task, globalSlot 
 }
 
 func taskUsesUpstreamReportedProgress(taskType string) bool {
-	return taskType == "canvas_image" || taskType == "canvas_video" || strings.HasPrefix(taskType, "video_")
+	return taskType == "canvas_image" || taskType == "canvas_video" || taskType == "canvas_model" || strings.HasPrefix(taskType, "video_")
 }
 
 func taskFailureMessage(err error) string {
@@ -445,7 +445,7 @@ func taskExecutionTimeout(task *model.Task, policy RuntimeTaskPolicy) time.Durat
 
 func taskExecutionTimeoutWithPolicy(taskType string, policy RuntimeTaskPolicy) time.Duration {
 	switch {
-	case strings.HasPrefix(taskType, "canvas_video") || strings.HasPrefix(taskType, "video_"):
+	case strings.HasPrefix(taskType, "canvas_video") || strings.HasPrefix(taskType, "video_") || taskType == "canvas_model":
 		return max(time.Duration(policy.VideoTimeoutMinutes)*time.Minute, 5*time.Minute)
 	case strings.HasPrefix(taskType, "canvas_image"):
 		return time.Duration(policy.ImageTimeoutMinutes) * time.Minute
@@ -498,7 +498,7 @@ func (s *Service) shouldDeferProviderTask(task model.Task, decryptedInput string
 	if detachedPending {
 		return false
 	}
-	if isVideoTaskType(task.Type) || input.Mode == "video" {
+	if isVideoTaskType(task.Type) || input.Mode == "video" || input.Mode == "model" {
 		// 总等待时长与分离式回查共用上限，上游丢单时不会无限回查。
 		canResume := installed && adapter.Metadata().Execution == "declarative" && adapter.Metadata().Poll != "" || !resolved.pinned && resolved.InterfaceType == string(model.ChannelInterfaceNewAPIChannel2)
 		return canResume && !providerTaskWaitExpired(task, time.Now())

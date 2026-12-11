@@ -1,8 +1,18 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
-import { applyGeneratedMediaResultMetadata, applyGenerationTaskResultToNodes, generationTaskOutputsApplied, shouldRecoverCanvasImageOutputs, videoMetadata } from "@/lib/canvas/canvas-generation-task-sync";
+import {
+    applyGeneratedMediaResultMetadata,
+    applyGenerationTaskResultToNodes,
+    generationTaskOutputsApplied,
+    generationTaskMode,
+    generationTaskCanReloadResource,
+    shouldRecoverCanvasImageOutputs,
+    videoMetadata,
+} from "@/lib/canvas/canvas-generation-task-sync";
+import { generationTaskHasMediaResult } from "@/services/api/generation-task";
 import { commitCanvasGenerationResult } from "@/lib/canvas/canvas-generation-result";
 import { resetGenerationTaskMetadata } from "@/lib/canvas/canvas-task-state";
+import { adoptMediaVersion, ensureCurrentMediaVersion, recordReplacedMediaVersion } from "@/lib/canvas/canvas-media-versions";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import { useAssetStore, withAssetStorePersistenceSuppressed, type ImageAsset } from "@/stores/use-asset-store";
 
@@ -26,6 +36,67 @@ function videoNode(assetId: string, storageKey: string): CanvasNodeData {
 }
 
 describe("applyGeneratedMediaResultMetadata", () => {
+    test("model tasks enter the shared media recovery and version paths", () => {
+        const task = {
+            id: "model-task",
+            type: "canvas_model",
+            status: "succeeded" as const,
+            prompt: "机器人",
+            attempts: 1,
+            createdAt: "",
+            updatedAt: "",
+            resultJson: JSON.stringify({ mode: "model", models: [{ storageKey: "resource:model", url: "/model.glb", mimeType: "model/gltf-binary", fileName: "robot.glb", bytes: 100 }] }),
+        };
+        expect(generationTaskMode(task)).toBe("model");
+        expect(generationTaskHasMediaResult(task)).toBe(true);
+        expect(generationTaskCanReloadResource(task)).toBe(true);
+        const original = ensureCurrentMediaVersion({ ...videoNode("model-asset", "model:first"), type: CanvasNodeType.Model, metadata: { content: "/first.glb", storageKey: "model:first", fileName: "first.glb", status: "success" } });
+        const next = recordReplacedMediaVersion(original, { ...original, metadata: { ...original.metadata, content: "/second.glb", storageKey: "model:second", fileName: "second.glb" } }, "generate");
+        expect(adoptMediaVersion(next, original.metadata!.currentMediaVersionId!)?.metadata?.fileName).toBe("first.glb");
+    });
+    test("adopting an older audio version restores that track's upstream identity", () => {
+        const first = ensureCurrentMediaVersion({
+            ...videoNode("first", "audio:first"),
+            type: CanvasNodeType.Audio,
+            metadata: { content: "https://example.test/first.mp3", storageKey: "audio:first", audioProviderMetadata: { job_id: "first-job", audio_id: "first-track" }, status: "success" },
+        });
+        const second = recordReplacedMediaVersion(
+            first,
+            { ...first, metadata: { ...first.metadata, content: "https://example.test/second.mp3", storageKey: "audio:second", audioProviderMetadata: { job_id: "second-job", audio_id: "second-track" } } },
+            "generate",
+        );
+        const restored = adoptMediaVersion(second, first.metadata!.currentMediaVersionId!);
+        expect(restored?.metadata?.storageKey).toBe("audio:first");
+        expect(restored?.metadata?.audioProviderMetadata).toEqual({ job_id: "first-job", audio_id: "first-track" });
+    });
+    test("empty completed transcription remains successful without adding placeholder text to content", async () => {
+        const node = { ...videoNode("old", "old-key"), type: CanvasNodeType.Audio };
+        const task = { id: "empty-stt", type: "canvas_audio", status: "succeeded" as const, prompt: "", attempts: 1, createdAt: "", updatedAt: "", resultJson: JSON.stringify({ mode: "audio", output: "text", text: "" }) };
+        const applied = await applyGenerationTaskResultToNodes([node], task, node.id);
+        expect(applied.node?.type).toBe(CanvasNodeType.Text);
+        expect(applied.node?.metadata).toMatchObject({ content: "", status: "success", audioEmptyResult: true });
+        expect(generationTaskOutputsApplied(applied.node!, task, applied.nodes)).toBe(true);
+    });
+    test("audio transcription, voice data and file results become readable text nodes", async () => {
+        const node = { ...videoNode("old", "old-key"), type: CanvasNodeType.Audio };
+        const task = {
+            id: "audio-data",
+            type: "canvas_audio",
+            status: "succeeded" as const,
+            prompt: "",
+            attempts: 1,
+            createdAt: "",
+            updatedAt: "",
+            resultJson: JSON.stringify({ mode: "audio", output: "data", text: "识别出的台词", data: { voice_id: "my-voice" }, files: [{ name: "字幕.srt", url: "https://example.test/subtitles.srt" }] }),
+        };
+        const applied = await applyGenerationTaskResultToNodes([node], task, node.id);
+        expect(applied.node?.type).toBe(CanvasNodeType.Text);
+        expect(applied.node?.metadata?.content).toContain("识别出的台词");
+        expect(applied.node?.metadata?.content).toContain('"voice_id": "my-voice"');
+        expect(applied.node?.metadata?.content).toContain("https://example.test/subtitles.srt");
+        expect(applied.node?.metadata?.storageKey).toBeUndefined();
+        expect(generationTaskOutputsApplied(applied.node!, task, applied.nodes)).toBe(true);
+    });
     test("text output uses the asset already persisted by the task", async () => {
         const node = { ...videoNode("old", ""), type: CanvasNodeType.Text, metadata: { assetId: "old", assetVersionId: "old-version" } };
         const task = { id: "task", type: "canvas_text", status: "succeeded" as const, prompt: "改稿", attempts: 1, createdAt: "", updatedAt: "", resultJson: JSON.stringify({ text: "正文", assetId: "registered" }) };

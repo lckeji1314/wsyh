@@ -54,6 +54,10 @@ func validateCloudAgentMediaConfigurationChange(a *cloudAgentMediaArgs, state *c
 			valid = a.Mode == "video" && a.VideoGenerateAudio != nil
 		case "videoPromptOptimization":
 			valid = a.Mode == "video" && a.VideoPromptOptimization != nil
+		case "modelOperation":
+			valid = a.Mode == "model" && a.ModelOperation != ""
+		case "modelParameters":
+			valid = a.Mode == "model" && a.ModelParameters != ""
 		}
 		if !valid || seen[field] {
 			return cloudAgentFieldError("configurationChange.fields", "invalid_value", "规格变更字段无效、重复或未提供值；仅支持 model、size、quality、imageResolution、durationSeconds、videoGenerateAudio、videoPromptOptimization，并须符合当前生成模式")

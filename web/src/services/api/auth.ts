@@ -111,7 +111,7 @@ export type ApiCallLog = {
     billingSettledMicrocredits?: number;
     billingAvailable: boolean;
     source: string;
-    capability: "text" | "image" | "video" | "audio" | "";
+    capability: "text" | "image" | "video" | "audio" | "model" | "";
     operation?: string;
     requestKind: "create" | "poll" | "download" | "upload" | "local_save" | "local_fallback" | "offload" | "register" | "repair" | "";
     billable: boolean;
@@ -290,7 +290,7 @@ export type ModelPricing = {
     id: string;
     channelId?: string;
     model: string;
-    capability: "text" | "image" | "video" | "audio";
+    capability: "text" | "image" | "video" | "audio" | "model";
     currency: string;
     inputPerMillionMicros: number;
     outputPerMillionMicros: number;
@@ -773,7 +773,7 @@ export function updateAdminDrawingEngineSetting(input: Pick<CanvasDrawingEngineS
     return http.patch<{ setting: CanvasDrawingEngineSetting }>("/admin/settings/drawing-engine", input);
 }
 
-export type AdminApiLogParams = AdminListParams & Pick<AnalyticsFilters, "from" | "to" | "userId" | "model" | "channelId"> & { recordType?: "request" | "download" | "all"; capability?: "text" | "image" | "video" | "audio" };
+export type AdminApiLogParams = AdminListParams & Pick<AnalyticsFilters, "from" | "to" | "userId" | "model" | "channelId"> & { recordType?: "request" | "download" | "all"; capability?: "text" | "image" | "video" | "audio" | "model" };
 
 export function listAdminApiLogs(params: AdminApiLogParams = {}) {
     return http.get<{ logs: ApiCallLog[]; total: number; page: number; pageSize: number }>("/admin/api-logs", { params });

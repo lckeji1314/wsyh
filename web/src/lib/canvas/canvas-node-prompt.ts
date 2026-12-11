@@ -13,6 +13,7 @@ export type WriteCanvasNodePromptOptions = {
  * a draft prompt alone is not mistaken for a submitted result.
  */
 export function canvasNodeHasCommittedContent(node: CanvasNodeData) {
+    if (node.type === "model") return Boolean(node.metadata?.storageKey || node.metadata?.content);
     const resourceKind = getNodeResourceKind(node);
     if (resourceKind === "text") return Boolean(node.metadata?.content?.trim());
     return resourceKind !== null;
@@ -26,14 +27,7 @@ export function canvasNodeHasCommittedContent(node: CanvasNodeData) {
 export function writeCanvasNodePrompt(node: CanvasNodeData, prompt: string, options: WriteCanvasNodePromptOptions = {}) {
     const metadata = options.metadata ?? node.metadata;
     const clearPromptTemplate = options.clearPromptTemplate ?? Boolean(metadata?.promptTemplateOperation);
-    const promptTemplateMetadata = clearPromptTemplate
-        ? { promptTemplateOperation: undefined, promptTemplateVariables: undefined }
-        : {};
+    const promptTemplateMetadata = clearPromptTemplate ? { promptTemplateOperation: undefined, promptTemplateVariables: undefined } : {};
     // 显式提交草稿补丁，否则已有 generationSpec 会把旧提示词投影回编辑框。
-    return synchronizeGenerationSpec(
-        { ...node, metadata },
-        canvasNodeHasCommittedContent(node)
-            ? { ...promptTemplateMetadata, composerContent: prompt }
-            : { ...promptTemplateMetadata, prompt, composerContent: prompt },
-    );
+    return synchronizeGenerationSpec({ ...node, metadata }, canvasNodeHasCommittedContent(node) ? { ...promptTemplateMetadata, composerContent: prompt } : { ...promptTemplateMetadata, prompt, composerContent: prompt });
 }

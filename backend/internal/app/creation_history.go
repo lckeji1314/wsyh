@@ -93,7 +93,7 @@ func (s *Service) GetCreationHistory(userID, id string) (*CreationHistoryDetail,
 
 // Explicit message schemas keep provider credentials, configurations and temporary URLs out of history.
 func historyPayload(input map[string]any, id string) (string, []string, time.Time, error) {
-	allowed := strings.Fields("id role mode content reasoning createdAt status model resultStorageKeys error generationErrorCode generationOperation attachments references settings taskIds clientOperationId retryOf attemptGroupId generationStage generationEffectKeys errorKind mediaRecoverable syncInterrupted")
+	allowed := strings.Fields("id role mode content reasoning createdAt status model result resultStorageKeys error generationErrorCode generationOperation attachments references settings taskIds clientOperationId retryOf attemptGroupId generationStage generationEffectKeys errorKind mediaRecoverable syncInterrupted")
 	allowedSet := map[string]bool{}
 	for _, key := range allowed {
 		allowedSet[key] = true
@@ -133,7 +133,7 @@ func historyPayload(input map[string]any, id string) (string, []string, time.Tim
 			if !ok || len(items) > 100 {
 				return "", nil, time.Time{}, BadAuthRequest("无效的消息引用")
 			}
-			fields := "id name type storageKey previewStorageKey bytes width height durationMs nodeId kind label title text active sourceType assetId category mentionToken attachmentId toolId toolType toolIcon"
+			fields := "id name type storageKey previewStorageKey bytes width height durationMs nodeId kind label title text active sourceType assetId category mentionToken attachmentId toolId toolType toolIcon role metadata"
 			for _, item := range items {
 				record, ok := item.(map[string]any)
 				if !ok {
@@ -146,6 +146,21 @@ func historyPayload(input map[string]any, id string) (string, []string, time.Tim
 					if field == "storageKey" || field == "previewStorageKey" {
 						if !validateKey(v) {
 							return "", nil, time.Time{}, BadAuthRequest("消息媒体必须使用云端资源引用")
+						}
+					} else if field == "metadata" {
+						metadata, ok := v.(map[string]any)
+						if !ok {
+							return "", nil, time.Time{}, BadAuthRequest("无效的音轨来源")
+						}
+						for name, identity := range metadata {
+							if !strings.Contains(" channelId job_id audio_id track providerRequestId protocol ", " "+name+" ") {
+								return "", nil, time.Time{}, BadAuthRequest("音轨来源包含未支持的字段")
+							}
+							switch identity.(type) {
+							case string, float64:
+							default:
+								return "", nil, time.Time{}, BadAuthRequest("无效的音轨来源标识")
+							}
 						}
 					} else {
 						switch v.(type) {
@@ -174,12 +189,45 @@ func historyPayload(input map[string]any, id string) (string, []string, time.Tim
 					return "", nil, time.Time{}, BadAuthRequest("无效的消息标识")
 				}
 			}
+		case "result":
+			if err := validateCreationHistoryResult(value, validateKey); err != nil {
+				return "", nil, time.Time{}, err
+			}
 		case "settings":
 			settings, ok := value.(map[string]any)
 			if !ok {
 				return "", nil, time.Time{}, BadAuthRequest("无效的创作参数")
 			}
 			for k, v := range settings {
+				if k == "audio" || k == "model" {
+					fields := " modelOperation modelParameters "
+					if k == "audio" {
+						fields = " audioMode audioParameters audioVoice audioFormat audioSpeed audioLanguage audioDialect audioInstructions audioEmotionControlMethod audioEmotionRandom audioEmotionHappy audioEmotionAngry audioEmotionSad audioEmotionAfraid audioEmotionDisgusted audioEmotionMelancholic audioEmotionSurprised audioEmotionCalm "
+					}
+					choices, ok := v.(map[string]any)
+					if !ok {
+						return "", nil, time.Time{}, BadAuthRequest("无效的媒体创作参数")
+					}
+					for name, choice := range choices {
+						if !strings.Contains(fields, " "+name+" ") {
+							return "", nil, time.Time{}, BadAuthRequest("不支持的媒体创作参数")
+						}
+						text, ok := choice.(string)
+						if !ok {
+							return "", nil, time.Time{}, BadAuthRequest("无效的媒体创作参数值")
+						}
+						if name == "audioParameters" || name == "modelParameters" {
+							var parameters map[string]any
+							if text != "" && (json.Unmarshal([]byte(text), &parameters) != nil || parameters == nil) {
+								return "", nil, time.Time{}, BadAuthRequest("媒体参数必须为 JSON 对象")
+							}
+						}
+						if name == "modelOperation" && text != "text_to_model" && text != "image_to_model" && text != "multiview_to_model" {
+							return "", nil, time.Time{}, BadAuthRequest("无效的模型生成方式")
+						}
+					}
+					continue
+				}
 				if !strings.Contains(" ratio seconds quality videoQuality videoPromptOptimization count ", " "+k+" ") {
 					return "", nil, time.Time{}, BadAuthRequest("不支持的创作参数")
 				}
@@ -206,6 +254,87 @@ func historyPayload(input map[string]any, id string) (string, []string, time.Tim
 }
 
 func historyString(value any) string { text, _ := value.(string); return text }
+
+func validateCreationHistoryResult(value any, validateKey func(any) bool) error {
+	result, ok := value.(map[string]any)
+	if !ok {
+		return BadAuthRequest("无效的创作结果")
+	}
+	for field, item := range result {
+		switch field {
+		case "output":
+			if !containsString([]string{"audio", "text", "mixed", "data", "file"}, historyString(item)) {
+				return BadAuthRequest("无效的创作输出类型")
+			}
+		case "text":
+			if _, ok := item.(string); !ok {
+				return BadAuthRequest("无效的创作文本结果")
+			}
+		case "data":
+			if !creationHistoryDataAllowed(item, 0) {
+				return BadAuthRequest("创作结果数据包含临时地址或凭据")
+			}
+		case "audios", "files", "models":
+			items, ok := item.([]any)
+			if !ok || len(items) > 100 {
+				return BadAuthRequest("无效的创作媒体结果")
+			}
+			for _, raw := range items {
+				media, ok := raw.(map[string]any)
+				if !ok || !validateKey(media["storageKey"]) {
+					return BadAuthRequest("创作结果缺少云端资源引用")
+				}
+				for key, data := range media {
+					switch key {
+					case "storageKey", "name", "fileName", "mimeType":
+						if _, ok := data.(string); !ok {
+							return BadAuthRequest("无效的创作媒体字段")
+						}
+					case "durationMs", "bytes":
+						if number, ok := data.(float64); !ok || number < 0 {
+							return BadAuthRequest("无效的创作媒体大小或时长")
+						}
+					default:
+						return BadAuthRequest("创作媒体包含临时地址或未支持字段")
+					}
+				}
+			}
+		default:
+			return BadAuthRequest("创作结果包含未支持的字段")
+		}
+	}
+	return nil
+}
+
+func creationHistoryDataAllowed(value any, depth int) bool {
+	if depth > 32 {
+		return false
+	}
+	switch item := value.(type) {
+	case map[string]any:
+		for key, child := range item {
+			switch strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(key)) {
+			case "apikey", "secretkey", "authorization", "cookie", "headers", "url", "dataurl", "audiourl", "downloadurl", "previewurl":
+				return false
+			}
+			if !creationHistoryDataAllowed(child, depth+1) {
+				return false
+			}
+		}
+	case []any:
+		for _, child := range item {
+			if !creationHistoryDataAllowed(child, depth+1) {
+				return false
+			}
+		}
+	case string:
+		lower := strings.ToLower(strings.TrimSpace(item))
+		if strings.HasPrefix(lower, "blob:") || strings.HasPrefix(lower, "data:") || strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://") {
+			return false
+		}
+	}
+	return true
+}
 
 func (s *Service) SyncCreationHistory(userID, id string, req CreationHistoryMutation) (*CreationHistoryDetail, error) {
 	if userID == "" || !historyID.MatchString(id) || len(req.Messages) > 100 {

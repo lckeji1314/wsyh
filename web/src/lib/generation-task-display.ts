@@ -256,6 +256,7 @@ export const taskTypeLabel: Record<string, string> = {
     canvas_image: "画布生图",
     canvas_video: "画布视频",
     canvas_audio: "画布音频",
+    canvas_model: "3D 模型",
     canvas_text: "画布文本",
 };
 

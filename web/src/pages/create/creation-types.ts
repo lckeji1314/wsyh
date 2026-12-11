@@ -5,11 +5,19 @@ import { imageQualityDescription, imageQualityLabel } from "@/lib/image-quality"
 import type { CreationAttachment, CreationMode } from "./creation-assets";
 import type { CreationReference } from "./creation-references";
 import { currentLocale, translate } from "@/i18n";
+import type { AiConfig } from "@/stores/use-config-store";
+import type { BackendGenerationResult } from "@/services/api/generation-task";
 
 export type { CreationMode };
 
 export type CreationStatus = "streaming" | "pending" | "done" | "error" | "cancelled";
-export type CreationSettings = { ratio: string; seconds: string; quality: string; videoQuality: string; videoPromptOptimization?: string; count: string };
+export type CreationAudioSettings = Partial<Omit<Pick<AiConfig, Extract<keyof AiConfig, `audio${string}`>>, "audioModel" | "audioModels">>;
+export type CreationSettings = { ratio: string; seconds: string; quality: string; videoQuality: string; videoPromptOptimization?: string; count: string; audio?: CreationAudioSettings; model?: Pick<AiConfig, "modelOperation" | "modelParameters"> };
+export type CreationResult = Pick<BackendGenerationResult, "output" | "text" | "data"> & {
+    audios?: Array<{ storageKey?: string; name?: string; mimeType?: string; durationMs?: number }>;
+    files?: Array<{ storageKey?: string; name?: string; mimeType?: string }>;
+    models?: Array<{ storageKey: string; fileName: string; mimeType: string; bytes: number }>;
+};
 export type CreationRetryContext = GenerationRetryContext & { retryContextsByBatchIndex?: GenerationRetryContext[] };
 
 export type CreationMessage = {
@@ -25,6 +33,7 @@ export type CreationMessage = {
     resultUrls?: string[];
     /** 生成结果对应的稳定素材定位符，不随 OSS 签名 URL 过期。 */
     resultStorageKeys?: string[];
+    result?: CreationResult;
     error?: string;
     generationErrorCode?: string;
     generationOperation?: string;
@@ -60,6 +69,12 @@ export const modeLabels: Record<CreationMode, string> = {
     get video() {
         return translate("create.mode.video");
     },
+    get audio() {
+        return translate("create.mode.audio");
+    },
+    get model() {
+        return translate("create.mode.model");
+    },
 };
 export const defaultCreationMode: CreationMode = "text";
 export const shotScriptLabels: Record<CreationMode, string> = {
@@ -71,6 +86,12 @@ export const shotScriptLabels: Record<CreationMode, string> = {
     },
     get video() {
         return translate("create.shotScript.video");
+    },
+    get audio() {
+        return translate("create.shotScript.audio");
+    },
+    get model() {
+        return translate("create.shotScript.model");
     },
 };
 export const ratioOptions = [

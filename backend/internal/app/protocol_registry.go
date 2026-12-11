@@ -13,26 +13,27 @@ import (
 )
 
 type PluginProviderCatalogItem struct {
-	ID                string                      `json:"id"`
-	Version           string                      `json:"version"`
-	Name              string                      `json:"name"`
-	Vendor            string                      `json:"vendor"`
-	UpstreamKind      string                      `json:"upstreamKind"`
-	Categories        []protocol.Capability       `json:"categories"`
-	Scopes            []protocol.Surface          `json:"scopes"`
-	Kind              protocol.ProviderKind       `json:"kind,omitempty"`
-	Create            string                      `json:"create,omitempty"`
-	Poll              string                      `json:"poll,omitempty"`
-	ContentType       string                      `json:"contentType,omitempty"`
-	BaseURL           string                      `json:"baseUrl,omitempty"`
-	Enabled           bool                        `json:"enabled"`
-	UnavailableReason string                      `json:"unavailableReason,omitempty"`
-	Parameters        []protocol.Parameter        `json:"parameters,omitempty"`
-	ImageParameters   []protocol.ImageParameter   `json:"imageParameters,omitempty"`
-	Workflows         []protocol.ManifestWorkflow `json:"workflows,omitempty"`
-	TextWire          string                      `json:"textWire,omitempty"`
-	RequiresSecretKey bool                        `json:"requiresSecretKey,omitempty"`
-	Releases          []providerReleaseOption     `json:"releases,omitempty"`
+	ID                string                          `json:"id"`
+	Version           string                          `json:"version"`
+	Name              string                          `json:"name"`
+	Vendor            string                          `json:"vendor"`
+	UpstreamKind      string                          `json:"upstreamKind"`
+	Categories        []protocol.Capability           `json:"categories"`
+	Scopes            []protocol.Surface              `json:"scopes"`
+	Kind              protocol.ProviderKind           `json:"kind,omitempty"`
+	Create            string                          `json:"create,omitempty"`
+	Poll              string                          `json:"poll,omitempty"`
+	ContentType       string                          `json:"contentType,omitempty"`
+	BaseURL           string                          `json:"baseUrl,omitempty"`
+	Enabled           bool                            `json:"enabled"`
+	UnavailableReason string                          `json:"unavailableReason,omitempty"`
+	Parameters        []protocol.Parameter            `json:"parameters,omitempty"`
+	ImageParameters   []protocol.ImageParameter       `json:"imageParameters,omitempty"`
+	Audio             *protocol.AudioCapabilityConfig `json:"audio,omitempty"`
+	Workflows         []protocol.ManifestWorkflow     `json:"workflows,omitempty"`
+	TextWire          string                          `json:"textWire,omitempty"`
+	RequiresSecretKey bool                            `json:"requiresSecretKey,omitempty"`
+	Releases          []providerReleaseOption         `json:"releases,omitempty"`
 }
 
 type providerReleaseOption struct {
@@ -40,6 +41,7 @@ type providerReleaseOption struct {
 	Create          string                               `json:"create"`
 	Poll            string                               `json:"poll,omitempty"`
 	ImageParameters []protocol.ImageParameter            `json:"imageParameters"`
+	Audio           *protocol.AudioCapabilityConfig      `json:"audio,omitempty"`
 	Workflows       []protocol.ManifestWorkflow          `json:"workflows,omitempty"`
 	VideoModes      protocol.VideoModelModes             `json:"videoModes,omitempty"`
 	VideoOutputs    map[string]protocol.VideoOutputLimit `json:"videoOutputs,omitempty"`
@@ -63,6 +65,7 @@ func (s *Service) PluginProviderCatalog(scope, capability string, includeUnavail
 			item.Create, item.Poll, item.ContentType = operationSummary(provider.Create), operationSummaryPtr(provider.Poll), provider.Create.ContentType
 			item.UpstreamKind = plugin.Manifest.UpstreamKind
 			item.ImageParameters = provider.ImageParameters
+			item.Audio = provider.Audio
 			item.Kind = provider.Kind
 			// The registry metadata is the canonical provider projection. This keeps
 			// host-backed dispatch paths out of every user-facing catalog consumer.
@@ -97,6 +100,10 @@ func (s *Service) PluginProviderCatalog(scope, capability string, includeUnavail
 					items = append(items, PluginProviderCatalogItem{ID: id, Version: release.Version, Name: info.Name, Vendor: info.Vendor, Categories: info.Categories, Scopes: info.Scopes, Create: info.Create, Poll: info.Poll, ContentType: info.ContentType, Enabled: true, UpstreamKind: protocolUpstreamKind(release.PluginID, sourceByPluginID[release.PluginID])})
 				}
 				option := providerReleaseOption{ProviderRelease: release, Create: info.Create, Poll: info.Poll, ImageParameters: info.ImageParameters, Workflows: workflowsForProvider(release.Workflows, id), VideoModes: info.VideoModes, VideoOutputs: info.VideoOutputs}
+				option.Audio = info.Audio
+				if release.Current {
+					items[index].Audio = info.Audio
+				}
 				items[index].Releases = append(items[index].Releases, option)
 			}
 		}

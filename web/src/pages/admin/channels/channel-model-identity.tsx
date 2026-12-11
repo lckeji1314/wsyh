@@ -2,7 +2,7 @@ import { ModelIcon } from "@/components/model-picker";
 import { AdminFieldTag, AdminRecordCell } from "@/pages/admin/ui/record";
 import type { ChannelModel } from "@/services/api/wallet";
 
-const capabilityNames = { text: "文本", image: "图片", video: "视频", audio: "音频", "": "待配置" };
+const capabilityNames = { text: "文本", image: "图片", video: "视频", audio: "音频", model: "3D 模型", "": "待配置" };
 
 export function ChannelModelIdentity({ item }: { item: ChannelModel }) {
     const name = item.displayName || item.modelKey;

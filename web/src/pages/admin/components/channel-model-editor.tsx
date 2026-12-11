@@ -423,6 +423,7 @@ export function ChannelModelEditor({
                                                         { label: "图片", value: "image" },
                                                         { label: "视频", value: "video" },
                                                         { label: "音频", value: "audio" },
+                                                        { label: "3D 模型", value: "model" },
                                                     ]}
                                                 />
                                             </Form.Item>
@@ -518,7 +519,8 @@ export function ChannelModelEditor({
                                         }
                                         inputs={
                                             modelCapability &&
-                                            modelCapability !== "audio" && (
+                                            modelCapability !== "audio" &&
+                                            modelCapability !== "model" && (
                                                 <section className="admin-model-editor-section admin-model-editor-section-stacked admin-model-editor-references">
                                                     <SectionHeading title="引用与限制" description="按媒体类型设置数量、大小和时长。" />
                                                     <Form.Item name={["capabilityConfig", "mediaTransport"]} label="参考素材发送方式" extra="优先使用模型设置，其次渠道默认值，最后使用协议默认行为。">
@@ -531,6 +533,7 @@ export function ChannelModelEditor({
                                         parameters={
                                             modelCapability &&
                                             modelCapability !== "audio" &&
+                                            modelCapability !== "model" &&
                                             (modelCapability === "video" || modelCapability === "image" ? (
                                                 <ModelCapabilityEditor {...capabilityEditorProps} capability={modelCapability} disabled={busy} section="protocol" />
                                             ) : (
@@ -648,6 +651,7 @@ export function ChannelModelEditor({
                                                                     protocol={modelProtocol}
                                                                     capabilityConfig={capabilityConfig}
                                                                     modelUpstream={modelUpstream}
+                                                                    audioOutput={protocolDefinition?.audio?.output}
                                                                     onDirty={() => {
                                                                         dirtyRef.current = true;
                                                                     }}
@@ -697,6 +701,7 @@ export function ChannelModelEditor({
 
 function CapabilitySections({ capability, protocol, templates, inputs, parameters }: { capability?: FormValues["capability"]; protocol?: ModelProtocolDefinition; templates: ReactNode; inputs: ReactNode; parameters: ReactNode }) {
     const [view, setView] = useState<"parameters" | "inputs" | "templates">("parameters");
+    if (capability === "model") return <Alert type="info" title="3D 参数由所选协议提供" description="生成时选择文字、图片或多视图及协议参数；在积分定价中设置统一或按生成方式的每次价格。" />;
     if (capability !== "image" && capability !== "video")
         return (
             <>

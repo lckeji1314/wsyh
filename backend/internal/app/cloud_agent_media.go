@@ -50,7 +50,13 @@ func (s *Service) cloudAgentModelList(userID string, intent *ModelRequestIntent)
 						continue
 					}
 				}
-				items = append(items, map[string]any{"name": m.ChannelLabel, "capability": m.Capability, "selection": map[string]any{"channelId": channel.ID, "channelModelKey": m.ModelKey}, "priceLabel": m.PriceLabel, "priceTiers": cloudAgentChannelPriceTiersWithCredits(m.PriceTiers), "options": m.CapabilityConfig, "defaults": m.DefaultOptions})
+				item := map[string]any{"name": m.ChannelLabel, "capability": m.Capability, "selection": map[string]any{"channelId": channel.ID, "channelModelKey": m.ModelKey}, "priceLabel": m.PriceLabel, "priceTiers": cloudAgentChannelPriceTiersWithCredits(m.PriceTiers), "options": m.CapabilityConfig, "defaults": m.DefaultOptions}
+				if m.Capability == "model" {
+					if adapter, ok := s.protocolRegistry().Resolve(string(m.Protocol)); ok {
+						item["parameters"] = adapter.Metadata().Parameters
+					}
+				}
+				items = append(items, item)
 			}
 		}
 	}
@@ -141,7 +147,7 @@ func (s *Service) cloudAgentModelIntent(userID, canvasID, arguments string) (*Mo
 		list, _ := refs[field].([]any)
 		refs[field] = append(list, ref)
 	}
-	if err := validateCloudAgentMediaReferences(a.Mode, refs, a.AudioMode, a.AudioVoiceBindings); err != nil {
+	if err := validateCloudAgentMediaReferences(a.Mode, refs, a.AudioMode, a.AudioVoiceBindings); err != nil && a.Mode != "audio" {
 		return nil, err
 	}
 	refs["mode"] = a.Mode
@@ -175,6 +181,10 @@ type cloudAgentMediaArgs struct {
 	CharacterLabels            []string                            `json:"-"`
 	Mode                       string                              `json:"mode"`
 	AudioMode                  string                              `json:"audioMode"`
+	AudioParameters            string                              `json:"audioParameters,omitempty"`
+	ModelOperation             string                              `json:"modelOperation,omitempty"`
+	ModelParameters            string                              `json:"modelParameters,omitempty"`
+	ModelReferenceViews        map[string]string                   `json:"modelReferenceViews,omitempty"`
 	AudioVoiceBindings         []cloudAgentAudioVoiceBinding       `json:"audioVoiceBindings"`
 	Prompt                     string                              `json:"prompt"`
 	LogicalModelID             string                              `json:"logicalModelId"`
@@ -334,7 +344,7 @@ var cloudAgentReferenceAdapters = map[string]cloudAgentReferenceAdapter{
 // descriptor alone cannot activate a billing or provider operation: that
 // operation must have an implemented adapter before it is exposed to Agent.
 var cloudAgentGenerationAdapters = map[string]struct{}{
-	"image": {}, "video": {}, "audio": {},
+	"image": {}, "video": {}, "audio": {}, "model": {},
 }
 
 func (s *Service) cloudAgentMediaModelName(a cloudAgentMediaArgs) (string, error) {
@@ -401,7 +411,7 @@ func cloudAgentReference(repo *repository.Repository, userID string, node map[st
 	if resource.Status != "ready" || !strings.HasPrefix(strings.ToLower(resource.MimeType), adapter.MIMEMajor+"/") {
 		return nil, "", BadAuthRequest("参考资产尚未就绪或媒体类型不匹配")
 	}
-	return map[string]any{"id": node["id"], "name": node["title"], "storageKey": key, "type": resource.MimeType, "mimeType": resource.MimeType, "bytes": resource.Size, "width": resource.Width, "height": resource.Height, "durationMs": resource.DurationMs, "inputKind": descriptor.InputKind}, adapter.PayloadField, nil
+	return map[string]any{"id": node["id"], "name": node["title"], "storageKey": key, "type": resource.MimeType, "mimeType": resource.MimeType, "bytes": resource.Size, "width": resource.Width, "height": resource.Height, "durationMs": resource.DurationMs, "inputKind": descriptor.InputKind, "metadata": meta["audioProviderMetadata"]}, adapter.PayloadField, nil
 }
 
 // Shared by the read projection and generation admission. Ownership of an
@@ -520,6 +530,10 @@ func cloudAgentMediaDocument(repo *repository.Repository, userID, canvasID strin
 	}
 	existing := nodes[args.NodeID]
 	existingMeta, _ := existing["metadata"].(map[string]any)
+	if args.Mode == "model" && args.ModelReferenceViews == nil {
+		encoded, _ := json.Marshal(existingMeta["modelReferenceViews"])
+		_ = json.Unmarshal(encoded, &args.ModelReferenceViews)
+	}
 	targetDescriptor, supported := cloudAgentNodeCapabilityForGenerationMode(args.Mode)
 	if !supported {
 		return nil, nil, nil, cloudAgentFieldError("mode", "invalid_value", "生成模式当前不受 Agent 支持；请使用工具 schema 中列出的模式")
@@ -686,7 +700,7 @@ func validateCloudAgentMediaShape(a cloudAgentMediaArgs, state *cloudAgentRuntim
 			return cloudAgentFieldError(fmt.Sprintf("referenceTransientIds[%d]", i), "invalid_value", cloudAgentSafeToolError(err))
 		}
 	}
-	if strings.TrimSpace(a.Prompt) == "" {
+	if strings.TrimSpace(a.Prompt) == "" && mode != "audio" && mode != "model" {
 		return cloudAgentFieldError("prompt", "required", "生成提示词不能为空，请补充完整提示词")
 	}
 	if strings.TrimSpace(a.Title) == "" || utf8.RuneCountInString(a.Title) > 240 {
@@ -702,7 +716,7 @@ func validateCloudAgentMediaShape(a cloudAgentMediaArgs, state *cloudAgentRuntim
 	case "video":
 		// 0 means omitted. The selected model's capability defaults are resolved
 		// during task admission; an explicit unsupported value still fails there.
-	case "image", "audio":
+	case "image", "audio", "model":
 		if a.Duration != 0 {
 			return cloudAgentFieldError("durationSeconds", "invalid_value", "只有视频生成允许设置 durationSeconds；图片或音频生成请省略该字段")
 		}
@@ -741,6 +755,10 @@ func validateCloudAgentMediaReferences(mode string, refs map[string]any, audioMo
 	videoCount := lenAnySlice(refs["referenceVideos"])
 	audioCount := lenAnySlice(refs["referenceAudios"])
 	switch mode {
+	case "model":
+		if videoCount > 0 || audioCount > 0 || imageCount > 4 {
+			return cloudAgentFieldError("referenceNodeIds", "invalid_combination", "3D 模型生成只接受最多四张参考图片")
+		}
 	case "image":
 		if videoCount > 0 || audioCount > 0 {
 			return cloudAgentFieldError("referenceNodeIds", "invalid_combination", "图片生成仅支持图片参考资产；请移除视频或音频引用")
@@ -792,6 +810,14 @@ func lenAnySlice(value any) int {
 
 func cloudAgentMediaOperation(mode string, refs map[string]any) string {
 	switch mode {
+	case "model":
+		if lenAnySlice(refs["referenceImages"]) > 1 {
+			return "multiview_to_model"
+		}
+		if lenAnySlice(refs["referenceImages"]) > 0 {
+			return "image_to_model"
+		}
+		return "text_to_model"
 	case "video":
 		if lenAnySlice(refs["referenceVideos"]) > 0 {
 			return "reference_to_video"
@@ -853,7 +879,7 @@ func (s *Service) prepareCloudAgentMedia(run *model.CloudAgentExecution, state *
 	}
 	titleOmitted := a.Title == ""
 	if titleOmitted {
-		a.Title = map[string]string{"image": "图片创作", "video": "视频创作", "audio": "音频创作"}[a.Mode]
+		a.Title = map[string]string{"image": "图片创作", "video": "视频创作", "audio": "音频创作", "model": "3D 模型创作"}[a.Mode]
 	}
 	a.DraftRunID = run.ID
 	if state.Approval != nil && state.Approval.Prepared != nil &&
@@ -939,6 +965,14 @@ func (s *Service) prepareCloudAgentMedia(run *model.CloudAgentExecution, state *
 			}
 		}
 	}
+	if a.Mode == "model" {
+		if a.ModelOperation == "" {
+			a.ModelOperation = cloudAgentMediaOperation(a.Mode, refs)
+		}
+		if err := applyCloudAgentModelViews(&a, refs); err != nil {
+			return CreateTaskRequest{}, nil, err
+		}
+	}
 	spec, err := cloudAgentGenerationSpec(a, refs, nil)
 	if err != nil {
 		return CreateTaskRequest{}, nil, err
@@ -991,10 +1025,13 @@ func (s *Service) prepareCloudAgentMedia(run *model.CloudAgentExecution, state *
 	}
 	input := refs
 	input["mode"], input["prompt"], input["config"] = a.Mode, a.Prompt, config
+	if a.Mode == "model" {
+		input["operation"] = a.ModelOperation
+	}
 	if a.Mode == "audio" && len(a.AudioVoiceBindings) > 0 {
 		input["audioVoiceBindings"] = a.AudioVoiceBindings
 	}
-	if err := validateCloudAgentMediaReferences(a.Mode, refs, a.AudioMode, a.AudioVoiceBindings); err != nil {
+	if err := validateCloudAgentMediaReferences(a.Mode, refs, a.AudioMode, a.AudioVoiceBindings); err != nil && a.Mode != "audio" {
 		return CreateTaskRequest{}, nil, err
 	}
 	operation, err := s.resolveCloudAgentMediaOperation(a, refs)
@@ -1341,6 +1378,40 @@ func completeCloudAgentMediaNode(repo *repository.Repository, userID, canvasID, 
 		meta["status"] = "error"
 		meta["errorDetails"] = cloudAgentSafeMediaTaskError(task)
 		if task.Status == model.TaskStatusSucceeded {
+			if task.Type == "canvas_audio" {
+				var result map[string]any
+				if err := json.Unmarshal([]byte(task.ResultJSON), &result); err != nil {
+					return "", err
+				}
+				if lenAnySlice(result["audios"]) == 0 && result["audio"] == nil {
+					content := stringValue(result["text"])
+					if data, exists := result["data"]; exists {
+						encoded, err := json.MarshalIndent(data, "", "  ")
+						if err != nil {
+							return "", err
+						}
+						content += "\n\n" + string(encoded)
+					}
+					for _, file := range creationMaps(result["files"]) {
+						id := canvasResourceID(stringValue(file["storageKey"]))
+						resource, err := repo.ResourceForUser(userID, id)
+						if err != nil || resource.Status != model.ResourceStatusReady {
+							return "", BadAuthRequest("音频操作的结果文件尚不可用")
+						}
+						name := strings.NewReplacer("[", "", "]", "").Replace(firstNonEmpty(stringValue(file["name"]), "下载文件"))
+						content += "\n\n[" + name + "](<" + resourceFileURL(id) + ">)"
+					}
+					if content == "" && stringValue(result["output"]) != "text" {
+						return "", BadAuthRequest("音频操作没有返回可展示的结果")
+					}
+					node["type"], node["width"], node["height"] = "text", float64(340), float64(240)
+					meta["content"], meta["status"], meta["generationMode"], meta["audioEmptyResult"] = strings.TrimSpace(content), "success", "audio", content == ""
+					for _, key := range []string{"generationSpec", "storageKey", "assetId", "mimeType", "bytes", "durationMs", "errorDetails"} {
+						delete(meta, key)
+					}
+					return stringValue(node["id"]), saveCloudAgentDocument(repo, canvas, doc, policy)
+				}
+			}
 			id, _ := taskOutputResource(task.ResultJSON, task.Type)
 			resource, e := repo.ResourceForUser(userID, id)
 			if e != nil || resource.Status != "ready" || !strings.HasPrefix(resource.MimeType, stringValue(node["type"])+"/") {
@@ -1352,6 +1423,13 @@ func completeCloudAgentMediaNode(repo *repository.Repository, userID, canvasID, 
 				return stringValue(node["id"]), &cloudAgentMediaWritebackError{error: BadAuthRequest("生成结果没有可用的账号资源，未写入媒体地址"), reason: "result_resource_unavailable"}
 			}
 			meta["content"], meta["storageKey"], meta["status"] = resourceFileURL(id), "resource:"+id, "success"
+			meta["mimeType"], meta["bytes"] = resource.MimeType, resource.Size
+			if stringValue(node["type"]) == "model" {
+				meta["fileName"] = "model.glb"
+				if resource.MimeType == "model/gltf+json" {
+					meta["fileName"] = "model.gltf"
+				}
+			}
 			// 完成交易已登记的首个产物，与 Agent 回写的首个资源共用身份。
 			assetID := generationMediaAssetID(task.ID, 0)
 			delete(meta, "assetId")

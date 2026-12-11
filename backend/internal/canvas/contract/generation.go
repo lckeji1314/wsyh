@@ -46,11 +46,14 @@ type Options struct {
 	Watermark             *bool    `json:"watermark,omitempty" node:"watermark" task:"videoWatermark" modes:"video"`
 	AudioVoice            *string  `json:"audioVoice,omitempty" node:"audioVoice" task:"audioVoice" modes:"audio"`
 	AudioMode             *string  `json:"audioMode,omitempty" node:"audioMode" task:"audioMode" modes:"audio"`
+	AudioParameters       *string  `json:"audioParameters,omitempty" node:"audioParameters" task:"audioParameters" modes:"audio"`
 	AudioFormat           *string  `json:"audioFormat,omitempty" node:"audioFormat" task:"audioFormat" modes:"audio"`
 	AudioSpeed            *string  `json:"audioSpeed,omitempty" node:"audioSpeed" task:"audioSpeed" modes:"audio"`
 	AudioLanguage         *string  `json:"audioLanguage,omitempty" node:"audioLanguage" task:"audioLanguage" modes:"audio"`
 	AudioDialect          *string  `json:"audioDialect,omitempty" node:"audioDialect" task:"audioDialect" modes:"audio"`
 	AudioInstructions     *string  `json:"audioInstructions,omitempty" node:"audioInstructions" task:"audioInstructions" modes:"audio"`
+	ModelOperation        *string  `json:"modelOperation,omitempty" node:"modelOperation" task:"modelOperation" modes:"model" enum:"text_to_model,image_to_model,multiview_to_model"`
+	ModelParameters       *string  `json:"modelParameters,omitempty" node:"modelParameters" task:"modelParameters" modes:"model"`
 }
 
 type ReferenceBinding struct {
@@ -59,14 +62,14 @@ type ReferenceBinding struct {
 	ResourceID  string `json:"resourceId,omitempty"`
 	TransientID string `json:"transientId,omitempty"`
 	MediaType   string `json:"mediaType" enum:"image,video,audio,text"`
-	Role        string `json:"role" enum:"reference,source-text,first-frame,last-frame,mask"`
+	Role        string `json:"role" enum:"reference,source-text,first-frame,last-frame,mask,front,left,back,right"`
 	Order       int    `json:"order"`
 	Resolution  string `json:"resolution" enum:"latest,snapshot"`
 }
 
 type GenerationSpec struct {
 	Version           int                `json:"version"`
-	Mode              string             `json:"mode" enum:"image,video,audio"`
+	Mode              string             `json:"mode" enum:"image,video,audio,model"`
 	Prompt            string             `json:"prompt"`
 	ModelSelection    *ModelSelection    `json:"modelSelection,omitempty"`
 	Options           Options            `json:"options"`
@@ -99,7 +102,7 @@ func (s GenerationSpec) Validate() error {
 	if s.Version != GenerationVersion {
 		return invalid("generationSpec.version", "生成合同版本不受支持")
 	}
-	if s.Mode != "image" && s.Mode != "video" && s.Mode != "audio" {
+	if s.Mode != "image" && s.Mode != "video" && s.Mode != "audio" && s.Mode != "model" {
 		return invalid("generationSpec.mode", "未知生成模式")
 	}
 	if utf8.RuneCountInString(s.Prompt) > MaxPromptRunes {
@@ -129,10 +132,19 @@ func (s GenerationSpec) Validate() error {
 	if s.Options.Count != nil && *s.Options.Count < 1 {
 		return invalid("options.count", "数量必须为正整数")
 	}
-	if s.Options.ImageParameters != nil {
+	if operation := s.Options.ModelOperation; operation != nil && *operation != "text_to_model" && *operation != "image_to_model" && *operation != "multiview_to_model" {
+		return invalid("options.modelOperation", "未知 3D 模型生成方式")
+	}
+	for name, encoded := range map[string]*string{"imageParameters": s.Options.ImageParameters, "audioParameters": s.Options.AudioParameters, "modelParameters": s.Options.ModelParameters} {
+		if encoded == nil {
+			continue
+		}
 		var parameters map[string]any
-		if err := json.Unmarshal([]byte(*s.Options.ImageParameters), &parameters); err != nil || parameters == nil {
-			return invalid("options.imageParameters", "图片参数必须为有效对象")
+		if err := json.Unmarshal([]byte(*encoded), &parameters); err != nil || parameters == nil {
+			return invalid("options."+name, "参数必须为有效对象")
+		}
+		if name != "imageParameters" {
+			continue
 		}
 		for _, value := range parameters {
 			switch value.(type) {
@@ -162,8 +174,12 @@ func (s GenerationSpec) Validate() error {
 		if binding.MediaType != "image" && binding.MediaType != "video" && binding.MediaType != "audio" && binding.MediaType != "text" {
 			return invalid(path+".mediaType", "未知参考类型")
 		}
-		if binding.Role != "reference" && binding.Role != "source-text" && binding.Role != "first-frame" && binding.Role != "last-frame" && binding.Role != "mask" {
+		modelView := binding.Role == "front" || binding.Role == "left" || binding.Role == "back" || binding.Role == "right"
+		if binding.Role != "reference" && binding.Role != "source-text" && binding.Role != "first-frame" && binding.Role != "last-frame" && binding.Role != "mask" && !modelView {
 			return invalid(path+".role", "未知参考角色")
+		}
+		if modelView && (s.Mode != "model" || binding.MediaType != "image") {
+			return invalid(path+".role", "视角仅用于 3D 模型生成的参考图片")
 		}
 		if binding.Role == "source-text" && binding.MediaType != "text" {
 			return invalid(path+".role", "文本来源必须引用文本")
@@ -225,11 +241,11 @@ func OptionsFromTaskConfig(mode string, config map[string]any) (Options, error) 
 		switch field.Type.Elem().Kind() {
 		case reflect.String:
 			text, ok := raw.(string)
-			if !ok && field.Tag.Get("task") == "imageParameters" {
+			if !ok && (field.Tag.Get("task") == "imageParameters" || field.Tag.Get("task") == "audioParameters" || field.Tag.Get("task") == "modelParameters") {
 				if parameters, object := raw.(map[string]any); object {
 					encoded, err := json.Marshal(parameters)
 					if err != nil {
-						return options, invalid("options.imageParameters", "参数无法序列化")
+						return options, invalid("options."+field.Tag.Get("task"), "参数无法序列化")
 					}
 					text, ok = string(encoded), true
 				}
@@ -270,10 +286,13 @@ func (o Options) TaskConfig() map[string]any {
 			result[typ.Field(i).Tag.Get("task")] = fmt.Sprint(value.Field(i).Elem().Interface())
 		}
 	}
-	if o.ImageParameters != nil {
+	for name, encoded := range map[string]*string{"imageParameters": o.ImageParameters, "audioParameters": o.AudioParameters, "modelParameters": o.ModelParameters} {
+		if encoded == nil {
+			continue
+		}
 		var parameters map[string]any
-		if json.Unmarshal([]byte(*o.ImageParameters), &parameters) == nil && parameters != nil {
-			result["imageParameters"] = parameters
+		if json.Unmarshal([]byte(*encoded), &parameters) == nil && parameters != nil {
+			result[name] = parameters
 		}
 	}
 	return result
@@ -294,6 +313,15 @@ func (s GenerationSpec) NodeMetadata() (map[string]any, error) {
 		return nil, err
 	}
 	result := map[string]any{"generationSpec": stored, "prompt": s.Prompt, "composerContent": s.Prompt}
+	if s.Mode == "model" {
+		views := map[string]string{}
+		for _, binding := range s.ReferenceBindings {
+			if binding.NodeID != "" && (binding.Role == "front" || binding.Role == "left" || binding.Role == "back" || binding.Role == "right") {
+				views[binding.NodeID] = binding.Role
+			}
+		}
+		result["modelReferenceViews"] = views
+	}
 	value, typ := reflect.ValueOf(s.Options), reflect.TypeOf(s.Options)
 	for i := 0; i < typ.NumField(); i++ {
 		if value.Field(i).IsNil() {

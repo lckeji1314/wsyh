@@ -25,13 +25,15 @@ const MIME_EXTENSIONS: Record<string, string> = {
     "audio/flac": "flac",
     "audio/ogg": "ogg",
     "audio/opus": "opus",
+    "model/gltf-binary": "glb",
+    "model/gltf+json": "gltf",
 };
 
-const CONTENT_EXTENSIONS = new Set(["png", "jpg", "jpeg", "webp", "gif", "svg", "mp4", "webm", "mov", "ogv", "ogg", "mpeg", "mpg", "mp3", "m4a", "wav", "aac", "flac", "opus"]);
+const CONTENT_EXTENSIONS = new Set(["png", "jpg", "jpeg", "webp", "gif", "svg", "mp4", "webm", "mov", "ogv", "ogg", "mpeg", "mpg", "mp3", "m4a", "wav", "aac", "flac", "opus", "glb", "gltf"]);
 
 /** 只有带媒体内容的图片、视频、音频节点可以下载；文本、背板等节点没有可交给浏览器的文件。 */
 export function canDownloadCanvasNodeMedia(node: CanvasNodeData) {
-    const supported = node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio;
+    const supported = node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio || node.type === CanvasNodeType.Model;
     return supported && Boolean(node.metadata?.content?.trim() || node.metadata?.storageKey?.trim());
 }
 
@@ -48,9 +50,7 @@ export function buildCanvasMediaDownloadFileName(canvasTitle: string, node: Canv
 }
 
 export function canvasMediaFileExtension(node: CanvasNodeData) {
-    return extensionFromMimeType(node.metadata?.mimeType)
-        || extensionFromContent(node.metadata?.content)
-        || defaultExtension(node.type);
+    return extensionFromMimeType(node.metadata?.mimeType) || extensionFromContent(node.metadata?.content) || defaultExtension(node.type);
 }
 
 function extensionFromMimeType(mimeType?: string) {
@@ -92,12 +92,14 @@ function formatDownloadDate(date: Date) {
 }
 
 function defaultNodeName(type: CanvasNodeTypeId) {
+    if (type === CanvasNodeType.Model) return "3D 模型";
     if (type === CanvasNodeType.Video) return "视频节点";
     if (type === CanvasNodeType.Audio) return "音频节点";
     return "图片节点";
 }
 
 function defaultExtension(type: CanvasNodeTypeId) {
+    if (type === CanvasNodeType.Model) return "glb";
     if (type === CanvasNodeType.Video) return "mp4";
     if (type === CanvasNodeType.Audio) return "mp3";
     return "png";

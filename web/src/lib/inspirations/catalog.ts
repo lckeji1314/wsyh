@@ -1,4 +1,3 @@
-import type { CreationMode } from "@/lib/creation-mode";
 import type { InspirationCanvas, InspirationReference, UserInspiration } from "@/services/api/inspirations";
 export type { InspirationCanvas, InspirationReference } from "@/services/api/inspirations";
 
@@ -10,7 +9,7 @@ export type CreationInspiration = {
     title: string;
     description?: string;
     image: string;
-    mode: CreationMode | "canvas";
+    mode: UserInspiration["mode"];
     prompt: string;
     category?: string;
     references?: InspirationReference[];

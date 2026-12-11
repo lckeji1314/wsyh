@@ -267,7 +267,7 @@ export function useCanvasNodeEditor({ config, canvasId, canvasTitle, domainProje
                 message.warning(translate("canvasPage.nodeEditor.waitCompositeDownload"));
                 return;
             }
-            const supported = node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio;
+            const supported = node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio || node.type === CanvasNodeType.Model;
             const content = node.metadata?.content?.trim();
             const storageKey = node.metadata?.storageKey?.trim();
             if (!supported || (!content && !storageKey)) return;
@@ -350,7 +350,8 @@ export function useCanvasNodeEditor({ config, canvasId, canvasTitle, domainProje
                 message.warning(translate("canvasPage.nodeEditor.waitCompositeSave"));
                 return;
             }
-            if (node.type !== CanvasNodeType.Text && node.type !== CanvasNodeType.Image && node.type !== CanvasNodeType.Video && node.type !== CanvasNodeType.Audio) return message.error(translate("canvasPage.nodeEditor.typeNotSavable"));
+            if (node.type !== CanvasNodeType.Text && node.type !== CanvasNodeType.Image && node.type !== CanvasNodeType.Video && node.type !== CanvasNodeType.Audio && node.type !== CanvasNodeType.Model)
+                return message.error(translate("canvasPage.nodeEditor.typeNotSavable"));
             if (!node.metadata?.content?.trim()) return message.error(translate("canvasPage.nodeEditor.nothingToSave"));
             try {
                 const result = await ensureCanvasNodeAsset({ canvasId, domainProjectId, node, source: "canvas-manual" });

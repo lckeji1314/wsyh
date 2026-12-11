@@ -44,6 +44,7 @@ var publicCanvasMetadataKeys = map[string]bool{
 	"generationMode": true, "generationType": true, "model": true, "size": true, "quality": true, "transparentBackground": true,
 	"count": true, "seconds": true, "vquality": true, "generateAudio": true, "promptOptimization": true, "watermark": true,
 	"audioVoice": true, "audioFormat": true, "audioSpeed": true, "audioInstructions": true,
+	"modelOperation": true, "modelParameters": true, "modelReferenceViews": true, "fileName": true,
 	"naturalWidth": true, "naturalHeight": true, "freeResize": true, "isBatchRoot": true,
 	"batchRootId": true, "batchChildIds": true, "batchUsesReferenceImages": true, "primaryImageId": true,
 	"imageBatchExpanded": true, "mimeType": true, "bytes": true, "durationMs": true, "hasAudio": true, "assetTags": true,
@@ -504,9 +505,9 @@ func publicCanvasNodeWithBuilder(value any, buildURL func(string) string, allowe
 	} else if resourceID := assets.ResourceID(kernel.StringValue(metadata["content"])); resourceID != "" {
 		allowedResources[resourceID] = true
 		publicMetadata["content"] = buildURL(resourceID)
-	} else if nodeType := kernel.StringValue(node["type"]); nodeType == "image" || nodeType == "video" || nodeType == "audio" {
+	} else if nodeType := kernel.StringValue(node["type"]); nodeType == "image" || nodeType == "video" || nodeType == "audio" || nodeType == "model" {
 		delete(publicMetadata, "content")
-		if content := publicLibTVMediaURL(kernel.StringValue(metadata["content"]), nodeType == "video"); nodeType != "audio" && content != "" {
+		if content := publicLibTVMediaURL(kernel.StringValue(metadata["content"]), nodeType == "video"); (nodeType == "image" || nodeType == "video") && content != "" {
 			publicMetadata["content"] = content
 			if preview := publicLibTVMediaURL(kernel.StringValue(metadata["previewContent"]), false); preview != "" {
 				publicMetadata["previewContent"] = preview

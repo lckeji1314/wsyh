@@ -63,6 +63,8 @@ import {
 } from "lucide-react";
 import { PrevisCanvasDock } from "./previs-canvas-dock";
 import { PrevisAddDialog, type PrevisAddKind, type PrevisAddResult } from "./previs-add-dialog";
+import { ModelGenerationModal } from "@/components/assets/model-generation-modal";
+import { AssetLibraryPickerModal, remoteAssetToPickerItem } from "@/components/assets/asset-library-picker-modal";
 import { ConfigProvider, Dropdown } from "antd";
 import { getAntThemeConfig } from "@/lib/app-theme";
 import { formatPrevisTimeOfDay } from "@/lib/canvas/previs/previs-world";
@@ -159,6 +161,8 @@ export function CanvasPrevisWorkbench({
     }, [canvasId]);
     const viewportRef = useRef<PrevisViewportHandle>(null);
     const modelInputRef = useRef<HTMLInputElement>(null);
+    const [modelGenerationOpen, setModelGenerationOpen] = useState(false);
+    const [modelLibraryOpen, setModelLibraryOpen] = useState(false);
     const [draft, setDraft] = useState<PrevisScene | null>(null);
     const [history, setHistory] = useState<PrevisScene[]>([]);
     const [future, setFuture] = useState<PrevisScene[]>([]);
@@ -2557,7 +2561,32 @@ export function CanvasPrevisWorkbench({
                         closeAddDialog();
                         modelInputRef.current?.click();
                     }}
+                    onGenerateModel={() => {
+                        closeAddDialog();
+                        setModelGenerationOpen(true);
+                    }}
+                    onChooseModel={() => {
+                        closeAddDialog();
+                        setModelLibraryOpen(true);
+                    }}
                 />
+                <AssetLibraryPickerModal
+                    open={modelLibraryOpen}
+                    remoteLibrary
+                    remoteKind="model"
+                    acceptRemoteItems
+                    mediaKinds={["model"]}
+                    items={modelAssets.map((asset) => remoteAssetToPickerItem(asset, undefined, true))}
+                    categoryLabels={{ all: "全部模型" }}
+                    title="选择 3D 模型"
+                    confirmLabel={(count) => `加入场景（${count}）`}
+                    onClose={() => setModelLibraryOpen(false)}
+                    onConfirm={(ids, items) => {
+                        for (const item of items || []) if (ids.includes(item.id) && item.asset?.kind === "model") addModelAsset(item.asset);
+                        setModelLibraryOpen(false);
+                    }}
+                />
+                <ModelGenerationModal open={modelGenerationOpen} onClose={() => setModelGenerationOpen(false)} onUse={addModelAsset} />
             </div>
         </ConfigProvider>
     );

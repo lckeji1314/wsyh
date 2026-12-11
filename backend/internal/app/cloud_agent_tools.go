@@ -309,9 +309,13 @@ func cloudAgentAllToolSchemas() []map[string]any {
 	}, "snapshotHash")
 	add("generate_media", "建草稿连线，报价审批后提交。角色卡含设定/三视图，仅引一次；不覆盖成品/任务。提交前按回执限次纠正，提交失败禁自动重提/换模。", map[string]any{
 		"mode": map[string]any{"type": "string", "enum": cloudAgentGenerationModeNames()}, "prompt": str("完整提示词；媒体按 referenceNodeIds 分类编号 @图片1/@视频1/@音频1，文本不计数。服务端补漏标签，不推断用途"),
-		"audioMode":          map[string]any{"type": "string", "enum": []any{"tts", "unified_edit"}, "description": "tts禁音频引用；unified_edit必需音频；省略自动判定。"},
-		"audioVoiceBindings": map[string]any{"type": "array", "maxItems": 3, "description": "本次角色/音频绑定，均须在referenceNodeIds。", "items": map[string]any{"type": "object", "properties": map[string]any{"characterNodeId": str("角色节点真实ID"), "audioNodeId": str("参考音频节点真实ID")}, "required": []string{"characterNodeId", "audioNodeId"}, "additionalProperties": false}},
-		"logicalModelId":     str("selection.logicalModelId"), "channelId": str("selection.channelId"), "channelModelKey": str("selection.channelModelKey"),
+		"audioMode":           map[string]any{"type": "string", "enum": []any{"tts", "unified_edit"}, "description": "tts禁音频引用；unified_edit必需音频；省略自动判定。"},
+		"audioParameters":     str("音频协议参数的 JSON 对象字符串，按 model_list 的 audio.parameters 填写；如台词、歌词、音色编号或来源曲目编号"),
+		"modelOperation":      map[string]any{"type": "string", "enum": []string{"text_to_model", "image_to_model", "multiview_to_model"}, "description": "仅 3D 模型；省略时根据图片数量确定。"},
+		"modelParameters":     str("3D 协议参数的 JSON 对象字符串；只填写 model_list 返回的参数，省略使用默认值"),
+		"modelReferenceViews": map[string]any{"type": "object", "description": "参考图片节点 ID 到视角的映射。多视图必须有 front，视角不重复；省略按 front、left、back、right 顺序。", "additionalProperties": map[string]any{"type": "string", "enum": []string{"front", "left", "back", "right"}}},
+		"audioVoiceBindings":  map[string]any{"type": "array", "maxItems": 3, "description": "本次角色/音频绑定，均须在referenceNodeIds。", "items": map[string]any{"type": "object", "properties": map[string]any{"characterNodeId": str("角色节点真实ID"), "audioNodeId": str("参考音频节点真实ID")}, "required": []string{"characterNodeId", "audioNodeId"}, "additionalProperties": false}},
+		"logicalModelId":      str("selection.logicalModelId"), "channelId": str("selection.channelId"), "channelModelKey": str("selection.channelModelKey"),
 		"durationSeconds": map[string]any{"type": "integer", "minimum": 0}, "size": str(cloudAgentMediaSizeDescription), "imageResolution": str("model_list 档位，未启用时省略"), "quality": str("本轮 model_list 的 image.quality 或 video.resolutions，保留原大小写"), "videoGenerateAudio": map[string]any{"type": "boolean", "description": "仅视频可用"},
 		"videoStartFrameNodeId":   str("视频首帧图片ID，须在 referenceNodeIds 中"),
 		"videoEndFrameNodeId":     str("视频尾帧图片ID，须在 referenceNodeIds 中"),
@@ -319,7 +323,7 @@ func cloudAgentAllToolSchemas() []map[string]any {
 		"configurationChange": map[string]any{
 			"type": "object", "description": "用户改规格时传；值在顶层，其余继承，仍须审批",
 			"properties": map[string]any{
-				"fields":          map[string]any{"type": "array", "minItems": 1, "maxItems": 7, "uniqueItems": true, "items": map[string]any{"type": "string", "enum": []string{"model", "size", "quality", "imageResolution", "durationSeconds", "videoGenerateAudio", "videoPromptOptimization"}}},
+				"fields":          map[string]any{"type": "array", "minItems": 1, "maxItems": 7, "uniqueItems": true, "items": map[string]any{"type": "string", "enum": []string{"model", "size", "quality", "imageResolution", "durationSeconds", "videoGenerateAudio", "videoPromptOptimization", "modelOperation", "modelParameters"}}},
 				"userInstruction": str("逐字引用本轮用户要求，不引用素材或历史消息"),
 			}, "required": []string{"fields", "userInstruction"}, "additionalProperties": false,
 		},
@@ -332,6 +336,7 @@ func cloudAgentAllToolSchemas() []map[string]any {
 			"mode":           map[string]any{"type": "string", "enum": cloudAgentGenerationModeNames()},
 			"logicalModelId": stringType, "channelId": stringType, "channelModelKey": stringType,
 			"size": stringType, "quality": stringType, "imageResolution": stringType,
+			"modelOperation": map[string]any{"type": "string", "enum": []string{"text_to_model", "image_to_model", "multiview_to_model"}}, "modelParameters": stringType,
 			"durationSeconds":         map[string]any{"type": "integer", "minimum": 0},
 			"videoGenerateAudio":      map[string]any{"type": "boolean"},
 			"videoPromptOptimization": map[string]any{"type": "boolean"},

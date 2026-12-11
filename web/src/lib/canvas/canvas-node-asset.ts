@@ -14,7 +14,7 @@ type CanvasNodeAssetOptions = {
 export function canvasNodeToAsset(node: CanvasNodeData, options: CanvasNodeAssetOptions): NewAsset | null {
     const content = node.metadata?.content?.trim() || "";
     const storageKey = node.metadata?.storageKey?.trim() || undefined;
-    const isMedia = node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio;
+    const isMedia = node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio || node.type === CanvasNodeType.Model;
 
     // 文本素材必须直接携带正文；媒体则允许只有持久 storageKey。后者常见于页面重载后：
     // blob/object URL 已失效，但资源定位符仍可从后端重新换取可访问地址，不能因此丢掉素材记录。
@@ -31,6 +31,7 @@ export function canvasNodeToAsset(node: CanvasNodeData, options: CanvasNodeAsset
         prompt: node.metadata?.prompt,
         originalFileName: node.metadata?.originalFileName,
         resourceKey: storageKey,
+        ...(node.metadata?.audioProviderMetadata ? { audioProviderMetadata: node.metadata.audioProviderMetadata } : {}),
     };
     const base = {
         title,
@@ -74,6 +75,13 @@ export function canvasNodeToAsset(node: CanvasNodeData, options: CanvasNodeAsset
                 bytes: node.metadata?.bytes || 0,
                 mimeType: node.metadata?.mimeType || "video/mp4",
             },
+        };
+    }
+    if (node.type === CanvasNodeType.Model) {
+        return {
+            ...base,
+            kind: "model",
+            data: { url: content, storageKey, bytes: node.metadata?.bytes || 0, mimeType: node.metadata?.mimeType || "model/gltf-binary", fileName: node.metadata?.fileName || node.metadata?.originalFileName || `${node.title}.glb` },
         };
     }
     if (node.type === CanvasNodeType.Audio) {
@@ -141,7 +149,7 @@ export function declaredCanvasNodeAssetCategory(node: CanvasNodeData): AssetCate
 export function canvasNodeAssetCategory(node: CanvasNodeData): AssetCategory {
     const declared = declaredCanvasNodeAssetCategory(node);
     if (declared) return declared;
-    if (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio) return "material";
+    if (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio || node.type === CanvasNodeType.Model) return "material";
     return "other";
 }
 

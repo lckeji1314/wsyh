@@ -2,7 +2,67 @@ import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { preserveVideoSettings as normalizeVideoValue } from "@/lib/media-settings";
 import { resolveModelVideoBooleanOptions } from "@/lib/model-selection";
 import { resolveModelRequestConfig, type AiConfig } from "@/stores/use-config-store";
-import type { CreationSettings } from "./creation-types";
+import type { CreationAudioSettings, CreationMode, CreationSettings } from "./creation-types";
+import { splitCreationAttachments, type CreationAttachment } from "./creation-assets";
+import { audioCapabilityForConfig, audioConfigWithSourceParameters, audioParameterValuesForConfig } from "@/lib/audio-generation";
+import { audioParameterIssue } from "@/lib/audio-parameters";
+import { modelGenerationReferences, modelParameterValues } from "@/lib/model-generation";
+
+export function creationModelField(mode: CreationMode) {
+    return mode === "text" ? "textModel" : mode === "image" ? "imageModel" : mode === "video" ? "videoModel" : mode === "audio" ? "audioModel" : "model";
+}
+
+export function creationAudioSettings(config: AiConfig): CreationAudioSettings {
+    const keys = [
+        "audioMode",
+        "audioParameters",
+        "audioVoice",
+        "audioFormat",
+        "audioSpeed",
+        "audioLanguage",
+        "audioDialect",
+        "audioInstructions",
+        "audioEmotionControlMethod",
+        "audioEmotionRandom",
+        "audioEmotionHappy",
+        "audioEmotionAngry",
+        "audioEmotionSad",
+        "audioEmotionAfraid",
+        "audioEmotionDisgusted",
+        "audioEmotionMelancholic",
+        "audioEmotionSurprised",
+        "audioEmotionCalm",
+    ] as const;
+    // 空模式保留按引用推断的既有语义；声明式参数连同当前模型默认值一起冻结。
+    const audioParameters = audioCapabilityForConfig(config) ? JSON.stringify(audioParameterValuesForConfig(config)) : (config.audioParameters ?? "{}");
+    return { ...Object.fromEntries(keys.filter((key) => config[key] !== undefined).map((key) => [key, config[key]])), audioMode: config.audioMode ?? "", audioParameters };
+}
+
+// 按钮、快捷键与重试共用同一输入合同；结构化音频台词和图生模型允许空提示词。
+export function creationInputIssue(mode: CreationMode, config: AiConfig, prompt: string, attachments: CreationAttachment[]): string {
+    try {
+        const { referenceImages, referenceAudios } = splitCreationAttachments(attachments);
+        if (mode === "audio") {
+            const capability = audioCapabilityForConfig(config);
+            if (!prompt.trim() && capability?.promptRequired !== false) return "请输入创作内容";
+            if (referenceAudios.length < (capability?.references.minAudios || 0)) return `请添加至少 ${capability!.references.minAudios} 段参考音频`;
+            const values = audioParameterValuesForConfig(audioConfigWithSourceParameters(config, referenceAudios));
+            for (const field of capability?.parameters || []) {
+                const issue = audioParameterIssue(field, values[field.name]);
+                if (issue) return issue;
+            }
+            return "";
+        }
+        if (mode === "model") {
+            modelGenerationReferences(config, referenceImages);
+            modelParameterValues(config);
+            return (config.modelOperation || "text_to_model") === "text_to_model" && !prompt.trim() ? "请填写模型描述" : "";
+        }
+        return prompt.trim() ? "" : "请输入创作内容";
+    } catch (error) {
+        return error instanceof Error ? error.message : "请检查生成参数";
+    }
+}
 
 type VideoSettings = Pick<CreationSettings, "ratio" | "seconds" | "videoQuality" | "videoPromptOptimization">;
 

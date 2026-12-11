@@ -29,6 +29,47 @@ describe("canvas node copy title", () => {
 });
 
 describe("canvas generation copy metadata", () => {
+    test("3D copies remap view bindings and keep model settings", () => {
+        const source: CanvasNodeData = {
+            id: "model",
+            type: CanvasNodeType.Model,
+            title: "角色模型",
+            position: { x: 0, y: 0 },
+            width: 400,
+            height: 260,
+            metadata: {
+                modelOperation: "multiview_to_model",
+                modelParameters: '{"texture":true}',
+                modelReferenceViews: { front: "front", back: "back" },
+                generationSpec: {
+                    version: 1,
+                    mode: "model",
+                    prompt: "",
+                    options: { modelOperation: "multiview_to_model" },
+                    textInputMode: "prompt-only",
+                    referenceBindings: [
+                        { id: "node:front", nodeId: "front", mediaType: "image", role: "front", order: 0, resolution: "latest" },
+                        { id: "node:back", nodeId: "back", mediaType: "image", role: "back", order: 1, resolution: "latest" },
+                    ],
+                },
+            },
+        };
+        const copied = isolateCopiedNodeMetadata(
+            source,
+            new Map([
+                ["model", "copy"],
+                ["front", "front-copy"],
+                ["back", "back-copy"],
+            ]),
+        );
+        expect(copied.modelReferenceViews).toEqual({ "front-copy": "front", "back-copy": "back" });
+        expect(copied.generationSpec?.referenceBindings.map((binding) => [binding.nodeId, binding.role])).toEqual([
+            ["front-copy", "front"],
+            ["back-copy", "back"],
+        ]);
+        expect(copied.modelParameters).toBe('{"texture":true}');
+        expect(source.metadata?.generationSpec?.referenceBindings[0].nodeId).toBe("front");
+    });
     test("媒体副本保留提示词与参考字段，并明确原地回填生成结果", () => {
         const source: CanvasNodeData = {
             id: "source",

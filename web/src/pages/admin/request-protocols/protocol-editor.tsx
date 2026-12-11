@@ -502,7 +502,10 @@ export function ProtocolEditor({ item, baseRelease, copy, onClose, onSaved }: { 
                         return;
                     }
                     try {
-                        change(parseProtocolManifest(advanced || ""));
+                        const imported = parseProtocolManifest(advanced || "");
+                        change(imported);
+                        if (!item) setId(imported.id);
+                        setPhase(imported.contributes.providers[0].poll ? "poll" : "create");
                         setAdvanced(undefined);
                     } catch (cause) {
                         message.error(cause instanceof Error ? cause.message : "JSON 无效");

@@ -529,6 +529,16 @@ func cloudAgentMediaApprovalPreview(plan *cloudAgentMediaPlan, modelName string)
 	if args.ImageResolution != "" {
 		details = append(details, "分辨率："+truncateRunes(args.ImageResolution, 40))
 	}
+	if args.ModelOperation != "" {
+		details = append(details, "生成方式："+args.ModelOperation)
+	}
+	if args.ModelParameters != "" {
+		details = append(details, "模型参数："+truncateRunes(args.ModelParameters, 500))
+	}
+	if len(args.ModelReferenceViews) > 0 {
+		views, _ := json.Marshal(args.ModelReferenceViews)
+		details = append(details, "模型视角："+string(views))
+	}
 	if args.ConfigurationChange != nil {
 		details = append(details, "规格变更依据："+truncateRunes(args.ConfigurationChange.UserInstruction, 200))
 	}

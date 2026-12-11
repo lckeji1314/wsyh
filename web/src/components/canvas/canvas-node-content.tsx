@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
-import { BookOpenCheck, FileText, Image as ImageIcon, Music2, Pencil, Video } from "lucide-react";
+import { BookOpenCheck, Box, Download, FileText, Image as ImageIcon, Music2, Pencil, Video } from "lucide-react";
+import { App, Button } from "antd";
+import { downloadBrowserMedia } from "@/services/browser-download";
 
 import type { CanvasNodeRenderLOD } from "@/lib/canvas/canvas-node-lod";
 import { CachedResourceImage } from "@/components/cached-resource-image";
@@ -190,11 +192,39 @@ const nodeContentRenderers: Partial<Record<string, (props: CanvasNodeContentProp
     [CanvasNodeType.Config]: EmptyImageContent,
     [CanvasNodeType.Video]: VideoNodeContent,
     [CanvasNodeType.Audio]: AudioNodeContent,
+    [CanvasNodeType.Model]: ModelNodeContent,
     [CanvasNodeType.Drawing]: DrawingContent,
     [CanvasNodeType.Frame]: UnknownNodeContent,
     [CanvasNodeType.Panorama]: PanoramaNodeContent,
     [CanvasNodeType.ColorGrade]: ColorGradeNodeContent,
 };
+
+function ModelNodeContent({ node }: CanvasNodeContentProps) {
+    const { message } = App.useApp();
+    const ready = Boolean(node.metadata?.storageKey || node.metadata?.content);
+    return (
+        <div className="flex h-full flex-col items-center justify-center gap-3 p-5 text-center" data-canvas-no-zoom>
+            {node.metadata?.previewContent ? (
+                <CachedResourceImage src={node.metadata.previewContent} alt={node.title} className="min-h-0 max-h-28 w-full object-contain" draggable={false} />
+            ) : (
+                <Box className="size-10 text-muted-foreground" aria-hidden="true" />
+            )}
+            <span className="max-w-full truncate text-sm">{node.metadata?.fileName || (ready ? node.title : "连接参考图或输入描述生成 3D 模型")}</span>
+            {ready ? (
+                <Button
+                    icon={<Download className="size-4" />}
+                    onClick={() =>
+                        void downloadBrowserMedia({ fileName: node.metadata?.fileName || `${node.title}.glb`, storageKey: node.metadata?.storageKey, url: node.metadata?.content }).catch((error) =>
+                            message.error(error instanceof Error ? error.message : "模型下载失败"),
+                        )
+                    }
+                >
+                    下载模型
+                </Button>
+            ) : null}
+        </div>
+    );
+}
 
 function DrawingContent({ node, theme, drawingProjectId }: CanvasNodeContentProps) {
     const shapeCount = node.metadata?.drawingShapeCount || 0;
@@ -296,7 +326,7 @@ function TextContent({ node, theme, isEditingContent, contentReadOnly, textareaR
                 />
             ) : (
                 <div className="thin-scrollbar block h-full w-full touch-none select-text overflow-y-auto whitespace-pre-wrap break-words bg-transparent px-4 pb-4 pt-0 font-mono" style={textStyle} onWheel={(event) => event.stopPropagation()}>
-                    {textContent || <span style={{ color: theme.node.placeholder }}>双击编辑文字</span>}
+                    {textContent || <span style={{ color: theme.node.placeholder }}>{node.metadata?.audioEmptyResult && node.metadata.status === "success" ? "未识别到语音" : "双击编辑文字"}</span>}
                 </div>
             )}
         </div>

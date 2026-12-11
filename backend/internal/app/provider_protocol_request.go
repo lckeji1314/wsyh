@@ -77,6 +77,9 @@ func protocolRequestFromInput(input canvasGenerationInput) protocol.GenerationRe
 			"count":             input.Config.Count,
 		},
 	}
+	if input.Mode == "model" {
+		request.Operation = strings.TrimSpace(input.Operation)
+	}
 	if input.Mode == "video" {
 		value := strings.TrimSpace(input.Config.VideoPromptOptimization)
 		if value != "" {
@@ -115,12 +118,26 @@ func protocolRequestFromInput(input canvasGenerationInput) protocol.GenerationRe
 		Watermark: request.Watermark, Format: input.Config.AudioFormat,
 	}
 	request.ProviderOptions = make(map[string]map[string]any)
-	if configured, ok := input.Metadata["providerOptions"].(map[string]any); ok && input.Config.ImageParameters == nil {
+	if configured, ok := input.Metadata["providerOptions"].(map[string]any); ok && (input.Mode != "image" || input.Config.ImageParameters == nil) {
 		for namespace, raw := range configured {
 			if options, ok := raw.(map[string]any); ok {
 				request.ProviderOptions[strings.TrimSpace(namespace)] = options
 			}
 		}
+	}
+	parameters := input.Config.AudioParameters
+	if input.Mode == "model" {
+		parameters = input.Config.ModelParameters
+	}
+	if (input.Mode == "audio" || input.Mode == "model") && parameters != nil {
+		options := make(map[string]any)
+		for key, value := range request.ProviderOptions[input.Config.InterfaceType] {
+			options[key] = value
+		}
+		for key, value := range parameters {
+			options[key] = value
+		}
+		request.ProviderOptions[input.Config.InterfaceType] = options
 	}
 	if input.Mode == "image" && input.Config.InterfaceType == string(model.ChannelInterfaceGrokImage) {
 		options := make(map[string]any)
@@ -185,6 +202,8 @@ func protocolImageReferences(input canvasGenerationInput) []protocol.MediaRefere
 		item.Role = "reference_image"
 		if input.Mode == "image" {
 			item.Role = "edit_source"
+		} else if input.Mode == "model" {
+			item.Role = firstNonEmpty(value.Role, "reference_image")
 		}
 		if item.URL != "" || item.DataURL != "" {
 			result = append(result, item)
@@ -238,7 +257,11 @@ func protocolReferenceRole(role, kind, inferred string) string {
 }
 
 func protocolMediaReference(value providerMedia, kind string, order int) protocol.MediaReference {
-	metadata := map[string]any{"bytes": value.Bytes, "width": value.Width, "height": value.Height, "storageKey": strings.TrimSpace(value.StorageKey)}
+	metadata := make(map[string]any, len(value.Metadata)+5)
+	for key, item := range value.Metadata {
+		metadata[key] = item
+	}
+	metadata["bytes"], metadata["width"], metadata["height"], metadata["storageKey"] = value.Bytes, value.Width, value.Height, strings.TrimSpace(value.StorageKey)
 	// An image without a measured duration is a still, not a zero-length clip.
 	if kind != "image" || value.DurationMs > 0 {
 		metadata["durationMs"] = value.DurationMs

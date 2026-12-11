@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { applyNodeConfigPatch } from "../src/lib/canvas/canvas-project-domain";
 import { CanvasNodeType, type CanvasNodeData } from "../src/types/canvas";
+import { readNodeGenerationSpec, synchronizeGenerationSpec } from "../src/lib/canvas/generation-contract";
+import { getNodeGenerationMode } from "../src/lib/canvas/node-registry";
+import { writeCanvasNodePrompt } from "../src/lib/canvas/canvas-node-prompt";
 
 function imageNode(metadata: Record<string, unknown> = {}): CanvasNodeData {
     return {
@@ -15,6 +18,38 @@ function imageNode(metadata: Record<string, unknown> = {}): CanvasNodeData {
 }
 
 describe("applyNodeConfigPatch 模型切换保留媒体参数", () => {
+    test("3D view assignments and protocol settings survive save and reload", () => {
+        const node = { ...imageNode({ model: "channel::tripo", modelOperation: "multiview_to_model", modelParameters: '{"texture":true}' }), type: CanvasNodeType.Model };
+        const edited = synchronizeGenerationSpec(node, { modelReferenceViews: { frontImage: "front", backImage: "back" } });
+        const reopened: CanvasNodeData = JSON.parse(JSON.stringify(edited));
+        expect(readNodeGenerationSpec(reopened)).toMatchObject({
+            mode: "model",
+            options: { modelOperation: "multiview_to_model", modelParameters: '{"texture":true}' },
+            referenceBindings: [
+                { nodeId: "frontImage", role: "front" },
+                { nodeId: "backImage", role: "back" },
+            ],
+        });
+        expect(reopened.metadata?.modelReferenceViews).toEqual({ frontImage: "front", backImage: "back" });
+        const produced = { ...reopened, metadata: { ...reopened.metadata, content: "/robot.glb", storageKey: "resource:robot", prompt: "原始生成提示词" } };
+        expect(writeCanvasNodePrompt(produced, "下一版").metadata?.prompt).toBe("原始生成提示词");
+        const switched = applyNodeConfigPatch(reopened, { model: "channel::other" });
+        expect(switched.metadata?.modelParameters).toBeUndefined();
+        expect(switched.metadata?.modelReferenceViews).toEqual({ frontImage: "front", backImage: "back" });
+    });
+    test("audio text results retain their audio editor and clear protocol parameters when switching model", () => {
+        const node = { ...imageNode({ generationMode: "audio", model: "channel::stt", audioParameters: '{"language":"zh"}', content: "识别结果" }), type: CanvasNodeType.Text };
+        expect(getNodeGenerationMode(node)).toBe("audio");
+        expect(readNodeGenerationSpec(node)).toMatchObject({ mode: "audio", options: { audioParameters: '{"language":"zh"}' } });
+        const edited = applyNodeConfigPatch(node, { audioParameters: '{"language":"en"}' });
+        expect(readNodeGenerationSpec(edited)?.options.audioParameters).toBe('{"language":"en"}');
+        const reopened = JSON.parse(JSON.stringify(edited));
+        expect(getNodeGenerationMode(reopened)).toBe("audio");
+        const switched = applyNodeConfigPatch(reopened, { model: "channel::other-stt" });
+        expect(switched.metadata?.audioParameters).toBeUndefined();
+        expect(readNodeGenerationSpec(switched)?.options.audioParameters).toBeUndefined();
+        expect(switched.metadata?.content).toBe("识别结果");
+    });
     test("切换图片模型保留已选参数，由新模型校验兼容性", () => {
         const node = imageNode({
             model: "default::gpt-image-2",

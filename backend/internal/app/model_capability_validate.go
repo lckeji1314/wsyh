@@ -294,7 +294,7 @@ func validateVideoDuration(value VideoDurationConfig) error {
 
 func (s *Service) ValidateTaskCapability(input map[string]any) error {
 	switch input["mode"] {
-	case "text", "image", "video", "audio":
+	case "text", "image", "video", "audio", "model":
 	default:
 		return nil
 	}
@@ -312,15 +312,17 @@ func (s *Service) ValidateTaskCapability(input map[string]any) error {
 		}
 		return s.validateTextTaskReferences(taskInput)
 	}
+	if taskInput.Mode == "model" {
+		return validateModelTask(taskInput)
+	}
 	if isWorkflowProviderInterface(taskInput.Config.InterfaceType) {
 		if err := validateWorkflowProviderPromptLength(taskInput); err != nil {
 			return err
 		}
 		return validateWorkflowProviderConfig(taskInput.Mode, taskInput.Config)
 	}
-	// 普通音频模型沿用主线的能力校验路径；当前专用能力表只覆盖图片和视频。
 	if taskInput.Mode == "audio" {
-		return nil
+		return s.validateAudioTask(taskInput)
 	}
 	channelID := strings.TrimSpace(taskInput.Config.ChannelID)
 	if channelID == "" {
@@ -361,6 +363,32 @@ func (s *Service) ValidateTaskCapability(input map[string]any) error {
 		config["vquality"] = taskInput.Config.VQuality
 	}
 	return validateVideoTask(profile.Video, taskInput)
+}
+
+func validateModelTask(input canvasGenerationInput) error {
+	if input.Config.ModelOperation != "" && input.Config.ModelOperation != input.Operation {
+		return BadAuthRequest("模型生成方式与任务操作不一致")
+	}
+	if len(input.ReferenceVideos) > 0 || len(input.ReferenceAudios) > 0 || input.Mask != nil {
+		return BadAuthRequest("3D 模型生成只接受文字和参考图片")
+	}
+	switch strings.TrimSpace(input.Operation) {
+	case "text_to_model":
+		if strings.TrimSpace(input.Prompt) == "" || len(input.ReferenceImages) != 0 {
+			return BadAuthRequest("文字生成 3D 模型需要提示词，且不能包含参考图片")
+		}
+	case "image_to_model":
+		if len(input.ReferenceImages) != 1 {
+			return BadAuthRequest("图片生成 3D 模型需要一张参考图片")
+		}
+	case "multiview_to_model":
+		if len(input.ReferenceImages) < 2 || len(input.ReferenceImages) > 4 {
+			return BadAuthRequest("多视图生成 3D 模型需要二至四张参考图片")
+		}
+	default:
+		return BadAuthRequest("请选择有效的 3D 模型生成方式")
+	}
+	return nil
 }
 
 // validateTextTaskReferences 在预授权扣费前拦下发给不支持看图 / 视频识别的文字模型的参考素材；放行后上游只会返回 400。

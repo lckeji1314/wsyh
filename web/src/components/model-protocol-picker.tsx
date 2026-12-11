@@ -1,4 +1,4 @@
-import { AudioLines, Check, Film, Flame, Image, MessageSquareText, Network, Settings2, Aperture } from "lucide-react";
+import { AudioLines, Box, Check, Film, Flame, Image, MessageSquareText, Network, Settings2, Aperture } from "lucide-react";
 import { Button, Modal } from "antd";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -19,13 +19,14 @@ const capabilityChoices: Array<{
     { value: "image", label: "图片", description: "生成与编辑", icon: <Image className="size-4" />, brands: ["openai", "gemini"] },
     { value: "video", label: "视频", description: "生成与续写", icon: <Film className="size-4" />, brands: ["grok", "gemini"] },
     { value: "audio", label: "音频", description: "语音与音效", icon: <AudioLines className="size-4" />, brands: ["openai"] },
+    { value: "model", label: "3D 模型", description: "文本与图片建模", icon: <Box className="size-4" />, brands: [] },
 ];
 
 type PickerDensity = "comfortable" | "compact";
 
 export function CapabilityCardPicker({ value, onChange, density = "comfortable" }: { value?: ModelCapabilityChoice; onChange?: (value: ModelCapabilityChoice) => void; density?: PickerDensity }) {
     return (
-        <div className={cn("grid grid-cols-2 gap-2 sm:grid-cols-4", density === "compact" && "gap-2")} role="radiogroup" aria-label="模型能力">
+        <div className={cn("grid grid-cols-2 gap-2 sm:grid-cols-5", density === "compact" && "gap-2")} role="radiogroup" aria-label="模型能力">
             {capabilityChoices.map((item) => {
                 const selected = value === item.value;
                 return (
@@ -224,5 +225,5 @@ function modelBrandLabel(model: string) {
 }
 
 function capabilityLabel(value: ModelCapabilityChoice) {
-    return { text: "文本", image: "图片", video: "视频", audio: "音频" }[value];
+    return { text: "文本", image: "图片", video: "视频", audio: "音频", model: "3D 模型" }[value];
 }

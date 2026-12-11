@@ -13,9 +13,10 @@ export type CapabilityImageSize = {
     presets?: CapabilityImageSizePreset[];
 };
 export type CapabilitySpec = {
+    audio?: import("@/lib/audio-parameters").AudioCapabilityConfig;
     imageParameters?: import("@/lib/image-parameters").ImageParameter[];
     version: 1;
-    capability: "text" | "image" | "video" | "audio";
+    capability: "text" | "image" | "video" | "audio" | "model";
     operations?: string[];
     inputs?: Record<string, InputConstraint>;
     options?: Record<string, OptionConstraint>;

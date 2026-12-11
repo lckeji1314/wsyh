@@ -64,7 +64,7 @@ func (s *Service) QuoteChannelModel(userID string, req ChannelModelQuoteRequest)
 }
 
 func validateQuoteIntent(intent ModelRequestIntent) error {
-	if intent.Capability != "text" && intent.Capability != "image" && intent.Capability != "video" && intent.Capability != "audio" {
+	if intent.Capability != "text" && intent.Capability != "image" && intent.Capability != "video" && intent.Capability != "audio" && intent.Capability != "model" {
 		return BadAuthRequest("报价请求缺少有效的模型能力类型")
 	}
 	for _, count := range intent.Inputs {
@@ -164,6 +164,11 @@ func (s *Service) QuoteLogicalModel(userID string, logicalModelID string, intent
 		return nil, BadAuthRequest("报价请求缺少模型能力类型")
 	}
 	resolvedIntent := routed.Intent
+	if routed.LogicalModel.PricePolicy == "unified" && routed.LogicalModel.BillingMode == "per_second" {
+		if err := s.validateChannelAudioDurationPricing(&routed.ChannelModel); err != nil {
+			return nil, err
+		}
+	}
 	input := quoteInput(resolvedIntent, routed.ChannelModel.ModelKey)
 	providerModelKey := routed.ChannelModel.ProviderModelKey
 	if routed.PriceTier != nil {

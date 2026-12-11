@@ -4,6 +4,8 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { MediaPreview } from "@/components/media-preview";
+import { parseBackendGenerationResult } from "@/services/api/generation-task";
+import { GenerationResultContent } from "@/components/generation-result-content";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { RelativeTime } from "@/components/ui/product/relative-time";
 import { currentLocale, translate } from "@/i18n";
@@ -161,7 +163,12 @@ function TaskDetailContent({
                         </div>
                     ) : null}
 
-                    {mediaUrls.length ? (
+                    {(task.type === "canvas_model" || task.type === "canvas_audio") && task.status === "succeeded" ? (
+                        <section className="task-detail-section">
+                            <h3>{task.type === "canvas_model" ? "生成的 3D 模型" : "音频任务结果"}</h3>
+                            <TaskTypedResults task={task} />
+                        </section>
+                    ) : task.type !== "canvas_model" && task.type !== "canvas_audio" && mediaUrls.length ? (
                         <section className="task-detail-section">
                             <h3>{t("library.tasks.detail.generated")}</h3>
                             <TaskResultGallery urls={mediaUrls} taskType={task.type} title={title} onPreview={onPreviewMedia} />
@@ -283,6 +290,14 @@ function TaskDetailContent({
             </footer>
         </div>
     );
+}
+
+function TaskTypedResults({ task }: { task: GenerationTask }) {
+    try {
+        return <GenerationResultContent result={parseBackendGenerationResult(task)} />;
+    } catch {
+        return <p className="task-detail-empty">结果尚未载入，请稍后重新打开任务。</p>;
+    }
 }
 
 /** 结果画廊：大图 + 缩略图切换；图片可再放大预览，视频直接带控件播放。 */

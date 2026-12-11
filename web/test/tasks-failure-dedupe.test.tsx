@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import { TaskGridCard } from "@/pages/tasks/task-grid-card";
 import { TaskListRow } from "@/pages/tasks/task-list-row";
-import { taskDistinctFailureDetail } from "@/pages/tasks/task-shared";
+import { taskDistinctFailureDetail, taskMediaKind } from "@/pages/tasks/task-shared";
+import { GenerationResultContent } from "@/components/generation-result-content";
 
 import type { GenerationTask } from "@/services/api/task-center";
 import { defaultConfig } from "@/stores/use-config-store";
@@ -22,6 +23,26 @@ function makeTask(patch: Partial<GenerationTask> = {}): GenerationTask {
 }
 
 describe("任务列表与网格显示失败原因", () => {
+    test("音频独立分类，多曲目和文本文件结果完整展示", () => {
+        expect(taskMediaKind(makeTask({ type: "canvas_audio" }))).toBe("audio");
+        expect(taskMediaKind(makeTask({ type: "canvas_model" }))).toBe("model");
+        const html = renderToStaticMarkup(
+            <GenerationResultContent
+                result={{
+                    audios: [
+                        { storageKey: "resource:vocal", name: "人声" },
+                        { storageKey: "resource:music", name: "伴奏" },
+                    ],
+                    text: "识别出的台词",
+                    data: { voice_id: "voice-example" },
+                    files: [{ storageKey: "resource:subtitle", name: "字幕.srt" }],
+                }}
+            />,
+        );
+        for (const value of ["人声", "伴奏", "识别出的台词", "voice-example", "字幕.srt"]) expect(html).toContain(value);
+        expect(html).not.toContain("<img");
+    });
+
     test("无具体错误原因或错误文案仅重复状态名时，不再渲染第二行重复红字", () => {
         const bareFailed = makeTask({ status: "failed", stage: "failed", error: "" });
         expect(taskDistinctFailureDetail(bareFailed)).toBe("");

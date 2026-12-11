@@ -30,6 +30,9 @@ func cloudAgentGenerationSpec(a cloudAgentMediaArgs, refs map[string]any, resolv
 		for _, ref := range creationMaps(refs[media.field]) {
 			id := stringValue(ref["id"])
 			binding := contract.ReferenceBinding{ID: "node:" + id, NodeID: id, MediaType: media.kind, Role: "reference", Resolution: "latest"}
+			if a.Mode == "model" && media.kind == "image" {
+				binding.Role = firstNonEmpty(stringValue(ref["role"]), a.ModelReferenceViews[id], "reference")
+			}
 			if media.field == "referenceCharacters" {
 				binding.Role = "source-text"
 			}
@@ -62,7 +65,11 @@ func cloudAgentGenerationSpec(a cloudAgentMediaArgs, refs map[string]any, resolv
 		bindings = append(bindings, binding)
 	}
 	for _, id := range a.ReferenceTransientIDs {
-		bindings = append(bindings, contract.ReferenceBinding{ID: "transient:" + id, TransientID: id, MediaType: "image", Role: "reference", Order: len(bindings), Resolution: "snapshot"})
+		role := "reference"
+		if a.Mode == "model" {
+			role = firstNonEmpty(byID[id].Role, a.ModelReferenceViews[id], "reference")
+		}
+		bindings = append(bindings, contract.ReferenceBinding{ID: "transient:" + id, TransientID: id, MediaType: "image", Role: role, Order: len(bindings), Resolution: "snapshot"})
 	}
 	if a.SourceNodeID != "" {
 		bindings = append(bindings, contract.ReferenceBinding{ID: "node:" + a.SourceNodeID, NodeID: a.SourceNodeID, MediaType: "text", Role: "source-text", Order: len(bindings), Resolution: "latest"})
@@ -104,7 +111,52 @@ func cloudAgentMediaOptions(a cloudAgentMediaArgs) contract.Options {
 	if a.Mode == "audio" && strings.TrimSpace(a.AudioMode) != "" {
 		options.AudioMode = &a.AudioMode
 	}
+	if a.Mode == "audio" && strings.TrimSpace(a.AudioParameters) != "" {
+		options.AudioParameters = &a.AudioParameters
+	}
+	if a.Mode == "model" {
+		if a.ModelOperation != "" {
+			options.ModelOperation = &a.ModelOperation
+		}
+		if a.ModelParameters != "" {
+			options.ModelParameters = &a.ModelParameters
+		}
+	}
 	return options
+}
+
+func applyCloudAgentModelViews(a *cloudAgentMediaArgs, refs map[string]any) error {
+	images := creationMaps(refs["referenceImages"])
+	views := []string{"front", "left", "back", "right"}
+	if len(images) > len(views) {
+		return BadAuthRequest("3D 模型最多使用四张参考图片")
+	}
+	seen := map[string]bool{}
+	matched := map[string]bool{}
+	resolved := map[string]string{}
+	for index, image := range images {
+		id := stringValue(image["id"])
+		view := a.ModelReferenceViews[id]
+		if len(a.ModelReferenceViews) == 0 {
+			view = firstNonEmpty(stringValue(image["role"]), views[index])
+		}
+		if !containsString(views, view) || seen[view] {
+			return BadAuthRequest("模型参考视角必须为不重复的 front、left、back、right")
+		}
+		seen[view], matched[id] = true, true
+		resolved[id] = view
+		image["role"] = view
+	}
+	for id := range a.ModelReferenceViews {
+		if !matched[id] {
+			return BadAuthRequest("模型视角必须绑定本次参考图片")
+		}
+	}
+	if len(images) > 1 && !seen["front"] {
+		return BadAuthRequest("多视图生成需要正面参考图")
+	}
+	a.ModelReferenceViews = resolved
+	return nil
 }
 
 func compileCloudAgentAudioVoiceBindings(prompt string, bindings []cloudAgentAudioVoiceBinding, refs map[string]any) (string, error) {

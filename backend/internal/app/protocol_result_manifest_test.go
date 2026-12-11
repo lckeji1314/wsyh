@@ -44,6 +44,36 @@ func TestProtocolJSONResultDownloadsReferencedMedia(t *testing.T) {
 	}
 }
 
+func TestAudioProtocolResultKinds(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		result protocol.Result
+		key    string
+	}{
+		{"silence", protocol.Result{Output: "text", TextPresent: true}, "text"},
+		{"voice", protocol.Result{Output: "data", Data: map[string]any{"voice_id": "voice_1"}}, "data"},
+		{"music", protocol.Result{Output: "audio", Audios: []protocol.MediaReference{{DataURL: "data:audio/mpeg;base64,QUJD", Metadata: map[string]any{"job_id": "job", "audio_id": "one"}}, {DataURL: "data:audio/mpeg;base64,REVG", Metadata: map[string]any{"job_id": "job", "audio_id": "two"}}}}, "audios"},
+		{"midi", protocol.Result{Output: "file", Files: []protocol.MediaReference{{DataURL: "data:audio/midi;base64,TVRoZA==", Name: "song.mid"}}}, "files"},
+		{"conversation", protocol.Result{Output: "mixed", Text: "answer", Audios: []protocol.MediaReference{{DataURL: "data:audio/mpeg;base64,QUJD"}}, Metadata: map[string]any{"conversation_id": "conversation"}}, "text"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if !protocolResultHasOutput("audio", &test.result) {
+				t.Fatal("valid audio operation has no output")
+			}
+			result, err := finishProtocolResult(context.Background(), providerConfig{}, "audio", "", &test.result, fastVideoPollPolicy())
+			if err != nil || result["mode"] != "audio" || result[test.key] == nil {
+				t.Fatalf("result=%#v error=%v", result, err)
+			}
+			if test.name == "music" && len(result["audios"].([]any)) != 2 {
+				t.Fatal("music lost an output")
+			}
+		})
+	}
+	if protocolResultHasOutput("audio", &protocol.Result{Output: "text"}) {
+		t.Fatal("missing transcription accepted")
+	}
+}
+
 func TestProtocolPollResultDownloadsRootRelativeMedia(t *testing.T) {
 	allowLoopbackProviderTest(t)
 	raw := []byte(`{"apiVersion":"yingce.plugin/v2","id":"example-relative-result","version":"1.0.0","name":"Example Relative Result","author":"Test","documentation":"# Example","contributes":{"providers":[{"id":"example-relative-result","label":"Example Relative Result","capabilities":["video"],"scopes":["canvas"],"create":{"method":"POST","path":"/v1/videos"},"poll":{"method":"GET","path":"/v1/videos/{{taskId}}"},"response":{"taskId":{"$ref":"response.id"},"status":{"$ref":"response.status"},"videos":{"$ref":"response.result.url"},"resultEphemeral":true}}]}}`)

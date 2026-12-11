@@ -1,4 +1,4 @@
-import { Clapperboard, Globe, Image as ImageIcon, Music2, PanelTop, Palette, Pencil, Settings2, Table2, Type, Video, ArrowRightLeft, Blocks } from "lucide-react";
+import { Box, Clapperboard, Globe, Image as ImageIcon, Music2, PanelTop, Palette, Pencil, Settings2, Table2, Type, Video, ArrowRightLeft, Blocks } from "lucide-react";
 
 import { NODE_SPECS } from "@/constant/canvas";
 import { MEDIA_NODE_MIN_SIZE } from "@/lib/canvas/canvas-node-size";
@@ -85,6 +85,15 @@ const BUILTIN_NODE_TRAITS = {
         resourceKind: (node: CanvasNodeData) => (node.metadata?.content || node.metadata?.storageKey ? "video" : null),
         generationMode: () => "video",
         inputKind: "video",
+    },
+    [CanvasNodeType.Model]: {
+        label: "3D 模型",
+        icon: <Box />,
+        minSize: { width: 340, height: 220 },
+        showInCreateMenu: true,
+        generationMode: () => "model",
+        acceptsInputKind: ["text", "image"],
+        showOutputConnection: false,
     },
     [CanvasNodeType.Audio]: {
         label: "音频",

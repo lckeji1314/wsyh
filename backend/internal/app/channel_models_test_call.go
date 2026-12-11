@@ -49,6 +49,7 @@ func (s *Service) TestAdminChannelModel(ctx context.Context, actor *model.User, 
 		"image": "A simple gray circle on a white background.",
 		"video": "A static gray circle on a white background.",
 		"audio": "Model test.",
+		"model": "A simple gray cube.",
 	}[capability]
 	input := canvasGenerationInput{
 		Mode:   capability,
@@ -75,6 +76,8 @@ func (s *Service) TestAdminChannelModel(ctx context.Context, actor *model.User, 
 	}
 	var videoSeconds int
 	switch capability {
+	case "model":
+		input.Operation = "text_to_model"
 	case "image":
 		imageProfile := profile.Image
 		input.ImageCapability = imageProfile
@@ -115,6 +118,8 @@ func (s *Service) TestAdminChannelModel(ctx context.Context, actor *model.User, 
 		_, err = runVideoTask(testCtx, input)
 	case "audio":
 		_, err = runAudioTask(testCtx, input)
+	case "model":
+		_, err = runDeclarativeProtocolTask(testCtx, input)
 	}
 	if err != nil {
 		status := http.StatusBadGateway

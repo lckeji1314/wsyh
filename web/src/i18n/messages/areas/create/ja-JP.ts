@@ -49,11 +49,15 @@ export const jaJP: DeepStringRecord<typeof zhCN> = {
         currentTitle: "現在の参照",
     },
     mode: {
+        audio: "音声",
+        model: "3Dモデル",
         text: "Agent",
         image: "画像",
         video: "動画",
     },
     shotScript: {
+        audio: "音声制作",
+        model: "3Dモデル制作",
         text: "制作メモ",
         image: "画面指示",
         video: "ショット台本",

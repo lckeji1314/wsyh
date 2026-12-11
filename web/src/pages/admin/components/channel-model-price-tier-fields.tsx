@@ -23,6 +23,7 @@ export function PriceTierFields({
     protocol,
     capabilityConfig,
     modelUpstream,
+    audioOutput,
     onDirty,
     onRemove,
 }: {
@@ -34,6 +35,7 @@ export function PriceTierFields({
     protocol: ModelProtocol | undefined;
     capabilityConfig?: ModelCapabilityConfig;
     modelUpstream: string;
+    audioOutput?: import("@/lib/audio-parameters").AudioCapabilityConfig["output"];
     onDirty: () => void;
     onRemove: () => void;
 }) {
@@ -53,7 +55,7 @@ export function PriceTierFields({
     const isVideo = capability === "video";
     const promptOptimizationSupported = isVideo && (protocol === "minimax-video" || protocol === "bby-h3");
     const isAudio = capability === "audio";
-    const isDurationPriced = isVideo || isAudio;
+    const isDurationPriced = isVideo || (isAudio && (!audioOutput || audioOutput === "audio" || audioOutput === "mixed"));
     const isImage = capability === "image";
     const referenceVideoBillingValue = Form.useWatch("referenceVideoBilling", form);
     const referenceVideoBilling = isVideo && referenceVideoBillingValue === true;
@@ -74,7 +76,9 @@ export function PriceTierFields({
                     <span className="admin-price-tier-card-index">{String(ordinal).padStart(2, "0")}</span>
                     <div className="admin-price-tier-card-heading-copy">
                         <div className="admin-price-tier-card-title">{matchMode === "default" ? "默认价格" : `规格价格 ${ordinal}`}</div>
-                        <div className="admin-price-tier-card-summary">{matchMode === "default" ? "所有请求使用同一价格" : isVideo ? "按生成方式与分辨率匹配" : "按生成方式、画质、分辨率或尺寸匹配"}</div>
+                        <div className="admin-price-tier-card-summary">
+                            {matchMode === "default" ? "所有请求使用同一价格" : capability === "model" ? "按文字、图片或多视图生成匹配" : isVideo ? "按生成方式与分辨率匹配" : "按生成方式、画质、分辨率或尺寸匹配"}
+                        </div>
                     </div>
                 </div>
                 <div className="admin-price-tier-card-actions">
@@ -328,5 +332,6 @@ function operationOptions(capability: EditableCapability | undefined) {
     if (capability === "video")
         return [...options, { label: "文生视频", value: "text_to_video" }, { label: "图生视频", value: "image_to_video" }, { label: "视频生视频", value: "video_to_video" }, { label: "画质增强", value: "enhance" }, { label: "相对深度", value: "depth" }];
     if (capability === "text") return [...options, { label: "文本生成", value: "text_generation" }];
+    if (capability === "model") return [...options, { label: "文字生成 3D", value: "text_to_model" }, { label: "图片生成 3D", value: "image_to_model" }, { label: "多视图生成 3D", value: "multiview_to_model" }];
     return options;
 }

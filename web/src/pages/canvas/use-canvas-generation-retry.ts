@@ -1,4 +1,5 @@
 import { translate } from "@/i18n";
+import { audioCapabilityForConfig } from "@/lib/audio-generation";
 import { canvasAudioTaskInput } from "./canvas-media-generation-executors";
 import { hasSkillLibraryAccess } from "@/lib/skill-access";
 import { useCallback, type Dispatch, type SetStateAction } from "react";
@@ -332,16 +333,16 @@ export function useCanvasGenerationRetry({
                 }
                 return;
             }
-            const retryMode = retryModeForNode(node.type);
+            const retryMode = node.metadata?.generationMode === "audio" ? "audio" : retryModeForNode(node.type);
             if (!retryMode) {
                 message.warning(translate("canvasPage.retry.notRetryable"));
                 return;
             }
-            const sourceNode = node.type === CanvasNodeType.Video && node.metadata?.videoReferenceMode ? node : findRetrySourceNode(node.id, nodesRef.current, connectionsRef.current) || node;
+            const sourceNode = node.type === CanvasNodeType.Model || (node.type === CanvasNodeType.Video && node.metadata?.videoReferenceMode) ? node : findRetrySourceNode(node.id, nodesRef.current, connectionsRef.current) || node;
             const batchRoot = node.metadata?.batchRootId ? nodesRef.current.find((item) => item.id === node.metadata?.batchRootId) : null;
             const savedImageMetadata = node.type === CanvasNodeType.Image ? { ...batchRoot?.metadata, ...node.metadata } : undefined;
             const hasSavedImageMetadata = Boolean(savedImageMetadata?.generationType);
-            const generationSourceNode = (node.type === CanvasNodeType.Config && isCanvasWorkflowProvider(node.metadata)) || node.metadata?.workflowProvider === "model" ? node : sourceNode;
+            const generationSourceNode = retryMode === "audio" || retryMode === "model" || (node.type === CanvasNodeType.Config && isCanvasWorkflowProvider(node.metadata)) || node.metadata?.workflowProvider === "model" ? node : sourceNode;
             const sourceGenerationConfig = buildGenerationConfig(effectiveConfig, generationSourceNode, retryMode);
             let generationConfig =
                 hasSavedImageMetadata && savedImageMetadata
@@ -404,7 +405,7 @@ export function useCanvasGenerationRetry({
                 }
             }
             const prompt = (context?.characterReferences.length ? context.prompt : savedImageMetadata?.prompt || context?.prompt || "").trim();
-            if (!prompt && !generationConfig.videoDraftMode) {
+            if (!prompt && !generationConfig.videoDraftMode && !(retryMode === "model" && generationConfig.modelOperation !== "text_to_model") && !(retryMode === "audio" && audioCapabilityForConfig(generationConfig)?.promptRequired === false)) {
                 message.warning(translate("canvasPage.retry.promptMissing"));
                 return;
             }
@@ -422,7 +423,7 @@ export function useCanvasGenerationRetry({
                     return;
                 }
             }
-            if (retryMode === "audio" && context?.characterReferences.length) {
+            if (retryMode === "audio" && !audioCapabilityForConfig(generationConfig) && context?.characterReferences.length) {
                 if (context.characterReferences.length !== 1) {
                     message.error(translate("canvasPage.generation.voiceOneCharacter"));
                     return;
@@ -516,7 +517,7 @@ export function useCanvasGenerationRetry({
             };
 
             try {
-                if (node.type === CanvasNodeType.Text) {
+                if (retryMode === "text") {
                     if (!context) return;
                     await runAndConsumeRetry({
                         projectId,
@@ -583,7 +584,20 @@ export function useCanvasGenerationRetry({
                     });
                     return;
                 }
-                if (node.type === CanvasNodeType.Audio) {
+                if (retryMode === "model") {
+                    await runAndConsumeRetry({
+                        projectId,
+                        nodeId: node.id,
+                        mode: "model",
+                        prompt: generationConfig.modelOperation === "text_to_model" ? prompt : "",
+                        referenceImages: context!.referenceImages,
+                        config: generationConfig,
+                        signal: controller.signal,
+                        metadata: { retry: true, sourceNodeId: node.id },
+                    });
+                    return;
+                }
+                if (retryMode === "audio") {
                     setNodes((current) => current.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, prompt, ...buildAudioGenerationMetadata(generationConfig) } } : item)));
                     await runAndConsumeRetry({
                         projectId,
@@ -714,6 +728,7 @@ export function useCanvasGenerationRetry({
 
 // 生成类型必须由明确的节点契约决定，未知节点不能降级成图片任务。
 function retryModeForNode(type: CanvasNodeTypeId): CanvasNodeGenerationMode | null {
+    if (type === CanvasNodeType.Model) return "model";
     if (type === CanvasNodeType.Text) return "text";
     if (type === CanvasNodeType.Image) return "image";
     if (type === CanvasNodeType.Video) return "video";

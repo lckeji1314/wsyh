@@ -49,11 +49,15 @@ export const deDE: DeepStringRecord<typeof zhCN> = {
         currentTitle: "Aktuelle Referenz",
     },
     mode: {
+        audio: "Audio",
+        model: "3D-Modell",
         text: "Agent",
         image: "Bild",
         video: "Video",
     },
     shotScript: {
+        audio: "Audioproduktion",
+        model: "3D-Modellerstellung",
         text: "Kreative Notizen",
         image: "Bildanweisung",
         video: "Shot-Skript",

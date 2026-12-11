@@ -82,6 +82,10 @@ type ManifestResponse struct {
 	Images     any `json:"images,omitempty"`
 	Videos     any `json:"videos,omitempty"`
 	Audios     any `json:"audios,omitempty"`
+	Models     any `json:"models,omitempty"`
+	Files      any `json:"files,omitempty"`
+	Data       any `json:"data,omitempty"`
+	Metadata   any `json:"metadata,omitempty"`
 	Usage      any `json:"usage,omitempty"`
 }
 
@@ -168,7 +172,7 @@ func validatePluginMetadata(metadata Metadata) error {
 		return fmt.Errorf("protocol plugin metadata requires categories and scopes")
 	}
 	for _, capability := range metadata.Categories {
-		if capability != CapabilityText && capability != CapabilityImage && capability != CapabilityVideo && capability != CapabilityAudio {
+		if capability != CapabilityText && capability != CapabilityImage && capability != CapabilityVideo && capability != CapabilityAudio && capability != CapabilityModel {
 			return fmt.Errorf("unsupported protocol capability %q", capability)
 		}
 	}
@@ -322,6 +326,14 @@ func ValidateManifest(manifest Manifest) error {
 		if err := ValidateImageParameters(provider.ImageParameters); err != nil {
 			return fmt.Errorf("provider %q image parameters: %w", provider.ID, err)
 		}
+		if provider.Audio != nil {
+			if !hasCapability(provider.Capabilities, CapabilityAudio) {
+				return fmt.Errorf("provider %q audio contract requires audio capability", provider.ID)
+			}
+			if err := ValidateAudioCapability(provider.Audio); err != nil {
+				return fmt.Errorf("provider %q audio: %w", provider.ID, err)
+			}
+		}
 		if rule := provider.VideoReferences; rule != nil {
 			if !hasCapability(provider.Capabilities, CapabilityVideo) || !rule.valid() {
 				return fmt.Errorf("provider %q has an invalid videoReferences contract", provider.ID)
@@ -348,7 +360,7 @@ func ValidateManifest(manifest Manifest) error {
 			return fmt.Errorf("unsupported provider kind %q", provider.Kind)
 		}
 		for _, capability := range provider.Capabilities {
-			if capability != CapabilityText && capability != CapabilityImage && capability != CapabilityVideo && capability != CapabilityAudio {
+			if capability != CapabilityText && capability != CapabilityImage && capability != CapabilityVideo && capability != CapabilityAudio && capability != CapabilityModel {
 				return fmt.Errorf("unsupported protocol capability %q", capability)
 			}
 		}
@@ -380,7 +392,7 @@ func ValidateManifest(manifest Manifest) error {
 		}
 		if provider.Poll != nil {
 			backend := strings.TrimSpace(manifest.Runtime.Backend)
-			allowInterval := (backend == "" || backend == "declarative") && !provider.DetachedPolling && hasCapability(provider.Capabilities, CapabilityVideo)
+			allowInterval := (backend == "" || backend == "declarative") && !provider.DetachedPolling && (hasCapability(provider.Capabilities, CapabilityVideo) || hasCapability(provider.Capabilities, CapabilityModel))
 			if err := validateManifestOperation(*provider.Poll, allowInterval); err != nil {
 				return fmt.Errorf("provider %q poll operation: %w", provider.ID, err)
 			}
@@ -563,6 +575,7 @@ func normalizeManifestForProvider(manifest *Manifest, index int) error {
 	manifest.Metadata.Scopes = provider.Scopes
 	manifest.Metadata.Parameters = provider.Parameters
 	manifest.Metadata.ImageParameters = provider.ImageParameters
+	manifest.Metadata.Audio = provider.Audio
 	manifest.Metadata.VideoReferences = provider.VideoReferences
 	manifest.Metadata.VideoModes = provider.VideoModes
 	manifest.Metadata.VideoOutputs = provider.VideoOutputs

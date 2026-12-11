@@ -4605,7 +4605,7 @@ paths:
       parameters:
         - {in: path, name: id, required: true, schema: {type: string}}
         - {in: query, name: providerModelKey, schema: {type: string}}
-        - {in: query, name: capability, schema: {type: string, enum: [text, image, video]}}
+        - {in: query, name: capability, schema: {type: string, enum: [text, image, video, audio, model]}}
       responses:
         "200":
           description: 信封 data 包含 source（none、selection、history、conflict 或 invalid）、candidates 数组及可选 protocol、reason、selectedAt；冲突或失效时不自动选协议
@@ -7084,7 +7084,7 @@ components:
                 additionalProperties: false
                 description: 仅提交需要修改的字段；缺省保留原值，不接受 null
                 properties:
-                  capability: {type: string, enum: [text, image, video]}
+                  capability: {type: string, enum: [text, image, video, audio, model]}
                   protocol: {type: string}
                   protocolRelease: {type: string, description: 目标插件发行版本 SHA-256 摘要；传空串表示切换到当前启用发行版，省略则沿用原行为}
                   displayName: {type: string, maxLength: 160}
@@ -7139,8 +7139,9 @@ components:
         idempotencyKey: { type: string, description: 团队提交必须提供的单次操作标识 }
         maxChargeMicrocredits: { type: integer, format: int64, minimum: 0, description: 团队提交时确认的报价上限 }
         projectId: { type: string }
-        type: { type: string }
-        operation: { type: string }
+        type: { type: string, description: 生成任务类型；3D 模型使用 canvas_model }
+        operation: { type: string, description: 3D 模型使用 text_to_model、image_to_model 或 multiview_to_model，与 input.operation 一致 }
+        input: { type: object, additionalProperties: true, description: 3D 输入使用 mode=model、operation、config、referenceImages 和 metadata.providerOptions；复用现有模型选择与媒体引用合同 }
     RequestProtocolBinding:
       type: object
       required: [channelId, modelId, modelKey]
@@ -7391,7 +7392,7 @@ components:
       properties:
         capability:
           type: string
-          enum: [text, image, video, audio]
+          enum: [text, image, video, audio, model]
         operation:
           type: string
           description: 可选生成操作，必须符合所选模型的能力合同

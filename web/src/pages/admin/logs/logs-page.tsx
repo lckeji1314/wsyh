@@ -275,6 +275,7 @@ export default function LogsPage() {
                             { label: "图片", value: "image" },
                             { label: "视频", value: "video" },
                             { label: "音频", value: "audio" },
+                            { label: "3D 模型", value: "model" },
                         ]}
                     />
                 </LogFilterField>
@@ -370,8 +371,8 @@ function normalizePageSize(value: string | null) {
     const parsed = positiveInt(value, 20);
     return [20, 50, 100].includes(parsed) ? parsed : 20;
 }
-function normalizeCapability(value: string | null): "all" | "text" | "image" | "video" | "audio" {
-    return value === "text" || value === "image" || value === "video" || value === "audio" ? value : "all";
+function normalizeCapability(value: string | null): "all" | "text" | "image" | "video" | "audio" | "model" {
+    return value === "text" || value === "image" || value === "video" || value === "audio" || value === "model" ? value : "all";
 }
 function normalizeDay(value: string | null) {
     if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return "";

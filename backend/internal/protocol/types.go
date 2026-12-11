@@ -13,6 +13,7 @@ const (
 	CapabilityImage Capability = "image"
 	CapabilityVideo Capability = "video"
 	CapabilityAudio Capability = "audio"
+	CapabilityModel Capability = "model"
 )
 
 // Surface describes where an installed protocol may be selected.
@@ -44,6 +45,7 @@ type MediaReference struct {
 	Role      string         `json:"role,omitempty"`
 	MIMEType  string         `json:"mimeType,omitempty"`
 	Name      string         `json:"name,omitempty"`
+	FileName  string         `json:"fileName,omitempty"`
 	Order     int            `json:"order,omitempty"`
 	Weight    float64        `json:"weight,omitempty"`
 	Metadata  map[string]any `json:"metadata,omitempty"`
@@ -175,12 +177,18 @@ type PollResult struct {
 }
 
 type Result struct {
-	Images    []MediaReference `json:"images,omitempty"`
-	Videos    []MediaReference `json:"videos,omitempty"`
-	Audios    []MediaReference `json:"audios,omitempty"`
-	Text      string           `json:"text,omitempty"`
-	Reasoning string           `json:"reasoning,omitempty"`
-	Usage     map[string]any   `json:"usage,omitempty"`
+	Images      []MediaReference `json:"images,omitempty"`
+	Videos      []MediaReference `json:"videos,omitempty"`
+	Audios      []MediaReference `json:"audios,omitempty"`
+	Models      []MediaReference `json:"models,omitempty"`
+	Files       []MediaReference `json:"files,omitempty"`
+	Output      string           `json:"output,omitempty"`
+	Data        any              `json:"data,omitempty"`
+	Metadata    map[string]any   `json:"metadata,omitempty"`
+	Text        string           `json:"text,omitempty"`
+	TextPresent bool             `json:"-"`
+	Reasoning   string           `json:"reasoning,omitempty"`
+	Usage       map[string]any   `json:"usage,omitempty"`
 }
 
 type Parameter struct {
@@ -203,6 +211,7 @@ type Metadata struct {
 	Scopes                  []Surface                       `json:"scopes"`
 	Parameters              []Parameter                     `json:"parameters,omitempty"`
 	ImageParameters         []ImageParameter                `json:"imageParameters,omitempty"`
+	Audio                   *AudioCapabilityConfig          `json:"audio,omitempty"`
 	VideoReferences         *VideoReferenceContract         `json:"videoReferences,omitempty"`
 	VideoModes              VideoModelModes                 `json:"videoModes,omitempty"`
 	VideoOutputs            map[string]VideoOutputLimit     `json:"videoOutputs,omitempty"`
@@ -417,6 +426,7 @@ type ManifestProvider struct {
 	Auth                    ManifestAuth                    `json:"auth,omitempty"`
 	Parameters              []Parameter                     `json:"parameters,omitempty"`
 	ImageParameters         []ImageParameter                `json:"imageParameters,omitempty"`
+	Audio                   *AudioCapabilityConfig          `json:"audio,omitempty"`
 	VideoReferences         *VideoReferenceContract         `json:"videoReferences,omitempty"`
 	VideoModes              VideoModelModes                 `json:"videoModes,omitempty"`
 	VideoOutputs            map[string]VideoOutputLimit     `json:"videoOutputs,omitempty"`

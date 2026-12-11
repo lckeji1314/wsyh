@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { creationMessageNeedsResultSync, reconcileCreationTaskMessages, type PersistedCreationTask } from "@/pages/create/creation-conversations";
+import { creationMessageNeedsResultSync, creationResultSnapshot, reconcileCreationTaskMessages, type PersistedCreationTask } from "@/pages/create/creation-conversations";
 import type { CreationConversation, CreationMessage } from "@/pages/create/creation-types";
 import { pendingCreationTaskIds } from "@/services/creation-conversation-store";
 import { recoverCreationTextTask } from "@/services/creation-text-task-recovery";
@@ -25,6 +25,57 @@ function conversations(message: CreationMessage): CreationConversation[] {
 const messageOf = (value: CreationConversation[]) => value[0].messages[1];
 
 describe("首页创作：页面没跟上 ≠ 生成失败", () => {
+    test.each([
+        { output: "text" as const, text: "转写内容" },
+        { output: "data" as const, data: { voice_id: "voice-1" } },
+        { output: "file" as const, files: [{ storageKey: "resource:subtitle", name: "字幕.srt" }] },
+        {
+            output: "mixed" as const,
+            text: "歌词",
+            audios: [
+                { storageKey: "resource:track-a", name: "人声" },
+                { storageKey: "resource:track-b", name: "伴奏" },
+            ],
+        },
+    ])("音频成功结果 %j 在刷新后恢复，不误报媒体不可读", (result) => {
+        const next = messageOf(reconcileCreationTaskMessages(runtime, conversations(assistant({ mode: "audio", status: "pending" })), [task({ type: "canvas_audio", status: "succeeded", creationResult: result })]));
+        expect(next.status).toBe("done");
+        expect(next.result).toEqual(result);
+        expect(next.errorKind).toBeUndefined();
+    });
+
+    test("多音轨快照保持各轨名称、顺序、稳定资源，并移除上游访问字段", () => {
+        const snapshot = creationResultSnapshot(
+            {
+                output: "mixed",
+                text: "歌词",
+                data: { voice_id: "voice-1", url: "https://media.test/signed", headers: { Authorization: "private" }, tracks: [{ name: "伴奏", audio_url: "https://media.test/track" }] },
+                audios: [
+                    { dataUrl: "blob:one", name: "人声" },
+                    { dataUrl: "blob:two", name: "伴奏" },
+                ],
+            },
+            ["resource:one", "resource:two"],
+        );
+        expect(snapshot).toMatchObject({
+            text: "歌词",
+            data: { voice_id: "voice-1", tracks: [{ name: "伴奏" }] },
+            audios: [
+                { storageKey: "resource:one", name: "人声" },
+                { storageKey: "resource:two", name: "伴奏" },
+            ],
+        });
+        expect(JSON.stringify(snapshot)).not.toContain("blob:");
+        expect(JSON.stringify(snapshot)).not.toContain("https:");
+    });
+
+    test("3D 模型成功后保留原结果与资源身份", () => {
+        const result = { models: [{ storageKey: "resource:model", fileName: "scene.glb", mimeType: "model/gltf-binary", bytes: 16 }] };
+        const next = messageOf(
+            reconcileCreationTaskMessages(runtime, conversations(assistant({ mode: "model", status: "pending" })), [task({ type: "canvas_model", status: "succeeded", creationResult: result, creationResultStorageKeys: ["resource:model"] })]),
+        );
+        expect(next).toMatchObject({ status: "done", content: "3D 模型已生成", result, resultStorageKeys: ["resource:model"] });
+    });
     test("手动取回有上游回执但缺少结果的旧视频，普通刷新和其他失败保持只读", async () => {
         const failed = task({ status: "failed", providerRequestId: "original-provider-job", error: "声明式协议已完成但没有返回结果" });
         const saved = task({ status: "succeeded", resultJson: JSON.stringify({ video: { storageKey: "resource:clip" } }) });

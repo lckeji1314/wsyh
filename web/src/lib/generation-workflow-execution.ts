@@ -2,10 +2,10 @@ import { normalizeRunningHubCapability, type AiConfig, type RunningHubCapability
 import { workflowProviderPluginEnabled } from "@/lib/plugins/builtin/workflows";
 import { usePluginStore } from "@/stores/use-plugin-store";
 
-export type GenerationWorkflowMode = "text" | "image" | "video" | "audio";
+export type GenerationWorkflowMode = "text" | "image" | "video" | "audio" | "model";
 
 export type GenerationWorkflowExecution = {
-	provider: "runninghub";
+    provider: "runninghub";
     kind: RunningHubWorkflowKind;
     capability: RunningHubCapability;
     interfaceType: string;
@@ -20,7 +20,7 @@ export type GenerationWorkflowExecution = {
 
 // 画布样式计划、任务记录和后端协议必须共用同一个工作流选择结果，避免再次回退到普通模型。
 export function resolveGenerationWorkflowExecution(config: AiConfig, mode: GenerationWorkflowMode): GenerationWorkflowExecution | null {
-    const workflowProvider = mode === "text" ? "model" : config.taskWorkflowProvider || "model";
+    const workflowProvider = mode === "text" || mode === "model" ? "model" : config.taskWorkflowProvider || "model";
     if (workflowProvider === "model") return null;
 
     if (workflowProvider === "runninghub") {
@@ -51,11 +51,10 @@ export function resolveGenerationWorkflowExecution(config: AiConfig, mode: Gener
             webappId,
             workflowJson: workflow.workflowJson || {},
             workflowFields: workflow.fields || [],
+        };
+    }
 
-		};
-	}
-
-	throw new Error("未知工作流提供方");
+    throw new Error("未知工作流提供方");
 }
 
 function assertWorkflowCapability(providerName: string, capability: RunningHubCapability, mode: GenerationWorkflowMode) {
