@@ -82,6 +82,7 @@ const NotFound = preloadableLazy(() => import("@/pages/not-found"));
 const SkillsPage = workspaceRoutePages.skills;
 const SkillWorkbenchPage = workspaceRoutePages.skillWorkbench;
 const PluginsPage = workspaceRoutePages.plugins;
+const MCPPage = workspaceRoutePages.mcp;
 const EagleLibraryPage = workspaceRoutePages.eagleLibrary;
 const TasksPage = workspaceRoutePages.tasks;
 const ProjectsPage = workspaceRoutePages.projects;
@@ -235,6 +236,7 @@ const routes: RouteObject[] = [
                     </RequireAuth>
                 ),
             },
+            { path: "/mcp", element: <RequireAuth>{deferred(<MCPPage />)}</RequireAuth> },
             {
                 path: "/plugins/eagle",
                 element: (

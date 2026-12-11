@@ -1,5 +1,5 @@
 // label 是中文源文案（用于搜索与兜底），界面显示用 labelKey 经 i18n 翻译。
-import { CircleDollarSign, Component, Film, Layers, ListTodo, Settings, Sparkles, WandSparkles, Workflow } from "lucide-react";
+import { CircleDollarSign, Component, Film, Layers, ListTodo, Plug, Settings, Sparkles, WandSparkles, Workflow } from "lucide-react";
 
 export const navigationTools = [
     {
@@ -49,6 +49,13 @@ export const navigationTools = [
         label: "插件中心",
         labelKey: "nav.tools.plugins",
         icon: Component,
+        section: "工作台管理",
+    },
+    {
+        slug: "mcp",
+        label: "MCP 接入",
+        labelKey: "nav.tools.mcp",
+        icon: Plug,
         section: "工作台管理",
     },
     {

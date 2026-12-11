@@ -223,6 +223,8 @@ func (s *Service) StartWorker() {
 	s.startEmailBatchWorker()
 	s.startFeishuFeedbackWorker()
 	s.startDatabaseBackupWorker()
+	s.StartMCPGenerationRecovery()
+	s.startMCPInstallCleanup()
 	go s.syncAgentSessionLimit()
 	s.runWorkerLoop(func(ctx context.Context) {
 		ticker := time.NewTicker(3 * time.Second)

@@ -177,6 +177,7 @@ type cloudAgentMediaArgs struct {
 	ConfigurationChange        *cloudAgentMediaConfigurationChange `json:"configurationChange,omitempty"`
 	Prepared                   *cloudAgentPreparedMedia            `json:"-"`
 	DraftRunID                 string                              `json:"-"`
+	DraftOperationID           string                              `json:"-"`
 	CharacterVersions          map[string]string                   `json:"-"`
 	CharacterLabels            []string                            `json:"-"`
 	Mode                       string                              `json:"mode"`
@@ -549,8 +550,17 @@ func cloudAgentMediaDocument(repo *repository.Repository, userID, canvasID strin
 				NodeID: args.NodeID,
 			}
 		}
-		if args.DraftRunID == "" {
+		if args.DraftRunID == "" && args.DraftOperationID == "" {
 			return nil, nil, nil, BadAuthRequest("续用草稿缺少当前运行身份")
+		}
+		if ownerID := stringValue(existingMeta["mcpDraftOperationId"]); ownerID != "" && ownerID != args.DraftOperationID {
+			owner, err := repo.MCPOperationForUser(userID, ownerID)
+			if err != nil || owner.CanvasID != canvasID {
+				return nil, nil, nil, BadAuthRequest("无法确认草稿所属 MCP 操作，请检查原草稿")
+			}
+			if owner.Status != model.MCPOperationRejected && owner.Status != model.MCPOperationFailed && owner.Status != model.MCPOperationCompleted && owner.ExpiresAt.After(time.Now()) {
+				return nil, nil, nil, BadAuthRequest("草稿仍由另一 MCP 操作处理，请先拒绝或完成原操作")
+			}
 		}
 		ownerID := stringValue(existingMeta["agentDraftRunId"])
 		if ownerID != "" && ownerID != args.DraftRunID {
@@ -858,30 +868,40 @@ func (s *Service) fillCloudAgentMediaSnapshotHash(userID, canvasID string, a *cl
 // prepareCloudAgentMedia 根据当前运行、画布快照和工具调用解析生成参数及素材。
 // 返回待审批的任务请求、草稿计划或校验错误；此阶段不提交收费任务。
 func (s *Service) prepareCloudAgentMedia(run *model.CloudAgentExecution, state *cloudAgentRuntime, call cloudAgentCall) (CreateTaskRequest, *cloudAgentMediaPlan, error) {
+	var userID, draftRunID string
+	if run != nil {
+		userID, draftRunID = run.UserID, run.ID
+	}
+	return s.prepareCanvasMedia(userID, draftRunID, "", state, call)
+}
+
+// The execution context contains only business facts. MCP uses an operation
+// identity and never creates an Agent execution or asks a model to plan again.
+func (s *Service) prepareCanvasMedia(userID, draftRunID, draftOperationID string, state *cloudAgentRuntime, call cloudAgentCall) (CreateTaskRequest, *cloudAgentMediaPlan, error) {
 	var a cloudAgentMediaArgs
 	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &a); err != nil {
 		return CreateTaskRequest{}, nil, cloudAgentJSONArgumentError(err)
 	}
 	a.Mode = strings.ToLower(strings.TrimSpace(a.Mode))
-	if cloudAgentModelSelectionProvided(call.Function.Arguments) || run == nil || state == nil {
+	if cloudAgentModelSelectionProvided(call.Function.Arguments) || draftOperationID != "" || userID == "" || state == nil {
 		if err := validateCloudAgentModelSelection(call.Function.Arguments, a); err != nil {
 			return CreateTaskRequest{}, nil, err
 		}
 	}
-	if run == nil || state == nil {
+	if userID == "" || (draftRunID == "" && draftOperationID == "") || state == nil {
 		return CreateTaskRequest{}, nil, BadAuthRequest("Agent 状态无效")
 	}
 	if a.NodeID == "" {
 		if call.ID == "" {
 			return CreateTaskRequest{}, nil, cloudAgentFieldError("nodeId", "required", "缺少工具调用身份，不能创建生成节点")
 		}
-		a.NodeID = cloudAgentID(run.UserID, run.ID+":media-node:"+call.ID)
+		a.NodeID = cloudAgentID(userID, firstNonEmpty(draftRunID, draftOperationID)+":media-node:"+call.ID)
 	}
 	titleOmitted := a.Title == ""
 	if titleOmitted {
 		a.Title = map[string]string{"image": "图片创作", "video": "视频创作", "audio": "音频创作", "model": "3D 模型创作"}[a.Mode]
 	}
-	a.DraftRunID = run.ID
+	a.DraftRunID, a.DraftOperationID = draftRunID, draftOperationID
 	if state.Approval != nil && state.Approval.Prepared != nil &&
 		state.Approval.CallHash == cloudAgentApprovalCallHash(call) {
 		a.Prepared = state.Approval.Prepared
@@ -890,11 +910,11 @@ func (s *Service) prepareCloudAgentMedia(run *model.CloudAgentExecution, state *
 		time.Now().Before(state.AutoPreparedMedia.Quote.ExpiresAt) {
 		a.Prepared = state.AutoPreparedMedia
 	}
-	if err := s.fillCloudAgentMediaSnapshotHash(run.UserID, state.Request.CanvasID, &a); err != nil {
+	if err := s.fillCloudAgentMediaSnapshotHash(userID, state.Request.CanvasID, &a); err != nil {
 		return CreateTaskRequest{}, nil, err
 	}
 	a.dramaService = s
-	canvas, doc, refs, err := cloudAgentMediaDocument(s.repo, run.UserID, state.Request.CanvasID, &a, state.TransientReferences)
+	canvas, doc, refs, err := cloudAgentMediaDocument(s.repo, userID, state.Request.CanvasID, &a, state.TransientReferences)
 	if err != nil {
 		return CreateTaskRequest{}, nil, err
 	}
@@ -902,8 +922,14 @@ func (s *Service) prepareCloudAgentMedia(run *model.CloudAgentExecution, state *
 		return CreateTaskRequest{}, nil, err
 	}
 	if a.Prepared == nil && state.Approval == nil {
-		if err := s.resolveCloudAgentMediaConfiguration(&a, state, call.Function.Arguments, doc, refs); err != nil {
-			return CreateTaskRequest{}, nil, err
+		if draftOperationID != "" {
+			if err := resolveMCPMediaDraftOptions(&a, call.Function.Arguments, doc); err != nil {
+				return CreateTaskRequest{}, nil, err
+			}
+		} else {
+			if err := s.resolveCloudAgentMediaConfiguration(&a, state, call.Function.Arguments, doc, refs); err != nil {
+				return CreateTaskRequest{}, nil, err
+			}
 		}
 		if titleOmitted {
 			for _, node := range creationMaps(doc["nodes"]) {
@@ -920,7 +946,7 @@ func (s *Service) prepareCloudAgentMedia(run *model.CloudAgentExecution, state *
 	if err := validateCloudAgentMediaBudget(a, state); err != nil {
 		return CreateTaskRequest{}, nil, err
 	}
-	characters, err := cloudAgentMediaCharacters(s.repo, run.UserID, canvas.ProjectID, doc, a)
+	characters, err := cloudAgentMediaCharacters(s.repo, userID, canvas.ProjectID, doc, a)
 	if err != nil {
 		return CreateTaskRequest{}, nil, err
 	}
@@ -985,6 +1011,9 @@ func (s *Service) prepareCloudAgentMedia(run *model.CloudAgentExecution, state *
 		config["videoArkPrivateAssetUpload"] = strconv.FormatBool(*a.VideoArkPrivateAssetUpload)
 	}
 	metadata := map[string]any{"nodeId": a.NodeID, "source": "cloud_agent"}
+	if draftOperationID != "" {
+		metadata["source"], metadata["mcpOperationId"] = "mcp", draftOperationID
+	}
 	if a.Mode == "audio" && len(a.AudioVoiceBindings) > 0 {
 		metadata["audioVoiceBindings"] = a.AudioVoiceBindings
 	}
@@ -1268,7 +1297,12 @@ func createCloudAgentMediaNode(repo *repository.Repository, userID, canvasID str
 	if err != nil {
 		return err
 	}
-	meta["status"], meta["agentDraftRunId"], meta["referenceNodeIds"] = "idle", a.DraftRunID, a.ReferenceNodeIDs
+	meta["status"], meta["referenceNodeIds"] = "idle", a.ReferenceNodeIDs
+	if a.DraftOperationID != "" {
+		meta["mcpDraftOperationId"] = a.DraftOperationID
+	} else {
+		meta["agentDraftRunId"] = a.DraftRunID
+	}
 	if a.Mode == "video" {
 		meta["videoStartFrameNodeId"], meta["videoEndFrameNodeId"] = a.VideoStartFrameNodeID, a.VideoEndFrameNodeID
 		if a.dramaVideo != nil {
@@ -1283,6 +1317,7 @@ func createCloudAgentMediaNode(repo *repository.Repository, userID, canvasID str
 	if task != nil {
 		meta["status"], meta["taskId"], meta["taskStatus"] = "loading", task.ID, "queued"
 		delete(meta, "agentDraftRunId")
+		delete(meta, "mcpDraftOperationId")
 	}
 	descriptor, supported := cloudAgentNodeCapabilityForGenerationMode(a.Mode)
 	if !supported || !cloudAgentGenerationModeSupported(a.Mode) {

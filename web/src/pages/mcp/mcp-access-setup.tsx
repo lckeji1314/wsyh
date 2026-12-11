@@ -1,0 +1,898 @@
+import { App, Button, Checkbox, DatePicker, Form, Input, Popconfirm, Radio, Select, Skeleton, Switch } from "antd";
+import { Check, Clock3, Copy, Globe, KeyRound, Layers, Pencil, Plus, ShieldCheck, Sparkles, Terminal } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import dayjs, { type Dayjs } from "dayjs";
+import { useEffect, useMemo, useRef, useState } from "react";
+
+import { AppDrawer } from "@/components/ui/product/app-drawer";
+import { EmptyState } from "@/components/ui/product/empty-state";
+import { currentLocale } from "@/i18n";
+import { ApiError } from "@/services/api/request";
+import { listRemoteCanvasProjectsPage } from "@/services/api/user-data";
+import {
+    createMCPAccessToken,
+    createMCPInstallation,
+    getMCPAccessNetwork,
+    getMCPInstallation,
+    listMCPAccessTokens,
+    revokeMCPAccessToken,
+    updateMCPAccessToken,
+    type MCPAccessScope,
+    type MCPAccessToken,
+    type MCPAccessTokenInput,
+    type MCPAccessTokenUpdateInput,
+    type MCPInstallationCreated,
+} from "@/services/api/mcp-server";
+import { useUserStore } from "@/stores/use-user-store";
+
+const SCOPES: Array<{ value: MCPAccessScope; label: string; description: string }> = [
+    { value: "read", label: "读取画布", description: "查看画布、节点与任务状态" },
+    { value: "write", label: "编辑画布", description: "创建和修改节点、连线及布局" },
+    { value: "generate", label: "生成媒体", description: "准备生成请求，经你审批后提交" },
+    { value: "skills", label: "读取技能", description: "查找并读取有权使用的技能" },
+    { value: "resources", label: "读取素材", description: "查找并访问有权使用的素材" },
+    { value: "projects", label: "读取项目", description: "查看项目及创作上下文" },
+    { value: "memory", label: "读取记忆", description: "读取你的助手记忆与偏好" },
+];
+type AuthorizationValues = MCPAccessTokenInput & { expiresAt: string };
+type FormValues = Omit<MCPAccessTokenInput, "allowedIPs"> & { canvasScope: "all" | "selected"; ipRestricted: boolean; ipLines: string; expiry: Dayjs };
+
+export type MCPStatusTone = "active" | "warning" | "processing" | "danger" | "muted";
+
+export function MCPStatusPill({ tone, children }: { tone: MCPStatusTone; children: string }) {
+    return <span className={`mcp-status-pill mcp-status-pill--${tone}`}>{children}</span>;
+}
+
+function errorText(error: unknown) {
+    return error instanceof Error ? error.message : "请求未完成，请重试。";
+}
+function formatDate(value?: string | null) {
+    if (!value) return "未使用";
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? "时间不可用" : date.toLocaleString(currentLocale(), { dateStyle: "medium", timeStyle: "short" });
+}
+export function isActiveMCPToken(token: MCPAccessToken) {
+    return !token.revokedAt && Date.parse(token.expiresAt) > Date.now();
+}
+function scopeLabel(scope: MCPAccessScope) {
+    return SCOPES.find((item) => item.value === scope)?.label || scope;
+}
+function scopeSummary(token: MCPAccessToken) {
+    return token.scopes.map(scopeLabel).join("、");
+}
+function splitIPs(value: string) {
+    return Array.from(
+        new Set(
+            value
+                .split(/[\n,，;；\s]+/)
+                .map((line) => line.trim())
+                .filter(Boolean),
+        ),
+    );
+}
+function useCurrentSession(userId: string) {
+    const mounted = useRef(true);
+    useEffect(() => {
+        mounted.current = true;
+        return () => {
+            mounted.current = false;
+        };
+    }, []);
+    return () => mounted.current && useUserStore.getState().user?.id === userId;
+}
+function ErrorNotice({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+    return (
+        <div className="mcp-access-error" role="alert">
+            <span>{errorText(error)}</span>
+            {onRetry ? <Button onClick={onRetry}>重试</Button> : null}
+        </div>
+    );
+}
+
+function ScopePills({ scopes }: { scopes: MCPAccessScope[] }) {
+    return (
+        <div className="mcp-scope-pills" aria-label="已授权功能">
+            {scopes.map((scope) => (
+                <span key={scope} className={`mcp-scope-pill${scope === "generate" ? " is-generate" : ""}`}>
+                    {scope === "generate" ? <ShieldCheck aria-hidden className="size-3.5" /> : null}
+                    {scopeLabel(scope)}
+                </span>
+            ))}
+        </div>
+    );
+}
+
+function TokenSummary({ token, showLastUsed = false }: { token: MCPAccessToken; showLastUsed?: boolean }) {
+    return (
+        <div className="mcp-access-authorization-summary">
+            <ScopePills scopes={token.scopes} />
+            <div className="mcp-token-meta-row">
+                <span className="mcp-token-meta-item">
+                    <Layers aria-hidden className="size-3.5" />
+                    {token.canvasIds.length ? `限定 ${token.canvasIds.length} 个画布` : "我的全部画布"}
+                </span>
+                <span className="mcp-token-meta-item">
+                    <Globe aria-hidden className="size-3.5" />
+                    {token.allowedIPs.length ? `${token.allowedIPs.length} 条 IP 白名单` : "不限访问 IP"}
+                </span>
+                <span className="mcp-token-meta-item">
+                    <Clock3 aria-hidden className="size-3.5" />
+                    到期 {formatDate(token.expiresAt)}
+                </span>
+                {showLastUsed ? <span className="mcp-token-meta-item">最近使用：{formatDate(token.lastUsedAt)}</span> : null}
+            </div>
+            {token.needsReinstall ? <p className="mcp-access-muted">旧版密钥已停用；已安装的新客户端凭据继续有效，旧客户端请重新接入。</p> : null}
+        </div>
+    );
+}
+
+function AuthorizationForm({
+    userId,
+    token,
+    busy,
+    submitLabel,
+    onSubmit,
+    onChange,
+    onCancel,
+}: {
+    userId: string;
+    token?: MCPAccessToken;
+    busy: boolean;
+    submitLabel: string;
+    onSubmit: (values: AuthorizationValues) => Promise<void>;
+    onChange?: () => void;
+    onCancel?: () => void;
+}) {
+    const [form] = Form.useForm<FormValues>();
+    const [search, setSearch] = useState("");
+    const [searchTerm, setSearchTerm] = useState("");
+    const [selectedLabels, setSelectedLabels] = useState<Array<{ value: string; label: string }>>((token?.canvasIds || []).map((id) => ({ value: id, label: id })));
+    const scopes = Form.useWatch("scopes", form) as MCPAccessScope[] | undefined;
+    const canvasScope = Form.useWatch("canvasScope", form);
+    const ipRestricted = Form.useWatch("ipRestricted", form);
+    const canvases = useQuery({
+        queryKey: ["mcp-access", userId, "canvases", searchTerm],
+        queryFn: ({ signal }) => listRemoteCanvasProjectsPage({ page: 1, pageSize: 50, query: searchTerm, signal }),
+        enabled: canvasScope === "selected",
+        retry: false,
+    });
+    const network = useQuery({ queryKey: ["mcp-access", userId, "network"], queryFn: ({ signal }) => getMCPAccessNetwork(signal), enabled: Boolean(ipRestricted), retry: false, staleTime: 30_000 });
+    const canvasOptions = useMemo(
+        () => Array.from(new Map([...selectedLabels, ...(canvases.data?.projects || []).map((canvas) => ({ value: canvas.id, label: canvas.title || canvas.id }))].map((option) => [option.value, option])).values()),
+        [canvases.data, selectedLabels],
+    );
+    useEffect(() => {
+        const timer = window.setTimeout(() => setSearchTerm(search), 250);
+        return () => window.clearTimeout(timer);
+    }, [search]);
+    return (
+        <Form<FormValues>
+            form={form}
+            layout="vertical"
+            disabled={busy}
+            className="mcp-access-authorization-form"
+            initialValues={{
+                name: token?.name || "我的 Agent",
+                scopes: token?.scopes || ["read", "skills", "resources"],
+                canvasScope: token?.canvasIds.length ? "selected" : "all",
+                canvasIds: token?.canvasIds || [],
+                expiresInDays: 30,
+                expiry: token ? dayjs(token.expiresAt) : undefined,
+                ipRestricted: Boolean(token?.allowedIPs.length),
+                ipLines: token?.allowedIPs.join("\n") || "",
+            }}
+            onValuesChange={onChange}
+            scrollToFirstError={{ focus: true }}
+            onFinish={(values) =>
+                void onSubmit({
+                    name: values.name.trim(),
+                    scopes: values.scopes,
+                    canvasIds: values.canvasScope === "selected" ? values.canvasIds : [],
+                    allowedIPs: values.ipRestricted ? splitIPs(values.ipLines) : [],
+                    expiresInDays: values.expiresInDays,
+                    expiresAt: token ? values.expiry.toISOString() : dayjs().add(values.expiresInDays, "day").toISOString(),
+                })
+            }
+        >
+            <div className="mcp-access-form-grid">
+                <Form.Item
+                    name="name"
+                    label="授权备注"
+                    rules={[
+                        { required: true, whitespace: true, message: "请输入便于识别的备注。" },
+                        { max: 80, message: "备注最多 80 个字符。" },
+                    ]}
+                >
+                    <Input maxLength={80} placeholder="例如：我的创作 Agent" autoComplete="off" />
+                </Form.Item>
+                {token ? (
+                    <Form.Item
+                        name="expiry"
+                        label="到期时间"
+                        rules={[
+                            { required: true, message: "请选择到期时间。" },
+                            { validator: (_, value: Dayjs | undefined) => (value?.isValid() && value.isAfter(dayjs()) && !value.isAfter(dayjs().add(365, "day")) ? Promise.resolve() : Promise.reject(new Error("到期时间须晚于现在且不超过 365 天。"))) },
+                        ]}
+                    >
+                        <DatePicker showTime format="YYYY-MM-DD HH:mm" className="mcp-access-full-width" />
+                    </Form.Item>
+                ) : (
+                    <Form.Item name="expiresInDays" label="授权有效期" rules={[{ required: true }]}>
+                        <Select options={[7, 30, 90, 365].map((days) => ({ value: days, label: `${days} 天` }))} />
+                    </Form.Item>
+                )}
+            </div>
+            <Form.Item
+                name="scopes"
+                label="允许的功能"
+                rules={[{ type: "array", min: 1, message: "至少选择一项功能。" }]}
+                getValueFromEvent={(values: MCPAccessScope[]) => {
+                    if (values.includes("generate") && !scopes?.includes("generate")) return Array.from(new Set<MCPAccessScope>([...values, "read", "write", "resources"]));
+                    return values.includes("read") && values.includes("write") && values.includes("resources") ? values : values.filter((value) => value !== "generate");
+                }}
+            >
+                <Checkbox.Group className="mcp-access-scopes">
+                    {SCOPES.map((scope) => (
+                        <Checkbox value={scope.value} key={scope.value}>
+                            <span className="mcp-access-scope-label">{scope.label}</span>
+                            <span className="mcp-access-scope-description">{scope.description}</span>
+                        </Checkbox>
+                    ))}
+                </Checkbox.Group>
+            </Form.Item>
+            {scopes?.includes("generate") ? (
+                <p className="mcp-access-note" style={{ marginBottom: "var(--space-4)" }}>
+                    <ShieldCheck aria-hidden className="size-4" />
+                    每次媒体生成仍需在「操作审批」核对内容与费用。生成权限同时需要读取、编辑画布和读取素材。
+                </p>
+            ) : null}
+            <Form.Item name="canvasScope" label="画布范围">
+                <Radio.Group
+                    options={[
+                        { value: "all", label: "我的全部画布" },
+                        { value: "selected", label: "指定画布" },
+                    ]}
+                />
+            </Form.Item>
+            {canvasScope === "selected" ? (
+                <>
+                    <Form.Item name="canvasIds" label="选择画布" rules={[{ required: true, type: "array", min: 1, message: "请选择至少一个画布。" }]}>
+                        <Select
+                            mode="multiple"
+                            showSearch
+                            filterOption={false}
+                            onSearch={setSearch}
+                            loading={canvases.isFetching}
+                            options={canvasOptions}
+                            placeholder="按画布名称搜索"
+                            onChange={(ids: string[]) => setSelectedLabels(canvasOptions.filter((option) => ids.includes(option.value)))}
+                            notFoundContent={canvases.isFetching ? "正在读取画布…" : "没有匹配的画布"}
+                        />
+                    </Form.Item>
+                    {canvases.error ? <ErrorNotice error={canvases.error} onRetry={() => void canvases.refetch()} /> : null}
+                    {canvases.data?.hasMore ? <p className="mcp-access-muted">当前显示前 50 个结果，可输入名称缩小范围。</p> : null}
+                </>
+            ) : null}
+            <div className="mcp-access-ip-setting">
+                <div className="mcp-access-inline-setting">
+                    <div>
+                        <label htmlFor="mcp-ip-restricted">限制访问 IP</label>
+                        <p className="mcp-access-muted">只允许指定 IP 或网段使用此授权。</p>
+                    </div>
+                    <Form.Item name="ipRestricted" valuePropName="checked" noStyle>
+                        <Switch id="mcp-ip-restricted" aria-label="限制访问 IP" />
+                    </Form.Item>
+                </div>
+                {ipRestricted ? (
+                    <div className="mcp-access-ip-fields">
+                        <Form.Item
+                            name="ipLines"
+                            label="IP 白名单"
+                            extra="每行一个 IPv4、IPv6 或 CIDR 网段。请填写 Agent 所在设备的出口 IP。"
+                            rules={[{ validator: (_, value: string) => (splitIPs(value || "").length ? Promise.resolve() : Promise.reject(new Error("至少填写一个 IP 或网段，或关闭 IP 限制。"))) }]}
+                        >
+                            <Input.TextArea autoSize={{ minRows: 3, maxRows: 6 }} placeholder={"203.0.113.8\n2001:db8::/64"} spellCheck={false} />
+                        </Form.Item>
+                        <div className="mcp-access-network-hint">
+                            {network.data?.recognized && network.data.visitorIP ? (
+                                <>
+                                    <span className="mcp-access-muted">当前访问 IP：{network.data.visitorIP}</span>
+                                    <Button
+                                        size="small"
+                                        onClick={() => {
+                                            form.setFieldValue("ipLines", splitIPs(`${form.getFieldValue("ipLines") || ""}\n${network.data.visitorIP}`).join("\n"));
+                                            onChange?.();
+                                        }}
+                                    >
+                                        添加当前 IP
+                                    </Button>
+                                </>
+                            ) : (
+                                <span className="mcp-access-muted">{network.isFetching ? "正在识别当前访问 IP…" : "当前网络未提供可信访问 IP，请手动填写。"}</span>
+                            )}
+                            {network.error ? (
+                                <Button size="small" onClick={() => void network.refetch()}>
+                                    重新识别
+                                </Button>
+                            ) : null}
+                        </div>
+                    </div>
+                ) : null}
+            </div>
+            <div className="mcp-access-actions" style={{ marginTop: "var(--space-4)" }}>
+                {onCancel ? <Button onClick={onCancel}>取消</Button> : null}
+                <Button type="primary" htmlType="submit" loading={busy}>
+                    {submitLabel}
+                </Button>
+            </div>
+        </Form>
+    );
+}
+
+function TokenEditor({ userId, token, trigger, onClose, onSaved }: { userId: string; token: MCPAccessToken; trigger: HTMLElement | null; onClose: () => void; onSaved: (token: MCPAccessToken) => void }) {
+    const returnFocus = useRef(trigger);
+    useEffect(
+        () => () => {
+            const target = returnFocus.current;
+            requestAnimationFrame(() => {
+                if (target?.isConnected) target.focus();
+            });
+        },
+        [],
+    );
+    const [currentToken, setCurrentToken] = useState(token);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<unknown>();
+    const current = useCurrentSession(userId);
+    const queryClient = useQueryClient();
+    const guard = useRef(false);
+    const conflict = error instanceof ApiError && (error.status === 409 || error.reason === "mcp_token_revision_conflict");
+    const save = async (values: AuthorizationValues) => {
+        if (guard.current) return;
+        guard.current = true;
+        setBusy(true);
+        setError(undefined);
+        try {
+            const input: MCPAccessTokenUpdateInput = { name: values.name, scopes: values.scopes, canvasIds: values.canvasIds, allowedIPs: values.allowedIPs, expiresAt: values.expiresAt, expectedRevision: currentToken.revision };
+            const updated = await updateMCPAccessToken(currentToken.id, input);
+            if (!current()) return;
+            void queryClient.invalidateQueries({ queryKey: ["mcp-access", userId, "tokens"] });
+            onSaved(updated);
+            onClose();
+        } catch (failure) {
+            if (current()) setError(failure);
+        } finally {
+            guard.current = false;
+            if (current()) setBusy(false);
+        }
+    };
+    return (
+        <AppDrawer
+            open
+            title="编辑授权"
+            width={620}
+            onClose={() => {
+                if (!busy) onClose();
+            }}
+            maskClosable={!busy}
+            keyboard={!busy}
+            className="mcp-access-drawer"
+        >
+            <div className="mcp-access-stack">
+                <p className="mcp-access-muted">更新权限、范围和期限后立即生效。已安装的新凭据按最新设置生效，旧安装提示词会失效。</p>
+                {error ? <ErrorNotice error={error} /> : null}
+                {conflict ? (
+                    <div className="mcp-access-stack">
+                        <p className="mcp-access-muted">此授权已被其他操作修改。请重新载入最新设置后再编辑。</p>
+                        <Button
+                            disabled={busy}
+                            onClick={async () => {
+                                setBusy(true);
+                                try {
+                                    const result = await listMCPAccessTokens();
+                                    const latest = result.items.find((item) => item.id === token.id);
+                                    if (!current()) return;
+                                    if (!latest || latest.revokedAt) throw new Error("此授权已被撤销或移除，请关闭后刷新列表。");
+                                    setCurrentToken(latest);
+                                    setError(undefined);
+                                } catch (failure) {
+                                    if (current()) setError(failure);
+                                } finally {
+                                    if (current()) setBusy(false);
+                                }
+                            }}
+                        >
+                            重新载入授权
+                        </Button>
+                    </div>
+                ) : null}
+                <AuthorizationForm key={currentToken.revision} userId={userId} token={currentToken} busy={busy || conflict} submitLabel="保存授权" onSubmit={save} onCancel={onClose} />
+            </div>
+        </AppDrawer>
+    );
+}
+
+export function QuickConnect({ userId }: { userId: string }) {
+    const { message } = App.useApp();
+    const queryClient = useQueryClient();
+    const current = useCurrentSession(userId);
+    const tokens = useQuery({ queryKey: ["mcp-access", userId, "tokens"], queryFn: ({ signal }) => listMCPAccessTokens(signal), retry: false });
+    const [selection, setSelection] = useState("new");
+    const editTrigger = useRef<HTMLElement | null>(null);
+    const [editing, setEditing] = useState<MCPAccessToken>();
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<unknown>();
+    const [pollError, setPollError] = useState<unknown>();
+    const [installation, setInstallation] = useState<MCPInstallationCreated>();
+    const [installationRevision, setInstallationRevision] = useState<number>();
+    const [copied, setCopied] = useState(false);
+    const [pollVersion, setPollVersion] = useState(0);
+    const endpoint = new URL("/api/mcp", window.location.origin).href;
+    const hostname = window.location.hostname;
+    const localAddress = hostname === "localhost" || hostname === "[::1]" || /^127\./.test(hostname);
+    const initialized = useRef(false);
+    const guard = useRef(false);
+    const generation = useRef(0);
+    const activeTokens = useMemo(() => tokens.data?.items.filter(isActiveMCPToken) || [], [tokens.data]);
+    const selected = tokens.data?.items.find((token) => token.id === selection);
+    const clearInstallation = () => {
+        generation.current += 1;
+        setInstallation(undefined);
+        setInstallationRevision(undefined);
+        setPollError(undefined);
+        setCopied(false);
+    };
+    useEffect(() => {
+        if (initialized.current || !tokens.data) return;
+        initialized.current = true;
+        const first = tokens.data.items.find(isActiveMCPToken);
+        if (first) setSelection(first.id);
+    }, [tokens.data]);
+    useEffect(() => {
+        if (!installation || !tokens.data) return;
+        const token = tokens.data.items.find((item) => item.id === installation.tokenId);
+        if (!token || !isActiveMCPToken(token) || token.revision !== installationRevision) {
+            generation.current += 1;
+            setInstallation(undefined);
+            setInstallationRevision(undefined);
+            setCopied(false);
+            setPollError(undefined);
+            setError(new Error("授权已修改、撤销或过期，请确认设置后重新生成安装提示词。"));
+        }
+    }, [tokens.data, installation?.tokenId, installationRevision]);
+    useEffect(() => {
+        if (!installation || !["pending", "claimed"].includes(installation.status)) return;
+        const controller = new AbortController();
+        let timer: number | undefined;
+        const id = installation.id;
+        const version = generation.current;
+        const expiryTimer = window.setTimeout(
+            () => {
+                setInstallation((previous) => (previous?.id === id ? { ...previous, prompt: "" } : previous));
+            },
+            Math.max(0, Date.parse(installation.expiresAt) - Date.now()),
+        );
+        const poll = async () => {
+            try {
+                const state = await getMCPInstallation(id, controller.signal);
+                if (controller.signal.aborted || generation.current !== version || useUserStore.getState().user?.id !== userId) return;
+                setPollError(undefined);
+                setInstallation((previous) => (previous?.id === id ? { ...previous, ...state, prompt: ["expired", "invalidated", "connected"].includes(state.status) ? "" : previous.prompt } : previous));
+                if (["pending", "claimed"].includes(state.status)) timer = window.setTimeout(() => void poll(), 3000);
+                else if (state.status === "connected") void queryClient.invalidateQueries({ queryKey: ["mcp-access", userId, "tokens"] });
+            } catch (failure) {
+                if (!controller.signal.aborted && generation.current === version && useUserStore.getState().user?.id === userId) {
+                    setPollError(failure);
+                    if (Date.parse(installation.expiresAt) <= Date.now()) setInstallation((previous) => (previous?.id === id ? { ...previous, prompt: "" } : previous));
+                    timer = window.setTimeout(() => void poll(), 5000);
+                }
+            }
+        };
+        void poll();
+        return () => {
+            controller.abort();
+            if (timer) window.clearTimeout(timer);
+            window.clearTimeout(expiryTimer);
+        };
+    }, [installation?.id, installation?.status, pollVersion, userId, queryClient]);
+    useEffect(() => {
+        if (!copied) return;
+        const timer = window.setTimeout(() => setCopied(false), 2000);
+        return () => window.clearTimeout(timer);
+    }, [copied]);
+    const prepare = async (values?: AuthorizationValues) => {
+        if (guard.current) return;
+        guard.current = true;
+        clearInstallation();
+        const version = generation.current;
+        setBusy(true);
+        setError(undefined);
+        try {
+            const url = new URL(endpoint.trim());
+            if (url.protocol !== "https:" && !(url.protocol === "http:" && localAddress)) throw new Error("外部接入需要 HTTPS。请用可访问的 HTTPS 地址打开本站，再生成安装提示词。");
+            let token = selected;
+            if (selection === "new" && values) {
+                token = (await createMCPAccessToken({ name: values.name, scopes: values.scopes, canvasIds: values.canvasIds, allowedIPs: values.allowedIPs, expiresInDays: values.expiresInDays })).accessToken;
+                if (!current() || generation.current !== version) return;
+                const createdToken = token;
+                queryClient.setQueryData<{ items: MCPAccessToken[] }>(["mcp-access", userId, "tokens"], (previous) => ({ items: [createdToken, ...(previous?.items || []).filter((item) => item.id !== createdToken.id)] }));
+                setSelection(token.id);
+            }
+            if (!token || !isActiveMCPToken(token)) throw new Error("请选择有效的授权，或新建授权后继续。");
+            const result = await createMCPInstallation({ tokenId: token.id, expectedRevision: token.revision, endpoint: url.href });
+            if (!current() || generation.current !== version) return;
+            setInstallationRevision(token.revision);
+            setInstallation(result);
+        } catch (failure) {
+            if (current() && generation.current === version) {
+                setError(failure);
+                void queryClient.invalidateQueries({ queryKey: ["mcp-access", userId, "tokens"] });
+            }
+        } finally {
+            guard.current = false;
+            if (current()) setBusy(false);
+        }
+    };
+    const copyPrompt = async () => {
+        if (!installation?.prompt || Date.parse(installation.expiresAt) <= Date.now()) return;
+        const version = generation.current;
+        try {
+            await navigator.clipboard.writeText(installation.prompt);
+            if (current() && generation.current === version) setCopied(true);
+        } catch {
+            if (current()) message.error("复制失败，请选中下方提示词手动复制。");
+        }
+    };
+    const status = installation?.status;
+    const statusLabel = status === "connected" ? "已验证连接" : status === "claimed" ? "已领取，等待连接验证" : status === "expired" ? "安装提示词已过期" : status === "invalidated" ? "安装提示词已失效" : "等待 Agent 安装";
+    const statusTone: MCPStatusTone = status === "connected" ? "active" : status === "claimed" ? "processing" : status === "expired" || status === "invalidated" ? "danger" : "warning";
+    const step1Done = Boolean(installation);
+    const step2Done = status === "claimed" || status === "connected";
+    const step3Done = status === "connected";
+    return (
+        <div className="mcp-access-stack">
+            <ol className="mcp-access-steps" aria-label="接入流程">
+                <li aria-current={!step1Done ? "step" : undefined} data-done={step1Done ? "true" : undefined}>
+                    <span>{step1Done ? <Check aria-hidden className="size-3.5" /> : "1"}</span>
+                    <div>
+                        <strong>选择或新建授权</strong>
+                        <small>设置允许的功能与画布范围</small>
+                    </div>
+                </li>
+                <li aria-current={step1Done && !step2Done ? "step" : undefined} data-done={step2Done ? "true" : undefined}>
+                    <span>{step2Done ? <Check aria-hidden className="size-3.5" /> : "2"}</span>
+                    <div>
+                        <strong>复制提示词给 Agent</strong>
+                        <small>粘贴到对话自动完成安装</small>
+                    </div>
+                </li>
+                <li aria-current={step2Done && !step3Done ? "step" : undefined} data-done={step3Done ? "true" : undefined}>
+                    <span>{step3Done ? <Check aria-hidden className="size-3.5" /> : "3"}</span>
+                    <div>
+                        <strong>自动验证连接</strong>
+                        <small>Agent 首次调用即完成连接</small>
+                    </div>
+                </li>
+            </ol>
+
+            {tokens.isPending ? (
+                <Skeleton active={false} paragraph={{ rows: 4 }} />
+            ) : tokens.error ? (
+                <ErrorNotice error={tokens.error} onRetry={() => void tokens.refetch()} />
+            ) : (
+                <div className="mcp-connect-workbench">
+                    <section className="mcp-access-setup-card" aria-label="授权配置">
+                        <div className="mcp-card-heading">
+                            <h3>1. 配置授权边界</h3>
+                            {selection !== "new" ? (
+                                <Button
+                                    size="small"
+                                    icon={<Plus aria-hidden className="size-3.5" />}
+                                    disabled={busy}
+                                    onClick={() => {
+                                        clearInstallation();
+                                        setSelection("new");
+                                        setError(undefined);
+                                    }}
+                                >
+                                    新建授权
+                                </Button>
+                            ) : activeTokens.length ? (
+                                <Button
+                                    size="small"
+                                    disabled={busy}
+                                    onClick={() => {
+                                        clearInstallation();
+                                        setSelection(activeTokens[0].id);
+                                        setError(undefined);
+                                    }}
+                                >
+                                    使用已有授权
+                                </Button>
+                            ) : null}
+                        </div>
+
+                        <div className="mcp-access-setup-selection">
+                            <label htmlFor="mcp-install-token">使用的授权</label>
+                            <Select
+                                id="mcp-install-token"
+                                disabled={busy}
+                                value={selection}
+                                showSearch
+                                optionLabelProp="title"
+                                optionFilterProp="searchText"
+                                onChange={(value) => {
+                                    clearInstallation();
+                                    setSelection(value);
+                                    setError(undefined);
+                                }}
+                                options={[
+                                    { value: "new", label: "新建授权", title: "新建授权", searchText: "新建授权" },
+                                    ...activeTokens.map((token) => ({
+                                        value: token.id,
+                                        title: `${token.name} · ${token.tokenPrefix}…`,
+                                        label: (
+                                            <div className="mcp-access-token-option">
+                                                <strong>
+                                                    {token.name} · {token.tokenPrefix}…
+                                                </strong>
+                                                <span>{scopeSummary(token)}</span>
+                                            </div>
+                                        ),
+                                        searchText: `${token.name} ${token.tokenPrefix} ${scopeSummary(token)}`,
+                                    })),
+                                ]}
+                            />
+                        </div>
+
+                        {selected ? (
+                            <div className="mcp-access-selected-token">
+                                <div className="mcp-access-stack" style={{ gap: "var(--space-2)" }}>
+                                    <div className="mcp-access-row-title">
+                                        <strong>{selected.name}</strong>
+                                        <MCPStatusPill tone="active">有效</MCPStatusPill>
+                                        <code className="mcp-token-prefix">{selected.tokenPrefix}…</code>
+                                    </div>
+                                    <TokenSummary token={selected} />
+                                </div>
+                                <Button
+                                    disabled={busy}
+                                    icon={<Pencil aria-hidden className="size-4" />}
+                                    onClick={(event) => {
+                                        editTrigger.current = event.currentTarget;
+                                        clearInstallation();
+                                        setEditing(selected);
+                                    }}
+                                >
+                                    编辑授权
+                                </Button>
+                            </div>
+                        ) : null}
+
+                        {localAddress ? <p className="mcp-access-note">当前使用本机地址。在另一台设备接入时，请用可访问的 HTTPS 地址打开本站再生成。</p> : null}
+
+                        {selection === "new" ? (
+                            <AuthorizationForm
+                                userId={userId}
+                                busy={busy}
+                                submitLabel="生成安装提示词"
+                                onSubmit={prepare}
+                                onChange={() => {
+                                    clearInstallation();
+                                    setError(undefined);
+                                }}
+                            />
+                        ) : (
+                            <div className="mcp-access-actions">
+                                <Button type={installation?.prompt ? "default" : "primary"} loading={busy} disabled={!selected || !isActiveMCPToken(selected)} onClick={() => void prepare()}>
+                                    {installation ? "重新生成安装提示词" : "生成安装提示词"}
+                                </Button>
+                            </div>
+                        )}
+                        {error ? <ErrorNotice error={error} /> : null}
+                    </section>
+
+                    <div className="mcp-access-dock">
+                        {installation ? (
+                            <section className={`mcp-access-installation${status === "connected" ? " is-connected" : ""}`} aria-labelledby="mcp-install-status">
+                                <div className="mcp-access-installation-header">
+                                    <div>
+                                        <div className="mcp-access-row-title">
+                                            <h3 id="mcp-install-status" className={status === "connected" ? "mcp-access-connected" : undefined}>
+                                                {status === "connected" ? <Check aria-hidden className="size-4" /> : null}
+                                                {statusLabel}
+                                            </h3>
+                                            <MCPStatusPill tone={statusTone}>{status === "connected" ? "已连接" : status === "claimed" ? "已领取" : status === "expired" ? "已过期" : status === "invalidated" ? "已失效" : "待安装"}</MCPStatusPill>
+                                        </div>
+                                        <p className="mcp-access-muted" style={{ marginTop: "var(--space-1)" }} role="status">
+                                            {status === "connected"
+                                                ? `${installation.clientName || "Agent"} 已成功调用 MCP · ${formatDate(installation.connectedAt)}`
+                                                : status === "claimed"
+                                                  ? "Agent 已领取安装资料，完成配置并实际调用 MCP 后才会显示连接成功。"
+                                                  : status === "expired" || status === "invalidated"
+                                                    ? "请重新生成提示词后发送给 Agent。"
+                                                    : `将下方完整提示词粘贴到 Agent 对话中 · 到期 ${formatDate(installation.expiresAt)}`}
+                                        </p>
+                                    </div>
+                                    {installation.prompt ? (
+                                        <Button type="primary" icon={copied ? <Check aria-hidden className="size-4" /> : <Copy aria-hidden className="size-4" />} onClick={() => void copyPrompt()}>
+                                            {copied ? "已复制" : "复制安装提示词"}
+                                        </Button>
+                                    ) : null}
+                                </div>
+                                {installation.prompt ? (
+                                    <>
+                                        <Input.TextArea className="mcp-access-install-prompt" value={installation.prompt} readOnly autoSize={{ minRows: 9, maxRows: 16 }} aria-label="安装提示词" spellCheck={false} />
+                                        <p className="mcp-access-muted">提示词包含 15 分钟有效的一次性安装凭据，只发给你信任的 Agent。</p>
+                                        <details className="mcp-access-advanced">
+                                            <summary>安装指南与校验信息</summary>
+                                            <dl className="mcp-access-facts">
+                                                <div>
+                                                    <dt>安装指南</dt>
+                                                    <dd>
+                                                        <a href={installation.guideURL} target="_blank" rel="noreferrer">
+                                                            打开安装指南
+                                                        </a>
+                                                    </dd>
+                                                </div>
+                                                <div>
+                                                    <dt>SHA-256</dt>
+                                                    <dd>
+                                                        <code>{installation.guideSHA256}</code>
+                                                    </dd>
+                                                </div>
+                                            </dl>
+                                        </details>
+                                    </>
+                                ) : null}
+                                {pollError ? <ErrorNotice error={new Error(`暂时无法验证连接：${errorText(pollError)}`)} onRetry={() => setPollVersion((value) => value + 1)} /> : null}
+                            </section>
+                        ) : (
+                            <aside className="mcp-access-dock-placeholder" aria-label="接入说明">
+                                <div className="mcp-card-heading">
+                                    <h3>2. 发送提示词即可自动接入</h3>
+                                    <MCPStatusPill tone="muted">15 分钟有效</MCPStatusPill>
+                                </div>
+                                <p className="mcp-access-muted">确认左侧权限并生成安装提示词后，直接粘贴到你的外部 Agent 对话框即可：</p>
+                                <ul className="mcp-dock-guide-list">
+                                    <li>
+                                        <Terminal aria-hidden className="size-4" />
+                                        <div>
+                                            <strong>免手写本地配置</strong>
+                                            Agent 自动识别当前宿主环境，校验指南 SHA-256 摘要并安全合并专属连接凭据。
+                                        </div>
+                                    </li>
+                                    <li>
+                                        <Sparkles aria-hidden className="size-4" />
+                                        <div>
+                                            <strong>实时连接回执</strong>
+                                            Agent 首次调用只读工具自检后，此处状态会自动更新为「已验证连接」。
+                                        </div>
+                                    </li>
+                                    <li>
+                                        <ShieldCheck aria-hidden className="size-4" />
+                                        <div>
+                                            <strong>独立权限与费用把关</strong>
+                                            随时可在「令牌管理」修改权限或一键撤销；涉及积分消耗的生成任务均须经你审批。
+                                        </div>
+                                    </li>
+                                </ul>
+                            </aside>
+                        )}
+                    </div>
+                </div>
+            )}
+
+            {editing ? (
+                <TokenEditor
+                    key={editing.id}
+                    userId={userId}
+                    token={editing}
+                    trigger={editTrigger.current}
+                    onClose={() => setEditing(undefined)}
+                    onSaved={() => {
+                        clearInstallation();
+                        message.success("授权已更新。");
+                    }}
+                />
+            ) : null}
+        </div>
+    );
+}
+
+export function TokenManager({ userId, onConnect }: { userId: string; onConnect: () => void }) {
+    const editTrigger = useRef<HTMLElement | null>(null);
+    const { message } = App.useApp();
+    const queryClient = useQueryClient();
+    const current = useCurrentSession(userId);
+    const tokens = useQuery({ queryKey: ["mcp-access", userId, "tokens"], queryFn: ({ signal }) => listMCPAccessTokens(signal), retry: false });
+    const [editing, setEditing] = useState<MCPAccessToken>();
+    const [revokeId, setRevokeId] = useState<string>();
+    const guard = useRef(false);
+    const revoke = async (token: MCPAccessToken) => {
+        if (guard.current) return;
+        guard.current = true;
+        setRevokeId(token.id);
+        try {
+            await revokeMCPAccessToken(token.id);
+            if (current()) {
+                message.success(`已撤销「${token.name}」`);
+                void queryClient.invalidateQueries({ queryKey: ["mcp-access", userId, "tokens"] });
+            }
+        } catch (failure) {
+            if (current()) message.error(errorText(failure));
+        } finally {
+            guard.current = false;
+            if (current()) setRevokeId(undefined);
+        }
+    };
+    return (
+        <div className="mcp-access-stack">
+            <div className="mcp-access-section-header">
+                <div>
+                    <h3>令牌管理</h3>
+                    <p>修改授权范围立即生效。撤销后，使用此授权的 Agent 将立即失去访问权限。</p>
+                </div>
+                <Button type="primary" icon={<Plus aria-hidden className="size-4" />} onClick={onConnect}>
+                    接入 Agent
+                </Button>
+            </div>
+            {tokens.isPending ? (
+                <Skeleton active={false} paragraph={{ rows: 3 }} />
+            ) : tokens.error ? (
+                <ErrorNotice error={tokens.error} onRetry={() => void tokens.refetch()} />
+            ) : !tokens.data?.items.length ? (
+                <EmptyState
+                    icon={KeyRound}
+                    title="还没有接入授权"
+                    description="在「快速接入」中设置权限并生成安装提示词，Agent 即可自动完成接入。"
+                    action={
+                        <Button type="primary" onClick={onConnect}>
+                            快速接入
+                        </Button>
+                    }
+                />
+            ) : (
+                <ul className="mcp-access-list">
+                    {tokens.data.items.map((token) => {
+                        const active = isActiveMCPToken(token);
+                        const statusTone: MCPStatusTone = token.revokedAt ? "danger" : active ? "active" : "warning";
+                        const statusText = token.revokedAt ? "已撤销" : active ? "有效" : "已过期";
+                        return (
+                            <li key={token.id} className={`mcp-access-token-row${!active ? " is-inactive" : ""}`}>
+                                <div className="mcp-access-token-main">
+                                    <div className="mcp-access-row-title">
+                                        <strong className="mcp-token-name">{token.name}</strong>
+                                        <MCPStatusPill tone={statusTone}>{statusText}</MCPStatusPill>
+                                        <code className="mcp-token-prefix">{token.tokenPrefix}…</code>
+                                    </div>
+                                    <TokenSummary token={token} showLastUsed />
+                                </div>
+                                {!token.revokedAt ? (
+                                    <div className="mcp-access-token-actions">
+                                        <Button
+                                            icon={<Pencil aria-hidden className="size-4" />}
+                                            disabled={Boolean(revokeId)}
+                                            onClick={(event) => {
+                                                editTrigger.current = event.currentTarget;
+                                                setEditing(token);
+                                            }}
+                                        >
+                                            编辑
+                                        </Button>
+                                        <Popconfirm title={`撤销「${token.name}」？`} description="已安装的 Agent 与尚未使用的安装提示词都将失效。" okText="撤销授权" cancelText="取消" okButtonProps={{ danger: true }} onConfirm={() => revoke(token)}>
+                                            <Button danger disabled={Boolean(revokeId)} loading={revokeId === token.id}>
+                                                撤销
+                                            </Button>
+                                        </Popconfirm>
+                                    </div>
+                                ) : null}
+                            </li>
+                        );
+                    })}
+                </ul>
+            )}
+            {editing ? <TokenEditor key={editing.id} userId={userId} token={editing} trigger={editTrigger.current} onClose={() => setEditing(undefined)} onSaved={() => message.success("权限已更新，已安装的新凭据按最新设置生效。")} /> : null}
+        </div>
+    );
+}

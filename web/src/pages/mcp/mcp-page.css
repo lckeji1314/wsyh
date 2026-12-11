@@ -1,0 +1,1073 @@
+.mcp-workspace-page {
+    color: var(--user-ink);
+    font-size: var(--fs-body);
+}
+
+.mcp-access-pane {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: var(--space-5);
+    color: var(--user-ink);
+    font-size: var(--fs-body);
+}
+
+/* 顶部概览横幅：遵循工作区实色表面与 1px 描边契约 */
+.mcp-hero-banner {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: var(--space-4);
+    padding: var(--space-5) var(--space-6);
+    border: 1px solid var(--user-border);
+    border-radius: var(--user-radius-card, 14px);
+    background: var(--user-surface);
+    box-shadow: var(--user-shadow-card);
+}
+
+.mcp-hero-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-4);
+}
+
+.mcp-hero-title-group {
+    display: grid;
+    min-width: 0;
+    max-width: 68ch;
+    gap: var(--space-2);
+}
+
+.mcp-hero-title-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+}
+
+.mcp-hero-icon {
+    display: inline-grid;
+    width: 36px;
+    height: 36px;
+    flex-shrink: 0;
+    place-items: center;
+    border: 1px solid color-mix(in oklch, var(--user-accent) 28%, var(--user-border));
+    border-radius: 10px;
+    background: color-mix(in oklch, var(--user-accent) 10%, var(--user-surface-muted));
+    color: var(--user-accent);
+}
+
+.mcp-hero-title-row h1 {
+    margin: 0;
+    color: var(--user-ink);
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.3;
+}
+
+.mcp-hero-description {
+    margin: 0;
+    color: var(--user-ink-muted);
+    font-size: var(--fs-ui);
+    line-height: 1.6;
+}
+
+.mcp-endpoint-box {
+    display: inline-flex;
+    max-width: 100%;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 6px 8px 6px 12px;
+    border: 1px solid var(--user-border);
+    border-radius: 10px;
+    background: var(--user-surface-muted);
+}
+
+.mcp-endpoint-label {
+    flex-shrink: 0;
+    color: var(--user-ink-muted);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.mcp-endpoint-code {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--user-ink);
+    font-size: 12.5px;
+}
+
+.mcp-hero-meta-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--user-border);
+}
+
+.mcp-client-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.mcp-client-chips-label {
+    color: var(--user-ink-muted);
+    font-size: 12.5px;
+}
+
+.mcp-client-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid var(--user-border);
+    border-radius: 999px;
+    background: var(--user-surface-muted);
+    color: var(--user-ink);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.mcp-hero-safety-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--user-ink-muted);
+    font-size: 12.5px;
+}
+
+/* 页签计数胶囊 */
+.mcp-tab-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.mcp-tab-badge {
+    display: inline-flex;
+    min-width: 20px;
+    height: 18px;
+    align-items: center;
+    justify-content: center;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--user-surface-muted);
+    border: 1px solid var(--user-border);
+    color: var(--user-ink-muted);
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+}
+
+.mcp-tab-badge.is-pending {
+    border-color: color-mix(in oklch, var(--status-warning) 42%, transparent);
+    background: color-mix(in oklch, var(--status-warning) 14%, transparent);
+    color: var(--status-warning);
+}
+
+/* 语义化彩色状态胶囊（带圆点指示，亮暗高对比度） */
+.mcp-status-pill {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 6px;
+    height: 24px;
+    padding: 0 10px;
+    border: 1px solid var(--user-border);
+    border-radius: 999px;
+    background: var(--user-surface-muted);
+    color: var(--user-ink-muted);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.mcp-status-pill::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    flex-shrink: 0;
+    border-radius: 999px;
+    background: currentColor;
+}
+
+.mcp-status-pill--active {
+    border-color: color-mix(in oklch, var(--status-success) 38%, transparent);
+    background: color-mix(in oklch, var(--status-success) 13%, transparent);
+    color: var(--status-success);
+}
+
+.mcp-status-pill--warning {
+    border-color: color-mix(in oklch, var(--status-warning) 42%, transparent);
+    background: color-mix(in oklch, var(--status-warning) 13%, transparent);
+    color: var(--status-warning);
+}
+
+.mcp-status-pill--processing {
+    border-color: color-mix(in oklch, var(--user-accent) 40%, transparent);
+    background: color-mix(in oklch, var(--user-accent) 12%, transparent);
+    color: var(--user-accent);
+}
+
+.mcp-status-pill--danger {
+    border-color: color-mix(in oklch, var(--status-error) 38%, transparent);
+    background: color-mix(in oklch, var(--status-error) 12%, transparent);
+    color: var(--status-error);
+}
+
+.mcp-status-pill--muted {
+    border-color: var(--user-border);
+    background: var(--user-surface-muted);
+    color: var(--user-ink-muted);
+}
+
+/* 基础堆栈与标题排版 */
+.mcp-access-stack {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: var(--space-4);
+}
+
+.mcp-access-section-header,
+.mcp-access-row-title,
+.mcp-access-actions,
+.mcp-access-error {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+}
+
+.mcp-access-section-header {
+    justify-content: space-between;
+}
+
+.mcp-access-section-header > div,
+.mcp-access-token-main,
+.mcp-access-detail-region {
+    min-width: 0;
+}
+
+.mcp-access-pane h3 {
+    margin: 0;
+    color: var(--user-ink);
+    font-size: var(--fs-heading);
+    font-weight: 600;
+}
+
+.mcp-access-pane h4 {
+    margin: var(--space-5) 0 var(--space-2);
+    color: var(--user-ink);
+    font-size: var(--fs-body);
+    font-weight: 600;
+}
+
+.mcp-access-pane p {
+    margin: 0;
+    line-height: 1.6;
+}
+
+.mcp-access-section-header p,
+.mcp-access-muted,
+.mcp-access-scope-description {
+    color: var(--user-ink-muted);
+    font-size: var(--fs-ui);
+}
+
+.mcp-access-section-header p {
+    margin-top: var(--space-1);
+}
+
+.mcp-access-row-title {
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    overflow-wrap: anywhere;
+}
+
+.mcp-access-row-title code,
+.mcp-access-facts code,
+.mcp-token-prefix {
+    overflow-wrap: anywhere;
+    font-size: 12.5px;
+}
+
+.mcp-token-prefix {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 8px;
+    border: 1px solid var(--user-border);
+    border-radius: 6px;
+    background: var(--user-surface-muted);
+    color: var(--user-ink-muted);
+}
+
+/* 三步流程进度条 */
+.mcp-access-steps {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    color: var(--user-ink-muted);
+    font-size: var(--fs-ui);
+}
+
+.mcp-access-steps li {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--user-border);
+    border-radius: var(--user-radius-card, 12px);
+    background: var(--user-surface);
+    transition:
+        border-color 180ms ease-out,
+        background-color 180ms ease-out;
+}
+
+.mcp-access-steps li > div {
+    display: grid;
+    min-width: 0;
+    gap: 2px;
+}
+
+.mcp-access-steps li strong {
+    color: var(--user-ink);
+    font-size: var(--fs-ui);
+    font-weight: 600;
+}
+
+.mcp-access-steps li small {
+    color: var(--user-ink-muted);
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.mcp-access-steps li > span {
+    display: inline-flex;
+    width: 26px;
+    height: 26px;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--user-border-strong);
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.mcp-access-steps li[aria-current="step"] {
+    border-color: color-mix(in oklch, var(--user-accent) 48%, var(--user-border));
+    background: color-mix(in oklch, var(--user-accent) 6%, var(--user-surface));
+    color: var(--user-ink);
+}
+
+.mcp-access-steps li[aria-current="step"] > span {
+    border-color: var(--user-accent);
+    background: var(--user-accent);
+    color: #ffffff;
+}
+
+.mcp-access-steps li[data-done="true"] {
+    border-color: color-mix(in oklch, var(--status-success) 38%, var(--user-border));
+}
+
+.mcp-access-steps li[data-done="true"] > span {
+    border-color: color-mix(in oklch, var(--status-success) 48%, transparent);
+    background: color-mix(in oklch, var(--status-success) 15%, transparent);
+    color: var(--status-success);
+}
+
+/* 快速接入双栏工作台 */
+.mcp-connect-workbench {
+    display: grid;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1.2fr) minmax(320px, 0.95fr);
+    gap: var(--space-5);
+    align-items: start;
+}
+
+.mcp-access-setup-card,
+.mcp-access-installation,
+.mcp-access-dock-placeholder {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: var(--space-4);
+    padding: var(--space-5);
+    border: 1px solid var(--user-border);
+    border-radius: var(--user-radius-card, 14px);
+    background: var(--user-surface);
+    box-shadow: var(--user-shadow-card);
+}
+
+.mcp-access-dock {
+    position: sticky;
+    top: var(--space-4);
+    min-width: 0;
+}
+
+.mcp-card-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--user-border);
+}
+
+.mcp-card-heading h3 {
+    font-size: 15px;
+    font-weight: 600;
+}
+
+/* 授权选择与已有授权预览卡 */
+.mcp-access-setup-selection,
+.mcp-access-authorization-summary,
+.mcp-access-token-option {
+    display: grid;
+    min-width: 0;
+    gap: var(--space-2);
+}
+
+.mcp-selection-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+
+.mcp-selection-label-row > label,
+.mcp-access-setup-selection > label,
+.mcp-access-inline-setting label {
+    color: var(--user-ink);
+    font-size: var(--fs-ui);
+    font-weight: 600;
+}
+
+.mcp-access-full-width,
+.mcp-access-setup-selection .ant-select {
+    width: 100%;
+}
+
+.mcp-access-token-option {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: var(--fs-ui);
+}
+
+.mcp-access-token-option > span {
+    color: var(--user-ink-muted);
+}
+
+.mcp-access-selected-token {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    border: 1px solid var(--user-border);
+    border-radius: 12px;
+    background: var(--user-surface-muted);
+}
+
+/* 表单与可整块点击的权限矩阵卡片 */
+.mcp-access-form-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(180px, 0.65fr);
+    gap: var(--space-4);
+}
+
+.mcp-access-scopes {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2-5, 10px);
+}
+
+.mcp-access-scopes .ant-checkbox-wrapper {
+    display: flex;
+    min-height: 58px;
+    margin: 0 !important;
+    padding: 10px 12px;
+    align-items: flex-start;
+    border: 1px solid var(--user-border);
+    border-radius: 10px;
+    background: var(--user-surface-muted);
+    transition:
+        border-color 160ms ease-out,
+        background-color 160ms ease-out;
+}
+
+.mcp-access-scopes .ant-checkbox-wrapper:hover {
+    border-color: var(--user-border-strong);
+}
+
+.mcp-access-scopes .ant-checkbox-wrapper-checked {
+    border-color: color-mix(in oklch, var(--user-accent) 52%, var(--user-border));
+    background: color-mix(in oklch, var(--user-accent) 8%, var(--user-surface));
+}
+
+.mcp-access-scopes .ant-checkbox {
+    margin-top: 3px;
+}
+
+.mcp-access-scope-label,
+.mcp-access-scope-description {
+    display: block;
+    line-height: 1.45;
+}
+
+.mcp-access-scope-label {
+    color: var(--user-ink);
+    font-size: 13.5px;
+    font-weight: 600;
+}
+
+.mcp-access-scope-description {
+    margin-top: 2px;
+    font-size: 12px;
+}
+
+.mcp-access-ip-setting {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--user-border);
+    border-radius: 10px;
+    background: var(--user-surface-muted);
+}
+
+.mcp-access-ip-fields {
+    min-width: 0;
+}
+
+.mcp-access-inline-setting,
+.mcp-access-network-hint,
+.mcp-access-installation-header,
+.mcp-access-token-actions {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-3);
+}
+
+.mcp-access-inline-setting {
+    align-items: center;
+}
+
+.mcp-access-network-hint {
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+}
+
+.mcp-access-selected-token .ant-btn,
+.mcp-access-inline-setting .ant-switch,
+.mcp-access-token-actions .ant-btn,
+.mcp-access-installation-header .ant-btn {
+    flex-shrink: 0;
+}
+
+/* 右侧提示词等待舱与激活舱 */
+.mcp-access-installation.is-connected {
+    border-color: color-mix(in oklch, var(--status-success) 42%, var(--user-border));
+}
+
+.mcp-access-installation-header h3 {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.mcp-dock-guide-list {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    gap: var(--space-3);
+    list-style: none;
+}
+
+.mcp-dock-guide-list li {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border: 1px solid var(--user-border);
+    border-radius: 10px;
+    background: var(--user-surface-muted);
+    color: var(--user-ink-muted);
+    font-size: 13px;
+    line-height: 1.55;
+}
+
+.mcp-dock-guide-list li svg {
+    margin-top: 2px;
+    flex-shrink: 0;
+    color: var(--user-accent);
+}
+
+.mcp-dock-guide-list li strong {
+    display: block;
+    margin-bottom: 2px;
+    color: var(--user-ink);
+    font-weight: 600;
+}
+
+.mcp-access-pane .mcp-access-install-prompt {
+    padding: var(--space-4);
+    border-radius: 10px;
+    border-color: var(--user-border-strong);
+    background: var(--user-surface-muted);
+    color: var(--user-ink);
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+    font-size: 12.5px;
+    line-height: 1.68;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    caret-color: var(--user-accent);
+}
+
+.mcp-access-pane .mcp-access-connected {
+    color: var(--status-success);
+}
+
+/* 权限小标签组与令牌卡片列表 */
+.mcp-scope-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.mcp-scope-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 9px;
+    border: 1px solid var(--user-border);
+    border-radius: 6px;
+    background: var(--user-surface);
+    color: var(--user-ink);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.mcp-scope-pill.is-generate {
+    border-color: color-mix(in oklch, var(--user-accent) 35%, var(--user-border));
+    background: color-mix(in oklch, var(--user-accent) 8%, var(--user-surface));
+    color: var(--user-accent);
+}
+
+.mcp-access-list,
+.mcp-access-operation-list,
+.mcp-access-task-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.mcp-access-list {
+    display: grid;
+    gap: var(--space-3);
+}
+
+.mcp-access-token-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-4);
+    padding: var(--space-4) var(--space-5);
+    border: 1px solid var(--user-border);
+    border-radius: var(--user-radius-card, 14px);
+    background: var(--user-surface);
+    box-shadow: var(--user-shadow-card);
+    transition: border-color 160ms ease-out;
+}
+
+.mcp-access-token-row:hover {
+    border-color: var(--user-border-strong);
+}
+
+.mcp-access-token-row.is-inactive {
+    background: color-mix(in srgb, var(--user-surface) 75%, var(--user-surface-muted));
+}
+
+.mcp-access-token-row.is-inactive .mcp-token-name {
+    color: var(--user-ink-muted);
+}
+
+.mcp-access-token-main {
+    display: grid;
+    flex: 1;
+    gap: var(--space-3);
+}
+
+.mcp-token-name {
+    color: var(--user-ink);
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.mcp-token-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+    color: var(--user-ink-muted);
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+}
+
+.mcp-token-meta-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.mcp-access-authorization-summary {
+    overflow-wrap: anywhere;
+    font-size: var(--fs-ui);
+}
+
+/* 提示与报错框 */
+.mcp-access-note {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    margin: 0;
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--user-border);
+    border-radius: 10px;
+    background: var(--user-surface-muted);
+    color: var(--user-ink);
+    font-size: var(--fs-ui);
+}
+
+.mcp-access-note svg {
+    flex-shrink: 0;
+    margin-top: 3px;
+    color: var(--user-accent);
+}
+
+.mcp-access-actions {
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    margin-top: var(--space-2);
+}
+
+.mcp-access-error {
+    justify-content: space-between;
+    flex-wrap: wrap;
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid color-mix(in oklch, var(--status-error) 50%, transparent);
+    border-radius: 10px;
+    background: color-mix(in oklch, var(--status-error) 8%, transparent);
+    color: var(--status-error);
+    overflow-wrap: anywhere;
+}
+
+/* 操作审批主从工作台 */
+.mcp-access-operations-layout {
+    display: grid;
+    min-width: 0;
+    grid-template-columns: minmax(240px, 0.75fr) minmax(0, 1.75fr);
+    gap: var(--space-4);
+    align-items: start;
+}
+
+.mcp-access-operation-list {
+    display: grid;
+    max-height: 640px;
+    gap: var(--space-2);
+    overflow-y: auto;
+    padding: var(--space-2);
+    border: 1px solid var(--user-border);
+    border-radius: var(--user-radius-card, 14px);
+    background: var(--user-surface);
+}
+
+.mcp-access-operation-choice {
+    display: grid;
+    width: 100%;
+    gap: 6px;
+    padding: var(--space-3);
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--user-ink);
+    font: inherit;
+    text-align: start;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+    transition:
+        background-color 150ms ease-out,
+        border-color 150ms ease-out;
+}
+
+.mcp-access-operation-choice-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+
+.mcp-access-operation-choice:hover:not(:disabled) {
+    background: var(--user-surface-muted);
+}
+
+.mcp-access-operation-choice[aria-pressed="true"] {
+    border-color: color-mix(in oklch, var(--user-accent) 45%, var(--user-border));
+    background: color-mix(in oklch, var(--user-accent) 7%, var(--user-surface-muted));
+}
+
+.mcp-access-operation-choice:disabled {
+    cursor: default;
+    opacity: 0.6;
+}
+
+.mcp-access-operation-choice time {
+    color: var(--user-ink-muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.mcp-access-operation-detail,
+.mcp-access-operation-empty {
+    min-width: 0;
+    padding: var(--space-5);
+    border: 1px solid var(--user-border);
+    border-radius: var(--user-radius-card, 14px);
+    background: var(--user-surface);
+    box-shadow: var(--user-shadow-card);
+}
+
+.mcp-quote-banner {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: var(--space-3);
+    margin-block: var(--space-4);
+    padding: var(--space-4);
+    border: 1px solid color-mix(in oklch, var(--user-accent) 30%, var(--user-border));
+    border-radius: 12px;
+    background: color-mix(in oklch, var(--user-accent) 6%, var(--user-surface-muted));
+}
+
+.mcp-quote-metric {
+    display: grid;
+    gap: 2px;
+}
+
+.mcp-quote-metric span {
+    color: var(--user-ink-muted);
+    font-size: 12px;
+}
+
+.mcp-quote-metric strong {
+    color: var(--user-ink);
+    font-size: 15px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.mcp-access-facts {
+    display: grid;
+    gap: var(--space-3);
+    margin-block: var(--space-4);
+    font-size: var(--fs-ui);
+}
+
+.mcp-access-facts > div {
+    display: grid;
+    grid-template-columns: 108px minmax(0, 1fr);
+    gap: var(--space-3);
+}
+
+.mcp-access-facts dt {
+    color: var(--user-ink-muted);
+}
+
+.mcp-access-facts dd {
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+}
+
+.mcp-access-facts a {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    color: var(--user-accent);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.mcp-access-facts a svg {
+    flex-shrink: 0;
+}
+
+.mcp-access-prompt,
+.mcp-access-result pre {
+    max-width: 100%;
+    max-height: 360px;
+    margin: 0;
+    padding: var(--space-4);
+    overflow: auto;
+    border: 1px solid var(--user-border);
+    border-radius: 10px;
+    background: var(--user-surface-muted);
+    font-family: inherit;
+    font-size: var(--fs-ui);
+    line-height: 1.7;
+    tab-size: 2;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.mcp-access-task-list {
+    display: grid;
+    gap: var(--space-2);
+    overflow-wrap: anywhere;
+}
+
+.mcp-access-result {
+    margin-top: var(--space-4);
+}
+
+.mcp-access-result summary,
+.mcp-access-advanced > summary {
+    width: fit-content;
+    padding-block: var(--space-1);
+    color: var(--user-ink-muted);
+    font-size: var(--fs-ui);
+    cursor: pointer;
+}
+
+.mcp-access-advanced > summary:hover,
+.mcp-access-result summary:hover {
+    color: var(--user-ink);
+}
+
+.mcp-access-advanced[open] > summary {
+    margin-bottom: var(--space-2);
+}
+
+.mcp-access-operation-choice:focus-visible,
+.mcp-access-pane pre:focus-visible,
+.mcp-access-result summary:focus-visible,
+.mcp-access-advanced summary:focus-visible,
+.mcp-access-facts a:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+
+.mcp-drawer,
+.mcp-access-drawer,
+.mcp-access-authorization-form {
+    min-width: 0;
+    color: var(--user-ink);
+    font-size: var(--fs-body);
+}
+
+.mcp-access-drawer p {
+    margin: 0;
+    line-height: 1.6;
+}
+
+.mcp-access-pane ::selection,
+.mcp-access-drawer ::selection {
+    background: color-mix(in oklch, var(--user-accent) 22%, var(--user-surface-muted));
+    color: var(--user-ink);
+}
+
+@media (max-width: 1023px) {
+    .mcp-connect-workbench,
+    .mcp-access-operations-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .mcp-access-dock {
+        position: static;
+    }
+
+    .mcp-access-operation-list {
+        max-height: 260px;
+    }
+}
+
+@media (max-width: 767px) {
+    .mcp-hero-banner {
+        padding: var(--space-4);
+    }
+
+    .mcp-access-steps {
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--space-2);
+    }
+}
+
+@media (max-width: 639px) {
+    .mcp-access-section-header,
+    .mcp-access-selected-token,
+    .mcp-access-installation-header,
+    .mcp-access-token-row {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .mcp-access-form-grid,
+    .mcp-access-scopes {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .mcp-access-setup-card,
+    .mcp-access-installation,
+    .mcp-access-dock-placeholder,
+    .mcp-access-operation-detail {
+        padding: var(--space-4);
+    }
+
+    .mcp-access-token-actions {
+        justify-content: flex-end;
+    }
+
+    .mcp-access-selected-token > .ant-btn {
+        align-self: flex-start;
+    }
+
+    .mcp-access-pane .ant-btn,
+    .mcp-access-drawer .ant-btn,
+    .mcp-access-drawer .ant-picker {
+        min-height: 44px;
+    }
+
+    .mcp-access-facts > div {
+        grid-template-columns: 88px minmax(0, 1fr);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .mcp-access-pane *,
+    .mcp-access-drawer * {
+        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important;
+    }
+}

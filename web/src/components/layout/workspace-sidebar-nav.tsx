@@ -46,6 +46,7 @@ const COLLAPSED_TITLE_KEYS: Record<string, string> = {
     assets: "nav.collapsed.assets",
     skills: "nav.collapsed.skills",
     plugins: "nav.collapsed.plugins",
+    mcp: "nav.collapsed.mcp",
     tasks: "nav.collapsed.tasks",
 };
 
@@ -71,6 +72,7 @@ function buildNav(features: FeatureAvailability, isGuest: boolean, t: TFunction)
                 ...(features.videoWorkbenchEnabled || isGuest ? [{ id: "toolbox-video", title: t("nav.sidebar.toolboxVideo"), icon: Video, to: "/toolbox/video" }] : []),
                 { ...toolItem("skills", "/skills", t), title: t("nav.sidebar.skills") },
                 ...(features.pluginCenterEnabled && !isGuest ? [{ ...toolItem("plugins", "/plugins", t), title: t("nav.sidebar.plugins") }] : []),
+                ...(!isGuest ? [{ ...toolItem("mcp", "/mcp", t), title: t("nav.sidebar.mcp"), isNew: true }] : []),
                 { ...toolItem("assets", "/assets", t), title: t("nav.sidebar.assets") },
                 ...(!isGuest && features.taskCenterEnabled ? [{ id: "tasks", title: t("nav.sidebar.history"), icon: ImageIcon, to: "/tasks" }] : []),
             ],

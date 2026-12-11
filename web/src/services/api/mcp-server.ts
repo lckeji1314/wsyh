@@ -1,0 +1,144 @@
+import { http } from "./request";
+
+export type MCPAccessScope = "read" | "write" | "generate" | "skills" | "resources" | "projects" | "memory";
+
+export interface MCPAccessToken {
+    id: string;
+    name: string;
+    tokenPrefix: string;
+    revision: number;
+    needsReinstall: boolean;
+    scopes: MCPAccessScope[];
+    canvasIds: string[];
+    allowedIPs: string[];
+    expiresAt: string;
+    revokedAt?: string | null;
+    createdAt: string;
+    lastUsedAt?: string | null;
+}
+
+export interface MCPAccessTokenInput {
+    name: string;
+    scopes: MCPAccessScope[];
+    canvasIds: string[];
+    allowedIPs: string[];
+    expiresInDays: number;
+}
+
+export interface MCPAccessTokenUpdateInput {
+    name: string;
+    scopes: MCPAccessScope[];
+    canvasIds: string[];
+    allowedIPs: string[];
+    expiresAt: string;
+    expectedRevision: number;
+}
+
+export interface MCPInstallation {
+    id: string;
+    tokenId: string;
+    expiresAt: string;
+    status: "pending" | "claimed" | "connected" | "expired" | "invalidated";
+    clientName?: string;
+    connectedAt?: string;
+}
+
+export interface MCPInstallationCreated extends MCPInstallation {
+    prompt: string;
+    guideURL: string;
+    guideSHA256: string;
+}
+
+export interface MCPGenerationPreview {
+    nodeId: string;
+    title: string;
+    mode: string;
+    prompt: string;
+    logicalModelId?: string;
+    channelId?: string;
+    channelModelKey?: string;
+    sourceNodeId?: string;
+    referenceNodeIds: string[];
+    size?: string;
+    quality?: string;
+    imageResolution?: string;
+    imageParameters?: string;
+    durationSeconds?: number;
+    videoGenerateAudio?: boolean | null;
+    videoPromptOptimization?: boolean | null;
+    videoWatermark?: boolean | null;
+    videoArkPrivateAssetUpload?: boolean | null;
+    videoStartFrameNodeId?: string;
+    videoEndFrameNodeId?: string;
+    audioMode?: string;
+    audioParameters?: string;
+    audioVoiceBindings?: unknown;
+}
+
+export interface MCPGenerationQuote {
+    id: string;
+    amountMicrocredits: number;
+    amountCredits: number;
+    billingMode: string;
+    estimated: boolean;
+    expiresAt: string;
+}
+
+export interface MCPAccessOperation {
+    id: string;
+    operationId?: string;
+    canvasId: string;
+    tokenId?: string;
+    toolName: string;
+    status: string;
+    createdAt: string;
+    updatedAt?: string;
+    expiresAt: string;
+    generation?: MCPGenerationPreview;
+    modelName?: string;
+    references?: Array<{ nodeId: string; title: string; type: string }>;
+    quote?: MCPGenerationQuote;
+    maxCredits?: number;
+    taskIds?: string[];
+    result?: Record<string, unknown>;
+}
+
+export function listMCPAccessTokens(signal?: AbortSignal) {
+    return http.get<{ items: MCPAccessToken[] }>("/mcp-access/tokens", { signal, timeout: 15_000 });
+}
+
+export function createMCPAccessToken(input: MCPAccessTokenInput) {
+    return http.post<{ token: string; accessToken: MCPAccessToken }>("/mcp-access/tokens", input, { timeout: 15_000 });
+}
+
+export function revokeMCPAccessToken(id: string) {
+    return http.delete<{ revoked: true }>(`/mcp-access/tokens/${encodeURIComponent(id)}`, { timeout: 15_000 });
+}
+
+export function updateMCPAccessToken(id: string, input: MCPAccessTokenUpdateInput) {
+    return http.patch<MCPAccessToken>(`/mcp-access/tokens/${encodeURIComponent(id)}`, input, { timeout: 15_000 });
+}
+
+export function getMCPAccessNetwork(signal?: AbortSignal) {
+    return http.get<{ visitorIP: string; recognized: boolean }>("/mcp-access/network", { signal, timeout: 15_000 });
+}
+
+export function createMCPInstallation(input: { tokenId: string; expectedRevision: number; endpoint: string }) {
+    return http.post<MCPInstallationCreated>("/mcp-access/installations", input, { timeout: 15_000 });
+}
+
+export function getMCPInstallation(id: string, signal?: AbortSignal) {
+    return http.get<MCPInstallation>(`/mcp-access/installations/${encodeURIComponent(id)}`, { signal, timeout: 15_000 });
+}
+
+export function listMCPAccessOperations(signal?: AbortSignal) {
+    return http.get<{ items: MCPAccessOperation[] }>("/mcp-access/operations", { signal, timeout: 15_000 });
+}
+
+export function getMCPAccessOperation(id: string, signal?: AbortSignal) {
+    return http.get<MCPAccessOperation>(`/mcp-access/operations/${encodeURIComponent(id)}`, { signal, timeout: 15_000 });
+}
+
+export function decideMCPAccessOperation(id: string, decision: "approve" | "reject") {
+    return http.post<MCPAccessOperation>(`/mcp-access/operations/${encodeURIComponent(id)}/decision`, { decision }, { timeout: 15_000 });
+}

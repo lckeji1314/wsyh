@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
 import type { ReactNode } from "react";
 import type { MCPConnection, MCPConnectionInput, MCPServerTemplate } from "../../src/services/api/agent-mcp";
+import type { MCPAccessToken, MCPAccessTokenInput, MCPAccessTokenUpdateInput, MCPInstallationCreated } from "../../src/services/api/mcp-server";
 
 const dom = new Window({ url: "http://localhost/", settings: { device: { prefersReducedMotion: "reduce" } } });
 const originals = new Map<string, PropertyDescriptor | undefined>();
@@ -42,7 +43,8 @@ const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query
 const { default: MCPManager } = await import("../../src/components/mcp/mcp-manager");
 const { MCPConnectionEditor } = await import("../../src/components/mcp/mcp-connection-editor");
 const { AgentConnectorsBar } = await import("../../src/components/canvas/canvas-cloud-agent-connectors");
-const { http } = await import("../../src/services/api/request");
+const { QuickConnect, TokenManager } = await import("../../src/pages/mcp/mcp-access-setup");
+const { ApiError, http } = await import("../../src/services/api/request");
 const { useUserStore } = await import("../../src/stores/use-user-store");
 const template: MCPServerTemplate = {
     id: "example",
@@ -80,6 +82,7 @@ let client: InstanceType<typeof QueryClient>;
 let get: ReturnType<typeof spyOn>;
 let post: ReturnType<typeof spyOn>;
 let put: ReturnType<typeof spyOn>;
+let patch: ReturnType<typeof spyOn>;
 let remove: ReturnType<typeof spyOn>;
 
 function account(id: string) {
@@ -101,6 +104,9 @@ beforeEach(() => {
         return { ...verified, ...(input as MCPConnectionInput), parameters: {}, configuredSecrets: ["token"], tools: [], lastTestAt: undefined };
     });
     put = spyOn(http, "put").mockImplementation(async (_path, input) => ({ ...verified, ...(input as MCPConnectionInput), parameters: {}, configuredSecrets: ["token"] }));
+    patch = spyOn(http, "patch").mockImplementation(async (path) => {
+        throw new Error(`Unexpected PATCH ${path}`);
+    });
     remove = spyOn(http, "delete").mockResolvedValue({ deleted: true });
 });
 afterEach(async () => {
@@ -110,6 +116,7 @@ afterEach(async () => {
     get.mockRestore();
     post.mockRestore();
     put.mockRestore();
+    patch.mockRestore();
     remove.mockRestore();
 });
 afterAll(() => {
@@ -417,4 +424,208 @@ test("切换账号不会展示上一账号晚到的连接列表", async () => {
     await settle();
     expect(host.textContent).toContain("新账号连接");
     expect(host.textContent).not.toContain("旧账号连接");
+});
+
+function accessAuthorization(overrides: Partial<MCPAccessToken> = {}): MCPAccessToken {
+    return {
+        id: "authorization-a",
+        name: "已有创作 Agent",
+        tokenPrefix: "wsyh_mcp_sample",
+        revision: 7,
+        needsReinstall: false,
+        scopes: ["read", "skills", "resources"],
+        canvasIds: [],
+        allowedIPs: [],
+        createdAt: new Date(Date.now() - 86_400_000).toISOString(),
+        expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+        ...overrides,
+    };
+}
+
+function installationResult(tokenId: string): MCPInstallationCreated {
+    return {
+        id: "installation-a",
+        tokenId,
+        status: "pending",
+        prompt: "请为当前 Agent 安装影策 MCP。一次性测试凭据 wsyh_setup_fixture_only。",
+        guideURL: "http://localhost/api/mcp-install/guide/fixture",
+        guideSHA256: "fixture-guide-sha256",
+        expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+    };
+}
+
+function installationPrompt() {
+    return document.querySelector<HTMLTextAreaElement>('textarea[aria-label="安装提示词"]');
+}
+
+function cachedAccessData() {
+    return JSON.stringify(
+        client
+            .getQueryCache()
+            .getAll()
+            .map((query) => query.state.data),
+    );
+}
+
+test("快速接入新建授权并规范化 IP，安装提示词和原始令牌不进入缓存", async () => {
+    const tokens: MCPAccessToken[] = [];
+    const created = accessAuthorization({ id: "created-authorization", name: "我的 Agent", revision: 1 });
+    const result = installationResult(created.id);
+    const rawToken = "wsyh_mcp_fixture_raw_never_cached";
+    get.mockImplementation(async (path) => {
+        if (path === "/mcp-access/tokens") return { items: [...tokens] };
+        if (path === "/mcp-access/network") return { visitorIP: "198.51.100.7", recognized: true };
+        if (path === "/mcp-access/installations/installation-a") return { id: result.id, tokenId: result.tokenId, expiresAt: result.expiresAt, status: "pending" };
+        throw new Error(`Unexpected GET ${path}`);
+    });
+    post.mockImplementation(async (path, payload) => {
+        if (path === "/mcp-access/tokens") {
+            const input = payload as MCPAccessTokenInput;
+            const token = { ...created, name: input.name, scopes: input.scopes, canvasIds: input.canvasIds, allowedIPs: input.allowedIPs };
+            tokens.push(token);
+            return { token: rawToken, accessToken: token };
+        }
+        if (path === "/mcp-access/installations") return result;
+        throw new Error(`Unexpected POST ${path}`);
+    });
+
+    await render(<QuickConnect userId="user-a" />);
+    expect(field("授权备注").value).toBe("我的 Agent");
+    expect(host.textContent).not.toContain("Agent 客户端");
+    expect(host.textContent).not.toContain("config.toml");
+    expect(host.textContent).not.toContain("YINGCE_MCP_TOKEN");
+    expect(host.textContent).not.toContain("复制配置");
+    await act(async () => field("限制访问 IP").click());
+    await settle();
+    await textarea("IP 白名单", "203.0.113.8\n2001:db8::/64\n203.0.113.8");
+    await click("添加当前 IP");
+    await click("生成安装提示词");
+
+    expect(post.mock.calls[0][0]).toBe("/mcp-access/tokens");
+    expect(post.mock.calls[0][1]).toMatchObject({ name: "我的 Agent", scopes: ["read", "skills", "resources"], allowedIPs: ["203.0.113.8", "2001:db8::/64", "198.51.100.7"], canvasIds: [], expiresInDays: 30 });
+    expect(post.mock.calls[1][0]).toBe("/mcp-access/installations");
+    expect(post.mock.calls[1][1]).toMatchObject({ tokenId: created.id, expectedRevision: 1, endpoint: "http://localhost/api/mcp" });
+    expect(installationPrompt()?.value).toBe(result.prompt);
+    expect(host.textContent).toContain("等待 Agent 安装");
+    expect(host.textContent).not.toContain(rawToken);
+    expect(cachedAccessData()).not.toContain(result.prompt);
+    expect(cachedAccessData()).not.toContain(rawToken);
+    const persisted = Array.from({ length: localStorage.length }, (_, index) => localStorage.getItem(localStorage.key(index)!)).join("\n");
+    expect(persisted).not.toContain(result.prompt);
+    expect(persisted).not.toContain(rawToken);
+
+    await click("编辑授权");
+    expect(installationPrompt()).toBeNull();
+});
+
+test("快速接入复用已有授权，安装失败不显示提示词，领取不表示连接成功", async () => {
+    const token = accessAuthorization();
+    const result = installationResult(token.id);
+    get.mockImplementation(async (path) => {
+        if (path === "/mcp-access/tokens") return { items: [token] };
+        if (path === "/mcp-access/installations/installation-a") return { id: result.id, tokenId: result.tokenId, expiresAt: result.expiresAt, status: "claimed", clientName: "测试 Agent" };
+        throw new Error(`Unexpected GET ${path}`);
+    });
+    post.mockRejectedValueOnce(new Error("安装资料暂不可用")).mockResolvedValue(result);
+    await render(<QuickConnect userId="user-a" />);
+    expect(host.textContent).toContain(token.name);
+    expect(document.querySelector('input[placeholder="例如：我的创作 Agent"]')).toBeNull();
+    await click("生成安装提示词");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("安装资料暂不可用");
+    expect(installationPrompt()).toBeNull();
+    await click("生成安装提示词");
+    expect(post.mock.calls.map((call) => call[0])).toEqual(["/mcp-access/installations", "/mcp-access/installations"]);
+    expect(post.mock.calls[1][1]).toMatchObject({ tokenId: token.id, expectedRevision: token.revision });
+    expect(installationPrompt()?.value).toBe(result.prompt);
+    expect(host.textContent).toContain("已领取，等待连接验证");
+    expect(host.textContent).not.toContain("已验证连接");
+});
+
+test("快速接入切换账号后丢弃上一账号迟到的安装提示词", async () => {
+    const oldToken = accessAuthorization();
+    const newToken = accessAuthorization({ id: "authorization-b", name: "新账号授权" });
+    const result = installationResult(oldToken.id);
+    let finish!: (value: MCPInstallationCreated) => void;
+    get.mockImplementation(async (path) => {
+        if (path === "/mcp-access/tokens") return { items: [useUserStore.getState().user?.id === "user-a" ? oldToken : newToken] };
+        throw new Error(`Unexpected GET ${path}`);
+    });
+    post.mockImplementation(
+        () =>
+            new Promise<MCPInstallationCreated>((resolve) => {
+                finish = resolve;
+            }),
+    );
+    function AccountQuickConnect() {
+        const userId = useUserStore((state) => state.user?.id);
+        return userId ? <QuickConnect key={userId} userId={userId} /> : null;
+    }
+    await render(<AccountQuickConnect />);
+    await click("生成安装提示词");
+    await act(async () => account("user-b"));
+    await settle();
+    await act(async () => finish(result));
+    await settle();
+    expect(host.textContent).toContain(newToken.name);
+    expect(host.textContent).not.toContain(oldToken.name);
+    expect(installationPrompt()).toBeNull();
+    expect(cachedAccessData()).not.toContain(result.prompt);
+    expect(get.mock.calls.map((call) => call[0])).not.toContain("/mcp-access/installations/installation-a");
+});
+
+test("授权编辑携带修订号，冲突后重新载入再保存且不更换凭据", async () => {
+    let token = accessAuthorization();
+    get.mockImplementation(async (path) => {
+        if (path === "/mcp-access/tokens") return { items: [token] };
+        throw new Error(`Unexpected GET ${path}`);
+    });
+    patch.mockRejectedValueOnce(new ApiError("授权已被修改", { status: 409 }));
+    await render(<TokenManager userId="user-a" onConnect={() => {}} />);
+    await click("编辑");
+    await input("授权备注", "我修改的备注");
+    await click("保存授权");
+    expect(patch.mock.calls[0][0]).toBe("/mcp-access/tokens/authorization-a");
+    expect(patch.mock.calls[0][1]).toMatchObject({ name: "我修改的备注", expectedRevision: 7, scopes: token.scopes, allowedIPs: [], canvasIds: [] });
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("授权已被修改");
+    expect(button("保存授权").disabled).toBe(true);
+    expect(post.mock.calls).toHaveLength(0);
+
+    token = { ...token, name: "另一端的新备注", revision: 8 };
+    await click("重新载入授权");
+    expect(field("授权备注").value).toBe("另一端的新备注");
+    expect(button("保存授权").disabled).toBe(false);
+    patch.mockImplementation(async (_path, payload) => {
+        const input = payload as MCPAccessTokenUpdateInput;
+        token = { ...token, name: input.name, scopes: input.scopes, canvasIds: input.canvasIds, allowedIPs: input.allowedIPs, expiresAt: input.expiresAt, revision: 9 };
+        return token;
+    });
+    await input("授权备注", "确认后的备注");
+    await click("保存授权");
+    expect(patch.mock.calls[1][1]).toMatchObject({ name: "确认后的备注", expectedRevision: 8 });
+    expect(post.mock.calls).toHaveLength(0);
+    expect(host.textContent).toContain("确认后的备注");
+});
+
+test("未识别可信访问 IP 时不提供一键添加，关闭限制保存空名单", async () => {
+    get.mockImplementation(async (path) => {
+        if (path === "/mcp-access/tokens") return { items: [] };
+        if (path === "/mcp-access/network") return { visitorIP: "", recognized: false };
+        throw new Error(`Unexpected GET ${path}`);
+    });
+    const token = accessAuthorization({ revision: 1 });
+    post.mockImplementation(async (path, payload) => {
+        if (path === "/mcp-access/tokens") return { token: "fixture-unused-token", accessToken: { ...token, ...(payload as MCPAccessTokenInput) } };
+        if (path === "/mcp-access/installations") throw new Error("结束测试安装请求");
+        throw new Error(`Unexpected POST ${path}`);
+    });
+    await render(<QuickConnect userId="user-a" />);
+    await act(async () => field("限制访问 IP").click());
+    await settle();
+    expect(document.body.textContent).toContain("当前网络未提供可信访问 IP");
+    expect([...document.querySelectorAll("button")].some((item) => item.textContent?.includes("添加当前 IP"))).toBe(false);
+    await textarea("IP 白名单", "203.0.113.9");
+    await act(async () => field("限制访问 IP").click());
+    await click("生成安装提示词");
+    expect(post.mock.calls[0][1]).toMatchObject({ allowedIPs: [] });
+    expect(installationPrompt()).toBeNull();
 });

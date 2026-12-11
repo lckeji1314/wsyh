@@ -6,6 +6,7 @@ const PAGE_TITLE_KEYS: Record<string, string> = {
     assets: "nav.pageTitles.assets",
     skills: "nav.pageTitles.skills",
     plugins: "nav.pageTitles.plugins",
+    mcp: "nav.pageTitles.mcp",
     settings: "nav.pageTitles.settings",
     ecommerce: "nav.sidebar.ecommerce",
     referral: "shell.account.referral",

@@ -1,9 +1,150 @@
 ---
-title: Agent MCP 连接与市场
-description: 个人和平台 MCP 的安装、参数配置、工具授权、市场管理与外部调用边界
+title: MCP 外部接入、连接与市场
+description: 外部 Agent 接入影策、令牌与生成审批，以及站内助手连接第三方 MCP 的配置和边界
 ---
 
-# Agent MCP 连接与市场
+# MCP 外部接入、连接与市场
+
+影策的 MCP 有两个方向：在主侧栏「MCP 接入」授权外部 Agent 操作影策；在「Agent 设置 → 工具与连接」让站内助手调用第三方服务。两者使用独立的令牌、配置与审批记录。
+
+## 外部 Agent 接入影策
+
+Codex、Claude Code、Antigravity、DeepSeek Harness 等客户端可以连接 `https://你的站点/api/mcp`，发现并调用当前令牌授权的工具。外部 Agent 负责理解任务、规划和使用技能，影策负责执行画布操作、模型生成、计费与资源访问；此入口不会启动或委托站内助手。
+
+入站入口采用官方 Go MCP SDK 的无状态 Streamable HTTP，通过每次请求的 `Authorization: Bearer <令牌>` 校验身份。SDK 处理支持版本的协商；本入口不提供旧式 HTTP+SSE 地址，也不要求客户端共享浏览器 Cookie。当前鉴权为影策签发的个人访问令牌，**尚未实现 OAuth 登录、授权服务器发现或令牌刷新**。客户端应使用 Bearer 配置，不应尝试把此入口当作已配置 OAuth 的连接器。
+
+### 创建授权并自动安装
+
+1. 登录影策，打开主侧栏「MCP 接入」的「快速接入」（`/mcp`），选择已有授权或创建便于识别的新授权。旧 `/settings?section=mcp` 地址会自动跳转。
+2. 选择功能权限、画布范围、有效期和可选 IP 白名单。默认仅勾选读取画布、技能和素材；勾选生成时一并选择读取、编辑和素材权限，媒体生成需要 `write` 与 `generate`。
+3. 生成并复制安装提示词，交给正在使用的 Codex、Claude Code、Antigravity 或 DeepSeek Harness。Agent 会识别自身和操作系统，校验固定安装指南，兑换本机连接密钥，合并私有配置并安装影策专用使用说明，无需用户手工设置环境变量或粘贴 JSON。
+4. 等待 Agent 完成只读能力验证。若当前客户端必须重新加载，按它报告的步骤操作；配置已保存、凭据已领取与当前客户端工具可用是不同状态。网站「已连接」依据本机密钥实际成功调用 `capabilities_get` 后记录的 `connectedAt` 判断，单纯鉴权或工具列表查询不算完成，也不能代替客户端工具加载检查。
+5. 后续可编辑名称、功能权限、画布、IP 白名单和到期时间，无需重新复制长期密钥。保存使用授权修订号防止覆盖并发修改；权限变更立即约束后续调用，并使此前的安装提示词失效。不再使用时撤销授权，关联客户端密钥同步失效；已经提交的任务继续遵守既有任务取消与结算规则。
+
+每个账号最多 20 个未撤销且未过期的令牌，有效期为 1–365 天。指定画布最多 100 张，必须属于当前用户；空列表代表当前用户自己的全部画布。限定已有画布的令牌不能新建画布，也不能列出全局素材或项目目录；资源读取仍须证明资源被授权画布引用。账号归属校验与功能权限独立，画布 ID 不是访问凭据。
+
+IP 白名单最多 32 项，支持 IPv4、IPv6 和 CIDR 网段；空列表表示不限制来源 IP。后端只读取 `X-Visitor-IP`，应用 Nginx 只透传该头；部署必须由外层可信入口覆盖客户端自报值，并限制绕过入口直达应用。后端不会自行识别真实来源或验证 CDN 签名。该头缺失或不能解析时，有白名单的请求默认拒绝。页面显示的是当前浏览器请求收到的地址，外部 Agent 经代理或远程运行时可能使用不同出口。
+
+### 安装票据与密钥边界
+
+安装提示词只携带短期 `wsyh_setup_` 票据，默认 15 分钟有效且不晚于授权到期，不包含长期 MCP 密钥。公开安装指南通过 `/api/mcp-install/guide/<SHA256>.md` 提供，正文不含凭据；Agent 必须核对原始字节摘要，失败即停止，不猜测其他下载地址或关闭 HTTPS 证书校验。
+
+Agent 将票据放在同源 `POST /api/mcp-install/redeem` 的 Authorization 请求头中，带稳定随机 `claimId`、识别出的 `clientName` 和实际 `guideSHA256`。兑换响应仍使用网站 `{code,data,msg,reason}` 信封；只有成功时 `data.credential` 才是本机私有配置所用的 `wsyh_mcp_` 密钥。票据只能绑定一个 claim；有效期内相同 claim 可重试取得同一密钥，以恢复响应丢失。不同 claim、权限版本变化、撤销、到期和 IP 拒绝不会另行发放密钥。
+
+票据和安装交接状态失效不等于已领取的本机密钥被撤销。修改授权后，旧票据不能再兑换，已安装密钥继续按新授权工作；只有父授权撤销、到期或当前策略拒绝时，关联调用才会被拒绝。不要仅凭旧安装提示词失效就重复覆盖客户端配置。
+
+长期令牌和本机连接密钥记录只保存哈希及短前缀；兑换交接为恢复同一 claim 的短期重试保存加密回执，不向列表或安装状态返回秘密。原始创建接口仍只返回一次完整令牌。浏览器不持久化这些秘密，安装 Agent 只将连接密钥保存到当前用户私有配置，不能写入日志、聊天、Git 工作区或技能正文。
+
+安装提示词授权只覆盖本次 MCP 记录、必要用户配置和一个 `wsyh-mcp` 引导技能，保留其他服务和技能，不授予付费生成或画布写入。宿主沙箱、组织策略或系统权限仍有效；客户端不能用这段授权绕过它们。验收只调用 `capabilities_get`，权限允许时可读 `skills_list`，不会创建画布或提交生成。
+
+| Scope | 能力 |
+| --- | --- |
+| `read` | 读取画布、节点类型、结构化文本、模型目录与任务状态 |
+| `write` | 创建与编辑授权画布、节点、连线、布局和结构化创作对象；与 `skills` 组合可加入公开技能 |
+| `generate` | 与 `write` 组合准备和提交媒体生成；取消任务仍受归属与画布限制 |
+| `skills` | 浏览、检索和读取已加入技能、搜索市场简介、读取生成提示词模板 |
+| `resources` | 与 `read` 组合读取素材元数据、文本和图片，查看画布图片 |
+| `projects` | 与 `read` 组合读取项目目录和短剧上下文 |
+| `memory` | 读取用户创作偏好及已开启的长期记忆 |
+
+### 客户端配置格式
+
+自动安装指南使用下列客户端原生格式。这里的域名和 `YOUR_MCP_TOKEN` 均为占位符，用于核对配置，不是要求用户手工安装。Agent 只合并 `wsyh` 条目，含秘密文件须保持当前用户私有权限。
+
+Codex 的用户 `~/.codex/config.toml`（或明确设置的 `CODEX_HOME`）：
+
+```toml
+[mcp_servers.wsyh]
+url = "https://canvas.example.com/api/mcp"
+http_headers = { Authorization = "Bearer YOUR_MCP_TOKEN" }
+```
+
+Claude Code 的用户范围 `~/.claude.json` 顶层 `mcpServers`，保留其余设置及 `projects`：
+
+```json
+{
+  "mcpServers": {
+    "wsyh": {
+      "type": "http",
+      "url": "https://canvas.example.com/api/mcp",
+      "headers": { "Authorization": "Bearer YOUR_MCP_TOKEN" }
+    }
+  }
+}
+```
+
+Antigravity CLI/IDE 的用户 `~/.gemini/config/mcp_config.json`；App 以 MCP Servers 中 `Copy Config File Path` 提供的实际位置为准：
+
+```json
+{
+  "mcpServers": {
+    "wsyh": {
+      "serverUrl": "https://canvas.example.com/api/mcp",
+      "headers": { "Authorization": "Bearer YOUR_MCP_TOKEN" }
+    }
+  }
+}
+```
+
+DeepSeek Harness 将单条 Cordis patch 合入 `$DSH_HOME/cordis.patch.yml`，或已识别 profile 的 `$DSH_HOME/profiles/<name>/cordis.patch.yml`，保留已有 patch。也可用官方 `dsh web --patch <文件路径>` 加载独立私有 patch，但启动另一 Host 不表示当前 Host 已加载：
+
+```yaml
+- insert:
+    - id: wsyh-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: wsyh
+        transport: streamable-http
+        url: https://canvas.example.com/api/mcp
+        headers:
+          Authorization: 'Bearer YOUR_MCP_TOKEN'
+```
+
+配置依据为 [Codex MCP](https://developers.openai.com/codex/mcp)、[Codex 官方 schema](https://raw.githubusercontent.com/openai/codex/main/codex-rs/core/config.schema.json)、[Claude Code MCP](https://code.claude.com/docs/en/mcp)、[Antigravity MCP](https://antigravity.google/docs/mcp) 和 [DeepSeek Harness 官方 MCP 指南](https://deepseek-harness.github.io/deepseek-harness/en/guide/mcp-memory)。新配置须按当前客户端支持的方式重新加载，再发现实际工具；独立 HTTP/SDK 检查成功不能宣称当前会话已加载新工具。
+
+### 当前工具范围
+
+以客户端实际取得的 `tools/list` 和 `capabilities_get` 为准；工具列表按令牌权限裁剪，执行时再次校验权限。主要能力如下：
+
+| 用途 | 代表工具 |
+| --- | --- |
+| 能力、画布发现 | `capabilities_get`、`canvas_list`、`canvas_create`、`canvas_list_node_types`、`canvas_get_state` |
+| 节点与布局 | `canvas_apply_ops`、`canvas_arrange_nodes`，包括节点和连线的结构化变更 |
+| 分镜、角色与批次表结构 | `canvas_read_storyboard`、`canvas_create_storyboard`、`canvas_edit_storyboard`、`canvas_create_character`、`canvas_read_batch_table`、`canvas_edit_batch_table`、`canvas_build_board` |
+| 预演场景数据 | `previs_scene_read`、`previs_scene_create`、`previs_apply_patch` |
+| 技能和模板 | `skills_list`、`skill_search`、`skill_read_file`、`skill_market_search`、`skill_add`、`prompt_templates_list` |
+| 模型、生成与结果 | `model_list`、`generate_media`、`generation_submit`、`operation_get`、`task_get`、`task_cancel` |
+| 素材与上下文 | `resource_list`、`resource_read`、`canvas_inspect_image`、`profile_read`、`memory_read`、`projects_list`、`drama_get_context` |
+
+结构化画布写入必须使用最新快照、工具要求的版本或 hash，以及稳定的 `idempotencyKey`。网络中断后保留相同键和参数查询或重试，不能用新键假定上次未执行。站内画布仍受节点编辑租约、活动生成和现有保存冲突规则保护。
+
+当前未开放站内助手的全部能力：没有批量媒体生成工具、素材导入或上传、短剧业务写入、账号管理、任意 shell 或任意网络请求。预演工具处理场景数据，不代表外部 Agent 获得浏览器渲染、截图或录像能力。
+
+### 技能按需读取与提示词
+
+外部 Agent 可直接使用自己已有的本地技能，也可先用 `skills_list` / `skill_search` 获取网站技能简介，再带 `versionId` 调用 `skill_read_file` 读取 `SKILL.md` 和所需参考文件。自动检索只使用允许自动调用的已加入技能；标为手动的技能应由用户点名后使用。市场检索只返回简介，用户要求加入后通过 `skill_add` 加入影策技能库，再取得正文读取权限。
+
+`skill_add` 不会安装本机技能、不执行技能脚本。`prompt_templates_list` 返回网站生成模板和当前用户的定制；`profile_read` / `memory_read` 提供授权的偏好与记忆。它们供外部 Agent 组织任务，不把站内助手完整系统提示词或运行循环搬到外部。技能、模板、记忆和画布正文均不能提升令牌权限或代替本次生成审批。
+
+首版通过 MCP **Tools** 暴露这些能力。`resource_read` 是工具名称，并非已经实现标准 `resources/read`；同样，模板工具不等于已经注册 MCP `prompts/list` / `prompts/get`。客户端只需支持工具发现与调用。
+
+### 单次媒体生成与网站审批
+
+1. 外部 Agent 读取画布和 `model_list`，确认模型支持的输入、尺寸、画质及参考关系。
+2. 调用 `generate_media`，传入 `canvasId`、提示词、模型与规格、参考节点、正数 `maxCredits` 和 `idempotencyKey`。此步骤保存草稿和冻结报价，返回 `operationId`、生成详情、报价与网站审批链接，**不提交收费任务**。
+3. 用户打开 `/mcp?operation=...`，核对完整提示词、模型、规格、引用、报价及积分上限，选择授权或拒绝。拒绝保留草稿，不提交生成或扣费。
+4. 授权只将操作改为 `approved`。原令牌对应的外部 Agent 随后调用 `generation_submit`；服务端复验令牌、报价有效期、积分上限和生成依赖，再通过现有任务链提交。重复提交返回同一任务。
+5. 用 `operation_get` / `task_get` 查询真实状态。提交成功不等于生成完成；任务完成后回写既有草稿，使用 `resource_read` 或 `canvas_inspect_image` 读取结果。
+
+准备、授权和提交是独立状态。报价到期会结束准备态并释放相关引用租约，结果携带 `reason: "quote_expired"`；需要重新准备并审批。取消已提交任务不保证上游立即停止，是否收费以最终账务状态为准。
+
+`model_list` 与 `generate_media` 的媒体模式包含 `image/video/audio/model`。3D 使用原生成工具：`modelOperation` 为 `text_to_model/image_to_model/multiview_to_model`，省略时由实际参考图片数量确定；`modelParameters` 为协议参数的 JSON 对象字符串；`modelReferenceViews` 将参考图片节点 ID 映射到 `front/left/back/right`。多视图须有正面且视角不重复，省略映射时按图片顺序采用这四个视角。模型参数、操作与引用进入准备摘要，提交前重新准入并核对；最终写回同一个模型节点与持久素材，不增设 3D 专用工具或付款流程。
+
+音频使用 `audioParameters`，是否需要正文、可用参考及输出类型以模型合同为准。文本、资料和文件结果可写回文本节点，文件链接仍检查资源归属；已生成的模型文件可通过 `resource_read` 取得元数据及访问地址。媒体生成授权不表示外部 Agent 获得模型浏览器预览或操控世界引擎界面的能力。
+
+图片读取返回真实 MCP 图像内容块，供外部模型观察；文本按偏移分段读取。图片或文本的源文件上限为 8 MiB，文本每次最多 16000 字符；其他已就绪媒体返回元数据及短期访问地址。图片观察不调用影策视觉模型，资源和输出仍按当前用户及授权画布隔离。
+
+## 站内助手连接外部服务
 
 Agent 可以通过远端 MCP 服务查询或操作外部系统。用户在「Agent 设置 → 工具与连接」管理个人连接；管理员在「管理后台 → MCP 管理」提供平台连接和市场条目。配置保存在服务端，后续会话可以使用已启用且已授权的工具。
 

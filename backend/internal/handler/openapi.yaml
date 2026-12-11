@@ -11,6 +11,10 @@ info:
 
     TypeScript 调用面仍是 `web/src/services/api` 的 `http` 模块，不从本规范生成客户端。
 
+    `/mcp` 是独立 MCP JSON-RPC 入口，使用个人 MCP Bearer 令牌而非 Cookie，也不使用网站业务信封。
+    `/mcp-access` 是仅限登录 Cookie 的令牌管理、安装交接与网站审批接口，仍使用业务信封。
+    `/mcp-install/guide/{sha256}.md` 为不含秘密的公开安装指南；`/mcp-install/redeem` 使用短期安装票据兑换本机密钥，响应使用业务信封。
+
     自由画布、素材和资源、创作对话、任务和文本 SSE 在 `/api/teams/{teamId}/workspace` 下使用相同的路径、请求和响应。该前缀只接受有效成员；团队资源不签发公开地址。团队提交任务前须确认报价，只从发起成员的团队额度扣费。
 servers:
   - url: /api
@@ -29,7 +33,7 @@ tags:
   - name: models
   - name: agent
   - name: mcp
-    description: Agent 个人及平台 MCP 连接、工具发现与市场配置
+    description: 外部 Agent 入站 MCP、个人令牌与网站审批，以及站内 Agent 的第三方 MCP 连接和市场配置
   - name: admin
   - name: skills
     description: 有效登录用户可浏览、读取可见技能并加入自己的技能库使用；上传创建、编辑、GitHub安装或同步、删除及平台管理仅限管理员，旧技能所有者身份不授予管理权限。
@@ -3416,6 +3420,393 @@ paths:
           description: 返回更新后的生效偏好视图
         "409":
           description: 偏好 revision 已变化，须重新读取后保存
+  /mcp:
+    post:
+      tags: [mcp]
+      operationId: callYingceMCP
+      summary: 外部 Agent 的 MCP JSON-RPC 入口
+      description: |
+        无状态 Streamable HTTP；官方 SDK 处理协议版本协商、tools/list 与 tools/call。
+        每次请求使用影策个人 MCP Bearer 令牌；不使用网站 Cookie 或业务成功信封，当前未实现 OAuth。
+        工具按令牌 scope 裁剪并在执行时复验归属。工具业务失败在 result 中表示为 isError=true，
+        structuredContent 包含 message/reason/code。普通成功结果包含 structuredContent 和文本块，
+        图片读取额外包含 image 内容块。媒体生成先准备草稿与报价，网站批准后由原令牌 generation_submit。
+        请求最多160KiB、处理期限60秒、每账号每分钟120次。返回 Cache-Control=no-store。
+        此入口只注册 Tools，尚未提供 MCP Resources 或 Prompts 注册，也不启动站内助手。
+      security:
+        - mcpBearer: []
+      parameters:
+        - name: MCP-Protocol-Version
+          in: header
+          description: 按客户端与官方 SDK 使用的协议版本发送；现代协议每请求声明，旧协议通过 initialize 协商。
+          schema: { type: string, example: '2026-07-28' }
+        - name: Mcp-Method
+          in: header
+          description: 现代协议中镜像 JSON-RPC method，由 MCP SDK 管理。
+          schema: { type: string }
+        - name: Mcp-Name
+          in: header
+          description: 现代 tools/call 请求中镜像工具名称，由 MCP SDK 管理。
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MCPJSONRPCRequest' }
+      responses:
+        '200':
+          description: MCP JSON-RPC 结果或协议错误；HTTP成功不表示工具业务成功。
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MCPJSONRPCResponse' }
+        '202': { description: MCP SDK 已接收无需响应的通知 }
+        '400': { description: 协议参数、版本或请求格式无效 }
+        '401':
+          description: 缺少、无效、过期或已撤销的MCP令牌；不支持用Cookie代替。
+          headers:
+            WWW-Authenticate: { schema: { type: string }, description: Bearer realm与invalid_token提示 }
+          content:
+            application/json:
+              schema: { type: object, required: [error], properties: { error: { type: string, enum: [invalid_token] } } }
+        '403':
+          description: 请求Origin未被允许，或MCP授权策略/IP白名单拒绝。
+          content:
+            application/json:
+              schema: { type: object, required: [error], properties: { error: { type: string, enum: [origin_not_allowed, access_denied] }, message: { type: string } } }
+        '405': { description: 无状态入口不提供旧式GET事件流或DELETE会话 }
+        '413': { description: 请求正文超过上限 }
+        '429': { $ref: '#/components/responses/Error' }
+  /mcp-access/tokens:
+    get:
+      tags: [mcp]
+      operationId: listMCPAccessTokens
+      summary: 列出当前账号的MCP接入令牌
+      description: 仅登录Cookie鉴权；不返回明文令牌或哈希。包含撤销和到期信息，Cache-Control=no-store。
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200':
+          description: data.items为令牌视图
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Envelope' }
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [items]
+                        properties:
+                          items: { type: array, items: { $ref: '#/components/schemas/MCPAccessToken' } }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [mcp]
+      operationId: createMCPAccessToken
+      summary: 创建当前账号的MCP接入令牌
+      description: 仅登录Cookie鉴权。每账号最多20个有效令牌；请求最多16KiB，每分钟10次。data.token只返回一次，服务器仅保存哈希与短前缀，Cache-Control=no-store。
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MCPAccessTokenInput' }
+      responses:
+        '200':
+          description: data.token为本次一次性明文，data.accessToken为后续可查询的令牌视图
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Envelope' }
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [token, accessToken]
+                        properties:
+                          token: { type: string, readOnly: true, description: 仅此响应返回，不写入日志或持久化浏览器缓存 }
+                          accessToken: { $ref: '#/components/schemas/MCPAccessToken' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /mcp-access/tokens/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [mcp]
+      operationId: updateMCPAccessToken
+      summary: 编辑本人的MCP授权策略
+      description: |
+        仅登录Cookie鉴权；以expectedRevision原子替换完整策略并递增revision，冲突返回409。
+        canvasIds和allowedIPs省略等同空列表，调用方应发送完整编辑值。已撤销授权不能编辑。
+        已安装密钥继续受新策略约束；旧安装票据失效。不返回新秘密。请求最多16KiB，每账号每分钟30次。
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MCPAccessTokenUpdate' }
+      responses:
+        '200':
+          description: data为更新后的授权视图
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Envelope' }
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/MCPAccessToken' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [mcp]
+      operationId: revokeMCPAccessToken
+      summary: 撤销本人的MCP接入令牌
+      description: 仅登录Cookie鉴权；后续调用和未提交的生成将无法准入，已提交任务仍依现有任务规则处理。
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200':
+          description: data.revoked=true
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Envelope' }
+                  - type: object
+                    properties:
+                      data: { type: object, required: [revoked], properties: { revoked: { type: boolean, enum: [true] } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /mcp-access/network:
+    get:
+      tags: [mcp]
+      operationId: getMCPAccessNetwork
+      summary: 查看当前请求X-Visitor-IP的解析结果
+      description: |
+        仅登录Cookie鉴权；只解析X-Visitor-IP，缺失或无法解析时visitorIP为空、recognized=false。
+        应用Nginx只透传该头，可信性依赖外层入口覆盖客户端自报值且限制绕过入口。
+        后端不自行识别真实来源或验证CDN签名；recognized仅表示可解析，不证明来源可信。浏览器与外部Agent出口可能不同。
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200':
+          description: data为当前请求X-Visitor-IP的解析结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Envelope' }
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [visitorIP, recognized]
+                        properties:
+                          visitorIP: { type: string }
+                          recognized: { type: boolean }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /mcp-access/installations:
+    post:
+      tags: [mcp]
+      operationId: createMCPInstallation
+      summary: 为已有MCP授权生成自动安装提示词
+      description: |
+        仅登录Cookie鉴权，校验expectedRevision与当前有效授权。endpoint必须是当前站点同源/api/mcp，
+        不含用户信息、查询或片段，非回环地址必须HTTPS。票据15分钟到期且不晚于父授权到期。
+        每账号最多20条尚未到期安装票据，请求最多8KiB、每账号每分钟10次。
+        prompt含wsyh_setup_短期票据，不含长期密钥，不写日志或浏览器持久缓存。Cache-Control=no-store。
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MCPInstallationInput' }
+      responses:
+        '200':
+          description: data包含安装状态、固定指南地址及一次性展示的提示词
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Envelope' }
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/MCPInstallationCreated' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /mcp-access/installations/{id}:
+    get:
+      tags: [mcp]
+      operationId: getMCPInstallationStatus
+      summary: 查询本人安装交接状态
+      description: 仅登录Cookie鉴权。只返回公开状态字段，不返回票据、密钥或加密回执。connected依据本机密钥实际成功调用capabilities_get后记录的connectedAt，不接受Agent自报；不证明某个客户端会话已刷新工具。安装回执失效不等于已兑换密钥撤销。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: data为安装交接状态
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Envelope' }
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/MCPInstallation' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /mcp-install/guide/{sha256}.md:
+    get:
+      tags: [mcp]
+      operationId: getMCPInstallationGuide
+      summary: 下载不含凭据的固定安装指南
+      description: 公开原始Markdown字节，不需要Cookie或Bearer；摘要必须匹配当前嵌入指南，否则404。客户端执行前须自行核对SHA-256，禁止重定向或摘要不符后猜测其他来源。
+      security: []
+      parameters:
+        - { name: sha256, in: path, required: true, schema: { type: string, pattern: '^[a-f0-9]{64}$' } }
+      responses:
+        '200':
+          description: 与路径摘要相符的原始指南
+          headers:
+            Cache-Control: { schema: { type: string, enum: ['public, max-age=31536000, immutable'] } }
+            ETag: { schema: { type: string }, description: 双引号包裹的SHA-256 }
+            X-Content-Type-Options: { schema: { type: string, enum: [nosniff] } }
+          content:
+            text/markdown:
+              schema: { type: string }
+        '404': { description: 安装指南摘要不存在或已不属于当前服务版本 }
+  /mcp-install/redeem:
+    post:
+      tags: [mcp]
+      operationId: redeemMCPInstallation
+      summary: 用短期安装票据领取本机MCP连接密钥
+      description: |
+        使用wsyh_setup_票据，不使用网站Cookie或长期MCP Bearer。请求最多4KiB；全局每分钟120次，每来源IP每分钟20次。
+        票据绑定授权revision、指南摘要、同源端点和首个claimId/clientName；同一claim在票据有效期内可重试获取相同密钥，其他claim返回409。
+        兑换复验父授权、IP白名单及到期时间，每账号最多100个有效客户端密钥。响应Cache-Control=no-store，真正密钥在业务信封data.credential中。
+        凭据不得放URL、日志、聊天或技能正文；只有私有本机配置可保存。领取成功不表示客户端已连接。
+      security: [{ mcpInstallTicket: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MCPInstallationClaim' }
+      responses:
+        '200':
+          description: code=0且data为本机连接凭据；同claim重试在票据有效期内返回同一密钥
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Envelope' }
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/MCPInstallationCredential' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /mcp-access/operations:
+    get:
+      tags: [mcp]
+      operationId: listMCPAccessOperations
+      summary: 查看本人最近的MCP操作及媒体审批
+      description: 仅登录Cookie鉴权；最多50条，包含画布写入回执和媒体生成操作。Cache-Control=no-store。
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200':
+          description: data.items为操作视图
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Envelope' }
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [items]
+                        properties:
+                          items: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/MCPAccessOperation' } }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /mcp-access/operations/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [mcp]
+      operationId: getMCPAccessOperation
+      summary: 查看本人单个MCP操作
+      description: 仅登录Cookie鉴权；查询时整理到期准备态及已结束任务。普通操作没有generation、quote或媒体审批。
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200':
+          description: data为操作视图
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Envelope' }
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/MCPAccessOperation' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /mcp-access/operations/{id}/decision:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [mcp]
+      operationId: decideMCPAccessOperation
+      summary: 用户在网站授权或拒绝单次媒体生成
+      description: |
+        仅登录Cookie鉴权，MCP Bearer不能代替用户审批。请求最多4KiB。
+        approve仅将pending_approval置为approved，不自动提交任务或调用模型；原令牌随后调用generation_submit。
+        reject保留草稿，不提交生成或扣费。只接受本人generate_media操作，报价过期、预算不足或状态冲突时拒绝。
+        同一approved/approve或rejected/reject重复决定返回现有结果。
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [approve, reject] }
+      responses:
+        '200':
+          description: data为更新后的操作视图
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Envelope' }
+                  - type: object
+                    properties:
+                      data: { $ref: '#/components/schemas/MCPAccessOperation' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
   /agent/mcp/catalog:
     get:
       tags: [agent, mcp]
@@ -6341,6 +6732,16 @@ components:
       type: apiKey
       in: cookie
       name: open_ai_canvas_session
+    mcpBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: 影策签发的wsyh_mcp_个人访问令牌或本机连接密钥；只用于/mcp，不替代网站Cookie，不是OAuth登录。
+    mcpInstallTicket:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: wsyh_setup_短期安装票据，仅用于/mcp-install/redeem，不可直接调用MCP工具。
   schemas:
     WorkbenchTemplateValues:
       type: object
@@ -6420,6 +6821,238 @@ components:
         presets:
           type: array
           items: { $ref: "#/components/schemas/WorkbenchPresetInput" }
+    MCPJSONRPCRequest:
+      type: object
+      required: [jsonrpc, method]
+      additionalProperties: false
+      properties:
+        jsonrpc: { type: string, enum: ['2.0'] }
+        id:
+          oneOf:
+            - { type: string }
+            - { type: integer }
+          description: 请求关联ID；通知省略。不是业务幂等键。
+        method: { type: string, example: tools/call }
+        params:
+          type: object
+          additionalProperties: true
+          description: MCP方法参数，包括版本所需_meta。工具调用传name和arguments，工具输入以tools/list返回的JSON Schema为准。
+    MCPJSONRPCResponse:
+      type: object
+      required: [jsonrpc, id]
+      properties:
+        jsonrpc: { type: string, enum: ['2.0'] }
+        id:
+          nullable: true
+          oneOf:
+            - { type: string }
+            - { type: integer }
+        result:
+          type: object
+          additionalProperties: true
+          description: 与协商协议版本对应的MCP结果；tools/call检查isError并读取structuredContent/content。
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: integer }
+            message: { type: string }
+            data: { type: object, additionalProperties: true }
+      description: result和error二者只返回其一，不套网站业务信封。
+    MCPAccessScope:
+      type: string
+      enum: [read, write, generate, skills, resources, projects, memory]
+    MCPAllowedIPs:
+      type: array
+      maxItems: 32
+      uniqueItems: true
+      items: { type: string, minLength: 1 }
+      description: IPv4、IPv6或CIDR白名单，规范化后校验重复；空列表不限制。仅匹配X-Visitor-IP，可信性依赖外层入口覆盖该头并禁止绕过；该头无法解析且白名单非空时拒绝。
+    MCPAccessTokenInput:
+      type: object
+      additionalProperties: false
+      required: [name, scopes, expiresInDays]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100, description: 去除首尾空白后非空，不允许控制字符 }
+        scopes:
+          type: array
+          minItems: 1
+          maxItems: 7
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/MCPAccessScope' }
+        canvasIds:
+          type: array
+          maxItems: 100
+          uniqueItems: true
+          items: { type: string, minLength: 1, maxLength: 80 }
+          description: 本人画布ID白名单；空数组或省略表示本人全部画布。限定已有画布时不能新建画布或列出全局素材/项目目录。
+        expiresInDays: { type: integer, minimum: 1, maximum: 365 }
+        allowedIPs: { $ref: '#/components/schemas/MCPAllowedIPs' }
+    MCPAccessTokenUpdate:
+      type: object
+      additionalProperties: false
+      required: [name, scopes, expiresAt, expectedRevision]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100, description: 去除首尾空白后非空，不允许控制字符 }
+        scopes:
+          type: array
+          minItems: 1
+          maxItems: 7
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/MCPAccessScope' }
+        canvasIds:
+          type: array
+          maxItems: 100
+          uniqueItems: true
+          items: { type: string, minLength: 1, maxLength: 80 }
+          description: 本人画布白名单，省略或空数组替换为本人全部画布权限。
+        allowedIPs: { $ref: '#/components/schemas/MCPAllowedIPs' }
+        expiresAt: { type: string, format: date-time, description: 晚于当前时间且不超过365天 }
+        expectedRevision: { type: integer, format: int64, minimum: 1, description: 读取时取得的revision，用于并发冲突检查 }
+    MCPAccessToken:
+      type: object
+      required: [id, name, tokenPrefix, scopes, canvasIds, allowedIPs, revision, needsReinstall, expiresAt, createdAt]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        tokenPrefix: { type: string, description: 仅供识别的短前缀，不能用作凭据 }
+        scopes: { type: array, items: { $ref: '#/components/schemas/MCPAccessScope' } }
+        canvasIds: { type: array, items: { type: string } }
+        allowedIPs: { $ref: '#/components/schemas/MCPAllowedIPs' }
+        revision: { type: integer, format: int64, minimum: 1 }
+        needsReinstall: { type: boolean, description: 旧前缀授权需要重新安装；旧密钥不作为新前缀凭据继续使用 }
+        expiresAt: { type: string, format: date-time }
+        revokedAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+        lastUsedAt: { type: string, format: date-time }
+    MCPInstallationInput:
+      type: object
+      additionalProperties: false
+      required: [tokenId, expectedRevision, endpoint]
+      properties:
+        tokenId: { type: string, minLength: 1, maxLength: 36 }
+        expectedRevision: { type: integer, format: int64, minimum: 1 }
+        endpoint: { type: string, format: uri, description: 当前站点同源/api/mcp，非回环地址须HTTPS，不含用户信息、查询或片段 }
+    MCPInstallation:
+      type: object
+      required: [id, tokenId, expiresAt, status]
+      properties:
+        id: { type: string }
+        tokenId: { type: string }
+        expiresAt: { type: string, format: date-time }
+        status: { type: string, enum: [pending, claimed, connected, expired, invalidated] }
+        clientName: { type: string }
+        connectedAt: { type: string, format: date-time, description: 本机密钥实际成功调用capabilities_get后记录的连接时间，不是单纯鉴权或客户端自报 }
+    MCPInstallationCreated:
+      allOf:
+        - { $ref: '#/components/schemas/MCPInstallation' }
+        - type: object
+          required: [prompt, guideURL, guideSHA256]
+          properties:
+            prompt: { type: string, readOnly: true, description: 含短期安装票据的完整授权提示词，不写入日志或浏览器持久缓存 }
+            guideURL: { type: string, format: uri }
+            guideSHA256: { type: string, pattern: '^[a-f0-9]{64}$' }
+    MCPInstallationClaim:
+      type: object
+      additionalProperties: false
+      required: [claimId, clientName, guideSHA256]
+      properties:
+        claimId: { type: string, pattern: '^[A-Za-z0-9_-]{16,128}$', description: 本次安装固定的随机标识；断线重试不得更换 }
+        clientName: { type: string, minLength: 1, maxLength: 80, description: 识别出的当前客户端名称，不含控制字符 }
+        guideSHA256: { type: string, pattern: '^[a-f0-9]{64}$', description: 下载指南原始字节的实际SHA-256 }
+    MCPInstallationCredential:
+      type: object
+      required: [credential, endpoint, serverName, credentialId, tokenId, expiresAt]
+      properties:
+        credential: { type: string, readOnly: true, pattern: '^wsyh_mcp_[A-Za-z0-9_-]{43}$', description: 仅安全落盘至本机私有配置，不打印、不持久化浏览器缓存 }
+        endpoint: { type: string, format: uri }
+        serverName: { type: string, enum: [wsyh] }
+        credentialId: { type: string }
+        tokenId: { type: string }
+        expiresAt: { type: string, format: date-time }
+    MCPGenerationQuote:
+      type: object
+      required: [id, amountMicrocredits, amountCredits, billingMode, estimated, expiresAt]
+      properties:
+        id: { type: string }
+        amountMicrocredits: { type: integer, format: int64, description: 1积分等于1000000微积分 }
+        amountCredits: { type: number }
+        billingMode: { type: string }
+        estimated: { type: boolean }
+        expiresAt: { type: string, format: date-time }
+    MCPGenerationPreview:
+      type: object
+      description: 冻结并展示供用户审批的生成公开参数；不包含上游凭据、内部准备态或模型运行循环。
+      properties:
+        mode: { type: string, enum: [image, video, audio, model] }
+        prompt: { type: string }
+        nodeId: { type: string }
+        title: { type: string }
+        logicalModelId: { type: string }
+        channelId: { type: string }
+        channelModelKey: { type: string }
+        sourceNodeId: { type: string }
+        referenceNodeIds: { type: array, nullable: true, items: { type: string } }
+        referenceTransientIds: { type: array, nullable: true, items: { type: string }, description: 入站工具不接受临时引用；复用的视图中可能为空 }
+        size: { type: string }
+        quality: { type: string }
+        imageResolution: { type: string }
+        imageParameters: { type: string }
+        durationSeconds: { type: integer }
+        videoGenerateAudio: { type: boolean, nullable: true }
+        videoPromptOptimization: { type: boolean, nullable: true }
+        videoWatermark: { type: boolean, nullable: true }
+        videoArkPrivateAssetUpload: { type: boolean, nullable: true }
+        videoStartFrameNodeId: { type: string }
+        videoEndFrameNodeId: { type: string }
+        audioMode: { type: string }
+        audioParameters: { type: string, description: 音频协议附加参数JSON，审批时完整展示 }
+        modelOperation: { type: string, enum: [text_to_model, image_to_model, multiview_to_model] }
+        modelParameters: { type: string, description: 3D 模型协议附加参数JSON，审批时完整展示 }
+        modelReferenceViews:
+          type: object
+          additionalProperties: { type: string, enum: [front, left, back, right] }
+          description: 参考图片节点ID对应的模型视角
+        audioVoiceBindings:
+          type: array
+          nullable: true
+          items:
+            type: object
+            properties:
+              characterNodeId: { type: string }
+              audioNodeId: { type: string }
+        snapshotHash: { type: string, description: 冻结画布内容的校验身份 }
+    MCPAccessOperation:
+      type: object
+      required: [id, operationId, tokenId, canvasId, toolName, status, createdAt, updatedAt, expiresAt, taskIds, result, approvalUrl]
+      properties:
+        id: { type: string }
+        operationId: { type: string, description: 与id相同，供MCP后续查询和提交使用 }
+        tokenId: { type: string }
+        canvasId: { type: string }
+        toolName: { type: string }
+        status: { type: string, enum: [pending_approval, approved, submitted, completed, failed, rejected] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        approvalUrl: { type: string, description: "网站内的/mcp?operation=ID路径；仅generate_media需要审批" }
+        taskIds: { type: array, items: { type: string } }
+        result:
+          type: object
+          additionalProperties: true
+          description: 按工具返回操作回执；媒体准备态到期时reason=quote_expired。
+        generation: { $ref: '#/components/schemas/MCPGenerationPreview' }
+        modelName: { type: string }
+        references:
+          type: array
+          items:
+            type: object
+            properties:
+              nodeId: { type: string }
+              title: { type: string }
+              type: { type: string }
+        quote: { $ref: '#/components/schemas/MCPGenerationQuote' }
+        maxCredits: { type: number, exclusiveMinimum: true, minimum: 0, description: 该生成请求允许的最高积分 }
     DatabaseBackupSettingRequest:
       type: object
       required: [enabled, schedule, storage, localKeepCount, remoteKeepCount, maxRateMiB, timeoutMinutes, revision]

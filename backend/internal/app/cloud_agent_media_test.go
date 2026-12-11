@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/canvas/contract"
@@ -89,6 +90,211 @@ func TestCloudAgentCreditsLabelPreservesSmallAmounts(t *testing.T) {
 		if got := cloudAgentCreditsLabel(test.micro); got != test.want {
 			t.Fatalf("cloudAgentCreditsLabel(%d) = %q, want %q", test.micro, got, test.want)
 		}
+	}
+}
+
+func mcpMediaFixture(t *testing.T) (*Service, *gorm.DB, *MCPAccessPrincipal, json.RawMessage) {
+	t.Helper()
+	s, db, args := agentMediaFixture(t)
+	created, err := s.CreateMCPAccessToken("user", MCPAccessTokenInput{Name: "media-test", Scopes: []string{"read", "write", "generate", "resources"}, CanvasIDs: []string{"agent-canvas"}, ExpiresInDays: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	principal, err := s.AuthenticateMCPAccessToken(created.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(mcpGenerationInput{cloudAgentMediaArgs: args, CanvasID: "agent-canvas", IdempotencyKey: "mcp-media-test", MaxCredits: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, db, principal, raw
+}
+
+func TestMCPMediaApprovalIdempotencyAndBackgroundWriteback(t *testing.T) {
+	s, db, principal, raw := mcpMediaFixture(t)
+	ctx := context.Background()
+	prepared, err := s.MCPPrepareGeneration(ctx, principal, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := prepared.(map[string]any)
+	id := view["operationId"].(string)
+	if view["status"] != model.MCPOperationPendingApproval || view["quote"].(map[string]any)["amountMicrocredits"].(int64) <= 0 {
+		t.Fatalf("missing approval or price: %#v", view)
+	}
+	for _, table := range []any{&model.Task{}, &model.BillingOrder{}, &model.CloudAgentExecution{}} {
+		var count int64
+		if err := db.Model(table).Count(&count).Error; err != nil || count != 0 {
+			t.Fatalf("prepare created model execution or charge: %T count=%d err=%v", table, count, err)
+		}
+	}
+	replayed, err := s.MCPPrepareGeneration(ctx, principal, raw)
+	if err != nil || replayed.(map[string]any)["operationId"] != id {
+		t.Fatalf("prepare replay lost identity: %v", err)
+	}
+	if _, err := s.MCPSubmitGeneration(ctx, principal, id); err == nil {
+		t.Fatal("unapproved generation submitted")
+	}
+	if _, err := s.MCPDecideOperation(ctx, "other", id, "approve"); err == nil {
+		t.Fatal("another user approved operation")
+	}
+	if _, err := s.MCPDecideOperation(ctx, "user", id, "approve"); err != nil {
+		t.Fatal(err)
+	}
+	var beforeSubmit int64
+	if err := db.Model(&model.Task{}).Count(&beforeSubmit).Error; err != nil || beforeSubmit != 0 {
+		t.Fatalf("approval submitted before explicit submit: %d %v", beforeSubmit, err)
+	}
+	result, err := s.MCPSubmitGeneration(ctx, principal, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskID := result.(map[string]any)["taskIds"].([]string)[0]
+	for index := 0; index < 2; index++ {
+		if _, err := s.MCPSubmitGeneration(ctx, principal, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, table := range []any{&model.Task{}, &model.BillingOrder{}} {
+		var count int64
+		if err := db.Model(table).Count(&count).Error; err != nil || count != 1 {
+			t.Fatalf("submit duplicated task or charge: %T count=%d err=%v", table, count, err)
+		}
+	}
+	task, err := s.repo.TaskForUser("user", taskID)
+	if err != nil || task.AgentRunID != "" || task.GenerationID != id {
+		t.Fatalf("MCP task depends on an assistant run: %+v %v", task, err)
+	}
+	if err := db.Create(&model.Resource{ID: "mcp-video-result", UserID: "user", Kind: "video", Status: model.ResourceStatusReady, MimeType: "video/mp4", Width: 720, Height: 1280}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.Task{}).Where("id = ?", taskID).Updates(map[string]any{"status": model.TaskStatusSucceeded, "result_json": `{"url":"resource:mcp-video-result"}`}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.recoverMCPGenerations(ctx); err != nil {
+		t.Fatal(err)
+	}
+	row, err := s.repo.MCPOperationForUser("user", id)
+	if err != nil || row.Status != model.MCPOperationCompleted {
+		t.Fatalf("background writeback failed: %+v %v", row, err)
+	}
+	node := agentCanvasNode(t, s, "video-shot-1")
+	meta, _ := node["metadata"].(map[string]any)
+	if meta["status"] != "success" || meta["storageKey"] != "resource:mcp-video-result" || meta["mcpDraftOperationId"] != nil {
+		t.Fatalf("background result did not reach canvas: %#v", meta)
+	}
+	taskView, err := s.MCPGetTask(ctx, principal, taskID)
+	if err != nil || taskView.(map[string]any)["resource"].(map[string]any)["resourceId"] != "mcp-video-result" {
+		t.Fatalf("MCP result unavailable: %#v %v", taskView, err)
+	}
+	var executions int64
+	if err := db.Model(&model.CloudAgentExecution{}).Count(&executions).Error; err != nil || executions != 0 {
+		t.Fatalf("MCP media started internal assistant: count=%d err=%v", executions, err)
+	}
+}
+
+func TestMCPMediaRevocationExpiryAndBudgetBlockSubmission(t *testing.T) {
+	for _, reason := range []string{"revoked", "expired", "changed_input", "authorization_changed"} {
+		t.Run(reason, func(t *testing.T) {
+			s, db, principal, raw := mcpMediaFixture(t)
+			ctx := context.Background()
+			prepared, err := s.MCPPrepareGeneration(ctx, principal, raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := prepared.(map[string]any)["operationId"].(string)
+			if _, err := s.MCPDecideOperation(ctx, "user", id, "approve"); err != nil {
+				t.Fatal(err)
+			}
+			switch reason {
+			case "revoked":
+				if err := s.RevokeMCPAccessToken("user", principal.TokenID); err != nil {
+					t.Fatal(err)
+				}
+			case "expired":
+				if err := db.Model(&model.MCPOperation{}).Where("id = ?", id).Update("expires_at", time.Now().Add(-time.Minute)).Error; err != nil {
+					t.Fatal(err)
+				}
+			case "changed_input":
+				if err := db.Model(&model.Resource{}).Where("id = ?", "ref-one").Update("e_tag", "changed-after-approval").Error; err != nil {
+					t.Fatal(err)
+				}
+			case "authorization_changed":
+				if _, err := s.UpdateMCPAccessToken("user", principal.TokenID, MCPAccessTokenUpdate{Name: "edited", Scopes: principal.Scopes, CanvasIDs: principal.CanvasIDs, AllowedIPs: []string{}, ExpiresAt: time.Now().UTC().Add(time.Hour), ExpectedRevision: principal.Revision}); err != nil {
+					t.Fatal(err)
+				}
+				updated, err := s.ListMCPAccessTokens("user")
+				if err != nil {
+					t.Fatal(err)
+				}
+				principal.Revision = updated[0].Revision
+			}
+			if _, err := s.MCPSubmitGeneration(ctx, principal, id); err == nil {
+				t.Fatal("invalid approval submitted a generation")
+			}
+			var tasks, orders int64
+			if err := db.Model(&model.Task{}).Count(&tasks).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Model(&model.BillingOrder{}).Count(&orders).Error; err != nil {
+				t.Fatal(err)
+			}
+			if tasks != 0 || orders != 0 {
+				t.Fatalf("invalid approval charged: tasks=%d orders=%d", tasks, orders)
+			}
+		})
+	}
+	s, db, principal, raw := mcpMediaFixture(t)
+	var input map[string]any
+	if err := json.Unmarshal(raw, &input); err != nil {
+		t.Fatal(err)
+	}
+	input["maxCredits"] = 0.000001
+	lowBudget, _ := json.Marshal(input)
+	if _, err := s.MCPPrepareGeneration(context.Background(), principal, lowBudget); err == nil {
+		t.Fatal("generation exceeding explicit budget was prepared")
+	}
+	var operations int64
+	if err := db.Model(&model.MCPOperation{}).Count(&operations).Error; err != nil || operations != 0 {
+		t.Fatalf("over-budget generation created operation: %d %v", operations, err)
+	}
+}
+
+func TestMCPMediaImageKeepsApprovedPixelSize(t *testing.T) {
+	s, _, args := agentPixelImageFixture(t)
+	created, err := s.CreateMCPAccessToken("user", MCPAccessTokenInput{Name: "image-test", Scopes: []string{"write", "generate"}, CanvasIDs: []string{"agent-canvas"}, ExpiresInDays: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	principal, err := s.AuthenticateMCPAccessToken(created.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(mcpGenerationInput{cloudAgentMediaArgs: args, CanvasID: "agent-canvas", IdempotencyKey: "mcp-image-pixels", MaxCredits: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := s.MCPPrepareGeneration(context.Background(), principal, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := prepared.(map[string]any)["operationId"].(string)
+	if _, err := s.MCPDecideOperation(context.Background(), "user", id, "approve"); err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.MCPSubmitGeneration(context.Background(), principal, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskID := result.(map[string]any)["taskIds"].([]string)[0]
+	task, err := s.repo.TaskForUser("user", taskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var input canvasGenerationInput
+	if err := json.Unmarshal([]byte(task.InputJSON), &input); err != nil || input.Config.Size != args.Size {
+		t.Fatalf("approved image size changed during re-admission: %s %v", input.Config.Size, err)
 	}
 }
 

@@ -225,6 +225,54 @@ description: 信封、错误码与 OpenAPI
 
 浏览器在同一个账号缓存信封中保存正文、已确认修订、待删记录和冲突副本；恢复旧本地历史时保留旧键。断网失败显示未同步，可重试；在线、窗口聚焦及可见时定期拉取。多端冲突保留服务端版本，可在“查看历史副本”中查看消息、下载原始备份、保留当前版本或恢复为独立新对话。处理状态在本机成功落盘后更新，已处理副本继续保留，不再使同步状态持续报警；同一对话的新冲突仍独立提示。恢复不覆盖原对话或删除标记，也不重新生成内容或扣费；恢复后仍需检查同步结果。副本及其处理状态属于当前账号、当前浏览器缓存，不随服务端历史跨设备分发。游客记录仅在本机保存。
 
+## 外部 Agent 的 MCP 入站接口
+
+`POST /api/mcp` 使用 MCP JSON-RPC 和无状态 Streamable HTTP，**不使用**网站 `{code,data,msg,reason}` 成功信封。每次请求必须携带影策签发的 `Authorization: Bearer <MCP令牌>`；浏览器登录 Cookie 不替代该令牌。认证失败为 HTTP 401，携带 `WWW-Authenticate: Bearer`；未允许的 Origin 为 403。当前没有 OAuth 授权服务器发现或刷新接口。
+
+MCP 协议版本、发现和调用格式由官方 SDK 处理。工具以 `tools/list` 返回的 `inputSchema` 为准；`tools/call` 的业务失败为 `isError:true`，`structuredContent` 提供 `{message,reason,code}`，不能只凭 HTTP 200 判断成功。普通工具结果同时提供结构化 JSON 和文本内容块；图片读取还返回图像内容块。入站请求上限 160 KiB、单次处理期限 60 秒、每账号每分钟 120 次请求；长时生成通过任务身份查询，不保持一个请求等待完整生成。
+
+以下管理接口使用**登录 Cookie**和统一业务信封，仅维护当前账号；MCP Bearer 令牌不能创建、撤销令牌或代替用户完成网站审批。它们返回 `Cache-Control: no-store`，浏览器按既有 `http` 请求合同发送 `X-Canvas-Expected-User`。
+
+| 接口 | 成功时的 `data` 与约束 |
+| --- | --- |
+| `GET /api/mcp-access/tokens` | `{items:[MCPAccessToken]}`；包含撤销/过期状态，不返回完整令牌或哈希 |
+| `POST /api/mcp-access/tokens` | 请求 `{name,scopes,canvasIds,allowedIPs,expiresInDays}`，返回 `{token,accessToken}`；完整 `wsyh_mcp_` 令牌仅此一次返回 |
+| `PATCH /api/mcp-access/tokens/:id` | 请求 `{name,scopes,canvasIds,allowedIPs,expiresAt,expectedRevision}`，返回更新后的 `MCPAccessToken`；更新完整策略且递增修订号，不返回秘密 |
+| `DELETE /api/mcp-access/tokens/:id` | `{revoked:true}`；仅可撤销自己的令牌 |
+| `GET /api/mcp-access/network` | `{visitorIP,recognized}`；解析当前请求的 `X-Visitor-IP`，缺失或无法解析时为空字符串及 `false` |
+| `POST /api/mcp-access/installations` | 请求 `{tokenId,expectedRevision,endpoint}`，返回安装状态字段及 `{prompt,guideURL,guideSHA256}`；`prompt` 含短期票据，不持久化浏览器缓存 |
+| `GET /api/mcp-access/installations/:id` | `{id,tokenId,expiresAt,status,clientName?,connectedAt?}`；仅本人可读，不返回票据、密钥、claim 或加密回执 |
+| `GET /api/mcp-access/operations` | `{items:[MCPOperation]}`；最近 50 条当前账号操作，包含普通写入回执和媒体审批状态 |
+| `GET /api/mcp-access/operations/:id` | 单个 `MCPOperation`；只能查看本人操作，查询时整理到期准备态及已结束任务 |
+| `POST /api/mcp-access/operations/:id/decision` | 请求 `{decision:"approve"\|"reject"}`，返回更新后的 `MCPOperation`；仅媒体准备态支持审批 |
+
+`MCPAccessToken` 包含 `id/name/tokenPrefix/scopes/canvasIds/allowedIPs/revision/needsReinstall/expiresAt/createdAt` 和可选 `revokedAt/lastUsedAt`。名称为 1–100 字符，不接受控制字符；创建有效期为 1–365 天；编辑的 `expiresAt` 必须晚于当前时间且不超过 365 天。每账号最多 20 个有效令牌。`scopes` 为 `read/write/generate/skills/resources/projects/memory` 的非空、无重复集合。`canvasIds` 最多 100 项、无重复且均属于当前账号；空数组仅授予本人的全部画布，非跨账号权限。`allowedIPs` 最多 32 项，接受 IPv4、IPv6 或 CIDR，规范化后不允许重复，空数组表示不限制；有白名单但 `X-Visitor-IP` 缺失或不能解析时拒绝。创建/编辑请求最多 16 KiB，创建每账号每分钟 10 次，编辑每分钟 30 次。
+
+IP 白名单只读取 `X-Visitor-IP`，应用 Nginx 只透传，不新增其他来源头或回退逻辑。其可信性依赖外层入口覆盖客户端提供的同名头，并阻止绕过入口直接访问应用；后端不自行识别真实客户端 IP，也不验证 CDN 签名。`recognized` 只表示该头能解析为 IP，不是来源真实性证明。
+
+更新须携带读取到的 `expectedRevision`，冲突返回 409，不盲目重试旧表单。PATCH 按完整策略替换，遗漏 `canvasIds` / `allowedIPs` 等同空列表，因此调用方应发送完整编辑值。授权修订后已安装密钥继续受新策略约束，旧安装票据失效；撤销使关联客户端密钥失效。旧前缀记录通过 `needsReinstall` 提示重新安装，不能继续将旧密钥当作新前缀使用。
+
+安装创建要求 `endpoint` 为当前站点同源的 `/api/mcp`，无用户信息、查询或片段；外部地址必须 HTTPS，仅回环开发地址允许 HTTP。票据前缀为 `wsyh_setup_`，有效期 15 分钟且不晚于父授权到期；每账号最多 20 条尚未到期票据、100 个有效客户端密钥，创建请求最多 8 KiB、每账号每分钟 10 次。状态为 `pending/claimed/connected/expired/invalidated`；`connectedAt` 在本机密钥实际成功调用 `capabilities_get` 后记录，单纯鉴权或 `tools/list` 不记录连接完成，不接受客户端自报成功。旧票据或安装交接回执失效不等于已兑换密钥失效；已安装密钥继续受父授权当前策略约束。网站状态不证明某个现有客户端会话已刷新工具清单。
+
+以下交接接口不使用网站登录 Cookie：
+
+| 接口 | 鉴权与响应 |
+| --- | --- |
+| `GET /api/mcp-install/guide/:sha256.md` | 公开 Markdown 原始字节，不含秘密；摘要必须与当前嵌入指南相符，否则 404。响应含 ETag、`nosniff` 和 `public, max-age=31536000, immutable` |
+| `POST /api/mcp-install/redeem` | `Authorization: Bearer <安装票据>`；请求 `{claimId,clientName,guideSHA256}`，成功业务信封的 `data` 为 `{credential,endpoint,serverName:"wsyh",credentialId,tokenId,expiresAt}` |
+
+兑换使用稳定随机 `claimId`（16–128 位字母、数字、短横线或下划线，安装指南生成 32 位随机十六进制）和 1–80 字符客户端名。`guideSHA256` 必须等于下载指南原始字节摘要；票据绑定授权修订、指南和端点。单个票据仅首次 claim 创建密钥；票据有效期内完全相同的 claim/clientName 可重放同一凭据，其他 claim 冲突返回 409。到期、撤销、权限变化或 IP 白名单拒绝必须重新处理授权，不能通过更换 claim 绕过。请求最多 4 KiB，返回 `Cache-Control: no-store`；全局每分钟 120 次、每来源 IP 每分钟 20 次。票据/密钥只放 Authorization 或私有配置，不进 URL、日志或最终聊天；业务 `code !== 0` 不能当作兑换成功。
+
+`MCPOperation` 包含 `id/operationId/tokenId/canvasId/toolName/status/createdAt/updatedAt/expiresAt/taskIds/result/approvalUrl`。`status` 为 `pending_approval/approved/submitted/completed/failed/rejected`。媒体操作还返回：
+
+- `generation`：冻结的 `mode/prompt/nodeId/title/logicalModelId/channelId/channelModelKey`、参考和来源节点、图片尺寸/画质/分辨率/参数、视频时长/音轨/水印/优化/首尾帧以及音频模式/声音绑定/协议参数、模型操作/协议参数/参考视角等公开参数。
+- `modelName` 与 `references:[{nodeId,title,type}]`：供用户核对模型及素材来源。
+- `quote:{id,amountMicrocredits,amountCredits,billingMode,estimated,expiresAt}` 与 `maxCredits`：本次报价和授权积分上限；微积分按 `1 积分 = 1,000,000 微积分` 换算。
+
+`generate_media` 仅准备单次图片、视频、音频或 3D 模型草稿与报价，需要 `write+generate`、正数 `maxCredits` 和稳定 `idempotencyKey`。用户在网站批准后，原令牌通过 MCP `generation_submit({operationId})` 提交现有任务链；网站的 `approve` 不自动调用模型。提交复验到期时间、预算和依赖，重试返回同一任务；拒绝保留草稿且不收费。准备态到期变为 `failed`，`result.reason="quote_expired"`。`operation_get` 仅能读取本令牌创建的操作，网站管理接口可读本人全部操作。
+
+首版以 MCP Tools 提供画布结构化编辑、预演场景数据、技能按需读取、提示词模板、偏好/记忆、项目和短剧上下文、模型目录、单次媒体生成以及资源读取；不委托站内助手，不开放批量媒体生成、导入/上传、短剧业务写入或任意执行。`resource_read` 工具不是标准 `resources/read` 注册，提示词模板工具也不是 MCP Prompts 注册。配置与使用步骤见 [MCP 外部接入](./agent-mcp#外部-agent-接入影策)。
+
 ## Agent MCP
 
 所有接口使用登录 Cookie、统一业务信封和严格 JSON 入参。个人连接归属、平台管理员权限、平台用户授权名单、连接启用状态和工具参数约束均在 service 层校验。浏览器请求携带发起时账号的 `X-Canvas-Expected-User`；身份不一致返回 403，旧标签页取消请求并重新恢复认证。

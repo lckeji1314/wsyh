@@ -78,7 +78,13 @@ var customSchemaMigrations = []migration{
 	{version: 144, name: "inspiration_sponsors", checksum: "sha256:inspiration-sponsors-v144", apply: func(tx *gorm.DB) error {
 		return tx.AutoMigrate(&model.InspirationSponsor{}, &model.InspirationSponsorDaily{}, &model.InspirationSponsorReceipt{})
 	}},
+	{version: 145, name: "mcp_server_access_and_operations", checksum: "sha256:mcp-server-access-and-operations-v145", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.MCPAccessToken{}, &model.MCPOperation{})
+	}},
 	{version: 146, name: "retire_inspiration_external_sources", checksum: "sha256:retire-inspiration-external-sources-v146", apply: migrateRetireInspirationExternalSources},
+	{version: 147, name: "mcp_install_credentials_and_access_policy", checksum: "sha256:mcp-install-credentials-and-access-policy-v147", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.MCPAccessToken{}, &model.MCPClientCredential{}, &model.MCPInstallGrant{})
+	}},
 	{version: 148, name: "workbench_template_fields", checksum: "sha256:workbench-template-fields-v148", apply: func(tx *gorm.DB) error {
 		return tx.AutoMigrate(&model.WorkbenchPreset{})
 	}},

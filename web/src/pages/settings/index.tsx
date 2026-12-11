@@ -2,7 +2,7 @@ import { App, Button } from "antd";
 import { ArrowLeft, Boxes, Bug, Cloud, Inbox, MessageSquareText, RadioTower, ShieldCheck, SlidersHorizontal, UserRound, Workflow, BookMarked } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { Navigate, useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 
 import { UserOSSSettingsForm } from "@/components/layout/user-oss-settings-form";
@@ -224,6 +224,11 @@ export default function SettingsPage() {
             </SettingsPane>
         ),
     };
+
+    if (requestedSection === "mcp") {
+        const operation = searchParams.get("operation");
+        return <Navigate to={operation ? `/mcp?operation=${encodeURIComponent(operation)}` : "/mcp"} replace />;
+    }
 
     return (
         <main className="settings-page app-workspace-page app-user-workspace flex h-full min-h-0 flex-col text-foreground">

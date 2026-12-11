@@ -1,20 +1,254 @@
 package handler
 
 import (
+	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"yingce/backend/internal/auth"
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
 )
+
+func TestMCPInstallationPromptExchangePolicyAndIP(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db, err := database.Open(database.Config{Driver: "sqlite", DSN: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err = database.MigrateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []any{
+		&model.User{ID: "install-user", Username: "install-user", Role: model.UserRoleUser, Status: model.UserStatusActive},
+		&model.AuthSession{ID: "install-session", UserID: "install-user", TokenHash: auth.HashToken("test-cookie"), ExpiresAt: time.Now().Add(time.Hour)},
+	} {
+		if err = db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	dataDir := t.TempDir()
+	// Avoid the Windows hard-link publishing path in unrelated settings setup.
+	if err = os.WriteFile(filepath.Join(dataDir, ".settings-key"), []byte(strings.Repeat("k", 32)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	svc := service.New(repository.New(db), dataDir)
+	t.Cleanup(func() { _ = svc.Close() })
+	previous := runtimeService
+	ConfigureRuntime(svc)
+	t.Cleanup(func() { ConfigureRuntime(previous) })
+	router := gin.New()
+	RegisterMCPServerRoutes(router.Group("/api"), svc)
+	request := func(method, path string, body any, bearer, ip string, cookie bool, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		encoded, _ := json.Marshal(body)
+		req := httptest.NewRequest(method, "https://canvas.example.com"+path, strings.NewReader(string(encoded)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		if ip != "" {
+			req.Header.Set("X-Visitor-IP", ip)
+		}
+		if cookie {
+			req.AddCookie(&http.Cookie{Name: service.SessionCookieName, Value: "install-session.test-cookie"})
+		}
+		out := httptest.NewRecorder()
+		router.ServeHTTP(out, req)
+		if out.Code != want {
+			t.Fatalf("%s %s: status %d want %d", method, path, out.Code, want)
+		}
+		return out
+	}
+	decode := func(out *httptest.ResponseRecorder, value any) {
+		t.Helper()
+		var envelope struct {
+			Data json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(out.Body.Bytes(), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(envelope.Data, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var created service.MCPAccessTokenCreated
+	decode(request("POST", "/api/mcp-access/tokens", map[string]any{"name": "Automatic Agent", "scopes": []string{"read", "write", "skills"}, "canvasIds": []string{}, "allowedIPs": []string{"203.0.113.0/24", "2001:db8::/32"}, "expiresInDays": 30}, "", "", true, 200), &created)
+	if !strings.HasPrefix(created.Token, "wsyh_mcp_") || created.AccessToken.Revision != 1 {
+		t.Fatal("new token prefix/revision missing")
+	}
+	if _, err := svc.AuthenticateMCPAccessToken(created.Token, "203.0.113.22"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AuthenticateMCPAccessToken(created.Token, "2001:db8::42"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AuthenticateMCPAccessToken(created.Token); err == nil {
+		t.Fatal("IP restriction accepted missing source")
+	}
+	if _, err := svc.AuthenticateMCPAccessToken(strings.Replace(created.Token, "wsyh_mcp_", "yc_mcp_", 1), "203.0.113.22"); err == nil {
+		t.Fatal("legacy prefix accepted")
+	}
+	request("POST", "/api/mcp", map[string]any{}, created.Token, "198.51.100.2", false, 403)
+	var network struct {
+		VisitorIP  string `json:"visitorIP"`
+		Recognized bool   `json:"recognized"`
+	}
+	decode(request("GET", "/api/mcp-access/network", nil, "", "::ffff:203.0.113.22", true, 200), &network)
+	if network.VisitorIP != "203.0.113.22" || !network.Recognized {
+		t.Fatal("trusted IP normalization failed")
+	}
+	installInput := map[string]any{"tokenId": created.AccessToken.ID, "expectedRevision": 1, "endpoint": "https://canvas.example.com/api/mcp"}
+	var installation service.MCPInstallationCreated
+	decode(request("POST", "/api/mcp-access/installations", installInput, "", "", true, 200), &installation)
+	if installation.Status != "pending" || installation.GuideSHA256 == "" || strings.Contains(installation.Prompt, created.Token) {
+		t.Fatal("invalid installation receipt")
+	}
+	ticket := regexp.MustCompile(`wsyh_setup_[A-Za-z0-9_-]{43}`).FindString(installation.Prompt)
+	if ticket == "" || strings.Contains(installation.GuideURL, ticket) {
+		t.Fatal("ticket missing or leaked into URL")
+	}
+	guide := request("GET", "/api/mcp-install/guide/"+installation.GuideSHA256+".md", nil, "", "", false, 200)
+	if fmt.Sprintf("%x", sha256.Sum256(guide.Body.Bytes())) != installation.GuideSHA256 {
+		t.Fatal("guide digest mismatch")
+	}
+	request("GET", "/api/mcp-install/guide/"+strings.Repeat("0", 64)+".md", nil, "", "", false, 404)
+	claim := map[string]any{"claimId": "claim-stable-00000000000001", "clientName": "Codex", "guideSHA256": installation.GuideSHA256}
+	request("POST", "/api/mcp-install/redeem", claim, ticket, "198.51.100.1", false, 403)
+	badClaim := map[string]any{"claimId": "claim-stable-00000000000001", "clientName": "Codex", "guideSHA256": strings.Repeat("0", 64)}
+	request("POST", "/api/mcp-install/redeem", badClaim, ticket, "203.0.113.22", false, 400)
+	var credential service.MCPInstallationCredential
+	decode(request("POST", "/api/mcp-install/redeem", claim, ticket, "203.0.113.22", false, 200), &credential)
+	if !strings.HasPrefix(credential.Credential, "wsyh_mcp_") || credential.Credential == created.Token || credential.Endpoint != installInput["endpoint"] {
+		t.Fatal("invalid client credential")
+	}
+	var replay service.MCPInstallationCredential
+	decode(request("POST", "/api/mcp-install/redeem", claim, ticket, "203.0.113.22", false, 200), &replay)
+	if replay.Credential != credential.Credential || replay.CredentialID != credential.CredentialID {
+		t.Fatal("retry created another credential")
+	}
+	claim["claimId"] = "claim-second-00000000000002"
+	request("POST", "/api/mcp-install/redeem", claim, ticket, "203.0.113.22", false, 409)
+	var status service.MCPInstallationView
+	decode(request("GET", "/api/mcp-access/installations/"+installation.ID, nil, "", "", true, 200), &status)
+	if status.Status != "claimed" {
+		t.Fatal("claim misreported as connected")
+	}
+	principal, err := svc.AuthenticateMCPAccessToken(credential.Credential, "203.0.113.22")
+	if err != nil {
+		t.Fatal(err)
+	}
+	decode(request("GET", "/api/mcp-access/installations/"+installation.ID, nil, "", "", true, 200), &status)
+	if status.Status != "claimed" {
+		t.Fatal("authentication alone marked connection success")
+	}
+	if err := svc.MarkMCPInstallationConnected(principal); err != nil {
+		t.Fatal(err)
+	}
+	decode(request("GET", "/api/mcp-access/installations/"+installation.ID, nil, "", "", true, 200), &status)
+	if status.Status != "connected" || status.ConnectedAt == nil {
+		t.Fatal("verified client not marked connected")
+	}
+	var stored model.MCPClientCredential
+	if err = db.First(&stored, "id = ?", credential.CredentialID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.TokenHash != auth.HashToken(credential.Credential) {
+		t.Fatal("client credential not hash-only")
+	}
+	var grant model.MCPInstallGrant
+	if err = db.First(&grant, "id = ?", installation.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if grant.TicketHash != auth.HashToken(ticket) || strings.Contains(grant.CredentialCiphertext, credential.Credential) {
+		t.Fatal("install secret not protected")
+	}
+	update := map[string]any{"name": "Edited authorization", "scopes": []string{"read", "skills"}, "canvasIds": []string{}, "allowedIPs": []string{"2001:db8::/32"}, "expiresAt": time.Now().Add(48 * time.Hour).UTC(), "expectedRevision": 1}
+	var edited service.MCPAccessTokenView
+	decode(request("PATCH", "/api/mcp-access/tokens/"+created.AccessToken.ID, update, "", "", true, 200), &edited)
+	if edited.Revision != 2 || edited.Name != "Edited authorization" {
+		t.Fatal("authorization edit failed")
+	}
+	request("PATCH", "/api/mcp-access/tokens/"+created.AccessToken.ID, update, "", "", true, 409)
+	if err = svc.ValidateMCPAccessPrincipal(principal); err == nil {
+		t.Fatal("stale principal retained old permissions")
+	}
+	if _, err = svc.AuthenticateMCPAccessToken(credential.Credential, "203.0.113.22"); err == nil {
+		t.Fatal("new IP restriction not enforced")
+	}
+	latest, err := svc.AuthenticateMCPAccessToken(credential.Credential, "2001:db8::a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latest.HasScope("write") {
+		t.Fatal("removed permission remained effective")
+	}
+	decode(request("GET", "/api/mcp-access/installations/"+installation.ID, nil, "", "", true, 200), &status)
+	if status.Status != "invalidated" {
+		t.Fatal("edited authorization did not invalidate prior install receipt")
+	}
+	request("POST", "/api/mcp-install/redeem", map[string]any{"claimId": "claim-stable-00000000000001", "clientName": "Codex", "guideSHA256": installation.GuideSHA256}, ticket, "2001:db8::a", false, 409)
+	installInput["expectedRevision"] = 2
+	installInput["endpoint"] = "https://other.example.com/api/mcp"
+	request("POST", "/api/mcp-access/installations", installInput, "", "", true, 400)
+	installInput["endpoint"] = "https://canvas.example.com/api/mcp"
+	var expiring service.MCPInstallationCreated
+	decode(request("POST", "/api/mcp-access/installations", installInput, "", "", true, 200), &expiring)
+	expiredTicket := regexp.MustCompile(`wsyh_setup_[A-Za-z0-9_-]{43}`).FindString(expiring.Prompt)
+	if err = db.Model(&model.MCPInstallGrant{}).Where("id = ?", expiring.ID).UpdateColumn("expires_at", time.Now().UTC().Add(-time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	request("POST", "/api/mcp-install/redeem", map[string]any{"claimId": "claim-expired-000000000001", "clientName": "Codex", "guideSHA256": expiring.GuideSHA256}, expiredTicket, "2001:db8::a", false, 401)
+	if err = db.Model(&model.MCPInstallGrant{}).Where("id = ?", installation.ID).UpdateColumn("expires_at", time.Now().UTC().Add(-time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err = repository.New(db).CleanupMCPInstallGrants(time.Now().UTC(), 100); err != nil {
+		t.Fatal(err)
+	}
+	grant = model.MCPInstallGrant{}
+	if err = db.First(&grant, "id = ?", installation.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if grant.CredentialCiphertext != "" {
+		var remaining int64
+		db.Model(&model.MCPInstallGrant{}).Where("id = ? AND expires_at <= ? AND credential_ciphertext <> ''", installation.ID, time.Now().UTC()).Count(&remaining)
+		t.Fatalf("expired encrypted delivery not cleared (matching rows=%d expires=%s)", remaining, grant.ExpiresAt.UTC().Format(time.RFC3339Nano))
+	}
+	if _, err = svc.AuthenticateMCPAccessToken(credential.Credential, "2001:db8::a"); err != nil {
+		t.Fatal("ticket expiry revoked client credential")
+	}
+	listed := request("GET", "/api/mcp-access/tokens", nil, "", "", true, 200)
+	for _, secret := range []string{ticket, credential.Credential, created.Token, stored.TokenHash} {
+		if strings.Contains(listed.Body.String(), secret) {
+			t.Fatal("list disclosed credential")
+		}
+	}
+	request("DELETE", "/api/mcp-access/tokens/"+created.AccessToken.ID, nil, "", "", true, 200)
+	if _, err = svc.AuthenticateMCPAccessToken(credential.Credential, "2001:db8::a"); err == nil {
+		t.Fatal("parent revocation did not revoke child")
+	}
+}
 
 func TestMCPHTTPAuthenticationOwnershipAndSecretEnvelope(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -43,7 +277,12 @@ func TestMCPHTTPAuthenticationOwnershipAndSecretEnvelope(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	svc := service.New(repository.New(db), t.TempDir())
+	dataDir := t.TempDir()
+	if err = os.WriteFile(filepath.Join(dataDir, ".settings-key"), []byte(strings.Repeat("k", 32)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	svc := service.New(repository.New(db), dataDir)
+	t.Cleanup(func() { _ = svc.Close() })
 	previous := runtimeService
 	ConfigureRuntime(svc)
 	t.Cleanup(func() { ConfigureRuntime(previous) })
@@ -105,4 +344,282 @@ func TestMCPHTTPAuthenticationOwnershipAndSecretEnvelope(t *testing.T) {
 	}
 	request("DELETE", "/api/agent/mcp/connections/"+saved.Data.ID, "", "mcp-user-session", 200)
 	request("GET", "/api/admin/mcp/connections", "", "mcp-admin-session", 200)
+}
+
+type mcpServerTestTransport struct{ token string }
+
+func (t mcpServerTestTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	copy := req.Clone(req.Context())
+	copy.Header = req.Header.Clone()
+	copy.Header.Set("Authorization", "Bearer "+t.token)
+	return http.DefaultTransport.RoundTrip(copy)
+}
+
+func TestMCPServerDirectToolsAuthenticationAndIdempotency(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db, err := database.Open(database.Config{Driver: "sqlite", DSN: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := database.MigrateSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	for _, user := range []model.User{
+		{ID: "mcp-external-user", Username: "mcp-external-user", Role: model.UserRoleUser, Status: model.UserStatusActive},
+		{ID: "mcp-external-other", Username: "mcp-external-other", Role: model.UserRoleUser, Status: model.UserStatusActive},
+		{ID: "mcp-external-admin", Username: "mcp-external-admin", Role: model.UserRoleAdmin, Status: model.UserStatusActive},
+	} {
+		if err := db.Create(&user).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.Create(&model.AuthSession{ID: "mcp-external-session", UserID: "mcp-external-user", TokenHash: auth.HashToken("cookie-only-test"), ExpiresAt: time.Now().Add(time.Hour)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc := service.New(repository.New(db), t.TempDir())
+	t.Cleanup(func() { _ = svc.Close() })
+	previous := runtimeService
+	ConfigureRuntime(svc)
+	t.Cleanup(func() { ConfigureRuntime(previous) })
+	router := gin.New()
+	RegisterMCPServerRoutes(router.Group("/api"), svc)
+	server := httptest.NewServer(router)
+	t.Cleanup(server.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	t.Cleanup(cancel)
+	cookie := "mcp-external-session.cookie-only-test"
+	request := func(method, target, body, token, session string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if session != "" {
+			req.AddCookie(&http.Cookie{Name: service.SessionCookieName, Value: session})
+		}
+		out := httptest.NewRecorder()
+		router.ServeHTTP(out, req)
+		if out.Code != status {
+			t.Fatalf("%s %s status=%d, want %d: %s", method, target, out.Code, status, out.Body.String())
+		}
+		return out
+	}
+	request(http.MethodPost, "/api/mcp", `{}`, "", "", http.StatusUnauthorized)
+	request(http.MethodPost, "/api/mcp", `{}`, "", cookie, http.StatusUnauthorized)
+	request(http.MethodPost, "/api/mcp", `{}`, "invalid-test-token", cookie, http.StatusUnauthorized)
+	request(http.MethodGet, "/api/mcp-access/tokens", "", "invalid-test-token", "", http.StatusUnauthorized)
+	request(http.MethodPost, "/api/mcp-access/tokens", `{"name":"Invalid","scopes":[],"expiresInDays":7}`, "", cookie, http.StatusBadRequest)
+	request(http.MethodPost, "/api/mcp-access/tokens", `{"name":"Invalid","scopes":["read"],"expiresInDays":0}`, "", cookie, http.StatusBadRequest)
+	request(http.MethodPost, "/api/mcp-access/tokens", `{"name":"Invalid","scopes":["read"],"expiresInDays":366}`, "", cookie, http.StatusBadRequest)
+	request(http.MethodPost, "/api/mcp-access/tokens", `{"name":"Invalid","scopes":["read"],"expiresInDays":7,"userId":"mcp-external-other"}`, "", cookie, http.StatusBadRequest)
+	createdResponse := request(http.MethodPost, "/api/mcp-access/tokens", `{"name":"External test","scopes":["read","write","skills"],"canvasIds":[],"expiresInDays":7}`, "", cookie, http.StatusOK)
+	var created struct {
+		Data service.MCPAccessTokenCreated `json:"data"`
+	}
+	if err := json.Unmarshal(createdResponse.Body.Bytes(), &created); err != nil || created.Data.Token == "" || created.Data.AccessToken.ID == "" {
+		t.Fatal("token creation did not return a one-time token and token identity")
+	}
+	var storedToken model.MCPAccessToken
+	if err := db.First(&storedToken, "id = ?", created.Data.AccessToken.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if storedToken.TokenHash == created.Data.Token || storedToken.TokenHash != auth.HashToken(created.Data.Token) || strings.Contains(storedToken.ScopesJSON, created.Data.Token) {
+		t.Fatal("token storage disclosed or incorrectly hashed the credential")
+	}
+	listed := request(http.MethodGet, "/api/mcp-access/tokens", "", "", cookie, http.StatusOK)
+	if strings.Contains(listed.Body.String(), created.Data.Token) || strings.Contains(listed.Body.String(), storedToken.TokenHash) {
+		t.Fatal("token list disclosed the credential or hash")
+	}
+	connect := func(raw string) *mcp.ClientSession {
+		t.Helper()
+		client := mcp.NewClient(&mcp.Implementation{Name: "yingce-mcp-test", Version: "1"}, nil)
+		session, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: server.URL + "/api/mcp", HTTPClient: &http.Client{Transport: mcpServerTestTransport{token: raw}}, MaxRetries: -1, DisableStandaloneSSE: true}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = session.Close() })
+		return session
+	}
+	client := connect(created.Data.Token)
+	call := func(session *mcp.ClientSession, name string, args any) map[string]any {
+		t.Helper()
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatalf("tool %s: %v", name, err)
+		}
+		if result.IsError {
+			payload, _ := json.Marshal(result)
+			t.Fatalf("tool %s failed: %s", name, payload)
+		}
+		payload, err := json.Marshal(result.StructuredContent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(payload), created.Data.Token) || strings.Contains(string(payload), storedToken.TokenHash) {
+			t.Fatal("tool response disclosed authentication data")
+		}
+		var value map[string]any
+		if err := json.Unmarshal(payload, &value); err != nil {
+			t.Fatalf("tool %s returned non-object structured content: %s", name, payload)
+		}
+		return value
+	}
+	fails := func(session *mcp.ClientSession, name string, args any, requireToolError bool) {
+		t.Helper()
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if requireToolError && (err != nil || result == nil || !result.IsError) {
+			t.Fatalf("tool %s should return an MCP isError result; result=%v err=%v", name, result, err)
+		}
+		if err == nil && (result == nil || !result.IsError) {
+			t.Fatalf("tool %s unexpectedly accepted forbidden input", name)
+		}
+		if result != nil {
+			payload, _ := json.Marshal(result)
+			if strings.Contains(string(payload), created.Data.Token) || strings.Contains(string(payload), storedToken.TokenHash) {
+				t.Fatal("error result disclosed authentication data")
+			}
+		}
+	}
+	tools, err := client.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(tools.Tools))
+	for _, tool := range tools.Tools {
+		names = append(names, tool.Name)
+	}
+	for _, name := range []string{"canvas_create", "canvas_apply_ops", "canvas_get_state", "skills_list", "skill_search", "skill_read_file"} {
+		if !slices.Contains(names, name) {
+			t.Fatalf("missing authorized MCP tool %q", name)
+		}
+	}
+	if slices.Contains(names, "generate_media") || slices.Contains(names, "assistant_start") {
+		t.Fatal("tool discovery exposed unauthorized generation or an assistant loop")
+	}
+	canvas := call(client, "canvas_create", map[string]any{"title": "MCP direct canvas", "idempotencyKey": "mcp-create-test-1"})
+	canvasID, _ := canvas["canvasId"].(string)
+	if canvasID == "" || canvas["committed"] != true {
+		t.Fatalf("canvas create returned no committed identity: %v", canvas)
+	}
+	replay := call(client, "canvas_create", map[string]any{"title": "MCP direct canvas", "idempotencyKey": "mcp-create-test-1"})
+	if replay["canvasId"] != canvasID {
+		t.Fatal("idempotent canvas creation produced a different canvas")
+	}
+	fails(client, "canvas_create", map[string]any{"title": "Changed", "idempotencyKey": "mcp-create-test-1"}, true)
+	snapshot := call(client, "canvas_get_state", map[string]any{"canvasId": canvasID})
+	hash, _ := snapshot["snapshotHash"].(string)
+	if hash == "" {
+		t.Fatalf("canvas read returned no snapshot hash: %v", snapshot)
+	}
+	mutation := map[string]any{"canvasId": canvasID, "snapshotHash": hash, "idempotencyKey": "mcp-node-test-1", "ops": []any{map[string]any{"type": "add_node", "id": "mcp-note-1", "nodeType": "text", "title": "Shot notes", "content": "One close-up shot"}}}
+	write := call(client, "canvas_apply_ops", mutation)
+	if write["committed"] != true {
+		t.Fatal("node mutation did not return a committed receipt")
+	}
+	call(client, "canvas_apply_ops", mutation)
+	var project model.CanvasProject
+	if err := db.First(&project, "id = ? AND user_id = ?", canvasID, "mcp-external-user").Error; err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		Nodes []map[string]any `json:"nodes"`
+	}
+	if err := json.Unmarshal([]byte(project.PayloadJSON), &document); err != nil || len(document.Nodes) != 1 || document.Nodes[0]["id"] != "mcp-note-1" {
+		t.Fatalf("node write/replay did not persist exactly one node: %s", project.PayloadJSON)
+	}
+	mutation["ops"] = []any{map[string]any{"type": "add_node", "id": "mcp-note-2", "nodeType": "text", "content": "Changed request"}}
+	fails(client, "canvas_apply_ops", mutation, true)
+	snapshot = call(client, "canvas_get_state", map[string]any{"canvasId": canvasID})
+	call(client, "canvas_apply_ops", map[string]any{"canvasId": canvasID, "snapshotHash": snapshot["snapshotHash"], "idempotencyKey": "mcp-prose-reference", "ops": []any{map[string]any{"type": "add_node", "id": "fake-resource-reference", "nodeType": "text", "content": "resource:outside-allowed-canvas"}}})
+	restrictedContentToken, err := svc.CreateMCPAccessToken("mcp-external-user", service.MCPAccessTokenInput{Name: "Restricted resource reader", Scopes: []string{"read", "resources"}, CanvasIDs: []string{canvasID}, ExpiresInDays: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restrictedContentClient := connect(restrictedContentToken.Token)
+	fails(restrictedContentClient, "resource_read", map[string]any{"canvasId": canvasID, "resourceId": "outside-allowed-canvas"}, true)
+	fails(restrictedContentClient, "canvas_read_text", map[string]any{"canvasId": canvasID, "nodeId": "fake-resource-reference"}, true)
+	fails(client, "canvas_get_state", map[string]any{"canvasId": canvasID, "unknownField": true}, false)
+	fails(client, "skills_list", map[string]any{"offset": 1e100}, false)
+	operations := request(http.MethodGet, "/api/mcp-access/operations", "", "", cookie, http.StatusOK)
+	if !strings.Contains(operations.Body.String(), "canvas_create") || !strings.Contains(operations.Body.String(), "canvas_apply_ops") {
+		t.Fatal("MCP operations history omitted a completed canvas creation or edit")
+	}
+	if strings.Contains(operations.Body.String(), created.Data.Token) || strings.Contains(operations.Body.String(), storedToken.TokenHash) {
+		t.Fatal("MCP operations history disclosed authentication data")
+	}
+	if err := db.Create(&model.CanvasProject{ID: "mcp-foreign-canvas", UserID: "mcp-external-other", Title: "Foreign private title", PayloadJSON: `{"nodes":[],"connections":[]}`}).Error; err != nil {
+		t.Fatal(err)
+	}
+	fails(client, "canvas_get_state", map[string]any{"canvasId": "mcp-foreign-canvas"}, true)
+	readonly, err := svc.CreateMCPAccessToken("mcp-external-user", service.MCPAccessTokenInput{Name: "Read only", Scopes: []string{"read", "skills"}, CanvasIDs: []string{canvasID}, ExpiresInDays: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := connect(readonly.Token)
+	readTools, err := reader.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range readTools.Tools {
+		if tool.Name == "canvas_create" || tool.Name == "canvas_apply_ops" || tool.Name == "skill_add" {
+			t.Fatalf("read-only token discovered write tool %q", tool.Name)
+		}
+	}
+	call(reader, "canvas_get_state", map[string]any{"canvasId": canvasID})
+	fails(reader, "canvas_create", map[string]any{"title": "Forbidden", "idempotencyKey": "mcp-forbidden-create"}, false)
+	other := call(client, "canvas_create", map[string]any{"title": "Other own canvas", "idempotencyKey": "mcp-create-test-2"})
+	fails(reader, "canvas_get_state", map[string]any{"canvasId": other["canvasId"]}, true)
+	skill, err := svc.CreateSkill("mcp-external-admin", service.SkillMutationRequest{SkillName: "MCP storyboard workflow", Description: "Plan storyboard continuity", Instruction: "# Storyboard workflow\n\nRead the script and preserve continuity.", Tag: "drama"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fails(reader, "skill_read_file", map[string]any{"skillId": skill.SkillID, "versionId": skill.VersionID, "path": "SKILL.md"}, true)
+	if _, err := svc.SetSkillAdded("mcp-external-user", skill.SkillID, true); err != nil {
+		t.Fatal(err)
+	}
+	library := call(reader, "skills_list", map[string]any{})
+	items, _ := library["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("expected only the installed skill in this user's catalog: %v", library)
+	}
+	search := call(reader, "skill_search", map[string]any{"keyword": "storyboard"})
+	matches, _ := search["matches"].([]any)
+	if len(matches) != 1 {
+		t.Fatalf("installed skill search failed: %v", search)
+	}
+	entry, _ := matches[0].(map[string]any)
+	if entry["versionId"] != skill.VersionID {
+		t.Fatal("skill search did not return the version required for safe reading")
+	}
+	content := call(reader, "skill_read_file", map[string]any{"skillId": skill.SkillID, "versionId": skill.VersionID, "path": "SKILL.md"})
+	skillText, _ := content["content"].(string)
+	if !strings.Contains(skillText, "preserve continuity") {
+		t.Fatalf("skill body is missing: %v", content)
+	}
+	fails(reader, "skill_read_file", map[string]any{"skillId": skill.SkillID, "versionId": "stale-version", "path": "SKILL.md"}, true)
+	fails(reader, "skill_read_file", map[string]any{"skillId": skill.SkillID, "versionId": skill.VersionID, "path": "../private.txt"}, true)
+	if _, err := svc.SetSkillAdded("mcp-external-user", skill.SkillID, false); err != nil {
+		t.Fatal(err)
+	}
+	fails(reader, "skill_read_file", map[string]any{"skillId": skill.SkillID, "versionId": skill.VersionID, "path": "SKILL.md"}, true)
+	principal, err := svc.AuthenticateMCPAccessToken(created.Data.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request(http.MethodDelete, "/api/mcp-access/tokens/"+created.Data.AccessToken.ID, "", "", cookie, http.StatusOK)
+	request(http.MethodPost, "/api/mcp", `{}`, created.Data.Token, cookie, http.StatusUnauthorized)
+	if err := svc.ValidateMCPAccessPrincipal(principal); err == nil {
+		t.Fatal("revoked authorization remained valid at the business boundary")
+	}
+	if _, err := client.ListTools(ctx, nil); err == nil {
+		t.Fatal("existing MCP client could still discover tools after revocation")
+	}
 }

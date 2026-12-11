@@ -90,6 +90,9 @@ func cloudAgentMediaDependencyHash(doc map[string]any, args cloudAgentMediaArgs)
 		for _, key := range []string{"locked", "taskId", "generationTaskId", "agentDraftRunId", "status"} {
 			input[key] = metadata[key]
 		}
+		if owner, exists := metadata["mcpDraftOperationId"]; exists {
+			input["mcpDraftOperationId"] = owner
+		}
 		targetInput = map[string]any{"id": target["id"], "type": target["type"], "locked": target["locked"], "input": input, "resource": resourceProjection(metadata)}
 	}
 	bindings := make([]any, 0, len(args.ReferenceNodeIDs))
