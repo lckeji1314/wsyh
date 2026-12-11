@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import { Window } from "happy-dom";
 import type { CanvasNodeData, ViewportTransform } from "@/types/canvas";
 import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
@@ -37,18 +37,22 @@ Object.assign(globalThis, {
 });
 const { act, useLayoutEffect, useRef, useState } = await import("react");
 const { createRoot } = await import("react-dom/client");
+// Keep the stage, node and playback activation real; media decoding needs a browser.
+mock.module("@/components/video-player", () => ({
+    VideoPlayer: ({ src, title }: { src: string; title?: string }) => <video data-shared-video src={src} title={title} />,
+}));
 const { CanvasViewport } = await import("@/components/canvas/canvas-viewport");
 const { useCanvasSelectionController } = await import("@/pages/canvas/use-canvas-selection-controller");
 const { subscribeCanvasNodeDragPreview, observeCanvasGestureActive, setCanvasGestureActive, applyCanvasLiveViewport } = await import("@/lib/canvas/canvas-live-viewport");
 const { CanvasGestureRenderWindow } = await import("@/pages/canvas/canvas-gesture-render-window");
 const { buildCanvasSpatialIndex, canvasNodeBounds } = await import("@/lib/canvas/canvas-spatial-index");
 const { CanvasNodeType } = await import("@/types/canvas");
+const { ReadOnlyCanvasStage } = await import("@/components/canvas/read-only-canvas-stage");
+const { App, ConfigProvider } = await import("antd");
+const { MemoryRouter } = await import("react-router");
 const noop = () => {};
 
 test("只读画布触摸拖动仅修改当前预览，取消和第二指不会留下拖动或打开信息", async () => {
-    const { ReadOnlyCanvasStage } = await import("@/components/canvas/read-only-canvas-stage");
-    const { App, ConfigProvider } = await import("antd");
-    const { MemoryRouter } = await import("react-router");
     const source: CanvasNodeData = { id: "shared-touch", type: CanvasNodeType.Config, title: "只读配置", position: { x: 100, y: 100 }, width: 200, height: 160, metadata: {} };
     const project: CanvasProject = {
         id: "shared",
@@ -118,6 +122,73 @@ test("只读画布触摸拖动仅修改当前预览，取消和第二指不会�
         await pointer(shell, "pointerdown", 1);
         await pointer(window, "pointerup", 1);
         expect(document.querySelector(".canvas-node-info-modal")).not.toBeNull();
+    } finally {
+        await act(async () => root.unmount());
+        host.remove();
+        frames.clear();
+    }
+}, 15000);
+
+test("只读画布点击播放真实节点并切换单个播放器，重新打开时不保留播放状态", async () => {
+    const nodes: CanvasNodeData[] = ["first", "second"].map((id, index) => ({
+        id,
+        type: CanvasNodeType.Video,
+        title: id,
+        position: { x: index * 400, y: 100 },
+        width: 320,
+        height: 180,
+        metadata: { content: `https://media.example.com/${id}.mp4`, status: "success" },
+    }));
+    const project: CanvasProject = {
+        id: "shared-video",
+        title: "共享视频",
+        createdAt: "2026-12-11T00:00:00Z",
+        updatedAt: "2026-12-11T00:00:00Z",
+        nodes,
+        connections: [],
+        chatSessions: [],
+        activeChatId: null,
+        backgroundMode: "blank",
+        showImageInfo: false,
+        viewport: { x: 0, y: 0, k: 1 },
+        previsScenes: [],
+    };
+    const original = JSON.stringify(project);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const render = (value: CanvasProject) =>
+        act(async () =>
+            root.render(
+                <MemoryRouter>
+                    <ConfigProvider theme={{ token: { motion: false } }}>
+                        <App>
+                            <ReadOnlyCanvasStage project={value} />
+                        </App>
+                    </ConfigProvider>
+                </MemoryRouter>,
+            ),
+        );
+    try {
+        await render(project);
+        expect(host.querySelector("[data-shared-video]")).toBeNull();
+        expect(host.textContent).not.toContain("空视频节点");
+        for (const node of nodes) {
+            const button = host.querySelector<HTMLButtonElement>(`[aria-label="播放 ${node.title}"]`)!;
+            expect(button.type).toBe("button");
+            await act(async () => button.click());
+            for (let attempt = 0; attempt < 30 && host.querySelector<HTMLVideoElement>("[data-shared-video]")?.getAttribute("src") !== node.metadata?.content; attempt++) {
+                await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+            }
+            const players = host.querySelectorAll<HTMLVideoElement>("[data-shared-video]");
+            expect(players).toHaveLength(1);
+            expect(players[0].getAttribute("src")).toBe(node.metadata?.content);
+            expect(document.querySelector(".canvas-node-info-modal")).toBeNull();
+        }
+        expect(JSON.stringify(project)).toBe(original);
+        await render({ ...project, id: "reopened-video" });
+        expect(host.querySelector("[data-shared-video]")).toBeNull();
+        expect(host.querySelectorAll('[title="播放视频"]')).toHaveLength(2);
     } finally {
         await act(async () => root.unmount());
         host.remove();

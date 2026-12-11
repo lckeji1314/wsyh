@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -505,10 +506,39 @@ func publicCanvasNodeWithBuilder(value any, buildURL func(string) string, allowe
 		publicMetadata["content"] = buildURL(resourceID)
 	} else if nodeType := kernel.StringValue(node["type"]); nodeType == "image" || nodeType == "video" || nodeType == "audio" {
 		delete(publicMetadata, "content")
+		if content := publicLibTVMediaURL(kernel.StringValue(metadata["content"]), nodeType == "video"); nodeType != "audio" && content != "" {
+			publicMetadata["content"] = content
+			if preview := publicLibTVMediaURL(kernel.StringValue(metadata["previewContent"]), false); preview != "" {
+				publicMetadata["previewContent"] = preview
+			}
+		}
 	}
 	delete(publicMetadata, "storageKey")
 	result["metadata"] = publicMetadata
 	return result, true
+}
+
+// LibTV imports keep public CDN URLs instead of platform resource IDs.
+// Only its media transform may survive sharing; signed credentials must not.
+func publicLibTVMediaURL(value string, videoSource bool) string {
+	parsed, err := url.Parse(strings.TrimSpace(value))
+	if err != nil || parsed.Scheme != "https" || !strings.EqualFold(parsed.Host, "libtv-res.liblib.art") || parsed.User != nil || parsed.Fragment != "" {
+		return ""
+	}
+	query, err := url.ParseQuery(parsed.RawQuery)
+	if err != nil {
+		return ""
+	}
+	for key := range query {
+		if key != "x-oss-process" {
+			return ""
+		}
+	}
+	if videoSource {
+		query.Del("x-oss-process")
+		parsed.RawQuery = query.Encode()
+	}
+	return parsed.String()
 }
 
 func scrubPublicCanvasValue(value any) any {

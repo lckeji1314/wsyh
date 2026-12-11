@@ -70,6 +70,9 @@ var customSchemaMigrations = []migration{
 	{version: 139, name: "database_backup_jobs", checksum: "sha256:database-backup-jobs-v139", apply: func(tx *gorm.DB) error { return tx.AutoMigrate(&model.DatabaseBackup{}) }},
 	{version: 140, name: "banner_recurring_schedule", checksum: "sha256:banner-recurring-schedule-v140", apply: migrateBannerRecurringSchedule},
 	{version: 141, name: "retire_discover_and_external_inspirations", checksum: "sha256:retire-discover-external-inspirations-v141", apply: migrateRetireDiscoverAndExternalInspirations},
+	{version: 142, name: "admin_email_batches", checksum: "sha256:admin-email-batches-v142", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.EmailBatch{}, &model.EmailBatchRecipient{})
+	}},
 }
 
 func migrateRetireDiscoverAndExternalInspirations(tx *gorm.DB) error {

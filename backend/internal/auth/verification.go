@@ -52,6 +52,26 @@ func (s *Service) verificationHash(value string) (string, error) {
 	h.Write([]byte(value))
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
+
+func (s *Service) verificationDeliveryLimits(now time.Time, targets ...string) ([]repository.NotificationLimit, error) {
+	limits := make([]repository.NotificationLimit, 0, len(targets)*3)
+	for _, target := range targets {
+		if target == "" {
+			continue
+		}
+		hash, err := s.verificationHash("delivery:" + target)
+		if err != nil {
+			return nil, err
+		}
+		limits = append(limits,
+			repository.NotificationLimit{Key: "auth-cooldown:" + hash, CooldownOnly: true, Cooldown: time.Minute, ExpiresAt: now.Add(48 * time.Hour)},
+			repository.NotificationLimit{Key: "auth-day:" + hash + ":" + now.UTC().Format("2006-01-02"), Limit: 20, ExpiresAt: now.Add(48 * time.Hour)},
+			repository.NotificationLimit{Key: "auth-hour:" + hash + ":" + now.UTC().Format("2006-01-02T15"), Limit: 5, ExpiresAt: now.Add(2 * time.Hour)},
+		)
+	}
+	return limits, nil
+}
+
 func (s *Service) checkVerificationPolicy(p VerificationPolicy, purpose, method string) error {
 	if !p.allows(purpose, method) {
 		return kernel.Forbidden("此验证方式未开启，请刷新页面")
@@ -112,7 +132,7 @@ func (s *Service) StartVerification(ctx context.Context, actor *model.User, req 
 			return nil, kernel.NewAppError(503, "此场景短信服务未启用")
 		}
 	}
-	userID := ""
+	userID, credentialHash := "", ""
 	if req.Purpose == "bind" {
 		if actor == nil || actor.Status != model.UserStatusActive {
 			return nil, kernel.Unauthorized("请先登录")
@@ -136,6 +156,7 @@ func (s *Service) StartVerification(ctx context.Context, actor *model.User, req 
 		}
 		if err == nil && user.Status == model.UserStatusActive && ((email != "" && user.EmailVerifiedAt != nil) || (phone != "" && user.PhoneVerifiedAt != nil)) {
 			userID = user.ID
+			credentialHash = repository.ProfileCredentialHash(user.PasswordHash)
 		}
 	}
 	if req.Purpose != "login" {
@@ -148,7 +169,7 @@ func (s *Service) StartVerification(ctx context.Context, actor *model.User, req 
 		return nil, err
 	}
 	now := time.Now()
-	v := &model.AuthVerification{ID: kernel.NewID(), TokenHash: HashToken(hex.EncodeToString(secret)), Purpose: req.Purpose, Method: req.Method, UserID: userID, Email: email, Phone: phone, PolicyHash: p.hash(), CreatedAt: now, ExpiresAt: now.Add(10 * time.Minute)}
+	v := &model.AuthVerification{ID: kernel.NewID(), TokenHash: HashToken(hex.EncodeToString(secret)), Purpose: req.Purpose, Method: req.Method, UserID: userID, CredentialHash: credentialHash, Email: email, Phone: phone, PolicyHash: p.hash(), CreatedAt: now, ExpiresAt: now.Add(10 * time.Minute)}
 	var emailCode, smsCode string
 	if email != "" {
 		emailCode, err = randomNumericCode(6)
@@ -170,17 +191,9 @@ func (s *Service) StartVerification(ctx context.Context, actor *model.User, req 
 			return nil, err
 		}
 	}
-	limits := []repository.NotificationLimit{}
-	for _, target := range []string{email, phone} {
-		if target == "" {
-			continue
-		}
-		hash, err := s.verificationHash("delivery:" + target)
-		if err != nil {
-			return nil, err
-		}
-		// Daily shared key also enforces a sliding 60-second cooldown across scenes.
-		limits = append(limits, repository.NotificationLimit{Key: "auth-day:" + hash + ":" + now.UTC().Format("2006-01-02"), Limit: 20, Cooldown: 60 * time.Second, ExpiresAt: now.Add(48 * time.Hour)}, repository.NotificationLimit{Key: "auth-hour:" + hash + ":" + now.UTC().Format("2006-01-02T15"), Limit: 5, ExpiresAt: now.Add(2 * time.Hour)})
+	limits, err := s.verificationDeliveryLimits(now, email, phone)
+	if err != nil {
+		return nil, err
 	}
 	if err := s.repo.CreateAuthVerification(v, limits); err != nil {
 		if errors.Is(err, repository.ErrNotificationLimit) {

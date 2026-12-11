@@ -1,8 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, mock, spyOn, test } from "bun:test";
+import { App } from "antd";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { InspirationCover } from "../src/pages/inspirations/inspiration-detail-modal";
+import { useInspirationActions } from "../src/pages/inspirations/use-inspiration-actions";
 
 test("card covers load on approach, while a detail cover and browsers without observers load immediately", async () => {
     const dom = new Window({ url: "https://fixture.example" });
@@ -48,6 +50,47 @@ test("card covers load on approach, while a detail cover and browsers without ob
         try {
             await act(async () => root.unmount());
         } finally {
+            for (const name of Object.keys(globals)) {
+                const original = originals.get(name);
+                if (original) Object.defineProperty(globalThis, name, original);
+                else Reflect.deleteProperty(globalThis, name);
+            }
+            await dom.happyDOM.abort();
+        }
+    }
+});
+
+test("the inspiration share action copies only the direct work URL", async () => {
+    const dom = new Window({ url: "https://fixture.example/create?conversation=previous" });
+    const host = dom.document.createElement("div");
+    dom.document.body.append(host);
+    const writeText = mock(async (_text: string) => {});
+    const success = mock(() => {});
+    const error = mock(() => {});
+    const app = spyOn(App, "useApp").mockReturnValue({ message: { success, error } } as unknown as ReturnType<typeof App.useApp>);
+    const globals = { window: dom, document: dom.document, navigator: { clipboard: { writeText } }, IS_REACT_ACT_ENVIRONMENT: true };
+    const originals = new Map(Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+    for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { configurable: true, value });
+    const root = createRoot(host as unknown as HTMLElement);
+    function ShareAction() {
+        const { share } = useInspirationActions();
+        return (
+            <button type="button" onClick={() => void share({ id: "user:shared", ownerId: "author", title: "六耳-彼岸", mode: "image", image: "", prompt: "", status: "approved" })}>
+                分享作品
+            </button>
+        );
+    }
+    try {
+        await act(async () => root.render(<ShareAction />));
+        await act(async () => host.querySelector("button")!.click());
+        expect(writeText.mock.calls).toEqual([["https://fixture.example/inspirations/user%3Ashared"]]);
+        expect(success).toHaveBeenCalledWith("分享链接已复制");
+        expect(error).not.toHaveBeenCalled();
+    } finally {
+        try {
+            await act(async () => root.unmount());
+        } finally {
+            app.mockRestore();
             for (const name of Object.keys(globals)) {
                 const original = originals.get(name);
                 if (original) Object.defineProperty(globalThis, name, original);

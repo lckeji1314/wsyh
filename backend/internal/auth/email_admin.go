@@ -25,7 +25,7 @@ type EmailLogPage struct {
 	Last24h map[string]int64 `json:"last24h"`
 }
 
-var emailLogPurposes = []string{"", EmailPurposeRegistration, EmailPurposePasswordReset, EmailPurposeVerification, EmailPurposeProfileEmail, EmailPurposeEmailChanged, EmailPurposeTest, EmailPurposeConsumptionReport, EmailPurposePaymentInvoice}
+var emailLogPurposes = []string{"", EmailPurposeRegistration, EmailPurposePasswordReset, EmailPurposeVerification, EmailPurposeProfileEmail, EmailPurposeEmailChanged, EmailPurposeTest, EmailPurposeConsumptionReport, EmailPurposePaymentInvoice, EmailPurposeAdminBroadcast}
 
 func (s *Service) AdminEmailLogs(actor *model.User, query EmailLogQuery, page, pageSize int) (*EmailLogPage, error) {
 	if err := s.host.RequireAdmin(actor); err != nil {

@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { App, Button, Input, Modal, Spin } from "antd";
-import { Copy, Link2, RefreshCw, Share2, Unlink } from "lucide-react";
+import { Copy, Link2, RefreshCw, Share2, Sparkles, Unlink } from "lucide-react";
 
 import { Select } from "@/components/ui/base/select";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { createCanvasShare, deleteCanvasShare, getCanvasShare, type CanvasShareStatus } from "@/services/api/canvas-share";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 
-export function CanvasShareModal({ projectId, open, onClose, beforeCreate }: { projectId: string; open: boolean; onClose: () => void; beforeCreate: () => Promise<boolean | void> }) {
+export function CanvasShareModal({ projectId, open, onClose, beforeCreate, onPublishInspiration }: { projectId: string; open: boolean; onClose: () => void; beforeCreate: () => Promise<boolean | void>; onPublishInspiration: () => void }) {
     const { message, modal } = App.useApp();
     const theme = canvasThemes[useActiveTheme()];
     const [share, setShare] = useState<CanvasShareStatus>({ enabled: false });
@@ -71,6 +71,20 @@ export function CanvasShareModal({ projectId, open, onClose, beforeCreate }: { p
             },
         });
 
+    const publishInspiration = async () => {
+        setSubmitting(true);
+        try {
+            const saved = await beforeCreate();
+            if (saved === false) throw new Error("画布尚未同步，请稍后重试");
+            onPublishInspiration();
+            onClose();
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "打开灵感编辑器失败，请重试");
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
     return (
         <Modal
             title={
@@ -80,14 +94,28 @@ export function CanvasShareModal({ projectId, open, onClose, beforeCreate }: { p
                 </span>
             }
             open={open}
-            onCancel={onClose}
+            onCancel={() => {
+                if (!submitting) onClose();
+            }}
+            closable={!submitting}
+            maskClosable={!submitting}
+            keyboard={!submitting}
             footer={null}
             centered
             width={540}
             destroyOnHidden
         >
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b pb-3" style={{ borderColor: theme.node.stroke }}>
+                <span className="inline-flex items-center gap-2 text-sm">
+                    <Link2 className="size-3.5" aria-hidden="true" />
+                    公开分享链接
+                </span>
+                <Button icon={<Sparkles className="size-3.5" />} loading={submitting} onClick={() => void publishInspiration()}>
+                    上架灵感
+                </Button>
+            </div>
             <Spin spinning={loading}>
-                <div className="border-t pt-5" style={{ borderColor: theme.node.stroke }}>
+                <div>
                     <p className="mb-4 text-sm leading-6" style={{ color: theme.node.muted }}>
                         获得链接的人无需登录即可查看。访客可拖动画布节点并临时添加节点，但刷新后会恢复，不能修改原画布或执行生成。
                     </p>

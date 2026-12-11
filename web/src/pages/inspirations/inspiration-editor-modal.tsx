@@ -29,6 +29,7 @@ type MediaValue = { resourceId?: string; url: string; previewUrl?: string; kind?
 type EditorReference = { kind: MediaKind; value: MediaValue };
 type PickerSlot = { type: "work" | "cover"; kind: MediaKind } | { type: "reference"; index: number; kind: MediaKind };
 type FormValues = { title: string; category?: string; prompt?: string };
+type InitialCanvas = { id: string; title: string };
 
 const EMPTY_MEDIA: MediaValue = { url: "" };
 
@@ -69,8 +70,8 @@ function referencedMedia(reference: NonNullable<CreationInspiration["references"
     return { resourceId, url: resourceId ? "" : reference.url, previewUrl: reference.url, kind: reference.kind };
 }
 
-function resolveInitialEntryMode(item: CreationInspiration | null): EntryMode | undefined {
-    if (!item) return "image";
+function resolveInitialEntryMode(item: CreationInspiration | null, initialCanvas?: InitialCanvas): EntryMode | undefined {
+    if (!item) return initialCanvas ? "canvas" : "image";
     if (item.mode === "canvas" || item.canvasId) return "canvas";
     if (item.mode === "image" || item.mode === "video") return item.mode;
     return undefined;
@@ -83,10 +84,10 @@ function resolveInitialCanvasWorkKind(item: CreationInspiration | null): "none" 
     return /\.(?:mp4|webm|mov|m4v|ogv)(?:[?#]|$)/i.test(item.workUrl ?? "") ? "video" : "image";
 }
 
-function toFormValues(item: CreationInspiration | null, categoryOptions: InspirationCategoryChoice[]): FormValues {
+function toFormValues(item: CreationInspiration | null, categoryOptions: InspirationCategoryChoice[], initialCanvas?: InitialCanvas): FormValues {
     const rawCategory = item?.category ?? "";
     const matchedLabel = categoryOptions.find((option) => option.value === rawCategory)?.label ?? rawCategory;
-    return { title: item?.title ?? "", category: matchedLabel, prompt: item?.prompt ?? "" };
+    return { title: item?.title ?? initialCanvas?.title ?? "", category: matchedLabel, prompt: item?.prompt ?? "" };
 }
 
 function toWorkValue(item: CreationInspiration | null): MediaValue {
@@ -310,12 +311,14 @@ function CategoryFieldInput({ value = "", disabled, options, onChange }: { value
 export function InspirationEditorModal({
     open,
     item,
+    initialCanvas,
     categoryOptions,
     onClose,
     onSubmit,
 }: {
     open: boolean;
     item: CreationInspiration | null;
+    initialCanvas?: InitialCanvas;
     categoryOptions: InspirationCategoryChoice[];
     onClose: () => void;
     onSubmit: (draft: UserInspirationInput) => Promise<void>;
@@ -334,12 +337,12 @@ export function InspirationEditorModal({
     const [uploadingFrame, setUploadingFrame] = useState(false);
     const [error, setError] = useState("");
     const submitting = useRef(false);
-    const [entryMode, setEntryMode] = useState<EntryMode | undefined>(() => resolveInitialEntryMode(item));
+    const [entryMode, setEntryMode] = useState<EntryMode | undefined>(() => resolveInitialEntryMode(item, initialCanvas));
     const [canvasWorkKind, setCanvasWorkKind] = useState<"none" | "video" | "image">(() => resolveInitialCanvasWorkKind(item));
     const [work, setWork] = useState<MediaValue>(EMPTY_MEDIA);
     const [cover, setCover] = useState<MediaValue>(EMPTY_MEDIA);
     const [references, setReferences] = useState<EditorReference[]>([]);
-    const [canvasId, setCanvasId] = useState("");
+    const [canvasId, setCanvasId] = useState(() => item?.canvasId || item?.canvas?.id || initialCanvas?.id || "");
     const [canvasSearch, setCanvasSearch] = useState("");
     const debouncedCanvasSearch = useDebouncedValue(canvasSearch.trim(), 250);
     const [pickerSlot, setPickerSlot] = useState<PickerSlot | null>(null);
@@ -359,9 +362,10 @@ export function InspirationEditorModal({
     });
     const canvasOptions = useMemo(() => {
         const options = (canvasQuery.data?.projects ?? []).map((project) => ({ value: project.id, label: project.title || "未命名画布" }));
-        if (item?.canvas && !options.some((option) => option.value === item.canvas?.id)) options.unshift({ value: item.canvas.id, label: item.canvas.title });
+        const selected = item?.canvas ?? (!item ? initialCanvas : undefined);
+        if (selected && !options.some((option) => option.value === selected.id)) options.unshift({ value: selected.id, label: selected.title });
         return options;
-    }, [canvasQuery.data, item?.canvas]);
+    }, [canvasQuery.data, item, initialCanvas]);
 
     const categoryLabels = useMemo(() => Object.fromEntries([...new Set(assets.map((asset) => asset.category || "other"))].map((category) => [category, assetCategoryLabel(category)])), [assets]);
     const libraryItems = useMemo<AssetLibraryPickerItem[]>(
@@ -385,12 +389,12 @@ export function InspirationEditorModal({
     );
 
     const resetMedia = (source: CreationInspiration | null) => {
-        setEntryMode(resolveInitialEntryMode(source));
+        setEntryMode(resolveInitialEntryMode(source, initialCanvas));
         setCanvasWorkKind(resolveInitialCanvasWorkKind(source));
         setWork(toWorkValue(source));
         setCover(toCoverValue(source));
         setReferences((source?.references ?? []).map((reference) => ({ kind: reference.kind, value: referencedMedia(reference) })));
-        setCanvasId(source?.canvasId || source?.canvas?.id || "");
+        setCanvasId(source?.canvasId || source?.canvas?.id || (!source ? initialCanvas?.id : "") || "");
         setCanvasSearch("");
         setFrameOpen(false);
         setFrameError("");
@@ -563,7 +567,7 @@ export function InspirationEditorModal({
                 onCancel={close}
                 afterOpenChange={(visible) => {
                     if (visible) {
-                        form.setFieldsValue(toFormValues(item, categoryOptions));
+                        form.setFieldsValue(toFormValues(item, categoryOptions, initialCanvas));
                         resetMedia(item);
                         setError("");
                     }
@@ -608,7 +612,7 @@ export function InspirationEditorModal({
                             })}
                         </div>
 
-                        <Form className="inspiration-editor-form" form={form} layout="vertical" initialValues={toFormValues(item, categoryOptions)} disabled={busy}>
+                        <Form className="inspiration-editor-form" form={form} layout="vertical" initialValues={toFormValues(item, categoryOptions, initialCanvas)} disabled={busy}>
                             <div className="inspiration-editor-section">
                                 <div className="inspiration-editor-basics">
                                     <Form.Item name="title" label="作品标题" rules={[{ required: true, whitespace: true, message: "请填写作品标题" }]}>

@@ -96,6 +96,10 @@ export function getUserInspiration(id: string, signal?: AbortSignal) {
     }));
 }
 
+export function getUserInspirationPreview(id: string, signal?: AbortSignal) {
+    return http.get<UserInspiration>(`/inspirations/${encodeURIComponent(id)}/preview`, { signal }).then(inspirationMedia);
+}
+
 export function createUserInspiration(input: UserInspirationInput, signal?: AbortSignal) {
     return http.post<UserInspiration>("/inspirations", input, { signal }).then(inspirationMedia);
 }

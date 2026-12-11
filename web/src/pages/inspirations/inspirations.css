@@ -642,7 +642,7 @@
     position: absolute;
     inset: 0;
 }
-.inspiration-detail-player .vds-poster img {
+.inspiration-detail-player img.vds-poster {
     object-fit: contain;
 }
 .inspiration-detail-chrome {

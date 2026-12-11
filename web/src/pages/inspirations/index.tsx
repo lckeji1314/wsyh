@@ -2,7 +2,7 @@ import { Alert, App, Button } from "antd";
 import { Award, Clock, Flame, Heart, Play, Plus, Sparkles, Workflow } from "lucide-react";
 import { ListSearchInput } from "@/components/ui/base/list-search-input";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useNavigate } from "react-router";
 
 import { PaginationBar } from "@/components/layout/workspace-page";
 import { UserAvatar } from "@/components/layout/user-avatar";
@@ -18,6 +18,7 @@ import { useUserStore, type LocalUser } from "@/stores/use-user-store";
 import { InspirationCover, InspirationDetailModal, isInspirationVideoWork, resolveInspirationAuthorName } from "./inspiration-detail-modal";
 import { InspirationEditorModal, type InspirationCategoryChoice } from "./inspiration-editor-modal";
 import { useUserInspirations } from "./use-user-inspirations";
+import { useInspirationActions } from "./use-inspiration-actions";
 import "./inspirations.css";
 
 type InspirationFeedTab = "recommended" | "featured" | "latest" | "favorites";
@@ -61,7 +62,7 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
     const favorites = useInspirationStore((state) => state.favorites);
     const hydrated = useInspirationStore((state) => state.hydrated);
     const hydrationError = useInspirationStore((state) => state.hydrationError);
-    const toggleFavorite = useInspirationStore((state) => state.toggleFavorite);
+    const { share: handleShare, toggleFavorite: handleToggleFavorite } = useInspirationActions();
 
     const [shouldLoad, setShouldLoad] = useState(false);
     const remote = useUserInspirations(userId, shouldLoad);
@@ -71,8 +72,6 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
     const [feedTab, setFeedTab] = useState<InspirationFeedTab>("recommended");
     const [mediaFilter, setMediaFilter] = useState<InspirationMediaFilter>("all");
     const [category, setCategory] = useState("all");
-    const [searchParams, setSearchParams] = useSearchParams();
-    const sharedHandled = useRef("");
     const [search, setSearch] = useState("");
     const debouncedSearch = useDebouncedValue(search, 250);
     const [page, setPage] = useState(1);
@@ -216,19 +215,6 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
         }
     };
 
-    // 分享链接里的 inspiration 参数：目录就绪后打开对应详情，再把参数从地址栏移除，避免刷新重复弹出。
-    useEffect(() => {
-        const shared = searchParams.get("inspiration");
-        if (!shared || sharedHandled.current === shared || !entries.length) return;
-        const item = entries.find((entry) => catalogIdOf(entry) === shared);
-        if (!item) return;
-        sharedHandled.current = shared;
-        void handleOpen(item);
-        const next = new URLSearchParams(searchParams);
-        next.delete("inspiration");
-        setSearchParams(next, { replace: true });
-    }, [entries, searchParams, setSearchParams]);
-
     const handleDelete = (item: CreationInspiration) => {
         const id = catalogIdOf(item);
         if (!userId || item.ownerId !== userId) return;
@@ -270,30 +256,6 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
         setPage(1);
         message.success("已提交审核，通过后会公开展示");
     };
-
-    const handleShare = useCallback(
-        async (item: CreationInspiration) => {
-            if (item.status !== "approved") return;
-            const url = `${window.location.origin}${window.location.pathname}?inspiration=${encodeURIComponent(catalogIdOf(item))}#creation-inspirations`;
-            try {
-                await navigator.clipboard.writeText(`${item.title}\n${url}`);
-                message.success("分享链接已复制");
-            } catch {
-                message.error("复制失败，请手动复制地址栏链接");
-            }
-        },
-        [message],
-    );
-
-    const handleToggleFavorite = useCallback(
-        (item: CreationInspiration) => {
-            const id = catalogIdOf(item);
-            const willFavorite = !favorites.includes(id);
-            toggleFavorite(id);
-            if (willFavorite) message.success("点赞成功");
-        },
-        [favorites, message, toggleFavorite],
-    );
 
     const openCreator = () => {
         if (!userId) {

@@ -283,6 +283,41 @@ func TestUserInspirationDirectMediaURLsFollowEditsAndVisibility(t *testing.T) {
 	if strings.Contains(string(payload), "resource:") || !strings.Contains(string(payload), detail.WorkURL) || !strings.Contains(string(payload), detail.Image) {
 		t.Fatalf("canvas preview did not use direct media URLs: %s", payload)
 	}
+	t.Run("LibTV canvas showcase follows the sanitized snapshot", func(t *testing.T) {
+		const imageURL = "https://libtv-res.liblib.art/media/image.png"
+		const videoURL = "https://libtv-res.liblib.art/media/video.mp4"
+		snapshot, resources, err := canvas.CaptureInspirationCanvas(&model.CanvasProject{ID: "libtv", PayloadJSON: `{"nodes":[{"id":"image","type":"image","metadata":{"content":"` + imageURL + `"}},{"id":"video","type":"video","metadata":{"content":"` + videoURL + `"}}]}`})
+		if err != nil {
+			t.Fatal(err)
+		}
+		template := &model.UserInspiration{ID: "user:libtv", OwnerID: "owner", Mode: "canvas", CanvasID: "libtv", Status: model.InspirationApproved, Revision: 1, CanvasSnapshot: snapshot, CanvasResources: resources}
+		if _, err := svc.repo.CreateUserInspiration(template); err != nil {
+			t.Fatal(err)
+		}
+		detail, err := svc.UserInspiration("", template.ID)
+		if err != nil || detail.Image != imageURL || detail.WorkURL != videoURL || detail.WorkKind != "video" || !detail.CoverFromCanvas || !detail.WorkFromCanvas {
+			t.Fatalf("LibTV canvas showcase lost its direct media: %#v, %v", detail, err)
+		}
+		preview, err := svc.InspirationCanvas(nil, template.ID, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload, _ := json.Marshal(preview.Project)
+		if !strings.Contains(string(payload), detail.Image) || !strings.Contains(string(payload), detail.WorkURL) {
+			t.Fatalf("LibTV showcase differs from its canvas snapshot: %s", payload)
+		}
+	})
+	t.Run("mixed canvas media keeps managed resource authorization", func(t *testing.T) {
+		const imageURL = "https://libtv-res.liblib.art/media/image.png"
+		entry := &model.UserInspiration{Mode: "canvas", CanvasID: "mixed", Revision: 1,
+			CanvasSnapshot:  `{"nodes":[{"type":"image","metadata":{"content":"resource:unlisted"}},{"type":"image","metadata":{"content":"resource:missing"}},{"type":"image","metadata":{"content":"` + imageURL + `"}},{"type":"video","metadata":{"content":"resource:new-video"}}]}`,
+			CanvasResources: []string{"missing", "new-video"}}
+		resources := map[string]model.Resource{"unlisted": {PublicURL: "https://media.example.com/private"}, "new-video": {PublicURL: "https://media.example.com/new-video"}}
+		decorateUserInspiration(entry, resources)
+		if entry.Image != imageURL || entry.WorkURL != resources["new-video"].PublicURL || entry.WorkKind != "video" || !entry.CoverFromCanvas || !entry.WorkFromCanvas {
+			t.Fatalf("mixed canvas selected unavailable or unauthorized media: %#v", entry)
+		}
+	})
 }
 
 func newInspirationTestService(t *testing.T, db *gorm.DB) *Service {

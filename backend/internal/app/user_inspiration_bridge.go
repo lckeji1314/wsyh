@@ -285,32 +285,38 @@ func decorateUserInspiration(entry *model.UserInspiration, resources map[string]
 		entry.CanvasPrepared = entry.CanvasSnapshot != "" && json.Unmarshal([]byte(entry.CanvasSnapshot), &snapshot) == nil
 		entry.Canvas = &model.UserInspirationCanvas{ID: entry.CanvasID, Title: kernel.DefaultString(snapshot.Title, "画布"), Revision: entry.Revision}
 		if entry.CanvasPrepared {
-			var fallbackImageID, fallbackVideoID string
+			var fallbackImageURL, fallbackVideoURL string
 			for _, node := range snapshot.Nodes {
-				resourceID := assets.ResourceID(node.Metadata.Content)
-				if resourceID == "" || !slices.Contains(entry.CanvasResources, resourceID) {
+				mediaURL := node.Metadata.Content
+				if resourceID := assets.ResourceID(mediaURL); resourceID != "" {
+					if !slices.Contains(entry.CanvasResources, resourceID) {
+						continue
+					}
+					mediaURL = resources[resourceID].PublicURL
+				}
+				if mediaURL == "" {
 					continue
 				}
-				if node.Type == "image" && fallbackImageID == "" {
-					fallbackImageID = resourceID
-				} else if node.Type == "video" && fallbackVideoID == "" {
-					fallbackVideoID = resourceID
+				if node.Type == "image" && fallbackImageURL == "" {
+					fallbackImageURL = mediaURL
+				} else if node.Type == "video" && fallbackVideoURL == "" {
+					fallbackVideoURL = mediaURL
 				}
-				if fallbackImageID != "" && fallbackVideoID != "" {
+				if fallbackImageURL != "" && fallbackVideoURL != "" {
 					break
 				}
 			}
-			if entry.Image == "" && fallbackImageID != "" {
-				entry.Image = resources[fallbackImageID].PublicURL
+			if entry.Image == "" && fallbackImageURL != "" {
+				entry.Image = fallbackImageURL
 				entry.CoverFromCanvas = true
 			}
 			if entry.WorkURL == "" {
-				if fallbackVideoID != "" {
-					entry.WorkURL = resources[fallbackVideoID].PublicURL
+				if fallbackVideoURL != "" {
+					entry.WorkURL = fallbackVideoURL
 					entry.WorkFromCanvas = true
 					workKind = "video"
-				} else if fallbackImageID != "" {
-					entry.WorkURL = resources[fallbackImageID].PublicURL
+				} else if fallbackImageURL != "" {
+					entry.WorkURL = fallbackImageURL
 					entry.WorkFromCanvas = true
 					workKind = "image"
 				}

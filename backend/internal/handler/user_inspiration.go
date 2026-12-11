@@ -61,6 +61,19 @@ func RegisterUserInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
 			"workFromCanvas": entry.WorkFromCanvas, "coverFromCanvas": entry.CoverFromCanvas,
 		})
 	})
+	group.GET("/:id/preview", func(c *gin.Context) {
+		userID, err := userInspirationReaderID(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		entry, err := svc.UserInspiration(userID, c.Param("id"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, entry)
+	})
 	group.GET("/:id/canvas", func(c *gin.Context) {
 		actor, revision, valid := inspirationReadContext(c, svc, c.Query("revision"))
 		if !valid {

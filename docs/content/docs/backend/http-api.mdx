@@ -125,6 +125,19 @@ description: 信封、错误码与 OpenAPI
 
 公开 `/auth/settings` 增加 `wechatEnabled`；`/auth/profile` 增加 `linuxdoBound`、`wechatEnabled`、`wechatBound`。登录日志方式新增 `wechat`。微信 API 的业务错误必须同时解析 `errcode`，不能只依据 HTTP 200；外部网络错误不得原样返回。
 
+## 邮箱验证码登录
+
+后台「登录与注册 → 邮箱验证码登录」复用 `GET/PUT /admin/settings/auth-policy` 的 `emailLogin`，默认关闭；开启前须在邮件设置中配置并启用 SMTP。保存完整策略时保留其他登录和注册字段。公开 `GET /auth/settings` 只有在策略开启且邮件服务可用时返回 `emailLogin: true`，登录弹窗和独立登录页共用已有邮箱验证码表单。
+
+| 操作 | 请求与结果 |
+| --- | --- |
+| 发送登录验证码 | `POST /auth/verification`，提交 `{purpose:"login", method:"email", email, ...人机验证凭据}`；返回 `{ticket, expiresIn, retryAfter}`，后两项单位为秒。 |
+| 验证并登录 | `POST /auth/verification/login`，提交 `{ticket, emailCode, ...人机验证凭据}`；成功返回 `{user}` 并写入普通登录会话 Cookie。 |
+
+仅已有、启用且邮箱已验证的账号可通过验证码登录，不自动创建账号或合并第三方身份。未知、未验证和停用邮箱返回同形票据但不发邮件。验证码为六位随机数字，十分钟有效，每票据最多尝试五次且只能成功使用一次；更改或重置密码后，之前发出的登录票据失效。管理员更换邮箱会清除旧地址的验证状态，须在个人设置中验证新邮箱后才能使用该方式登录。
+
+统一验证码与个人设置邮箱发码共享收件人额度：发送间隔至少六十秒，每个 UTC 小时最多五次、每日最多二十次，跨日期仍保留冷却；另受入口 IP 限流和现有人机验证保护。旧注册与找回密码发码接口保留各自限额。
+
 ## 人机验证（极验第四代 / Cloudflare Turnstile）
 
 - 后台入口为「登录与注册 → 人机验证」，从关闭、Cloudflare Turnstile、极验第四代中选择一种。原外观设置中的机器人保护入口和 `/admin/settings/turnstile` 管理接口退场。
@@ -274,6 +287,7 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 | `GET /api/admin/inspirations/:id` | 管理员审核详情，返回 `{entry}`，含作品、素材、作者及修订号 |
 | `POST /api/admin/inspirations/:id/review` | `{revision,approved,note}`；仅审核当前待审修订，条件更新与审计同事务，返回 `{entry}` |
 | `POST /api/admin/inspirations/:id/prepare-canvas` | `{revision}`；为旧关联画布显式准备固定快照，递增修订并保持待审，返回 `{entry}` |
+| `GET /api/inspirations/:id/preview` | 返回含作品、封面、作者和制作信息的完整单条灵感，供独立分享页使用；沿用详情的游客及作者可见性 |
 | `GET /api/inspirations/:id/canvas?revision=N` | 返回固定版本 `{project}`；作者、管理员可预览待审，公众只可看通过版本 |
 | `POST /api/inspirations/:id/canvas/copy` | 登录后提交 `{revision}`，将清洗快照及媒体复制为本人画布，返回 `{project}`；遵守素材上传、存储及结构额度 |
 | `GET /api/inspirations/:id/author-avatar?revision=N&v=版本` | 在灵感可读且头像版本有效时返回作者自上传头像，不公开用户邮箱 |
@@ -287,6 +301,10 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 画布快照在灵感本身持久保存，使用画布公开清洗算法去掉聊天、任务与敏感字段，资源 ID 单独记录白名单；原画布后续编辑不改变已提交内容。展示封面取快照中的首张可展示图片，无图则使用占位。复制会将托管资源保存到使用者自己的存储，原灵感修改或撤下不会影响已经复制的资源。旧关联画布需要管理员先准备快照再批准，GET 不会自动创建公开分享或修改数据。
 
 媒体支持作者已有资源或公开 HTTP(S) 固定地址。资源必须属于作者并且类型与状态有效；外链继续拒绝私网、本地地址、凭据和临时签名。外部站点仍可替换其链接内容，本系统固定的是托管资源和画布快照。作品、封面、参考和画布快照资源均纳入删除引用保护；删除灵感只解除引用。
+
+分享复制纯网址 `/inspirations/:id`，直接打开作品详情；旧的 `?inspiration=` 链接跳转到同一入口。分享页不加载创作台或自动公告，作品不可见时显示明确状态。画布分享弹窗的「上架灵感」复用灵感编辑器，预选当前画布，保存后按既有审核流程提交。
+
+画布公开清洗保留 LibTV 官方资源域名的 HTTPS 图片、视频和首帧直链；原片与首帧处理地址分别使用，其他非托管外链仍按原规则处理。只读画布点击播放时激活一个视频。旧灵感快照若已丢失媒体地址，需要从原画布重新编辑保存并审核新修订；读取接口不会改写已审核快照。
 
 点赞沿用按账号隔离的浏览器收藏，不代表服务端累计数量。分享只开放已通过投稿；保留用户昵称与头像，外部目录及其来源署名、上新开关均已移除。
 
@@ -391,7 +409,27 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 菜单“运行监控 → 邮件记录”，页面 `/admin/email-logs`。管理员权限在 service 校验：匿名 401、普通用户 403。
 
-- `GET /api/admin/email-logs`：支持 `keyword`（收件邮箱、标题或用户 ID）、`purpose`、`status=sent|failed|skipped`、RFC3339 `from/to`、`page/pageSize`。成功 `data={logs,total,page,pageSize,last24h}`，`last24h` 是近 24 小时各状态数量。
+### 管理员邮件群发
+
+在邮件记录页点击「邮件群发」，选择全体用户、按行填写邮箱或搜索多选用户，填写主题和正文后发送。使用当前已保存并启用的 SMTP、发件人和邮件通知模板，逐封独立投递；收件人互相不可见。
+
+以下接口均在 `/api` 下，要求管理员 Cookie：
+
+| 方法与路径 | 合同 |
+| --- | --- |
+| `POST /admin/email-batches` | 提交 `{mode, emails?, userIds?, subject, content, idempotencyKey}`，创建批次并返回批次摘要，实际投递由后台执行。 |
+| `GET /admin/email-batches?page=1&pageSize=20` | 返回 `{batches,total,page,pageSize}`，按创建时间倒序读取。 |
+| `GET /admin/email-batches/:id?page=1&pageSize=20` | 返回 `{batch,recipients,total,page,pageSize}`，查看同一批次的进度及逐邮箱结果。 |
+
+`mode` 为 `all`、`emails` 或 `users`；`emails` 是一行一个地址的字符串，`userIds` 是用户 ID 数组。手填地址和指定用户最多各 10,000 项，全体用户不按此数量截断。邮箱去除首尾空白并忽略大小写去重；手填地址无效时整批拒绝并提示行号。全体或指定用户中的空邮箱、无效邮箱计入 `skipped`；全体用户包含未验证和停用账号，不套用验证码登录资格。指定用户 ID 不存在时拒绝创建。
+
+主题必填，最多 200 个字符且不允许换行；正文必填，最多 20,000 个字符，以普通文本输入并通过现有模板安全转义为 HTML。`idempotencyKey` 最长 128 字节，相同管理员使用同一键重试相同请求会返回原批次，改动请求内容须换新键。每位管理员每分钟最多提交十次。创建时冻结收件人名单，之后用户资料变动不改变本批次。
+
+批次摘要包含 `id`、`actorId`、`mode`、`subject`、`content`、`skipped`、`createdAt`、`completedAt`、`total` 和 `counts`。`counts` 按 `pending/sending/sent/failed/unknown` 统计；`total` 是去重后实际加入的收件地址数。明细包含 `id`、`batchId`、`userId`、`email`、`status`、`reason`、`startedAt` 和 `completedAt`。后台限制同一时刻一封、每秒最多一封群发，SMTP 关闭时暂停领取待发送项。`sent` 仅代表 SMTP 确认接收；结果不确定或超过两分钟仍在发送中的地址标为 `unknown`，不会自动重发。未发送项在服务恢复后继续处理。邮件记录增加 `admin_broadcast` 用途，继续复用现有脱敏与留存规则。
+
+### 发送记录与订阅接口
+
+- `GET /api/admin/email-logs`：支持 `keyword`（收件邮箱、标题或用户 ID）、`purpose`（含 `admin_broadcast` 群发）、`status=sent|failed|skipped|unknown`、RFC3339 `from/to`、`page/pageSize`。成功 `data={logs,total,page,pageSize,last24h}`，`last24h` 是近 24 小时各状态数量。
 - `POST /api/admin/settings/email/test`：`{ recipient }`，留空发给当前管理员邮箱。用已保存的 SMTP 配置发一封验证码样式的测试邮件；失败返回 400，`msg` 带脱敏后的 SMTP 原因。每位管理员 10 分钟最多 10 次。
 - `GET /api/auth/notification-settings`：当前用户的订阅状态，`data.settings={consumptionReportEnabled,emailAvailable,email}`。
 - `PUT /api/auth/notification-settings`：`{ consumptionReportEnabled: boolean }`。开启时要求平台已启用邮件且账号已绑定邮箱，否则 400。

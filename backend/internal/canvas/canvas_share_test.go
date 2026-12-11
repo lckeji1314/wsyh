@@ -166,6 +166,76 @@ func TestPublicCanvasProjectDropsUnmanagedMediaURL(t *testing.T) {
 	}
 }
 
+func TestLibTVMediaSurvivesCanvasShareAndInspirationSnapshot(t *testing.T) {
+	const imageURL = "https://libtv-res.liblib.art/media/image.png"
+	const imagePreview = imageURL + "?x-oss-process=image%2Fresize%2Cw_960"
+	const videoURL = "https://libtv-res.liblib.art/media/video.mp4"
+	const videoPreview = videoURL + "?x-oss-process=video%2Fsnapshot%2Ct_0%2Cf_jpg%2Cw_400"
+	payload, err := json.Marshal(map[string]any{"nodes": []any{
+		map[string]any{"id": "libtv-image", "type": "image", "metadata": map[string]any{"content": imageURL, "previewContent": imagePreview, "status": "success", "importSource": map[string]any{"provider": "libtv", "projectUUID": "private-project"}}},
+		map[string]any{"id": "libtv-video", "type": "video", "metadata": map[string]any{"content": videoPreview, "previewContent": videoPreview, "status": "success"}},
+		map[string]any{"id": "managed", "type": "image", "metadata": map[string]any{"content": imageURL, "storageKey": "resource:managed-image", "previewContent": "https://tracker.example/preview.png"}},
+		map[string]any{"id": "empty", "type": "video", "metadata": map[string]any{"status": "idle"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := &model.CanvasProject{ID: "imported", PayloadJSON: string(payload)}
+	shared, resources, err := publicCanvasProject(source, "share-token")
+	if err != nil || len(resources) != 1 || !resources["managed-image"] {
+		t.Fatalf("share resources=%v error=%v", resources, err)
+	}
+	snapshot, ids, err := CaptureInspirationCanvas(source)
+	if err != nil || len(ids) != 1 || ids[0] != "managed-image" {
+		t.Fatalf("snapshot resources=%v error=%v", ids, err)
+	}
+	inspiration, err := RenderInspirationCanvas(snapshot, func(id string) string { return sharedCanvasResourceURL("share-token", id) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, project := range map[string]map[string]any{"share": shared, "inspiration": inspiration} {
+		t.Run(name, func(t *testing.T) {
+			nodes := project["nodes"].([]any)
+			for index, expected := range []struct{ content, preview string }{{imageURL, imagePreview}, {videoURL, videoPreview}, {sharedCanvasResourceURL("share-token", "managed-image"), ""}, {"", ""}} {
+				metadata := nodes[index].(map[string]any)["metadata"].(map[string]any)
+				content, _ := metadata["content"].(string)
+				preview, _ := metadata["previewContent"].(string)
+				if content != expected.content || preview != expected.preview {
+					t.Fatalf("node %d lost media or exposed a preview: %v", index, metadata)
+				}
+				if metadata["storageKey"] != nil || metadata["importSource"] != nil {
+					t.Fatalf("node %d exposed private metadata: %v", index, metadata)
+				}
+			}
+		})
+	}
+}
+
+func TestPublicCanvasRejectsUnsafeLibTVMedia(t *testing.T) {
+	for _, value := range []string{
+		"http://libtv-res.liblib.art/media.png",
+		"https://libtv-res.liblib.art.example/media.png",
+		"https://user:password@libtv-res.liblib.art/media.png",
+		"https://libtv-res.liblib.art:8443/media.png",
+		"https://libtv-res.liblib.art/media.png?x-oss-process=image%2Fresize%2Cw_960&Signature=secret",
+	} {
+		t.Run(value, func(t *testing.T) {
+			payload, err := json.Marshal(map[string]any{"nodes": []any{map[string]any{"id": "image", "type": "image", "metadata": map[string]any{"content": value, "previewContent": value, "importSource": map[string]any{"provider": "libtv"}}}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			project, resources, err := publicCanvasProject(&model.CanvasProject{ID: "canvas", PayloadJSON: string(payload)}, "share-token")
+			if err != nil {
+				t.Fatal(err)
+			}
+			metadata := project["nodes"].([]any)[0].(map[string]any)["metadata"].(map[string]any)
+			if metadata["content"] != nil || metadata["previewContent"] != nil || len(resources) != 0 {
+				t.Fatalf("untrusted media was shared: %v, resources=%v", metadata, resources)
+			}
+		})
+	}
+}
+
 func TestCopySharedCanvasCreatesEditablePublicSnapshot(t *testing.T) {
 	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"}, &gorm.Config{})
 	if err != nil {

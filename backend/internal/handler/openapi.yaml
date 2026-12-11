@@ -47,6 +47,56 @@ tags:
   - name: pose-library
     description: 站点姿势库：浏览、选用，管理员导入与图片同步
 paths:
+  /admin/email-batches:
+    get:
+      tags: [admin]
+      summary: 分页查看管理员邮件群发批次
+      description: 仅管理员。data={batches,total,page,pageSize}；每批返回主题、正文、收件方式、跳过人数、完成时间及pending/sending/sent/failed/unknown计数。
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200': { $ref: '#/components/responses/Envelope' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [admin]
+      summary: 创建管理员邮件群发批次
+      description: 复用已启用SMTP，持久化批次后返回摘要，后台逐封发送。all包含所有有效邮箱账号；emails按行校验并去重；users读取指定用户邮箱。相同管理员及幂等键的相同请求返回原批次，不重复投递；内容不同返回409。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mode, subject, content, idempotencyKey]
+              properties:
+                mode: { type: string, enum: [all, emails, users] }
+                emails: { type: string, description: 每行一个邮箱，最多10000项 }
+                userIds: { type: array, maxItems: 10000, items: { type: string } }
+                subject: { type: string, minLength: 1, maxLength: 200, description: 不允许换行 }
+                content: { type: string, minLength: 1, maxLength: 20000, description: 普通文本正文，邮件模板自动转义 }
+                idempotencyKey: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        '200': { $ref: '#/components/responses/Envelope' }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /admin/email-batches/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [admin]
+      summary: 查看群发进度与逐邮箱结果
+      description: data={batch,recipients,total,page,pageSize}。明细含email、userId、status、reason和开始/完成时间；sent表示SMTP已接收，unknown需人工核对且不会自动重发。未发送项在服务重启后继续。
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200': { $ref: '#/components/responses/Envelope' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
   /admin/settings/database-backup:
     get:
       tags: [admin]
@@ -355,6 +405,18 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Envelope" }
         "403": { $ref: "#/components/responses/Error" }
+  /inspirations/{id}/preview:
+    get:
+      tags: [inspirations]
+      summary: 读取单条灵感分享预览
+      security: [{}, { sessionCookie: [] }]
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string } }
+      description: 返回完整单条灵感，包含作品、封面、作者和制作信息，供独立分享页直接展示。沿用详情可见性：游客只读 approved，作者可读本人待审或拒绝条目。无效会话不降级游客，返回 no-store。
+      responses:
+        "200": { $ref: "#/components/responses/Envelope" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /inspirations/{id}/canvas:
     get:
       tags: [inspirations]

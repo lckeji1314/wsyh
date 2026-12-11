@@ -46,9 +46,9 @@ export function InspirationDetailModal({
     detailError: string;
     onRetryDetail: () => void;
     onClose: () => void;
-    onUse: (item: CreationInspiration) => void;
-    onEdit: (item: CreationInspiration) => void;
-    onDelete: (item: CreationInspiration) => void;
+    onUse?: (item: CreationInspiration) => void;
+    onEdit?: (item: CreationInspiration) => void;
+    onDelete?: (item: CreationInspiration) => void;
     onToggleFavorite: (item: CreationInspiration) => void;
     onShare: (item: CreationInspiration) => void;
 }) {
@@ -165,6 +165,10 @@ export function InspirationDetailModal({
                         disabled={(!canUse && !detailError) || busy}
                         onClick={() => {
                             if (detailError) return onRetryDetail();
+                            if (!onUse) {
+                                setInformationOpen(true);
+                                return;
+                            }
                             setUsingPrompt(true);
                             onUse(item);
                         }}
@@ -181,7 +185,7 @@ export function InspirationDetailModal({
                             <Share2 aria-hidden="true" />
                         </button>
                     </Tooltip>
-                    {owned ? (
+                    {owned && onEdit && onDelete ? (
                         <Dropdown
                             trigger={["click"]}
                             placement="topRight"

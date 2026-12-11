@@ -636,6 +636,7 @@ const (
 	EmailPurposeTest              = "test"
 	EmailPurposeConsumptionReport = "consumption_report"
 	EmailPurposePaymentInvoice    = "payment_invoice"
+	EmailPurposeAdminBroadcast    = "admin_broadcast"
 	emailLogStatusSent            = "sent"
 	emailLogStatusFailed          = "failed"
 	emailLogStatusSkipped         = "skipped"

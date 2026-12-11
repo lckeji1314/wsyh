@@ -118,15 +118,31 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 		t.Fatalf("create contract=%s, error=%v", created, err)
 	}
 	route := "/api/inspirations/" + entry.ID
+	preview := func(cookie, status, title string, revision int64) {
+		t.Helper()
+		data := request("GET", route+"/preview", "", cookie, 200)
+		var result model.UserInspiration
+		if err := json.Unmarshal(data, &result); err != nil || result.ID != entry.ID || result.OwnerID != entry.OwnerID || result.Title != title || result.Mode != "image" || result.Image != entry.Image || result.WorkURL != entry.WorkURL || result.Prompt != "所有人可见" || result.Status != status || result.Revision != revision {
+			t.Fatalf("preview contract=%s, error=%v", data, err)
+		}
+		if result.Author == nil || result.Author.ID != entry.OwnerID || result.Author.Name != "灵感作者" || result.Author.AvatarURL == "" {
+			t.Fatalf("preview lost author: %#v", result.Author)
+		}
+	}
 	list(ownerCookie, entry.ID)
 	list(readerCookie)
 	list("")
 	request("GET", route, "", "", 404)
+	preview(ownerCookie, model.InspirationPending, entry.Title, 1)
+	request("GET", route+"/preview", "", "", 404)
+	request("GET", route+"/preview", "", readerCookie, 404)
 	request("POST", "/api/admin/inspirations/"+entry.ID+"/review", `{"revision":1,"approved":true}`, readerCookie, 403)
 	request("POST", "/api/admin/inspirations/"+entry.ID+"/review", `{"revision":1,"approved":true}`, adminCookie, 200)
 	list(readerCookie, entry.ID)
 	list(adminCookie, entry.ID)
 	list("", entry.ID)
+	preview("", model.InspirationApproved, entry.Title, 1)
+	preview(readerCookie, model.InspirationApproved, entry.Title, 1)
 	var listed struct {
 		Entries []map[string]any `json:"entries"`
 	}
@@ -158,6 +174,7 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 	request("PUT", route, draft, "", 401)
 	request("DELETE", route, "", "", 401)
 	request("GET", route, "", "invalid-session", 401)
+	request("GET", route+"/preview", "", "invalid-session", 401)
 	for _, cookie := range []string{readerCookie, adminCookie} {
 		request("PUT", route, draft, cookie, 403)
 		request("DELETE", route, "", cookie, 403)
@@ -178,9 +195,12 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 	updatedDraft := `{"revision":1,"title":"HTTP 公开灵感 2","mode":"image","workUrl":"https://example.com/work.png","prompt":"所有人可见"}`
 	request("PUT", route, updatedDraft, ownerCookie, 200)
 	list("")
+	preview(ownerCookie, model.InspirationPending, "HTTP 公开灵感 2", 2)
+	request("GET", route+"/preview", "", "", 404)
 	request("POST", "/api/admin/inspirations/"+entry.ID+"/review", `{"revision":1,"approved":true}`, adminCookie, 409)
 	request("POST", "/api/admin/inspirations/"+entry.ID+"/review", `{"revision":2,"approved":true}`, adminCookie, 200)
 	list("", entry.ID)
+	preview("", model.InspirationApproved, "HTTP 公开灵感 2", 2)
 	var readerEntry model.UserInspiration
 	if err := json.Unmarshal(request("GET", route, "", readerCookie, 200), &readerEntry); err != nil || readerEntry.Revision != 2 || readerEntry.Prompt != "所有人可见" {
 		t.Fatalf("public detail after update=%#v, error=%v", readerEntry, err)
@@ -195,6 +215,8 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 	list("")
 	request("GET", route, "", ownerCookie, 404)
 	request("GET", route, "", "", 404)
+	request("GET", route+"/preview", "", ownerCookie, 404)
+	request("GET", route+"/preview", "", "", 404)
 }
 
 func TestCanvasProjectResponseETagChangesWithRevisionMetadata(t *testing.T) {

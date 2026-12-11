@@ -382,6 +382,15 @@ SQL 清理不涉及浏览器本机的对话缓存，也不删除其他业务共�
 
 网站公共连接更新和模型批量配置使用事务及版本检查；批量任一项冲突时全部回滚。模板库保存在浏览器的用户 scope 下，不新增服务端模板表。升级前按既有部署流程备份数据库；本迁移不提供自动降级，回退程序时应恢复配套数据库备份，避免旧程序继续写入无法维护的网站关联。
 
+## 管理员邮件群发（定制迁移 142）
+
+迁移 `admin_email_batches` 增加 `email_batches` 与 `email_batch_recipients`，不修改现有 SMTP 设置或用户邮箱。两表进入统一模型清单与 SQLite → PostgreSQL 迁移清单。
+
+- `email_batches`：保存 `id`、`actor_id`、`idempotency_key`、`request_hash`、`mode`、`subject`、`content`、`skipped`、`created_at` 和 `completed_at`。管理员与幂等键组合唯一；相同请求返回已有批次，内容变化拒绝复用。正文仅用于批次投递和管理员查看，不写入普通邮件日志。
+- `email_batch_recipients`：保存 `id`、`batch_id`、`user_id`、`email`、`status`、`reason`、`started_at` 和 `completed_at`。批次与规范化邮箱组合唯一，创建时冻结并去重名单；状态为 `pending/sending/sent/failed/unknown`。
+
+批次与明细在同一事务创建；领取使用 `pending → sending` 条件更新，完成只更新仍处于 `sending` 的明细。后台复用现有 Worker 与协调器，逐封发送；超时遗留的 `sending` 转为 `unknown`，不自动再次投递，未领取项可在重启后继续。计数按明细聚合，全部明细终结后记录批次完成时间。群发结果沿用 `email_logs`，用途为 `admin_broadcast`；批次记录独立保存，不受邮件日志的九十天清理影响。
+
 ## 邮件发送记录与消费日报订阅（Schema 91）
 
 版本 91 `email_logs_and_notifications` 新增两张表，只建表不改旧数据：

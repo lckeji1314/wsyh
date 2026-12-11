@@ -2,6 +2,8 @@ package service
 
 import "yingce/backend/internal/app"
 
+type CreateEmailBatchRequest = app.CreateEmailBatchRequest
+
 type DirectUploadInput = app.DirectUploadInput
 type DirectUploadReply = app.DirectUploadReply
 type DirectUploadState = app.DirectUploadState

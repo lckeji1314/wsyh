@@ -49,6 +49,8 @@
 | 唯一灵感来源与退场保护 | 首页和灵感页只展示用户自建投稿；外部案例、来源筛选/署名、定时拉取、内容包安装更新和官方发现广场全部退场，不保留恢复开关。用户真实作者身份、审核、点赞、分享、画布快照与成片预览继续保留；以后官方合并不得恢复这些已退场入口、任务或配置 | `backend/internal/inspirations/`、`backend/internal/app/user_inspiration_bridge.go`、`user_inspiration_review.go`、`backend/internal/handler/user_inspiration.go`、`web/src/pages/inspirations/`、`web/src/pages/create/index.tsx`、`backend/internal/database/migration_custom.go` |
 | 自建灵感轻量预览 | 用户投稿列表只返回预览与筛选信息，含作者昵称和头像地址；点击后立即展示媒体及作者并异步读取不重复展示字段的制作详情，修订变化或下架时关闭过期详情，编辑保留资源标识；用户投稿搜索按名称和分类 | `backend/internal/handler/user_inspiration.go`、`web/src/services/api/inspirations.ts`、`web/src/pages/inspirations/` |
 | 服务端自建灵感与审核 | 作者由后端登录身份写入，响应附真实昵称/头像；新建和编辑均待审，公众只读通过版本，作者可读本人待审/拒绝，管理员独立审核作品、素材与画布；编辑、审核按修订号校验；默认普通资源与灵感媒体上传上限放宽至 ≤ 200 MB（分片与直传均含边界）。编辑弹窗采用 `AppModal flush` 产品外壳与「图片作品 / 视频短片 / 画布模板」三向模式卡，分类字段使用高对比度输入配已有分类快捷胶囊点选，媒体采用 16:9 预览上传舱（图片仅作品、视频配双栏成片与截帧封面）；画布模板除冻结清洗快照及资源白名单外，支持可选指定视频/图片展示成片与封面（支持从视频成片截帧），未指定时服务端自动从画布快照提取首个图片封面与视频/图片节点成片并返回 `workKind`，不自动公开实时分享；预览和复制绑定同一修订，复制媒体进入使用者自己的存储。旧自建迁待审、旧文本可读但编辑须转换，旧关联画布由管理员显式准备快照；托管作品/封面/参考与快照资源均受引用保护，外部链接仍可能站外变更 | `backend/internal/inspirations/user_entries.go`、`backend/internal/app/user_inspiration_bridge.go`、`user_inspiration_review.go`、`upload_quota.go`、`backend/internal/platform/runtime_policy.go`、`backend/internal/handler/user_inspiration.go`、`backend/internal/canvas/canvas_share.go`、`backend/internal/repository/user_inspiration.go`、`resource_reference.go`、`backend/internal/model/models_inspiration.go`、`backend/internal/database/migration_custom.go`、`web/src/services/api/inspirations.ts`、`web/src/pages/inspirations/`、`web/src/pages/admin/inspirations/`、`web/src/pages/canvas/shared.tsx` |
+| 分享直达与画布投稿 | 分享只复制纯网址 `/inspirations/:id`，独立入口复用原作品详情、不挂载创作台或自动公告，旧查询链接直接跳转；单条预览复用既有详情可见性。画布分享中的发现上架入口替换为「上架灵感」，复用既有编辑器、当前画布预选和审核保存流程 | `web/src/router.tsx`、`web/src/pages/inspirations/shared.tsx`、`use-inspiration-actions.ts`、`inspiration-editor-modal.tsx`、`web/src/components/canvas/canvas-share-modal.tsx`、`web/src/pages/canvas/project.tsx`、`backend/internal/handler/user_inspiration.go` |
+| 导入画布媒体分享 | 普通分享和灵感快照保留经校验的 LibTV 官方 HTTPS 媒体直链及首帧，原片与预览地址分开；只读画布复用现有播放器按点击激活。旧空灵感快照通过编辑保存与审核新修订恢复，读取时不改写已审核内容 | `backend/internal/canvas/canvas_share.go`、`backend/internal/app/user_inspiration_bridge.go`、`web/src/components/canvas/read-only-canvas-stage.tsx` |
 
 游客只读取已审核的用户自建灵感；作者仍可读取本人的待审和未通过作品。写操作继续要求相应身份和归属，管理员只能批准实际检查的修订。用户填写的公开媒体地址属于自建作品，不等于系统抓取外部灵感目录。
 
@@ -74,6 +76,8 @@
 
 | 内容 | 保留的行为 | 主要代码入口 |
 | --- | --- | --- |
+| 管理员邮件群发 | 邮件记录页提供全体用户、逐行邮箱和搜索多选用户三种收件方式；主题与纯文本正文复用现有通知模板、SMTP 和发送日志。批次冻结去重收件人，管理员幂等键防重复提交；已有 Worker 逐封领取投递，进度来自持久明细，未知结果不自动重发，重启继续未领取项。无邮箱/无效邮箱用户统计跳过；不套用验证码登录的已验证资格 | `web/src/pages/admin/email-logs/`、`web/src/services/api/email.ts`、`backend/internal/app/email_broadcast.go`、`backend/internal/repository/email_broadcast.go`、`backend/internal/model/models_email.go`、`backend/internal/handler/email_routes.go`、定制迁移 142 |
+| 邮箱验证码登录 | 后台「登录与注册」复用现有认证策略开关，保存时保留其他策略并刷新公开登录配置；前台复用共用验证码表单。仅已有、启用且邮箱已验证的账号可登录。沿用六位码、十分钟有效、五次尝试和一次性消费；登录票据绑定已有凭据摘要，改密后失效，邮箱比较忽略大小写。统一验证码与个人邮箱验证共享六十秒冷却及每小时五次、每天二十次额度，跨 UTC 日期也保留冷却；管理员实际更换邮箱时清除验证状态 | `web/src/pages/admin/components/access-settings-panel.tsx`、`email-settings-panel.tsx`、`web/src/pages/admin/settings/runtime-policy-settings-page.tsx`、`backend/internal/auth/verification.go`、`account.go`、`backend/internal/repository/notifications.go`、`backend/internal/app/admin_users.go` |
 | 数据库定时备份 | 后台独立配置计划、本地/平台/独立对象存储及两端保留数，默认关闭。SQLite分步在线副本，PostgreSQL单任务无压缩导出、短锁等待和迁移协调；固定缓冲、限速、取消、磁盘空间预检与4GiB密文上限。age标准加密，恢复私钥独立下载不入DB/备份；备份含DB及.settings-key，不含素材。持久任务唯一时间槽与单活跃槽、续租、崩溃恢复；每次冻结backup范围存储地址凭据，仅按精确对象键清理。新备份成功才淘汰旧成功备份，上传失败保留有限本地失败副本，localKeep=0仅成功上传后删除；HostUpdater排除定时备份目录防重复归档 | `backend/internal/backup/`、`backend/internal/app/database_backup*.go`、`backend/internal/repository/database_backup.go`、`backend/internal/model/models_database_backup.go`、`backend/internal/handler/admin_database_backup.go`、`web/src/pages/admin/settings/database-backup-settings-page.tsx` |
 | 登录注册人机验证 | 后台「登录与注册」统一选择关闭、Turnstile 或极验第四代；沿用已保存的 Turnstile 配置，两个服务的密钥分别加密保存，浏览器只读取当前服务公开 ID。极验 bind 模式在业务提交前挑战，每次受保护动作均由服务端以固定 HTTPS 地址、HMAC-SHA256 签名和 5 秒超时二次校验；缺失、过期、重复、错误或网络异常不放行。覆盖密码/验证码登录、普通/微信注册补全及公开登录/注册/找回密码发码；个人绑定和重置密码最终验证码规则不变。配置切换、取消、卸载与迟到回调不提交旧验证结果，注册成功后的会话恢复不重复注册 | `backend/internal/auth/captcha.go`、`geetest.go`、`turnstile.go`、`auth.go`、`verification.go`、`email.go`、`password_reset.go`、`web/src/components/auth/`、`web/src/pages/admin/components/captcha-settings-section.tsx`、`web/src/services/api/captcha.ts` |
 | 本地插件 | 保留 `baicheng-seedance`、`bby-h3`、`cangyuan-midjourney-direct`、`cangyuan-seedream-layers`、`video-reference-urls`；保留 MiniMax Hailuo V2 的优化参数映射 | `plugin-packages/` 相应源码和发行包；`baicheng-seedance`、`cangyuan-midjourney-direct`、`video-reference-urls` 当前只有发行包 |
@@ -808,6 +812,19 @@
 - 调整创作台默认模式与刷新恢复契约：仅在首次打开（无已有对话消息且无已保存模式偏好）时默认进入 `Agent 模式`（`text`）与对应 Agent 模型；已有对话初始化与刷新时优先读取 URL `?conversation=` 或最近有消息的对话，自动恢复该对话最后使用的模式与兼容模型；用户在空对话中手动选择的模式写入 `useCreationPreferencesStore.preferences.mode`，模型写入 `useConfigStore`，刷新不再被强制跳回空 Agent 模式。
 - 灵感大厅卡片（`web/src/pages/inspirations/index.tsx`、`inspirations.css`）在标题下方新增底部对齐的作者署名行（`20×20px` 圆形头像 + `12px` 单行省略昵称，右侧同排承载本人作品待审/未通过轻胶囊），本人投稿复用 `UserAvatar` 保持与顶栏头像一致，详情弹窗共享统一署名解析避免内置精选显示“未署名作者”。
 
+### 2026-12-11：灵感分享直达、画布投稿入口复用与 LibTV 媒体展示修复
+
+- 分享复制纯网址，独立页直接复用既有作品详情；旧查询链接在创作工作区挂载前跳转，单条预览接口复用现有权限和完整条目。
+- 画布分享移除发现广场发布表单，改为打开既有灵感编辑器并预选当前画布，保留服务端保存和待审流程。
+- 分享清洗保留 LibTV 原片与首帧直链，只读画布补齐现有视频播放激活；灵感自动展示复用清洗后的快照内容。历史空快照需重新保存并审核，不在读取路径替换快照。
+- Nginx 与开发内容中间件区分灵感页面 ID 和内容包文件，直开及刷新不再被静态 404 拦截；视频封面样式对齐实际播放器元素，手机端保持原比例。
+
+### 2026-12-11：复用邮箱验证码登录并补齐后台入口
+
+- 后台新增现有 `emailLogin` 策略的即时保存开关，前台复用登录页与弹窗共用的验证码表单、SMTP、人机验证和会话流程，不新增登录接口、表或依赖。
+- 登录票据记录并校验已有凭据摘要，使改密和密码重置前发出的验证码失效；最终邮箱比较与查找的大小写规则一致。管理员实际更换邮箱时撤销原地址验证状态。
+- 复用数据库通知额度，将六十秒冷却与日期窗口分开；统一验证码与个人邮箱验证保持每小时五次、每日二十次限制，并共用相同冷却规则。
+
 ### 2026-12-11：灵感仅保留用户自建，退场官方发现与外部内容
 
 - 按用户明确决定，首页和灵感页仅保留本地用户自建投稿；保留当前画廊与编辑布局、作者昵称头像、审核与修订、账号隔离点赞、既有分享、只读画布、复制和成片预览。外部来源筛选及署名、静态案例目录、定时/手动上新、发现画布管理、广场预览/点赞/复刻和相应后台开关全部退场。
@@ -817,3 +834,9 @@
 - 构建和部署不再获取外部灵感内容包。旧 Web 内容卷不再公开目录和来源信息，仅保留用户作品可能引用的既有媒体 URL；不直接删除用户数据或媒体文件。升级须先备份数据库及数据目录；恢复旧发现数据需要匹配的升级前备份，不能仅回退镜像。
 - 本记录替代 2026-12-07 中“官方发现广场与用户投稿并存”以及此前“采用官方离线灵感内容包”的有效安排；历史记录保留作为经过，今后官方同步不得据此恢复已退场功能。独立安全与共享能力修复仍按调用链适配。
 - 前一轮隔离验证包含主目录既有未提交改动：前端 26 项专项测试、生产构建与 lint，后端用户灵感、权限、资源引用与画布专项、迁移表覆盖检查及服务编译通过；SQLite 与 PostgreSQL 17 验证首次清理、重复迁移、异常配置阻断与用户作品保留，真实 Nginx 镜像验证离线启动、深链刷新、旧目录 404 及媒体和静态资源保留。跨库工具整包测试中的旧冷历史归档用例在 Windows 的临时数据库清理阶段失败，未修改该无关测试；未执行真实浏览器视觉与交互验收。本次提交另行排除邮箱登录、独立灵感分享、LibTV 展示和输入栏修改；收敛后的独立提交树通过改动文件格式、前端类型、25 项专项与 lint、后端用户灵感/权限/画布专项、SQLite 清理及迁移表覆盖检查，API 规范与中文更新记录校验通过。完整发布检查仍由手动发版流程执行。
+
+### 2026-12-11：管理员邮件群发
+
+- 在既有邮件记录页增加群发入口，支持全体用户、逐行指定邮箱和搜索多选用户，复用后台控件与邮件 API 调用方式，显示批次进度及逐邮箱结果。
+- 复用 SMTP、通知模板和邮件日志，新增必要的批次与收件明细两表；冻结去重名单、幂等创建和条件领取防止重复提交或多实例重复领取。
+- 后台逐封投递，收件地址互不可见；结果不确定时保留待核对状态，重启继续尚未领取的地址。接口、数据库与跨库迁移清单同步更新。

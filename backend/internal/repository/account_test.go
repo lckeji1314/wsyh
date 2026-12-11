@@ -187,8 +187,25 @@ func TestProfileCredentialChangeRejectsInFlightLoginSession(t *testing.T) {
 	if err := db.Create(u).Error; err != nil {
 		t.Fatal(err)
 	}
+	now := time.Now()
+	if err := db.Model(u).Update("email_verified_at", now).Error; err != nil {
+		t.Fatal(err)
+	}
+	ticket := &model.AuthVerification{ID: "login-ticket", UserID: u.ID, Purpose: "login", Method: "email", Email: u.Email, CredentialHash: ProfileCredentialHash(u.PasswordHash), Ready: true, Attempts: 1, ExpiresAt: now.Add(time.Hour)}
+	if err := db.Create(ticket).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Model(&model.User{}).Where("id = ?", u.ID).Update("password_hash", "new-hash").Error; err != nil {
 		t.Fatal(err)
+	}
+	if _, err := New(db).CompleteAuthVerification(ticket, false); !errors.Is(err, ErrVerificationInvalid) {
+		t.Fatalf("old-credential login ticket accepted: %v", err)
+	}
+	if err := db.First(ticket, "id = ?", ticket.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if ticket.UsedAt != nil {
+		t.Fatal("old-credential rejection consumed the ticket")
 	}
 	session := &model.AuthSession{ID: "new-session", UserID: u.ID, TokenHash: "token", ExpiresAt: time.Now().Add(time.Hour)}
 	if err := New(db).CreateAuthSessionForUser(u, session); !errors.Is(err, ErrProfileAuthorization) {
@@ -239,5 +256,44 @@ func TestProfilePasswordRevocationSerializesWithConcurrentSessionIssuance(t *tes
 	}
 	if count != 0 {
 		t.Fatalf("sessions surviving concurrent revocation=%d", count)
+	}
+}
+
+func TestLoginVerificationConcurrentConsumption(t *testing.T) {
+	db, dsn := profileRepositoryDB(t)
+	now := time.Now()
+	user := &model.User{ID: "one", Username: "one", Status: model.UserStatusActive, PasswordHash: "hash", Email: "Creator@Example.com", EmailVerifiedAt: &now}
+	ticket := &model.AuthVerification{ID: "login-ticket", UserID: user.ID, Purpose: "login", Method: "email", Email: "creator@example.com", CredentialHash: ProfileCredentialHash(user.PasswordHash), Ready: true, Attempts: 1, ExpiresAt: now.Add(time.Hour)}
+	for _, row := range []any{user, ticket} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		peer, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sqlDB, _ := peer.DB()
+		t.Cleanup(func() { _ = sqlDB.Close() })
+		go func() {
+			<-start
+			_, err := New(peer).CompleteAuthVerification(ticket, false)
+			results <- err
+		}()
+	}
+	close(start)
+	success := 0
+	for i := 0; i < 2; i++ {
+		if err := <-results; err == nil {
+			success++
+		} else if !errors.Is(err, ErrVerificationInvalid) {
+			t.Fatal(err)
+		}
+	}
+	if success != 1 {
+		t.Fatalf("successful ticket consumers=%d, want 1", success)
 	}
 }

@@ -71,6 +71,7 @@ const ForgotPasswordPage = preloadableLazy(() => import("@/pages/auth/forgot-pas
 const CanvasPage = workspaceRoutePages.canvas;
 const CanvasProjectPage = workspaceRoutePages.canvasProject;
 const SharedCanvasPage = preloadableLazy(() => import("@/pages/canvas/shared"));
+const SharedInspirationPage = preloadableLazy(() => import("@/pages/inspirations/shared"));
 const ArkPortraitResultPage = preloadableLazy(() => import("@/pages/ark-portrait-result"));
 const CreatePage = workspaceRoutePages.create;
 const EcommercePage = workspaceRoutePages.ecommerce;
@@ -103,7 +104,11 @@ function fullScreenDeferred(element: ReactNode) {
 }
 
 function AuthenticatedWorkspaceLayout() {
-    const { pathname } = useLocation();
+    const { pathname, search } = useLocation();
+    const sharedInspiration = new URLSearchParams(search).get("inspiration");
+    if (sharedInspiration && ["/", "/create"].includes(workspacePagePath(pathname))) {
+        return <Navigate to={`/inspirations/${encodeURIComponent(sharedInspiration)}`} replace />;
+    }
     const isCanvasProjectRoute = workspacePagePath(pathname).startsWith("/canvas/");
     const fallback = isCanvasProjectRoute ? <CanvasRefreshShell /> : <FullScreenLoader label="正在打开创作空间" detail="准备当前页面" />;
     return (
@@ -156,6 +161,7 @@ const routes: RouteObject[] = [
         ],
     },
     { path: "/share/canvas/:token", element: fullScreenDeferred(<SharedCanvasPage />), errorElement: <RouteErrorPage /> },
+    { path: "/inspirations/:inspirationId", element: deferred(<SharedInspirationPage />, <FullScreenLoader label="正在打开灵感作品" />), errorElement: <RouteErrorPage /> },
     { path: "/inspirations/:inspirationId/canvas", element: fullScreenDeferred(<SharedCanvasPage />), errorElement: <RouteErrorPage /> },
     // H5 真人认证回跳页：多在未登录的手机上打开，不进入工作区登录守卫。
     { path: "/ark-portrait/result", element: fullScreenDeferred(<ArkPortraitResultPage />), errorElement: <RouteErrorPage /> },

@@ -392,7 +392,7 @@ HTTP 请求 -> handler -> service（稳定导入面 / 别名）-> app（组合�
 
 ## 创作首页与用户自建灵感
 
-- `web/src/pages/inspirations/`：首页共用的用户作品画廊、原比例媒体详情、编辑弹窗与样式；`use-user-inspirations.ts` 负责账号范围查询。
+- `web/src/pages/inspirations/`：首页共用的用户作品画廊、原比例媒体详情、编辑弹窗与样式；`use-user-inspirations.ts` 负责账号范围查询，`shared.tsx` 复用详情提供 `/inspirations/:id` 分享直达。
 - `web/src/pages/admin/inspirations/`：投稿列表、作者/作品/参考素材预览和修订审核；`services/api/inspirations.ts` 为用户及后台接口，`pages/canvas/shared.tsx` 复用只读画布渲染固定灵感修订。
 - 用户投稿：`backend/internal/inspirations/service.go`、`user_entries.go` 管理投稿归属与审核，`app/user_inspiration_bridge.go` 冻结画布并补齐作者/媒体展示，`app/user_inspiration_review.go` 管理审核、预览与复制；`handler/user_inspiration.go` 注册接口，`repository/user_inspiration.go` 条件更新，`canvas/canvas_share.go` 清洗和渲染快照，`repository/resource_reference.go` 保护作品与快照资源。
 - `web/src/lib/inspirations/catalog.ts` 定义用户作品视图类型，`references.ts` 处理参考素材；筛选与推荐顺序留在灵感页面。`web/src/stores/use-inspiration-store.ts` 只保存按账号隔离的用户灵感点赞，不再加载外部目录改写和隐藏记录。

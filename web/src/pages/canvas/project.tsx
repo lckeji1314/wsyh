@@ -83,6 +83,7 @@ import { getProject, listCharacters, type ProjectAsset } from "@/services/api/pr
 import { CanvasZoomControls } from "@/components/canvas/canvas-zoom-controls";
 import { persistCanvasAgentCameraFollow, readCanvasAgentCameraFollow } from "@/lib/canvas/canvas-agent-camera-follow";
 import { CanvasShareModal } from "@/components/canvas/canvas-share-modal";
+import { useUserInspirations } from "@/pages/inspirations/use-user-inspirations";
 import { CanvasScriptEditor, CanvasScriptNodeContent } from "@/components/canvas/canvas-script-node";
 import { StoryboardAssetPickerModal } from "@/components/canvas/storyboard-asset-picker-modal";
 import { bindingForConnectedNode, replaceStoryboardRowAssets, storyboardRowReferenceNodeIds } from "@/lib/canvas/canvas-storyboard-materializer";
@@ -227,6 +228,7 @@ const TapNowImportDialog = lazy(() => import("./components/tapnow-import-dialog"
 const JimengImportDialog = lazy(() => import("./components/jimeng-import-dialog").then((module) => ({ default: module.JimengImportDialog })));
 
 const CanvasImageCompareModal = lazy(() => import("@/components/canvas/canvas-image-compare-modal").then((module) => ({ default: module.CanvasImageCompareModal })));
+const InspirationEditorModal = lazy(() => import("@/pages/inspirations/inspiration-editor-modal").then((module) => ({ default: module.InspirationEditorModal })));
 
 const NODE_STATUS_SUCCESS = "success" as const;
 const EMPTY_RESOURCE_REFERENCES: CanvasResourceReference[] = [];
@@ -277,7 +279,8 @@ function CanvasViewportPage() {
     const theme = canvasThemes[colorTheme];
     const defaultDrawingEngine = useUserStore((state) => state.drawingEngine.defaultEngine);
     const shortDramaEnabled = useUserStore((state) => state.features.shortDramaEnabled) && !workspaceTeamId;
-    const previsOnboardingScope = useUserStore((state) => state.user?.id?.trim() || "");
+    const userId = useUserStore((state) => state.user?.id);
+    const previsOnboardingScope = userId?.trim() || "";
     const nodesRef = useRef<CanvasNodeData[]>([]);
     const [nodes, setNodesState] = useState<CanvasNodeData[]>([]);
     const setNodes = useMemo(() => createCanvasStateWriter(nodesRef, setNodesState, stampCanvasNodeChanges), []);
@@ -316,6 +319,11 @@ function CanvasViewportPage() {
     const workspaceMode: CanvasWorkspaceMode = "professional";
     const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
     const [shareModalOpen, setShareModalOpen] = useState(false);
+    const [inspirationDraft, setInspirationDraft] = useState<{ id: string; title: string; clientId: string; userId: string } | null>(null);
+    const inspirations = useUserInspirations(userId, Boolean(inspirationDraft));
+    useEffect(() => {
+        setInspirationDraft(null);
+    }, [userId]);
     const [tapNowImportOpen, setTapNowImportOpen] = useState(false);
     const [jimengImportOpen, setJimengImportOpen] = useState(false);
     const [nodeSearchOpen, setNodeSearchOpen] = useState(false);
@@ -3148,7 +3156,36 @@ function CanvasViewportPage() {
                             ) : null}
 
                             {batchReferencePickerModal}
-                            {!workspaceTeamId && <CanvasShareModal projectId={projectId} open={shareModalOpen} onClose={() => setShareModalOpen(false)} beforeCreate={saveCanvasProject} />}
+                            {!workspaceTeamId && (
+                                <CanvasShareModal
+                                    projectId={projectId}
+                                    open={shareModalOpen}
+                                    onClose={() => setShareModalOpen(false)}
+                                    beforeCreate={saveCanvasProject}
+                                    onPublishInspiration={() => {
+                                        if (!userId || !inspirations.isCurrent()) throw new Error("登录状态已变化，请重新打开分享后操作");
+                                        setInspirationDraft({ id: projectId, title: currentProject?.title || "未命名画布", clientId: nanoid(), userId });
+                                    }}
+                                />
+                            )}
+                            {!workspaceTeamId && inspirationDraft && inspirationDraft.userId === userId ? (
+                                <Suspense fallback={null}>
+                                    <InspirationEditorModal
+                                        key={inspirationDraft.clientId}
+                                        open
+                                        item={null}
+                                        initialCanvas={inspirationDraft}
+                                        categoryOptions={Array.from(new Set((inspirations.query.data ?? []).map((entry) => entry.category).filter((category): category is string => Boolean(category)))).map((value) => ({ label: value, value }))}
+                                        onClose={() => setInspirationDraft(null)}
+                                        onSubmit={async (draft) => {
+                                            if (!inspirations.isCurrent()) throw new Error("登录状态已变化，请重新打开灵感后操作");
+                                            if (draft.mode === "canvas" && draft.canvasId === projectId && !(await saveCanvasProject())) throw new Error("画布尚未同步，请稍后重试");
+                                            await inspirations.save({ ...draft, clientId: inspirationDraft.clientId });
+                                            message.success("已提交审核，通过后会公开展示");
+                                        }}
+                                    />
+                                </Suspense>
+                            ) : null}
                             {libTVImportOpen ? (
                                 <Suspense fallback={null}>
                                     <LibTVImportDialog key={projectId} open projectId={projectId} viewport={viewport} viewportSize={size} onClose={() => setLibTVImportOpen(false)} onApply={applyImportedCanvas} />
