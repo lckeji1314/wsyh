@@ -364,37 +364,48 @@
     border-radius: var(--user-radius-card);
     background: var(--user-surface);
 }
-@layer utilities {
-    .app-user-workspace .creation-launchpad .creation-chat-composer.is-canvas-entry {
-        border-radius: var(--user-radius-card) !important;
-        overflow: hidden;
-    }
-    .app-user-workspace .creation-home .creation-chat-composer[data-has-references="true"] .creation-chat-writing-surface {
-        flex-direction: column;
-        gap: var(--space-3);
-    }
-    .app-user-workspace .creation-home .creation-chat-composer[data-has-references="true"] .creation-chat-editor {
-        width: 100%;
-    }
-    .app-user-workspace .creation-home .is-canvas-entry[data-expanded="false"] .creation-chat-writing-surface {
-        min-height: 58px !important;
-        align-items: center;
-        padding: var(--space-3) 60px var(--space-3) var(--space-4) !important;
-    }
-    .app-user-workspace .creation-home .is-canvas-entry[data-expanded="false"] .creation-chat-editor-input {
-        height: 28px !important;
-    }
-    .app-user-workspace .creation-home .is-canvas-entry[data-expanded="false"] .creation-chat-mention-editor {
-        min-height: 24px !important;
-    }
-    .app-user-workspace .creation-home .is-canvas-entry[data-expanded="false"] .creation-chat-dock {
-        position: absolute;
-        right: var(--space-3);
-        top: var(--space-2);
-        min-height: 0 !important;
-        padding: 0 !important;
-        width: auto;
-    }
+.app-user-workspace .creation-launchpad .creation-chat-composer.is-canvas-entry {
+    border: 1px solid var(--user-border) !important;
+    border-radius: var(--user-radius-card) !important;
+    overflow: hidden;
+}
+.app-user-workspace .creation-launchpad .creation-chat-composer.is-canvas-entry:focus-within {
+    border-color: rgba(99, 102, 241, 0.36) !important;
+    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.1) !important;
+}
+.dark .app-user-workspace .creation-launchpad .creation-chat-composer.is-canvas-entry:focus-within {
+    border-color: rgba(165, 180, 252, 0.34) !important;
+    box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.14) !important;
+}
+.app-user-workspace .creation-home .creation-chat-composer[data-has-references="true"] .creation-chat-writing-surface {
+    flex-direction: column;
+    gap: var(--space-3);
+}
+.app-user-workspace .creation-home .creation-chat-composer[data-has-references="true"] .creation-chat-editor {
+    width: 100%;
+}
+.app-user-workspace .creation-home .creation-chat-composer.is-canvas-entry[data-expanded="false"] .creation-chat-writing-surface {
+    min-height: 58px !important;
+    align-items: center !important;
+    padding: var(--space-3) 64px var(--space-3) var(--space-4) !important;
+}
+.app-user-workspace .creation-home .creation-chat-composer.is-canvas-entry[data-expanded="false"] .creation-chat-editor {
+    padding-top: 0 !important;
+}
+.app-user-workspace .creation-home .creation-chat-composer.is-canvas-entry[data-expanded="false"] .creation-chat-editor-input {
+    height: 26px !important;
+}
+.app-user-workspace .creation-home .creation-chat-composer.is-canvas-entry[data-expanded="false"] :is(.creation-chat-mention-container, .creation-chat-mention-editor) {
+    min-height: 26px !important;
+}
+.app-user-workspace .creation-home .creation-chat-composer.is-canvas-entry[data-expanded="false"] .creation-chat-dock {
+    position: absolute !important;
+    right: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    min-height: 0 !important;
+    padding: 0 !important;
+    width: auto;
 }
 .creation-home .is-canvas-entry[data-expanded="false"] :is(.creation-reference-entry, .creation-chat-controls) {
     display: none;

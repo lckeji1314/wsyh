@@ -15744,15 +15744,6 @@ html:not(.dark) .creation-duration-menu strong {
     background: rgba(255, 255, 255, 0.1);
     color: #ffffff;
 }
-.app-workspace-shell.is-creation-workspace,
-.app-workspace-shell.is-creation-workspace .app-workspace-stage {
-    background: var(--workspace-page) !important;
-}
-
-html:not(.dark) .app-workspace-shell.is-creation-workspace,
-html:not(.dark) .app-workspace-shell.is-creation-workspace .app-workspace-stage {
-    background: var(--workspace-page) !important;
-}
 
 .creation-empty-workspace {
     display: flex;
@@ -21909,6 +21900,25 @@ html:not(.dark) .creation-home .creation-user-message-copy-wrap {
 }
 .app-user-workspace .app-workspace-topbar-extension .creation-rail-pop {
     z-index: 80;
+}
+.app-user-workspace .creation-toolbar-continue.ant-btn {
+    height: 30px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--button-radius, 8px);
+    background: color-mix(in srgb, var(--user-ink) 5%, transparent);
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+    font-weight: 500;
+    box-shadow: none;
+    transition:
+        background-color var(--button-motion, 160ms ease),
+        color var(--button-motion, 160ms ease);
+}
+.app-user-workspace .creation-toolbar-continue.ant-btn:hover:not(:disabled),
+.app-user-workspace .creation-toolbar-continue.ant-btn:focus-visible {
+    background: var(--user-surface-hover);
+    color: var(--user-ink);
 }
 
 .app-user-workspace .app-workspace-topbar-actions {
