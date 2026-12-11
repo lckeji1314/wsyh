@@ -121,65 +121,13 @@
         box-shadow var(--user-motion);
 }
 .dark .creation-mode-panel {
-    background: linear-gradient(180deg, rgba(165, 180, 252, 0.04) 0%, transparent 45%), var(--creation-studio-surface);
+    background: var(--creation-studio-surface);
     box-shadow:
         inset 0 1px 0 rgba(196, 214, 255, 0.1),
         var(--creation-studio-shadow);
 }
-.creation-composer-aurora {
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    overflow: hidden;
-    border-radius: inherit;
-    pointer-events: none;
-}
-.creation-composer-aurora::before,
-.creation-composer-aurora::after {
-    position: absolute;
-    border-radius: 50%;
-    filter: blur(48px);
-    opacity: 0.72;
-    pointer-events: none;
-    content: "";
-    transition: opacity 280ms ease;
-    animation: creation-composer-aurora-float 16s ease-in-out infinite alternate;
-}
-.creation-composer-aurora::before {
-    top: -54px;
-    left: 12%;
-    width: 240px;
-    height: 150px;
-    background: radial-gradient(circle, rgba(99, 102, 241, 0.13) 0%, rgba(139, 92, 246, 0.06) 55%, transparent 75%);
-}
-.creation-composer-aurora::after {
-    right: 8%;
-    bottom: -62px;
-    width: 260px;
-    height: 160px;
-    background: radial-gradient(circle, rgba(14, 165, 233, 0.11) 0%, rgba(245, 158, 11, 0.06) 55%, transparent 75%);
-    animation-delay: -7s;
-}
-.dark .creation-composer-aurora::before {
-    background: radial-gradient(circle, rgba(129, 140, 248, 0.16) 0%, rgba(167, 139, 250, 0.08) 55%, transparent 76%);
-}
-.dark .creation-composer-aurora::after {
-    background: radial-gradient(circle, rgba(56, 189, 248, 0.13) 0%, rgba(251, 191, 36, 0.06) 55%, transparent 76%);
-}
-@keyframes creation-composer-aurora-float {
-    0% {
-        transform: translate3d(0, 0, 0) scale(1);
-    }
-    100% {
-        transform: translate3d(18px, 10px, 0) scale(1.08);
-    }
-}
 .creation-home .creation-mode-panel .creation-chat-composer.is-empty {
     background: transparent !important;
-}
-.creation-mode-panel:focus-within .creation-composer-aurora::before,
-.creation-mode-panel:focus-within .creation-composer-aurora::after {
-    opacity: 1;
 }
 .creation-mode-panel:focus-within {
     border-color: rgba(99, 102, 241, 0.36);
@@ -970,11 +918,6 @@ body.app-product-overlays .creation-skill-popover .creation-skill-popover-surfac
     .creation-heading-accent {
         transition: none;
     }
-    .creation-composer-aurora::before,
-    .creation-composer-aurora::after {
-        animation: none;
-        transition: none;
-    }
     .app-user-workspace .creation-chat-composer,
     .app-user-workspace .creation-chat-control,
     .app-user-workspace .creation-voice-trigger.ant-btn,
@@ -985,10 +928,6 @@ body.app-product-overlays .creation-skill-popover .creation-skill-popover-surfac
 }
 .no-motion .creation-heading-accent {
     transition: none;
-}
-.no-motion .creation-composer-aurora::before,
-.no-motion .creation-composer-aurora::after {
-    animation: none;
 }
 
 /* 参数弹窗挂在 body overlays，必须直接用用户表面 token；描边由 Ant inner 的 1px border 造成。 */

@@ -13,7 +13,7 @@ import { Switch } from "@/components/ui/base/switch";
 import { Reorder, motion, useReducedMotion } from "motion/react";
 import { THINKING_LEVEL_LABELS, type ThinkingLevel, type ThinkingRequest } from "@/lib/text-thinking";
 import { ThinkingLevelSlider } from "@/components/thinking-level-slider";
-import { ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Clock3, LoaderCircle, Maximize2, Plus, SlidersHorizontal, Trash2, Waves, X, PenLine } from "lucide-react";
+import { ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Clock3, LoaderCircle, Maximize2, Plus, SlidersHorizontal, Trash2, X, PenLine } from "lucide-react";
 
 import { WorkingGlow } from "@/components/ai/working-indicator";
 import { formatVideoResolutionLabel as videoResolutionLabel } from "@/lib/video-generation-options";
@@ -33,19 +33,25 @@ import { mediaSettingIssues } from "@/lib/media-settings";
 import { MediaSettingsNotice } from "@/components/media-settings-notice";
 import { mergedImageCapabilityConfig, type ModelRequirements } from "@/lib/model-selection";
 import { imageQualityLabel } from "@/lib/image-quality";
-import { modelQuoteDescription, modelQuoteRequest } from "@/lib/model-pricing";
+import { modelQuoteDescription, modelQuoteRequest, priceTiersForCurrentSelection } from "@/lib/model-pricing";
 import { quoteModel, type LogicalModelQuote } from "@/services/api/logical-models";
 import { modelOptionName, resolveModelChannel, type AiConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { useGenerationBatchLimit, batchQuoteTotal } from "@/lib/generation-batch-limit";
 import type { PromptOptimizerProvider } from "@/lib/plugins/plugin-types";
 import { type CreationReference } from "./creation-references";
-import { creationAttachmentKind, type CreationAttachment, type CreationMode } from "./creation-assets";
+import { creationAttachmentKind, splitCreationAttachments, type CreationAttachment, type CreationMode } from "./creation-assets";
 import { countOptions, modeLabels, qualityOptions, resolutionOptions, type CreationShotRailEntry } from "./creation-types";
 import { creationMessageNeedsResultSync } from "./creation-conversations";
 import "./creation-product.css";
 import "./creation-scrollbars.css";
 import { CreationAttachmentThumbnail, CreationMediaPreviewModal } from "./creation-workspace-messages";
+import { AudioSettingsPanel } from "@/components/audio-settings-panel";
+import { ModelSettingsPanel } from "@/components/model-settings-panel";
+import { canvasThemes } from "@/lib/canvas-theme";
+import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
+import { creationInputIssue } from "./creation-generation-config";
+import { audioConfigWithSourceParameters } from "@/lib/audio-generation";
 
 export { CreationMessageView } from "./creation-workspace-messages";
 export { CreationEmptySuggest } from "./creation-workspace-empty";
@@ -53,6 +59,93 @@ export { CreationEmptySuggest } from "./creation-workspace-empty";
 const CanvasPromptOptimizerDrawer = lazy(() => import("@/components/canvas/canvas-prompt-optimizer-drawer").then((module) => ({ default: module.CanvasPromptOptimizerDrawer })));
 
 export const creationAssetCategoryLabels: Record<string, string> = { all: "全部素材", ...ASSET_CATEGORY_LABELS };
+
+function CreationProtocolSettings(props: ComposerProps & { disabled: boolean }) {
+    const [open, setOpen] = useState(false);
+    const trigger = useRef<HTMLButtonElement>(null);
+    const panel = useRef<HTMLDivElement>(null);
+    const panelId = useId();
+    const theme = canvasThemes[useActiveTheme()];
+    let audioConfig = props.config;
+    if (props.mode === "audio") {
+        try {
+            audioConfig = audioConfigWithSourceParameters(props.config, splitCreationAttachments(props.attachments).referenceAudios);
+        } catch {
+            /* 参数面板保留无效 JSON 的修正入口。 */
+        }
+    }
+    useEffect(() => {
+        if (props.disabled) setOpen(false);
+    }, [props.disabled]);
+    return (
+        <Popover
+            trigger="click"
+            placement="topLeft"
+            open={open && !props.disabled}
+            onOpenChange={setOpen}
+            destroyOnHidden
+            content={
+                <div
+                    id={panelId}
+                    ref={panel}
+                    role="dialog"
+                    aria-label={`${modeLabels[props.mode]}参数`}
+                    className="max-h-[min(65vh,36rem)] w-[min(22rem,calc(100vw-3rem))] overflow-auto p-1"
+                    onKeyDown={(event) => {
+                        if (event.key === "Escape") {
+                            event.stopPropagation();
+                            setOpen(false);
+                            trigger.current?.focus();
+                        }
+                    }}
+                >
+                    {props.mode === "audio" ? (
+                        <fieldset disabled={props.disabled}>
+                            <AudioSettingsPanel
+                                config={audioConfig}
+                                theme={theme}
+                                referenceAudioLabels={props.attachments.filter((item) => creationAttachmentKind(item) === "audio").map((item) => item.name)}
+                                onConfigChange={(key, value) => props.onGenerationConfigChange({ [key]: value })}
+                                className="space-y-4"
+                            />
+                        </fieldset>
+                    ) : (
+                        <ModelSettingsPanel
+                            config={props.config}
+                            onChange={props.onGenerationConfigChange}
+                            disabled={props.disabled}
+                            references={props.attachments.filter((item) => creationAttachmentKind(item) === "image").map((item) => ({ id: item.id, name: item.name, role: "role" in item ? item.role : undefined }))}
+                            onReferenceRoleChange={props.onReferenceRoleChange}
+                        />
+                    )}
+                </div>
+            }
+            afterOpenChange={(visible) => {
+                if (visible) panel.current?.querySelector<HTMLElement>("input,button,[tabindex='0']")?.focus();
+            }}
+        >
+            <button
+                ref={trigger}
+                type="button"
+                className="creation-chat-control"
+                disabled={props.disabled}
+                aria-haspopup="dialog"
+                aria-expanded={open}
+                aria-controls={open ? panelId : undefined}
+                onKeyDown={(event) => {
+                    if (event.key === "ArrowDown") {
+                        event.preventDefault();
+                        setOpen(true);
+                    }
+                }}
+            >
+                <SlidersHorizontal aria-hidden="true" />
+                <span>参数</span>
+                <ChevronDown aria-hidden="true" />
+            </button>
+        </Popover>
+    );
+}
 
 export function CreationWorkspaceToolbar({
     shots,
@@ -128,7 +221,7 @@ export function CreationWorkspaceToolbar({
                 ) : null}
             </div>
             <div className="creation-toolbar-actions">
-                <Button size="small" loading={openingCanvas} onClick={onContinueCanvas}>
+                <Button size="small" type="text" className="creation-toolbar-continue" loading={openingCanvas} onClick={onContinueCanvas}>
                     画布中继续
                 </Button>
                 <Tooltip title="新建创作">
@@ -175,6 +268,8 @@ type ComposerProps = {
     imageProfile: ImageCapabilityConfig;
     config: AiConfig;
     onModelChange: (value: string) => void;
+    onGenerationConfigChange: (patch: Partial<AiConfig>) => void;
+    onReferenceRoleChange: (id: string, role: "front" | "left" | "back" | "right") => void;
     ratio: string;
     setRatio: (value: string) => void;
     seconds: string;
@@ -230,10 +325,12 @@ export function CreationComposer(props: ComposerProps) {
     const interactionBusy = props.busy || props.referenceReplacementBusy || props.referenceDropBusy;
     // 创作页张数等于拆单数，上限按账号同时任务数，硬上限仍为 15。
     const imageBatchLimit = Math.min(15, useGenerationBatchLimit());
-    const settingsError = mediaSettingIssues(props.config, props.mode, props.model)
-        .map((item) => item.message)
-        .join("；");
-    const canSubmit = Boolean(props.prompt.trim()) && !interactionBusy && !settingsError;
+    const settingsError =
+        creationInputIssue(props.mode, props.config, props.prompt, props.attachments) ||
+        mediaSettingIssues(props.config, props.mode, props.model)
+            .map((item) => item.message)
+            .join("；");
+    const canSubmit = !interactionBusy && !settingsError;
     const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
     const userId = useUserStore((state) => state.user?.id);
     const priceChannel = resolveModelChannel(props.config, props.model);
@@ -269,10 +366,22 @@ export function CreationComposer(props: ComposerProps) {
             });
         return () => controller.abort();
     }, [creditsEnabled, quoteRequest, userId]);
-    const generationCredits = routeQuote ? batchQuoteTotal(routeQuote.amountMicrocredits, props.mode === "image" ? imageTaskCount : 1) : credits;
+    const selectedCost = priceChannel.modelCosts?.find((item) => item.model === modelOptionName(props.model));
+    const audioBillingMode =
+        routeQuote?.billingMode || (selectedCost?.pricePolicy === "channel" ? priceTiersForCurrentSelection(selectedCost.logicalPriceTiers || [], props.mode, props.config, props.modelRequirements)[0]?.billingMode : selectedCost?.billingMode);
+    const audioPerSecond = props.mode === "audio" && audioBillingMode === "per_second";
+    const generationCredits = audioPerSecond && routeQuote ? routeQuote.amountMicrocredits / 1_000_000 / Math.max(1, routeQuote.quantity) : routeQuote ? batchQuoteTotal(routeQuote.amountMicrocredits, props.mode === "image" ? imageTaskCount : 1) : credits;
     const showCost = !props.canvasEntry && creditsEnabled && generationCredits !== null && generationCredits !== undefined;
     const formattedCredits = generationCredits?.toLocaleString("zh-CN", { maximumFractionDigits: 6 });
-    const actionLabel = props.referenceReplacementBusy ? "正在替换参考图" : interactionBusy || (props.generationActive && !canSubmit) ? "生成中" : showCost ? `${!userId || routeQuote?.estimated ? "预估" : "消耗"} ${formattedCredits} 积分，发送` : "发送";
+    const actionLabel = props.referenceReplacementBusy
+        ? "正在替换参考图"
+        : interactionBusy || (props.generationActive && !canSubmit)
+          ? "生成中"
+          : showCost
+            ? audioPerSecond
+                ? `${formattedCredits} 积分/秒，按实际输出时长结算，发送`
+                : `${!userId || routeQuote?.estimated ? "预估" : "消耗"} ${formattedCredits} 积分，发送`
+            : "发送";
     // Send-button working state must span the WHOLE generation (not just the
     // submit-lock window): spinner + glow stay while a message is pending and
     // the composer is empty; typing a next prompt returns the arrow so the
@@ -280,7 +389,7 @@ export function CreationComposer(props: ComposerProps) {
     const showWorkingSpinner = interactionBusy || (props.generationActive && !canSubmit);
     const showWorkingGlow = props.generationActive && !canSubmit;
     const imageReferencesSupported = props.imageProfile.references.maxImages > 0;
-    const referencesSupported = props.mode === "image" ? imageReferencesSupported : props.mode !== "video" || props.maxReferences > 0;
+    const referencesSupported = props.mode === "image" ? imageReferencesSupported : props.mode === "text" || props.maxReferences > 0;
     const canAddMoreReferences = referencesSupported && props.attachments.length < props.maxReferences;
     const addReferenceLabel = interactionBusy ? (props.referenceReplacementBusy ? "正在替换参考图" : "生成中暂不能添加参考内容") : canAddMoreReferences ? "添加更多参考内容" : `已达到当前模型的参考内容上限（${props.maxReferences} 个）`;
     const handlePromptContentSizeChange = useCallback((naturalHeight: number) => {
@@ -419,31 +528,19 @@ export function CreationComposer(props: ComposerProps) {
     const parameterControls = (
         <>
             {props.mode === "video" || (props.mode === "image" && imageSettingsSupported) ? <GenerationSettingsMenu {...props} /> : null}
+            {props.mode === "audio" || props.mode === "model" ? <CreationProtocolSettings {...props} disabled={interactionBusy} /> : null}
             {props.mode === "video" ? <DurationMenu profile={props.videoProfile} seconds={props.seconds} onChange={props.setSeconds} /> : null}
             {props.mode === "text" && !props.canvasEntry ? (
-                homeToolbar ? (
-                    <TextSettingsMenu
-                        key={props.model}
-                        levels={props.textThinkingLevels}
-                        value={props.textThinkingRequest}
-                        resolvedLevel={props.textThinkingLevel}
-                        onChange={props.setTextThinkingLevel}
-                        streaming={props.textStreaming}
-                        onStreamingChange={props.setTextStreaming}
-                        disabled={interactionBusy}
-                    />
-                ) : (
-                    <>
-                        <Tooltip title={interactionBusy ? "生成中，此开关将在下次发送时生效" : props.textStreaming ? "流式输出已开启" : "流式输出已关闭"}>
-                            <button type="button" className="creation-chat-control is-action" aria-pressed={props.textStreaming} disabled={interactionBusy} onClick={() => props.setTextStreaming(!props.textStreaming)}>
-                                <Waves />
-                                <span>流式</span>
-                                {props.textStreaming ? <span className="size-1.5 rounded-full bg-blue-400 shrink-0 shadow-sm" /> : null}
-                            </button>
-                        </Tooltip>
-                        <ThinkingControl levels={props.textThinkingLevels} value={props.textThinkingRequest} resolvedLevel={props.textThinkingLevel} onChange={props.setTextThinkingLevel} disabled={interactionBusy} />
-                    </>
-                )
+                <TextSettingsMenu
+                    key={props.model}
+                    levels={props.textThinkingLevels}
+                    value={props.textThinkingRequest}
+                    resolvedLevel={props.textThinkingLevel}
+                    onChange={props.setTextThinkingLevel}
+                    streaming={props.textStreaming}
+                    onStreamingChange={props.setTextStreaming}
+                    disabled={interactionBusy}
+                />
             ) : null}
         </>
     );
@@ -626,12 +723,12 @@ export function CreationComposer(props: ComposerProps) {
                 </div>
                 <div className="creation-composer-actions">
                     {showCost ? (
-                        <span className="creation-submit-cost" title={routeQuote ? modelQuoteDescription(routeQuote) : undefined}>
+                        <span className="creation-submit-cost" title={audioPerSecond ? "按实际输出时长结算" : routeQuote ? modelQuoteDescription(routeQuote) : undefined}>
                             <CreditSymbol />
-                            <span>{routeQuote?.estimated ? `预估:${formattedCredits}` : formattedCredits}</span>
+                            <span>{audioPerSecond ? `${formattedCredits}/秒` : routeQuote?.estimated ? `预估:${formattedCredits}` : formattedCredits}</span>
                         </span>
                     ) : null}
-                    <Button type="text" className="creation-submit" disabled={interactionBusy || !canSubmit} onClick={props.onSubmit} aria-label={actionLabel} title={!canSubmit && !interactionBusy ? "输入创作想法后即可生成" : actionLabel}>
+                    <Button type="text" className="creation-submit" disabled={interactionBusy || !canSubmit} onClick={props.onSubmit} aria-label={actionLabel} title={!canSubmit && !interactionBusy ? settingsError : actionLabel}>
                         {showWorkingGlow ? <WorkingGlow active color="var(--workspace-accent)" radius="50%" /> : null}
                         {showWorkingSpinner ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : <ArrowUp className="size-5" aria-hidden="true" />}
                     </Button>
