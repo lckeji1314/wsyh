@@ -30,6 +30,8 @@ for (const [key, value] of Object.entries({
 const React = await import("react");
 const { act, forwardRef, useImperativeHandle } = React;
 const { createRoot } = await import("react-dom/client");
+const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 const antd = await import("antd");
 const silent = () => {};
 const message = { success: mock(silent), warning: mock(silent), error: mock(silent), info: mock(silent) };
@@ -94,7 +96,13 @@ function deferred<T>() {
     return { promise, resolve, reject };
 }
 async function render() {
-    await act(async () => root!.render(<CanvasPrevisWorkbench open={open} canvasId={canvasId} scene={scene} imageNodes={[]} onboardingScope="" onClose={silent} onChange={silent} onApply={apply} onAddToCanvas={addToCanvas} onDeleteImageNode={silent} />));
+    await act(async () =>
+        root!.render(
+            <QueryClientProvider client={queryClient}>
+                <CanvasPrevisWorkbench open={open} canvasId={canvasId} scene={scene} imageNodes={[]} onboardingScope="" onClose={silent} onChange={silent} onApply={apply} onAddToCanvas={addToCanvas} onDeleteImageNode={silent} />
+            </QueryClientProvider>,
+        ),
+    );
 }
 function screenshotButton() {
     const button = container.querySelector<HTMLButtonElement>('button[title^="截图："]');
@@ -142,6 +150,7 @@ beforeEach(async () => {
 afterEach(async () => {
     if (root) await act(async () => root!.unmount());
     root = undefined;
+    queryClient.clear();
     container.remove();
 });
 afterAll(() => {

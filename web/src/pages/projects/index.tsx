@@ -263,8 +263,8 @@ function DramaCard({ item, onDelete }: { item: DramaListItem; onDelete: () => vo
     const needsAction = item.status === "paused" && Boolean(item.pauseReason);
     // 保存了创建页表单的草稿回到创建页继续编辑，其余进入制作台。
     const href = item.hasDraftForm ? `/projects/new?draft=${encodeURIComponent(item.project.id)}` : `/projects/${item.project.id}`;
-    const preload = () => {
-        preloadWorkspaceRoute(href);
+    const preload = (event: { type: string }) => {
+        preloadWorkspaceRoute(href, event.type === "pointerdown" ? "navigate" : "preview");
         if (!item.hasDraftForm) void queryClient.prefetchQuery(dramaSummaryQuery(item.project.id));
     };
     const stage = item.episodeCount ? `${item.doneCount}/${item.episodeCount} 集成片` : item.status === "running" ? "正在改编小说" : item.status === "draft" ? "尚未开始" : "等待分集";

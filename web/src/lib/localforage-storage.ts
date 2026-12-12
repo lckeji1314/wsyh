@@ -19,13 +19,31 @@ function browserStorageAvailable(): boolean {
     }
 }
 
+let hydrationReads: Map<string, Promise<string | null>> | undefined;
+
+// 仅同一轮同步发起的快照检查与 rehydrate 共用读取。第一次 await 后，
+// 日志恢复、加锁复读和普通操作都必须看到最新的持久化内容。
+export function withSharedHydrationReads<T>(start: () => T): T {
+    const previous = hydrationReads;
+    hydrationReads = new Map();
+    try {
+        return start();
+    } finally {
+        hydrationReads = previous;
+    }
+}
+
 export function localForageStorageForScope(scope?: string): StateStorage {
     const keyFor = (name: string) => scopedStorageKey(name, scope);
     return {
         getItem: async (name) => {
             if (!browserStorageAvailable()) return null;
             const session = captureUserSession(true);
-            const value = await localforage.getItem<string>(scopedStorageKey(name, scope ?? session.scope));
+            const key = scopedStorageKey(name, scope ?? session.scope);
+            const readKey = `${session.version}:${key}`;
+            const request = hydrationReads?.get(readKey) ?? localforage.getItem<string>(key);
+            hydrationReads?.set(readKey, request);
+            const value = await request;
             assertCurrentUserSession(session, true);
             return value || null;
         },

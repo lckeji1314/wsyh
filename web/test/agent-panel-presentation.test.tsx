@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AgentWelcome } from "@/components/canvas/canvas-agent-welcome";
 import { AgentConversation } from "@/components/canvas/canvas-cloud-agent-panel-parts";
 import { AgentChatComposer } from "@/components/canvas/canvas-cloud-agent-chat-ui";
-import { agentPermissionVisual } from "@/components/canvas/canvas-cloud-agent-settings";
+import { agentPermissionVisual } from "@/components/canvas/canvas-agent-permissions";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { AgentStatusCard, parseAgentStatusCard } from "@/components/canvas/agent-page-trail";
 import { DEFAULT_CANVAS_APPEARANCE, agentCopy } from "@/lib/canvas/agent-appearance";

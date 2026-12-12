@@ -104,6 +104,7 @@ import { shouldReinitializePrevisSession, isPrevisOutputSnapshotCurrent } from "
 import { isPrevisPreviewRequestForWorkbench, previsPreviewRequestKey, type PrevisPreviewRequest } from "@/lib/canvas/previs/previs-preview";
 import { describePrevisSaveStatus, shouldBlockPrevisUnload, resolvePrevisCloseOutcome } from "@/lib/canvas/previs/previs-save-wiring";
 import { usePrevisSaveCoordinator } from "@/components/canvas/previs/use-previs-save-coordinator";
+import "./previs-controls.css";
 import "./canvas-previs-workbench.css";
 import "./previs-floating.css";
 import { PrevisWorldPanel } from "./previs-world-panel";

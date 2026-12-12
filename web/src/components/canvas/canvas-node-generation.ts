@@ -369,7 +369,7 @@ function buildNodeMentionGenerationInputs(nodeId: string, nodes: CanvasNodeData[
     return buildGenerationInputs(getMentionResourceNodes(nodeId, nodes, connections), nodes, connections);
 }
 
-function buildGenerationInputs(resourceNodes: CanvasNodeData[], nodes: CanvasNodeData[], connections: CanvasConnection[]): NodeGenerationInput[] {
+export function buildGenerationInputs(resourceNodes: CanvasNodeData[], nodes: CanvasNodeData[], connections: CanvasConnection[]): NodeGenerationInput[] {
     return resourceNodes.flatMap((node): NodeGenerationInput[] => {
         const character = readCharacterReference(node);
         if (character) return [{ nodeId: node.id, type: "character" as const, title: node.title, character }];

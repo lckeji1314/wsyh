@@ -216,7 +216,7 @@ function NavItem({ item, activeId, onSelect, onLogout, level = 0, collapsed = fa
                     title={collapsed ? item.title : undefined}
                     onClick={handleClick}
                     onFocus={() => preloadWorkspaceRoute(linkTo)}
-                    onPointerDown={() => preloadWorkspaceRoute(linkTo)}
+                    onPointerDown={() => preloadWorkspaceRoute(linkTo, "navigate")}
                     onPointerEnter={() => preloadWorkspaceRoute(linkTo)}
                 >
                     {activePill}

@@ -2,13 +2,17 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { App, Button, Input, Popover, Tag, Typography } from "antd";
 import { CanvasAnchoredDropdown as Dropdown } from "./canvas-anchored-dropdown";
 import { Callout } from "@/components/ui/product/callout";
-import { Bubble, Sender, type BubbleItemType } from "@ant-design/x";
+import type { BubbleItemType } from "@ant-design/x";
+import { lazySurface } from "@/components/ui/lazy-surface";
 import { ArrowUp, Check, ChevronDown, FileText, Image as ImageIcon, LoaderCircle, Music2, UserRound, Video, X, PenLine } from "lucide-react";
 
+import "./canvas-prompt-optimizer.css";
 import { ModelPicker } from "@/components/model-picker";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import type { PromptOptimizationMode, PromptOptimizationResult, PromptOptimizerProvider } from "@/lib/plugins/plugin-types";
 import type { AiConfig } from "@/stores/use-config-store";
+
+const CanvasPromptOptimizerChat = lazySurface(async () => (await import("./canvas-prompt-optimizer-chat")).CanvasPromptOptimizerChat);
 
 type CanvasPromptOptimizerDrawerProps = {
     open: boolean;
@@ -102,7 +106,6 @@ function getInitialPanelPosition(panelSize: PanelSize): PanelPosition {
 export function CanvasPromptOptimizerDrawer({ open, children, prompt, generationMode, targetModel, targetProtocol, config, optimizerModel, references, provider, onClose, onApply }: CanvasPromptOptimizerDrawerProps) {
     const { message } = App.useApp();
     const abortRef = useRef<AbortController | null>(null);
-    const chatRef = useRef<HTMLDivElement | null>(null);
     const contentRef = useRef<HTMLDivElement | null>(null);
     const [mode, setMode] = useState<PromptOptimizationMode>("expand");
     const [activeOptimizerModel, setActiveOptimizerModel] = useState("");
@@ -224,15 +227,6 @@ export function CanvasPromptOptimizerDrawer({ open, children, prompt, generation
         });
         return () => cancelAnimationFrame(frame);
     }, [open, panelInteracting, panelSize.height, panelSize.width, syncPanelPositionToViewport]);
-
-    useEffect(() => {
-        if (!open) return;
-        const frame = requestAnimationFrame(() => {
-            const scrollBox = chatRef.current?.querySelector<HTMLElement>(".ant-bubble-list-scroll-box");
-            if (scrollBox) scrollBox.scrollTop = scrollBox.scrollHeight;
-        });
-        return () => cancelAnimationFrame(frame);
-    }, [open, submittedPrompt, working, result, error]);
 
     const beginPanelInteraction = (event: ReactPointerEvent<HTMLElement>, kind: "drag" | "resize", edges: ResizeEdges = {}) => {
         if (event.button !== 0) return;
@@ -657,85 +651,60 @@ export function CanvasPromptOptimizerDrawer({ open, children, prompt, generation
                 </button>
             </div>
 
-            <div ref={chatRef} className="canvas-prompt-optimizer-chat-shell">
-                <Bubble.List
-                    className="canvas-prompt-optimizer-chat thin-scrollbar"
-                    items={bubbleItems}
-                    autoScroll={false}
-                    aria-live="polite"
-                    role={{
-                        ai: {
-                            placement: "start",
-                            variant: "borderless",
-                            avatar: (
-                                <span className="canvas-prompt-optimizer-message-avatar">
-                                    <PenLine className="size-3.5" aria-hidden="true" />
-                                </span>
-                            ),
-                        },
-                        user: { placement: "end", variant: "borderless" },
-                        system: { placement: "start", variant: "borderless" },
-                    }}
-                />
-            </div>
-
-            <div className="canvas-prompt-optimizer-composer">
-                <Sender
-                    className="canvas-prompt-optimizer-sender"
-                    value={draftPrompt}
-                    onChange={(value) => setDraftPrompt(value)}
-                    onSubmit={(value) => void runOptimization(value)}
-                    placeholder="继续描述你的画面想法，Enter 发送"
-                    autoSize={{ minRows: 2, maxRows: 6 }}
-                    disabled={working}
-                    suffix={false}
-                    submitType="enter"
-                    footer={
-                        <div className="canvas-prompt-optimizer-composer-toolbar">
-                            <div className="canvas-prompt-optimizer-composer-leading">
-                                <Dropdown
-                                    trigger={["click"]}
-                                    placement="topLeft"
-                                    classNames={{ root: "canvas-prompt-optimizer-mode-dropdown" }}
-                                    menu={{
-                                        items: modeMenuItems,
-                                        selectedKeys: [mode],
-                                        onClick: ({ key }) => setMode(key as PromptOptimizationMode),
-                                    }}
-                                >
-                                    <button type="button" className="canvas-prompt-optimizer-mode-trigger" aria-label="选择优化方式" aria-haspopup="menu">
-                                        <span>{modeOptions.find((option) => option.value === mode)?.label}</span>
-                                        <ChevronDown className="size-3" aria-hidden="true" />
-                                    </button>
-                                </Dropdown>
-                            </div>
-                            <div className="flex min-w-0 items-center gap-2">
-                                <ModelPicker
-                                    config={config}
-                                    value={activeOptimizerModel}
-                                    onChange={setActiveOptimizerModel}
-                                    capability="text"
-                                    placeholder="选择优化模型"
-                                    showSelectedPrice={false}
-                                    variant="creation"
-                                    className="canvas-prompt-optimizer-model-picker"
-                                    popoverClassName="canvas-prompt-optimizer-model-popover"
-                                />
-                                <button
-                                    type="button"
-                                    className="canvas-prompt-optimizer-send"
-                                    onClick={() => void runOptimization()}
-                                    disabled={!provider || working || !draftPrompt.trim() || (mode === "reference" && !selectedReferences.length)}
-                                    aria-label={working ? "正在优化" : "发送优化请求"}
-                                >
-                                    {working ? <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" /> : <ArrowUp className="size-4" strokeWidth={2.35} aria-hidden="true" />}
+            <CanvasPromptOptimizerChat
+                open={open}
+                submittedPrompt={submittedPrompt}
+                working={working}
+                result={result}
+                error={error}
+                bubbleItems={bubbleItems}
+                draftPrompt={draftPrompt}
+                onChange={setDraftPrompt}
+                onSubmit={(value) => void runOptimization(value)}
+                footer={
+                    <div className="canvas-prompt-optimizer-composer-toolbar">
+                        <div className="canvas-prompt-optimizer-composer-leading">
+                            <Dropdown
+                                trigger={["click"]}
+                                placement="topLeft"
+                                classNames={{ root: "canvas-prompt-optimizer-mode-dropdown" }}
+                                menu={{
+                                    items: modeMenuItems,
+                                    selectedKeys: [mode],
+                                    onClick: ({ key }) => setMode(key as PromptOptimizationMode),
+                                }}
+                            >
+                                <button type="button" className="canvas-prompt-optimizer-mode-trigger" aria-label="选择优化方式" aria-haspopup="menu">
+                                    <span>{modeOptions.find((option) => option.value === mode)?.label}</span>
+                                    <ChevronDown className="size-3" aria-hidden="true" />
                                 </button>
-                            </div>
+                            </Dropdown>
                         </div>
-                    }
-                    aria-label="输入提示词优化请求"
-                />
-            </div>
+                        <div className="flex min-w-0 items-center gap-2">
+                            <ModelPicker
+                                config={config}
+                                value={activeOptimizerModel}
+                                onChange={setActiveOptimizerModel}
+                                capability="text"
+                                placeholder="选择优化模型"
+                                showSelectedPrice={false}
+                                variant="creation"
+                                className="canvas-prompt-optimizer-model-picker"
+                                popoverClassName="canvas-prompt-optimizer-model-popover"
+                            />
+                            <button
+                                type="button"
+                                className="canvas-prompt-optimizer-send"
+                                onClick={() => void runOptimization()}
+                                disabled={!provider || working || !draftPrompt.trim() || (mode === "reference" && !selectedReferences.length)}
+                                aria-label={working ? "正在优化" : "发送优化请求"}
+                            >
+                                {working ? <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" /> : <ArrowUp className="size-4" strokeWidth={2.35} aria-hidden="true" />}
+                            </button>
+                        </div>
+                    </div>
+                }
+            />
 
             <div className="canvas-prompt-optimizer-resize-handle is-edge-top" aria-hidden="true" onPointerDown={(event) => beginPanelInteraction(event, "resize", { top: true })} />
             <div className="canvas-prompt-optimizer-resize-handle is-edge-right" aria-hidden="true" onPointerDown={(event) => beginPanelInteraction(event, "resize", { right: true })} />

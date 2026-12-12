@@ -1,10 +1,12 @@
 import { FileText } from "lucide-react";
 
-import { AIMessageMarkdown } from "@/components/ai/ai-message-markdown";
+import { lazySurface } from "@/components/ui/lazy-surface";
 import { useUpstreamNodes } from "@/components/canvas/canvas-node-graph-context";
 import { getNodeResourceKind } from "@/lib/canvas/node-registry";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import type { CanvasNodeData } from "@/types/canvas";
+
+const AIMessageMarkdown = lazySurface(async () => (await import("@/components/ai/ai-message-markdown")).AIMessageMarkdown);
 
 type MarkdownTextPreviewProps = {
     node: CanvasNodeData;

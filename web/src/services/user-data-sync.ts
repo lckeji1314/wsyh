@@ -256,12 +256,19 @@ function rebaseCanvas(baseline: CanvasProject | undefined, remote: CanvasProject
 export async function initializeRemoteUserDataSession(userId: string) {
     await withRemoteUserDataSyncExclusive(async () => {
         resetRemoteUserDataSync();
+        const epoch = sessionEpoch;
+        const scope = getActiveUserScope();
         activeRemoteUserId = userId;
         await loadPendingCanvasMutationJournal();
+        if (epoch !== sessionEpoch || scope !== getActiveUserScope()) return;
         incrementalSession = true;
         await loadConfirmedCanvasBaselines();
+        if (epoch !== sessionEpoch || scope !== getActiveUserScope()) return;
         for (const project of useCanvasStore.getState().projects) {
-            if (!acknowledgedProjects.has(project.id) && project.remoteContentHash === (await canvasContentHash(project))) acknowledgedProjects.set(project.id, project);
+            if (!project.remoteContentHash || acknowledgedProjects.has(project.id)) continue;
+            const hash = await canvasContentHash(project);
+            if (epoch !== sessionEpoch || scope !== getActiveUserScope()) return;
+            if (project.remoteContentHash === hash) acknowledgedProjects.set(project.id, project);
         }
         for (const pending of pendingCanvasMutations.values()) {
             if (pending.baseline) acknowledgedProjects.set(pending.projectId, pending.baseline);
@@ -271,10 +278,12 @@ export async function initializeRemoteUserDataSession(userId: string) {
         const unconfirmedImportAssets = new Map<string, Array<{ canvasId: string; nodeId: string }>>();
         for (const project of useCanvasStore.getState().projects) {
             const baseline = acknowledgedProjects.get(project.id);
-            if (!baseline) continue;
-            const confirmedNodes = new Set(baseline.nodes.map((node) => node.id));
+            if (!baseline || baseline === project) continue;
+            let confirmedNodes: Set<string> | undefined;
             for (const node of project.nodes) {
-                if (node.metadata?.importSource && node.metadata.assetId && !confirmedNodes.has(node.id)) {
+                if (!node.metadata?.importSource || !node.metadata.assetId) continue;
+                confirmedNodes ??= new Set(baseline.nodes.map((item) => item.id));
+                if (!confirmedNodes.has(node.id)) {
                     const owners = unconfirmedImportAssets.get(node.metadata.assetId) || [];
                     owners.push({ canvasId: project.id, nodeId: node.id });
                     unconfirmedImportAssets.set(node.metadata.assetId, owners);

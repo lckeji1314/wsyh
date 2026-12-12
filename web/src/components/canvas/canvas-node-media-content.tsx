@@ -11,7 +11,7 @@ import { useCanvasNodeActions } from "./canvas-node-action-context";
 import { canvasNodeVideoPreviewReference } from "@/lib/canvas/canvas-media-preview";
 import { createDefaultSubtitleStyle } from "@/types/timeline";
 import { CanvasVideoPreviewImage } from "./canvas-video-preview-image";
-import { VideoPlayer } from "@/components/video-player";
+import { VideoPlayer } from "@/components/canvas/lazy-video-player";
 import { CanvasSubtitleOverlay } from "./canvas-subtitle-overlay";
 import { type CanvasNodeData, CanvasNodeType } from "@/types/canvas";
 import { CanvasAudioPlayer } from "./canvas-audio-player";
@@ -120,6 +120,7 @@ export function VideoNodeContent({ node, theme, mediaActive = false, onMediaPlay
         if (!url) setVideoReady(false);
     }, [url]);
 
+    // 播放器模块可能晚于地址返回，首次可播时重新绑定元数据与字幕事件。
     useEffect(() => {
         const box = playerBoxRef.current;
         const video = box?.querySelector("video");
@@ -160,7 +161,7 @@ export function VideoNodeContent({ node, theme, mediaActive = false, onMediaPlay
             video.removeEventListener("timeupdate", handleTimeUpdate);
             video.removeEventListener("loadedmetadata", handleLoadedMetadata);
         };
-    }, [node.id, node.metadata?.naturalHeight, node.metadata?.naturalWidth, subtitleEntries.length, updateMediaNode, url]);
+    }, [node.id, node.metadata?.naturalHeight, node.metadata?.naturalWidth, subtitleEntries.length, updateMediaNode, url, videoReady]);
 
     if (!node.metadata?.content && !node.metadata?.storageKey) return <EmptyMediaContent icon={<Video className="size-7 opacity-35" />} label="空视频节点" color={theme.node.placeholder} />;
     if (!mediaActive) return <InactiveVideoPreview node={node} theme={theme} onPlay={() => onMediaPlayRequest?.(node.id)} />;

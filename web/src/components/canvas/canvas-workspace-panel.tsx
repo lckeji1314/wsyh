@@ -1,4 +1,4 @@
-import { CanvasWorkspaceAssetPanel } from "./canvas-workspace-asset-panel";
+import { lazySurface } from "@/components/ui/lazy-surface";
 import { CanvasWorkspaceHistoryPanel } from "./canvas-workspace-history-panel";
 import type { InsertAssetPayload } from "./asset-picker-modal";
 import { useDeferredValue, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
@@ -15,6 +15,8 @@ import { useCanvasWorkspaceTasks } from "@/pages/canvas/use-canvas-workspace-tas
 import { CanvasWorkspaceNodeListPanel } from "./canvas-workspace-node-list-panel";
 import { CanvasWorkspaceTaskPanel } from "./canvas-workspace-task-panel";
 import "./canvas-workspace-panel.css";
+
+const CanvasWorkspaceAssetPanel = lazySurface(async () => (await import("./canvas-workspace-asset-panel")).CanvasWorkspaceAssetPanel);
 
 export function CanvasWorkspacePanel({
     heading,

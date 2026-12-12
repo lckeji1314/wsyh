@@ -10,7 +10,7 @@ import { moduleGroupSource } from "./helpers/module-group-source";
 const dock = readFileSync(resolve(import.meta.dir, "../src/components/canvas/previs/previs-viewport-dock.tsx"), "utf8");
 const workbench = moduleGroupSource("components/canvas/previs/canvas-previs-workbench.tsx");
 const sequencer = readFileSync(resolve(import.meta.dir, "../src/components/canvas/previs/previs-sequencer.tsx"), "utf8");
-const styles = readFileSync(resolve(import.meta.dir, "../src/styles/globals.css"), "utf8");
+const styles = readFileSync(resolve(import.meta.dir, "../src/components/canvas/previs/previs-controls.css"), "utf8");
 
 function slice(source: string, from: string, to: string) {
     const start = source.indexOf(from);

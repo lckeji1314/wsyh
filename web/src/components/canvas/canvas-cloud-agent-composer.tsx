@@ -4,30 +4,8 @@
 // 停止由 running 驱动，固定在主按钮左侧，与发送互不排斥。
 
 import type { Skill, SkillPreset } from "@/services/api/skills";
-import {
-    ArrowLeft,
-    ArrowUp,
-    AtSign,
-    Bookmark,
-    Check,
-    Clapperboard,
-    FileText,
-    FolderOpen,
-    ImagePlus,
-    Layers3,
-    ListPlus,
-    LoaderCircle,
-    Palette,
-    Plus,
-    Shapes,
-    Share2,
-    ShoppingBag,
-    Square,
-    SquareDashedMousePointer,
-    TriangleAlert,
-    X,
-    Blocks,
-} from "lucide-react";
+import { AGENT_SCENE_DEFS } from "./canvas-agent-skill-options";
+import { ArrowLeft, ArrowUp, AtSign, Check, FileText, FolderOpen, ImagePlus, Layers3, ListPlus, LoaderCircle, Plus, Shapes, Square, SquareDashedMousePointer, TriangleAlert, X, Blocks } from "lucide-react";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { type ClipboardEvent as ReactClipboardEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
@@ -63,16 +41,6 @@ export type AgentSceneBucket = {
     presets: SkillPreset[];
     skills: Skill[];
 };
-
-/** 场景分类：与 presets.json 的 scene 字段、技能的 tag 字段共用同一套 key。 */
-export const AGENT_SCENE_DEFS: Array<{ key: string; label: string; icon: typeof Blocks }> = [
-    { key: "frequent", label: "我的常用", icon: Bookmark },
-    { key: "drama", label: "短剧故事", icon: Clapperboard },
-    { key: "ecommerce", label: "广告电商", icon: ShoppingBag },
-    { key: "creative", label: "视觉创意", icon: Palette },
-    { key: "social", label: "传播社媒", icon: Share2 },
-    { key: "others", label: "其他", icon: Shapes },
-];
 
 export function AgentSceneCapsules({
     buckets,
@@ -221,6 +189,7 @@ export function AgentChatComposer({
     placeholder,
     theme,
     onPromptChange,
+    promptContainerRef,
     onSubmit,
     onEscape,
     primaryDisabled,
@@ -255,6 +224,7 @@ export function AgentChatComposer({
     placeholder: string;
     theme: (typeof canvasThemes)[keyof typeof canvasThemes];
     onPromptChange: (value: string) => void;
+    promptContainerRef?: (element: HTMLDivElement | null) => void;
     /** alternate：按了 ⌘/Ctrl+Enter（运行中表示直接插话）。 */
     onSubmit: (options: { alternate: boolean }) => void;
     /** 输入框里按 Esc（没有弹出菜单时）：取消编辑、连按两次停止本轮。 */
@@ -606,7 +576,7 @@ export function AgentChatComposer({
                         </div>
                     ) : null}
                     <div className="relative" onKeyDownCapture={handleSlashKeyCapture} onPasteCapture={handlePasteCapture}>
-                        <div className="agent-composer-prompt-scroll" style={{ height: promptHeight }}>
+                        <div ref={promptContainerRef} className="agent-composer-prompt-scroll" style={{ height: promptHeight }}>
                             <CanvasResourceMentionTextarea
                                 value={prompt}
                                 references={composerReferences}

@@ -12,7 +12,7 @@ import { getAntThemeConfig } from "@/lib/app-theme";
 import { applySkinTheme } from "@/lib/skin-themes";
 import { appQueryClient } from "@/lib/query-client";
 import { isIsolatedPrevisRepro } from "@/lib/dev-repro";
-import { preloadableLazy } from "@/lib/preloadable-lazy";
+import { ClientRootInit } from "@/lib/workspace-route-modules";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { applyAppearanceMetadata, useAppearanceStore } from "@/stores/use-appearance-store";
 import { useUserStore } from "@/stores/use-user-store";
@@ -23,8 +23,6 @@ import { useLocaleStore } from "@/stores/use-locale-store";
 import { applyThemePackCanvas } from "@/themes/apply";
 import { loadThemePack } from "@/themes/load";
 import { useThemePack } from "@/themes/use-theme-pack";
-
-const ClientRootInit = preloadableLazy<{ children: ReactNode }>(() => import("@/components/layout/client-root-init").then((module) => ({ default: module.ClientRootInit })));
 
 function ClientRootBoundary({ children }: { children: ReactNode }) {
     const authenticated = useUserStore((state) => Boolean(state.user));

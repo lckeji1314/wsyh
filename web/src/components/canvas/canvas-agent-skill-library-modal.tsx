@@ -8,7 +8,7 @@ import { AppModal } from "@/components/ui/product/app-modal";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import type { Skill, SkillCategory, SkillLibraryCategory } from "@/services/api/skills";
 import { curationIcon, matchesCuration, effectiveCurationRoot, type useSkillCuration } from "@/components/skills/skill-curation-browser";
-import { AGENT_PINNED_SKILL_LIMIT } from "./canvas-cloud-agent-settings";
+import { AGENT_PINNED_SKILL_LIMIT } from "./canvas-agent-skill-options";
 
 type SkillLibraryTab = "enabled" | "installed" | "market";
 

@@ -75,6 +75,7 @@ const MotionBox = ({ children, className, style }: any) => (
 );
 mock.module("motion/react", () => ({ AnimatePresence: ({ children }: any) => children, motion: { aside: MotionBox, div: MotionBox }, useReducedMotion: () => true }));
 mock.module("antd", () => ({
+    Skeleton: () => null,
     App: { useApp: () => ({ message: { info: silent, error: silent, warning: silent, success: silent } }) },
     Select: ({ options = [], value, onChange, ...props }: any) => (
         <select aria-label={props["aria-label"]} value={value || ""} onChange={(event) => onChange?.(event.target.value)}>
@@ -196,8 +197,6 @@ mock.module("@/components/model-picker", () => ({
     },
 }));
 mock.module("@/components/canvas/canvas-cloud-agent-chat-ui", () => ({
-    AGENT_SCENE_DEFS: [],
-    parseCloudAgentFormAnswer: () => undefined,
     AgentChatComposer: (props: any) => {
         composer = props;
         return (
@@ -212,8 +211,8 @@ mock.module("@/components/canvas/canvas-cloud-agent-chat-ui", () => ({
     AgentQuestionBar: () => null,
     AgentSceneCapsules: () => null,
 }));
+mock.module("@/components/canvas/canvas-agent-launcher", () => ({ AgentLauncher: () => null }));
 mock.module("@/components/canvas/canvas-cloud-agent-panel-parts", () => ({
-    AgentLauncher: () => null,
     AgentContextRing: () => null,
     ComposerControls: (props: any) => {
         controls = props;
@@ -240,7 +239,7 @@ mock.module("@/components/canvas/canvas-cloud-agent-panel-parts", () => ({
 }));
 mock.module("@/components/canvas/canvas-agent-skill-library-modal", () => ({ CanvasAgentSkillLibraryModal: () => null }));
 mock.module("@/components/skills/skill-recommendations-modal", () => ({ SkillRecommendationsModal: () => null }));
-mock.module("@/components/canvas/canvas-cloud-agent-settings", () => ({ CanvasCloudAgentSettings: () => null, agentPermissionLabel: (mode: string) => mode }));
+mock.module("@/components/canvas/canvas-cloud-agent-settings", () => ({ CanvasCloudAgentSettings: () => null }));
 mock.module("@/components/canvas/canvas-cloud-agent-composer", () => ({ AgentContextChip: () => null }));
 mock.module("@/services/cloud-agent-outbox", () => ({ loadCloudAgentOutbox: async () => null, saveCloudAgentOutbox: async () => {}, clearCloudAgentOutbox: async () => {} }));
 mock.module("@/components/canvas/canvas-cloud-agent-connectors", () => ({ AgentConnectorsBar: () => null }));

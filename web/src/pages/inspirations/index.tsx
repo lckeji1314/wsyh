@@ -16,12 +16,16 @@ import type { UserInspirationInput } from "@/services/api/inspirations";
 import { ApiError } from "@/services/api/request";
 import { useInspirationStore } from "@/stores/use-inspiration-store";
 import { useUserStore, type LocalUser } from "@/stores/use-user-store";
-import { InspirationCover, InspirationDetailModal, isInspirationVideoWork, resolveInspirationAuthorName } from "./inspiration-detail-modal";
-import { InspirationEditorModal, type InspirationCategoryChoice } from "./inspiration-editor-modal";
+import { lazyModal } from "@/components/ui/lazy-surface";
+import { InspirationCover, isInspirationVideoWork, resolveInspirationAuthorName } from "./inspiration-cover";
+import type { InspirationCategoryChoice } from "./inspiration-editor-modal";
 import { InspirationSponsorCard } from "./inspiration-sponsor-card";
 import { useUserInspirations } from "./use-user-inspirations";
 import { useInspirationActions } from "./use-inspiration-actions";
 import "./inspirations.css";
+
+const InspirationDetailModal = lazyModal(async () => (await import("./inspiration-detail-modal")).InspirationDetailModal);
+const InspirationEditorModal = lazyModal(async () => (await import("./inspiration-editor-modal")).InspirationEditorModal);
 
 const PAGE_SIZE_OPTIONS = [24, 48, 72] as const;
 
@@ -446,6 +450,7 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
                 )}
             </div>
             <InspirationDetailModal
+                open={Boolean(detail)}
                 item={detail}
                 detailLoading={detailLoading}
                 detailError={detailError}
@@ -555,7 +560,8 @@ function InspirationCard({ item, category, authorName, owned, currentUser, onOpe
                             ref={videoRef}
                             className={`inspiration-card-video${previewing ? " is-playing" : ""}`}
                             src={item.workUrl}
-                            poster={item.image || undefined}
+                            // preload="none" does not defer a poster. The cover owns loading until hover.
+                            poster={previewing ? item.image || undefined : undefined}
                             muted
                             loop
                             playsInline

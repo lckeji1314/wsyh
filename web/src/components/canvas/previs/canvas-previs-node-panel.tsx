@@ -7,8 +7,10 @@ import { gatePrevisPreviewFailure, resolvePrevisActiveShot, resolvePrevisPreview
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { PrevisScene } from "@/types/previs";
-import { PrevisMiniViewport } from "./previs-mini-viewport";
+import { lazySurface } from "@/components/ui/lazy-surface";
 import "./canvas-previs-node-card.css";
+
+const PrevisMiniViewport = lazySurface(async () => (await import("./previs-mini-viewport")).PrevisMiniViewport);
 
 export function CanvasPrevisNodePanel({ node, scene, readNodeContent, onOpen, professional = true }: { node: CanvasNodeData; scene: PrevisScene | null; readNodeContent: PrevisNodeContentReader; onOpen: () => void; professional?: boolean }) {
     const theme = canvasThemes[useActiveTheme()];

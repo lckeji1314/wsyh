@@ -49,27 +49,23 @@ export function newMessage(role: CreationMessage["role"], content: string, extra
     return { id: createClientId(), role, content, createdAt: new Date().toISOString(), ...extra };
 }
 
-export function creationShotRail(messages: CreationMessage[]): CreationShotRailEntry[] {
-    const rail: CreationShotRailEntry[] = [];
-    let ordinal = 0;
-    let lastIndex = -1;
+export function creationShotRail(messages: CreationMessage[]) {
+    const shots: CreationShotRailEntry[] = [];
+    const ordinalByMessage = new Map<string, number>();
     for (const message of messages) {
-        const isVideo = (message.mode || "text") === "video";
+        if (message.mode !== "video") continue;
         if (message.role === "user") {
-            if (!isVideo) continue;
-            ordinal += 1;
-            rail.push({ key: message.id, ordinal, user: message });
-            lastIndex = rail.length - 1;
-        } else if (isVideo && lastIndex >= 0 && !rail[lastIndex].result) {
-            rail[lastIndex].result = message;
+            const ordinal = shots.length + 1;
+            shots.push({ key: message.id, ordinal, user: message });
+            ordinalByMessage.set(message.id, ordinal);
+        } else {
+            const shot = shots.at(-1);
+            if (!shot || shot.result) continue;
+            shot.result = message;
+            ordinalByMessage.set(message.id, shot.ordinal);
         }
     }
-    return rail;
-}
-
-export function creationVideoShotOrdinal(shots: CreationShotRailEntry[], item: CreationMessage): number {
-    const own = shots.find((entry) => (item.role === "user" ? entry.user.id === item.id : entry.result?.id === item.id));
-    return own?.ordinal || 0;
+    return { shots, ordinalByMessage };
 }
 
 export function completedCreationGenerationTask(

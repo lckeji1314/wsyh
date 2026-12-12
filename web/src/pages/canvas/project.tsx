@@ -1,6 +1,7 @@
 import { CanvasOnboarding } from "@/components/canvas/canvas-onboarding";
 import { ensureCanvasOnboardingProject, type CanvasOnboardingStepId } from "@/lib/canvas/canvas-onboarding";
 import { workspacePath, workspaceTeamId } from "@/lib/workspace-routes";
+import { canPrefetchWorkspace } from "@/lib/workspace-route-modules";
 import { CanvasWorkspacePanel } from "@/components/canvas/canvas-workspace-panel";
 import { CanvasGestureRenderWindow } from "./canvas-gesture-render-window";
 import { CanvasNodeResizeMotionProvider } from "@/components/canvas/canvas-node-resize-motion";
@@ -42,61 +43,45 @@ import { App, Button } from "antd";
 import { ArrowLeftRight } from "lucide-react";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { getNodeSpec } from "@/constant/canvas";
-import { CanvasConfigComposer } from "@/components/canvas/canvas-config-composer";
+import { getNodeGenerationMode } from "@/lib/canvas/node-registry";
 import { CanvasConfigNodePanel } from "@/components/canvas/canvas-config-node-panel";
 import { CanvasActiveTaskPanel } from "@/components/canvas/canvas-active-task-panel";
 import { CanvasDramaSidebar } from "@/components/canvas/canvas-drama-sidebar";
-import { CanvasDramaAdoptModal } from "@/components/canvas/canvas-drama-adopt-modal";
 import { canvasStoryboardToDramaSource } from "@/lib/canvas/drama-canvas-projection";
-import { CanvasProjectAssetModal } from "@/components/canvas/canvas-project-asset-modal";
-import { CanvasCharacterLibraryModal } from "@/components/canvas/canvas-character-library-modal";
-import { CanvasPoseLibraryModal } from "@/components/canvas/canvas-pose-library-modal";
 import { CanvasCharacterReferenceNodeContent } from "@/components/canvas/canvas-character-reference-node";
-import { CanvasCharacterReferenceModal } from "@/components/canvas/canvas-character-reference-modal";
 import { WorkspaceState } from "@/components/layout/workspace-state";
-import { resolveProjectCanvasStyle } from "@/components/canvas/canvas-style-picker-modal";
+import { resolveProjectCanvasStyle } from "@/lib/canvas/canvas-style-presets";
+import { DeferredOverlay, lazyModal, lazySurface } from "@/components/ui/lazy-surface";
+import { preloadableLazy } from "@/lib/preloadable-lazy";
 import { createStyleProfileSnapshot, resolveStyleProfile, serializeStyleProfile } from "@/lib/canvas/style-profile";
 import { CanvasNodeToolbar, CanvasNodeInfoModal } from "@/components/canvas/canvas-node-toolbar";
-import { CanvasMediaVersionModal } from "@/components/canvas/canvas-media-version-modal";
-import { CanvasVideoFrameDialog } from "@/components/canvas/canvas-video-frame-dialog";
-import { CanvasVideoSegmentDialog } from "@/components/canvas/canvas-video-segment-dialog";
-import { CanvasVideoEnhanceDialog } from "@/components/canvas/canvas-video-enhance-dialog";
-import { CanvasVideoDepthDialog } from "@/components/canvas/canvas-video-depth-dialog";
 import { listVideoProcessingModels } from "@/lib/canvas/canvas-video-processing";
 import { CanvasNodeAnglePanel } from "@/components/canvas/canvas-node-angle-dialog";
 import { CanvasNodeLightingPanel } from "@/components/canvas/canvas-node-lighting-dialog";
-import { CanvasNodeSearchModal } from "@/components/canvas/canvas-node-search-modal";
-import { CanvasStylePickerModal } from "@/components/canvas/canvas-style-picker-modal";
 import { CanvasFileDropOverlay } from "@/components/canvas/canvas-file-drop-overlay";
-import { CanvasUploadModal } from "@/components/canvas/canvas-upload-modal";
-import { CanvasPanoramaConfigModal } from "@/components/canvas/canvas-panorama-config-modal";
 import { CanvasViewport } from "@/components/canvas/canvas-viewport";
 import { CanvasCollaborationLayer } from "@/components/canvas/canvas-collaboration-layer";
 import { Minimap } from "@/components/canvas/canvas-mini-map";
-import { CanvasNodePromptPanel, type CanvasNodeGenerationMode } from "@/components/canvas/canvas-node-prompt-panel";
+import type { CanvasNodeGenerationMode } from "@/components/canvas/canvas-node-prompt-panel";
 import { CanvasVideoDraftActions } from "@/components/canvas/canvas-video-draft-actions";
 import { handleListGenerate } from "./list-mode-generator";
 import { CanvasToolbar } from "@/components/canvas/canvas-toolbar";
 import { useCanvasCreateCommands } from "@/components/canvas/use-canvas-create-commands";
-import { AssetPickerModal, assetPickerSelectionToInsertPayloads, type InsertAssetPayload } from "@/components/canvas/asset-picker-modal";
+import type { InsertAssetPayload } from "@/components/canvas/asset-picker-modal";
 import { getProject, listCharacters, type ProjectAsset } from "@/services/api/projects";
 import { CanvasZoomControls } from "@/components/canvas/canvas-zoom-controls";
 import { persistCanvasAgentCameraFollow, readCanvasAgentCameraFollow } from "@/lib/canvas/canvas-agent-camera-follow";
-import { CanvasShareModal } from "@/components/canvas/canvas-share-modal";
 import { useUserInspirations } from "@/pages/inspirations/use-user-inspirations";
 import { CanvasScriptEditor, CanvasScriptNodeContent } from "@/components/canvas/canvas-script-node";
-import { StoryboardAssetPickerModal } from "@/components/canvas/storyboard-asset-picker-modal";
 import { bindingForConnectedNode, replaceStoryboardRowAssets, storyboardRowReferenceNodeIds } from "@/lib/canvas/canvas-storyboard-materializer";
 import { normalizeStoryboardAssetBindings } from "@/lib/canvas/canvas-storyboard-assets";
 import { normalizeAssetCategory } from "@/lib/asset-category";
 import { CanvasBatchTableNodeContent } from "@/components/canvas/canvas-batch-table-node";
-import { BatchGenerationSettingsDialog } from "@/components/canvas/batch-generation-settings-dialog";
 import { promoteLegacyBatchTableSize } from "@/lib/canvas/canvas-batch-table";
 import { filterBatchCellConnections, reconcileBatchCellConnections, syncBatchColumnReferences, type BatchScroll } from "@/lib/canvas/canvas-batch-references";
 import { useCanvasBatchReferences } from "./use-canvas-batch-references";
 import { useCanvasImageRotation } from "./use-canvas-image-rotation";
 import { useCanvasAudioStem } from "./use-canvas-audio-stem";
-import { CanvasAudioStemDialog } from "@/components/canvas/canvas-audio-stem-dialog";
 import { CanvasAudioStemTask } from "@/components/canvas/canvas-audio-stem-task";
 import { storyboardMinNodeHeight } from "@/lib/canvas/canvas-storyboard-layout";
 import { CanvasPrevisNodePanel } from "@/components/canvas/previs/canvas-previs-node-panel";
@@ -147,25 +132,21 @@ import { getGenerationCount, videoDraftFinalResolutions } from "@/lib/canvas/can
 import { canvasReferenceImageDimensions } from "@/lib/canvas/canvas-reference-image-size";
 import { cancelGenerationTask } from "@/services/api/task-center";
 import { CanvasProjectHeading, CanvasTopBar, type CanvasProjectView } from "./canvas-project-top-bar";
-import { CanvasAssetView } from "@/components/canvas/canvas-asset-view";
 import type { CanvasAssetVersion } from "@/lib/canvas/canvas-asset-catalog";
 import { canDownloadCanvasNodeMedia } from "@/lib/canvas/canvas-media-download";
 import { CanvasSyncStatus } from "./canvas-sync-status";
 import { CanvasFocusModeBar } from "@/components/canvas/canvas-focus-mode-bar";
 import { CanvasProjectContextMenu } from "./canvas-project-context-menu";
 import { CanvasProjectMediaDialogs } from "./canvas-project-media-dialogs";
-import { CanvasImageCollageDialog } from "./canvas-image-collage-dialog";
 import { CanvasProjectSelectionToolbar } from "./canvas-project-selection-toolbar";
 import { CanvasProjectStatusDialogs } from "./canvas-project-status-dialogs";
 import { CanvasProjectWorldLayers } from "./canvas-project-world-layers";
 import { CanvasNodeActionContext, type CanvasNodeActionContextValue } from "@/components/canvas/canvas-node-action-context";
 import { bringCanvasNodeToFront, type CanvasNodeStackOrder } from "@/lib/canvas/canvas-node-stack-order";
-import { AiArtCritiqueModal } from "@/components/canvas/art-critique/ai-art-critique-modal";
 import { CanvasNodeGraphContext, type CanvasNodeGraphContextValue } from "@/components/canvas/canvas-node-graph-context";
 import { CanvasRefreshShell } from "./canvas-refresh-shell";
 import { canvasNodeCanResyncTask } from "@/lib/canvas/canvas-task-state";
 import type { CanvasImageEmotionPayload } from "@/components/canvas/canvas-node-emotion-panel";
-import { CanvasEmotionWorkspace } from "@/components/canvas/canvas-emotion-workspace";
 import { removeCanvasDrawing } from "@/lib/canvas/canvas-drawing-storage";
 import { useCanvasConnectionController } from "./use-canvas-connection-controller";
 import { useCanvasOperationHistory } from "./use-canvas-operation-history";
@@ -216,6 +197,31 @@ import {
 import { ART_CRITIQUE_NODE_TYPE } from "@/lib/art-critique/contracts";
 import { copyImageToSystemClipboard } from "./canvas-clipboard";
 
+const CanvasConfigComposer = preloadableLazy(async () => ({ default: (await import("@/components/canvas/canvas-config-composer")).CanvasConfigComposer }));
+const CanvasNodePromptPanel = preloadableLazy(async () => ({ default: (await import("@/components/canvas/canvas-node-prompt-panel")).CanvasNodePromptPanel }));
+const CanvasVideoEnhanceDialog = lazySurface(async () => (await import("@/components/canvas/canvas-video-enhance-dialog")).CanvasVideoEnhanceDialog);
+const CanvasVideoDepthDialog = lazySurface(async () => (await import("@/components/canvas/canvas-video-depth-dialog")).CanvasVideoDepthDialog);
+const CanvasDramaAdoptModal = lazySurface(async () => (await import("@/components/canvas/canvas-drama-adopt-modal")).CanvasDramaAdoptModal);
+const CanvasCharacterReferenceModal = lazyModal(async () => (await import("@/components/canvas/canvas-character-reference-modal")).CanvasCharacterReferenceModal);
+const CanvasUploadModal = lazyModal(async () => (await import("@/components/canvas/canvas-upload-modal")).CanvasUploadModal);
+const CanvasAudioStemDialog = lazyModal(async () => (await import("@/components/canvas/canvas-audio-stem-dialog")).CanvasAudioStemDialog);
+const CanvasImageCollageDialog = lazySurface(async () => (await import("./canvas-image-collage-dialog")).CanvasImageCollageDialog);
+const CanvasProjectAssetModal = lazyModal(async () => (await import("@/components/canvas/canvas-project-asset-modal")).CanvasProjectAssetModal);
+const CanvasCharacterLibraryModal = lazyModal(async () => (await import("@/components/canvas/canvas-character-library-modal")).CanvasCharacterLibraryModal);
+const CanvasPoseLibraryModal = lazyModal(async () => (await import("@/components/canvas/canvas-pose-library-modal")).CanvasPoseLibraryModal);
+const CanvasMediaVersionModal = lazyModal(async () => (await import("@/components/canvas/canvas-media-version-modal")).CanvasMediaVersionModal);
+const CanvasVideoFrameDialog = lazySurface(async () => (await import("@/components/canvas/canvas-video-frame-dialog")).CanvasVideoFrameDialog);
+const CanvasVideoSegmentDialog = lazySurface(async () => (await import("@/components/canvas/canvas-video-segment-dialog")).CanvasVideoSegmentDialog);
+const CanvasNodeSearchModal = lazyModal(async () => (await import("@/components/canvas/canvas-node-search-modal")).CanvasNodeSearchModal);
+const CanvasStylePickerModal = lazyModal(async () => (await import("@/components/canvas/canvas-style-picker-modal")).CanvasStylePickerModal);
+const CanvasPanoramaConfigModal = lazyModal(async () => (await import("@/components/canvas/canvas-panorama-config-modal")).CanvasPanoramaConfigModal);
+const AssetPickerModal = lazyModal(async () => (await import("@/components/canvas/asset-picker-modal")).AssetPickerModal);
+const CanvasShareModal = lazyModal(async () => (await import("@/components/canvas/canvas-share-modal")).CanvasShareModal);
+const StoryboardAssetPickerModal = lazySurface(async () => (await import("@/components/canvas/storyboard-asset-picker-modal")).StoryboardAssetPickerModal);
+const BatchGenerationSettingsDialog = lazyModal(async () => (await import("@/components/canvas/batch-generation-settings-dialog")).BatchGenerationSettingsDialog);
+const CanvasAssetView = lazySurface(async () => (await import("@/components/canvas/canvas-asset-view")).CanvasAssetView);
+const CanvasEmotionWorkspace = lazySurface(async () => (await import("@/components/canvas/canvas-emotion-workspace")).CanvasEmotionWorkspace);
+const AiArtCritiqueModal = lazyModal(async () => (await import("@/components/canvas/art-critique/ai-art-critique-modal")).AiArtCritiqueModal);
 const CanvasPrevisWorkbench = lazy(() => import("@/components/canvas/previs/canvas-previs-workbench").then((module) => ({ default: module.CanvasPrevisWorkbench })));
 const CanvasDrawingEditorModal = lazy(() => import("@/components/canvas/canvas-drawing-editor-modal").then((module) => ({ default: module.CanvasDrawingEditorModal })));
 
@@ -2362,6 +2368,8 @@ function CanvasViewportPage() {
                                 if (!sourceId) {
                                     const asset = useAssetStore.getState().assets.find((item) => item.id === reference.assetId);
                                     if (!asset) throw new Error("素材已不存在，请重新选择");
+                                    const { assetPickerSelectionToInsertPayloads } = await import("@/components/canvas/asset-picker-modal");
+                                    if (scope !== getActiveUserScope() || !isCurrent()) return undefined;
                                     const [payload] = await assetPickerSelectionToInsertPayloads([asset.id], [{ id: asset.id, title: asset.title, category: asset.category || "other", kindLabel: reference.kind, asset }]);
                                     if (scope !== getActiveUserScope() || !isCurrent() || !nodesRef.current.some((node) => node.id === nodeId && !node.metadata?.locked)) return undefined;
                                     preparedNode = await createAssetPayloadNode(payload, { x: target.position.x - 360, y: target.position.y + target.height / 2 });
@@ -2616,6 +2624,15 @@ function CanvasViewportPage() {
         },
         [closeConnectionCreateMenu],
     );
+    // A brief hover prepares only this node's editor. Crossing the canvas should not load either panel.
+    const hoveredNode = hoveredNodeId ? nodeById.get(hoveredNodeId) : undefined;
+    useEffect(() => {
+        if (!hoveredNode || hoveredNode.type === CanvasNodeType.Script || !getNodeGenerationMode(hoveredNode)) return;
+        if (hoveredNode.metadata?.fileUpload || hoveredNode.metadata?.previsSceneId || hoveredNode.metadata?.workflowKind === "character" || !canPrefetchWorkspace()) return;
+        const panel = hoveredNode.type === CanvasNodeType.Config ? CanvasConfigComposer : CanvasNodePromptPanel;
+        const timer = window.setTimeout(() => void panel.preload().catch(() => undefined), 80);
+        return () => window.clearTimeout(timer);
+    }, [hoveredNode]);
     const handleCanvasNodeHoverStart = useCallback(
         (nodeId: string) => {
             if (nodeDraggingRef.current) return;
@@ -3457,29 +3474,31 @@ function CanvasViewportPage() {
                             !selectionBox &&
                             !deferDragOverlays &&
                             !isCanvasNodeMoving ? (
-                                <CanvasNodePanelOverlay
-                                    node={dialogNode}
-                                    viewport={viewport}
-                                    containerRef={containerRef}
-                                    panelWidth={showVideoDraftFinal ? 300 : undefined}
-                                    allowOverflow={dialogNode.type !== CanvasNodeType.Config}
-                                    dragOffset={dragPreview?.nodeIds.has(dialogNode.id) ? { x: dragPreview.x, y: dragPreview.y } : null}
-                                    isDragging={isNodeDragging && Boolean(dragPreview?.nodeIds.has(dialogNode.id))}
-                                >
-                                    {hasVideoDraftActions ? (
-                                        <CanvasVideoDraftActions
-                                            key={dialogNode.id}
-                                            open={showVideoDraftFinal}
-                                            running={isCanvasNodeGenerating(dialogNode, runningNodeId)}
-                                            locked={Boolean(dialogNode.metadata?.locked) || dialogDraftStage !== "draft_ready"}
-                                            error={dialogNode.metadata?.videoDraftError}
-                                            resolutions={videoDraftFinalResolutions(effectiveConfig, dialogNode.metadata?.model ?? "")}
-                                            onOpenChange={(open) => setVideoDraftFinalNodeId(open ? dialogNode.id : null)}
-                                            onGenerate={(resolution) => void handleGenerateNode(dialogNode.id, "video", "", { videoDraftFinalResolution: resolution })}
-                                        />
-                                    ) : null}
-                                    {showVideoDraftFinal ? null : renderCanvasNodePanel(dialogNode)}
-                                </CanvasNodePanelOverlay>
+                                <DeferredOverlay>
+                                    <CanvasNodePanelOverlay
+                                        node={dialogNode}
+                                        viewport={viewport}
+                                        containerRef={containerRef}
+                                        panelWidth={showVideoDraftFinal ? 300 : undefined}
+                                        allowOverflow={dialogNode.type !== CanvasNodeType.Config}
+                                        dragOffset={dragPreview?.nodeIds.has(dialogNode.id) ? { x: dragPreview.x, y: dragPreview.y } : null}
+                                        isDragging={isNodeDragging && Boolean(dragPreview?.nodeIds.has(dialogNode.id))}
+                                    >
+                                        {hasVideoDraftActions ? (
+                                            <CanvasVideoDraftActions
+                                                key={dialogNode.id}
+                                                open={showVideoDraftFinal}
+                                                running={isCanvasNodeGenerating(dialogNode, runningNodeId)}
+                                                locked={Boolean(dialogNode.metadata?.locked) || dialogDraftStage !== "draft_ready"}
+                                                error={dialogNode.metadata?.videoDraftError}
+                                                resolutions={videoDraftFinalResolutions(effectiveConfig, dialogNode.metadata?.model ?? "")}
+                                                onOpenChange={(open) => setVideoDraftFinalNodeId(open ? dialogNode.id : null)}
+                                                onGenerate={(resolution) => void handleGenerateNode(dialogNode.id, "video", "", { videoDraftFinalResolution: resolution })}
+                                            />
+                                        ) : null}
+                                        {showVideoDraftFinal ? null : renderCanvasNodePanel(dialogNode)}
+                                    </CanvasNodePanelOverlay>
+                                </DeferredOverlay>
                             ) : null}
 
                             {pendingConnectionCreate ? (
@@ -3739,6 +3758,7 @@ function CanvasViewportPage() {
                             {drama.summary && dramaAdoptNode ? <CanvasDramaAdoptModal node={dramaAdoptNode} nodes={nodes} summary={drama.summary} cast={drama.cast} onClose={drama.closeAdopt} onAdopted={drama.markAdopted} /> : null}
 
                             <CanvasMediaVersionModal
+                                open={Boolean(mediaVersionNode)}
                                 node={mediaVersionNode}
                                 onClose={() => setMediaVersionNodeId(null)}
                                 onAdopt={adoptNodeMediaVersion}

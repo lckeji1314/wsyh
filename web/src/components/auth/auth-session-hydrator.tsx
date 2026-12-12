@@ -8,7 +8,7 @@ import { appQueryClient } from "@/lib/query-client";
 import { PageResourceError } from "@/lib/module-preload";
 import { PageResourceErrorState } from "@/components/layout/page-resource-error-state";
 import { assertCurrentUserSession, captureUserSession, isUserSessionInvalidated, subscribeUserSessionInvalidation } from "@/lib/user-scope";
-import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
+import { preloadInitialWorkspace, preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
 import { useUserStore } from "@/stores/use-user-store";
 import { recordDiagnosticEvent } from "@/services/diagnostics/client-diagnostics";
 
@@ -51,7 +51,8 @@ export function AuthSessionHydrator({ children }: { children: ReactNode }) {
                     message: payload.user ? "认证会话已恢复" : "匿名会话已确认",
                     durationMs: performance.now() - startedAt,
                 });
-                // 账号数据、画布和素材持久化只属于已登录工作区，登录页不下载这些模块。
+                const initialUrl = window.location.href;
+                const startedRoute = preloadInitialWorkspace(window.location, Boolean(payload.user));
                 const { applyUserSession } = await import("@/lib/user-session");
                 if (!isCurrent()) return;
                 assertCurrentUserSession(session, true);
@@ -64,7 +65,7 @@ export function AuthSessionHydrator({ children }: { children: ReactNode }) {
                     message: payload.user ? "登录工作区已解除启动阻塞" : "匿名页面已解除启动阻塞",
                     durationMs: performance.now() - startedAt,
                 });
-                if (payload.user) preloadWorkspaceRoute(window.location.pathname);
+                if (payload.user && (!startedRoute || initialUrl !== window.location.href)) preloadWorkspaceRoute(window.location.pathname, "navigate");
             } catch (error) {
                 if (isCurrent() && !(error instanceof DOMException && error.name === "AbortError")) {
                     const failure = error instanceof PageResourceError ? error : phase;

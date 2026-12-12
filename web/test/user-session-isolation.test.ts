@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { AxiosHeaders, type AxiosRequestConfig } from "axios";
+import localforage from "localforage";
+import { localForageStorage, localForageStorageForScope, withSharedHydrationReads } from "../src/lib/localforage-storage";
 
 import { assertCurrentUserSession, captureUserSession, getActiveUserScope, isUserSessionInvalidated, scopedLocalStorage, setActiveUserScope, subscribeUserSessionInvalidation } from "../src/lib/user-scope";
 import { apiClient, http } from "../src/services/api/request";
@@ -58,6 +60,28 @@ afterEach(() => {
 });
 
 describe("account identity across browser tabs", () => {
+    test("shares reads only within the same synchronous hydration batch, scope and session", async () => {
+        const originalGet = localforage.getItem;
+        const reads: string[] = [];
+        localforage.getItem = (async (key: string) => {
+            reads.push(key);
+            return String(reads.length);
+        }) as typeof localforage.getItem;
+        cleanups.push(() => {
+            localforage.getItem = originalGet;
+        });
+        const batch = withSharedHydrationReads(() => Promise.all([localForageStorage.getItem("canvas"), localForageStorageForScope("user-a").getItem("canvas"), localForageStorageForScope("user-b").getItem("canvas")]));
+        const reread = localForageStorage.getItem("canvas");
+        expect(await batch).toEqual(["1", "1", "2"]);
+        expect(await reread).toBe("3");
+        expect(reads).toEqual(["canvas:user:user-a", "canvas:user:user-b", "canvas:user:user-a"]);
+
+        const outdated = withSharedHydrationReads(() => Promise.all([localForageStorage.getItem("canvas"), localForageStorage.getItem("canvas")]));
+        switchOtherTab("user-b");
+        await expect(outdated).rejects.toMatchObject({ name: "AbortError" });
+        expect(reads).toHaveLength(4);
+    });
+
     test("invalidates the old tab without reassigning its cached content to the new account", () => {
         const session = captureUserSession();
         let invalidations = 0;

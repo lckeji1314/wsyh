@@ -1,7 +1,7 @@
 import { useSkillLibraryAccess } from "@/lib/skill-access";
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { Button, Checkbox, Input } from "antd";
-import { ArrowLeft, BookMarked, Check, ChevronRight, Cpu, Gauge, LockKeyhole, Search, ShieldCheck, Sparkles, Wrench, Blocks, CirclePlay, X } from "lucide-react";
+import { ArrowLeft, BookMarked, Check, ChevronRight, Cpu, Gauge, Search, Sparkles, Wrench, Blocks, X } from "lucide-react";
 
 import { ModelPicker } from "@/components/model-picker";
 import { ThinkingLevelSlider } from "@/components/thinking-level-slider";
@@ -9,15 +9,16 @@ import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { LEGACY_TEXT_THINKING_CONFIG, resolveThinkingLevel, thinkingLevelsFor } from "@/lib/text-thinking";
 import { Switch } from "@/components/ui/base/switch";
 import type { CanvasTheme } from "@/lib/canvas-theme";
-import AgentMemoryPane from "@/pages/settings/agent-memory-pane";
+import { lazySurface } from "@/components/ui/lazy-surface";
+import { permissionOptions } from "./canvas-agent-permissions";
+import { AGENT_PINNED_SKILL_LIMIT } from "./canvas-agent-skill-options";
 import type { AgentPermissionMode, AgentProfileLayer, AgentProfileScope, AgentProfileView, AgentReasoningMode } from "@/services/api/agent";
 import type { Skill, SkillAgentMode } from "@/services/api/skills";
 import type { AiConfig } from "@/stores/use-config-store";
 
 const MCPManager = lazy(() => import("@/components/mcp/mcp-manager"));
 
-/** 对话固定的技能上限；与技能商店弹窗一致，后端另有含点名在内的 16 个硬上限。 */
-export const AGENT_PINNED_SKILL_LIMIT = 8;
+const AgentMemoryPane = lazySurface(async () => (await import("@/pages/settings/agent-memory-pane")).default);
 
 export type AgentContextKey = "canvas" | "resources" | "generation_history" | "skills" | "project";
 export type SettingsSection = "home" | "profile" | "memories" | "skills" | "mcp" | "context" | "budget";
@@ -70,13 +71,6 @@ type AgentSettingsProps = {
     onMaxGenerationTasksChange: (value: string) => void;
     onMaxVideoSecondsChange: (value: string) => void;
 };
-
-// 颜色走状态语义 token，明暗主题和皮肤自动适配；short 是输入框权限胶囊上的两字名。
-const permissionOptions: Array<{ value: AgentPermissionMode; label: string; short: string; description: string; icon: typeof ShieldCheck; color: string }> = [
-    { value: "read_only", label: "只读", short: "只读", description: "只分析和建议", icon: LockKeyhole, color: "var(--status-loading)" },
-    { value: "request_approval", label: "请求审批", short: "审批", description: "写入和生成前确认", icon: ShieldCheck, color: "var(--status-warning)" },
-    { value: "auto", label: "自动执行", short: "自动", description: "预算内执行已授权工具", icon: CirclePlay, color: "var(--status-success)" },
-];
 
 const contextOptions: Array<{ value: AgentContextKey; label: string; description: string }> = [{ value: "canvas", label: "画布节点目录", description: "每次请求只带节点 id、类型和标题；正文按页读取，不含媒体或未同步修改" }];
 
@@ -621,23 +615,4 @@ function sectionSubtitle(section: SettingsSection) {
               : section === "context"
                 ? "控制 Agent 能读取的范围"
                 : "控制本轮积分与生成消耗";
-}
-
-export function agentPermissionLabel(mode: AgentPermissionMode) {
-    return permissionOptions.find((option) => option.value === mode)?.label || "请求审批";
-}
-export function agentPermissionShortLabel(mode: AgentPermissionMode) {
-    return permissionOptions.find((option) => option.value === mode)?.short || "审批";
-}
-export function agentPermissionVisual(mode: AgentPermissionMode) {
-    const option = permissionOptions.find((item) => item.value === mode) || permissionOptions[0];
-    return { color: option.color, soft: `color-mix(in srgb, ${option.color} 12%, transparent)`, icon: option.icon };
-}
-export function agentPermissionMenuItems(mode: AgentPermissionMode, onChange: (mode: AgentPermissionMode) => void) {
-    return permissionOptions.map((option) => ({
-        key: option.value,
-        label: <span>{option.label}</span>,
-        icon: mode === option.value ? <Check className="size-3.5" style={{ color: option.color }} /> : <option.icon className="size-3.5" style={{ color: option.color }} />,
-        onClick: () => onChange(option.value),
-    }));
 }

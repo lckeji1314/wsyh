@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+import { isGuestWorkspacePath } from "@/lib/guest-workspace";
 import { preloadableLazy } from "@/lib/preloadable-lazy";
 
 // 用户端页面统一在这里声明：路由渲染和导航意图预取用同一个组件实例，
@@ -23,7 +25,34 @@ export const workspaceRoutePages = {
     referral: preloadableLazy(() => import("@/pages/referral")),
 };
 
-export const loadCanvasProjectPage = workspaceRoutePages.canvasProject.preload;
+type LoadIntent = "preview" | "navigate";
+
+export function canPrefetchWorkspace() {
+    if (typeof navigator === "undefined") return true;
+    const { connection, onLine } = navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } };
+    return onLine !== false && !connection?.saveData && connection?.effectiveType !== "2g" && connection?.effectiveType !== "slow-2g";
+}
+
+export function loadCanvasProjectPage(intent: LoadIntent = "preview") {
+    if (intent === "preview" && !canPrefetchWorkspace()) return Promise.resolve();
+    return workspaceRoutePages.canvasProject.preload();
+}
+
+export const UserLayout = preloadableLazy(() => import("@/layouts/user-layout"));
+export const ClientRootInit = preloadableLazy<{ children: ReactNode }>(() => import("@/components/layout/client-root-init").then((module) => ({ default: module.ClientRootInit })));
+
+// Only download code here: RequireAuth, team checks and session hydration still own mounting.
+export function preloadInitialWorkspace({ pathname, search }: Pick<Location, "pathname" | "search">, authenticated: boolean) {
+    if (authenticated) void ClientRootInit.preload().catch(() => undefined);
+    if (isGuestWorkspacePath(pathname)) {
+        if (new URLSearchParams(search).get("inspiration")) return true; // Redirects to a public page.
+    } else if (!authenticated || !/^\/canvas(?:\/[^/]+)?\/?$/.test(pathname)) {
+        return false;
+    }
+    void UserLayout.preload().catch(() => undefined);
+    preloadWorkspaceRoute(pathname, "navigate");
+    return true;
+}
 
 const workspaceRouteSlugs: Record<string, keyof typeof workspaceRoutePages> = {
     create: "create",
@@ -44,12 +73,16 @@ function warm(key: keyof typeof workspaceRoutePages) {
     void workspaceRoutePages[key].preload().catch(() => undefined);
 }
 
-export function preloadWorkspaceRoute(pathnameOrSlug: string) {
+export function preloadWorkspaceRoute(pathnameOrSlug: string, intent: LoadIntent = "preview") {
+    if (intent === "preview" && !canPrefetchWorkspace()) return;
     // 根路径就是创作页，预加载时仍映射到其内部模块名。
     const segments = pathnameOrSlug.split(/[?#]/, 1)[0].split("/").filter(Boolean);
     const slug = segments[0] || "create";
-    // 具体画布项目由 /canvas/:id 自己加载；不要在认证恢复阶段额外预加载画布列表。
-    if (slug === "canvas" && segments.length > 1) return;
+    // A direct project link needs the editor, not the canvas library.
+    if (slug === "canvas" && segments.length > 1) {
+        if (segments.length === 2) warm("canvasProject");
+        return;
+    }
     if (slug === "projects" && segments.length > 1) {
         warm(segments[1] === "new" ? "projectCreate" : "projectDetail");
         return;

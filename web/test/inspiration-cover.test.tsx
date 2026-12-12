@@ -3,7 +3,7 @@ import { App } from "antd";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { InspirationCover } from "../src/pages/inspirations/inspiration-detail-modal";
+import { InspirationCover } from "../src/pages/inspirations/inspiration-cover";
 import { useInspirationActions } from "../src/pages/inspirations/use-inspiration-actions";
 
 test("card covers load on approach, while a detail cover and browsers without observers load immediately", async () => {

@@ -83,7 +83,6 @@ import {
     conversationTimestamp,
     creationMessageNeedsResultSync,
     creationShotRail,
-    creationVideoShotOrdinal,
     isImageAttachment,
     isVideoAttachment,
     materializeCreationTaskResults,
@@ -92,7 +91,8 @@ import {
     reconcileCreationTaskMessages,
     type PersistedCreationTask,
 } from "./creation-conversations";
-import { CreationComposer, CreationEmptySuggest, CreationMessageView, CreationEntryTabs, CreationWorkspaceToolbar, creationAssetCategoryLabels } from "./creation-workspace";
+import { preloadableLazy } from "@/lib/preloadable-lazy";
+import { CreationComposer, CreationEmptySuggest, CreationEntryTabs, CreationWorkspaceToolbar, creationAssetCategoryLabels } from "./creation-workspace";
 import { CreationHistorySidebar } from "./creation-workspace-history";
 import { creationInspirationAttachments } from "./creation-inspirations";
 import { appendCreationReference, creationAttachmentFromResult, type CreationReferenceDrop } from "./creation-reference-drop";
@@ -100,12 +100,14 @@ import type { CreationInspiration } from "@/lib/inspirations/catalog";
 import { CreationRecentCanvases } from "./creation-recent-canvases";
 import { CreationFeatureShowcase } from "./creation-feature-showcase";
 import { openCanvasAgentLaunch, type CanvasAgentLaunchAttachment } from "@/services/canvas-agent-launch";
+import "./creation-thread.css";
 import "./creation-entry.css";
 import { createCreationSubmitGate } from "./creation-submit-gate";
 import { useCreationConversationRoute } from "./use-creation-conversation-route";
 import { creationVideoConfig, creationVideoSettings, creationAudioSettings, creationInputIssue, creationModelField } from "./creation-generation-config";
 import { trackSiteTrafficAction } from "@/services/site-traffic";
 
+const CreationMessageView = preloadableLazy(async () => ({ default: (await import("./creation-workspace-messages")).CreationMessageView }));
 const AssetLibraryPickerModal = lazy(() => import("@/components/assets/asset-library-picker-modal").then((module) => ({ default: module.AssetLibraryPickerModal })));
 const InspirationHall = lazy(() => import("@/pages/inspirations"));
 const MemoizedInspirationHall = memo(function InspirationHallSection({ onUse }: { onUse: (item: CreationInspiration) => void }) {
@@ -467,7 +469,7 @@ export default function CreatePage() {
         const ids = pendingTaskIds.filter((id) => !activeGenerationTaskIdsRef.current.has(id));
         return ids.length ? `${recoveryEpoch}:${ids.join("|")}` : "";
     }, [pendingTaskIds, recoveryEpoch]);
-    const videoShots = useMemo(() => creationShotRail(activeConversation?.messages || []), [activeConversation]);
+    const { shots: videoShots, ordinalByMessage } = useMemo(() => creationShotRail(activeConversation?.messages || []), [activeConversation?.messages]);
     const jumpToShot = (shot: CreationShotRailEntry) => {
         const id = shot.result?.id;
         if (id) document.getElementById(`creation-shot-${id}`)?.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -652,6 +654,12 @@ export default function CreatePage() {
     useEffect(() => {
         if (userSessionHydrated && isEmpty) loadAddedSkills();
     }, [isEmpty, userSessionHydrated, loadAddedSkills]);
+
+    // A restored thread can finish downloading after the first scroll effect ran.
+    const onResultsMounted = useCallback((results: HTMLDivElement | null) => {
+        const container = threadScrollRef.current;
+        if (results && container && followLatestMessageRef.current) container.scrollTop = container.scrollHeight;
+    }, []);
 
     useEffect(() => {
         if (isEmpty || !followLatestMessageRef.current) return;
@@ -2105,29 +2113,31 @@ export default function CreatePage() {
                         <CreationWorkspaceToolbar onNewConversation={startNewConversationFromHistory} shots={videoShots} onJumpToShot={jumpToShot} onContinueCanvas={() => void continueOnCanvas()} openingCanvas={openingCanvas} />
                         <main ref={threadScrollRef} onScroll={handleThreadScroll} className="creation-thread-scroll creation-scrollbar">
                             <section className="creation-thread-stage">
-                                <div className="creation-results">
-                                    {activeConversation.messages.map((item, index) => (
-                                        <div key={item.id} id={`creation-shot-${item.id}`} className="creation-thread-message">
-                                            <CreationMessageView
-                                                item={item}
-                                                shotNumber={creationVideoShotOrdinal(videoShots, item)}
-                                                onRetryFailure={() => regenerateMessage(item, index)}
-                                                onRefreshResult={() => void refreshMessageResult(item)}
-                                                onRecoverMedia={() => void recoverMessageMedia(item)}
-                                                refreshingResult={resultRefreshIds.has(item.id)}
-                                                onCreateVariant={() => createVariant(item, index)}
-                                                onUseImageReference={(image) => void addComposerReferences({ kind: "result", image })}
-                                                imageReferenceBusy={busy || referenceReplacementBusy || referenceDropBusy}
-                                                onContinueCanvas={(ids) => void continueOnCanvas(ids)}
-                                                openingCanvas={openingCanvas}
-                                                onEditUserMessage={(text) => {
-                                                    setPrompt(text);
-                                                    window.requestAnimationFrame(() => composerFocusRef.current?.focus());
-                                                }}
-                                            />
-                                        </div>
-                                    ))}
-                                </div>
+                                <Suspense fallback={null}>
+                                    <div ref={onResultsMounted} className="creation-results">
+                                        {activeConversation.messages.map((item, index) => (
+                                            <div key={item.id} id={`creation-shot-${item.id}`} className="creation-thread-message">
+                                                <CreationMessageView
+                                                    item={item}
+                                                    shotNumber={ordinalByMessage.get(item.id) ?? 0}
+                                                    onRetryFailure={() => regenerateMessage(item, index)}
+                                                    onRefreshResult={() => void refreshMessageResult(item)}
+                                                    onRecoverMedia={() => void recoverMessageMedia(item)}
+                                                    refreshingResult={resultRefreshIds.has(item.id)}
+                                                    onCreateVariant={() => createVariant(item, index)}
+                                                    onUseImageReference={(image) => void addComposerReferences({ kind: "result", image })}
+                                                    imageReferenceBusy={busy || referenceReplacementBusy || referenceDropBusy}
+                                                    onContinueCanvas={(ids) => void continueOnCanvas(ids)}
+                                                    openingCanvas={openingCanvas}
+                                                    onEditUserMessage={(text) => {
+                                                        setPrompt(text);
+                                                        window.requestAnimationFrame(() => composerFocusRef.current?.focus());
+                                                    }}
+                                                />
+                                            </div>
+                                        ))}
+                                    </div>
+                                </Suspense>
                             </section>
                         </main>
                         <section className="creation-thread-composer">

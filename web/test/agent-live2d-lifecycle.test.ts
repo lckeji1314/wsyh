@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 
 // 同一路径一旦被 text 加载器注册，bun 1.3.9 的模块缓存会让其它测试的具名导入失效，这里直接读源码文本。
 const panelSource = readFileSync(new URL("../src/components/canvas/canvas-cloud-agent-panel.tsx", import.meta.url), "utf8");
-const partsSource = readFileSync(new URL("../src/components/canvas/canvas-cloud-agent-panel-parts.tsx", import.meta.url), "utf8");
+const partsSource = readFileSync(new URL("../src/components/canvas/canvas-agent-launcher.tsx", import.meta.url), "utf8");
 const avatarSource = readFileSync(new URL("../src/components/canvas/live2d-avatar.tsx", import.meta.url), "utf8");
 
 test("Live2D launcher remains mounted while hidden by the Agent panel", () => {

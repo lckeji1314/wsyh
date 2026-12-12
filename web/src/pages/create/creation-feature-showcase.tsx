@@ -15,7 +15,7 @@ import thumbEcommerceUrl from "@/assets/create-showcase/thumb-ecommerce.webp";
 import thumbSkillsUrl from "@/assets/create-showcase/thumb-skills.webp";
 import thumbStoryboardUrl from "@/assets/create-showcase/thumb-storyboard.webp";
 import thumbVideoUrl from "@/assets/create-showcase/thumb-video.webp";
-import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
+import { canPrefetchWorkspace, preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
 import { workspacePath } from "@/lib/workspace-routes";
 import { useUserStore } from "@/stores/use-user-store";
 import type { CreationMode } from "./creation-assets";
@@ -211,8 +211,10 @@ export function CreationFeatureShowcase({ disabled = false, onRequireLogin, onQu
     const autoPlaying = banners.length > 1 && pageVisible && !hovered && !focused && !reducedMotion && !disabled;
 
     useEffect(() => {
-        if (warmedSlides || banners.length <= 1) return;
-        const warm = () => setWarmedSlides(true);
+        if (warmedSlides || banners.length <= 1 || !canPrefetchWorkspace()) return;
+        const warm = () => {
+            if (canPrefetchWorkspace()) setWarmedSlides(true);
+        };
         if (typeof window.requestIdleCallback === "function") {
             const handle = window.requestIdleCallback(warm, { timeout: 1800 });
             return () => window.cancelIdleCallback(handle);
@@ -275,13 +277,13 @@ export function CreationFeatureShowcase({ disabled = false, onRequireLogin, onQu
                     data-autoplay={autoPlaying || undefined}
                     onMouseEnter={() => {
                         setHovered(true);
-                        setWarmedSlides(true);
+                        if (canPrefetchWorkspace()) setWarmedSlides(true);
                         warmDestination(currentBanner.to);
                     }}
                     onMouseLeave={() => setHovered(false)}
                     onFocusCapture={() => {
                         setFocused(true);
-                        setWarmedSlides(true);
+                        if (canPrefetchWorkspace()) setWarmedSlides(true);
                         warmDestination(currentBanner.to);
                     }}
                     onBlurCapture={(event) => {

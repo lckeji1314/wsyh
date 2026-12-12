@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { createElement, Suspense } from "react";
 import { renderToString } from "react-dom/server";
 import { preloadableLazy } from "../src/lib/preloadable-lazy";
+import { ClientRootInit, UserLayout, loadCanvasProjectPage, preloadInitialWorkspace, preloadWorkspaceRoute, workspaceRoutePages } from "../src/lib/workspace-route-modules";
 
 function source(path: string) {
     return readFileSync(resolve(import.meta.dir, path), "utf8");
@@ -30,8 +31,56 @@ describe("workspace route loading", () => {
         expect(modules).toContain('projectDetail: preloadableLazy(() => import("@/pages/projects/detail"))');
         expect(modules).toContain('slug === "projects" && segments.length > 1');
         expect(navigation).toContain("onPointerEnter={() => preloadWorkspaceRoute(linkTo)}");
-        expect(navigation).toContain("onPointerDown={() => preloadWorkspaceRoute(linkTo)}");
+        expect(navigation).toContain('onPointerDown={() => preloadWorkspaceRoute(linkTo, "navigate")}');
         expect(navigation).toContain("onFocus={() => preloadWorkspaceRoute(linkTo)}");
+    });
+
+    test("loads only the direct destination on a constrained network and skips speculative imports", async () => {
+        const descriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+        const loaded: string[] = [];
+        const entries = { ClientRootInit, UserLayout, ...workspaceRoutePages };
+        const restore = Object.entries(entries).map(([name, page]) => {
+            const original = page.preload;
+            page.preload = async () => loaded.push(name);
+            return () => {
+                page.preload = original;
+            };
+        });
+        try {
+            for (const network of [{ onLine: false }, { connection: { saveData: true } }, { connection: { effectiveType: "slow-2g" } }, { connection: { effectiveType: "2g" } }]) {
+                Object.defineProperty(globalThis, "navigator", { configurable: true, value: network });
+                preloadWorkspaceRoute("/projects");
+                await loadCanvasProjectPage();
+                expect(loaded).toEqual([]);
+            }
+            preloadInitialWorkspace({ pathname: "/canvas/shot", search: "" }, false);
+            preloadInitialWorkspace({ pathname: "/", search: "?inspiration=demo" }, false);
+            expect(loaded).toEqual([]);
+            preloadInitialWorkspace({ pathname: "/canvas/shot", search: "" }, true);
+            expect(loaded.splice(0)).toEqual(["ClientRootInit", "UserLayout", "canvasProject"]);
+            preloadInitialWorkspace({ pathname: "/", search: "" }, false);
+            expect(loaded.splice(0)).toEqual(["UserLayout", "create"]);
+            preloadWorkspaceRoute("/canvas", "navigate");
+            expect(loaded).toEqual(["canvas"]);
+        } finally {
+            for (const reset of restore) reset();
+            if (descriptor) Object.defineProperty(globalThis, "navigator", descriptor);
+            else Reflect.deleteProperty(globalThis, "navigator");
+        }
+    });
+
+    test("shares pending imports and retries a failed navigation preview", async () => {
+        let calls = 0;
+        const Page = preloadableLazy(async () => {
+            if (++calls === 1) throw new Error("temporary network failure");
+            return { default: () => createElement("div", null, "recovered") };
+        });
+        const first = Page.preload();
+        expect(Page.preload()).toBe(first);
+        await expect(first).rejects.toThrow("temporary network failure");
+        await Page.preload();
+        expect(renderToString(createElement(Page))).toContain("recovered");
+        expect(calls).toBe(2);
     });
 
     test("renders preloaded workspace pages without suspending the layout", async () => {
@@ -84,7 +133,7 @@ describe("workspace route loading", () => {
         const canvasCard = source("../src/components/canvas/canvas-folder-card.tsx");
 
         expect(modules).toContain('canvasProject: preloadableLazy(() => import("@/pages/canvas/project"))');
-        expect(modules).toContain("loadCanvasProjectPage = workspaceRoutePages.canvasProject.preload");
+        expect(modules).toContain("return workspaceRoutePages.canvasProject.preload()");
         expect(router).toContain("const CanvasProjectPage = workspaceRoutePages.canvasProject;");
         expect(canvasLibrary).toContain("setOpeningProjectId(id)");
         expect(canvasLibrary).toContain("window.requestAnimationFrame(() => navigate(");

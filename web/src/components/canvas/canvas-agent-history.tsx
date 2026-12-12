@@ -4,7 +4,7 @@ import { ArrowLeft, CircleAlert, Cloud, HardDrive, History, LoaderCircle, Messag
 import { EmptyState } from "@/components/ui/product/empty-state";
 import { markdownPlainText } from "@/lib/markdown-plain-text";
 import { cloudAgentConversationServerId, type CloudAgentConversation } from "@/services/cloud-agent-conversations";
-import { parseCloudAgentFormAnswer } from "./canvas-cloud-agent-chat-ui";
+import { parseCloudAgentFormAnswer } from "@/lib/canvas/agent-form-answer";
 
 const clock = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const monthDay = new Intl.DateTimeFormat("zh-CN", { month: "long", day: "numeric" });

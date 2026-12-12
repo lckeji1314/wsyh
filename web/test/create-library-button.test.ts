@@ -69,9 +69,9 @@ describe("creation library button", () => {
         const source = readCreateSource();
         const workspace = readCreateWorkspaceSource();
 
-        expect(source).toContain('modelGroupReferenceLimits(config, preferredModel || selectedModel, "video")');
+        expect(source).toMatch(/mode === "video" \|\| mode === "audio"\s*\? modelGroupReferenceLimits\(config, preferredModel \|\| selectedModel, mode\)/);
         expect(source).toContain("reconcileCreationAttachmentLimits(attachments, mentionReferences, videoReferenceLimits)");
-        expect(workspace).toContain('props.mode !== "video" || props.maxReferences > 0');
+        expect(workspace).toContain('const referencesSupported = props.mode === "image" ? imageReferencesSupported : props.mode === "text" || props.maxReferences > 0');
         expect(workspace).not.toContain('props.videoProfile.operations.includes("image_to_video")');
     });
 

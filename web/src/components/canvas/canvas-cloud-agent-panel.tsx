@@ -132,23 +132,41 @@ import { createAgentCanvasSync } from "@/services/agent-canvas-sync";
 import { agentCanvasUndoKey, type AgentCanvasUndoState, type AgentCanvasUndoTarget } from "@/lib/canvas/agent-canvas-undo";
 import { canvasEditLeases } from "@/services/canvas-edit-leases";
 import { buildSkillMentionReferences, resolveSkillMentions } from "@/services/skill-runtime";
-import { AGENT_SCENE_DEFS, AgentChatComposer, parseCloudAgentFormAnswer, AgentPlanBar, AgentQuestionBar, AgentSceneCapsules, type AgentSceneBucket, type CloudAgentChatMessage } from "./canvas-cloud-agent-chat-ui";
-import { AgentContextChip } from "./canvas-cloud-agent-composer";
-import { CanvasAgentSkillLibraryModal } from "./canvas-agent-skill-library-modal";
+import { lazyModal, lazySurface } from "@/components/ui/lazy-surface";
+import { parseCloudAgentFormAnswer } from "@/lib/canvas/agent-form-answer";
+import { AgentLauncher } from "./canvas-agent-launcher";
+import { AGENT_SCENE_DEFS } from "./canvas-agent-skill-options";
+import { agentPermissionLabel } from "./canvas-agent-permissions";
+import type { AgentSceneBucket, CloudAgentChatMessage } from "./canvas-cloud-agent-chat-ui";
 import { useSkillCuration, curationQuery } from "@/components/skills/skill-curation-browser";
-import { CanvasCloudAgentSettings, agentPermissionLabel, type AgentContextKey } from "./canvas-cloud-agent-settings";
-import { AgentConnectorsBar, type AgentMCPDestination } from "./canvas-cloud-agent-connectors";
-import { AgentOutboxTray, type AgentOutboxPrimaryAction } from "./canvas-cloud-agent-outbox";
+import type { AgentContextKey } from "./canvas-cloud-agent-settings";
+import type { AgentMCPDestination } from "./canvas-cloud-agent-connectors";
+import type { AgentOutboxPrimaryAction } from "./canvas-cloud-agent-outbox";
 import { useAgentPanelLayout } from "./use-agent-panel-layout";
 import { useAgentPanelDock } from "./use-agent-panel-dock";
 import { useAgentReasoningPreference } from "./use-agent-reasoning-preference";
 import "./canvas-cloud-agent.css";
 import { appendAgentError, appendUniqueMessage, applyAgentEvent, positiveNumber, type ApprovalState } from "./canvas-cloud-agent-events";
-import { AgentContextRing, AgentConversation, AgentHeader, AgentHistory, AgentLauncher, ComposerControls } from "./canvas-cloud-agent-panel-parts";
 import { ModelPicker } from "@/components/model-picker";
 import { useGlobalAgentStore, type AgentInsertedNode } from "@/stores/use-global-agent-store";
 
 type AgentPanelView = "chat" | "history" | "settings";
+
+// The launcher, subscriptions and outbox stay mounted even when the panel is closed.
+const AgentContextRing = lazySurface(async () => (await import("./canvas-cloud-agent-panel-parts")).AgentContextRing);
+const AgentConversation = lazySurface(async () => (await import("./canvas-cloud-agent-panel-parts")).AgentConversation);
+const AgentHeader = lazySurface(async () => (await import("./canvas-cloud-agent-panel-parts")).AgentHeader);
+const AgentHistory = lazySurface(async () => (await import("./canvas-cloud-agent-panel-parts")).AgentHistory);
+const ComposerControls = lazySurface(async () => (await import("./canvas-cloud-agent-panel-parts")).ComposerControls);
+const AgentChatComposer = lazySurface(async () => (await import("./canvas-cloud-agent-chat-ui")).AgentChatComposer);
+const AgentPlanBar = lazySurface(async () => (await import("./canvas-cloud-agent-chat-ui")).AgentPlanBar);
+const AgentQuestionBar = lazySurface(async () => (await import("./canvas-cloud-agent-chat-ui")).AgentQuestionBar);
+const AgentSceneCapsules = lazySurface(async () => (await import("./canvas-cloud-agent-chat-ui")).AgentSceneCapsules);
+const AgentContextChip = lazySurface(async () => (await import("./canvas-cloud-agent-composer")).AgentContextChip);
+const CanvasCloudAgentSettings = lazySurface(async () => (await import("./canvas-cloud-agent-settings")).CanvasCloudAgentSettings);
+const AgentConnectorsBar = lazySurface(async () => (await import("./canvas-cloud-agent-connectors")).AgentConnectorsBar);
+const AgentOutboxTray = lazySurface(async () => (await import("./canvas-cloud-agent-outbox")).AgentOutboxTray);
+const CanvasAgentSkillLibraryModal = lazyModal(async () => (await import("./canvas-agent-skill-library-modal")).CanvasAgentSkillLibraryModal);
 // 素材库弹窗只在用户点「从素材库选择」时加载，不进面板首包。
 const AgentAssetPickerModal = lazy(() => import("@/components/canvas/asset-picker-modal").then((module) => ({ default: module.AssetPickerModal })));
 /**
@@ -456,29 +474,33 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
             window.removeEventListener("offline", update);
         };
     }, []);
-    // ⌘/Ctrl+J：任何页面打开 Agent 并把光标放进输入框；焦点已在 Agent 里时收起。
+    // ⌘/Ctrl+J 可能早于首次下载完成，只在用户没有移走焦点时交给新挂载的输入框。
+    const focusOrigin = useRef<Element | null>(null);
+    const focusComposer = useCallback((container: HTMLElement | null) => {
+        if (!container || !focusOrigin.current) return;
+        const input = container.querySelector<HTMLElement>('[aria-label="Agent 输入"]');
+        if (!input) return;
+        if (document.activeElement === focusOrigin.current || document.activeElement === document.body) input.focus();
+        focusOrigin.current = null;
+    }, []);
     useEffect(() => {
-        const focusComposer = (attempt = 0) => {
-            const input = document.querySelector<HTMLElement>('.canvas-agent-panel [aria-label="Agent 输入"]');
-            if (input) input.focus();
-            else if (attempt < 10) window.setTimeout(() => focusComposer(attempt + 1), 50);
-        };
         const onKeyDown = (event: KeyboardEvent) => {
             if (event.key.toLowerCase() !== "j" || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.isComposing) return;
             event.preventDefault();
             const store = useGlobalAgentStore.getState();
-            const panel = document.querySelector(".canvas-agent-panel");
+            const panel = panelElementRef.current;
             if (store.open && panel?.contains(document.activeElement)) {
                 store.closeAgent();
                 return;
             }
+            focusOrigin.current = document.activeElement || document.body;
             if (!store.open) store.openAgent();
             setView("chat");
-            focusComposer();
+            focusComposer(panel);
         };
         window.addEventListener("keydown", onKeyDown);
         return () => window.removeEventListener("keydown", onKeyDown);
-    }, []);
+    }, [focusComposer]);
     const panelLayout = useAgentPanelLayout(dock);
     const lastSeqRef = useRef(0);
     const replayCursorRef = useRef({ runId: "", seq: 0 });
@@ -752,7 +774,10 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
     }, [clearGlobalPrefill, globalPrefillRequest, canvasPrefillRequest, canvasId, historyHydrated, pendingHydrated, cloudOpeningId]);
 
     useEffect(() => {
-        if (!open || view !== "chat") setSkillsOpen(false);
+        if (!open || view !== "chat") {
+            focusOrigin.current = null;
+            setSkillsOpen(false);
+        }
     }, [open, view]);
 
     const fetchProfile = useCallback(async () => {
@@ -3161,6 +3186,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                                         </div>
                                     ) : null}
                                     <AgentChatComposer
+                                        promptContainerRef={focusComposer}
                                         prompt={prompt}
                                         submitDisabled={composerSubmitDisabled}
                                         submitMode={composerSubmitMode}

@@ -16,7 +16,9 @@ import type { CanvasShortDramaProgress } from "@/lib/canvas/canvas-short-drama";
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
 import { useCanvasThemeStore } from "@/stores/canvas/use-canvas-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
-import { CanvasShortcutsModal } from "./canvas-shortcuts-modal";
+import { lazyModal } from "@/components/ui/lazy-surface";
+
+const CanvasShortcutsModal = lazyModal(async () => (await import("./canvas-shortcuts-modal")).CanvasShortcutsModal);
 
 export type CanvasProjectView = "canvas" | "assets";
 

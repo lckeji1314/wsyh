@@ -45,7 +45,7 @@ import { countOptions, modeLabels, qualityOptions, resolutionOptions, type Creat
 import { creationMessageNeedsResultSync } from "./creation-conversations";
 import "./creation-product.css";
 import "./creation-scrollbars.css";
-import { CreationAttachmentThumbnail, CreationMediaPreviewModal } from "./creation-workspace-messages";
+import { CreationAttachmentThumbnail, CreationMediaPreviewModal } from "./creation-attachment-media";
 import { AudioSettingsPanel } from "@/components/audio-settings-panel";
 import { ModelSettingsPanel } from "@/components/model-settings-panel";
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -53,7 +53,6 @@ import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { creationInputIssue } from "./creation-generation-config";
 import { audioConfigWithSourceParameters } from "@/lib/audio-generation";
 
-export { CreationMessageView } from "./creation-workspace-messages";
 export { CreationEmptySuggest } from "./creation-workspace-empty";
 
 const CanvasPromptOptimizerDrawer = lazy(() => import("@/components/canvas/canvas-prompt-optimizer-drawer").then((module) => ({ default: module.CanvasPromptOptimizerDrawer })));

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef } from "react";
 
-import { buildNodeGenerationInputs, type NodeGenerationInput } from "@/components/canvas/canvas-node-generation";
+import { buildGenerationInputs, type NodeGenerationInput } from "@/components/canvas/canvas-node-generation";
 import { isFrameNode } from "@/lib/canvas/canvas-frame";
 import { sameNodeSemanticData } from "@/lib/canvas/canvas-project-domain";
 import { canvasNodeRenderBudget, canvasNodeRenderPadding, CANVAS_MAX_RENDERED_CONNECTIONS } from "@/lib/canvas/canvas-render-budget";
-import { buildCanvasNodeMentionReferenceMap, buildCanvasResourceReferences, buildToolMentionReference, parseToolMentionTokens, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
+import { buildCanvasNodeMentionReferenceMap, buildCanvasResourceInputResolver, buildCanvasResourceReferences, buildToolMentionReference, parseToolMentionTokens, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { reuseCanvasReferenceListMap, reuseCanvasReferenceMap } from "@/lib/canvas/canvas-reference-stability";
 import { buildSkillMentionReferences } from "@/lib/canvas/canvas-skill-mentions";
 import { buildCanvasConnectionIndex, type CanvasIndexedConnection } from "@/lib/canvas/canvas-connection-index";
@@ -333,6 +333,8 @@ export function useCanvasRenderModel({
         };
     }, [displayConnections, connectionSpatialIndex, nodeSpatialIndex, nodeById, nodeRenderLODById, renderHiddenNodeIds, forcedRenderNodeIds]);
 
+    // Share the same ordered inputs across visible config nodes and mentions. Pan and zoom do not change the graph.
+    const resolveInputs = useMemo(() => buildCanvasResourceInputResolver(semanticNodes, connections), [semanticNodes, connections]);
     const configInputsById = useMemo(() => {
         const map = new Map<string, NodeGenerationInput[]>();
         const configNodeIds = new Set<string>();
@@ -343,12 +345,12 @@ export function useCanvasRenderModel({
             if (nodeById.get(nodeId)?.type === CanvasNodeType.Config) configNodeIds.add(nodeId);
         });
         if (dialogNodeId && nodeById.get(dialogNodeId)?.type === CanvasNodeType.Config) configNodeIds.add(dialogNodeId);
-        configNodeIds.forEach((nodeId) => map.set(nodeId, buildNodeGenerationInputs(nodeId, semanticNodes, connections)));
+        configNodeIds.forEach((nodeId) => map.set(nodeId, buildGenerationInputs(resolveInputs(nodeId), semanticNodes, connections)));
         return map;
-    }, [connections, dialogNodeId, nodeById, selectedNodeIds, semanticNodes, candidateNodes]);
-    const activePrevisNode = useMemo(() => semanticNodes.find((node) => node.id === previsNodeId) || null, [previsNodeId, semanticNodes]);
+    }, [connections, dialogNodeId, nodeById, resolveInputs, selectedNodeIds, semanticNodes, candidateNodes]);
+    const activePrevisNode = useMemo(() => (previsNodeId ? semanticNodes.find((node) => node.id === previsNodeId) || null : null), [previsNodeId, semanticNodes]);
     const activeStylePresetId = useMemo(() => semanticNodes.find((node) => node.metadata?.workflowKind === "styleboard")?.metadata?.stylePresetId, [semanticNodes]);
-    const activeScriptNode = useMemo(() => semanticNodes.find((node) => node.id === scriptEditorNodeId && node.type === CanvasNodeType.Script) || null, [scriptEditorNodeId, semanticNodes]);
+    const activeScriptNode = useMemo(() => (scriptEditorNodeId ? semanticNodes.find((node) => node.id === scriptEditorNodeId && node.type === CanvasNodeType.Script) || null : null), [scriptEditorNodeId, semanticNodes]);
     const activePrevisScene = useMemo(() => previsScenes?.find((scene) => scene.id === activePrevisNode?.metadata?.previsSceneId) || null, [activePrevisNode?.metadata?.previsSceneId, previsScenes]);
     const resourceReferenceTargetNodes = useMemo(() => {
         const targetNodes = [...candidateNodes];
@@ -360,8 +362,8 @@ export function useCanvasRenderModel({
         return targetNodes;
     }, [activeNodeId, dialogNodeId, nodeById, candidateNodes]);
     const canvasResourceReferences = useMemo(
-        () => buildCanvasResourceReferences(semanticNodes, connections, dialogNodeId || activeNodeId, resourceReferenceTargetNodes),
-        [activeNodeId, connections, dialogNodeId, resourceReferenceTargetNodes, semanticNodes],
+        () => buildCanvasResourceReferences(semanticNodes, connections, dialogNodeId || activeNodeId, resourceReferenceTargetNodes, resolveInputs),
+        [activeNodeId, connections, dialogNodeId, resolveInputs, resourceReferenceTargetNodes, semanticNodes],
     );
     const resourceReferenceByNodeIdRef = useRef<ReadonlyMap<string, CanvasResourceReference>>(new Map());
     const resourceReferenceByNodeId = useMemo(() => {
@@ -370,37 +372,21 @@ export function useCanvasRenderModel({
         return map;
     }, [canvasResourceReferences]);
     const skillMentionReferences = useMemo(() => buildSkillMentionReferences(addedSkills), [addedSkills]);
-    const toolMentionReferencesByNodeId = useMemo(() => {
-        const map = new Map<string, ReturnType<typeof buildToolMentionReference>[]>();
-        for (const node of semanticNodes) {
-            const text = nodeGenerationPrompt(node);
-            const tokens = parseToolMentionTokens(text);
-            if (!tokens.length) continue;
-            const seen = new Set<string>();
-            const refs: ReturnType<typeof buildToolMentionReference>[] = [];
-            for (const { type, toolId, label, icon } of tokens) {
-                const identity = `${type}:${toolId}`;
-                if (seen.has(identity)) continue;
-                seen.add(identity);
-                refs.push(buildToolMentionReference(toolId, label, type, icon));
-            }
-            if (refs.length) map.set(node.id, refs);
-        }
-        return map;
-    }, [semanticNodes]);
     const mentionReferencesByNodeIdRef = useRef<ReadonlyMap<string, CanvasResourceReference[]>>(new Map());
     const mentionReferencesByNodeId = useMemo(() => {
-        const map = buildCanvasNodeMentionReferenceMap(semanticNodes, connections, candidateNodes);
-        if (skillMentionReferences.length || toolMentionReferencesByNodeId.size) {
-            map.forEach((references, nodeId) => {
-                const extras = [...skillMentionReferences, ...(toolMentionReferencesByNodeId.get(nodeId) ?? [])];
-                if (extras.length) map.set(nodeId, [...references, ...extras]);
-            });
+        const map = buildCanvasNodeMentionReferenceMap(semanticNodes, connections, candidateNodes, resolveInputs);
+        for (const node of candidateNodes) {
+            const text = nodeGenerationPrompt(node);
+            const tools = text.includes("@[tool:") ? parseToolMentionTokens(text) : [];
+            if (!skillMentionReferences.length && !tools.length) continue;
+            const references = map.get(node.id)!;
+            references.push(...skillMentionReferences);
+            for (const { type, toolId, label, icon } of tools) references.push(buildToolMentionReference(toolId, label, type, icon));
         }
         const stable = reuseCanvasReferenceListMap(mentionReferencesByNodeIdRef.current, map);
         mentionReferencesByNodeIdRef.current = stable;
         return stable;
-    }, [connections, semanticNodes, skillMentionReferences, toolMentionReferencesByNodeId, candidateNodes]);
+    }, [connections, semanticNodes, skillMentionReferences, resolveInputs, candidateNodes]);
 
     return {
         activePrevisNode,

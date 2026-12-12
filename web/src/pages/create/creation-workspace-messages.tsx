@@ -5,7 +5,7 @@ import { creationMessageNeedsResultSync } from "./creation-conversations";
 import { creationMessageMayHaveExternalVideoResult } from "@/lib/creation-message-recovery";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import lumiAvatarUrl from "@/assets/lumi-avatar.webp?no-inline";
-import { AlertCircle, AlertTriangle, Box, Check, CircleStop, CloudOff, Copy, Download, FileText, Film, Image as ImageIcon, ImageOff, Maximize2, Music2, Pencil, RefreshCw, RotateCcw, UserRound, X, type LucideIcon, Blocks } from "lucide-react";
+import { AlertCircle, AlertTriangle, Box, Check, CircleStop, CloudOff, Copy, Download, FileText, Film, Image as ImageIcon, ImageOff, Maximize2, Music2, Pencil, RefreshCw, RotateCcw, UserRound, type LucideIcon, Blocks } from "lucide-react";
 import { GenerationToolCard, type GenerationToolStatus } from "@/components/ai/generation-tool-card";
 import { GenerationPhaseSteps } from "@/components/ai/generation-phase-steps";
 import { MessageReasoning } from "@/components/ai/message-reasoning";
@@ -16,12 +16,12 @@ import { generationErrorMessage } from "@/lib/generation-error";
 import { isGenerationCostUncertainError } from "@/lib/canvas/canvas-generation-batch";
 import { generationPhaseHint, generationPhaseLabel, generationPhaseStep, generationTaskPhase, generationTaskSavingState, generationTaskShowsProgress, type GenerationPhase } from "@/lib/generation-task-display";
 import { useTaskElapsed } from "@/hooks/use-task-elapsed";
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type VideoHTMLAttributes } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useCopyText } from "@/hooks/use-copy-text";
 import { displayCanvasResourceMentions } from "@/lib/canvas/canvas-resource-references";
 import type { CreationReference } from "./creation-references";
 import { useUserStore } from "@/stores/use-user-store";
-import { type CreationAttachment, creationAttachmentKind, creationMediaAspectRatio, type CreationMode } from "./creation-assets";
+import { creationAttachmentKind, creationMediaAspectRatio, type CreationMode } from "./creation-assets";
 import { getResourceAccess, resolveResourceAccessURL, resolveResourceUrl, resourceIdFromStorageKey } from "@/services/api/resources";
 import { CachedResourceImage } from "@/components/cached-resource-image";
 import { Tooltip } from "@/components/ui/base/tooltip";
@@ -30,11 +30,10 @@ import { creationResultAssetIds, creationResultStorageKeys } from "@/lib/canvas/
 import { resolveMediaUrl } from "@/services/file-storage";
 import { resolveImageUrl } from "@/services/image-storage";
 import { Button } from "antd";
-import { CanvasImagePreview } from "@/components/canvas/canvas-image-preview";
-import { AppModal } from "@/components/ui/product/app-modal";
+import { CreationMediaPreviewModal, CreationSignedVideo } from "./creation-attachment-media";
 import { creationResultEntries } from "./creation-result-urls";
 import { CREATION_IMAGE_DRAG_TYPE, type CreationImageDrag } from "./creation-reference-drop";
-import { useResourceAccessRevision, useResourceMediaRefresh } from "@/hooks/use-resource-access-revision";
+import { useResourceAccessRevision } from "@/hooks/use-resource-access-revision";
 import { GenerationResultContent } from "@/components/generation-result-content";
 
 export function CreationMessageView({
@@ -777,104 +776,6 @@ export function CreationMessageReferences({ references }: { references: Creation
                     </span>
                 );
             })}
-        </div>
-    );
-}
-
-function CreationSignedVideo({ storageKey, src = "", ...props }: Omit<VideoHTMLAttributes<HTMLVideoElement>, "src"> & { storageKey?: string; src?: string }) {
-    const accessRevision = useResourceAccessRevision();
-    const mediaRef = useRef<HTMLVideoElement>(null);
-    useResourceMediaRefresh(() => mediaRef.current, storageKey || src);
-    const resourceId = resourceIdFromStorageKey(storageKey);
-    const [resolvedSrc, setResolvedSrc] = useState(resourceId ? "" : src);
-
-    useEffect(() => {
-        if (!storageKey || !resourceId) {
-            setResolvedSrc(src);
-            return;
-        }
-        let cancelled = false;
-        void getResourceAccess(storageKey, "display", "playback")
-            .then((access) => {
-                if (!cancelled) setResolvedSrc(resolveResourceAccessURL(access.url) || src);
-            })
-            .catch(() => {
-                if (!cancelled) setResolvedSrc(src);
-            });
-        return () => {
-            cancelled = true;
-        };
-    }, [storageKey, resourceId, src, accessRevision]);
-
-    const effectiveSrc = resolvedSrc || (!resourceId ? src : "");
-    return <video {...props} ref={mediaRef} src={effectiveSrc || undefined} />;
-}
-
-export function CreationMediaPreviewModal({ url, storageKey, type, onClose }: { url: string; storageKey?: string; type: "image" | "video"; onClose: () => void }) {
-    if (type === "image") return <CanvasImagePreview storageKey={storageKey} src={url} alt="媒体预览" onClose={onClose} />;
-
-    return (
-        <AppModal flush open={Boolean(url)} title={null} footer={null} centered destroyOnHidden width="min(1160px, calc(100vw - 32px))" onCancel={onClose} className="creation-media-preview-modal">
-            {url || storageKey ? <CreationSignedVideo controls autoPlay className="creation-media-preview-video" storageKey={storageKey} src={url} /> : null}
-        </AppModal>
-    );
-}
-
-export function CreationAttachmentThumbnail({ item, onPreview, onRemove }: { item: CreationAttachment; onPreview: (type: "image" | "video", url: string, storageKey?: string) => void; onRemove: (id: string) => void }) {
-    const kind = creationAttachmentKind(item);
-    const previewable = kind === "image" || kind === "video";
-    const url = (kind === "video" ? item.url : item.previewUrl) || "";
-    const imageUrl = kind === "image" ? resolveResourceUrl(item.storageKey, item.previewUrl) : "";
-    const previewUrl = kind === "image" ? imageUrl : url;
-    const content =
-        kind === "video" ? (
-            <CreationSignedVideo storageKey={item.storageKey} src={item.url} poster={item.previewUrl !== item.url ? item.previewUrl : undefined} muted playsInline preload="metadata" aria-label={item.name} />
-        ) : kind === "image" ? (
-            <CachedResourceImage
-                storageKey={item.storageKey}
-                src={imageUrl}
-                alt={item.name}
-                loading="lazy"
-                decoding="async"
-                fallback={
-                    <span className="creation-chat-file-icon">
-                        <ImageIcon />
-                    </span>
-                }
-            />
-        ) : (
-            <span className="creation-chat-file-icon">
-                {kind === "audio" ? <Music2 /> : <FileText />}
-                <em>{item.name}</em>
-            </span>
-        );
-    return (
-        <div className="creation-reference-card-content">
-            {previewable ? (
-                <button type="button" className="creation-reference-card-preview" title={item.name} onClick={() => onPreview(kind === "video" ? "video" : "image", previewUrl, item.storageKey)} aria-label={`放大预览 ${item.name}`} disabled={!previewUrl}>
-                    {content}
-                    <span aria-hidden="true">
-                        <Maximize2 />
-                    </span>
-                </button>
-            ) : (
-                <div className="creation-reference-card-preview is-file" title={item.name} aria-label={item.name}>
-                    {content}
-                </div>
-            )}
-            <button
-                type="button"
-                className="creation-reference-card-remove"
-                onPointerDownCapture={(event) => event.stopPropagation()}
-                onMouseDownCapture={(event) => event.stopPropagation()}
-                onClick={(event) => {
-                    event.stopPropagation();
-                    onRemove(item.id);
-                }}
-                aria-label={`移除 ${item.name}`}
-            >
-                <X />
-            </button>
         </div>
     );
 }

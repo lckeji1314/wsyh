@@ -106,10 +106,10 @@ export default function CanvasPage() {
             if (openingProjectIdRef.current) return;
             openingProjectIdRef.current = id;
             setOpeningProjectId(id);
-            preloadProject();
+            void loadCanvasProjectPage("navigate").catch(() => undefined);
             window.requestAnimationFrame(() => navigate(workspacePath(`/canvas/${id}${forwardedQuery}`), { state: canvasDraftNavigationState(id) }));
         },
-        [forwardedQuery, navigate, preloadProject],
+        [forwardedQuery, navigate],
     );
     const createAndEnter = () => {
         trackSiteTrafficAction("new_canvas");

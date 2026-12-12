@@ -8,14 +8,13 @@ import { fitImageNodeSize, fitNodeSize, preserveImageNodeSize } from "@/lib/canv
 import { createCanvasNode } from "@/lib/canvas/canvas-project-domain";
 import { resolvePrevisShotCameraMove } from "@/lib/canvas/previs/previs-camera-techniques";
 import { findAvailableGenerationGroupPosition } from "@/lib/canvas/canvas-generation-layout";
-import { getActiveUserScope } from "@/lib/user-scope";
-import { createPrevisSceneFromTemplate, type PrevisTemplateId } from "@/lib/canvas/previs/previs-templates";
+import { captureUserSession, getActiveUserScope, isUserSessionInvalidated } from "@/lib/user-scope";
+import type { PrevisTemplateId } from "@/lib/canvas/previs/previs-templates";
 import type { DramaPrevisRequest } from "@/lib/canvas/drama-previs";
 import { dramaCastAssetCategory, dramaSegmentPrompt } from "@/lib/canvas/drama-canvas-projection";
 import { ensureDramaCanvasAssets } from "@/services/drama-canvas";
 import { resourceFileUrl } from "@/services/api/resources";
 import { mergePrevisOutputPreview, upsertPrevisSceneById } from "@/lib/canvas/previs/previs-session";
-import { PREVIS_DEFAULT_WORLD } from "@/lib/canvas/previs/previs-world";
 import { uploadImage } from "@/services/image-storage";
 import { uploadMediaFile } from "@/services/file-storage";
 import { ensureCanvasNodeAsset } from "@/services/project-asset-sync";
@@ -84,44 +83,65 @@ export function useCanvasPrevis({
         };
     }, [projectId]);
 
+    const openRequest = useRef(0);
+    const withPrevisTools = useCallback(
+        (apply: (templates: typeof import("@/lib/canvas/previs/previs-templates"), world: typeof import("@/lib/canvas/previs/previs-world")) => void) => {
+            const session = captureUserSession(true);
+            const isCurrent = () => projectIdRef.current === projectId && !session.signal.aborted && !isUserSessionInvalidated();
+            void Promise.all([import("@/lib/canvas/previs/previs-templates"), import("@/lib/canvas/previs/previs-world")]).then(
+                ([templates, world]) => {
+                    if (isCurrent()) apply(templates, world);
+                },
+                (error: unknown) => {
+                    if (isCurrent()) message.error(error instanceof Error ? error.message : "预演资源加载失败，请重试");
+                },
+            );
+        },
+        [message, projectId],
+    );
+
     /**
      * 新建镜头。画布入口一律传 "empty"：直接得到空白场景，不弹模板选择，也不塞默认演员。
      * 新场景默认开启世界环境（天空、太阳、地面），打开即是可拍的外景空地。
      */
     const createPrevisShot = useCallback(
         (templateId: PrevisTemplateId, position?: Position) => {
-            const shots = nodesRef.current.filter((node) => node.metadata?.workflowKind === "shot");
-            const shotIndex = Math.max(0, ...shots.map((node) => node.metadata?.shotIndex || 0)) + 1;
-            let scene = createPrevisSceneFromTemplate(templateId, translate("canvasPage.previs.shot", { index: shotIndex }));
-            const shot = scene.shots[0];
-            scene = { ...scene, world: { ...PREVIS_DEFAULT_WORLD }, shots: [{ ...shot, name: translate("canvasPage.previs.shot", { index: shotIndex }) }] };
-            const node = createCanvasNode(CanvasNodeType.Video, position || getCanvasCenter(), {
-                workflowKind: "shot",
-                workflowTitle: translate("canvasPage.previs.shot", { index: shotIndex }),
-                shotIndex,
-                generationMode: "video",
-                videoEditOperation: "text_to_video",
-                status: NODE_STATUS_IDLE,
-                composerContent: "",
-                previsSceneId: scene.id,
-                previsShotId: shot.id,
+            const target = position || getCanvasCenter();
+            withPrevisTools(({ createPrevisSceneFromTemplate }, { PREVIS_DEFAULT_WORLD }) => {
+                const shots = nodesRef.current.filter((node) => node.metadata?.workflowKind === "shot");
+                const shotIndex = Math.max(0, ...shots.map((node) => node.metadata?.shotIndex || 0)) + 1;
+                let scene = createPrevisSceneFromTemplate(templateId, translate("canvasPage.previs.shot", { index: shotIndex }));
+                const shot = scene.shots[0];
+                scene = { ...scene, world: { ...PREVIS_DEFAULT_WORLD }, shots: [{ ...shot, name: translate("canvasPage.previs.shot", { index: shotIndex }) }] };
+                const node = createCanvasNode(CanvasNodeType.Video, target, {
+                    workflowKind: "shot",
+                    workflowTitle: translate("canvasPage.previs.shot", { index: shotIndex }),
+                    shotIndex,
+                    generationMode: "video",
+                    videoEditOperation: "text_to_video",
+                    status: NODE_STATUS_IDLE,
+                    composerContent: "",
+                    previsSceneId: scene.id,
+                    previsShotId: shot.id,
+                });
+                node.title = translate("canvasPage.previs.shot", { index: shotIndex });
+                node.width = PREVIS_NODE_SIZE.width;
+                node.height = PREVIS_NODE_SIZE.height;
+                const nextNodes = [...nodesRef.current, node];
+                nodesRef.current = nextNodes;
+                setNodes(nextNodes);
+                setSelectedNodeIds(new Set([node.id]));
+                setSelectedConnectionId(null);
+                updateProject(projectId, { previsScenes: upsertPrevisSceneById(currentPrevisScenes(projectId, previsScenes), scene) });
+                message.success(translate("canvasPage.previs.created"));
             });
-            node.title = translate("canvasPage.previs.shot", { index: shotIndex });
-            node.width = PREVIS_NODE_SIZE.width;
-            node.height = PREVIS_NODE_SIZE.height;
-            const nextNodes = [...nodesRef.current, node];
-            nodesRef.current = nextNodes;
-            setNodes(nextNodes);
-            setSelectedNodeIds(new Set([node.id]));
-            setSelectedConnectionId(null);
-            updateProject(projectId, { previsScenes: upsertPrevisSceneById(currentPrevisScenes(projectId, previsScenes), scene) });
-            message.success(translate("canvasPage.previs.created"));
         },
-        [previsScenes, getCanvasCenter, message, nodesRef, projectId, setNodes, setSelectedConnectionId, setSelectedNodeIds, updateProject],
+        [withPrevisTools, previsScenes, getCanvasCenter, message, nodesRef, projectId, setNodes, setSelectedConnectionId, setSelectedNodeIds, updateProject],
     );
 
     const openPrevisWorkbench = useCallback(
         (nodeId: string) => {
+            const request = ++openRequest.current;
             const node = nodesRef.current.find((item) => item.id === nodeId);
             if (!node || node.metadata?.workflowKind !== "shot") return;
             if (shouldUpgradePrevisNodeSize(node)) {
@@ -129,21 +149,28 @@ export function useCanvasPrevis({
                 nodesRef.current = upgradedNodes;
                 setNodes(upgradedNodes);
             }
-            let scene = currentPrevisScenes(projectId, previsScenes).find((item) => item.id === node.metadata?.previsSceneId);
+            const scene = currentPrevisScenes(projectId, previsScenes).find((item) => item.id === node.metadata?.previsSceneId);
             if (!scene) {
-                // 孤儿节点修复路径：节点存在但场景丢了。这不是「新建」，不弹模板选择，
-                // 用空场景兜底 —— 绝不在用户没选过的情况下塞演员进去。
-                scene = createPrevisSceneFromTemplate("empty", node.metadata?.workflowTitle || node.title || translate("canvasPage.previs.defaultScene"));
-                const shot = scene.shots[0];
-                scene = { ...scene, shots: [{ ...shot, name: node.metadata?.workflowTitle || node.title || shot.name, prompt: node.metadata?.workflowDescription || "" }] };
-                const previsSceneId = scene.id;
-                const previsShotId = shot.id;
-                setNodes((current) => current.map((item) => (item.id === nodeId ? { ...item, metadata: { ...item.metadata, previsSceneId, previsShotId } } : item)));
-                updateProject(projectId, { previsScenes: upsertPrevisSceneById(currentPrevisScenes(projectId, previsScenes), scene) });
+                // 只修复仍然缺失场景的原节点；下载期间可能已经切换镜头、删除节点或收到同步结果。
+                withPrevisTools(({ createPrevisSceneFromTemplate }) => {
+                    if (request !== openRequest.current) return;
+                    const latest = nodesRef.current.find((item) => item.id === nodeId);
+                    if (latest?.metadata?.workflowKind !== "shot" || latest.metadata.previsSceneId !== node.metadata?.previsSceneId) return;
+                    const scenes = currentPrevisScenes(projectId, previsScenes);
+                    if (!scenes.some((item) => item.id === latest.metadata?.previsSceneId)) {
+                        const created = createPrevisSceneFromTemplate("empty", latest.metadata.workflowTitle || latest.title || translate("canvasPage.previs.defaultScene"));
+                        const shot = created.shots[0];
+                        const repaired = { ...created, shots: [{ ...shot, name: latest.metadata.workflowTitle || latest.title || shot.name, prompt: latest.metadata.workflowDescription || "" }] };
+                        setNodes((current) => current.map((item) => (item.id === nodeId ? { ...item, metadata: { ...item.metadata, previsSceneId: repaired.id, previsShotId: shot.id } } : item)));
+                        updateProject(projectId, { previsScenes: upsertPrevisSceneById(scenes, repaired) });
+                    }
+                    setPrevisNodeId(nodeId);
+                });
+                return;
             }
             setPrevisNodeId(nodeId);
         },
-        [previsScenes, nodesRef, projectId, setPrevisNodeId, setNodes, updateProject],
+        [withPrevisTools, previsScenes, nodesRef, projectId, setPrevisNodeId, setNodes, updateProject],
     );
 
     /** 每次保存都基于 store 中最新 previsScenes upsert，避免旧闭包数组覆盖并发保存。 */

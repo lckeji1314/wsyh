@@ -1,7 +1,7 @@
 import { getFeatureAvailability, type AuthSessionPayload } from "@/services/api/auth";
 import { projectImageParameters, imageParametersForSpec } from "./image-parameters";
 import { getModelCatalog, type CapabilitySpec, type ModelCatalogResponse, type OptionConstraint, type PublicChannelCatalog, type PublicLogicalModel } from "@/services/api/logical-models";
-import { localForageStorage } from "@/lib/localforage-storage";
+import { localForageStorage, withSharedHydrationReads } from "@/lib/localforage-storage";
 import { appQueryClient } from "@/lib/query-client";
 import { assertCurrentUserSession, captureUserSession, isUserSessionInvalidated, scopedLocalStorage, setActiveUserScope, withUserScopedPersistenceSuppressed, type UserSessionSnapshot } from "@/lib/user-scope";
 import { CANVAS_STORE_KEY, flushCanvasStorePersistence, useCanvasStore, withCanvasStorePersistenceSuppressed } from "@/stores/canvas/use-canvas-store";
@@ -108,24 +108,24 @@ function resetUserScopedMemory() {
 async function hydrateUserSessionData(payload: AuthSessionPayload, generation: number) {
     const startedAt = performance.now();
     const userId = payload.user?.id || "";
-    const [canvas, canvasHistory, assets, plugins] = await Promise.allSettled([
-        localForageStorage.getItem(CANVAS_STORE_KEY),
-        localForageStorage.getItem(CANVAS_HISTORY_STORE_KEY),
-        localForageStorage.getItem(ASSET_STORE_KEY),
-        localForageStorage.getItem(PLUGIN_STORE_KEY),
-    ]);
     if (!isCurrentSession(generation, userId)) return;
     const persistedConfig = safeScopedStorageGet(CONFIG_STORE_KEY);
     const persistedCreationPreferences = safeScopedStorageGet(CREATION_PREFERENCES_STORE_KEY);
-    await Promise.allSettled([
-        useCanvasStore.persist.rehydrate(),
-        useCanvasHistoryStore.persist.rehydrate(),
-        useAssetStore.persist.rehydrate(),
-        useConfigStore.persist.rehydrate(),
-        usePluginStore.persist.rehydrate(),
-        useCreationPreferencesStore.persist.rehydrate(),
-        hydrateInspirationScope(userId),
-    ]);
+    const [canvas, canvasHistory, assets, plugins] = await withSharedHydrationReads(() =>
+        Promise.allSettled([
+            localForageStorage.getItem(CANVAS_STORE_KEY),
+            localForageStorage.getItem(CANVAS_HISTORY_STORE_KEY),
+            localForageStorage.getItem(ASSET_STORE_KEY),
+            localForageStorage.getItem(PLUGIN_STORE_KEY),
+            useCanvasStore.persist.rehydrate(),
+            useCanvasHistoryStore.persist.rehydrate(),
+            useAssetStore.persist.rehydrate(),
+            useConfigStore.persist.rehydrate(),
+            usePluginStore.persist.rehydrate(),
+            useCreationPreferencesStore.persist.rehydrate(),
+            hydrateInspirationScope(userId),
+        ]),
+    );
     if (!isCurrentSession(generation, userId)) return;
     // Zustand 在目标 scope 没有快照时会保留旧内存，必须显式恢复该 scope 的空状态。
     if (!hasPersistedValue(canvas)) useCanvasStore.setState({ projects: [] });

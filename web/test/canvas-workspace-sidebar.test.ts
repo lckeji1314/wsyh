@@ -61,7 +61,9 @@ test("history explicitly describes its bounded dataset", () => {
 
 test("cleared tool references do not fall back to the original generation prompt", () => {
     const source = readFileSync(new URL("../src/pages/canvas/use-canvas-render-model.ts", import.meta.url), "utf8");
-    const toolReferences = source.split("const toolMentionReferencesByNodeId = useMemo")[1].split("const tokens =")[0];
+    const toolReferences = source.split("const mentionReferencesByNodeId = useMemo")[1].split("const stable =")[0];
+    expect(toolReferences).toContain("for (const node of candidateNodes)");
+    expect(toolReferences).toContain("parseToolMentionTokens(text)");
     expect(toolReferences).toContain("const text = nodeGenerationPrompt(node);");
     expect(toolReferences).not.toContain("||");
 });
@@ -98,7 +100,7 @@ test("rail inherits canvas dock colors from the workspace shell", () => {
 test("project heading, rail and inline panel stay in one corner without intercepting the rest of the canvas", () => {
     const page = readFileSync(new URL("../src/pages/canvas/project.tsx", import.meta.url), "utf8");
     const panel = component("canvas-workspace-panel.tsx");
-    const styles = component("canvas-workspace-panel.css");
+    const styles = component("canvas-workspace-panel.css").replace(/\r\n?/g, "\n");
     expect(page).toContain("<CanvasViewport");
     expect(page).not.toContain("canvas-workspace-backdrop");
     expect(page).toContain("canvas-main-with-workspace");
