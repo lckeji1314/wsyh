@@ -283,9 +283,54 @@ func mcpOperationMatches(existing, requested *model.MCPOperation) bool {
 		existing.IdempotencyKey == requested.IdempotencyKey && existing.ArgumentsHash == requested.ArgumentsHash
 }
 
-// The caller may use this inside its business transaction: both the operation
-// identity and the effect then commit together. Existing identities and result
-// bodies are retained; reaching the account limit rejects new operations.
+// The empty arguments marker is reserved for archived receipts. Keep the
+// unique key, digest, business result, quote and task IDs for exact replay.
+func (r *Repository) archiveMCPReceipts(userID string) error {
+	var rows []model.MCPOperation
+	terminal := []string{model.MCPOperationCompleted, model.MCPOperationRejected, model.MCPOperationFailed}
+	if err := r.db.Select("id", "tool_name", "prepared_json").Where("user_id = ? AND status IN ? AND arguments_json <> ''", userID, terminal).Order("updated_at ASC, id ASC").Limit(100).Find(&rows).Error; err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return ErrMCPOperationLimit
+	}
+	var simple []string
+	for _, row := range rows {
+		if row.ToolName != "generate_media" {
+			simple = append(simple, row.ID)
+			continue
+		}
+		var receipt struct {
+			ModelName  string     `json:"modelName"`
+			MaxCharge  int64      `json:"maxChargeMicrocredits"`
+			ApprovedAt *time.Time `json:"approvedAt,omitempty"`
+			Args       struct {
+				Title  string `json:"title"`
+				NodeID string `json:"nodeId"`
+				Mode   string `json:"mode"`
+			} `json:"args"`
+			Prepared struct {
+				Quote json.RawMessage `json:"quote"`
+			} `json:"prepared"`
+		}
+		if err := json.Unmarshal([]byte(row.PreparedJSON), &receipt); err != nil {
+			return err
+		}
+		body, err := json.Marshal(receipt)
+		if err != nil {
+			return err
+		}
+		if err := r.db.Model(&model.MCPOperation{}).Where("user_id = ? AND id = ? AND status IN ?", userID, row.ID, terminal).UpdateColumns(map[string]any{"arguments_json": "", "prepared_json": string(body)}).Error; err != nil {
+			return err
+		}
+	}
+	if len(simple) == 0 {
+		return nil
+	}
+	return r.db.Model(&model.MCPOperation{}).Where("user_id = ? AND id IN ? AND status IN ?", userID, simple, terminal).UpdateColumns(map[string]any{"arguments_json": "", "prepared_json": "{}"}).Error
+}
+
+// Operation identity and its effect commit together under the account lock.
 func (r *Repository) CreateMCPOperation(row *model.MCPOperation, maxRecords int) (bool, *model.MCPOperation, error) {
 	if err := validateMCPOperationDocuments(row); err != nil {
 		return false, nil, err
@@ -319,11 +364,13 @@ func (r *Repository) CreateMCPOperation(row *model.MCPOperation, maxRecords int)
 		}
 		now := time.Now().UTC()
 		var count int64
-		if err := repo.db.Model(&model.MCPOperation{}).Where("user_id = ?", row.UserID).Count(&count).Error; err != nil {
+		if err := repo.db.Model(&model.MCPOperation{}).Where("user_id = ? AND arguments_json <> ''", row.UserID).Count(&count).Error; err != nil {
 			return err
 		}
 		if count >= int64(maxRecords) {
-			return ErrMCPOperationLimit
+			if err := repo.archiveMCPReceipts(row.UserID); err != nil {
+				return err
+			}
 		}
 		active := []string{model.MCPOperationPendingApproval, model.MCPOperationApproved, model.MCPOperationSubmitted}
 		if row.Status == model.MCPOperationPendingApproval || row.Status == model.MCPOperationApproved || row.Status == model.MCPOperationSubmitted {
@@ -417,7 +464,7 @@ func (r *Repository) UpdateMCPOperation(row *model.MCPOperation, expectedStatus 
 		case model.MCPOperationPendingApproval:
 			allowed = row.Status == model.MCPOperationApproved || row.Status == model.MCPOperationRejected || row.Status == model.MCPOperationFailed
 		case model.MCPOperationApproved:
-			allowed = row.Status == model.MCPOperationSubmitted || row.Status == model.MCPOperationCompleted || row.Status == model.MCPOperationFailed
+			allowed = row.Status == model.MCPOperationSubmitted || row.Status == model.MCPOperationCompleted || row.Status == model.MCPOperationFailed || row.Status == model.MCPOperationRejected
 		case model.MCPOperationSubmitted:
 			allowed = row.Status == model.MCPOperationCompleted || row.Status == model.MCPOperationFailed
 		}
@@ -439,16 +486,98 @@ func (r *Repository) UpdateMCPOperation(row *model.MCPOperation, expectedStatus 
 	return nil
 }
 
-func (r *Repository) ListMCPOperations(userID, status string, limit int) ([]model.MCPOperation, error) {
-	if userID == "" || status != "" && !validMCPOperationStatus(status) {
+func (r *Repository) MCPGenerationBatch(userID string, ids []string) ([]model.MCPOperation, error) {
+	var rows []model.MCPOperation
+	if len(ids) < 1 || len(ids) > 20 || userID == "" {
 		return nil, gorm.ErrInvalidData
 	}
-	rows := []model.MCPOperation{}
-	query := r.db.Where("user_id = ?", userID)
-	if status != "" {
-		query = query.Where("status = ?", status)
+	err := r.db.Where("user_id = ? AND tool_name = ? AND id IN ?", userID, "generate_media", ids).Find(&rows).Error
+	return rows, err
+}
+
+func (r *Repository) MCPUnsubmittedGenerationIDs(userID, tokenID string) ([]string, error) {
+	var ids []string
+	err := r.db.Model(&model.MCPOperation{}).Where("user_id = ? AND token_id = ? AND tool_name = ? AND status IN ?", userID, tokenID, "generate_media", []string{model.MCPOperationPendingApproval, model.MCPOperationApproved}).Order("id").Pluck("id", &ids).Error
+	return ids, err
+}
+
+type MCPOperationSummary struct {
+	ID          string    `json:"id"`
+	TokenID     string    `json:"tokenId"`
+	CanvasID    string    `json:"canvasId"`
+	ToolName    string    `json:"toolName"`
+	Status      string    `json:"status"`
+	Title       string    `json:"title"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+	ExpiresAt   time.Time `json:"expiresAt"`
+	Archived    bool      `json:"archived"`
+	TaskIDsJSON string    `json:"-"`
+	TaskIDs     []string  `json:"taskIds" gorm:"-"`
+}
+
+type MCPOperationPage struct {
+	Items        []MCPOperationSummary `json:"items"`
+	Page         int                   `json:"page"`
+	HasMore      bool                  `json:"hasMore"`
+	PendingCount int64                 `json:"pendingCount"`
+}
+
+func (r *Repository) ListMCPOperations(userID, tokenID string, canvasIDs []string, generationOnly bool, page int) (*MCPOperationPage, error) {
+	if userID == "" || page < 1 || page > 10000 {
+		return nil, gorm.ErrInvalidData
 	}
-	err := query.Order("updated_at DESC, id DESC").Limit(min(max(limit, 1), 100)).Find(&rows).Error
+	query := r.db.Model(&model.MCPOperation{}).Where("user_id = ?", userID)
+	if tokenID != "" {
+		query = query.Where("token_id = ?", tokenID)
+	}
+	if len(canvasIDs) > 0 {
+		query = query.Where("canvas_id IN ?", canvasIDs)
+	}
+	if generationOnly {
+		query = query.Where("tool_name = ?", "generate_media")
+	}
+	result := &MCPOperationPage{Page: page, Items: []MCPOperationSummary{}}
+	now := time.Now().UTC()
+	if err := query.Session(&gorm.Session{}).Where("status = ? AND expires_at > ?", model.MCPOperationPendingApproval, now).Count(&result.PendingCount).Error; err != nil {
+		return nil, err
+	}
+	title := `json_extract(prepared_json, '$.args.title')`
+	if r.db.Dialector.Name() == "postgres" {
+		title = `prepared_json::json -> 'args' ->> 'title'`
+	}
+	const size = 50
+	columns := `id, token_id, canvas_id, tool_name, status, created_at, updated_at, expires_at, task_ids_json, arguments_json = '' AS archived, COALESCE(` + title + `, '') AS title, CASE WHEN status = ? AND expires_at > ? THEN 0 WHEN status = ? AND expires_at > ? THEN 1 ELSE 2 END AS priority`
+	if err := query.Select(columns, model.MCPOperationPendingApproval, now, model.MCPOperationApproved, now).Order("priority ASC, created_at DESC, id DESC").Offset((page - 1) * size).Limit(size + 1).Scan(&result.Items).Error; err != nil {
+		return nil, err
+	}
+	if len(result.Items) > size {
+		result.Items, result.HasMore = result.Items[:size], true
+	}
+	for i := range result.Items {
+		item := &result.Items[i]
+		if err := json.Unmarshal([]byte(item.TaskIDsJSON), &item.TaskIDs); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+// Only status fields are fetched for polling, never the task input or output.
+func (r *Repository) MCPTaskSummaries(userID, canvasID string, ids []string, page int) ([]model.Task, error) {
+	query := r.db.Select("id", "type", "project_id", "status", "progress", "stage", "created_at", "updated_at").Where("user_id = ? AND type IN ?", userID, []string{"canvas_image", "canvas_video", "canvas_audio", "canvas_model", "canvas_text"})
+	if canvasID != "" {
+		query = query.Where("project_id = ?", canvasID)
+	}
+	if len(ids) > 0 {
+		query = query.Where("id IN ?", ids)
+	} else if canvasID == "" || page < 1 || page > 10000 {
+		return nil, gorm.ErrInvalidData
+	} else {
+		query = query.Offset((page - 1) * 50)
+	}
+	var rows []model.Task
+	err := query.Order("created_at DESC, id DESC").Limit(51).Find(&rows).Error
 	return rows, err
 }
 

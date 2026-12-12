@@ -74,23 +74,64 @@ func (s *Service) recoverMCPGenerations(ctx context.Context) error {
 
 func (s *Service) expireMCPGeneration(userID, id string) error {
 	return s.repo.Transaction(func(repo *repository.Repository) error {
-		row, err := repo.LockMCPOperation(userID, id)
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if row.Status != model.MCPOperationPendingApproval && row.Status != model.MCPOperationApproved || row.ExpiresAt.After(time.Now().UTC()) {
-			return nil
-		}
-		previousStatus := row.Status
-		row.Status, row.ResultJSON = model.MCPOperationFailed, `{"taskSubmitted":false,"reason":"quote_expired","message":"操作已过期，未提交生成或扣费；需要重新准备并审批"}`
-		if err := repo.ReleaseCloudAgentResourceLeases(userID, "mcp:"+id); err != nil {
-			return err
-		}
-		return repo.UpdateMCPOperation(row, previousStatus)
+		return invalidateMCPGeneration(repo, userID, id, "quote_expired", "报价已过期，请重新准备并审批")
 	})
+}
+
+func invalidateMCPTokenApprovals(repo *repository.Repository, userID, tokenID string) error {
+	ids, err := repo.MCPUnsubmittedGenerationIDs(userID, tokenID)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := invalidateMCPGeneration(repo, userID, id, "authorization_changed", "授权已变更，请重新准备并审批"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Called in a transaction. Recheck after locking so a concurrent submission
+// keeps both its receipt and the resource leases transferred to the task.
+func invalidateMCPGeneration(repo *repository.Repository, userID, id, reason, message string) error {
+	row, err := repo.LockMCPOperation(userID, id)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if row.ToolName != "generate_media" || (row.Status != model.MCPOperationPendingApproval && row.Status != model.MCPOperationApproved) || row.TaskIDsJSON != "[]" {
+		return nil
+	}
+	if reason == "quote_expired" && row.ExpiresAt.After(time.Now().UTC()) {
+		return nil
+	}
+	previousStatus := row.Status
+	result, err := json.Marshal(map[string]any{"taskSubmitted": false, "reason": reason, "message": message})
+	if err != nil {
+		return err
+	}
+	row.Status, row.ResultJSON = model.MCPOperationFailed, string(result)
+	if err := repo.ReleaseCloudAgentResourceLeases(userID, "mcp:"+id); err != nil {
+		return err
+	}
+	return repo.UpdateMCPOperation(row, previousStatus)
+}
+
+// Persist a definitive failure separately after rolling back admission. Transient
+// errors leave the original approval intact and can be retried with the same ID.
+func (s *Service) mcpAdmissionFailure(row *model.MCPOperation, err error) error {
+	var stale *cloudAgentMediaAdmissionError
+	if !errors.As(err, &stale) || stale.Reason != "approval_stale" {
+		return err
+	}
+	if cleanupErr := s.repo.Transaction(func(repo *repository.Repository) error {
+		return invalidateMCPGeneration(repo, row.UserID, row.ID, stale.Reason, stale.Error())
+	}); cleanupErr != nil {
+		return cleanupErr
+	}
+	return err
 }
 
 func (s *Service) settleMCPGeneration(userID, id string) error {

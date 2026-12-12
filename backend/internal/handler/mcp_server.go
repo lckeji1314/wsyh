@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -173,12 +174,48 @@ func RegisterMCPServerRoutes(api *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		items, err := svc.MCPListOperations(user.ID)
+		page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+		items, err := svc.MCPListOperations(user.ID, c.Query("kind"), page)
+		if err != nil {
+			failService(c, service.MCPPublicError(err))
+			return
+		}
+		ok(c, items)
+	})
+	access.GET("/operations/batch", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		items, err := svc.MCPBatchPreview(c.Request.Context(), user.ID, strings.Split(c.Query("ids"), ","))
 		if err != nil {
 			failService(c, service.MCPPublicError(err))
 			return
 		}
 		ok(c, gin.H{"items": items})
+	})
+	access.POST("/operations/decision", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var req struct {
+			IDs      []string `json:"operationIds"`
+			Decision string   `json:"decision"`
+			Amount   *int64   `json:"amountMicrocredits"`
+		}
+		if err := decodeAgentJSON(c, &req, 4096); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		result, err := svc.MCPDecideOperations(c.Request.Context(), user.ID, req.IDs, req.Decision, req.Amount)
+		if err != nil {
+			failService(c, service.MCPPublicError(err))
+			return
+		}
+		ok(c, result)
 	})
 	access.GET("/operations/:id", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
@@ -232,13 +269,7 @@ func mcpSameOrigin(c *gin.Context) bool {
 }
 
 func mcpToolFailure(err error) *mcp.CallToolResult {
-	err = service.MCPPublicError(err)
-	message, reason, code := "影策操作失败，请重试或查看网站状态", "internal_error", 500
-	var appErr *service.AppError
-	if errors.As(err, &appErr) {
-		message, reason, code = appErr.Message, string(appErr.Reason), appErr.Code
-	}
-	value := map[string]any{"message": message, "reason": reason, "code": code}
+	value := service.MCPToolError(err)
 	data, _ := json.Marshal(value)
 	return &mcp.CallToolResult{IsError: true, StructuredContent: value, Content: []mcp.Content{&mcp.TextContent{Text: string(data)}}}
 }

@@ -115,12 +115,15 @@ DeepSeek Harness 将单条 Cordis patch 合入 `$DSH_HOME/cordis.patch.yml`，�
 | 分镜、角色与批次表结构 | `canvas_read_storyboard`、`canvas_create_storyboard`、`canvas_edit_storyboard`、`canvas_create_character`、`canvas_read_batch_table`、`canvas_edit_batch_table`、`canvas_build_board` |
 | 预演场景数据 | `previs_scene_read`、`previs_scene_create`、`previs_apply_patch` |
 | 技能和模板 | `skills_list`、`skill_search`、`skill_read_file`、`skill_market_search`、`skill_add`、`prompt_templates_list` |
-| 模型、生成与结果 | `model_list`、`generate_media`、`generation_submit`、`operation_get`、`task_get`、`task_cancel` |
+| 模型与生成 | `model_list`、`generation_quote`、`generate_media`、`generate_media_batch`、`generation_submit`、`generation_submit_batch` |
+| 操作与任务 | `operation_list`、`operation_get`、`task_list`、`task_get_batch`、`task_wait`、`task_get`、`task_cancel` |
 | 素材与上下文 | `resource_list`、`resource_read`、`canvas_inspect_image`、`profile_read`、`memory_read`、`projects_list`、`drama_get_context` |
 
 结构化画布写入必须使用最新快照、工具要求的版本或 hash，以及稳定的 `idempotencyKey`。网络中断后保留相同键和参数查询或重试，不能用新键假定上次未执行。站内画布仍受节点编辑租约、活动生成和现有保存冲突规则保护。
 
-当前未开放站内助手的全部能力：没有批量媒体生成工具、素材导入或上传、短剧业务写入、账号管理、任意 shell 或任意网络请求。预演工具处理场景数据，不代表外部 Agent 获得浏览器渲染、截图或录像能力。
+`capabilities_get({})` 返回分组后的工具名、权限、限制和工作流程。传入 `toolName` 可单独读取已授权工具的参数定义。限定画布时，不展示创建画布及全局记忆、项目、资源目录工具。参数错误会尽可能给出 `field`、`issue`、`allowedValues` 和 `requiredAction`，批量参数按从零开始的下标定位。
+
+未开放素材导入或上传、短剧业务写入、账号管理、任意 shell 或任意网络请求。预演工具处理场景数据，不代表外部 Agent 获得浏览器渲染、截图或录像能力。
 
 ### 技能按需读取与提示词
 
@@ -132,17 +135,24 @@ DeepSeek Harness 将单条 Cordis patch 合入 `$DSH_HOME/cordis.patch.yml`，�
 
 ### 单次媒体生成与网站审批
 
-1. 外部 Agent 读取画布和 `model_list`，确认模型支持的输入、尺寸、画质及参考关系。
+1. 外部 Agent 读取画布和 `model_list`，明确选择 `logicalModelId` 或完整的 `channelId` 和 `channelModelKey`。可先用 `generation_quote` 试算，参数同单次生成但不传幂等键和预算。试算不会写入草稿、审批、任务或订单，也不锁定价格。
 2. 调用 `generate_media`，传入 `canvasId`、提示词、模型与规格、参考节点、正数 `maxCredits` 和 `idempotencyKey`。此步骤保存草稿和冻结报价，返回 `operationId`、生成详情、报价与网站审批链接，**不提交收费任务**。
-3. 用户打开 `/mcp?operation=...`，核对完整提示词、模型、规格、引用、报价及积分上限，选择授权或拒绝。拒绝保留草稿，不提交生成或扣费。
+3. 用户打开 `/mcp?operation=...`，核对提示词、模型、规格、引用、报价及积分上限。3D 请求还展示生成方式、参数和视角对应的参考图。拒绝会保留草稿，已批准但尚未提交的请求可以撤回。
 4. 授权只将操作改为 `approved`。原令牌对应的外部 Agent 随后调用 `generation_submit`；服务端复验令牌、报价有效期、积分上限和生成依赖，再通过现有任务链提交。重复提交返回同一任务。
 5. 用 `operation_get` / `task_get` 查询真实状态。提交成功不等于生成完成；任务完成后回写既有草稿，使用 `resource_read` 或 `canvas_inspect_image` 读取结果。
 
-准备、授权和提交是独立状态。报价到期会结束准备态并释放相关引用租约，结果携带 `reason: "quote_expired"`；需要重新准备并审批。取消已提交任务不保证上游立即停止，是否收费以最终账务状态为准。
+`maxCredits` 的最小单位为 0.000001 积分，超过微积分精度的输入会被拒绝。报价过期、授权修改或撤销、提交时确认依赖或价格已变化，都会结束对应的未提交审批并释放引用。可重新读取画布，使用原 `nodeId` 和新幂等键重新准备并审批。取消已提交任务不保证上游立即停止，是否收费以最终账务状态为准。
 
 `model_list` 与 `generate_media` 的媒体模式包含 `image/video/audio/model`。3D 使用原生成工具：`modelOperation` 为 `text_to_model/image_to_model/multiview_to_model`，省略时由实际参考图片数量确定；`modelParameters` 为协议参数的 JSON 对象字符串；`modelReferenceViews` 将参考图片节点 ID 映射到 `front/left/back/right`。多视图须有正面且视角不重复，省略映射时按图片顺序采用这四个视角。模型参数、操作与引用进入准备摘要，提交前重新准入并核对；最终写回同一个模型节点与持久素材，不增设 3D 专用工具或付款流程。
 
 音频使用 `audioParameters`，是否需要正文、可用参考及输出类型以模型合同为准。文本、资料和文件结果可写回文本节点，文件链接仍检查资源归属；已生成的模型文件可通过 `resource_read` 取得元数据及访问地址。媒体生成授权不表示外部 Agent 获得模型浏览器预览或操控世界引擎界面的能力。
+
+### 批量审批与断线恢复
+
+1. `generate_media_batch` 接收一个 `canvasId`、合计积分上限 `maxCredits` 和 1–20 个 `items`。每项使用单次生成的参数，省略 `canvasId`，分别提供 `idempotencyKey` 和 `maxCredits`。同批目标不能重复或互相引用。若准备失败，整批新草稿回滚。原批次重试保持各项参数和键不变，不混入新请求。
+2. 返回 `operationIds`、逐项报价、合计和 `/mcp?batch=...` 链接。用户按需勾选并核对金额，网站一次确认所选项目，未选请求保持原状。批准不会自动提交任务。
+3. `generation_submit_batch` 接收同一授权、同一画布的 `operationIds`。服务端逐项提交，未批和已拒绝项跳过。检查每项的 `status`、`taskIds`、`skipped` 或 `error`。中断时可用原 ID 重试，已经提交的项目不会重新扣费。
+4. 忘记操作编号时，用 `operation_list` 分页找回当前令牌在授权范围内的操作。`task_list` 按 `canvasId` 分页列出任务，两者每页 50 条。`task_get_batch` 按输入顺序返回最多 20 个任务的进度，无法读取的项目标记 `unavailable`。`task_wait` 默认等 10 秒，最多 20 秒，超时返回当前状态。用 `task_get` 查看详细结果。
 
 图片读取返回真实 MCP 图像内容块，供外部模型观察；文本按偏移分段读取。图片或文本的源文件上限为 8 MiB，文本每次最多 16000 字符；其他已就绪媒体返回元数据及短期访问地址。图片观察不调用影策视觉模型，资源和输出仍按当前用户及授权画布隔离。
 

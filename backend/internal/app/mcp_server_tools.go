@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -80,7 +83,18 @@ func mcpAddRequired(schema map[string]any, names ...string) {
 
 func (s *Service) MCPServerTools(principal *MCPAccessPrincipal) []MCPServerTool {
 	tools := []MCPServerTool{}
+	restricted := principal != nil && len(principal.CanvasIDs) > 0
+	page := map[string]any{"type": "integer", "minimum": 1, "maximum": 10000}
+	ids := map[string]any{"type": "array", "items": map[string]any{"type": "string", "minLength": 1, "maxLength": 36}, "uniqueItems": true, "minItems": 1, "maxItems": mcpBatchLimit}
 	add := func(name, description string, schema map[string]any, readOnly bool, scopes ...string) {
+		if restricted {
+			switch name {
+			case "canvas_create", "memory_read", "projects_list", "resource_list":
+				return
+			case "profile_read", "resource_read":
+				mcpAddRequired(schema, "canvasId")
+			}
+		}
 		for _, scope := range scopes {
 			if principal == nil || !principal.HasScope(scope) {
 				return
@@ -106,19 +120,36 @@ func (s *Service) MCPServerTools(principal *MCPAccessPrincipal) []MCPServerTool 
 			mcpAddRequired(schema, "idempotencyKey")
 		}
 		if name == agenttool.GenerateMedia {
+			cloudAgentDeclareMediaModelSelection(entry, false)
 			delete(properties, "configurationChange")
 			delete(properties, "referenceTransientIds")
 			properties["imageParameters"] = mcpString("模型目录声明的图片附加参数 JSON；仅使用当前模型支持的字段")
 			properties["videoWatermark"] = map[string]any{"type": "boolean", "description": "仅在视频模型支持时设置水印选项"}
 			properties["videoArkPrivateAssetUpload"] = map[string]any{"type": "boolean", "description": "视频模型要求时，是否允许把本次参考资源同步到方舟素材库；需要明确知情确认"}
-			properties["maxCredits"] = map[string]any{"type": "number", "exclusiveMinimum": 0, "description": "本次生成允许的最高积分；不等于已批准收费"}
+			properties["maxCredits"] = map[string]any{"type": "number", "exclusiveMinimum": 0, "description": "积分上限，最小单位 0.000001，仍须网站审批"}
 			mcpAddRequired(schema, "maxCredits")
-			add(name, "准备图片、视频或音频：核对模型与参考，创建草稿并返回准确报价和网站审批入口。不调用站内助手，不提交收费任务。用户批准后调用 generation_submit。", schema, false, "generate", "write")
+			add(name, "准备图片、视频、音频或 3D 模型。必须复制 model_list 的一种 selection。创建草稿并返回报价和网站审批入口，获批后调用 generation_submit。", schema, false, "generate", "write")
+			without := func(fields ...string) map[string]any {
+				result, props := maps.Clone(schema), maps.Clone(properties)
+				for _, field := range fields {
+					delete(props, field)
+				}
+				result["properties"] = props
+				result["required"] = slices.DeleteFunc(slices.Clone(schema["required"].([]any)), func(field any) bool { return slices.Contains(fields, field.(string)) })
+				return result
+			}
+			add("generation_quote", "按实际模型和参考试算费用。不会创建草稿、审批、任务或订单，正式生成需重新核价。", without("idempotencyKey", "maxCredits"), true, "generate", "write")
+			add("generate_media_batch", "同一画布批量准备 1 到 20 个独立草稿。每项须有独立幂等键和积分上限，外层 maxCredits 限制合计。全部写入或全部回滚，返回逐项报价和统一审批链接。", mcpObject(map[string]any{"canvasId": properties["canvasId"], "maxCredits": properties["maxCredits"], "items": map[string]any{"type": "array", "minItems": 1, "maxItems": mcpBatchLimit, "items": without("canvasId")}}, "canvasId", "items", "maxCredits"), false, "generate", "write")
 			continue
 		}
 		add(name, function["description"].(string), schema, !rule.write, rule.scopes...)
 	}
-	add("capabilities_get", "读取影策可用工具、权限与工作流程。外部 Agent 自己规划，可使用本地技能或 skill_search 发现网站技能。", mcpObject(map[string]any{}), true)
+	add("capabilities_get", "读取已授权工具分组、限制与工作流程。传 toolName 获取单个工具完整参数。", mcpObject(map[string]any{"toolName": mcpString("工具名")}), true)
+	add("operation_list", "分页恢复本令牌的操作和任务编号，可指定授权画布。每页 50 项，待批准优先。", mcpObject(map[string]any{"canvasId": mcpString("可选画布 ID"), "page": page}), true)
+	add("generation_submit_batch", "按原顺序提交同一授权和画布的已批准项，跳过未批准项。最多 20 项，逐项返回任务或错误，原 ID 可重试。", mcpObject(map[string]any{"operationIds": ids}, "operationIds"), false, "generate", "write")
+	add("task_list", "按授权画布分页查询最近的生成任务摘要，每页 50 项。", mcpObject(map[string]any{"canvasId": mcpString("画布 ID"), "page": page}, "canvasId"), true, "read")
+	add("task_get_batch", "按输入顺序返回最多 20 项任务进度摘要，详细结果用 task_get。", mcpObject(map[string]any{"taskIds": ids}, "taskIds"), true, "read")
+	add("task_wait", "等待任务结束或超时后返回当前结果。默认等 10 秒，最多 20 秒，超时不会取消任务。", mcpObject(map[string]any{"taskId": mcpString("任务 ID"), "timeoutSeconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 20}}, "taskId"), true, "read")
 	add("canvas_list", "分页查找当前授权的画布，返回 ID、标题与版本。", mcpObject(map[string]any{"page": map[string]any{"type": "integer", "minimum": 1, "maximum": 10000}, "search": mcpString("标题关键词")}), true, "read")
 	add("canvas_create", "创建空白个人画布并返回 ID；限定已有画布的令牌不能创建新画布。", mcpObject(map[string]any{"title": map[string]any{"type": "string", "minLength": 1, "maxLength": 100}, "idempotencyKey": map[string]any{"type": "string", "minLength": 8, "maxLength": 128}}, "title", "idempotencyKey"), false, "write")
 	add("skills_list", "分页浏览账号已加入或自建且启用的技能。先读简介，按需读取 SKILL.md，manual 技能只在用户点名时使用。", mcpObject(map[string]any{"offset": map[string]any{"type": "integer", "minimum": 0}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 50}}), true, "skills")
@@ -155,7 +186,8 @@ func (s *Service) MCPCallTool(ctx context.Context, principal *MCPAccessPrincipal
 		return nil, BadAuthRequest("MCP 参数超过 128 KiB")
 	}
 	var definition *MCPServerTool
-	for _, candidate := range s.MCPServerTools(principal) {
+	tools := s.MCPServerTools(principal)
+	for _, candidate := range tools {
 		if candidate.Name == name {
 			definition = &candidate
 			break
@@ -189,11 +221,13 @@ func (s *Service) MCPCallTool(ctx context.Context, principal *MCPAccessPrincipal
 		return nil, BadAuthRequest("数值超出安全范围，请检查分页偏移、尺寸和金额")
 	}
 	if err = resolved.Validate(args); err != nil {
-		return nil, BadAuthRequest("工具参数不符合 schema，请核对必填字段和类型")
+		return nil, mcpSchemaError(&schema, args, "")
 	}
-	raw, err = json.Marshal(args)
-	if err != nil {
-		return nil, err
+	if name != "generate_media" && name != "generate_media_batch" {
+		raw, err = json.Marshal(args)
+		if err != nil {
+			return nil, err
+		}
 	}
 	canvasID := stringValue(args["canvasId"])
 	if canvasID != "" {
@@ -235,7 +269,28 @@ func (s *Service) MCPCallTool(ctx context.Context, principal *MCPAccessPrincipal
 	}
 	switch name {
 	case "capabilities_get":
-		return map[string]any{"version": 1, "scopes": principal.Scopes, "canvasIds": principal.CanvasIDs, "tools": s.MCPServerTools(principal), "workflow": "外部 Agent 负责推理：发现技能并按需读取，读画布和模型能力，写入前使用最新快照；generate_media 只准备草稿与报价，用户在网站批准后 generation_submit；任务完成后读取结果。可同时使用本地已安装技能。不会启动站内助手。", "mediaApproval": "website_required", "localSkillInstallation": false}, nil
+		groups := map[string][]string{}
+		requested := stringValue(args["toolName"])
+		for _, tool := range tools {
+			if tool.Name == requested {
+				return tool, nil
+			}
+			group, _, _ := strings.Cut(tool.Name, "_")
+			switch group {
+			case "skill", "skills", "prompt":
+				group = "skills"
+			case "model", "generate", "generation":
+				group = "generation"
+			case "canvas", "task", "operation", "resource", "previs":
+			default:
+				group = "context"
+			}
+			groups[group] = append(groups[group], tool.Name)
+		}
+		if requested != "" {
+			return nil, NotFound("工具不存在或未获授权")
+		}
+		return map[string]any{"version": 2, "scopes": principal.Scopes, "canvasIds": principal.CanvasIDs, "tools": groups, "limits": map[string]any{"batch": mcpBatchLimit, "argumentsBytes": repository.MCPOperationArgumentsLimit, "pending": repository.MCPOperationPendingLimit, "quoteSeconds": int(cloudAgentMediaQuoteLifetime.Seconds()), "waitSeconds": 20}, "workflow": "按需读取技能、画布和 model_list，复制一种 selection。generation_quote 可试算。generate_media 或 generate_media_batch 准备草稿，用户在网站审批后调用 generation_submit 或 generation_submit_batch。断线用 operation_list 恢复。", "mediaApproval": "website_required", "localSkillInstallation": false}, nil
 	case "canvas_list":
 		return s.mcpListCanvases(principal, args)
 	case "canvas_create":
@@ -266,16 +321,38 @@ func (s *Service) MCPCallTool(ctx context.Context, principal *MCPAccessPrincipal
 		return s.ListProjectsPage(principal.UserID, max(1, mcpInt(args, "page")), 30)
 	case "generate_media":
 		return s.MCPPrepareGeneration(ctx, principal, raw)
+	case "generation_quote":
+		return s.mcpQuoteGeneration(ctx, principal, raw)
+	case "generate_media_batch":
+		return s.mcpPrepareBatch(ctx, principal, raw)
+	case "generation_submit_batch":
+		return s.mcpSubmitBatch(ctx, principal, stringSlice(args["operationIds"]))
+	case "operation_list":
+		canvases := principal.CanvasIDs
+		if canvasID != "" {
+			canvases = []string{canvasID}
+		}
+		return s.repo.WithContext(ctx).ListMCPOperations(principal.UserID, principal.TokenID, canvases, false, max(1, mcpInt(args, "page")))
 	case "generation_submit":
 		return s.MCPSubmitGeneration(ctx, principal, stringValue(args["operationId"]))
 	case "operation_get":
 		operation, e := s.repo.MCPOperationForUser(principal.UserID, stringValue(args["operationId"]))
-		if e != nil || operation.TokenID != principal.TokenID {
+		if e != nil || operation.TokenID != principal.TokenID || !principal.AllowCanvas(operation.CanvasID) {
 			return nil, NotFound("操作不存在或不属于当前令牌")
 		}
 		return s.MCPGetOperation(principal.UserID, operation.ID)
 	case "task_get":
 		return s.MCPGetTask(ctx, principal, stringValue(args["taskId"]))
+	case "task_wait":
+		return s.mcpWaitTask(ctx, principal, stringValue(args["taskId"]), mcpInt(args, "timeoutSeconds"))
+	case "task_list":
+		return s.mcpTaskPage(ctx, principal, canvasID, nil, max(1, mcpInt(args, "page")))
+	case "task_get_batch":
+		ids := stringSlice(args["taskIds"])
+		if err := validateMCPBatchIDs(ids); err != nil {
+			return nil, err
+		}
+		return s.mcpTaskPage(ctx, principal, "", ids, 1)
 	case "task_cancel":
 		task, e := s.Task(principal.UserID, stringValue(args["taskId"]))
 		if e != nil {
@@ -328,7 +405,7 @@ func (s *Service) mcpWriteCanvas(ctx context.Context, p *MCPAccessPrincipal, can
 			return e
 		}
 		op := &model.MCPOperation{ID: newID(), UserID: p.UserID, TokenID: p.TokenID, CanvasID: canvasID, ToolName: call.Function.Name, IdempotencyKey: call.ID, ArgumentsJSON: string(raw), ArgumentsHash: creationHash(json.RawMessage(raw)), Status: "completed", ResultJSON: "{}", PreparedJSON: "{}", TaskIDsJSON: "[]", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
-		created, stored, e := repo.CreateMCPOperation(op, 10000)
+		created, stored, e := repo.CreateMCPOperation(op, repository.MCPOperationRecordLimit)
 		if e != nil {
 			return e
 		}
@@ -373,7 +450,7 @@ func (s *Service) mcpCreateCanvas(ctx context.Context, p *MCPAccessPrincipal, ar
 			return err
 		}
 		op := &model.MCPOperation{ID: newID(), UserID: p.UserID, TokenID: p.TokenID, CanvasID: id, ToolName: "canvas_create", IdempotencyKey: key, ArgumentsJSON: string(raw), ArgumentsHash: creationHash(raw), Status: model.MCPOperationCompleted, ResultJSON: "{}", PreparedJSON: "{}", TaskIDsJSON: "[]"}
-		created, stored, err := repo.CreateMCPOperation(op, 10000)
+		created, stored, err := repo.CreateMCPOperation(op, repository.MCPOperationRecordLimit)
 		if err != nil {
 			return err
 		}
@@ -422,6 +499,96 @@ func (s *Service) mcpListCanvases(p *MCPAccessPrincipal, args map[string]any) (a
 	start := min(len(items), (page-1)*30)
 	end := min(len(items), start+30)
 	return map[string]any{"projects": items[start:end], "total": len(items), "page": page, "hasMore": end < len(items)}, nil
+}
+
+// Diagnose only schema-declared fields. Do not echo raw validator messages,
+// arbitrary keys or user-supplied values into external tool responses.
+func mcpSchemaError(schema *jsonschema.Schema, value any, path string) error {
+	if obj, ok := value.(map[string]any); ok && len(schema.Properties) > 0 {
+		prefix := path
+		if prefix != "" {
+			prefix += "."
+		}
+		for _, key := range schema.Required {
+			if _, exists := obj[key]; !exists {
+				return cloudAgentFieldError(prefix+key, "required", "缺少必填参数 "+prefix+key)
+			}
+		}
+		for _, key := range slices.Sorted(maps.Keys(schema.Properties)) {
+			prop := schema.Properties[key]
+			if arg, exists := obj[key]; exists {
+				if validator, err := prop.Resolve(nil); err == nil && validator.Validate(arg) != nil {
+					return mcpSchemaError(prop, arg, prefix+key)
+				}
+			}
+		}
+		if schema.Properties["logicalModelId"] != nil {
+			body, _ := json.Marshal(obj)
+			var a cloudAgentMediaArgs
+			if json.Unmarshal(body, &a) == nil {
+				if err := validateCloudAgentModelSelection(string(body), a); err != nil {
+					var field *cloudAgentFieldArgumentError
+					if errors.As(err, &field) {
+						return cloudAgentFieldError(prefix+field.Field, field.Issue, field.Error())
+					}
+				}
+			}
+		}
+		for key := range obj {
+			if schema.Properties[key] == nil {
+				return cloudAgentFieldError(firstNonEmpty(path, "arguments"), "unexpected_field", "请移除参数规范以外的字段")
+			}
+		}
+	}
+	if items, ok := value.([]any); ok && schema.Items != nil {
+		if validator, err := schema.Items.Resolve(nil); err == nil {
+			for i, item := range items {
+				if validator.Validate(item) != nil {
+					return mcpSchemaError(schema.Items, item, fmt.Sprintf("%s[%d]", path, i))
+				}
+			}
+		}
+	}
+	path = firstNonEmpty(path, "arguments")
+	if len(schema.Enum) > 0 {
+		return cloudAgentFieldErrorWithAllowed(path, "invalid_value", "请使用允许的参数值", schema.Enum)
+	}
+	return cloudAgentFieldError(path, "invalid_value", "请检查 "+path+" 的类型、取值范围或字段组合")
+}
+
+func MCPToolError(err error) map[string]any {
+	err = MCPPublicError(err)
+	value := map[string]any{"code": 500, "reason": "internal_error", "message": "影策操作失败，请重试或查看网站状态", "retryable": false, "requiredAction": "check_status"}
+	var appErr *AppError
+	if errors.As(err, &appErr) {
+		value["message"], value["reason"], value["code"], value["retryable"] = appErr.Message, string(appErr.Reason), appErr.Code, appErr.Retryable
+		if appErr.Retryable {
+			value["requiredAction"] = "retry"
+		} else if appErr.Status == 400 {
+			value["requiredAction"] = "correct_arguments"
+		}
+	}
+	var field *cloudAgentFieldArgumentError
+	if errors.As(err, &field) {
+		value["field"], value["issue"], value["requiredAction"] = field.Field, field.Issue, "correct_arguments"
+		if field.AllowedValues != nil {
+			value["allowedValues"] = field.AllowedValues
+		}
+	}
+	var admission *cloudAgentMediaAdmissionError
+	if errors.As(err, &admission) {
+		value["reason"], value["retryable"] = admission.Reason, admission.Retryable
+		if admission.RequiredAction != "" {
+			value["requiredAction"] = admission.RequiredAction
+		}
+		if admission.Reason == "approval_stale" {
+			value["retryable"], value["requiredAction"] = false, "reprepare"
+		}
+		if admission.Reason == "snapshot_conflict" {
+			value["requiredAction"] = "reread_canvas"
+		}
+	}
+	return value
 }
 
 func MCPPublicError(err error) error {

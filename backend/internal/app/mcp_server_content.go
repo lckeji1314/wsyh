@@ -280,18 +280,12 @@ func mcpRestrictedTextReadAllowed(payload string, call cloudAgentCall) bool {
 	return true
 }
 
-func (s *Service) MCPListOperations(userID string) (any, error) {
-	rows, err := s.repo.ListMCPOperations(userID, "", 50)
-	if err != nil {
+func (s *Service) MCPListOperations(userID, kind string, page int) (any, error) {
+	if err := s.RequireSkillAccess(userID); err != nil {
 		return nil, err
 	}
-	items := []any{}
-	for _, row := range rows {
-		view, err := s.MCPGetOperation(userID, row.ID)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, view)
+	if (kind != "" && kind != "generation") || page < 1 || page > 10000 {
+		return nil, BadAuthRequest("请检查操作类型和页码")
 	}
-	return items, nil
+	return s.repo.ListMCPOperations(userID, "", nil, kind == "generation", page)
 }

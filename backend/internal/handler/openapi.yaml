@@ -3716,11 +3716,48 @@ paths:
       tags: [mcp]
       operationId: listMCPAccessOperations
       summary: 查看本人最近的MCP操作及媒体审批
-      description: 仅登录Cookie鉴权；最多50条，包含画布写入回执和媒体生成操作。Cache-Control=no-store。
+      description: 仅登录Cookie鉴权。每页50条摘要，待审批优先，不触发回写。默认包含画布写入与媒体操作。Cache-Control=no-store。
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [generation] }, description: 传generation时只查询媒体生成 }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, maximum: 10000, default: 1 } }
       security: [{ sessionCookie: [] }]
       responses:
         '200':
-          description: data.items为操作视图
+          description: data.items为操作摘要，pendingCount为全部匹配且未过期的待审批请求数
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Envelope' }
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [items, page, hasMore, pendingCount]
+                        properties:
+                          items: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/MCPAccessOperationSummary' } }
+                          page: { type: integer }
+                          hasMore: { type: boolean }
+                          pendingCount: { type: integer, format: int64 }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /mcp-access/operations/batch:
+    get:
+      tags: [mcp]
+      operationId: getMCPBatchPreview
+      summary: 按输入顺序查看同一授权和画布的媒体审批详情
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - name: ids
+          in: query
+          required: true
+          style: form
+          explode: false
+          schema: { type: array, minItems: 1, maxItems: 20, uniqueItems: true, items: { type: string, maxLength: 36 } }
+      responses:
+        '200':
+          description: 本人的生成请求详情
           content:
             application/json:
               schema:
@@ -3732,9 +3769,50 @@ paths:
                         type: object
                         required: [items]
                         properties:
-                          items: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/MCPAccessOperation' } }
+                          items: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/MCPAccessOperation' } }
+        '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /mcp-access/operations/decision:
+    post:
+      tags: [mcp]
+      operationId: decideMCPBatch
+      summary: 原子授权、拒绝或撤回所选生成请求，不提交任务
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [operationIds, decision]
+              properties:
+                operationIds: { type: array, minItems: 1, maxItems: 20, uniqueItems: true, items: { type: string, maxLength: 36 } }
+                decision: { type: string, enum: [approve, reject] }
+                amountMicrocredits: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991, description: approve时必填，必须与所选报价合计一致 }
+      responses:
+        '200':
+          description: 整批决定已保存
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Envelope' }
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [count, decision]
+                        properties:
+                          count: { type: integer }
+                          decision: { type: string, enum: [approve, reject] }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
   /mcp-access/operations/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -3768,7 +3846,7 @@ paths:
       description: |
         仅登录Cookie鉴权，MCP Bearer不能代替用户审批。请求最多4KiB。
         approve仅将pending_approval置为approved，不自动提交任务或调用模型；原令牌随后调用generation_submit。
-        reject保留草稿，不提交生成或扣费。只接受本人generate_media操作，报价过期、预算不足或状态冲突时拒绝。
+        reject可拒绝待审批请求或撤回已批准但尚未提交的请求，保留草稿并释放引用租约。已提交任务不能撤回。
         同一approved/approve或rejected/reject重复决定返回现有结果。
       security: [{ sessionCookie: [] }]
       requestBody:
@@ -6975,6 +7053,11 @@ components:
       description: 冻结并展示供用户审批的生成公开参数；不包含上游凭据、内部准备态或模型运行循环。
       properties:
         mode: { type: string, enum: [image, video, audio, model] }
+        modelOperation: { type: string, enum: [text_to_model, image_to_model, multiview_to_model] }
+        modelParameters: { type: string, description: 3D模型协议参数的JSON对象字符串 }
+        modelReferenceViews:
+          type: object
+          additionalProperties: { type: string, enum: [front, left, back, right] }
         prompt: { type: string }
         nodeId: { type: string }
         title: { type: string }
@@ -6997,12 +7080,6 @@ components:
         videoEndFrameNodeId: { type: string }
         audioMode: { type: string }
         audioParameters: { type: string, description: 音频协议附加参数JSON，审批时完整展示 }
-        modelOperation: { type: string, enum: [text_to_model, image_to_model, multiview_to_model] }
-        modelParameters: { type: string, description: 3D 模型协议附加参数JSON，审批时完整展示 }
-        modelReferenceViews:
-          type: object
-          additionalProperties: { type: string, enum: [front, left, back, right] }
-          description: 参考图片节点ID对应的模型视角
         audioVoiceBindings:
           type: array
           nullable: true
@@ -7012,6 +7089,21 @@ components:
               characterNodeId: { type: string }
               audioNodeId: { type: string }
         snapshotHash: { type: string, description: 冻结画布内容的校验身份 }
+    MCPAccessOperationSummary:
+      type: object
+      required: [id, tokenId, canvasId, toolName, title, status, createdAt, updatedAt, expiresAt, archived, taskIds]
+      properties:
+        id: { type: string }
+        tokenId: { type: string }
+        canvasId: { type: string }
+        toolName: { type: string }
+        title: { type: string }
+        status: { type: string, enum: [pending_approval, approved, submitted, completed, failed, rejected] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        archived: { type: boolean }
+        taskIds: { type: array, items: { type: string } }
     MCPAccessOperation:
       type: object
       required: [id, operationId, tokenId, canvasId, toolName, status, createdAt, updatedAt, expiresAt, taskIds, result, approvalUrl]
@@ -7025,7 +7117,10 @@ components:
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         expiresAt: { type: string, format: date-time }
-        approvalUrl: { type: string, description: "网站内的/mcp?operation=ID路径；仅generate_media需要审批" }
+        approvalUrl: { type: string, description: "网站内的/mcp?operation=ID路径，仅generate_media需要审批" }
+        archived: { type: boolean, description: 已归档的回执不再包含生成正文和参考详情 }
+        title: { type: string }
+        maxChargeMicrocredits: { type: integer, format: int64 }
         taskIds: { type: array, items: { type: string } }
         result:
           type: object

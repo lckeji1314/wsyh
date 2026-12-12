@@ -16,4 +16,5 @@ type MCPResourceContent = app.MCPResourceContent
 type MCPServerTool = app.MCPServerTool
 
 var MCPPublicError = app.MCPPublicError
+var MCPToolError = app.MCPToolError
 var MCPInstallationGuide = app.MCPInstallationGuide

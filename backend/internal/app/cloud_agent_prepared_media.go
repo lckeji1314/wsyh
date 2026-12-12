@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"sort"
 	"strings"
 	"time"
@@ -9,6 +10,8 @@ import (
 	"yingce/backend/internal/canvas/contract"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
+
+	"gorm.io/gorm"
 )
 
 const cloudAgentMediaQuoteLifetime = 30 * time.Minute
@@ -144,8 +147,11 @@ func cloudAgentPreparedReferences(repo *repository.Repository, userID string, pr
 		for _, ref := range creationMaps(prepared.Input[field]) {
 			id := strings.TrimPrefix(stringValue(ref["storageKey"]), "resource:")
 			resource, err := repo.ResourceForUser(userID, id)
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, err
+			}
 			if err != nil || resource.Status != model.ResourceStatusReady || prepared.ResourceSignatures[id] != cloudAgentResourceSignature(resource) {
-				return nil, creationConflict("已批准的参考资源已失效或不再属于当前用户，请重新准备生成；未提交任务")
+				return nil, cloudAgentStaleApprovalError("已批准的参考资源已失效，请重新读取画布并准备生成", "reread_canvas")
 			}
 			copy := map[string]any{}
 			for key, value := range ref {
@@ -300,6 +306,10 @@ func validateCloudAgentPreparedAdmission(repo *repository.Repository, userID str
 				return cloudAgentStaleApprovalError("角色卡已变化，请重新读取画布后再申请审批；未提交任务", "reread_canvas")
 			}
 			character, err := cloudAgentResolveCharacter(repo, userID, canvas.ProjectID, node)
+			var appErr *AppError
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) && (!errors.As(err, &appErr) || appErr.Status >= 500) {
+				return err
+			}
 			if err != nil || character.Card.VersionID != versionID {
 				return cloudAgentStaleApprovalError("角色卡版本已变化，请重新读取画布后再申请审批；未提交任务", "reread_canvas")
 			}

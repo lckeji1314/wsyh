@@ -195,7 +195,7 @@ func TestMCPMediaApprovalIdempotencyAndBackgroundWriteback(t *testing.T) {
 }
 
 func TestMCPMediaRevocationExpiryAndBudgetBlockSubmission(t *testing.T) {
-	for _, reason := range []string{"revoked", "expired", "changed_input", "authorization_changed"} {
+	for _, reason := range []string{"revoked", "expired", "changed_input", "authorization_changed", "withdrawn", "price_changed", "changed_draft"} {
 		t.Run(reason, func(t *testing.T) {
 			s, db, principal, raw := mcpMediaFixture(t)
 			ctx := context.Background()
@@ -208,6 +208,32 @@ func TestMCPMediaRevocationExpiryAndBudgetBlockSubmission(t *testing.T) {
 				t.Fatal(err)
 			}
 			switch reason {
+			case "withdrawn":
+				if _, err := s.MCPDecideOperation(ctx, "user", id, "reject"); err != nil {
+					t.Fatal(err)
+				}
+			case "price_changed":
+				if err := db.Model(&model.ChannelModelPriceTier{}).Where("id = ?", "video-tier").Update("unit_price_microcredits", 1000000).Error; err != nil {
+					t.Fatal(err)
+				}
+			case "changed_draft":
+				canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+				if err != nil {
+					t.Fatal(err)
+				}
+				var doc map[string]any
+				if err := json.Unmarshal([]byte(canvas.PayloadJSON), &doc); err != nil {
+					t.Fatal(err)
+				}
+				for _, node := range creationMaps(doc["nodes"]) {
+					if node["id"] == "video-shot-1" {
+						node["locked"] = true
+					}
+				}
+				payload, _ := json.Marshal(doc)
+				if err := db.Model(&model.CanvasProject{}).Where("id = ?", canvas.ID).Update("payload_json", string(payload)).Error; err != nil {
+					t.Fatal(err)
+				}
 			case "revoked":
 				if err := s.RevokeMCPAccessToken("user", principal.TokenID); err != nil {
 					t.Fatal(err)
@@ -243,6 +269,25 @@ func TestMCPMediaRevocationExpiryAndBudgetBlockSubmission(t *testing.T) {
 			if tasks != 0 || orders != 0 {
 				t.Fatalf("invalid approval charged: tasks=%d orders=%d", tasks, orders)
 			}
+			row, err := s.repo.MCPOperationForUser("user", id)
+			if err != nil || (row.Status != model.MCPOperationFailed && row.Status != model.MCPOperationRejected) {
+				t.Fatalf("draft remained occupied: %v %v", row.Status, err)
+			}
+			var leases int64
+			if err := db.Model(&model.CloudAgentResourceLease{}).Where("owner_id = ?", "mcp:"+id).Count(&leases).Error; err != nil || leases != 0 {
+				t.Fatalf("stale leases: %d %v", leases, err)
+			}
+			if reason == "changed_input" || reason == "withdrawn" || reason == "authorization_changed" {
+				var next mcpGenerationInput
+				if err := json.Unmarshal(raw, &next); err != nil {
+					t.Fatal(err)
+				}
+				next.IdempotencyKey, next.SnapshotHash = "mcp-next-attempt", ""
+				body, _ := json.Marshal(next)
+				if _, err := s.MCPPrepareGeneration(ctx, principal, body); err != nil {
+					t.Fatalf("draft cannot be reused: %v", err)
+				}
+			}
 		})
 	}
 	s, db, principal, raw := mcpMediaFixture(t)
@@ -258,6 +303,176 @@ func TestMCPMediaRevocationExpiryAndBudgetBlockSubmission(t *testing.T) {
 	var operations int64
 	if err := db.Model(&model.MCPOperation{}).Count(&operations).Error; err != nil || operations != 0 {
 		t.Fatalf("over-budget generation created operation: %d %v", operations, err)
+	}
+}
+
+func TestMCPMediaExactDecimalAndDiscovery(t *testing.T) {
+	for text, want := range map[string]int64{"1.001": 1001000, "1e-6": 1, "0.000001": 1, "9007199254.740991": 9007199254740991, "1.00100000000000001": 0, "1e-7": 0, "0": 0, "-1": 0, "9e10000000": 0, "9007199254.740992": 0} {
+		got, err := mcpGenerationBudget(json.RawMessage(text))
+		if got != want || (err != nil) != (want == 0) {
+			t.Errorf("budget %q got %d %v", text, got, err)
+		}
+	}
+	s, _, p, _ := mcpMediaFixture(t)
+	ctx := context.Background()
+	value, err := s.MCPCallTool(ctx, p, "capabilities_get", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(value)
+	if len(data) > 8192 || strings.Contains(string(data), "inputSchema") || strings.Contains(string(data), `"canvas_create"`) || !strings.Contains(string(data), `"generation_quote"`) {
+		t.Fatalf("unexpected discovery: %s", data)
+	}
+	tool, err := s.MCPCallTool(ctx, p, "capabilities_get", json.RawMessage(`{"toolName":"generate_media"}`))
+	if err != nil || len(tool.(MCPServerTool).InputSchema["oneOf"].([]map[string]any)) != 2 {
+		t.Fatalf("schema: %v", err)
+	}
+	_, err = s.MCPCallTool(ctx, p, "generate_media", json.RawMessage(`{"canvasId":"agent-canvas","mode":"video","prompt":"shot","referenceNodeIds":[],"idempotencyKey":"schema-test","maxCredits":1}`))
+	if detail := MCPToolError(err); detail["field"] != "logicalModelId" || detail["issue"] != "required" {
+		t.Fatalf("missing actionable model feedback: %v", detail)
+	}
+	_, err = s.MCPCallTool(ctx, p, "generate_media", json.RawMessage(`{"canvasId":"agent-canvas","mode":"video","prompt":"shot","logicalModelId":"example","referenceNodeIds":[],"idempotencyKey":"schema-test","maxCredits":1.00100000000000001}`))
+	if detail := MCPToolError(err); detail["field"] != "maxCredits" {
+		t.Fatalf("budget precision lost: %v", detail)
+	}
+}
+
+func TestMCPMediaQuoteBatchAndRecovery(t *testing.T) {
+	s, db, p, _ := mcpMediaFixture(t)
+	ctx := context.Background()
+	call := func(name string, args any) any {
+		t.Helper()
+		raw, _ := json.Marshal(args)
+		value, err := s.MCPCallTool(ctx, p, name, raw)
+		if err != nil {
+			t.Fatalf("%s: %v %v", name, err, MCPToolError(err))
+		}
+		return value
+	}
+	item := map[string]any{"canvasId": "agent-canvas", "mode": "video", "channelId": "channel", "channelModelKey": "seedance-test", "prompt": "测试镜头", "referenceNodeIds": []string{"hero", "cat"}, "durationSeconds": 12, "size": "9:16", "videoGenerateAudio": true}
+	before, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	quote := call("generation_quote", item).(map[string]any)
+	amount := quote["amountMicrocredits"].(int64)
+	if amount <= 0 || quote["binding"] != false {
+		t.Fatal(quote)
+	}
+	delete(item, "canvasId")
+	item["idempotencyKey"], item["maxCredits"] = "mcp-batch-first", 1.001
+	second := map[string]any{}
+	for k, v := range item {
+		second[k] = v
+	}
+	second["idempotencyKey"] = "mcp-batch-second"
+	batch := map[string]any{"items": []any{item, second}, "canvasId": "agent-canvas", "maxCredits": float64(amount*2-1) / float64(CreditScale)}
+	low, _ := json.Marshal(batch)
+	if _, err := s.MCPCallTool(ctx, p, "generate_media_batch", low); err == nil {
+		t.Fatal("accepted insufficient aggregate budget")
+	}
+	after, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	if after.PayloadJSON != before.PayloadJSON {
+		t.Fatal("quote or budget failure edited canvas")
+	}
+	for _, table := range []any{&model.MCPOperation{}, &model.CloudAgentResourceLease{}, &model.Task{}, &model.BillingOrder{}} {
+		var n int64
+		if err := db.Model(table).Count(&n).Error; err != nil || n != 0 {
+			t.Fatalf("quote wrote %T: %d %v", table, n, err)
+		}
+	}
+	batch["maxCredits"] = 1
+	result := call("generate_media_batch", batch).(map[string]any)
+	ids := result["operationIds"].([]string)
+	if len(ids) != 2 || result["amountMicrocredits"] != amount*2 || ids[0] == ids[1] {
+		t.Fatal(result)
+	}
+	replay := call("generate_media_batch", batch).(map[string]any)
+	if replay["approvalUrl"] != result["approvalUrl"] {
+		t.Fatal("replay changed approval IDs")
+	}
+	view, err := s.MCPBatchPreview(ctx, "user", ids)
+	if err != nil || len(view) != 2 || view[0]["maxChargeMicrocredits"] != int64(1001000) {
+		t.Fatalf("preview: %v", err)
+	}
+	if _, err := s.MCPDecideOperations(ctx, "user", ids, "approve", &amount); err == nil {
+		t.Fatal("wrong total accepted")
+	}
+	page := call("operation_list", map[string]any{}).(*repository.MCPOperationPage)
+	if page.PendingCount != 2 || len(page.Items) != 2 {
+		t.Fatal(page)
+	}
+	if _, err := s.MCPDecideOperations(ctx, "user", ids[:1], "approve", &amount); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.MCPDecideOperations(ctx, "user", ids[1:], "reject", nil); err != nil {
+		t.Fatal(err)
+	}
+	var taskID string
+	for range 2 {
+		items := call("generation_submit_batch", map[string]any{"operationIds": ids}).(map[string]any)["items"].([]map[string]any)
+		if items[0]["status"] != "submitted" || items[1]["skipped"] != true {
+			t.Fatalf("batch submit: %v", items)
+		}
+		id := items[0]["taskIds"].([]string)[0]
+		if taskID != "" && id != taskID {
+			t.Fatal("duplicate task")
+		}
+		taskID = id
+	}
+	for _, table := range []any{&model.Task{}, &model.BillingOrder{}} {
+		var n int64
+		if err := db.Model(table).Count(&n).Error; err != nil || n != 1 {
+			t.Fatalf("submit wrote %T: %d %v", table, n, err)
+		}
+	}
+	tasks := call("task_get_batch", map[string]any{"taskIds": []string{"missing", taskID}}).(map[string]any)["items"].([]map[string]any)
+	if tasks[0]["unavailable"] != true || tasks[1]["taskId"] != taskID {
+		t.Fatal(tasks)
+	}
+	call("task_list", map[string]any{"canvasId": "agent-canvas"})
+	if _, err := s.MCPDecideOperation(ctx, "user", ids[0], "reject"); err == nil {
+		t.Fatal("withdrew submitted task")
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := s.mcpWaitTask(cancelled, p, taskID, 10); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	call("task_wait", map[string]any{"taskId": taskID, "timeoutSeconds": 1})
+}
+
+func TestMCPMediaArchiveReplayAndApprovalPriority(t *testing.T) {
+	s, db, p, raw := mcpMediaFixture(t)
+	ctx := context.Background()
+	result, err := s.MCPPrepareGeneration(ctx, p, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := result.(map[string]any)["operationId"].(string)
+	var edits []model.MCPOperation
+	for i := range 51 {
+		key := fmt.Sprintf("edit-%04d", i)
+		edits = append(edits, model.MCPOperation{ID: key, UserID: "user", TokenID: p.TokenID, CanvasID: "agent-canvas", ToolName: "canvas_apply_ops", Status: "completed", ArgumentsJSON: "{}", ArgumentsHash: creationHash(map[string]any{}), IdempotencyKey: key, ResultJSON: `{"committed":true}`, TaskIDsJSON: "[]", PreparedJSON: "{}"})
+	}
+	if err := db.Create(&edits).Error; err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.repo.ListMCPOperations("user", "", nil, false, 1)
+	if err != nil || page.PendingCount != 1 || !page.HasMore || page.Items[0].ID != id {
+		t.Fatalf("priority: %v %v", page, err)
+	}
+	if _, err := s.MCPDecideOperation(ctx, "user", id, "reject"); err != nil {
+		t.Fatal(err)
+	}
+	extra := edits[0]
+	extra.ID, extra.IdempotencyKey = "extra-key", "extra-key"
+	if created, _, err := s.repo.CreateMCPOperation(&extra, 52); err != nil || !created {
+		t.Fatalf("capacity: %v", err)
+	}
+	view, err := s.MCPPrepareGeneration(ctx, p, raw)
+	if err != nil || view.(map[string]any)["archived"] != true || view.(map[string]any)["operationId"] != id || view.(map[string]any)["quote"] == nil {
+		t.Fatalf("archived receipt: %v %v", view, err)
+	}
+	if created, old, err := s.repo.CreateMCPOperation(&edits[0], 52); err != nil || created || old.ResultJSON != edits[0].ResultJSON {
+		t.Fatalf("edit replay: %v", err)
 	}
 }
 

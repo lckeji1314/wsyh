@@ -73,6 +73,9 @@ export interface MCPGenerationPreview {
     audioMode?: string;
     audioParameters?: string;
     audioVoiceBindings?: unknown;
+    modelOperation?: "text_to_model" | "image_to_model" | "multiview_to_model";
+    modelParameters?: string;
+    modelReferenceViews?: Record<string, "front" | "left" | "back" | "right">;
 }
 
 export interface MCPGenerationQuote {
@@ -86,6 +89,8 @@ export interface MCPGenerationQuote {
 
 export interface MCPAccessOperation {
     id: string;
+    title?: string;
+    archived?: boolean;
     operationId?: string;
     canvasId: string;
     tokenId?: string;
@@ -99,6 +104,7 @@ export interface MCPAccessOperation {
     references?: Array<{ nodeId: string; title: string; type: string }>;
     quote?: MCPGenerationQuote;
     maxCredits?: number;
+    maxChargeMicrocredits?: number;
     taskIds?: string[];
     result?: Record<string, unknown>;
 }
@@ -131,8 +137,23 @@ export function getMCPInstallation(id: string, signal?: AbortSignal) {
     return http.get<MCPInstallation>(`/mcp-access/installations/${encodeURIComponent(id)}`, { signal, timeout: 15_000 });
 }
 
-export function listMCPAccessOperations(signal?: AbortSignal) {
-    return http.get<{ items: MCPAccessOperation[] }>("/mcp-access/operations", { signal, timeout: 15_000 });
+export interface MCPOperationPage {
+    items: MCPAccessOperation[];
+    pendingCount: number;
+    page: number;
+    hasMore: boolean;
+}
+
+export function listMCPAccessOperations(page: number, signal?: AbortSignal) {
+    return http.get<MCPOperationPage>("/mcp-access/operations", { params: { kind: "generation", page }, signal, timeout: 15_000 });
+}
+
+export function getMCPBatchPreview(ids: string, signal?: AbortSignal) {
+    return http.get<{ items: MCPAccessOperation[] }>("/mcp-access/operations/batch", { params: { ids }, signal, timeout: 15_000 });
+}
+
+export function decideMCPBatch(operationIds: string[], decision: "approve" | "reject", amountMicrocredits?: number) {
+    return http.post<{ count: number; decision: string }>("/mcp-access/operations/decision", { operationIds, decision, amountMicrocredits }, { timeout: 15_000 });
 }
 
 export function getMCPAccessOperation(id: string, signal?: AbortSignal) {

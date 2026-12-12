@@ -44,6 +44,8 @@ const { default: MCPManager } = await import("../../src/components/mcp/mcp-manag
 const { MCPConnectionEditor } = await import("../../src/components/mcp/mcp-connection-editor");
 const { AgentConnectorsBar } = await import("../../src/components/canvas/canvas-cloud-agent-connectors");
 const { QuickConnect, TokenManager } = await import("../../src/pages/mcp/mcp-access-setup");
+const { default: MCPAccessPage } = await import("../../src/pages/mcp");
+const { MemoryRouter } = await import("react-router");
 const { ApiError, http } = await import("../../src/services/api/request");
 const { useUserStore } = await import("../../src/stores/use-user-store");
 const template: MCPServerTemplate = {
@@ -153,6 +155,85 @@ async function click(text: string) {
     await act(async () => button(text).click());
     await settle();
 }
+function modelOperation(id: string) {
+    const expiresAt = new Date(Date.now() + 60_000).toISOString();
+    return {
+        id,
+        tokenId: "token-a",
+        toolName: "generate_media",
+        canvasId: "canvas-a",
+        status: "pending_approval",
+        createdAt: new Date().toISOString(),
+        expiresAt,
+        maxCredits: 2,
+        maxChargeMicrocredits: 2_000_000,
+        quote: { id: "quote-" + id, amountCredits: 1.001, amountMicrocredits: 1_001_000, billingMode: "fixed_request", estimated: false, expiresAt },
+        references: [
+            { nodeId: "ref1", title: "角色正面", type: "image" },
+            { nodeId: "ref2", title: "角色背面", type: "image" },
+        ],
+        generation: {
+            mode: "model",
+            title: `模型 ${id}`,
+            nodeId: "node-" + id,
+            prompt: "",
+            modelOperation: "multiview_to_model",
+            modelParameters: '{"face_limit":5555,"texture":false}',
+            modelReferenceViews: { ref1: "front", ref2: "back" },
+            referenceNodeIds: ["ref1", "ref2"],
+        },
+    };
+}
+
+test("MCP approvals show full 3D input, an independent pending count, and withdrawal", async () => {
+    const item = modelOperation("a1");
+    get.mockImplementation(async (path: string) => {
+        if (path.endsWith("/tokens")) return { items: [] };
+        if (path.endsWith("/operations")) return { items: [{ ...item, generation: undefined, title: "模型 a1" }], page: 1, hasMore: true, pendingCount: 77 };
+        if (path.endsWith("/a1")) return item;
+        throw new Error(path);
+    });
+    post.mockImplementation(async (_path: string, input: { decision: string }) => {
+        item.status = input.decision === "approve" ? "approved" : "rejected";
+        return { ...item };
+    });
+    await render(
+        <MemoryRouter initialEntries={["/mcp?operation=a1"]}>
+            <MCPAccessPage />
+        </MemoryRouter>,
+    );
+    expect(host.querySelector(".mcp-tab-badge.is-pending")?.textContent).toBe("77");
+    expect(host.textContent).toContain("多视图生成 3D");
+    expect(host.textContent).toContain("背面 · 角色背面（ref2）");
+    expect(host.textContent).toContain('"face_limit":5555,"texture":false');
+    expect(button("授权此请求").disabled).toBe(false);
+    await click("授权此请求");
+    await click("撤回授权");
+    expect(post.mock.calls.at(-1)?.[1]).toEqual({ decision: "reject" });
+    await click("下一页");
+    expect(get.mock.calls.some(([path, config]) => path === "/mcp-access/operations" && config?.params?.kind === "generation" && config?.params?.page === 2)).toBe(true);
+});
+
+test("MCP batch approval only confirms selected items and their exact sum", async () => {
+    const items = [modelOperation("a1"), modelOperation("a2")];
+    get.mockImplementation(async (path: string) => (path.endsWith("/batch") ? { items } : { items: [], pendingCount: 2, page: 1, hasMore: false }));
+    post.mockResolvedValue({ count: 1, decision: "approve" });
+    await render(
+        <MemoryRouter initialEntries={["/mcp?batch=a1,a2"]}>
+            <MCPAccessPage />
+        </MemoryRouter>,
+    );
+    expect(button("授权所选").disabled).toBe(true);
+    const controls = host.querySelectorAll<HTMLInputElement>('.mcp-batch-row input[type="checkbox"]');
+    expect(controls.length).toBe(2);
+    await act(async () => controls[1].click());
+    await settle();
+    expect(host.textContent).toContain("已选 1 项，报价合计 1.001 积分");
+    await click("授权所选");
+    expect(post.mock.calls[0]?.[0]).toBe("/mcp-access/operations/decision");
+    expect(post.mock.calls[0]?.[1]).toEqual({ operationIds: ["a2"], decision: "approve", amountMicrocredits: 1_001_000 });
+});
+
 function field(label: string) {
     const target = [...document.querySelectorAll("label")].find((item) => item.textContent?.startsWith(label));
     expect(target?.htmlFor).toBeTruthy();

@@ -259,6 +259,9 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	}
 	if req.admission != nil && billingOrder != nil {
 		if billingOrder.AmountMicrocredits > req.admission.MaxCharge {
+			if req.creationPrepare != nil && req.admission.GenerationID != "" && req.admission.AgentRunID == "" {
+				return nil, cloudAgentStaleApprovalError("重新核价超过已批准的积分上限，请重新准备并审批", "reprepare")
+			}
 			return nil, BadAuthRequest("模型调用报价超过本轮 Agent 积分上限，尚未创建任务或扣费")
 		}
 		switch billingOrder.BillingMode {

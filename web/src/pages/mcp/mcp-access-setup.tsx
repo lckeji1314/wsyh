@@ -357,6 +357,7 @@ function TokenEditor({ userId, token, trigger, onClose, onSaved }: { userId: str
             const updated = await updateMCPAccessToken(currentToken.id, input);
             if (!current()) return;
             void queryClient.invalidateQueries({ queryKey: ["mcp-access", userId, "tokens"] });
+            void queryClient.invalidateQueries({ queryKey: ["mcp-access", userId, "operations"] });
             onSaved(updated);
             onClose();
         } catch (failure) {
@@ -818,6 +819,7 @@ export function TokenManager({ userId, onConnect }: { userId: string; onConnect:
             if (current()) {
                 message.success(`已撤销「${token.name}」`);
                 void queryClient.invalidateQueries({ queryKey: ["mcp-access", userId, "tokens"] });
+                void queryClient.invalidateQueries({ queryKey: ["mcp-access", userId, "operations"] });
             }
         } catch (failure) {
             if (current()) message.error(errorText(failure));

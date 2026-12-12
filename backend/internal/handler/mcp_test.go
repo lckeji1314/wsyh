@@ -582,6 +582,24 @@ func TestMCPServerDirectToolsAuthenticationAndIdempotency(t *testing.T) {
 	if strings.Contains(operations.Body.String(), created.Data.Token) || strings.Contains(operations.Body.String(), storedToken.TokenHash) {
 		t.Fatal("MCP operations history disclosed authentication data")
 	}
+	filtered := request(http.MethodGet, "/api/mcp-access/operations?kind=generation&page=1", "", "", cookie, http.StatusOK)
+	if strings.Contains(filtered.Body.String(), "canvas_apply_ops") || !strings.Contains(filtered.Body.String(), `"pendingCount":0`) || !strings.Contains(filtered.Body.String(), `"hasMore":false`) {
+		t.Fatal("generation-only approval page did not use the summary contract")
+	}
+	request(http.MethodGet, "/api/mcp-access/operations?page=0", "", "", cookie, http.StatusBadRequest)
+	request(http.MethodGet, "/api/mcp-access/operations/batch?ids=missing", "", "", cookie, http.StatusNotFound)
+	request(http.MethodPost, "/api/mcp-access/operations/decision", `{"operationIds":["missing"],"decision":"approve"}`, "", cookie, http.StatusBadRequest)
+	badPage, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "operation_list", Arguments: map[string]any{"page": 0}})
+	if err != nil || !badPage.IsError {
+		t.Fatalf("expected tool feedback: %v", err)
+	}
+	detail, _ := json.Marshal(badPage.StructuredContent)
+	if !strings.Contains(string(detail), `"field":"page"`) || !strings.Contains(string(detail), `"requiredAction":"correct_arguments"`) {
+		t.Fatalf("missing field feedback: %s", detail)
+	}
+	if result := call(restrictedContentClient, "operation_list", map[string]any{}); len(result["items"].([]any)) != 0 {
+		t.Fatal("operation_list included another connection's receipt")
+	}
 	if err := db.Create(&model.CanvasProject{ID: "mcp-foreign-canvas", UserID: "mcp-external-other", Title: "Foreign private title", PayloadJSON: `{"nodes":[],"connections":[]}`}).Error; err != nil {
 		t.Fatal(err)
 	}

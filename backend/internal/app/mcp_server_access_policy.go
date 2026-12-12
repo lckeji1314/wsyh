@@ -163,7 +163,12 @@ func (s *Service) UpdateMCPAccessToken(userID, id string, input MCPAccessTokenUp
 	ipsJSON, _ := json.Marshal(allowedIPs)
 	row.Name, row.ScopesJSON, row.CanvasIDsJSON, row.AllowedIPsJSON = name, string(scopesJSON), string(canvasJSON), string(ipsJSON)
 	row.ExpiresAt, row.Revision = input.ExpiresAt.UTC(), input.ExpectedRevision+1
-	err = s.repo.UpdateMCPAccessToken(row, input.ExpectedRevision)
+	err = s.repo.Transaction(func(repo *repository.Repository) error {
+		if err := repo.UpdateMCPAccessToken(row, input.ExpectedRevision); err != nil {
+			return err
+		}
+		return invalidateMCPTokenApprovals(repo, userID, id)
+	})
 	if errors.Is(err, repository.ErrMCPAccessTokenRevision) {
 		return nil, creationConflict(err.Error())
 	}

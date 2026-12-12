@@ -235,7 +235,12 @@ func (s *Service) RevokeMCPAccessToken(userID, id string) error {
 	if err := validateCloudAgentID(id, "令牌 ID", 36); err != nil {
 		return err
 	}
-	err := s.repo.RevokeMCPAccessToken(userID, id, time.Now().UTC())
+	err := s.repo.Transaction(func(repo *repository.Repository) error {
+		if err := repo.RevokeMCPAccessToken(userID, id, time.Now().UTC()); err != nil {
+			return err
+		}
+		return invalidateMCPTokenApprovals(repo, userID, id)
+	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return NotFound("MCP 访问令牌不存在")
 	}

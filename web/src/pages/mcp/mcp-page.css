@@ -784,6 +784,32 @@
 }
 
 /* 操作审批主从工作台 */
+.mcp-batch-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: var(--space-3);
+    padding-block: var(--space-2);
+    border-bottom: 1px solid var(--user-border);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+.mcp-batch-row summary {
+    cursor: pointer;
+    color: var(--user-ink);
+    min-height: var(--space-6);
+}
+
+.mcp-batch-row summary:focus-visible {
+    outline: 2px solid var(--user-accent);
+    outline-offset: 2px;
+}
+
+.mcp-batch-row details[open] > summary {
+    margin-bottom: var(--space-3);
+}
+
 .mcp-access-operations-layout {
     display: grid;
     min-width: 0;

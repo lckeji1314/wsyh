@@ -1,13 +1,13 @@
-import { App, Button, Skeleton, Tabs } from "antd";
+import { App, Button, Checkbox, Skeleton, Tabs } from "antd";
 import { Check, Copy, ExternalLink, Plug, RefreshCw, ShieldCheck, Terminal } from "lucide-react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 
 import { WorkspacePage } from "@/components/layout/workspace-page";
 import { EmptyState } from "@/components/ui/product/empty-state";
 import { currentLocale } from "@/i18n";
-import { decideMCPAccessOperation, getMCPAccessOperation, listMCPAccessOperations, listMCPAccessTokens, type MCPAccessOperation } from "@/services/api/mcp-server";
+import { decideMCPAccessOperation, decideMCPBatch, getMCPBatchPreview, getMCPAccessOperation, listMCPAccessOperations, listMCPAccessTokens, type MCPAccessOperation, type MCPOperationPage } from "@/services/api/mcp-server";
 import { useUserStore } from "@/stores/use-user-store";
 import { isActiveMCPToken, MCPStatusPill, QuickConnect, TokenManager, type MCPStatusTone } from "./mcp-access-setup";
 import "./mcp-page.css";
@@ -56,16 +56,37 @@ function ErrorNotice({ error, onRetry }: { error: unknown; onRetry?: () => void 
     );
 }
 
-function OperationDetail({ operation, busy, error, now, onDecision }: { operation: MCPAccessOperation; busy?: "approve" | "reject"; error?: unknown; now: number; onDecision: (decision: "approve" | "reject") => void }) {
+function canApproveOperation(operation: MCPAccessOperation, now: number) {
+    const { generation, quote, maxCredits } = operation;
+    if (operation.status !== "pending_approval" || !generation || !quote || !(Date.parse(operation.expiresAt) > now && Date.parse(quote.expiresAt) > now)) return false;
+    const hasInput = Boolean(
+        generation.prompt?.trim() ||
+        (generation.mode === "audio" && (generation.audioParameters || generation.referenceNodeIds?.length)) ||
+        (generation.mode === "model" && generation.modelOperation !== "text_to_model" && generation.referenceNodeIds?.length),
+    );
+    return (
+        hasInput &&
+        Number.isSafeInteger(quote.amountMicrocredits) &&
+        quote.amountMicrocredits >= 0 &&
+        Number.isFinite(quote.amountCredits) &&
+        quote.amountCredits >= 0 &&
+        typeof maxCredits === "number" &&
+        Number.isFinite(maxCredits) &&
+        maxCredits >= quote.amountCredits &&
+        (operation.maxChargeMicrocredits === undefined || operation.maxChargeMicrocredits >= quote.amountMicrocredits)
+    );
+}
+
+const MODEL_OPERATIONS = { text_to_model: "文字生成 3D", image_to_model: "单图生成 3D", multiview_to_model: "多视图生成 3D" };
+const MODEL_VIEWS = { front: "正面", left: "左侧", back: "背面", right: "右侧" };
+
+function OperationDetail({ operation, busy, error, now, onDecision }: { operation: MCPAccessOperation; busy?: "approve" | "reject"; error?: unknown; now: number; onDecision?: (decision: "approve" | "reject") => void }) {
     const generation = operation.generation;
     const quote = operation.quote;
     const isGeneration = Boolean(generation);
     const isPending = isGeneration && operation.status === "pending_approval";
     const isExpired = !Number.isFinite(Date.parse(operation.expiresAt)) || Date.parse(operation.expiresAt) <= now;
-    const quoteValid =
-        quote && Number.isFinite(quote.amountCredits) && quote.amountCredits >= 0 && typeof operation.maxCredits === "number" && Number.isFinite(operation.maxCredits) && operation.maxCredits >= quote.amountCredits && Date.parse(quote.expiresAt) > now;
-    const hasGenerationInput = Boolean(generation?.prompt || (generation?.mode === "audio" && (generation.audioParameters || generation.referenceNodeIds?.length)));
-    const canApprove = isPending && !isExpired && hasGenerationInput && Boolean(quoteValid);
+    const canApprove = canApproveOperation(operation, now);
     const referenceLabel = (id?: string) => {
         if (!id) return undefined;
         const reference = operation.references?.find((item) => item.nodeId === id);
@@ -93,19 +114,33 @@ function OperationDetail({ operation, busy, error, now, onDecision }: { operatio
               ["首帧节点", referenceLabel(generation.videoStartFrameNodeId)],
               ["尾帧节点", referenceLabel(generation.videoEndFrameNodeId)],
               ["音频模式", generation.audioMode],
+              ["3D 生成方式", generation.modelOperation && (MODEL_OPERATIONS[generation.modelOperation] || generation.modelOperation)],
+              [
+                  "参考图视角",
+                  generation.modelReferenceViews &&
+                      Object.entries(generation.modelReferenceViews)
+                          .map(([nodeId, view]) => `${MODEL_VIEWS[view] || view} · ${referenceLabel(nodeId)}`)
+                          .join("、"),
+              ],
           ].filter(([, value]) => value !== undefined && value !== "")
         : [];
     return (
         <section className="mcp-access-operation-detail" aria-label="操作详情">
             <div className="mcp-access-section-header">
                 <div>
-                    <h3>{generation?.title || operation.toolName}</h3>
+                    <h3>{generation?.title || operation.title || operation.toolName}</h3>
                     <p>提交于 {formatDate(operation.createdAt)}</p>
                 </div>
                 <MCPStatusPill tone={STATUS_TONES[operation.status] || "muted"}>{STATUS_LABELS[operation.status] || operation.status}</MCPStatusPill>
             </div>
 
-            {isGeneration ? (
+            {operation.archived ? <p className="mcp-access-note">已归档。保留了报价和操作回执，生成参数已清理。</p> : null}
+            {operation.status === "failed" && typeof operation.result?.message === "string" ? (
+                <p className="mcp-access-error" role="status">
+                    {operation.result.message}
+                </p>
+            ) : null}
+            {isGeneration || quote ? (
                 <div className="mcp-quote-banner" aria-label="费用核对">
                     <div className="mcp-quote-metric">
                         <span>{quote?.estimated ? "预估费用" : "本次报价"}</span>
@@ -166,6 +201,14 @@ function OperationDetail({ operation, busy, error, now, onDecision }: { operatio
                     <pre className="mcp-access-prompt" tabIndex={0}>
                         {generation.prompt || "未提供提示词"}
                     </pre>
+                    {generation.modelParameters ? (
+                        <>
+                            <h4>3D 模型参数</h4>
+                            <pre className="mcp-access-prompt" tabIndex={0}>
+                                {generation.modelParameters}
+                            </pre>
+                        </>
+                    ) : null}
                     {generation.imageParameters ? (
                         <>
                             <h4>图片参数</h4>
@@ -193,7 +236,7 @@ function OperationDetail({ operation, busy, error, now, onDecision }: { operatio
                 </>
             ) : null}
 
-            {isPending ? (
+            {isPending && onDecision ? (
                 <div className="mcp-access-stack" style={{ marginTop: "var(--space-4)" }}>
                     <p className="mcp-access-note">
                         <ShieldCheck aria-hidden className="size-4" />
@@ -217,10 +260,20 @@ function OperationDetail({ operation, busy, error, now, onDecision }: { operatio
             ) : null}
 
             {isGeneration && operation.status === "approved" ? (
-                <p className="mcp-access-note" style={{ marginTop: "var(--space-4)" }} role="status">
-                    <ShieldCheck aria-hidden className="size-4" />
-                    此请求已获授权。请回到外部 Agent 继续提交生成，任务尚未因此自动启动。
-                </p>
+                <>
+                    <p className="mcp-access-note" style={{ marginTop: "var(--space-4)" }} role="status">
+                        <ShieldCheck aria-hidden className="size-4" />
+                        此请求已获授权。请回到外部 Agent 继续提交生成，任务尚未因此自动启动。
+                    </p>
+                    {error ? <ErrorNotice error={error} /> : null}
+                    {onDecision ? (
+                        <div className="mcp-access-actions">
+                            <Button danger disabled={Boolean(busy)} loading={busy === "reject"} onClick={() => onDecision("reject")}>
+                                撤回授权
+                            </Button>
+                        </div>
+                    ) : null}
+                </>
             ) : null}
 
             {operation.taskIds?.length ? (
@@ -246,7 +299,92 @@ function OperationDetail({ operation, busy, error, now, onDecision }: { operatio
     );
 }
 
-function OperationManager({ userId, operationId, onSelect }: { userId: string; operationId: string; onSelect: (id: string) => void }) {
+function BatchReview({ userId, ids, onClose }: { userId: string; ids: string; onClose: () => void }) {
+    const { message } = App.useApp();
+    const queryClient = useQueryClient();
+    const [selected, setSelected] = useState<string[]>([]);
+    const [busy, setBusy] = useState<"approve" | "reject">();
+    const [error, setError] = useState<unknown>();
+    const guard = useRef(false);
+    const [now, setNow] = useState(Date.now());
+    const preview = useQuery({ queryKey: ["mcp-access", userId, "operations", "batch", ids], queryFn: ({ signal }) => getMCPBatchPreview(ids, signal), retry: false, refetchInterval: 15000 });
+    useEffect(() => {
+        const timer = window.setInterval(() => setNow(Date.now()), 5000);
+        return () => window.clearInterval(timer);
+    }, []);
+    const items = preview.data?.items ?? [];
+    const chosen = items.filter((item) => selected.includes(item.id));
+    const total = chosen.reduce((sum, item) => sum + (item.quote?.amountMicrocredits ?? 0), 0);
+    const ready = chosen.length > 0 && chosen.length === selected.length && !preview.error && !busy;
+    const canApprove = ready && Number.isSafeInteger(total) && chosen.every((item) => canApproveOperation(item, now));
+    const canReject = ready && chosen.every((item) => ["approved", "pending_approval"].includes(item.status));
+    const decide = async (decision: "approve" | "reject") => {
+        if (guard.current || (decision === "approve" ? !canApprove : !canReject)) return;
+        guard.current = true;
+        setBusy(decision);
+        setError(undefined);
+        try {
+            const result = await decideMCPBatch(selected, decision, decision === "approve" ? total : undefined);
+            if (useUserStore.getState().user?.id !== userId) return;
+            setSelected([]);
+            message.success(decision === "approve" ? `已授权 ${result.count} 项，请回到外部 Agent 提交。` : `已拒绝或撤回 ${result.count} 项。`);
+        } catch (reason) {
+            setError(reason);
+        } finally {
+            await queryClient.invalidateQueries({ queryKey: ["mcp-access", userId, "operations"] });
+            setBusy(undefined);
+            guard.current = false;
+        }
+    };
+    return (
+        <div className="mcp-access-stack">
+            <div className="mcp-access-section-header">
+                <div>
+                    <h3>批量审批</h3>
+                    <p>展开核对每项的参数和报价。只处理选中的请求，其他请求保留原状态。</p>
+                </div>
+                <Button disabled={Boolean(busy)} onClick={onClose}>
+                    返回列表
+                </Button>
+            </div>
+            {preview.isPending ? <Skeleton active={false} paragraph={{ rows: 3 }} /> : null}
+            {preview.error ? <ErrorNotice error={preview.error} onRetry={() => void preview.refetch()} /> : null}
+            {items.map((item) => (
+                <div className="mcp-batch-row" key={item.id}>
+                    <Checkbox
+                        aria-label={`选择${item.generation?.title || item.id}`}
+                        checked={selected.includes(item.id)}
+                        disabled={Boolean(busy) || (!selected.includes(item.id) && !["pending_approval", "approved"].includes(item.status))}
+                        onChange={(event) => setSelected(event.target.checked ? [...selected, item.id] : selected.filter((id) => id !== item.id))}
+                    />
+                    <details>
+                        <summary>
+                            <strong>{item.generation?.title || item.title || item.id}</strong> · {credits(item.quote?.amountCredits)} 积分 · {STATUS_LABELS[item.status] || item.status}
+                            {item.status === "pending_approval" && !canApproveOperation(item, now) ? "（已过期或资料不完整）" : ""}
+                        </summary>
+                        <OperationDetail operation={item} now={now} />
+                    </details>
+                </div>
+            ))}
+            {error ? <ErrorNotice error={error} /> : null}
+            {items.length ? (
+                <div className="mcp-access-actions">
+                    <strong role="status">
+                        已选 {chosen.length} 项，报价合计 {Number.isSafeInteger(total) ? credits(total / 1_000_000) : "超出范围"} 积分
+                    </strong>
+                    <Button danger disabled={!canReject} loading={busy === "reject"} onClick={() => void decide("reject")}>
+                        拒绝或撤回所选
+                    </Button>
+                    <Button type="primary" disabled={!canApprove} loading={busy === "approve"} onClick={() => void decide("approve")}>
+                        授权所选
+                    </Button>
+                </div>
+            ) : null}
+        </div>
+    );
+}
+
+function OperationManager({ userId, operationId, onSelect, operations, page, onPage }: { userId: string; operationId: string; onSelect: (id: string) => void; operations: UseQueryResult<MCPOperationPage>; page: number; onPage: (page: number) => void }) {
     const { message } = App.useApp();
     const queryClient = useQueryClient();
     const [busy, setBusy] = useState<"approve" | "reject">();
@@ -258,7 +396,6 @@ function OperationManager({ userId, operationId, onSelect }: { userId: string; o
     activeOperation.current = operationId;
     const listKey = ["mcp-access", userId, "operations"];
     const detailKey = [...listKey, operationId];
-    const operations = useQuery({ queryKey: listKey, queryFn: ({ signal }) => listMCPAccessOperations(signal), retry: false, refetchInterval: 15_000 });
     const detail = useQuery({
         queryKey: detailKey,
         queryFn: ({ signal }) => getMCPAccessOperation(operationId, signal),
@@ -289,7 +426,7 @@ function OperationManager({ userId, operationId, onSelect }: { userId: string; o
             if (!mounted.current || useUserStore.getState().user?.id !== userId) return;
             queryClient.setQueryData(detailKey, operation);
             void queryClient.invalidateQueries({ queryKey: listKey });
-            message.success(decision === "approve" ? "已授权，请回到外部 Agent 继续提交。" : "已拒绝此请求。");
+            message.success(decision === "approve" ? "已授权，请回到外部 Agent 继续提交。" : operation.generation && operation.result?.reason === "withdrawn" ? "已撤回授权。" : "已拒绝此请求。");
         } catch (error) {
             if (mounted.current && activeOperation.current === operationId && useUserStore.getState().user?.id === userId) {
                 setDecisionError(error);
@@ -321,23 +458,36 @@ function OperationManager({ userId, operationId, onSelect }: { userId: string; o
             {operations.error ? <ErrorNotice error={operations.error} onRetry={() => void operations.refetch()} /> : null}
             {operations.isPending ? (
                 <Skeleton active={false} paragraph={{ rows: 3 }} />
-            ) : !operations.data?.items.length && !operationId ? (
+            ) : !operations.data?.items.length && !operationId && page === 1 ? (
                 <EmptyState icon={ShieldCheck} title="暂无待处理请求" description="外部 Agent 准备媒体生成后，请求会出现在这里。你也可以通过 Agent 提供的链接直接打开审批详情。" />
             ) : (
                 <div className="mcp-access-operations-layout">
-                    <ul className="mcp-access-operation-list" aria-label="生成请求">
-                        {operations.data?.items.map((operation) => (
-                            <li key={operation.id}>
-                                <button type="button" disabled={Boolean(busy)} aria-pressed={operation.id === operationId} className="mcp-access-operation-choice" onClick={() => onSelect(operation.id)}>
-                                    <div className="mcp-access-operation-choice-top">
-                                        <strong>{operation.generation?.title || operation.toolName}</strong>
-                                        <MCPStatusPill tone={STATUS_TONES[operation.status] || "muted"}>{STATUS_LABELS[operation.status] || operation.status}</MCPStatusPill>
-                                    </div>
-                                    <time dateTime={operation.createdAt}>{formatDate(operation.createdAt)}</time>
-                                </button>
-                            </li>
-                        ))}
-                    </ul>
+                    <div className="mcp-access-stack">
+                        <ul className="mcp-access-operation-list" aria-label="生成请求">
+                            {operations.data?.items.map((operation) => (
+                                <li key={operation.id}>
+                                    <button type="button" disabled={Boolean(busy)} aria-pressed={operation.id === operationId} className="mcp-access-operation-choice" onClick={() => onSelect(operation.id)}>
+                                        <div className="mcp-access-operation-choice-top">
+                                            <strong>{operation.title || operation.toolName}</strong>
+                                            <MCPStatusPill tone={STATUS_TONES[operation.status] || "muted"}>{STATUS_LABELS[operation.status] || operation.status}</MCPStatusPill>
+                                        </div>
+                                        <time dateTime={operation.createdAt}>{formatDate(operation.createdAt)}</time>
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
+                        {page > 1 || operations.data?.hasMore ? (
+                            <nav className="mcp-access-actions" aria-label="生成请求分页">
+                                <Button size="small" disabled={page === 1 || Boolean(busy)} onClick={() => onPage(page - 1)}>
+                                    上一页
+                                </Button>
+                                <span>第 {page} 页</span>
+                                <Button size="small" disabled={!operations.data?.hasMore || Boolean(busy)} onClick={() => onPage(page + 1)}>
+                                    下一页
+                                </Button>
+                            </nav>
+                        ) : null}
+                    </div>
                     <div className="mcp-access-detail-region">
                         {!operationId ? (
                             <div className="mcp-access-operation-empty">
@@ -364,8 +514,10 @@ export default function MCPAccessPage() {
     const userId = useUserStore((state) => state.user?.id);
     const [searchParams, setSearchParams] = useSearchParams();
     const operationId = searchParams.get("operation") || "";
+    const batchIds = searchParams.get("batch") || "";
+    const [page, setPage] = useState(1);
     const requestedTab = searchParams.get("tab");
-    const [tab, setTab] = useState(operationId ? "operations" : requestedTab === "tokens" || requestedTab === "operations" ? requestedTab : "connect");
+    const [tab, setTab] = useState(operationId || batchIds ? "operations" : requestedTab === "tokens" || requestedTab === "operations" ? requestedTab : "connect");
     const [endpointCopied, setEndpointCopied] = useState(false);
 
     const endpoint = typeof window === "undefined" ? "/api/mcp" : new URL("/api/mcp", window.location.origin).href;
@@ -377,19 +529,20 @@ export default function MCPAccessPage() {
         retry: false,
     });
     const operationsQuery = useQuery({
-        queryKey: ["mcp-access", userId, "operations"],
-        queryFn: ({ signal }) => listMCPAccessOperations(signal),
+        queryKey: ["mcp-access", userId, "operations", "list", page],
+        queryFn: ({ signal }) => listMCPAccessOperations(page, signal),
         enabled: Boolean(userId),
         retry: false,
-        refetchInterval: 30_000,
+        refetchInterval: tab === "operations" ? 15_000 : 30_000,
     });
 
     const activeTokenCount = tokensQuery.data?.items.filter(isActiveMCPToken).length ?? 0;
-    const pendingOperationCount = operationsQuery.data?.items.filter((item) => item.status === "pending_approval").length ?? 0;
+    const pendingOperationCount = operationsQuery.data?.pendingCount ?? 0;
 
     useEffect(() => {
-        if (operationId) setTab("operations");
-    }, [operationId]);
+        if (operationId || batchIds) setTab("operations");
+    }, [operationId, batchIds]);
+    useEffect(() => setPage(1), [userId]);
 
     useEffect(() => {
         if (!endpointCopied) return;
@@ -413,7 +566,10 @@ export default function MCPAccessPage() {
         const next = new URLSearchParams(searchParams);
         if (nextTab === "connect") next.delete("tab");
         else next.set("tab", nextTab);
-        if (nextTab !== "operations") next.delete("operation");
+        if (nextTab !== "operations") {
+            next.delete("operation");
+            next.delete("batch");
+        }
         setSearchParams(next, { replace: true });
     };
 
@@ -484,11 +640,27 @@ export default function MCPAccessPage() {
                                     {pendingOperationCount > 0 ? <span className="mcp-tab-badge is-pending">{pendingOperationCount}</span> : null}
                                 </span>
                             ),
-                            children: (
+                            children: batchIds ? (
+                                <BatchReview
+                                    key={`${userId}:${batchIds}`}
+                                    userId={userId}
+                                    ids={batchIds}
+                                    onClose={() => {
+                                        const next = new URLSearchParams(searchParams);
+                                        next.delete("batch");
+                                        next.delete("operation");
+                                        next.set("tab", "operations");
+                                        setSearchParams(next, { replace: true });
+                                    }}
+                                />
+                            ) : (
                                 <OperationManager
                                     key={userId}
                                     userId={userId}
                                     operationId={operationId}
+                                    operations={operationsQuery}
+                                    page={page}
+                                    onPage={setPage}
                                     onSelect={(id) => {
                                         const next = new URLSearchParams(searchParams);
                                         next.set("tab", "operations");

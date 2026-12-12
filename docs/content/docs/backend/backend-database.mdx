@@ -23,7 +23,7 @@ description: 影策后端核心持久化表与状态边界
 - `mcp_access_tokens`：`id/user_id/name/token_hash/token_prefix/scopes_json/canvas_ids_json/expires_at/revoked_at/created_at/last_used_at`。凭据为随机令牌，只保存 SHA-256，完整令牌仅在创建响应中返回一次。每账号最多 20 个有效令牌，有效期 1–365 天；撤销保留记录。空画布列表表示本人全部画布，非空列表限制到指定画布，业务层仍验证资源归属。最近使用时间最多每五分钟更新一次。
 - `mcp_operations`：`id/user_id/token_id/canvas_id/tool_name/idempotency_key/arguments_json/arguments_hash/status/result_json/prepared_json/task_ids_json/expires_at/created_at/updated_at`。`(user_id,idempotency_key)` 联合唯一，相同键只有在令牌、工具、目标与参数摘要相同时才能重放原回执。状态为 `pending_approval/approved/submitted/completed/failed/rejected`。普通画布操作与回执原子提交；媒体准备保存引用与报价，网站登录用户批准后由原令牌提交。
 
-操作回执永久保留，当前每账号上限 10000 条、进行中上限 100 条；参数上限 128 KiB，准备态和结果各 256 KiB。达到上限明确拒绝新操作，不通过删除幂等凭证腾挪空间。记录不得包含访问令牌或渠道密钥。
+操作回执和幂等身份永久保留。每账号最多 10000 条未归档记录，达到上限时在账号锁内按更新时间归档最早的已结束操作，每次最多 100 条。归档记录以空字符串 `arguments_json` 标记，保留参数摘要、操作结果和任务编号，生成准备态精简为标题、节点、模式、模型名、审批时间、积分上限和原报价。旧键仍校验原参数摘要并重放回执。待审批、已批准及已提交操作不归档，合计上限 100 条。参数上限 128 KiB，准备态和结果各 256 KiB。记录不得包含访问令牌或渠道密钥。
 
 媒体提交沿用任务与账务事务、报价有效期、依赖与解析规格摘要、参考资源租约。`tasks.generation_id` 指向 MCP 操作，`agent_run_id` 留空，不创建助手模型步骤或聊天。画布草稿使用 `mcpDraftOperationId` 标记归属，提交后绑定真实任务；后台按操作记录恢复结果回写和过期清理。生成成功但回写失败单独记录，不自动重新收费生成。
 

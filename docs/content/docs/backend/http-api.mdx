@@ -242,9 +242,11 @@ MCP 协议版本、发现和调用格式由官方 SDK 处理。工具以 `tools/
 | `GET /api/mcp-access/network` | `{visitorIP,recognized}`；解析当前请求的 `X-Visitor-IP`，缺失或无法解析时为空字符串及 `false` |
 | `POST /api/mcp-access/installations` | 请求 `{tokenId,expectedRevision,endpoint}`，返回安装状态字段及 `{prompt,guideURL,guideSHA256}`；`prompt` 含短期票据，不持久化浏览器缓存 |
 | `GET /api/mcp-access/installations/:id` | `{id,tokenId,expiresAt,status,clientName?,connectedAt?}`；仅本人可读，不返回票据、密钥、claim 或加密回执 |
-| `GET /api/mcp-access/operations` | `{items:[MCPOperation]}`；最近 50 条当前账号操作，包含普通写入回执和媒体审批状态 |
+| `GET /api/mcp-access/operations` | `page` 从 1 起，每页 50 条，`kind=generation` 仅查生成。返回 `{items,page,hasMore,pendingCount}`，摘要不含正文，待审批优先，待审批数不受分页限制 |
+| `GET /api/mcp-access/operations/batch` | `ids` 是逗号分隔的 1–20 个操作编号，同一授权和画布，按输入顺序返回 `{items:[MCPOperation]}` |
+| `POST /api/mcp-access/operations/decision` | 请求 `{operationIds,decision,amountMicrocredits}`。批准时必须提供所选项目的精确报价合计，事务内统一决定，返回 `{count,decision}` |
 | `GET /api/mcp-access/operations/:id` | 单个 `MCPOperation`；只能查看本人操作，查询时整理到期准备态及已结束任务 |
-| `POST /api/mcp-access/operations/:id/decision` | 请求 `{decision:"approve"\|"reject"}`，返回更新后的 `MCPOperation`；仅媒体准备态支持审批 |
+| `POST /api/mcp-access/operations/:id/decision` | 请求 `{decision:"approve"\|"reject"}`，返回更新后的 `MCPOperation`。`reject` 可拒绝待审批请求或撤回已批准但尚未提交的请求 |
 
 `MCPAccessToken` 包含 `id/name/tokenPrefix/scopes/canvasIds/allowedIPs/revision/needsReinstall/expiresAt/createdAt` 和可选 `revokedAt/lastUsedAt`。名称为 1–100 字符，不接受控制字符；创建有效期为 1–365 天；编辑的 `expiresAt` 必须晚于当前时间且不超过 365 天。每账号最多 20 个有效令牌。`scopes` 为 `read/write/generate/skills/resources/projects/memory` 的非空、无重复集合。`canvasIds` 最多 100 项、无重复且均属于当前账号；空数组仅授予本人的全部画布，非跨账号权限。`allowedIPs` 最多 32 项，接受 IPv4、IPv6 或 CIDR，规范化后不允许重复，空数组表示不限制；有白名单但 `X-Visitor-IP` 缺失或不能解析时拒绝。创建/编辑请求最多 16 KiB，创建每账号每分钟 10 次，编辑每分钟 30 次。
 
@@ -269,9 +271,9 @@ IP 白名单只读取 `X-Visitor-IP`，应用 Nginx 只透传，不新增其他�
 - `modelName` 与 `references:[{nodeId,title,type}]`：供用户核对模型及素材来源。
 - `quote:{id,amountMicrocredits,amountCredits,billingMode,estimated,expiresAt}` 与 `maxCredits`：本次报价和授权积分上限；微积分按 `1 积分 = 1,000,000 微积分` 换算。
 
-`generate_media` 仅准备单次图片、视频、音频或 3D 模型草稿与报价，需要 `write+generate`、正数 `maxCredits` 和稳定 `idempotencyKey`。用户在网站批准后，原令牌通过 MCP `generation_submit({operationId})` 提交现有任务链；网站的 `approve` 不自动调用模型。提交复验到期时间、预算和依赖，重试返回同一任务；拒绝保留草稿且不收费。准备态到期变为 `failed`，`result.reason="quote_expired"`。`operation_get` 仅能读取本令牌创建的操作，网站管理接口可读本人全部操作。
+`generate_media` 准备图片、视频、音频或 3D 草稿与报价，需要 `write+generate`、正数 `maxCredits` 和稳定 `idempotencyKey`。3D 详情包括 `modelOperation`、`modelParameters`、`modelReferenceViews`。预算以 `maxChargeMicrocredits` 精确核对。用户在网站批准后由原令牌调用 `generation_submit`。`generate_media_batch` 和 `generation_submit_batch` 沿用逐项操作身份。准备态失效时 `result.reason` 可为 `quote_expired`、`authorization_changed` 或 `approval_stale`。`operation_list`、`operation_get` 仅查询当前授权范围内本令牌的操作。已归档详情标记 `archived`，保留报价与回执，省略生成正文和参考详情。
 
-首版以 MCP Tools 提供画布结构化编辑、预演场景数据、技能按需读取、提示词模板、偏好/记忆、项目和短剧上下文、模型目录、单次媒体生成以及资源读取；不委托站内助手，不开放批量媒体生成、导入/上传、短剧业务写入或任意执行。`resource_read` 工具不是标准 `resources/read` 注册，提示词模板工具也不是 MCP Prompts 注册。配置与使用步骤见 [MCP 外部接入](./agent-mcp#外部-agent-接入影策)。
+MCP 工具失败时还提供 `retryable`、`requiredAction` 和适用的 `field`、`issue`、`allowedValues`。`generation_quote` 仅试算。`task_list`、`task_get_batch`、`task_wait` 支持分页恢复、批量进度和短等待。操作不委托站内助手，不开放导入、上传、短剧业务写入或任意执行。`resource_read` 是工具，未注册为标准 `resources/read`。配置与使用步骤见 [MCP 外部接入](./agent-mcp#外部-agent-接入影策)。
 
 ## Agent MCP
 
