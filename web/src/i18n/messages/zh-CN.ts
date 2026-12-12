@@ -37,6 +37,7 @@ export const zhCN = {
             manage: "工作台管理",
         },
         sidebar: {
+            toolbox: "创作工具",
             conversations: "创作记录",
             canvases: "画布项目",
             newConversation: "新建对话",
@@ -63,6 +64,7 @@ export const zhCN = {
             headingTools: "创作资源",
         },
         collapsed: {
+            toolbox: "工具",
             home: "创作",
             projects: "短剧",
             canvas: "画布",
@@ -73,6 +75,9 @@ export const zhCN = {
             tasks: "历史",
         },
         pageTitles: {
+            toolbox: "创作工具",
+            toolboxAudio: "音频生成",
+            toolboxModel: "3D 模型生成",
             home: "创作台",
             projects: "短剧工作室",
             canvas: "画布",

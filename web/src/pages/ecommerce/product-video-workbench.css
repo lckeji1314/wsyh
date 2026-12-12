@@ -1,0 +1,99 @@
+.commerce-video-workspace {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+}
+
+.commerce-video-workspace[hidden] {
+    display: none;
+}
+
+.commerce-video-context {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-4) 0;
+    color: var(--foreground);
+    border-bottom: 1px solid var(--border);
+    font-size: var(--fs-label);
+}
+
+.commerce-video-context header,
+.commerce-video-recommendation {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+}
+
+.commerce-video-context header strong,
+.commerce-video-media-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.commerce-video-context p,
+.commerce-video-context small,
+.commerce-video-context header > span {
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: var(--fs-caption);
+}
+
+.commerce-video-context summary {
+    cursor: pointer;
+    padding: var(--space-2) 0;
+}
+
+.commerce-video-context summary:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+
+.commerce-video-context summary span {
+    color: var(--muted-foreground);
+    font-variant-numeric: tabular-nums;
+}
+
+.commerce-video-media-list {
+    display: grid;
+    gap: var(--space-3);
+    max-height: 280px;
+    overflow: auto;
+    padding: var(--space-2) 0;
+}
+
+.commerce-video-media-item {
+    display: grid;
+    grid-template-columns: 64px minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-3);
+}
+
+.commerce-video-media-item img {
+    width: 64px;
+    height: 64px;
+    object-fit: contain;
+    border-radius: var(--radius-md);
+    background: var(--muted);
+}
+
+.commerce-video-media-item > div,
+.commerce-video-media-name {
+    display: block;
+}
+
+.commerce-video-media-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
+}
+
+.commerce-video-claims {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding: var(--space-2) 0;
+}

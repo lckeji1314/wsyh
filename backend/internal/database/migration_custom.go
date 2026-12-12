@@ -88,6 +88,12 @@ var customSchemaMigrations = []migration{
 	{version: 148, name: "workbench_template_fields", checksum: "sha256:workbench-template-fields-v148", apply: func(tx *gorm.DB) error {
 		return tx.AutoMigrate(&model.WorkbenchPreset{})
 	}},
+	{version: 149, name: "workbench_persistent_runs", checksum: "sha256:workbench-persistent-runs-v149", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.WorkbenchRun{}, &model.WorkbenchRunStep{})
+	}},
+	{version: 150, name: "workbench_step_selection", checksum: "sha256:workbench-step-selection-v150", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.WorkbenchRunStep{})
+	}},
 }
 
 // V143 has already been applied locally. Retain its ledger identity and schema
@@ -713,6 +719,10 @@ func validateMixedMigrationStructure(tx *gorm.DB, name string) error {
 		columns = []columnCheck{{&workbenchToolV102{}, []string{"skill_refs_json"}, true}, {&workbenchPresetV102{}, []string{"skill_refs_json"}, true}}
 	case "ecommerce_video_runs":
 		tables = []any{&ecommerceVideoRunV103{}}
+	case "workbench_step_selection":
+		columns = []columnCheck{{&model.WorkbenchRunStep{}, []string{"pinned"}, false}}
+	case "workbench_persistent_runs":
+		tables = []any{&model.WorkbenchRun{}, &model.WorkbenchRunStep{}}
 	case "video_prompt_optimization_pricing":
 		columns = []columnCheck{
 			{&model.ChannelModelPriceTier{}, []string{"prompt_optimization_price_microcredits"}, false},

@@ -6,9 +6,10 @@ import { AuthDialogHost } from "@/components/auth/auth-dialog-host";
 import { RequireAuth } from "@/components/auth/require-auth";
 import { RequireSkillAdmin } from "@/components/auth/require-skill-admin";
 // 功能开关守卫包在页面 Suspense 之外，懒加载会让整个工作区退回全屏加载页；体积很小，直接静态引入。
-import { RequireFeature } from "@/components/auth/require-feature";
+import { RequireFeature, RequireVideoWorkbench } from "@/components/auth/require-feature";
 import { FullScreenLoader, WorkspaceRouteLoader } from "@/components/ui/aceternity/full-screen-loader";
-import { UserLayout, workspaceRoutePages } from "@/lib/workspace-route-modules";
+import { firstEnabledWorkbenchKind, UserLayout, workspaceRoutePages } from "@/lib/workspace-route-modules";
+import { useUserStore } from "@/stores/use-user-store";
 import { preloadableLazy } from "@/lib/preloadable-lazy";
 import RouteErrorPage from "@/pages/route-error";
 import { isGuestWorkspacePath } from "@/lib/guest-workspace";
@@ -78,6 +79,8 @@ const CreatePage = workspaceRoutePages.create;
 const EcommercePage = workspaceRoutePages.ecommerce;
 const ImageWorkbenchPage = workspaceRoutePages.imageWorkbench;
 const VideoWorkbenchPage = workspaceRoutePages.videoWorkbench;
+const AudioWorkbenchPage = workspaceRoutePages.audioWorkbench;
+const ModelWorkbenchPage = workspaceRoutePages.modelWorkbench;
 const NotFound = preloadableLazy(() => import("@/pages/not-found"));
 const SkillsPage = workspaceRoutePages.skills;
 const SkillWorkbenchPage = workspaceRoutePages.skillWorkbench;
@@ -132,6 +135,13 @@ function RootLayout() {
     );
 }
 
+function WorkbenchIndex() {
+    const features = useUserStore((state) => state.features);
+    const { search, hash, state } = useLocation();
+    const kind = firstEnabledWorkbenchKind(features);
+    return kind ? <Navigate to={`/toolbox/${kind}${search}${hash}`} state={state} replace /> : null;
+}
+
 /**
  * DEV 专用实验室路由。
  *
@@ -175,6 +185,16 @@ const routes: RouteObject[] = [
             { path: "/create", element: deferred(<CreatePage />) },
             { path: "/ecommerce", element: <RequireAuth>{deferred(<EcommercePage />)}</RequireAuth> },
             {
+                path: "/toolbox",
+                element: (
+                    <RequireAuth>
+                        <RequireFeature feature="creationTools">
+                            <WorkbenchIndex />
+                        </RequireFeature>
+                    </RequireAuth>
+                ),
+            },
+            {
                 path: "/toolbox/image",
                 element: (
                     <RequireAuth>
@@ -186,7 +206,23 @@ const routes: RouteObject[] = [
                 path: "/toolbox/video",
                 element: (
                     <RequireAuth>
-                        <RequireFeature feature="videoWorkbenchEnabled">{deferred(<VideoWorkbenchPage />)}</RequireFeature>
+                        <RequireVideoWorkbench>{deferred(<VideoWorkbenchPage />)}</RequireVideoWorkbench>
+                    </RequireAuth>
+                ),
+            },
+            {
+                path: "/toolbox/audio",
+                element: (
+                    <RequireAuth>
+                        <RequireFeature feature="audioWorkbenchEnabled">{deferred(<AudioWorkbenchPage />)}</RequireFeature>
+                    </RequireAuth>
+                ),
+            },
+            {
+                path: "/toolbox/model",
+                element: (
+                    <RequireAuth>
+                        <RequireFeature feature="modelWorkbenchEnabled">{deferred(<ModelWorkbenchPage />)}</RequireFeature>
                     </RequireAuth>
                 ),
             },

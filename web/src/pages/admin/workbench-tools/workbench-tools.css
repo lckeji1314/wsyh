@@ -106,6 +106,10 @@
 .admin-workbench-resource-actions small {
     color: var(--admin-text-muted);
 }
+.admin-workbench-resource-actions audio {
+    width: 100%;
+    min-width: 0;
+}
 .admin-workbench-resource-actions > div {
     display: flex;
     gap: 8px;
@@ -147,7 +151,7 @@
 }
 .admin-workbench-slot-fields {
     display: grid;
-    grid-template-columns: 1fr 1fr 1.25fr 130px 130px auto;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     align-items: center;
     gap: 8px;
 }
@@ -324,6 +328,13 @@
     }
 }
 @media (max-width: 760px) {
+    .admin-workbench-tool-editor {
+        top: 16px;
+        padding-bottom: 16px;
+    }
+    .admin-workbench-tool-editor .ant-modal-body {
+        max-height: calc(100dvh - 164px);
+    }
     .admin-workbench-tools-toolbar {
         flex-wrap: wrap;
     }

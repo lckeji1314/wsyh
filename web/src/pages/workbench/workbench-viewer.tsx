@@ -1,5 +1,5 @@
 import { Button } from "antd";
-import { ChevronLeft, ChevronRight, Clapperboard, Copy, Download, ImageOff, ImagePlus, SquarePen, X } from "lucide-react";
+import { Box, ChevronLeft, ChevronRight, Clapperboard, Copy, Download, ImageOff, ImagePlus, SquarePen, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { RelativeTime } from "@/components/ui/product/relative-time";
@@ -34,6 +34,7 @@ export function WorkbenchViewer({
     onDownload,
     onUseAsReference,
     onMakeVideo,
+    onMakeModel,
     onReuse,
     onCopyPrompt,
 }: {
@@ -47,6 +48,7 @@ export function WorkbenchViewer({
     onDownload: (output: WorkbenchOutput) => void;
     onUseAsReference?: (output: WorkbenchOutput) => void;
     onMakeVideo?: (output: WorkbenchOutput) => void;
+    onMakeModel?: (output: WorkbenchOutput) => void;
     onReuse: (task: GenerationTask) => void;
     onCopyPrompt: (prompt: string) => void;
 }) {
@@ -215,6 +217,11 @@ export function WorkbenchViewer({
                                 {onMakeVideo && output.kind === "image" && output.resourceId ? (
                                     <Button icon={<Clapperboard />} onClick={() => onMakeVideo(output)}>
                                         做成视频
+                                    </Button>
+                                ) : null}
+                                {onMakeModel && output.kind === "image" && output.resourceId ? (
+                                    <Button icon={<Box />} onClick={() => onMakeModel(output)}>
+                                        生成 3D 模型
                                     </Button>
                                 ) : null}
                                 {task ? (

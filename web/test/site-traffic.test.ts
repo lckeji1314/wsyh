@@ -189,9 +189,11 @@ describe("site traffic fixed registry", () => {
             ["/referral", "referral"],
             ["/toolbox/image", "tools_image"],
             ["/toolbox/video", "tools_video"],
+            ["/toolbox/audio", "tools_audio"],
+            ["/toolbox/model", "tools_model"],
         ];
         for (const [path, page] of cases) expect(resolveSiteTrafficPage(path)).toBe(page);
-        expect(Object.keys(siteTrafficPageLabels)).toHaveLength(13);
+        expect(Object.keys(siteTrafficPageLabels)).toHaveLength(15);
         expect(Object.keys(siteTrafficActionLabels)).toHaveLength(7);
     });
 
@@ -252,11 +254,13 @@ describe("site traffic page lifecycle and privacy", () => {
         ]);
     });
 
-    test("image and video tool routes enqueue separate page and action sources", async () => {
+    test("media tool routes enqueue separate page and action sources", async () => {
         const clock = makeClock();
         for (const [path, page] of [
             ["/toolbox/image", "tools_image"],
             ["/toolbox/video", "tools_video"],
+            ["/toolbox/audio", "tools_audio"],
+            ["/toolbox/model", "tools_model"],
         ]) {
             const tab = makeTab(clock, { path });
             tab.collector.install();
@@ -305,6 +309,8 @@ describe("site traffic page lifecycle and privacy", () => {
         for (const [path, page, feature] of [
             ["/toolbox/image", "tools_image", "imageWorkbenchEnabled"],
             ["/toolbox/video", "tools_video", "videoWorkbenchEnabled"],
+            ["/toolbox/audio", "tools_audio", "audioWorkbenchEnabled"],
+            ["/toolbox/model", "tools_model", "modelWorkbenchEnabled"],
             ["/tasks", "history", "taskCenterEnabled"],
             ["/projects", "drama", "shortDramaEnabled"],
             ["/projects/new", "drama", "shortDramaEnabled"],

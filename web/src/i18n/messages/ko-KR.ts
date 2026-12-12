@@ -36,6 +36,7 @@ export const koKR: Messages = {
             manage: "워크스페이스",
         },
         sidebar: {
+            toolbox: "창작 도구",
             conversations: "대화",
             canvases: "캔버스",
             newConversation: "새 대화",
@@ -62,6 +63,7 @@ export const koKR: Messages = {
             headingTools: "리소스와 도구",
         },
         collapsed: {
+            toolbox: "도구",
             home: "창작",
             projects: "드라마",
             canvas: "캔버스",
@@ -72,6 +74,9 @@ export const koKR: Messages = {
             tasks: "기록",
         },
         pageTitles: {
+            toolbox: "창작 도구",
+            toolboxAudio: "오디오 생성",
+            toolboxModel: "3D 생성",
             home: "창작",
             projects: "숏드라마 스튜디오",
             canvas: "자유 캔버스",

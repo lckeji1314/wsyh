@@ -9,6 +9,7 @@ for (const [key, value] of Object.entries({
     document: dom.document,
     navigator: dom.navigator,
     HTMLElement: dom.HTMLElement,
+    Image: dom.Image,
     Element: dom.Element,
     Node: dom.Node,
     SVGElement: dom.SVGElement,
@@ -20,9 +21,9 @@ for (const [key, value] of Object.entries({
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
 const storage = { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} };
 mock.module("@/lib/localforage-storage", () => ({ localForageStorage: storage, localForageStorageForScope: () => storage, removeScopedStorageByPrefix: async () => {} }));
-const { act } = await import("react");
+const { act, StrictMode } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { MemoryRouter } = await import("react-router");
+const { MemoryRouter, RouterProvider, createMemoryRouter } = await import("react-router");
 const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
 const antd = await import("antd");
 const errors: string[] = [];
@@ -375,6 +376,587 @@ try {
         host.remove();
     }
     console.log("workbench video submission: passed");
+    submitReply = undefined;
+    directoryFailure = "";
+    directoryTools = [];
+    resolveReference = async (id) => `https://media.example/${id}.png`;
+    const pluginApi = await import("../../src/services/api/plugin-catalog");
+    mock.module("@/services/api/plugin-catalog", () => ({
+        ...pluginApi,
+        fetchPluginProviderCatalog: async () => [
+            {
+                value: "tripo-official",
+                label: "Tripo",
+                capability: "model",
+                create: "/task",
+                contentType: "application/json",
+                media: "model",
+                parameters: [{ name: "operation", type: "string", values: ["text_to_model", "image_to_model", "multiview_to_model"] }],
+            },
+        ],
+    }));
+    const { MediaWorkbenchPage } = await import("../../src/pages/workbench/media-workbench-page");
+    useUserStore.setState({ user: { id: "media-fixture-user", username: "fixture", displayName: "Fixture", role: "user", status: "active" }, features: { ...useUserStore.getState().features, audioWorkbenchEnabled: true, modelWorkbenchEnabled: true } });
+    for (const kind of ["audio", "model"] as const) {
+        for (const custom of [false, true]) {
+            const protocol = kind === "audio" ? "openai-audio" : "tripo-official";
+            config = {
+                ...stores.defaultConfig,
+                model: "media::model",
+                audioModel: "media::model",
+                audioMode: "tts",
+                channels: [
+                    stores.createModelChannel({
+                        id: "media",
+                        scope: custom ? "user" : "system",
+                        interfaceType: protocol,
+                        baseUrl: custom ? "https://provider.example" : "/api",
+                        apiKey: "fixture-only",
+                        models: ["model"],
+                        modelCosts: [{ model: "model", capability: kind, protocol, billingMode: "fixed_request", unitPriceMicrocredits: 0 }],
+                    }),
+                ],
+            };
+            const host = document.createElement("div");
+            document.body.append(host);
+            const root = createRoot(host);
+            const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+            const startRequests = requests.length;
+            const startTaskRequests = taskRequests.length;
+            try {
+                await act(async () =>
+                    root.render(
+                        <StrictMode>
+                            <QueryClientProvider client={client}>
+                                <MemoryRouter initialEntries={[kind === "model" ? "/toolbox/model?ref=source-image&refKind=image&refRole=front" : "/toolbox/audio"]}>
+                                    <MediaWorkbenchPage kind={kind} />
+                                </MemoryRouter>
+                            </QueryClientProvider>
+                        </StrictMode>,
+                    ),
+                );
+                for (let attempt = 0; attempt < 8; attempt += 1)
+                    await act(async () => {
+                        await new Promise((resolve) => setTimeout(resolve, 10));
+                    });
+                if (kind === "audio") {
+                    const textarea = host.querySelector('textarea[aria-label="配音文本或创作描述"]');
+                    assert.ok(textarea);
+                    await act(async () => {
+                        Object.getOwnPropertyDescriptor(dom.HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "清晰自然的配音文本");
+                        textarea.dispatchEvent(new dom.Event("input", { bubbles: true }));
+                    });
+                }
+                const generate = Array.from(host.querySelectorAll("button")).find((button) => button.textContent === (kind === "audio" ? "生成音频" : "生成3D 模型"));
+                assert.ok(generate, host.textContent || "missing generate action");
+                assert.equal(generate.disabled, false, host.textContent || "generate remains disabled");
+                await act(async () => {
+                    generate.click();
+                    await new Promise((resolve) => setTimeout(resolve, 10));
+                });
+                if (custom) {
+                    assert.equal(taskRequests.length, startTaskRequests + 1, errors.join(";"));
+                    const submitted = taskRequests.at(-1)!;
+                    const metadata = submitted.input!.metadata as { source: string; workbenchKind: string; workbench: { parameters: Record<string, unknown>; references: Array<{ resourceId: string; role?: string }> } };
+                    assert.equal(submitted.type, `canvas_${kind}`);
+                    assert.equal(metadata.source, "workbench");
+                    assert.equal(metadata.workbenchKind, kind);
+                    if (kind === "model") {
+                        assert.equal(submitted.operation, "image_to_model");
+                        assert.deepEqual(metadata.workbench.references, [{ resourceId: "source-image", kind: "image", role: "front", slotKey: "front" }]);
+                    } else assert.equal(submitted.prompt, "清晰自然的配音文本");
+                } else {
+                    assert.equal(requests.length, startRequests + 1, errors.join(";"));
+                    const submitted = requests.at(-1)!;
+                    assert.equal(submitted.kind, kind);
+                    if (kind === "model") {
+                        assert.equal(submitted.parameters!.modelOperation, "image_to_model");
+                        assert.deepEqual(submitted.references, [{ resourceId: "source-image", kind: "image", role: "front", slotKey: "front" }]);
+                    } else {
+                        assert.equal(submitted.prompt, "清晰自然的配音文本");
+                        assert.equal(submitted.parameters!.audioMode, "tts");
+                    }
+                }
+            } finally {
+                await act(async () => root.unmount());
+                client.clear();
+                host.remove();
+            }
+        }
+    }
+    for (const kind of ["audio", "model"] as const) {
+        config = { ...stores.defaultConfig, model: "", audioModel: "", audioModels: [], models: [], channels: [] };
+        const host = document.createElement("div");
+        document.body.append(host);
+        const root = createRoot(host);
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        try {
+            await act(async () =>
+                root.render(
+                    <QueryClientProvider client={client}>
+                        <MemoryRouter>
+                            <MediaWorkbenchPage kind={kind} />
+                        </MemoryRouter>
+                    </QueryClientProvider>,
+                ),
+            );
+            assert.ok(host.textContent?.includes("当前没有可用模型"));
+            assert.equal(host.querySelector('[aria-label="音频生成参数"]'), null, "missing audio model must not expose default voice settings");
+            assert.equal(host.querySelector('[aria-label="3D 模型生成方式"]'), null, "missing model must not expose unsupported generation modes");
+        } finally {
+            await act(async () => root.unmount());
+            client.clear();
+            host.remove();
+        }
+    }
+    console.log("workbench media submission under StrictMode: passed");
+    const resourcesApi = await import("../../src/services/api/resources");
+    const playbackRequests: string[] = [];
+    const savedImages: string[][] = [];
+    mock.module("@/services/api/resources", () => ({
+        ...resourcesApi,
+        getResource: async (id: string) => ({ id, kind: id === "clip" ? "video" : "image", status: "ready", durationMs: 12000, size: 10 }),
+        getResourceAccess: async (key: string, _purpose: string, variant: string) => {
+            if (variant === "playback") playbackRequests.push(key);
+            return { url: variant === "playback" ? "/api/resources/" + key.slice("resource:".length) + "/file" : "data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%271%27 height=%271%27/%3E" };
+        },
+        uploadResourceFile: async (_file: File, kind: string, meta: resourcesApi.ResourceUploadMeta) => {
+            assert.equal(kind, "image");
+            assert.equal(meta.signal?.aborted, false);
+            return { id: "uploaded-image", kind, status: "ready" };
+        },
+    }));
+    const runApi = await import("../../src/services/api/workbench-runs");
+    let workflow: runApi.WorkbenchRunDetail = {
+        run: {
+            id: "run-fixture",
+            toolId: "flow-tool",
+            toolVersion: 1,
+            definitionId: "reference_remix",
+            title: "测试参考改编",
+            revision: 1,
+            planVersion: 1,
+            approvedPlanVersion: 0,
+            status: "planning",
+            input: { prompt: "制作一段镜头", referenceResourceIds: ["clip", "photo"], referenceAspects: ["camera"] },
+            plan: {
+                title: "测试分镜",
+                shots: [
+                    {
+                        id: "shot-1",
+                        title: "镜头一",
+                        visualPrompt: "镜头缓慢推近",
+                        sourceObservation: "原片中是雨后的街道",
+                        continuityOut: "旅人停在门口",
+                        narration: "",
+                        durationSeconds: 5,
+                        referenceResourceIds: [],
+                        sourceResourceId: "clip",
+                        sourceStartMs: 1250,
+                        sourceEndMs: 3000,
+                    },
+                    { id: "shot-2", title: "镜头二", visualPrompt: "原有镜头", continuityFromShotId: "shot-1", narration: "", durationSeconds: 5, referenceResourceIds: [] },
+                ],
+            },
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+        },
+        steps: [
+            {
+                id: "step-existing",
+                runId: "run-fixture",
+                kind: "video",
+                shotId: "shot-2",
+                planVersion: 1,
+                status: "succeeded",
+                model: "test::model",
+                applicable: true,
+                reusable: true,
+                adopted: true,
+                settledMicrocredits: 500000,
+                expiresAt: "",
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+                quote: { amountMicrocredits: 1000000, billingMode: "fixed_request", estimated: false, expiresAt: "" },
+                result: { durationMs: 5000, mediaKind: "video", resourceId: "resource-2" },
+            },
+        ],
+    };
+    const preparations: runApi.PrepareWorkbenchRunStepsInput[] = [];
+    const approvals: string[] = [];
+    const runScopes: Array<string | undefined> = [];
+    const createdRuns: runApi.CreateWorkbenchRunInput[] = [];
+    mock.module("@/services/api/workbench-runs", () => ({
+        ...runApi,
+        listWorkbenchDefinitions: async () => ({ definitions: [{ id: "reference_remix", executionMode: "pipeline", label: "参考视频改编", description: "先确认方案，再生成", version: 1, available: true }] }),
+        listWorkbenchRuns: async (_signal?: AbortSignal, projectId?: string) => {
+            runScopes.push(projectId);
+            return { runs: [workflow.run] };
+        },
+        createWorkbenchRun: async (input: runApi.CreateWorkbenchRunInput) => {
+            createdRuns.push(input);
+            workflow = {
+                run: {
+                    ...workflow.run,
+                    id: "run-commerce",
+                    ecommerceProjectId: input.ecommerceProjectId,
+                    ecommerceProjectRevision: input.ecommerceProjectRevision,
+                    ecommerceRoundId: input.ecommerceRoundId,
+                    input: { prompt: input.prompt, referenceResourceIds: input.referenceResourceIds, referenceAspects: input.referenceAspects },
+                },
+                steps: [],
+            };
+            return structuredClone(workflow);
+        },
+        getWorkbenchRun: async () => structuredClone(workflow),
+        saveWorkbenchRunPlan: async (_id: string, revision: number, plan: runApi.WorkbenchRunPlan) => {
+            assert.equal(revision, workflow.run.revision);
+            savedImages.push([...plan.shots[0].referenceResourceIds]);
+            workflow.run = { ...workflow.run, plan, planVersion: workflow.run.planVersion + 1, revision: revision + 1, approvedPlanVersion: 0 };
+            return structuredClone(workflow);
+        },
+        approveWorkbenchRunPlan: async (_id: string, revision: number) => {
+            assert.equal(revision, workflow.run.revision);
+            workflow.run.revision++;
+            workflow.run.approvedPlanVersion = workflow.run.planVersion;
+            workflow.run.status = "ready";
+            return structuredClone(workflow);
+        },
+        prepareWorkbenchRunSteps: async (_id: string, input: runApi.PrepareWorkbenchRunStepsInput) => {
+            preparations.push(input);
+            assert.equal(input.revision, workflow.run.revision);
+            workflow.run.revision++;
+            workflow.steps.push({
+                id: "step-fixture",
+                runId: workflow.run.id,
+                kind: input.kind,
+                shotId: "shot-1",
+                planVersion: workflow.run.planVersion,
+                status: "prepared",
+                applicable: true,
+                reusable: false,
+                adopted: false,
+                model: "test::model",
+                expiresAt: new Date(Date.now() + 600_000).toISOString(),
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+                quote: { amountMicrocredits: 1_000_000, billingMode: "fixed_request", estimated: false, expiresAt: new Date(Date.now() + 600_000).toISOString() },
+            });
+            return structuredClone(workflow);
+        },
+        approveWorkbenchRunStep: async (_id: string, stepId: string, revision: number) => {
+            assert.equal(revision, workflow.run.revision);
+            approvals.push(stepId);
+            workflow.run.revision++;
+            workflow.steps.find((step) => step.id === stepId)!.status = "submitted";
+            return structuredClone(workflow);
+        },
+    }));
+    directoryTools = [
+        { id: "flow-tool", version: 1, kind: "video", executionMode: "pipeline", executionDefinitionId: "reference_remix", categoryId: "short-video", name: "参考视频改编", subtitle: "", description: "", enabled: true, sortOrder: 0, presets: [] },
+    ];
+    const videoProfile = defaultModelCapabilityConfig("newapi-channel-2");
+    videoProfile.video!.duration = { selection: "enum", values: [5], default: 5 };
+    videoProfile.video!.ratios = ["16:9"];
+    videoProfile.video!.defaultRatio = "16:9";
+    videoProfile.video!.resolutions = ["720p"];
+    videoProfile.video!.defaultResolution = "720p";
+    config = {
+        ...stores.defaultConfig,
+        model: "test::model",
+        videoModel: "test::model",
+        videoSeconds: "5",
+        channels: [
+            stores.createModelChannel({
+                id: "test",
+                scope: "system",
+                models: ["model"],
+                modelCosts: [{ model: "model", capability: "video", protocol: "newapi-channel-2", capabilityConfig: videoProfile, billingMode: "fixed_request", unitPriceMicrocredits: 0 }],
+            }),
+        ],
+    };
+    const { default: WorkbenchRunPage } = await import("../../src/pages/workbench/workbench-run-page");
+    const runHost = document.createElement("div");
+    document.body.append(runHost);
+    const runRoot = createRoot(runHost);
+    const runClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const runButton = (label: string) => {
+        const button = Array.from(runHost.querySelectorAll("button")).find((item) => item.textContent === label);
+        assert.ok(button, `missing ${label}`);
+        return button;
+    };
+    try {
+        await act(async () =>
+            runRoot.render(
+                <StrictMode>
+                    <QueryClientProvider client={runClient}>
+                        <RouterProvider router={createMemoryRouter([{ path: "*", element: <WorkbenchRunPage /> }], { initialEntries: ["/toolbox/video?run=run-fixture"] })} />
+                    </QueryClientProvider>
+                </StrictMode>,
+            ),
+        );
+        for (let index = 0; index < 4; index++)
+            await act(async () => {
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            });
+        assert.equal(runButton("准备所选镜头视频").disabled, true, "generation requires confirmed plan");
+        await act(async () => {
+            runButton("确认此版方案").click();
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+        assert.equal(runButton("准备所选镜头视频").disabled, false);
+        assert.equal(runButton("准备合成成片").disabled, true, "one usable shot is not a full timeline");
+        assert.ok(runHost.textContent?.includes("累计已结算 0.5 积分"));
+        await act(async () => {
+            runButton("准备所选镜头视频").click();
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+        assert.equal(preparations.length, 1);
+        assert.equal(preparations[0].kind, "video");
+        assert.deepEqual(preparations[0].shotIds, ["shot-1"]);
+        assert.equal(approvals.length, 0, "preparation must not approve or submit billable generation");
+        assert.ok(runHost.textContent?.includes("待确认 1 积分"));
+        assert.equal(runButton("准备所选镜头视频").disabled, true, "do not duplicate pending quotes or adopted shots");
+        const edit = runHost.querySelector(".wb-run-shot textarea");
+        assert.ok(edit);
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(dom.HTMLTextAreaElement.prototype, "value")!.set!.call(edit, "修改后的画面");
+            edit.dispatchEvent(new dom.Event("input", { bubbles: true }));
+        });
+        assert.equal(runButton("准备所选镜头视频").disabled, true, "unsaved plan changes block generation");
+        assert.equal(runButton("保存方案后再确认").disabled, true, "local unsaved changes also block approving the old prepared stage");
+        await act(async () => {
+            runButton("重新载入服务器方案").click();
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+        await act(async () => {
+            runButton("确认生成").click();
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+        assert.deepEqual(approvals, ["step-fixture"]);
+        assert.equal(playbackRequests.length, 0, "never load the full video when opening the run");
+        const source = runHost.querySelector<HTMLButtonElement>(".wb-shot-time");
+        assert.ok(source);
+        await act(async () => source.click());
+        assert.ok(playbackRequests.length > 0 && playbackRequests.every((key) => key === "resource:clip"));
+        assert.ok(runHost.querySelector(".wb-shot-player video"));
+        await act(async () => source.click());
+        assert.equal(runHost.querySelector(".wb-shot-player video"), null);
+        assert.equal(runHost.querySelector('[aria-label="视频用图方式"]'), null);
+        const uploadShotImage = async (button: string) => {
+            await act(async () => runButton(button).click());
+            const imageInput = runHost.querySelector('.wb-shot-chooser input[type="file"]');
+            assert.ok(imageInput);
+            await act(async () => {
+                Object.defineProperty(imageInput, "files", { configurable: true, value: [new File(["image"], "test.png", { type: "image/png" })] });
+                imageInput.dispatchEvent(new dom.Event("change", { bubbles: true }));
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            });
+        };
+        await uploadShotImage("添加图片");
+        const thumb = runHost.querySelector<HTMLButtonElement>('[aria-label="编辑参考图 1"]');
+        assert.ok(thumb, "uploaded image must enter the draft");
+        assert.equal(savedImages.length, 0);
+        await act(async () => thumb.click());
+        const replacement = runHost.querySelector<HTMLButtonElement>('[aria-label="替换为本次素材 1"]');
+        assert.ok(replacement);
+        await act(async () => replacement.click());
+        const ordinary = runButton("普通参考");
+        assert.equal(ordinary.getAttribute("aria-checked"), "true");
+        await act(async () => {
+            ordinary.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+        });
+        assert.equal(runButton("首尾帧").getAttribute("aria-checked"), "true");
+        assert.equal(document.activeElement, runButton("首尾帧"));
+        await uploadShotImage("添加尾帧");
+        const editFrame = async (label: string) => {
+            const button = runHost.querySelector<HTMLButtonElement>('[aria-label="' + label + '"]');
+            assert.ok(button, label);
+            await act(async () => button.click());
+        };
+        assert.ok(runHost.querySelector('[aria-label="编辑尾帧"]'));
+        assert.ok(!runHost.querySelector(".wb-shot-toolbar")!.textContent?.includes("添加"));
+        await editFrame("编辑首帧");
+        await editFrame("后移参考图");
+        assert.equal(runHost.querySelector('[aria-label="编辑尾帧"]')?.getAttribute("aria-expanded"), "true");
+        await editFrame("编辑首帧");
+        await act(async () => runButton("移除并将尾帧改为首帧").click());
+        assert.equal(runHost.querySelector('[aria-label="编辑尾帧"]'), null);
+        const details = runHost.querySelector<HTMLElement>(".wb-shot-direction > summary");
+        assert.ok(details);
+        await act(async () => details.click());
+        assert.ok(runHost.textContent?.includes("原片中是雨后的街道"));
+        const writeDirection = async (name: string, text: string) => {
+            const field = runHost.querySelector<HTMLTextAreaElement>(".wb-shot-direction textarea[name=" + name + "]");
+            assert.ok(field);
+            await act(async () => {
+                Object.getOwnPropertyDescriptor(dom.HTMLTextAreaElement.prototype, "value")!.set!.call(field, text);
+                field.dispatchEvent(new dom.Event("input", { bubbles: true }));
+            });
+        };
+        await writeDirection("imageGenerationPrompt", "@图片2 的旅人");
+        assert.equal(runButton("保存方案修改").disabled, true);
+        assert.ok(runHost.textContent?.includes("第 1 镜：@图片2 在「静帧描述」"));
+        await act(async () => runButton("定位第 1 镜的问题").click());
+        assert.equal(document.activeElement, runHost.querySelector(".wb-run-disclosure"));
+        await writeDirection("imageGenerationPrompt", "@图片1 的旅人");
+        await act(async () => runButton("动作").click());
+        await writeDirection("videoMotionPrompt", "右手触到门把");
+        assert.equal(runButton("保存方案修改").disabled, false);
+        await act(async () => runButton("保存方案修改").click());
+        assert.deepEqual(savedImages, [["photo"]]);
+        assert.equal(workflow.run.plan.shots[0].videoReferenceMode, "frames");
+        assert.deepEqual(workflow.run.input.referenceResourceIds, ["clip", "photo"]);
+        assert.equal(workflow.run.plan.shots[0].sourceStartMs, 1250);
+        assert.equal(workflow.run.plan.shots[0].sourceObservation, "原片中是雨后的街道");
+        assert.equal(workflow.run.plan.shots[0].imageGenerationPrompt, "@图片1 的旅人");
+        assert.equal(workflow.run.plan.shots[0].videoMotionPrompt, "右手触到门把");
+        assert.equal(workflow.run.plan.shots[1].continuityFromShotId, "shot-1");
+        assert.equal(workflow.run.plan.shots[1].referenceResourceIds.length, 0);
+        const move = runHost.querySelector<HTMLButtonElement>('[aria-label="上移镜头2"]');
+        assert.ok(move);
+        await act(async () => move.click());
+        assert.equal(runButton("保存方案修改").disabled, true);
+        assert.ok(runHost.textContent?.includes("首镜不能承接"));
+        await act(async () => runButton("取消承接").click());
+        assert.equal(runButton("保存方案修改").disabled, false);
+        assert.equal(preparations.length, 1, "changing references must not prepare another generation");
+        assert.equal(approvals.length, 1);
+    } finally {
+        await act(async () => runRoot.unmount());
+        runClient.clear();
+        runHost.remove();
+    }
+    console.log("workbench run plan and approval: passed");
+    const posterApi = await import("../../src/lib/video-poster");
+    const uploadedMetadata: resourcesApi.ResourceUploadMeta[] = [];
+    const revoked: string[] = [];
+    const originalCreateURL = URL.createObjectURL;
+    const originalRevokeURL = URL.revokeObjectURL;
+    URL.createObjectURL = () => "blob:workbench-video-fixture";
+    URL.revokeObjectURL = (url) => {
+        revoked.push(url);
+    };
+    mock.module("@/lib/video-poster", () => ({
+        ...posterApi,
+        captureVideoPoster: async (_source: string, options: { signal?: AbortSignal }) => {
+            assert.equal(options.signal?.aborted, false);
+            return { width: 1920, height: 1080, durationMs: 12_000 };
+        },
+    }));
+    mock.module("@/services/api/resources", () => ({
+        ...resourcesApi,
+        uploadResourceFile: async (_file: File, kind: string, meta: resourcesApi.ResourceUploadMeta) => {
+            assert.equal(kind, "video");
+            uploadedMetadata.push(meta);
+            return { id: "uploaded-reference", kind, status: "ready", width: meta.width, height: meta.height, durationMs: meta.durationMs, size: 10 } as resourcesApi.RemoteResource;
+        },
+        getResource: async (id: string) => ({ id, kind: "video", status: "ready", durationMs: 12_000, size: 10 }) as resourcesApi.RemoteResource,
+    }));
+    const commerceHost = document.createElement("div");
+    document.body.append(commerceHost);
+    const commerceRoot = createRoot(commerceHost);
+    const commerceClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    try {
+        await act(async () =>
+            commerceRoot.render(
+                <StrictMode>
+                    <QueryClientProvider client={commerceClient}>
+                        <RouterProvider
+                            router={createMemoryRouter([{ path: "*", element: <WorkbenchRunPage /> }], {
+                                initialEntries: ["/toolbox/video?flowTool=flow-tool&ecommerceProjectId=owned-commerce&ecommerceProjectRevision=7&ecommerceRoundId=round-2&productContext=untrusted"],
+                            })}
+                        />
+                    </QueryClientProvider>
+                </StrictMode>,
+            ),
+        );
+        for (let index = 0; index < 4; index++)
+            await act(async () => {
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            });
+        assert.equal(directoryProjects.at(-1), "owned-commerce");
+        assert.equal(runScopes.at(-1), "owned-commerce");
+        assert.ok(commerceHost.textContent?.includes("返回商品项目"));
+        const uploadInput = commerceHost.querySelector('input[type="file"]');
+        assert.ok(uploadInput);
+        await act(async () => {
+            Object.defineProperty(uploadInput, "files", { configurable: true, value: [new File(["video"], "reference.mp4", { type: "video/mp4" })] });
+            uploadInput.dispatchEvent(new dom.Event("change", { bubbles: true }));
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+        assert.equal(uploadedMetadata.length, 1);
+        assert.equal(uploadedMetadata[0].durationMs, 12_000);
+        assert.equal(uploadedMetadata[0].width, 1920);
+        assert.equal(uploadedMetadata[0].height, 1080);
+        assert.ok(revoked.includes("blob:workbench-video-fixture"));
+        const brief = commerceHost.querySelector("textarea");
+        assert.ok(brief);
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(dom.HTMLTextAreaElement.prototype, "value")!.set!.call(brief, "用已确认商品资料制作视频");
+            brief.dispatchEvent(new dom.Event("input", { bubbles: true }));
+        });
+        const createButton = Array.from(commerceHost.querySelectorAll("button")).find((button) => button.textContent === "建立制作任务");
+        assert.ok(createButton);
+        assert.equal(createButton.disabled, false);
+        await act(async () => {
+            createButton.click();
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+        assert.equal(createdRuns.length, 1);
+        assert.equal(createdRuns[0].ecommerceProjectId, "owned-commerce");
+        assert.equal(createdRuns[0].ecommerceProjectRevision, 7);
+        assert.equal(createdRuns[0].ecommerceRoundId, "round-2");
+        assert.deepEqual(createdRuns[0].referenceResourceIds, ["uploaded-reference"]);
+        assert.equal(Object.hasOwn(createdRuns[0], "productContext"), false);
+    } finally {
+        await act(async () => commerceRoot.unmount());
+        commerceClient.clear();
+        commerceHost.remove();
+        URL.createObjectURL = originalCreateURL;
+        URL.revokeObjectURL = originalRevokeURL;
+    }
+    console.log("workbench run commerce scope and video metadata: passed");
+    const authApi = await import("../../src/services/api/auth");
+    const guardFeatures = { ...useUserStore.getState().features, videoWorkbenchEnabled: false, ecommerceEnabled: true, ecommerceVideoEnabled: true };
+    useUserStore.setState({ features: guardFeatures });
+    mock.module("@/services/api/auth", () => ({ ...authApi, getFeatureAvailability: async () => ({ features: guardFeatures }) }));
+    const { RequireVideoWorkbench } = await import("../../src/components/auth/require-feature");
+    for (const scenario of [
+        { path: "/toolbox/video?flowTool=flow-tool&ecommerceProjectId=owned-commerce", projectId: "", allowed: true },
+        { path: "/toolbox/video?ecommerceProjectId=owned-commerce", projectId: "", allowed: false },
+        { path: "/toolbox/video?run=run-commerce", projectId: "owned-commerce", allowed: true },
+        { path: "/toolbox/video?run=run-commerce&ecommerceProjectId=owned-commerce", projectId: "", allowed: false },
+    ]) {
+        workflow.run.ecommerceProjectId = scenario.projectId;
+        const host = document.createElement("div");
+        document.body.append(host);
+        const root = createRoot(host);
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        try {
+            await act(async () =>
+                root.render(
+                    <QueryClientProvider client={client}>
+                        <MemoryRouter initialEntries={[scenario.path]}>
+                            <RequireVideoWorkbench>
+                                <span data-guard-content>allowed</span>
+                            </RequireVideoWorkbench>
+                        </MemoryRouter>
+                    </QueryClientProvider>,
+                ),
+            );
+            for (let index = 0; index < 4; index++)
+                await act(async () => {
+                    await new Promise((resolve) => setTimeout(resolve, 10));
+                });
+            assert.equal(Boolean(host.querySelector("[data-guard-content]")), scenario.allowed, scenario.path);
+        } finally {
+            await act(async () => root.unmount());
+            client.clear();
+            host.remove();
+        }
+    }
+    console.log("workbench route authoritative commerce feature guard: passed");
 } finally {
     dom.happyDOM.abort();
 }

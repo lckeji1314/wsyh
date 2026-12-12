@@ -61,3 +61,27 @@ func TestTasksWithWorkbenchKindRequiresMatchingTaskType(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkbenchVideoHistoryKeepsCurrentProductScope(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Task{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range []model.Task{
+		{ID: "current-video", UserID: "user", ProjectID: "current", Type: "canvas_video", WorkbenchKind: "video", InputJSON: `{}`},
+		{ID: "other-product", UserID: "user", ProjectID: "other", Type: "canvas_video", WorkbenchKind: "video", InputJSON: `{}`},
+		{ID: "general-video", UserID: "user", Type: "canvas_video", WorkbenchKind: "video", InputJSON: `{}`},
+		{ID: "other-user", UserID: "other", ProjectID: "current", Type: "canvas_video", WorkbenchKind: "video", InputJSON: `{}`},
+	} {
+		if err := db.Create(&task).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	tasks, err := New(db).TasksWithWorkbenchKind("user", 50, "current", false, "video")
+	if err != nil || len(tasks) != 1 || tasks[0].ID != "current-video" {
+		t.Fatalf("project history=%+v, err=%v", tasks, err)
+	}
+}

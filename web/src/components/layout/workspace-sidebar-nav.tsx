@@ -1,4 +1,4 @@
-import { ChevronRight, Image as ImageIcon, PanelLeftClose, ShoppingBag, Users, Video, Wallet } from "lucide-react";
+import { AudioLines, Box, ChevronRight, Image as ImageIcon, PanelLeftClose, ShoppingBag, Users, Video, Wallet } from "lucide-react";
 import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
@@ -70,6 +70,8 @@ function buildNav(features: FeatureAvailability, isGuest: boolean, t: TFunction)
             items: [
                 ...(features.imageWorkbenchEnabled ? [{ id: "toolbox-image", title: t("nav.sidebar.toolboxImage"), icon: ImageIcon, to: "/toolbox/image" }] : []),
                 ...(features.videoWorkbenchEnabled || isGuest ? [{ id: "toolbox-video", title: t("nav.sidebar.toolboxVideo"), icon: Video, to: "/toolbox/video" }] : []),
+                ...(features.audioWorkbenchEnabled ? [{ id: "toolbox-audio", title: t("nav.sidebar.toolboxAudio"), icon: AudioLines, to: "/toolbox/audio" }] : []),
+                ...(features.modelWorkbenchEnabled ? [{ id: "toolbox-model", title: t("nav.sidebar.toolboxModel"), icon: Box, to: "/toolbox/model" }] : []),
                 { ...toolItem("skills", "/skills", t), title: t("nav.sidebar.skills") },
                 ...(features.pluginCenterEnabled && !isGuest ? [{ ...toolItem("plugins", "/plugins", t), title: t("nav.sidebar.plugins") }] : []),
                 ...(!isGuest ? [{ ...toolItem("mcp", "/mcp", t), title: t("nav.sidebar.mcp"), isNew: true }] : []),

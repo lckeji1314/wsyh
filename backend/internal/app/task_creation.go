@@ -45,6 +45,14 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	if err != nil {
 		return nil, err
 	}
+	if metadata, ok := normalizedInput["metadata"].(map[string]any); ok && metadata["source"] == "workbench-run" {
+		if req.workbenchRunID == "" || req.workbenchRunID != stringValue(metadata["workbenchRunId"]) {
+			return nil, BadAuthRequest("工具流程任务必须从已批准步骤提交")
+		}
+		if _, err := s.authorizeWorkbenchRun(userID, req.workbenchRunID, true); err != nil {
+			return nil, err
+		}
+	}
 	if taskType == "canvas_model" {
 		if normalizedInput["mode"] != "model" {
 			return nil, BadAuthRequest("3D 模型任务必须使用 model 模式")
@@ -170,6 +178,9 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		normalizedInput["prompt"] = prompt
 	}
 	if err := s.ValidateTaskCapability(normalizedInput); err != nil {
+		return nil, err
+	}
+	if err := s.validateWorkbenchTaskModel(normalizedInput); err != nil {
 		return nil, err
 	}
 	if containsInlineMediaDataURL(normalizedInput) {
@@ -323,6 +334,34 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 // alone cannot replace the ordinary workbench's feature gate.
 func (s *Service) requireTaskGenerationFeatures(userID, projectID, taskType, operation, workbenchKind string, input map[string]any) error {
 	metadata, _ := input["metadata"].(map[string]any)
+	if metadata["source"] == "workbench-run" {
+		run, err := s.repo.WorkbenchRun(userID, stringValue(metadata["workbenchRunId"]))
+		if err != nil {
+			return BadAuthRequest("工具流程归属无效")
+		}
+		if run.EcommerceProjectID != "" {
+			if _, err = s.repo.EcommerceProject(userID, run.EcommerceProjectID); err != nil {
+				return NotFound("电商项目不存在")
+			}
+			if err = s.RequireFeature(FeatureEcommerce); err != nil {
+				return err
+			}
+			if err = s.RequireFeature(FeatureEcommerceVideo); err != nil {
+				return err
+			}
+		} else {
+			if err = s.RequireFeature(FeatureVideoWorkbench); err != nil {
+				return err
+			}
+		}
+		if taskType == "canvas_image" || input["mode"] == "image" || workbenchKind == WorkbenchKindImage {
+			return s.RequireFeature(FeatureImageWorkbench)
+		}
+		if taskType == "canvas_audio" || input["mode"] == "audio" {
+			return s.RequireFeature(FeatureAudioWorkbench)
+		}
+		return nil
+	}
 	ecommerceID := strings.TrimSpace(stringValue(metadata["ecommerceProjectId"]))
 	ecommerce := false
 	if ecommerceID != "" {
@@ -342,8 +381,15 @@ func (s *Service) requireTaskGenerationFeatures(userID, projectID, taskType, ope
 		return BadAuthRequest("电商任务必须关联当前用户的电商项目")
 	}
 	if ecommerce {
+		if (stringValue(metadata["source"]) == "workbench" || metadata["workbench"] != nil) && (ecommerceID == "" || projectID != "" && projectID != ecommerceID) {
+			return BadAuthRequest("工作台任务的电商项目范围不一致")
+		}
 		if err := s.RequireFeature(FeatureEcommerce); err != nil {
 			return err
+		}
+		mode := stringValue(input["mode"])
+		if taskType == "canvas_audio" || taskType == "canvas_model" || mode == "audio" || mode == "model" || workbenchKind == WorkbenchKindAudio || workbenchKind == WorkbenchKindModel {
+			return BadAuthRequest("电商项目不支持音频或 3D 工具任务")
 		}
 	}
 	if workbenchKind == "" {
@@ -362,6 +408,12 @@ func (s *Service) requireTaskGenerationFeatures(userID, projectID, taskType, ope
 	}
 	if taskType == "canvas_image" || stringValue(input["mode"]) == "image" || workbenchKind == WorkbenchKindImage {
 		return s.RequireFeature(FeatureImageWorkbench)
+	}
+	if workbenchKind == WorkbenchKindAudio {
+		return s.RequireFeature(FeatureAudioWorkbench)
+	}
+	if workbenchKind == WorkbenchKindModel {
+		return s.RequireFeature(FeatureModelWorkbench)
 	}
 	return nil
 }
@@ -524,6 +576,14 @@ func workbenchKindFromTaskInput(input map[string]any, taskType string) string {
 		}
 	case model.WorkbenchKindVideo:
 		if taskType == "canvas_video" || strings.HasPrefix(taskType, "video_") {
+			return kind
+		}
+	case model.WorkbenchKindAudio:
+		if taskType == "canvas_audio" {
+			return kind
+		}
+	case model.WorkbenchKindModel:
+		if taskType == "canvas_model" {
 			return kind
 		}
 	}

@@ -3,7 +3,10 @@ import { getResourceAccess, resolveResourceAccessURL, resourceStorageKey } from 
 import type { GenerationTask } from "@/services/api/task-center";
 import { observeGenerationTaskStatus, observeGenerationTaskStatuses } from "@/services/generation-completion-tracker";
 
-export type WorkbenchKind = "image" | "video";
+export type WorkbenchKind = "image" | "video" | "audio" | "model";
+export type VisualWorkbenchKind = "image" | "video";
+export type WorkbenchReferenceRole = "reference" | "first_frame" | "last_frame" | "front" | "left" | "back" | "right";
+export type WorkbenchExecutionMode = "direct" | "pipeline" | "agent";
 
 export type WorkbenchTemplateValue = string | number | boolean | string[];
 export type WorkbenchTemplateValues = Record<string, WorkbenchTemplateValue>;
@@ -50,6 +53,7 @@ export type WorkbenchReferenceSlot = {
     name: string;
     mediaTypes: Array<"image" | "video" | "audio">;
     resourceKind?: string;
+    role?: WorkbenchReferenceRole;
     maxCount: number;
     minCount: number;
     required: boolean;
@@ -72,12 +76,16 @@ export type WorkbenchResultExample = {
     imageUrls?: string[];
     videoResourceId?: string;
     videoUrl?: string;
+    audioResourceId?: string;
+    audioUrl?: string;
 };
 
 export type WorkbenchTool = {
     id: string;
     version?: number;
     kind: WorkbenchKind;
+    executionMode?: WorkbenchExecutionMode;
+    executionDefinitionId?: string;
     categoryId: string;
     name: string;
     subtitle: string;
@@ -108,6 +116,8 @@ export type WorkbenchToolDirectory = {
 
 export type CreateWorkbenchTaskInput = WorkbenchTemplateSelection & {
     ecommerceProjectId?: string;
+    ecommerceProjectRevision?: number;
+    ecommerceRoundId?: string;
     kind: WorkbenchKind;
     toolId?: string;
     presetId?: string;
@@ -121,7 +131,7 @@ export type CreateWorkbenchTaskInput = WorkbenchTemplateSelection & {
     references?: Array<{
         resourceId: string;
         kind: "image" | "video" | "audio";
-        role?: "reference" | "first_frame" | "last_frame";
+        role?: WorkbenchReferenceRole;
         slotKey?: string;
     }>;
     /** 一次提交拆成多个任务时共用的批次标识，只用于列表分组，不影响准入和计费。 */
@@ -130,10 +140,10 @@ export type CreateWorkbenchTaskInput = WorkbenchTemplateSelection & {
 
 export type WorkbenchTaskBatch = { id: string; index: number; count: number };
 
-export async function listWorkbenchTasks(kind: WorkbenchKind, limit = 100, activeOnly = false, signal?: AbortSignal) {
+export async function listWorkbenchTasks(kind: WorkbenchKind, limit = 100, activeOnly = false, signal?: AbortSignal, ecommerceProjectId?: string) {
     const pageSize = Number.isFinite(limit) ? Math.max(1, Math.min(100, Math.trunc(limit))) : 100;
     const tasks = await http.get<GenerationTask[]>("/workbench/tasks", {
-        params: { kind, pageSize, activeOnly: activeOnly || undefined },
+        params: { kind, pageSize, activeOnly: activeOnly || undefined, ...(ecommerceProjectId ? { ecommerceProjectId } : {}) },
         signal,
     });
     observeGenerationTaskStatuses(tasks);

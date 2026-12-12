@@ -54,6 +54,15 @@ func (r *Repository) EcommerceProject(userID, id string) (*model.EcommerceProjec
 	return &project, nil
 }
 
+func (r *Repository) EcommerceVideoImageTasks(userID, projectID string, ids []string) ([]model.Task, error) {
+	items := []model.Task{}
+	if len(ids) == 0 {
+		return items, nil
+	}
+	err := r.db.Select("id", "result_json").Where("user_id = ? AND project_id = ? AND id IN ? AND type = ? AND status = ?", userID, projectID, ids, "canvas_image", model.TaskStatusSucceeded).Find(&items).Error
+	return items, err
+}
+
 func (r *Repository) EcommerceProjects(userID string) ([]model.EcommerceProject, error) {
 	projects, _, err := r.EcommerceProjectPage(userID, 1, 100)
 	return projects, err

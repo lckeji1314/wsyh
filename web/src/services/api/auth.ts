@@ -567,6 +567,8 @@ export function updateAdminFeatureAvailability(
             | "systemPluginsVisibleToUsers"
             | "imageWorkbenchEnabled"
             | "videoWorkbenchEnabled"
+            | "audioWorkbenchEnabled"
+            | "modelWorkbenchEnabled"
             | "ecommerceEnabled"
             | "ecommerceVideoEnabled"
         >

@@ -224,7 +224,7 @@ const tools = rows.map(([kind, categoryId, key, name, focus, inputOne, inputTwo,
     sortOrder: 1000 + index * 10,
     enabled: true,
     capability: {
-      supportedModes: [kind], searchKeywords: keywords, surfaces: ["workbench"],
+      supportedModes: [kind], searchKeywords: keywords, surfaces: video && ["product", "ecommerce"].includes(categoryId) ? ["workbench", "ecommerce_video"] : ["workbench"],
       recommended: index < 12, recommendationOrder: index + 1, catalogSeedKey: `catalog-2026-10-${key}`,
       inputContract: { promptRequired: true, minTextReferences: 0, slots },
     },
@@ -239,10 +239,28 @@ const tools = rows.map(([kind, categoryId, key, name, focus, inputOne, inputTwo,
   };
 });
 
+// New media entries share the embedded catalog; this helper adds only their form contract.
+const mediaEntries = JSON.parse(Deno.readTextFileSync(new URL("../backend/internal/workbench/seed/catalog.json", import.meta.url))) as Array<{ key: string; kind: string; categoryId: string; name: string; focus: string }>;
+const mediaTools = mediaEntries.filter((entry) => entry.kind === "audio" || entry.kind === "model").map((entry, index) => {
+  const audio = entry.kind === "audio";
+  const referenceVoice = entry.key === "speech-reference";
+  const operation = audio ? referenceVoice ? "unified_edit" : "tts" : entry.key === "model-text" ? "text_to_model" : entry.key === "model-image" ? "image_to_model" : "multiview_to_model";
+  const roles = operation === "image_to_model" ? ["front"] : operation === "multiview_to_model" ? ["front", "left", "back", "right"] : referenceVoice ? ["reference"] : [];
+  const slots = roles.map((role, slotIndex) => ({ key: referenceVoice ? "voice-reference" : operation === "image_to_model" ? "reference-main" : role, name: referenceVoice ? "参考音频" : ({ front: "正面", left: "左侧", back: "背面", right: "右侧" }[role] || role), mediaTypes: [referenceVoice ? "audio" : "image"], resourceKind: "asset", role, minCount: slotIndex === 0 ? 1 : 0, maxCount: 1, required: slotIndex === 0 }));
+  const fields = audio ? [{ key: "文稿", label: "朗读文稿", type: "textarea", required: true }] : operation === "text_to_model" ? [{ key: "描述", label: "模型描述", type: "textarea", required: true }] : [];
+  return { seedKey: `catalog-2026-10-${entry.key}`, kind: entry.kind, categoryId: entry.categoryId, name: entry.name, subtitle: entry.focus, description: entry.focus, enabled: true, sortOrder: 2200 + index * 10,
+    capability: { supportedModes: [entry.kind], surfaces: ["workbench"], recommended: true, recommendationOrder: index + 1, capabilityRequirements: { operation, ...(audio ? { output: "audio", protocolIds: referenceVoice ? ["evolink-seed-audio"] : ["openai-audio", "minimax-speech", "doubao-streaming-tts", "evolink-qwen-audio-tts"] } : {}) }, inputContract: { promptRequired: audio || operation === "text_to_model", minTextReferences: 0, slots } },
+    guide: { inputHint: entry.focus },
+    presets: [{ name: "基础创作", promptTemplate: audio ? "{{文稿}}" : operation === "text_to_model" ? "{{描述}}" : "根据参考图片生成三维模型", fields, enabled: true, sortOrder: 0, defaultParameters: audio ? { audioMode: operation } : { modelOperation: operation } }],
+  };
+});
+const workflowEntries = JSON.parse(Deno.readTextFileSync(new URL("../backend/internal/workbench/seed/catalog.json", import.meta.url))) as Array<{ key: string; kind: string; categoryId: string; name: string; focus: string; executionMode?: string; executionDefinitionId?: string }>;
+const workflowTools = workflowEntries.filter((entry) => entry.executionMode && entry.executionMode !== "direct").map((entry,index) => ({seedKey: `catalog-2026-10-${entry.key}`,kind:entry.kind,categoryId:entry.categoryId,name:entry.name,subtitle:entry.focus,description:entry.focus,enabled:true,sortOrder:2300+index*10,capability:{supportedModes:[entry.kind],executionMode:entry.executionMode,executionDefinitionId:entry.executionDefinitionId,surfaces:["workbench","ecommerce_video"],recommended:true,recommendationOrder:index+1,inputContract:{promptRequired:true,minTextReferences:0,slots:[]}},guide:{inputHint:entry.focus},presets:[]}));
+const allTools = [...tools, ...mediaTools, ...workflowTools];
 const payload = {
   schemaVersion: 1,
   researchedOn: "2026-10-12",
-  counts: { total: tools.length, image: tools.filter((tool) => tool.kind === "image").length, video: tools.filter((tool) => tool.kind === "video").length },
+  counts: Object.fromEntries(["image", "video", "audio", "model"].map((kind) => [kind, allTools.filter((tool) => tool.kind === kind).length]).concat([["total", allTools.length]])),
   sourceNotes: [
     "GitHub/ecommerce-skills：商品白底、上身、多角度、套图一致性与细节场景工作流。",
     "GitHub/zenstory-ai/drama-skills：故事资产、角色/场景锁定、分镜冻结、单镜视频提示词与连续性检查。",
@@ -251,7 +269,7 @@ const payload = {
   ],
   sources: [...new Set([...sources.ecommerce, ...sources.drama, ...sources.video])],
   sampleImageSources: Object.fromEntries(Object.entries(imageUrls).map(([key, url]) => [key, `${url}?auto=format&fit=crop&w=720&q=82`])),
-  tools,
+  tools: allTools,
 };
 
 Deno.serve({
@@ -262,4 +280,4 @@ Deno.serve({
     return Response.json(payload, { headers: { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" } });
   },
 });
-console.log(`Workbench seed ready at http://localhost:4174/catalog.json (${tools.length} entries)`);
+console.log(`Workbench seed ready at http://localhost:4174/catalog.json (${allTools.length} entries)`);

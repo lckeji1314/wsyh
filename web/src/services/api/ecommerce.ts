@@ -177,6 +177,22 @@ export type EcommerceRoundPage = { rounds: EcommerceRound[]; total: number; hasM
 export type EcommerceRoundConversion = { createdRounds: number; totalRounds: number; totalImages: number };
 export type EcommerceSaveOptions = { historyMode?: "rounds"; advanceRound?: boolean; activeRoundId?: string };
 
+export type EcommerceVideoContext = {
+    projectId: string;
+    revision: number;
+    activeRoundId: string;
+    productName: string;
+    platform: string;
+    language: string;
+    claims: string;
+    skus: Array<{ id: string; name: string; claims: string; resourceId?: string }>;
+    media: Array<{ resourceId: string; name: string; source: "original" | "generated"; taskId?: string; skuId?: string }>;
+};
+
+export function getEcommerceVideoContext(projectId: string, signal?: AbortSignal) {
+    return http.get<EcommerceVideoContext>(`/workbench/ecommerce-projects/${encodeURIComponent(projectId)}/video-context`, { signal });
+}
+
 export const emptyEcommerceDraft = (): EcommerceDraft => ({
     productName: "",
     category: "",

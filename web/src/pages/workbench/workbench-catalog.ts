@@ -11,6 +11,11 @@ export const workbenchCategories = [
     { value: "short-video", label: "短视频" },
     { value: "scene", label: "场景" },
     { value: "enhancement", label: "增强" },
+    { value: "speech", label: "配音" },
+    { value: "voice", label: "参考音色" },
+    { value: "music", label: "音乐" },
+    { value: "sound", label: "音效" },
+    { value: "model", label: "3D 建模" },
 ];
 
 export function workbenchCategoryLabel(id: string) {
@@ -18,6 +23,8 @@ export function workbenchCategoryLabel(id: string) {
 }
 
 export function workbenchModeOptions(kind: WorkbenchKind) {
+    if (kind === "audio") return [{ value: "audio", label: "音频创作" }];
+    if (kind === "model") return [{ value: "model", label: "3D 建模" }];
     return kind === "image"
         ? [
               { value: "image", label: "图片生成" },
@@ -26,7 +33,7 @@ export function workbenchModeOptions(kind: WorkbenchKind) {
         : [{ value: "video", label: "视频生成" }];
 }
 
-export const workbenchMediaLabel = (kind: string) => (kind === "image" ? "图片" : kind === "video" ? "视频" : "音频");
+export const workbenchMediaLabel = (kind: string) => (kind === "image" ? "图片" : kind === "video" ? "视频" : kind === "model" ? "3D" : "音频");
 
 /** 用户可读的输入约束文案，避免在下拉标签里堆叠过长说明。 */
 export function workbenchSlotRequirement(slot: WorkbenchReferenceSlot) {

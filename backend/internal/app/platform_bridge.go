@@ -34,6 +34,8 @@ const (
 	FeatureTimelineTranscription = platform.FeatureTimelineTranscription
 	FeatureImageWorkbench        = platform.FeatureImageWorkbench
 	FeatureVideoWorkbench        = platform.FeatureVideoWorkbench
+	FeatureAudioWorkbench        = platform.FeatureAudioWorkbench
+	FeatureModelWorkbench        = platform.FeatureModelWorkbench
 	FeatureEcommerce             = platform.FeatureEcommerce
 	FeatureEcommerceVideo        = platform.FeatureEcommerceVideo
 )

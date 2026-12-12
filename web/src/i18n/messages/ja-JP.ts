@@ -36,6 +36,7 @@ export const jaJP: Messages = {
             manage: "ワークスペース",
         },
         sidebar: {
+            toolbox: "制作ツール",
             conversations: "会話",
             canvases: "キャンバス",
             newConversation: "新しい会話",
@@ -62,6 +63,7 @@ export const jaJP: Messages = {
             headingTools: "リソースとツール",
         },
         collapsed: {
+            toolbox: "ツール",
             home: "作成",
             projects: "ドラマ",
             canvas: "キャンバス",
@@ -72,6 +74,9 @@ export const jaJP: Messages = {
             tasks: "履歴",
         },
         pageTitles: {
+            toolbox: "制作ツール",
+            toolboxAudio: "音声生成",
+            toolboxModel: "3D 生成",
             home: "作成",
             projects: "ショートドラマスタジオ",
             canvas: "フリーキャンバス",

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { App, Button, Skeleton } from "antd";
 import { Switch } from "@/pages/admin/ui/controls";
-import { AlertTriangle, ArrowUpRight, Boxes, Clapperboard, Coins, CornerDownRight, History, ImageIcon, MonitorCog, PlugZap, RadioTower, RefreshCw, ShieldCheck, ShoppingBag, Video, Wallet } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, AudioLines, Boxes, Clapperboard, Coins, CornerDownRight, History, ImageIcon, MonitorCog, PlugZap, RadioTower, RefreshCw, ShieldCheck, ShoppingBag, Video, Wallet } from "lucide-react";
 
 import { Link } from "react-router";
 
@@ -22,6 +22,8 @@ type FeatureKey =
     | "systemPluginsVisibleToUsers"
     | "imageWorkbenchEnabled"
     | "videoWorkbenchEnabled"
+    | "audioWorkbenchEnabled"
+    | "modelWorkbenchEnabled"
     | "ecommerceEnabled"
     | "ecommerceVideoEnabled";
 
@@ -57,6 +59,8 @@ const editableFeatureKeys: FeatureKey[] = [
     "customChannelsEnabled",
     "imageWorkbenchEnabled",
     "videoWorkbenchEnabled",
+    "audioWorkbenchEnabled",
+    "modelWorkbenchEnabled",
     "ecommerceEnabled",
     "ecommerceVideoEnabled",
     "frontendModelsEnabled",
@@ -89,16 +93,30 @@ const featureGroups: FeatureGroup[] = [
             {
                 key: "imageWorkbenchEnabled",
                 title: "图片生成",
-                location: "侧栏 · 图片生成",
+                location: "创作工具 · 图片",
                 description: "电商 Agent 生成商品图也需要开启。关闭后历史作品保留。",
                 icon: <ImageIcon className="size-4" aria-hidden="true" />,
             },
             {
                 key: "videoWorkbenchEnabled",
                 title: "视频生成",
-                location: "侧栏 · 影视创作",
-                description: "控制独立影视创作入口。电商 Agent 内的商品视频单独开放，关闭后历史作品保留。",
+                location: "创作工具 · 视频",
+                description: "控制创作工具的视频分类。电商 Agent 内的商品视频单独开放，关闭后历史作品保留。",
                 icon: <Video className="size-4" aria-hidden="true" />,
+            },
+            {
+                key: "audioWorkbenchEnabled",
+                title: "音频生成",
+                location: "创作工具 · 音频",
+                description: "控制音频工具目录与生成。创作台、画布的音频能力不受此开关影响，历史作品保留。",
+                icon: <AudioLines className="size-4" aria-hidden="true" />,
+            },
+            {
+                key: "modelWorkbenchEnabled",
+                title: "3D 模型生成",
+                location: "创作工具 · 3D",
+                description: "控制 3D 工具目录与生成。创作台、画布和世界引擎的模型能力不受此开关影响，历史作品保留。",
+                icon: <Boxes className="size-4" aria-hidden="true" />,
             },
             {
                 key: "ecommerceEnabled",
@@ -113,7 +131,7 @@ const featureGroups: FeatureGroup[] = [
                         key: "ecommerceVideoEnabled",
                         title: "商品视频",
                         location: "电商 Agent 内",
-                        description: "在电商 Agent 当前页制作商品视频，可直接使用商品图片做首帧，不依赖独立影视创作开关。",
+                        description: "在电商 Agent 当前页制作商品视频，可直接使用商品图片做首帧，不依赖创作工具的视频开关。",
                         icon: <Clapperboard className="size-4" aria-hidden="true" />,
                     },
                 ],
@@ -520,6 +538,8 @@ function toEditablePayload(features: FeatureAvailability) {
         customChannelsEnabled: features.customChannelsEnabled,
         imageWorkbenchEnabled: features.imageWorkbenchEnabled,
         videoWorkbenchEnabled: features.videoWorkbenchEnabled,
+        audioWorkbenchEnabled: features.audioWorkbenchEnabled,
+        modelWorkbenchEnabled: features.modelWorkbenchEnabled,
         ecommerceEnabled: features.ecommerceEnabled,
         ecommerceVideoEnabled: features.ecommerceVideoEnabled,
         frontendModelsEnabled: features.frontendModelsEnabled,
@@ -546,6 +566,8 @@ function parseFeatureAvailability(value: unknown): FeatureAvailability {
         customChannelsEnabled: record.customChannelsEnabled as boolean,
         imageWorkbenchEnabled: record.imageWorkbenchEnabled as boolean,
         videoWorkbenchEnabled: record.videoWorkbenchEnabled as boolean,
+        audioWorkbenchEnabled: record.audioWorkbenchEnabled as boolean,
+        modelWorkbenchEnabled: record.modelWorkbenchEnabled as boolean,
         ecommerceEnabled: record.ecommerceEnabled as boolean,
         ecommerceVideoEnabled: record.ecommerceVideoEnabled as boolean,
         frontendModelsEnabled: record.frontendModelsEnabled as boolean,

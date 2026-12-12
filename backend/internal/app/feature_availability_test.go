@@ -20,7 +20,7 @@ func TestFeatureAvailabilityDefaultsToDisableFrontendModels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if setting.TeamsEnabled || setting.EcommerceEnabled || setting.EcommerceVideoEnabled {
+	if setting.TeamsEnabled || setting.EcommerceEnabled || setting.EcommerceVideoEnabled || setting.AudioWorkbenchEnabled || setting.ModelWorkbenchEnabled {
 		t.Fatalf("new features must default to disabled: %#v", setting)
 	}
 	if setting.Configured || !setting.ShortDramaEnabled || !setting.TaskCenterEnabled || !setting.CreditsEnabled || !setting.CustomChannelsEnabled || setting.FrontendModelsEnabled || !setting.PluginCenterEnabled || !setting.SystemPluginsVisibleToUsers {
@@ -89,6 +89,88 @@ func TestUpdateFeatureAvailabilityPersistsAndAudits(t *testing.T) {
 	}
 	if auditCount != 1 {
 		t.Fatalf("audit count = %d, want 1", auditCount)
+	}
+}
+
+func TestWorkbenchAudioModelFeaturesDoNotGateOtherGenerationSources(t *testing.T) {
+	svc, _ := newFeatureAvailabilityTestService(t)
+	for _, kind := range []string{WorkbenchKindAudio, WorkbenchKindModel} {
+		t.Run(kind, func(t *testing.T) {
+			input := map[string]any{"mode": kind}
+			if err := svc.requireTaskGenerationFeatures("user", "", "canvas_"+kind, "", "", input); err != nil {
+				t.Fatalf("ordinary generation must not depend on workbench availability: %v", err)
+			}
+			input["metadata"] = map[string]any{"source": "workbench", "workbenchKind": kind}
+			if got := workbenchKindFromTaskInput(input, "canvas_"+kind); got != kind {
+				t.Fatalf("workbench kind = %q, want %q", got, kind)
+			}
+			if err := svc.requireTaskGenerationFeatures("user", "", "canvas_"+kind, "", "", input); err == nil {
+				t.Fatal("closed workbench media must reject new tasks")
+			}
+		})
+	}
+	admin := &model.User{ID: "admin-1", Role: model.UserRoleAdmin}
+	features := defaultFeatureAvailability()
+	features.AudioWorkbenchEnabled, features.ModelWorkbenchEnabled = true, true
+	if _, err := svc.UpdateFeatureAvailability(admin, features); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{WorkbenchKindAudio, WorkbenchKindModel} {
+		input := map[string]any{"mode": kind, "metadata": map[string]any{"source": "workbench", "workbenchKind": kind}}
+		if err := svc.requireTaskGenerationFeatures("user", "", "canvas_"+kind, "", "", input); err != nil {
+			t.Fatalf("enabled %s workbench rejected: %v", kind, err)
+		}
+	}
+}
+
+func TestEcommerceScopeRejectsAudioAndModelToolsAndKeepsProductImages(t *testing.T) {
+	svc, db := newFeatureAvailabilityTestService(t)
+	if err := db.AutoMigrate(&model.EcommerceProject{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.EcommerceProject{ID: "owned-commerce", UserID: "user", Name: "Product", Status: "draft", DraftJSON: "{}", PlanJSON: "{}"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	features := defaultFeatureAvailability()
+	features.EcommerceEnabled, features.ImageWorkbenchEnabled, features.EcommerceVideoEnabled = true, true, true
+	features.AudioWorkbenchEnabled, features.ModelWorkbenchEnabled = true, true
+	if _, err := svc.UpdateFeatureAvailability(&model.User{ID: "admin-1", Role: model.UserRoleAdmin}, features); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{WorkbenchKindAudio, WorkbenchKindModel} {
+		for _, projectID := range []string{"", "owned-commerce"} {
+			input := map[string]any{"mode": kind}
+			if projectID == "" {
+				input["metadata"] = map[string]any{"ecommerceProjectId": "owned-commerce"}
+			}
+			if err := svc.requireTaskGenerationFeatures("user", projectID, "canvas_"+kind, "", "", input); err == nil {
+				t.Fatalf("%s task entered ecommerce scope through %q", kind, projectID)
+			}
+		}
+	}
+	for _, kind := range []string{WorkbenchKindImage, WorkbenchKindVideo} {
+		input := map[string]any{"mode": kind, "metadata": map[string]any{"ecommerceProjectId": "owned-commerce"}}
+		if err := svc.requireTaskGenerationFeatures("user", "", "canvas_"+kind, "", kind, input); err != nil {
+			t.Fatalf("existing product %s flow rejected: %v", kind, err)
+		}
+	}
+	for _, input := range []map[string]any{
+		{"mode": "video", "metadata": map[string]any{"source": "workbench", "workbenchKind": "video"}},
+		{"mode": "video", "metadata": map[string]any{"source": "workbench", "workbenchKind": "video", "ecommerceProjectId": "owned-commerce"}},
+	} {
+		projectID := "owned-commerce"
+		if input["metadata"].(map[string]any)["ecommerceProjectId"] != nil {
+			projectID = "different-project"
+		}
+		if err := svc.requireTaskGenerationFeatures("user", projectID, "canvas_video", "", "", input); err == nil {
+			t.Fatalf("inconsistent workbench project scope accepted: %+v, %s", input, projectID)
+		}
+	}
+	if err := svc.requireTaskGenerationFeatures("user", "ordinary-canvas", "canvas_video", "", "", map[string]any{"mode": "video"}); err != nil {
+		t.Fatalf("ordinary canvas generation was mistaken for ecommerce: %v", err)
+	}
+	if err := svc.requireTaskGenerationFeatures("user", "owned-commerce", "canvas_video", "", WorkbenchKindVideo, map[string]any{"mode": "video"}); err != nil {
+		t.Fatalf("accepted legacy task without workbench snapshot was blocked: %v", err)
 	}
 }
 

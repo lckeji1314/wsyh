@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { isGuestWorkspacePath } from "@/lib/guest-workspace";
 import { preloadableLazy } from "@/lib/preloadable-lazy";
+import type { FeatureAvailability } from "@/stores/use-user-store";
 
 // 用户端页面统一在这里声明：路由渲染和导航意图预取用同一个组件实例，
 // 预取完成后切换页面同步渲染，不再闪出加载提示。
@@ -12,6 +13,8 @@ export const workspaceRoutePages = {
     ecommerce: preloadableLazy(() => import("@/pages/ecommerce")),
     imageWorkbench: preloadableLazy(() => import("@/pages/workbench/image-workbench-route")),
     videoWorkbench: preloadableLazy(() => import("@/pages/workbench/video-workbench-page")),
+    audioWorkbench: preloadableLazy(() => import("@/pages/workbench/audio-workbench-page")),
+    modelWorkbench: preloadableLazy(() => import("@/pages/workbench/model-workbench-page")),
     projects: preloadableLazy(() => import("@/pages/projects")),
     projectDetail: preloadableLazy(() => import("@/pages/projects/detail")),
     projectCreate: preloadableLazy(() => import("@/pages/projects/create")),
@@ -52,6 +55,13 @@ export function preloadInitialWorkspace({ pathname, search }: Pick<Location, "pa
     void UserLayout.preload().catch(() => undefined);
     preloadWorkspaceRoute(pathname, "navigate");
     return true;
+}
+export function firstEnabledWorkbenchKind(features: FeatureAvailability): "image" | "video" | "audio" | "model" | undefined {
+    if (features.imageWorkbenchEnabled) return "image";
+    if (features.videoWorkbenchEnabled) return "video";
+    if (features.audioWorkbenchEnabled) return "audio";
+    if (features.modelWorkbenchEnabled) return "model";
+    return undefined;
 }
 
 const workspaceRouteSlugs: Record<string, keyof typeof workspaceRoutePages> = {
@@ -98,6 +108,8 @@ export function preloadWorkspaceRoute(pathnameOrSlug: string, intent: LoadIntent
     if (slug === "toolbox") {
         if (segments[1] === "image") warm("imageWorkbench");
         if (segments[1] === "video") warm("videoWorkbench");
+        if (segments[1] === "audio") warm("audioWorkbench");
+        if (segments[1] === "model") warm("modelWorkbench");
         return;
     }
     const key = workspaceRouteSlugs[slug];

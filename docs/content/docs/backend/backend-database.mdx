@@ -1118,6 +1118,31 @@ Schema 32 为 `channel_models` 新增 `tags`（TEXT、NOT NULL、默认 `'[]'`�
 
 用户填写值保存在任务输入的 `metadata.workbench`，与 `templateFields`、`templatePrompt`、`templateMode`、`renderedPrompt`、工具/预设版本及资源引用一起形成执行快照，不增加独立填写记录表。模板字段不保存临时签名地址，媒体仍通过资源 ID 和稳定 `slotKey` 关联。已有任务重试继续使用原输入快照，不重新读取当前预设覆盖历史。
 
+### 四媒体工具目录
+
+`workbench_tools.kind` 扩展为 `image/video/audio/model`，沿用现有字符串列，不新增表或列。`capability_json` 保存 `surfaces`（`workbench`、仅视频可用的 `ecommerce_video`）、操作与输出要求 `capabilityRequirements`，以及 `inputContract.slots[].role`（普通参考、视频首尾帧或 3D 四视角）。`guide_json.resultExample` 增加 `audioResourceId`，示例音频与既有图像、视频一样进入资源引用保护。签名播放地址只在读取时生成，不写入工具或任务快照。
+
+已有内置商品视频工具仅在版本、能力 JSON 和无管理员编辑标记均匹配旧种子时补充电商入口；管理员改过的目录保持原配置，可在工具管理中选择适用入口。新增基础音频、3D 工具由现有内置目录初始化机制提供，具体可用性仍取决于管理员接入的模型。
+
+`system_settings.feature_availability` 增加 `audioWorkbenchEnabled`、`modelWorkbenchEnabled`，缺省关闭；与原图片、视频开关分别控制工作台来源。音频、3D 历史沿用 `tasks`、`canvas_audio/canvas_model` 和 `metadata.workbench`，保存操作参数、角色和字段快照。重试保留历史输入，但重新校验当前工具开放状态及入口权限。
+
+### 视频工具持久化流程
+
+定制迁移 149 `workbench_persistent_runs` 创建 `workbench_runs` 与 `workbench_run_steps`，以 `sha256:workbench-persistent-runs-v149` 登记。定制迁移 150 `workbench_step_selection`（`sha256:workbench-step-selection-v150`）为步骤表增加 `pinned`，非空且默认为 `false`，不改动已有任务和订单。现有 `workbench_tools.capability_json` 增加 `executionMode/executionDefinitionId`，合法组合为 `direct`、`pipeline/reference_remix`、`agent/guided_storyboard`；不新增供应商模型表或第二套任务、钱包。
+
+| 表 | 核心字段与约束 |
+| --- | --- |
+| `workbench_runs` | `id` 主键；`user_id + client_key` 唯一；`create_hash` 校验幂等内容；`tool_id/tool_version/definition_id` 冻结工具；`revision/plan_version/approved_plan_version/status` 管理编辑与批准；`input_json/plan_json` 保存有界输入和方案；可选 `ecommerce_project_id/ecommerce_project_revision/ecommerce_round_id`、`canvas_id/agent_run_id` 绑定业务上下文；创建和更新时间用于列表与恢复 |
+| `workbench_run_steps` | `id` 主键；`run_id + client_key` 唯一，并带 `user_id`；`kind/shot_id/shot_hash/plan_version/status` 标识阶段与镜头版本，`save_failed` 等待原任务恢复保存；`pinned` 标记用户明确选用的版本，同一流程、镜头和媒体类型在流程事务内互斥，未指定时采用匹配当前输入的最新成功结果；`task_id` 指向实际生成或 Agent 任务；`request_hash/resolved_hash/resource_signatures_json/quote_json/quote_hash/price_signature` 冻结准入和报价；`request_json` 保存待执行请求；`result_json/error/expires_at/approved_at` 保存回执、失败及批准有效期 |
+
+`request_json` 中所有准备步骤的完整请求通过已有设置密钥机制加密，包含媒体请求与 Agent 规划请求。媒体请求中的个人渠道凭据和自定义请求头一并加密，不只处理 `apiKey` 字段；公开步骤视图不返回原始请求、签名或密钥。Agent 规划请求仅含现有系统模型选择、预算和服务端生成的规划上下文，不接受个人上游密钥。独立资源签名与流程输入/方案/结果参与资源删除引用保护，加密不会让待执行媒体脱离引用检查。
+
+用户存储使用量包含两表的记录数与 UTF-8 字节大小，按既有任务记录数和任务数据额度校验创建、方案更新、步骤准备和回执增长。不得直接删除两表来恢复额度；它们保存幂等与已批准任务的关联。批准在带版本检查的事务内绑定步骤、任务和费用预留；恢复线程仅读取已绑定任务的真实结果，并按当前状态条件更新，不能把其他实例已经完成的步骤覆盖回执行中。
+
+`shot_hash` 是冻结镜头内容的摘要，详情可把与当前方案完全一致的既有成功步骤标为可复用；保存新方案仍增加 `plan_version` 并清除旧批准。合成任务冻结步骤、任务、资源与资源签名依赖，重做媒体会作废旧合成准备态；旧成品和任务保留。服务端合成结果引用已有 `resources`，SRT 为结果正文，不增加独立字幕表。
+
+电商上下文读取不新增表：从已有商品项目的 `draft_json/plan_json/revision/active_round_id` 投影用户填写的事实及本轮素材，提交快照保存对应版本。上游同步应保留这两表、迁移身份、配额统计、资源保护与恢复回执，不能只保留工具目录而丢失执行记录。
+
 ### 参考素材发送策略
 
 渠道默认策略保存于 `system_settings` 的 `channel_media_transport:<channelId>`，与渠道编辑在同一事务提交；未提交字段保持已有值。模型覆盖保存在已有 `capability_config_json.mediaTransport`。字段 `image`、`audio`、`video` 分别支持 `inherit`、`protocol`、`url`、`base64`；不新增数据表、列或迁移版本。渠道复制、导入导出保留策略，不包含素材签名或凭证。执行时由后端重新读取管理员配置，客户端任务不能覆盖系统渠道策略。

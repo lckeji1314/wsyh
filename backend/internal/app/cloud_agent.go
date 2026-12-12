@@ -26,6 +26,8 @@ const cloudAgentOperation = "cloud_agent"
 // turns reference the previous run, not a mutable in-memory conversation. This
 // reuses transactional billing, worker leases, cancellation and text replay.
 type CloudAgentRequest struct {
+	WorkbenchRunID  string `json:"workbenchRunId,omitempty"`
+	WorkbenchStepID string `json:"workbenchStepId,omitempty"`
 	// PageContext 是当前短剧页面冻结的业务对象身份；镜头工具只允许在这份上下文内读写。
 	PageContext     *CloudAgentPageContext `json:"pageContext,omitempty"`
 	ReasoningMode   string                 `json:"reasoningMode,omitempty"`
@@ -427,6 +429,9 @@ func (s *Service) CreateCloudAgentRun(userID string, req CloudAgentRequest, pare
 	}
 	if userID == "" {
 		return nil, kernel.Unauthorized("请先登录")
+	}
+	if err := s.authorizeWorkbenchAgentRequest(userID, req, parentID); err != nil {
+		return nil, err
 	}
 	req.ActionContract = cloudAgentActionContractFor(req.Prompt, req.PageContext)
 	if req.PageContext != nil {

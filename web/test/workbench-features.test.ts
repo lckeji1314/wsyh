@@ -3,12 +3,23 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { defaultFeatureAvailability } from "../src/stores/use-user-store";
+import { firstEnabledWorkbenchKind } from "../src/lib/workspace-route-modules";
 import type { WorkbenchPromptPreset, WorkbenchReferenceSlot } from "../src/services/api/workbench";
 
 test("new workbench entries stay closed until the backend explicitly opens them", () => {
     expect(defaultFeatureAvailability.imageWorkbenchEnabled).toBe(false);
     expect(defaultFeatureAvailability.videoWorkbenchEnabled).toBe(false);
+    expect(defaultFeatureAvailability.audioWorkbenchEnabled).toBe(false);
+    expect(defaultFeatureAvailability.modelWorkbenchEnabled).toBe(false);
     expect(defaultFeatureAvailability.teamsEnabled).toBe(false);
+});
+
+test("creation tools enter the first available medium without opening a disabled one", () => {
+    expect(firstEnabledWorkbenchKind(defaultFeatureAvailability)).toBeUndefined();
+    expect(firstEnabledWorkbenchKind({ ...defaultFeatureAvailability, modelWorkbenchEnabled: true })).toBe("model");
+    expect(firstEnabledWorkbenchKind({ ...defaultFeatureAvailability, audioWorkbenchEnabled: true, modelWorkbenchEnabled: true })).toBe("audio");
+    expect(firstEnabledWorkbenchKind({ ...defaultFeatureAvailability, videoWorkbenchEnabled: true, audioWorkbenchEnabled: true })).toBe("video");
+    expect(firstEnabledWorkbenchKind({ ...defaultFeatureAvailability, imageWorkbenchEnabled: true, videoWorkbenchEnabled: true })).toBe("image");
 });
 
 test("administrator template editor renders every field kind and compiles media-bound preview", async () => {

@@ -1,0 +1,466 @@
+/* 多步视频流程：延续创作工作台的语义表面与节奏，不为每个步骤再套一层卡片。 */
+.wb-run-shell {
+    grid-template-columns: minmax(340px, 380px) minmax(0, 1fr);
+}
+
+.wb-run-stage {
+    overflow-x: hidden;
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+}
+.wb-run-stage > .wb-media-history-head h1,
+.wb-run-plan h2,
+.wb-run-agent h2,
+.wb-run-guide h2 {
+    margin: 0;
+    color: var(--wb-ink);
+    font-size: var(--fs-heading);
+    font-weight: 600;
+    line-height: 1.35;
+}
+.wb-run-stage > .wb-media-history-head > div {
+    min-width: 0;
+}
+.wb-run-stage > .wb-media-history-head .wb-muted-note {
+    margin: var(--space-1) 0 0;
+    line-height: 1.6;
+}
+
+.wb-run-return {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-width: 0;
+    padding-bottom: var(--space-2);
+    border-bottom: 1px solid var(--wb-line);
+}
+.wb-run-return > span {
+    overflow: hidden;
+    color: var(--wb-ink-2);
+    font-size: var(--fs-caption);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.wb-run-field {
+    display: grid;
+    gap: var(--space-2);
+    min-width: 0;
+    color: var(--wb-ink-2);
+    font-size: var(--fs-caption);
+    font-weight: 500;
+}
+.wb-run-field > :is(input, textarea, .ant-input, .ant-input-affix-wrapper, .ant-input-number, .ant-select) {
+    width: 100%;
+    min-width: 0;
+}
+.wb-run-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+}
+.wb-run-references {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.wb-run-details {
+    min-width: 0;
+    padding-block: var(--space-2);
+    border-top: 1px solid var(--wb-line);
+}
+.wb-run-details > summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-height: 44px;
+    color: var(--wb-ink);
+    cursor: pointer;
+    font-size: var(--fs-ui);
+    font-weight: 600;
+    list-style: none;
+}
+.wb-run-details > summary::-webkit-details-marker {
+    display: none;
+}
+.wb-run-details > summary > span {
+    min-width: 0;
+    color: var(--wb-ink-2);
+    font-size: var(--fs-caption);
+    font-weight: 400;
+    text-align: right;
+}
+.wb-run-details[open] > summary {
+    margin-bottom: var(--space-3);
+}
+
+.wb-run-guide,
+.wb-run-plan,
+.wb-run-agent {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+}
+.wb-run-guide {
+    padding-block: var(--space-2) var(--space-4);
+    border-bottom: 1px solid var(--wb-line);
+}
+.wb-run-guide dl {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 var(--space-4);
+    margin: 0;
+}
+.wb-run-guide dl > div {
+    min-width: 0;
+    padding-block: var(--space-3);
+    border-top: 1px solid var(--wb-line);
+}
+.wb-run-guide dt {
+    color: var(--wb-ink);
+    font-size: var(--fs-label);
+    font-weight: 600;
+}
+.wb-run-guide dd {
+    margin: var(--space-1) 0 0;
+    color: var(--wb-ink-2);
+    font-size: var(--fs-caption);
+    line-height: 1.6;
+}
+.wb-run-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+    padding-block: var(--space-2) var(--space-3);
+    border-bottom: 1px solid var(--wb-line);
+    color: var(--wb-ink-2);
+    font-size: var(--fs-caption);
+    font-variant-numeric: tabular-nums;
+}
+.wb-run-metrics strong {
+    color: var(--wb-ink);
+    font-weight: 600;
+}
+.wb-run-queue,
+.wb-run-history {
+    display: grid;
+    gap: var(--space-2);
+    min-width: 0;
+}
+.wb-run-queue {
+    padding-block: var(--space-2) var(--space-3);
+    border-bottom: 1px solid var(--wb-line);
+}
+.wb-run-agent {
+    padding-block: var(--space-3);
+    border-bottom: 1px solid var(--wb-line);
+}
+.wb-run-agent > p {
+    margin: 0;
+    color: var(--wb-ink-2);
+    line-height: 1.6;
+}
+.wb-run-agent-message {
+    margin: 0;
+    padding: var(--space-3);
+    border-radius: var(--r-md);
+    background: var(--wb-muted);
+    color: var(--wb-ink);
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+.wb-run-plan {
+    padding-top: var(--space-3);
+}
+.wb-run-plan > header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+}
+.wb-run-plan > header > span {
+    flex: 0 0 auto;
+    color: var(--wb-ink-2);
+    font-size: var(--fs-caption);
+}
+.wb-run-shots {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+}
+.wb-run-shot {
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid var(--wb-line);
+    border-radius: var(--r-lg);
+    background: var(--wb-panel);
+}
+.wb-run-shot > header {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    padding: var(--space-2) var(--space-3);
+    background: var(--wb-muted);
+}
+.wb-run-disclosure {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--wb-ink);
+    cursor: pointer;
+    text-align: left;
+}
+.wb-run-disclosure > svg {
+    flex: 0 0 auto;
+    color: var(--wb-ink-2);
+}
+.wb-run-disclosure > span {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
+}
+.wb-run-disclosure strong,
+.wb-run-disclosure small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.wb-run-disclosure strong {
+    font-size: var(--fs-label);
+    font-weight: 600;
+}
+.wb-run-disclosure small {
+    color: var(--wb-ink-2);
+    font-size: var(--fs-caption);
+    font-weight: 400;
+}
+.wb-run-shot-body {
+    display: grid;
+    gap: var(--space-4);
+    min-width: 0;
+    padding: var(--space-4);
+}
+.wb-run-spec {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(7rem, 0.36fr);
+    gap: var(--space-3);
+    min-width: 0;
+}
+.wb-run-script {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+}
+.wb-run-batch {
+    display: grid;
+    gap: var(--space-3);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--wb-line);
+}
+.wb-run-archive {
+    padding-block: var(--space-3);
+    border-top: 1px solid var(--wb-line);
+}
+.wb-run-archive > summary {
+    min-height: 44px;
+    color: var(--wb-ink-2);
+    cursor: pointer;
+    font-size: var(--fs-label);
+    font-weight: 500;
+}
+.wb-run-archive[open] > summary {
+    margin-bottom: var(--space-2);
+}
+
+.wb-run-step {
+    display: grid;
+    gap: var(--space-2);
+    min-width: 0;
+    padding: var(--space-3) 0;
+    border-bottom: 1px solid var(--wb-line);
+}
+.wb-run-step-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+}
+.wb-run-step-name {
+    display: grid;
+    gap: var(--space-1);
+    min-width: 0;
+}
+.wb-run-step-name > strong {
+    color: var(--wb-ink);
+    font-size: var(--fs-label);
+    font-weight: 600;
+}
+.wb-run-step-name > span,
+.wb-run-step .wb-run-actions > span {
+    color: var(--wb-ink-2);
+    font-size: var(--fs-caption);
+    line-height: 1.5;
+}
+.wb-run-result {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+    padding: var(--space-3);
+    border-radius: var(--r-md);
+    background: var(--wb-muted);
+}
+.wb-run-result :is(video, audio) {
+    max-width: 100%;
+}
+.wb-run-result video {
+    width: 100%;
+    max-height: 55vh;
+    border-radius: var(--r-sm);
+    background: var(--wb-stage);
+}
+.wb-run-result > details > summary {
+    min-height: 44px;
+    color: var(--wb-ink-2);
+    cursor: pointer;
+}
+
+.wb-shot-direction-body,
+.wb-shot-media,
+.wb-shot-chooser {
+    display: grid;
+    gap: var(--space-3);
+    min-width: 0;
+}
+.wb-shot-direction-body {
+    padding-top: var(--space-2);
+}
+.wb-shot-media {
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--wb-line);
+}
+.wb-shot-toolbar {
+    align-items: center;
+}
+.wb-shot-player {
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    overflow: hidden;
+    border-radius: var(--r-md);
+    background: var(--wb-stage);
+}
+.wb-shot-player :is(video, audio) {
+    display: block;
+    max-width: 100%;
+}
+.wb-shot-player video {
+    width: 100%;
+    max-height: 55vh;
+}
+.wb-shot-time {
+    font-variant-numeric: tabular-nums;
+}
+.wb-shot-ref {
+    display: inline-grid;
+    justify-items: center;
+    gap: var(--space-1);
+    color: var(--wb-ink-2);
+    font-size: var(--fs-caption);
+}
+.wb-shot-thumb {
+    display: grid;
+    place-items: center;
+    width: 4.5rem;
+    aspect-ratio: 1;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--wb-line);
+    border-radius: var(--r-md);
+    background: var(--wb-muted);
+    color: var(--wb-ink-2);
+    cursor: pointer;
+}
+.wb-shot-thumb img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.wb-shot-thumb:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+}
+.wb-shot-chooser {
+    padding: var(--space-3);
+    border-radius: var(--r-md);
+    background: var(--wb-muted);
+}
+.wb-shot-model {
+    flex: 1 1 14rem;
+    min-width: 0;
+}
+
+@media (max-width: 1023px) {
+    .wb-run-shell {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto minmax(0, 1fr);
+    }
+    .wb-run-shell > .wb-mobile-tabs {
+        grid-column: 1;
+        grid-row: 1;
+    }
+    .wb-run-shell > .wb-composer,
+    .wb-run-shell > .wb-run-stage {
+        grid-column: 1;
+        grid-row: 2;
+    }
+    .wb-run-shell[data-mobile-tab="compose"] > .wb-run-stage,
+    .wb-run-shell[data-mobile-tab="gallery"] > .wb-composer {
+        display: none;
+    }
+    .wb-run-stage {
+        min-height: 0;
+    }
+}
+
+@media (max-width: 640px) {
+    .wb-run-shell {
+        padding: var(--space-2);
+    }
+    .wb-run-stage > .wb-media-history-head {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+    .wb-run-guide dl {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .wb-run-spec,
+    .wb-run-step-line {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .wb-run-shot-body {
+        padding: var(--space-3);
+    }
+    .wb-run-shot > header {
+        flex-wrap: wrap;
+    }
+    .wb-run-shot > header > .wb-run-actions {
+        margin-inline-start: auto;
+    }
+}
