@@ -6,7 +6,11 @@ import (
 	"regexp"
 	"testing"
 
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	_ "modernc.org/sqlite"
 	"yingce/backend/builtin"
+	"yingce/backend/internal/model"
 )
 
 func TestCloudAgentStoryboardSkillRowRoundTrip(t *testing.T) {
@@ -16,7 +20,7 @@ func TestCloudAgentStoryboardSkillRowRoundTrip(t *testing.T) {
 	}
 	readExample := func(heading string) map[string]any {
 		t.Helper()
-		example := regexp.MustCompile("(?s)\n## " + regexp.QuoteMeta(heading) + "\n.*?```json\n(.*?)\n```").FindSubmatch(guide)
+		example := regexp.MustCompile("(?s)\r?\n## " + regexp.QuoteMeta(heading) + "\r?\n.*?```json\r?\n(.*?)\r?\n```").FindSubmatch(guide)
 		if len(example) != 2 {
 			t.Fatalf("内置技能缺少%s的 JSON 示例", heading)
 		}
@@ -27,7 +31,15 @@ func TestCloudAgentStoryboardSkillRowRoundTrip(t *testing.T) {
 		return fields
 	}
 	row := readExample("分镜行")
-	service, canvas := cloudAgentStoryboardFixture(t)
+	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + newID() + "?mode=memory&cache=shared"}, &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, db, _, _ := creationTestServiceOnDatabase(t, db)
+	canvas := &model.CanvasProject{ID: "agent-canvas", UserID: "user", Title: "分镜测试", PayloadJSON: `{"nodes":[],"connections":[]}`}
+	if err := db.Create(canvas).Error; err != nil {
+		t.Fatal(err)
+	}
 	state := &cloudAgentRuntime{Request: agentTestRequest()}
 	stateCall := cloudAgentStoryboardCall(t, "canvas_get_state", "read-canvas", map[string]any{})
 	current, err := cloudAgentReadTool(service.repo, canvas.UserID, state, stateCall)

@@ -103,7 +103,7 @@ func TestEcommerceAgentHTTPMockSSEAndTaskRecovery(t *testing.T) {
 	}
 	for _, item := range []any{
 		&model.EcommerceProject{ID: "foreign-video-project", UserID: "other", DraftJSON: "{}", PlanJSON: "{}", Revision: 1},
-		&model.WorkbenchTool{ID: "product-video-tool", Kind: model.WorkbenchKindVideo, Name: "Product motion", Enabled: true, Version: 1},
+		&model.WorkbenchTool{ID: "product-video-tool", Kind: model.WorkbenchKindVideo, Name: "Product motion", Enabled: true, Version: 1, CapabilityJSON: `{"surfaces": ["workbench", "ecommerce_video"]}`},
 	} {
 		if err := db.Create(item).Error; err != nil {
 			t.Fatal(err)
