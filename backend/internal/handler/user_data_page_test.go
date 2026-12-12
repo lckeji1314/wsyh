@@ -149,6 +149,22 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 	}
 	request("POST", "/api/admin/inspirations/"+entry.ID+"/review", `{"revision":1,"approved":true}`, readerCookie, 403)
 	request("POST", "/api/admin/inspirations/"+entry.ID+"/review", `{"revision":1,"approved":true}`, adminCookie, 200)
+	for _, query := range []string{`{"page":1,"pageSize":24,"feed":"favorites","favoriteIds":["` + entry.ID + `"],"media":"image"}`, `{"feed":"favorites","favoriteIds":[]}`} {
+		var page struct {
+			Entries []model.UserInspiration `json:"entries"`
+		}
+		data := request("POST", "/api/inspirations/query", query, "", 200)
+		if err := json.Unmarshal(data, &page); err != nil {
+			t.Fatal(err)
+		}
+		want := 1
+		if query == `{"feed":"favorites","favoriteIds":[]}` {
+			want = 0
+		}
+		if len(page.Entries) != want {
+			t.Fatalf("filtered query %s returned %d entries, want %d", query, len(page.Entries), want)
+		}
+	}
 	list(readerCookie, entry.ID)
 	list(adminCookie, entry.ID)
 	list("", entry.ID)

@@ -207,10 +207,45 @@ func (r *Repository) ResourceReferenceSnapshotExcludingAssets(userID string, exc
 		snapshot.Documents = append(snapshot.Documents, ResourceReferenceDocument{Kind: "工具", ID: strconv.FormatInt(tool.ID, 10), Title: tool.Label, PrimaryJSON: string(payload)})
 	}
 	var workbenchTools []model.WorkbenchTool
-	if err := r.db.Where("(icon_resource_id IN ? OR cover_resource_id IN ?) AND enabled = ?", resourceIDs, resourceIDs, true).Find(&workbenchTools).Error; err != nil {
+	if err := r.db.Where("enabled = ?", true).Find(&workbenchTools).Error; err != nil {
 		return snapshot, err
 	}
 	for _, tool := range workbenchTools {
+		// Tool samples and output examples are public resources stored in catalog JSON.
+		for _, raw := range []string{tool.CapabilityJSON, tool.GuideJSON} {
+			var document any
+			if json.Unmarshal([]byte(raw), &document) != nil {
+				continue
+			}
+			var visit func(any)
+			visit = func(value any) {
+				switch node := value.(type) {
+				case map[string]any:
+					for key, child := range node {
+						if key == "sampleResourceId" || key == "coverResourceId" || key == "videoResourceId" || key == "audioResourceId" {
+							if id, ok := child.(string); ok && slices.Contains(resourceIDs, id) {
+								snapshot.Direct = append(snapshot.Direct, ResourceDirectReference{Kind: "工作台工具素材", ID: tool.ID, Title: tool.Name, ResourceID: id})
+							}
+						}
+						if key == "imageResourceIds" {
+							if ids, ok := child.([]any); ok {
+								for _, childID := range ids {
+									if id, ok := childID.(string); ok && slices.Contains(resourceIDs, id) {
+										snapshot.Direct = append(snapshot.Direct, ResourceDirectReference{Kind: "工作台工具示例", ID: tool.ID, Title: tool.Name, ResourceID: id})
+									}
+								}
+							}
+						}
+						visit(child)
+					}
+				case []any:
+					for _, child := range node {
+						visit(child)
+					}
+				}
+			}
+			visit(document)
+		}
 		if tool.IconResourceID != "" && slices.Contains(resourceIDs, tool.IconResourceID) {
 			snapshot.Direct = append(snapshot.Direct, ResourceDirectReference{Kind: "工作台工具图标", ID: tool.ID, Title: tool.Name, ResourceID: tool.IconResourceID})
 		}
@@ -220,6 +255,27 @@ func (r *Repository) ResourceReferenceSnapshotExcludingAssets(userID string, exc
 	}
 
 	var assets []model.Asset
+	var toolRuns []model.WorkbenchRun
+	if err := r.db.Where("user_id = ?", userID).Find(&toolRuns).Error; err != nil {
+		return snapshot, err
+	}
+	for _, run := range toolRuns {
+		snapshot.Documents = append(snapshot.Documents, ResourceReferenceDocument{Kind: "创作工具流程", ID: run.ID, Title: run.Title, PrimaryJSON: run.InputJSON, SecondaryJSON: run.PlanJSON})
+	}
+	var toolSteps []model.WorkbenchRunStep
+	if err := r.db.Where("user_id = ?", userID).Find(&toolSteps).Error; err != nil {
+		return snapshot, err
+	}
+	for _, step := range toolSteps {
+		snapshot.Documents = append(snapshot.Documents, ResourceReferenceDocument{Kind: "创作工具步骤", ID: step.RunID, Title: step.Kind, PrimaryJSON: step.ResultJSON})
+		var signatures map[string]string
+		_ = json.Unmarshal([]byte(step.ResourceSignaturesJSON), &signatures)
+		for id := range signatures {
+			if slices.Contains(resourceIDs, id) {
+				snapshot.Direct = append(snapshot.Direct, ResourceDirectReference{Kind: "创作工具步骤引用", ID: step.RunID, Title: step.Kind, ResourceID: id})
+			}
+		}
+	}
 	assetQuery := r.db.Where("user_id = ?", userID)
 	if len(excludingAssetIDs) > 0 {
 		assetQuery = assetQuery.Where("id NOT IN ?", excludingAssetIDs)
@@ -335,13 +391,11 @@ func (r *Repository) ResourceReferenceSnapshotExcludingAssets(userID string, exc
 		}
 	}
 
-	var ecommerceProjects []model.EcommerceProject
-	if err := r.db.Where("user_id = ?", userID).Find(&ecommerceProjects).Error; err != nil {
+	ecommerceDocuments, err := r.EcommerceResourceReferenceDocuments(userID)
+	if err != nil {
 		return snapshot, err
 	}
-	for _, project := range ecommerceProjects {
-		snapshot.Documents = append(snapshot.Documents, ResourceReferenceDocument{Kind: "电商项目", ID: project.ID, Title: project.Name, PrimaryJSON: project.DraftJSON, SecondaryJSON: project.PlanJSON})
-	}
+	snapshot.Documents = append(snapshot.Documents, ecommerceDocuments...)
 	var styles []model.StyleProfile
 	if err := r.db.Where("user_id = ?", userID).Find(&styles).Error; err != nil {
 		return snapshot, err
@@ -483,6 +537,74 @@ func (r *Repository) ResourceReferenceSnapshotExcludingAssets(userID string, exc
 		snapshot.Documents = append(snapshot.Documents, ResourceReferenceDocument{Kind: FeedbackResourceReferenceKind, ID: feedback.ID, Title: feedback.Title, PrimaryJSON: feedback.Attachments})
 	}
 	return snapshot, nil
+}
+
+// Version links may be saved while generation is still pending. Resolve their
+// current task outputs at deletion time so a later result is protected too.
+func (r *Repository) EcommerceResourceReferenceDocuments(userID string) ([]ResourceReferenceDocument, error) {
+	var projects []model.EcommerceProject
+	if err := r.db.Where("user_id = ?", userID).Find(&projects).Error; err != nil {
+		return nil, err
+	}
+	var rounds []model.EcommerceRound
+	if err := r.db.Where("user_id = ?", userID).Find(&rounds).Error; err != nil {
+		return nil, err
+	}
+	documents := make([]ResourceReferenceDocument, 0, len(projects)+len(rounds))
+	linkedTasks := map[string]ResourceReferenceDocument{}
+	taskIDs := make([]string, 0)
+	appendPlan := func(kind, id, title, draftJSON, planJSON string) error {
+		document := ResourceReferenceDocument{Kind: kind, ID: id, Title: title, PrimaryJSON: draftJSON, SecondaryJSON: planJSON}
+		documents = append(documents, document)
+		var plan model.EcommercePlan
+		if strings.TrimSpace(planJSON) == "" {
+			return nil
+		}
+		if err := json.Unmarshal([]byte(planJSON), &plan); err != nil {
+			return err
+		}
+		for _, image := range append(plan.Images, plan.PreviousImages...) {
+			ids := []string{image.TaskID}
+			for _, version := range image.Versions {
+				ids = append(ids, version.TaskID)
+			}
+			for _, taskID := range ids {
+				if taskID != "" {
+					if _, exists := linkedTasks[taskID]; !exists {
+						taskIDs = append(taskIDs, taskID)
+						linkedTasks[taskID] = document
+					}
+				}
+			}
+		}
+		return nil
+	}
+	titles := make(map[string]string, len(projects))
+	for _, project := range projects {
+		titles[project.ID] = project.Name
+		if err := appendPlan("电商项目", project.ID, project.Name, project.DraftJSON, project.PlanJSON); err != nil {
+			return nil, err
+		}
+	}
+	for _, round := range rounds {
+		if err := appendPlan("电商历史轮次", round.ID, titles[round.ProjectID], round.DraftJSON, round.PlanJSON); err != nil {
+			return nil, err
+		}
+	}
+	for offset := 0; offset < len(taskIDs); offset += 400 {
+		var tasks []model.Task
+		if err := r.db.Select("id", "result_json").Where("user_id = ? AND type = ? AND id IN ?", userID, "canvas_image", taskIDs[offset:min(offset+400, len(taskIDs))]).Find(&tasks).Error; err != nil {
+			return nil, err
+		}
+		for _, task := range tasks {
+			document := linkedTasks[task.ID]
+			document.Kind = "电商作品版本"
+			document.PrimaryJSON = task.ResultJSON
+			document.SecondaryJSON = ""
+			documents = append(documents, document)
+		}
+	}
+	return documents, nil
 }
 
 func (r *Repository) AssetBusinessReferences(userID string, assetID string) ([]ResourceDirectReference, error) {

@@ -384,7 +384,7 @@
         left: calc(var(--pf-gap) * 2 + var(--pf-toolbar));
         right: calc(var(--pf-gap) * 2 + var(--pf-inspector));
         bottom: var(--pf-gap);
-        height: min(34vh, 320px);
+        height: min(var(--pv-sequencer-height, 300px), 34vh, 320px);
         min-height: 0;
         border: 1px solid var(--pd-b0);
         border-radius: var(--pf-radius);

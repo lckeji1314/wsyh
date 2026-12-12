@@ -11,6 +11,7 @@ import { usePrevisActorThumbnails } from "./use-previs-actor-thumbnails";
 import { formatPrevisSize, PREVIS_LAYOUT_TEMPLATES, PREVIS_PROP_CATALOG, PREVIS_PROP_CATEGORIES, resolvePrevisPropSize, type PrevisCatalogProp, type PrevisLayoutTemplateInfo, type PrevisPropCategoryId } from "@/lib/canvas/previs/previs-prop-catalog";
 import { expandPrevisArray, previsArrayDefaultSpacing, PREVIS_ARRAY_PATTERNS, type PrevisArrayPattern, type PrevisArraySpec } from "@/lib/canvas/previs/previs-array";
 import { PrevisPropParamFields } from "./previs-world-panel";
+import { PrevisActorSilhouette } from "./previs-actor-silhouette";
 import { defaultPrevisPropColor } from "@/lib/canvas/previs/previs-prop-geometry";
 import { createPrevisCatalogProp, createPrevisLayoutObject } from "@/lib/canvas/previs/previs-scene";
 import {
@@ -105,6 +106,8 @@ export function PrevisAddDialog({
     const [lightPreset, setLightPreset] = useState<PrevisLightPreset>(PREVIS_LIGHT_PRESETS[0]);
     const [cameraPreset, setCameraPreset] = useState<PrevisCameraPreset>(PREVIS_CAMERA_PRESETS[1]);
     const [currentView, setCurrentView] = useState<PrevisTransform | null>(null);
+    const [actorPreviewStatus, setActorPreviewStatus] = useState<"loading" | "ready" | "error">("loading");
+    const [actorPreviewRetryKey, setActorPreviewRetryKey] = useState(0);
     const actorThumbnails = usePrevisActorThumbnails(open && kind === "actor");
 
     useEffect(() => {
@@ -354,7 +357,7 @@ export function PrevisAddDialog({
                         <Canvas key={kind === "layout" ? "layout" : "stage"} shadows dpr={[1, 1.75]} camera={{ position: [2.6, 1.7, 3.4], fov: 40, far: 8000 }} gl={{ antialias: true, preserveDrawingBuffer: false }}>
                             <color attach="background" args={["#d8dde3"]} />
                             <Suspense fallback={null}>
-                                {kind === "actor" ? <ActorPreview actor={previewActor} /> : null}
+                                {kind === "actor" ? <ActorPreview actor={previewActor} retryKey={actorPreviewRetryKey} onStatusChange={setActorPreviewStatus} /> : null}
                                 {kind === "prop" ? (
                                     <PropPreview
                                         objects={previewProps}
@@ -367,6 +370,21 @@ export function PrevisAddDialog({
                                 {kind === "camera" ? <CameraPreview camera={previewCamera} /> : null}
                             </Suspense>
                         </Canvas>
+                        {kind === "actor" && actorPreviewStatus === "error" ? (
+                            <div className="previs-add-dialog__preview-note" role="status" aria-live="polite">
+                                人物模型加载失败，当前显示简化轮廓。
+                                <button
+                                    type="button"
+                                    className="pv-btn"
+                                    onClick={() => {
+                                        setActorPreviewStatus("loading");
+                                        setActorPreviewRetryKey((current) => current + 1);
+                                    }}
+                                >
+                                    重试预览
+                                </button>
+                            </div>
+                        ) : null}
                         {kind === "prop" ? <div className="previs-add-dialog__preview-note">灰色人偶为 1.83m 身高参考</div> : null}
                     </div>
                 </div>
@@ -477,18 +495,37 @@ function Stage({ children, target = [0, 0.9, 0] as [number, number, number], orb
 }
 
 /** 预览里的标准人偶：与视口同一套模板、体型与姿势求值。 */
-function PreviewMannequin({ actor, ghost = false }: { actor: Pick<PrevisObject, "archetype" | "actorProfile" | "color" | "pose" | "transform">; ghost?: boolean }) {
+function PreviewMannequin({
+    actor,
+    ghost = false,
+    retryKey = 0,
+    onStatusChange,
+}: {
+    actor: Pick<PrevisObject, "archetype" | "actorProfile" | "color" | "pose" | "transform">;
+    ghost?: boolean;
+    retryKey?: number;
+    onStatusChange?: (status: "loading" | "ready" | "error") => void;
+}) {
     const [template, setTemplate] = useState<Object3D | null>(null);
     useEffect(() => {
         let alive = true;
+        onStatusChange?.("loading");
         loadPrevisMannequinTemplate().then(
-            (value) => alive && setTemplate(value),
-            () => undefined,
+            (value) => {
+                if (!alive) return;
+                setTemplate(value);
+                onStatusChange?.("ready");
+            },
+            () => {
+                if (!alive) return;
+                setTemplate(null);
+                onStatusChange?.("error");
+            },
         );
         return () => {
             alive = false;
         };
-    }, []);
+    }, [onStatusChange, retryKey]);
     const profile = resolvePrevisMannequinProfile(actor.archetype || "adult", actor.actorProfile);
     const mannequin = useMemo(
         () => (template ? buildPrevisMannequin({ template, archetype: actor.archetype, profile, color: actor.color, castShadow: true, receiveShadow: false }) : null),
@@ -501,19 +538,25 @@ function PreviewMannequin({ actor, ghost = false }: { actor: Pick<PrevisObject, 
         mannequin.setColor(ghost ? "#9aa3ad" : actor.color, false);
         mannequin.applyPose(evaluatePrevisActorPose({ pose: actor.pose || "stand", keyframes: [] }, 0));
     }, [actor.color, actor.pose, ghost, mannequin]);
-    if (!mannequin) return null;
+    if (!mannequin) {
+        return (
+            <group position={actor.transform.position} rotation={actor.transform.rotation} scale={actor.transform.scale}>
+                <PrevisActorSilhouette archetype={actor.archetype} actorProfile={actor.actorProfile} color={ghost ? "#9aa3ad" : actor.color} />
+            </group>
+        );
+    }
     return (
-        <group position={actor.transform.position} rotation={actor.transform.rotation}>
+        <group position={actor.transform.position} rotation={actor.transform.rotation} scale={actor.transform.scale}>
             <primitive object={mannequin.root} />
         </group>
     );
 }
 
-function ActorPreview({ actor }: { actor: PrevisObject }) {
+function ActorPreview({ actor, retryKey, onStatusChange }: { actor: PrevisObject; retryKey: number; onStatusChange: (status: "loading" | "ready" | "error") => void }) {
     return (
         <Stage>
             <directionalLight position={[3, 5, 4]} intensity={1.6} castShadow shadow-mapSize={[1024, 1024]} />
-            <PreviewMannequin actor={actor} />
+            <PreviewMannequin actor={actor} retryKey={retryKey} onStatusChange={onStatusChange} />
         </Stage>
     );
 }

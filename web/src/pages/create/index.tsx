@@ -45,6 +45,7 @@ import { loadAssetsForUse, saveRemoteUserDataNow } from "@/services/user-data-sy
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { useThemePack } from "@/themes/use-theme-pack";
 import { useUserStore } from "@/stores/use-user-store";
+import { useModelCatalogStore } from "@/stores/use-model-catalog-store";
 import type { PromptOptimizerProvider } from "@/lib/plugins/plugin-types";
 import { promptOptimizerPlugin, PROMPT_OPTIMIZER_PLUGIN_ID } from "@/lib/plugins/builtin/prompt-optimizer";
 import { createPluginHostContext } from "@/services/plugin-host";
@@ -183,11 +184,13 @@ export default function CreatePage() {
     const generateModeRef = useRef<CreationMode>(initialMode);
     const manualModeChangedRef = useRef(false);
     const restoredConversationKeyRef = useRef("");
+    const pendingConversationModelRef = useRef<{ scope: string; conversationId: string; mode: CreationMode; model: string } | null>(null);
     const [openingCanvas, setOpeningCanvas] = useState(false);
     const openingCanvasRef = useRef(false);
     const brandName = useAppearanceStore((state) => state.appearance.brandName);
     const themeHomeHeading = useThemePack()?.copy?.homeHeading;
     const config = useEffectiveConfig();
+    const modelCatalogStatus = useModelCatalogStore((state) => state.status);
     const composerPreferencesHydrated = useCreationPreferencesStore((state) => state.hydrated);
     const rememberMode = useCreationPreferencesStore((state) => state.rememberMode);
     const rememberedModels = useCreationPreferencesStore((state) => state.preferences.models);
@@ -330,6 +333,7 @@ export default function CreatePage() {
 
     const applyConversationModelAndMode = useCallback(
         (conversation: CreationConversation) => {
+            pendingConversationModelRef.current = null;
             const latestWithMode = [...conversation.messages].reverse().find((message) => Boolean(message.mode));
             if (latestWithMode?.mode) {
                 const nextMode: CreationMode = workspaceTeamId ? "text" : latestWithMode.mode;
@@ -340,9 +344,13 @@ export default function CreatePage() {
                     const currentConfig = useConfigStore.getState().config;
                     const available = selectableModelsByCapability(config, nextMode);
                     const modelField = creationModelField(nextMode);
-                    if (available.includes(latestModelForMode) && currentConfig[modelField] !== latestModelForMode) {
-                        updateConfig(modelField, latestModelForMode);
-                        rememberModel(nextMode, latestModelForMode);
+                    if (available.includes(latestModelForMode)) {
+                        if (currentConfig[modelField] !== latestModelForMode) {
+                            updateConfig(modelField, latestModelForMode);
+                            rememberModel(nextMode, latestModelForMode);
+                        }
+                    } else if (modelCatalogStatus !== "ready") {
+                        pendingConversationModelRef.current = { scope: activeConversationScope, conversationId: conversation.id, mode: nextMode, model: latestModelForMode };
                     }
                 }
                 const latestSettings = [...conversation.messages].reverse().find((message) => message.mode === nextMode && message.settings)?.settings;
@@ -354,11 +362,16 @@ export default function CreatePage() {
             generateModeRef.current = fallbackMode;
             setMode(fallbackMode);
         },
-        [config, updateConfig],
+        [activeConversationScope, config, modelCatalogStatus, rememberModel, updateConfig],
     );
 
     const activeConversation = useMemo(() => (conversationScope === activeConversationScope ? conversations.find((item) => item.id === activeId) || conversations[0] : undefined), [activeConversationScope, activeId, conversationScope, conversations]);
     useEffect(() => {
+        if (!userSessionHydrated) {
+            restoredConversationKeyRef.current = "";
+            pendingConversationModelRef.current = null;
+            return;
+        }
         if (!activeConversation) return;
         const restoreKey = `${activeConversationScope}:${activeConversation.id}:${activeConversation.messages.length > 0 ? "messages" : "empty"}`;
         if (restoredConversationKeyRef.current === restoreKey) return;
@@ -366,7 +379,21 @@ export default function CreatePage() {
         setEntryTab("generate");
         applyConversationModelAndMode(activeConversation);
         // Restore on conversation selection / initial message hydration without overriding manual choices during stream updates.
-    }, [activeConversation, activeConversationScope, applyConversationModelAndMode]);
+    }, [activeConversation, activeConversationScope, applyConversationModelAndMode, userSessionHydrated]);
+    useEffect(() => {
+        const pending = pendingConversationModelRef.current;
+        if (!pending) return;
+        if (!userSessionHydrated || pending.scope !== activeConversationScope || pending.conversationId !== activeConversation?.id) {
+            pendingConversationModelRef.current = null;
+            return;
+        }
+        if (modelCatalogStatus !== "ready") return;
+        // 目录晚到时只补回模型，不重新恢复模式/参数；手动选择会撤销这次等待。
+        pendingConversationModelRef.current = null;
+        if (!selectableModelsByCapability(config, pending.mode).includes(pending.model)) return;
+        updateConfig(creationModelField(pending.mode), pending.model);
+        rememberModel(pending.mode, pending.model);
+    }, [activeConversation?.id, activeConversationScope, config, modelCatalogStatus, rememberModel, updateConfig, userSessionHydrated]);
     const requestedModel = (mode === "model" ? rememberedModels?.model : undefined) || config[creationModelField(mode)];
     const modeModels = selectableModelsByCapability(config, mode);
     const preferredModel = (mode === "audio" || mode === "model") && !modeModels.includes(requestedModel) ? modeModels[0] || "" : requestedModel;
@@ -692,6 +719,7 @@ export default function CreatePage() {
 
     const changeHomeTab = (next: "generate" | "canvas") => {
         if (busy || next === entryTab) return;
+        pendingConversationModelRef.current = null;
         if (next === "canvas") {
             generateModeRef.current = mode;
             setMode("text");
@@ -940,6 +968,7 @@ export default function CreatePage() {
         setEntryTab("generate");
         generateModeRef.current = next;
         if (workspaceTeamId && next !== "text") return;
+        pendingConversationModelRef.current = null;
         manualModeChangedRef.current = true;
         setMode(next);
         rememberMode(next);
@@ -1304,6 +1333,7 @@ export default function CreatePage() {
             releaseSubmitGate();
             return;
         }
+        pendingConversationModelRef.current = null;
         const settings: CreationSettings = {
             ratio,
             seconds,
@@ -1602,6 +1632,7 @@ export default function CreatePage() {
         if (busy || openingCanvas || !conversationStorageReady) return activeId;
         const next = newConversation();
         const nextMode = resolvePreferredCreationMode();
+        pendingConversationModelRef.current = null;
         restoredConversationKeyRef.current = `${activeConversationScope}:${next.id}:empty`;
         setMode(nextMode);
         generateModeRef.current = nextMode;
@@ -1963,6 +1994,7 @@ export default function CreatePage() {
         videoProfile,
         config: generationConfig,
         onModelChange: (value: string) => {
+            pendingConversationModelRef.current = null;
             updateConfig(creationModelField(mode), value);
             rememberModel(mode, value);
             if (mode === "image") rememberImageSettings({ model: value });

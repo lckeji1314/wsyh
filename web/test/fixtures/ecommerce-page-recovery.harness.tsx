@@ -55,6 +55,8 @@ mock.module("../../src/components/canvas/canvas-viewport", () => ({
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Routes, Route, useNavigate, useLocation } = await import("react-router");
 const { App, message, modal, notification } = await import("antd");
+const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 const { emptyEcommerceDraft } = await import("../../src/services/api/ecommerce");
 const { http } = await import("../../src/services/api/request");
 const taskApi = await import("../../src/services/api/task-center");
@@ -151,18 +153,22 @@ async function render(path = "/ecommerce?mode=quick") {
     root = createRoot(host);
     await act(async () => {
         root!.render(
-            <MemoryRouter initialEntries={[path]}>
-                <Harness />
-            </MemoryRouter>,
+            <QueryClientProvider client={queryClient}>
+                <MemoryRouter initialEntries={[path]}>
+                    <Harness />
+                </MemoryRouter>
+            </QueryClientProvider>,
         );
     });
 }
 async function refresh() {
     await act(async () => {
         root!.render(
-            <MemoryRouter>
-                <Harness />
-            </MemoryRouter>,
+            <QueryClientProvider client={queryClient}>
+                <MemoryRouter>
+                    <Harness />
+                </MemoryRouter>
+            </QueryClientProvider>,
         );
     });
 }
@@ -221,6 +227,7 @@ async function uploadModeFile(name = "新参考图.png", selector = '[aria-label
 }
 
 beforeEach(async () => {
+    queryClient.clear();
     mockEcommerceImageDelivery();
     scope = crypto.randomUUID();
     setActiveUserScope(scope);
@@ -273,6 +280,23 @@ beforeEach(async () => {
         if (path === "/tasks") return [...tasks.values()];
         if (path === "/workbench/tasks") return [...tasks.values()];
         if (path === "/workbench/tools") return { tools: [] };
+        const videoContextMatch = path.match(/^\/workbench\/ecommerce-projects\/([^/?]+)\/video-context$/);
+        if (videoContextMatch) {
+            const project = projects.get(decodeURIComponent(videoContextMatch[1]));
+            if (!project) throw new Error("project missing");
+            const savedDraft = JSON.parse(project.draftJson) as EcommerceDraft;
+            return {
+                projectId: project.id,
+                revision: project.revision,
+                activeRoundId: project.activeRoundId || "",
+                productName: savedDraft.productName,
+                platform: savedDraft.platform,
+                language: savedDraft.language,
+                claims: savedDraft.claims || "",
+                skus: savedDraft.skus || [],
+                media: (savedDraft.references || []).filter((reference) => reference.role !== "style" && reference.role !== "competitor").map((reference) => ({ resourceId: reference.resourceId, name: reference.name || "商品原图", source: "original" })),
+            };
+        }
         if (path === "/ecommerce/projects") return { projects: [...projects.values()].reverse() };
         if (path.startsWith("/ecommerce/projects?")) {
             const query = new URLSearchParams(path.split("?")[1]);
@@ -458,6 +482,36 @@ afterAll(() => {
 });
 
 describe("真实电商页面生命周期", () => {
+    test("跳过确认时多语种裂变等待目标报价并使用新市场提交", async () => {
+        draft = { ...draft, platform: "taobao", language: "zh-CN", instruction: "为这个真实商品制作一张主图" };
+        const image = planImage("delivered", "delivered-task");
+        const plan: EcommercePlan = { productSummary: "真实商品", confirmedFacts: [], uncertainFacts: [], qualityChecks: [], visualStrategy: "真实摄影", inputSignature: commerceInputSignature(draft), images: [image] };
+        const saved = project(draft);
+        saved.planJson = JSON.stringify(plan);
+        projects.set(saved.id, saved);
+        tasks.set(image.taskId!, { ...runningTask(image.taskId!), status: "succeeded", outputs: [{ outputIndex: 0, materializedAssetId: "delivered-asset" }], resultJson: JSON.stringify({ images: [{ dataUrl: "/delivered.png" }] }) });
+        localStorage.setItem(`ecommerce-confirm-skip:${scope}`, "1");
+        await render(`/ecommerce?project=${saved.id}`);
+        await act(async () => {
+            observers.get(image.taskId!)?.forEach((listener) => listener(tasks.get(image.taskId!)!));
+        });
+        await press("多语种裂变");
+        const preset = Array.from(document.querySelectorAll<HTMLButtonElement>(".ecs-fork-presets button")).find((button) => button.textContent?.includes("Amazon"));
+        expect(preset).toBeDefined();
+        await act(async () => {
+            preset!.click();
+        });
+        const start = Array.from(document.querySelectorAll<HTMLButtonElement>(".ecs-fork-actions button")).find((button) => button.textContent === "开始多语种创作");
+        expect(start).toBeDefined();
+        await act(async () => {
+            start!.click();
+        });
+        expect(paidSubmissions, errors.join("; ")).toHaveLength(1);
+        const submitted = paidSubmissions[0] as { metadata: { ecommerceDraft: EcommerceDraft } };
+        expect(submitted.metadata.ecommerceDraft).toMatchObject({ platform: "amazon", language: "en", region: "美国" });
+        expect(document.querySelector(".commerce-confirm-modal")).toBeNull();
+    });
+
     test("发送后从对话反复拖图复用原资源，连续导入不清空对话且刷新保留已发送快照", async () => {
         const observer = Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver");
         Object.defineProperty(globalThis, "IntersectionObserver", { value: undefined, configurable: true });
@@ -1276,7 +1330,9 @@ describe("真实电商页面生命周期", () => {
                 button!.click();
                 await new Promise((resolve) => setTimeout(resolve, 30));
             });
-            for (let attempt = 0; attempt < 40 && !host.querySelector(".wb-ref img"); attempt++)
+            const ready = () =>
+                failReference ? errors.includes("商品图暂时无法读取，原首帧已保留") : !host.querySelector(".wb-page")?.closest("[hidden]") && Boolean(host.querySelector(".wb-ref img")?.getAttribute("src")?.includes(`frame-${images[index].id}`));
+            for (let attempt = 0; attempt < 40 && !ready(); attempt++)
                 await act(async () => {
                     await new Promise((resolve) => setTimeout(resolve, 25));
                 });

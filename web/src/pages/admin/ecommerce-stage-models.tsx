@@ -7,7 +7,7 @@ import { getModelCatalog } from "@/services/api/logical-models";
 import { getCommerceOrchestrationSetting, updateCommerceOrchestrationSetting, type CommerceOrchestrationRole, type CommerceOrchestrationSetting } from "@/services/api/ecommerce-knowledge";
 import type { AiConfig } from "@/stores/use-config-store";
 import { THINKING_REQUEST_OPTIONS, type ThinkingRequest } from "@/lib/text-thinking";
-import { commerceStageChannelModelId, commerceStageModelConfig, commerceStageModelCounts, commerceStageModelValue, commerceVisionDisabledReason } from "./ecommerce-model-catalog";
+import { commerceModelImageLimit, commerceStageChannelModelId, commerceStageModelConfig, commerceStageModelCounts, commerceStageModelValue, commerceVisionDisabledReason } from "./ecommerce-model-catalog";
 import "./ecommerce-stage-models.css";
 
 // 只列真正执行的两个文本阶段；第三步出图用用户在电商页选的生图模型，这里只做说明。
@@ -82,6 +82,11 @@ export function EcommerceStageModels({ embedded = false, onSaved }: { embedded?:
     }, [load]);
     const counts = useMemo(() => (config ? commerceStageModelCounts(config) : { text: 0, vision: 0 }), [config]);
     const visionReason = useCallback((value: string) => (config ? commerceVisionDisabledReason(config, value) : ""), [config]);
+    const lowImageLimit = useMemo(() => {
+        if (!config || !draft) return 0;
+        const limits = stages.map(({ key }) => (draft[key].model ? commerceModelImageLimit(config, draft[key].model) : 0)).filter((limit) => limit > 0 && limit < 4);
+        return limits.length ? Math.min(...limits) : 0;
+    }, [config, draft]);
     const update = (key: StageKey, patch: Partial<StageChoice>) => {
         setDraft((current) => {
             if (!current) return current;
@@ -147,49 +152,68 @@ export function EcommerceStageModels({ embedded = false, onSaved }: { embedded?:
                     }
                 />
             ) : null}
+            {config && lowImageLimit > 0 ? (
+                <Alert
+                    type="info"
+                    showIcon
+                    message={`当前已选主模型最低仅可同时读取 ${lowImageLimit} 张参考图`}
+                    description="多视角商品套图、模特场景与多 SKU 图通常需要同时读取 4 张以上商品与风格参考图；若用户上传多图被限制，可在「渠道管理」调高对应模型的「最多识别图片数」或改选多图识图模型。"
+                />
+            ) : null}
             {config && draft ? (
                 <ol>
-                    {stages.map((stage, index) => (
-                        <li key={stage.key}>
-                            <span className="ecommerce-stage-models-index">{index + 1}</span>
-                            <div className="ecommerce-stage-models-label">
-                                <strong>{stage.label}</strong>
-                                <small>{missing[stage.key] ? "已保存的模型已下架或不可用，请重新选择" : stage.hint}</small>
-                            </div>
-                            <div className="ecommerce-stage-models-picker">
-                                <ModelPicker
-                                    config={config}
-                                    catalogSource="provided"
-                                    capability="text"
-                                    value={draft[stage.key].model}
-                                    fullWidth
-                                    showSelectedPrice={false}
-                                    className="creation-model-picker"
-                                    placeholder="选择主模型"
-                                    modelDisabledReason={visionReason}
-                                    onChange={(model) => update(stage.key, { model })}
-                                />
-                            </div>
-                            <div className="ecommerce-stage-models-picker">
-                                <ModelPicker
-                                    config={config}
-                                    catalogSource="provided"
-                                    capability="text"
-                                    value={draft[stage.key].fallback}
-                                    fullWidth
-                                    showSelectedPrice={false}
-                                    className="creation-model-picker"
-                                    placeholder="备用模型（可选）"
-                                    modelDisabledReason={(value) => (value === draft[stage.key].model ? "已是主模型" : visionReason(value))}
-                                    onChange={(fallback) => update(stage.key, { fallback })}
-                                />
-                                {draft[stage.key].fallback ? <Button size="small" type="text" icon={<X size={14} />} aria-label={`清除${stage.label}备用模型`} onClick={() => update(stage.key, { fallback: "" })} /> : null}
-                            </div>
-                            <div className="ecommerce-stage-models-picker">
-                                <Select className="w-full" aria-label={`${stage.label}思考等级`} value={draft[stage.key].thinkingLevel} options={THINKING_REQUEST_OPTIONS} onChange={(thinkingLevel) => update(stage.key, { thinkingLevel })} />
-                            </div>
-                        </li>
-                    ))}
+                    {stages.map((stage, index) => {
+                        const primaryLimit = draft[stage.key].model ? commerceModelImageLimit(config, draft[stage.key].model) : 0;
+                        const fallbackLimit = draft[stage.key].fallback ? commerceModelImageLimit(config, draft[stage.key].fallback) : 0;
+                        return (
+                            <li key={stage.key}>
+                                <span className="ecommerce-stage-models-index">{index + 1}</span>
+                                <div className="ecommerce-stage-models-label">
+                                    <div className="ecommerce-stage-models-title-row">
+                                        <strong>{stage.label}</strong>
+                                        {primaryLimit > 0 ? (
+                                            <span className={`ecommerce-stage-models-cap${primaryLimit < 4 ? " is-low" : ""}`}>
+                                                最多识图 {primaryLimit} 张{fallbackLimit > 0 ? ` · 备用 ${fallbackLimit} 张` : ""}
+                                            </span>
+                                        ) : null}
+                                    </div>
+                                    <small>{missing[stage.key] ? "已保存的模型已下架或不可用，请重新选择" : stage.hint}</small>
+                                </div>
+                                <div className="ecommerce-stage-models-picker">
+                                    <ModelPicker
+                                        config={config}
+                                        catalogSource="provided"
+                                        capability="text"
+                                        value={draft[stage.key].model}
+                                        fullWidth
+                                        showSelectedPrice={false}
+                                        className="creation-model-picker"
+                                        placeholder="选择主模型"
+                                        modelDisabledReason={visionReason}
+                                        onChange={(model) => update(stage.key, { model })}
+                                    />
+                                </div>
+                                <div className="ecommerce-stage-models-picker">
+                                    <ModelPicker
+                                        config={config}
+                                        catalogSource="provided"
+                                        capability="text"
+                                        value={draft[stage.key].fallback}
+                                        fullWidth
+                                        showSelectedPrice={false}
+                                        className="creation-model-picker"
+                                        placeholder="备用模型（可选）"
+                                        modelDisabledReason={(value) => (value === draft[stage.key].model ? "已是主模型" : visionReason(value))}
+                                        onChange={(fallback) => update(stage.key, { fallback })}
+                                    />
+                                    {draft[stage.key].fallback ? <Button size="small" type="text" icon={<X size={14} />} aria-label={`清除${stage.label}备用模型`} onClick={() => update(stage.key, { fallback: "" })} /> : null}
+                                </div>
+                                <div className="ecommerce-stage-models-picker">
+                                    <Select className="w-full" aria-label={`${stage.label}思考等级`} value={draft[stage.key].thinkingLevel} options={THINKING_REQUEST_OPTIONS} onChange={(thinkingLevel) => update(stage.key, { thinkingLevel })} />
+                                </div>
+                            </li>
+                        );
+                    })}
                     <li className="is-static">
                         <span className="ecommerce-stage-models-index">{stages.length + 1}</span>
                         <div className="ecommerce-stage-models-label">

@@ -111,14 +111,22 @@ func (r *Repository) DeleteEcommerceProjects(userID string, ids []string, all bo
 	})
 	return deleted, err
 }
+func sameEcommerceDraft(a, b *model.EcommerceProject) bool {
+	return a.Name == b.Name && a.Status == b.Status && a.DraftJSON == b.DraftJSON && a.PlanJSON == b.PlanJSON
+}
+
 func (r *Repository) SaveEcommerceProject(project *model.EcommerceProject, expectedRevision int64) error {
-	err := r.db.Transaction(func(tx *gorm.DB) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
 		stored, err := lockEcommerceProject(tx, project.UserID, project.ID)
 		if err != nil {
 			return err
 		}
 		if stored.Revision != expectedRevision {
 			return gorm.ErrRecordNotFound
+		}
+		if sameEcommerceDraft(project, stored) {
+			*project = *stored
+			return nil
 		}
 		if stored.ActiveRoundID != "" {
 			// An older client can still send inline history. Split it into round
@@ -142,13 +150,9 @@ func (r *Repository) SaveEcommerceProject(project *model.EcommerceProject, expec
 		if result.RowsAffected != 1 {
 			return gorm.ErrRecordNotFound
 		}
+		project.Revision = expectedRevision + 1
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	project.Revision = expectedRevision + 1
-	return nil
 }
 
 // ErrEcommerceRoundConflict reports a stale revision, a stale active round, or
@@ -175,6 +179,9 @@ func (r *Repository) SaveEcommerceProjectRounds(project *model.EcommerceProject,
 		if stored.Revision != expectedRevision {
 			return ErrEcommerceRoundConflict
 		}
+		// Conversion can allocate a round and strip inline history in memory.
+		// Compare against the persisted row, not the converted copy.
+		original := *stored
 		activeID := stored.ActiveRoundID
 		if opts.RoundMode {
 			if _, err := convertEcommerceLegacyRounds(tx, stored); err != nil {
@@ -199,6 +206,11 @@ func (r *Repository) SaveEcommerceProjectRounds(project *model.EcommerceProject,
 				activeID = kernel.NewID()
 			}
 			project.ActiveRoundID = activeID
+		}
+		// Reopening video creation must not invalidate the frozen project revision.
+		if !opts.AdvanceRound && activeID == original.ActiveRoundID && stored.PlanJSON == original.PlanJSON && sameEcommerceDraft(project, &original) {
+			*project = *stored
+			return nil
 		}
 		updates := map[string]any{"name": project.Name, "status": project.Status, "draft_json": project.DraftJSON, "plan_json": project.PlanJSON, "revision": expectedRevision + 1}
 		if opts.RoundMode {

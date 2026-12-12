@@ -116,6 +116,21 @@ type EcommerceCreativeRecommendation struct {
 	UpdatedAt           time.Time `json:"updatedAt"`
 }
 
+// EcommerceImageVersion keeps a slot's editable snapshot; task outputs remain
+// authoritative for resource and asset identities.
+type EcommerceImageVersion struct {
+	ID             string `json:"id"`
+	TaskID         string `json:"taskId"`
+	Prompt         string `json:"prompt"`
+	Copy           string `json:"copy"`
+	NegativePrompt string `json:"negativePrompt"`
+	ManualPrompt   bool   `json:"manualPrompt,omitempty"`
+	ImageModel     string `json:"imageModel"`
+	Ratio          string `json:"ratio"`
+	Resolution     string `json:"resolution"`
+	CreatedAt      string `json:"createdAt,omitempty"`
+}
+
 type EcommercePlanTask struct {
 	SourceDraft          json.RawMessage           `json:"sourceDraft,omitempty"`
 	ID                   string                    `json:"id"`
@@ -141,6 +156,7 @@ type EcommercePlanTask struct {
 	Resolution           string                    `json:"resolution"`
 	SkuID                string                    `json:"skuId,omitempty"`
 	TaskID               string                    `json:"taskId,omitempty"`
+	Versions             []EcommerceImageVersion   `json:"versions,omitempty"`
 	ReferenceScreen      *EcommerceReferenceScreen `json:"referenceScreen,omitempty"`
 	// RoundID is attached only when serving archived rounds, so the client can
 	// address a history edit without re-reading the whole project.

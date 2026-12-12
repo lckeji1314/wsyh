@@ -18,6 +18,8 @@ type Live2DImport = app.Live2DImport
 const (
 	WorkbenchKindImage = app.WorkbenchKindImage
 	WorkbenchKindVideo = app.WorkbenchKindVideo
+	WorkbenchKindAudio = app.WorkbenchKindAudio
+	WorkbenchKindModel = app.WorkbenchKindModel
 )
 
 type (

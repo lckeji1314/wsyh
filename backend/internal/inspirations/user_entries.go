@@ -46,6 +46,8 @@ func (s *Service) UserEntries(readerID string, options ...model.InspirationQuery
 	}
 	q.Search = strings.TrimSpace(q.Search)
 	q.Category = strings.TrimSpace(q.Category)
+	q.Media = strings.TrimSpace(q.Media)
+	q.Feed = strings.TrimSpace(q.Feed)
 	if q.Feed != "" && q.Feed != "recommended" && q.Feed != "latest" && q.Feed != "featured" && q.Feed != "favorites" {
 		return nil, kernel.BadAuthRequest("灵感排序无效")
 	}
@@ -61,6 +63,7 @@ func (s *Service) UserEntries(readerID string, options ...model.InspirationQuery
 	seen := make(map[string]bool, len(q.FavoriteIDs))
 	ids := make([]string, 0, len(q.FavoriteIDs))
 	for _, id := range q.FavoriteIDs {
+		id = strings.TrimSpace(id)
 		if !strings.HasPrefix(id, "user:") || len(id) <= 5 || len(id) > 64 {
 			return nil, kernel.BadAuthRequest("收藏作品编号无效")
 		}

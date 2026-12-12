@@ -5,6 +5,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { InspirationCover } from "../src/pages/inspirations/inspiration-cover";
 import { useInspirationActions } from "../src/pages/inspirations/use-inspiration-actions";
+import { useCopyText } from "../src/hooks/use-copy-text";
 
 test("card covers load on approach, while a detail cover and browsers without observers load immediately", async () => {
     const dom = new Window({ url: "https://fixture.example" });
@@ -98,5 +99,62 @@ test("the inspiration share action copies only the direct work URL", async () =>
             }
             await dom.happyDOM.abort();
         }
+    }
+});
+
+test("copy feedback follows the actual clipboard result including browser fallbacks", async () => {
+    const dom = new Window({ url: "https://fixture.example" });
+    Object.defineProperty(dom, "isSecureContext", { configurable: true, value: true });
+    const host = dom.document.createElement("div");
+    dom.document.body.append(host);
+    const success = mock(() => {});
+    const error = mock(() => {});
+    const app = spyOn(App, "useApp").mockReturnValue({ message: { success, error } } as unknown as ReturnType<typeof App.useApp>);
+    const writeText = mock(async (_text: string) => {});
+    const execCommand = mock(() => true);
+    Object.defineProperty(dom.document, "execCommand", { configurable: true, value: execCommand });
+    const browser = { clipboard: { writeText } } as { clipboard?: { writeText: typeof writeText } };
+    const globals = { window: dom, document: dom.document, navigator: browser, IS_REACT_ACT_ENVIRONMENT: true };
+    const originals = new Map(Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
+    for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { configurable: true, value });
+    const root = createRoot(host as unknown as HTMLElement);
+    const results: boolean[] = [];
+    function CopyAction() {
+        const copyText = useCopyText();
+        return (
+            <button
+                onClick={async () => {
+                    results.push(await copyText("prompt", "已复制提示词"));
+                }}
+            >
+                复制
+            </button>
+        );
+    }
+    try {
+        await act(async () => root.render(<CopyAction />));
+        await act(async () => host.querySelector("button")!.click());
+        expect(writeText.mock.calls).toEqual([["prompt"]]);
+        expect(execCommand).not.toHaveBeenCalled();
+        writeText.mockImplementation(async () => {
+            throw new Error("denied");
+        });
+        await act(async () => host.querySelector("button")!.click());
+        expect(execCommand).toHaveBeenCalledWith("copy");
+        delete browser.clipboard;
+        execCommand.mockReturnValue(false);
+        await act(async () => host.querySelector("button")!.click());
+        expect(results).toEqual([true, true, false]);
+        expect(success).toHaveBeenCalledTimes(2);
+        expect(error).toHaveBeenCalledTimes(1);
+    } finally {
+        await act(async () => root.unmount());
+        app.mockRestore();
+        for (const name of Object.keys(globals)) {
+            const original = originals.get(name);
+            if (original) Object.defineProperty(globalThis, name, original);
+            else Reflect.deleteProperty(globalThis, name);
+        }
+        await dom.happyDOM.abort();
     }
 });

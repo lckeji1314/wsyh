@@ -59,6 +59,44 @@ func ecommerceRoundsTestProject(planJSON string) *model.EcommerceProject {
 	}
 }
 
+func TestSaveEcommerceProjectUnchangedVideoEntryKeepsRevision(t *testing.T) {
+	r := New(ecommerceRoundsTestDB(t))
+	p := ecommerceRoundsTestProject("{}")
+	if err := r.CreateEcommerceProject(p); err != nil {
+		t.Fatal(err)
+	}
+	opts := EcommerceRoundsSaveOptions{RoundMode: true, ActiveRoundID: p.ActiveRoundID}
+	if err := r.SaveEcommerceProjectRounds(p, 1, opts); err != nil || p.Revision != 1 {
+		t.Fatalf("unchanged round: %+v %v", p, err)
+	}
+	if err := r.SaveEcommerceProject(p, 1); err != nil || p.Revision != 1 {
+		t.Fatalf("unchanged project: %+v %v", p, err)
+	}
+	p.DraftJSON = `{"productName":"新款"}`
+	if err := r.SaveEcommerceProjectRounds(p, 1, opts); err != nil || p.Revision != 2 {
+		t.Fatalf("real edit: %+v %v", p, err)
+	}
+	if err := r.SaveEcommerceProjectRounds(p, 1, opts); !errors.Is(err, ErrEcommerceRoundConflict) {
+		t.Fatalf("stale revision accepted: %v", err)
+	}
+}
+
+func TestSaveEcommerceProjectRoundsPersistsFirstRoundWithoutDraftEdits(t *testing.T) {
+	r := New(ecommerceRoundsTestDB(t))
+	p := ecommerceRoundsTestProject("{}")
+	p.ActiveRoundID = ""
+	if err := r.CreateEcommerceProject(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SaveEcommerceProjectRounds(p, 1, EcommerceRoundsSaveOptions{RoundMode: true}); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := r.EcommerceProject(p.UserID, p.ID)
+	if err != nil || stored.Revision != 2 || stored.ActiveRoundID == "" || stored.ActiveRoundID != p.ActiveRoundID {
+		t.Fatalf("initial round wasn't persisted: %+v %v", stored, err)
+	}
+}
+
 func TestSaveEcommerceProjectRoundsArchivesAdmittedImages(t *testing.T) {
 	db := ecommerceRoundsTestDB(t)
 	repo := New(db)

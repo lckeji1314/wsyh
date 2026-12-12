@@ -224,6 +224,43 @@ func TestDeleteAssetStillRejectsLiveCanvasResourceReference(t *testing.T) {
 	}
 }
 
+func TestDeleteAssetProtectsInactiveEcommerceVersionOutputs(t *testing.T) {
+	for _, archived := range []bool{false, true} {
+		t.Run(map[bool]string{false: "active", true: "archived"}[archived], func(t *testing.T) {
+			db := newInspirationReferenceTestDB(t)
+			if err := database.MigrateSchema(db); err != nil {
+				t.Fatal(err)
+			}
+			svc := New(repository.New(db), t.TempDir())
+			resource := model.Resource{ID: "version-resource", UserID: "user-1", Kind: "image", Provider: "unsupported-test-provider", ObjectKey: "versions/old.png", Status: model.ResourceStatusReady}
+			asset := model.Asset{ID: "version-asset", UserID: "user-1", Title: "旧版本", PayloadJSON: `{"data":{"storageKey":"resource:version-resource"}}`}
+			task := model.Task{ID: "old-version-task", UserID: "user-1", ProjectID: "ecommerce-project", Type: "canvas_image", Status: model.TaskStatusSucceeded, ResultJSON: `{"images":[{"storageKey":"resource:version-resource"}]}`}
+			planJSON := `{"images":[{"id":"slot","taskId":"new-version-task","versions":[{"id":"old-version-task","taskId":"old-version-task"}]}]}`
+			project := model.EcommerceProject{ID: "ecommerce-project", UserID: "user-1", Name: "版本商品", DraftJSON: "{}", PlanJSON: planJSON}
+			if archived {
+				project.PlanJSON = "{}"
+			}
+			for _, item := range []any{&resource, &asset, &task, &project} {
+				if err := db.Create(item).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if archived {
+				round := model.EcommerceRound{ID: "archived-round", ProjectID: project.ID, UserID: "user-1", Ordinal: 1, DedupKey: "one", DraftJSON: "{}", PlanJSON: planJSON, Version: 1}
+				if err := db.Create(&round).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := svc.deleteUserAssetWithResources("user-1", asset.ID, false); err == nil || !strings.Contains(err.Error(), "电商作品版本") {
+				t.Fatalf("inactive version was not protected: %v", err)
+			}
+			if _, err := svc.repo.ResourceForUser("user-1", resource.ID); err != nil {
+				t.Fatalf("blocked deletion removed resource: %v", err)
+			}
+		})
+	}
+}
+
 func TestDeleteAssetRejectsInspirationReference(t *testing.T) {
 	db := newInspirationReferenceTestDB(t)
 	if err := database.MigrateSchema(db); err != nil {

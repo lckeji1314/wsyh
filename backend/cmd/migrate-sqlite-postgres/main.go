@@ -518,6 +518,8 @@ func migrations() []tableMigration {
 		migrateTable[model.Task]("tasks"),
 		migrateTable[model.WorkbenchTool]("workbench_tools"),
 		migrateTable[model.WorkbenchPreset]("workbench_presets"),
+		migrateTable[model.WorkbenchRun]("workbench_runs"),
+		migrateTable[model.WorkbenchRunStep]("workbench_run_steps"),
 		migrateTable[model.UserInspiration]("user_inspirations"),
 		migrateTable[model.InspirationSponsor]("inspiration_sponsors"),
 		migrateTable[model.InspirationSponsorDaily]("inspiration_sponsor_dailies"),

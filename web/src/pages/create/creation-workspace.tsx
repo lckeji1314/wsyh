@@ -843,6 +843,7 @@ function TextSettingsMenu({
     return (
         <Popover
             open={open && !disabled}
+            destroyOnHidden
             onOpenChange={(next) => setOpen(next && !disabled)}
             afterOpenChange={(visible) => {
                 if (visible) panelRef.current?.querySelector<HTMLElement>("input:not(:disabled), button:not(:disabled)")?.focus({ preventScroll: true });

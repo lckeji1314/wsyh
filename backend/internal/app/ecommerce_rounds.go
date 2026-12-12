@@ -150,11 +150,27 @@ func (s *Service) UpdateEcommerceRoundImage(userID, projectID, roundID, imageID 
 		if len(image.SourceDraft) > 128<<10 {
 			return nil, BadAuthRequest("历史图片参数快照过长")
 		}
-		if image.TaskID != "" {
-			task, err := s.repo.TaskForUser(userID, image.TaskID)
-			if err != nil || task.Type != "canvas_image" {
-				return nil, BadAuthRequest("生成任务不存在或不属于当前用户")
+		var versionPlan model.EcommercePlan
+		if err := json.Unmarshal([]byte(round.PlanJSON), &versionPlan); err != nil {
+			return nil, err
+		}
+		found := false
+		for i := range versionPlan.Images {
+			if versionPlan.Images[i].ID == imageID {
+				versionPlan.Images[i] = image
+				found = true
 			}
+		}
+		if !found {
+			return nil, BadAuthRequest("图片不在该历史轮次中")
+		}
+		if err := s.validateEcommerceImageVersions(userID, projectID, versionPlan.Images, round.PlanJSON); err != nil {
+			return nil, err
+		}
+		if err := s.validateEcommerceCurrentImageTaskProjects(userID, projectID, versionPlan.Images, round.PlanJSON); err != nil {
+			return nil, err
+		}
+		if image.TaskID != "" {
 			var plan model.EcommercePlan
 			if json.Unmarshal([]byte(round.PlanJSON), &plan) == nil {
 				for _, existing := range plan.Images {

@@ -1,5 +1,5 @@
 import { Camera, Footprints, Plus, Route, Trash2, X } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /**
  * 右键路径菜单：途经点（插入、删除、删整条路径），摄影机路径还能「让人物走这条轨迹、镜头跟在后面」；
@@ -30,6 +30,20 @@ export function PrevisPathMenu({
     onClose: () => void;
 }) {
     const rootRef = useRef<HTMLDivElement>(null);
+    const [position, setPosition] = useState({ left: 8, top: 8 });
+    useLayoutEffect(() => {
+        const place = () => {
+            const menu = rootRef.current;
+            if (!menu) return;
+            const rect = menu.getBoundingClientRect();
+            const left = Math.min(Math.max(8, screen.x + 8), Math.max(8, window.innerWidth - rect.width - 8));
+            const top = Math.min(Math.max(8, screen.y + 8), Math.max(8, window.innerHeight - rect.height - 8));
+            setPosition({ left, top });
+        };
+        place();
+        window.addEventListener("resize", place);
+        return () => window.removeEventListener("resize", place);
+    }, [actors.length, canRemovePoint, onActorWalk, onCameraFly, onInsertPoint, onRemovePoint, screen.x, screen.y, title]);
     useEffect(() => {
         const close = (event: PointerEvent) => {
             if (event.target instanceof Node && !rootRef.current?.contains(event.target)) onClose();
@@ -43,15 +57,20 @@ export function PrevisPathMenu({
             document.removeEventListener("keydown", escape);
         };
     }, [onClose]);
-    const width = 280;
-    const left = Math.min(Math.max(8, screen.x + 8), window.innerWidth - width - 8);
-    const top = Math.min(Math.max(8, screen.y + 8), window.innerHeight - 320);
     const run = (action?: () => void) => () => {
         action?.();
         onClose();
     };
     return (
-        <div ref={rootRef} className="pv-point-menu" role="menu" aria-label={title} style={{ left, top, width }} data-canvas-no-zoom onContextMenu={(event) => event.preventDefault()}>
+        <div
+            ref={rootRef}
+            className="pv-point-menu"
+            role="menu"
+            aria-label={title}
+            style={{ ...position, width: 280, maxWidth: "calc(100vw - 16px)", maxHeight: "calc(100vh - 16px)", overflowY: "auto", overscrollBehavior: "contain" }}
+            data-canvas-no-zoom
+            onContextMenu={(event) => event.preventDefault()}
+        >
             <div className="pv-point-menu__head">
                 <Route className="size-3.5" aria-hidden />
                 <span className="pv-point-menu__coord">{title}</span>

@@ -1,5 +1,5 @@
 import { Select } from "antd";
-import { Images, LoaderCircle, Upload, X } from "lucide-react";
+import { FolderOpen, Images, LoaderCircle, Upload, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { EcommerceDraft, EcommerceReference, EcommerceReferenceMode, EcommerceReferenceScreen } from "@/services/api/ecommerce";
 import { resourceStorageKey } from "@/services/api/resources";
@@ -48,12 +48,14 @@ export function ReferenceModePanel({
     draft,
     onChange,
     onUpload,
+    onOpenLibrary,
     uploading = false,
     uploadProgress,
 }: {
     draft: EcommerceDraft;
     onChange: (patch: Partial<EcommerceDraft>) => void;
     onUpload: (source: CommerceImageTransfer, mode: EcommerceReferenceMode) => Promise<void>;
+    onOpenLibrary?: (mode: EcommerceReferenceMode) => void;
     uploading?: boolean;
     uploadProgress?: string;
 }) {
@@ -195,13 +197,21 @@ export function ReferenceModePanel({
                                 })}
                             </ol>
                         ) : null}
-                        <button type="button" className="ecommerce-reference-upload-button" disabled={busy} aria-label={`上传${label}`} onClick={() => fileInput.current?.click()}>
-                            <Upload size={25} strokeWidth={1.5} aria-hidden="true" />
-                            <span>
-                                <strong>{references.length ? `继续添加${label}` : `点击上传${label}`}</strong>
-                                <small>{busy ? "正在上传…" : dragging ? "松开添加图片" : "支持多张 · 也可拖入或粘贴图片"}</small>
-                            </span>
-                        </button>
+                        <div className="ecommerce-reference-upload-actions">
+                            <button type="button" className="ecommerce-reference-upload-button" disabled={busy} aria-label={`上传${label}`} onClick={() => fileInput.current?.click()}>
+                                <Upload size={25} strokeWidth={1.5} aria-hidden="true" />
+                                <span>
+                                    <strong>{references.length ? `继续添加${label}` : `点击上传${label}`}</strong>
+                                    <small>{busy ? "正在上传…" : dragging ? "松开添加图片" : "支持多张 · 也可拖入或粘贴图片"}</small>
+                                </span>
+                            </button>
+                            {onOpenLibrary ? (
+                                <button type="button" className="ecommerce-reference-library-btn" disabled={busy} onClick={() => onOpenLibrary(mode.value)}>
+                                    <FolderOpen size={15} aria-hidden="true" />
+                                    <span>从素材库选择</span>
+                                </button>
+                            ) : null}
+                        </div>
                         <input
                             ref={fileInput}
                             type="file"

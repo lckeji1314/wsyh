@@ -127,7 +127,7 @@ const adminNavigation: AdminNavigationGroup[] = [
         key: "creation",
         label: "创作与扩展",
         items: [
-            { path: "/admin/workbench-tools", keywords: "工作台 工具 首页", label: "工作台工具", shortLabel: "工具", icon: <Shapes className="size-4" /> },
+            { path: "/admin/workbench-tools", keywords: "工作台 工具 首页", label: "工具管理", shortLabel: "工具", icon: <Shapes className="size-4" /> },
             { path: "/admin/inspirations", keywords: "灵感 作品 投稿 审核 作者 素材", label: "灵感审核", shortLabel: "灵感", icon: <Sparkles className="size-4" /> },
             { path: "/admin/inspiration-sponsors", keywords: "灵感 赞助 广告 合作 投放 统计", label: "灵感赞助", shortLabel: "赞助", icon: <Megaphone className="size-4" /> },
             { path: "/admin/prompt-templates", keywords: "提示词 模板 分镜 prompt", label: "提示词模板", shortLabel: "模板", icon: <MessageSquareText className="size-4" /> },

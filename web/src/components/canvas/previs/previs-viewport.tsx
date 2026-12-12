@@ -82,6 +82,7 @@ import { captureFrame, createPrevisShotSurface, recordCanvas, type PrevisCapture
 import { previsAspectValue, resolvePrevisSafeFrame } from "@/lib/canvas/previs/previs-optics";
 import { resolvePrevisActiveShot } from "@/lib/canvas/previs/previs-view-modes";
 import { buildPrevisMannequin, isPrevisStandardActor, loadPrevisMannequinTemplate, previsMannequinProfileKey, resolvePrevisMannequinProfile } from "@/lib/canvas/previs/previs-mannequin";
+import { PrevisActorSilhouette } from "./previs-actor-silhouette";
 import { isPrevisUprightObject } from "@/lib/canvas/previs/previs-grounding";
 import { evaluatePrevisActorPose, PREVIS_MANNEQUIN_BONES } from "@/lib/canvas/previs/previs-motion";
 import { PREVIS_WORLD_CAMERA_FAR, resolvePrevisWorldLighting } from "@/lib/canvas/previs/previs-world";
@@ -348,7 +349,7 @@ export const PrevisViewport = forwardRef<PrevisViewportHandle, PrevisViewportPro
                 <PrevisViewportNotice
                     variant="corner"
                     title={`${failedIds.length} 个 3D 模型加载失败`}
-                    description="已用占位人偶继续显示场景。可能是网络或模型地址不可用，重试将重新加载。"
+                    description="人物会以简化轮廓继续显示；其他模型加载失败时暂时隐藏。请检查网络或模型地址后重试。"
                     actionLabel="重试加载"
                     onAction={() => {
                         // 重试触发新的 load generation，旧的晚到回调会被忽略并释放资源。
@@ -2114,7 +2115,10 @@ function PrevisObjectVisual({
     onActorRigReady: (rig: PrevisRig, animations: AnimationClip[]) => void;
     onLoadStateChange: (id: string, signal: PrevisLoadSignal, retry: () => void) => void;
 }) {
-    if (isPrevisStandardActor(object)) return <PrevisMannequinActor object={object} selected={selected} selectedBone={selectedBone} playhead={playhead} onSelectBone={onSelectBone} onBoneTransform={onBoneTransform} onActorRigReady={onActorRigReady} />;
+    if (isPrevisStandardActor(object))
+        return (
+            <PrevisMannequinActor object={object} selected={selected} selectedBone={selectedBone} playhead={playhead} onSelectBone={onSelectBone} onBoneTransform={onBoneTransform} onActorRigReady={onActorRigReady} onLoadStateChange={onLoadStateChange} />
+        );
     if ((object.kind === "model" || object.kind === "actor") && object.url)
         return <PrevisModel object={object} selected={selected} selectedBone={selectedBone} playhead={playhead} onSelectBone={onSelectBone} onBoneTransform={onBoneTransform} onActorRigReady={onActorRigReady} onLoadStateChange={onLoadStateChange} />;
     if (object.kind === "billboard" && object.url) return <PrevisBillboard object={object} selected={selected} />;
@@ -2378,6 +2382,9 @@ function PrevisModel({
     });
 
     // 加载中/失败时不渲染占位几何：错误与重试由视口 notice 承载。
+    if (!model && (object.kind === "actor" || object.primitive === "character")) {
+        return <PrevisActorSilhouette archetype={object.archetype} actorProfile={object.actorProfile} color={actorColor} selected={selected} />;
+    }
     if (!model) return null;
     return (
         <group onPointerDown={handleModelPointerDown}>
@@ -2417,6 +2424,7 @@ function PrevisMannequinActor({
     onSelectBone,
     onBoneTransform,
     onActorRigReady,
+    onLoadStateChange,
 }: {
     object: PrevisObject;
     selected: boolean;
@@ -2425,33 +2433,44 @@ function PrevisMannequinActor({
     onSelectBone: (bone: string | null) => void;
     onBoneTransform: (bone: string, rotation: PrevisQuat) => void;
     onActorRigReady: (rig: PrevisRig, animations: AnimationClip[]) => void;
+    onLoadStateChange: (id: string, signal: PrevisLoadSignal, retry: () => void) => void;
 }) {
-    // 模板（本地 GLB）全局只加载一次；加载完成前不渲染演员，失败时退回错误占位。
+    // 模板（本地 GLB）全局只加载一次；等待或失败时保留按 profile 绘制的简化轮廓。
     const [template, setTemplate] = useState<Object3D | null>(null);
-    const [templateError, setTemplateError] = useState(false);
+    const [load, dispatchLoad] = useReducer(reducePrevisLoad, previsLoadInitial);
+    const retryLoad = useCallback(() => {
+        setTemplate(null);
+        dispatchLoad({ type: "retry" });
+    }, []);
+    const onLoadStateChangeRef = useRef(onLoadStateChange);
+    useEffect(() => {
+        onLoadStateChangeRef.current = onLoadStateChange;
+    }, [onLoadStateChange]);
     useEffect(() => {
         let alive = true;
+        const generation = load.generation;
         loadPrevisMannequinTemplate().then(
-            (value) => alive && setTemplate(value),
-            () => alive && setTemplateError(true),
+            (value) => {
+                if (!alive) return;
+                setTemplate(value);
+                dispatchLoad({ type: "loaded", generation });
+            },
+            () => {
+                if (!alive) return;
+                setTemplate(null);
+                dispatchLoad({ type: "failed", generation });
+            },
         );
         return () => {
             alive = false;
         };
-    }, []);
-    if (templateError) return <PrevisMannequinFallback />;
-    if (!template) return null;
+    }, [load.generation]);
+    useEffect(() => {
+        onLoadStateChangeRef.current(object.id, load.phase, retryLoad);
+    }, [load.phase, object.id, retryLoad]);
+    useEffect(() => () => onLoadStateChangeRef.current(object.id, "unmounted", retryLoad), [object.id, retryLoad]);
+    if (!template) return <PrevisActorSilhouette archetype={object.archetype} actorProfile={object.actorProfile} color={resolvePrevisActorColor(object.color)} selected={selected} />;
     return <PrevisMannequinBody template={template} object={object} selected={selected} selectedBone={selectedBone} playhead={playhead} onSelectBone={onSelectBone} onBoneTransform={onBoneTransform} onActorRigReady={onActorRigReady} />;
-}
-
-/** 人偶模型加载失败时的占位：一根带朝向的柱体，保证场景仍可摆位。 */
-function PrevisMannequinFallback() {
-    return (
-        <mesh position={[0, 0.9, 0]}>
-            <capsuleGeometry args={[0.22, 1.3, 6, 12]} />
-            <meshStandardMaterial color="#8a93a0" roughness={0.7} />
-        </mesh>
-    );
 }
 
 function PrevisMannequinBody({

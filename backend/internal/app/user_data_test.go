@@ -125,6 +125,61 @@ func TestInspirationPaginationAndSponsorDelivery(t *testing.T) {
 	}
 }
 
+func TestInspirationFiltersApplyBeforePagination(t *testing.T) {
+	db := newInspirationReferenceTestDB(t)
+	if err := db.AutoMigrate(&model.UserInspiration{}, &model.Resource{}); err != nil {
+		t.Fatal(err)
+	}
+	svc := newInspirationTestService(t, db)
+	now := time.Now()
+	rows := []model.UserInspiration{
+		{ID: "user:new", OwnerID: "other", Title: "new", Category: "Sci-fi", Mode: "image", Status: model.InspirationApproved, CreatedAt: now},
+		{ID: "user:video", OwnerID: "other", Title: "video", Mode: "video", WorkURL: "https://example.com/video.mp4", Status: model.InspirationApproved, CreatedAt: now.Add(-time.Hour)},
+		{ID: "user:canvas", OwnerID: "owner", Title: "canvas", Mode: "canvas", CanvasID: "canvas", PreviewVideo: "https://example.com/canvas.webm", Status: model.InspirationApproved, CreatedAt: now.Add(-2 * time.Hour)},
+		{ID: "user:private", OwnerID: "other", Title: "private", Mode: "canvas", CanvasID: "private", Status: model.InspirationPending, CreatedAt: now},
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	check := func(reader string, query model.InspirationQuery, want ...string) {
+		t.Helper()
+		entries, err := svc.UserInspirations(reader, query)
+		if err != nil || len(entries) != len(want) {
+			t.Fatalf("query %+v: got %d entries, want %v: %v", query, len(entries), want, err)
+		}
+		for index, id := range want {
+			if entries[index].ID != id {
+				t.Fatalf("query %+v: at %d got %s want %s", query, index, entries[index].ID, id)
+			}
+		}
+	}
+	check("", model.InspirationQuery{Page: 1, PageSize: 1, Media: "video"}, "user:video", "user:canvas")
+	check("", model.InspirationQuery{Page: 2, PageSize: 1, Media: "video"}, "user:canvas")
+	check("", model.InspirationQuery{Page: 1, PageSize: 1, Media: "canvas", Feed: "featured"}, "user:canvas")
+	check("owner", model.InspirationQuery{Page: 1, PageSize: 1, Feed: "recommended"}, "user:canvas", "user:new")
+	check("", model.InspirationQuery{Page: 1, PageSize: 1, Feed: "favorites", FavoriteIDs: []string{"user:canvas", "user:new", "user:private"}}, "user:canvas", "user:new")
+	check("", model.InspirationQuery{Page: 1, PageSize: 1, Feed: "favorites", FavoriteIDs: []string{}})
+	check("", model.InspirationQuery{Page: 1, PageSize: 1, Feed: "favorites", FavoriteIDs: []string{"user:private"}})
+	check("", model.InspirationQuery{Search: "sci-fi"}, "user:new")
+	for _, workURL := range []string{"https://example.com/still.png?filename=movie.mp4", "https://example.com/movie.%6Dp4?format=png"} {
+		if err := db.Model(&model.UserInspiration{}).Where("id = ?", "user:canvas").Updates(map[string]any{"work_url": workURL, "preview_video": ""}).Error; err != nil {
+			t.Fatal(err)
+		}
+		kind := inferInspirationMediaKind(workURL)
+		check("", model.InspirationQuery{Media: kind, Feed: "favorites", FavoriteIDs: []string{"user:canvas"}}, "user:canvas")
+		otherKind := "video"
+		if kind == "video" {
+			otherKind = "image"
+		}
+		check("", model.InspirationQuery{Media: otherKind, Feed: "favorites", FavoriteIDs: []string{"user:canvas"}})
+	}
+	for _, query := range []model.InspirationQuery{{Media: "unknown"}, {Feed: "unknown"}, {Feed: "favorites", FavoriteIDs: []string{"invalid"}}} {
+		if _, err := svc.UserInspirations("", query); err == nil {
+			t.Fatalf("invalid filter accepted: %+v", query)
+		}
+	}
+}
+
 func TestUserInspirationsOwnershipAndImport(t *testing.T) {
 	db := newInspirationReferenceTestDB(t)
 	if err := db.AutoMigrate(&model.UserInspiration{}); err != nil {

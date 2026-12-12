@@ -15,6 +15,7 @@ for (const [key, value] of Object.entries({
     HTMLInputElement: dom.HTMLInputElement,
     HTMLTextAreaElement: dom.HTMLTextAreaElement,
     SVGElement: dom.SVGElement,
+    ShadowRoot: dom.ShadowRoot,
     Element: dom.Element,
     Node: dom.Node,
     Event: dom.Event,
@@ -28,6 +29,7 @@ for (const [key, value] of Object.entries({
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
+const { ConfigProvider } = await import("antd");
 const { CreationComposer } = await import("../../src/pages/create/creation-workspace");
 const { CreationMessageView, CreationMessageReferences } = await import("../../src/pages/create/creation-workspace-messages");
 const { defaultConfig } = await import("../../src/stores/use-config-store");
@@ -182,6 +184,32 @@ test("文件与生成图片拖到编辑区均追加；标签替换只消费一�
         await act(async () => root.render(<CreationComposer {...props} referenceDropBusy />));
         await fire(host.querySelector(".creation-chat-composer")!, "drop", transfer);
         expect(drops).toHaveLength(2);
+
+        await act(async () =>
+            root.render(
+                <ConfigProvider theme={{ token: { motion: false } }}>
+                    <CreationComposer {...props} mode="text" textThinkingLevels={["off", "high"]} />
+                </ConfigProvider>,
+            ),
+        );
+        const settingsTrigger = host.querySelector<HTMLButtonElement>(".creation-text-settings-trigger")!;
+        await act(async () => settingsTrigger.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }) as unknown as Event));
+        const slider = document.querySelector<HTMLInputElement>('.creation-text-settings input[type="range"]');
+        expect(slider).not.toBeNull();
+        await act(async () => slider!.dispatchEvent(new dom.KeyboardEvent("keydown", { key: "Escape", bubbles: true }) as unknown as Event));
+        // happy-dom does not emit CSS animation completion events.
+        const deadline = Date.now() + 1500;
+        while (document.querySelector(".creation-text-settings canvas") && Date.now() < deadline) {
+            await act(async () => {
+                await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+                const leaving = document.querySelector<HTMLElement>('.creation-control-popover[class*="-leave-active"]');
+                leaving?.dispatchEvent(new dom.Event("animationend", { bubbles: true }) as unknown as Event);
+                leaving?.dispatchEvent(new dom.Event("transitionend", { bubbles: true }) as unknown as Event);
+            });
+        }
+        expect(settingsTrigger.getAttribute("aria-expanded")).toBe("false");
+        expect(document.activeElement).toBe(settingsTrigger);
+        expect(document.querySelector(".creation-text-settings canvas") === null).toBe(true);
     } finally {
         await act(async () => root.unmount());
         host.remove();

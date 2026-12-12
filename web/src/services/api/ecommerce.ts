@@ -77,6 +77,18 @@ export type EcommerceDraft = {
     creativeDirectionId?: string;
     layoutReferenceId?: string;
 };
+export type EcommerceImageVersion = {
+    id: string;
+    taskId: string;
+    prompt: string;
+    copy: string;
+    negativePrompt: string;
+    manualPrompt?: boolean;
+    imageModel: string;
+    ratio: string;
+    resolution: string;
+    createdAt?: string;
+};
 export type EcommercePlanImage = {
     id: string;
     imageType: string;
@@ -108,6 +120,8 @@ export type EcommercePlanImage = {
     sourceDraft?: EcommerceDraft;
     /** Set only on images read from an archived round; edits must patch that round. */
     roundId?: string;
+    /** Candidate versions generated for this slot via single-image refinement. */
+    versions?: EcommerceImageVersion[];
 };
 export type EcommercePlan = {
     productSummary: string;

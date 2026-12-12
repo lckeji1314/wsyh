@@ -34,7 +34,7 @@
   "adminSkills": {"path":"/admin/skills","title":"技能管理"},
   "curation": {"path":"/admin/skill-curation","title":"技能精选"},
   "mcp": {"path":"/admin/mcp","title":"MCP 管理"},
-  "workbench": {"path":"/admin/workbench-tools","title":"工作台工具"},
+  "workbench": {"path":"/admin/workbench-tools","title":"工具管理"},
   "poses": {"path":"/admin/pose-library","title":"姿态库"},
   "payments": {"path":"/admin/payments","title":"支付管理"},
   "credits": {"path":"/admin/credit-operations","title":"积分操作"},

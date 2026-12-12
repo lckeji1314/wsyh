@@ -381,7 +381,7 @@ func publicWorkbenchInput(input map[string]any) map[string]any {
 		return nil
 	}
 	kind := strings.TrimSpace(stringValue(metadata["workbenchKind"]))
-	if kind != model.WorkbenchKindImage && kind != model.WorkbenchKindVideo {
+	if kind != model.WorkbenchKindImage && kind != model.WorkbenchKindVideo && kind != model.WorkbenchKindAudio && kind != model.WorkbenchKindModel {
 		return nil
 	}
 	snapshot, _ := metadata["workbench"].(map[string]any)
@@ -450,6 +450,14 @@ func publicWorkbenchParameters(kind string, snapshot, input map[string]any) map[
 	parameters, _ := snapshot["parameters"].(map[string]any)
 	config, _ := input["config"].(map[string]any)
 	result := map[string]any{}
+	if kind == model.WorkbenchKindAudio || kind == model.WorkbenchKindModel {
+		for _, key := range workbenchMediaParameterKeys(kind) {
+			if value, exists := parameters[key]; exists {
+				result[key] = value
+			}
+		}
+		return result
+	}
 	if kind == model.WorkbenchKindImage {
 		copyWorkbenchTextParameter(result, "size", parameters["size"])
 		copyWorkbenchTextParameter(result, "quality", parameters["quality"])
@@ -579,7 +587,7 @@ func publicWorkbenchReferences(snapshotReferences any, input map[string]any) []m
 		}
 		item := map[string]any{"resourceId": resourceID, "kind": kind}
 		role := strings.TrimSpace(stringValue(value["role"]))
-		if role == "reference" || role == "first_frame" || role == "last_frame" {
+		if role == "reference" || role == "first_frame" || role == "last_frame" || role == "front" || role == "left" || role == "back" || role == "right" {
 			item["role"] = role
 		}
 		if slotKey := safeWorkbenchSlotKey(stringValue(value["slotKey"])); slotKey != "" {

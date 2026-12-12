@@ -446,6 +446,12 @@ func (s *Service) SaveEcommerceProject(userID, id string, req SaveEcommerceProje
 		return nil, BadAuthRequest("不支持的保存历史模式")
 	}
 	if req.Plan != nil {
+		if err := s.validateEcommerceImageVersions(userID, id, append(append([]model.EcommercePlanTask{}, req.Plan.PreviousImages...), req.Plan.Images...), project.PlanJSON); err != nil {
+			return nil, err
+		}
+		if err := s.validateEcommerceCurrentImageTaskProjects(userID, id, append(append([]model.EcommercePlanTask{}, req.Plan.PreviousImages...), req.Plan.Images...), project.PlanJSON); err != nil {
+			return nil, err
+		}
 		if roundMode {
 			if len(req.Plan.PreviousImages) > 0 {
 				return nil, BadAuthRequest("历史轮次由服务端单独保存，请刷新页面后重试")
@@ -698,6 +704,78 @@ func (s *Service) validateEcommercePlan(userID string, plan *model.EcommercePlan
 			if err != nil || task.Type != "canvas_image" {
 				return BadAuthRequest("生成任务不存在或不属于当前用户")
 			}
+		}
+	}
+	return nil
+}
+
+// Version task IDs are durable links to paid results, not arbitrary client
+// resource pointers. Validate every candidate, including the inactive ones.
+func (s *Service) validateEcommerceImageVersions(userID, projectID string, images []model.EcommercePlanTask, savedPlanJSON ...string) error {
+	previousTasks := ecommerceImageTasksBySlot(savedPlanJSON...)
+	boundTasks := make(map[string]string)
+	for _, image := range images {
+		if len(image.Versions) > 50 {
+			return BadAuthRequest("每张图片最多保留50个版本")
+		}
+		seen := make(map[string]bool, len(image.Versions))
+		for _, version := range image.Versions {
+			if version.TaskID == "" || version.ID != version.TaskID || seen[version.TaskID] {
+				return BadAuthRequest("图片版本ID无效或重复")
+			}
+			seen[version.TaskID] = true
+			if strings.TrimSpace(version.Prompt) == "" || version.ImageModel == "" || version.Ratio == "" || version.Resolution == "" || len(version.Prompt) > 32000 || len(version.Copy) > 32000 || len(version.NegativePrompt) > 32000 || len(version.CreatedAt) > 64 {
+				return BadAuthRequest("图片版本参数不完整或过长")
+			}
+			task, err := s.repo.TaskForUser(userID, version.TaskID)
+			if err != nil || task.Type != "canvas_image" || (task.ProjectID != projectID && !(task.ProjectID == "" && previousTasks[task.ID] == image.ID)) {
+				return BadAuthRequest("图片版本任务不存在或不属于当前电商项目")
+			}
+		}
+		if len(image.Versions) > 0 && !seen[image.TaskID] {
+			return BadAuthRequest("当前图片任务不在版本列表中")
+		}
+		if image.TaskID != "" {
+			seen[image.TaskID] = true
+		}
+		for taskID := range seen {
+			if previous, exists := boundTasks[taskID]; exists && previous != image.ID {
+				return BadAuthRequest("同一生成任务不能绑定多张策划图或版本")
+			}
+			boundTasks[taskID] = image.ID
+		}
+	}
+	return nil
+}
+
+func ecommerceImageTasksBySlot(savedPlanJSON ...string) map[string]string {
+	previousTasks := make(map[string]string)
+	for _, raw := range savedPlanJSON {
+		var plan model.EcommercePlan
+		if json.Unmarshal([]byte(raw), &plan) != nil {
+			continue
+		}
+		for _, image := range append(plan.Images, plan.PreviousImages...) {
+			if image.TaskID != "" {
+				previousTasks[image.TaskID] = image.ID
+			}
+			for _, version := range image.Versions {
+				previousTasks[version.TaskID] = image.ID
+			}
+		}
+	}
+	return previousTasks
+}
+
+func (s *Service) validateEcommerceCurrentImageTaskProjects(userID, projectID string, images []model.EcommercePlanTask, savedPlanJSON ...string) error {
+	previousTasks := ecommerceImageTasksBySlot(savedPlanJSON...)
+	for _, image := range images {
+		if image.TaskID == "" {
+			continue
+		}
+		task, err := s.repo.TaskForUser(userID, image.TaskID)
+		if err != nil || task.Type != "canvas_image" || (task.ProjectID != projectID && !(task.ProjectID == "" && previousTasks[task.ID] == image.ID)) {
+			return BadAuthRequest("图片生成任务不存在或不属于当前电商项目")
 		}
 	}
 	return nil

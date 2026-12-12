@@ -426,7 +426,7 @@ func TestSiteTrafficPageEngagementUsesMeasuredSamePagePairsOnly(t *testing.T) {
 		}
 		want[page] = counts
 	}
-	for _, page := range []string{"inspirations", "create", "canvas_list", "assets", "history", "ecommerce", "ecommerce_pipeline", "drama", "skills", "referral", "tools_image", "tools_video"} {
+	for _, page := range []string{"inspirations", "create", "canvas_list", "assets", "history", "ecommerce", "ecommerce_pipeline", "drama", "skills", "referral", "tools_image", "tools_video", "tools_audio", "tools_model"} {
 		pair(page, "open_create", true)
 		pair(page, "open_ecommerce", true)
 	}

@@ -117,6 +117,7 @@ import { applyPrevisActorTravel, resolvePrevisTravelStyle } from "@/lib/canvas/p
 import { useAssetStore, type ModelAsset } from "@/stores/use-asset-store";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { usePrevisWorkbenchStore } from "@/stores/canvas/use-previs-workbench-store";
+import { useCopyText } from "@/hooks/use-copy-text";
 import { PREVIS_MODES, previsModeCapabilities, type PrevisMode } from "@/lib/canvas/previs/previs-modes";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { PrevisCanvasExport, PrevisRenderMode, PrevisScene, PrevisSceneOutput, PrevisTransform, PrevisTravelStyle, PrevisVec3, PrevisWeather } from "@/types/previs";
@@ -150,6 +151,7 @@ export function CanvasPrevisWorkbench({
     onFlush?: () => void | Promise<void>;
 }) {
     const { message, modal } = App.useApp();
+    const copyText = useCopyText();
     // 世界引擎固定浅色：视口工具条等沿用画布组件的部件也用浅色画布主题，不跟随应用暗色模式。
     const theme = canvasThemes.light;
     const brandName = useAppearanceStore((state) => state.appearance.brandName);
@@ -712,12 +714,7 @@ export function CanvasPrevisWorkbench({
 
     const copyCompiledPrompt = async () => {
         if (!compiledPrompt) return;
-        try {
-            await navigator.clipboard.writeText(compiledPrompt);
-            message.success("已复制可直接交给视频模型的提示词");
-        } catch {
-            message.warning("当前浏览器不允许自动复制，请从提示词预览中手动复制");
-        }
+        await copyText(compiledPrompt, "已复制可直接交给视频模型的提示词");
     };
 
     const addToCanvas = async (output: PrevisCanvasExport) => {
@@ -1718,7 +1715,7 @@ export function CanvasPrevisWorkbench({
                             {saveIndicator.label}
                         </span>
                         {saveController.progress.status === "error" ? (
-                            <button type="button" className="previs-desk-header-action" onClick={() => void saveController.retrySave()}>
+                            <button type="button" className="previs-desk-header-action is-save-retry" aria-label="重试保存" title="重试保存" onClick={() => void saveController.retrySave()}>
                                 <Save className="size-3.5" />
                                 重试保存
                             </button>
@@ -2428,7 +2425,7 @@ export function CanvasPrevisWorkbench({
                     </aside>
                 </div>
                 {capabilities.timeline ? (
-                    <section className={`pv-inline-timeline ${sequencerVisible ? "" : "is-collapsed"}`}>
+                    <section className={`pv-inline-timeline ${sequencerVisible ? "" : "is-collapsed"}`} style={{ "--pv-sequencer-height": `${sequencerHeight}px` } as CSSProperties}>
                         <PrevisSequencer
                             scene={draft}
                             shot={activeShot}
@@ -2528,10 +2525,7 @@ export function CanvasPrevisWorkbench({
                             closePointMenu();
                         }}
                         onCopy={() => {
-                            void navigator.clipboard?.writeText(`(${pointMenu.point.x.toFixed(2)}, 0, ${pointMenu.point.z.toFixed(2)})`).then(
-                                () => message.success("坐标已复制"),
-                                () => message.warning("浏览器不允许自动复制"),
-                            );
+                            void copyText(`(${pointMenu.point.x.toFixed(2)}, 0, ${pointMenu.point.z.toFixed(2)})`, "坐标已复制");
                             closePointMenu();
                         }}
                         onPlaceSelected={() => {

@@ -6,6 +6,7 @@ import { Tooltip } from "@/components/ui/base/tooltip";
 import { UserAvatar } from "@/components/layout/user-avatar";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { MediaPlaceholder } from "@/components/ui/product/media-placeholder";
+import { useCopyText } from "@/hooks/use-copy-text";
 import { catalogIdOf, type CreationInspiration, type InspirationReference } from "@/lib/inspirations/catalog";
 import { inspirationReferenceLabels, inspirationReferenceUrl } from "@/lib/inspirations/references";
 import { useUserStore } from "@/stores/use-user-store";
@@ -44,6 +45,7 @@ export function InspirationDetailModal({
     onShare: (item: CreationInspiration) => void;
 }) {
     const { message } = App.useApp();
+    const copyText = useCopyText();
     const currentUser = useUserStore((state) => state.user);
     const userId = currentUser?.id;
     const [usingPrompt, setUsingPrompt] = useState(false);
@@ -84,19 +86,14 @@ export function InspirationDetailModal({
         if (informationOpen) informationCloseRef.current?.focus();
     }, [informationOpen]);
 
-    const copyPrompt = (text: string) => {
-        void navigator.clipboard.writeText(text).then(
-            () => {
-                setCopied(true);
-                if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
-                copiedTimerRef.current = window.setTimeout(() => {
-                    setCopied(false);
-                    copiedTimerRef.current = null;
-                }, 1800);
-                message.success("提示词已复制");
-            },
-            () => message.error("复制失败，请手动选中文本"),
-        );
+    const copyPrompt = async (text: string) => {
+        if (!(await copyText(text, "提示词已复制"))) return;
+        setCopied(true);
+        if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = window.setTimeout(() => {
+            setCopied(false);
+            copiedTimerRef.current = null;
+        }, 1800);
     };
 
     const chrome = item ? (

@@ -12,7 +12,7 @@ import { useAuthEntry } from "@/hooks/use-auth-entry";
 import { createClientUUID } from "@/lib/client-id";
 import { catalogIdOf, type CreationInspiration } from "@/lib/inspirations/catalog";
 import { getInspirationSponsors, type InspirationSponsorCard as InspirationSponsorCardData } from "@/services/api/inspiration-sponsors";
-import type { UserInspirationInput } from "@/services/api/inspirations";
+import type { InspirationQuery, UserInspirationInput } from "@/services/api/inspirations";
 import { ApiError } from "@/services/api/request";
 import { useInspirationStore } from "@/stores/use-inspiration-store";
 import { useUserStore, type LocalUser } from "@/stores/use-user-store";
@@ -91,17 +91,18 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
 
     const serverQueryText = debouncedSearch.trim().slice(0, 100);
     const serverCategory = category === "all" ? undefined : category.trim().slice(0, 80) || undefined;
-    const remoteParams = useMemo(
+    const favoriteFilterIds = feedTab === "favorites" ? favorites : undefined;
+    const remoteParams = useMemo<InspirationQuery>(
         () => ({
             page,
             pageSize,
-            feed: feedTab,
             media: mediaFilter,
-            ...(feedTab === "favorites" ? { favoriteIds: favorites } : {}),
+            feed: feedTab,
+            ...(favoriteFilterIds ? { favoriteIds: favoriteFilterIds } : {}),
             ...(serverQueryText ? { q: serverQueryText } : {}),
             ...(serverCategory ? { category: serverCategory } : {}),
         }),
-        [page, pageSize, serverCategory, serverQueryText, feedTab, mediaFilter, favorites],
+        [page, pageSize, serverCategory, serverQueryText, mediaFilter, feedTab, favoriteFilterIds],
     );
     const remote = useUserInspirations(userId, shouldLoad, remoteParams);
     const sponsorsQuery = useQuery({
@@ -149,7 +150,7 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
     // 筛选条件一变就回第一页，避免停在不存在的位置。
     useEffect(() => {
         setPage(1);
-    }, [feedTab, mediaFilter, category, debouncedSearch, pageSize]);
+    }, [feedTab, mediaFilter, category, debouncedSearch, pageSize, favoriteFilterIds]);
 
     const entries = useMemo<CreationInspiration[]>(() => (remote.query.data ?? []).map((item) => ({ ...item, prompt: "" })), [remote.query.data]);
     const favoriteSet = useMemo(() => new Set(favorites), [favorites]);
@@ -157,10 +158,10 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
     useEffect(() => {
         if (!detail?.ownerId || !remote.query.data) return;
         const current = remote.query.data.find((item) => item.id === detail.id);
-        if (!current || current.revision !== detail.revision || current.status !== detail.status) {
+        if (current && (current.revision !== detail.revision || current.status !== detail.status)) {
             detailController.current?.abort();
             setDetail(null);
-            message.info(current ? "灵感已更新，请重新打开" : "灵感已不可见");
+            message.info("灵感已更新，请重新打开");
         }
     }, [detail, remote.query.data, message]);
 
@@ -188,16 +189,12 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
         if (category === "all" || knownCategories.some((item) => item.value === category)) return knownCategories;
         return [{ value: category, label: category }, ...knownCategories];
     }, [category, knownCategories]);
-    const hasCanvasEntries = true;
-
-    const visible = entries;
-
     const activeSponsors = useMemo(() => {
         if (page !== 1 || feedTab === "favorites" || mediaFilter !== "all" || category !== "all" || Boolean(serverQueryText)) return [];
         return sponsorsQuery.data ?? [];
     }, [category, feedTab, mediaFilter, page, serverQueryText, sponsorsQuery.data]);
 
-    const galleryItems = useMemo(() => interleaveSponsorCards(visible, activeSponsors), [activeSponsors, visible]);
+    const galleryItems = useMemo(() => interleaveSponsorCards(entries, activeSponsors), [activeSponsors, entries]);
     const hasMore = Boolean(remote.pagination?.hasMore);
 
     const handlePageChange = (next: number, size: number) => {
@@ -320,7 +317,7 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
         { key: "all", label: "全部" },
         { key: "video", label: "视频" },
         { key: "image", label: "图片" },
-        ...(hasCanvasEntries || Boolean(userId) ? [{ key: "canvas" as const, label: "画布同款" }] : []),
+        { key: "canvas", label: "画布同款" },
     ];
 
     return (

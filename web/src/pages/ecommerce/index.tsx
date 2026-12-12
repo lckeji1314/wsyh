@@ -1,6 +1,6 @@
 import { createClientUUID } from "@/lib/client-id";
 import { App, Button, Input, Select } from "antd";
-import { AlertCircle, ArrowDownToLine, ArrowUp, ChevronDown, Clapperboard, Image as ImageIcon, LoaderCircle, Minus, Plus, RotateCcw, Save, Sparkles } from "lucide-react";
+import { AlertCircle, ArrowDownToLine, ArrowUp, Check, ChevronDown, Clapperboard, Globe, Image as ImageIcon, Info, LoaderCircle, Minus, Pencil, Plus, RotateCcw, Save, Sparkles, SquareArrowOutUpRight, X } from "lucide-react";
 import { HistoryIcon, LightbulbIcon } from "@/components/ui/ecommerce-icons";
 import { WorkspacePage } from "@/components/layout/workspace-page";
 import { SegmentedControl } from "@/components/ui/base/segmented-control/segmented-control";
@@ -24,7 +24,7 @@ import { systemModelQuoteRequest } from "@/lib/model-pricing";
 import { cancelGenerationTask, createGenerationTask, listGenerationTasks, queryGenerationTask, recoverGenerationTaskMedia, retryGenerationTask, subscribeGenerationTasks, type GenerationTask } from "@/services/api/task-center";
 import { parseBackendGenerationResult, prepareBackendGenerationTask } from "@/services/api/generation-task";
 import { quoteModel } from "@/services/api/logical-models";
-import { resourceStorageKey, resolveResourceVariantUrl, resourceIdFromStorageKey } from "@/services/api/resources";
+import { resourceStorageKey, resolveResourceVariantUrl, resourceIdFromStorageKey, uploadResourceFile } from "@/services/api/resources";
 import { startEcommerceDownload } from "./export";
 import { commerceFlowNextStep, resolveCommerceFlow } from "./flow";
 import { CommerceFlowSteps } from "./flow-steps";
@@ -76,7 +76,11 @@ import { CommerceMarketPicker, PlatformMark } from "./market-picker";
 import { CommerceDirectionCards, directionDescription } from "./direction-cards";
 import { CommerceStylePicker } from "./style-picker";
 import { MarketingMaterialPicker } from "./marketing-material-picker";
-import { commerceScenes, currentCommerceScene, type CommerceScene } from "./scenes";
+import { currentCommerceScene, extendedCommerceScenes, primaryCommerceScenes, type CommerceScene } from "./scenes";
+import { CrossMarketForkModal, InlineModelSelector, ProductDossierPanel } from "./product-dossier-panel";
+import { CommerceModelCatalogModal } from "./model-picker";
+import type { CommerceModelProfile } from "./model-catalog";
+import { creationCanvasHandoffPath } from "@/lib/canvas/canvas-asset-handoff";
 import { automaticMarketingSelections, marketingPlanSlots, parseMarketingSelections, type MarketingSelection } from "./marketing-materials";
 import { parsePlannerOutput, assertCommercePlanCurrent, assertCommerceClaimsGrounded, groundCommerceClaims, commerceInputSignature, reviseCommerceFacts, excludeCommerceFacts } from "./planner";
 import {
@@ -94,7 +98,6 @@ import {
 } from "./workflow";
 import { normalizeCreativeOptions } from "./creative-controls";
 import { EcommerceProjectHistory } from "./project-history";
-import { CompactEcommerceHistory } from "./compact-history";
 import { CommerceFactReview } from "./fact-review";
 import { ReferenceUploader } from "./reference-uploader";
 import { normalizeReferenceDraft, validateCommerceReferencePlan } from "./reference-plan";
@@ -114,7 +117,8 @@ import "./agent-theme.css";
 import "./composer.css";
 import { getEcommerceDirectionsReceipt, setEcommerceDirectionsReceipt } from "@/services/ecommerce-session";
 
-const ProductVideoWorkbench = lazy(() => import("../workbench/image-workbench-page").then((module) => ({ default: module.WorkbenchPage })));
+const ProductVideoWorkbench = lazy(() => import("./product-video-workbench"));
+const EcommerceAssetPicker = lazy(() => import("../workbench/workbench-asset-picker").then((module) => ({ default: module.WorkbenchAssetPicker })));
 
 const referenceRoles: Array<[EcommerceReferenceRole, string]> = [
     ["primary", "商品主图"],
@@ -150,6 +154,23 @@ const mergeTaskAssets = (incoming: GenerationTask, previous?: GenerationTask): G
     outputs: incoming.outputs?.map((output) => ({ ...output, materializedAssetId: output.materializedAssetId || previous?.outputs?.find((item) => item.outputIndex === output.outputIndex)?.materializedAssetId })) || previous?.outputs,
 });
 
+function versionedCommerceImage(original: EcommercePlanImage, edited: EcommercePlanImage, taskId: string): EcommercePlanImage {
+    const snapshot = (image: EcommercePlanImage, id: string) => ({
+        id,
+        taskId: id,
+        prompt: image.prompt,
+        copy: image.copy,
+        negativePrompt: image.negativePrompt,
+        manualPrompt: image.manualPrompt,
+        imageModel: image.imageModel,
+        ratio: image.ratio,
+        resolution: image.resolution,
+    });
+    const prior = original.versions?.length ? original.versions : original.taskId ? [snapshot(original, original.taskId)] : [];
+    const versions = prior.some((version) => version.taskId === taskId) ? prior : [...prior, { ...snapshot(edited, taskId), createdAt: new Date().toISOString() }];
+    return { ...edited, taskId, resourceId: undefined, assetId: undefined, sourceDraft: original.sourceDraft, versions };
+}
+
 export default function EcommercePage() {
     const scope = useUserStore((state) => state.user?.id) || getActiveUserScope();
     return scope === "guest" ? null : <EcommerceWorkspace key={scope} scope={scope} />;
@@ -162,7 +183,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     const ecommerceEnabled = useUserStore((state) => state.features.ecommerceEnabled);
     const ecommerceVideoEnabled = useUserStore((state) => state.features.ecommerceVideoEnabled);
     const [workspaceMode, setWorkspaceMode] = useState<"image" | "video">("image");
-    const [videoWorkspace, setVideoWorkspace] = useState<{ projectId: string; firstFrameRequest?: { id: string; resourceId: string } } | null>(null);
+    const [videoWorkspace, setVideoWorkspace] = useState<{ projectId: string; revision: number; activeRoundId: string; firstFrameRequest?: { id: string; resourceId: string } } | null>(null);
     const [openingVideo, setOpeningVideo] = useState(false);
     const videoEntryLock = useRef(false);
     const productImagesButton = useRef<HTMLButtonElement>(null);
@@ -391,7 +412,13 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     const [autoGenerate, setAutoGenerate] = useState(false);
     const [creationMode, setCreationMode] = useState<"ai" | "direct">("ai");
     const [historyOpen, setHistoryOpen] = useState(false);
-    const [compactHistoryOpen, setCompactHistoryOpen] = useState(false);
+    const [moreScenesOpen, setMoreScenesOpen] = useState(false);
+    const [forkOpen, setForkOpen] = useState(false);
+    const [modelCatalogOpen, setModelCatalogOpen] = useState(false);
+    const [addingCatalogModelId, setAddingCatalogModelId] = useState("");
+    const [renamingProject, setRenamingProject] = useState(false);
+    const [renameValue, setRenameValue] = useState("");
+    const [assetPickerTarget, setAssetPickerTarget] = useState<{ kind: "product" } | { kind: "model" } | { kind: "layout"; mode: EcommerceReferenceMode } | { kind: "sku"; skuId: string } | null>(null);
     const [mobileView, setMobileView] = useState<"create" | "works">("create");
     const [uploading, setUploading] = useState(false);
     const [uploadProgress, setUploadProgress] = useState("");
@@ -405,6 +432,8 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     const [planningSaveError, setPlanningSaveError] = useState(false);
     const planningPending = Boolean(draft.planningTaskId && !plan?.images.length);
     const [quote, setQuote] = useState<{ agent: number | null; vision: number | null; image: number | null; imageTotal: number | null } | null>(null);
+    const quoteSignatureRef = useRef("");
+    const [pendingMarketFork, setPendingMarketFork] = useState<{ sessionId: string; signature: string; action: "quick" | "plan" } | null>(null);
     const planningRecovered = useRef("");
     const planningSettling = useRef("");
     const autoStartRef = useRef(false);
@@ -459,13 +488,20 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         selectedDirectionRef.current = null;
         directionsInputSignatureRef.current = "";
         const typeOptions: Record<string, string> = type.distribution ? { distribution: type.distribution } : {};
+        if (type.imageType === "detail" || type.imageType === "sku") setCreationMode("ai");
         setDraft((current) => ({
             ...current,
             imageType: type.imageType,
-            count: type.count,
+            count:
+                type.imageType === "sku"
+                    ? Math.max(
+                          1,
+                          current.skus.reduce((sum, sku) => sum + sku.count, 0),
+                      )
+                    : type.count,
             typeOptions,
             noText: Boolean(ecommerceTypeConfig[type.imageType]?.noText),
-            modelEnabled: type.imageType === "white" ? false : current.modelEnabled,
+            modelEnabled: type.imageType === "white" ? false : type.preferModel ? true : current.modelEnabled,
             ...(current.referenceMode === "detail" && type.imageType !== "detail" ? { referenceMode: "product" as const } : {}),
             ...(type.imageType === "white" ? { style: "white" } : {}),
         }));
@@ -672,7 +708,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     );
 
     const projectImages = useMemo(() => commerceCanvasImages(plan), [plan]);
-    const taskIds = useMemo(() => projectImages.map((image) => image.taskId).filter((id): id is string => Boolean(id)), [projectImages]);
+    const taskIds = useMemo(() => [...new Set(projectImages.flatMap((image) => [image.taskId, ...(image.versions?.map((ver) => ver.taskId) || [])]).filter((id): id is string => Boolean(id)))], [projectImages]);
     useEffect(() => {
         if (plan?.images.length && plan.images.every((image) => image.id.startsWith("direct-"))) setCreationMode("direct");
     }, [plan]);
@@ -934,6 +970,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     }, [draft.directionsTaskId, draft.creativeDirectionId, session, restoring]);
 
     useEffect(() => {
+        quoteSignatureRef.current = "";
         if (!draft.imageModel) {
             setQuote(null);
             return;
@@ -983,6 +1020,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             const agentCost = agent ? agent.quote.amountMicrocredits / 1_000_000 : null;
             // One recognition call plus one planning call, each priced on its own model.
             const visionCost = !directionsModel ? null : separateVision ? (vision ? vision.quote.amountMicrocredits / 1_000_000 : null) : agentCost;
+            quoteSignatureRef.current = commerceQuoteSignature(draft, plan, requestedCount);
             setQuote({ image: costs.length === 1 ? costs[0] : imageTotal === null ? null : imageTotal / costs.length, imageTotal, agent: agentCost, vision: visionCost });
         });
         return () => controller.abort();
@@ -1029,7 +1067,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                     setUploadProgress("正在读取图片…");
                     // Read live composer state after the previous queued import finishes.
                     const current = draftRef.current;
-                    const replacing = current.references.some((ref) => ref.role !== "model" && composerHiddenRefsRef.current.has(ref.resourceId));
+                    const replacing = role !== "model" && current.references.some((ref) => ref.role !== "model" && composerHiddenRefsRef.current.has(ref.resourceId));
                     const retained = replacing ? current.references.filter((ref) => ref.role === "model") : current.references;
                     const result = await importCommerceImageTransfer(source, role, {
                         existingResourceIds: retained.map((ref) => ref.resourceId),
@@ -1042,19 +1080,28 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                     if (result.references.length) {
                         const latest = draftRef.current;
                         const base = replacing ? latest.references.filter((ref) => ref.role === "model") : latest.references;
-                        const references = [...base, ...result.references.filter((ref) => !base.some((item) => item.resourceId === ref.resourceId))];
-                        const next = { ...latest, instruction: composerTextOverrideRef.current ?? latest.instruction, references, creativeDirectionId: undefined, creativeRecommendationId: undefined };
+                        const references = [...base, ...result.references.filter((ref) => !base.some((item) => item.resourceId === ref.resourceId && item.role === ref.role))];
+                        const next = {
+                            ...latest,
+                            ...(role !== "model" ? { instruction: composerTextOverrideRef.current ?? latest.instruction } : {}),
+                            ...(role === "model" ? { modelEnabled: true, primaryModelResourceId: latest.primaryModelResourceId || result.references[0].resourceId } : {}),
+                            references,
+                            creativeDirectionId: undefined,
+                            creativeRecommendationId: undefined,
+                        };
                         draftRef.current = next;
                         setDraft(next);
                         selectedDirectionRef.current = null;
                         directionsInputSignatureRef.current = "";
-                        const active = new Set(references.filter((ref) => ref.role !== "model").map((ref) => ref.resourceId));
-                        const hidden = new Set([...composerHiddenRefsRef.current].filter((id) => !active.has(id)));
-                        composerHiddenRefsRef.current = hidden;
-                        composerTextOverrideRef.current = null;
-                        setComposerHiddenRefs(hidden);
-                        setComposerTextOverride(null);
-                        message.success(`已添加 ${result.references.length} 张商品图片`);
+                        if (role !== "model") {
+                            const active = new Set(references.filter((ref) => ref.role !== "model").map((ref) => ref.resourceId));
+                            const hidden = new Set([...composerHiddenRefsRef.current].filter((id) => !active.has(id)));
+                            composerHiddenRefsRef.current = hidden;
+                            composerTextOverrideRef.current = null;
+                            setComposerHiddenRefs(hidden);
+                            setComposerTextOverride(null);
+                        }
+                        message.success(role === "model" ? `已添加 ${result.references.length} 张模特参考图` : `已添加 ${result.references.length} 张商品图片`);
                     }
                     if (result.errors.length) throw new Error(result.errors.join("；"));
                 } finally {
@@ -1107,6 +1154,53 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                 uploadLock.current = false;
                 setUploading(false);
                 setUploadProgress("");
+            }
+        }
+    };
+
+    const addCatalogModel = async (profile: CommerceModelProfile) => {
+        if (uploadLock.current) throw new Error("图片仍在上传，请稍候再添加");
+        const owner = session;
+        const activeScope = getActiveUserScope();
+        const initial = draftRef.current;
+        if (initial.references.some((ref) => ref.role === "model" && ref.catalogId === profile.id)) return;
+        const capacity = 24 - initial.references.length - (initial.layoutReferences?.length || 0);
+        if (capacity <= 0) throw new Error("商品图与参考图片合计最多 24 张，请先移除部分图片");
+        uploadLock.current = true;
+        setAddingCatalogModelId(profile.id);
+        try {
+            const response = await fetch(profile.image, { credentials: "same-origin", signal: AbortSignal.timeout(30_000) });
+            if (!response.ok) throw new Error("读取官方内置模特图失败，请刷新页面后重试");
+            const blob = await response.blob();
+            if (activeScope !== getActiveUserScope() || !isCurrent(owner)) return;
+            const file = new File([blob], `${profile.id}.png`, { type: blob.type || "image/png" });
+            const resource = await uploadResourceFile(file, "image", { fileName: `${profile.name}.png` });
+            if (activeScope !== getActiveUserScope() || !isCurrent(owner)) return;
+            const latest = draftRef.current;
+            if (latest.references.some((ref) => ref.role === "model" && (ref.catalogId === profile.id || ref.resourceId === resource.id))) return;
+            const entry: EcommerceReference = {
+                resourceId: resource.id,
+                role: "model",
+                name: profile.name,
+                catalogId: profile.id,
+                ...(resource.width && resource.height ? { width: resource.width, height: resource.height } : {}),
+            };
+            const next: EcommerceDraft = {
+                ...latest,
+                modelEnabled: true,
+                primaryModelResourceId: latest.primaryModelResourceId || resource.id,
+                references: [...latest.references, entry].slice(0, 24),
+                creativeDirectionId: undefined,
+                creativeRecommendationId: undefined,
+            };
+            draftRef.current = next;
+            setDraft(next);
+            selectedDirectionRef.current = null;
+            directionsInputSignatureRef.current = "";
+        } finally {
+            if (isCurrent(owner)) {
+                uploadLock.current = false;
+                setAddingCatalogModelId("");
             }
         }
     };
@@ -1580,7 +1674,9 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                 return;
             }
             const priorId = sessionStorage.getItem(receiptKey);
+            if (!priorId && (image.versions?.length || 0) >= 50) throw new Error("此图片已保留50个版本，请新建图片继续生成");
             const task = priorId ? await queryGenerationTask(priorId) : await retryGenerationTask(image.taskId);
+            const updatedImage = versionedCommerceImage(image, image, task.id);
             sessionStorage.setItem(receiptKey, task.id);
             if (isCurrent(session)) setTasks((current) => ({ ...current, [task.id]: task }));
             const target = image.roundId ? await ensureRoundTarget(image.id) : null;
@@ -1588,18 +1684,18 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             if (target) {
                 const updatedRound = await patchEcommerceRoundImage(projectRef.current.id, target.round.id, image.id, {
                     version: target.round.version,
-                    image: { ...image, taskId: task.id, roundId: target.round.id },
+                    image: { ...updatedImage, roundId: target.round.id },
                 });
                 applyRoundUpdate(updatedRound);
             } else {
                 await save(
                     draft,
-                    updateCommerceCanvasImage(plan, image.id, (entry) => ({ ...entry, taskId: task.id })),
+                    updateCommerceCanvasImage(plan, image.id, () => updatedImage),
                 );
             }
             sessionStorage.removeItem(receiptKey);
             if (!isCurrent(session)) return;
-            setPlan(updateCommerceCanvasImage(plan, image.id, (entry) => ({ ...entry, taskId: task.id })));
+            setPlan(updateCommerceCanvasImage(plan, image.id, () => updatedImage));
             message.success("重试任务已提交");
         } catch (cause) {
             if (isCurrent(session)) message.error(`重试提交状态未确认：${errorText(cause)}。请先查看创作历史，避免重复扣费。`);
@@ -1615,6 +1711,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         const originalProject = projectRef.current;
         const originalImage = commerceCanvasImages(plan).find((image) => image.id === edited.id);
         if (!originalImage) throw new Error("原图片方案已更新，请重新打开图片编辑");
+        if ((originalImage.versions?.length || 0) >= 50) throw new Error("此图片已保留50个版本，请新建图片继续生成");
         const source = originalImage.sourceDraft || projectDraft(originalProject);
         edited = manuallyEditedCommerceImage(originalImage, edited);
         assertCommerceClaimsGrounded({ ...plan, images: [edited] }, source, { hardOnly: true });
@@ -1640,6 +1737,8 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             if (originalImage.roundId && !target) throw new Error("历史轮次已更新，请刷新后重试");
             const activePlan = target ? null : projectPlan(destination);
             if (!target && (!activePlan || !commerceCanvasImages(activePlan).some((image) => image.id === edited.id))) throw new Error("当前图片已从画布移除，请刷新后查看任务历史");
+            const persistedImage = target?.image || commerceCanvasImages(activePlan).find((image) => image.id === edited.id)!;
+            if (!receipt?.taskId && (persistedImage.versions?.length || 0) >= 50) throw new Error("此图片已保留50个版本，请新建图片继续生成");
             receipt ||= { projectId: destination.id, signature };
             receipt.submitting = true;
             sessionStorage.setItem(receiptKey, JSON.stringify(receipt));
@@ -1659,7 +1758,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                   });
             receipt.taskId = task.id;
             sessionStorage.setItem(receiptKey, JSON.stringify(receipt));
-            const updatedImage = { ...edited, taskId: task.id, sourceDraft: originalImage.sourceDraft };
+            const updatedImage = versionedCommerceImage(persistedImage, edited, task.id);
             if (target) {
                 // Historical rounds are patched in place; the active plan and
                 // project revision stay untouched.
@@ -1783,6 +1882,51 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         }
     };
 
+    const switchImageVersion = async (image: EcommercePlanImage, versionId: string) => {
+        if (!plan || !projectRef.current || submissionLock.current) return;
+        const chosen = image.versions?.find((ver) => ver.id === versionId);
+        if (!chosen || chosen.taskId === image.taskId) return;
+        if (!session.beginSubmission()) return;
+        submissionLock.current = true;
+        setBusy(true);
+        const switched: EcommercePlanImage = {
+            ...image,
+            taskId: chosen.taskId,
+            resourceId: undefined,
+            assetId: undefined,
+            prompt: chosen.prompt,
+            copy: chosen.copy,
+            negativePrompt: chosen.negativePrompt,
+            manualPrompt: chosen.manualPrompt,
+            imageModel: chosen.imageModel,
+            ratio: chosen.ratio,
+            resolution: chosen.resolution,
+        };
+        try {
+            if (image.roundId) {
+                const target = await ensureRoundTarget(image.id);
+                if (!target) throw new Error("历史轮次已更新，请刷新后重试");
+                const updatedRound = await patchEcommerceRoundImage(projectRef.current.id, target.round.id, image.id, { version: target.round.version, image: { ...switched, roundId: target.round.id } });
+                if (isCurrent(session)) applyRoundUpdate(updatedRound);
+            } else {
+                await save(
+                    draft,
+                    updateCommerceCanvasImage(plan, image.id, () => switched),
+                    session,
+                );
+            }
+            if (isCurrent(session)) setPlan((current) => (current ? updateCommerceCanvasImage(current, image.id, () => switched) : current));
+        } catch (cause) {
+            if (isCurrent(session)) message.error(errorText(cause));
+        } finally {
+            session.endSubmission();
+            if (isCurrent(session)) {
+                submissionLock.current = false;
+                setBusy(false);
+            }
+        }
+    };
+
     const openProject = (item: EcommerceProject, focusId?: string) => {
         if (busy || uploading || submissionLock.current) {
             message.info("请等待当前提交或上传完成");
@@ -1797,7 +1941,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         setTasks({});
         setSelectedExportIds(new Set());
         setHistoryOpen(false);
-        setCompactHistoryOpen(false);
+        setRenamingProject(false);
         setComposerHiddenRefs(new Set());
         setComposerTextOverride(null);
         setSubmittedDraft(null);
@@ -1815,7 +1959,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         navigate(`/ecommerce?project=${encodeURIComponent(item.id)}${focusId ? `&focus=${encodeURIComponent(focusId)}` : ""}`);
     };
     const newProject = () => {
-        setCompactHistoryOpen(false);
+        setRenamingProject(false);
         setDirectionsStatus("idle");
         setDirectionsTask(undefined);
         directionsRecovered.current = "";
@@ -2004,6 +2148,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     };
     const beginConfirmedGeneration = (action = confirmAction) => {
         setConfirmOpen(false);
+        setMobileView("works");
         if (skipConfirm) localStorage.setItem(`ecommerce-confirm-skip:${scope}`, "1");
         // 发送后立即清空输入框（提示词与参考图），不等服务端回执。
         // 没有被受理（校验未通过或提交失败）且用户还没改动输入时，恢复原内容方便重试。
@@ -2138,17 +2283,15 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         videoEntryLock.current = true;
         setOpeningVideo(true);
         try {
-            const savedProject = projectRef.current;
-            const destination = savedProject?.id === owner.project?.id && savedProject ? savedProject : await save(draft, plan, owner);
+            const destination = await save(draft, plan, owner);
             if (!isCurrent(owner)) return;
             const features = useUserStore.getState().features;
             if (!features.ecommerceEnabled || !features.ecommerceVideoEnabled) return;
             setFlyPanel(null);
             setHistoryOpen(false);
-            setCompactHistoryOpen(false);
             setStylePickerOpen(false);
             setConfirmOpen(false);
-            setVideoWorkspace({ projectId: destination.id, ...(resourceId ? { firstFrameRequest: { id: createClientUUID(), resourceId } } : {}) });
+            setVideoWorkspace({ projectId: destination.id, revision: destination.revision, activeRoundId: destination.activeRoundId || "", ...(resourceId ? { firstFrameRequest: { id: createClientUUID(), resourceId } } : {}) });
             setWorkspaceMode("video");
         } catch (cause) {
             if (isCurrent(owner)) message.error(errorText(cause));
@@ -2158,6 +2301,112 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         }
     };
     const firstDeliveredResource = exportItems.find((item) => item.resourceId)?.resourceId;
+    const openInFreeCanvas = () => {
+        const assetIds = exportItems.map((item) => item.assetId).filter((id): id is string => Boolean(id));
+        const path = creationCanvasHandoffPath(assetIds);
+        if (!path) {
+            message.info("当前还没有已保存至素材库的作品可送入画布");
+            return;
+        }
+        navigate(path);
+    };
+    const reuseSubmittedRequest = (source: EcommerceDraft) => {
+        composerHiddenRefsRef.current = new Set();
+        composerTextOverrideRef.current = source.instruction;
+        setComposerHiddenRefs(new Set());
+        setComposerTextOverride(source.instruction);
+        setDraft((current) => ({ ...current, instruction: source.instruction }));
+        setMobileView("create");
+        window.requestAnimationFrame(() => promptBox.current?.querySelector("textarea")?.focus());
+    };
+    const commitProjectRename = () => {
+        setRenamingProject(false);
+        const trimmed = renameValue.trim();
+        if (trimmed === draft.productName.trim()) return;
+        update("productName", trimmed);
+    };
+    const handlePickedAssets = (assets: Array<{ resourceId: string; name: string }>) => {
+        if (!assetPickerTarget || !assets.length) return;
+        if (assetPickerTarget.kind === "product") {
+            setDraft((current) => {
+                const existing = new Set(current.references.map((ref) => ref.resourceId));
+                const added = assets.filter((item) => !existing.has(item.resourceId)).map((item) => ({ resourceId: item.resourceId, role: "primary" as const, name: item.name }));
+                if (!added.length) return current;
+                message.success(`已从素材库添加 ${added.length} 张商品参考图`);
+                return { ...current, references: [...current.references, ...added].slice(0, 24), creativeDirectionId: undefined, creativeRecommendationId: undefined };
+            });
+            setComposerHiddenRefs((current) => {
+                const next = new Set(current);
+                assets.forEach((item) => next.delete(item.resourceId));
+                composerHiddenRefsRef.current = next;
+                return next;
+            });
+        } else if (assetPickerTarget.kind === "model") {
+            setDraft((current) => {
+                const existing = new Set(current.references.filter((ref) => ref.role === "model").map((ref) => ref.resourceId));
+                const added = assets.filter((item) => !existing.has(item.resourceId)).map((item) => ({ resourceId: item.resourceId, role: "model" as const, name: item.name }));
+                if (!added.length) return { ...current, modelEnabled: true };
+                message.success(`已从素材库添加 ${added.length} 位模特参考`);
+                return {
+                    ...current,
+                    modelEnabled: true,
+                    primaryModelResourceId: current.primaryModelResourceId || added[0].resourceId,
+                    references: [...current.references, ...added].slice(0, 24),
+                };
+            });
+        } else if (assetPickerTarget.kind === "layout") {
+            setDraft((current) => {
+                const base = current.layoutReferences || [];
+                const existing = new Set(base.map((ref) => ref.resourceId));
+                const added = assets.filter((item) => !existing.has(item.resourceId)).map((item) => ({ resourceId: item.resourceId, role: "style" as const, name: item.name }));
+                if (!added.length) return current;
+                message.success(`已从素材库添加 ${added.length} 张借鉴参考图`);
+                return { ...current, layoutReferences: [...base, ...added].slice(0, Math.max(1, 24 - current.references.length)) };
+            });
+        } else if (assetPickerTarget.kind === "sku") {
+            const picked = assets[0];
+            setDraft((current) => {
+                const hasRef = current.references.some((ref) => ref.resourceId === picked.resourceId);
+                const references = hasRef ? current.references : [...current.references, { resourceId: picked.resourceId, role: "sku" as const, name: picked.name }].slice(0, 24);
+                const skus = current.skus.map((sku) => (sku.id === assetPickerTarget.skuId ? { ...sku, resourceId: picked.resourceId } : sku));
+                return { ...current, references, skus };
+            });
+        }
+        setAssetPickerTarget(null);
+    };
+    const handleMarketFork = ({ platform, language, region, autoRun }: { platform: string; language: string; region: string; autoRun: boolean }) => {
+        setForkOpen(false);
+        const next = { ...draftRef.current, platform, language, region };
+        draftRef.current = next;
+        setDraft(next);
+        composerTextOverrideRef.current = null;
+        setComposerTextOverride(null);
+        if (!autoRun) {
+            setComposerHiddenRefs(new Set());
+            composerHiddenRefsRef.current = new Set();
+            setMobileView("create");
+            message.success(`已切换为 ${labelOf(platforms, platform)} · ${labelOf(languages, language)}，可继续微调后生成`);
+            return;
+        }
+        setMobileView("works");
+        const action = next.creativeDirectionId && next.creativeRecommendationId ? "plan" : "quick";
+        setPendingMarketFork({ sessionId: session.id, signature: commerceInputSignature(next), action });
+    };
+    useEffect(() => {
+        if (!pendingMarketFork) return;
+        if (pendingMarketFork.sessionId !== session.id || pendingMarketFork.signature !== commerceInputSignature(draft) || !draft.imageModel) {
+            setPendingMarketFork(null);
+            return;
+        }
+        if (!quote || quoteSignatureRef.current !== commerceQuoteSignature(draft, plan, requestedCount)) return;
+        // Continue from this render only after the target market's quote is ready.
+        // A timer would retain the previous render's draft when confirmation is skipped.
+        setPendingMarketFork(null);
+        void requestGenerationConfirmation(pendingMarketFork.action);
+    }, [pendingMarketFork, session, draft, plan, requestedCount, quote, requestGenerationConfirmation]);
+    const directLocked = draft.imageType === "detail" || draft.imageType === "sku" || Boolean(draft.referenceMode && draft.referenceMode !== "product");
+    const mobileWorksBadge =
+        directionsStatus === "loading" || directionsPending || planningPending ? "作品 · 分析中" : creativeDirections.length ? "作品 · 选风格" : activeImages ? `作品 · 生成 ${activeImages}` : completed ? `作品 · ${completed}` : "作品";
     const stageActive = Boolean(
         restoring ||
         cacheError ||
@@ -2196,7 +2445,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                     配置已更新。当前方案保留供参考，重新策划后再生成。
                 </p>
             ) : null}
-            <CommerceSubmittedRequest draft={submittedDraft} />
+            <CommerceSubmittedRequest draft={submittedDraft} onReuse={busy || planningPending ? undefined : reuseSubmittedRequest} />
             {chosenDirection && !creativeDirections.length ? (
                 <p className="ecs-notice commerce-direction-choice">
                     已选视觉方向：<strong>{chosenDirection.name}</strong>
@@ -2236,6 +2485,14 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                                 做成商品视频
                             </Button>
                         ) : null}
+                        {exportItems.length ? (
+                            <Button icon={<SquareArrowOutUpRight size={14} />} disabled={busy} onClick={openInFreeCanvas}>
+                                送入自由画布
+                            </Button>
+                        ) : null}
+                        <Button icon={<Globe size={14} />} disabled={busy || planningPending} onClick={() => setForkOpen(true)}>
+                            多语种裂变
+                        </Button>
                         <Button icon={<Sparkles size={14} />} disabled={busy || planningPending} onClick={() => void requestCreativeDirections(true)}>
                             推荐下一组视觉方向
                         </Button>
@@ -2408,8 +2665,8 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                                 value={mobileView}
                                 onChange={setMobileView}
                                 options={[
-                                    { value: "create", label: "创作" },
-                                    { value: "works", label: activeImages ? `作品 · ${activeImages}` : "作品" },
+                                    { value: "create", label: "创作配置" },
+                                    { value: "works", label: mobileWorksBadge },
                                 ]}
                             />
                         </div>
@@ -2432,6 +2689,25 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                             onDownload={downloadOne}
                             onRemove={removeResult}
                             onRegenerate={regenerateWithPreview}
+                            onSwitchVersion={(image, versionId) => void switchImageVersion(image, versionId)}
+                            onUseAsReference={(resourceId, name) => {
+                                setComposerHiddenRefs((current) => {
+                                    const next = new Set(current);
+                                    next.delete(resourceId);
+                                    composerHiddenRefsRef.current = next;
+                                    return next;
+                                });
+                                setDraft((current) => {
+                                    if (current.references.some((ref) => ref.resourceId === resourceId)) {
+                                        message.info("该图片已在右侧商品参考图中");
+                                        return current;
+                                    }
+                                    message.success("已加入右侧商品参考图");
+                                    return { ...current, references: [...current.references, { resourceId, role: "primary" as const, name }].slice(0, 24) };
+                                });
+                                setMobileView("create");
+                            }}
+                            onOpenInCanvas={exportItems.length ? openInFreeCanvas : undefined}
                             onRetry={(image) => void retryImage(image)}
                             generationPending={busy || Boolean(activeImages)}
                             regeneratingIds={regeneratingIds}
@@ -2487,7 +2763,47 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                                 </div>
                             </header>
                             <div className="ecs-project-line">
-                                <strong>{project?.name || draft.productName || "新的商品创作"}</strong>
+                                {renamingProject ? (
+                                    <div className="ecs-project-rename-form">
+                                        <Input
+                                            size="small"
+                                            variant="filled"
+                                            autoFocus
+                                            aria-label="编辑商品项目名称"
+                                            value={renameValue}
+                                            placeholder="输入商品或项目名称"
+                                            onChange={(event) => setRenameValue(event.target.value)}
+                                            onPressEnter={commitProjectRename}
+                                            onKeyDown={(event) => {
+                                                if (event.key === "Escape") setRenamingProject(false);
+                                            }}
+                                            onBlur={commitProjectRename}
+                                        />
+                                        <button type="button" className="ecs-icon-button" aria-label="确认项目名称" onMouseDown={(event) => event.preventDefault()} onClick={commitProjectRename}>
+                                            <Check size={14} />
+                                        </button>
+                                        <button type="button" className="ecs-icon-button" aria-label="取消重命名" onMouseDown={(event) => event.preventDefault()} onClick={() => setRenamingProject(false)}>
+                                            <X size={14} />
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <div className="ecs-project-title-group">
+                                        <strong>{project?.name || draft.productName || "新的商品创作"}</strong>
+                                        <button
+                                            type="button"
+                                            className="ecs-project-rename-btn"
+                                            aria-label="编辑项目名称"
+                                            title="单击修改商品项目名称"
+                                            disabled={busy || restoring || uploading}
+                                            onClick={() => {
+                                                setRenameValue(draft.productName || project?.name || "");
+                                                setRenamingProject(true);
+                                            }}
+                                        >
+                                            <Pencil size={12} />
+                                        </button>
+                                    </div>
+                                )}
                                 <span>
                                     {selectedQuickType} · {labelOf(platforms, draft.platform)}
                                 </span>
@@ -2498,15 +2814,43 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                                 </p>
                             ) : null}
                             <div className="ecs-composer-scroll" data-canvas-wheel-scroll>
-                                <ComposerBlock title="做什么">
+                                <ComposerBlock
+                                    title="做什么"
+                                    extra={
+                                        <div className="ecs-mode-pill" role="group" aria-label="创作执行模式">
+                                            <button type="button" aria-pressed={creationMode === "ai"} onClick={() => setCreationMode("ai")}>
+                                                AI 策划
+                                            </button>
+                                            <AntTooltip title={directLocked ? "详情图、多 SKU 与借鉴参考模式需先由 AI 完成逐张策划" : "跳过商品识别与策划，按当前描述与比例直接出图（更省积分更快）"}>
+                                                <button type="button" aria-pressed={creationMode === "direct"} disabled={directLocked} onClick={() => setCreationMode("direct")}>
+                                                    直接出图
+                                                </button>
+                                            </AntTooltip>
+                                        </div>
+                                    }
+                                >
                                     <div className="ecs-scene-grid" role="group" aria-label="创作场景">
-                                        {commerceScenes.map((item) => (
+                                        {primaryCommerceScenes.map((item) => (
                                             <button type="button" key={item.label} className="ecs-scene" aria-pressed={selectedQuickType === item.label} onClick={() => chooseQuickType(item)}>
                                                 <strong>{item.label}</strong>
                                                 <small>{item.planned ? "策划整套" : `${item.count} 张起`}</small>
                                             </button>
                                         ))}
                                     </div>
+                                    <button type="button" className="ecs-more-scenes-toggle" aria-expanded={moreScenesOpen || Boolean(scene?.extended)} onClick={() => setMoreScenesOpen((open) => !open)}>
+                                        <span>更多专业类型{scene?.extended ? ` · 当前：${scene.label}` : "（模特场景 / 多 SKU / A+ / 信息图）"}</span>
+                                        <ChevronDown size={14} className={moreScenesOpen || scene?.extended ? "is-open" : ""} />
+                                    </button>
+                                    {moreScenesOpen || scene?.extended ? (
+                                        <div className="ecs-scene-grid is-extended" role="group" aria-label="扩展专业创作场景">
+                                            {extendedCommerceScenes.map((item) => (
+                                                <button type="button" key={item.label} className="ecs-scene" aria-pressed={selectedQuickType === item.label} onClick={() => chooseQuickType(item)}>
+                                                    <strong>{item.label}</strong>
+                                                    <small>{item.planned ? "策划整套" : `${item.count} 张起`}</small>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    ) : null}
                                     {scene ? <p className="ecs-note">{scene.summary}</p> : null}
                                     {draft.imageType === "marketing" ? (
                                         <button type="button" className="ecs-select-row" aria-haspopup="dialog" onClick={() => setFlyPanel("material")}>
@@ -2527,17 +2871,42 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                                             maxReferences={24 - draft.references.filter((ref) => ref.role === "model").length}
                                             onUpload={(files) => importImages({ files })}
                                             onTransfer={importImages}
+                                            onOpenLibrary={() => setAssetPickerTarget({ kind: "product" })}
                                             onChange={(value) => update("references", [...value, ...draft.references.filter((ref) => ref.role === "model")])}
                                         />
                                     </div>
-                                    {rememberedReferenceCount ? <p className="ecs-note">沿用本商品的 {rememberedReferenceCount} 张商品图与已完成文案，可直接写下一轮需求。</p> : null}
+                                    {rememberedReferenceCount ? (
+                                        <div className="ecs-remembered-bar">
+                                            <span>沿用本商品的 {rememberedReferenceCount} 张商品图与已完成文案，可直接写下一轮需求。</span>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    composerHiddenRefsRef.current = new Set();
+                                                    setComposerHiddenRefs(new Set());
+                                                }}
+                                            >
+                                                显示图片
+                                            </button>
+                                        </div>
+                                    ) : null}
                                     <label className="ecs-field">
                                         <span>商品名称</span>
                                         <Input variant="filled" value={draft.productName} placeholder="例如：便携式香薰机" disabled={busy || restoring || uploading} onChange={(event) => update("productName", event.target.value)} />
                                     </label>
+                                    <ProductDossierPanel draft={draft} confirmedFacts={plan?.confirmedFacts} disabled={busy || restoring || uploading} onChange={updateDraft} onPickSkuFromLibrary={(skuId) => setAssetPickerTarget({ kind: "sku", skuId })} />
                                     <div className="ecs-field">
                                         <span>参考方式</span>
-                                        <ReferenceModePanel draft={draft} onChange={updateDraft} onUpload={uploadModeReference} uploading={uploading || restoring || busy} uploadProgress={uploadProgress} />
+                                        <ReferenceModePanel
+                                            draft={draft}
+                                            onChange={(patch) => {
+                                                if (patch.referenceMode && patch.referenceMode !== "product") setCreationMode("ai");
+                                                updateDraft(patch);
+                                            }}
+                                            onUpload={uploadModeReference}
+                                            onOpenLibrary={(mode) => setAssetPickerTarget({ kind: "layout", mode })}
+                                            uploading={uploading || restoring || busy}
+                                            uploadProgress={uploadProgress}
+                                        />
                                     </div>
                                 </ComposerBlock>
                                 <ComposerBlock title="画面描述" hint="点选短语会写入描述，可继续修改">
@@ -2593,7 +2962,13 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                                                     示例
                                                 </button>
                                                 <div className="commerce-example-preview" role="note">
-                                                    <img src="/commerce/examples/diffuser-white-v1.png" alt="白底商品图案例" />
+                                                    <img
+                                                        src="/commerce/examples/diffuser-white-v1.png"
+                                                        alt="白底商品图案例"
+                                                        onError={(event) => {
+                                                            event.currentTarget.style.display = "none";
+                                                        }}
+                                                    />
                                                     <span>示例商品仅供预览；生成时以你的商品图为准。</span>
                                                 </div>
                                             </div>
@@ -2695,6 +3070,32 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                                             </div>
                                         </div>
                                     </div>
+                                    {draft.modelEnabled && draft.imageType !== "white" ? (
+                                        <InlineModelSelector
+                                            draft={draft}
+                                            references={draft.references.filter((ref) => ref.role === "model")}
+                                            primaryId={draft.primaryModelResourceId}
+                                            uploading={uploading || restoring}
+                                            addingCatalogId={addingCatalogModelId}
+                                            disabled={busy}
+                                            onOpenCatalog={() => setModelCatalogOpen(true)}
+                                            onQuickAddCatalog={(profile) => {
+                                                void addCatalogModel(profile).then(
+                                                    () => message.success(`已添加推荐模特「${profile.name}」`),
+                                                    (cause) => message.error(cause instanceof Error ? cause.message : "添加内置模特失败"),
+                                                );
+                                            }}
+                                            onUploadFiles={(files) => void importImages({ files }, "model")}
+                                            onOpenLibrary={() => setAssetPickerTarget({ kind: "model" })}
+                                            onPrimary={(resourceId) => update("primaryModelResourceId", resourceId)}
+                                            onRemove={(resourceId) =>
+                                                updateDraft({
+                                                    references: draft.references.filter((ref) => !(ref.role === "model" && ref.resourceId === resourceId)),
+                                                    ...(draft.primaryModelResourceId === resourceId ? { primaryModelResourceId: undefined } : {}),
+                                                })
+                                            }
+                                        />
+                                    ) : null}
                                     <div className="ecs-field">
                                         <span>
                                             张数 <small>{countLocked ? (draft.imageType === "marketing" ? "由物料配置决定" : draft.imageType === "single" ? "单图固定 1 张" : "由方案决定") : "最多 20 张"}</small>
@@ -2729,6 +3130,19 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                                             <CreditStar />
                                             <RollingCreditAmount value={estimate} maximumFractionDigits={3} />
                                             <span>积分</span>
+                                            {quote ? (
+                                                <AntTooltip
+                                                    title={
+                                                        creationMode === "direct"
+                                                            ? `直接生图 (${displayCount} 张)：${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(quote.imageTotal || 0)} 积分`
+                                                            : `识别推荐：${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(quote.vision || 0)} · 方案策划：${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(quote.agent || 0)} · 生图 (${displayCount} 张)：${new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(quote.imageTotal || 0)}`
+                                                    }
+                                                >
+                                                    <span className="ecs-estimate-info" aria-label="查看分项积分预估" tabIndex={0}>
+                                                        <Info size={13} />
+                                                    </span>
+                                                </AntTooltip>
+                                            ) : null}
                                         </strong>
                                     )}
                                     <span>
@@ -2769,18 +3183,28 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                         onOpen={openProject}
                         onDeleted={onHistoryDeleted}
                     />
-                    <CompactEcommerceHistory
-                        open={compactHistoryOpen && !videoActive}
-                        activeId={project?.id}
+                    <CrossMarketForkModal open={!videoActive && forkOpen} draft={draft} hasPlan={Boolean(plan?.images.length)} disabled={busy || uploading || restoring || planningPending} onClose={() => setForkOpen(false)} onConfirm={handleMarketFork} />
+                    <CommerceModelCatalogModal
+                        open={!videoActive && modelCatalogOpen}
+                        draft={draft}
+                        references={draft.references.filter((ref) => ref.role === "model")}
+                        addingId={addingCatalogModelId}
                         disabled={busy || uploading || restoring}
-                        onClose={() => setCompactHistoryOpen(false)}
-                        onOpen={openProject}
-                        onDeleted={onHistoryDeleted}
-                        onShowAll={() => {
-                            setCompactHistoryOpen(false);
-                            setHistoryOpen(true);
-                        }}
+                        onClose={() => setModelCatalogOpen(false)}
+                        onSelect={addCatalogModel}
                     />
+                    {assetPickerTarget ? (
+                        <Suspense fallback={null}>
+                            <EcommerceAssetPicker
+                                open={!videoActive}
+                                accept={["image"]}
+                                maxCount={assetPickerTarget.kind === "sku" ? 1 : Math.max(1, 24 - draft.references.length - (draft.layoutReferences?.length || 0))}
+                                slotName={assetPickerTarget.kind === "model" ? "统一模特参考图" : assetPickerTarget.kind === "layout" ? "风格与排版借鉴图" : assetPickerTarget.kind === "sku" ? "SKU 款式参考图" : "商品参考图"}
+                                onClose={() => setAssetPickerTarget(null)}
+                                onPick={handlePickedAssets}
+                            />
+                        </Suspense>
+                    ) : null}
                     {!videoActive && flyPanel === "platform" ? (
                         <CommerceMarketPicker
                             platform={draft.platform}
@@ -2856,7 +3280,15 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                             </p>
                         }
                     >
-                        <ProductVideoWorkbench kind="video" ecommerceProjectId={videoWorkspace.projectId} firstFrameRequest={videoWorkspace.firstFrameRequest} active={videoActive} onProductImages={showProductImages} />
+                        <ProductVideoWorkbench
+                            key={videoWorkspace.projectId}
+                            ecommerceProjectId={videoWorkspace.projectId}
+                            revision={videoWorkspace.revision}
+                            activeRoundId={videoWorkspace.activeRoundId}
+                            firstFrameRequest={videoWorkspace.firstFrameRequest}
+                            active={videoActive}
+                            onProductImages={showProductImages}
+                        />
                     </Suspense>
                 </div>
             ) : null}
@@ -2864,13 +3296,14 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     );
 }
 
-/** 创作面板里的一个区块：标题 + 可选说明，区块之间只用细分隔线，不再套卡片。 */
-function ComposerBlock({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+/** 创作面板里的一个区块：标题 + 可选说明或右侧快捷控件，区块之间只用细分隔线，不再套卡片。 */
+function ComposerBlock({ title, hint, extra, children }: { title: string; hint?: string; extra?: ReactNode; children: ReactNode }) {
     return (
         <section className="ecs-block" aria-label={title}>
             <header>
                 <h3>{title}</h3>
                 {hint ? <span>{hint}</span> : null}
+                {extra ? <div className="ecs-block-extra">{extra}</div> : null}
             </header>
             {children}
         </section>

@@ -21,12 +21,9 @@ func (r *Repository) UserInspirations(readerID string, options ...model.Inspirat
 	entries := []model.UserInspiration{}
 	query := r.db.Where("status = ?", model.InspirationApproved)
 	if readerID != "" {
-		query = r.db.Where("status = ? OR owner_id = ?", model.InspirationApproved, readerID)
+		query = r.db.Where("(status = ? OR owner_id = ?)", model.InspirationApproved, readerID)
 	}
-	query = query.Order("created_at desc, id asc")
-	if filter.Category != "" {
-		query = query.Where("category = ?", filter.Category)
-	}
+	ordering := clause.OrderBy{Expression: clause.Expr{SQL: "created_at desc, id asc"}}
 	if filter.Feed == "favorites" {
 		if len(filter.FavoriteIDs) == 0 {
 			return entries, nil
@@ -38,29 +35,52 @@ func (r *Repository) UserInspirations(readerID string, options ...model.Inspirat
 			ranks = append(ranks, fmt.Sprintf("WHEN ? THEN %d", index))
 			values = append(values, id)
 		}
-		query = query.Clauses(clause.OrderBy{Expression: clause.Expr{SQL: "CASE id " + strings.Join(ranks, " ") + " END", Vars: values}})
+		ordering = clause.OrderBy{Expression: clause.Expr{SQL: "CASE id " + strings.Join(ranks, " ") + " END", Vars: values}}
 	} else if readerID != "" && (filter.Feed == "recommended" || filter.Feed == "featured") {
-		query = query.Clauses(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN owner_id = ? THEN 0 ELSE 1 END, created_at DESC, id ASC", Vars: []any{readerID}}})
+		ordering = clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN owner_id = ? THEN 0 ELSE 1 END, created_at DESC, id ASC", Vars: []any{readerID}}}
 	}
 	if filter.Feed == "featured" {
 		query = query.Where("status = ? AND (mode = 'canvas' OR COALESCE(canvas_id,'') <> '' OR COALESCE(\"references\",'') NOT IN ('','[]','null'))", model.InspirationApproved)
 	}
-	switch filter.Media {
-	case "canvas":
+	if filter.Media == "canvas" {
 		query = query.Where("mode = 'canvas' OR COALESCE(canvas_id,'') <> ''")
-	case "video", "image":
-		canvasKind := `COALESCE((SELECT kind FROM resources WHERE resources.id = user_inspirations.work_resource_id),'')`
-		effectiveKind := "CASE WHEN work_resource_id <> '' THEN " + canvasKind + " WHEN work_url <> '' THEN CASE WHEN LOWER(work_url) LIKE '%.mp4%' OR LOWER(work_url) LIKE '%.webm%' OR LOWER(work_url) LIKE '%.mov%' OR LOWER(work_url) LIKE '%.m4v%' OR LOWER(work_url) LIKE '%.ogv%' THEN 'video' ELSE 'image' END WHEN COALESCE(preview_video,'') <> '' THEN 'video' WHEN COALESCE(preview_image,'') <> '' THEN 'image' ELSE '' END"
-		query = query.Where("(mode = ? OR (mode = 'canvas' AND ("+effectiveKind+") = ?))", filter.Media, filter.Media)
+	} else if filter.Media == "video" || filter.Media == "image" {
+		pathSQL := "split_part(split_part(work_url, chr(63), 1), '#', 1)"
+		if r.db.Dialector.Name() == "sqlite" {
+			pathSQL = "substr(work_url, 1, instr(work_url || char(63), char(63)) - 1)"
+			pathSQL = "substr(" + pathSQL + ", 1, instr(" + pathSQL + " || '#', '#') - 1)"
+		}
+		pathSQL = "LOWER(" + pathSQL + ")"
+		// Decode the extension's ASCII characters just as url.Parse decodes Path.
+		for _, pair := range [][2]string{{"%2e", "."}, {"%6d", "m"}, {"%70", "p"}, {"%34", "4"}, {"%77", "w"}, {"%65", "e"}, {"%62", "b"}, {"%6f", "o"}, {"%76", "v"}, {"%67", "g"}, {"%4d", "m"}, {"%50", "p"}, {"%57", "w"}, {"%45", "e"}, {"%42", "b"}, {"%4f", "o"}, {"%56", "v"}, {"%47", "g"}} {
+			pathSQL = "REPLACE(" + pathSQL + ", '" + pair[0] + "', '" + pair[1] + "')"
+		}
+		videoURL := []string{}
+		for _, extension := range []string{"mp4", "webm", "mov", "m4v", "ogv"} {
+			videoURL = append(videoURL, pathSQL+" LIKE '%."+extension+"'")
+		}
+		// Match the bounded list projection without loading full canvas snapshots.
+		mediaKind := `CASE
+            WHEN mode IN ('image','video') THEN mode
+            WHEN mode = 'canvas' AND EXISTS (SELECT 1 FROM resources WHERE resources.id = user_inspirations.work_resource_id AND resources.status = 'ready' AND resources.kind IN ('image','video'))
+                THEN (SELECT resources.kind FROM resources WHERE resources.id = user_inspirations.work_resource_id)
+            WHEN mode = 'canvas' AND COALESCE(work_url,'') <> '' THEN CASE WHEN (` + strings.Join(videoURL, " OR ") + `) THEN 'video' ELSE 'image' END
+            WHEN COALESCE(preview_video,'') <> '' THEN 'video'
+            WHEN COALESCE(preview_image,'') <> '' THEN 'image'
+            ELSE '' END`
+		query = query.Where("("+mediaKind+") = ?", filter.Media)
+	}
+	if filter.Category != "" {
+		query = query.Where("category = ?", filter.Category)
 	}
 	if filter.Search != "" {
 		literal := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(strings.ToLower(filter.Search))
-		query = query.Where("LOWER(title) LIKE ? ESCAPE '!'", "%"+literal+"%")
+		query = query.Where("(LOWER(title) LIKE ? ESCAPE '!' OR LOWER(category) LIKE ? ESCAPE '!')", "%"+literal+"%", "%"+literal+"%")
 	}
 	projection := []string{"id", "owner_id", "mode", "title", "image", "cover_resource_id", "work_url", "work_resource_id", "category", "canvas_id", "status", "revision", "preview_image", "preview_video",
 		"COALESCE(\"references\",'') NOT IN ('','[]','null') AS has_references",
 		"COALESCE(canvas_id,'') <> '' AS has_canvas"}
-	err := query.Select(projection).Offset((filter.Page - 1) * filter.PageSize).Limit(filter.PageSize + 1).Find(&entries).Error
+	err := query.Select(projection).Clauses(ordering).Offset((filter.Page - 1) * filter.PageSize).Limit(filter.PageSize + 1).Find(&entries).Error
 	return entries, err
 }
 

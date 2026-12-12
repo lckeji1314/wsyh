@@ -1,4 +1,4 @@
-import { AudioLines, Box, ChevronRight, Image as ImageIcon, PanelLeftClose, ShoppingBag, Users, Video, Wallet } from "lucide-react";
+import { ChevronRight, Image as ImageIcon, PanelLeftClose, Shapes, ShoppingBag, Users, Wallet } from "lucide-react";
 import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
@@ -48,6 +48,7 @@ const COLLAPSED_TITLE_KEYS: Record<string, string> = {
     plugins: "nav.collapsed.plugins",
     mcp: "nav.collapsed.mcp",
     tasks: "nav.collapsed.tasks",
+    toolbox: "nav.collapsed.toolbox",
 };
 
 function toolItem(slug: NavigationToolSlug, to: string, t: TFunction): WorkspaceNavItem {
@@ -68,10 +69,7 @@ function buildNav(features: FeatureAvailability, isGuest: boolean, t: TFunction)
         {
             heading: t("nav.sidebar.headingTools"),
             items: [
-                ...(features.imageWorkbenchEnabled ? [{ id: "toolbox-image", title: t("nav.sidebar.toolboxImage"), icon: ImageIcon, to: "/toolbox/image" }] : []),
-                ...(features.videoWorkbenchEnabled || isGuest ? [{ id: "toolbox-video", title: t("nav.sidebar.toolboxVideo"), icon: Video, to: "/toolbox/video" }] : []),
-                ...(features.audioWorkbenchEnabled ? [{ id: "toolbox-audio", title: t("nav.sidebar.toolboxAudio"), icon: AudioLines, to: "/toolbox/audio" }] : []),
-                ...(features.modelWorkbenchEnabled ? [{ id: "toolbox-model", title: t("nav.sidebar.toolboxModel"), icon: Box, to: "/toolbox/model" }] : []),
+                ...(features.imageWorkbenchEnabled || features.videoWorkbenchEnabled || features.audioWorkbenchEnabled || features.modelWorkbenchEnabled ? [{ id: "toolbox", title: t("nav.sidebar.toolbox"), icon: Shapes, to: "/toolbox" }] : []),
                 { ...toolItem("skills", "/skills", t), title: t("nav.sidebar.skills") },
                 ...(features.pluginCenterEnabled && !isGuest ? [{ ...toolItem("plugins", "/plugins", t), title: t("nav.sidebar.plugins") }] : []),
                 ...(!isGuest ? [{ ...toolItem("mcp", "/mcp", t), title: t("nav.sidebar.mcp"), isNew: true }] : []),
@@ -290,11 +288,9 @@ function NavGroup({ group, activeId, onNavigate, onLogout, collapsed }: { group:
     );
 }
 
-// 菜单项 id 与实际路由不一定同名：/toolbox/image 和 /toolbox/video 共用 toolbox 前缀，
-// 只取首段会让两者都匹配不到任何菜单项，侧栏因此没有高亮。
+// 四类媒体工作台共用同一个侧栏入口。
 export function workspaceNavActiveId(pathname: string, section?: string | null) {
     const segments = pathname.split("/").filter(Boolean);
-    if (segments[0] === "toolbox" && segments[1]) return `toolbox-${segments[1]}`;
     const slug = segments[0] || "home";
     if (slug === "create") return "home";
     return slug === "settings" && section ? `settings:${section}` : slug;

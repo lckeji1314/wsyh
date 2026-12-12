@@ -1,4 +1,4 @@
-import { afterAll, expect, mock, test } from "bun:test";
+import { afterAll, expect, mock, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
 import type { WalletHistoryEntry, WalletHistoryType, WalletSummary } from "../../src/services/api/wallet";
 import type { PaymentOrder, TopupProduct } from "../../src/services/api/payments";
@@ -103,6 +103,7 @@ async function renderWallet(
     initialTab: "topup" | "redeem" | "income" | "history" | "orders" = "history",
     options: {
         products?: TopupProduct[];
+        catalog?: (requestNumber: number) => TopupProduct[] | Promise<TopupProduct[]>;
         initialCategory?: "credits" | "storage";
         creditsEnabled?: boolean;
         catalogErrorOnce?: boolean;
@@ -177,6 +178,7 @@ async function renderWallet(
             case "/payments/products":
                 catalogRequests += 1;
                 if (options.catalogErrorOnce && catalogRequests === 1) throw new Error("套餐读取失败，请重试");
+                if (options.catalog) return response({ products: await options.catalog(catalogRequests) });
                 return response({ products: options.changedProduct && creates.length ? [options.changedProduct] : options.products || [] });
             case "/payments/providers":
                 return response({
@@ -209,23 +211,26 @@ async function renderWallet(
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
-    await act(async () => {
-        root.render(
-            <MemoryRouter>
-                <QueryClientProvider client={queryClient}>
-                    <App>
-                        <WorkspaceWalletModal open initialTab={initialTab} initialCategory={options.initialCategory} creditsEnabled={options.creditsEnabled} onClose={() => {}} />
-                    </App>
-                </QueryClientProvider>
-            </MemoryRouter>,
-        );
-    });
+    const render = async (open: boolean) =>
+        act(async () => {
+            root.render(
+                <MemoryRouter>
+                    <QueryClientProvider client={queryClient}>
+                        <App>
+                            <WorkspaceWalletModal open={open} initialTab={initialTab} initialCategory={options.initialCategory} creditsEnabled={options.creditsEnabled} onClose={() => {}} />
+                        </App>
+                    </QueryClientProvider>
+                </MemoryRouter>,
+            );
+        });
+    await render(true);
     return {
         requests,
         orderRequests,
         creates,
         invoiceSaves,
         catalogRequests: () => catalogRequests,
+        setOpen: render,
         close: async () => {
             await act(async () => root.unmount());
             queryClient.clear();
@@ -544,6 +549,100 @@ test("catalog errors stay inline and retry restores a purchasable selection", as
         expect(document.querySelector<HTMLButtonElement>(".wallet-topup-pay .ant-btn")?.disabled).toBe(false);
     } finally {
         await modal.close();
+    }
+});
+
+test("an open wallet refreshes hidden offers without overlapping requests or accepting another user's late catalog", async () => {
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    const originalSetTimeout = window.setTimeout.bind(window);
+    const originalClearTimeout = window.clearTimeout.bind(window);
+    const timers = new Map<number, () => void>();
+    let nextTimer = -1;
+    const setTimeoutSpy = spyOn(window, "setTimeout").mockImplementation(((callback: TimerHandler, delay?: number, ...args: unknown[]) => {
+        if (delay !== 30_000 || typeof callback !== "function") return originalSetTimeout(callback, delay, ...args);
+        const id = nextTimer--;
+        timers.set(id, () => callback(...args));
+        return id;
+    }) as typeof window.setTimeout);
+    const clearTimeoutSpy = spyOn(window, "clearTimeout").mockImplementation((id) => {
+        if (typeof id === "number" && timers.delete(id)) return;
+        originalClearTimeout(id);
+    });
+    const tick = async () => {
+        expect(timers.size).toBe(1);
+        const [id, callback] = timers.entries().next().value!;
+        timers.delete(id);
+        await act(async () => {
+            callback();
+        });
+    };
+    const visibility = async (value: "hidden" | "visible") => {
+        await act(async () => {
+            Object.defineProperty(document, "visibilityState", { configurable: true, value });
+            document.dispatchEvent(new Event("visibilitychange"));
+        });
+    };
+    let offers: TopupProduct[] = [];
+    let deferNext = false;
+    let reply: ((products: TopupProduct[]) => void) | undefined;
+    const modal = await renderWallet("topup", {
+        products: [],
+        catalog: () =>
+            deferNext
+                ? new Promise<TopupProduct[]>((resolve) => {
+                      reply = resolve;
+                  })
+                : offers,
+    });
+    try {
+        expect(modal.catalogRequests()).toBe(1);
+        expect(document.querySelectorAll(".wallet-topup-card")).toHaveLength(0);
+        offers = [basicProduct];
+        await tick();
+        expect(modal.catalogRequests()).toBe(2);
+        expect(document.querySelector('.wallet-topup-card[aria-pressed="true"]')?.getAttribute("aria-label")).toContain(basicProduct.name);
+
+        await visibility("hidden");
+        expect(timers.size).toBe(0);
+        expect(modal.catalogRequests()).toBe(2);
+        offers = [{ ...basicProduct, revision: 2, amountFen: 1500 }];
+        await visibility("visible");
+        expect(modal.catalogRequests()).toBe(3);
+        expect(document.querySelector(".wallet-topup-pay strong")?.textContent).toContain("15.00");
+
+        deferNext = true;
+        await tick();
+        expect(modal.catalogRequests()).toBe(4);
+        await visibility("hidden");
+        await visibility("visible");
+        expect(modal.catalogRequests()).toBe(4);
+        const previousReply = reply!;
+        deferNext = false;
+        offers = [{ ...basicProduct, id: "other-user", name: "另一个账号的套餐" }];
+        await act(async () => useUserStore.getState().setUser({ id: "other-user", username: "other-user", displayName: "Other User", role: "user", status: "active", createdAt, updatedAt: createdAt }));
+        expect(modal.catalogRequests()).toBe(5);
+        await act(async () => previousReply([{ ...basicProduct, name: "过期账号目录" }]));
+        expect(document.querySelector('.wallet-topup-card[aria-pressed="true"]')?.getAttribute("aria-label")).toContain("另一个账号的套餐");
+        expect(document.body.textContent).not.toContain("过期账号目录");
+
+        await clickButton("我的订单");
+        expect(timers.size).toBe(0);
+        await visibility("visible");
+        expect(modal.catalogRequests()).toBe(5);
+        await clickButton("充值");
+        expect(timers.size).toBe(1);
+        await modal.setOpen(false);
+        expect(timers.size).toBe(0);
+        await visibility("visible");
+        expect(modal.catalogRequests()).toBe(5);
+    } finally {
+        await modal.close();
+        expect(timers.size).toBe(0);
+        setTimeoutSpy.mockRestore();
+        clearTimeoutSpy.mockRestore();
+        if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility);
+        else Reflect.deleteProperty(document, "visibilityState");
     }
 });
 

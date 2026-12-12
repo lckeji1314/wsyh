@@ -16,12 +16,18 @@
 
 ## 当前有效的本地内容
 
+世界引擎录制按镜头时间持续送帧，首次启动编码器时保留短镜头的完整画面，取消后释放采集轨道。入口为 `web/src/components/canvas/previs/previs-viewport-capture.ts`，浏览器验证见 `web/scripts/previs-p0-chrome-e2e.mjs`。
+
+本地 UI 回归保护：电商跨市场自动提交等待目标配置及报价，当前／历史轮次保存可切换版本并验证任务归属，普通删除保留未选中版本产物；灵感在服务端完成媒体、精选、收藏筛选后分页；创作历史等待模型目录补回原选择且不覆盖手动操作；参数弹层关闭停止动画；充值目录可见时定期刷新；复制反馈以实际结果为准。世界引擎人物资源加载期间和失败后显示区分体型的简化轮廓并提供重试，保存状态在窄屏可见，时间轴高度可调整。画布打光、文件夹封面及电商示例保留原静态素材。对应入口见下列模块清单及本次追加记录。
+
 路径均相对于仓库根目录。共享文件仅保护表中的行为，允许逐段吸收官方更新。
 
 ### 工作区、创作与助手
 
 | 内容 | 保留的行为 | 主要代码入口 |
 | --- | --- | --- |
+| 四媒体创作工具 | 单一「创作工具」侧栏入口，图片/视频/音频/3D 四类独立开放；后台「工具管理」维护字段、槽位角色、模型操作/输出约束及通用/电商适用入口。两条提交路径共用服务端强校验，音频多形态结果、GLB 按需预览、原任务重试与资源 ID 跨工具传递；电商商品视频保留项目范围，目录与提交同时隔离 | `web/src/pages/workbench/`、`pages/admin/workbench-tools/`、`services/api/workbench.ts`、`router.tsx`；`backend/internal/workbench/`、`app/workbench_bridge.go`、`app/task_creation.go`、`app/task_lifecycle.go`、`repository/workbench_tasks.go`、`platform/feature_availability.go` |
+| 视频工具多步骤与电商联动 | 视频工具增加参考视频改编和真实受限 Agent 分镜：创建持久化流程，方案编辑/确认与分阶段报价/批准分开，视频与旁白独立复用、逐镜选版、重做保留旧成品、原任务恢复保存、补缺与费用汇总；原片按镜头区间对照、逐镜上传与换图排序、单张候选图单独报价并手动选用；视频默认普通参考，可逐镜指定首帧和可选尾帧，用图方式仅影响视频复用；原片观察、起始静帧、镜内动作与镜尾分开，按内容复用图片、视频和旁白，重排时核对承接；复用现有渠道、任务、账单、资源与本地顺序合成，字幕单独导出。电商切视频前保存，未改变资料与轮次时不递增版本，当前原图/本轮作品、用户商品及 SKU 卖点显式应用，历史按商品项目隔离；不含数字人、精准口型或新推理模型 | `app/workbench_run*.go`、`app/workbench_ecommerce.go`、`model/models_workbench_run.go`、`repository/workbench_runs.go`、`repository/task_media_recovery.go`、`repository/ecommerce.go`、定制迁移 149/150；`pages/workbench/workbench-run-*`、`pages/workbench/workbench-shot-media.tsx`、`pages/workbench/workbench-run.css`、`pages/ecommerce/product-video-workbench.tsx`、`services/api/workbench-runs.ts` |
 | 工作台模板字段 | 图像和视频工作台的每个预设可声明文本、多行、单选、多选、数字、开关和素材字段；严格 `{{key}}` 占位符按字段一次替换，素材通过稳定槽位绑定真实资源。后台支持字段编辑和试填预览，前台自动表单、完整提示词预览和自由编辑；系统模型及个人渠道均由服务端校验预设版本、字段和资源，任务保存当时模板及填写快照，重试保持原输入 | `backend/internal/workbench/`、`app/workbench_bridge.go`、`model/models_workbench.go`、定制迁移 148；`web/src/pages/admin/workbench-tools/`、`pages/workbench/`、`lib/workbench-template.ts`、`services/api/workbench.ts` |
 | 外部 Agent MCP | 独立 `/api/mcp` Streamable HTTP；主侧栏独立工作区入口 `/mcp`（兼容旧 `/settings?section=mcp` 自动跳转）采用“快速接入 / 令牌管理 / 操作审批”双栏接入工作台、权限卡片矩阵与语义色状态胶囊，通过带指南 SHA-256 与15分钟一次性凭证的安装提示词自动接入，移除手工客户端配置展示。`wsyh_mcp_` 客户端凭据继承可编辑授权的功能、画布、有效期和IP/CIDR名单，原密钥仅哈希保存；旧 `yc_mcp_` 停用并通过原授权重新安装。权限修订和事务准入防止旧请求越权，IP遵循可信入口X-Visitor-IP约定。外部 Agent 自己规划，保留显式选模、精确试算、独立网站审批、同画布批量准备与逐项幂等提交、失效释放、任务恢复、后台回写及历史回执归档 | `backend/internal/app/mcp_server_*.go`、`mcp-install-guide.md`、`backend/internal/handler/mcp_server*.go`、`backend/internal/repository/mcp_server*.go`、`backend/internal/model/models_mcp_server.go`、`web/src/pages/mcp/`、`web/src/components/layout/workspace-sidebar-nav.tsx` |
 | 内置资料同步写入 | 技能正文版本、基本信息和包统计分别限定写入列，版本提交核对来源身份、原版本/内容哈希及管理员正文标记，明确的作者信息与正文同事务保存；内置展示更新实时检查管理员信息标记。首次升级和历史新正文旧封面状态都能一次启动补齐，不复活已删除技能。电商内置知识新版同时更新来源链接/提交/许可；相同版本仅修复可证实的旧提交遗漏，人工正文、审核、停用与未知同版差异保留 | `backend/internal/skills/`、`backend/internal/repository/skill_packages.go`、`builtin_skills.go`、`skills.go`、`ecommerce_knowledge.go`、`backend/internal/app/ecommerce_knowledge_bootstrap.go` |
@@ -39,7 +45,7 @@
 | 助手形象和面板 | Lumi 头像；面板默认宽度 530px；桌面各页面沿用形象高度设置，窄屏另限高；保留当前折叠按钮，不恢复官方非画布桌面 120px 高度限制 | `web/src/assets/lumi-avatar.webp`、`web/src/components/canvas/canvas-agent-welcome.tsx`、`canvas-cloud-agent-panel-parts.tsx`、`canvas-cloud-agent.css`、`agent-launcher-position.ts`、`web/src/lib/canvas/agent-panel-layout.ts` |
 | 主题切换动画与默认亮色 | 明转暗从按钮展开，暗转明沿用从左下向右上的圆形动画；未保存主题选择时默认亮色（白色 `light`），已保存选择优先 | `web/src/components/ui/animated-theme-toggler.tsx`、`web/src/stores/use-theme-store.ts`、`web/index.html` |
 | 工作台画廊和工具示例 | 本地统一画廊外壳、工具示例及媒体预览；官方进行中/失败批次数已经接入此布局 | `web/src/components/ui/product/artwork-gallery-shell.tsx`、`artwork-gallery-shell.css`、`web/src/pages/workbench/workbench-gallery.tsx`、`workbench-composer.tsx`、`workbench.css` |
-| 电商页内商品视频 | `/ecommerce` 内切换商品图片和商品视频，复用现有 `WorkbenchPage` 视频能力，保留图片草稿及作品、视频参数与原账号视频历史；图片首帧交接不跳独立影视页。电商视频须关联本人真实电商项目，仅受电商与商品视频开关控制；独立影视入口仍受自己的开关控制，资源归属、模型权限与计费保持 | `web/src/pages/ecommerce/index.tsx`、`web/src/pages/workbench/image-workbench-page.tsx`、`web/src/services/api/workbench.ts`、`backend/internal/app/workbench_bridge.go`、`task_creation.go`、`backend/internal/handler/workbench.go` |
+| 电商 Agent 工作台、页内商品视频与移动端适配 | `/ecommerce` 固定采用「左策划与结果画廊 + 右对话式创作器与参数区」双栏实色舞台（`--user-page-bg` / `--user-surface` / `1px solid var(--user-border)`，严禁引入 `studioAurora` 毛玻璃或恢复旧自由画布电商页与独立吉祥物悬浮聊天窗）。顶栏支持项目名铅笔单击就地改名、保存草稿、历史项目、新建项目及页内「商品图片 / 商品视频」切换；视频复用 `WorkbenchPage`，保留图片草稿与作品、视频参数与账号视频历史，图片「做成视频」首帧交接不跳独立影视页，仅受电商与商品视频开关控制。右栏提供显式 `AI 策划 / 直接出图` 胶囊切换、6 类常用场景＋可展开 6 类专业场景（模特场景、多 SKU 图、卖点信息图、Amazon A+、尺寸标注图、产品三视图）、结构化防幻觉商品事实档案折叠舱（支持一键免积分采纳 AI 已识别商品信息）与多 SKU 逐项编辑及参考图绑定、内联模特参考栏（内置 14 套多市场真人模特与服装陈列假人三视图库＋智能推荐、本地上传与 `/assets` 个人/官方素材库选取，标记主/辅模特）、参考图本地上传与素材库双入口、渐进披露高级创作参数、分项积分构成提示，以及已提交需求一键回填微调与隐藏参考图恢复。左栏画廊支持「网格 / 详情长图无缝连拼 / 双列货架模拟」三视图、槽位 `v1/v2` 版本切换、左图右改双栏对比重绘、大图键盘左右翻页与卖点/提示词复制及「作为参考图」、跨境多语种与平台一键裂变弹窗、整套结果「送入画布」自由画布交接；风格库、官方内置模特库与历史项目统一采用 `AppModal flush`。移动端（`<= 760px` / `<= 460px`）采用底部安全区页签、提交自动切至作品流、回填/选参考自动切回创作、16px 输入防缩放及触屏常显操作按钮。后台阶段模型配置展示已选模型识图张数上限及低于 4 张的多图截断提醒 | `web/src/pages/ecommerce/`（`index.tsx`、`product-dossier-panel.tsx`、`model-picker.tsx`、`model-catalog.ts`、`output-gallery.tsx`、`result-gallery.tsx`、`scenes.ts`、`style-picker.tsx`、`creative-options-panel.tsx`、`submitted-request.tsx`、`reference-uploader.tsx`、`reference-mode-panel.tsx`、`project-history.tsx`、`composer.css`、`model-picker.css`、`output-gallery.css`、`style-picker.css`、`agent-theme.css`、`workspace.css`）、`web/public/ecommerce-models/`、`web/src/pages/workbench/workbench-asset-picker.tsx`、`web/src/services/api/ecommerce.ts`、`web/src/pages/admin/ecommerce-stage-models.tsx`、`web/src/pages/workbench/image-workbench-page.tsx`、`backend/internal/app/workbench_bridge.go`、`task_creation.go` |
 | 技能库发现页 | 顶部四个范围页签、搜索与行业推荐/安装入口；默认广场首页展示热门技能主预览与五项列表，点击条目切换预览，使用真实加入数排序，初始优先展示带图片的条目。搜索、分类、其它排序和后续页不展示热门区，清空筛选后只接受正确来源的结果；刷新保留当前推荐，首次加载预留骨架。返回窗口时继续检查策展分类，返回内容不变则保留原对象、不重复请求技能列表；分类或关联变化仍正常刷新。分类横排并支持二级分类，个人/平台分类管理与原权限保留；分类统一字重，未选项透明弱悬停，选中使用中性底色与细边。精选标题22px并与简介各预留两行，作者和分类用细线分隔，查看技能使用普通按钮；热门悬停与持久选中分开，计数预留等宽空间。媒体卡片与骨架统一16:9、8px媒体内缩，真实图片或可视区视频首帧保留；视频仅悬停/聚焦预览并遵循减少动态效果，失效/缺失媒体使用低对比类别图标封面，不重复正文名称与分类。卡片标题、摘要各预留两行，作者与统计对齐，统计区细线分隔、卡片短阴影、已加入弱化边界。加入、收藏、作者、统计和管理操作保持独立，默认每页20条，按容器宽度4/3/2/1列，手机范围页签为两列。已删除原页内左栏、文字卡片和旧主题覆盖，不恢复双实现 | `web/src/pages/skills/index.tsx`、`skills.css`、`skill-showcase-media.tsx`、`skill-catalog.ts`、`web/src/styles/workspace-product.css`、`globals.css` |
 | 素材库浏览工作台 | 个人空间增加“我的素材／官方素材”来源切换（采用弹簧回弹滑块与高对比分段表面），官方页复用发布列表、独立详情与幂等导入；类型筛选按现有后端仅提供全部/图片/视频，业务分类排除方舟认证；全部列表中的音频可用，角色仅详情并指引画布引用。详情显示真实来源、授权和使用说明，缺失说明不声称可商用；账号切换隔离查询与导入结果，成功后旧GET不能覆盖已加入状态。个人页类型横向导航、搜索/文件夹/业务分类统一工具栏，批量模式原位替换并交接键盘焦点；保留真实计数与容量异常文字、三档密度、分页和跨页选择。媒体卡片统一4:3预览框，画面保持原比例；两行标题、独立铅笔和单行规格，来源/时间/项目放入详情。详情使用AppDrawer，预览优先、规格与归档分组，手机满宽；共享画布档案也加载同一样式。加载、刷新、空态、无结果、连接失败/本地未同步分别提示。旧页内侧栏、叠图空态、六张主题专用装饰图及配置退场，不恢复双实现；Eagle和素材选择器仍使用的共享布局保留 | `web/src/pages/assets/index.tsx`、`assets.css`、`asset-library-cards.tsx`、`asset-library-panels.tsx`、`asset-storage-usage.tsx`、`official-assets-panel.tsx`、`web/src/styles/globals.css`、`workspace-product.css`、`web/src/themes/` |
 | 个人主题选择退场与个人设置中心 | 个人设置不提供界面皮肤选择；AppProviders和主题包直接读取站点activeSkin，删除个人skinId及选择枚举、解析覆盖hook和专属文案。设置中心去除外层整块大卡片框与导航双行描述，改为左窄单行分组导航栏 + 右侧 1140px 宽舒展内容区（问题诊断等子页同步铺满）；个人设置采用无遮挡水平创作者名片卡（柔和极光右翼 + `MagnetDotField` 磁吸点阵、双层光环可编辑头像、昵称/创作者或管理员身份徽章、账号与邮箱验证状态、快捷操作）+ 空间积分条 + 亮暗清晰边界的双列安全卡片与表单输入框 + 带按压形变回弹开关的消费报告卡片，保留密码、邮箱验证码、微信/LinuxDo 二次验证及头像裁剪逻辑 | `web/src/pages/settings/index.tsx`、`settings-page.css`、`profile-pane.tsx`、`profile-pane.css`、`diagnostics-panel.tsx`、`preferences-pane.tsx`、`web/src/stores/use-appearance-preferences-store.ts`、`web/src/components/layout/app-providers.tsx` |
@@ -53,7 +59,7 @@
 | 自建灵感轻量预览 | 用户投稿列表只返回预览与筛选信息，含作者昵称和头像地址；点击后立即展示媒体及作者并异步读取不重复展示字段的制作详情，修订变化或下架时关闭过期详情，编辑保留资源标识；用户投稿搜索按名称和分类；后台列表显式读取审核摘要字段，不加载完整画布、提示词和参考素材，空引用返回数组 | `backend/internal/handler/user_inspiration.go`、`web/src/services/api/inspirations.ts`、`web/src/pages/inspirations/` |
 | 服务端自建灵感与审核 | 作者由后端登录身份写入，响应附真实昵称/头像；新建和编辑均待审，公众只读通过版本，作者可读本人待审/拒绝，管理员独立审核作品、素材与画布；编辑、审核按修订号校验；默认普通资源与灵感媒体上传上限放宽至 ≤ 200 MB（分片与直传均含边界）。编辑弹窗采用 `AppModal flush` 产品外壳与「图片作品 / 视频短片 / 画布模板」三向模式卡，分类字段使用高对比度输入配已有分类快捷胶囊点选，媒体采用 16:9 预览上传舱（图片仅作品、视频配双栏成片与截帧封面）；画布模板除冻结清洗快照及资源白名单外，支持可选指定视频/图片展示成片与封面（支持从视频成片截帧），未指定时服务端自动从画布快照提取首个图片封面与视频/图片节点成片并返回 `workKind`，不自动公开实时分享；预览和复制绑定同一修订，复制媒体进入使用者自己的存储。旧自建迁待审、旧文本可读但编辑须转换，旧关联画布由管理员显式准备快照；托管作品/封面/参考与快照资源均受引用保护，外部链接仍可能站外变更 | `backend/internal/inspirations/user_entries.go`、`backend/internal/app/user_inspiration_bridge.go`、`user_inspiration_review.go`、`upload_quota.go`、`backend/internal/platform/runtime_policy.go`、`backend/internal/handler/user_inspiration.go`、`backend/internal/canvas/canvas_share.go`、`backend/internal/repository/user_inspiration.go`、`resource_reference.go`、`backend/internal/model/models_inspiration.go`、`backend/internal/database/migration_custom.go`、`web/src/services/api/inspirations.ts`、`web/src/pages/inspirations/`、`web/src/pages/admin/inspirations/`、`web/src/pages/canvas/shared.tsx` |
 | 分享直达与画布投稿 | 分享只复制纯网址 `/inspirations/:id`，独立入口复用原作品详情、不挂载创作台或自动公告，旧查询链接直接跳转；单条预览复用既有详情可见性。画布分享中的发现上架入口替换为「上架灵感」，复用既有编辑器、当前画布预选和审核保存流程 | `web/src/router.tsx`、`web/src/pages/inspirations/shared.tsx`、`use-inspiration-actions.ts`、`inspiration-editor-modal.tsx`、`web/src/components/canvas/canvas-share-modal.tsx`、`web/src/pages/canvas/project.tsx`、`backend/internal/handler/user_inspiration.go` |
-| 灵感分页与赞助后端 | 仅保留服务器分页、轻量摘要、按需详情与画布，以及少量赞助投放、匿名日去重统计；保持原有登录、用户自建内容和图片／视频／画布模式。143历史迁移保留身份，146清理取消的来源字段；144赞助数据保留。列表分页与赞助管理页面已接入 | `backend/internal/app/user_inspiration_bridge.go`、`backend/internal/repository/user_inspiration.go`、`backend/internal/assets/inspiration_preview.go`、`backend/internal/app/inspiration_sponsors.go`、`backend/internal/handler/inspiration_sponsors.go`、`backend/internal/database/migration_custom.go`、`web/src/services/api/inspirations.ts`、`inspiration-sponsors.ts` |
+| 灵感分页与赞助后端 | 仅保留服务器分页、轻量摘要、按需详情与画布，以及少量赞助投放、匿名日去重统计；保持原有登录、用户自建内容和图片／视频／画布模式。143历史迁移保留身份，146清理取消的来源字段；144赞助及145 MCP数据保留。列表分页与赞助管理页面已接入 | `backend/internal/app/user_inspiration_bridge.go`、`backend/internal/repository/user_inspiration.go`、`backend/internal/assets/inspiration_preview.go`、`backend/internal/app/inspiration_sponsors.go`、`backend/internal/handler/inspiration_sponsors.go`、`backend/internal/database/migration_custom.go`、`web/src/services/api/inspirations.ts`、`inspiration-sponsors.ts` |
 | 导入画布媒体分享 | 普通分享和灵感快照保留经校验的 LibTV 官方 HTTPS 媒体直链及首帧，原片与预览地址分开；只读画布复用现有播放器按点击激活。旧空灵感快照通过编辑保存与审核新修订恢复，读取时不改写已审核内容 | `backend/internal/canvas/canvas_share.go`、`backend/internal/app/user_inspiration_bridge.go`、`web/src/components/canvas/read-only-canvas-stage.tsx` |
 
 游客只读取已审核的用户自建灵感；作者仍可读取本人的待审和未通过作品。写操作继续要求相应身份和归属，管理员只能批准实际检查的修订。用户填写的公开媒体地址属于自建作品，不等于系统抓取外部灵感目录。
@@ -1011,3 +1017,33 @@
 
 - 在原参考图工具条选择视频用图方式。普通参考保留原行为；首尾帧按本镜一至两张图的顺序绑定，复用现有选图、换图和排序，不自动选用候选图。
 - 视频模型按用图方式检查能力。报价和执行只使用已确认方案中的顺序和角色，仍需用户确认费用；切换方式不改变出图或旁白输入，不跨方式复用视频。
+
+### 2026-12-12：电商 Agent 工作台升级与手机端适配
+
+- 在保持「左策划与结果画廊 + 右创作输入与参数」双栏实色舞台、页内商品视频切换及现有后端 `/ecommerce/*` 协议兼容的前提下，全面升级 `/ecommerce` 操作工作台与移动端体验：顶栏项目标题支持铅笔入口单击就地改名；创作台顶栏新增显式 `AI 策划 / 直接出图` 双模式胶囊与分项积分构成说明；场景矩阵扩展为 6 类核心场景＋按需展开 6 类专业场景（模特场景、多 SKU 图、卖点信息图、Amazon A+、尺寸标注图、产品三视图），6 项高级图文参数改为带实时摘要的渐进折叠面板。
+- 新增 `product-dossier-panel.tsx` 并恢复 `web/public/ecommerce-models/*.png` 14 套官方模特三视图，承载结构化防幻觉商品事实档案（核心卖点、材质成分、规格容量、真实尺寸、包装配件、品牌调性、价格带、外观细节锁定，支持一键免积分采纳 AI 识别结论，缺必填项自动展开）、多 SKU 批量列表与逐项张数/参考图绑定、内联模特参考栏（官方内置 14 套多市场真人模特与陈列假人弹窗及智能推荐、本地上传、`/assets` 个人与官方素材库选取，支持主/辅模特切换并保留 `catalogId` 真人/假人摄影约束）及跨境多语种/多平台裂变弹窗（8 套高频跨境市场预设与 36 平台 × 12 语种组合、Amazon 纯白底与阿拉伯语右起排版提示）。参考图上传、参考模式与 SKU/模特均接入 `WorkbenchAssetPicker`（同步打通官方素材页签自动入库解析）；已提交需求气泡移除硬编码「特惠通道」前缀，支持一键回填微调与恢复已隐藏参考图。
+- 左侧结果画廊新增「网格 / 长图连拼 / 货架模拟」三种检视模式，单槽位重绘保留 `v1/v2` 版本胶囊即时切换；「修改这张」升级为左原图与文案对照、右快捷微调词与参数的双栏编辑面板；大图预览支持键盘左右翻页、卖点与提示词一键复制、「作为参考图」回流及整套结果「送入画布」自由画布交接；风格库弹窗迁移至 `AppModal flush`。后台「电商 Agent 配置 → 阶段模型」展示当前主/备模型识图张数上限及低于 4 张时的多图策划提示。
+- 全面适配手机端与触控设备（`<= 760px`、`<= 460px`、`@media (hover: none)`）：底部页签预留 `safe-area-inset-bottom` 并动态显示进行中/已完成徽标，提交生成后自动切至作品流、回填需求或选图后自动切回创作页；输入框在移动端采用 `16px` 字号防止 iOS 自动放大；历史项目、参考图、模特卡与作品卡片在无悬停触屏设备上常显操作按钮并消除悬停死角。
+- 合并官方更新时保护上述双栏工作台功能、页内商品视频首帧交接、无毛玻璃实色表面约定及移动端交互；不恢复旧自由画布电商模式或独立悬浮吉祥物聊天窗。
+- 验证状态：30 个电商与后台专项测试文件、51 项真实页面生命周期 harness 用例与 2 项后台防乱序/窄屏布局 harness 用例全部通过（本机 Bun 1.4.2 下两份 `Bun.spawnSync` 嵌套子进程包装器直接执行对应 harness 通过）；`bun run typecheck`、`bun run lint`、`bun run build`、19 个修改文件 Prettier 校验、`.changes/` 记录格式解析及 Impeccable 静态 UI 检测（`0` 告警）全部通过。未启动本地 dev server 执行真实浏览器与真机触控联调，未调用真实付费上游模型。
+
+### 2026-12-12：本地 UI 审查回归修复
+
+- 电商跨市场自动创作等待目标草稿和报价，跳过确认仍使用新的平台与语言；当前项目和归档轮次保存最多50个图片版本，校验任务归属、类型、项目绑定与当前版本，普通素材删除和孤儿清理识别未选中版本产物。保留明确彻底删除的原有语义，不恢复已被旧实现丢弃的版本关系。
+- 灵感列表在服务端完成媒体、精选、标题/分类和有序收藏筛选后分页；收藏使用有界只读查询，不落服务端偏好，也不放宽作品审核可见性。分页列表缺少某条作品不再被当作详情失去权限的依据。
+- 历史对话等待模型目录后补回原模型，手动改选、切换会话或账号优先；Agent参数弹层关闭后销毁动画。充值目录在窗口可见时每30秒串行刷新、返回前台立即刷新，关闭或下单时停止。
+- 电商图库与灵感详情复用统一复制工具，等待真实结果后反馈；恢复8张打光示意图、4张文件夹封面和1张电商商品示例原图。按本次要求保留后台小额积分预览逻辑。
+- 主要入口：`pages/ecommerce/`、`services/api/ecommerce.ts`、`app/ecommerce*.go`、`model/models_ecommerce.go`、`repository/resource_reference.go`、`pages/inspirations/`、`services/api/inspirations.ts`、`inspirations/user_entries.go`、`repository/user_inspiration.go`、`handler/user_inspiration.go`、`pages/create/`、`components/layout/workspace-wallet-modal.tsx`、`hooks/use-copy-text.ts`。接口说明与独立更新记录同步维护。
+- 验证：隔离副本中前端91项专项通过，涵盖跨市场跳过确认提交、充值目录刷新与账号隔离、弹层键盘开关和动画退出后卸载、复制降级及历史路由；灵感分页与HTTP权限、新旧电商版本保存/归档/切换、未选中版本校验及资源保护后端专项通过。类型检查、lint、16个前端文件格式检查和UI静态检测通过；13张恢复素材与原版本字节一致。未执行真实付费模型、PostgreSQL/Redis集成或浏览器明暗主题/响应式/触控/对比度验收；更大范围电商测试因本机CGO关闭未通过，未记为业务回归通过。
+- 生产构建的TypeScript阶段通过，Vite模块转换在180秒和300秒的有限时验证中未完成，已停止本次构建进程，未将生产打包记为通过。临时验证副本清理被自动审批拦截，未绕过该限制。
+
+### 2026-12-12：电商归属与世界引擎回归修复
+
+- 电商项目保存和历史轮次更新都验证当前图片与历史图片任务的项目归属；旧项目任务只有已存在的同槽位记录才可继续编辑。
+- 世界引擎人物 GLB 加载中或失败时显示由体型、肩宽、头部比例与配件决定的简化轮廓；人物资源错误接入统一重试状态，添加人物预览提供单独重试。
+- 坐标和提示词复制统一按真实复制结果反馈，并复用多语言失败提示。窄屏保留保存状态和重试入口，右键菜单按实际尺寸避开窗口边缘并在短视口内滚动；时间轴恢复鼠标和键盘高度调整。
+
+### 2026-12-12：世界引擎静止镜头录制
+
+- 从开始采集时计算镜头时间，避免将编码器首次启动的等待时间录成片头。送帧结束时若编码器尚未就绪，等它启动并处理排队帧后再正常停止。取消和渲染错误仍立即终止录制。
+- Chrome 回归检查静止深度视频与动态画面的实际播放时长、帧时间及画面变化，录制中取消后核对采集轨道状态。脚本直接启动 Vite，Windows 下按本次启动的进程树清理并确认端口已释放。

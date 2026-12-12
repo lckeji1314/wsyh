@@ -8,6 +8,61 @@ import (
 	"yingce/backend/internal/model"
 )
 
+func TestEcommerceVideoContextKeepsAcceptedFactsAndCurrentOwnedMedia(t *testing.T) {
+	svc, db := newFeatureAvailabilityTestService(t)
+	if err := db.AutoMigrate(&model.EcommerceProject{}, &model.Resource{}, &model.Task{}); err != nil {
+		t.Fatal(err)
+	}
+	features := defaultFeatureAvailability()
+	features.EcommerceEnabled, features.EcommerceVideoEnabled = true, true
+	saveAdmissionFeatures(t, svc, features)
+	project := model.EcommerceProject{ID: "product", UserID: "user", Revision: 7, ActiveRoundID: "round-current", DraftJSON: `{"productName":"杯子","platform":"douyin","claims":"用户填写的保温时长","skus":[{"id":"sku","name":"白色款","claims":"用户填写的SKU容量","resourceId":"sku-image"}],"references":[{"resourceId":"original","name":"商品原图","role":"primary"},{"resourceId":"inspiration","role":"competitor"},{"resourceId":"foreign","role":"detail"}]}`, PlanJSON: `{"confirmedFacts":["AI推断认证"],"uncertainFacts":["AI推断优惠"],"images":[{"id":"current","taskId":"generated","goal":"本轮作品","verifiedClaims":"AI计划卖点"},{"id":"foreign-project","taskId":"other-task"}],"previousImages":[{"id":"old","taskId":"previous"}]}`}
+	if err := db.Create(&project).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"original", "sku-image", "inspiration", "generated-image", "old-image", "other-image", "foreign"} {
+		owner := "user"
+		if id == "foreign" {
+			owner = "other"
+		}
+		if err := db.Create(&model.Resource{ID: id, UserID: owner, Kind: "image", Status: model.ResourceStatusReady}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, task := range []model.Task{
+		{ID: "generated", UserID: "user", ProjectID: project.ID, Type: "canvas_image", Status: model.TaskStatusSucceeded, ResultJSON: `{"images":[{"storageKey":"resource:generated-image"}]}`},
+		{ID: "previous", UserID: "user", ProjectID: project.ID, Type: "canvas_image", Status: model.TaskStatusSucceeded, ResultJSON: `{"images":[{"resourceId":"old-image"}]}`},
+		{ID: "other-task", UserID: "user", ProjectID: "another-product", Type: "canvas_image", Status: model.TaskStatusSucceeded, ResultJSON: `{"images":[{"resourceId":"other-image"}]}`},
+	} {
+		if err := db.Create(&task).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	view, err := svc.EcommerceVideoContext("user", project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Revision != 7 || view.ActiveRoundID != "round-current" || view.Claims != "用户填写的保温时长" || len(view.SKUs) != 1 || view.SKUs[0].Claims != "用户填写的SKU容量" {
+		t.Fatalf("context=%+v", view)
+	}
+	if len(view.Media) != 3 {
+		t.Fatalf("media=%+v", view.Media)
+	}
+	for _, media := range view.Media {
+		if media.ResourceID != "original" && media.ResourceID != "sku-image" && media.ResourceID != "generated-image" {
+			t.Fatalf("unrelated media exposed: %+v", media)
+		}
+	}
+	if _, err := svc.EcommerceVideoContext("other", project.ID); err == nil {
+		t.Fatal("foreign project accepted")
+	}
+	features.EcommerceVideoEnabled = false
+	saveAdmissionFeatures(t, svc, features)
+	if _, err := svc.EcommerceVideoContext("user", project.ID); err == nil {
+		t.Fatal("closed product video context accepted")
+	}
+}
+
 func TestEcommerceSkillPromptUsesInstalledUserSkill(t *testing.T) {
 	svc, db, _, _ := ecommerceCreationTestService(t)
 	skillAdministratorFixture(t, db, "user")
@@ -276,8 +331,8 @@ func TestEcommerceProjectReportsPartialGenerationWithoutForgingResults(t *testin
 		t.Fatal(err)
 	}
 	for _, task := range []model.Task{
-		{ID: "ecommerce-success", UserID: "user", Type: "canvas_image", Status: model.TaskStatusSucceeded},
-		{ID: "ecommerce-failed", UserID: "user", Type: "canvas_image", Status: model.TaskStatusFailed},
+		{ID: "ecommerce-success", UserID: "user", ProjectID: project.ID, Type: "canvas_image", Status: model.TaskStatusSucceeded},
+		{ID: "ecommerce-failed", UserID: "user", ProjectID: project.ID, Type: "canvas_image", Status: model.TaskStatusFailed},
 	} {
 		if err := db.Create(&task).Error; err != nil {
 			t.Fatal(err)
@@ -310,5 +365,190 @@ func TestEcommerceProjectReportsPartialGenerationWithoutForgingResults(t *testin
 	loaded, err := svc.EcommerceProject("user", project.ID)
 	if err != nil || loaded.Status != "completed" {
 		t.Fatalf("want completed after task recovery, got %#v, %v", loaded, err)
+	}
+}
+
+func TestEcommerceImageTaskScopeForCurrentAndArchivedImages(t *testing.T) {
+	svc, db, _, _ := creationTestServiceOnDatabase(t, newInspirationReferenceTestDB(t))
+	features := defaultFeatureAvailability()
+	features.EcommerceEnabled = true
+	saveAdmissionFeatures(t, svc, features)
+	project, err := svc.CreateEcommerceProject("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range []model.Task{
+		{ID: "generated", UserID: "user", ProjectID: project.ID, Type: "canvas_image", Status: model.TaskStatusQueued},
+		{ID: "another-project", UserID: "user", ProjectID: "elsewhere", Type: "canvas_image"},
+		{ID: "unlinked", UserID: "user", Type: "canvas_image"},
+	} {
+		if err := db.Create(&task).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	image := model.EcommercePlanTask{ID: "slot", TaskID: "generated", ImageType: "main", Platform: "taobao", Language: "zh-CN", Goal: "商品", Theme: "商品", Composition: "居中", MainVisual: "商品", Fidelity: "保真", Prompt: "original", ImageModel: "image-test", Ratio: "1:1", Resolution: "1k"}
+	draft := EcommerceDraft{ProductName: "商品", Platform: "taobao", ImageType: "main", Count: 1}
+	plan := &model.EcommercePlan{ProductSummary: "商品", VisualStrategy: "真实摄影", Images: []model.EcommercePlanTask{image}}
+	req := SaveEcommerceProjectRequest{Revision: project.Revision, Draft: draft, Plan: plan, HistoryMode: "rounds", ActiveRoundID: project.ActiveRoundID}
+	saved, err := svc.SaveEcommerceProject("user", project.ID, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"another-project", "unlinked"} {
+		attempt := *plan
+		attempt.Images = []model.EcommercePlanTask{image}
+		attempt.Images[0].TaskID = id
+		req.Revision, req.Plan = saved.Revision, &attempt
+		if _, err := svc.SaveEcommerceProject("user", project.ID, req); err == nil {
+			t.Fatalf("current image accepted unrelated task %s", id)
+		}
+	}
+	// Old project-less results remain editable only after they were saved to this slot.
+	if err := db.Model(&model.Task{}).Where("id = ?", image.TaskID).Update("project_id", "").Error; err != nil {
+		t.Fatal(err)
+	}
+	plan.Images[0].Prompt = "edited"
+	req.Revision, req.Plan = saved.Revision, plan
+	saved, err = svc.SaveEcommerceProject("user", project.ID, req)
+	if err != nil {
+		t.Fatalf("editing an existing project-less image failed: %v", err)
+	}
+	if _, err := svc.SaveEcommerceProject("user", saved.ID, SaveEcommerceProjectRequest{Revision: saved.Revision, Draft: draft, HistoryMode: "rounds", AdvanceRound: true, ActiveRoundID: saved.ActiveRoundID}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := svc.EcommerceRoundPage("user", project.ID, 10, 0)
+	if err != nil || len(page.Rounds) != 1 {
+		t.Fatalf("archiving image failed: %#v %v", page, err)
+	}
+	round := page.Rounds[0]
+	for _, id := range []string{"another-project", "unlinked"} {
+		changed := round.Plan.Images[0]
+		changed.TaskID = id
+		if _, err := svc.UpdateEcommerceRoundImage("user", project.ID, round.ID, image.ID, EcommerceRoundImageUpdateRequest{Version: round.Version, Image: &changed}); err == nil {
+			t.Fatalf("archived image accepted unrelated task %s", id)
+		}
+	}
+	if _, err := svc.UpdateEcommerceRoundImage("user", project.ID, round.ID, image.ID, EcommerceRoundImageUpdateRequest{Version: round.Version, Image: &round.Plan.Images[0]}); err != nil {
+		t.Fatalf("editing an existing project-less archived image failed: %v", err)
+	}
+}
+
+func TestSaveEcommerceProjectRejectsCrossProjectPreviousImageTask(t *testing.T) {
+	svc, db, _, _ := creationTestServiceOnDatabase(t, newInspirationReferenceTestDB(t))
+	features := defaultFeatureAvailability()
+	features.EcommerceEnabled = true
+	saveAdmissionFeatures(t, svc, features)
+	project, err := svc.CreateEcommerceProject("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range []model.Task{
+		{ID: "current-image", UserID: "user", ProjectID: project.ID, Type: "canvas_image"},
+		{ID: "previous-image-from-another-project", UserID: "user", ProjectID: "elsewhere", Type: "canvas_image"},
+	} {
+		if err := db.Create(&task).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	current := model.EcommercePlanTask{ID: "current-slot", TaskID: "current-image", ImageType: "main", Platform: "taobao", Language: "zh-CN", Goal: "商品", Theme: "商品", Composition: "居中", MainVisual: "商品", Fidelity: "保真", Prompt: "商品摄影", ImageModel: "image-test", Ratio: "1:1", Resolution: "1k"}
+	previous := model.EcommercePlanTask{ID: "previous-slot", TaskID: "previous-image-from-another-project"}
+	draft := EcommerceDraft{ProductName: "商品", Platform: "taobao", ImageType: "main", Count: 1}
+	plan := &model.EcommercePlan{
+		ProductSummary: "商品",
+		VisualStrategy: "真实摄影",
+		PreviousImages: []model.EcommercePlanTask{previous},
+		Images:         []model.EcommercePlanTask{current},
+	}
+	if _, err := svc.SaveEcommerceProject("user", project.ID, SaveEcommerceProjectRequest{Revision: project.Revision, Draft: draft, Plan: plan}); err == nil {
+		t.Fatal("accepted an inline previous image linked to another project")
+	}
+}
+
+func TestEcommerceImageVersionsPersistAcrossProjectArchiveAndRoundSwitch(t *testing.T) {
+	svc, db, _, _ := creationTestServiceOnDatabase(t, newInspirationReferenceTestDB(t))
+	features := defaultFeatureAvailability()
+	features.EcommerceEnabled = true
+	saveAdmissionFeatures(t, svc, features)
+	project, err := svc.CreateEcommerceProject("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"version-one", "version-two"} {
+		if err := db.Create(&model.Task{ID: id, UserID: "user", ProjectID: project.ID, Type: "canvas_image", Status: model.TaskStatusSucceeded}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	versions := []model.EcommerceImageVersion{
+		{ID: "version-one", TaskID: "version-one", Prompt: "original", Copy: "one", NegativePrompt: "old negative", ImageModel: "image-test", Ratio: "1:1", Resolution: "1k"},
+		{ID: "version-two", TaskID: "version-two", Prompt: "refined", Copy: "two", NegativePrompt: "new negative", ManualPrompt: true, ImageModel: "image-test", Ratio: "1:1", Resolution: "1k"},
+	}
+	image := model.EcommercePlanTask{ID: "slot", TaskID: "version-two", Versions: versions, ImageType: "main", Platform: "taobao", Language: "zh-CN", Goal: "商品", Theme: "商品", Composition: "居中", MainVisual: "商品", Fidelity: "保真", Prompt: "refined", ImageModel: "image-test", Ratio: "1:1", Resolution: "1k"}
+	draft := EcommerceDraft{ProductName: "商品", Platform: "taobao", ImageType: "main", Count: 1}
+	plan := &model.EcommercePlan{ProductSummary: "商品", VisualStrategy: "真实摄影", Images: []model.EcommercePlanTask{image}}
+	saved, err := svc.SaveEcommerceProject("user", project.ID, SaveEcommerceProjectRequest{Revision: project.Revision, Draft: draft, Plan: plan, HistoryMode: "rounds", ActiveRoundID: project.ActiveRoundID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := svc.EcommerceProject("user", saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored model.EcommercePlan
+	if err := json.Unmarshal([]byte(loaded.PlanJSON), &restored); err != nil || len(restored.Images) != 1 || len(restored.Images[0].Versions) != 2 {
+		t.Fatalf("lost saved versions: %#v %v", restored, err)
+	}
+	if _, err := svc.SaveEcommerceProject("user", saved.ID, SaveEcommerceProjectRequest{Revision: saved.Revision, Draft: draft, HistoryMode: "rounds", AdvanceRound: true, ActiveRoundID: saved.ActiveRoundID}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := svc.EcommerceRoundPage("user", saved.ID, 10, 0)
+	if err != nil || len(page.Rounds) != 1 || len(page.Rounds[0].Plan.Images[0].Versions) != 2 {
+		t.Fatalf("lost archived versions: %#v %v", page, err)
+	}
+	round := page.Rounds[0]
+	image = round.Plan.Images[0]
+	image.TaskID, image.Prompt, image.Copy, image.NegativePrompt = versions[0].TaskID, versions[0].Prompt, versions[0].Copy, versions[0].NegativePrompt
+	updated, err := svc.UpdateEcommerceRoundImage("user", saved.ID, round.ID, image.ID, EcommerceRoundImageUpdateRequest{Version: round.Version, Image: &image})
+	if err != nil || updated.Plan.Images[0].TaskID != "version-one" || len(updated.Plan.Images[0].Versions) != 2 {
+		t.Fatalf("version switch failed: %#v %v", updated, err)
+	}
+}
+
+func TestEcommerceImageVersionsValidateInactiveTaskOwnershipAndBinding(t *testing.T) {
+	svc, db, _, _ := creationTestServiceOnDatabase(t, newInspirationReferenceTestDB(t))
+	for _, task := range []model.Task{
+		{ID: "owned", UserID: "user", ProjectID: "project", Type: "canvas_image"},
+		{ID: "foreign", UserID: "other", ProjectID: "project", Type: "canvas_image"},
+		{ID: "other-project", UserID: "user", ProjectID: "elsewhere", Type: "canvas_image"},
+		{ID: "wrong-kind", UserID: "user", ProjectID: "project", Type: "canvas_text"},
+		{ID: "previously-linked", UserID: "user", Type: "canvas_image"},
+	} {
+		if err := db.Create(&task).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	version := func(id string) model.EcommerceImageVersion {
+		return model.EcommerceImageVersion{ID: id, TaskID: id, Prompt: "p", ImageModel: "m", Ratio: "1:1", Resolution: "1k"}
+	}
+	for _, id := range []string{"foreign", "other-project", "wrong-kind", "missing"} {
+		image := model.EcommercePlanTask{ID: "slot", TaskID: "owned", Versions: []model.EcommerceImageVersion{version("owned"), version(id)}}
+		if err := svc.validateEcommerceImageVersions("user", "project", []model.EcommercePlanTask{image}); err == nil {
+			t.Fatalf("accepted inactive version %s", id)
+		}
+	}
+	for _, images := range [][]model.EcommercePlanTask{
+		{{ID: "slot", TaskID: "missing", Versions: []model.EcommerceImageVersion{version("owned")}}},
+		{{ID: "slot", TaskID: "owned", Versions: []model.EcommerceImageVersion{version("owned"), version("owned")}}},
+		{{ID: "slot", TaskID: "owned", Versions: []model.EcommerceImageVersion{version("owned")}}, {ID: "other-slot", TaskID: "owned"}},
+	} {
+		if err := svc.validateEcommerceImageVersions("user", "project", images); err == nil {
+			t.Fatalf("accepted invalid binding: %#v", images)
+		}
+	}
+	image := model.EcommercePlanTask{ID: "slot", TaskID: "previously-linked", Versions: []model.EcommerceImageVersion{version("previously-linked")}}
+	if err := svc.validateEcommerceImageVersions("user", "project", []model.EcommercePlanTask{image}); err == nil {
+		t.Fatal("unlinked task without project was accepted")
+	}
+	if err := svc.validateEcommerceImageVersions("user", "project", []model.EcommercePlanTask{image}, `{"images":[{"id":"slot","taskId":"previously-linked"}]}`); err != nil {
+		t.Fatalf("stored slot task must remain editable: %v", err)
 	}
 }

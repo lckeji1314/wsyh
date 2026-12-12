@@ -210,12 +210,35 @@ export async function recordCanvas(source: PrevisCaptureSource, duration: number
                 window.clearTimeout(timer);
                 if (activeRecorder.state !== "inactive") activeRecorder.stop();
             };
+            // 首帧在调用 start 时就能被采集，冷启动的 start 事件却可能晚于整个短镜头。
+            // 立即按镜头时间送帧，正常结束时等编码器就绪，避免片头停顿或过早停录丢帧。
+            let encoderReady = false;
+            let framesComplete = false;
+            const tick = () => {
+                try {
+                    const elapsed = (performance.now() - recordingStartedAt) / 1000;
+                    if (elapsed >= duration) {
+                        framesComplete = true;
+                        if (encoderReady) stop();
+                        return;
+                    }
+                    surface.render(mode, Math.floor(elapsed * fps) / fps);
+                    timer = window.setTimeout(tick, 1000 / fps);
+                } catch (error) {
+                    stop(error instanceof Error ? error : new Error("录制期间渲染失败"));
+                }
+            };
             onAbort = () => stop(new Error("录制已取消"));
             onHidden = () => {
                 if (document.hidden) stop(new Error("录制已中止：请保持世界引擎标签页可见"));
             };
             activeRecorder.ondataavailable = (event) => {
                 if (event.data.size) chunks.push(event.data);
+            };
+            activeRecorder.onstart = () => {
+                encoderReady = true;
+                // 冷启动时在 start 回调内同步 stop 会丢掉仍在编码队列中的后续帧。
+                if (framesComplete && !failure) timer = window.setTimeout(stop, 100);
             };
             activeRecorder.onerror = () => {
                 reject(new Error("视频编码失败"));
@@ -229,20 +252,7 @@ export async function recordCanvas(source: PrevisCaptureSource, duration: number
             options.signal?.addEventListener("abort", onAbort, { once: true });
             document.addEventListener("visibilitychange", onHidden);
             activeRecorder.start(250);
-            const start = performance.now();
-            const tick = () => {
-                try {
-                    const elapsed = (performance.now() - start) / 1000;
-                    if (elapsed >= duration) {
-                        stop();
-                        return;
-                    }
-                    surface.render(mode, Math.floor(elapsed * fps) / fps);
-                    timer = window.setTimeout(tick, 1000 / fps);
-                } catch (error) {
-                    stop(error instanceof Error ? error : new Error("录制期间渲染失败"));
-                }
-            };
+            const recordingStartedAt = performance.now();
             timer = window.setTimeout(tick, 1000 / fps);
             watchdog = window.setTimeout(
                 () => {

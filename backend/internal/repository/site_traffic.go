@@ -102,13 +102,13 @@ const siteTrafficCountsSQL = `COUNT(DISTINCT CASE WHEN type = 'page_view' THEN v
 	COUNT(DISTINCT CASE WHEN type = 'page_view' THEN session_hash END) AS visits,
 	COUNT(CASE WHEN type = 'action' THEN 1 END) AS actions`
 
-// 所有读聚合共用当前13页范围；旧分类原始行保留，不把旧tools归入图片或视频。
+// 所有读聚合共用当前页面范围；旧分类原始行保留，不把旧tools归入具体媒体。
 const siteTrafficCurrentPagesSQL = `page IN ('inspirations', 'create', 'canvas_list', 'canvas', 'assets', 'history',
-	'ecommerce', 'ecommerce_pipeline', 'drama', 'skills', 'referral', 'tools_image', 'tools_video')`
+	'ecommerce', 'ecommerce_pipeline', 'drama', 'skills', 'referral', 'tools_image', 'tools_video', 'tools_audio', 'tools_model')`
 
-// 只用于读聚合：12个侧栏来源、灵感/画布显式新建和创作提交；不能据此收紧采集入参。
+// 只用于读聚合：侧栏来源、灵感/画布显式新建和创作提交；不能据此收紧采集入参。
 const siteTrafficMeasuredActionSQL = `((page IN ('inspirations', 'create', 'canvas_list', 'assets', 'history',
-	'ecommerce', 'ecommerce_pipeline', 'drama', 'skills', 'referral', 'tools_image', 'tools_video')
+	'ecommerce', 'ecommerce_pipeline', 'drama', 'skills', 'referral', 'tools_image', 'tools_video', 'tools_audio', 'tools_model')
 	AND action IN ('open_create', 'open_ecommerce'))
 	OR (page IN ('inspirations', 'canvas_list', 'canvas') AND action = 'new_canvas')
 	OR (page = 'create' AND action IN ('creation_submit_text', 'creation_submit_image',

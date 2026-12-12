@@ -79,5 +79,13 @@
     [data-admin-root] .eac-availability > li > .eac-readiness-actions {
         grid-column: 2;
         justify-self: start;
+        flex-wrap: wrap;
+    }
+}
+
+@media (max-width: 640px) {
+    [data-admin-root] .eac-availability > li {
+        gap: 10px;
+        padding: 12px 14px;
     }
 }

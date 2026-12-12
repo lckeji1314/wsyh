@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -10,6 +11,32 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
+
+func TestTaskHeaderValuesAreEncryptedAndRestored(t *testing.T) {
+	s := &Service{dataDir: channelTestDataDir(t)}
+	input := map[string]any{"config": map[string]any{"headers": []any{map[string]any{"name": "x-api-key", "value": "vendor-secret"}, map[string]any{"name": "x-version", "value": "v1"}}}}
+	if err := s.protectTaskSecrets(input); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := json.Marshal(input)
+	if strings.Contains(string(first), "vendor-secret") {
+		t.Fatal("custom header secret persisted in plaintext")
+	}
+	if err := s.protectTaskSecrets(input); err != nil {
+		t.Fatal(err)
+	}
+	second, _ := json.Marshal(input)
+	if string(first) != string(second) {
+		t.Fatal("headers were encrypted twice")
+	}
+	decoded, err := s.decryptTaskInputJSON(string(first))
+	if err != nil || !strings.Contains(decoded, "vendor-secret") {
+		t.Fatalf("headers were not restored: %v", err)
+	}
+	if strings.Contains(publicTaskInputJSON(decoded), "vendor-secret") {
+		t.Fatal("private header leaked through task output")
+	}
+}
 
 func TestNormalizeTaskInputMakesTypedProviderConfigBillable(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})

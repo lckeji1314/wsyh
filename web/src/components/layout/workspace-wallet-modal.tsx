@@ -28,6 +28,7 @@ import { useUserStore } from "@/stores/use-user-store";
 type WalletModalTab = "topup" | "redeem" | "income" | "history" | "orders";
 
 const storageGrantsQueryKey = ["account-storage-grants"] as const;
+const PAYMENT_CATALOG_REFRESH_INTERVAL_MS = 30_000;
 
 export function WorkspaceWalletHost() {
     const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
@@ -125,6 +126,7 @@ export function WorkspaceWalletModal({
     const [redeeming, setRedeeming] = useState(false);
     const requestSequence = useRef(0);
     const configSequence = useRef(0);
+    const pendingConfigSequence = useRef<number | null>(null);
     const storageQuery = useAccountFileStorageUsage(open);
     const membershipEnd = useUserStore((state) => state.userGroup?.membershipEndsAt);
     const membership = useQuery({ queryKey: [...membershipQueryKey, userId], queryFn: getMembership, enabled: open && (Boolean(membershipEnd) || products.some((p) => p.kind === "membership")) });
@@ -159,13 +161,18 @@ export function WorkspaceWalletModal({
         void reloadWallet(1, nextTab === "income" ? "income" : "expenses");
     };
 
-    const reloadPaymentConfig = async () => {
+    const reloadPaymentConfig = async (background = false) => {
+        if (background && pendingConfigSequence.current !== null) return;
         const sequence = ++configSequence.current;
-        setPaymentsLoading(true);
-        setPaymentsError("");
+        pendingConfigSequence.current = sequence;
+        if (!background) {
+            setPaymentsLoading(true);
+            setPaymentsError("");
+        }
         try {
             const [productResult, providerResult, settingsResult] = await Promise.all([listTopupProducts(), listPaymentProviders(), getPaymentSettings()]);
             if (sequence !== configSequence.current) return;
+            setPaymentsError("");
             const now = Date.now();
             const enabledProducts = productResult.products.filter((item) => item.enabled && topupProductPurchasable(item, now));
             const usableProviders = providerResult.providers.filter((item) => item.enabled && item.pluginEnabled && item.configured);
@@ -179,9 +186,12 @@ export function WorkspaceWalletModal({
         } catch (error) {
             if (sequence === configSequence.current) setPaymentsError(error instanceof Error ? error.message : t("account.wallet.configLoadFailed"));
         } finally {
+            if (pendingConfigSequence.current === sequence) pendingConfigSequence.current = null;
             if (sequence === configSequence.current) setPaymentsLoading(false);
         }
     };
+    const reloadPaymentConfigRef = useRef(reloadPaymentConfig);
+    reloadPaymentConfigRef.current = reloadPaymentConfig;
 
     useEffect(() => {
         setInvoiceOrderId("");
@@ -202,6 +212,7 @@ export function WorkspaceWalletModal({
         return () => {
             requestSequence.current += 1;
             configSequence.current += 1;
+            pendingConfigSequence.current = null;
         };
     }, [open, userId, initialCategory, initialTab, creditsEnabled]);
 
@@ -229,6 +240,39 @@ export function WorkspaceWalletModal({
     };
 
     const payment = usePaymentOrderFlow({ onGranted: announceGranted, onProductChanged: reloadPaymentConfig });
+
+    useEffect(() => {
+        if (!open || !userId || activeTab !== "topup" || payment.creating) return;
+        let stopped = false;
+        let refreshing = false;
+        let timer: number | undefined;
+        const schedule = () => {
+            window.clearTimeout(timer);
+            if (!stopped && document.visibilityState !== "hidden") timer = window.setTimeout(refresh, PAYMENT_CATALOG_REFRESH_INTERVAL_MS);
+        };
+        const refresh = async () => {
+            if (stopped || refreshing || document.visibilityState === "hidden") return;
+            refreshing = true;
+            try {
+                await reloadPaymentConfigRef.current(true);
+            } finally {
+                refreshing = false;
+                schedule();
+            }
+        };
+        const handleVisibility = () => {
+            window.clearTimeout(timer);
+            if (document.visibilityState !== "hidden") void refresh();
+        };
+        // The catalog omits upcoming and unavailable offers, so their next opening time is unknown locally.
+        schedule();
+        document.addEventListener("visibilitychange", handleVisibility);
+        return () => {
+            stopped = true;
+            window.clearTimeout(timer);
+            document.removeEventListener("visibilitychange", handleVisibility);
+        };
+    }, [open, userId, activeTab, payment.creating]);
 
     useEffect(() => {
         if (payment.order) void queryClient.invalidateQueries({ queryKey: paymentOrdersQueryKey });

@@ -1,6 +1,6 @@
-import { Modal } from "antd";
 import { ArrowUpRight, Check, LoaderCircle, PencilLine, Sparkles, Wand2 } from "lucide-react";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { AppModal } from "@/components/ui/product/app-modal/app-modal";
 import type { EcommerceCreativeDirection, EcommerceStyleRewrite } from "@/services/api/ecommerce";
 import { DirectionEditor, directionDescription, directionSwatches, rewriteDirection } from "./direction-cards";
 import "./style-picker.css";
@@ -144,7 +144,7 @@ export function CommerceStylePicker({
     };
     const total = directions.length + library.length;
     return (
-        <Modal open={open} onCancel={onClose} footer={null} width={1120} centered destroyOnHidden title="选择视觉风格" className="commerce-style-picker-modal" rootClassName="commerce-style-picker-root">
+        <AppModal flush open={open} onCancel={onClose} footer={null} width="min(1120px, calc(100vw - 24px))" centered destroyOnHidden title="选择视觉风格" className="commerce-style-picker-modal" rootClassName="commerce-style-picker-root">
             <div className="commerce-style-picker">
                 <header className="commerce-style-picker-head">
                     <span className="commerce-style-picker-avatar" aria-hidden="true">
@@ -270,6 +270,6 @@ export function CommerceStylePicker({
                     </div>
                 </footer>
             </div>
-        </Modal>
+        </AppModal>
     );
 }

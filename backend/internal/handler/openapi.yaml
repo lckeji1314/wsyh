@@ -6676,7 +6676,7 @@ paths:
                   type: object
                   additionalProperties: false
                   properties:
-                    kind: { type: string, enum: [image, video] }
+                    kind: { type: string, enum: [image, video, audio, model] }
                     toolId: { type: string }
                     presetId: { type: string }
                 parameters:
@@ -6692,6 +6692,26 @@ paths:
                     resolution: { type: string }
                     generateAudio: { type: boolean }
                     watermark: { type: boolean }
+                    audioMode: { type: string, description: 所选模型声明的音频操作标识 }
+                    audioParameters: { type: object, additionalProperties: true, description: 按音频操作声明校验的参数对象，不接受密钥或上游地址 }
+                    audioVoice: { type: string }
+                    audioFormat: { type: string }
+                    audioSpeed: { type: string }
+                    audioInstructions: { type: string }
+                    audioLanguage: { type: string }
+                    audioDialect: { type: string }
+                    audioEmotionControlMethod: { type: string }
+                    audioEmotionRandom: { type: string }
+                    audioEmotionHappy: { type: string }
+                    audioEmotionAngry: { type: string }
+                    audioEmotionSad: { type: string }
+                    audioEmotionAfraid: { type: string }
+                    audioEmotionDisgusted: { type: string }
+                    audioEmotionMelancholic: { type: string }
+                    audioEmotionSurprised: { type: string }
+                    audioEmotionCalm: { type: string }
+                    modelOperation: { type: string, enum: [text_to_model, image_to_model, multiview_to_model] }
+                    modelParameters: { type: object, additionalProperties: true, description: 按模型操作声明校验的参数对象 }
                 references:
                   type: array
                   maxItems: 20
@@ -6705,7 +6725,7 @@ paths:
                       role:
                         {
                           type: string,
-                          enum: [reference, first_frame, last_frame],
+                          enum: [reference, first_frame, last_frame, front, left, back, right],
                         }
                       slotKey: { type: string }
       responses:
@@ -6726,7 +6746,7 @@ paths:
       parameters:
         - in: query
           name: kind
-          schema: { type: string, enum: [image, video] }
+          schema: { type: string, enum: [image, video, audio, model] }
       responses:
         "200":
           $ref: "#/components/responses/Envelope"
@@ -7398,7 +7418,7 @@ components:
       type: object
       required: [kind, name]
       properties:
-        kind: { type: string, enum: [image, video] }
+        kind: { type: string, enum: [image, video, audio, model] }
         categoryId: { type: string }
         name: { type: string }
         subtitle: { type: string }

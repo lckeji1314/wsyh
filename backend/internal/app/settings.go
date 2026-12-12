@@ -582,6 +582,12 @@ func (s *Service) protectTaskSecrets(value interface{}) error {
 	switch item := value.(type) {
 	case map[string]interface{}:
 		for key, child := range item {
+			if key == "headers" {
+				if err := s.transformTaskHeaderSecrets(child, true); err != nil {
+					return err
+				}
+				continue
+			}
 			if isTaskSecretField(key) {
 				secret, _ := child.(string)
 				if secret != "" && secret != "system" && !strings.HasPrefix(secret, encryptedSettingPrefix) {
@@ -626,6 +632,12 @@ func (s *Service) decryptTaskSecrets(value interface{}) error {
 	switch item := value.(type) {
 	case map[string]interface{}:
 		for key, child := range item {
+			if key == "headers" {
+				if err := s.transformTaskHeaderSecrets(child, false); err != nil {
+					return err
+				}
+				continue
+			}
 			if isTaskSecretField(key) {
 				secret, _ := child.(string)
 				if strings.HasPrefix(secret, encryptedSettingPrefix) {
@@ -645,6 +657,51 @@ func (s *Service) decryptTaskSecrets(value interface{}) error {
 		for _, child := range item {
 			if err := s.decryptTaskSecrets(child); err != nil {
 				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Header credentials are not limited to Authorization: provider-defined values
+// must receive the same at-rest protection and execution-time restoration.
+func (s *Service) transformTaskHeaderSecrets(value any, encrypt bool) error {
+	transform := func(text string) (string, error) {
+		if text == "" {
+			return text, nil
+		}
+		if encrypt {
+			if strings.HasPrefix(text, encryptedSettingPrefix) {
+				return text, nil
+			}
+			return s.encryptSettingSecret(text)
+		}
+		if strings.HasPrefix(text, encryptedSettingPrefix) {
+			return s.decryptSettingSecret(text)
+		}
+		return text, nil
+	}
+	switch headers := value.(type) {
+	case []any:
+		for _, entry := range headers {
+			if header, ok := entry.(map[string]any); ok {
+				if raw, ok := header["value"].(string); ok {
+					converted, err := transform(raw)
+					if err != nil {
+						return err
+					}
+					header["value"] = converted
+				}
+			}
+		}
+	case map[string]any:
+		for name, raw := range headers {
+			if text, ok := raw.(string); ok {
+				converted, err := transform(text)
+				if err != nil {
+					return err
+				}
+				headers[name] = converted
 			}
 		}
 	}

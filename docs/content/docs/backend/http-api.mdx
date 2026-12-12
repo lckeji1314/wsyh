@@ -11,7 +11,7 @@ description: 信封、错误码与 OpenAPI
 
 ### 分页与按需读取
 
-`GET /inspirations?page=1&pageSize=24&q=&category=` 返回 `{entries,page,pageSize,hasMore}`。page 最大10000，pageSize 最大100，q 最多100字，category 最多80字。列表查询只选摘要列，额外取一条判断 hasMore，不做全量 count；作者和媒体信息批量查询，不读取提示词正文、参考数组和完整画布快照。
+`GET /inspirations?page=1&pageSize=24&q=&category=&media=all&feed=latest` 返回 `{entries,page,pageSize,hasMore}`。page 最大10000，pageSize 最大100，q 按标题或分类搜索，最多100字，category 最多80字。列表查询只选摘要列，额外取一条判断 hasMore，不做全量 count；作者和媒体信息批量查询，不读取提示词正文、参考数组和完整画布快照。
 
 摘要保留 id、ownerId、author、title、category、mode、image、workUrl、workKind、hasCanvas、hasReferences、status、revision。hasCanvas仍表示关联画布。详情按需读取制作信息，完整画布通过既有单独接口读取。无效会话不降级游客，公共读只允许 approved 或本人内容；他人看不到审核备注和审核人。管理列表也省略画布快照、提示词和参考素材详情，审核时单独读取完整条目。
 
@@ -375,7 +375,8 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 | 接口 | 入参与结果 |
 | --- | --- |
-| `GET /api/inspirations` | `data={entries}`，按创建时间倒序、ID 升序；条目仅含 `id/ownerId/author/title/category/mode/image/workUrl/workKind/hasCanvas/hasReferences/status/revision` |
+| `GET /api/inspirations` | `data={entries,page,pageSize,hasMore}`，支持标题/分类、媒体和精选筛选；默认创建时间倒序、ID 升序；条目仅含 `id/ownerId/author/title/category/mode/image/workUrl/workKind/hasCanvas/hasReferences/status/revision` |
+| `POST /api/inspirations/query` | 只读收藏查询，支持相同筛选及`feed=favorites` 与有序 `favoriteIds`，先筛选后分页，不改变作品可见性或保存收藏 |
 | `GET /api/inspirations/:id` | 返回 `revision/status/prompt/references/canvasId/canvas/canvasPrepared/reviewNote/coverResourceId/workResourceId/workFromCanvas/coverFromCanvas`；不重复返回列表展示字段和作者信息，他人的未通过投稿返回 404 |
 | `POST /api/inspirations` | 创建待审灵感，返回完整条目；可带 `clientId`，相同作者重试返回原记录 |
 | `PUT /api/inspirations/:id` | 作者提交当前 `revision` 全量替换可编辑字段，修订号递增并重新待审；旧修订返回 409 |
@@ -456,6 +457,10 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 未保存策略时两项奖励均为 0、默认倍率为 10000；已有正数配置不因升级自动覆盖。发放与展示读取最新数据库策略，不使用进程缓存；更新不影响已完成入账、已读旧策略的在途请求或已创建的计费订单。已有账号的密码、验证码和第三方登录不补发注册奖励。`POST /api/wallet/checkin` 在签到奖励为 0 时返回业务错误，不新增签到入账。历史赠送核对见[注册与签到积分赠送](./credit-rewards)。
 
 ## 电商连续创作与逐屏差异
+
+单张作品的 `versions` 保存最多 50 个生成版本，`id` 与 `taskId` 一致且不重复，当前选中的 `taskId` 必须在版本列表内。版本包含提示词、成品文案、负面词、手动编辑标记、模型、画幅、分辨率及创建时间；当前项目保存和历史轮次编辑使用同一校验。服务器核对任务用户、图片任务类型及项目关联；没有项目字段的既有任务，仅在原服务端同槽位已经绑定时保留。产物资源从实际任务结果读取，不信任客户端提供的版本资源标识。
+
+重绘、失败重试及版本切换均保留版本关系，普通素材删除和孤儿清理识别当前项目、历史轮次及未选中版本的任务产物引用。用户明确选择彻底删除时仍按既有规则处理，可能使历史图片不可用。旧实现已经丢失的版本关系无法凭空恢复。
 
 电商策划从当前用户拥有的项目读取最近 20 页已提交历史；只有商品参考图存在交集时才继承商品文案上下文，Logo、模特和借鉴图不用于关联商品。历史文字不作为新规格或功效的证据。
 

@@ -22,7 +22,7 @@ var siteTrafficLocation = time.FixedZone("Asia/Shanghai", 8*60*60)
 var siteTrafficPages = map[string]struct{}{
 	"inspirations": {}, "create": {}, "canvas_list": {}, "canvas": {},
 	"assets": {}, "history": {}, "ecommerce": {}, "ecommerce_pipeline": {}, "drama": {},
-	"skills": {}, "referral": {}, "tools_image": {}, "tools_video": {},
+	"skills": {}, "referral": {}, "tools_image": {}, "tools_video": {}, "tools_audio": {}, "tools_model": {},
 }
 
 var siteTrafficActions = map[string]struct{}{

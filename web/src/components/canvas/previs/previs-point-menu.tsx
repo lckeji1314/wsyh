@@ -1,6 +1,6 @@
 import { InputNumber } from "antd";
 import { Copy, MapPin, MoveRight, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { PREVIS_TRAVEL_STYLES } from "@/lib/canvas/previs/previs-travel";
 import type { PrevisMarker, PrevisTravelStyle } from "@/types/previs";
@@ -42,8 +42,22 @@ export function PrevisPointMenu({
 }) {
     const rootRef = useRef<HTMLDivElement>(null);
     const [style, setStyle] = useState<PrevisTravelStyle>("run");
+    const [position, setPosition] = useState({ left: 8, top: 8 });
     const remaining = Math.max(0.1, shotDuration - playhead);
     const [duration, setDuration] = useState(() => Math.min(3, remaining));
+    useLayoutEffect(() => {
+        const place = () => {
+            const menu = rootRef.current;
+            if (!menu) return;
+            const rect = menu.getBoundingClientRect();
+            const left = Math.min(Math.max(8, screen.x + 8), Math.max(8, window.innerWidth - rect.width - 8));
+            const top = Math.min(Math.max(8, screen.y + 8), Math.max(8, window.innerHeight - rect.height - 8));
+            setPosition({ left, top });
+        };
+        place();
+        window.addEventListener("resize", place);
+        return () => window.removeEventListener("resize", place);
+    }, [actorName, cameraName, markers.length, screen.x, screen.y]);
     useEffect(() => {
         const close = (event: PointerEvent) => {
             if (event.target instanceof Node && !rootRef.current?.contains(event.target)) onClose();
@@ -58,11 +72,16 @@ export function PrevisPointMenu({
             document.removeEventListener("keydown", escape);
         };
     }, [onClose]);
-    const width = 300;
-    const left = Math.min(Math.max(8, screen.x + 8), window.innerWidth - width - 8);
-    const top = Math.min(Math.max(8, screen.y + 8), window.innerHeight - (actorName ? 360 : 200));
     return (
-        <div ref={rootRef} className="pv-point-menu" role="menu" aria-label="坐标点" style={{ left, top, width }} data-canvas-no-zoom onContextMenu={(event) => event.preventDefault()}>
+        <div
+            ref={rootRef}
+            className="pv-point-menu"
+            role="menu"
+            aria-label="坐标点"
+            style={{ ...position, width: 300, maxWidth: "calc(100vw - 16px)", maxHeight: "calc(100vh - 16px)", overflowY: "auto", overscrollBehavior: "contain" }}
+            data-canvas-no-zoom
+            onContextMenu={(event) => event.preventDefault()}
+        >
             <div className="pv-point-menu__head">
                 <MapPin className="size-3.5" aria-hidden />
                 <span className="pv-point-menu__coord">

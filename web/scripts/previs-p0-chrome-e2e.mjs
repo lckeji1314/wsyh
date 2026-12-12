@@ -10,10 +10,13 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createServer } from "node:net";
+import { connect as connectTcp, createServer } from "node:net";
 
 const CHROME_CANDIDATES = [
     process.env.CHROME_BIN,
+    process.env.ProgramFiles && join(process.env.ProgramFiles, "Google", "Chrome", "Application", "chrome.exe"),
+    process.env["ProgramFiles(x86)"] && join(process.env["ProgramFiles(x86)"], "Google", "Chrome", "Application", "chrome.exe"),
+    process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Google", "Chrome", "Application", "chrome.exe"),
     "/usr/bin/google-chrome",
     "/usr/bin/google-chrome-stable",
     "/opt/google/chrome/chrome",
@@ -74,17 +77,20 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** 启动 Vite DEV，等待 ready 行或 TCP 可连接；超时即抛。 */
 async function launchVite(port) {
-    // package.json 仍可由 Bun 直接执行；没有 Bun 时用 Node 调本地 Vite 入口。
-    // 不能把 `vite` 同时当作 bunx 子命令和 Vite 根目录传入，否则会启动到
-    // <web>/vite，SPA 根路径与 /dev/previs-repro 都会返回 404。
+    // 直接启动 Vite 的 JS 入口，避免 bunx 在 Windows 上留下它另启的 node.exe。
     const viteEntry = join(process.cwd(), "node_modules", "vite", "bin", "vite.js");
-    const command = process.versions.bun ? "bunx" : process.execPath;
-    const args = process.versions.bun ? ["vite"] : [viteEntry];
-    const child = spawn(command, [...args, "--host", "127.0.0.1", "--port", String(port), "--strictPort"], {
+    const command = process.versions.bun ? "node" : process.execPath;
+    const child = spawn(command, [viteEntry, "--host", "127.0.0.1", "--port", String(port), "--strictPort"], {
         cwd: process.cwd(),
         stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
     });
+    child.closeCheckPort = port;
     let log = "";
+    let spawnError = null;
+    child.once("error", (error) => {
+        spawnError = error;
+    });
     child.stdout.on("data", (d) => {
         log += d.toString();
     });
@@ -92,18 +98,24 @@ async function launchVite(port) {
         log += d.toString();
     });
 
-    const deadline = Date.now() + 120000;
-    while (Date.now() < deadline) {
-        if (child.exitCode !== null) throw new Error(`Vite exited early (code ${child.exitCode}):\n${log}`);
-        try {
-            const res = await fetch(`http://127.0.0.1:${port}/dev/previs-repro`);
-            if (res.ok) return child;
-        } catch {
-            // not up yet
+    try {
+        const deadline = Date.now() + 120000;
+        while (Date.now() < deadline) {
+            if (spawnError) throw new Error(`Unable to start Vite: ${String(spawnError.message || spawnError)}\n${log}`);
+            if (child.exitCode !== null || child.signalCode !== null) throw new Error(`Vite exited early (code ${child.exitCode}, signal ${child.signalCode}):\n${log}`);
+            try {
+                const res = await fetch(`http://127.0.0.1:${port}/dev/previs-repro`);
+                if (res.ok) return child;
+            } catch {
+                // not up yet
+            }
+            await sleep(500);
         }
-        await sleep(500);
+        throw new Error(`Vite did not become ready within 120s:\n${log}`);
+    } catch (error) {
+        if (child.pid !== undefined) await stopExact(child, "vite");
+        throw error;
     }
-    throw new Error(`Vite did not become ready within 120s:\n${log}`);
 }
 
 /** 启动 headless Chrome 并等待 CDP /json/version；超时即抛。 */
@@ -122,8 +134,13 @@ async function launchChrome(chromePath, cdpPort, profileDir) {
     if (process.platform === "linux" || process.env.CI) args.push("--no-sandbox", "--disable-dev-shm-usage");
     args.push("about:blank");
 
-    const child = spawn(chromePath, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(chromePath, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    child.closeCheckPort = cdpPort;
     let log = "";
+    let spawnError = null;
+    child.once("error", (error) => {
+        spawnError = error;
+    });
     child.stdout.on("data", (d) => {
         log += d.toString();
     });
@@ -131,18 +148,24 @@ async function launchChrome(chromePath, cdpPort, profileDir) {
         log += d.toString();
     });
 
-    const deadline = Date.now() + 60000;
-    while (Date.now() < deadline) {
-        if (child.exitCode !== null) throw new Error(`Chrome exited early (code ${child.exitCode}):\n${log}`);
-        try {
-            const res = await fetch(`http://127.0.0.1:${cdpPort}/json/version`);
-            if (res.ok) return child;
-        } catch {
-            // not up yet
+    try {
+        const deadline = Date.now() + 60000;
+        while (Date.now() < deadline) {
+            if (spawnError) throw new Error(`Unable to start Chrome: ${String(spawnError.message || spawnError)}\n${log}`);
+            if (child.exitCode !== null || child.signalCode !== null) throw new Error(`Chrome exited early (code ${child.exitCode}, signal ${child.signalCode}):\n${log}`);
+            try {
+                const res = await fetch(`http://127.0.0.1:${cdpPort}/json/version`);
+                if (res.ok) return child;
+            } catch {
+                // not up yet
+            }
+            await sleep(400);
         }
-        await sleep(400);
+        throw new Error(`Chrome CDP did not become ready within 60s:\n${log}`);
+    } catch (error) {
+        if (child.pid !== undefined) await stopExact(child, "chrome");
+        throw error;
     }
-    throw new Error(`Chrome CDP did not become ready within 60s:\n${log}`);
 }
 
 /**
@@ -194,7 +217,8 @@ async function connectCdp(cdpPort) {
         }
 
         if (msg.id && pending.has(msg.id)) {
-            const { resolve, reject } = pending.get(msg.id);
+            const { resolve, reject, timer } = pending.get(msg.id);
+            clearTimeout(timer);
             pending.delete(msg.id);
             if (msg.error) reject(new Error(`CDP error: ${JSON.stringify(msg.error)}`));
             else resolve(msg.result);
@@ -228,14 +252,14 @@ async function connectCdp(cdpPort) {
     const send = (method, params = {}) => {
         const id = ++nextId;
         return new Promise((resolve, reject) => {
-            pending.set(id, { resolve, reject });
-            ws.send(JSON.stringify({ id, method, params }));
-            setTimeout(() => {
+            const timer = setTimeout(() => {
                 if (pending.has(id)) {
                     pending.delete(id);
                     reject(new Error(`CDP timeout: ${method}`));
                 }
             }, 30000);
+            pending.set(id, { resolve, reject, timer });
+            ws.send(JSON.stringify({ id, method, params }));
         });
     };
 
@@ -383,21 +407,65 @@ async function connectCdp(cdpPort) {
     return { send, evaluate, poll, click, clickText, clickPoint, navigateFresh, problems, close: () => ws.close() };
 }
 
-/**
- * 只终止本脚本记录的子进程：先 SIGTERM，有界等待后才对同一 PID SIGKILL。
- *
- * 被信号杀死的 Node 子进程 exitCode 仍为 null，只有 signalCode 有值，
- * 因此「已停止」必须同时看两者，否则会误判成还在运行并一路等到硬截止。
- */
+async function waitForPortClosed(port, name) {
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+        const result = await new Promise((resolve) => {
+            const socket = connectTcp(port, "127.0.0.1");
+            let settled = false;
+            const finish = (value) => {
+                if (settled) return;
+                settled = true;
+                socket.destroy();
+                resolve(value);
+            };
+            socket.setTimeout(1000, () => finish("timeout"));
+            socket.once("connect", () => finish("listening"));
+            socket.once("error", () => finish("closed"));
+        });
+        if (result === "closed") return;
+        if (result === "timeout") throw new Error(`Timed out checking port ${port} after stopping ${name}`);
+        await sleep(100);
+    }
+    throw new Error(`Port ${port} is still accepting connections after stopping ${name}`);
+}
+
+/** 只终止本脚本记录的进程；Windows 用 taskkill /T 一并结束其子进程。 */
 async function stopExact(child, name) {
     if (!child) return;
     const stopped = () => child.exitCode !== null || child.signalCode !== null;
-    if (stopped()) return;
-
-    try {
-        child.kill("SIGTERM");
-    } catch {
-        /* already gone */
+    let treeKillError = "";
+    if (!stopped() && process.platform === "win32" && child.pid !== undefined) {
+        try {
+            const code = await new Promise((resolve, reject) => {
+                const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+                const timer = setTimeout(() => {
+                    reject(new Error("taskkill did not exit within 5s"));
+                    try {
+                        killer.kill("SIGKILL");
+                    } catch {
+                        /* taskkill may have just exited */
+                    }
+                }, 5000);
+                killer.once("error", (error) => {
+                    clearTimeout(timer);
+                    reject(error);
+                });
+                killer.once("exit", (code) => {
+                    clearTimeout(timer);
+                    resolve(code);
+                });
+            });
+            if (code !== 0) treeKillError = `taskkill exited with code ${code}`;
+        } catch (error) {
+            treeKillError = String(error?.message || error);
+        }
+    } else if (!stopped()) {
+        try {
+            child.kill("SIGTERM");
+        } catch {
+            /* already gone */
+        }
     }
     const deadline = Date.now() + 8000;
     while (Date.now() < deadline && !stopped()) await sleep(200);
@@ -412,9 +480,16 @@ async function stopExact(child, name) {
         while (Date.now() < hard && !stopped()) await sleep(200);
     }
 
-    if (!stopped()) {
-        throw new Error(`Failed to stop ${name} (pid=${child.pid}) after SIGTERM and SIGKILL`);
+    if (!stopped()) throw new Error(`Failed to stop ${name} (pid=${child.pid}) after process-tree termination${treeKillError ? `: ${treeKillError}` : ""}`);
+    if (child.closeCheckPort) {
+        try {
+            await waitForPortClosed(child.closeCheckPort, name);
+        } catch (error) {
+            const detail = String(error?.message || error);
+            throw new Error(`${detail}${treeKillError ? `; ${treeKillError}` : ""}`);
+        }
     }
+    if (treeKillError) throw new Error(`Failed to confirm process-tree termination for ${name} (pid=${child.pid}): ${treeKillError}`);
     console.log(`      stopped ${name} (pid=${child.pid}, exit=${child.exitCode}, signal=${child.signalCode})`);
 }
 
@@ -960,21 +1035,106 @@ async function shotOutputs(cdp, baseUrl) {
     );
     assert(result.maxColorError <= 2, "G5 beauty matches default framebuffer tone mapping", `max error=${result.maxColorError}`);
     const recording = await cdp.evaluate(`(async () => {
-        const handle=window.__previsCaptureTest.handle;
-        const blob=await handle.recordVideo(.6,12,'depth',{longEdge:320});
-        const video=document.createElement('video'),url=URL.createObjectURL(blob);video.muted=true;
-        try { await new Promise((resolve,reject)=>{video.onloadeddata=resolve;video.onerror=()=>reject(new Error('recording cannot decode'));video.src=url;});
-            const abort=new AbortController();const pending=handle.recordVideo(2,12,'beauty',{longEdge:320,signal:abort.signal});abort.abort();
-            let cancelled=false;try{await pending;}catch{cancelled=true;}
-            return {bytes:blob.size,width:video.videoWidth,height:video.videoHeight,cancelled};
-        } finally {video.removeAttribute('src');video.load();URL.revokeObjectURL(url);}
+        const {handle,root}=window.__previsCaptureTest;
+        const duration = 0.6, fps = 12;
+        const decode = async (blob) => {
+            const video = document.createElement('video'), url = URL.createObjectURL(blob);
+            const canvas = document.createElement('canvas'), context = canvas.getContext('2d', {willReadFrequently: true});
+            const times = [];
+            let first, last, timeout, callback;
+            video.muted = true;
+            try {
+                await new Promise((resolve, reject) => {
+                    timeout = setTimeout(() => reject(new Error('recording playback did not end')), 6000);
+                    video.onended = resolve;
+                    video.onerror = () => reject(new Error(video.error?.message || 'recording decode failed'));
+                    const onFrame = (_, {mediaTime}) => {
+                        if (!first) {
+                            canvas.width = video.videoWidth;
+                            canvas.height = video.videoHeight;
+                        }
+                        context.drawImage(video, 0, 0);
+                        last = context.getImageData(0, 0, canvas.width, canvas.height).data;
+                        first ??= last;
+                        times.push(mediaTime);
+                        callback = video.requestVideoFrameCallback(onFrame);
+                    };
+                    callback = video.requestVideoFrameCallback(onFrame);
+                    video.src = url;
+                    video.play().catch(reject);
+                });
+                let changedPixels = 0;
+                for (let i = 0; first && i < first.length; i += 4) {
+                    if (Math.abs(first[i]-last[i]) + Math.abs(first[i+1]-last[i+1]) + Math.abs(first[i+2]-last[i+2]) > 12) changedPixels++;
+                }
+                return {bytes: blob.size, width: video.videoWidth, height: video.videoHeight, duration: video.duration, times, changedPixels};
+            } finally {
+                clearTimeout(timeout);
+                video.cancelVideoFrameCallback(callback);
+                video.removeAttribute('src');
+                video.load();
+                URL.revokeObjectURL(url);
+            }
+        };
+        const staticVideo = await decode(await handle.recordVideo(duration, fps, 'depth', {longEdge:320}));
+        let animated=null;
+        root.scene.traverse(object=>{if(!animated&&typeof object.userData?.previsEvaluate==='function'&&object.children.some(child=>child.isMesh)) animated=object;});
+        if(!animated) throw new Error('repro scene has no evaluable object to animate');
+        const originalEvaluate=animated.userData.previsEvaluate,originalPosition=animated.position.clone();
+        animated.userData.previsEvaluate=time=>{originalEvaluate(time);animated.position.x=originalPosition.x+Math.sin(time*Math.PI)*1.2;};
+        let dynamicVideo;
+        try { dynamicVideo=await decode(await handle.recordVideo(duration, fps, 'beauty', {longEdge:320})); }
+        finally {animated.userData.previsEvaluate=originalEvaluate;animated.position.copy(originalPosition);animated.updateMatrixWorld(true);}
+        const abort = new AbortController(), originalStart = MediaRecorder.prototype.start;
+        let recorder, timer, stateAtAbort, cancelMessage;
+        MediaRecorder.prototype.start = function(...args) {
+            recorder = this;
+            this.addEventListener('start', () => {
+                timer = setTimeout(() => {
+                    stateAtAbort = this.state;
+                    abort.abort();
+                }, 150);
+            }, {once: true});
+            return originalStart.apply(this, args);
+        };
+        try {
+            await handle.recordVideo(2, fps, 'beauty', {longEdge:320, signal:abort.signal});
+        } catch(error) {
+            cancelMessage = error?.message || String(error);
+        } finally {
+            clearTimeout(timer);
+            MediaRecorder.prototype.start = originalStart;
+        }
+        const cancellation = {stateAtAbort, cancelMessage, state: recorder?.state, tracks: recorder?.stream.getTracks().map(track => track.readyState) || []};
+        return {duration, fps, staticVideo, dynamicVideo, cancellation};
     })()`);
-    assert(recording.bytes > 0 && recording.width === 180 && recording.height === 320, "G6 recording is decodable at shot dimensions", JSON.stringify(recording));
-    assert(recording.cancelled, "G7 recording cancellation rejects and releases session");
+    const { duration, fps, staticVideo, dynamicVideo, cancellation } = recording;
+    // 合成器可能跳过个别显示帧，按媒体时间检查片头、连续性与片尾，不要求回调数等于编码帧数。
+    const playable = (video) => {
+        const { times } = video;
+        return (
+            video.bytes > 0 &&
+            video.width === 180 &&
+            video.height === 320 &&
+            Number.isFinite(video.duration) &&
+            Math.abs(video.duration - duration) <= 2 / fps &&
+            times.length >= 3 &&
+            times[0] <= 2 / fps &&
+            times.at(-1) >= duration - 3 / fps &&
+            times.every((time, i) => i === 0 || (time > times[i - 1] && time - times[i - 1] <= 0.5))
+        );
+    };
+    assert(playable(staticVideo), "G6 static depth recording plays to the end at shot dimensions and duration", JSON.stringify(staticVideo));
+    assert(playable(dynamicVideo) && dynamicVideo.changedPixels > 0, "G7 dynamic beauty recording plays to the end with changing frames", JSON.stringify(dynamicVideo));
+    assert(
+        cancellation.stateAtAbort === "recording" && cancellation.cancelMessage === "录制已取消" && cancellation.state === "inactive" && cancellation.tracks.length > 0 && cancellation.tracks.every((state) => state === "ended"),
+        "G8 mid-recording cancellation rejects and ends capture tracks",
+        JSON.stringify(cancellation),
+    );
     const monitorButton = 'button[title^="投放到第二屏幕"]';
     await cdp.evaluate(`(() => { const open=window.open.bind(window);window.open=(...args)=>{const popup=open(...args);window.__previsPopup=popup;return popup;}; })()`);
     if (!(await cdp.click(monitorButton))) throw new Error("G: 第二屏监看 button not clickable");
-    assert(await cdp.poll(`window.__previsPopup?.document.querySelector('canvas')?.width === 1080`, "monitor frame", 20000), "G8 monitor displays full portrait shot");
+    assert(await cdp.poll(`window.__previsPopup?.document.querySelector('canvas')?.width === 1080`, "monitor frame", 20000), "G9 monitor displays full portrait shot");
     const reused = await cdp.evaluate(`(async () => {
         const {openPrevisMonitorWindow}=await import('/src/components/canvas/previs/previs-monitor-window.ts');
         let firstClosed=0,secondClosed=0;
@@ -984,9 +1144,9 @@ async function shotOutputs(cdp, baseUrl) {
         first.close();const live=!second.closed();second.close();
         return {count,live,firstClosed,secondClosed};
     })()`);
-    assert(reused.count === 1 && reused.live && reused.firstClosed === 1 && reused.secondClosed === 1, "G9 named monitor reuse cleans old session without closing new window", JSON.stringify(reused));
-    assert(await cdp.poll(`document.querySelector(${JSON.stringify(monitorButton)})?.getAttribute('aria-pressed') === 'false'`, "monitor closed"), "G10 monitor UI resets on close");
-    assert(cdp.problems.length === 0, "G11 no browser problems in output scenario", JSON.stringify(cdp.problems));
+    assert(reused.count === 1 && reused.live && reused.firstClosed === 1 && reused.secondClosed === 1, "G10 named monitor reuse cleans old session without closing new window", JSON.stringify(reused));
+    assert(await cdp.poll(`document.querySelector(${JSON.stringify(monitorButton)})?.getAttribute('aria-pressed') === 'false'`, "monitor closed"), "G11 monitor UI resets on close");
+    assert(cdp.problems.length === 0, "G12 no browser problems in output scenario", JSON.stringify(cdp.problems));
 }
 
 async function main() {
