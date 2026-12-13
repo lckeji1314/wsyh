@@ -135,7 +135,6 @@ type CreateTaskRequest struct {
 	creationPrepare *creationTaskPreparation
 	admission       *taskAdmission
 	workbenchKind   string
-	workbenchRunID  string
 	// callerHoldsStorageMu 只给已经持有 Service.storageMu 的内部调用设置。
 	// 文件容量检查不能再锁一次，否则审批改参数会自锁。
 	callerHoldsStorageMu  bool
@@ -225,7 +224,6 @@ func (s *Service) StartWorker() {
 	s.startFeishuFeedbackWorker()
 	s.startDatabaseBackupWorker()
 	s.StartMCPGenerationRecovery()
-	s.StartWorkbenchRunRecovery()
 	s.startMCPInstallCleanup()
 	go s.syncAgentSessionLimit()
 	s.runWorkerLoop(func(ctx context.Context) {

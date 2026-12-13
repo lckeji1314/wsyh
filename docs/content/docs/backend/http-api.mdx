@@ -472,87 +472,9 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 `invalidate` 在事务提交后发送，客户端通过 `GET /api/canvas-projects/:id/sync-status` 校验版本与租约，再按需读取正文；长连接不代表云端保存成功。正常且无活动 Agent 时每 30 秒补偿查询，断线或活动 Agent 期间使用原有轮询。未登录返回 401，画布缺失或不属于当前用户返回 404，不允许的来源返回 403，实时服务不可用返回 503。完整协议和部署边界见[画布操作同步](./canvas-operations-sync)。
 
-## 四媒体创作工具
-
-`/toolbox` 为统一入口，按开放状态进入图片、视频、音频或 3D 分类；各分类路径为 `/toolbox/image`、`/toolbox/video`、`/toolbox/audio`、`/toolbox/model`。后台「工具管理」继续使用 `/admin/workbench-tools`。直接生成沿用媒体模板；视频工具还可选择已注册的「参考视频改编」流程或「Agent 辅助分镜」，不能填写任意执行代码或外部流程地址。
-
-工具目录、建单与历史查询的 `kind` 支持 `image | video | audio | model`。音频和 3D 复用 `canvas_audio`、`canvas_model` 任务、原模型能力校验、报价、队列、资源与计费；系统模型走 `POST /api/workbench/tasks`，个人渠道走带工作台快照的 `POST /api/tasks`。两条入口均编译服务端模板、校验操作和素材，并保存原始填写快照。
-
-功能开放保留四个独立开关：`imageWorkbenchEnabled`、`videoWorkbenchEnabled`、`audioWorkbenchEnabled`、`modelWorkbenchEnabled`。新增开关默认关闭，只约束工作台来源的目录和新生成，不限制创作台与画布的对应媒体能力。已有历史不因关闭新生成而删除。访问统计分别登记 `tools_image`、`tools_video`、`tools_audio`、`tools_model`。
-
-音频通过 `parameters.audioMode` 选择模型声明的操作，`audioParameters` 传对象，音色、语速等字段沿用现有音频合同。结果可能为音频、多音轨、文本、结构化资料、文件或混合内容，客户端按真实结果展示。3D 使用 `modelOperation=text_to_model|image_to_model|multiview_to_model` 和对象型 `modelParameters`；图片引用使用 `front/left/back/right` 视角。没有模型支持的工具不能仅凭名称执行。
-
-工具的 `capability.surfaces` 区分 `workbench` 和 `ecommerce_video`，仅视频可选择电商入口。服务端同时过滤目录并检查提交范围，用户不能通过隐藏入口、个人渠道或修改项目 ID 绕过。`capabilityRequirements.operation/output` 声明操作与输出限制，输入类型、数量和角色由素材合同及模型能力共同校验。槽位可声明固定 `role`，传入冲突角色时拒绝，不静默覆盖。
-
-`capabilityRequirements.protocolIds` 可限制已核验的协议。音频协议的输入/输出相同不证明业务能力相同，例如音乐和朗读都可能返回音频；内置配音工具通过目录数据限定已核验语音协议，管理员扩展场景时应核验实际操作，宿主不按供应商名称分支执行。
-
-跨工具操作传递已有资源标识，并在目标页面校验媒体类型、用途及槽位数量后填入，不自动提交收费任务。3D 结果可按需预览内嵌资源的 GLB，其他格式保留原文件下载和画布继续创作入口。
-
-## 视频工具的持久化流程
-
-工具的 `capability.executionMode` 为 `direct | pipeline | agent`。`direct` 不带执行定义；`pipeline` 只接受 `executionDefinitionId=reference_remix`，`agent` 只接受 `guided_storyboard`。多步骤定义仅用于视频工具，输入由固定流程管理，不混用直接生成的预设字段或自定义素材槽位。创建后不能通过修改工具切换执行方式或定义。
-
-以下接口使用登录 Cookie，返回统一业务信封。`run` 为当前账号的持久化流程，`step` 是一次准备与批准记录；`revision` 控制并发修改，`planVersion` 区分镜头方案，`approvedPlanVersion` 表示用户已确认的方案。读取详情返回 `data={run,steps}`，列表返回 `data={runs}`；列表最多返回最近 100 条。
-
-| 方法与路径 | 作用 |
-| --- | --- |
-| `GET /api/workbench/definitions` | 返回实际注册的执行定义、可用状态及 `narrationRequirements` 旁白能力约束 |
-| `POST /api/workbench/runs` | 用 `clientKey`、`toolId`、`title`、`prompt`、`referenceResourceIds`、`referenceAspects` 创建流程，不调用收费模型 |
-| `GET /api/workbench/runs?ecommerceProjectId=...` | 读取当前账号流程，可限制到自有商品项目 |
-| `GET /api/workbench/runs/:id` | 恢复输入、方案、步骤报价与结果；不重复提交生成 |
-| `PATCH /api/workbench/runs/:id/plan` | 提交 `{revision,plan}` 保存用户编辑后的镜头方案 |
-| `POST /api/workbench/runs/:id/plan/approve` | 提交 `{revision}` 确认当前方案，不等于批准后续费用 |
-| `POST /api/workbench/runs/:id/steps/prepare` | 提交 `{revision,clientKey,kind,shotIds,request}`，准备分析、单镜候选图、视频、旁白或合成步骤 |
-| `POST /api/workbench/runs/:id/steps/:stepId/approve` | 提交 `{revision}`，重新校验报价与依赖后才建单 |
-| `POST /api/workbench/runs/:id/steps/:stepId/adopt` | 提交 `{revision}`，选用当前已确认方案可复用的视频或旁白版本。返回更新后的 `data={run,steps}`，不创建任务或扣费 |
-| `POST /api/workbench/runs/:id/agent/prepare` | 提交版本、幂等键、现有 Agent 模型与预算，准备受限分镜 Agent |
-| `POST /api/workbench/runs/:id/agent/import` | 提交 `{revision}`，把已完成 Agent 的真实画布分镜导入为待确认方案 |
-| `POST /api/workbench/runs/:id/cancel` | 停止后续提交，作废待批准步骤，并请求停止相应 Agent 或尚未发往上游的任务 |
-| `POST /api/workbench/runs/:id/resume` | 恢复流程；已过期或作废的步骤仍需重新准备与批准 |
-
-`reference_remix` 必须包含已保存且属于当前用户的视频，单个参考视频最多三分钟、256 MB；输入总计最多十二个素材。`referenceAspects` 可选 `camera/rhythm/story/style/dialogue/structure`。分析必须选择真实支持视频输入的文本模型，沿用现有渠道与能力准入；通用「文本」分类不代表模型具备视频理解能力。
-
-镜头方案包含一至十二镜，总时长最多 180 秒，每镜整数时长 1–30 秒。每镜保存 `id/title/visualPrompt/narration/durationSeconds/referenceResourceIds`，可附 `sourceResourceId/sourceStartMs/sourceEndMs/keyframeMs`。原片须为创建流程时输入的就绪视频。起止时间使用原片上的绝对毫秒数，起点早于终点，区间不能超出视频实际时长，关键帧必须在该区间内。原片供分析和对照，不直接用作新镜头的图片引用。分析回执至少有一镜须关联真实原片区间，纯新增镜头可以不关联。可选的 `sourceObservation` 仅随有效原片区间保存，不发给图片、视频或配音模型。
-
-分镜细节均为可选字符串，随方案版本保存。受限 Agent 导入时以脚本节点与分镜行的稳定标识生成镜头 ID，重排不按序号重新分配。各阶段使用的字段如下：
-
-- 候选图使用 `imageGenerationPrompt` 指定的静帧，留空时使用 `visualPrompt`。视频始终使用 `visualPrompt`；景别 `shotSize`、光线 `lightingAndAtmosphere` 和排除项 `negativePrompt` 对两者生效。
-- 视频另读取 `videoMotionPrompt`、`camera`、`motion`、`performanceBlocking`、`timeBeats`、`continuityOut`。`continuityFromShotId` 只能指向紧邻上一镜；指定后承接上一镜的 `continuityOut`，为空时使用上一镜的 `visualPrompt`。承接文字不能包含素材编号。重排后须修正或解除错位的承接。
-- `narration` 是旁白朗读与字幕正文。画面描述、独立静帧和视频动作各最多 8000 字，旁白最多 4000 字，承接 ID 最长 64 字，其余分镜细节各最多 2000 字。图片和视频按阶段组合后的正文各最多 16000 字。
-
-每镜最多 8 张参考图，按顺序保存，同一镜头内不能重复。生成正文的素材编号仅可使用本镜的 `@图片1` 至 `@图片N`，编号按本镜已选图片排列。自动分析只能引用初始输入中的图片。手动编辑可在 `referenceResourceIds` 加入当前账号已就绪的上传图片、素材库图片或成功候选图的 `result.resourceId`，不改写流程初始输入。保存后需重新确认方案。
-
-视频用图方式仅在手动编辑时指定。省略 `videoReferenceMode` 时，无图走 `text_to_video`，有图走 `reference_to_video`，不自动把单图当作首帧。设为 `frames` 时，`referenceResourceIds` 限一至两张，依次为首帧和可选尾帧，走 `image_to_video`，不能混用普通参考。服务端按已确认方案绑定首尾帧，按模型能力校验并报价，不支持时不会改用普通参考。
-
-`steps/prepare` 的 `kind` 为 `analysis | image | video | audio | render`。视频和旁白传 `shotIds`，分析与合成为单步骤。`image` 要求已确认方案且开启图片创作，`shotIds` 只传一个镜头 ID。每次按该镜头的静帧正文和有序参考图准备一张候选图；不生成图片时，上传或选用已有图片不要求开启图片创作。
-
-`request` 沿用现有任务模型选择及 `input.config`，但服务端从当前方案生成真实提示词、时长与引用，不接受客户端替换方案或伪造流程任务来源。图片、视频、音频使用普通生成任务与原账单。准备只返回报价，有效期 30 分钟；批准再次检查模型、参数、价格、资源签名、流程状态和版本。不同内容复用同一幂等键或过期批准返回冲突。一次批准对应至多一条任务及一次费用预留，服务重启通过既有任务回执恢复，不自动重交上游。
-
-旁白模型按执行定义返回的 `narrationRequirements` 筛选，约束沿用内置旁白朗读工具：`operation=tts`、`output=audio` 及其已核验协议列表。服务端按最终解析的模型协议再次校验，不能仅凭「音频」分类选择音乐、转写或声音编辑模型。旁白生成仍要求开放音频创作功能；电商流程的视频阶段从服务端流程记录读取商品归属，按电商与商品视频开关准入，不依赖普通视频工作台开关。
-
-同镜头同阶段、请求及报价依赖完全相同且仍有效时复用原报价，不延长有效期。参数变化会作废上一份待确认报价；执行中不重复准备。修改方案会使原待批准步骤失效；重新准备视频或旁白、切换选用版本会使待批准合成失效。
-
-详情中，`applicable` 表示输入仍匹配方案，费用确认还要检查 `expiresAt`。候选图按镜头 ID、实际出图正文和有序参考图匹配，生成后不会自动替换参考图或改变合成；选用时通过编辑方案添加或替换，不走 `adopt`。`reusable` 和 `adopted` 仅用于可复用和实际选用的视频或旁白。视频按镜头 ID、组合后的视频正文（含明确承接的上镜内容）、时长、用图方式和有序参考图匹配；旁白按镜头 ID 和旁白文本匹配。仅切换用图方式不影响候选图和旁白复用。仅修改原片观察不影响成品复用。默认采用最新成功版本，明确选用后优先采用该版本，重做失败不会撤销已有成品。合成校验每镜实际时长、已选媒体与顺序；执行定义的 `renderIssue` 提示服务器缺少 FFmpeg 或 ffprobe，不阻止建立草稿。
-
-`settledMicrocredits` 只来自已结算订单实付或 Agent 完成回执，未确认报价和 Agent 预算上限不是已扣费用。`save_failed` 表示生成完成但保存待恢复：用原 `taskId` 调用 `POST /api/tasks/:id/recover-media`，原步骤随任务重新进入 `submitted`，再由回执回填结果，不新建生成订单。普通生成失败需重新报价；停止流程不代表已撤回上游已接受的任务或保证退款。
-
-受限 Agent 使用真实的现有 Agent 运行时和伴随画布，只开放计划、画布读取、按能力看图、结构化分镜创建/编辑等规划工具，不能直接生成媒体、操作后台、写长期记忆或执行外部工具。规划批准使用用户预算上限，默认最多 12 步、上限 24 步；规划完成后还需导入并确认分镜，再逐阶段确认生成费用。它不提供独立视频观察工具，视频理解使用参考改编分析阶段。
-
-准备阶段持久化的完整执行请求统一加密，包含媒体请求与 Agent 规划请求。公开步骤只返回报价、状态和安全结果，不返回原始请求或渠道凭据。
-
-合成阶段复用服务端 `timeline_render`，需要可执行的 `ffmpeg` 与 `ffprobe`；`CANVAS_FFMPEG_PATH` 可指定 ffmpeg。只从当前流程可复用的已完成视频和音频构建顺序合成输入，不接受客户端任意时间轴或远程地址。`request.input.config` 支持 `width/height/fit/muteOriginal/includeNarration`：宽高为 64–1920 的偶数，默认 1280×720，`fit` 为 `pad/crop/auto`，默认保留原声并加入已生成旁白。视频不能短于方案时长，旁白不能长于镜头；成片返回资源 ID，字幕以独立 `subtitleSrt` 返回，不烧录进画面。本地合成不调用新模型，也不另建模型账单。
-
-## 电商商品视频上下文
-
-`GET /api/workbench/ecommerce-projects/:id/video-context` 校验项目归属及电商、商品视频开关，返回 `projectId/revision/activeRoundId/productName/platform/language/claims/skus/media`。商品事实只来自当前保存的 `draft.claims` 和各 SKU 的 `claims`；AI 计划里的 `confirmedFacts/uncertainFacts/verifiedClaims` 不自动升为用户事实。素材限当前草稿原图、SKU 图及当前轮同项目成功图片任务的就绪资源，排除借鉴/竞品图、历史轮、他人资源和其他项目任务。
-
-电商页切换视频前保存当前草稿与方案，带入 `ecommerceProjectRevision/ecommerceRoundId`；直接系统任务在请求顶层传入，个人渠道任务在 `input.metadata` 传入，流程创建同样冻结这两个字段。服务端重新比对真实项目版本与轮次，不通过仅修改来源标签取得电商权限。`GET /api/workbench/tasks?kind=video&ecommerceProjectId=...` 仅返回该项目视频历史，不能混入同账号其他项目或普通工作台任务。平台规格为可手改的推荐值，应用卖点或素材不会自动提交收费任务。
-
-本期没有数字人或精准口型执行定义，不下载或接入新的 GPU 推理模型。现有模型能接受图片、声音或视频参考，不等于已实现口型同步。
-
 ## 视频工作台的生成模式
 
-电商 Agent 在 `/ecommerce` 页内复用视频生成组件，保留商品项目上下文。`GET /api/workbench/tools?kind=video&ecommerceProjectId=<id>` 仅返回适用于 `ecommerce_video` 的工具，服务端要求项目属于当前用户，并检查 `ecommerceEnabled` 与 `ecommerceVideoEnabled`。未传电商项目的普通视频目录只返回适用于 `workbench` 的工具，并检查 `videoWorkbenchEnabled`。
+电商 Agent 在 `/ecommerce` 页内复用同一视频工作台。`GET /api/workbench/tools?kind=video&ecommerceProjectId=<id>` 可读取电商视频场景目录，服务端要求项目属于当前用户，并检查 `ecommerceEnabled` 与 `ecommerceVideoEnabled`。未传电商项目的普通视频目录仍检查 `videoWorkbenchEnabled`。
 
 系统或逻辑模型通过 `POST /api/workbench/tasks` 的 `ecommerceProjectId` 关联项目；自定义渠道通过 `POST /api/tasks` 的 `projectId` 与 `input.metadata.ecommerceProjectId` 关联，`metadata.source` 仍为 `workbench`。已校验归属的电商视频不再依赖独立影视创作开关；普通影视视频仍受原开关限制。手动重试及 Worker 准入使用同一检查，模型权限、资源归属、额度和计费照常校验。关闭功能后既有历史仍可读取，不自动重新提交收费任务。
 

@@ -255,27 +255,6 @@ func (r *Repository) ResourceReferenceSnapshotExcludingAssets(userID string, exc
 	}
 
 	var assets []model.Asset
-	var toolRuns []model.WorkbenchRun
-	if err := r.db.Where("user_id = ?", userID).Find(&toolRuns).Error; err != nil {
-		return snapshot, err
-	}
-	for _, run := range toolRuns {
-		snapshot.Documents = append(snapshot.Documents, ResourceReferenceDocument{Kind: "创作工具流程", ID: run.ID, Title: run.Title, PrimaryJSON: run.InputJSON, SecondaryJSON: run.PlanJSON})
-	}
-	var toolSteps []model.WorkbenchRunStep
-	if err := r.db.Where("user_id = ?", userID).Find(&toolSteps).Error; err != nil {
-		return snapshot, err
-	}
-	for _, step := range toolSteps {
-		snapshot.Documents = append(snapshot.Documents, ResourceReferenceDocument{Kind: "创作工具步骤", ID: step.RunID, Title: step.Kind, PrimaryJSON: step.ResultJSON})
-		var signatures map[string]string
-		_ = json.Unmarshal([]byte(step.ResourceSignaturesJSON), &signatures)
-		for id := range signatures {
-			if slices.Contains(resourceIDs, id) {
-				snapshot.Direct = append(snapshot.Direct, ResourceDirectReference{Kind: "创作工具步骤引用", ID: step.RunID, Title: step.Kind, ResourceID: id})
-			}
-		}
-	}
 	assetQuery := r.db.Where("user_id = ?", userID)
 	if len(excludingAssetIDs) > 0 {
 		assetQuery = assetQuery.Where("id NOT IN ?", excludingAssetIDs)

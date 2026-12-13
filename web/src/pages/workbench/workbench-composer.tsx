@@ -5,8 +5,7 @@ import { useEffect, useState, type DragEvent, type ReactNode } from "react";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
 import { promptHasPhrase } from "@/lib/prompt-phrases";
 import { cn } from "@/lib/utils";
-import type { WorkbenchKind, WorkbenchPromptPreset, WorkbenchReferenceRole, WorkbenchReferenceSlot, WorkbenchTool } from "@/services/api/workbench";
-import { resolveWorkbenchResourceURL } from "@/services/api/workbench";
+import type { WorkbenchKind, WorkbenchPromptPreset, WorkbenchReferenceSlot, WorkbenchTool } from "@/services/api/workbench";
 
 import { workbenchMediaLabel } from "./workbench-catalog";
 import { workbenchRatioUsage, workbenchSceneTone, workbenchToolSubtitle, type InspirationGroup, type SceneTone } from "./workbench-presets";
@@ -20,9 +19,8 @@ export type WorkbenchReference = {
     progress: number;
     uploading: boolean;
     error?: string;
-    role: WorkbenchReferenceRole;
+    role: "reference" | "first_frame" | "last_frame";
     slotKey?: string;
-    metadata?: Record<string, unknown>;
 };
 
 const TONE_ICONS: Record<SceneTone, typeof ShoppingBag> = {
@@ -61,23 +59,6 @@ export function ComposerSection({ title, hint, aside, children, className }: { t
     );
 }
 
-export function WorkbenchAudioExample({ tool }: { tool: WorkbenchTool | null }) {
-    const example = tool?.resultExample;
-    const [source, setSource] = useState("");
-    useEffect(() => {
-        let active = true;
-        setSource(example?.audioUrl || "");
-        if (!example?.audioUrl && example?.audioResourceId)
-            void resolveWorkbenchResourceURL(example.audioResourceId, "original").then((url) => {
-                if (active) setSource(url || "");
-            });
-        return () => {
-            active = false;
-        };
-    }, [example?.audioUrl, example?.audioResourceId]);
-    return source ? <audio className="w-full" src={source} controls preload="none" aria-label={`${tool?.name || "工具"}效果示例`} /> : null;
-}
-
 export function SceneSection({
     kind,
     tool,
@@ -97,7 +78,7 @@ export function SceneSection({
     onChoose: (tool: WorkbenchTool | null) => void;
     onRetry: () => void;
 }) {
-    const subtitle = tool ? workbenchToolSubtitle(tool) : { image: "描述主体、场景和画面风格", video: "描述镜头里发生什么，或添加参考素材", audio: "填写配音文本，或按模型要求添加音频", model: "描述模型，或添加同一主体的参考视图" }[kind];
+    const subtitle = tool ? workbenchToolSubtitle(tool) : kind === "image" ? "不套用场景模板，直接描述想要的商品画面" : "不套用场景模板，直接描述镜头里发生什么";
     const example = tool?.resultExample;
     const exampleImages = example?.imageUrls?.filter((url) => url.trim()) || [];
     return (
@@ -142,7 +123,6 @@ export function SceneSection({
                     </Image.PreviewGroup>
                 </section>
             ) : null}
-            <WorkbenchAudioExample tool={tool} />
             {error ? (
                 <div className="wb-inline-error" role="alert">
                     <span>{error}</span>
@@ -175,7 +155,7 @@ function slotRequirementText(slot: WorkbenchReferenceSlot) {
 }
 
 function roleLabel(role: WorkbenchReference["role"]) {
-    return { reference: "参考", first_frame: "首帧", last_frame: "尾帧", front: "正面", left: "左侧", back: "背面", right: "右侧" }[role];
+    return role === "first_frame" ? "首帧" : role === "last_frame" ? "尾帧" : "参考";
 }
 
 function ReferenceThumb({ reference, kind, onRemove, onRoleChange }: { reference: WorkbenchReference; kind: WorkbenchKind; onRemove: () => void; onRoleChange: (role: WorkbenchReference["role"]) => void }) {
@@ -317,7 +297,6 @@ export function ReferenceSection({
     onRemove,
     onRoleChange,
     onClear,
-    slots: suppliedSlots,
 }: {
     kind: WorkbenchKind;
     tool: WorkbenchTool | null;
@@ -329,10 +308,9 @@ export function ReferenceSection({
     onRemove: (reference: WorkbenchReference) => void;
     onRoleChange: (reference: WorkbenchReference, role: WorkbenchReference["role"]) => void;
     onClear: () => void;
-    slots?: WorkbenchReferenceSlot[];
 }) {
-    const slots = suppliedSlots || tool?.inputContract?.slots || [];
-    const mediaHint = kind === "model" ? "上传同一主体的参考图片" : kind === "image" ? "支持拖拽、粘贴截图" : "按素材槽位上传，支持拖拽";
+    const slots = tool?.inputContract?.slots || [];
+    const mediaHint = kind === "image" ? "支持拖拽、粘贴截图" : "图片 / 视频 / 音频，支持拖拽";
     const clearAction = references.length ? (
         <Button size="small" type="text" className="wb-text-action" onClick={onClear}>
             清空
@@ -355,19 +333,19 @@ export function ReferenceSection({
     if (!slots.length) {
         if (unslottedLimit <= 0) {
             return (
-                <ComposerSection title="参考素材" hint="当前生成方式不使用参考素材">
-                    <p className="wb-muted-note">选择支持参考素材的生成方式后，可以在这里添加素材。</p>
+                <ComposerSection title={kind === "image" ? "商品素材" : "参考素材"} hint="当前模型不接受参考素材">
+                    <p className="wb-muted-note">换一个支持参考图的模型后，可以上传商品原图保持外观一致。</p>
                 </ComposerSection>
             );
         }
         return (
-            <ComposerSection title="参考素材" hint={`${references.length} / ${unslottedLimit} · ${mediaHint}`} aside={clearAction}>
-                {renderGroup(references, { limit: unslottedLimit, label: "上传参考素材", detail: kind === "video" ? "图片可设为首帧或尾帧" : "选择清晰且符合当前工具要求的素材" })}
+            <ComposerSection title={kind === "image" ? "商品素材" : "参考素材"} hint={`${references.length} / ${unslottedLimit} · ${mediaHint}`} aside={clearAction}>
+                {renderGroup(references, { limit: unslottedLimit, label: kind === "image" ? "上传商品图" : "上传参考素材", detail: kind === "image" ? "白底或实拍图，外观越清晰越好" : "图片可设为首帧或尾帧" })}
             </ComposerSection>
         );
     }
     return (
-        <ComposerSection title="参考素材" hint={mediaHint} aside={clearAction}>
+        <ComposerSection title="商品素材" hint={mediaHint} aside={clearAction}>
             <div className="wb-slot-list">
                 {slots.map((slot) => {
                     const items = references.filter((reference) => reference.slotKey === slot.key);
@@ -386,14 +364,8 @@ export function ReferenceSection({
                             </div>
                             {slot.sampleUrl || slot.coverUrl ? (
                                 <div className="wb-slot-example">
-                                    {slot.sampleUrl && slot.mediaTypes.length === 1 && slot.mediaTypes[0] === "audio" ? (
-                                        <audio src={slot.sampleUrl} controls preload="none" aria-label={`${slot.name}素材示例`} />
-                                    ) : slot.sampleUrl && slot.mediaTypes.length === 1 && slot.mediaTypes[0] === "video" ? (
-                                        <video src={slot.sampleUrl} controls preload="metadata" aria-label={`${slot.name}素材示例`} />
-                                    ) : (
-                                        <Image src={slot.sampleUrl || slot.coverUrl} alt={`${slot.name}素材示例`} width={56} height={56} />
-                                    )}
-                                    <span>素材示例</span>
+                                    <Image src={slot.sampleUrl || slot.coverUrl} alt={`${slot.name}素材示例`} width={56} height={56} />
+                                    <span>素材示例 · 点击查看</span>
                                 </div>
                             ) : null}
                             {renderGroup(items, { slotKey: slot.key, limit: slot.maxCount, label: `上传${slot.name || "素材"}`, detail: slotRequirementText(slot) })}
@@ -435,7 +407,7 @@ export function PromptSection({
     return (
         <ComposerSection
             title="画面描述"
-            hint={kind === "image" ? "写清主体、场景、光线和需要保留的细节" : "写清主体动作、运镜、节奏和结尾画面"}
+            hint={kind === "image" ? "写清商品、场景、光线和需要保留的细节" : "写清主体动作、运镜、节奏和结尾画面"}
             aside={
                 prompt ? (
                     <Button size="small" type="text" className="wb-text-action" onClick={onClear}>
@@ -549,9 +521,9 @@ function RatioIcon({ ratio }: { ratio: number }) {
     return <span className="wb-ratio-icon" style={{ width, height }} aria-hidden />;
 }
 
-export function videoRatioOptions(ratios: string[], ecommerce = false) {
+export function videoRatioOptions(ratios: string[]) {
     return ratios.map((value) => {
-        const usage = workbenchRatioUsage("video", value, ecommerce);
+        const usage = workbenchRatioUsage("video", value);
         const match = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(value.trim());
         return { value, label: value === "adaptive" ? "自适应" : value, ...(usage ? { caption: usage.label, title: usage.title } : {}), ...(match ? { ratio: Number(match[1]) / Number(match[2]) } : {}) };
     });

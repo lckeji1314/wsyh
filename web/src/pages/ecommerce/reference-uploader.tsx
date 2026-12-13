@@ -1,4 +1,4 @@
-import { FolderOpen, Plus, X } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import { Popover, Select } from "antd";
 import { useRef, useState } from "react";
 import { resourceFileUrl, resourceStorageKey } from "@/services/api/resources";
@@ -26,7 +26,6 @@ export function ReferenceUploader({
     onUpload,
     onTransfer,
     onChange,
-    onOpenLibrary,
 }: {
     references: EcommerceReference[];
     uploading: boolean;
@@ -37,7 +36,6 @@ export function ReferenceUploader({
     onUpload: (files: File[]) => void | Promise<void>;
     onTransfer: (source: CommerceImageTransfer) => void | Promise<void>;
     onChange: (references: EcommerceReference[]) => void;
-    onOpenLibrary?: () => void;
 }) {
     const [dragging, setDragging] = useState(false);
     const [pending, setPending] = useState(false);
@@ -216,14 +214,6 @@ export function ReferenceUploader({
             )}
             <div className="commerce-reference-list" aria-label="商品参考图片">
                 {compact ? addTile : null}
-                {compact && onOpenLibrary && !full ? (
-                    <CommerceHint text="直接从站内素材库（我的素材或官方素材）挑选已上传的商品图与 Logo。">
-                        <button type="button" className="commerce-reference-add is-library" disabled={locked} onClick={onOpenLibrary} aria-label="从素材库选择商品参考图">
-                            <FolderOpen size={18} strokeWidth={1.6} aria-hidden="true" />
-                            <span>素材库</span>
-                        </button>
-                    </CommerceHint>
-                ) : null}
                 {tiles}
                 {previews.map((item, index) => (
                     <div className="commerce-reference-item is-pending" key={`${item.url}-${index}`}>

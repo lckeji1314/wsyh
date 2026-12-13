@@ -60,17 +60,3 @@ func TestCacheableToolsAreReadOnly(t *testing.T) {
 		}
 	}
 }
-
-func TestStoryboardPlanningScopeOnlyAllowsBoundPlanTools(t *testing.T) {
-	scope := Scope{Canvas: true, Vision: true, Skills: true, Workspace: true, WorkspaceAdmin: true, Memory: true, StoryboardPlanning: true}
-	for _, name := range []string{CanvasGetState, CanvasCreateStoryboard, CanvasEditStoryboard, PlanUpdate} {
-		if !Of(name).Allowed(scope) {
-			t.Errorf("planning tool %s unavailable", name)
-		}
-	}
-	for _, name := range []string{GenerateMedia, GenerateMediaBatch, CanvasApplyOps, WorkspaceCanvasCreate, MCPCallTool, AdminChannelUpdate, MemoryUpdate, AskUser} {
-		if Of(name).Allowed(scope) {
-			t.Errorf("unrelated tool %s escaped planning scope", name)
-		}
-	}
-}

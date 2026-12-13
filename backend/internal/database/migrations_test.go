@@ -29,43 +29,6 @@ func TestRetireDiscoverAndExternalInspirationsUpgrade(t *testing.T) {
 	assertRetireDiscoverUpgrade(t, db)
 }
 
-func TestWorkbenchStepSelectionMigrationRetainsPriorResults(t *testing.T) {
-	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"}, &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	connection, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = connection.Close() })
-	if err := db.AutoMigrate(&model.WorkbenchRunStep{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Migrator().DropColumn(&model.WorkbenchRunStep{}, "Pinned"); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Exec("INSERT INTO workbench_run_steps (id,run_id,client_key,status,task_id) VALUES (?, ?, ?, ?, ?)", "saved", "run", "first", "succeeded", "original").Error; err != nil {
-		t.Fatal(err)
-	}
-	for _, step := range customSchemaMigrations {
-		if step.name != "workbench_step_selection" {
-			continue
-		}
-		for range 2 {
-			if err := step.apply(db); err != nil {
-				t.Fatal(err)
-			}
-		}
-		var saved model.WorkbenchRunStep
-		if err := db.First(&saved, "id = ? AND pinned = ?", "saved", false).Error; err != nil || saved.TaskID != "original" || saved.Status != "succeeded" {
-			t.Fatalf("previous result changed: %+v %v", saved, err)
-		}
-		return
-	}
-	t.Fatal("workbench step selection migration missing")
-}
-
 func TestWorkbenchTemplateFieldsMigrationPreservesPresets(t *testing.T) {
 	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"}, &gorm.Config{})
 	if err != nil {

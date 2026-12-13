@@ -133,16 +133,8 @@ func verifyTeamSessionRoutes(t *testing.T, db *gorm.DB, dir string) {
 	call("", http.MethodGet, "/teams", nil, 401, nil)
 	call(owner, "GET", "/teams/credit-overview", nil, 403, nil)
 	call(owner, "POST", "/teams", gin.H{"name": "不可创建"}, 403, nil)
-	call(owner, "PATCH", "/admin/settings/features", gin.H{"audioWorkbenchEnabled": true, "modelWorkbenchEnabled": true}, 200, nil)
-	call(member, "PATCH", "/admin/settings/features", gin.H{"audioWorkbenchEnabled": false, "modelWorkbenchEnabled": false}, 403, nil)
 	call(member, "PATCH", "/admin/settings/features", gin.H{"teamsEnabled": true}, 403, nil)
-	var featureReply struct {
-		Features service.PublicFeatureAvailability `json:"features"`
-	}
-	call(owner, "PATCH", "/admin/settings/features", gin.H{"teamsEnabled": true}, 200, &featureReply)
-	if !featureReply.Features.TeamsEnabled || !featureReply.Features.AudioWorkbenchEnabled || !featureReply.Features.ModelWorkbenchEnabled {
-		t.Fatalf("partial feature update reset another enabled feature: %+v", featureReply.Features)
-	}
+	call(owner, "PATCH", "/admin/settings/features", gin.H{"teamsEnabled": true}, 200, nil)
 	var team repository.TeamSummary
 	call(owner, "POST", "/teams", gin.H{"name": "  协作组  "}, 200, &team)
 	if team.Name != "协作组" || team.Role != model.TeamOwner || team.MembershipID == "" {

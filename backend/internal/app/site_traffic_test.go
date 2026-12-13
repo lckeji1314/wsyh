@@ -66,14 +66,14 @@ func TestSiteTrafficPreparationStoresOnlyDigestsAndServerEpoch(t *testing.T) {
 	}
 }
 
-func TestSiteTrafficPreparationKeepsCurrentPagesSevenActionsAndRejectsLegacyBatches(t *testing.T) {
+func TestSiteTrafficPreparationKeepsThirteenPagesSevenActionsAndRejectsLegacyBatches(t *testing.T) {
 	pages := []string{
 		"inspirations", "create", "canvas_list", "canvas", "assets", "history", "ecommerce", "ecommerce_pipeline", "drama",
-		"skills", "referral", "tools_image", "tools_video", "tools_audio", "tools_model",
+		"skills", "referral", "tools_image", "tools_video",
 	}
 	actions := []string{"open_create", "new_canvas", "open_ecommerce", "creation_submit_text", "creation_submit_image", "creation_submit_video", "creation_submit_agent"}
 	if len(siteTrafficPages) != len(pages) || len(siteTrafficActions) != len(actions) {
-		t.Fatalf("intake must keep exactly 15 pages and seven actions: %d/%d", len(siteTrafficPages), len(siteTrafficActions))
+		t.Fatalf("intake must keep exactly 13 pages and seven actions: %d/%d", len(siteTrafficPages), len(siteTrafficActions))
 	}
 	for _, page := range pages {
 		t.Run(page, func(t *testing.T) {
@@ -732,7 +732,7 @@ func TestSiteTrafficInsightPageMeasurementAndDepthHaveIndependentDenominators(t 
 			}
 		}
 	}
-	if len(seen) != 15 || result.Depth.Visits != 7 || len(result.Depth.Buckets) != 3 {
+	if len(seen) != 13 || result.Depth.Visits != 7 || len(result.Depth.Buckets) != 3 {
 		t.Fatalf("page/depth shape = %+v", result)
 	}
 	var sum int64

@@ -1,5 +1,5 @@
 import { Button, Dropdown } from "antd";
-import { ArrowUpRight, Box, CircleAlert, Clapperboard, Copy, Download, Ellipsis, ImageOff, ImagePlus, LoaderCircle, Maximize2, Play, RotateCcw, SquarePen, X } from "lucide-react";
+import { ArrowUpRight, CircleAlert, Clapperboard, Copy, Download, Ellipsis, ImageOff, ImagePlus, LoaderCircle, Maximize2, Play, RotateCcw, SquarePen, X } from "lucide-react";
 import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { WorkspaceNoResultsState, WorkspaceState } from "@/components/layout/workspace-state";
@@ -47,7 +47,6 @@ export type GalleryActions = {
     download: (output: WorkbenchOutput, batch: GalleryBatch) => void;
     useAsReference?: (output: WorkbenchOutput) => void;
     makeVideo?: (output: WorkbenchOutput) => void;
-    makeModel?: (output: WorkbenchOutput) => void;
     cancelTask: (task: GenerationTask) => void;
     retryTask: (task: GenerationTask) => void;
     reuse: (batch: GalleryBatch) => void;
@@ -188,7 +187,6 @@ function OutputTile({ batch, tile, kind, actions }: { batch: GalleryBatch; tile:
                 <TileAction label="下载" icon={<Download />} onClick={() => actions.download(output, batch)} />
                 {kind === "image" && actions.useAsReference && output.resourceId ? <TileAction label="用作参考图" icon={<ImagePlus />} onClick={() => actions.useAsReference?.(output)} /> : null}
                 {kind === "image" && actions.makeVideo && output.resourceId ? <TileAction label="做成视频" icon={<Clapperboard />} onClick={() => actions.makeVideo?.(output)} /> : null}
-                {kind === "image" && actions.makeModel && output.resourceId ? <TileAction label="生成 3D 模型" icon={<Box />} onClick={() => actions.makeModel?.(output)} /> : null}
                 <TileAction label="查看大图" icon={<Maximize2 />} onClick={() => actions.openOutput(batch, output)} primary />
             </span>
         </div>
@@ -435,8 +433,8 @@ export function WorkbenchGallery({
                     <WorkspaceState
                         compact
                         icon="assets"
-                        title={kind === "image" ? "图片作品会保存在这里" : "从一个镜头开始创作"}
-                        description={kind === "image" ? "选择工具、添加参考图并设置生成数量，作品会按批次保存在这里。" : "选择视频工具或自由描述镜头，添加参考素材后生成。结果可以预览、比较和下载。"}
+                        title={kind === "image" ? "商品作品会保存在这里" : "用一张商品图，批量生成商品视频"}
+                        description={kind === "image" ? "选好图片工具，添加商品图，设置数量后生成。作品会按批次保存在这里。" : "选好镜头场景，上传商品首帧，一次可并行生成多条。生成的视频按批次保存在这里。"}
                         action={
                             <Button type="primary" onClick={onOpenLibrary}>
                                 {kind === "image" ? "选择图片工具" : "选择出品场景"}

@@ -5,8 +5,6 @@ import "time"
 const (
 	WorkbenchKindImage = "image"
 	WorkbenchKindVideo = "video"
-	WorkbenchKindAudio = "audio"
-	WorkbenchKindModel = "model"
 )
 
 // WorkbenchTool is an administrator-managed public generation entry.

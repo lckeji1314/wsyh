@@ -42,8 +42,6 @@ export type FeatureAvailability = {
     systemPluginsVisibleToUsers: boolean;
     imageWorkbenchEnabled: boolean;
     videoWorkbenchEnabled: boolean;
-    audioWorkbenchEnabled: boolean;
-    modelWorkbenchEnabled: boolean;
     ecommerceEnabled: boolean;
     ecommerceVideoEnabled: boolean;
     configured?: boolean;
@@ -62,8 +60,6 @@ export const defaultFeatureAvailability: FeatureAvailability = {
     systemPluginsVisibleToUsers: true,
     imageWorkbenchEnabled: false,
     videoWorkbenchEnabled: false,
-    audioWorkbenchEnabled: false,
-    modelWorkbenchEnabled: false,
     ecommerceEnabled: false,
     ecommerceVideoEnabled: false,
 };

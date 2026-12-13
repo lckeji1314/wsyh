@@ -12,25 +12,23 @@ import (
 )
 
 type TaskInput struct {
-	EcommerceProjectRevision int64           `json:"ecommerceProjectRevision,omitempty"`
-	EcommerceRoundID         string          `json:"ecommerceRoundId,omitempty"`
-	EcommerceProjectID       string          `json:"ecommerceProjectId,omitempty"`
-	Kind                     string          `json:"kind"`
-	ToolID                   string          `json:"toolId"`
-	PresetID                 string          `json:"presetId,omitempty"`
-	ToolVersion              int             `json:"toolVersion,omitempty"`
-	PresetVersion            int             `json:"presetVersion,omitempty"`
-	TemplateMode             string          `json:"templateMode,omitempty"`
-	TemplateValues           map[string]any  `json:"templateValues,omitempty"`
-	Workbench                *TaskWorkbench  `json:"workbench,omitempty"`
-	Prompt                   string          `json:"prompt"`
-	Model                    string          `json:"model,omitempty"`
-	LogicalModelID           string          `json:"logicalModelId,omitempty"`
-	ChannelID                string          `json:"channelId,omitempty"`
-	ModelChoice              *ModelChoice    `json:"modelChoice,omitempty"`
-	Parameters               map[string]any  `json:"parameters,omitempty"`
-	References               []TaskReference `json:"references,omitempty"`
-	Batch                    *TaskBatch      `json:"batch,omitempty"`
+	EcommerceProjectID string          `json:"ecommerceProjectId,omitempty"`
+	Kind               string          `json:"kind"`
+	ToolID             string          `json:"toolId"`
+	PresetID           string          `json:"presetId,omitempty"`
+	ToolVersion        int             `json:"toolVersion,omitempty"`
+	PresetVersion      int             `json:"presetVersion,omitempty"`
+	TemplateMode       string          `json:"templateMode,omitempty"`
+	TemplateValues     map[string]any  `json:"templateValues,omitempty"`
+	Workbench          *TaskWorkbench  `json:"workbench,omitempty"`
+	Prompt             string          `json:"prompt"`
+	Model              string          `json:"model,omitempty"`
+	LogicalModelID     string          `json:"logicalModelId,omitempty"`
+	ChannelID          string          `json:"channelId,omitempty"`
+	ModelChoice        *ModelChoice    `json:"modelChoice,omitempty"`
+	Parameters         map[string]any  `json:"parameters,omitempty"`
+	References         []TaskReference `json:"references,omitempty"`
+	Batch              *TaskBatch      `json:"batch,omitempty"`
 }
 
 // TaskBatch 关联同一次提交拆出的多个任务（例如一次生成 3 条视频），
@@ -117,15 +115,11 @@ func (s *Service) ResolveInput(userID string, req TaskInput) (*TaskResolution, e
 	if !validKind(req.Kind) {
 		return nil, kernel.BadAuthRequest("工作台类型无效")
 	}
-	if strings.TrimSpace(req.EcommerceProjectID) != "" && req.Kind != KindImage && req.Kind != KindVideo {
-		return nil, kernel.BadAuthRequest("电商项目仅支持图片和商品视频创作")
-	}
 	if toolID == "" && presetID != "" {
 		return nil, kernel.BadAuthRequest("使用提示词预设前必须选择创作工具")
 	}
 	var tool *model.WorkbenchTool
 	var preset *model.WorkbenchPreset
-	toolConfig := catalogConfig{}
 	if toolID != "" {
 		var err error
 		tool, preset, err = s.repo.WorkbenchToolAndPreset(toolID, presetID, true)
@@ -134,20 +128,6 @@ func (s *Service) ResolveInput(userID string, req TaskInput) (*TaskResolution, e
 		}
 		if tool.Kind != req.Kind {
 			return nil, kernel.BadAuthRequest("所选工具与工作台类型不匹配")
-		}
-		toolConfig, err = parseCatalogConfig(tool.CapabilityJSON, tool.GuideJSON)
-		if err != nil {
-			return nil, kernel.BadAuthRequest("工具能力配置无效")
-		}
-		if toolConfig.ExecutionMode != "direct" {
-			return nil, kernel.BadAuthRequest("该工具需要创建多步骤创作流程")
-		}
-		surface := "workbench"
-		if strings.TrimSpace(req.EcommerceProjectID) != "" {
-			surface = "ecommerce_video"
-		}
-		if !ToolSupportsSurface(toolConfig.Surfaces, surface) {
-			return nil, kernel.BadAuthRequest("所选工具不适用于当前创作入口")
 		}
 	}
 	fields, err := presetFields(preset)
@@ -200,20 +180,12 @@ func (s *Service) ResolveInput(userID string, req TaskInput) (*TaskResolution, e
 			return nil, kernel.BadAuthRequest("参考素材无效")
 		}
 		role := strings.TrimSpace(ref.Role)
-		for _, slot := range toolConfig.InputContract.Slots {
-			if slot.Key == strings.TrimSpace(ref.SlotKey) && slot.Role != "" {
-				if role != "" && role != slot.Role {
-					return nil, kernel.BadAuthRequest("参考素材角色与输入槽位不匹配")
-				}
-				role = slot.Role
-			}
-		}
 		if !validReferenceRole(req.Kind, ref.Kind, role) {
 			return nil, kernel.BadAuthRequest("参考素材角色无效")
 		}
-		if role != "" && role != "reference" {
+		if role == "first_frame" || role == "last_frame" {
 			if frameRoles[role] {
-				return nil, kernel.BadAuthRequest("首尾帧或模型视角各只能指定一个素材")
+				return nil, kernel.BadAuthRequest("首帧和尾帧各只能指定一个素材")
 			}
 			frameRoles[role] = true
 		}
@@ -232,33 +204,11 @@ func (s *Service) ResolveInput(userID string, req TaskInput) (*TaskResolution, e
 			return nil, err
 		}
 	}
-	if req.Kind == KindModel {
-		switch parameters["modelOperation"] {
-		case "text_to_model":
-			if len(refs) != 0 {
-				return nil, kernel.BadAuthRequest("文字建模不接受参考图片")
-			}
-		case "image_to_model":
-			if len(refs) != 1 {
-				return nil, kernel.BadAuthRequest("单图建模需要一张参考图片")
-			}
-		case "multiview_to_model":
-			if len(refs) < 2 || len(refs) > 4 || !frameRoles["front"] {
-				return nil, kernel.BadAuthRequest("多视图建模需要正面及至少另一个方向的二至四张图片")
-			}
-			for _, ref := range refs {
-				if ref.Role == "" || ref.Role == "reference" {
-					return nil, kernel.BadAuthRequest("多视图建模需要为每张图片指定视角")
-				}
-			}
-		}
-	}
 	prompt, values, err := compileTemplate(preset, fields, mode, req.TemplateValues, refs, req.Prompt)
 	if err != nil {
 		return nil, err
 	}
-	promptRequired := tool != nil && toolRequiresPrompt(tool) || tool == nil && req.Kind != KindAudio && !(req.Kind == KindModel && parameters["modelOperation"] != "text_to_model")
-	if prompt == "" && promptRequired {
+	if prompt == "" && (tool == nil || toolRequiresPrompt(tool)) {
 		return nil, kernel.BadAuthRequest("当前工具需要填写提示词")
 	}
 	if len(prompt) > 256000 {
@@ -277,19 +227,6 @@ func (s *Service) ResolveInput(userID string, req TaskInput) (*TaskResolution, e
 				metadata["videoEndFrameNodeId"] = ref.ResourceID
 			}
 		}
-	}
-	if req.Kind == KindAudio {
-		operation = "audio"
-	}
-	if req.Kind == KindModel {
-		operation, _ = parameters["modelOperation"].(string)
-	}
-	requiredOperation := operation
-	if req.Kind == KindAudio {
-		requiredOperation, _ = parameters["audioMode"].(string)
-	}
-	if required := toolConfig.CapabilityRequirements.Operation; required != "" && required != requiredOperation {
-		return nil, kernel.BadAuthRequest("所选生成操作不符合工具要求")
 	}
 	workbenchSnapshot := map[string]any{"kind": req.Kind, "parameters": parameters, "templateMode": mode, "templateFields": fields, "templateValues": values, "renderedPrompt": prompt}
 	snapshotReferences := make([]map[string]any, 0, len(refs))
@@ -316,9 +253,6 @@ func (s *Service) ResolveInput(userID string, req TaskInput) (*TaskResolution, e
 	}
 	metadata["workbench"] = workbenchSnapshot
 	input := map[string]any{"mode": req.Kind, "prompt": prompt, "metadata": metadata}
-	if req.Kind == KindModel {
-		input["operation"] = operation
-	}
 	if len(refs) > 0 {
 		imageRefs, videoRefs, audioRefs := []map[string]any{}, []map[string]any{}, []map[string]any{}
 		for _, ref := range refs {
@@ -360,7 +294,7 @@ func (s *Service) ResolveInput(userID string, req TaskInput) (*TaskResolution, e
 		workbenchSnapshot["presetPrompt"] = preset.PromptTemplate
 		workbenchSnapshot["templatePrompt"] = preset.PromptTemplate
 	}
-	return &TaskResolution{TaskType: "canvas_" + req.Kind, Operation: operation, Input: input, Parameters: parameters, Prompt: prompt, Tool: tool, Preset: preset}, nil
+	return &TaskResolution{TaskType: map[string]string{KindImage: "canvas_image", KindVideo: "canvas_video"}[req.Kind], Operation: operation, Input: input, Parameters: parameters, Prompt: prompt, Tool: tool, Preset: preset}, nil
 }
 
 func videoOperation(refs []TaskReference) string {
@@ -391,8 +325,6 @@ func normalizeTaskParameters(kind string, params map[string]any) (map[string]any
 	allowed := map[string]map[string]bool{
 		KindImage: {"size": true, "quality": true, "imageResolution": true, "count": true},
 		KindVideo: {"seconds": true, "ratio": true, "resolution": true, "generateAudio": true, "watermark": true},
-		KindAudio: {"audioMode": true, "audioParameters": true, "audioVoice": true, "audioFormat": true, "audioSpeed": true, "audioInstructions": true, "audioLanguage": true, "audioDialect": true, "audioEmotionControlMethod": true, "audioEmotionRandom": true, "audioEmotionHappy": true, "audioEmotionAngry": true, "audioEmotionSad": true, "audioEmotionAfraid": true, "audioEmotionDisgusted": true, "audioEmotionMelancholic": true, "audioEmotionSurprised": true, "audioEmotionCalm": true},
-		KindModel: {"modelOperation": true, "modelParameters": true},
 	}[kind]
 	if allowed == nil {
 		return nil, kernel.BadAuthRequest("工作台类型无效")
@@ -403,19 +335,6 @@ func normalizeTaskParameters(kind string, params map[string]any) (map[string]any
 			return nil, kernel.BadAuthRequest("生成参数包含不支持字段: " + key)
 		}
 		switch key {
-		case "audioParameters", "modelParameters":
-			object, ok := value.(map[string]any)
-			encoded, err := json.Marshal(object)
-			if !ok || err != nil || len(encoded) > 128000 || containsSensitiveURL(object) {
-				return nil, kernel.BadAuthRequest("生成参数对象无效: " + key)
-			}
-			normalized[key] = object
-		case "audioMode", "audioVoice", "audioFormat", "audioSpeed", "audioInstructions", "audioLanguage", "audioDialect", "modelOperation", "audioEmotionControlMethod", "audioEmotionRandom", "audioEmotionHappy", "audioEmotionAngry", "audioEmotionSad", "audioEmotionAfraid", "audioEmotionDisgusted", "audioEmotionMelancholic", "audioEmotionSurprised", "audioEmotionCalm":
-			text, ok := value.(string)
-			if !ok || len(text) > 12000 {
-				return nil, kernel.BadAuthRequest("生成参数格式无效: " + key)
-			}
-			normalized[key] = strings.TrimSpace(text)
 		case "size", "quality", "imageResolution", "ratio", "resolution":
 			text, ok := value.(string)
 			text = strings.TrimSpace(text)
@@ -443,26 +362,7 @@ func normalizeTaskParameters(kind string, params map[string]any) (map[string]any
 			normalized[key] = flag
 		}
 	}
-	if kind == KindModel {
-		switch normalized["modelOperation"] {
-		case "text_to_model", "image_to_model", "multiview_to_model":
-		default:
-			return nil, kernel.BadAuthRequest("请选择有效的 3D 生成方式")
-		}
-	}
 	return normalized, nil
-}
-
-func ToolSupportsSurface(surfaces []string, surface string) bool {
-	if len(surfaces) == 0 {
-		return surface == "workbench"
-	}
-	for _, allowed := range surfaces {
-		if allowed == surface {
-			return true
-		}
-	}
-	return false
 }
 
 func taskParameterInteger(value any) (int, bool) {
@@ -486,10 +386,7 @@ func taskParameterInteger(value any) (int, bool) {
 
 func validReferenceRole(kind, referenceKind, role string) bool {
 	if role == "" || role == "reference" {
-		return kind == KindVideo || kind == KindAudio || referenceKind == "image"
-	}
-	if kind == KindModel && referenceKind == "image" {
-		return role == "front" || role == "left" || role == "back" || role == "right"
+		return kind == KindVideo || referenceKind == "image"
 	}
 	return kind == KindVideo && referenceKind == "image" && (role == "first_frame" || role == "last_frame")
 }
@@ -602,9 +499,6 @@ func validateTaskCapabilities(kind string, capability map[string]any, refs []Tas
 		}
 		if !mediaAllowed {
 			return kernel.BadAuthRequest("参考素材类型与输入槽位不匹配")
-		}
-		if slot.Role != "" && slot.Role != ref.Role {
-			return kernel.BadAuthRequest("参考素材角色与输入槽位不匹配")
 		}
 		counts[slotKey]++
 		if counts[slotKey] > slot.MaxCount {

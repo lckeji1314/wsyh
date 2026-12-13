@@ -36,7 +36,6 @@ export const frFR: Messages = {
             manage: "Espace de travail",
         },
         sidebar: {
-            toolbox: "Outils de création",
             conversations: "Conversations",
             canvases: "Canevas",
             newConversation: "Nouvelle conversation",
@@ -63,7 +62,6 @@ export const frFR: Messages = {
             headingTools: "Outils",
         },
         collapsed: {
-            toolbox: "Outils",
             home: "Créer",
             projects: "Séries",
             canvas: "Canevas",
@@ -74,9 +72,6 @@ export const frFR: Messages = {
             tasks: "Hist.",
         },
         pageTitles: {
-            toolbox: "Outils de création",
-            toolboxAudio: "Génération audio",
-            toolboxModel: "Génération 3D",
             home: "Créer",
             projects: "Studio de courts métrages",
             canvas: "Canevas libre",

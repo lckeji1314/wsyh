@@ -1,6 +1,6 @@
 import { playbackVariantUrl, resourceFileUrl, resourceIdFromStorageKey } from "@/services/api/resources";
 import type { GenerationTask } from "@/services/api/task-center";
-import type { WorkbenchKind, VisualWorkbenchKind, WorkbenchTemplateField, WorkbenchTemplateValues, WorkbenchTemplateMode } from "@/services/api/workbench";
+import type { WorkbenchKind, WorkbenchTemplateField, WorkbenchTemplateValues, WorkbenchTemplateMode } from "@/services/api/workbench";
 
 /** 一次提交的作品数上限：图片宫格最多 12 张，视频最多 8 条。实际上限还受模型单次张数和账号并发约束。 */
 export const IMAGE_BATCH_MAX = 12;
@@ -143,7 +143,7 @@ function rawMedia(value: unknown): RawMedia | null {
     };
 }
 
-function resultMedia(resultJson: string | undefined, kind: VisualWorkbenchKind) {
+function resultMedia(resultJson: string | undefined, kind: WorkbenchKind) {
     if (!resultJson) return [];
     let parsed: unknown;
     try {
@@ -159,7 +159,7 @@ function resultMedia(resultJson: string | undefined, kind: VisualWorkbenchKind) 
     return collect(result.url || result.resultUrl || result.outputUrl);
 }
 
-function displayMedia(task: GenerationTask, kind: VisualWorkbenchKind, media: RawMedia, index: number): WorkbenchOutput {
+function displayMedia(task: GenerationTask, kind: WorkbenchKind, media: RawMedia, index: number): WorkbenchOutput {
     const resourceId = media.resourceId || "";
     const shared = {
         key: `${task.id}:${index}`,
@@ -200,7 +200,7 @@ export function workbenchDownloadName(output: Pick<WorkbenchOutput, "kind" | "mi
 /**
  * 任务的全部可展示产物。列表接口只带首个预览地址；详情（含 resultJson）到达后返回全部图片。
  */
-export function workbenchTaskOutputs(task: GenerationTask, kind: VisualWorkbenchKind, detail?: GenerationTask): WorkbenchOutput[] {
+export function workbenchTaskOutputs(task: GenerationTask, kind: WorkbenchKind, detail?: GenerationTask): WorkbenchOutput[] {
     if (task.status !== "succeeded") return [];
     const fromResult = resultMedia(detail?.resultJson || task.resultJson, kind);
     if (fromResult.length) return fromResult.map((media, index) => displayMedia(task, kind, media, index));
@@ -234,7 +234,7 @@ export function parseWorkbenchInput(inputJson?: string) {
 export type WorkbenchTaskReferenceSnapshot = {
     resourceId: string;
     kind: "image" | "video" | "audio";
-    role?: import("@/services/api/workbench").WorkbenchReferenceRole;
+    role?: "reference" | "first_frame" | "last_frame";
     slotKey?: string;
 };
 
@@ -263,7 +263,7 @@ export function workbenchTaskSnapshot(task: GenerationTask): WorkbenchTaskSnapsh
     const metadataSnapshot = metadata.workbench && typeof metadata.workbench === "object" ? (metadata.workbench as Record<string, any>) : {};
     const snapshot = input.workbench && typeof input.workbench === "object" ? (input.workbench as Record<string, any>) : metadataSnapshot;
     const kind = snapshot.kind || metadata.workbenchKind;
-    if (kind !== "image" && kind !== "video" && kind !== "audio" && kind !== "model") return null;
+    if (kind !== "image" && kind !== "video") return null;
     const rawReferences = Array.isArray(snapshot.references) ? snapshot.references : [];
     const references = rawReferences.flatMap((value: unknown): WorkbenchTaskReferenceSnapshot[] => {
         if (!value || typeof value !== "object") return [];
@@ -271,7 +271,7 @@ export function workbenchTaskSnapshot(task: GenerationTask): WorkbenchTaskSnapsh
         const resourceId = typeof reference.resourceId === "string" ? reference.resourceId.trim() : "";
         const referenceKind = reference.kind;
         if (!resourceId || (referenceKind !== "image" && referenceKind !== "video" && referenceKind !== "audio")) return [];
-        const role = typeof reference.role === "string" && ["reference", "first_frame", "last_frame", "front", "left", "back", "right"].includes(reference.role) ? (reference.role as import("@/services/api/workbench").WorkbenchReferenceRole) : undefined;
+        const role = reference.role === "first_frame" || reference.role === "last_frame" || reference.role === "reference" ? reference.role : undefined;
         const slotKey = typeof reference.slotKey === "string" ? reference.slotKey : undefined;
         return [{ resourceId, kind: referenceKind, ...(role ? { role } : {}), ...(slotKey ? { slotKey } : {}) }];
     });

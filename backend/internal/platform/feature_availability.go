@@ -26,8 +26,6 @@ const (
 	FeatureTimelineTranscription = "timelineTranscription"
 	FeatureImageWorkbench        = "imageWorkbench"
 	FeatureVideoWorkbench        = "videoWorkbench"
-	FeatureAudioWorkbench        = "audioWorkbench"
-	FeatureModelWorkbench        = "modelWorkbench"
 	FeatureEcommerce             = "ecommerce"
 	FeatureEcommerceVideo        = "ecommerceVideo"
 )
@@ -44,8 +42,6 @@ type FeatureAvailability struct {
 	TimelineTranscriptionEnabled bool `json:"timelineTranscriptionEnabled"`
 	ImageWorkbenchEnabled        bool `json:"imageWorkbenchEnabled"`
 	VideoWorkbenchEnabled        bool `json:"videoWorkbenchEnabled"`
-	AudioWorkbenchEnabled        bool `json:"audioWorkbenchEnabled"`
-	ModelWorkbenchEnabled        bool `json:"modelWorkbenchEnabled"`
 	EcommerceEnabled             bool `json:"ecommerceEnabled"`
 	EcommerceVideoEnabled        bool `json:"ecommerceVideoEnabled"`
 }
@@ -71,8 +67,6 @@ func DefaultFeatureAvailability() FeatureAvailability {
 		TimelineTranscriptionEnabled: true,
 		ImageWorkbenchEnabled:        false,
 		VideoWorkbenchEnabled:        false,
-		AudioWorkbenchEnabled:        false,
-		ModelWorkbenchEnabled:        false,
 		EcommerceEnabled:             false,
 		EcommerceVideoEnabled:        false,
 	}
@@ -150,10 +144,6 @@ func (value FeatureAvailability) Enabled(feature string) (bool, error) {
 		return value.ImageWorkbenchEnabled, nil
 	case FeatureVideoWorkbench:
 		return value.VideoWorkbenchEnabled, nil
-	case FeatureAudioWorkbench:
-		return value.AudioWorkbenchEnabled, nil
-	case FeatureModelWorkbench:
-		return value.ModelWorkbenchEnabled, nil
 	case FeatureEcommerce:
 		return value.EcommerceEnabled, nil
 	case FeatureEcommerceVideo:
@@ -196,10 +186,6 @@ func (s *Service) RequireFeature(feature string) error {
 		return kernel.Forbidden("生图暂未开放")
 	case FeatureVideoWorkbench:
 		return kernel.Forbidden("视频暂未开放")
-	case FeatureAudioWorkbench:
-		return kernel.Forbidden("音频创作工具暂未开放")
-	case FeatureModelWorkbench:
-		return kernel.Forbidden("3D 创作工具暂未开放")
 	case FeatureEcommerce:
 		return kernel.Forbidden("电商创作暂未开放")
 	case FeatureEcommerceVideo:

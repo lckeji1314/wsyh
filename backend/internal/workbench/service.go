@@ -16,8 +16,6 @@ import (
 const (
 	KindImage = model.WorkbenchKindImage
 	KindVideo = model.WorkbenchKindVideo
-	KindAudio = model.WorkbenchKindAudio
-	KindModel = model.WorkbenchKindModel
 )
 
 type AdminGate interface {
@@ -72,33 +70,30 @@ type PresetInput struct {
 }
 
 type ToolView struct {
-	ExecutionMode          string                 `json:"executionMode"`
-	ExecutionDefinitionID  string                 `json:"executionDefinitionId,omitempty"`
-	ID                     string                 `json:"id"`
-	Kind                   string                 `json:"kind"`
-	CategoryID             string                 `json:"categoryId"`
-	Name                   string                 `json:"name"`
-	Subtitle               string                 `json:"subtitle"`
-	Description            string                 `json:"description"`
-	IconResourceID         string                 `json:"iconResourceId,omitempty"`
-	CoverResourceID        string                 `json:"coverResourceId,omitempty"`
-	IconURL                string                 `json:"iconUrl,omitempty"`
-	CoverURL               string                 `json:"coverUrl,omitempty"`
-	SortOrder              int                    `json:"sortOrder"`
-	Capability             json.RawMessage        `json:"capability,omitempty"`
-	Guide                  json.RawMessage        `json:"guide,omitempty"`
-	InputHint              string                 `json:"inputHint,omitempty"`
-	SearchKeywords         []string               `json:"searchKeywords,omitempty"`
-	Surfaces               []string               `json:"surfaces,omitempty"`
-	CapabilityRequirements CapabilityRequirements `json:"capabilityRequirements"`
-	Recommended            bool                   `json:"recommended"`
-	RecommendationOrder    int                    `json:"recommendationOrder"`
-	InputContract          InputContractView      `json:"inputContract"`
-	ResultExample          ResultExampleView      `json:"resultExample"`
-	Enabled                bool                   `json:"enabled"`
-	Version                int                    `json:"version"`
-	Presets                []PresetView           `json:"presets"`
-	UpdatedAt              time.Time              `json:"updatedAt"`
+	ID                  string            `json:"id"`
+	Kind                string            `json:"kind"`
+	CategoryID          string            `json:"categoryId"`
+	Name                string            `json:"name"`
+	Subtitle            string            `json:"subtitle"`
+	Description         string            `json:"description"`
+	IconResourceID      string            `json:"iconResourceId,omitempty"`
+	CoverResourceID     string            `json:"coverResourceId,omitempty"`
+	IconURL             string            `json:"iconUrl,omitempty"`
+	CoverURL            string            `json:"coverUrl,omitempty"`
+	SortOrder           int               `json:"sortOrder"`
+	Capability          json.RawMessage   `json:"capability,omitempty"`
+	Guide               json.RawMessage   `json:"guide,omitempty"`
+	InputHint           string            `json:"inputHint,omitempty"`
+	SearchKeywords      []string          `json:"searchKeywords,omitempty"`
+	Surfaces            []string          `json:"surfaces,omitempty"`
+	Recommended         bool              `json:"recommended"`
+	RecommendationOrder int               `json:"recommendationOrder"`
+	InputContract       InputContractView `json:"inputContract"`
+	ResultExample       ResultExampleView `json:"resultExample"`
+	Enabled             bool              `json:"enabled"`
+	Version             int               `json:"version"`
+	Presets             []PresetView      `json:"presets"`
+	UpdatedAt           time.Time         `json:"updatedAt"`
 }
 
 type InputContractView struct {
@@ -112,7 +107,6 @@ type ReferenceSlotView struct {
 	Name             string   `json:"name"`
 	MediaTypes       []string `json:"mediaTypes"`
 	ResourceKind     string   `json:"resourceKind"`
-	Role             string   `json:"role,omitempty"`
 	MaxCount         int      `json:"maxCount"`
 	Required         bool     `json:"required"`
 	MinCount         int      `json:"minCount"`
@@ -129,8 +123,6 @@ type ResultExampleView struct {
 	ImageURLs        []string `json:"imageUrls,omitempty"`
 	VideoResourceID  string   `json:"videoResourceId,omitempty"`
 	VideoURL         string   `json:"videoUrl,omitempty"`
-	AudioResourceID  string   `json:"audioResourceId,omitempty"`
-	AudioURL         string   `json:"audioUrl,omitempty"`
 }
 
 type PresetView struct {
@@ -236,11 +228,6 @@ func (s *Service) UpdateTool(actor *model.User, id string, req ToolInput) (*Tool
 	}
 	if item.Kind != before.Kind {
 		return nil, kernel.BadAuthRequest("工具类型创建后不可更改")
-	}
-	beforeConfig, _ := parseCatalogConfig(before.CapabilityJSON, before.GuideJSON)
-	nextConfig, _ := parseCatalogConfig(item.CapabilityJSON, item.GuideJSON)
-	if beforeConfig.ExecutionMode != nextConfig.ExecutionMode || beforeConfig.ExecutionDefinitionID != nextConfig.ExecutionDefinitionID {
-		return nil, kernel.BadAuthRequest("已有工具不能更换执行方式，请新建工具")
 	}
 	if err := s.validateToolResources(actor.ID, item.IconResourceID, item.CoverResourceID, item.CapabilityJSON, item.GuideJSON); err != nil {
 		return nil, err
@@ -404,10 +391,6 @@ func (s *Service) audit(actor *model.User, action, id, summary string, data any)
 
 func (s *Service) normalizeToolPresets(actorID string, tool *model.WorkbenchTool, inputs *[]ToolPresetInput) (*[]model.WorkbenchPreset, error) {
 	toolID := tool.ID
-	config, _ := parseCatalogConfig(tool.CapabilityJSON, tool.GuideJSON)
-	if config.ExecutionMode != "direct" && inputs != nil && len(*inputs) > 0 {
-		return nil, kernel.BadAuthRequest("多步骤工具使用方案输入，不配置单次提示词预设")
-	}
 	if inputs == nil {
 		existing, err := s.repo.WorkbenchPresets(toolID, true)
 		if err != nil {
@@ -480,7 +463,7 @@ func (s *Service) validateToolResources(adminID, iconID, coverID, capabilityJSON
 		}
 		seen[reference.id] = true
 		resource, resourceErr := s.repo.ResourceForUser(adminID, reference.id)
-		if resourceErr != nil || resource.Status != model.ResourceStatusReady || !strings.Contains(","+reference.kind+",", ","+resource.Kind+",") {
+		if resourceErr != nil || resource.Status != model.ResourceStatusReady || resource.Kind != reference.kind {
 			return kernel.BadAuthRequest("工具输入槽位和效果示例必须引用当前管理员已就绪的对应媒体")
 		}
 	}
@@ -528,11 +511,6 @@ func (s *Service) attachToolMedia(view *ToolView) error {
 			view.ResultExample.VideoURL = url
 		}
 	}
-	if view.ResultExample.AudioResourceID != "" {
-		if url, err := s.access.WorkbenchResourceAccess(view.ResultExample.AudioResourceID); err == nil {
-			view.ResultExample.AudioURL = url
-		}
-	}
 	return nil
 }
 
@@ -571,36 +549,11 @@ func normalizeTool(req ToolInput) (*model.WorkbenchTool, error) {
 	if err != nil {
 		return nil, kernel.BadAuthRequest(err.Error())
 	}
-	if config.ExecutionMode != "direct" && item.Kind != KindVideo {
-		return nil, kernel.BadAuthRequest("多步骤创作当前仅支持视频工具")
-	}
-	if config.ExecutionMode != "direct" && len(config.InputContract.Slots) > 0 {
-		return nil, kernel.BadAuthRequest("多步骤工具使用流程固定输入，不配置自定义素材槽位")
-	}
-	if item.Kind != KindVideo {
-		for _, surface := range config.Surfaces {
-			if surface == "ecommerce_video" {
-				return nil, kernel.BadAuthRequest("电商商品视频入口仅支持视频工具")
-			}
-		}
-	}
-	if item.Kind != KindAudio && config.CapabilityRequirements.Output != "" {
-		return nil, kernel.BadAuthRequest("输出类型要求仅用于音频工具")
-	}
-	for _, slot := range config.InputContract.Slots {
-		for _, media := range slot.MediaTypes {
-			if !validReferenceRole(item.Kind, media, slot.Role) {
-				return nil, kernel.BadAuthRequest("输入槽位角色或媒体与工具类型不匹配")
-			}
-		}
-	}
 	capability := map[string]any{}
 	guide := map[string]any{}
 	_ = json.Unmarshal([]byte(item.CapabilityJSON), &capability)
 	_ = json.Unmarshal([]byte(item.GuideJSON), &guide)
 	capability["inputContract"] = config.InputContract
-	capability["executionMode"], capability["executionDefinitionId"] = config.ExecutionMode, config.ExecutionDefinitionID
-	capability["capabilityRequirements"] = config.CapabilityRequirements
 	capability["searchKeywords"], capability["surfaces"] = config.SearchKeywords, config.Surfaces
 	capability["recommended"], capability["recommendationOrder"] = config.Recommended, config.RecommendationOrder
 	guide["inputHint"], guide["resultExample"] = config.InputHint, config.ResultExample
@@ -663,20 +616,16 @@ func toolIDs(items []model.WorkbenchTool) []string {
 	return ids
 }
 
-func validKind(kind string) bool {
-	return kind == KindImage || kind == KindVideo || kind == KindAudio || kind == KindModel
-}
+func validKind(kind string) bool { return kind == KindImage || kind == KindVideo }
 
 func toolView(item model.WorkbenchTool, presets []model.WorkbenchPreset) ToolView {
 	config, _ := parseCatalogConfig(item.CapabilityJSON, item.GuideJSON)
 	view := ToolView{
-		ExecutionMode: config.ExecutionMode, ExecutionDefinitionID: config.ExecutionDefinitionID,
 		ID: item.ID, Kind: item.Kind, CategoryID: item.CategoryID, Name: item.Name, Subtitle: item.Subtitle, Description: item.Description,
 		IconResourceID: item.IconResourceID, CoverResourceID: item.CoverResourceID, SortOrder: item.SortOrder,
 		Capability: json.RawMessage(item.CapabilityJSON), Guide: json.RawMessage(item.GuideJSON), InputHint: config.InputHint,
 		SearchKeywords: config.SearchKeywords, Surfaces: config.Surfaces, Recommended: config.Recommended, RecommendationOrder: config.RecommendationOrder,
-		CapabilityRequirements: config.CapabilityRequirements,
-		InputContract:          inputContractView(config.InputContract), ResultExample: resultExampleView(config.ResultExample), Enabled: item.Enabled, Version: item.Version, UpdatedAt: item.UpdatedAt,
+		InputContract: inputContractView(config.InputContract), ResultExample: resultExampleView(config.ResultExample), Enabled: item.Enabled, Version: item.Version, UpdatedAt: item.UpdatedAt,
 		Presets: make([]PresetView, 0, len(presets)),
 	}
 	for _, preset := range presets {
@@ -688,13 +637,13 @@ func toolView(item model.WorkbenchTool, presets []model.WorkbenchPreset) ToolVie
 func inputContractView(contract InputContract) InputContractView {
 	view := InputContractView{PromptRequired: contract.PromptRequired, MinTextReferences: contract.MinTextReferences, Slots: make([]ReferenceSlotView, 0, len(contract.Slots))}
 	for _, slot := range contract.Slots {
-		view.Slots = append(view.Slots, ReferenceSlotView{Key: slot.Key, Name: slot.Name, MediaTypes: slot.MediaTypes, ResourceKind: slot.ResourceKind, Role: slot.Role, MaxCount: slot.MaxCount, Required: slot.Required, MinCount: slot.MinCount, CoverResourceID: slot.CoverResourceID, SampleResourceID: slot.SampleResourceID})
+		view.Slots = append(view.Slots, ReferenceSlotView{Key: slot.Key, Name: slot.Name, MediaTypes: slot.MediaTypes, ResourceKind: slot.ResourceKind, MaxCount: slot.MaxCount, Required: slot.Required, MinCount: slot.MinCount, CoverResourceID: slot.CoverResourceID, SampleResourceID: slot.SampleResourceID})
 	}
 	return view
 }
 
 func resultExampleView(example ResultExample) ResultExampleView {
-	return ResultExampleView{Title: example.Title, Description: example.Description, ImageResourceIDs: example.ImageResourceIDs, VideoResourceID: example.VideoResourceID, AudioResourceID: example.AudioResourceID}
+	return ResultExampleView{Title: example.Title, Description: example.Description, ImageResourceIDs: example.ImageResourceIDs, VideoResourceID: example.VideoResourceID}
 }
 
 func presetView(item model.WorkbenchPreset) PresetView {

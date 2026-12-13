@@ -36,7 +36,6 @@ export const deDE: Messages = {
             manage: "Arbeitsbereich",
         },
         sidebar: {
-            toolbox: "Kreativwerkzeuge",
             conversations: "Unterhaltungen",
             canvases: "Canvases",
             newConversation: "Neue Unterhaltung",
@@ -63,7 +62,6 @@ export const deDE: Messages = {
             headingTools: "Werkzeuge",
         },
         collapsed: {
-            toolbox: "Tools",
             home: "Start",
             projects: "Serien",
             canvas: "Canvas",
@@ -74,9 +72,6 @@ export const deDE: Messages = {
             tasks: "Verlauf",
         },
         pageTitles: {
-            toolbox: "Kreativwerkzeuge",
-            toolboxAudio: "Audiogenerierung",
-            toolboxModel: "3D-Generierung",
             home: "Erstellen",
             projects: "Kurzserienstudio",
             canvas: "Freier Canvas",

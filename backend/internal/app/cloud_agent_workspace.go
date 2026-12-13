@@ -82,12 +82,6 @@ type agentDirectoryQuery struct {
 }
 
 func authorizeAgentWorkspaceSource(repo *repository.Repository, userID string, req CloudAgentRequest) error {
-	if req.WorkbenchRunID != "" {
-		run, err := repo.WorkbenchRun(userID, req.WorkbenchRunID)
-		if err != nil || run.CanvasID != req.CanvasID || run.Status == "cancelled" || run.Status == "paused" {
-			return Forbidden("当前工具创作已停止或无权访问")
-		}
-	}
 	if req.PageContext != nil {
 		return (&Service{repo: repo}).authorizeAgentPage(userID, req.PageContext)
 	}

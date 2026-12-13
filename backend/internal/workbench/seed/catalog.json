@@ -116,12 +116,5 @@
   {"key": "flower-motion-study", "kind": "video", "categoryId": "scene", "name": "花植轻风运镜", "focus": "以花朵近景为主体，微风带动花瓣和叶片轻轻摆动，镜头缓慢侧移并保持柔和自然光", "inputOne": "花植首帧", "inputTwo": "运动参考视频"},
   {"key": "environment-reveal", "kind": "video", "categoryId": "scene", "name": "环境空间揭示视频", "focus": "从局部平稳移动到完整空间全景，建筑结构、地标、透视和光源方向保持连贯", "inputOne": "环境首帧", "inputTwo": "空间参考图"},
   {"key": "camera-motion-study", "kind": "video", "categoryId": "short-video", "name": "镜头运动测试", "focus": "对同一静态主体测试一种明确机位运动，主体不变形，背景透视连续，不叠加多余动作", "inputOne": "测试首帧", "inputTwo": "机位参考图"},
-  {"key": "abstract-transition", "kind": "video", "categoryId": "short-video", "name": "短片氛围转场", "focus": "在两个给定画面之间用一种克制的光线/焦点转场连接，保留主体轮廓与色彩关系", "inputOne": "转场首帧", "inputTwo": "目标帧"},
-  {"key": "speech-narration", "kind": "audio", "categoryId": "speech", "name": "口播与旁白配音", "focus": "输入实际朗读文稿，选择音色和语速生成配音", "inputOne": "朗读文稿", "inputTwo": ""},
-  {"key": "speech-reference", "kind": "audio", "categoryId": "voice", "name": "参考音色配音", "focus": "提供参考音频和新文稿，使用支持音频参考的模型生成配音", "inputOne": "参考音频与朗读文稿", "inputTwo": ""},
-  {"key": "model-text", "kind": "model", "categoryId": "model", "name": "文字生成 3D", "focus": "描述主体外形、材质与结构，生成三维模型文件", "inputOne": "模型描述", "inputTwo": ""},
-  {"key": "model-image", "kind": "model", "categoryId": "model", "name": "单图生成 3D", "focus": "上传一张主体清晰的图片，生成三维模型文件", "inputOne": "主体图片", "inputTwo": ""},
-  {"key": "model-multiview", "kind": "model", "categoryId": "model", "name": "多视图生成 3D", "focus": "上传正面和至少另一个方向，共二至四张同一主体图片", "inputOne": "正面图片", "inputTwo": "左侧、背面或右侧图片"},
-  {"key":"reference-remix","kind":"video","categoryId":"short-video","name":"参考视频改编","focus":"观察原片结构与节奏，确认自己的镜头方案后逐镜生成","inputOne":"参考视频","inputTwo":"","executionMode":"pipeline","executionDefinitionId":"reference_remix"},
-  {"key":"guided-storyboard","kind":"video","categoryId":"storyboard","name":"Agent 辅助分镜","focus":"先由 Agent 规划可编辑分镜，确认后生成镜头和配音","inputOne":"创作需求","inputTwo":"","executionMode":"agent","executionDefinitionId":"guided_storyboard"}
+  {"key": "abstract-transition", "kind": "video", "categoryId": "short-video", "name": "短片氛围转场", "focus": "在两个给定画面之间用一种克制的光线/焦点转场连接，保留主体轮廓与色彩关系", "inputOne": "转场首帧", "inputTwo": "目标帧"}
 ]

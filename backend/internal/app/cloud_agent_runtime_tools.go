@@ -668,12 +668,7 @@ func (s *Service) advanceCloudAgentTool(run *model.CloudAgentExecution, state *c
 	checkpointErr := s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
 		var result any
 		var toolErr error
-		if state.Request.WorkbenchRunID != "" {
-			toolErr = authorizeAgentWorkspaceSource(repo, run.UserID, state.Request)
-		}
 		switch {
-		case toolErr != nil:
-			// Stopping the owning tool run revokes further storyboard mutations.
 		case !allowed:
 			// 幻觉出来的工具名与"真被权限挡住"要分开反馈：前者模型根本不该发这个调用，
 			// 后者是授权边界问题。两者仍然一律拒绝，只是给模型的下一步更明确。

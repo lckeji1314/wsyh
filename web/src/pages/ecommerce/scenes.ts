@@ -12,10 +12,6 @@ export type CommerceScene = {
     materials: { required: string; suggested?: string };
     /** 需要 Agent 先策划整套内容的场景。 */
     planned: boolean;
-    /** 是否放入「更多类型」二级折叠区，避免首屏九宫格拥挤。 */
-    extended?: boolean;
-    /** 选择该场景时建议联动的模特开关。 */
-    preferModel?: boolean;
     phrases: CommercePhraseGroup[];
 };
 
@@ -24,7 +20,6 @@ const light: CommercePhraseGroup = { key: "light", label: "光线", phrases: ["�
 const composition: CommercePhraseGroup = { key: "composition", label: "构图", phrases: ["商品居中完整呈现", "45° 俯拍", "平视正面", "微距细节特写", "一侧留白便于排版", "多件组合陈列"] };
 const style: CommercePhraseGroup = { key: "style", label: "风格", phrases: ["极简高级感", "清新日系", "奢华质感", "科技未来感", "国潮配色", "温暖生活感"] };
 const story: CommercePhraseGroup = { key: "story", label: "叙事", phrases: ["首屏突出商品整体", "按卖点逐张展开", "加入真实使用场景", "细节特写说明材质", "规格信息单独成页", "结尾展示包装与配件"] };
-const pose: CommercePhraseGroup = { key: "pose", label: "姿态", phrases: ["自然站姿展示", "手持商品特写", "日常行走抓拍", "坐姿生活互动", "半身穿搭聚焦"] };
 
 export const commerceScenes: CommerceScene[] = [
     {
@@ -88,71 +83,7 @@ export const commerceScenes: CommerceScene[] = [
             { key: "mood", label: "氛围", phrases: ["节日氛围布景", "清爽夏日", "高级质感", "活力撞色"] },
         ],
     },
-    {
-        label: "模特场景",
-        imageType: "scene",
-        count: 4,
-        summary: "展示真实佩戴、上身或使用互动情境，可绑定统一模特保持系列一致。",
-        materials: { required: "商品主图", suggested: "模特参考图或细节图" },
-        planned: true,
-        extended: true,
-        preferModel: true,
-        phrases: [pose, background, light, style],
-    },
-    {
-        label: "多 SKU 图",
-        imageType: "sku",
-        count: 1,
-        summary: "按不同颜色、口味或款式统一版式与光线批量出齐 SKU 规格图。",
-        materials: { required: "各 SKU 参考图或商品主图" },
-        planned: true,
-        extended: true,
-        phrases: [composition, light, background],
-    },
-    {
-        label: "卖点信息图",
-        imageType: "selling",
-        count: 4,
-        summary: "提炼已核实卖点做模块化图文拆解，清晰传达核心购买理由。",
-        materials: { required: "商品主图", suggested: "真实卖点与细节图" },
-        planned: true,
-        extended: true,
-        phrases: [composition, style, light],
-    },
-    {
-        label: "Amazon A+",
-        imageType: "amazon-a-plus",
-        count: 6,
-        summary: "遵循跨境品牌故事、场景与参数对比模块的连续 A+ 视觉规范。",
-        materials: { required: "商品主图", suggested: "品牌 Logo、规格参数" },
-        planned: true,
-        extended: true,
-        phrases: [story, composition, light, style],
-    },
-    {
-        label: "尺寸标注图",
-        imageType: "size",
-        count: 2,
-        summary: "清晰呈现用户提供的真实长宽高与比例参照，绝不编造刻度数值。",
-        materials: { required: "商品主图与真实尺寸参数" },
-        planned: true,
-        extended: true,
-        phrases: [composition, background],
-    },
-    {
-        label: "产品三视图",
-        imageType: "three-view",
-        count: 3,
-        summary: "统一尺度与纯净背景呈现正、侧、背多角度工业结构，不加营销字。",
-        materials: { required: "商品正/侧/背面实拍图" },
-        planned: false,
-        extended: true,
-        phrases: [composition, light],
-    },
 ];
-
-export const primaryCommerceScenes = commerceScenes.filter((scene) => !scene.extended);
-export const extendedCommerceScenes = commerceScenes.filter((scene) => scene.extended);
 
 /** 当前草稿对应的场景；套图按“主副图”的固定分配区分。 */
 export function currentCommerceScene(draft: Pick<EcommerceDraft, "imageType" | "count" | "typeOptions">): CommerceScene | undefined {

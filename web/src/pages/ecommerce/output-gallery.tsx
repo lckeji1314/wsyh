@@ -1,15 +1,14 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Button, Checkbox, Typography } from "antd";
-import { useCopyText } from "@/hooks/use-copy-text";
-import { ArrowDownToLine, Check, ChevronLeft, ChevronRight, Clapperboard, Copy, GalleryVertical, Image as ImageIcon, ImagePlus, LayoutGrid, RotateCcw, Smartphone, SquareArrowOutUpRight, Trash2 } from "lucide-react";
+import { ArrowDownToLine, Clapperboard, Image as ImageIcon, RotateCcw, Trash2 } from "lucide-react";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
 import type { GenerationTask } from "@/services/api/task-center";
 import type { EcommerceDraft, EcommercePlan, EcommercePlanImage } from "@/services/api/ecommerce";
-import { modelOptionName, type AiConfig } from "@/stores/use-config-store";
+import type { AiConfig } from "@/stores/use-config-store";
 import { parseBackendGenerationResult } from "@/services/api/generation-task";
 import { resolveResourceVariantUrl, resourceIdFromStorageKey } from "@/services/api/resources";
 import type { EcommerceExportItem } from "./export";
-import { imageSizeLabel, imageTypes, labelOf, platforms } from "./catalog";
+import { imageTypes, labelOf } from "./catalog";
 import { commerceCanvasAspect } from "./canvas-layout";
 import { CommerceGeneratingArtwork, CommerceResultImage } from "./result-image";
 import { SingleImageEditor, imageResultAsset } from "./result-gallery";
@@ -18,19 +17,11 @@ import "./output-gallery.css";
 type OutputImage = { image: EcommercePlanImage; index: number; task?: GenerationTask; src?: string; assetId?: string; resourceId?: string };
 
 type OutputFilter = "all" | "active" | "done" | "failed";
-type GalleryViewMode = "grid" | "long" | "shelf";
-
 const filters: Array<[OutputFilter, string]> = [
     ["all", "全部"],
     ["active", "进行中"],
     ["done", "已完成"],
     ["failed", "失败"],
-];
-
-const viewModes: Array<{ value: GalleryViewMode; label: string; icon: typeof LayoutGrid; hint: string }> = [
-    { value: "grid", label: "网格", icon: LayoutGrid, hint: "按序平铺查看与批量勾选" },
-    { value: "long", label: "长图连拼", icon: GalleryVertical, hint: "无缝纵向拼接，检查详情页跨屏过渡与叙事节奏" },
-    { value: "shelf", label: "货架模拟", icon: Smartphone, hint: "模拟手机端电商搜索双列卡片，检验小图主体与字号可读性" },
 ];
 
 export function EcommerceOutputGallery({
@@ -45,9 +36,6 @@ export function EcommerceOutputGallery({
     onDownload,
     onRemove,
     onRegenerate,
-    onSwitchVersion,
-    onUseAsReference,
-    onOpenInCanvas,
     onRetry,
     generationPending,
     regeneratingIds = new Set<string>(),
@@ -76,9 +64,6 @@ export function EcommerceOutputGallery({
     onDownload: (item: EcommerceExportItem) => void;
     onRemove: (image: EcommercePlanImage) => Promise<void>;
     onRegenerate: (image: EcommercePlanImage) => Promise<void>;
-    onSwitchVersion?: (image: EcommercePlanImage, versionId: string) => void;
-    onUseAsReference?: (resourceId: string, name: string) => void;
-    onOpenInCanvas?: () => void;
     onRetry: (image: EcommercePlanImage) => void;
     generationPending: boolean;
     regeneratingIds?: Set<string>;
@@ -101,13 +86,9 @@ export function EcommerceOutputGallery({
     /** 开放商品视频时：把这张图带到当前电商页面的视频面板做首帧。 */
     onMakeVideo?: (resourceId: string) => void;
 }) {
-    const copy = useCopyText();
-    const [previewId, setPreviewId] = useState<string | null>(null);
+    const [preview, setPreview] = useState<OutputImage | null>(null);
     const [editing, setEditing] = useState<string | null>(null);
     const [filter, setFilter] = useState<OutputFilter>("all");
-    const [viewMode, setViewMode] = useState<GalleryViewMode>("grid");
-    const [copiedField, setCopiedField] = useState<"" | "copy" | "prompt">("");
-
     const images = [...(plan?.previousImages || []), ...(plan?.images || [])];
     const stateOf = (image: EcommercePlanImage, pending: boolean): OutputFilter => {
         const task = image.taskId ? tasks[image.taskId] : undefined;
@@ -125,56 +106,6 @@ export function EcommerceOutputGallery({
         if (state !== "all") counts[state] += 1;
     }
     const visible = (image: EcommercePlanImage, pending: boolean) => filter === "all" || stateOf(image, pending) === filter;
-
-    const current = (plan?.images || []).map((image, index) => ({ image, index })).filter(({ image }) => visible(image, generationPending));
-    const previous = (plan?.previousImages || []).map((image, index) => ({ image, index })).filter(({ image }) => visible(image, false));
-
-    const previewableItems: OutputImage[] = [...current.map((entry) => ({ ...entry, pending: generationPending })), ...previous.map((entry) => ({ ...entry, pending: false }))].flatMap(({ image, index, pending }) => {
-        const src = outputSource(image, tasks) || (pending ? regenerationPreviews[image.id] : undefined);
-        if (!src) return [];
-        return [
-            {
-                image,
-                index,
-                task: image.taskId ? tasks[image.taskId] : undefined,
-                src,
-                assetId: image.taskId ? imageResultAsset(tasks[image.taskId]) : image.assetId,
-                resourceId: resourceFor(image, tasks),
-            },
-        ];
-    });
-    const previewIndex = previewId ? previewableItems.findIndex((item) => item.image.id === previewId) : -1;
-    const preview = previewIndex >= 0 ? previewableItems[previewIndex] : null;
-
-    useEffect(() => {
-        setCopiedField("");
-    }, [previewId]);
-
-    useEffect(() => {
-        if (!preview || previewableItems.length <= 1) return;
-        const onKeyDown = (event: KeyboardEvent) => {
-            if ((event.target as HTMLElement | null)?.closest("input,textarea,select,[contenteditable='true']")) return;
-            if (event.key === "ArrowLeft") {
-                event.preventDefault();
-                const prev = previewableItems[(previewIndex - 1 + previewableItems.length) % previewableItems.length];
-                if (prev) setPreviewId(prev.image.id);
-            } else if (event.key === "ArrowRight") {
-                event.preventDefault();
-                const next = previewableItems[(previewIndex + 1) % previewableItems.length];
-                if (next) setPreviewId(next.image.id);
-            }
-        };
-        window.addEventListener("keydown", onKeyDown);
-        return () => window.removeEventListener("keydown", onKeyDown);
-    }, [preview, previewIndex, previewableItems]);
-
-    const copyText = async (value: string, kind: "copy" | "prompt") => {
-        if (!value.trim()) return;
-        if (await copy(value, kind === "copy" ? "已复制成品文案" : "已复制生图提示词")) {
-            setCopiedField(kind);
-        }
-    };
-
     const card = (image: EcommercePlanImage, index: number, pending: boolean) => (
         <OutputCard
             key={image.id}
@@ -184,22 +115,20 @@ export function EcommerceOutputGallery({
             selected={selected.has(image.id)}
             working={regenerationPending(image, tasks, pending, regeneratingIds)}
             src={outputSource(image, tasks) || (pending ? regenerationPreviews[image.id] : undefined)}
-            assetId={image.taskId ? imageResultAsset(tasks[image.taskId]) : image.assetId}
+            assetId={image.taskId ? imageResultAsset(tasks[image.taskId]) : undefined}
             resourceId={resourceFor(image, tasks)}
             issues={qualityIssues?.[image.taskId ? imageResultAsset(tasks[image.taskId]) || "" : ""]}
             onSelect={() => onSelect(image.id)}
-            onPreview={(value) => setPreviewId(value.image.id)}
+            onPreview={(value) => setPreview(value)}
             onDownload={onDownload}
             onRetry={() => onRetry(image)}
             onEdit={() => setEditing(image.id)}
             onRemove={() => void onRemove(image)}
-            onSwitchVersion={onSwitchVersion ? (versionId) => onSwitchVersion(image, versionId) : undefined}
             onMakeVideo={onMakeVideo}
         />
     );
-
-    const shelfTitle = draft.productName.trim() || plan?.productSummary?.trim() || "新款精选主推商品 · 正品品质保障";
-    const platformLabel = labelOf(platforms, draft.platform);
+    const current = (plan?.images || []).map((image, index) => ({ image, index })).filter(({ image }) => visible(image, generationPending));
+    const previous = (plan?.previousImages || []).map((image, index) => ({ image, index })).filter(({ image }) => visible(image, false));
 
     return (
         <section className="commerce-output-gallery" aria-label="商品作品">
@@ -213,33 +142,18 @@ export function EcommerceOutputGallery({
                 </div>
                 <div className="commerce-output-tools">
                     {images.length ? (
-                        <>
-                            <div className="commerce-output-views" role="group" aria-label="切换检视模式">
-                                {viewModes.map(({ value, label, icon: Icon, hint }) => (
-                                    <button type="button" key={value} title={hint} aria-pressed={viewMode === value} onClick={() => setViewMode(value)}>
-                                        <Icon size={13} aria-hidden="true" />
-                                        <span>{label}</span>
-                                    </button>
-                                ))}
-                            </div>
-                            <div className="commerce-output-filters" role="group" aria-label="按状态筛选作品">
-                                {filters.map(([value, label]) => (
-                                    <button type="button" key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>
-                                        {label}
-                                        {value !== "all" && counts[value] ? <span>{counts[value]}</span> : null}
-                                    </button>
-                                ))}
-                            </div>
-                        </>
+                        <div className="commerce-output-filters" role="group" aria-label="按状态筛选作品">
+                            {filters.map(([value, label]) => (
+                                <button type="button" key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>
+                                    {label}
+                                    {value !== "all" && counts[value] ? <span>{counts[value]}</span> : null}
+                                </button>
+                            ))}
+                        </div>
                     ) : null}
                     {preparedDownload ? (
                         <Button size="small" href={preparedDownload.url} download={preparedDownload.fileName}>
                             下载已打包文件
-                        </Button>
-                    ) : null}
-                    {onOpenInCanvas && exportCount > 0 ? (
-                        <Button size="small" icon={<SquareArrowOutUpRight size={13} />} disabled={exportDisabled} onClick={onOpenInCanvas}>
-                            送入画布
                         </Button>
                     ) : null}
                     {onExport ? (
@@ -262,77 +176,6 @@ export function EcommerceOutputGallery({
                             <span>{nextStep || "在右侧选好场景、添加商品图，再描述想要的画面。"}</span>
                         </div>
                     )
-                ) : viewMode === "long" ? (
-                    <section className="commerce-long-preview-wrap" aria-label="详情长图连拼预览">
-                        <header className="commerce-special-view-head">
-                            <strong>详情长图连拼检视</strong>
-                            <span>零间距模拟手机端连续下滑阅读，检查跨屏配色过渡与叙事衔接；点右上角可单屏精修</span>
-                        </header>
-                        <div className="commerce-long-preview-stream">
-                            {(current.length ? current : previous).map(({ image, index }) => {
-                                const pending = current.length ? generationPending : false;
-                                const src = outputSource(image, tasks) || (pending ? regenerationPreviews[image.id] : undefined);
-                                const working = regenerationPending(image, tasks, pending, regeneratingIds);
-                                return (
-                                    <div key={image.id} className="commerce-long-screen" data-ecommerce-image-id={image.id}>
-                                        {src ? (
-                                            <button type="button" className="commerce-long-screen-media" onClick={() => setPreviewId(image.id)} aria-label={`放大查看第 ${index + 1} 屏`}>
-                                                <CommerceResultImage ratio={commerceCanvasAspect(image.ratio)} src={src} alt={`第 ${index + 1} 屏详情图`} loading="lazy" />
-                                            </button>
-                                        ) : (
-                                            <div className="commerce-long-screen-placeholder">
-                                                {working ? <CommerceGeneratingArtwork queued={!image.taskId || tasks[image.taskId]?.status === "queued"} label={String(index + 1).padStart(2, "0")} /> : <span>第 {index + 1} 屏待生成</span>}
-                                            </div>
-                                        )}
-                                        <div className="commerce-long-screen-bar">
-                                            <span>
-                                                {String(index + 1).padStart(2, "0")} · {image.goal || labelOf(imageTypes, image.imageType)}
-                                            </span>
-                                            <button type="button" onClick={() => setEditing(image.id)}>
-                                                <RotateCcw size={12} />
-                                                修改此屏
-                                            </button>
-                                        </div>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    </section>
-                ) : viewMode === "shelf" ? (
-                    <section className="commerce-shelf-preview-wrap" aria-label="手机货架主图模拟预览">
-                        <header className="commerce-special-view-head">
-                            <strong>手机搜索货架模拟 · {platformLabel}</strong>
-                            <span>双列小卡还原真实手机购物信息流尺度，快速检验主图商品占比与缩略文字清晰度</span>
-                        </header>
-                        <div className="commerce-shelf-phone">
-                            <div className="commerce-shelf-grid">
-                                {[...current, ...previous].map(({ image, index }) => {
-                                    const src = outputSource(image, tasks) || regenerationPreviews[image.id];
-                                    return (
-                                        <article key={image.id} className="commerce-shelf-card" data-ecommerce-image-id={image.id}>
-                                            <button type="button" className="commerce-shelf-media" disabled={!src} onClick={() => src && setPreviewId(image.id)}>
-                                                {src ? <CommerceResultImage ratio={commerceCanvasAspect(image.ratio)} src={src} alt={`第 ${index + 1} 张货架预览`} loading="lazy" /> : <span className="commerce-output-empty-card">生成中…</span>}
-                                                <span className="commerce-shelf-index">#{index + 1}</span>
-                                            </button>
-                                            <div className="commerce-shelf-body">
-                                                <p className="commerce-shelf-name">{shelfTitle}</p>
-                                                <div className="commerce-shelf-tags">
-                                                    <span>{platformLabel}</span>
-                                                    <span>{labelOf(imageTypes, image.imageType)}</span>
-                                                </div>
-                                                <div className="commerce-shelf-price-row">
-                                                    <strong>{draft.pricePosition?.trim() || "¥ —"}</strong>
-                                                    <button type="button" onClick={() => setEditing(image.id)}>
-                                                        精修
-                                                    </button>
-                                                </div>
-                                            </div>
-                                        </article>
-                                    );
-                                })}
-                            </div>
-                        </div>
-                    </section>
                 ) : (
                     <div className="commerce-output-batches">
                         {current.length ? (
@@ -365,63 +208,12 @@ export function EcommerceOutputGallery({
                 )}
             </div>
             {preview ? (
-                <AppModal
-                    open
-                    onCancel={() => setPreviewId(null)}
-                    footer={null}
-                    centered
-                    width="min(1120px, calc(100vw - 24px))"
-                    title={`${String(preview.index + 1).padStart(2, "0")} · ${labelOf(imageTypes, preview.image.imageType)}${previewableItems.length > 1 ? ` (${previewIndex + 1}/${previewableItems.length})` : ""}`}
-                >
+                <AppModal open onCancel={() => setPreview(null)} footer={null} width="min(1120px, calc(100vw - 32px))" title={`${String(preview.index + 1).padStart(2, "0")} · ${labelOf(imageTypes, preview.image.imageType)}`}>
                     <div className="commerce-output-preview">
-                        <div className="commerce-output-preview-stage">
-                            <CommerceResultImage ratio={commerceCanvasAspect(preview.image.ratio)} src={preview.src || ""} alt={`第 ${preview.index + 1} 张商品图片预览`} />
-                            {previewableItems.length > 1 ? (
-                                <div className="commerce-output-preview-nav">
-                                    <button type="button" aria-label="上一张作品" onClick={() => setPreviewId(previewableItems[(previewIndex - 1 + previewableItems.length) % previewableItems.length].image.id)}>
-                                        <ChevronLeft size={18} />
-                                    </button>
-                                    <button type="button" aria-label="下一张作品" onClick={() => setPreviewId(previewableItems[(previewIndex + 1) % previewableItems.length].image.id)}>
-                                        <ChevronRight size={18} />
-                                    </button>
-                                </div>
-                            ) : null}
-                        </div>
-                        <section className="commerce-output-preview-aside">
-                            {preview.image.versions && preview.image.versions.length > 1 && onSwitchVersion ? (
-                                <div className="commerce-version-bar" role="group" aria-label="切换本坑位候选版本">
-                                    <span>候选版本</span>
-                                    <div>
-                                        {preview.image.versions.map((ver, vIdx) => (
-                                            <button key={ver.id} type="button" aria-pressed={ver.taskId === preview.image.taskId} onClick={() => onSwitchVersion(preview.image, ver.id)}>
-                                                v{vIdx + 1}
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
-                            ) : null}
-                            {preview.image.copy ? (
-                                <div className="commerce-preview-copy-block">
-                                    <header>
-                                        <span>成品文案</span>
-                                        <button type="button" onClick={() => void copyText(preview.image.copy, "copy")}>
-                                            {copiedField === "copy" ? <Check size={12} /> : <Copy size={12} />}
-                                            {copiedField === "copy" ? "已复制" : "复制"}
-                                        </button>
-                                    </header>
-                                    <p>{preview.image.copy}</p>
-                                </div>
-                            ) : null}
-                            <div className="commerce-preview-copy-block">
-                                <header>
-                                    <span>画面描述</span>
-                                    <button type="button" onClick={() => void copyText(preview.image.prompt, "prompt")}>
-                                        {copiedField === "prompt" ? <Check size={12} /> : <Copy size={12} />}
-                                        {copiedField === "prompt" ? "已复制" : "复制"}
-                                    </button>
-                                </header>
-                                <Typography.Text type="secondary">{preview.image.prompt}</Typography.Text>
-                            </div>
+                        <CommerceResultImage ratio={commerceCanvasAspect(preview.image.ratio)} src={preview.src || ""} alt={`第 ${preview.index + 1} 张商品图片预览`} />
+                        <section>
+                            {preview.image.copy ? <p>{preview.image.copy}</p> : null}
+                            <Typography.Text type="secondary">{preview.image.prompt}</Typography.Text>
                             <dl>
                                 <div>
                                     <dt>用途</dt>
@@ -429,57 +221,20 @@ export function EcommerceOutputGallery({
                                 </div>
                                 <div>
                                     <dt>模型</dt>
-                                    <dd>{modelOptionName(preview.image.imageModel)}</dd>
+                                    <dd>{preview.image.imageModel}</dd>
                                 </div>
                                 <div>
                                     <dt>尺寸</dt>
                                     <dd>
-                                        {imageSizeLabel(preview.image.ratio)} · {preview.image.resolution.toUpperCase()}
+                                        {preview.image.ratio} · {preview.image.resolution}
                                     </dd>
                                 </div>
                             </dl>
-                            <div className="commerce-preview-actions">
-                                {preview.assetId ? (
-                                    <Button type="primary" block icon={<ArrowDownToLine size={14} />} onClick={() => onDownload({ image: preview.image, index: preview.index, assetId: preview.assetId!, resourceId: preview.resourceId })}>
-                                        下载原图
-                                    </Button>
-                                ) : null}
-                                <div className="commerce-preview-subactions">
-                                    <Button
-                                        icon={<RotateCcw size={14} />}
-                                        onClick={() => {
-                                            const id = preview.image.id;
-                                            setPreviewId(null);
-                                            setEditing(id);
-                                        }}
-                                    >
-                                        修改这张
-                                    </Button>
-                                    {preview.assetId && preview.resourceId && onMakeVideo ? (
-                                        <Button
-                                            icon={<Clapperboard size={14} />}
-                                            onClick={() => {
-                                                const resId = preview.resourceId!;
-                                                setPreviewId(null);
-                                                onMakeVideo(resId);
-                                            }}
-                                        >
-                                            做成视频
-                                        </Button>
-                                    ) : null}
-                                    {preview.resourceId && onUseAsReference ? (
-                                        <Button
-                                            icon={<ImagePlus size={14} />}
-                                            onClick={() => {
-                                                onUseAsReference(preview.resourceId!, `成片参考 #${preview.index + 1}`);
-                                                setPreviewId(null);
-                                            }}
-                                        >
-                                            作为参考图
-                                        </Button>
-                                    ) : null}
-                                </div>
-                            </div>
+                            {preview.assetId ? (
+                                <Button type="primary" icon={<ArrowDownToLine size={14} />} onClick={() => onDownload({ image: preview.image, index: preview.index, assetId: preview.assetId!, resourceId: preview.resourceId })}>
+                                    下载原图
+                                </Button>
+                            ) : null}
                         </section>
                     </div>
                 </AppModal>
@@ -488,12 +243,9 @@ export function EcommerceOutputGallery({
                 ? (() => {
                       const image = images.find((item) => item.id === editing);
                       if (!image) return null;
-                      const slotNumber = images.indexOf(image) + 1;
-                      const currentPreview = outputSource(image, tasks) || regenerationPreviews[image.id];
-                      const slotTitle = `${String(slotNumber).padStart(2, "0")} · ${labelOf(imageTypes, image.imageType)}`;
                       return (
-                          <AppModal open onCancel={() => setEditing(null)} footer={null} centered width={currentPreview ? "min(840px, calc(100vw - 24px))" : "min(600px, calc(100vw - 24px))"} title={`修改第 ${slotNumber} 张`}>
-                              <SingleImageEditor config={config} draft={image.sourceDraft || draft} image={image} imageModels={imageModels} previewSrc={currentPreview} slotTitle={slotTitle} onClose={() => setEditing(null)} onGenerate={onRegenerate} />
+                          <AppModal open onCancel={() => setEditing(null)} footer={null} width="min(600px, calc(100vw - 32px))" title={`修改第 ${images.indexOf(image) + 1} 张`}>
+                              <SingleImageEditor config={config} draft={image.sourceDraft || draft} image={image} imageModels={imageModels} onClose={() => setEditing(null)} onGenerate={onRegenerate} />
                           </AppModal>
                       );
                   })()
@@ -518,7 +270,6 @@ function OutputCard({
     onRetry,
     onEdit,
     onRemove,
-    onSwitchVersion,
     onMakeVideo,
 }: {
     image: EcommercePlanImage;
@@ -536,7 +287,6 @@ function OutputCard({
     onRetry: () => void;
     onEdit: () => void;
     onRemove: () => void;
-    onSwitchVersion?: (versionId: string) => void;
     onMakeVideo?: (resourceId: string) => void;
 }) {
     const failed = Boolean(task && ["failed", "cancelled"].includes(task.status));
@@ -555,8 +305,6 @@ function OutputCard({
                     ? "已完成"
                     : "待生成";
     const title = `${String(index + 1).padStart(2, "0")} · ${labelOf(imageTypes, image.imageType)}`;
-    const hasVersions = Boolean(image.versions && image.versions.length > 1 && onSwitchVersion);
-
     return (
         <article className={`commerce-output-card${selected ? " is-selected" : ""}`} data-ecommerce-image-id={image.id} data-status={failed ? "failed" : working ? "working" : status === "已完成" ? "done" : "idle"}>
             <div className="commerce-output-card-frame">
@@ -572,24 +320,6 @@ function OutputCard({
                 <span className="commerce-output-card-check">
                     <Checkbox checked={selected} onChange={onSelect} aria-label={`选择第 ${index + 1} 张图片`} />
                 </span>
-                {hasVersions ? (
-                    <div className="commerce-card-versions" role="group" aria-label={`切换第 ${index + 1} 张版本`}>
-                        {image.versions!.map((ver, vIdx) => (
-                            <button
-                                key={ver.id}
-                                type="button"
-                                aria-pressed={ver.taskId === image.taskId}
-                                disabled={working}
-                                onClick={(event) => {
-                                    event.stopPropagation();
-                                    onSwitchVersion!(ver.id);
-                                }}
-                            >
-                                v{vIdx + 1}
-                            </button>
-                        ))}
-                    </div>
-                ) : null}
             </div>
             <div className="commerce-output-card-meta">
                 <span className="commerce-output-card-title" title={image.goal || image.theme || title}>

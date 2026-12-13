@@ -20,19 +20,17 @@ import (
 var builtinCatalogJSON []byte
 
 type builtinToolSeed struct {
-	Key                   string `json:"key"`
-	Kind                  string `json:"kind"`
-	CategoryID            string `json:"categoryId"`
-	Name                  string `json:"name"`
-	Focus                 string `json:"focus"`
-	InputOne              string `json:"inputOne"`
-	InputTwo              string `json:"inputTwo"`
-	ExecutionMode         string `json:"executionMode,omitempty"`
-	ExecutionDefinitionID string `json:"executionDefinitionId,omitempty"`
+	Key        string `json:"key"`
+	Kind       string `json:"kind"`
+	CategoryID string `json:"categoryId"`
+	Name       string `json:"name"`
+	Focus      string `json:"focus"`
+	InputOne   string `json:"inputOne"`
+	InputTwo   string `json:"inputTwo"`
 }
 
-// EnsureBuiltinCatalog preserves administrator edits and publication state;
-// only untouched legacy ecommerce seeds gain their dedicated display surface.
+// EnsureBuiltinCatalog seeds missing records without changing administrator
+// edits, versions, timestamps, or publication state of existing records.
 func (s *Service) EnsureBuiltinCatalog() error {
 	tools, presets, err := builtinCatalog()
 	if err != nil {
@@ -42,18 +40,6 @@ func (s *Service) EnsureBuiltinCatalog() error {
 		for index := range tools {
 			if err := repo.CreateWorkbenchToolIfMissing(&tools[index]); err != nil {
 				return fmt.Errorf("seed workbench tool %s: %w", tools[index].ID, err)
-			}
-			if tools[index].Kind == KindVideo && (tools[index].CategoryID == "product" || tools[index].CategoryID == "ecommerce") {
-				var previous map[string]any
-				_ = json.Unmarshal([]byte(tools[index].CapabilityJSON), &previous)
-				previous["surfaces"] = []string{"workbench"}
-				delete(previous, "capabilityRequirements")
-				delete(previous, "executionMode")
-				delete(previous, "executionDefinitionId")
-				legacy, _ := json.Marshal(previous)
-				if err := repo.UpgradeBuiltinWorkbenchSurface(tools[index].ID, string(legacy), tools[index].CapabilityJSON); err != nil {
-					return err
-				}
 			}
 		}
 		for index := range presets {
@@ -97,26 +83,8 @@ func builtinCatalog() ([]model.WorkbenchTool, []model.WorkbenchPreset, error) {
 		tool.ID = builtinCatalogID("tool/" + entry.Key)
 		tool.Version, tool.CreatedAt, tool.UpdatedAt = 1, now, now
 		tools = append(tools, *tool)
-		if entry.ExecutionMode != "" && entry.ExecutionMode != "direct" {
-			continue
-		}
 		for _, variant := range builtinPromptVariants(entry) {
-			input := PresetInput{ToolID: tool.ID, Name: variant.name, Summary: variant.summary, PromptTemplate: variant.prompt, SortOrder: variant.order, Enabled: true}
-			if entry.Kind == KindAudio {
-				mode := "tts"
-				if entry.Key == "speech-reference" {
-					mode = "unified_edit"
-				}
-				input.DefaultParameters, _ = json.Marshal(map[string]any{"audioMode": mode})
-				input.Fields = []TemplateField{{Key: "文稿", Label: "朗读文稿", Type: "textarea", Required: true, Help: "填写实际要朗读的内容；声音与语速在生成设置中选择。"}}
-			}
-			if entry.Kind == KindModel {
-				input.DefaultParameters, _ = json.Marshal(map[string]any{"modelOperation": builtinModelOperation(entry.Key)})
-				if entry.Key == "model-text" {
-					input.Fields = []TemplateField{{Key: "描述", Label: "模型描述", Type: "textarea", Required: true}}
-				}
-			}
-			preset, err := normalizePreset(input)
+			preset, err := normalizePreset(PresetInput{ToolID: tool.ID, Name: variant.name, Summary: variant.summary, PromptTemplate: variant.prompt, SortOrder: variant.order, Enabled: true})
 			if err != nil {
 				return nil, nil, fmt.Errorf("preset %s/%s: %w", entry.Key, variant.key, err)
 			}
@@ -132,22 +100,7 @@ func builtinCatalogID(key string) string {
 	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("yingce/workbench/"+key)).String()
 }
 
-// Narration tools and multi-step voiceovers share the same verified catalog contract.
-func NarrationRequirements() (CapabilityRequirements, error) {
-	capability, _, err := builtinToolConfig(builtinToolSeed{Key: "speech-narration", Kind: KindAudio}, 0)
-	if err != nil {
-		return CapabilityRequirements{}, err
-	}
-	config, err := parseCatalogConfig(string(capability), "{}")
-	return config.CapabilityRequirements, err
-}
-
 func builtinToolConfig(entry builtinToolSeed, index int) (json.RawMessage, json.RawMessage, error) {
-	if entry.ExecutionMode != "" && entry.ExecutionMode != "direct" {
-		capability, err := json.Marshal(map[string]any{"executionMode": entry.ExecutionMode, "executionDefinitionId": entry.ExecutionDefinitionID, "supportedModes": []string{"video"}, "surfaces": []string{"workbench", "ecommerce_video"}, "recommended": true, "recommendationOrder": index + 1, "inputContract": InputContract{PromptRequired: true, Slots: []ReferenceSlot{}}})
-		guide, _ := json.Marshal(map[string]any{"inputHint": entry.Focus})
-		return capability, guide, err
-	}
 	contract := InputContract{PromptRequired: true, Slots: []ReferenceSlot{}}
 	for i, name := range []string{entry.InputOne, entry.InputTwo} {
 		if name == "" || builtinTextInput(name) {
@@ -163,41 +116,10 @@ func builtinToolConfig(entry builtinToolSeed, index int) (json.RawMessage, json.
 		}
 		contract.Slots = append(contract.Slots, ReferenceSlot{Key: key, Name: name, MediaTypes: []string{mediaType}, ResourceKind: "asset", MinCount: minCount, MaxCount: 4, Required: i == 0})
 	}
-	requirements := CapabilityRequirements{}
-	if entry.Kind == KindAudio {
-		contract.Slots = []ReferenceSlot{}
-		requirements = CapabilityRequirements{Operation: "tts", Output: "audio", ProtocolIDs: []string{"openai-audio", "minimax-speech", "doubao-streaming-tts", "evolink-qwen-audio-tts"}}
-		if entry.Key == "speech-reference" {
-			requirements.Operation = "unified_edit"
-			requirements.ProtocolIDs = []string{"evolink-seed-audio"}
-			contract.Slots = []ReferenceSlot{{Key: "voice-reference", Name: "参考音频", MediaTypes: []string{"audio"}, ResourceKind: "asset", Role: "reference", MinCount: 1, MaxCount: 1, Required: true}}
-		}
-	}
-	if entry.Kind == KindModel {
-		contract.Slots = []ReferenceSlot{}
-		requirements.Operation = builtinModelOperation(entry.Key)
-		contract.PromptRequired = entry.Key == "model-text"
-		if entry.Key == "model-image" {
-			contract.Slots = []ReferenceSlot{{Key: "reference-main", Name: "主体图片", MediaTypes: []string{"image"}, ResourceKind: "asset", Role: "front", MinCount: 1, MaxCount: 1, Required: true}}
-		}
-		if entry.Key == "model-multiview" {
-			for index, role := range []string{"front", "left", "back", "right"} {
-				minimum := 0
-				if index == 0 {
-					minimum = 1
-				}
-				contract.Slots = append(contract.Slots, ReferenceSlot{Key: role, Name: []string{"正面", "左侧", "背面", "右侧"}[index], MediaTypes: []string{"image"}, ResourceKind: "asset", Role: role, MinCount: minimum, MaxCount: 1, Required: index == 0})
-			}
-		}
-	}
-	surfaces := []string{"workbench"}
-	if entry.Kind == KindVideo && (entry.CategoryID == "product" || entry.CategoryID == "ecommerce") {
-		surfaces = append(surfaces, "ecommerce_video")
-	}
 	capability, err := json.Marshal(map[string]any{
 		"supportedModes": []string{entry.Kind}, "searchKeywords": []string{entry.Name, entry.CategoryID, entry.Focus},
-		"surfaces": surfaces, "recommended": index < 12 || entry.Key == "product-hero-motion" || entry.Kind == KindAudio || entry.Kind == KindModel, "recommendationOrder": index + 1,
-		"inputContract": contract, "capabilityRequirements": requirements,
+		"surfaces": []string{"workbench"}, "recommended": index < 12 || entry.Key == "product-hero-motion", "recommendationOrder": index + 1,
+		"inputContract": contract,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -214,21 +136,7 @@ func builtinToolConfig(entry builtinToolSeed, index int) (json.RawMessage, json.
 			"验收：检查主体轮廓、颜色、服装、道具、比例、视线、空间轴线与光影连续性；未确认的规格、卖点和文字留给后期核实。",
 		},
 	})
-	if entry.Kind == KindAudio || entry.Kind == KindModel {
-		guide, err = json.Marshal(map[string]any{"inputHint": inputs + "。" + entry.Focus, "lines": []string{"准备：" + inputs, "填写对应表单并选择兼容模型，生成前核对本次费用。", "结果保存在任务历史中，可下载或继续用于其他创作工具。"}})
-	}
 	return capability, guide, err
-}
-
-func builtinModelOperation(key string) string {
-	switch key {
-	case "model-image":
-		return "image_to_model"
-	case "model-multiview":
-		return "multiview_to_model"
-	default:
-		return "text_to_model"
-	}
 }
 
 func builtinTextInput(name string) bool {
@@ -246,16 +154,6 @@ type builtinPromptVariant struct {
 }
 
 func builtinPromptVariants(entry builtinToolSeed) []builtinPromptVariant {
-	if entry.Kind == KindAudio {
-		return []builtinPromptVariant{{"standard", "填写朗读文稿", "保留原始文稿，声音参数单独设置", "{{文稿}}", 0}}
-	}
-	if entry.Kind == KindModel {
-		prompt := "根据参考图片生成三维模型"
-		if entry.Key == "model-text" {
-			prompt = "{{描述}}"
-		}
-		return []builtinPromptVariant{{"standard", "基础建模", entry.Focus, prompt, 0}}
-	}
 	if entry.Kind == KindVideo {
 		prompt := "单镜头短片，" + entry.Focus + "。" + entry.InputOne + "决定主体身份与首帧构图；若有第二参考，只用于对应动作或风格。按“起始状态→一个清晰动作→稳定结束状态”连续演完，镜头运动克制且明确，主体脸、服装、商品结构、道具手别、空间轴线与光源方向全程一致。动作幅度真实，背景不跳变，不新增人物、物件或文字，不发生形变、闪烁或瞬移；结尾停留约1秒，便于剪辑。"
 		return []builtinPromptVariant{

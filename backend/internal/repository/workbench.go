@@ -37,12 +37,6 @@ func (r *Repository) CreateWorkbenchToolIfMissing(item *model.WorkbenchTool) err
 	return r.db.Clauses(clause.OnConflict{DoNothing: true}).Create(item).Error
 }
 
-// Only an untouched legacy seed may gain the new ecommerce surface automatically.
-func (r *Repository) UpgradeBuiltinWorkbenchSurface(id, before, after string) error {
-	return r.db.Model(&model.WorkbenchTool{}).Where("id = ? AND version = ? AND created_by = ? AND updated_by = ? AND capability_json = ?", id, 1, "", "", before).
-		Updates(map[string]any{"capability_json": after, "version": 2}).Error
-}
-
 func (r *Repository) CreateWorkbenchPresetIfMissing(item *model.WorkbenchPreset) error {
 	return r.db.Clauses(clause.OnConflict{DoNothing: true}).Create(item).Error
 }

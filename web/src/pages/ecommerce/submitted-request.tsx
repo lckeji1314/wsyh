@@ -1,4 +1,3 @@
-import { RotateCcw } from "lucide-react";
 import { CachedResourceImage } from "@/components/cached-resource-image";
 import { projectDraft, type EcommerceDraft, type EcommercePlan, type EcommerceProject } from "@/services/api/ecommerce";
 import { resourceFileUrl, resourceStorageKey } from "@/services/api/resources";
@@ -17,23 +16,15 @@ export function restoreSubmittedCommerceRequest(project: EcommerceProject | null
 }
 
 /** A sent message reads its accepted snapshot, never the next composer draft. */
-export function CommerceSubmittedRequest({ draft, onReuse }: { draft: EcommerceDraft | null; onReuse?: (draft: EcommerceDraft) => void }) {
+export function CommerceSubmittedRequest({ draft }: { draft: EcommerceDraft | null }) {
     if (!draft || (!draft.instruction && !draft.references.length)) return null;
     const references = draft.references.filter((ref) => ref.role !== "model");
     const count = draft.imageType === "sku" ? draft.skus.reduce((sum, sku) => sum + sku.count, 0) : draft.count;
     return (
         <div className="commerce-request-message" aria-label="已发送的商品需求">
-            <div className="commerce-request-head">
-                <small>
-                    本轮需求 · {labelOf(languages, draft.language)} · {labelOf(platforms, draft.platform)} · {modelOptionName(draft.imageModel)} · {draft.resolution.toUpperCase()} · {imageSizeLabel(draft.ratio)} · {count} 张
-                </small>
-                {onReuse ? (
-                    <button type="button" className="commerce-request-reuse" onClick={() => onReuse(draft)} title="将本轮描述与商品参考图恢复到创作面板继续微调">
-                        <RotateCcw size={12} />
-                        <span>回填微调</span>
-                    </button>
-                ) : null}
-            </div>
+            <small>
+                特惠通道 · {labelOf(languages, draft.language)} · {labelOf(platforms, draft.platform)} · {modelOptionName(draft.imageModel)} · {draft.resolution.toUpperCase()} · {imageSizeLabel(draft.ratio)} · {count} 张
+            </small>
             {draft.instruction ? <div className="commerce-request-bubble">{draft.instruction}</div> : null}
             {references.length ? (
                 <div className="commerce-request-references">

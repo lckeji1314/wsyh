@@ -1,7 +1,6 @@
 package repository
 
 import (
-	"encoding/json"
 	"time"
 
 	"yingce/backend/internal/model"
@@ -24,39 +23,6 @@ func (r *Repository) SaveTaskMediaCheckpoint(task *model.Task, encrypted, stage 
 
 // Manual recovery requeues the same task and order, never a new generation.
 func (r *Repository) RequeueTaskMediaRecovery(task *model.Task, encrypted string) error {
-	var envelope struct {
-		Metadata struct {
-			Source string `json:"source"`
-			RunID  string `json:"workbenchRunId"`
-		} `json:"metadata"`
-	}
-	_ = json.Unmarshal([]byte(task.InputJSON), &envelope)
-	if envelope.Metadata.Source != "workbench-run" || envelope.Metadata.RunID == "" {
-		return r.requeueMediaCheckpoint(task, encrypted)
-	}
-	// Reopen the original step in the same transaction, even if the workflow
-	// worker already consumed its failure. Never submit a second generation.
-	return r.MutateWorkbenchRun(task.UserID, envelope.Metadata.RunID, 0, func(run *model.WorkbenchRun, tx *Repository) error {
-		if err := tx.requeueMediaCheckpoint(task, encrypted); err != nil {
-			return err
-		}
-		result := tx.db.Model(&model.WorkbenchRunStep{}).
-			Where("user_id = ? AND run_id = ? AND task_id = ? AND status IN ?", task.UserID, run.ID, task.ID, []string{"failed", "save_failed", "submitted"}).
-			Updates(map[string]any{"status": "submitted", "error": "", "result_json": "", "updated_at": time.Now()})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return ErrTaskStateConflict
-		}
-		if run.Status != "cancelled" {
-			run.Status = "running"
-		}
-		return nil
-	})
-}
-
-func (r *Repository) requeueMediaCheckpoint(task *model.Task, encrypted string) error {
 	now := time.Now()
 	result := r.db.Model(&model.Task{}).
 		Where("id = ? AND user_id = ? AND status = ? AND media_recovery_json = ? AND (lease_expires_at IS NULL OR lease_expires_at <= ?)", task.ID, task.UserID, model.TaskStatusFailed, task.MediaRecoveryJSON, now).

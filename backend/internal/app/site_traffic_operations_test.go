@@ -174,7 +174,7 @@ func TestSiteTrafficOperationsJSONPreservesOldInsightsAndEmptyNullContract(t *te
 		if err := json.Unmarshal(data, &insights); err != nil {
 			t.Fatal(err)
 		}
-		if len(insights) != 5 || len(result.Insights.Heatmap) != 168 || len(result.Insights.FeatureTrend) != 1 || len(result.Insights.PageEngagement) != 15 || len(result.Insights.Depth.Buckets) != 3 {
+		if len(insights) != 5 || len(result.Insights.Heatmap) != 168 || len(result.Insights.FeatureTrend) != 1 || len(result.Insights.PageEngagement) != 13 || len(result.Insights.Depth.Buckets) != 3 {
 			t.Fatalf("operations replaced old insight blocks: %s", data)
 		}
 		for _, key := range []string{"heatmap", "featureTrend", "pageEngagement", "depth", "operations"} {

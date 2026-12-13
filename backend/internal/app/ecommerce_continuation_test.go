@@ -19,7 +19,10 @@ func TestEcommerceContinuationPreservesHistoryAndRejectsForeignTasks(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, task := range []model.Task{{ID: "old-task", UserID: "user", Type: "canvas_image", Status: model.TaskStatusSucceeded}, {ID: "foreign-task", UserID: "other", Type: "canvas_image", Status: model.TaskStatusSucceeded}} {
+	for _, task := range []model.Task{
+		{ID: "old-task", UserID: "user", ProjectID: project.ID, Type: "canvas_image", Status: model.TaskStatusSucceeded},
+		{ID: "foreign-task", UserID: "other", ProjectID: project.ID, Type: "canvas_image", Status: model.TaskStatusSucceeded},
+	} {
 		if err := db.Create(&task).Error; err != nil {
 			t.Fatal(err)
 		}

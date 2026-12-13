@@ -13,20 +13,6 @@ import (
 )
 
 func RegisterWorkbenchRoutes(r *gin.RouterGroup, svc *service.Service) {
-	registerWorkbenchRunRoutes(r, svc)
-	r.GET("/workbench/ecommerce-projects/:id/video-context", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		context, err := svc.EcommerceVideoContext(user.ID, c.Param("id"))
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, context)
-	})
 	r.GET("/workbench/tools", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {

@@ -9,61 +9,6 @@ import (
 	"yingce/backend/internal/model"
 )
 
-func TestWorkbenchFourMediaContractsAndSurfaceAdmission(t *testing.T) {
-	s, db, _ := newWorkbenchTest(t)
-	for _, record := range []any{
-		&model.Resource{ID: "front-image", UserID: "user", Kind: "image", Status: model.ResourceStatusReady},
-		&model.Resource{ID: "back-image", UserID: "user", Kind: "image", Status: model.ResourceStatusReady},
-		&model.Resource{ID: "voice-audio", UserID: "user", Kind: "audio", Status: model.ResourceStatusReady, DurationMs: 1000},
-		&model.WorkbenchTool{ID: "model-tool", Kind: KindModel, Enabled: true, Version: 1, CapabilityJSON: `{"surfaces":["workbench"],"capabilityRequirements":{"operation":"multiview_to_model"},"inputContract":{"promptRequired":false,"slots":[{"key":"front","name":"正面","mediaTypes":["image"],"role":"front","maxCount":1,"required":true,"minCount":1},{"key":"back","name":"背面","mediaTypes":["image"],"role":"back","maxCount":1,"required":true,"minCount":1}]}}`},
-		&model.WorkbenchTool{ID: "video-general", Kind: KindVideo, Enabled: true, Version: 1, CapabilityJSON: `{"surfaces":["workbench"]}`},
-		&model.WorkbenchTool{ID: "video-commerce", Kind: KindVideo, Enabled: true, Version: 1, CapabilityJSON: `{"surfaces":["ecommerce_video"]}`},
-	} {
-		if err := db.Create(record).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	request := TaskInput{Kind: KindModel, ToolID: "model-tool", Parameters: map[string]any{"modelOperation": "multiview_to_model", "modelParameters": map[string]any{"texture": true}}, References: []TaskReference{{ResourceID: "front-image", Kind: "image", SlotKey: "front"}, {ResourceID: "back-image", Kind: "image", SlotKey: "back"}}}
-	resolved, err := s.ResolveInput("user", request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resolved.TaskType != "canvas_model" || resolved.Input["operation"] != "multiview_to_model" {
-		t.Fatalf("model projection=%+v", resolved)
-	}
-	refs := resolved.Input["referenceImages"].([]map[string]any)
-	if refs[0]["role"] != "front" || refs[1]["role"] != "back" {
-		t.Fatalf("roles=%+v", refs)
-	}
-	request.References[0].Role = "left"
-	if _, err := s.ResolveInput("user", request); err == nil {
-		t.Fatal("mismatched slot role admitted")
-	}
-	for _, test := range []TaskInput{
-		{Kind: KindVideo, ToolID: "video-general", EcommerceProjectID: "commerce", Prompt: "test"},
-		{Kind: KindVideo, ToolID: "video-commerce", Prompt: "test"},
-	} {
-		if _, err := s.ResolveInput("user", test); err == nil {
-			t.Fatal("cross-surface submission admitted")
-		}
-	}
-	for _, test := range []TaskInput{
-		{Kind: KindVideo, ToolID: "video-general", Prompt: "test"},
-		{Kind: KindVideo, ToolID: "video-commerce", EcommerceProjectID: "commerce", Prompt: "test"},
-		{Kind: KindAudio, Prompt: "hello", Parameters: map[string]any{"audioMode": "unified_edit", "audioParameters": map[string]any{"voice_id": "voice-1"}}, References: []TaskReference{{ResourceID: "voice-audio", Kind: "audio"}}},
-	} {
-		if _, err := s.ResolveInput("user", test); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := normalizeTaskParameters(KindModel, map[string]any{"modelOperation": "unknown"}); err == nil {
-		t.Fatal("invalid model operation admitted")
-	}
-	if _, err := normalizeTaskParameters(KindAudio, map[string]any{"audioParameters": map[string]any{"apiKey": "forbidden"}}); err == nil {
-		t.Fatal("sensitive audio parameters admitted")
-	}
-}
-
 func TestWorkbenchTemplatePureContract(t *testing.T) {
 	fields := []TemplateField{{Key: "台词", Label: "台词", Type: "text", Required: true}, {Key: "计数", Label: "计数", Type: "number", Required: true}, {Key: "配乐", Label: "配乐", Type: "boolean", Required: true}, {Key: "人物", Label: "人物", Type: "media", SlotKey: "person", Required: true}, {Key: "备注", Label: "备注", Type: "text", Prefix: "备注：", Suffix: "。"}}
 	preset := &model.WorkbenchPreset{PromptTemplate: "{{台词}}|{{计数}}|{{配乐}}|{{人物}}|{{备注}}"}

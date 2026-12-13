@@ -3,7 +3,6 @@ import { ArrowDownToLine, Crop, Images, Languages, Layers3, Maximize2, Paintbrus
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { ModelPicker } from "@/components/model-picker";
 import { RollingCreditAmount } from "@/components/rolling-credit-text";
-import { promptHasPhrase, togglePromptPhrase } from "@/lib/prompt-phrases";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { systemModelQuoteRequest } from "@/lib/model-pricing";
 import { quoteModel } from "@/services/api/logical-models";
@@ -37,15 +36,11 @@ const pendingImageTools = [
     { label: "爆款图片复刻", icon: Images },
 ] as const;
 
-const quickEditChips = ["放大商品主体", "精简文字留白", "换纯净浅色背景", "强化材质与光影", "保持Logo与包装清晰"] as const;
-
 export function SingleImageEditor({
     config,
     draft,
     image,
     imageModels,
-    previewSrc,
-    slotTitle,
     onClose,
     onGenerate,
 }: {
@@ -53,8 +48,6 @@ export function SingleImageEditor({
     draft: EcommerceDraft;
     image: EcommercePlanImage;
     imageModels: string[];
-    previewSrc?: string;
-    slotTitle?: string;
     onClose: () => void;
     onGenerate: (image: EcommercePlanImage) => Promise<void>;
 }) {
@@ -97,110 +90,81 @@ export function SingleImageEditor({
         return () => controller.abort();
     }, [config, edited.imageModel, quotedRatio, edited.resolution, refs.length]);
     return (
-        <section className={`ecommerce-image-editor${previewSrc ? " has-preview" : ""}`} aria-label="单张图片 AI 编辑">
-            {previewSrc ? (
-                <aside className="ecommerce-image-editor-aside" aria-label="当前版本原图对照">
-                    <div className="ecommerce-image-editor-thumb">
-                        <CommerceResultImage ratio={commerceCanvasAspect(image.ratio)} src={previewSrc} alt={slotTitle || "当前原图预览"} />
-                    </div>
-                    <div className="ecommerce-image-editor-context">
-                        {slotTitle ? <strong>{slotTitle}</strong> : null}
-                        {image.goal || image.theme ? <span>分镜目标：{image.goal || image.theme}</span> : null}
-                        {image.copy?.trim() ? <p>原图文案：{image.copy}</p> : null}
-                        <small>重新生成后旧版本仍保留在本坑位，可随时在卡片右上角切换 v1 / v2 对比。</small>
-                    </div>
-                </aside>
-            ) : null}
-            <div className="ecommerce-image-editor-main">
-                {!previewSrc ? (
-                    <header>
-                        <div>
-                            <Sparkles size={17} />
-                            <strong>重新编辑这张图片</strong>
-                        </div>
-                        <Button type="text" aria-label="关闭图片编辑" icon={<X size={17} />} onClick={onClose} disabled={busy} />
-                    </header>
-                ) : null}
-                <p>点选快捷方向或写下想调整的画面、文字与布局，其他图片保持不变。</p>
-                <div className="ecommerce-image-editor-chips" role="group" aria-label="快捷精修指令">
-                    {quickEditChips.map((chip) => (
-                        <button key={chip} type="button" className="ecs-chip" aria-pressed={promptHasPhrase(request, chip)} disabled={busy} onClick={() => setRequest(togglePromptPhrase(request, chip))}>
-                            {chip}
-                        </button>
-                    ))}
+        <section className="ecommerce-image-editor" aria-label="单张图片 AI 编辑">
+            <header>
+                <div>
+                    <Sparkles size={17} />
+                    <strong>重新编辑这张图片</strong>
                 </div>
+                <Button type="text" aria-label="关闭图片编辑" icon={<X size={17} />} onClick={onClose} disabled={busy} />
+            </header>
+            <p>写下想调整的画面、文字或布局，让这张作品更贴近你的想法。</p>
+            <label className="ecommerce-field">
+                <span>修改要求</span>
+                <Input.TextArea aria-label="图片修改要求" placeholder="例如：标题分成两行，留白再多一些，保留商品原有颜色" autoSize={{ minRows: 4, maxRows: 8 }} value={request} onChange={(event) => setRequest(event.target.value)} />
+            </label>
+            <label className="ecommerce-field">
+                <span>图片模型</span>
+                <ModelPicker
+                    config={config}
+                    capability="image"
+                    value={edited.imageModel}
+                    modelFilter={(value) => imageModels.includes(value) && (modelCapabilityConfigFor(config, value).image?.references.maxImages || 0) >= refs.length}
+                    requirements={{ input: { textCount: 1, imageCount: refs.length, referenceImageCount: refs.length, videoCount: 0, audioCount: 0, characterCount: 0 } }}
+                    fullWidth
+                    showOptionPrices
+                    onChange={(value) => {
+                        const next = modelCapabilityConfigFor(config, value).image;
+                        setEdited({ ...edited, imageModel: value, ratio: next?.size.default || "1:1", resolution: next?.resolution.supported ? next.resolution.default : next?.quality.default || "auto" });
+                    }}
+                />
+            </label>
+            <div className="ecommerce-image-editor-parameters">
                 <label className="ecommerce-field">
-                    <span>修改要求</span>
-                    <Input.TextArea aria-label="图片修改要求" placeholder="例如：标题分成两行，留白再多一些，保留商品原有颜色" autoSize={{ minRows: 3, maxRows: 7 }} value={request} onChange={(event) => setRequest(event.target.value)} />
+                    <span>图片比例</span>
+                    <Select aria-label="单图图片比例" value={edited.ratio} options={profile?.size.values.map((value) => ({ value, label: imageSizeLabel(value) }))} onChange={(ratio) => setEdited({ ...edited, ratio })} />
                 </label>
                 <label className="ecommerce-field">
-                    <span>图片模型</span>
-                    <ModelPicker
-                        config={config}
-                        capability="image"
-                        value={edited.imageModel}
-                        modelFilter={(value) => imageModels.includes(value) && (modelCapabilityConfigFor(config, value).image?.references.maxImages || 0) >= refs.length}
-                        requirements={{ input: { textCount: 1, imageCount: refs.length, referenceImageCount: refs.length, videoCount: 0, audioCount: 0, characterCount: 0 } }}
-                        fullWidth
-                        showOptionPrices
-                        onChange={(value) => {
-                            const next = modelCapabilityConfigFor(config, value).image;
-                            setEdited({ ...edited, imageModel: value, ratio: next?.size.default || "1:1", resolution: next?.resolution.supported ? next.resolution.default : next?.quality.default || "auto" });
-                        }}
+                    <span>分辨率 / 画质</span>
+                    <Select
+                        aria-label="单图分辨率"
+                        value={edited.resolution}
+                        options={(profile?.resolution.supported ? profile.resolution.values : [profile?.quality.default || "auto"]).map((value) => ({ value, label: value.toUpperCase() }))}
+                        onChange={(resolution) => setEdited({ ...edited, resolution })}
                     />
                 </label>
-                <div className="ecommerce-image-editor-parameters">
-                    <label className="ecommerce-field">
-                        <span>图片比例</span>
-                        <Select aria-label="单图图片比例" value={edited.ratio} options={profile?.size.values.map((value) => ({ value, label: imageSizeLabel(value) }))} onChange={(ratio) => setEdited({ ...edited, ratio })} />
-                    </label>
-                    <label className="ecommerce-field">
-                        <span>分辨率 / 画质</span>
-                        <Select
-                            aria-label="单图分辨率"
-                            value={edited.resolution}
-                            options={(profile?.resolution.supported ? profile.resolution.values : [profile?.quality.default || "auto"]).map((value) => ({ value, label: value.toUpperCase() }))}
-                            onChange={(resolution) => setEdited({ ...edited, resolution })}
-                        />
-                    </label>
-                </div>
-                {error ? <p role="alert">{error}</p> : null}
-                <footer>
-                    <span>
-                        1 张 · {cost == null ? "正在计算积分" : "预计 "}
-                        <RollingCreditAmount value={cost ?? null} />
-                        {cost == null ? null : " 积分"}
-                    </span>
-                    <div className="ecommerce-image-editor-actions">
-                        <Button onClick={onClose} disabled={busy}>
-                            取消
-                        </Button>
-                        <Button
-                            type="primary"
-                            icon={<Sparkles size={15} />}
-                            loading={busy}
-                            disabled={cost == null || !request.trim()}
-                            onClick={async () => {
-                                if (lock.current) return;
-                                lock.current = true;
-                                setBusy(true);
-                                setError("");
-                                try {
-                                    await onGenerate({ ...edited, prompt: `${edited.prompt}\n\n用户本轮修改要求（优先于原方案）：${request.trim()}` });
-                                    onClose();
-                                } catch (cause) {
-                                    setError(cause instanceof Error ? cause.message : "重新生成失败");
-                                } finally {
-                                    lock.current = false;
-                                    setBusy(false);
-                                }
-                            }}
-                        >
-                            生成新版本
-                        </Button>
-                    </div>
-                </footer>
             </div>
+            {error ? <p role="alert">{error}</p> : null}
+            <footer>
+                <span>
+                    1 张 · {cost == null ? "正在计算积分" : "预计 "}
+                    <RollingCreditAmount value={cost ?? null} />
+                    {cost == null ? null : " 积分"}
+                </span>
+                <Button
+                    type="primary"
+                    icon={<Sparkles size={15} />}
+                    loading={busy}
+                    disabled={cost == null || !request.trim()}
+                    onClick={async () => {
+                        if (lock.current) return;
+                        lock.current = true;
+                        setBusy(true);
+                        setError("");
+                        try {
+                            await onGenerate({ ...edited, prompt: `${edited.prompt}\n\n用户本轮修改要求（优先于原方案）：${request.trim()}` });
+                            onClose();
+                        } catch (cause) {
+                            setError(cause instanceof Error ? cause.message : "重新生成失败");
+                        } finally {
+                            lock.current = false;
+                            setBusy(false);
+                        }
+                    }}
+                >
+                    重新生成
+                </Button>
+            </footer>
         </section>
     );
 }

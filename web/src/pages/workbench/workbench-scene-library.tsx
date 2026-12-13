@@ -7,15 +7,12 @@ import { AppModal } from "@/components/ui/product/app-modal/app-modal";
 import { cn } from "@/lib/utils";
 import type { WorkbenchKind, WorkbenchTool } from "@/services/api/workbench";
 
-import { SceneGlyph, WorkbenchAudioExample } from "./workbench-composer";
+import { SceneGlyph } from "./workbench-composer";
 import { filterWorkbenchTools, toolMatchesFacet, WORKBENCH_SCENE_FACETS, workbenchPageCategories, workbenchToolSubtitle } from "./workbench-presets";
 
 const FACET_CATEGORIES = new Set(["all", "recommended", "ecommerce", "product"]);
 
 function sceneRequirement(tool: WorkbenchTool) {
-    if (tool.executionDefinitionId === "reference_remix") return "需上传参考视频";
-    if (tool.executionDefinitionId === "guided_storyboard") return "描述需求，图片可选";
-    if (tool.kind === "model" && tool.capabilityRequirements?.operation === "multiview_to_model") return "正面及其他视角，共 2–4 张";
     const required = tool.inputContract?.slots.filter((slot) => slot.required || slot.minCount > 0) || [];
     if (required.length) return `需上传 ${required.map((slot) => slot.name).join("、")}`;
     if (tool.inputContract?.slots.length) return "素材可选";
@@ -70,9 +67,9 @@ export function SceneLibraryModal({
                 <header className="wb-library-head">
                     <div className="wb-library-title">
                         <h2>选择出品场景</h2>
-                        <p>选择工具后填写模板，并按槽位要求添加素材。生成能力以所选模型为准。</p>
+                        <p>{kind === "image" ? "选定后自动套用提示词模板，并提示需要上传的商品素材" : "选定后自动套用镜头模板，并提示首帧等素材要求"}</p>
                     </div>
-                    <Input className="wb-library-search" aria-label="搜索场景" prefix={<Search className="size-4" />} allowClear value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索工具名称、场景或关键词" />
+                    <Input className="wb-library-search" aria-label="搜索场景" prefix={<Search className="size-4" />} allowClear value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索场景，如 白底、模特、开箱" />
                     <button type="button" className="wb-icon-button" data-icon-only aria-label="关闭" onClick={onClose}>
                         <X />
                     </button>
@@ -142,25 +139,22 @@ export function SceneLibraryModal({
                                     const selected = tool.id === selectedId;
                                     const subtitle = workbenchToolSubtitle(tool);
                                     return (
-                                        <div key={tool.id} className="wb-scene-card-group">
-                                            <button type="button" className={cn("wb-scene-card", selected && "is-selected")} aria-pressed={selected} title={`${tool.name}\n${subtitle}`} onClick={() => onChoose(tool)}>
-                                                <SceneGlyph tool={tool} kind={kind} />
-                                                <span className="wb-scene-card-copy">
-                                                    <strong>{tool.name}</strong>
-                                                    <small>{subtitle}</small>
+                                        <button key={tool.id} type="button" className={cn("wb-scene-card", selected && "is-selected")} aria-pressed={selected} title={`${tool.name}\n${subtitle}`} onClick={() => onChoose(tool)}>
+                                            <SceneGlyph tool={tool} kind={kind} />
+                                            <span className="wb-scene-card-copy">
+                                                <strong>{tool.name}</strong>
+                                                <small>{subtitle}</small>
+                                            </span>
+                                            <span className="wb-scene-card-meta">
+                                                {sceneRequirement(tool)}
+                                                {tool.presets.length ? ` · ${tool.presets.length} 个模板` : ""}
+                                            </span>
+                                            {selected ? (
+                                                <span className="wb-scene-card-check">
+                                                    <Check />
                                                 </span>
-                                                <span className="wb-scene-card-meta">
-                                                    {sceneRequirement(tool)}
-                                                    {tool.presets.length ? ` · ${tool.presets.length} 个模板` : ""}
-                                                </span>
-                                                {selected ? (
-                                                    <span className="wb-scene-card-check">
-                                                        <Check />
-                                                    </span>
-                                                ) : null}
-                                            </button>
-                                            {tool.resultExample?.audioResourceId || tool.resultExample?.audioUrl ? <WorkbenchAudioExample tool={tool} /> : null}
-                                        </div>
+                                            ) : null}
+                                        </button>
                                     );
                                 })}
                             </div>

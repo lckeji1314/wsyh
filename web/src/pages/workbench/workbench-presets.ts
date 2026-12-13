@@ -3,13 +3,13 @@ import type { WorkbenchKind, WorkbenchTool } from "@/services/api/workbench";
 import { workbenchCategoryLabel } from "./workbench-catalog";
 
 /**
- * 通用创作与电商出品的页面级预设：画幅用途提示、灵感短语与场景细分。
+ * 电商出品的页面级预设：画幅用途提示、灵感短语与场景细分。
  * 这些只是帮助用户更快写出可用的提示词和选对画幅，最终参数仍以所选模型能力为准。
  */
 
 export type RatioUsage = { label: string; title: string };
 
-const ECOMMERCE_IMAGE_RATIO_USAGE: Record<string, RatioUsage> = {
+const IMAGE_RATIO_USAGE: Record<string, RatioUsage> = {
     "1:1": { label: "主图", title: "淘宝 / 天猫 / 京东 / 拼多多 / 亚马逊商品主图" },
     "3:4": { label: "服饰主图", title: "天猫服饰主图、小红书笔记封面" },
     "4:3": { label: "横版", title: "横版商品图、详情页配图" },
@@ -22,7 +22,7 @@ const ECOMMERCE_IMAGE_RATIO_USAGE: Record<string, RatioUsage> = {
     "21:9": { label: "通栏", title: "店铺通栏横幅" },
 };
 
-const ECOMMERCE_VIDEO_RATIO_USAGE: Record<string, RatioUsage> = {
+const VIDEO_RATIO_USAGE: Record<string, RatioUsage> = {
     "9:16": { label: "竖屏短视频", title: "抖音 / 快手 / 视频号投放与直播切片" },
     "1:1": { label: "主图视频", title: "淘宝 / 京东商品主图视频" },
     "3:4": { label: "种草竖版", title: "小红书视频笔记、服饰主图视频" },
@@ -32,48 +32,23 @@ const ECOMMERCE_VIDEO_RATIO_USAGE: Record<string, RatioUsage> = {
     adaptive: { label: "跟随素材", title: "按参考素材的画幅生成" },
 };
 
-const GENERAL_RATIO_USAGE: Record<string, RatioUsage> = {
-    "1:1": { label: "方形", title: "方形构图、头像与内容封面" },
-    "3:4": { label: "竖版", title: "人物肖像、竖版封面与画面" },
-    "4:3": { label: "横版", title: "横向构图、场景与故事画面" },
-    "9:16": { label: "竖屏", title: "手机全屏、竖屏短片与人物展示" },
-    "16:9": { label: "宽屏", title: "横屏视频、分镜与场景创作" },
-    "2:3": { label: "竖版海报", title: "竖向人物构图与海报" },
-    "3:2": { label: "横版摄影", title: "风景、纪实与横向画面" },
-    "4:5": { label: "竖版", title: "竖版画面与社交内容" },
-    "5:4": { label: "横版", title: "静物、肖像与横向构图" },
-    "21:9": { label: "宽银幕", title: "电影感镜头与宽幅场景" },
-    adaptive: { label: "跟随素材", title: "按参考素材的画幅生成" },
-};
-
 function normalizedRatio(value: string) {
     return value.trim().replace("：", ":");
 }
 
-export function workbenchRatioUsage(kind: WorkbenchKind, ratio: string, ecommerce = false): RatioUsage | undefined {
+export function workbenchRatioUsage(kind: WorkbenchKind, ratio: string): RatioUsage | undefined {
     const key = normalizedRatio(ratio);
-    if (kind !== "image" && kind !== "video") return undefined;
-    if (!ecommerce) return GENERAL_RATIO_USAGE[key];
-    return kind === "image" ? ECOMMERCE_IMAGE_RATIO_USAGE[key] : ECOMMERCE_VIDEO_RATIO_USAGE[key];
+    return kind === "image" ? IMAGE_RATIO_USAGE[key] : VIDEO_RATIO_USAGE[key];
 }
 
 export const WORKBENCH_SPEC_TIPS: Record<WorkbenchKind, string> = {
-    image: "按用途选择画幅与清晰度，可批量生成后比较结果。",
-    video: "按内容选择画幅与时长；声音和参考素材以模型支持范围为准。",
-    audio: "选择配音工具，填写文本或上传参考音频；生成方式以所选模型为准。",
-    model: "选择文字、单图或多视图建模，多视图素材应保持主体一致。",
-};
-
-export const ECOMMERCE_SPEC_TIPS = {
-    image: "商品主图可先尝试方形画幅，再按实际投放位置调整比例与清晰度。",
-    video: "先展示商品与核心卖点，再安排使用场景；画幅与时长按实际投放位置调整。",
+    image: "主图常用 1:1、2K 以上；服饰类用 3:4，投放素材用 9:16。",
+    video: "主图视频常用 1:1 或 3:4、5–10 秒；短视频投放用 9:16，开场 3 秒内露出商品。",
 };
 
 export type InspirationGroup = { key: string; label: string; phrases: string[] };
 
-export const ECOMMERCE_INSPIRATIONS: Record<WorkbenchKind, InspirationGroup[]> = {
-    audio: [],
-    model: [],
+export const WORKBENCH_INSPIRATIONS: Record<WorkbenchKind, InspirationGroup[]> = {
     image: [
         { key: "background", label: "背景", phrases: ["纯白无缝背景", "浅灰影棚背景", "大理石台面", "原木桌面", "绿植与自然光", "简约居家场景", "户外阳光", "节日氛围布景"] },
         { key: "light", label: "光线", phrases: ["柔和棚拍光", "自然窗光", "侧逆光勾勒轮廓", "高调明亮", "低调质感光", "真实接触阴影"] },
@@ -88,28 +63,9 @@ export const ECOMMERCE_INSPIRATIONS: Record<WorkbenchKind, InspirationGroup[]> =
     ],
 };
 
-export const WORKBENCH_INSPIRATIONS: Record<WorkbenchKind, InspirationGroup[]> = {
-    audio: [],
-    model: [],
-    image: [
-        { key: "background", label: "背景", phrases: ["纯色背景", "简约室内", "林间小路", "城市街景", "开阔远景", "自然光环境", "未来空间", "梦境场景"] },
-        { key: "light", label: "光线", phrases: ["柔和漫射光", "自然窗光", "侧逆光勾勒轮廓", "高调明亮", "低调质感光", "真实接触阴影"] },
-        { key: "composition", label: "构图", phrases: ["主体居中完整呈现", "45° 俯拍", "平视正面", "微距细节特写", "一侧留白便于排版", "前中后景层次分明"] },
-        { key: "style", label: "风格", phrases: ["写实摄影", "手绘插画", "电影感", "科技未来感", "国潮配色", "温暖生活感"] },
-    ],
-    video: [
-        { key: "camera", label: "运镜", phrases: ["镜头缓慢推近", "围绕主体环绕", "平稳横移", "俯拍缓慢下降", "固定机位", "低角度跟拍"] },
-        { key: "rhythm", label: "节奏", phrases: ["节奏舒缓", "轻快明亮", "开场建立环境与人物", "动作由慢到快", "结尾定格 1 秒"] },
-        { key: "light", label: "光影", phrases: ["柔和漫射光", "光线随主体移动", "自然窗光", "侧逆光勾边"] },
-        { key: "mood", label: "氛围", phrases: ["平静克制", "悬念渐起", "清新自然", "温暖日常", "未来感", "梦境氛围"] },
-    ],
-};
-
 export type SceneFacet = { key: string; label: string; keywords: string[] };
 
 export const WORKBENCH_SCENE_FACETS: Record<WorkbenchKind, SceneFacet[]> = {
-    audio: [],
-    model: [],
     image: [
         { key: "hero", label: "主图白底", keywords: ["主图", "白底", "柔影", "换背景", "陈列", "套系"] },
         { key: "model", label: "模特上身", keywords: ["模特", "上身", "上脚", "佩戴", "手持", "穿搭"] },
@@ -145,8 +101,8 @@ export function filterWorkbenchTools(tools: WorkbenchTool[], category: string, q
     );
 }
 
-/** 通用目录按创作内容组织；后台目录的原始顺序不变。未知分类排在最后。 */
-const PAGE_CATEGORY_ORDER = ["recommended", "people", "scene", "short-video", "drama-character", "drama-scene", "storyboard", "enhancement", "ecommerce", "product"];
+/** 页面里电商分类优先；后台目录的原始顺序不变。未知分类排在最后。 */
+const PAGE_CATEGORY_ORDER = ["recommended", "ecommerce", "product", "people", "scene", "enhancement", "short-video", "drama-character", "drama-scene", "storyboard"];
 
 export function workbenchPageCategories(tools: WorkbenchTool[]) {
     const present = new Set(tools.map((tool) => tool.categoryId));
@@ -156,9 +112,9 @@ export function workbenchPageCategories(tools: WorkbenchTool[]) {
     return [...known, ...unknown].map((value) => ({ value, label: value === "recommended" ? "推荐" : workbenchCategoryLabel(value) }));
 }
 
-/** 通用入口尊重后台推荐和排序，电商入口额外优先商品场景。 */
-export function workbenchQuickTools(tools: WorkbenchTool[], limit = 6, ecommerce = false) {
-    const score = (tool: WorkbenchTool) => (tool.recommended ? 0 : 2) + (ecommerce && tool.categoryId !== "ecommerce" && tool.categoryId !== "product" ? 1 : 0);
+/** 快捷场景：后台标为推荐的电商工具优先，其次电商与商品分类。 */
+export function workbenchQuickTools(tools: WorkbenchTool[], limit = 6) {
+    const score = (tool: WorkbenchTool) => (tool.recommended ? 0 : 2) + (tool.categoryId === "ecommerce" || tool.categoryId === "product" ? 0 : 1);
     return [...tools].sort((a, b) => score(a) - score(b) || (a.recommendationOrder ?? a.sortOrder) - (b.recommendationOrder ?? b.sortOrder)).slice(0, limit);
 }
 

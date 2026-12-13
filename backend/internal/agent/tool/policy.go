@@ -75,13 +75,11 @@ type Policy struct {
 
 // Scope contains server-derived capabilities for this run, never model claims.
 type Scope struct {
-	// StoryboardPlanning limits a tool-run Agent to its real companion canvas.
-	StoryboardPlanning bool
-	Canvas             bool
-	Skills             bool
-	Vision             bool
-	ReadOnly           bool
-	IncludeProfile     bool
+	Canvas         bool
+	Skills         bool
+	Vision         bool
+	ReadOnly       bool
+	IncludeProfile bool
 	// Drama 表示本轮画布关联了当前用户的短剧作品，由服务端建 run 时推导。
 	Drama bool
 	// DramaPageContext 表示本轮请求带有服务端校验所需的短剧页面身份。
@@ -96,7 +94,6 @@ type Scope struct {
 
 func (p Policy) Allowed(scope Scope) bool {
 	return p.Name != "" &&
-		(!scope.StoryboardPlanning || storyboardPlanningTool(p.Name)) &&
 		(!p.RequiresCanvas || scope.Canvas) &&
 		(!p.RequiresSkills || scope.Skills) &&
 		(!p.RequiresMemory || scope.Memory) &&
@@ -106,15 +103,6 @@ func (p Policy) Allowed(scope Scope) bool {
 		(!p.Vision || scope.Vision) &&
 		(!p.Write() && !p.RequiresWriteMode || !scope.ReadOnly) &&
 		(p.Name != AgentProfileRead || scope.IncludeProfile)
-}
-
-func storyboardPlanningTool(name string) bool {
-	switch name {
-	case PlanUpdate, CanvasGetState, CanvasReadText, CanvasReadStoryboard, CanvasInspectImage, CanvasCreateStoryboard, CanvasEditStoryboard:
-		return true
-	default:
-		return false
-	}
 }
 
 func (p Policy) workspaceAllowed(scope Scope) bool {

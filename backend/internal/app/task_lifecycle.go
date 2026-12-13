@@ -45,15 +45,6 @@ func (w *taskLifecycleCoordinator) retryTask(userID string, id string) (*model.T
 	if task.CreationSubmissionID != nil {
 		return nil, creationConflict("智能创作重做需要新的报价批准，请回到创作会话继续")
 	}
-	var origin struct {
-		Metadata struct {
-			Source string `json:"source"`
-		} `json:"metadata"`
-	}
-	_ = json.Unmarshal([]byte(task.InputJSON), &origin)
-	if origin.Metadata.Source == "workbench-run" {
-		return nil, BadAuthRequest("工具流程重做需要重新确认步骤报价，请回到创作工具")
-	}
 	if task.AgentRunID != "" || task.GenerationID != "" || strings.HasPrefix(task.Operation, "cloud_agent") || taskHasAgentOrigin(task.InputJSON) {
 		return nil, BadAuthRequest("Agent 重试需要新的幂等键和预算校验，请回到 Agent 对话重新发送")
 	}
@@ -78,9 +69,6 @@ func (w *taskLifecycleCoordinator) retryTask(userID string, id string) (*model.T
 		return nil, err
 	}
 	if err := s.prepareLogicalTaskRetry(task, billingInput); err != nil {
-		return nil, err
-	}
-	if err := s.validateWorkbenchTaskModel(billingInput); err != nil {
 		return nil, err
 	}
 	if err := s.requireCustomChannelsForTaskInput(billingInput); err != nil {

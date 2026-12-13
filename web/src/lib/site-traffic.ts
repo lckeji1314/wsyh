@@ -12,8 +12,6 @@ export const siteTrafficPageLabels = {
     referral: "推广中心",
     tools_image: "图片生成",
     tools_video: "视频生成",
-    tools_audio: "音频生成",
-    tools_model: "3D 模型生成",
 } satisfies Record<string, string>;
 
 export const siteTrafficActionLabels = {
@@ -46,7 +44,5 @@ export function resolveSiteTrafficPage(pathname: string): SiteTrafficPage | null
     if (path === "/referral") return "referral";
     if (path === "/toolbox/image") return "tools_image";
     if (path === "/toolbox/video") return "tools_video";
-    if (path === "/toolbox/audio") return "tools_audio";
-    if (path === "/toolbox/model") return "tools_model";
     return null;
 }

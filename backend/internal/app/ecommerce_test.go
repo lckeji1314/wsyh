@@ -8,61 +8,6 @@ import (
 	"yingce/backend/internal/model"
 )
 
-func TestEcommerceVideoContextKeepsAcceptedFactsAndCurrentOwnedMedia(t *testing.T) {
-	svc, db := newFeatureAvailabilityTestService(t)
-	if err := db.AutoMigrate(&model.EcommerceProject{}, &model.Resource{}, &model.Task{}); err != nil {
-		t.Fatal(err)
-	}
-	features := defaultFeatureAvailability()
-	features.EcommerceEnabled, features.EcommerceVideoEnabled = true, true
-	saveAdmissionFeatures(t, svc, features)
-	project := model.EcommerceProject{ID: "product", UserID: "user", Revision: 7, ActiveRoundID: "round-current", DraftJSON: `{"productName":"杯子","platform":"douyin","claims":"用户填写的保温时长","skus":[{"id":"sku","name":"白色款","claims":"用户填写的SKU容量","resourceId":"sku-image"}],"references":[{"resourceId":"original","name":"商品原图","role":"primary"},{"resourceId":"inspiration","role":"competitor"},{"resourceId":"foreign","role":"detail"}]}`, PlanJSON: `{"confirmedFacts":["AI推断认证"],"uncertainFacts":["AI推断优惠"],"images":[{"id":"current","taskId":"generated","goal":"本轮作品","verifiedClaims":"AI计划卖点"},{"id":"foreign-project","taskId":"other-task"}],"previousImages":[{"id":"old","taskId":"previous"}]}`}
-	if err := db.Create(&project).Error; err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range []string{"original", "sku-image", "inspiration", "generated-image", "old-image", "other-image", "foreign"} {
-		owner := "user"
-		if id == "foreign" {
-			owner = "other"
-		}
-		if err := db.Create(&model.Resource{ID: id, UserID: owner, Kind: "image", Status: model.ResourceStatusReady}).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, task := range []model.Task{
-		{ID: "generated", UserID: "user", ProjectID: project.ID, Type: "canvas_image", Status: model.TaskStatusSucceeded, ResultJSON: `{"images":[{"storageKey":"resource:generated-image"}]}`},
-		{ID: "previous", UserID: "user", ProjectID: project.ID, Type: "canvas_image", Status: model.TaskStatusSucceeded, ResultJSON: `{"images":[{"resourceId":"old-image"}]}`},
-		{ID: "other-task", UserID: "user", ProjectID: "another-product", Type: "canvas_image", Status: model.TaskStatusSucceeded, ResultJSON: `{"images":[{"resourceId":"other-image"}]}`},
-	} {
-		if err := db.Create(&task).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	view, err := svc.EcommerceVideoContext("user", project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if view.Revision != 7 || view.ActiveRoundID != "round-current" || view.Claims != "用户填写的保温时长" || len(view.SKUs) != 1 || view.SKUs[0].Claims != "用户填写的SKU容量" {
-		t.Fatalf("context=%+v", view)
-	}
-	if len(view.Media) != 3 {
-		t.Fatalf("media=%+v", view.Media)
-	}
-	for _, media := range view.Media {
-		if media.ResourceID != "original" && media.ResourceID != "sku-image" && media.ResourceID != "generated-image" {
-			t.Fatalf("unrelated media exposed: %+v", media)
-		}
-	}
-	if _, err := svc.EcommerceVideoContext("other", project.ID); err == nil {
-		t.Fatal("foreign project accepted")
-	}
-	features.EcommerceVideoEnabled = false
-	saveAdmissionFeatures(t, svc, features)
-	if _, err := svc.EcommerceVideoContext("user", project.ID); err == nil {
-		t.Fatal("closed product video context accepted")
-	}
-}
-
 func TestEcommerceSkillPromptUsesInstalledUserSkill(t *testing.T) {
 	svc, db, _, _ := ecommerceCreationTestService(t)
 	skillAdministratorFixture(t, db, "user")

@@ -121,12 +121,6 @@ func (r *Repository) UserStorageUsage(userID string) (UserStorageUsage, error) {
 		return usage, err
 	}
 	usage.MCPLimitBytes = MCPStorageLimitBytes
-	workbenchCount, workbenchBytes, workbenchErr := r.WorkbenchRunStorageUsage(userID)
-	if workbenchErr != nil {
-		return usage, workbenchErr
-	}
-	usage.TaskCount += workbenchCount
-	usage.TaskBytes += workbenchBytes
 	if usage.AgentBytes, err = r.AgentStoredBytes(userID); err != nil {
 		return usage, err
 	}

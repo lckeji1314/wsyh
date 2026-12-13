@@ -20,7 +20,7 @@ func TestFeatureAvailabilityDefaultsToDisableFrontendModels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if setting.TeamsEnabled || setting.EcommerceEnabled || setting.EcommerceVideoEnabled || setting.AudioWorkbenchEnabled || setting.ModelWorkbenchEnabled {
+	if setting.TeamsEnabled || setting.EcommerceEnabled || setting.EcommerceVideoEnabled {
 		t.Fatalf("new features must default to disabled: %#v", setting)
 	}
 	if setting.Configured || !setting.ShortDramaEnabled || !setting.TaskCenterEnabled || !setting.CreditsEnabled || !setting.CustomChannelsEnabled || setting.FrontendModelsEnabled || !setting.PluginCenterEnabled || !setting.SystemPluginsVisibleToUsers {
@@ -92,37 +92,6 @@ func TestUpdateFeatureAvailabilityPersistsAndAudits(t *testing.T) {
 	}
 }
 
-func TestWorkbenchAudioModelFeaturesDoNotGateOtherGenerationSources(t *testing.T) {
-	svc, _ := newFeatureAvailabilityTestService(t)
-	for _, kind := range []string{WorkbenchKindAudio, WorkbenchKindModel} {
-		t.Run(kind, func(t *testing.T) {
-			input := map[string]any{"mode": kind}
-			if err := svc.requireTaskGenerationFeatures("user", "", "canvas_"+kind, "", "", input); err != nil {
-				t.Fatalf("ordinary generation must not depend on workbench availability: %v", err)
-			}
-			input["metadata"] = map[string]any{"source": "workbench", "workbenchKind": kind}
-			if got := workbenchKindFromTaskInput(input, "canvas_"+kind); got != kind {
-				t.Fatalf("workbench kind = %q, want %q", got, kind)
-			}
-			if err := svc.requireTaskGenerationFeatures("user", "", "canvas_"+kind, "", "", input); err == nil {
-				t.Fatal("closed workbench media must reject new tasks")
-			}
-		})
-	}
-	admin := &model.User{ID: "admin-1", Role: model.UserRoleAdmin}
-	features := defaultFeatureAvailability()
-	features.AudioWorkbenchEnabled, features.ModelWorkbenchEnabled = true, true
-	if _, err := svc.UpdateFeatureAvailability(admin, features); err != nil {
-		t.Fatal(err)
-	}
-	for _, kind := range []string{WorkbenchKindAudio, WorkbenchKindModel} {
-		input := map[string]any{"mode": kind, "metadata": map[string]any{"source": "workbench", "workbenchKind": kind}}
-		if err := svc.requireTaskGenerationFeatures("user", "", "canvas_"+kind, "", "", input); err != nil {
-			t.Fatalf("enabled %s workbench rejected: %v", kind, err)
-		}
-	}
-}
-
 func TestEcommerceScopeRejectsAudioAndModelToolsAndKeepsProductImages(t *testing.T) {
 	svc, db := newFeatureAvailabilityTestService(t)
 	if err := db.AutoMigrate(&model.EcommerceProject{}); err != nil {
@@ -133,11 +102,10 @@ func TestEcommerceScopeRejectsAudioAndModelToolsAndKeepsProductImages(t *testing
 	}
 	features := defaultFeatureAvailability()
 	features.EcommerceEnabled, features.ImageWorkbenchEnabled, features.EcommerceVideoEnabled = true, true, true
-	features.AudioWorkbenchEnabled, features.ModelWorkbenchEnabled = true, true
 	if _, err := svc.UpdateFeatureAvailability(&model.User{ID: "admin-1", Role: model.UserRoleAdmin}, features); err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{WorkbenchKindAudio, WorkbenchKindModel} {
+	for _, kind := range []string{"audio", "model"} {
 		for _, projectID := range []string{"", "owned-commerce"} {
 			input := map[string]any{"mode": kind}
 			if projectID == "" {
