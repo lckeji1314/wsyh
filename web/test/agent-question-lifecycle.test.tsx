@@ -31,11 +31,12 @@ afterAll(() => {
     }
 });
 
-async function questionFixture(initial: CloudAgentUserQuestion) {
+async function questionFixture(initial: CloudAgentUserQuestion, decisionTarget?: { canvasId: string; runId: string; writable: boolean }) {
     const host = document.createElement("div");
     document.body.append(host);
     const errors: unknown[] = [];
     const answers: string[] = [];
+    const decisions: string[] = [];
     const root = createRoot(host, { onUncaughtError: (error) => errors.push(error) });
     let commits = 0;
     const render = async (question: CloudAgentUserQuestion) => {
@@ -50,7 +51,16 @@ async function questionFixture(initial: CloudAgentUserQuestion) {
                             if (++commits > 12) throw new Error("提问组件持续重复更新");
                         }}
                     >
-                        <AgentQuestionBar question={question} theme={canvasThemes.light} onAnswer={(answer) => answers.push(answer)} />
+                        <AgentQuestionBar
+                            question={question}
+                            theme={canvasThemes.light}
+                            onAnswer={(answer) => answers.push(answer)}
+                            decisionTarget={decisionTarget}
+                            onRecordDecision={(decision) => {
+                                decisions.push(decision.markdown);
+                                return "saved-decision";
+                            }}
+                        />
                     </Profiler>
                 </StrictMode>,
             ),
@@ -62,7 +72,7 @@ async function questionFixture(initial: CloudAgentUserQuestion) {
     };
     try {
         await render(initial);
-        return { host, answers, errors, render, dispose, commits: () => commits };
+        return { host, answers, decisions, errors, render, dispose, commits: () => commits };
     } catch (error) {
         await dispose();
         throw error;
@@ -114,6 +124,32 @@ test("选择题的最后一项在内容滚动区，默认操作独立于选项�
         expect(fixture.answers).toEqual(["方向 6"]);
     } finally {
         await fixture.dispose();
+    }
+});
+
+test("确认单只在原运行的可写画布留档，切换画布、运行或权限仍可提交答案", async () => {
+    const question: CloudAgentUserQuestion = {
+        kind: "form",
+        question: "选择风格",
+        questionId: "q",
+        options: [],
+        recordDecision: true,
+        decisionCanvasId: "original",
+        decisionRunId: "run",
+        fields: [{ id: "style", title: "风格", type: "text", defaultValue: "写实" }],
+    };
+    const allowed = { canvasId: "original", runId: "run", writable: true };
+    for (const target of [undefined, { ...allowed, writable: false }, { ...allowed, canvasId: "other" }, { ...allowed, runId: "other" }, allowed]) {
+        const fixture = await questionFixture(question, target);
+        try {
+            const submit = Array.from(fixture.host.querySelectorAll("button")).find((button) => button.textContent === "确认并继续")!;
+            await act(async () => submit.click());
+            expect(fixture.decisions).toHaveLength(target === allowed ? 1 : 0);
+            expect(JSON.parse(fixture.answers[0]).decisionNodeId).toBe(target === allowed ? "saved-decision" : undefined);
+            expect(JSON.parse(fixture.answers[0]).answers.style).toBe("写实");
+        } finally {
+            await fixture.dispose();
+        }
     }
 });
 

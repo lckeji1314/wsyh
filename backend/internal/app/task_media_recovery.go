@@ -408,10 +408,15 @@ func (s *Service) handleMediaRecoveryFailure(task *model.Task, cause error) erro
 }
 
 func (s *Service) RecoverTaskMedia(userID, id string) (*model.Task, error) {
+	return s.recoverTaskMedia(s.repo, userID, id)
+}
+
+// Agent 恢复多个条目时沿用运行检查点的事务：任一条不可恢复则整批不入队。
+func (s *Service) recoverTaskMedia(repo *repository.Repository, userID, id string) (*model.Task, error) {
 	if s.IsDraining() {
 		return nil, BadAuthRequest("服务正在维护，请稍后重试保存")
 	}
-	task, err := s.repo.TaskForUser(userID, strings.TrimSpace(id))
+	task, err := repo.TaskForUser(userID, strings.TrimSpace(id))
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, NotFound("任务不存在")
 	}
@@ -427,12 +432,12 @@ func (s *Service) RecoverTaskMedia(userID, id string) (*model.Task, error) {
 	if task.Status != model.TaskStatusFailed {
 		return nil, BadAuthRequest("仅保存失败的作品可以恢复")
 	}
-	if _, err := s.mediaTaskProject(task); err != nil {
+	if _, err := (&Service{repo: repo}).mediaTaskProject(task); err != nil {
 		return nil, err
 	}
 	// Never silently restore a refunded order (the old video recovery does that).
 	if task.BillingOrderID != "" {
-		order, err := s.repo.BillingOrder(task.BillingOrderID)
+		order, err := repo.BillingOrder(task.BillingOrderID)
 		if err != nil {
 			return nil, err
 		}
@@ -465,15 +470,15 @@ func (s *Service) RecoverTaskMedia(userID, id string) (*model.Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.repo.RequeueTaskMediaRecovery(task, encrypted); err != nil {
+	if err := repo.RequeueTaskMediaRecovery(task, encrypted); err != nil {
 		if errors.Is(err, repository.ErrTaskStateConflict) {
-			if latest, readErr := s.repo.TaskForUser(userID, task.ID); readErr == nil && (latest.Status == model.TaskStatusQueued || latest.Status == model.TaskStatusRunning || latest.Status == model.TaskStatusSucceeded) {
+			if latest, readErr := repo.TaskForUser(userID, task.ID); readErr == nil && (latest.Status == model.TaskStatusQueued || latest.Status == model.TaskStatusRunning || latest.Status == model.TaskStatusSucceeded) {
 				return taskForOutput(*latest), nil
 			}
 		}
 		return nil, err
 	}
-	next, err := s.repo.TaskForUser(userID, task.ID)
+	next, err := repo.TaskForUser(userID, task.ID)
 	if err != nil {
 		return nil, err
 	}

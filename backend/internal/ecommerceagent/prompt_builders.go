@@ -38,7 +38,7 @@ func prettyJSON(value any) string {
 func BuildCopyPrompt(brief Brief, p Platform, language, userSellingPoints string) string {
 	prompt := fmt.Sprintf("\n【商品结构化信息】\n%s\n\n【目标平台】%s\n【目标语言】%s\n【平台文案限制】标题 ≤ %d 字符；卖点条数 ≤ %d；调性：%s\n【平台合规红线】\n%s", prettyJSON(brief), p.Label, language, p.TitleMax, p.BulletMax, p.Tone, platformRuleLines(p))
 	if userSellingPoints != "" {
-		prompt += "\n【卖家自己强调的卖点（优先级最高，必须体现）】\n" + userSellingPoints
+		prompt += "\n【卖家强调的卖点】优先体现有依据且合规的部分；缺证据或与资料冲突的主张只列入 complianceNotes 待核。\n" + userSellingPoints
 	}
 	return prompt + "\n" + ProductPlanningKnowledge(brief.Category) + "\n\n请输出 JSON。"
 }

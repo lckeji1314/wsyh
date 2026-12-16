@@ -312,6 +312,58 @@ func TestCloudAgentPiInterjectionResumesAfterFinalAnswer(t *testing.T) {
 	}
 }
 
+func TestCloudAgentPiRequiredActionDeliveredOnce(t *testing.T) {
+	s, db, root := interjectionPiRoot(t)
+	run, state := agentInterjectionState(t, s, root.ID)
+	run.Status = "running"
+	state.Request.PermissionMode = "request_approval"
+	state.Request.Prompt = "把小说写入短剧制作台"
+	state.Request.ActionContract = cloudAgentRequestAction(state.Request)
+	state.Request.Budget.MaxSteps = 4
+	state.Step, state.PiAssistantResponses = 1, 1
+	interjectionSaveState(t, s, db, run, &state)
+	if err := s.completeCloudAgentPiRun("user", root.ID); err != nil {
+		t.Fatal(err)
+	}
+	run, state = agentInterjectionState(t, s, root.ID)
+	snapshot := `{"type":"message","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"正文"}]}}`
+	if run.Status != "running" || !cloudAgentPiTurnSettled(snapshot, &state) || !cloudAgentPiRequiredActionPending(&state) {
+		t.Fatalf("催办被吞掉: %q", state.PiResumePrompt)
+	}
+	messages := []map[string]any{{"role": "user", "content": state.Request.Prompt}, {"role": "assistant", "content": "正文"}, {"role": "user", "content": state.PiResumePrompt}}
+	interjectionModelStep(t, s, db, "user", root.ID, messages, `{"text":"只有正文","toolCalls":[]}`)
+	run, state = agentInterjectionState(t, s, root.ID)
+	var task model.Task
+	if err := db.First(&task, "id = ?", state.TaskIDs[len(state.TaskIDs)-1]).Error; err != nil {
+		t.Fatal(err)
+	}
+	var input struct {
+		AgentRequests struct{ Canonical canonicalAgentRequest }
+	}
+	if err := json.Unmarshal([]byte(task.InputJSON), &input); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, message := range input.AgentRequests.Canonical.Messages {
+		if message["role"] == "user" {
+			n += strings.Count(runtimeContentText(message["content"]), `"kind":"required_action"`)
+		}
+	}
+	if n != 1 {
+		t.Fatalf("模型请求中催办次数有误: %d", n)
+	}
+	if cloudAgentPiRequiredActionPending(&state) || state.PiResumePrompt != "" {
+		t.Fatal("结果已提交，崩溃恢复仍可重放催办")
+	}
+	if err := s.completeCloudAgentPiRun("user", root.ID); err != nil {
+		t.Fatal(err)
+	}
+	run, state = agentInterjectionState(t, s, root.ID)
+	if run.Status != "failed" || !strings.Contains(run.FailureMessage, "写入回执") || state.PiResumePrompt != "" {
+		t.Fatalf("缺少真实写入: %s %s", run.Status, run.FailureMessage)
+	}
+}
+
 func TestCloudAgentPiPlanNudgeResumesAfterFinalAnswer(t *testing.T) {
 	s, db, root := interjectionPiRoot(t)
 	run, state := agentInterjectionState(t, s, root.ID)

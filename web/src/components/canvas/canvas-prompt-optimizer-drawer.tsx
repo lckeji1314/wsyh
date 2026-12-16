@@ -9,6 +9,7 @@ import { ArrowUp, Check, ChevronDown, FileText, Image as ImageIcon, LoaderCircle
 import "./canvas-prompt-optimizer.css";
 import { ModelPicker } from "@/components/model-picker";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
+import { promptOptimizationContext } from "@/lib/plugins/builtin/prompt-optimizer";
 import type { PromptOptimizationMode, PromptOptimizationResult, PromptOptimizerProvider } from "@/lib/plugins/plugin-types";
 import type { AiConfig } from "@/stores/use-config-store";
 
@@ -21,6 +22,9 @@ type CanvasPromptOptimizerDrawerProps = {
     generationMode: "image" | "video";
     targetModel: string;
     targetProtocol?: string;
+    generationOptions?: Record<string, unknown>;
+    videoOperation?: string;
+    frames?: { start?: string; end?: string };
     config: AiConfig;
     optimizerModel: string;
     references: CanvasResourceReference[];
@@ -103,7 +107,23 @@ function getInitialPanelPosition(panelSize: PanelSize): PanelPosition {
     };
 }
 
-export function CanvasPromptOptimizerDrawer({ open, children, prompt, generationMode, targetModel, targetProtocol, config, optimizerModel, references, provider, onClose, onApply }: CanvasPromptOptimizerDrawerProps) {
+export function CanvasPromptOptimizerDrawer({
+    open,
+    children,
+    prompt,
+    generationMode,
+    targetModel,
+    targetProtocol,
+    generationOptions,
+    videoOperation,
+    frames,
+    config,
+    optimizerModel,
+    references,
+    provider,
+    onClose,
+    onApply,
+}: CanvasPromptOptimizerDrawerProps) {
     const { message } = App.useApp();
     const abortRef = useRef<AbortController | null>(null);
     const contentRef = useRef<HTMLDivElement | null>(null);
@@ -130,17 +150,6 @@ export function CanvasPromptOptimizerDrawer({ open, children, prompt, generation
     const selectedReferences = useMemo(() => activeReferences.filter((reference) => selectedReferenceIds.includes(reference.id)), [activeReferences, selectedReferenceIds]);
     const optimizationReferences = mode === "reference" ? selectedReferences : activeReferences;
     const referenceCount = mode === "reference" ? selectedReferences.length : activeReferences.length;
-    const textContext = useMemo(
-        () => optimizationReferences.filter((reference) => (reference.kind === "text" || reference.kind === "character") && reference.text?.trim()).map((reference) => ({ title: reference.title || reference.label, text: reference.text!.trim() })),
-        [optimizationReferences],
-    );
-    const imageContext = useMemo(
-        () =>
-            optimizationReferences
-                .filter((reference) => (reference.kind === "image" || reference.kind === "character") && reference.previewUrl && /^(data:|https?:\/\/)/i.test(reference.previewUrl))
-                .map((reference) => ({ title: reference.title || reference.label, url: reference.previewUrl! })),
-        [optimizationReferences],
-    );
 
     useEffect(() => {
         if (!open) return;
@@ -434,7 +443,7 @@ export function CanvasPromptOptimizerDrawer({ open, children, prompt, generation
                     targetModel,
                     targetProtocol,
                     optimizerModel: activeOptimizerModel || undefined,
-                    context: { texts: textContext, images: imageContext },
+                    context: promptOptimizationContext(generationMode, optimizationReferences, generationOptions, videoOperation, frames),
                 },
                 {
                     signal: controller.signal,

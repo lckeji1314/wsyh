@@ -85,7 +85,7 @@ func agentMediaBatchArgs(items ...string) map[string]any {
 	for _, id := range items {
 		entries = append(entries, map[string]any{"nodeId": id})
 	}
-	return map[string]any{"mode": "video", "channelId": "channel", "channelModelKey": "seedance-test", "durationSeconds": 12, "size": "9:16", "videoGenerateAudio": true, "concurrency": 2, "maxRetriesPerItem": 0, "items": entries}
+	return map[string]any{"mode": "video", "channelId": "channel", "channelModelKey": "seedance-test", "durationSeconds": 12, "size": "9:16", "videoGenerateAudio": true, "concurrency": 2, "items": entries}
 }
 
 func agentMediaBatchState(t *testing.T, s *Service, runID string) (*model.CloudAgentExecution, cloudAgentRuntime) {
@@ -179,6 +179,211 @@ func TestCloudAgentMediaBatchOneApprovalSubmitsInParallelAndWritesBack(t *testin
 	}
 }
 
+func TestCloudAgentMediaBatchCanaryAdmissionFailureDoesNotSubmit(t *testing.T) {
+	s, db := agentMediaBatchFixture(t)
+	args := agentMediaBatchArgs("v1", "v2")
+	args["canary"] = true
+	run, state := agentMediaBatchRun(t, s, args, 2)
+	if err := s.advanceCloudAgentTool(run, &state); err != nil {
+		t.Fatal(err)
+	}
+	run, state = agentMediaBatchState(t, s, run.ID)
+	if err := s.DecideCloudAgentApproval("user", run.ID, state.MediaBatch.ID, "approve", ""); err != nil {
+		t.Fatal(err)
+	}
+	// 用户在审批和实际提交之间锁定首条，必须重新校验，不能触发收费。
+	canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, _ := creationDocument(canvas.PayloadJSON)
+	node := cloudAgentNodeByID(creationMaps(doc["nodes"]), "v1")
+	node["metadata"].(map[string]any)["locked"] = true
+	raw, _ := json.Marshal(doc)
+	if err := db.Model(&model.CanvasProject{}).Where("id = ?", canvas.ID).Update("payload_json", string(raw)).Error; err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := s.stepCloudAgentMediaBatch(context.Background(), "user", run.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, state = agentMediaBatchState(t, s, run.ID)
+	batch := state.MediaBatch
+	if batch.Phase != cloudAgentMediaBatchPhaseCanaryDone || batch.Items[0].FailureStage != "admission" || batch.Items[0].taskID() != "" || batch.Items[1].Status != "pending" || state.Generations != 0 {
+		t.Fatalf("准入失败不能产生任务或放行余项: %+v", batch)
+	}
+	var count int64
+	if err := db.Model(&model.Task{}).Where("type = ?", "canvas_video").Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("准入失败后数据库任务数 %d: %v", count, err)
+	}
+}
+
+func TestCloudAgentMediaBatchCanaryRecoveryNeverRegenerates(t *testing.T) {
+	for _, kind := range []string{"generation", "persistence", "writeback", "rebound", "locked", "deleted"} {
+		t.Run(kind, func(t *testing.T) {
+			s, db := agentMediaBatchFixture(t)
+			args := agentMediaBatchArgs("v1", "v2")
+			args["canary"] = true
+			run, state := agentMediaBatchRun(t, s, args, 4)
+			if err := s.advanceCloudAgentTool(run, &state); err != nil {
+				t.Fatal(err)
+			}
+			run, state = agentMediaBatchState(t, s, run.ID)
+			batch := state.MediaBatch
+			if batch.CapMicrocredits != batch.Items[0].Amount+batch.Items[1].Amount || strings.Contains(state.Approval.Preview.Description, "重试") {
+				t.Fatal("报价不应含额外重试额度")
+			}
+			if err := s.DecideCloudAgentApproval("user", run.ID, batch.ID, "approve", ""); err != nil {
+				t.Fatal(err)
+			}
+			step := func() {
+				if _, err := s.stepCloudAgentMediaBatch(context.Background(), "user", run.ID); err != nil {
+					t.Fatal(err)
+				}
+				run, state = agentMediaBatchState(t, s, run.ID)
+			}
+			step()
+			taskID := state.MediaBatch.Items[0].taskID()
+			if taskID == "" || state.MediaBatch.Items[1].taskID() != "" {
+				t.Fatal("首样门禁无效")
+			}
+			counts := func() [2]int64 {
+				var n [2]int64
+				if err := db.Model(&model.Task{}).Count(&n[0]).Error; err != nil {
+					t.Fatal(err)
+				}
+				if err := db.Model(&model.BillingOrder{}).Count(&n[1]).Error; err != nil {
+					t.Fatal(err)
+				}
+				return n
+			}
+			initial := counts()
+			failed := map[string]any{"status": model.TaskStatusFailed, "error": "生成失败"}
+			wantStage := "writeback"
+			switch kind {
+			case "generation":
+				wantStage = "generation"
+			case "persistence":
+				wantStage = "persistence"
+				s.dataDir = channelTestDataDir(t)
+				encrypted, err := s.encryptSettingSecret(`{"mode":"video","items":[{}]}`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				failed["media_recovery_json"] = encrypted
+			default:
+				failed = map[string]any{"status": model.TaskStatusSucceeded, "result_json": `{"videos":[{"storageKey":"resource:recovered"}]}`}
+			}
+			if err := db.Model(&model.Task{}).Where("id = ?", taskID).Updates(failed).Error; err != nil {
+				t.Fatal(err)
+			}
+			step()
+			step()
+			if state.MediaBatch.Phase != cloudAgentMediaBatchPhaseCanaryDone || state.MediaBatch.Items[0].FailureStage != wantStage || strings.Contains(state.PiResumePrompt, "canvas_inspect_image") {
+				t.Fatalf("unexpected canary: %+v", state.MediaBatch)
+			}
+			control := func(id, raw string) {
+				call := cloudAgentCall{ID: id}
+				call.Function.Name, call.Function.Arguments = "media_batch_control", raw
+				state.Calls, state.CallIndex = []cloudAgentCall{call}, 0
+				interjectionSaveState(t, s, db, run, &state)
+				run, state = agentMediaBatchState(t, s, run.ID)
+				if err := s.advanceCloudAgentTool(run, &state); err != nil {
+					t.Fatal(err)
+				}
+				run, state = agentMediaBatchState(t, s, run.ID)
+			}
+			if kind == "locked" || kind == "rebound" || kind == "deleted" {
+				canvas, err := s.repo.CanvasProjectForUser("user", "agent-canvas")
+				if err != nil {
+					t.Fatal(err)
+				}
+				doc, _ := creationDocument(canvas.PayloadJSON)
+				nodes := creationMaps(doc["nodes"])
+				for i, node := range nodes {
+					if node["id"] != "v1" {
+						continue
+					}
+					meta := node["metadata"].(map[string]any)
+					switch kind {
+					case "locked":
+						meta["locked"] = true
+					case "rebound":
+						meta["taskId"] = "another-task"
+					case "deleted":
+						doc["nodes"] = append(nodes[:i], nodes[i+1:]...)
+					}
+					break
+				}
+				raw, _ := json.Marshal(doc)
+				if err := db.Model(&model.CanvasProject{}).Where("id = ?", canvas.ID).Update("payload_json", string(raw)).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := db.Create(&model.Resource{ID: "recovered", UserID: "user", Kind: "video", Status: model.ResourceStatusReady, MimeType: "video/mp4", Size: 42}).Error; err != nil {
+				t.Fatal(err)
+			}
+			before, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
+			control("too-early", `{"action":"continue"}`)
+			if state.MediaBatch.Phase != cloudAgentMediaBatchPhaseCanaryDone || state.MediaBatch.Items[1].Status != "pending" {
+				t.Fatal("失败首样不应允许放行")
+			}
+			if kind == "persistence" {
+				control("rollback", `{"action":"retry","items":[{"index":0},{"index":1}]}`)
+				original, err := s.repo.TaskForUser("user", taskID)
+				if err != nil || original.Status != model.TaskStatusFailed || state.MediaBatch.Phase != cloudAgentMediaBatchPhaseCanaryDone {
+					t.Fatalf("包含非法条目的恢复应整体回滚: %v", err)
+				}
+			}
+			control("retry", `{"action":"retry","items":[{"index":0}]}`)
+			if kind != "persistence" && kind != "writeback" {
+				after, _ := s.repo.CanvasProjectForUser("user", "agent-canvas")
+				if receipt, ok := cloudAgentToolMessage(&state, "retry"); !ok || !strings.Contains(receipt, "batch_recovery_blocked") || strings.Contains(receipt, "retrying") {
+					t.Fatalf("业务拒绝不能当作参数纠错: %s", receipt)
+				}
+				if before.PayloadJSON != after.PayloadJSON || state.MediaBatch.Phase != cloudAgentMediaBatchPhaseCanaryDone || counts() != initial {
+					t.Fatal("不可恢复的条目影响画布、计费或后续任务")
+				}
+				return
+			}
+			if state.MediaBatch.Phase != cloudAgentMediaBatchPhaseCanary || state.MediaBatch.Items[0].Status != "submitted" {
+				t.Fatalf("应等待原任务而非重新生成: %+v", state.MediaBatch)
+			}
+			if kind == "persistence" {
+				task, err := s.repo.TaskForUser("user", taskID)
+				if err != nil || task.Status != model.TaskStatusQueued {
+					t.Fatalf("原任务未重新入队: %v", err)
+				}
+				step()
+				if state.MediaBatch.Items[0].Status != "submitted" || state.MediaBatch.Items[1].Status != "pending" {
+					t.Fatal("排队不表示已恢复")
+				}
+				if err := db.Model(&model.Task{}).Where("id = ?", taskID).Updates(map[string]any{"status": model.TaskStatusSucceeded, "result_json": `{"videos":[{"storageKey":"resource:recovered"}]}`, "media_recovery_json": ""}).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			step()
+			step()
+			if state.MediaBatch.Phase != cloudAgentMediaBatchPhaseCanaryDone || state.MediaBatch.Items[0].Status != "succeeded" || state.MediaBatch.Items[1].Status != "pending" || counts() != initial || state.Generations != 1 {
+				t.Fatalf("恢复后状态错误: %+v", state.MediaBatch)
+			}
+			if meta := agentCanvasNode(t, s, "v1")["metadata"].(map[string]any); meta["taskId"] != taskID || meta["storageKey"] != "resource:recovered" {
+				t.Fatalf("补回写错误: %v", meta)
+			}
+			control("denied", `{"action":"retry","items":[{"nodeId":"v1"}]}`)
+			if state.MediaBatch.Phase != cloudAgentMediaBatchPhaseCanaryDone || counts() != initial {
+				t.Fatal("成功条目不应付费重跑")
+			}
+			control("release", `{"action":"continue"}`)
+			step()
+			if state.MediaBatch.Items[1].taskID() == "" || state.Generations != 2 {
+				t.Fatal("显式放行后未提交第二条")
+			}
+		})
+	}
+}
+
 func TestCloudAgentMediaBatchRejectsBusyNodeAsCorrectableArgument(t *testing.T) {
 	s, _ := agentMediaBatchFixture(t, map[string]any{"id": "busy", "type": "video", "title": "已在生成", "position": map[string]any{"x": 1400, "y": 10}, "metadata": map[string]any{"status": "loading", "taskId": "other-task", "prompt": "x"}})
 	run, state := agentMediaBatchRun(t, s, agentMediaBatchArgs("v1", "busy"), 4)
@@ -220,7 +425,7 @@ func TestCloudAgentPreflightReportsMissingPromptAndBlockedNodes(t *testing.T) {
 	s, _ := agentMediaBatchFixture(t, map[string]any{"id": "empty", "type": "video", "title": "空提示词", "position": map[string]any{"x": 1400, "y": 300}, "metadata": map[string]any{"status": "idle"}})
 	_, state := agentMediaBatchRun(t, s, agentMediaBatchArgs("v1"), 4)
 	call := cloudAgentCall{ID: "preflight"}
-	raw, _ := json.Marshal(map[string]any{"mode": "video", "items": []map[string]any{{"nodeId": "v1"}, {"nodeId": "empty"}}})
+	raw, _ := json.Marshal(agentMediaBatchArgs("v1", "empty"))
 	call.Function.Name, call.Function.Arguments = "canvas_preflight", string(raw)
 	result, err := cloudAgentHandleCanvasPreflight(s.repo, "user", &state, call, s)
 	if err != nil {
@@ -232,6 +437,9 @@ func TestCloudAgentPreflightReportsMissingPromptAndBlockedNodes(t *testing.T) {
 	}
 	if !strings.Contains(stringValue(report["summary"]), "1 失败") {
 		t.Fatalf("summary should count failures: %v", report["summary"])
+	}
+	if report["estimatedCredits"] != nil || strings.Contains(stringValue(report["summary"]), "预计") || strings.Contains(stringValue(report["next"]), "申请一次批准") {
+		t.Fatalf("不能把部分报价当成批次合计: %v", report)
 	}
 }
 
@@ -320,7 +528,7 @@ func TestCloudAgentMediaBatchApprovalEditsRefreshQuoteAndSubmittedTasks(t *testi
 			}
 			args := agentMediaBatchArgs("v1", "v2")
 			args["items"].([]map[string]any)[1]["durationSeconds"] = 6
-			args["maxRetriesPerItem"], args["canary"] = 1, true
+			args["canary"] = true
 			run, state := agentMediaBatchRun(t, s, args, 4)
 			if err := s.advanceCloudAgentTool(run, &state); err != nil {
 				t.Fatal(err)
@@ -336,7 +544,7 @@ func TestCloudAgentMediaBatchApprovalEditsRefreshQuoteAndSubmittedTasks(t *testi
 				t.Fatal(err)
 			}
 			_, edited := agentMediaBatchState(t, s, run.ID)
-			if edited.MediaBatch.ModelName != alternative.ChannelLabel || edited.MediaBatch.Concurrency != 2 || !edited.MediaBatch.Canary || edited.MediaBatch.MaxRetries != 1 || edited.MediaBatch.ID != before.MediaBatch.ID {
+			if edited.MediaBatch.ModelName != alternative.ChannelLabel || edited.MediaBatch.Concurrency != 2 || !edited.MediaBatch.Canary || edited.MediaBatch.ID != before.MediaBatch.ID {
 				t.Fatalf("batch identity/settings were lost: %+v", edited.MediaBatch)
 			}
 			var sum int64
@@ -351,12 +559,12 @@ func TestCloudAgentMediaBatchApprovalEditsRefreshQuoteAndSubmittedTasks(t *testi
 				if stored.ChannelModelKey != alternative.ModelKey || stored.Duration != wantDuration || item.Duration != wantDuration || stored.Prompt != previous.Prompt || creationHash(stored.ReferenceNodeIDs) != creationHash(previous.ReferenceNodeIDs) || item.NodeID != previous.NodeID {
 					t.Fatalf("edited item lost approved intent: %+v", stored)
 				}
-				if item.Amount != int64(wantDuration*2) || item.SpecHash == before.MediaBatch.Items[index].SpecHash || item.ResolvedHash == before.MediaBatch.Items[index].ResolvedHash {
+				if item.Amount != int64(wantDuration*2) || item.ResolvedHash == before.MediaBatch.Items[index].ResolvedHash {
 					t.Fatalf("quote/hashes were not refreshed: %+v", item)
 				}
 				sum += item.Amount
 			}
-			if edited.MediaBatch.CapMicrocredits != sum*2 || !strings.Contains(edited.Approval.Preview.Description, alternative.ChannelLabel) || edited.Approval.CallHash == before.Approval.CallHash {
+			if edited.MediaBatch.CapMicrocredits != sum || !strings.Contains(edited.Approval.Preview.Description, alternative.ChannelLabel) || edited.Approval.CallHash == before.Approval.CallHash {
 				t.Fatalf("approval preview/cap/hash not refreshed: %+v", edited.Approval)
 			}
 			if err := s.DecideCloudAgentApproval("user", run.ID, id, "approve", "", &settings); err != nil {

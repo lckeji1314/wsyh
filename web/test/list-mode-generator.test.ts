@@ -83,6 +83,36 @@ describe("list mode response parsing", () => {
     });
 });
 
+test("image list requests preserve row count without requiring unsupported product claims", async () => {
+    const capabilityConfig = defaultModelCapabilityConfig();
+    capabilityConfig.text!.references.maxImages = 1;
+    const channel = createModelChannel({ id: "studio", models: ["reader"], modelCosts: [{ model: "reader", capability: "text", billingMode: "token", unitPriceMicrocredits: 1, capabilityConfig }] });
+    const source = createCanvasNode(CanvasNodeType.Text, { x: 0, y: 0 }, { model: "studio::reader" });
+    const cup = createCanvasNode(CanvasNodeType.Image, { x: 0, y: 0 }, { storageKey: "resource:cup" });
+    let nodes = [source, cup];
+    const upstream = spyOn(generation, "runBackendGenerationTask").mockResolvedValue({ text: JSON.stringify({ columns: ["依据"], rows: [{ 依据: "可见杯柄" }, { 依据: "待确认：保温时长" }] }) });
+    spyOn(message, "success").mockImplementation((() => () => {}) as typeof message.success);
+    await handleListGenerate({
+        sourceNodeId: source.id,
+        prompt: "生成2个卖点",
+        nodes,
+        connections: [{ id: "link", fromNodeId: cup.id, toNodeId: source.id, fromHandleId: "output", toHandleId: "input" }],
+        config: { ...defaultConfig, channels: [channel] },
+        projectId: "project",
+        setNodes: (update) => {
+            nodes = update(nodes);
+        },
+        setConnections: () => {},
+        setRunningNodeId: () => {},
+        setDialogNodeId: () => {},
+    });
+    const request = upstream.mock.calls[0][0];
+    expect(request.referenceImages?.[0].id).toBe(cup.id);
+    expect(request.prompt).toContain("目标行数：2");
+    expect(request.prompt).toContain("证据不足的行列出具体待确认项");
+    expect(nodes[2].metadata?.batchTable?.rows[1].prompt).toContain("待确认：保温时长");
+});
+
 test("writes director fields and the linked ending to the generated video batch prompt", async () => {
     const capabilityConfig = defaultModelCapabilityConfig();
     capabilityConfig.text!.references.maxVideos = 1;
@@ -131,6 +161,13 @@ test("writes director fields and the linked ending to the generated video batch 
     });
 
     expect(upstream).toHaveBeenCalledTimes(1);
+    const request = upstream.mock.calls[0][0];
+    expect(request.prompt).toContain("只拆可见部分");
+    expect(request.prompt).toContain("不把字幕当作实听台词");
+    expect(request.prompt).toContain("不按生成时长倒推");
+    expect(request.prompt).toContain("用户任务：拆解视频 输入视频1");
+    expect(request.prompt).not.toContain("https://video.example");
+    expect(request.referenceVideos?.[0].url).toBe("https://video.example/scene.mp4");
     const table = nodes[1].metadata!.batchTable!;
     expect(table.storyboardRows?.map((row) => row.shotNumber)).toEqual([1, 2, 3]);
     expect(table.storyboardRows?.[1].continuityFromRowId).toBe(table.rows[0].id);

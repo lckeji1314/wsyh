@@ -218,8 +218,16 @@ export type PromptOptimizationInput = {
     targetProtocol?: string;
     optimizerModel?: string;
     context?: {
+        generation?: {
+            size?: string;
+            resolution?: string;
+            quality?: string;
+            videoOperation?: string;
+            durationSeconds?: number;
+            generateAudio?: boolean;
+        };
         texts?: Array<{ title: string; text: string }>;
-        images?: Array<{ title: string; url: string }>;
+        images?: Array<{ title: string; url: string; role?: "start" | "end" | "character" | "reference" }>;
     };
 };
 

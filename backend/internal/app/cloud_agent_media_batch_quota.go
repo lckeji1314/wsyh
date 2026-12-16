@@ -50,6 +50,7 @@ func (s *Service) finishCloudAgentMediaBatchAtCapacity(ctx context.Context, run 
 			task, err := repo.TaskForUser(run.UserID, item.taskID())
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				item.Status = cloudAgentMediaBatchItemFailed
+				item.FailureStage = "unknown"
 				continue
 			}
 			if err != nil {
@@ -67,10 +68,7 @@ func (s *Service) finishCloudAgentMediaBatchAtCapacity(ctx context.Context, run 
 					return writeErr
 				}
 			}
-			item.Status = cloudAgentMediaBatchItemFailed
-			if task.Status == model.TaskStatusSucceeded && writeErr == nil {
-				item.Status, item.Error = cloudAgentMediaBatchItemSucceeded, ""
-			}
+			item.setOutcome(task, writeErr)
 			if writeErr != nil {
 				recordTaskWritebackDiagnostic(task, item.NodeID, "failed", "canvas_writeback_failed", writeErr)
 			} else {
@@ -80,7 +78,7 @@ func (s *Service) finishCloudAgentMediaBatchAtCapacity(ctx context.Context, run 
 				return err
 			}
 		}
-		batch.Phase, batch.MaxRetries = cloudAgentMediaBatchPhaseDone, 0
+		batch.Phase = cloudAgentMediaBatchPhaseDone
 		if err := cloudAgentStoreTerminalBatchReceipt(current, batch); err != nil {
 			return err
 		}
@@ -128,7 +126,6 @@ func cloudAgentStoreTerminalBatchReceipt(run *model.CloudAgentExecution, batch *
 		// cannot use them; keep its task IDs, prices, titles and outcome receipt.
 		delete(item, "arguments")
 		delete(item, "resolvedHash")
-		delete(item, "specHash")
 	}
 	if receipt["items"], err = json.Marshal(items); err != nil {
 		return err

@@ -239,8 +239,7 @@ func policies() []Policy {
 		{Name: CanvasApplyOps, Kind: KindWrite, RequiresCanvas: true},
 		{Name: CanvasArrangeNodes, Kind: KindWrite, RequiresCanvas: true},
 		{Name: GenerateMedia, Kind: KindMedia, RequiresCanvas: true},
-		// 批量生成一次审批覆盖多条收费任务；批准后的放行、重试与取消由 media_batch_control
-		// 在已批准的明细和额度内执行，本身不再产生新的收费授权，因此归为会话控制类。
+		// 批次控制仅放行已批准的未提交项、恢复原任务交付或取消；重做必须重新审批。
 		{Name: GenerateMediaBatch, Kind: KindMedia, RequiresCanvas: true},
 		{Name: MediaBatchControl, Kind: KindControl, RequiresCanvas: true, RequiresWriteMode: true},
 		{Name: CanvasBuildBoard, Kind: KindWrite, RequiresCanvas: true},

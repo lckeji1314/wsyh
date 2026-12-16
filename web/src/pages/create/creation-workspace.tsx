@@ -31,7 +31,7 @@ import { videoDurationOptions, type ImageCapabilityConfig, type VideoCapabilityC
 import { preserveVideoSettings as normalizeVideoValue } from "@/lib/media-settings";
 import { mediaSettingIssues } from "@/lib/media-settings";
 import { MediaSettingsNotice } from "@/components/media-settings-notice";
-import { mergedImageCapabilityConfig, type ModelRequirements } from "@/lib/model-selection";
+import { inferVideoOperation, mergedImageCapabilityConfig, modelRequestOptions, type ModelRequirements } from "@/lib/model-selection";
 import { imageQualityLabel } from "@/lib/image-quality";
 import { modelQuoteDescription, modelQuoteRequest, priceTiersForCurrentSelection } from "@/lib/model-pricing";
 import { quoteModel, type LogicalModelQuote } from "@/services/api/logical-models";
@@ -769,6 +769,11 @@ export function CreationComposer(props: ComposerProps) {
 
     if (!promptOptimizerOpen) return composer;
 
+    // 创作页附件使用 attachmentId，先在完整输入中定位已指定的帧，再由优化器筛选本次可见素材。
+    const frameNodeId = (role: "first_frame" | "last_frame") => {
+        const attachment = props.attachments.find((item) => "role" in item && item.role === role && creationAttachmentKind(item) === "image");
+        return attachment && optimizerReferences.find((ref) => ref.attachmentId === attachment.id)?.nodeId;
+    };
     return (
         <Suspense fallback={composer}>
             <CanvasPromptOptimizerDrawer
@@ -777,6 +782,9 @@ export function CreationComposer(props: ComposerProps) {
                 generationMode={props.mode === "video" ? "video" : "image"}
                 targetModel={modelOptionName(props.model) || props.model}
                 targetProtocol={priceChannel.modelCosts?.find((item) => item.model === modelOptionName(props.model))?.protocol || priceChannel.interfaceType}
+                generationOptions={modelRequestOptions(props.config, props.mode === "video" ? "video" : "image")}
+                videoOperation={props.mode === "video" && props.modelRequirements.input ? inferVideoOperation(props.modelRequirements.input) : undefined}
+                frames={props.mode === "video" ? { start: frameNodeId("first_frame"), end: frameNodeId("last_frame") } : undefined}
                 config={props.config}
                 optimizerModel={props.config.textModel}
                 references={optimizerReferences}

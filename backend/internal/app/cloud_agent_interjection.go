@@ -203,6 +203,7 @@ func cloudAgentDrainInterjections(runID string, state *cloudAgentRuntime) bool {
 		return false
 	}
 	for _, item := range state.PendingInterjections {
+		state.updateActionForInterjection(item.Text)
 		// 前缀是给模型看的**结构信号**：与系统催办区分开，它会按"用户中途改了要求"来对待，
 		// 而不是当成自己上一句的延续。
 		state.Canonical.Messages = append(state.Canonical.Messages, map[string]any{

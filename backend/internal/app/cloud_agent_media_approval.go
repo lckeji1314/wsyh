@@ -191,7 +191,7 @@ func (s *Service) updateCloudAgentMediaBatchApproval(repo *repository.Repository
 	var total int64
 	videoSeconds := 0
 	for index, item := range previous.Items {
-		if item.NodeID != args.Items[index].NodeID || item.Status != cloudAgentMediaBatchItemPending || item.Attempts != 0 {
+		if item.NodeID != args.Items[index].NodeID || item.Status != cloudAgentMediaBatchItemPending || item.taskID() != "" {
 			return creationConflict("批量生成审批条目已变化")
 		}
 		var itemArgs cloudAgentMediaArgs
@@ -219,10 +219,6 @@ func (s *Service) updateCloudAgentMediaBatchApproval(repo *repository.Repository
 			return err
 		}
 		item.ResolvedHash, err = cloudAgentResolvedMediaHash(task)
-		if err != nil {
-			return err
-		}
-		item.SpecHash, err = cloudAgentResolvedMediaSpecHash(task)
 		if err != nil {
 			return err
 		}
@@ -283,7 +279,7 @@ func (s *Service) updateCloudAgentMediaBatchApproval(repo *repository.Repository
 	if total > remaining {
 		return BadAuthRequest("批量生成超过本轮积分预算")
 	}
-	batch.CapMicrocredits = total * int64(1+batch.MaxRetries)
+	batch.CapMicrocredits = total
 	if raw, err := json.Marshal(batch); err != nil {
 		return err
 	} else if len(raw) > cloudAgentMediaBatchStateLimit {

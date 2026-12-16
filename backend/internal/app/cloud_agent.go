@@ -428,7 +428,7 @@ func (s *Service) CreateCloudAgentRun(userID string, req CloudAgentRequest, pare
 	if userID == "" {
 		return nil, kernel.Unauthorized("请先登录")
 	}
-	req.ActionContract = cloudAgentActionContractFor(req.Prompt, req.PageContext)
+	req.ActionContract = cloudAgentRequestAction(req)
 	if req.PageContext != nil {
 		page := *req.PageContext
 		req.PageContext = &page
@@ -521,6 +521,11 @@ func (s *Service) CreateCloudAgentRun(userID string, req CloudAgentRequest, pare
 		if !scopeChanged && parentRun.Status == "completed" && parentState.PendingConfirmationFingerprint != "" {
 			inheritedConfirmationRounds = parentState.ConfirmationRounds
 			inheritedConfirmationFingerprints = append([]string(nil), parentState.ConfirmationFingerprints...)
+			if req.ActionContract.RequiredTool == "" && parentState.Request.ActionContract.RequiredTool != "" && parentState.RequiredActionOutcome == "" &&
+				cloudAgentToolAllowed(req, parentState.Request.ActionContract.RequiredTool) &&
+				cloudAgentAnswersQuestion(req.Prompt, parentRun.Events, parentState.PendingConfirmationFingerprint) {
+				req.ActionContract = parentState.Request.ActionContract
+			}
 		}
 		// 视觉事实跨轮继承：这一轮已经看过的画面与模型自己写下的观察随锚点带过来，
 		// 否则新轮会把看过的图重新标成"没有视觉识别证据"并再花一次视觉 token。

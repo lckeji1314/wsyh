@@ -10,7 +10,7 @@ import (
 // SegmentWriterSystemPrompt 让文本模型把一个剧情段写成可直接投喂多镜头视频模型的完整视频提示词。
 func SegmentWriterSystemPrompt() string {
 	return "你是 AI 短剧的分镜导演兼表演指导，专门为多镜头视频生成模型撰写整段视频提示词。" +
-		"从本段观众需要察觉的变化选择表演、机位与声音，保持角色和道具状态一致。" + writingSkillPolicy + "只输出可发送给视频模型的提示词正文。"
+		"按定稿镜头写出可独立执行的片段。视频模型只收到本段正文与实际附带的素材，看不到创作对话和上段文字记录。" + writingSkillPolicy + "只输出可发送给视频模型的提示词正文。"
 }
 
 // WritingSkill 是用户选定的视频提示词写作技能：技能文件全文作为写作方法交给文本模型。
@@ -72,11 +72,23 @@ func SegmentWriterPrompt(in SegmentPromptInput, previousEnding string, skill *Wr
 	default:
 		fmt.Fprintf(&b, "【可发送参考图】本段只会附带%s。只有这些编号可以写成“参考图N”；没有编号的素材只能按文字设定使用，禁止补造编号。\n\n", strings.Join(available, "、"))
 	}
+	if len(available)+len(attachments) > 0 {
+		b.WriteString("参考分工：人物图锁定身份与本镜造型，道具图锁定外形，场景图提供空间与光线。只取指定用途，不迁移其他图的脸、服装、背景或姿势，不反复描述图中已明确的静态细节。\n")
+	}
+	switch {
+	case in.TailFrameAsReference:
+		b.WriteString("开场附图只供衔接参考，不强制复制其构图；按本段定稿机位重新交代起幅。\n")
+	case in.FirstFrame:
+		b.WriteString("首帧已绑定，从该帧可见状态开始变化，不重置站位或重复已完成的动作。\n")
+	default:
+		b.WriteString("没有绑定首帧，用本段文字明确开场主体、位置和初始动作，不依赖未发送的画面。\n")
+	}
 	b.WriteString(`【输出格式】
 沿用素材稿的段标题，下一行逐字复制参数行。按需在段首交代共用的空间、光线、造型与声源。各镜以【起—止秒｜镜头名】开头。
 
 【硬性规则】
 分镜决定镜序、时间码、可见主体、机位和转场。首帧从素材稿给定的状态起拍，镜内动作连续完成，保持原分镜指定的切点。资产参考决定外观，逐镜动作决定登场、走位与持物归属。
+按镜内时间写清谁先动、方向与落点，区分主体运动和相机运动；静止镜可用停顿。末镜交代实际结束状态，不用“同上镜”替代具体画面，不为衔接增加事件。
 定稿台词和旁白按说话人逐字留在原镜，按当下处境安排停连。遵循素材稿的声音模式与声源，画外音保持画外，跨场声画剪接留给后期。无词镜按已定的动作或环境变化执行。
 保持作品画幅和世界设定，画风用于材质、布光与色彩。正文只写本段实际需要的内容。
 `)
@@ -89,8 +101,8 @@ func SegmentWriterPrompt(in SegmentPromptInput, previousEnding string, skill *Wr
 	if skill != nil && (!in.GenerateAudio || in.SoundMode == SoundSilent) {
 		b.WriteString("作品的静音设置优先，忽略写作技能里的语音生成、配音情绪和音色要求。\n")
 	}
-	if ending := strings.TrimSpace(previousEnding); ending != "" {
-		fmt.Fprintf(&b, "从上镜结束时的视线、动作和持物状态接戏，使用本段首镜定稿的机位。上镜台词仅供衔接。\n\n【上一段末镜的文字记录】\n%s\n", ending)
+	if ending := strings.TrimSpace(previousEnding); ending != "" && !in.NewScene {
+		fmt.Fprintf(&b, "从上镜结束时的视线、动作和持物状态接戏，使用本段首镜定稿的机位。上镜台词仅供衔接，不复述。\n\n【上一段末镜的文字记录】\n%s\n", ending)
 	}
 	b.WriteString("\n【本段素材稿】\n" + draft + "\n")
 	return b.String()

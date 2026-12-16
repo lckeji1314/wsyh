@@ -531,10 +531,47 @@ func TestSegmentPromptCarriesWrittenCameraMoves(t *testing.T) {
 	}
 }
 
+func TestAdaptationEvidenceAndEpisodeHandoff(t *testing.T) {
+	chapter := Chapter{Index: 3, Text: "阿宁听说老师失踪了。"}
+	bible := BibleSystemPrompt() + BiblePrompt("回信", Settings{}, []Chapter{chapter}, 100, nil)
+	for _, rule := range []string{"抽样不等于通读全书", "人物所信与传闻", "身份未明时沿用当时称呼", "不回填原作事实", chapter.Text} {
+		if !strings.Contains(bible, rule) {
+			t.Errorf("missing evidence boundary: %s", rule)
+		}
+	}
+	const cliffhanger = "谁把信塞进了门缝？"
+	plan := PlanPrompt("回信", Settings{}, "", []Chapter{chapter}, 2, cliffhanger, nil)
+	for _, rule := range []string{"上一集结尾悬念：" + cliffhanger, "人物如何选择及可见后果", "若原文暂缓揭晓", "不重复截断", "sourceWindows"} {
+		if !strings.Contains(plan, rule) {
+			t.Errorf("missing handoff or source constraint: %s", rule)
+		}
+	}
+}
+
+func TestSegmentWriterUsesActualOpeningAndReferenceRoles(t *testing.T) {
+	for _, tc := range []struct {
+		input SegmentPromptInput
+		want  string
+	}{
+		{SegmentPromptInput{FirstFrame: true}, "首帧已绑定"},
+		{SegmentPromptInput{TailFrameAsReference: true}, "不强制复制其构图"},
+		{SegmentPromptInput{Independent: true}, "没有绑定首帧"},
+		{SegmentPromptInput{NewScene: true}, "没有绑定首帧"},
+	} {
+		in := tc.input
+		in.Shots = []SegmentShot{{ImagePrompt: "阿宁在窗前", Action: "她收起信", DurationMs: 3000}}
+		in.References = []SegmentReference{{Kind: "character", Name: "阿宁", AttachmentOnly: true}}
+		prompt := SegmentWriterPrompt(in, "她站在门外", nil)
+		if !strings.Contains(prompt, tc.want) || !strings.Contains(prompt, "参考分工") || strings.Contains(prompt, "参考图1") || strings.Contains(prompt, "她站在门外") == in.NewScene {
+			t.Fatalf("opening/reference mismatch: %s", prompt)
+		}
+	}
+}
+
 func TestScriptCoverageHonorsTheSourceFormat(t *testing.T) {
 	for _, format := range []string{SourceNovel, SourceScript, SourceStoryboard} {
 		prompt := ScriptPrompt(ScriptContext{SourceFormat: format})
-		for _, rule := range []string{"从上一镜的落点接起", "沿用当前构图和动作", "保留原稿明写的构图和出镜范围"} {
+		for _, rule := range []string{"从上一镜的落点接起", "沿用当前构图和动作", "保留原稿明写的构图和出镜范围", "【镜头递进】", "人物只按当时所知行动"} {
 			if strings.Contains(prompt, rule) != (format != SourceStoryboard) {
 				t.Errorf("%s coverage instruction %q", format, rule)
 			}

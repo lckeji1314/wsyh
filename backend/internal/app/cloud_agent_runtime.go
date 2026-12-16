@@ -159,6 +159,7 @@ type cloudAgentRuntime struct {
 	DecisionPreparedHashes         map[string]string                       `json:"decisionPreparedHashes,omitempty"`
 	ActionNudged                   bool                                    `json:"actionNudged,omitempty"`
 	RequiredActionNudged           bool                                    `json:"requiredActionNudged,omitempty"`
+	RequiredActionOutcome          string                                  `json:"requiredActionOutcome,omitempty"`
 	EmptyOutputNudged              int                                     `json:"emptyOutputNudged,omitempty"`
 	InvalidArgumentSteps           int                                     `json:"invalidArgumentSteps,omitempty"`
 	StepSnapshotHash               string                                  `json:"stepSnapshotHash,omitempty"`

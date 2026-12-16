@@ -44,6 +44,13 @@ func TestCloudAgentModelStepAdoptsOrphanedStepTask(t *testing.T) {
 	if orphanID == "" {
 		t.Fatal("first process never scheduled a model step")
 	}
+	// 孤儿步骤已经用完最后一次调用额度；接回已付费结果不可再占新步数。
+	saved, orphan := agentInterjectionState(t, s, run.ID)
+	if orphan.Step == 0 {
+		t.Fatal("missing billed step")
+	}
+	orphan.Request.Budget.MaxSteps = orphan.Step
+	interjectionSaveState(t, s, db, saved, &orphan)
 	if err := db.Model(&model.Task{}).Where("id = ?", orphanID).Updates(map[string]any{"status": model.TaskStatusSucceeded, "result_json": `{"text":"已完成"}`}).Error; err != nil {
 		t.Fatal(err)
 	}

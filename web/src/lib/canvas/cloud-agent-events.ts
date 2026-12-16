@@ -322,7 +322,7 @@ export function applyAgentEvent(
                     allowFreeform: payload.allowFreeform !== false,
                     round: Number.isFinite(Number(payload.round)) ? Number(payload.round) : undefined,
                     maxRounds: Number.isFinite(Number(payload.maxRounds)) ? Number(payload.maxRounds) : undefined,
-                    ...(isForm && payload.recordDecision === true ? { recordDecision: true } : {}),
+                    ...(isForm && payload.recordDecision === true && typeof payload.decisionCanvasId === "string" && payload.decisionCanvasId ? { recordDecision: true, decisionCanvasId: payload.decisionCanvasId, decisionRunId: event.runId } : {}),
                 },
             }),
         );

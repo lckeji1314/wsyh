@@ -224,7 +224,7 @@ func (s *Service) runCloudAgentModelStep(ctx context.Context, userID, runID stri
 		if cloudAgentMediaBatchActive(&state) {
 			return nil, false, errCloudAgentAwaitingApproval
 		}
-		if cloudAgentStepBudgetExhausted(&state) {
+		if cloudAgentStepBudgetExhausted(&state) && state.ActiveTaskID == "" {
 			// 最终回答之后的插话续步会在这里撞上限；若确实停在最终回答边界，
 			// 按完成收尾而不是把整轮判失败（见 settleCloudAgentPiFinalAnswer）。
 			s.settleCloudAgentPiFinalAnswer(userID, runID)
@@ -254,6 +254,10 @@ func (s *Service) runCloudAgentModelStep(ctx context.Context, userID, runID stri
 		if adopt {
 			break
 		}
+		// 已计入步数的在途任务可接手，不允许以丢失的任务 ID 另开超预算步骤。
+		if cloudAgentStepBudgetExhausted(&state) {
+			return nil, false, fmt.Errorf("step budget exhausted")
+		}
 
 		canonical, historyErr := cloudAgentPiCanonicalForModelRequest(messages, state.Canonical)
 		if historyErr != nil {
@@ -273,7 +277,21 @@ func (s *Service) runCloudAgentModelStep(ctx context.Context, userID, runID stri
 			}
 			state.Canonical = canonical
 			cloudAgentRestoreInterjectionSources(&state)
+			// Pi 可能用文本块而非字符串传催办。先去掉投影中的副本，在插话重评后只投递有效的那一份。
+			pendingAction := cloudAgentPiRequiredActionPending(&state)
+			if pendingAction {
+				last := len(state.Canonical.Messages) - 1
+				message := state.Canonical.Messages[last]
+				if message["role"] == "user" && runtimeContentText(message["content"]) == state.PiResumePrompt {
+					state.Canonical.Messages = state.Canonical.Messages[:last]
+				}
+			}
 			steeringMessages = cloudAgentPiDeliverInterjections(runID, &state)
+			if pendingAction && cloudAgentPiRequiredActionPending(&state) {
+				state.Canonical.Messages = append(state.Canonical.Messages, map[string]any{
+					"role": "user", "content": state.PiResumePrompt, cloudAgentContextSourceKey: "runtime",
+				})
+			}
 			canonical = state.Canonical
 		}
 		if len(correction) > 0 {
@@ -720,6 +738,10 @@ func (s *Service) finishCloudAgentPiModelStep(userID, runID, taskID, text string
 			fresh.ActiveTaskID = ""
 			fresh.ActiveTextDraft = ""
 			if len(callBatches) > 0 {
+				// 与模型结果一起持久化已消费标记，不等 Pi 会话退出后才清理。
+				if cloudAgentPiRequiredActionPending(&fresh) {
+					fresh.PiResumePrompt = ""
+				}
 				// 一批全部有效的调用意味着模型回到了正常输出轨道，参数纠偏计数清零。
 				fresh.InvalidArgumentSteps = 0
 			}
@@ -784,6 +806,9 @@ func (s *Service) finishCloudAgentPiModelStepWithInvalidCalls(userID, runID, tas
 			}
 			fresh.ActiveTaskID = ""
 			fresh.ActiveTextDraft = ""
+			if cloudAgentPiRequiredActionPending(&fresh) {
+				fresh.PiResumePrompt = ""
+			}
 			fresh.InvalidArgumentSteps++
 			if reasoning.Text != "" {
 				fresh.event(runID, "reasoning_message", map[string]any{"messageId": taskID + ":reasoning", "text": truncateRunes(reasoning.Text, 8000)})

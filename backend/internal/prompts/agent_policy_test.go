@@ -10,14 +10,15 @@ func TestLoadAgentPoliciesUsesSingleVersionedContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if system.ID != "cloud-agent-system" || system.Version != 28 || media.ID != "cloud-agent-media" || media.Version != system.Version {
+	if system.ID != "cloud-agent-system" || system.Version != 29 || media.ID != "cloud-agent-media" || media.Version != system.Version {
 		t.Fatalf("unexpected policy metadata: system=%+v media=%+v", system, media)
 	}
 	if strings.Contains(system.Text, "id: cloud-agent-system") || !strings.HasPrefix(system.Text, "# Cloud Agent") {
 		t.Fatalf("metadata leaked into compiled policy body: %q", system.Text)
 	}
-	if len(system.Text) > 12000 {
-		t.Fatalf("single runtime policy exceeds 12KB: %d bytes", len(system.Text))
+	const maxBodyBytes = 11000
+	if len(system.Text) > maxBodyBytes {
+		t.Fatalf("runtime policy body: %d bytes, limit %d", len(system.Text), maxBodyBytes)
 	}
 	if media.Text != "" {
 		t.Fatalf("media policy must not be injected a second time: %q", media.Text)
@@ -40,6 +41,60 @@ func TestLoadAgentPoliciesUsesSingleVersionedContract(t *testing.T) {
 	}
 	if strings.Contains(system.Text, "获得明确的对象、数量、模型、规格和费用授权后，才调用") || strings.Contains(system.Text, "canvas_list_node_types") {
 		t.Fatal("merged policy retained a known contradictory or duplicated rule")
+	}
+}
+
+func TestAgentPolicyCreativeAndDeliveryBoundaries(t *testing.T) {
+	system, _, err := LoadAgentPolicies()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		section string
+		rules   []string
+	}{
+		{"创作判断", []string{"不只换形容词", "镜头时长", "角色所知和观众所见", "不编造结构", "默认保留原对白", "最小修法"}},
+		{"场景与交付", []string{"`requested` 仅表示已发请求", "`applied` 和作品 ID", "drama_episode_create", "drama_adopt_canvas_media", "previs_scene_read"}},
+		{"技能与记忆", []string{"按路径读命中卡片", "不假装执行", "待审核只报已提议"}},
+		{"确认与计划", []string{"仅原可写画布获准留档", "recordDecision", "回答不能替代审批"}},
+		{"视觉与参考", []string{"canvas_inspect_image", "不凭静帧推断全片", "多参考分别说明用途", "videoStartFrameNodeId", "videoEndFrameNodeId"}},
+		{"媒体与费用", []string{"canvas_preflight", "generate_media_batch", "首条成功回写", "`retry` 仅恢复原任务保存或回写", "重做需用户重新授权并独立审批"}},
+	} {
+		_, rest, found := strings.Cut(system.Text, "## "+tc.section)
+		if !found {
+			t.Errorf("missing policy section %q", tc.section)
+			continue
+		}
+		body, _, _ := strings.Cut(rest, "\n## ")
+		for _, rule := range tc.rules {
+			if !strings.Contains(body, rule) {
+				t.Errorf("section %q missing %q", tc.section, rule)
+			}
+		}
+	}
+}
+
+func TestAgentPolicyRuntimeKindsHaveDistinctHandling(t *testing.T) {
+	system, _, err := LoadAgentPolicies()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for kind, boundary := range map[string]string{
+		"plan_state":               "待办快照",
+		"pending_plan":             "核对目标与回执",
+		"required_action":          "不重提失败",
+		"read_loop":                "停止重复读取",
+		"orphan_tool_results":      "不据此认定本轮成功",
+		"empty_output":             "不创建无关工作",
+		"invalid_output":           "修正未执行的输出",
+		"truncated_tool_arguments": "只拆分必要写入",
+	} {
+		marker := "- `" + kind + "`："
+		_, rest, _ := strings.Cut(system.Text, marker)
+		line, _, _ := strings.Cut(rest, "\n")
+		if strings.Count(system.Text, marker) != 1 || !strings.Contains(line, boundary) {
+			t.Errorf("expected one %s rule with %q; got %q", kind, boundary, line)
+		}
 	}
 }
 

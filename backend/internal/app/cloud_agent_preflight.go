@@ -167,6 +167,7 @@ func cloudAgentHandleCanvasPreflight(repo *repository.Repository, userID string,
 		"ok": failed == 0, "failed": failed, "warnings": warned, "total": len(items), "items": items,
 	}
 	budgetIssues := []string{}
+	quoteComplete := withModel && !activeLimitHit && failed == 0
 	if withModel {
 		budget := state.Request.Budget
 		orders, err := repo.BillingOrdersByTaskIDs(userID, state.TaskIDs)
@@ -177,15 +178,17 @@ func cloudAgentHandleCanvasPreflight(repo *repository.Repository, userID string,
 		for _, order := range orders {
 			remaining -= order.AmountMicrocredits
 		}
-		result["estimatedCredits"] = cloudAgentCreditsLabel(total)
+		if quoteComplete {
+			result["estimatedCredits"] = cloudAgentCreditsLabel(total)
+		}
 		result["remainingCredits"] = cloudAgentCreditsLabel(remaining)
-		if total > remaining {
+		if quoteComplete && total > remaining {
 			budgetIssues = append(budgetIssues, fmt.Sprintf("预计 %s，超过本轮剩余积分 %s", cloudAgentCreditsLabel(total), cloudAgentCreditsLabel(remaining)))
 		}
 		if budget.MaxGenerationTasks > 0 && state.Generations+len(items) > budget.MaxGenerationTasks {
 			budgetIssues = append(budgetIssues, fmt.Sprintf("本轮最多还能生成 %d 条", budget.MaxGenerationTasks-state.Generations))
 		}
-		if args.Mode == "video" && budget.MaxVideoSeconds > 0 && state.VideoSeconds+videoSeconds > budget.MaxVideoSeconds {
+		if quoteComplete && args.Mode == "video" && budget.MaxVideoSeconds > 0 && state.VideoSeconds+videoSeconds > budget.MaxVideoSeconds {
 			budgetIssues = append(budgetIssues, fmt.Sprintf("视频共 %d 秒，超过本轮剩余时长 %d 秒", videoSeconds, budget.MaxVideoSeconds-state.VideoSeconds))
 		}
 	}
@@ -194,17 +197,20 @@ func cloudAgentHandleCanvasPreflight(repo *repository.Repository, userID string,
 		result["budgetIssues"] = budgetIssues
 	}
 	summary := fmt.Sprintf("体检：%d 失败 / %d 警告（共 %d 条）", failed, warned, len(items))
-	if total > 0 {
+	if quoteComplete && total > 0 {
 		summary += "，预计 " + cloudAgentCreditsLabel(total)
 	}
 	if len(budgetIssues) > 0 {
 		summary += "；预算：" + strings.Join(budgetIssues, "；")
 	}
 	if activeLimitHit {
+		result["ok"] = false
 		summary += "；部分报价因同时任务已满未核对"
 	}
 	result["summary"] = summary
-	if result["ok"] == true {
+	if activeLimitHit {
+		result["next"] = "等待任务空位后重新体检，当前报价不完整"
+	} else if result["ok"] == true {
 		result["next"] = "可以用相同参数调用 generate_media_batch 申请一次批准；条目多或模型新时建议 canary=true 先试跑"
 	} else {
 		result["next"] = "先修正失败项（补提示词、等待参考生成完成、移出已有结果的节点或拆批），再重新体检"

@@ -26,6 +26,9 @@
 
 | 内容 | 保留的行为 | 主要代码入口 |
 | --- | --- | --- |
+| 专业工序内置提示词 | 短剧设定按原文依据提取，分集承接悬念，剧本拆镜与原分镜转录分离，段视频按实际首帧与附件编写。商品分析区分策划与证据，列表拆解不补造未见内容。优化器只读选中参考和白名单生成设置，不改变实际提交参数 | `backend/internal/production/{prompts,segment_writer}.go`、`backend/internal/ecommerceagent/{prompts,prompt_builders}.go`、`web/src/lib/plugins/builtin/prompt-optimizer.ts`、`web/src/pages/canvas/list-mode-generator.ts` |
+| 云端助手创作行为 | v29 单一主合同：多方案有实质区别、镜头在时长内可拍、跨镜连续、局部改稿保留原作。只用实看证据审片，参考、时序与规格各自表达。专业技能按需读，当前作品新增分集不另建项目。运行提醒不授权写入，试跑和恢复服从服务端审批与回执 | `backend/internal/prompts/agent-system-policy.md`、`agent_policy_test.go`；`docs/content/docs/backend/agent-prompt-policy.mdx` |
+| 云端助手执行与交付 | 短剧写入须有当轮实际回执；插话可撤销目标，问卷只在原上下文有效续接，确认单只在原运行的可写画布生成。首条试跑成功回写后才可放行，恢复只处理原任务且尊重节点锁定与绑定，收费重做须重新审批 | `backend/internal/app/cloud_agent_action_contract.go`、`cloud_agent_pi_coordinator.go`、`cloud_agent_pi_model.go`、`cloud_agent_plan.go`、`cloud_agent_media_batch.go`、`task_media_recovery.go`；`web/src/lib/canvas/cloud-agent-events.ts`、`web/src/components/canvas/canvas-cloud-agent-{panel,chat-ui}.tsx` |
 | 工作台模板字段 | 图像和视频工作台的每个预设可声明文本、多行、单选、多选、数字、开关和素材字段；严格 `{{key}}` 占位符按字段一次替换，素材通过稳定槽位绑定真实资源。后台支持字段编辑和试填预览，前台自动表单、完整提示词预览和自由编辑；系统模型及个人渠道均由服务端校验预设版本、字段和资源，任务保存当时模板及填写快照，重试保持原输入 | `backend/internal/workbench/`、`app/workbench_bridge.go`、`model/models_workbench.go`、定制迁移 148；`web/src/pages/admin/workbench-tools/`、`pages/workbench/`、`lib/workbench-template.ts`、`services/api/workbench.ts` |
 | 外部 Agent MCP | 独立 `/api/mcp` Streamable HTTP；主侧栏独立工作区入口 `/mcp`（兼容旧 `/settings?section=mcp` 自动跳转）采用“快速接入 / 令牌管理 / 操作审批”双栏接入工作台、权限卡片矩阵与语义色状态胶囊，通过带指南 SHA-256 与15分钟一次性凭证的安装提示词自动接入，移除手工客户端配置展示。`wsyh_mcp_` 客户端凭据继承可编辑授权的功能、画布、有效期和IP/CIDR名单，原密钥仅哈希保存；旧 `yc_mcp_` 停用并通过原授权重新安装。权限修订和事务准入防止旧请求越权，IP遵循可信入口X-Visitor-IP约定。外部 Agent 自己规划，保留显式选模、精确试算、独立网站审批、同画布批量准备与逐项幂等提交、失效释放、任务恢复、后台回写及历史回执归档 | `backend/internal/app/mcp_server_*.go`、`mcp-install-guide.md`、`backend/internal/handler/mcp_server*.go`、`backend/internal/repository/mcp_server*.go`、`backend/internal/model/models_mcp_server.go`、`web/src/pages/mcp/`、`web/src/components/layout/workspace-sidebar-nav.tsx` |
 | 内置资料同步写入 | 技能正文版本、基本信息和包统计分别限定写入列，版本提交核对来源身份、原版本/内容哈希及管理员正文标记，明确的作者信息与正文同事务保存；内置展示更新实时检查管理员信息标记。首次升级和历史新正文旧封面状态都能一次启动补齐，不复活已删除技能。电商内置知识新版同时更新来源链接/提交/许可；相同版本仅修复可证实的旧提交遗漏，人工正文、审核、停用与未知同版差异保留 | `backend/internal/skills/`、`backend/internal/repository/skill_packages.go`、`builtin_skills.go`、`skills.go`、`ecommerce_knowledge.go`、`backend/internal/app/ecommerce_knowledge_bootstrap.go` |
@@ -1057,3 +1060,23 @@
 - 按用户确认继续回撤早期 Gemini 电商改版，恢复图片生成、影视创作两个独立导航入口，以及电商原有场景、表单与结果布局。前一条回撤记录仅代表中间阶段，此条为最终有效状态。
 - 撤回四媒体独立工具页、工具分镜流程与定制迁移 149、150，保留基础模板字段及迁移 148。此前的四媒体工具和分镜记录在本地退场，不恢复其入口与运行表。
 - 保留首页与画布音频/3D生成、MCP、加载优化及已有商品图片版本与资源归属保护。账号、项目、任务、素材不回退。
+
+### 2026-12-16：云端助手写入核验与批次成果恢复
+
+- 短剧创建和新增分集只认本轮对应工具的成功写入回执。已送达插话可取消或补充要求，回答原问题才可跨轮延续。普通调度和 Pi 共用一次写入提醒，恢复时接回在途步骤，不重放已消费提醒。
+- 问卷确认单仅允许原运行、原画布及可写权限一致时留档。批次上限按条目报价合计，不含收费重试。首条成功回写后才能放行；恢复保存和回写使用原任务，不修改删除、锁定或改绑的节点。
+- 同步保护：保留 `cloud_agent_action_contract.go` 的回执来源、`cloud_agent_pi_model.go` 的恢复边界、`cloud_agent_plan.go` 与问卷组件的双端校验，以及 `cloud_agent_media_batch.go` 和 `task_media_recovery.go` 的同事务恢复。工具合同为 v17，不恢复免审批收费重跑。
+- 隔离验证：后端应用 130 项、事件回放与分页 4 项、前端 18 项通过，类型与格式检查通过。提示词和 Agent 域测试中，Windows 缺少创建符号链接权限，目录清理用例未通过，排除该用例后其余通过。使用本地模拟上游，未验证真实渠道计费。
+
+### 2026-12-16：云端助手创作行为合同 v29
+
+- 在 `backend/internal/prompts/agent-system-policy.md` 重组创作判断、画面证据、局部改稿、专业技能选择与场景交付，覆盖八类运行事件。同步 `agent_policy_test.go`、提示词专题与 HTTP 合同说明。
+- 同步保护：保留唯一版本化主合同、动态助手名称和原有工具裁剪；正文不超过 11,000 UTF-8 字节。不把提醒、表单或技能当作审批，不将恢复已有成果解释为允许收费重做。工具清单仍为 v17，不更改独立业务预设。
+- 隔离验证：按 Git 存储的 LF 手册运行，应用专项 180 项通过；Windows 本地 CRLF 手册在 v28 和 v29 均有三项示例解析失败，未改手册。提示词与 Agent 包测试通过（排除已知缺少符号链接权限的清理用例）。未进行真实模型对照或成稿盲评。
+
+### 2026-12-16：独立创作工序提示词与优化器配置
+
+- 短剧制作台在设定、分集、拆镜与段视频写作中分别处理事实来源、悬念兑现、表演调度和可执行起幅；原分镜转录、静音、定稿对白与镜序仍按既有规则。电商商品分析和文案用可追溯资料，不再以虚构履历设定文案身份。
+- 画布与创作首页从现有生成配置传入优化上下文，按实际绑定标记首尾帧，不把图片选择顺序当作绑定。列表模式分别约束图片事实与视频时序。入口见有效清单，调用方为 `canvas-node-prompt-panel.tsx`、`creation-workspace.tsx` 和 `canvas-prompt-optimizer-drawer.tsx`。
+- 同步保护：不替换后台自定义模板，不改画布原生分镜合同、电商工作台输出结构、联网和审批。保留优化器字段白名单、素材选择与原有工具输出结构。
+- 隔离验证：制作与电商包 122 项、应用专项 51 项、前端 89 项通过，前端类型检查通过。模拟文本请求未验证真实模型效果，未使用付费渠道。

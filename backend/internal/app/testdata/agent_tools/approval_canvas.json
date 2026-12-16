@@ -101,7 +101,7 @@
   },
   {
     "function": {
-      "description": "维护与当前用户要求一致的多步任务清单。items 整表替换，完成项按真实结果更新 status；已取消或不再相关的项从清单移除，全部取消可传空数组，不得把取消项标成 done。清单会显示在界面并作为后续上下文，不构成额外授权。简单问答或单点修改不要求先建清单。",
+      "description": "按最新要求整表替换多步计划。取消项移除，全取消传 []；只按真实回执标完成。计划不是授权，简单任务无需建计划。",
       "name": "plan_update",
       "parameters": {
         "additionalProperties": false,
@@ -148,7 +148,7 @@
   },
   {
     "function": {
-      "description": "创作目标仍有未解决且会实质改变结果的选择时才调用。本轮只问一次：单项用 options，多项相关偏好用 fields 合并为可编辑紧凑表单（最多16项，可用 section 分组，一次问完），并给出推荐值；长流程开工前的问卷设 recordDecision=true，用户提交后画布会生成「决策确认单」；模型等低频项可选并默认自动推荐。用户已明确方向、授权自主决定或说“按推荐/直接开始”时不问；不要把无依据的猜测当作安全默认。本轮就此收尾，用户提交后自动续轮；服务端最多允许 2 轮确认。",
+      "description": "仅问影响结果的未定选择。单项用 options，多项用 fields 一次问完并给出有依据的推荐。已明确或委托决定不问。提问即收尾，回答后续轮，最多两轮。",
       "name": "ask_user",
       "parameters": {
         "additionalProperties": false,
@@ -158,7 +158,7 @@
             "type": "boolean"
           },
           "fields": {
-            "description": "多个相关创作参数组成的动态表单；与 options 二选一",
+            "description": "与 options 互斥",
             "items": {
               "additionalProperties": false,
               "properties": {
@@ -251,7 +251,6 @@
             "type": "array"
           },
           "maxRounds": {
-            "description": "可选确认上限；服务端以固定上限为准",
             "maximum": 2,
             "minimum": 1,
             "type": "integer"
@@ -279,19 +278,18 @@
             "type": "array"
           },
           "question": {
-            "description": "要用户确认的主题，一句话说清",
+            "description": "确认主题",
             "type": "string"
           },
           "questionId": {
-            "description": "可选的稳定问题标识",
+            "description": "稳定问题标识",
             "type": "string"
           },
           "recordDecision": {
-            "description": "true=用户提交后在画布生成「决策确认单」Markdown 节点，后续步骤以它为准",
+            "description": "获准留档才设 true，答后向本画布添加决策确认单",
             "type": "boolean"
           },
           "round": {
-            "description": "可选确认轮次；服务端以持久化轮次为准",
             "maximum": 2,
             "minimum": 1,
             "type": "integer"
@@ -1496,6 +1494,7 @@
             "enum": [
               "audio",
               "image",
+              "model",
               "video"
             ],
             "type": "string"
@@ -2002,6 +2001,7 @@
                     "file",
                     "frame",
                     "image",
+                    "model",
                     "script",
                     "text",
                     "video"
@@ -2288,6 +2288,10 @@
             ],
             "type": "string"
           },
+          "audioParameters": {
+            "description": "音频协议参数的 JSON 对象字符串，按 model_list 的 audio.parameters 填写；如台词、歌词、音色编号或来源曲目编号",
+            "type": "string"
+          },
           "audioVoiceBindings": {
             "description": "本次角色/音频绑定，均须在referenceNodeIds。",
             "items": {
@@ -2332,7 +2336,9 @@
                     "imageResolution",
                     "durationSeconds",
                     "videoGenerateAudio",
-                    "videoPromptOptimization"
+                    "videoPromptOptimization",
+                    "modelOperation",
+                    "modelParameters"
                   ],
                   "type": "string"
                 },
@@ -2368,9 +2374,36 @@
             "enum": [
               "audio",
               "image",
+              "model",
               "video"
             ],
             "type": "string"
+          },
+          "modelOperation": {
+            "description": "仅 3D 模型；省略时根据图片数量确定。",
+            "enum": [
+              "text_to_model",
+              "image_to_model",
+              "multiview_to_model"
+            ],
+            "type": "string"
+          },
+          "modelParameters": {
+            "description": "3D 协议参数的 JSON 对象字符串；只填写 model_list 返回的参数，省略使用默认值",
+            "type": "string"
+          },
+          "modelReferenceViews": {
+            "additionalProperties": {
+              "enum": [
+                "front",
+                "left",
+                "back",
+                "right"
+              ],
+              "type": "string"
+            },
+            "description": "参考图片节点 ID 到视角的映射。多视图必须有 front，视角不重复；省略按 front、left、back、right 顺序。",
+            "type": "object"
           },
           "nodeId": {
             "description": "续用草稿填真实ID，新建时省略可获稳定ID",
@@ -2445,7 +2478,7 @@
   },
   {
     "function": {
-      "description": "同模式占位节点批量生成，模型与规格字段同 generate_media。先用相同生成参数调 canvas_preflight。提示词与参考取自节点。审批卡列总积分、并发及重试额度，批准后并发提交、逐条回写。视频依赖关键帧时先跑关键帧批次。 模型：logicalModelId 或 channelId+channelModelKey，互斥且完整，不传 null/空白。generate_media 可继承草稿或本轮同条件唯一候选，多候选不代选。",
+      "description": "同模式空闲节点先带相同模型与规格调 canvas_preflight，再整批审批，批准后逐项提交回写。视频须等所需关键帧就绪。 模型：logicalModelId 或 channelId+channelModelKey，互斥且完整，不传 null/空白。generate_media 可继承草稿或本轮同条件唯一候选，多候选不代选。",
       "name": "generate_media_batch",
       "parameters": {
         "additionalProperties": false,
@@ -2517,7 +2550,7 @@
         ],
         "properties": {
           "canary": {
-            "description": "先试跑第1条，回执后用 media_batch_control 放行",
+            "description": "首条成功后待放行",
             "type": "boolean"
           },
           "channelId": {
@@ -2568,18 +2601,24 @@
           "logicalModelId": {
             "type": "string"
           },
-          "maxRetriesPerItem": {
-            "description": "默认1",
-            "maximum": 2,
-            "minimum": 0,
-            "type": "integer"
-          },
           "mode": {
             "enum": [
               "audio",
               "image",
+              "model",
               "video"
             ],
+            "type": "string"
+          },
+          "modelOperation": {
+            "enum": [
+              "text_to_model",
+              "image_to_model",
+              "multiview_to_model"
+            ],
+            "type": "string"
+          },
+          "modelParameters": {
             "type": "string"
           },
           "quality": {
@@ -2606,7 +2645,7 @@
   },
   {
     "function": {
-      "description": "在已批准的批次额度内操作，不再审批：continue 放行试跑后的其余条目；retry 重跑已结束条目（可改 prompt，规格不变，成功条目在旁新建节点）；cancel 取消未提交条目；status 查看进度。",
+      "description": "continue 放行成功试跑后的余项；retry 只恢复原任务保存或回写；cancel 取消未提交项；status 查进度。重做须重新审批。",
       "name": "media_batch_control",
       "parameters": {
         "additionalProperties": false,
@@ -2630,10 +2669,6 @@
                 },
                 "nodeId": {
                   "description": "条目节点ID",
-                  "type": "string"
-                },
-                "prompt": {
-                  "description": "可选：新提示词",
                   "type": "string"
                 }
               },
@@ -2812,8 +2847,20 @@
             "enum": [
               "audio",
               "image",
+              "model",
               "video"
             ],
+            "type": "string"
+          },
+          "modelOperation": {
+            "enum": [
+              "text_to_model",
+              "image_to_model",
+              "multiview_to_model"
+            ],
+            "type": "string"
+          },
+          "modelParameters": {
             "type": "string"
           },
           "quality": {

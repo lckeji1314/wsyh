@@ -66,7 +66,7 @@ func TestCloudAgentRuntimeCompletesToolRoundTrip(t *testing.T) {
 	defer upstream.Close()
 
 	s, db, _, _ := creationTestService(t)
-	s = New(s.repo, s.dataDir)
+	s = New(s.repo, channelTestDataDir(t))
 	t.Cleanup(func() { _ = s.Close() })
 	if err := db.Model(&model.ModelChannel{}).Where("id = ?", "channel").Updates(map[string]any{"base_url": upstream.URL, "api_key": "test-only"}).Error; err != nil {
 		t.Fatal(err)
@@ -213,7 +213,7 @@ func TestCloudAgentRuntimeApprovalWriteRoundTrip(t *testing.T) {
 	defer upstream.Close()
 
 	s, db, _, _ := creationTestService(t)
-	s = New(s.repo, s.dataDir)
+	s = New(s.repo, channelTestDataDir(t))
 	t.Cleanup(func() { _ = s.Close() })
 	if err := db.Model(&model.ModelChannel{}).Where("id = ?", "channel").Updates(map[string]any{"base_url": upstream.URL, "api_key": "test-only"}).Error; err != nil {
 		t.Fatal(err)
@@ -259,6 +259,72 @@ func TestCloudAgentRuntimeApprovalWriteRoundTrip(t *testing.T) {
 	raw, _ := json.Marshal(final.Events)
 	if !strings.Contains(string(raw), "已写入画布") {
 		t.Fatalf("final reply missing after approval: %s", raw)
+	}
+}
+
+// 真实 Pi 会话先以纯正文收尾，恢复后模型必须只收到一次 required_action。
+func TestCloudAgentPiRequiredActionResumesSavedSession(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	if _, err := agentRuntimeDirForTest(); err != nil {
+		t.Skip(err.Error())
+	}
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
+	t.Setenv("REDIS_URL", "")
+	var mu sync.Mutex
+	var prompts []int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Messages []map[string]any }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		mu.Lock()
+		n := 0
+		for _, message := range body.Messages {
+			if message["role"] == "user" {
+				n += strings.Count(runtimeContentText(message["content"]), `"kind":"required_action"`)
+			}
+		}
+		prompts = append(prompts, n)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"第一章 正文"}}]}`))
+	}))
+	defer upstream.Close()
+	s, db, _, _ := creationTestService(t)
+	s = New(s.repo, channelTestDataDir(t))
+	t.Cleanup(func() { _ = s.Close() })
+	if err := db.Model(&model.ModelChannel{}).Where("id = ?", "channel").Updates(map[string]any{"base_url": upstream.URL, "api_key": "test-only"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.CanvasProject{ID: "agent-canvas", UserID: "user", PayloadJSON: `{"nodes":[]}`}).Error; err != nil {
+		t.Fatal(err)
+	}
+	req := agentTestRequest()
+	req.PermissionMode, req.Prompt = "request_approval", "把这篇小说写入短剧制作台"
+	req.Budget.MaxSteps = 4
+	root, err := s.CreateCloudAgentRun("user", req, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(20 * time.Millisecond):
+				_ = s.ProcessNextTask()
+			}
+		}
+	}()
+	final := waitCloudAgentStatus(t, s, root.ID, "failed")
+	mu.Lock()
+	defer mu.Unlock()
+	if len(prompts) != 2 || prompts[0] != 0 || prompts[1] != 1 || !strings.Contains(final.FailureMessage, "写入回执") {
+		t.Fatalf("催办次数/状态错误: %v %s", prompts, final.FailureMessage)
 	}
 }
 

@@ -195,6 +195,11 @@ func cloudAgentHasConfirmationFingerprint(state *cloudAgentRuntime, fingerprint 
 	return false
 }
 
+func cloudAgentCanRecordDecision(req CloudAgentRequest) bool {
+	return req.CanvasID != "" && len(req.ContextScope) == 1 && req.ContextScope[0] == "canvas" &&
+		(req.PermissionMode == "request_approval" || req.PermissionMode == "auto")
+}
+
 func cloudAgentAskUser(call cloudAgentCall, states ...*cloudAgentRuntime) (any, error) {
 	var state *cloudAgentRuntime
 	if len(states) > 0 {
@@ -326,7 +331,7 @@ func cloudAgentAskUser(call cloudAgentCall, states ...*cloudAgentRuntime) (any, 
 		"question":      truncateRunes(question, 400),
 		"options":       options,
 		"fields":        fields,
-		"questionId":    truncateRunes(strings.TrimSpace(args.QuestionID), 100),
+		"questionId":    truncateRunes(firstNonEmpty(strings.TrimSpace(args.QuestionID), call.ID), 100),
 		"allowFreeform": allowFreeform,
 		"round":         currentRound,
 		"maxRounds":     maxRounds,
@@ -335,8 +340,9 @@ func cloudAgentAskUser(call cloudAgentCall, states ...*cloudAgentRuntime) (any, 
 		payload["kind"] = "choice"
 		delete(payload, "fields")
 	}
-	if args.RecordDecision && len(fields) > 0 {
+	if args.RecordDecision && len(fields) > 0 && state != nil && cloudAgentCanRecordDecision(state.Request) {
 		payload["recordDecision"] = true
+		payload["decisionCanvasId"] = state.Request.CanvasID
 	}
 	if duplicate || currentRound > maxRounds {
 		payload["phase"] = "defaulted"

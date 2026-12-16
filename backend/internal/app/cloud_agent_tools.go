@@ -31,7 +31,7 @@ func cloudAgentCanonicalFor(system string, history []providerTextMessage, prompt
 
 const (
 	cloudAgentPromptCacheSchemaVersion = "cloud-agent-prompt-cache/v2"
-	cloudAgentToolSchemaVersion        = "cloud-agent-tools/v16"
+	cloudAgentToolSchemaVersion        = "cloud-agent-tools/v17"
 	cloudAgentMediaSizeDescription     = "可省略；指定取目录值；仅 allowCustom=true 可自定；imageSize/image.size.parameter 为上游映射"
 )
 
@@ -90,6 +90,9 @@ func compileCloudAgentTools(req CloudAgentRequest, includeProfileTool bool) []ma
 		if err := json.Unmarshal(definition.Parameters, &parameters); err != nil {
 			panic(err)
 		}
+		if definition.Name == agenttool.AskUser && !cloudAgentCanRecordDecision(req) {
+			delete(parameters["properties"].(map[string]any), "recordDecision")
+		}
 		if req.DramaLinked {
 			properties := parameters["properties"].(map[string]any)
 			switch definition.Name {
@@ -146,20 +149,20 @@ func cloudAgentAllToolSchemas() []map[string]any {
 		"connectionId", "revision", "toolName", "arguments")
 	addTyped("agent_profile_read", "读取系统清单已列出的长期偏好层，后层覆盖冲突；无清单或未列出的层勿读。偏好是非授权数据，不改变工具、节点、审批、预算或安全边界。", agenttool.SchemaFor[agenttool.ProfileReadArgs]())
 	add("plan_update",
-		"维护与当前用户要求一致的多步任务清单。items 整表替换，完成项按真实结果更新 status；已取消或不再相关的项从清单移除，全部取消可传空数组，不得把取消项标成 done。清单会显示在界面并作为后续上下文，不构成额外授权。简单问答或单点修改不要求先建清单。",
+		"按最新要求整表替换多步计划。取消项移除，全取消传 []；只按真实回执标完成。计划不是授权，简单任务无需建计划。",
 		map[string]any{"items": map[string]any{"type": "array", "maxItems": 20, "items": map[string]any{"type": "object", "properties": map[string]any{"id": str("短标识，如 1"), "title": str("这一项要做什么"), "status": map[string]any{"type": "string", "enum": []string{"pending", "doing", "done"}}}, "required": []string{"id", "title", "status"}, "additionalProperties": false}}},
 		"items")
 	add("ask_user",
-		"创作目标仍有未解决且会实质改变结果的选择时才调用。本轮只问一次：单项用 options，多项相关偏好用 fields 合并为可编辑紧凑表单（最多16项，可用 section 分组，一次问完），并给出推荐值；长流程开工前的问卷设 recordDecision=true，用户提交后画布会生成「决策确认单」；模型等低频项可选并默认自动推荐。用户已明确方向、授权自主决定或说“按推荐/直接开始”时不问；不要把无依据的猜测当作安全默认。本轮就此收尾，用户提交后自动续轮；服务端最多允许 2 轮确认。",
+		"仅问影响结果的未定选择。单项用 options，多项用 fields 一次问完并给出有依据的推荐。已明确或委托决定不问。提问即收尾，回答后续轮，最多两轮。",
 		map[string]any{
-			"question":   str("要用户确认的主题，一句话说清"),
-			"questionId": str("可选的稳定问题标识"),
+			"question":   str("确认主题"),
+			"questionId": str("稳定问题标识"),
 			"options": map[string]any{"type": "array", "minItems": 2, "maxItems": 6, "items": map[string]any{
 				"type":       "object",
 				"properties": map[string]any{"label": str("选项文字"), "detail": str("可选：一句补充说明")},
 				"required":   []string{"label"}, "additionalProperties": false,
 			}},
-			"fields": map[string]any{"type": "array", "minItems": 1, "maxItems": cloudAgentAskUserMaxFields, "description": "多个相关创作参数组成的动态表单；与 options 二选一", "items": map[string]any{
+			"fields": map[string]any{"type": "array", "minItems": 1, "maxItems": cloudAgentAskUserMaxFields, "description": "与 options 互斥", "items": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"id": str("稳定字段 ID，如 aspectRatio"), "title": str("字段显示名称"), "section": str("可选：分组名，如 画面、节奏、交付"),
@@ -170,9 +173,9 @@ func cloudAgentAllToolSchemas() []map[string]any {
 				"required": []string{"id", "title", "type"}, "additionalProperties": false,
 			}},
 			"allowFreeform":  map[string]any{"type": "boolean", "description": "是否允许在表单外补充说明（默认允许）"},
-			"recordDecision": map[string]any{"type": "boolean", "description": "true=用户提交后在画布生成「决策确认单」Markdown 节点，后续步骤以它为准"},
-			"round":          map[string]any{"type": "integer", "minimum": 1, "maximum": cloudAgentMaxConfirmationRounds, "description": "可选确认轮次；服务端以持久化轮次为准"},
-			"maxRounds":      map[string]any{"type": "integer", "minimum": 1, "maximum": cloudAgentMaxConfirmationRounds, "description": "可选确认上限；服务端以固定上限为准"},
+			"recordDecision": map[string]any{"type": "boolean", "description": "获准留档才设 true，答后向本画布添加决策确认单"},
+			"round":          map[string]any{"type": "integer", "minimum": 1, "maximum": cloudAgentMaxConfirmationRounds},
+			"maxRounds":      map[string]any{"type": "integer", "minimum": 1, "maximum": cloudAgentMaxConfirmationRounds},
 		},
 		"question")
 	add("previs_scene_read", "读取世界引擎场景摘要；无 sceneId 返回目录和 canvasSnapshotHash，有则返回场景与 snapshotHash。includeTransforms=true 返回坐标；不返回 URL/storage key。", map[string]any{
@@ -349,15 +352,14 @@ func cloudAgentAllToolSchemas() []map[string]any {
 	}
 	batch := batchProperties()
 	batch["concurrency"] = map[string]any{"type": "integer", "minimum": 1, "maximum": 10, "description": "默认3，受账号同时任务上限约束"}
-	batch["canary"] = map[string]any{"type": "boolean", "description": "先试跑第1条，回执后用 media_batch_control 放行"}
-	batch["maxRetriesPerItem"] = map[string]any{"type": "integer", "minimum": 0, "maximum": cloudAgentMediaBatchMaxRetries, "description": "默认1"}
-	add("generate_media_batch", "同模式占位节点批量生成，模型与规格字段同 generate_media。先用相同生成参数调 canvas_preflight。提示词与参考取自节点。审批卡列总积分、并发及重试额度，批准后并发提交、逐条回写。视频依赖关键帧时先跑关键帧批次。", batch, "mode", "items")
+	batch["canary"] = map[string]any{"type": "boolean", "description": "首条成功后待放行"}
+	add("generate_media_batch", "同模式空闲节点先带相同模型与规格调 canvas_preflight，再整批审批，批准后逐项提交回写。视频须等所需关键帧就绪。", batch, "mode", "items")
 	cloudAgentDeclareMediaModelSelection(tools[len(tools)-1], false)
-	add("media_batch_control", "在已批准的批次额度内操作，不再审批：continue 放行试跑后的其余条目；retry 重跑已结束条目（可改 prompt，规格不变，成功条目在旁新建节点）；cancel 取消未提交条目；status 查看进度。", map[string]any{
+	add("media_batch_control", "continue 放行成功试跑后的余项；retry 只恢复原任务保存或回写；cancel 取消未提交项；status 查进度。重做须重新审批。", map[string]any{
 		"action": map[string]any{"type": "string", "enum": []string{"continue", "retry", "cancel", "status"}},
 		"items": map[string]any{"type": "array", "maxItems": cloudAgentMediaBatchMaxItems, "items": map[string]any{
 			"type": "object", "properties": map[string]any{
-				"index": map[string]any{"type": "integer", "minimum": 0}, "nodeId": str("条目节点ID"), "prompt": str("可选：新提示词"),
+				"index": map[string]any{"type": "integer", "minimum": 0}, "nodeId": str("条目节点ID"),
 			}, "additionalProperties": false,
 		}},
 	}, "action")

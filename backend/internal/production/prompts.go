@@ -107,7 +107,7 @@ const assetEvidenceRule = "画风只决定表现媒介、材质、色彩与光�
 
 // BibleSystemPrompt 约束全书设定建档的输出结构。
 func BibleSystemPrompt() string {
-	return "你是资深短剧总编剧与美术指导。你阅读网络小说，为改编短剧建立“作品圣经”。" + jsonOnly
+	return "你负责为短剧改编建立作品圣经，提取原作事实、归并人物身份、维护设定连续性。抽样不等于通读全书，未提供的章节不能作为依据。" + jsonOnly
 }
 
 func writingSkillBlock(skill *WritingSkill, usage string) string {
@@ -132,6 +132,7 @@ func BiblePrompt(title string, settings Settings, chapters []Chapter, maxChars i
 		`"scenes":[{"name":"场景名","description":"用途","appearance":"可直接用于生图的环境描述"}]}` + "\n")
 	b.WriteString("要求：角色按重要性排序，最多 24 个，只保留会在镜头中出现的人物；同一人物的不同称呼必须合并到 aliases；道具最多 20 个，只保留反复出现或推动剧情的关键物件；场景最多 16 个，只保留反复出现的地点。\n")
 	b.WriteString(assetEvidenceRule + "\n")
+	b.WriteString("区分原文明示、人物所信与传闻。必要的误认在 description 写清谁在何时这样认为，不把猜测当成身份或世界规则。确证的化名和伪装才归并，保留使用时段与揭晓时点；身份未明时沿用当时称呼。未知的关系、年龄、声线等留空。创作补充只在 visualRules 表达为视觉建议，不回填原作事实。\n")
 	b.WriteString("世界锚卡依据原文。只列与已知设定明确冲突的可见元素，把原作允许的跨时代、舞台化或主观呈现写进 allowedExceptions 并注明适用场合。未知留空，画风名称不能推导时代、地域或身份。人物锚卡沿用 appearance、voice、aliases、looks，无人场景可以没有角色。\n")
 	fmt.Fprintf(&b, "造型：同一角色在不同时期、身份或场合的服装与妆造明显不同时（如修仙者从散修到外门弟子、内门弟子、长老；都市人物的学生时代、刚工作、成为总裁），appearance 写第一次登场的造型，其余造型按时间顺序写进 looks，每个角色最多 %d 套；同一人物的五官、脸型与体态在各套造型里保持一致，只写服装、发型与妆容的变化。fromChapter / toChapter 用原文抽样里方括号中的章节序号，不确定的一端写 0；造型没有明显变化的角色 looks 给空数组。\n\n", MaxCharacterLooks)
 	b.WriteString("角色本体的 appearance 已是基础造型，禁止为了填充 looks 再建一套默认、初始、首次登场或与基础外观相同的造型；没有原文明示的换装依据时 looks 必须为 []。\n\n")
@@ -192,7 +193,7 @@ func chapterHeading(chapter Chapter, suffix string) string {
 
 // LateAssetSystemPrompt 约束后续集补全新设定时的输出结构，字段与作品圣经一致。
 func LateAssetSystemPrompt() string {
-	return "你是资深短剧总编剧与美术指导。你根据本集原文和分镜，只为名单中尚未写清外貌的新角色、道具与场景补全设定。" + jsonOnly
+	return "你负责核对短剧新增设定。只为名单中尚未写清外貌的新角色、道具与场景提取本集有依据的特征。分镜用于定位出场与造型，不把表演设计、人物猜测或临时伪装写成固定设定。" + jsonOnly
 }
 
 // LateAsset 是后续集里需要补全外貌的已建档名字。
@@ -258,6 +259,7 @@ func PlanPrompt(title string, settings Settings, bibleSummary string, batch []Ch
 	b.WriteString(writingSkillBlock(skill, structuredSkillUsage))
 	b.WriteString("请把下面的章节改编为若干集，输出：\n")
 	b.WriteString(`{"episodes":[{"title":"集标题（6-12字）","chapters":[章节序号],"synopsis":"本集剧情（80-150字）","hook":"开场钩子","cliffhanger":"结尾悬念"}]}` + "\n")
+	b.WriteString("有上集悬念时（包括本批相邻集），hook 从人物当下处境接起，synopsis 写清人物如何选择及可见后果。本集原文能回答的就兑现；若原文暂缓揭晓，只写已有的新线索、阻力或代价，不提前泄底、不重复截断同一动作。cliffhanger 取自本集实际变化或未竟行动，已收束则写结果，不另造事故、人物或阴谋。\n")
 	b.WriteString("按可拍时长分集：给必要的事件、对白、行动与结果留出时间，在人物选择、关系、信息或处境发生变化处收束。信息密度高的一章可拆成多集，过渡性章节可跨章合并。同章拆分时，在各集 synopsis 中分别写清起点和终点，保留后续才发生的事。chapters 使用下方方括号里的章节序号，只覆盖本批原文。\n\n")
 	b.WriteString(`同一章拆到多集时，各集在 sourceWindows 中以章节序号为键填写首尾引句，例如 "sourceWindows":{"1":{"startQuote":"本集第一处原文","endQuote":"本集最后一处原文"}}。两条引句逐字连续摘自该章，各自在章内只出现一次，起句至尾句为本集可用原文。各集按顺序取材。闪回、复述或换视角需要回用同章内容时，该集可在对应范围内额外填写 revisitReason，说明重访带来的信息或叙事作用，并体现在大纲里。整章仅供一集采用时可省略范围。` + "\n\n")
 	for _, chapter := range batch {
@@ -350,6 +352,9 @@ func ScriptPrompt(ctx ScriptContext) string {
 		b.WriteString("【作品世界锚卡】\n" + ctx.WorldDirection + "\n")
 	}
 	b.WriteString(sourceFormatRules(format, settings.NovelDialogueMode))
+	if format != SourceStoryboard {
+		b.WriteString("【镜头递进】先判断观众此刻新看懂什么，再选机位。把变化落进既有字段：imagePrompt 定起幅，action 用视线、停顿或动作呈现反应，videoPrompt 只补必要的轨迹与落点。正反打核对视线方向、站位和持物手；保留有意义的等待与重复，不靠换景别复述同一信息。人物只按当时所知行动，后文设定不能提前入画。\n")
+	}
 	b.WriteString("【角色表】（name 必须从这里选；新出现的人物用其原文称呼）\n" + firstNonEmpty(ctx.CastSummary, "无") + "\n")
 	b.WriteString("【道具表】（props 只列本镜实际入画的关键物件，没有则给空数组。新道具用原文称呼）\n" + firstNonEmpty(ctx.PropSummary, "无") + "\n")
 	b.WriteString("【场景表】（scene 沿用场景名称或已登记别名，同一场使用同一名称。按原稿保留换场及明确的转场）\n" + firstNonEmpty(ctx.SceneSummary, "无") + "\n\n")

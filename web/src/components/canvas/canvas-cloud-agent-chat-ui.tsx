@@ -78,6 +78,8 @@ export type CloudAgentUserQuestion = {
     maxRounds?: number;
     /** 提交后在画布上生成「决策确认单」节点（长流程开工前的问卷）。 */
     recordDecision?: boolean;
+    decisionCanvasId?: string;
+    decisionRunId?: string;
 };
 /** 问卷答案整理成的决策确认单：标题与 Markdown 正文。 */
 export type CloudAgentDecisionRecord = { title: string; markdown: string };
@@ -1193,6 +1195,7 @@ export function AgentQuestionBar({
     theme,
     onAnswer,
     onRecordDecision,
+    decisionTarget,
     disabled = false,
 }: {
     question: CloudAgentUserQuestion;
@@ -1200,6 +1203,7 @@ export function AgentQuestionBar({
     onAnswer: (answer: string) => void;
     /** 问卷要求留档时，把决策确认单写进画布；返回新节点 ID（写入失败返回空）。 */
     onRecordDecision?: (record: CloudAgentDecisionRecord) => string | null | undefined;
+    decisionTarget?: { canvasId: string; runId: string; writable: boolean };
     disabled?: boolean;
 }) {
     const fields = question.fields || EMPTY_QUESTION_FIELDS;
@@ -1284,7 +1288,8 @@ export function AgentQuestionBar({
             displayAnswers[field.id] = option?.label || value;
         }
         const fieldTitles = Object.fromEntries(fields.map((field) => [field.id, field.title]));
-        const decisionNodeId = question.recordDecision && onRecordDecision ? onRecordDecision(agentDecisionRecord({ ...question, fields: orderedFields }, displayAnswers, additionalNotes)) || undefined : undefined;
+        const canRecord = question.recordDecision && decisionTarget?.writable && decisionTarget.canvasId && decisionTarget.canvasId === question.decisionCanvasId && decisionTarget.runId === question.decisionRunId;
+        const decisionNodeId = canRecord && onRecordDecision ? onRecordDecision(agentDecisionRecord({ ...question, fields: orderedFields }, displayAnswers, additionalNotes)) || undefined : undefined;
         onAnswer(
             JSON.stringify({
                 type: "form_answer",

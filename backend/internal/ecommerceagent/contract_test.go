@@ -1,6 +1,7 @@
 package ecommerceagent
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -32,6 +33,32 @@ func TestSystemPromptsAreReadable(t *testing.T) {
 		if strings.ContainsRune(prompt, '\ufffd') || !strings.Contains(prompt, "电商") {
 			t.Fatalf("damaged system prompt: %q", prompt[:min(len(prompt), 60)])
 		}
+	}
+}
+
+func TestVisionAndCopyPreserveEvidenceBoundaries(t *testing.T) {
+	// 示例本身必须能按分析接口的原字段和类型解析。
+	start, end := strings.Index(SystemVision, "{"), strings.LastIndex(SystemVision, "}")
+	if start < 0 || end <= start {
+		t.Fatal("missing vision JSON example")
+	}
+	var brief Brief
+	decoder := json.NewDecoder(strings.NewReader(SystemVision[start : end+1]))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&brief); err != nil || brief.Category == "" || brief.TargetUser == "" || len(brief.PainPoints) == 0 {
+		t.Fatalf("vision contract mismatch: %+v, %v", brief, err)
+	}
+	if !strings.Contains(SystemVision, "包装宣称不等于已验证") || !strings.Contains(SystemVision, "缺依据的数组用 []") {
+		t.Fatal("unconfirmed product information must not become observed facts")
+	}
+	copyPrompt := SystemCopy + BuildCopyPrompt(Brief{Category: "水杯"}, Platforms["Amazon"], "英语", "保温12小时")
+	for _, rule := range []string{"保温12小时", "proof 写明", "不是卖点证据", "只列入 complianceNotes 待核"} {
+		if !strings.Contains(copyPrompt, rule) {
+			t.Errorf("missing copy boundary: %s", rule)
+		}
+	}
+	if strings.Contains(copyPrompt, "上万条") || strings.Contains(copyPrompt, "优先级最高，必须体现") {
+		t.Fatal("copy instructions overrode the evidence requirement")
 	}
 }
 

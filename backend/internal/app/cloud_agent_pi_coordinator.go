@@ -350,10 +350,10 @@ func (s *Service) runCloudAgentPiSession(ctx context.Context, userID, runID stri
 
 	// 崩溃恢复：最后答案已写进会话快照、运行却没来得及标记完成。这一回合已经结束，
 	// 直接收尾；再启动运行时会对同一提示词再调用一次模型、多扣一次费。
-	// 例外：完成闸写下的插话续跑与待办催办提示词（completeCloudAgentPiRun）晚于快照里的
+	// 例外：完成闸写下的插话续跑、待办和真实写入催办（completeCloudAgentPiRun）晚于快照里的
 	// 最终回答，必须真正跑出去——清空收尾会让已标记送达的插话或催办永远到不了模型。
 	if ownSession && cloudAgentPiTurnSettled(sessionJSONL, &runtimeState) {
-		if !cloudAgentPiResumePromptDeliversInterjection(&runtimeState) && !cloudAgentPiResumePromptNudgesPlan(&runtimeState) {
+		if !cloudAgentPiResumePromptDeliversInterjection(&runtimeState) && !cloudAgentPiResumePromptNudgesPlan(&runtimeState) && !cloudAgentPiRequiredActionPending(&runtimeState) {
 			if runtimeState.PiResumePrompt != "" {
 				if err := s.saveCloudAgentPiResumePrompt(userID, runID, ""); err != nil {
 					return err
@@ -552,16 +552,9 @@ func (s *Service) completeCloudAgentPiRun(userID, runID string) error {
 				return cloudAgentSave(current, &state)
 			}
 
-			if state.Request.ActionContract.RequiredTool != "" && !cloudAgentActionContractSatisfied(&state) && !state.RequiredActionNudged && !cloudAgentStepBudgetExhausted(&state) {
-				state.RequiredActionNudged = true
-				state.PiResumePrompt = cloudAgentPiRequiredActionNudge(&state)
-				resumed = true
-				return cloudAgentSave(current, &state)
-			}
-			if state.Request.ActionContract.RequiredTool != "" && !cloudAgentActionContractSatisfied(&state) {
-				current.Status = "failed"
-				current.FailureMessage = "用户要求的实际操作尚未完成，Agent 未获得真实成功回执"
-				state.event(runID, "run_failed", map[string]any{"text": current.FailureMessage, "reason": "required_action_not_completed"})
+			if prompt, handled := cloudAgentFinishRequiredAction(current, &state); handled {
+				state.PiResumePrompt = prompt
+				resumed = prompt != ""
 				return cloudAgentSave(current, &state)
 			}
 

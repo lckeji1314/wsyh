@@ -3169,7 +3169,8 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                                             theme={theme}
                                             disabled={otherAgentRunning || approvalSubmitting || connectionStatus !== "connected"}
                                             onAnswer={(label) => void submit(label)}
-                                            onRecordDecision={insertAgentMarkdown ? (record) => insertAgentMarkdown(record.markdown, record.title) : undefined}
+                                            decisionTarget={run && run.canvasId === canvasId ? { canvasId, runId: run.id, writable: run.permissionMode !== "read_only" && permissionMode !== "read_only" && contextScope.includes("canvas") } : undefined}
+                                            onRecordDecision={insertAgentMarkdown && permissionMode !== "read_only" ? (record) => insertAgentMarkdown(record.markdown, record.title) : undefined}
                                         />
                                     ) : null}
                                     {historyHydrated && !pendingHydrated ? (

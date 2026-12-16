@@ -1409,6 +1409,9 @@ func completeCloudAgentMediaNode(repo *repository.Repository, userID, canvasID, 
 		if stringValue(meta["taskId"]) != task.ID {
 			return "", &cloudAgentMediaWritebackError{error: creationConflict("目标节点的任务绑定已变化，未覆盖现有内容"), reason: "task_binding_changed"}
 		}
+		if meta["locked"] == true {
+			return "", &cloudAgentMediaWritebackError{error: creationConflict("目标节点已锁定，未回写任务结果"), reason: "target_locked"}
+		}
 		meta["taskStatus"] = string(task.Status)
 		meta["status"] = "error"
 		meta["errorDetails"] = cloudAgentSafeMediaTaskError(task)

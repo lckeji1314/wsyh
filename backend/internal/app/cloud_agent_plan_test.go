@@ -124,6 +124,48 @@ func TestCloudAgentAskUserRequiresChoices(t *testing.T) {
 	}
 }
 
+func TestCloudAgentAskUserDecisionRequiresWritableCanvas(t *testing.T) {
+	call := cloudAgentCall{ID: "question-1"}
+	call.Function.Name = "ask_user"
+	call.Function.Arguments = `{"question":"风格？","fields":[{"id":"style","title":"风格","type":"text"}],"recordDecision":true}`
+	for _, tc := range []struct {
+		mode, canvas string
+		scope        []string
+		want         bool
+	}{
+		{"read_only", "c", []string{"canvas"}, false},
+		{"auto", "", nil, false},
+		{"request_approval", "c", nil, false},
+		{"request_approval", "c", []string{"canvas"}, true},
+		{"auto", "c", []string{"canvas"}, true},
+	} {
+		state := &cloudAgentRuntime{Request: CloudAgentRequest{PermissionMode: tc.mode, CanvasID: tc.canvas, ContextScope: tc.scope}}
+		result, err := cloudAgentAskUser(call, state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := result.(map[string]any)
+		if (body["recordDecision"] == true) != tc.want || (body["decisionCanvasId"] != nil) != tc.want || body["questionId"] != call.ID {
+			t.Fatalf("%+v: %#v", tc, body)
+		}
+		found := false
+		for _, tool := range cloudAgentTools(state.Request) {
+			fn := tool["function"].(map[string]any)
+			if fn["name"] != "ask_user" {
+				continue
+			}
+			found = true
+			_, exposed := fn["parameters"].(map[string]any)["properties"].(map[string]any)["recordDecision"]
+			if exposed != tc.want {
+				t.Fatalf("schema %+v", tc)
+			}
+		}
+		if !found {
+			t.Fatal("只读仍应能正常提问")
+		}
+	}
+}
+
 func TestCloudAgentAskUserAcceptsDynamicForm(t *testing.T) {
 	call := cloudAgentCall{ID: "ask-form-1"}
 	call.Function.Name = "ask_user"

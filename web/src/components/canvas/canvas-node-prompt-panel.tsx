@@ -20,7 +20,7 @@ import { CanvasPromptFontSizeControl } from "./canvas-prompt-font-size-control";
 import { CreditSymbol, requestCreditCost } from "@/constant/credits";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { modelQuoteDescription, modelQuoteRequest } from "@/lib/model-pricing";
-import { modelCompatibilityError, modelRequestOptions, type ModelRequirements } from "@/lib/model-selection";
+import { modelCompatibilityError, modelRequestOptions, resolveVideoOperation, type ModelRequirements } from "@/lib/model-selection";
 import { canvasVideoFrameIssue, canvasVideoOperation, canvasVideoReferenceMode, usesProjectedVideoReferences, videoMediaMentionIssue, videoReferenceOperation } from "@/lib/canvas/canvas-video-reference-mode";
 import { videoRemakeInputIssue } from "@/lib/canvas/canvas-video-regeneration";
 import { useGenerationBatchLimit, batchQuoteTotal } from "@/lib/generation-batch-limit";
@@ -818,9 +818,12 @@ export function CanvasNodePromptPanel({
             generationMode={mode === "image" || mode === "video" ? mode : "image"}
             targetModel={modelOptionName(config.model) || config.model}
             targetProtocol={priceChannel.modelCosts?.find((item) => item.model === modelOptionName(config.model))?.protocol || priceChannel.interfaceType}
+            generationOptions={resolvedRequirements.options}
+            videoOperation={mode === "video" ? resolveVideoOperation(inputSummary, resolvedRequirements.videoOperation) : undefined}
+            frames={mode === "video" && !frameIssue && (videoMode === "frames" || usesProjectedVideoReferences(node)) && resolvedRequirements.videoOperation !== "reference_to_video" ? { start: frameIds[0], end: frameIds[1] } : undefined}
             config={globalConfig}
             optimizerModel={globalConfig.textModel}
-            references={activeReferences}
+            references={usedReferences}
             provider={promptOptimizerProvider}
             onClose={() => setPromptOptimizerOpen(false)}
             onApply={(nextPrompt) => updatePrompt(nextPrompt)}
