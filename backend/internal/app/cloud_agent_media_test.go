@@ -1111,7 +1111,7 @@ func TestCloudAgentModelListFiltersActualReferences(t *testing.T) {
 			t.Fatalf("intent = %+v", intent)
 		}
 	}
-	for _, args := range []string{`{"mode":"video","referenceNodeIds":["hero","hero"]}`, `{"mode":"video","referenceNodeIds":["missing"]}`, `{"referenceNodeIds":["hero"]}`, `{"mode":"audio","referenceNodeIds":["hero","cat"]}`} {
+	for _, args := range []string{`{"mode":"video","referenceNodeIds":["hero","hero"]}`, `{"mode":"video","referenceNodeIds":["missing"]}`, `{"referenceNodeIds":["hero"]}`} {
 		if _, err := s.cloudAgentModelIntent("user", "agent-canvas", args); err == nil {
 			t.Fatalf("accepted %s", args)
 		}
@@ -1132,6 +1132,37 @@ func TestCloudAgentModelListFiltersActualReferences(t *testing.T) {
 	}
 	if len(catalog.(map[string]any)["models"].([]map[string]any)) != 0 {
 		t.Fatal("no-match query fell back to incompatible models")
+	}
+}
+
+func TestCloudAgentAudioReferencesCheckedAgainstSelectedCapability(t *testing.T) {
+	s, _, _ := agentMediaFixture(t)
+	// 查询目录时保留实际输入数量，由具体模型的能力和任务准入分别校验。
+	intent, err := s.cloudAgentModelIntent("user", "agent-canvas", `{"mode":"audio","referenceNodeIds":["hero","cat"]}`)
+	if err != nil || intent == nil || intent.Capability != "audio" || intent.Inputs["image"] != 2 {
+		t.Fatalf("audio query lost image inputs: %+v, %v", intent, err)
+	}
+	spec := CapabilitySpec{
+		Capability: "audio",
+		Inputs:     map[string]InputConstraint{"image": {Max: 1}},
+		Options:    map[string]OptionConstraint{"audioMode": {Values: []any{"tts"}}},
+	}
+	match := MatchCapability(spec, *intent)
+	if match.Matched || len(match.Issues) != 1 || match.Issues[0].Kind != "input" || match.Issues[0].Name != "image" {
+		t.Fatalf("one-image model must reject two images: %+v", match)
+	}
+	spec.Inputs["image"] = InputConstraint{Max: 2}
+	if match := MatchCapability(spec, *intent); !match.Matched {
+		t.Fatalf("two-image model rejected valid input: %+v", match)
+	}
+	// 没有声明扩展音频能力时，保留原有的单图上限。
+	input := canvasGenerationInput{Mode: "audio", Prompt: "朗读", ReferenceImages: []providerMedia{{StorageKey: "resource:ref-one"}}}
+	if err := s.validateAudioTask(input); err != nil {
+		t.Fatalf("one image: %v", err)
+	}
+	input.ReferenceImages = append(input.ReferenceImages, providerMedia{StorageKey: "resource:ref-two"})
+	if err := s.validateAudioTask(input); err == nil || !strings.Contains(err.Error(), "最多使用 1 张参考图片") {
+		t.Fatalf("expected rejection for two reference images, got %v", err)
 	}
 }
 

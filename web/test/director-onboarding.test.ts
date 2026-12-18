@@ -557,7 +557,8 @@ describe("引导产品接线", () => {
     const workbenchCode = stripComments(moduleGroupSource("components/canvas/previs/canvas-previs-workbench.tsx"));
 
     test("页面只把已认证用户 id 传给引导，不使用 guest fallback 或未定义变量", () => {
-        expect(projectCode).toContain('const previsOnboardingScope = useUserStore((state) => state.user?.id?.trim() || "")');
+        expect(projectCode).toContain("const userId = useUserStore((state) => state.user?.id);");
+        expect(projectCode).toContain('const previsOnboardingScope = userId?.trim() || "";');
         expect(projectCode).toContain("onboardingScope={previsOnboardingScope}");
         expect(projectCode).not.toContain("trimmedUserId");
         expect(projectCode).not.toContain("onboardingScope={canvasStorageScope}");

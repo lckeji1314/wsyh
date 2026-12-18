@@ -635,16 +635,21 @@ func TestCloudAgentToolLoopPersistsApprovalAndAppliesCanvasWrite(t *testing.T) {
 func TestCloudAgentNodeTypesExposeExecutableAllowList(t *testing.T) {
 	result := cloudAgentNodeTypes()
 	nodes, ok := result["nodes"].([]map[string]any)
-	if !ok || len(nodes) != 9 {
-		t.Fatalf("unexpected node registry: %#v", result)
+	want := map[string]bool{
+		"audio": true, "batch-table": true, "character": true, "file": true, "frame": true,
+		"image": true, "model": true, "script": true, "text": true, "video": true,
+	}
+	if !ok || len(nodes) != len(want) {
+		t.Fatalf("expected %d registered node types, got %d", len(want), len(nodes))
 	}
 	var character map[string]any
 	for _, node := range nodes {
-		switch node["type"] {
-		case "panorama", "markdown", "html", "svg", "chart", "compare":
-			t.Fatalf("retired or UI-only node must not be exposed: %s", node["type"])
+		kind, _ := node["type"].(string)
+		if !want[kind] {
+			t.Fatalf("unexpected or duplicate node type: %q", kind)
 		}
-		if node["type"] == "character" {
+		delete(want, kind)
+		if kind == "character" {
 			character = node
 		}
 	}
