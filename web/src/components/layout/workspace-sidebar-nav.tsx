@@ -93,16 +93,7 @@ function WorkspaceBrand({ collapsed, onNavigate, onExpand, onCollapse }: { colla
         if (destination === "expand" && collapsed) expandRef.current?.focus({ preventScroll: true });
         if (destination === "collapse" && !collapsed) collapseRef.current?.focus({ preventScroll: true });
     }, [collapsed]);
-    // 未上传自定义 Logo 时用内置取景框字形（与欢迎页、登录框、加载页同一个 /logo.svg），放在墨色实底方块里；
-    // 自定义 Logo 的配色不可预知，改用中性浅底方块承托。
-    const mark = (
-        <BrandLogoFrame
-            className={cn("app-workspace-brand-mark grid shrink-0 place-items-center", !appearance.logoConfigured && "is-builtin")}
-            logoClassName="size-6 object-contain"
-            alt=""
-            fallback={<span className="app-workspace-brand-glyph" aria-hidden />}
-        />
-    );
+    const mark = <BrandLogoFrame className="app-workspace-brand-mark grid shrink-0 place-items-center" logoClassName="size-6 object-contain" alt="" />;
     return (
         <div className={cn("app-workspace-sidebar-brand-row relative shrink-0", collapsed && "is-collapsed")}>
             {collapsed ? (

@@ -26,6 +26,7 @@
 
 | 内容 | 保留的行为 | 主要代码入口 |
 | --- | --- | --- |
+| 默认站点品牌 | 外观请求尚未完成、首次请求失败、未配置或恢复默认时，站点使用“万世映画”和内置彩色图标。后台保存的站名、明暗 Logo 和外框设置仍优先，后续刷新失败保留已生效的配置 | `web/public/logo.webp`、`web/src/stores/use-appearance-store.ts`、`web/src/components/brand/brand-logo.tsx`、`backend/internal/app/appearance.go` |
 | 专业工序内置提示词 | 短剧设定按原文依据提取，分集承接悬念，剧本拆镜与原分镜转录分离，段视频按实际首帧与附件编写。商品分析区分策划与证据，列表拆解不补造未见内容。优化器只读选中参考和白名单生成设置，不改变实际提交参数 | `backend/internal/production/{prompts,segment_writer}.go`、`backend/internal/ecommerceagent/{prompts,prompt_builders}.go`、`web/src/lib/plugins/builtin/prompt-optimizer.ts`、`web/src/pages/canvas/list-mode-generator.ts` |
 | 云端助手创作行为 | v29 单一主合同：多方案有实质区别、镜头在时长内可拍、跨镜连续、局部改稿保留原作。只用实看证据审片，参考、时序与规格各自表达。专业技能按需读，当前作品新增分集不另建项目。运行提醒不授权写入，试跑和恢复服从服务端审批与回执 | `backend/internal/prompts/agent-system-policy.md`、`agent_policy_test.go`；`docs/content/docs/backend/agent-prompt-policy.mdx` |
 | 云端助手执行与交付 | 短剧写入须有当轮实际回执；插话可撤销目标，问卷只在原上下文有效续接，确认单只在原运行的可写画布生成。首条试跑成功回写后才可放行，恢复只处理原任务且尊重节点锁定与绑定，收费重做须重新审批 | `backend/internal/app/cloud_agent_action_contract.go`、`cloud_agent_pi_coordinator.go`、`cloud_agent_pi_model.go`、`cloud_agent_plan.go`、`cloud_agent_media_batch.go`、`task_media_recovery.go`；`web/src/lib/canvas/cloud-agent-events.ts`、`web/src/components/canvas/canvas-cloud-agent-{panel,chat-ui}.tsx` |
@@ -1080,3 +1081,8 @@
 - 画布与创作首页从现有生成配置传入优化上下文，按实际绑定标记首尾帧，不把图片选择顺序当作绑定。列表模式分别约束图片事实与视频时序。入口见有效清单，调用方为 `canvas-node-prompt-panel.tsx`、`creation-workspace.tsx` 和 `canvas-prompt-optimizer-drawer.tsx`。
 - 同步保护：不替换后台自定义模板，不改画布原生分镜合同、电商工作台输出结构、联网和审批。保留优化器字段白名单、素材选择与原有工具输出结构。
 - 隔离验证：制作与电商包 122 项、应用专项 51 项、前端 89 项通过，前端类型检查通过。模拟文本请求未验证真实模型效果，未使用付费渠道。
+
+### 2026-12-19：默认站点品牌改为万世映画
+
+- 前后端统一默认站名、标签页标题、站点介绍和页脚版权。登录页、登录弹窗、工作区和管理侧栏共用彩色 Logo，浏览器图标沿用现有外观配置。原图压缩为 192 × 192 的透明 WebP，移除旧 SVG 及专用遮罩样式。
+- 保持静态入口的中性标题和顶部加载条。保留自定义品牌、明暗图标切换、英文标识和独立的画布助手名称，不改写已保存的设置。

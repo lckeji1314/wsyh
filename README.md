@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="web/public/logo.svg" width="88" alt="影策 logo">
+  <img src="web/public/logo.webp" width="88" alt="万世映画 Logo">
 </p>
 
 <h1 align="center">影策</h1>

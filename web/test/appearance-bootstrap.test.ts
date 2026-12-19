@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
-import { appearanceLogoURL, normalizePublicAppearance } from "../src/stores/use-appearance-store";
+import { resolvePublicAppearance } from "../src/services/appearance-bootstrap";
+import { appearanceLogoURL, brandStudioLabel, normalizePublicAppearance, useAppearanceStore } from "../src/stores/use-appearance-store";
 import { moduleGroupSource } from "./helpers/module-group-source";
 
 test("initial HTML exposes crawlable default metadata before the public appearance is resolved", async () => {
@@ -17,6 +18,24 @@ test("initial HTML exposes crawlable default metadata before the public appearan
     expect(mainSource.indexOf("bootstrapAppearance()")).toBeLessThan(mainSource.indexOf('import("./application")'));
 });
 
+test("pending and failed appearance requests use the same site name and bundled logo", async () => {
+    const initial = useAppearanceStore.getInitialState();
+    expect(initial.resolved).toBe(false);
+    const offline = await resolvePublicAppearance(async () => {
+        throw new Error("offline");
+    });
+    for (const appearance of [initial.appearance, normalizePublicAppearance(offline), normalizePublicAppearance({})]) {
+        expect(appearance.brandName).toBe("万世映画");
+        expect(brandStudioLabel(appearance)).toBe("万世映画");
+        expect(appearance.seoTitle).toBe("万世映画");
+        expect(appearance.seoDescription).toContain("万世映画");
+        expect(appearance.footerCopyright).toContain("万世映画");
+        expect(appearanceLogoURL(appearance, "light")).toBe("/logo.webp");
+        expect(appearanceLogoURL(appearance, "dark")).toBe("/logo.webp");
+    }
+    expect(await Bun.file(new URL("../public/logo.webp", import.meta.url)).exists()).toBe(true);
+});
+
 test("a custom login video never falls back to the built-in poster", () => {
     const appearance = normalizePublicAppearance({
         brandName: "HIMA Studio",
@@ -31,6 +50,7 @@ test("a custom login video never falls back to the built-in poster", () => {
 
     expect(appearance.brandName).toBe("HIMA Studio");
     expect(appearance.brandSlug).toBe("hima-studio");
+    expect(brandStudioLabel(appearance)).toBe("HIMA STUDIO");
     expect(appearance.authHeroTitle).toBe("把灵感，\n变成可见的故事。");
     expect(appearance.authHeroDescription).toBe("从同一个创作空间持续推进。");
     expect(appearance.authVideoPosterUrl).toBe("");
@@ -50,7 +70,7 @@ test("appearance URLs reject executable and insecure remote schemes", () => {
         authVideoUrl: "http://example.com/brand.mp4",
     });
 
-    expect(appearance.logoUrl).toBe("/logo.svg");
+    expect(appearance.logoUrl).toBe("/logo.webp");
     expect(appearance.authVideoUrl).not.toContain("example.com");
 });
 
@@ -126,10 +146,11 @@ test("object storage can adopt the configured English brand identifier without r
     expect(source).toContain("setting.pathPrefix || DEFAULT_OSS_PATH_PREFIX");
 });
 
-test("appearance management exposes a server-side reset to the built-in Yingce brand", async () => {
+test("appearance management exposes a server-side reset to the default brand", async () => {
     const [pageSource, apiSource] = await Promise.all([Promise.resolve(moduleGroupSource("pages/admin/settings/appearance-settings-page.tsx")), Bun.file(new URL("../src/services/api/appearance.ts", import.meta.url)).text()]);
 
-    expect(pageSource).toContain("恢复影策默认");
+    expect(pageSource).toContain("恢复默认外观");
+    expect(pageSource).toContain("DEFAULT_PUBLIC_APPEARANCE.brandName");
     expect(pageSource).toContain("resetAdminAppearance()");
     expect(pageSource).toContain("已上传文件仍保留在存储资源中");
     expect(apiSource).toContain('http.delete<{ setting: AdminAppearance }>("/admin/settings/appearance")');

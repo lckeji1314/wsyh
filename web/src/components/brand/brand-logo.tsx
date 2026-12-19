@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useState, type CSSProperties } from "react";
 
 import { cn } from "@/lib/utils";
 import { appearanceLogoURL, useAppearanceStore } from "@/stores/use-appearance-store";
@@ -7,17 +7,15 @@ import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 
 type BrandLogoProps = {
     className?: string;
-    fallback: ReactNode;
     alt?: string;
     theme?: ThemeName | "auto";
 };
 
-export function BrandLogo({ className, fallback, alt = "", theme = "auto" }: BrandLogoProps) {
+export function BrandLogo({ className, alt = "", theme = "auto" }: BrandLogoProps) {
     const appearance = useAppearanceStore((state) => state.appearance);
     const currentTheme = useActiveTheme();
     const source = appearanceLogoURL(appearance, theme === "auto" ? currentTheme : theme);
     const [failedSource, setFailedSource] = useState<string | null>(null);
-    if (!appearance.logoConfigured) return <>{fallback}</>;
     // A configured custom logo must never fall through to the built-in brand
     // when its file becomes unavailable. Keep its footprint neutral instead.
     if (failedSource === source) return <span className={cn("block", className)} aria-hidden="true" />;
@@ -35,7 +33,7 @@ export function BrandLogo({ className, fallback, alt = "", theme = "auto" }: Bra
     );
 }
 
-export function BrandLogoFrame({ className, logoClassName, fallback, alt = "", theme = "auto" }: BrandLogoProps & { logoClassName?: string }) {
+export function BrandLogoFrame({ className, logoClassName, alt = "", theme = "auto" }: BrandLogoProps & { logoClassName?: string }) {
     const frameEnabled = useAppearanceStore((state) => state.appearance.logoFrameEnabled);
     const unframedStyle: CSSProperties | undefined = frameEnabled
         ? undefined
@@ -48,7 +46,7 @@ export function BrandLogoFrame({ className, logoClassName, fallback, alt = "", t
           };
     return (
         <span className={cn("brand-logo-frame", className)} data-logo-frame-enabled={frameEnabled} style={unframedStyle}>
-            <BrandLogo className={logoClassName} fallback={fallback} alt={alt} theme={theme} />
+            <BrandLogo className={logoClassName} alt={alt} theme={theme} />
         </span>
     );
 }

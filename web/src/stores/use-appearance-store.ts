@@ -8,26 +8,29 @@ import { applySkinTheme, DEFAULT_CLASSIC_SKIN, normalizeSkinDefinition } from "@
 import { applyThemeBrandVariables, applyThemePackCanvas } from "@/themes/apply";
 import { useDocumentTitleStore } from "@/stores/use-document-title-store";
 
+const DEFAULT_BRAND_NAME = "万世映画";
+const DEFAULT_LOGO_URL = "/logo.webp";
+
 export const DEFAULT_PUBLIC_APPEARANCE: PublicAppearance = {
     updates: DEFAULT_UPDATE_ANNOUNCEMENT,
     canvas: DEFAULT_CANVAS_APPEARANCE,
     schemaVersion: 10,
-    brandName: "影策",
+    brandName: DEFAULT_BRAND_NAME,
     brandSlug: "open-ai-canvas",
     authHeroTitle: "让一个故事，\n从文字走向银幕。",
     authHeroDescription: "",
-    logoUrl: "/logo.svg",
-    darkLogoUrl: "/logo.svg",
+    logoUrl: DEFAULT_LOGO_URL,
+    darkLogoUrl: DEFAULT_LOGO_URL,
     logoFrameEnabled: true,
     authVideoUrl: "https://boss-shjd.biliapi.net/updream/aniforge/video/video_bbcb00bd-650d-4249-9346-5cd21fd2484c_m1hc-u0-1pu13x-3v1s.mp4",
     authVideoPosterUrl: "https://i0.hdslb.com/bfs/aitool/aniforge/image/02933f26-5f1b-49ff-a811-b7f95ee5e5b8_m1hc-u0-sau.jpg",
     authVideoAutoplay: true,
     skinId: "classic",
     activeSkin: DEFAULT_CLASSIC_SKIN,
-    seoTitle: "影策",
-    seoDescription: "影策，面向 AI 影视与短剧创作的工作台。",
+    seoTitle: DEFAULT_BRAND_NAME,
+    seoDescription: `${DEFAULT_BRAND_NAME}，面向 AI 影视与短剧创作的工作台。`,
     seoKeywords: "",
-    footerCopyright: `© ${new Date().getFullYear()} 影策. All rights reserved.`,
+    footerCopyright: `© ${new Date().getFullYear()} ${DEFAULT_BRAND_NAME}. All rights reserved.`,
     icpFilingEnabled: false,
     icpFilingNumber: "",
     redeemPurchaseUrl: "",
@@ -180,8 +183,8 @@ export function appearanceLogoURL(appearance: PublicAppearance, theme: "light" |
     return theme === "dark" ? appearance.darkLogoUrl || appearance.logoUrl : appearance.logoUrl || appearance.darkLogoUrl;
 }
 
-export function brandStudioLabel(appearance: PublicAppearance) {
-    if (appearance.brandName === DEFAULT_PUBLIC_APPEARANCE.brandName && appearance.brandSlug === DEFAULT_PUBLIC_APPEARANCE.brandSlug) return "YINGCE STUDIO";
+export function brandStudioLabel(appearance: Pick<PublicAppearance, "brandName" | "brandSlug">) {
+    if (appearance.brandName === DEFAULT_BRAND_NAME && appearance.brandSlug === DEFAULT_PUBLIC_APPEARANCE.brandSlug) return appearance.brandName;
     return appearance.brandSlug.replace(/-+/g, " ").toLocaleUpperCase();
 }
 
