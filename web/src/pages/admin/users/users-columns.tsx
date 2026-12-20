@@ -1,5 +1,6 @@
 import type { ColumnsType } from "antd/es/table";
-import { Coins, Eye, Pencil, Power } from "lucide-react";
+import { Eye, Pencil, Power } from "lucide-react";
+import { CreditStar } from "@/components/ui/credit-star";
 
 import { formatCredits } from "@/constant/credits";
 import { IdentityProviderBadge } from "@/components/layout/identity-provider-badge";
@@ -162,7 +163,7 @@ export function createUserColumns({
                     visibleActionCount={3}
                     actions={[
                         { key: "edit", label: "编辑", icon: <Pencil className="size-3.5" />, onClick: () => onEdit(user) },
-                        { key: "credits", label: "调积分", icon: <Coins className="size-3.5" />, onClick: () => onAdjustCredits(user) },
+                        { key: "credits", label: "调积分", icon: <CreditStar className="size-3.5" />, onClick: () => onAdjustCredits(user) },
                         {
                             key: "toggle-status",
                             label: user.status === "active" ? "停用" : "启用",

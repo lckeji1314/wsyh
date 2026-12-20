@@ -1,6 +1,7 @@
 import { Button, Popover, Spin } from "antd";
 import { Switch } from "@/components/ui/base/switch";
-import { ArrowUpRight, Coins, LogOut, Moon, Sun, Users } from "lucide-react";
+import { ArrowUpRight, LogOut, Moon, Sun, Users } from "lucide-react";
+import { CreditStar } from "@/components/ui/credit-star";
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -98,7 +99,7 @@ export function WorkspaceAccountMenu({ showSpaceCredits = false, showWallet = fa
                                         openWorkspaceWallet();
                                     }}
                                 >
-                                    <Coins aria-hidden />
+                                    <CreditStar />
                                     <span className="workspace-account-menu-label">{t("nav.tools.wallet")}</span>
                                 </button>
                             ) : null}

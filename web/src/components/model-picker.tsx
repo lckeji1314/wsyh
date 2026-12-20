@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { Bot, Check, ChevronDown, ChevronLeft, Coins } from "lucide-react";
+import { Bot, Check, ChevronDown, ChevronLeft } from "lucide-react";
+import { CreditStar } from "@/components/ui/credit-star";
 import { Popover } from "antd";
 import { usePopoverAnchorAlign } from "@/hooks/use-popover-anchor-align";
 
@@ -755,7 +756,7 @@ function ModelPrice({ price, quote, compact = false }: { price: ModelMenuPrice |
         const description = modelQuoteDescription(quote);
         return (
             <span className="model-picker-price inline-flex shrink-0 items-center gap-1 text-[var(--fs-tiny)] font-semibold tabular-nums" aria-label={description} title={description}>
-                <Coins className="model-picker-price-icon" aria-hidden="true" />
+                <CreditStar className="model-picker-price-icon" aria-hidden="true" />
                 {compact ? label : `${label} 积分`}
                 {quote.timeBased ? " · 分时" : null}
             </span>
@@ -766,7 +767,7 @@ function ModelPrice({ price, quote, compact = false }: { price: ModelMenuPrice |
     if (price.kind === "tiers") {
         return (
             <span className="model-picker-price inline-flex shrink-0 items-center gap-1 text-[var(--fs-tiny)] font-semibold tabular-nums" title={price.title} aria-label={price.title}>
-                <Coins className="model-picker-price-icon" aria-hidden="true" />
+                <CreditStar className="model-picker-price-icon" aria-hidden="true" />
                 {compact ? price.compactLabel : price.label}
             </span>
         );
@@ -774,14 +775,14 @@ function ModelPrice({ price, quote, compact = false }: { price: ModelMenuPrice |
     if (price.kind === "estimate") {
         return (
             <span className="model-picker-price inline-flex shrink-0 items-center text-[var(--fs-tiny)] font-semibold" title={price.title} aria-label={price.title}>
-                <Coins className="model-picker-price-icon" aria-hidden="true" />
+                <CreditStar className="model-picker-price-icon" aria-hidden="true" />
                 {price.label || "按量预估"}
             </span>
         );
     }
     return (
         <span className="model-picker-price inline-flex shrink-0 items-center gap-1 text-[var(--fs-tiny)] font-semibold tabular-nums">
-            <Coins className="model-picker-price-icon" aria-hidden="true" />
+            <CreditStar className="model-picker-price-icon" aria-hidden="true" />
             {price.value.toLocaleString("zh-CN", { maximumFractionDigits: compact ? 3 : 6 })}
             {compact ? "/" : " 积分/"}
             {price.unit}

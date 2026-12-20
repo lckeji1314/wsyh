@@ -3,7 +3,7 @@ import type { ThemePack } from "../types";
 
 import { INK_CANVAS_PRESETS, INK_CANVAS_THEMES } from "./canvas";
 import { InkOrb } from "./ink-orb";
-import { InkCreditMark, InkNotFoundHills, InkSignalArt } from "./marks";
+import { InkNotFoundHills, InkSignalArt } from "./marks";
 import { LONGYING_INK_SKIN, LONGYING_INK_SKIN_ID } from "./skin";
 
 import "./theme.css";
@@ -26,7 +26,6 @@ export const longyingInkTheme: ThemePack = {
     agentOrb: InkOrb,
     launcher: { defaultForm: "capsule" },
     signalArt: InkSignalArt,
-    creditMark: InkCreditMark,
     notFound: { backdrop: InkNotFoundHills },
     canvas: { themes: INK_CANVAS_THEMES, presets: INK_CANVAS_PRESETS },
     copy: {

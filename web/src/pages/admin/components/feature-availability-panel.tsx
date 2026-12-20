@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { App, Button, Skeleton } from "antd";
 import { Switch } from "@/pages/admin/ui/controls";
-import { AlertTriangle, ArrowUpRight, Boxes, Clapperboard, Coins, CornerDownRight, History, ImageIcon, MonitorCog, PlugZap, RadioTower, RefreshCw, ShieldCheck, ShoppingBag, Video, Wallet } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, Boxes, Clapperboard, CornerDownRight, History, ImageIcon, MonitorCog, PlugZap, RadioTower, RefreshCw, ShieldCheck, ShoppingBag, Video, Wallet } from "lucide-react";
+import { CreditStar } from "@/components/ui/credit-star";
 
 import { Link } from "react-router";
 
@@ -169,7 +170,7 @@ const featureGroups: FeatureGroup[] = [
                 title: "积分计费",
                 location: "账户菜单 · 积分",
                 description: "关闭后新任务不再扣积分，已有余额和流水保留。",
-                icon: <Coins className="size-4" aria-hidden="true" />,
+                icon: <CreditStar className="size-4" />,
             },
         ],
     },

@@ -3,7 +3,8 @@ import { App, Button, Form, Input, InputNumber } from "antd";
 import { AdminDrawer, AdminModal } from "@/pages/admin/ui/overlays";
 import { AdminFieldTag, AdminRecordCell, AdminRecordTime } from "../ui/record";
 import type { ColumnsType } from "antd/es/table";
-import { BadgeCheck, Coins, Plus, RefreshCw, Search, Trash2, Undo2 } from "lucide-react";
+import { BadgeCheck, Plus, RefreshCw, Search, Trash2, Undo2 } from "lucide-react";
+import { CreditStar } from "@/components/ui/credit-star";
 
 import { PaginationBar } from "@/pages/admin/components/admin-ui";
 import { formatCredits } from "@/constant/credits";
@@ -482,7 +483,7 @@ export default function CreditOperationsPanel({ users, activeOperation, onOperat
                     </div>
                     <Button
                         danger
-                        icon={<Coins className="size-3.5" />}
+                        icon={<CreditStar className="size-3.5" />}
                         loading={stoppingGifts}
                         disabled={!policyLoaded || loadingPolicy || !policy || savingPolicy || (policy.signupBonusMicrocredits === 0 && policy.checkinBonusMicrocredits === 0)}
                         onClick={() => void stopGiftsNow()}
@@ -794,7 +795,7 @@ export default function CreditOperationsPanel({ users, activeOperation, onOperat
                                 },
                             ]}
                         >
-                            <InputNumber className="w-full" precision={6} prefix={<Coins className="size-3.5 text-foreground/45" />} placeholder="例如 10 或 -2" />
+                            <InputNumber className="w-full" precision={6} prefix={<CreditStar className="size-3.5" />} placeholder="例如 10 或 -2" />
                         </Form.Item>
                         <Form.Item name="note" label="调整原因" rules={[{ required: true, whitespace: true, message: "请填写工单号或处理依据" }]}>
                             <Input.TextArea rows={4} maxLength={500} showCount placeholder="例如：工单 YC-20260828，补偿失败任务费用" />

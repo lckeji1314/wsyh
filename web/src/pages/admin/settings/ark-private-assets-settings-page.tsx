@@ -1,7 +1,8 @@
 import { App, Button, Form, Input, InputNumber, Skeleton } from "antd";
 import { Select } from "@/components/ui/base/select";
 import { AdminSegmented, Switch } from "@/pages/admin/ui/controls";
-import { AlertTriangle, CloudUpload, Coins, KeyRound, RefreshCw, RotateCcw, Save, UsersRound } from "lucide-react";
+import { AlertTriangle, CloudUpload, KeyRound, RefreshCw, RotateCcw, Save, UsersRound } from "lucide-react";
+import { CreditStar } from "@/components/ui/credit-star";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBlocker, useSearchParams } from "react-router";
 
@@ -486,7 +487,7 @@ function ArkPrivateAssetsSettingsForm() {
                         <div id="admin-ark-billing" className="admin-settings-anchor">
                             <SettingsSectionCard
                                 className="admin-ark-section admin-ark-policy-section"
-                                icon={<Coins className="size-4" aria-hidden="true" />}
+                                icon={<CreditStar className="size-4" />}
                                 title="4. 素材组收费"
                                 description="按组一次性扣除平台积分：真人在发起认证时冻结、认证成功后扣除，失败、过期或取消自动退回；虚拟在创建成功后扣除。平台积分功能关闭时不收费，删除素材组不退款。"
                                 status={<AdminStatusBadge label={draftBillingEnabled ? "收费" : "免费"} tone={draftBillingEnabled ? "info" : "neutral"} />}

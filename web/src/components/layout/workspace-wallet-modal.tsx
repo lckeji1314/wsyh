@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { App, Button, Input, Skeleton } from "antd";
-import { ChevronLeft, ChevronRight, CircleAlert, Coins, CreditCard, Crown, HardDrive, History, RefreshCw, TicketCheck, WalletCards } from "lucide-react";
+import { ChevronLeft, ChevronRight, CircleAlert, CreditCard, Crown, HardDrive, History, RefreshCw, TicketCheck, WalletCards } from "lucide-react";
+import { CreditStar } from "@/components/ui/credit-star";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
@@ -362,7 +363,9 @@ export function WorkspaceWalletModal({
                         <div className="workspace-wallet-stats">
                             {creditsEnabled ? (
                                 <div className="workspace-wallet-balance">
-                                    <span>{t("shell.account.availableCredits")}</span>
+                                    <span>
+                                        <CreditStar className="inline size-3.5 align-[-2px]" /> {t("shell.account.availableCredits")}
+                                    </span>
                                     <strong>{wallet ? formatCredits(available, 6) : "--"}</strong>
                                     <small>
                                         {hasRestrictedCredits && account
@@ -417,7 +420,7 @@ export function WorkspaceWalletModal({
                                         </button>
                                     ) : null}
                                     <button type="button" role="tab" aria-selected={activeTab === "income"} onClick={() => openHistory("income")}>
-                                        <Coins />
+                                        <CreditStar />
                                         {t("account.wallet.tabIncome")}
                                     </button>
                                     <button type="button" role="tab" aria-selected={activeTab === "history"} onClick={() => openHistory("history")}>
@@ -435,7 +438,7 @@ export function WorkspaceWalletModal({
                                     value={activeKind}
                                     onChange={focusProducts}
                                     options={[
-                                        ...(creditsEnabled ? [{ value: "credits" as const, label: t("account.wallet.topup.kinds.credits.group"), icon: <Coins aria-hidden="true" /> }] : []),
+                                        ...(creditsEnabled ? [{ value: "credits" as const, label: t("account.wallet.topup.kinds.credits.group"), icon: <CreditStar /> }] : []),
                                         ...(products.some((product) => product.kind === "membership") || membershipEnd || membership.data?.periods.length || membership.error
                                             ? [{ value: "membership" as const, label: t("membership.group"), icon: <Crown aria-hidden="true" /> }]
                                             : []),

@@ -1231,6 +1231,13 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+.wb-estimate-star {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    margin-inline-end: var(--space-1);
+    vertical-align: -2px;
+}
 .wb-estimate span {
     display: flex;
     align-items: center;

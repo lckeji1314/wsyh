@@ -829,17 +829,6 @@
     }
 }
 
-/* ---------- 顶栏积分小葫芦 ---------- */
-:root[data-skin="yunhe-xianguan"] .app-workspace-credit-gift.is-yx-gourd,
-:root[data-skin="yunhe-xianguan"] .app-workspace-credit-gift.is-yx-gourd svg {
-    width: 18px;
-    height: 18px;
-    filter: none;
-}
-:root[data-skin="yunhe-xianguan"] .app-workspace-credit-gift.is-yx-gourd {
-    color: var(--yx-gilt);
-}
-
 /* ---------- 分享画布页落款：圆形「鹤」印（只在提供该落款的站点生效） ---------- */
 :root[data-skin="yunhe-xianguan"] .shared-canvas-signature {
     font-family: var(--yx-display-font);

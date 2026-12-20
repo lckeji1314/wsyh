@@ -778,6 +778,17 @@
     padding: var(--space-3) var(--space-4) var(--space-4);
     border-top: 1px solid var(--user-border);
 }
+.commerce-confirm-cost {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+}
+.commerce-confirm-star {
+    width: 14px;
+    height: 14px;
+}
+
 .ecs-estimate {
     display: grid;
     flex: 1 1 auto;

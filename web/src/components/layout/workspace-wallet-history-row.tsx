@@ -1,4 +1,5 @@
-import { Coins, CreditCard } from "lucide-react";
+import { CreditCard } from "lucide-react";
+import { CreditStar } from "@/components/ui/credit-star";
 import { useTranslation } from "react-i18next";
 
 import { PaymentInvoiceAction } from "@/components/payment/payment-invoice-dialog";
@@ -65,7 +66,7 @@ export function WalletHistoryRow({ entry, onInvoice }: { entry: WalletHistoryEnt
     return (
         <article className={cn("workspace-wallet-ledger-row", billing && "is-billing")}>
             <span className={cn("workspace-wallet-ledger-icon", positive ? "is-income" : "is-consume")} aria-hidden="true">
-                {positive ? <Coins /> : <CreditCard />}
+                {positive ? <CreditStar /> : <CreditCard />}
             </span>
             <div>
                 <strong>{summary ? `${title} · ${summary}` : title}</strong>

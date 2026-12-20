@@ -768,7 +768,7 @@
     }
 }
 
-/* ===== 第二批（2026-11-06）：404 远山、加载墨晕、积分朱印、技能与插件小图标归墨 ===== */
+/* ===== 第二批（2026-11-06）：404 远山、加载墨晕、技能与插件小图标归墨 ===== */
 
 /* 404：页面底部两层淡墨远山（只在水墨皮肤下显示），标题用宋体。 */
 .not-found-hills {
@@ -854,12 +854,4 @@
     --product-accent-pink: var(--ink-ink);
     --product-accent-violet: var(--ink-ink);
     --product-accent-cyan: var(--ink-ink);
-}
-
-/* 积分朱印：比礼盒小一号，不要礼盒的投影；悬停时胶囊不再泛橙色。 */
-:root[data-skin="longying-ink"] .app-user-workspace .app-workspace-credit-gift.is-ink-seal,
-:root[data-skin="longying-ink"] .app-user-workspace .app-workspace-credit-gift.is-ink-seal svg {
-    width: 18px;
-    height: 18px;
-    filter: none;
 }

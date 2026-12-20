@@ -33,8 +33,6 @@ export type ThemePack = {
     launcher?: { defaultForm: "capsule" };
     /** 空状态 / 加载 / 错误图标的画法；不提供时用上游方框图标。 */
     signalArt?: ComponentType<ThemeSignalArtProps>;
-    /** 顶栏积分图标；不提供时用上游礼盒。 */
-    creditMark?: ComponentType<{ className?: string }>;
     notFound?: {
         /** 页面底部的背景装饰。 */
         backdrop?: ComponentType;

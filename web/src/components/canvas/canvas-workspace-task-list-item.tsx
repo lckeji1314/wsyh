@@ -1,6 +1,7 @@
 import { memo, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { CheckCircle2, ChevronDown, ChevronUp, Clock3, Coins, LoaderCircle, MoreHorizontal, XCircle } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronUp, Clock3, LoaderCircle, MoreHorizontal, XCircle } from "lucide-react";
+import { CreditStar } from "@/components/ui/credit-star";
 import { Dropdown, type MenuProps } from "antd";
 
 import { taskBillingLabel } from "@/lib/generation-task-billing";
@@ -98,7 +99,7 @@ export const TaskListItem = memo(function TaskListItem({ task, onCancelTask }: {
                     {creditsEnabled && task.billing ? (
                         <div className="mt-1 flex items-center justify-between gap-2">
                             <span className="inline-flex items-center gap-1">
-                                <Coins className="size-2.5" />
+                                <CreditStar className="size-2.5" />
                                 {t("canvasC.taskItem.billing")}
                             </span>
                             <span className="text-foreground/70">{billingLabel}</span>

@@ -1,4 +1,5 @@
-import { Box, Coins, FileText, Image as ImageIcon, Music2, Video, type LucideIcon } from "lucide-react";
+import { Box, FileText, Image as ImageIcon, Music2, Video, type LucideIcon } from "lucide-react";
+import { CreditStar } from "@/components/ui/credit-star";
 
 import { CONTENT_MODERATION_ERROR_CODE, generationErrorMessage, isContentModerationError } from "@/lib/generation-error";
 import { taskBillingDisplay, taskBillingLabel } from "@/lib/generation-task-billing";
@@ -100,7 +101,7 @@ export function TaskBilling({ billing }: { billing?: GenerationTask["billing"] }
     const display = taskBillingDisplay(billing);
     return (
         <span className="task-center-billing" data-tone={display.tone} title={taskBillingLabel(billing)}>
-            <Coins aria-hidden="true" />
+            <CreditStar />
             <span>
                 <strong>{display.amount}</strong>
                 <small>{display.refundNote ? `${display.note} · ${display.refundNote}` : display.note}</small>

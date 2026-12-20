@@ -2857,8 +2857,9 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                             <span>下次不再弹出确认窗</span>
                         </label>
                         <div className="commerce-confirm-footer">
-                            <span>
-                                预估消耗 <strong>{estimate === null ? new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(agentEstimate) : new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(estimate)}</strong> 积分
+                            <span className="commerce-confirm-cost">
+                                预估消耗 <CreditStar className="commerce-confirm-star" />{" "}
+                                <strong>{estimate === null ? new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(agentEstimate) : new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 3 }).format(estimate)}</strong> 积分
                                 {estimate === null ? "起 · 图片费用按识别屏数另行报价" : ""}
                             </span>
                             <Button onClick={() => setConfirmOpen(false)}>取消</Button>

@@ -907,6 +907,11 @@
     --status-loading: var(--palette-status-loading);
     --status-warning: var(--palette-status-warning);
 
+    /* 全局积分四角星色彩 */
+    --credit-star-start: #f59e0b;
+    --credit-star-end: #d97706;
+    --credit-star-color: #d97706;
+
     /* 边框用低透明度的前景色，放在任何背景上都能自然融合；不用实心灰。 */
     --border: oklch(0.2 0.01 286 / 0.1);
     /* 焦点环跟随主操作色（皮肤会覆盖 --workspace-accent / --ring）。 */
@@ -979,6 +984,9 @@
     --destructive-hover: #ff6b6b;
     --destructive-active: #e63939;
     --destructive-foreground: #2b0808;
+    --credit-star-start: #fcd34d;
+    --credit-star-end: #f59e0b;
+    --credit-star-color: #fbbf24;
     --palette-status-success: #33d17a;
     --palette-status-error: #ff4d4d;
     --palette-status-loading: #60a5fa;
@@ -2222,9 +2230,6 @@
 
     .canvas-topbar-action:hover:not(:disabled) {
         background: var(--dock-command-hover) !important;
-    }
-
-    .canvas-topbar-action:hover:not(:disabled) .app-workspace-credit-gift {
     }
 
     .canvas-topbar-project-cluster {
@@ -18412,34 +18417,31 @@ html:not(.dark) .creation-custom-value {
     gap: 4px;
 }
 
+.credit-star-icon {
+    color: var(--credit-star-color, #d97706);
+    flex-shrink: 0;
+}
+
 .app-user-workspace .app-workspace-credit-gift {
     display: grid;
-    width: 22px;
-    height: 22px;
+    width: 20px;
+    height: 20px;
     flex: none;
     place-items: center;
-    transform-origin: 50% 70%;
-    transition: transform 0.18s ease;
+    color: var(--credit-star-color);
 }
 
 .app-user-workspace .app-workspace-credit-gift svg {
-    width: 22px;
-    height: 22px;
+    width: 20px;
+    height: 20px;
     overflow: visible;
-    color: unset;
+    color: var(--credit-star-color);
 }
 
 .app-user-workspace .app-workspace-credit-gift.is-compact,
 .app-user-workspace .app-workspace-credit-gift.is-compact svg {
-    width: 17px;
-    height: 17px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .app-user-workspace .app-workspace-credit-gift {
-        transform: none;
-        transition: none;
-    }
+    width: 16px;
+    height: 16px;
 }
 
 .app-user-workspace .app-workspace-sidebar-checkin {

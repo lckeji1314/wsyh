@@ -2,7 +2,8 @@ import { useState } from "react";
 import { useOutletContext } from "react-router";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, App, Button, Input, Select, Table } from "antd";
-import { Coins, Lock, Vault } from "lucide-react";
+import { Lock, Vault } from "lucide-react";
+import { CreditStar } from "@/components/ui/credit-star";
 import { PageHeader, TableSurface, WorkspacePage } from "@/components/layout/workspace-page";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { parseTeamCreditAmount, teamCredits, teamKeys } from "@/lib/team-query-keys";
@@ -85,7 +86,7 @@ export function TeamWalletPane() {
             {wallet.isError ? <Alert type="error" title="额度读取失败" description={wallet.error.message} action={<Button onClick={() => void wallet.refetch()}>重试</Button>} /> : null}
             <div className="team-wallet-stats">
                 {[
-                    { label: "我的可用额度", value: account?.availableMicrocredits, icon: Coins },
+                    { label: "我的可用额度", value: account?.availableMicrocredits, icon: CreditStar },
                     { label: "公共待分配", value: wallet.data?.poolAvailableMicrocredits, icon: Vault },
                     { label: "我的任务冻结", value: account?.reservedMicrocredits, icon: Lock },
                 ].map((stat) => {

@@ -3,6 +3,7 @@ import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronUp, Clapperboard, Folde
 import { useEffect, useState, type DragEvent, type ReactNode } from "react";
 
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
+import { CreditStar } from "@/components/ui/credit-star";
 import { promptHasPhrase } from "@/lib/prompt-phrases";
 import { cn } from "@/lib/utils";
 import type { WorkbenchKind, WorkbenchPromptPreset, WorkbenchReferenceSlot, WorkbenchTool } from "@/services/api/workbench";
@@ -652,7 +653,10 @@ export function ComposerFooter({
     return (
         <footer className="wb-footer">
             <div className="wb-estimate" aria-live="polite">
-                <strong>{estimate || `${count} ${unit}`}</strong>
+                <strong>
+                    {estimate.includes("积分") ? <CreditStar className="wb-estimate-star" /> : null}
+                    {estimate || `${count} ${unit}`}
+                </strong>
                 <span>
                     <LayoutGrid />
                     {estimate ? `${count} ${unit} · ` : ""}

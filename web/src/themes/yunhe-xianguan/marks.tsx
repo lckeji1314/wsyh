@@ -63,21 +63,6 @@ export function CloudSignalArt({ path, dot, error, reducedMotion }: ThemeSignalA
     );
 }
 
-/** 顶栏积分图标：鎏金小葫芦，腰上系一点鹤顶红。 */
-export function GourdCreditMark({ className }: { className?: string }) {
-    return (
-        <span className={cn("app-workspace-credit-gift is-yx-gourd", className)} aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none">
-                <circle cx="12" cy="8" r="3.6" fill="currentColor" />
-                <circle cx="12" cy="16.4" r="5.6" fill="currentColor" />
-                <rect x="9.3" y="10.5" width="5.4" height="1.9" rx=".95" style={{ fill: "var(--yx-crown, #c3352a)" }} />
-                <path d="M12 4.4V2.6M12 3.2c1.4-1 3-.8 3.8 0" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-                <circle cx="10.2" cy="15" r="1.3" fill="#fff" fillOpacity=".35" />
-            </svg>
-        </span>
-    );
-}
-
 /** 404：云海里一座山门牌坊，右上角一只鹤正飞远。 */
 export function GateNotFoundEmblem() {
     return (

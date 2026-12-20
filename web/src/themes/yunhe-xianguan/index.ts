@@ -2,7 +2,7 @@ import { registerThemePack } from "../registry";
 import type { ThemePack } from "../types";
 
 import { XIANGUAN_CANVAS_PRESETS, XIANGUAN_CANVAS_THEMES } from "./canvas";
-import { CloudSignalArt, CraneOrb, GateNotFoundEmblem, GourdCreditMark } from "./marks";
+import { CloudSignalArt, CraneOrb, GateNotFoundEmblem } from "./marks";
 import { YUNHE_XIANGUAN_SKIN, YUNHE_XIANGUAN_SKIN_ID } from "./skin";
 
 import "./theme.css";
@@ -14,7 +14,6 @@ export const yunheXianguanTheme: ThemePack = {
     skin: YUNHE_XIANGUAN_SKIN,
     agentOrb: CraneOrb,
     signalArt: CloudSignalArt,
-    creditMark: GourdCreditMark,
     notFound: {
         emblem: GateNotFoundEmblem,
         title: "鹤飞远了",
