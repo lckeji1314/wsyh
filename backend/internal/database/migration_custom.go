@@ -107,6 +107,15 @@ var customSchemaMigrations = []migration{
 		}
 		return nil
 	}},
+	{version: 151, name: "database_backup_artifact_reconciled", checksum: "sha256:database-backup-artifact-reconciled-v151", apply: func(tx *gorm.DB) error {
+		if !tx.Migrator().HasColumn(&model.DatabaseBackup{}, "ArtifactReconciled") {
+			if err := tx.AutoMigrate(&model.DatabaseBackup{}); err != nil {
+				return err
+			}
+		}
+		// 迁移 139 已登记的旧库不会重建备份表，调度器只查询明确为 false 的记录。
+		return tx.Model(&model.DatabaseBackup{}).Where("artifact_reconciled IS NULL").UpdateColumn("artifact_reconciled", false).Error
+	}},
 }
 
 // V143 has already been applied locally. Retain its ledger identity and schema

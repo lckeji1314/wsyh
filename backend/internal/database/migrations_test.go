@@ -29,6 +29,73 @@ func TestRetireDiscoverAndExternalInspirationsUpgrade(t *testing.T) {
 	assertRetireDiscoverUpgrade(t, db)
 }
 
+func TestDatabaseBackupReconciliationUpgrade(t *testing.T) {
+	for _, state := range []string{"missing_column", "nullable_column"} {
+		t.Run(state, func(t *testing.T) {
+			db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: ":memory:"}, &gorm.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn, err := db.DB()
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn.SetMaxOpenConns(1)
+			t.Cleanup(func() { _ = conn.Close() })
+			if err := MigrateSchema(db); err != nil {
+				t.Fatal(err)
+			}
+			var original customSchemaMigration
+			if err := db.First(&original, "version = ?", 139).Error; err != nil {
+				t.Fatal(err)
+			}
+			// 模拟已登记 139 的旧库，升级时不应重放旧迁移。
+			if err := db.Delete(&customSchemaMigration{}, "version = ?", 151).Error; err != nil {
+				t.Fatal(err)
+			}
+			job := model.DatabaseBackup{ID: "pending", ScheduleSlot: "first", Status: "succeeded", LocalOwner: "local", Filename: "backup-pending.zip.age", LocalAvailable: true}
+			if err := db.Create(&job).Error; err != nil {
+				t.Fatal(err)
+			}
+			if state == "missing_column" {
+				if err := db.Migrator().DropColumn(&model.DatabaseBackup{}, "ArtifactReconciled"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := db.Model(&job).UpdateColumn("artifact_reconciled", nil).Error; err != nil {
+					t.Fatal(err)
+				}
+				done := model.DatabaseBackup{ID: "done", ScheduleSlot: "second", Status: job.Status, LocalOwner: job.LocalOwner, Filename: "backup-done.zip.age", ArtifactReconciled: true}
+				if err := db.Create(&done).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 2 {
+				if err := MigrateSchema(db); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var candidates []model.DatabaseBackup
+			if err := db.Where("local_owner = ? AND status = ? AND artifact_reconciled = ? AND filename <> ''", job.LocalOwner, job.Status, false).Find(&candidates).Error; err != nil {
+				t.Fatal(err)
+			}
+			if len(candidates) != 1 || candidates[0].ID != job.ID || candidates[0].Filename != job.Filename || !candidates[0].LocalAvailable || !candidates[0].UpdatedAt.Equal(job.UpdatedAt) {
+				t.Fatalf("unexpected backup recovery candidates: %+v", candidates)
+			}
+			if state == "nullable_column" {
+				var done model.DatabaseBackup
+				if err := db.First(&done, "id = ?", "done").Error; err != nil || !done.ArtifactReconciled {
+					t.Fatalf("reconciled backup changed: %v", err)
+				}
+			}
+			var preserved customSchemaMigration
+			if err := db.First(&preserved, "version = ?", 139).Error; err != nil || preserved.Checksum != original.Checksum || !preserved.AppliedAt.Equal(original.AppliedAt) {
+				t.Fatalf("migration 139 was changed: %v", err)
+			}
+		})
+	}
+}
+
 func TestTOTPUpgradePreservesMemberSessions(t *testing.T) {
 	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"}, &gorm.Config{})
 	if err != nil {
