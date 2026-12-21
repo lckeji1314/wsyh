@@ -26,6 +26,11 @@
 
 | 内容 | 保留的行为 | 主要代码入口 |
 | --- | --- | --- |
+| 大画布总览与图片加载 | 大项目远景共用一张位图绘制普通图文，保留节点命中、选区、悬停、编辑、连线和堆叠顺序。屏内图片优先，手势期间暂缓屏外任务，未被引用的排队请求取消 | `web/src/pages/canvas/canvas-{project-world-layers,overview-layer}.tsx`、`web/src/components/canvas/canvas-node{,-media-content}.tsx`、`web/src/lib/canvas/canvas-live-viewport.ts`、`web/src/services/canvas-image-loader.ts` |
+| 世界引擎分镜与掌镜 | 末帧接拍与复制在画布生成独立场景，镜头列表支持真实构图与起中末帧跳转。保留对话机位、构图参考、掌镜轨迹、表面吸附、静态卡片、按需监看与道具预览 | `web/src/pages/canvas/{project.tsx,use-canvas-previs.ts}`、`web/src/components/canvas/previs/`、`web/src/lib/canvas/previs/`、`web/src/types/previs.ts` |
+| 画布编辑与内容保护 | 删除和清空可恢复本地画稿，编辑器独占快捷键与粘贴，生成进度不计入编辑历史。拖放按可见层级命中，上传完成尊重用户的新选择。镜头副本独立，新镜头自动避让，粘贴保留参考顺序，候选图各复制入口一致，拖动副本可加入普通背板 | `web/src/pages/canvas/project.tsx`、`web/src/pages/canvas/use-canvas-{project-lifecycle,keyboard,generation,upload,previs,node-operations,selection-controller}.ts`、`web/src/lib/canvas/canvas-{drawing-storage,node-copy,frame}.ts` |
+| 画布放置、复制与撤销 | 无指定位置的新增节点优先在可见空位放置，多文件按拖入顺序和实际尺寸排版。多选工具栏、右键、快捷键和拖动可创建副本，保留内部连线及有效参考，清除任务绑定。保留方向键微调、普通连线就近断开、普通背板解散和快速撤销重做 | `web/src/pages/canvas/use-canvas-{history,selection-controller,node-operations,upload,keyboard,connection-controller}.ts`、`web/src/lib/canvas/canvas-{generation-layout,node-copy,frame,shortcuts}.ts`、`web/src/components/canvas/canvas-{connections,context-menu}.tsx`、`web/src/lib/canvas/tool-registry/` |
+| 画布编辑与导航 | 节点和背板按帧预览拉伸，松手一次提交，取消恢复。移动对齐按屏幕 5px 吸附、8px 脱离。标题用可取消草稿，搜索支持中文输入、键盘跟随、精确 ID 和匹配总数。移至空白区域后可主动返回内容。批量叠图、折叠背板、列表及搜索优先显示缩略图。普通折叠背板按子节点汇总生成和失败状态，画布顶栏区分本地保存与云端同步结果 | `web/src/pages/canvas/`、`web/src/components/canvas/`、`web/src/lib/canvas/canvas-{node-resize-motion,project-domain,node-search,live-viewport}.ts`、`web/src/components/cached-resource-image.tsx`、`web/src/i18n/messages/areas/canvas{B,C,Page}/` |
 | 默认站点品牌 | 外观请求尚未完成、首次请求失败、未配置或恢复默认时，站点使用“万世映画”和内置彩色图标。后台保存的站名、明暗 Logo 和外框设置仍优先，后续刷新失败保留已生效的配置 | `web/public/logo.webp`、`web/src/stores/use-appearance-store.ts`、`web/src/components/brand/brand-logo.tsx`、`backend/internal/app/appearance.go` |
 | 专业工序内置提示词 | 短剧设定按原文依据提取，分集承接悬念，剧本拆镜与原分镜转录分离，段视频按实际首帧与附件编写。商品分析区分策划与证据，列表拆解不补造未见内容。优化器只读选中参考和白名单生成设置，不改变实际提交参数 | `backend/internal/production/{prompts,segment_writer}.go`、`backend/internal/ecommerceagent/{prompts,prompt_builders}.go`、`web/src/lib/plugins/builtin/prompt-optimizer.ts`、`web/src/pages/canvas/list-mode-generator.ts` |
 | 云端助手创作行为 | v29 单一主合同：多方案有实质区别、镜头在时长内可拍、跨镜连续、局部改稿保留原作。只用实看证据审片，参考、时序与规格各自表达。专业技能按需读，当前作品新增分集不另建项目。运行提醒不授权写入，试跑和恢复服从服务端审批与回执 | `backend/internal/prompts/agent-system-policy.md`、`agent_policy_test.go`；`docs/content/docs/backend/agent-prompt-policy.mdx` |
@@ -1101,3 +1106,31 @@
 - 密码、验证码、微信、LinuxDO 和 OIDC 登录共用两步验证。合并认证改动时保留首位管理员的受限绑定、5 分钟票据、5 次错误上限、动态码时间步和恢复码的一次性消费。不得提前写入正式 Cookie 或记录登录成功。
 - 在个人设置启用、换绑、关闭后会撤销全部旧会话。无密码 OIDC 首绑和使用最后一个恢复码登录的换绑授权只用于当前会话，不代替密码和邮箱操作的重新核验。保留安全设置的既有布局及后台策略独立保存。Windows 首次创建站点加密密钥时只同步密钥文件，保留其他平台的目录同步。
 - 开发阶段隔离验证通过 100 项后端专项、84 项前端专项、类型检查、生产打包和定向格式检查。按私有远端最新代码合入后复跑 18 项后端专项、84 项前端专项和类型检查，均通过。完整跨库迁移清单已覆盖 MCP、灵感赞助和两步验证表，定制迁移 149 和新表复制使用 SQLite 验证。未连接真实 PostgreSQL 或第三方登录服务，未做浏览器扫码联调。
+
+### 2026-12-21：画布拉伸、吸附、预览与操作反馈
+
+- 手动拉伸共用 `use-canvas-node-resize.ts` 和 `canvas-node-resize-motion.ts`，节点、相邻连线和选框共用临时几何。保留原图比例、背板内边距和取消手势。吸附只在单次拖动内保留目标。合并时保留标题草稿、确认时的编辑租约和快捷保存前的提交。
+- `canvas-node-media-content.tsx` 中的辅助预览复用既有缩略图、缓存和解码队列。保留本地及外部图片降级、原图编辑与下载，取消加载不能触发新原图请求。搜索区分最近编辑、实际匹配和展示上限。空视口判断使用节点实际交集，手势结束后提示，不自动移动视口。
+- `canvas-frame-node.tsx` 仅为普通折叠背板显示任务摘要。`canvas-sync-status.tsx` 根据保存状态显示图标和提示，保留创作首页原展示策略，不改变持久化、同步冲突处理及计费逻辑。
+- 隔离构建、类型检查、lint 和 17 份专项测试共 151 项通过。Chrome 在受控接口下检查生产构建的拉伸、撤销、吸附、标题取消与保存、搜索、任务摘要、缩略图以及明暗主题、窄屏和减少动态效果。100 和 300 节点的连续平移采样未观察到屏外分帧补挂回调在手势中执行，保留原调度。未验证真实云端协作、实体触摸设备或付费模型。
+
+### 2026-12-21 · 画布节点放置、选区操作与快速撤销
+
+- `canvas-generation-layout.ts` 和 `use-canvas-viewport-controller.ts` 计算可用空间，保留用户指定位置及单文件替换行为。`use-canvas-upload.ts` 按原顺序和实际尺寸给多文件排版，整体插入后限制并发上传，区域放不下时允许向外延伸。撤销整批时不把传输进度作为编辑步骤。
+- `use-canvas-selection-controller.ts` 和 `use-canvas-keyboard.ts` 在拖动复制和方向键长按时只预览，结束后一次提交。Ctrl+Alt 拖动和多选 Ctrl+D 共用 `canvas-node-copy.ts`，Mac 使用 ⌘ 和 Option。合并时保留 Alt 减选、文本输入和浮层焦点保护、选区内部连线重映射、候选图继承的有效上游参考与任务隔离。普通单选沿用节点菜单的副本或参数变体行为。
+- `canvas-connections.tsx` 和 `use-canvas-connection-controller.ts` 支持选中普通连线后就近断开，保留端口拖动和特殊连线规则。普通背板从菜单解散时保留并选中子节点。`use-canvas-history.ts` 在回放前提交尚未记入的输入，区分连续输入和独立编辑，绘图克隆与上传结果归入对应创建步骤。保留历史上限、原有同步和权限约束。
+- 隔离环境下类型检查、生产构建、lint 和 35 份专项测试共 239 项通过。Chrome 使用受控接口验证真实画布的新增避让、混合文件拖入及整批撤销、上传中独立编辑、快捷键与拖动复制、短线断开、背板解散、明暗主题、390 像素窄屏、焦点、减少动态效果与模拟触摸。未连接真实云端、调用付费模型或使用实体触摸设备及 Mac。
+
+### 2026-12-21 · 画布编辑与内容保护
+
+- `project.tsx`、`use-canvas-project-lifecycle.ts` 和 `canvas-drawing-storage.ts` 在删除节点和清空画布时保留本地绘图文档、预览及渲染。合并时保留编辑器删除整个项目成功后按账号和项目清理画稿的边界。`use-canvas-keyboard.ts` 隔离世界引擎、绘图和图片编辑的快捷键与粘贴。
+- `use-canvas-upload.ts` 以指针实际命中的顶层节点判断单文件替换，保留锁定、折叠和用户后续选择。`use-canvas-generation.ts` 仅将同一进行中任务的进度更新合入历史快照，保留用户编辑、重做分支及原有终态回写。
+- `use-canvas-previs.ts` 复用空位查找。`canvas-node-copy.ts` 和 `use-canvas-node-operations.ts` 隔离副本场景和镜头，按原顺序合并内部连线与有效上游参考，批次候选图各入口共用复制逻辑。`use-canvas-selection-controller.ts` 和 `canvas-frame.ts` 仅允许拖动副本进入可用普通背板，保留原件及背板颜色。
+- 隔离验证覆盖类型检查、生产构建、lint、格式检查和 46 份专项测试共 309 项。Chrome 的真实画布路由使用受控接口复测画稿恢复、拖入与选区、快捷键、生成进度、参考顺序、候选图副本、背板归属、镜头独立性和新增避让。未连接真实云端或付费模型。
+
+### 2026-12-21 · 大画布总览与世界引擎分镜
+
+- 100 个节点起按已挂载数量、缩放和节点屏幕尺寸判断总览。普通图文只留交互区域，重叠、编辑、选中、正在拖动或有特殊内容的节点保留原组件。图片准备队列在每次出队时按可见性排序，复用原有资源访问、缓存和取消机制。
+- 镜头卡优先使用已回写图或本机缓存的真实构图，未拍过的场景使用静态俯视图。切换镜头与关闭编辑器不自动上传构图。预览、录制及第二屏共用镜头求值，监看在静止时保留上一帧，动态天气和播放继续更新。静态世界转动观察相机时复用阴影，正式输出仍按目标帧计算。道具先生成当前分类缩略图，其他分类空闲时分批补齐。
+- 分镜支持同场景新增镜头，也可以新建独立空白镜头、复制或从最后可见帧接拍。接拍固定人物姿势、位置和摄影机，不沿用旧的运镜与走位。双人对话按当前站位在轴线同侧增加三台摄影机和三个镜头，可一次撤销。
+- 参考图仅用于当前工作台对位，不参与镜头导出。掌镜用 Enter 记点，保存为独立机位和可编辑的位置、朝向关键帧。移动物体时显示承托面落点，Alt 暂停吸附，竖直手柄保留手动调高。

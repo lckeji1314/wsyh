@@ -1,4 +1,6 @@
 import { translate } from "@/i18n";
+import { useEffect, useState } from "react";
+import { observeCanvasGestureActive } from "@/lib/canvas/canvas-live-viewport";
 import { useTranslation } from "react-i18next";
 import { motion } from "motion/react";
 import { CheckCircle2, CloudUpload, Eye, LoaderCircle, RotateCcw, TriangleAlert, X } from "lucide-react";
@@ -19,6 +21,48 @@ export type CanvasUploadStatus = {
 };
 
 type CanvasTheme = (typeof canvasThemes)[keyof typeof canvasThemes];
+
+export function CanvasViewportHint({ theme, onFit }: { theme: CanvasTheme; onFit: () => void }) {
+    const { t } = useTranslation();
+    const [dismissed, setDismissed] = useState(false);
+    const [visible, setVisible] = useState(false);
+    useEffect(() => {
+        if (dismissed) return;
+        let timer: number | undefined;
+        const unsubscribe = observeCanvasGestureActive(document, (active) => {
+            window.clearTimeout(timer);
+            setVisible(false);
+            if (!active) timer = window.setTimeout(() => setVisible(true), 350);
+        });
+        return () => {
+            unsubscribe();
+            window.clearTimeout(timer);
+        };
+    }, [dismissed]);
+    if (!visible || dismissed) return null;
+    return (
+        <div
+            data-canvas-no-zoom
+            className="absolute bottom-[calc(var(--canvas-inset-y)+var(--canvas-dock-popover-offset)+var(--space-4))] left-1/2 z-[var(--z-panel-floating)] flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-[var(--r-lg)] border py-1 pl-3 pr-1 text-xs shadow-md"
+            style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
+        >
+            <span role="status" className="min-w-0">
+                {t("canvasPage.viewportHint.empty")}
+            </span>
+            <button type="button" className="shrink-0 rounded-[var(--r-md)] px-2 py-2 font-semibold underline-offset-4 hover:underline focus-visible:outline-2 pointer-coarse:min-h-11" onClick={onFit}>
+                {t("canvasPage.viewportHint.show")}
+            </button>
+            <button
+                type="button"
+                aria-label={t("canvasPage.viewportHint.dismiss")}
+                className="grid size-8 shrink-0 place-items-center rounded-[var(--r-md)] hover:bg-foreground/10 focus-visible:outline-2 pointer-coarse:size-11"
+                onClick={() => setDismissed(true)}
+            >
+                <X className="size-4" aria-hidden />
+            </button>
+        </div>
+    );
+}
 
 export function CanvasUploadStatusToast({ status, theme }: { status: CanvasUploadStatus; theme: CanvasTheme }) {
     const { t } = useTranslation();

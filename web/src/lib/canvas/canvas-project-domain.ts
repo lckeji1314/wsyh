@@ -554,36 +554,37 @@ export function createNodeAlignmentContext(nodes: CanvasNodeData[], initialPosit
     return { movingBounds: { left, top, right, bottom }, targets };
 }
 
-export function calculateNodeAlignment(context: NodeAlignmentContext | null, rawOffset: Position, threshold: number) {
-    if (!context) return { offset: rawOffset, guides: {} as { vertical?: number; horizontal?: number } };
+type AlignmentAnchor = { coordinate: number; index: number };
+export type NodeAlignmentLock = { x?: AlignmentAnchor; y?: AlignmentAnchor };
+
+function alignAxis(targets: NodeAlignmentContext["targets"], axis: "x" | "y", moving: number[], scale: number, held?: AlignmentAnchor) {
+    // 保持同一锚点到 8 个屏幕像素，避免在两条相邻的辅助线间反复切换。
+    if (held && Math.abs(held.coordinate - moving[held.index]) * scale <= 8) return held;
+    let best: AlignmentAnchor | undefined;
+    let distance = 5 / scale;
+    for (const target of targets) {
+        for (let index = 0; index < moving.length; index++) {
+            const coordinate = target[axis][index];
+            const delta = Math.abs(coordinate - moving[index]);
+            if (delta > distance || (best && delta === distance)) continue;
+            best = { coordinate, index };
+            distance = delta;
+        }
+    }
+    return best;
+}
+
+export function calculateNodeAlignment(context: NodeAlignmentContext | null, rawOffset: Position, scale: number, previous?: NodeAlignmentLock) {
+    if (!context) return { offset: rawOffset, guides: {}, lock: undefined };
     const { left, top, right, bottom } = context.movingBounds;
     const movingX = [left + rawOffset.x, (left + right) / 2 + rawOffset.x, right + rawOffset.x];
     const movingY = [top + rawOffset.y, (top + bottom) / 2 + rawOffset.y, bottom + rawOffset.y];
-    let bestXDelta: number | undefined;
-    let bestXGuide: number | undefined;
-    let bestYDelta: number | undefined;
-    let bestYGuide: number | undefined;
-    context.targets.forEach(({ x: targetsX, y: targetsY }) => {
-        movingX.forEach((value, anchorIndex) => {
-            const target = targetsX[anchorIndex];
-            const delta = target - value;
-            if (Math.abs(delta) <= threshold && (bestXDelta === undefined || Math.abs(delta) < Math.abs(bestXDelta))) {
-                bestXDelta = delta;
-                bestXGuide = target;
-            }
-        });
-        movingY.forEach((value, anchorIndex) => {
-            const target = targetsY[anchorIndex];
-            const delta = target - value;
-            if (Math.abs(delta) <= threshold && (bestYDelta === undefined || Math.abs(delta) < Math.abs(bestYDelta))) {
-                bestYDelta = delta;
-                bestYGuide = target;
-            }
-        });
-    });
+    const x = alignAxis(context.targets, "x", movingX, scale, previous?.x);
+    const y = alignAxis(context.targets, "y", movingY, scale, previous?.y);
     return {
-        offset: { x: rawOffset.x + (bestXDelta || 0), y: rawOffset.y + (bestYDelta || 0) },
-        guides: { vertical: bestXGuide, horizontal: bestYGuide },
+        offset: { x: rawOffset.x + (x ? x.coordinate - movingX[x.index] : 0), y: rawOffset.y + (y ? y.coordinate - movingY[y.index] : 0) },
+        guides: { vertical: x?.coordinate, horizontal: y?.coordinate },
+        lock: { x, y },
     };
 }
 

@@ -7,7 +7,7 @@ import { PREVIS_WORLD_CAMERA_FAR } from "@/lib/canvas/previs/previs-world";
 import type { PrevisRenderMode } from "@/types/previs";
 import type { CaptureContext } from "./previs-viewport";
 
-export type PrevisCaptureOptions = { longEdge?: number; depthNear?: number; depthFar?: number; signal?: AbortSignal };
+export type PrevisCaptureOptions = { longEdge?: number; depthNear?: number; depthFar?: number; signal?: AbortSignal; shotId?: string; time?: number };
 export type PrevisCaptureSource = () => CaptureContext | null;
 
 /** 近白远黑，固定米制范围。禁止逐帧自动归一化，否则深度视频会闪烁。 */
@@ -60,17 +60,35 @@ export function createPrevisShotSurface(source: PrevisCaptureSource, options: Pr
     let disposed = false;
     // 自适应画幅取会话开始时的视口比例并冻结：录制或监看期间调整窗口不能改变输出尺寸。
     let viewportAspect: number | undefined;
+    let lastFrame: { gl: CaptureContext["gl"]; document: CaptureContext["document"]; renderCount: number; mode: PrevisRenderMode; time: number; shotId: string } | null = null;
     return {
         canvas,
-        render(mode: PrevisRenderMode, time?: number) {
+        needsRender(mode: PrevisRenderMode, time = options.time, shotId = options.shotId) {
+            const context = source();
+            if (disposed || !context || context.gl.getContext().isContextLost()) {
+                lastFrame = null;
+                return false;
+            }
+            const { gl, document: data, playhead } = context;
+            const weather = data.world?.weather;
+            if ((mode === "beauty" || mode === "clay") && (weather === "rain" || weather === "storm" || weather === "snow")) return true;
+            // 主视口按需绘制；模型、纹理异步就绪或交互预览也会产生新帧，不一定修改文档。
+            return (
+                !lastFrame || lastFrame.gl !== gl || lastFrame.document !== data || lastFrame.renderCount !== gl.info.render.frame || lastFrame.mode !== mode || lastFrame.time !== (time ?? playhead) || lastFrame.shotId !== (shotId ?? data.activeShotId)
+            );
+        },
+        render(mode: PrevisRenderMode, time = options.time, shotId = options.shotId) {
             if (disposed) throw new Error("捕捉会话已关闭");
             options.signal?.throwIfAborted();
             const context = source();
             if (!context || context.gl.getContext().isContextLost()) throw new Error("3D 视口尚未就绪或已失去上下文");
             const { gl, scene, document: data, playhead } = context;
             viewportAspect ??= readPrevisViewportAspect(gl.domElement) ?? PREVIS_AUTO_ASPECT_FALLBACK;
-            const shot = resolvePrevisActiveShot(data);
-            const framing = resolvePrevisViewFraming({ scene: data, mode: "camera", playhead: time ?? playhead, viewportAspect });
+            // 仅给本次求值指定镜头，焦段和画幅也必须按该镜头换算。禁止回落到其他镜头的画面。
+            const document = shotId === undefined || data.activeShotId === shotId ? data : { ...data, activeShotId: shotId };
+            const shot = resolvePrevisActiveShot(document);
+            if (shotId !== undefined && shot?.id !== shotId) throw new Error("指定的镜头已不存在");
+            const framing = resolvePrevisViewFraming({ scene: document, mode: "camera", playhead: time ?? playhead, viewportAspect });
             if (!shot || !framing || !data.cameras.some((item) => item.id === shot.cameraId)) throw new Error("镜头未绑定有效摄影机");
             const { width, height } = resolvePrevisOutputSize(previsAspectValue(shot.aspectRatio, viewportAspect), options.longEdge ?? 1280);
             if (canvas.width !== width || canvas.height !== height) {
@@ -100,10 +118,14 @@ export function createPrevisShotSurface(source: PrevisCaptureSource, options: Pr
             const toneMapping = gl.toneMapping;
             const clearColor = gl.getClearColor(new Color());
             const clearAlpha = gl.getClearAlpha();
+            const shadowAutoUpdate = gl.shadowMap.autoUpdate;
+            const shadowNeedsUpdate = gl.shadowMap.needsUpdate;
             const resume = context.suspendDisplayMaterialOverride();
             const hidden: Object3D[] = [];
             let restoreClay: (() => void) | undefined;
             try {
+                // 导出的对象和灯光可能处于另一帧，不能沿用交互期冻结的阴影。
+                gl.shadowMap.autoUpdate = true;
                 const controlPass = mode === "depth" || mode === "normal" || mode === "pose";
                 scene.traverse((object) => {
                     // 天空、雨雪只属于成片：控制图里会被 overrideMaterial 画成实体遮挡。
@@ -143,6 +165,8 @@ export function createPrevisShotSurface(source: PrevisCaptureSource, options: Pr
                 for (let y = 0; y < height; y++) image.data.set(pixels.subarray((height - y - 1) * width * 4, (height - y) * width * 4), y * width * 4);
                 ctx.putImageData(image, 0, 0);
             } finally {
+                gl.shadowMap.autoUpdate = shadowAutoUpdate;
+                if (!shadowAutoUpdate) gl.shadowMap.needsUpdate = shadowNeedsUpdate || (time ?? playhead) !== playhead;
                 restoreClay?.();
                 scene.overrideMaterial = previousMaterial;
                 scene.background = background;
@@ -159,10 +183,13 @@ export function createPrevisShotSurface(source: PrevisCaptureSource, options: Pr
                 gl.setScissorTest(scissorTest);
                 resume();
             }
+            // 在离屏渲染后采样，避免监看自己的绘制再次触发下一帧。
+            lastFrame = { gl, document: data, renderCount: gl.info.render.frame, mode, time: time ?? playhead, shotId: shotId ?? data.activeShotId };
             return canvas;
         },
         dispose() {
             disposed = true;
+            lastFrame = null;
             target.dispose();
             colorTarget.dispose();
             output.dispose();

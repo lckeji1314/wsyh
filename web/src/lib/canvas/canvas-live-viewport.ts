@@ -9,7 +9,7 @@ const SCREEN_CONTROL_INVERSE_SCALE = "--canvas-control-inverse-scale";
 export const CANVAS_SCREEN_CONTROL_INVERSE_SCALE = `var(${SCREEN_CONTROL_INVERSE_SCALE}, var(--canvas-live-inverse-scale, 1))`;
 export const CANVAS_SCREEN_CONTROL_SCALE = `scale(${CANVAS_SCREEN_CONTROL_INVERSE_SCALE})`;
 
-export function setCanvasGestureActive(container: HTMLDivElement | null, attribute: "canvasNodeDragging" | "canvasViewportInteracting", active: boolean) {
+export function setCanvasGestureActive(container: HTMLDivElement | null, attribute: "canvasNodeDragging" | "canvasViewportInteracting" | "canvasNodeResizing", active: boolean) {
     if (!container || (container.dataset[attribute] === "true") === active) return;
     if (active) container.dataset[attribute] = "true";
     else delete container.dataset[attribute];
@@ -17,7 +17,7 @@ export function setCanvasGestureActive(container: HTMLDivElement | null, attribu
 }
 
 export function observeCanvasGestureActive(doc: Document, listener: (active: boolean) => void) {
-    const update = () => listener(Boolean(doc.querySelector('[data-canvas-viewport-interacting="true"],[data-canvas-node-dragging="true"]')));
+    const update = () => listener(Boolean(doc.querySelector('[data-canvas-viewport-interacting="true"],[data-canvas-node-dragging="true"],[data-canvas-node-resizing="true"]')));
     doc.addEventListener(CANVAS_INTERACTION_CHANGE_EVENT, update);
     update();
     return () => doc.removeEventListener(CANVAS_INTERACTION_CHANGE_EVENT, update);
@@ -184,7 +184,13 @@ export function applyCanvasNodeDragPreview(container: HTMLDivElement | null, pre
             });
         }
         for (const nodeId of preview.nodeIds) {
-            const element = state.elementsById.get(nodeId);
+            let element = state.elementsById.get(nodeId);
+            // 远景命中壳在按下后会替换成可编辑节点，仅失效时重新取引用。
+            if (element && !element.isConnected) {
+                element = container.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(nodeId)}"]`) || undefined;
+                if (element) state.elementsById.set(nodeId, element);
+                else state.elementsById.delete(nodeId);
+            }
             if (!element || !element.isConnected) continue;
             element.style.setProperty("translate", `${preview.x}px ${preview.y}px`);
             state.previousIds.add(nodeId);

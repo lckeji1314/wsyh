@@ -565,13 +565,14 @@
     padding-top: 0;
 }
 .previs-desk.is-floating .pv-inspector-tabs {
-    margin: 12px 12px 4px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin: var(--space-3) var(--space-3) var(--space-1);
     background: var(--pd-s3);
     border-color: transparent;
 }
 .previs-desk.is-floating .pv-inspector-tabs button.is-active {
-    background: #fff;
-    box-shadow: 0 1px 2px rgba(17, 24, 39, 0.12);
+    background: var(--pd-s5);
+    box-shadow: var(--pd-shadow-raised);
 }
 .previs-desk.is-floating .pv-world,
 .previs-desk.is-floating .pv-world-empty {
@@ -720,47 +721,131 @@
     padding: 12px;
     border-top: 1px solid var(--pd-b0);
 }
-.previs-desk.is-floating .pv-shot-list {
-    flex-direction: row;
-    flex-wrap: wrap;
+.previs-desk.is-floating .pv-shot-strip {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+    min-width: 0;
+    color: var(--pd-t0);
+    font-size: var(--pd-ts-base);
+    font-variant-numeric: tabular-nums;
+}
+.previs-desk.is-floating .pv-detail-block > .pv-shot-strip {
+    padding: var(--space-2) var(--space-3);
+}
+.previs-desk.is-floating .pv-shot-heading {
+    display: flex;
     align-items: center;
-    gap: 6px;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+.previs-desk.is-floating .pv-shot-strip :is(button, select) {
+    min-width: 0;
+    min-height: var(--space-8);
+    padding: var(--space-1);
+    border: var(--stroke-1) solid var(--pd-b1);
+    border-radius: var(--pd-r-md);
+    background: var(--pd-s5);
+    color: var(--pd-t0);
+}
+.previs-desk.is-floating .pv-shot-strip :is(button, select):enabled:hover {
+    border-color: var(--pd-b2);
+    background: var(--pd-s2);
+}
+.previs-desk.is-floating .pv-shot-strip :is(button, select):disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+.previs-desk.is-floating .pv-shot-heading button,
+.previs-desk.is-floating .pv-shot-dialogue button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-1);
+    padding-inline: var(--space-2);
+}
+.previs-desk.is-floating .pv-shot-list {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+    max-height: clamp(112px, 31vh, 328px);
     margin: 0;
+    padding: var(--space-1);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: var(--space-1);
 }
 .previs-desk.is-floating .pv-shot-list__item {
-    flex: 1 1 120px;
-    min-height: 34px;
-    padding: 6px 10px;
-    border-color: var(--pd-b0);
-    border-radius: 10px;
-    background: #fff;
+    grid-template-columns: 64px auto minmax(0, 1fr) auto;
+    gap: var(--space-2);
 }
-.previs-desk.is-floating .pv-shot-list__item span {
-    color: var(--pd-t2);
+.previs-desk.is-floating .pv-shot-list__item :is(span, small),
+.previs-desk.is-floating .pv-shot-dialogue small {
+    color: var(--pd-t1);
+    font-size: var(--pd-ts-sm);
 }
 .previs-desk.is-floating .pv-shot-list__item strong {
-    font-size: 12px;
-}
-.previs-desk.is-floating .pv-shot-list__item.is-active {
-    border-color: var(--pd-t0);
-    background: #fff;
-    box-shadow: 0 0 0 1px var(--pd-t0);
-}
-.previs-desk.is-floating .pv-shot-list__add {
-    display: inline-grid;
-    flex: 0 0 34px;
-    width: 34px;
-    height: 34px;
-    place-items: center;
-    border: 1px dashed var(--pd-b1);
-    border-radius: 10px;
-    background: transparent;
-    color: var(--pd-t1);
-}
-.previs-desk.is-floating .pv-shot-list__add:hover {
-    border-style: solid;
-    background: #fff;
     color: var(--pd-t0);
+    font-size: var(--pd-ts-base);
+    font-weight: 500;
+}
+.previs-desk.is-floating .pv-shot-strip .pv-shot-list__item.is-active {
+    border-color: var(--pd-a0);
+    background: var(--pd-s2);
+    box-shadow: inset 0 0 0 var(--stroke-1) var(--pd-a0);
+}
+.previs-desk.is-floating .pv-shot-strip :is(img, .pv-frame-empty) {
+    display: block;
+    width: 100%;
+    height: 44px;
+    border-radius: var(--pd-r-sm);
+    background: var(--pd-s3);
+    object-fit: contain;
+}
+.previs-desk.is-floating .pv-shot-frames,
+.previs-desk.is-floating .pv-shot-commands,
+.previs-desk.is-floating .pv-shot-dialogue {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-1);
+}
+.previs-desk.is-floating .pv-shot-frames button {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+    font-size: var(--pd-ts-sm);
+}
+.previs-desk.is-floating .pv-shot-strip .pv-shot-frames :is(img, .pv-frame-empty) {
+    height: clamp(52px, 9vh, 82px);
+}
+.previs-desk.is-floating .pv-shot-dialogue {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-top: var(--stroke-1) solid var(--pd-b1);
+    padding-top: var(--space-2);
+}
+.previs-desk.is-floating .pv-shot-dialogue :is(button, small) {
+    grid-column: 1 / -1;
+}
+.previs-desk.is-floating :is(.pv-inspector-tabs, .pv-shot-strip) :is(button, select):focus-visible {
+    outline: 2px solid var(--pd-a0);
+    outline-offset: 2px;
+}
+@media (max-width: 360px) {
+    .previs-desk.is-floating .pv-shot-list__item {
+        grid-template-columns: 48px auto minmax(0, 1fr) auto;
+        gap: var(--space-1);
+    }
+    .previs-desk.is-floating .pv-shot-commands button {
+        font-size: var(--pd-ts-sm);
+    }
+}
+
+/* 掌镜时只保留 3D 取景与操作条，隐藏浮层退出 Tab 顺序，安全框仍随画幅显示。 */
+.previs-desk.is-floating.is-piloting > :not(.pv-layout),
+.previs-desk.is-floating.is-piloting > .pv-layout > :not(.pv-viewport-area),
+.previs-desk.is-floating.is-piloting .pv-viewport-area > :not(.previs-viewport-shell, .pv-pilot),
+.previs-desk.is-floating.is-piloting .previs-viewport-shell > :is(.previs-viewport-navigation, :has(> .previs-view-toolbar-button)) {
+    display: none;
 }
 .previs-desk.is-floating .pv-prompt-preview {
     padding-top: 0;

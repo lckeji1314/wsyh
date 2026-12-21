@@ -3,7 +3,7 @@ import { Group, Leafer, Path, Rect } from "leafer-ui";
 
 import { canvasConnectionPath } from "@/components/canvas/canvas-connections";
 import { CanvasConnectionDrafts } from "./canvas-connection-drafts";
-import { useCanvasNodeResizeMotion } from "./canvas-node-resize-motion";
+import { useCanvasNodeResizeMotion, useCanvasResizeSelection } from "./canvas-node-resize-motion";
 import type { CanvasNodeResizeMotion } from "@/lib/canvas/canvas-node-resize-motion";
 import type { CanvasBatchConnectionPreview } from "@/lib/canvas/canvas-batch-connection";
 import { agentConnectionEntranceDelay, prefersReducedMotion } from "@/lib/canvas/agent-canvas-entrance";
@@ -62,8 +62,10 @@ type OverlayScene = LeaferScene & {
     dragPreview: CanvasNodeDragPreview | null;
 };
 
-export function CanvasLeaferGraphicsLayer(props: CanvasLeaferGraphicsLayerProps) {
+export function CanvasLeaferGraphicsLayer(input: CanvasLeaferGraphicsLayerProps) {
     const resizeMotion = useCanvasNodeResizeMotion();
+    const preview = useCanvasResizeSelection();
+    const props = preview && input.selectedNodeBounds ? { ...input, selectedNodeBounds: preview } : input;
     const underlayHostRef = useRef<HTMLDivElement>(null);
     const overlayHostRef = useRef<HTMLDivElement>(null);
     const underlayRef = useRef<UnderlayScene | null>(null);

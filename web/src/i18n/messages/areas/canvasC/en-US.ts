@@ -39,7 +39,9 @@ export const enUS: DeepStringRecord<typeof zhCN> = {
     },
     nodeList: {
         title: "Canvas nodes",
-        searchPlaceholder: "Search nodes, chapters, shots, models, or tags…",
+        searchPlaceholder: "Search nodes, IDs, chapters, shots, models, or tags…",
+        recent: "Recently edited · {{count}}",
+        limited: "Showing {{count}} of {{total}} matches",
         searchLabel: "Search canvas nodes",
         clearSearch: "Clear search",
         found: "{{count}} nodes found",

@@ -74,6 +74,8 @@ export const deDE: DeepStringRecord<typeof zhCN> = {
         collapseBoard: "Tafel einklappen",
         scriptSummary: "Storyboard · {{count}} Einstellungen",
         emptyBoard: "Leere Tafel",
+        runningCount: "Aktiv {{count}}",
+        failedCount: "Fehler {{count}}",
         resizeBoard: "Tafelgröße ändern",
     },
     gridSplit: {

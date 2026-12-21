@@ -378,14 +378,17 @@ function eulerToQuat(value: PrevisEuler, scale = 1): Quaternion {
 
 /**
  * 标准人偶在 time 的完整姿态。层叠顺序（低 → 高）：
- * 1. 姿势预设；2. 移动步态（按位移速度自动选走/跑，步频与路程同步，避免滑步）；
+ * 1. 接拍姿势或姿势预设；2. 移动步态（按位移速度自动选走/跑，步频与路程同步，避免滑步）；
  * 3. 动作片段（upper 只覆盖上半身，可叠在走路上）；4. 骨骼静态覆盖；5. 骨骼关键帧。
  * 截图、录制、第二屏与视口共用这一个函数，保证所见即所得。
  */
-export function evaluatePrevisActorPose(object: Pick<PrevisObject, "pose" | "keyframes" | "motions" | "boneOverrides" | "boneTracks"> & Partial<Pick<PrevisObject, "travels" | "transform">>, time: number): PrevisEvaluatedPose {
+export function evaluatePrevisActorPose(object: Pick<PrevisObject, "pose" | "keyframes" | "motions" | "initialBoneRotations" | "boneOverrides" | "boneTracks"> & Partial<Pick<PrevisObject, "travels" | "transform">>, time: number): PrevisEvaluatedPose {
     const base = PREVIS_MANNEQUIN_POSES[object.pose || "stand"] ?? PREVIS_MANNEQUIN_POSES.stand;
     const current = new Map<PrevisMannequinBone, Quaternion>();
-    for (const bone of PREVIS_MANNEQUIN_BONES) current.set(bone, base[bone] ? eulerToQuat(base[bone]!) : new Quaternion());
+    for (const bone of PREVIS_MANNEQUIN_BONES) {
+        const initial = object.initialBoneRotations?.[bone];
+        current.set(bone, initial ? new Quaternion(...initial).normalize() : base[bone] ? eulerToQuat(base[bone]!) : new Quaternion());
+    }
 
     // 位移段（飞行、御剑、悬浮、跳跃、闪现）：飞行类不迈步，走/跑/冲刺强制对应步态。
     const travel = object.travels?.length ? evaluatePrevisTravel({ travels: object.travels, keyframes: object.keyframes || [], transform: object.transform ?? { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] } }, time) : null;

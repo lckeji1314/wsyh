@@ -11,7 +11,7 @@ import { useLocation, useNavigate } from "react-router";
 
 import { canvasAppearanceBaseTheme, canvasAppearanceForTheme, DEFAULT_CANVAS_BACKGROUND_MODE, normalizeCanvasAppearance, type CanvasAppearance } from "@/lib/canvas/canvas-appearance";
 import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
-import { removeCanvasDrawing } from "@/lib/canvas/canvas-drawing-storage";
+import { removeProjectDrawings } from "@/lib/canvas/canvas-drawing-storage";
 import { normalizeCanvasNodeTimestamps } from "@/lib/canvas/canvas-node-timestamps";
 import { canvasPersistentNodes } from "@/lib/canvas/canvas-persistent-nodes";
 import { hydrateAssistantImages, resetInterruptedGeneration } from "@/lib/canvas/canvas-project-generation";
@@ -47,7 +47,6 @@ type UseCanvasProjectLifecycleOptions = {
     chatSessionsRef: MutableRefObject<CanvasAssistantSession[]>;
     activeChatIdRef: MutableRefObject<string | null>;
     viewportRef: MutableRefObject<ViewportTransform>;
-    historyPausedRef: MutableRefObject<boolean>;
     setNodes: Dispatch<SetStateAction<CanvasNodeData[]>>;
     setConnections: Dispatch<SetStateAction<CanvasConnection[]>>;
     setChatSessions: Dispatch<SetStateAction<CanvasAssistantSession[]>>;
@@ -78,7 +77,6 @@ export function useCanvasProjectLifecycle({
     chatSessionsRef,
     activeChatIdRef,
     viewportRef,
-    historyPausedRef,
     setNodes,
     setConnections,
     setChatSessions,
@@ -412,7 +410,7 @@ export function useCanvasProjectLifecycle({
     }, [isDraft, projectId, projectLoaded, sessionHydrated, userId]);
 
     useEffect(() => {
-        if (!projectLoaded || historyPausedRef.current) return;
+        if (!projectLoaded) return;
         const snapshot = { nodes: persistentNodes, connections, chatSessions, activeChatId, canvasAppearance, backgroundMode, showImageInfo };
         if (!observedContentRef.current || sameCanvasHistorySnapshot(observedContentRef.current, snapshot)) return;
         observedContentRef.current = snapshot;
@@ -421,7 +419,7 @@ export function useCanvasProjectLifecycle({
         // 远端结果投影到编辑器不是一次本地编辑，避免改写时间戳并触发反向保存。
         if (stored && sameCanvasPatch(stored, patch)) return;
         updateProject(projectId, patch);
-    }, [activeChatId, backgroundMode, canvasAppearance, chatSessions, connections, historyPausedRef, persistentNodes, projectId, projectLoaded, showImageInfo, updateProject]);
+    }, [activeChatId, backgroundMode, canvasAppearance, chatSessions, connections, persistentNodes, projectId, projectLoaded, showImageInfo, updateProject]);
 
     useEffect(() => {
         if (!projectLoaded) return;
@@ -451,19 +449,18 @@ export function useCanvasProjectLifecycle({
     }, [message, navigate]);
 
     const deleteCurrentProject = useCallback(async () => {
-        const drawingIds = nodesRef.current.flatMap((node) => (node.type === "drawing" && node.metadata?.drawingId ? [node.metadata.drawingId] : []));
+        const scope = getActiveUserScope();
         try {
             await deleteCanvasProjectsWithRemoteSync([projectId]);
         } catch (error) {
             message.error(error instanceof Error ? translate("canvasPage.lifecycle.deleteFailedWithReason", { error: error.message }) : translate("canvasPage.lifecycle.deleteFailed"));
             return;
         }
-        if (drawingIds.length) {
-            void Promise.all(drawingIds.map((drawingId) => removeCanvasDrawing(projectId, drawingId))).catch(() => message.warning(translate("canvasPage.lifecycle.drawingCacheCleanupFailed")));
-        }
+        if (scope !== getActiveUserScope()) return;
+        void removeProjectDrawings(projectId).catch(() => message.warning(translate("canvasPage.lifecycle.drawingCacheCleanupFailed")));
         cleanupAssetImages();
         navigate(workspacePath("/canvas"));
-    }, [cleanupAssetImages, message, navigate, nodesRef, projectId]);
+    }, [cleanupAssetImages, message, navigate, projectId]);
 
     const renameCurrentProject = useCallback(
         (title: string) => {

@@ -39,7 +39,9 @@ export const jaJP: DeepStringRecord<typeof zhCN> = {
     },
     nodeList: {
         title: "キャンバスのノード",
-        searchPlaceholder: "ノード・章・ショット・モデル・タグを検索…",
+        searchPlaceholder: "ノード・ID・章・ショット・モデル・タグを検索…",
+        recent: "最近編集したノード {{count}} 件",
+        limited: "全 {{total}} 件のうち {{count}} 件を表示",
         searchLabel: "キャンバスのノードを検索",
         clearSearch: "検索をクリア",
         found: "{{count}} 件のノードが見つかりました",

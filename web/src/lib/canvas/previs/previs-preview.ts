@@ -1,4 +1,38 @@
 import type { PrevisScene, PrevisShot } from "../../../types/previs";
+import { getActiveUserScope } from "../../user-scope";
+
+// 只缓存本机预览，不创建画布节点或替换用户回写的构图。相同画面版本可跨挂载复用。
+const cardPreviews = new Map<string, { sceneId: string; image: Blob }>();
+const cardSubscribers = new Map<string, Set<() => void>>();
+const cardPreviewKey = (scene: PrevisScene, shotId: string) => JSON.stringify([getActiveUserScope(), scene.id, scene.updatedAt, shotId]);
+
+export function getPrevisCardPreview(scene: PrevisScene, shotId: string) {
+    return cardPreviews.get(cardPreviewKey(scene, shotId))?.image;
+}
+
+export function setPrevisCardPreview(scene: PrevisScene, shotId: string, image: Blob) {
+    if (!image.size || !scene.shots.some((shot) => shot.id === shotId)) return;
+    const key = cardPreviewKey(scene, shotId);
+    cardPreviews.delete(key);
+    cardPreviews.set(key, { sceneId: scene.id, image });
+    if (cardPreviews.size > 96) {
+        const oldest = cardPreviews.keys().next().value!;
+        const evicted = cardPreviews.get(oldest)!;
+        cardPreviews.delete(oldest);
+        if (evicted.sceneId !== scene.id) cardSubscribers.get(evicted.sceneId)?.forEach((notify) => notify());
+    }
+    cardSubscribers.get(scene.id)?.forEach((notify) => notify());
+}
+
+export function subscribePrevisCardPreview(sceneId: string, listener: () => void) {
+    const listeners = cardSubscribers.get(sceneId) ?? new Set<() => void>();
+    listeners.add(listener);
+    cardSubscribers.set(sceneId, listeners);
+    return () => {
+        listeners.delete(listener);
+        if (!listeners.size) cardSubscribers.delete(sceneId);
+    };
+}
 
 /** 预览来源的判定结果。image 之外都不渲染 <img>。 */
 export type PrevisPreviewSource = { kind: "image"; url: string; storageKey?: string } | { kind: "loading" } | { kind: "empty" };
@@ -64,14 +98,7 @@ export type PrevisPreviewRequest = {
 export function previsPreviewRequestKey(request: PrevisPreviewRequest) {
     const requestId = request.previewRequestId?.trim();
     if (requestId) return `id:${requestId}`;
-    return [
-        "fallback",
-        request.canvasId?.trim() || "",
-        request.sceneId?.trim() || "",
-        request.shotId?.trim() || "",
-        Number.isFinite(request.duration) ? String(request.duration) : "",
-        Number.isFinite(request.fps) ? String(request.fps) : "",
-    ].join(":");
+    return ["fallback", request.canvasId?.trim() || "", request.sceneId?.trim() || "", request.shotId?.trim() || "", Number.isFinite(request.duration) ? String(request.duration) : "", Number.isFinite(request.fps) ? String(request.fps) : ""].join(":");
 }
 
 /** Agent 事件只有命中当前画布、场景和活动镜头时才允许触发浏览器录制。 */

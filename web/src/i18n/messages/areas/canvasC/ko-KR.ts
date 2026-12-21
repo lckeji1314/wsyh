@@ -39,7 +39,9 @@ export const koKR: DeepStringRecord<typeof zhCN> = {
     },
     nodeList: {
         title: "캔버스 노드",
-        searchPlaceholder: "노드, 챕터, 샷, 모델 또는 태그 검색…",
+        searchPlaceholder: "노드, ID, 챕터, 샷, 모델 또는 태그 검색…",
+        recent: "최근 편집한 노드 {{count}}개",
+        limited: "검색 결과 {{total}}개 중 {{count}}개 표시",
         searchLabel: "캔버스 노드 검색",
         clearSearch: "검색 지우기",
         found: "노드 {{count}}개를 찾았습니다",

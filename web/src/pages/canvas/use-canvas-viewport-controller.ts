@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, type Dispatch, type MouseEvent, type Se
 import { isNodeHiddenByCollapsedFrame } from "@/lib/canvas/canvas-frame";
 import { isHiddenBatchChild } from "@/lib/canvas/canvas-project-domain";
 import { applyCanvasLiveViewport, setCanvasGestureActive } from "@/lib/canvas/canvas-live-viewport";
-import { getCanvasNodesBounds, viewportAtScale, viewportForBounds, type CanvasViewportSize } from "@/lib/canvas/canvas-viewport";
+import { getCanvasNodesBounds, viewportAtScale, viewportForBounds, type CanvasBounds, type CanvasViewportSize } from "@/lib/canvas/canvas-viewport";
 import { CanvasNodeType, type CanvasNodeData, type ContextMenuState, type Position, type ViewportTransform } from "@/types/canvas";
 import { useCanvasViewportTransition } from "./use-canvas-viewport-transition";
 import { unobscuredCanvasArea, viewportForAgentNodes } from "@/lib/canvas/canvas-viewport";
@@ -207,6 +207,43 @@ export function useCanvasViewportController({
         return screenToCanvas((rect?.left || 0) + (rect?.width || size.width) / 2, (rect?.top || 0) + (rect?.height || size.height) / 2);
     }, [containerRef, screenToCanvas, size.height, size.width]);
 
+    // 仅在添加时测量。悬浮面板在视口内占位，已停靠在视口外的面板无需再次扣减。
+    const getCanvasPlacementBounds = useCallback((): CanvasBounds | undefined => {
+        const container = containerRef.current;
+        if (!container) return;
+        const rect = container.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const root = container.closest("main") || container;
+        let area = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+        const panels = [...root.querySelectorAll(".canvas-topbar, .canvas-main-toolbar, .canvas-workspace-zoom-controls, .canvas-workspace-shell, .canvas-project-sidebar"), container.ownerDocument.querySelector(".canvas-agent-panel")];
+        for (const panel of panels) {
+            const box = panel?.getBoundingClientRect();
+            if (!box?.width || !box.height) continue;
+            const free = unobscuredCanvasArea({ width: area.right - area.left, height: area.bottom - area.top }, { left: box.left - area.left, top: box.top - area.top, right: box.right - area.left, bottom: box.bottom - area.top });
+            area = { left: area.left + free.left, top: area.top + free.top, right: area.left + free.right, bottom: area.top + free.bottom };
+        }
+        const { x, y, k } = viewportRef.current;
+        const margin = Math.min(16, (area.right - area.left) / 4, (area.bottom - area.top) / 4);
+        return { left: (area.left - rect.left + margin - x) / k, top: (area.top - rect.top + margin * 2 - y) / k, right: (area.right - rect.left - margin - x) / k, bottom: (area.bottom - rect.top - margin - y) / k };
+    }, [containerRef, viewportRef]);
+
+    const revealCanvasPlacement = useCallback(
+        (position: Position, nodeSize: CanvasViewportSize) => {
+            const bounds = getCanvasPlacementBounds();
+            if (!bounds) return;
+            const shift = (start: number, extent: number, min: number, max: number) => {
+                if (extent > max - min) return (min + max - extent) / 2 - start;
+                return Math.max(min, Math.min(max - extent, start)) - start;
+            };
+            const dx = shift(position.x, nodeSize.width, bounds.left, bounds.right);
+            const dy = shift(position.y, nodeSize.height, bounds.top, bounds.bottom);
+            if (!dx && !dy) return;
+            const { x, y, k } = viewportRef.current;
+            transitionViewportTo({ x: x + dx * k, y: y + dy * k, k });
+        },
+        [getCanvasPlacementBounds, transitionViewportTo, viewportRef],
+    );
+
     const focusNodesInView = useCallback(
         (targetNodes: CanvasNodeData[], maxScale = 1) => {
             const bounds = getCanvasNodesBounds(targetNodes);
@@ -325,6 +362,8 @@ export function useCanvasViewportController({
         focusCanvasImageNode,
         focusCanvasNode,
         getCanvasCenter,
+        getCanvasPlacementBounds,
+        revealCanvasPlacement,
         handleCanvasDoubleClick,
         handleViewportChange,
         handleViewportPreviewChange,

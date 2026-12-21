@@ -14,7 +14,7 @@ import { resolvePrevisObjectBox } from "@/lib/canvas/previs/previs-frame-bounds"
 import { previsMannequinExtents, resolvePrevisMannequinProfile } from "@/lib/canvas/previs/previs-mannequin";
 import { previsPathEase } from "@/lib/canvas/previs/previs-motion-path";
 import { PREVIS_AUTO_ASPECT_FALLBACK, previsAspectValue, previsFramingDistance } from "@/lib/canvas/previs/previs-optics";
-import { interpolatePrevisKeyframeLift, interpolatePrevisTransform } from "@/lib/canvas/previs/previs-scene";
+import { interpolatePrevisCameraTarget, interpolatePrevisKeyframeLift, interpolatePrevisTransform } from "@/lib/canvas/previs/previs-scene";
 import { evaluatePrevisTravel } from "@/lib/canvas/previs/previs-travel";
 import type { PrevisCamera, PrevisCameraFollowSide, PrevisCameraMoveParams, PrevisCameraMoveSegment, PrevisCameraTechnique, PrevisObject, PrevisScene, PrevisVec3 } from "@/types/previs";
 
@@ -469,7 +469,8 @@ export function evaluatePrevisCamera(scene: PrevisCameraEvaluationScene, camera:
     const t = Number.isFinite(time) ? time : 0;
     const transform = interpolatePrevisTransform(camera.transform, camera.keyframes, t);
     const moves = orderedPrevisCameraMoves(camera.moves);
-    let state: State = { position: transform.position, target: camera.target, focalLength: camera.focalLength, roll: 0 };
+    const target = interpolatePrevisCameraTarget(camera.keyframes, t) ?? camera.target;
+    let state: State = { position: transform.position, target, focalLength: camera.focalLength, roll: 0 };
     if (moves.length) {
         const context: Context = { objects: new Map(scene.objects.map((object) => [object.id, object])), aspect: resolvePrevisCameraFramingAspect(scene, camera.id) };
         for (const move of moves) state = applyMove(state, move, t, context);

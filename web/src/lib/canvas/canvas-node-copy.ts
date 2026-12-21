@@ -1,5 +1,8 @@
+import { nanoid } from "nanoid";
 import { resetGenerationTaskMetadata } from "@/lib/canvas/canvas-project-generation";
-import { CanvasNodeType, type CanvasNodeData, type CanvasNodeMetadata, type StoryboardRow } from "@/types/canvas";
+import { buildCanvasResourceInputResolver } from "@/lib/canvas/canvas-resource-references";
+import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type CanvasNodeMetadata, type Position, type StoryboardRow } from "@/types/canvas";
+import type { PrevisScene } from "@/types/previs";
 
 const COPY_TITLE_SUFFIX = /^(.*)_copy(\d+)$/i;
 
@@ -28,8 +31,8 @@ const COPIED_MEDIA_RESULT_FIELDS = [
 type IsolateCopiedNodeMetadataOptions = {
     /** 创建视频参数变体时只复制生成配置，不复制当前媒体结果。 */
     clearMediaResult?: boolean;
-    /** 视频参数变体的引用节点可以留在画布外，不能因未参与复制而丢失。 */
-    preserveExternalReferences?: boolean;
+    /** 原地创建副本时，外部引用仅保留仍存在的节点。 */
+    preserveExternalReferences?: boolean | ReadonlySet<string>;
     /** 独立视频任务模板不再绑定原短剧对象。 */
     clearDramaBinding?: boolean;
 };
@@ -49,17 +52,147 @@ export function prepareCanvasNodeForClipboard(node: CanvasNodeData): CanvasNodeD
     return { ...node, position: { ...node.position }, metadata };
 }
 
-export function nextCopiedNodeTitle(sourceTitle: string, existingTitles: Iterable<string>) {
-    const sourceMatch = sourceTitle.match(COPY_TITLE_SUFFIX);
-    const baseTitle = (sourceMatch?.[1] || sourceTitle.replace(/ Copy$/i, "")).trim() || sourceTitle.trim() || "未命名节点";
-    let maxCopyIndex = 0;
+function createCopyTitleAllocator(existingTitles: Iterable<string>) {
+    const indices = new Map<string, number>();
     for (const title of existingTitles) {
         const match = title.match(COPY_TITLE_SUFFIX);
-        if (!match || match[1] !== baseTitle) continue;
+        if (!match) continue;
         const copyIndex = Number(match[2]);
-        if (Number.isSafeInteger(copyIndex)) maxCopyIndex = Math.max(maxCopyIndex, copyIndex);
+        if (Number.isSafeInteger(copyIndex)) indices.set(match[1], Math.max(indices.get(match[1]) || 0, copyIndex));
     }
-    return `${baseTitle}_copy${maxCopyIndex + 1}`;
+    return (sourceTitle: string) => {
+        const sourceMatch = sourceTitle.match(COPY_TITLE_SUFFIX);
+        const baseTitle = (sourceMatch?.[1] || sourceTitle.replace(/ Copy$/i, "")).trim() || sourceTitle.trim() || "未命名节点";
+        const index = (indices.get(baseTitle) || 0) + 1;
+        indices.set(baseTitle, index);
+        return `${baseTitle}_copy${index}`;
+    };
+}
+
+export function nextCopiedNodeTitle(sourceTitle: string, existingTitles: Iterable<string>) {
+    return createCopyTitleAllocator(existingTitles)(sourceTitle);
+}
+
+export function canvasCopySources(nodes: CanvasNodeData[], selection: ReadonlySet<string>) {
+    const ids = new Set(selection);
+    for (const node of nodes) {
+        if (!selection.has(node.id) && !(node.parentId && selection.has(node.parentId))) continue;
+        ids.add(node.id);
+        node.metadata?.imageLayerGroup?.layers.forEach((layer) => ids.add(layer.nodeId));
+    }
+    return nodes.filter((node) => ids.has(node.id));
+}
+
+// 使用复制时的混合顺序。内部边来自快照，外部边必须仍连着原目标，新接入的参考排在已知槽位之后。
+function clipboardInputEdges(snapshot: CanvasConnection[], live: CanvasConnection[], idMap: ReadonlyMap<string, string>) {
+    const external = new Map(live.filter((edge) => !idMap.has(edge.fromNodeId) && idMap.has(edge.toNodeId)).map((edge) => [edge.id, edge]));
+    const ordered: CanvasConnection[] = [];
+    for (const edge of snapshot) {
+        if (idMap.has(edge.fromNodeId)) ordered.push(edge);
+        else {
+            const current = external.get(edge.id);
+            if (!current || current.toNodeId !== edge.toNodeId) continue;
+            ordered.push(current);
+            external.delete(edge.id);
+        }
+    }
+    return [...ordered, ...external.values()];
+}
+
+/** 拖动与快捷复制使用实时入边，粘贴时保留内外参考的编号顺序。 */
+export function createCanvasNodeCopies(sources: CanvasNodeData[], nodes: CanvasNodeData[], connections: CanvasConnection[], offset: Position, clipboardConnections?: CanvasConnection[]) {
+    const idMap = new Map(sources.map((node) => [node.id, `${node.type}-${nanoid()}`]));
+    const existing = new Set(nodes.map((node) => node.id));
+    const allocateTitle = createCopyTitleAllocator(nodes.map((node) => node.title));
+    const now = new Date().toISOString();
+    const detachedBatchRoots = new Map<string, string>();
+    const copies = sources.map((node) => {
+        const id = idMap.get(node.id)!;
+        const metadata = isolateCopiedNodeMetadata(node, idMap, { preserveExternalReferences: existing, clearDramaBinding: !clipboardConnections });
+        if (node.metadata?.batchRootId && !metadata.batchRootId) detachedBatchRoots.set(node.id, node.metadata.batchRootId);
+        if (node.type === CanvasNodeType.Drawing) {
+            metadata.drawingId = `${id}-document`;
+            metadata.drawingRevision = 0;
+            metadata.drawingUpdatedAt = undefined;
+            metadata.drawingShapeCount = 0;
+            metadata.drawingPageCount = 1;
+        }
+        return {
+            ...node,
+            id,
+            title: allocateTitle(node.title),
+            createdAt: now,
+            updatedAt: now,
+            position: { x: node.position.x + offset.x, y: node.position.y + offset.y },
+            parentId: node.parentId ? idMap.get(node.parentId) : undefined,
+            metadata,
+        };
+    });
+    const edges: CanvasConnection[] = [];
+    const inputs = clipboardConnections ? clipboardInputEdges(clipboardConnections, connections, idMap) : connections;
+    for (const connection of inputs) {
+        const toNodeId = idMap.get(connection.toNodeId);
+        if (!toNodeId || detachedBatchRoots.get(connection.toNodeId) === connection.fromNodeId) continue;
+        const from = idMap.get(connection.fromNodeId);
+        // 输出归属不能跨组继承，否则单独复制的结果仍受原分镜或表格控制。
+        if (!from && (!existing.has(connection.fromNodeId) || connection.relation === "batch-output" || connection.relation === "storyboard-output")) continue;
+        edges.push({ ...connection, id: nanoid(), fromNodeId: from || connection.fromNodeId, toNodeId });
+    }
+    if (detachedBatchRoots.size) {
+        // 分组线不是参考图。候选图独立出来时，只有没有显式入边的副本才需补上原批次继承的输入。
+        const explicitTargets = new Set(edges.map((edge) => edge.toNodeId));
+        const resolve = buildCanvasResourceInputResolver(
+            clipboardConnections ? [...nodes.filter((node) => !idMap.has(node.id)), ...sources] : nodes,
+            clipboardConnections ? [...inputs, ...connections.filter((edge) => !idMap.has(edge.toNodeId))] : connections,
+        );
+        for (const sourceId of detachedBatchRoots.keys()) {
+            const toNodeId = idMap.get(sourceId)!;
+            if (explicitTargets.has(toNodeId)) continue;
+            for (const input of resolve(sourceId)) {
+                if (input.id !== sourceId) edges.push({ id: nanoid(), fromNodeId: idMap.get(input.id) || input.id, toNodeId });
+            }
+        }
+    }
+    return { nodes: copies, connections: edges };
+}
+
+/** 只处理尚未提交的新节点。场景内的对象和机位 ID 由场景隔离，跨画布节点的引用则需重映射。 */
+export function cloneCopiedPrevisScenes(copies: CanvasNodeData[], scenes: PrevisScene[], existing: CanvasNodeData[]) {
+    const byId = new Map(scenes.map((scene) => [scene.id, scene]));
+    const nodeIds = new Map<string, string>();
+    for (const node of copies) if (node.metadata?.copiedFromNodeId) nodeIds.set(node.metadata.copiedFromNodeId, node.id);
+    const existingIds = new Set(existing.map((node) => node.id));
+    const reference = (id: string) => nodeIds.get(id) ?? (existingIds.has(id) ? id : undefined);
+    const created: PrevisScene[] = [];
+    for (const copy of copies) {
+        const metadata = copy.metadata;
+        if (!metadata?.previsSceneId) continue;
+        const source = byId.get(metadata.previsSceneId);
+        if (!source?.shots.length) return null;
+        const scene = structuredClone(source);
+        const shots = new Map(scene.shots.map((shot) => [shot.id, nanoid()]));
+        scene.id = nanoid();
+        scene.createdAt = scene.updatedAt = new Date().toISOString();
+        for (const shot of scene.shots) {
+            shot.id = shots.get(shot.id)!;
+            shot.previewNodeId = remapOwnedNodeId(shot.previewNodeId, nodeIds);
+            shot.depthNodeId = remapOwnedNodeId(shot.depthNodeId, nodeIds);
+            shot.normalNodeId = remapOwnedNodeId(shot.normalNodeId, nodeIds);
+        }
+        scene.activeShotId = shots.get(source.activeShotId) ?? scene.shots[0].id;
+        if (scene.environment?.sourceNodeId) scene.environment.sourceNodeId = reference(scene.environment.sourceNodeId);
+        for (const object of scene.objects) {
+            if (object.sourceNodeId) object.sourceNodeId = reference(object.sourceNodeId);
+            if (object.characterBinding) {
+                const id = reference(object.characterBinding.referenceNodeId);
+                object.characterBinding = id ? { ...object.characterBinding, referenceNodeId: id } : undefined;
+            }
+        }
+        metadata.previsSceneId = scene.id;
+        metadata.previsShotId = shots.get(metadata.previsShotId ?? "") ?? scene.activeShotId;
+        created.push(scene);
+    }
+    return created;
 }
 
 function remapReferenceId(nodeId: string | undefined, idMap: ReadonlyMap<string, string>) {
@@ -68,6 +201,10 @@ function remapReferenceId(nodeId: string | undefined, idMap: ReadonlyMap<string,
 
 function remapOwnedNodeId(nodeId: string | undefined, idMap: ReadonlyMap<string, string>) {
     return nodeId ? idMap.get(nodeId) : undefined;
+}
+
+function remapNodeMentions(prompt: string, idMap: ReadonlyMap<string, string>) {
+    return prompt.replace(/@\[node:([^\]]+)\]/g, (token, id: string) => (idMap.has(id) ? `@[node:${idMap.get(id)}]` : token));
 }
 
 function remapReferenceIds(nodeIds: string[] | undefined, idMap: ReadonlyMap<string, string>) {
@@ -87,7 +224,7 @@ function copyStoryboardRow(row: StoryboardRow, idMap: ReadonlyMap<string, string
         assetBindings: (row.assetBindings || []).map((binding) => ({ ...binding, nodeId: remapReferenceId(binding.nodeId, idMap)! })),
         imageNodeId,
         videoNodeId,
-        status: hasCopiedOutput ? row.status : "idle",
+        status: hasCopiedOutput && row.status === "success" ? "success" : "idle",
         errorDetails: undefined,
     };
 }
@@ -101,9 +238,41 @@ function copyStoryboardRow(row: StoryboardRow, idMap: ReadonlyMap<string, string
  */
 export function isolateCopiedNodeMetadata(node: CanvasNodeData, idMap: ReadonlyMap<string, string>, options: IsolateCopiedNodeMetadataOptions = {}): CanvasNodeMetadata {
     const clearMediaResult = options.clearMediaResult === true;
-    const remapReference = options.preserveExternalReferences ? remapReferenceId : remapOwnedNodeId;
+    const external = options.preserveExternalReferences;
+    const remapReference = (id?: string) => (id ? idMap.get(id) || (external && (external === true || external.has(id)) ? id : undefined) : undefined);
     const metadata = resetGenerationTaskMetadata(node.metadata, clearMediaResult ? "idle" : node.metadata?.content ? "success" : "idle");
-    if (options.clearDramaBinding) delete metadata.dramaRef;
+    if (options.clearDramaBinding) {
+        delete metadata.dramaRef;
+        delete metadata.dramaSegmentImage;
+    }
+    // 后台任务恢复还会读取助手、样片和工具各自的任务标记。
+    delete metadata.agentGenerationContinuation;
+    delete metadata.lastGenerationRequestFingerprint;
+    delete metadata.producedModelCandidate;
+    delete metadata.generationOutputIndex;
+    delete metadata.videoDraftSourceTaskId;
+    delete metadata.videoDraftStage;
+    delete metadata.videoDraftError;
+    delete metadata.fileUpload;
+    delete metadata.fileUploadProgress;
+    if (metadata.artCritique) {
+        metadata.artCritique = {
+            ...metadata.artCritique,
+            sourceNodeId: remapReferenceId(metadata.artCritique.sourceNodeId, idMap),
+            stageTaskIds: undefined,
+            billingRunId: undefined,
+            lastRunId: undefined,
+            analysisStage: undefined,
+            status: metadata.artCritique.status === "running" ? "idle" : metadata.artCritique.status,
+        };
+    }
+    if (metadata.mediaConversion) {
+        metadata.mediaConversion = {
+            ...metadata.mediaConversion,
+            sourceNodeId: remapReferenceId(metadata.mediaConversion.sourceNodeId, idMap),
+            status: metadata.mediaConversion.status === "processing" ? "idle" : metadata.mediaConversion.status,
+        };
+    }
     if (clearMediaResult && (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio || node.type === CanvasNodeType.Model)) {
         clearCopiedMediaResultMetadata(metadata);
         if (node.type === CanvasNodeType.Video) {
@@ -161,10 +330,22 @@ export function isolateCopiedNodeMetadata(node: CanvasNodeData, idMap: ReadonlyM
         metadata.generationResultPlacement = "replace-node";
     }
     metadata.frame = node.metadata?.frame ? { ...node.metadata.frame } : undefined;
+    if (metadata.prompt) metadata.prompt = remapNodeMentions(metadata.prompt, idMap);
+    if (metadata.composerContent) metadata.composerContent = remapNodeMentions(metadata.composerContent, idMap);
+    if (metadata.audioVoiceBindings)
+        metadata.audioVoiceBindings = metadata.audioVoiceBindings.map(({ characterNodeId, audioNodeId }) => ({
+            characterNodeId: idMap.get(characterNodeId) || characterNodeId,
+            audioNodeId: idMap.get(audioNodeId) || audioNodeId,
+        }));
+    if (metadata.assetBindings) metadata.assetBindings = metadata.assetBindings.map((binding) => ({ ...binding, nodeId: idMap.get(binding.nodeId) || binding.nodeId }));
+    if (metadata.videoEnhance) metadata.videoEnhance = { ...metadata.videoEnhance, sourceNodeId: idMap.get(metadata.videoEnhance.sourceNodeId) || metadata.videoEnhance.sourceNodeId };
+    if (metadata.videoDepth) metadata.videoDepth = { ...metadata.videoDepth, sourceNodeId: idMap.get(metadata.videoDepth.sourceNodeId) || metadata.videoDepth.sourceNodeId };
+    metadata.imageEditSourceNodeId = remapReferenceId(node.metadata?.imageEditSourceNodeId, idMap);
+    metadata.videoFrameSourceNodeId = remapReferenceId(node.metadata?.videoFrameSourceNodeId, idMap);
     metadata.modelReferenceViews = node.metadata?.modelReferenceViews
         ? Object.fromEntries(
               Object.entries(node.metadata.modelReferenceViews).flatMap(([id, view]) => {
-                  const mapped = remapReference(id, idMap);
+                  const mapped = remapReference(id);
                   return mapped ? [[mapped, view]] : [];
               }),
           )
@@ -172,30 +353,33 @@ export function isolateCopiedNodeMetadata(node: CanvasNodeData, idMap: ReadonlyM
     if (metadata.generationSpec)
         metadata.generationSpec = {
             ...metadata.generationSpec,
+            prompt: remapNodeMentions(metadata.generationSpec.prompt, idMap),
             options: { ...metadata.generationSpec.options },
             referenceBindings: metadata.generationSpec.referenceBindings
                 .flatMap((binding) => {
                     if (!binding.nodeId) return [{ ...binding }];
-                    const nodeId = remapReference(binding.nodeId, idMap);
+                    const nodeId = remapReference(binding.nodeId);
                     return nodeId ? [{ ...binding, id: `node:${nodeId}`, nodeId }] : [];
                 })
                 .map((binding, order) => ({ ...binding, order })),
         };
-    metadata.referenceSetId = remapReference(node.metadata?.referenceSetId, idMap);
-    metadata.referenceAssetNodeIds = node.metadata?.referenceAssetNodeIds?.map((nodeId) => remapReference(nodeId, idMap)).filter((nodeId): nodeId is string => Boolean(nodeId));
-    metadata.videoStartFrameNodeId = remapReferenceId(node.metadata?.videoStartFrameNodeId, idMap);
-    metadata.videoEndFrameNodeId = remapReferenceId(node.metadata?.videoEndFrameNodeId, idMap);
-    metadata.previsPreviewNodeId = remapReference(node.metadata?.previsPreviewNodeId, idMap);
-    metadata.previsDepthNodeId = remapReference(node.metadata?.previsDepthNodeId, idMap);
-    metadata.previsDepthVideoNodeId = remapReference(node.metadata?.previsDepthVideoNodeId, idMap);
-    metadata.previsNormalNodeId = remapReference(node.metadata?.previsNormalNodeId, idMap);
+    metadata.referenceSetId = remapReference(node.metadata?.referenceSetId);
+    metadata.referenceAssetNodeIds = node.metadata?.referenceAssetNodeIds?.map(remapReference).filter((nodeId): nodeId is string => Boolean(nodeId));
+    metadata.videoStartFrameNodeId = external ? remapReference(node.metadata?.videoStartFrameNodeId) : remapReferenceId(node.metadata?.videoStartFrameNodeId, idMap);
+    metadata.videoEndFrameNodeId = external ? remapReference(node.metadata?.videoEndFrameNodeId) : remapReferenceId(node.metadata?.videoEndFrameNodeId, idMap);
+    // 预演输出会原位重写，只能绑定同组副本。
+    metadata.previsPreviewNodeId = remapOwnedNodeId(node.metadata?.previsPreviewNodeId, idMap);
+    metadata.previsDepthNodeId = remapOwnedNodeId(node.metadata?.previsDepthNodeId, idMap);
+    metadata.previsDepthVideoNodeId = remapOwnedNodeId(node.metadata?.previsDepthVideoNodeId, idMap);
+    metadata.previsNormalNodeId = remapOwnedNodeId(node.metadata?.previsNormalNodeId, idMap);
+    metadata.previsClayVideoNodeId = remapOwnedNodeId(node.metadata?.previsClayVideoNodeId, idMap);
 
     const characterViewNodeIds = node.metadata?.characterViewNodeIds;
     const copiedCharacterViewNodeIds = characterViewNodeIds
         ? {
-              front: remapReference(characterViewNodeIds.front, idMap),
-              side: remapReference(characterViewNodeIds.side, idMap),
-              back: remapReference(characterViewNodeIds.back, idMap),
+              front: remapReference(characterViewNodeIds.front),
+              side: remapReference(characterViewNodeIds.side),
+              back: remapReference(characterViewNodeIds.back),
           }
         : undefined;
     metadata.characterViewNodeIds = copiedCharacterViewNodeIds && Object.values(copiedCharacterViewNodeIds).some(Boolean) ? copiedCharacterViewNodeIds : undefined;

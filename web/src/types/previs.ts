@@ -188,6 +188,8 @@ export type PrevisKeyframe = {
     time: number;
     transform: PrevisTransform;
     easing?: PrevisKeyframeEasing;
+    /** 掌镜摄影机的世界焦点，与机位同步插值。其他轨道沿用原有语义。 */
+    target?: PrevisVec3;
     /** 演员离地高度（米）：演员位置始终贴地，路径高度写在这里，在求值时抬起人偶。 */
     lift?: number;
 };
@@ -280,6 +282,8 @@ export type PrevisMotionClip = {
     duration: number;
     playbackRate: number;
     loop: boolean;
+    /** 接拍时固定采样的模型动画局部秒数，0 表示首帧。 */
+    frozenTime?: number;
 };
 
 export type PrevisCharacterBinding = {
@@ -306,6 +310,8 @@ export type PrevisObject = {
     motionClips?: PrevisMotionClip[];
     activeMotionClipId?: string;
     characterBinding?: PrevisCharacterBinding;
+    /** 接拍人偶的基础姿势，后续走位和动作可覆盖。 */
+    initialBoneRotations?: Partial<Record<PrevisHumanoidBone, PrevisQuat>>;
     boneOverrides?: Partial<Record<PrevisHumanoidBone, PrevisQuat>>;
     boneTracks?: PrevisBoneTrack[];
     sourceNodeId?: string;

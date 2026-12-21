@@ -69,6 +69,16 @@ import { ConfigProvider, Dropdown } from "antd";
 import { getAntThemeConfig } from "@/lib/app-theme";
 import { formatPrevisTimeOfDay } from "@/lib/canvas/previs/previs-world";
 import { PrevisWorldToolbar } from "./previs-world-toolbar";
+import { PrevisPilot } from "./previs-pilot";
+import { PrevisShotStrip } from "./previs-shot-strip";
+import { PrevisReferenceOverlay } from "./previs-reference-overlay";
+import { previsPilotCameraAt, updatePrevisPilotPoint } from "@/lib/canvas/previs/previs-pilot";
+import { continuePrevisScene, createDialogueCoverage } from "@/lib/canvas/previs/previs-shot-tools";
+import { createPrevisSceneFromTemplate } from "@/lib/canvas/previs/previs-templates";
+import { PREVIS_DEFAULT_WORLD } from "@/lib/canvas/previs/previs-world";
+import { getPrevisCardPreview, setPrevisCardPreview } from "@/lib/canvas/previs/previs-preview";
+import { getActiveUserScope } from "@/lib/user-scope";
+import type { PrevisCamera } from "@/types/previs";
 import type { PrevisPropCategoryId } from "@/lib/canvas/previs/previs-prop-catalog";
 
 /** 场景面板顶部的四个添加入口，都打开同一个带预览的弹窗。 */
@@ -132,6 +142,7 @@ export function CanvasPrevisWorkbench({
     initialMode,
     onClose,
     onChange,
+    onContinue,
     onApply,
     onAddToCanvas,
     onDeleteImageNode,
@@ -145,6 +156,7 @@ export function CanvasPrevisWorkbench({
     initialMode?: PrevisMode;
     onClose: () => void;
     onChange: (scene: PrevisScene) => void;
+    onContinue?: (sourceSceneId: string, scene: PrevisScene) => void;
     onApply: (output: PrevisSceneOutput) => Promise<void>;
     onAddToCanvas: (output: PrevisCanvasExport) => Promise<void>;
     onDeleteImageNode: (nodeId: string) => void;
@@ -195,6 +207,13 @@ export function CanvasPrevisWorkbench({
     const outputLockRef = useRef(false);
     const [screenRecording, setScreenRecording] = useState<"shot" | "window" | null>(null);
     const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
+    const [referenceOpen, setReferenceOpen] = useState(false);
+    const [piloting, setPiloting] = useState(false);
+    const [pilotCamera, setPilotCamera] = useState<PrevisCamera | null>(null);
+    const [previewReady, setPreviewReady] = useState(0);
+    const markPreviewReady = useCallback(() => setPreviewReady((value) => value + 1), []);
+    const [switching, setSwitching] = useState(false);
+    const viewportArea = useRef<HTMLElement>(null);
     const [monitorOpen, setMonitorOpen] = useState(false);
     const monitorRef = useRef<PrevisMonitorHandle | null>(null);
     const windowRecorderRef = useRef<{ stop: () => void } | null>(null);
@@ -209,7 +228,7 @@ export function CanvasPrevisWorkbench({
     trajectoryDraftRef.current = trajectoryDraft;
     const [inspectorOpen, setInspectorOpen] = useState(false);
     /** 未选中对象时右侧面板显示「世界」还是「镜头」。 */
-    const [sceneTab, setSceneTab] = useState<"world" | "shot">("world");
+    const [sceneTab, setSceneTab] = useState<"world" | "shot" | "frames">("world");
     const [scenePanelOpen, setScenePanelOpen] = useState(false);
     // 桌面端侧栏常驻，可收起换取沉浸视口；窄屏下改为 scenePanelOpen/inspectorOpen 控制的浮层。
     // 世界视口全屏：对象列表默认收起，从左侧工具条「列表」打开。
@@ -399,6 +418,11 @@ export function CanvasPrevisWorkbench({
     const selectedLight = draft?.lights?.find((item) => item.id === selectedLightId) || null;
     const selectedCamera = draft?.cameras?.find((item) => item.id === selectedCameraId) || null;
     const inspectorCamera = selectedCamera || activeCamera;
+    const previewScene = useMemo(() => {
+        if (!draft || !pilotCamera || !activeShot) return draft;
+        return { ...draft, cameras: [...draft.cameras, pilotCamera], shots: draft.shots.map((shot) => (shot.id === activeShot.id ? { ...shot, cameraId: pilotCamera.id, cameraMove: "static" as const } : shot)) };
+    }, [draft, pilotCamera, activeShot]);
+    const outputBusy = recording || depthExporting || capturing || saving || !!screenRecording || addingToCanvas || switching;
     // 写入关键帧的目的时间用吸附值；取值/显示/手势起点一律用 raw playhead，
     // 否则处在两个帧格之间时 AutoKey OFF 的增量会从错误起点计算而产生漂移。
     const snappedPlayhead = snapPrevisTime(playhead, activeShot?.fps || 24);
@@ -548,29 +572,18 @@ export function CanvasPrevisWorkbench({
         stagedTransaction.end("cancel");
         mirrorDraft();
 
-        // 异步生成缩略图，不阻塞关闭流程
-        if (viewportRef.current && draftRef.current && activeShot) {
-            const currentScene = draftRef.current;
-            const currentShot = activeShot;
-            setTimeout(() => {
-                void (async () => {
-                    try {
-                        const thumbnail = await viewportRef.current?.capture("clay");
-                        if (thumbnail) {
-                            await onApply({
-                                scene: currentScene,
-                                shot: currentShot,
-                                prompt: compilePrevisPrompt(currentScene, currentShot),
-                                beauty: thumbnail,
-                                clayVideo: undefined,
-                                clayVideoMimeType: "",
-                            });
-                        }
-                    } catch (error) {
-                        console.warn("世界引擎缩略图后台生成失败", error);
-                    }
-                })();
-            }, 100);
+        // capture 同步取出当前视口像素，编码可以在关闭后完成。预览只写本机缓存。
+        const source = draftRef.current;
+        if (source && activeShot && viewportRef.current && !getPrevisCardPreview(source, activeShot.id)) {
+            const scope = getActiveUserScope();
+            void viewportRef.current
+                .capture("beauty", { shotId: activeShot.id, time: 0, longEdge: 480 })
+                .then((blob) => {
+                    if (scope === getActiveUserScope()) setPrevisCardPreview(source, activeShot.id, blob);
+                })
+                .catch(() => {
+                    /* 未就绪或上下文丢失时保留卡片平面图。 */
+                });
         }
 
         void (async () => {
@@ -884,6 +897,7 @@ export function CanvasPrevisWorkbench({
      * 没有选中对象时的 Delete 仍然交还给浏览器。
      */
     const runShortcut = (action: PrevisShortcutAction): boolean => {
+        if (piloting || switching) return false;
         switch (action.kind) {
             case "transform-mode":
                 setTransformMode(action.mode);
@@ -988,15 +1002,19 @@ export function CanvasPrevisWorkbench({
                     if (item.id !== id) return item;
                     // 机位取景由 target 决定：平移时保持盯住原焦点；旋转时按新朝向把焦点推到同样距离。
                     const rotated = to.rotation.some((value, index) => Math.abs(value - from.rotation[index]) > 1e-4);
-                    if (!rotated) return { ...item, transform: { ...to, scale: [1, 1, 1] } };
-                    const distance = Math.max(0.5, new Vector3(...item.target).distanceTo(new Vector3(...from.position)));
-                    const forward = new Vector3(0, 0, -1).applyEuler(new Euler(...to.rotation)).multiplyScalar(distance);
-                    const target: PrevisVec3 = [to.position[0] + forward.x, to.position[1] + forward.y, to.position[2] + forward.z];
-                    return { ...item, transform: { ...to, scale: [1, 1, 1] }, target };
+                    const pose = previsPilotCameraAt(item, snappedPlayhead);
+                    const transform: PrevisTransform = { ...to, scale: [1, 1, 1] };
+                    let target = pose.target;
+                    if (rotated) {
+                        const distance = Math.max(0.5, new Vector3(...pose.target).distanceTo(new Vector3(...from.position)));
+                        const forward = new Vector3(0, 0, -1).applyEuler(new Euler(...to.rotation)).multiplyScalar(distance);
+                        target = [to.position[0] + forward.x, to.position[1] + forward.y, to.position[2] + forward.z];
+                    }
+                    return pose === item ? { ...item, transform, target } : updatePrevisPilotPoint(item, snappedPlayhead, transform, target);
                 }),
             }));
         },
-        [commit],
+        [commit, snappedPlayhead],
     );
 
     /** 骨骼写入语义：静态覆盖 + autoKey 时在吸附播放头补关键帧。gizmo 与数值编辑器共用。 */
@@ -1306,8 +1324,8 @@ export function CanvasPrevisWorkbench({
                 brandName,
                 renderFrame: () => {
                     const state = monitorStateRef.current;
-                    if (!state.shot) return null;
-                    return { canvas: activeSurface.render(state.mode, state.playhead), shotName: state.shot.name, timecode: formatPrevisTimecode(state.playhead, state.shot.fps), mode: state.mode };
+                    if (!state.shot || !activeSurface.needsRender(state.mode, state.playhead, state.shot.id)) return null;
+                    return { canvas: activeSurface.render(state.mode, state.playhead, state.shot.id), shotName: state.shot.name, timecode: formatPrevisTimecode(state.playhead, state.shot.fps), mode: state.mode };
                 },
                 onClosed: () => {
                     activeSurface.dispose();
@@ -1690,13 +1708,86 @@ export function CanvasPrevisWorkbench({
 
     if (!open || !draft || !activeShot) return null;
 
+    const seekShot = (id: string, time: number) => {
+        setPlaying(false);
+        if (id !== activeShot.id) commit((current) => ({ ...current, activeShotId: id }));
+        setSelectedCameraId(draft.shots.find((item) => item.id === id)?.cameraId ?? null);
+        setViewMode("camera");
+        setPlayhead(time);
+        if (compactLayout) setInspectorOpen(false);
+    };
+
+    const newScene = async (kind: "blank" | "duplicate" | "continue") => {
+        if (!onContinue || outputBusy || closingRef.current) return;
+        closingRef.current = true;
+        setSwitching(true);
+        setPlaying(false);
+        stagedTransaction.end("commit");
+        const source = draftRef.current;
+        try {
+            if (!source) return;
+            const outcome = resolvePrevisCloseOutcome(await saveController.prepareClose());
+            if (outcome.kind !== "close") {
+                message.error(outcome.message);
+                return;
+            }
+            if (source !== draftRef.current || !viewportRef.current) {
+                message.info("场景已变化，请重新选择镜头");
+                return;
+            }
+            let next: PrevisScene;
+            if (kind === "continue") next = continuePrevisScene(source, activeShot);
+            else if (kind === "duplicate") {
+                const copy = structuredClone(source);
+                const shot = { ...copy.shots.find((item) => item.id === activeShot.id)!, id: nanoid(), name: activeShot.name + " · 副本", previewNodeId: undefined, normalNodeId: undefined, depthNodeId: undefined };
+                const now = new Date().toISOString();
+                next = { ...copy, id: nanoid(), title: source.title + " · 副本", shots: [shot], activeShotId: shot.id, createdAt: now, updatedAt: now };
+            } else next = { ...createPrevisSceneFromTemplate("empty", "空白镜头"), world: { ...PREVIS_DEFAULT_WORLD } };
+            onContinue(source.id, next);
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "创建独立镜头失败，请重试");
+        } finally {
+            closingRef.current = false;
+            setSwitching(false);
+        }
+    };
+
+    const dialogue = (first: string, second: string) => {
+        try {
+            const area = viewportArea.current;
+            const next = createDialogueCoverage(draft, first, second, playhead, area ? area.clientWidth / Math.max(1, area.clientHeight) : undefined);
+            setPlaying(false);
+            commit(() => next);
+            setSelectedObjectId(null);
+            setSelectedLightId(null);
+            setViewMode("camera");
+            setSceneTab("frames");
+            message.success("已生成双人全景和两个过肩镜头");
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "无法生成对话机位");
+        }
+    };
+    const stopPilot = () => {
+        setPiloting(false);
+        setPilotCamera(null);
+    };
+    const savePilot = (camera: PrevisCamera) => {
+        commit((current) => ({ ...current, cameras: [...current.cameras, camera], shots: current.shots.map((shot) => (shot.id === activeShot.id ? { ...shot, cameraId: camera.id, cameraMove: "static" } : shot)) }));
+        stopPilot();
+        setSelectedCameraId(camera.id);
+        setPlayhead(0);
+        setViewMode("camera");
+        openShotSettings();
+        message.success("已保存掌镜机位，可在时间轴编辑关键帧");
+    };
+
     const saveStatusClass = saveIndicator.tone === "danger" ? "is-danger" : saveIndicator.busy ? "is-busy" : "";
     // 世界引擎固定浅色：白色磨砂面板悬浮在世界视口上，不跟随应用暗色模式。
     const workbenchThemeStyle = PREVIS_LIGHT_TOKENS;
 
     return (
         <ConfigProvider theme={PREVIS_LIGHT_ANT_THEME}>
-            <div data-canvas-previs-workbench data-canvas-no-zoom className="previs-desk is-floating fixed inset-0 z-[var(--z-toast)] flex min-h-0 min-w-0 flex-col overflow-hidden" style={workbenchThemeStyle}>
+            <div data-canvas-previs-workbench data-canvas-no-zoom className={`previs-desk is-floating fixed inset-0 z-[var(--z-toast)] flex min-h-0 min-w-0 flex-col overflow-hidden ${piloting ? "is-piloting" : ""}`} style={workbenchThemeStyle}>
                 <header className="previs-desk-header">
                     <div className="pv-float-group pv-float-group--left">
                         <button type="button" className="previs-desk-icon-button" aria-label="关闭世界引擎" title="关闭世界引擎" onClick={closeWorkbench}>
@@ -1822,10 +1913,12 @@ export function CanvasPrevisWorkbench({
 
                 <div className={`pv-layout ${sceneDocked ? "" : "is-scene-collapsed"} ${inspectorDocked ? "" : "is-inspector-collapsed"}`}>
                     <PrevisWorldToolbar
-                        busy={recording || depthExporting}
+                        busy={outputBusy || trajectoryDrawing}
                         active={{
                             world: !selectedObject && !selectedLight && sceneTab === "world" && inspectorDocked,
                             shot: !selectedObject && !selectedLight && sceneTab === "shot" && inspectorDocked,
+                            frames: !selectedObject && !selectedLight && sceneTab === "frames" && inspectorDocked,
+                            reference: referenceOpen,
                             animate: mode === "animate",
                             list: compactLayout ? scenePanelOpen : sceneDocked,
                             shortcuts: shortcutHelpOpen,
@@ -1833,7 +1926,20 @@ export function CanvasPrevisWorkbench({
                         onAction={(action) => {
                             if (action === "world") openWorldSettings();
                             else if (action === "shot") openShotSettings();
-                            else if (action === "layout") openAddDialog("layout");
+                            else if (action === "frames") {
+                                openShotSettings();
+                                setSceneTab("frames");
+                            } else if (action === "reference") {
+                                setSceneDocked(false);
+                                setScenePanelOpen(false);
+                                if (compactLayout) setInspectorOpen(false);
+                                setReferenceOpen((value) => !value);
+                            } else if (action === "pilot" && inspectorCamera && !outputBusy && !trajectoryDrawing) {
+                                setPlaying(false);
+                                setReferenceOpen(false);
+                                setShortcutHelpOpen(false);
+                                setPiloting(true);
+                            } else if (action === "layout") openAddDialog("layout");
                             else if (action === "building") openAddDialog("prop", "base");
                             else if (action === "nature") openAddDialog("prop", "plant");
                             else if (action === "base") openAddDialog("prop", "base");
@@ -2080,10 +2186,11 @@ export function CanvasPrevisWorkbench({
                     </aside>
 
                     {/* CENTER: Single viewport with contextual tool layer */}
-                    <main className="pv-viewport-area">
+                    <main ref={viewportArea} className="pv-viewport-area">
                         <PrevisViewport
                             ref={viewportRef}
-                            scene={draft}
+                            onPreviewReady={markPreviewReady}
+                            scene={previewScene ?? draft}
                             selectedObjectId={selectedObjectId}
                             selectedBone={null}
                             transformMode={transformMode}
@@ -2098,7 +2205,7 @@ export function CanvasPrevisWorkbench({
                             trajectoryDraft={trajectoryDraft}
                             onTrajectoryPoint={handleTrajectoryPoint}
                             onTrajectoryFinish={finishPolyline}
-                            viewMode={viewMode}
+                            viewMode={piloting ? "camera" : viewMode}
                             // 绘制中笔画常从摄影机、人物或道具上起笔：不改选中目标，否则这一笔会画给别人，或切走俯视图。
                             onSelectObject={trajectoryDrawing ? ignoreViewportSelection : setSelectedObjectId}
                             onSelectBone={setSelectedBone}
@@ -2106,7 +2213,7 @@ export function CanvasPrevisWorkbench({
                             onObjectTransform={handleObjectTransform}
                             onBoneTransform={handleBoneTransform}
                             onActorRigReady={handleActorRigReady}
-                            selectedCameraId={selectedCameraId}
+                            selectedCameraId={pilotCamera?.id ?? selectedCameraId}
                             // 视口里点机位 = 要编辑它：留在可编辑视图（CAM 视图会隐藏机位与 gizmo，导致无法拖动）。
                             onSelectCamera={trajectoryDrawing ? undefined : selectSceneCamera}
                             onCameraTransform={handleCameraTransform}
@@ -2118,6 +2225,8 @@ export function CanvasPrevisWorkbench({
                             showNavigation={false}
                         />
                         <CanvasPrevisOnboarding scope={onboardingScope} open={open} restartSignal={onboardingRestartSignal} className="pv-onboarding" />
+                        <PrevisReferenceOverlay imageNodes={imageNodes} open={referenceOpen} onOpenChange={setReferenceOpen} aspectRatio={activeShot.aspectRatio} />
+                        {piloting && inspectorCamera ? <PrevisPilot scene={draft} shot={activeShot} camera={inspectorCamera} playhead={playhead} onPreview={setPilotCamera} onSave={savePilot} onCancel={stopPilot} /> : null}
                         {viewMode === "camera" && (selectedCamera || activeCamera) ? (
                             <div className="pv-cam-hud" role="status">
                                 <Camera className="size-3" />
@@ -2258,7 +2367,9 @@ export function CanvasPrevisWorkbench({
                                           ? "灯光"
                                           : sceneTab === "world"
                                             ? "世界"
-                                            : "镜头"}
+                                            : sceneTab === "frames"
+                                              ? "分镜"
+                                              : "镜头"}
                                 </span>
                             </div>
                             <div className="pv-panel-header__actions">
@@ -2329,6 +2440,7 @@ export function CanvasPrevisWorkbench({
                                             [
                                                 ["world", "世界"],
                                                 ["shot", "镜头"],
+                                                ["frames", "分镜"],
                                             ] as const
                                         ).map(([id, label]) => (
                                             <button key={id} type="button" role="tab" aria-selected={sceneTab === id} className={sceneTab === id ? "is-active" : ""} onClick={() => setSceneTab(id)}>
@@ -2336,7 +2448,7 @@ export function CanvasPrevisWorkbench({
                                             </button>
                                         ))}
                                     </div>
-                                    {sceneTab === "world" ? (
+                                    {sceneTab === "frames" ? null : sceneTab === "world" ? (
                                         <PrevisWorldPanel world={draft.world} onChange={(world) => commit((current) => ({ ...current, world }))} />
                                     ) : (
                                         <ShotInspector
@@ -2369,26 +2481,18 @@ export function CanvasPrevisWorkbench({
                         </div>
 
                         <div className="pv-inspector-footer">
-                            <div className="pv-shot-list" aria-label="镜头列表">
-                                {draft.shots.map((shot, index) => (
-                                    <button
-                                        key={shot.id}
-                                        type="button"
-                                        className={`pv-shot-list__item ${shot.id === activeShot.id ? "is-active" : ""}`}
-                                        onClick={() => {
-                                            commit((current) => ({ ...current, activeShotId: shot.id }));
-                                            setPlayhead(0);
-                                        }}
-                                    >
-                                        <span>{index + 1}</span>
-                                        <strong>{shot.name}</strong>
-                                        <small>{shot.duration}s</small>
-                                    </button>
-                                ))}
-                                <button type="button" className="pv-shot-list__add" aria-label="新增镜头" title="新增镜头" onClick={addShot}>
-                                    <Plus className="size-3.5" />
-                                </button>
-                            </div>
+                            <PrevisShotStrip
+                                scene={draft}
+                                active={activeShot}
+                                viewport={viewportRef}
+                                ready={previewReady}
+                                paused={playing || piloting || outputBusy || trajectoryDrawing}
+                                busy={outputBusy}
+                                onAdd={addShot}
+                                onSeek={seekShot}
+                                onNew={onContinue ? newScene : undefined}
+                                onDialogue={dialogue}
+                            />
                             <details className="pv-prompt-preview">
                                 <summary className="pv-prompt-preview__label">
                                     生成提示词

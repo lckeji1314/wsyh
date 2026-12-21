@@ -59,6 +59,8 @@ type CanvasTheme = (typeof canvasThemes)[keyof typeof canvasThemes];
 type CanvasNodeProps = {
     data: CanvasNodeData;
     renderLOD?: CanvasNodeRenderLOD;
+    overviewHovered?: boolean;
+    onInlineEditingChange?: (id: string, editing: boolean) => void;
     dragOffset?: Position;
     scale: number;
     isSelected: boolean;
@@ -108,6 +110,8 @@ type CanvasNodeProps = {
 export const CanvasNode = React.memo(function CanvasNode({
     data,
     renderLOD = "full",
+    overviewHovered = false,
+    onInlineEditingChange,
     dragOffset,
     scale,
     isSelected,
@@ -153,10 +157,16 @@ export const CanvasNode = React.memo(function CanvasNode({
     onContextMenu,
 }: CanvasNodeProps) {
     const theme = canvasThemes[useActiveTheme()];
-    const [hovered, setHovered] = useState(false);
+    const [pointerInside, setHovered] = useState(false);
+    const hovered = pointerInside || overviewHovered;
     const [isEditingContent, setIsEditingContent] = useState(false);
     const [isEditingTitle, setIsEditingTitle] = useState(false);
-    const [titleDraft, setTitleDraft] = useState(data.title);
+    const editing = isEditingTitle || isEditingContent;
+    useEffect(() => {
+        if (!editing || !onInlineEditingChange) return;
+        onInlineEditingChange(data.id, true);
+        return () => onInlineEditingChange(data.id, false);
+    }, [data.id, editing, onInlineEditingChange]);
     const { download: downloadNode, duplicate: duplicateNode, deleteNode, openMediaVersions, dramaStaleNodeIds, refreshFromDrama } = useCanvasNodeActions();
     const hasImageContent = data.type === CanvasNodeType.Image && Boolean(data.metadata?.content);
     const hasVideoContent = data.type === CanvasNodeType.Video && Boolean(data.metadata?.content);
@@ -207,8 +217,8 @@ export const CanvasNode = React.memo(function CanvasNode({
     }, [isEditingContent]);
 
     useEffect(() => {
-        if (!isEditingTitle) setTitleDraft(data.title);
-    }, [data.title, isEditingTitle]);
+        if (readOnly || data.metadata?.locked || !onTitleChange) setIsEditingTitle(false);
+    }, [readOnly, data.metadata?.locked, onTitleChange]);
 
     useEffect(() => {
         if (!isEditingContent) return;
@@ -224,16 +234,6 @@ export const CanvasNode = React.memo(function CanvasNode({
         window.addEventListener("pointerdown", handleOutsidePointerDown, true);
         return () => window.removeEventListener("pointerdown", handleOutsidePointerDown, true);
     }, [isEditingContent]);
-
-    const commitTitle = () => {
-        const next = titleDraft.trim();
-        setIsEditingTitle(false);
-        if (!next) {
-            setTitleDraft(data.title);
-            return;
-        }
-        if (next !== data.title) onTitleChange?.(data.id, next);
-    };
 
     const connectionTilt = isConnectionTarget && !disableMediaEffects && !dragOffset ? canvasConnectionTilt(data, connectionApproach) : undefined;
     useCanvasConnectionTilt(nodeRef, shellRef, connectionTilt);
@@ -277,18 +277,10 @@ export const CanvasNode = React.memo(function CanvasNode({
                     active={isSelected || isFocusRelated}
                     editable={!readOnly && !data.metadata?.locked && Boolean(onTitleChange)}
                     editing={isEditingTitle}
-                    draft={titleDraft}
                     theme={theme}
-                    onDraftChange={(value) => {
-                        setTitleDraft(value);
-                        onTitleChange?.(data.id, value);
-                    }}
                     onEdit={() => setIsEditingTitle(true)}
-                    onCommit={commitTitle}
-                    onCancel={() => {
-                        setTitleDraft(data.title);
-                        setIsEditingTitle(false);
-                    }}
+                    onTitleChange={onTitleChange}
+                    onClose={() => setIsEditingTitle(false)}
                 />
             ) : null}
             <div
@@ -489,6 +481,8 @@ function areCanvasNodePropsEqual(previous: CanvasNodeProps, next: CanvasNodeProp
     return (
         previous.data === next.data &&
         previous.renderLOD === next.renderLOD &&
+        previous.overviewHovered === next.overviewHovered &&
+        previous.onInlineEditingChange === next.onInlineEditingChange &&
         previous.dragOffset?.x === next.dragOffset?.x &&
         previous.dragOffset?.y === next.dragOffset?.y &&
         previous.scale === next.scale &&
@@ -737,6 +731,57 @@ function formatMediaDimensionLabel(node: CanvasNodeData, hasVisualMediaContent: 
     return `${Math.round(width)}*${Math.round(height)}`;
 }
 
+// 输入框独占草稿。仅在确认时走一次节点写入和协作租约，避免按 Esc 后的失焦再次提交。
+export function CanvasNodeTitleInput({
+    node,
+    onTitleChange,
+    onClose,
+    className,
+    style,
+    label,
+    emptyTitle,
+}: {
+    node: CanvasNodeData;
+    onTitleChange: (id: string, title: string) => void;
+    onClose: () => void;
+    className: string;
+    style: CSSProperties;
+    label: string;
+    emptyTitle?: string;
+}) {
+    const initialTitle = useRef(node.title);
+    const finished = useRef(false);
+    const finish = (draft?: string) => {
+        if (finished.current) return;
+        finished.current = true;
+        onClose();
+        if (draft === undefined || node.metadata?.locked || node.title !== initialTitle.current) return;
+        const next = draft.trim() || emptyTitle;
+        if (next && next !== node.title) onTitleChange(node.id, next);
+    };
+
+    return (
+        <input
+            data-canvas-title-input
+            autoFocus
+            aria-label={label}
+            defaultValue={initialTitle.current}
+            className={className}
+            style={style}
+            onMouseDown={(event) => event.stopPropagation()}
+            onPointerDown={(event) => event.stopPropagation()}
+            onFocus={(event) => event.currentTarget.select()}
+            onBlur={(event) => finish(event.currentTarget.value)}
+            onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || (event.key !== "Escape" && event.key !== "Enter")) return;
+                event.preventDefault();
+                event.stopPropagation();
+                finish(event.key === "Enter" ? event.currentTarget.value : undefined);
+            }}
+        />
+    );
+}
+
 function NodeExternalHeader({
     node,
     scale,
@@ -744,12 +789,10 @@ function NodeExternalHeader({
     active,
     editable,
     editing,
-    draft,
     theme,
-    onDraftChange,
     onEdit,
-    onCommit,
-    onCancel,
+    onTitleChange,
+    onClose,
 }: {
     node: CanvasNodeData;
     scale: number;
@@ -757,12 +800,10 @@ function NodeExternalHeader({
     active: boolean;
     editable: boolean;
     editing: boolean;
-    draft: string;
     theme: CanvasTheme;
-    onDraftChange: (value: string) => void;
     onEdit: () => void;
-    onCommit: () => void;
-    onCancel: () => void;
+    onTitleChange?: (id: string, title: string) => void;
+    onClose: () => void;
 }) {
     // 标题保持屏幕尺寸只适用于近景；远景继续反向缩放会遮住节点和连线。
     if (scale < NODE_EXTERNAL_HEADER_MIN_SCALE && !editing) return null;
@@ -792,21 +833,14 @@ function NodeExternalHeader({
         >
             <div className="flex min-w-0 items-center gap-1" style={{ maxWidth: maxHeaderWidth }}>
                 <Icon className="canvas-node-type-icon size-3 shrink-0" strokeWidth={1.8} />
-                {editing ? (
-                    <input
-                        autoFocus
-                        value={draft}
-                        readOnly={!editable}
-                        className="h-6 min-w-20 max-w-[190px] flex-1 truncate rounded bg-transparent px-2 text-xs font-medium outline-none"
-                        style={{ background: "transparent", color: theme.node.text }}
-                        onChange={(event) => onDraftChange(event.target.value)}
-                        onFocus={(event) => event.currentTarget.select()}
-                        onBlur={onCommit}
-                        onKeyDown={(event) => {
-                            if (event.key === "Enter") event.currentTarget.blur();
-                            if (event.key === "Escape") onCancel();
-                        }}
-                        aria-label="节点名称"
+                {editing && editable && onTitleChange ? (
+                    <CanvasNodeTitleInput
+                        node={node}
+                        label="节点名称"
+                        onTitleChange={onTitleChange}
+                        onClose={onClose}
+                        className="h-6 min-w-20 max-w-[190px] flex-1 truncate rounded bg-transparent px-2 text-xs font-medium focus-visible:outline focus-visible:outline-1"
+                        style={{ background: "transparent", color: theme.node.text, outlineColor: theme.node.activeStroke }}
                     />
                 ) : editable ? (
                     <button

@@ -189,13 +189,17 @@ export function useCanvasRenderModel({
         });
         return [...frames, ...regular];
     }, [forcedRenderNodeIds, nodeById, nodeSpatialIndex, renderBounds, renderHiddenNodeIds, viewport.k]);
-    const immediateRenderNodeIds = useMemo(() => {
+    const { immediateRenderNodeIds, viewportEmpty } = useMemo(() => {
         const ids = new Set(forcedRenderNodeIds);
+        let inView = false;
         candidateNodes.forEach((node) => {
-            if (ids.has(node.id) || intersectsCanvasBounds(canvasNodeBounds(node), renderBounds.view)) ids.add(node.id);
+            // 选中节点和预加载节点即使在屏幕外也可能挂载。
+            if (!intersectsCanvasBounds(canvasNodeBounds(node), renderBounds.view)) return;
+            inView = true;
+            ids.add(node.id);
         });
-        return ids;
-    }, [candidateNodes, forcedRenderNodeIds, renderBounds.view]);
+        return { immediateRenderNodeIds: ids, viewportEmpty: !inView && nodeById.size > renderHiddenNodeIds.size && viewportSize.width > 0 && viewportSize.height > 0 };
+    }, [candidateNodes, forcedRenderNodeIds, nodeById, renderBounds.view, renderHiddenNodeIds, viewportSize.width, viewportSize.height]);
     // 屏外缓冲节点的分帧挂载放在世界层内部（useCanvasProgressiveNodeMount）。
     // 这里的派生数据按候选集一次算好，挂载进度不再逐帧重渲染整页并重建引用映射。
     const overviewRef = useRef(false);
@@ -428,6 +432,7 @@ export function useCanvasRenderModel({
         upscaleNode,
         candidateNodes,
         immediateRenderNodeIds,
+        viewportEmpty,
         renderViewBounds: renderBounds.view,
     };
 }

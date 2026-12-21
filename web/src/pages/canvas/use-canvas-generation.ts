@@ -36,6 +36,7 @@ type UseCanvasGenerationOptions = {
     nodes: CanvasNodeData[];
     nodesRef: { current: CanvasNodeData[] };
     setNodes: Dispatch<SetStateAction<CanvasNodeData[]>>;
+    reconcileNodeHistory: (id: string, resolve: (node: CanvasNodeData) => CanvasNodeData) => void;
 };
 
 const NODE_STATUS_LOADING = "loading" as const;
@@ -214,7 +215,7 @@ export async function recoverCanvasGenerationTaskNode(input: {
     }
 }
 
-export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded, nodes, nodesRef, setNodes }: UseCanvasGenerationOptions) {
+export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded, nodes, nodesRef, setNodes, reconcileNodeHistory }: UseCanvasGenerationOptions) {
     const { message } = App.useApp();
     const queryClient = useQueryClient();
     const generationRequestsRef = useRef(new Map<string, CanvasGenerationRequest>());
@@ -272,6 +273,31 @@ export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded,
 
     const bindGenerationTask = useCallback(
         (targetNodeId: string, task: GenerationTask) => {
+            const clearedErrors = { errorDetails: undefined, generationErrorCode: undefined, resourceReloadAvailable: undefined, failedPromptFingerprint: undefined };
+            if (task.status === "queued" || task.status === "running") {
+                const current = nodesRef.current;
+                const index = current.findIndex((node) => node.id === targetNodeId);
+                if (index < 0) return;
+                const live = current[index];
+                const isPending = (node: CanvasNodeData) => {
+                    const meta = node.metadata;
+                    // 重新打开画布时，持久化数据保留任务 ID，但不含轮询状态。
+                    return meta?.taskId === task.id && meta.status === NODE_STATUS_LOADING && (!meta.taskStatus || meta.taskStatus === "queued" || meta.taskStatus === "running") && meta.layerExtraction?.rejectedTaskId !== task.id;
+                };
+                if (isPending(live)) {
+                    // 历史里只更新同一任务的进度，不能把实时节点的位置、提示词或生成结果带回旧快照。
+                    const { taskId, taskClientOperationId, retryOf, attemptGroupId, taskCreatedAt, ...progress } = { ...generationTaskMetadata(task), ...clearedErrors };
+                    if ((Object.keys(progress) as (keyof typeof progress)[]).every((key) => progress[key] === live.metadata?.[key])) return;
+                    const advance = (node: CanvasNodeData) => ({ ...node, metadata: { ...node.metadata, ...progress } });
+                    const next = current.slice();
+                    next[index] = advance(live);
+                    reconcileNodeHistory(targetNodeId, (node) => (node === live ? next[index] : isPending(node) ? advance(node) : node));
+                    // 轮询不应刷新节点的编辑时间或触发自动保存。
+                    nodesRef.current = next;
+                    setNodes(next);
+                    return;
+                }
+            }
             setNodes((current) =>
                 current.map((node) => {
                     if (node.id !== targetNodeId) return node;
@@ -287,13 +313,13 @@ export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded,
                             ...node.metadata,
                             ...generationTaskMetadata(task),
                             status: canvasTaskBindingStatus(node, task),
-                            ...(failure || (rejectedLayer ? {} : { errorDetails: undefined, generationErrorCode: undefined, resourceReloadAvailable: undefined, failedPromptFingerprint: undefined })),
+                            ...(failure || (rejectedLayer ? {} : clearedErrors)),
                         },
                     };
                 }),
             );
         },
-        [setNodes],
+        [nodesRef, reconcileNodeHistory, setNodes],
     );
 
     const saveGeneratedAsset = useCallback(

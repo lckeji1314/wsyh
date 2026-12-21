@@ -74,6 +74,8 @@ export const frFR: DeepStringRecord<typeof zhCN> = {
         collapseBoard: "Replier le panneau",
         scriptSummary: "Storyboard · {{count}} plans",
         emptyBoard: "Panneau vide",
+        runningCount: "En cours {{count}}",
+        failedCount: "Échecs {{count}}",
         resizeBoard: "Redimensionner le panneau",
     },
     gridSplit: {

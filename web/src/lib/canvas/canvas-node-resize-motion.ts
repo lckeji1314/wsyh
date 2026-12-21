@@ -1,4 +1,5 @@
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
+import { selectedNodesWorldBounds, type SelectedNodeBounds } from "./canvas-selection";
 
 type NodeGeometry = Pick<CanvasNodeData, "position" | "width" | "height">;
 type StartAnimation = (update: (progress: number) => void, complete: () => void) => () => void;
@@ -7,6 +8,9 @@ type ResizeMotion = { geometry: NodeGeometry; target: NodeGeometry; stop: () => 
 /** 临时显示几何不写入画布状态；DOM、SVG 和 Leafer 共用同一段过渡。 */
 export function createCanvasNodeResizeMotion(startAnimation: StartAnimation) {
     let previous = new Map<string, CanvasNodeData>();
+    let selectedIds: ReadonlySet<string> | undefined;
+    let manual: { id: string; geometry: NodeGeometry } | null = null;
+    let selectionPreview: SelectedNodeBounds | null = null;
     const active = new Map<string, ResizeMotion>();
     const listeners = new Map<string, Set<() => void>>();
     const frameListeners = new Set<(nodeId: string) => void>();
@@ -25,8 +29,40 @@ export function createCanvasNodeResizeMotion(startAnimation: StartAnimation) {
     const finishAll = () => {
         for (const nodeId of active.keys()) finish(nodeId);
     };
+    const getGeometry = (nodeId: string) => (manual?.id === nodeId ? manual.geometry : active.get(nodeId)?.geometry);
+    const updateSelection = () => {
+        selectionPreview = null;
+        if (!manual || !selectedIds?.has(manual.id)) return;
+        const { id, geometry } = manual;
+        if (selectedIds.size === 1) {
+            if (previous.get(id)?.type === CanvasNodeType.Frame) selectionPreview = { left: geometry.position.x, top: geometry.position.y, width: geometry.width, height: geometry.height, count: 1 };
+            return;
+        }
+        // 与渲染层共用候选集，折叠后隐藏的子节点不扩大选框。
+        const selected: CanvasNodeData[] = [];
+        for (const key of selectedIds) {
+            const node = previous.get(key);
+            if (node) selected.push(key === id ? { ...node, ...geometry } : node);
+        }
+        selectionPreview = selectedNodesWorldBounds(selected);
+    };
 
     return {
+        setSelection(ids?: ReadonlySet<string>) {
+            selectedIds = ids;
+            if (manual) {
+                updateSelection();
+                emit(manual.id);
+            }
+        },
+        preview(nodeId: string, geometry: NodeGeometry | null) {
+            if (!geometry && manual?.id !== nodeId) return;
+            if (geometry && manual?.id === nodeId && sameGeometry(manual.geometry, geometry)) return;
+            manual = geometry ? { id: nodeId, geometry } : null;
+            updateSelection();
+            emit(nodeId);
+        },
+        getSelectionPreview: () => selectionPreview,
         sync(nodes: CanvasNodeData[], enabled: boolean) {
             const next = new Map(nodes.map((node) => [node.id, node]));
             for (const nodeId of active.keys()) {
@@ -65,12 +101,14 @@ export function createCanvasNodeResizeMotion(startAnimation: StartAnimation) {
                 );
             }
             previous = next;
+            if (manual) {
+                updateSelection();
+                emit(manual.id);
+            }
         },
-        getGeometry(nodeId: string) {
-            return active.get(nodeId)?.geometry;
-        },
+        getGeometry,
         resolveNode(node: CanvasNodeData): CanvasNodeData {
-            const geometry = active.get(node.id)?.geometry;
+            const geometry = getGeometry(node.id);
             return geometry ? { ...node, ...geometry } : node;
         },
         subscribeNode(nodeId: string, listener: () => void) {
@@ -91,6 +129,9 @@ export function createCanvasNodeResizeMotion(startAnimation: StartAnimation) {
         finishAll,
         reset() {
             finishAll();
+            manual = null;
+            selectionPreview = null;
+            selectedIds = undefined;
             previous.clear();
         },
     };

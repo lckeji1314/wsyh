@@ -23,6 +23,7 @@ export function CanvasSelectionToolbar({ anchorRef, containerRef, count, childre
     const reducedMotion = useReducedMotion();
     const toolbarRef = useRef<HTMLDivElement>(null);
     const [anchor, setAnchor] = useState<{ left: number; top: number; placement: "above" | "below" } | null>(null);
+    const toolbarMounted = anchor !== null;
 
     useLayoutEffect(() => {
         const element = anchorRef.current;
@@ -69,14 +70,14 @@ export function CanvasSelectionToolbar({ anchorRef, containerRef, count, childre
             unsubscribeViewport();
             window.removeEventListener("resize", update);
         };
-    }, [anchorRef, containerRef, count]);
+    }, [anchorRef, containerRef, count, toolbarMounted]);
 
     if (!anchor) return null;
     return (
         <div
             ref={toolbarRef}
             data-canvas-no-zoom
-            className={`absolute z-[var(--z-panel-floating)] max-w-[calc(100%_-_24px)] -translate-x-1/2 ${anchor.placement === "above" ? "-translate-y-full" : ""}`}
+            className={`absolute z-[var(--z-panel-floating)] w-max max-w-[calc(100%_-_24px)] -translate-x-1/2 ${anchor.placement === "above" ? "-translate-y-full" : ""}`}
             style={{ left: anchor.left, top: anchor.top, color: theme.node.text, transformOrigin: anchor.placement === "above" ? "bottom center" : "top center" }}
             onMouseDown={(event) => event.stopPropagation()}
             onPointerDown={(event) => event.stopPropagation()}
@@ -93,7 +94,7 @@ export function CanvasSelectionToolbar({ anchorRef, containerRef, count, childre
                 >
                     已选 {count}
                 </span>
-                <div className="max-w-[min(560px,calc(100vw-90px))]">{children}</div>
+                <div className="min-w-0 max-w-[min(560px,calc(100vw-90px))]">{children}</div>
             </motion.div>
         </div>
     );

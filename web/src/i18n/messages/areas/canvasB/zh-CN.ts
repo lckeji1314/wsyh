@@ -73,6 +73,8 @@ export const zhCN = {
         collapseBoard: "折叠背板",
         scriptSummary: "分镜脚本 · {{count}} 镜",
         emptyBoard: "空背板",
+        runningCount: "生成中 {{count}}",
+        failedCount: "失败 {{count}}",
         resizeBoard: "调整背板尺寸",
     },
     gridSplit: {

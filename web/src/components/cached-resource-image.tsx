@@ -70,17 +70,20 @@ export function CachedResourceImage({ storageKey, src = "", fallback = null, loa
                     const access = await getResourceAccess(storageKey, "display", variant);
                     candidate = resolveResourceAccessURL(access.url);
                 } catch (error) {
-                    if (variant !== "thumbnail") throw error;
+                    if (variant !== "thumbnail" || !isCurrent() || (error instanceof DOMException && error.name === "AbortError")) throw error;
                     const access = await getResourceAccess(storageKey, "display", "original");
                     candidate = resolveResourceAccessURL(access.url);
                 }
             } else if (localImageResource && storageKey) {
                 candidate = (await resolveImageUrl(storageKey, src)) || src;
             }
+            if (!isCurrent()) return;
             if (!candidate) throw new Error("图片地址为空");
             try {
                 await prepareCanvasImage(candidate, controller.signal);
             } catch (error) {
+                // A withdrawn thumbnail request must not trigger a fresh original-image request.
+                if (!isCurrent() || (error instanceof DOMException && error.name === "AbortError")) throw error;
                 if (!remoteResource || variant !== "thumbnail") {
                     if (candidate !== src && src) await prepareCanvasImage(src, controller.signal);
                     else throw error;

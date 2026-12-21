@@ -125,9 +125,10 @@ import { bindStoryboardKeyframes, storyboardKeyframeTime, storyboardRowsFromBatc
 import { stampCanvasNodeChanges, updateCanvasNode, updateCanvasNodes } from "@/lib/canvas/canvas-node-timestamps";
 import { canvasAssetHandoffAttempt, finalizeCanvasAssetHandoff, uninsertedCanvasAssetHandoffPayloads } from "@/lib/canvas/canvas-asset-handoff";
 import { expandBatchSourceNodeIds } from "@/lib/canvas/canvas-batch-connection";
-import { isFrameNode } from "@/lib/canvas/canvas-frame";
+import { canDissolveFrame, isFrameNode } from "@/lib/canvas/canvas-frame";
+import { CanvasConnectionDisconnect } from "@/components/canvas/canvas-connections";
 import { deriveStoryboardPipelineProgress } from "@/lib/canvas/canvas-storyboard-progress";
-import { CanvasOperationChangeToast, CanvasUploadStatusToast } from "./canvas-project-feedback";
+import { CanvasOperationChangeToast, CanvasUploadStatusToast, CanvasViewportHint } from "./canvas-project-feedback";
 import { getGenerationCount, videoDraftFinalResolutions } from "@/lib/canvas/canvas-project-generation";
 import { canvasReferenceImageDimensions } from "@/lib/canvas/canvas-reference-image-size";
 import { cancelGenerationTask } from "@/services/api/task-center";
@@ -147,7 +148,6 @@ import { CanvasNodeGraphContext, type CanvasNodeGraphContextValue } from "@/comp
 import { CanvasRefreshShell } from "./canvas-refresh-shell";
 import { canvasNodeCanResyncTask } from "@/lib/canvas/canvas-task-state";
 import type { CanvasImageEmotionPayload } from "@/components/canvas/canvas-node-emotion-panel";
-import { removeCanvasDrawing } from "@/lib/canvas/canvas-drawing-storage";
 import { useCanvasConnectionController } from "./use-canvas-connection-controller";
 import { useCanvasOperationHistory } from "./use-canvas-operation-history";
 import { useCanvasAssistantVisibility } from "./use-canvas-assistant-visibility";
@@ -303,6 +303,7 @@ function CanvasViewportPage() {
     const [size, setSize] = useState({ width: 1200, height: 720 });
     const [selectedNodeIds, setSelectedNodeIds] = useState<Set<string>>(new Set());
     const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(null);
+    const [disconnectAt, setDisconnectAt] = useState<{ id: string; x: number; y: number } | null>(null);
     const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
     const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
     // 每次发送带递增 id：重复发送同一节点时文本相同，仍需触发一次追加。
@@ -431,7 +432,7 @@ function CanvasViewportPage() {
         [backgroundMode, message],
     );
 
-    const { getHistoryCleanupContext, historyPausedRef, historyState, redoCanvas, resetHistory, undoCanvas } = useCanvasHistory({
+    const { getHistoryCleanupContext, historyPausedRef, historyState, reconcileNodeHistory, redoCanvas, resetHistory, undoCanvas } = useCanvasHistory({
         projectLoaded,
         nodes,
         connections,
@@ -475,7 +476,6 @@ function CanvasViewportPage() {
         chatSessionsRef,
         activeChatIdRef,
         viewportRef,
-        historyPausedRef,
         setNodes,
         setConnections,
         setChatSessions,
@@ -615,6 +615,7 @@ function CanvasViewportPage() {
         useCanvasGeneration({
             projectId,
             domainProjectId: linkedProjectId,
+            reconcileNodeHistory,
             projectLoaded,
             nodes,
             nodesRef,
@@ -734,6 +735,8 @@ function CanvasViewportPage() {
         focusCanvasImageNode,
         focusCanvasNode,
         getCanvasCenter,
+        getCanvasPlacementBounds,
+        revealCanvasPlacement,
         handleCanvasDoubleClick,
         handleViewportChange,
         handleViewportPreviewChange,
@@ -841,10 +844,14 @@ function CanvasViewportPage() {
         uploadStatus,
     } = useCanvasUpload({
         canvasId: projectId,
+        reconcileNodeHistory,
+        selectedConnectionId,
+        dialogNodeId,
         domainProjectId: linkedProjectId,
         nodesRef,
         selectedNodeIdsRef,
         getCanvasCenter,
+        getCanvasPlacementBounds,
         screenToCanvas,
         setNodes,
         setSelectedNodeIds,
@@ -1023,7 +1030,7 @@ function CanvasViewportPage() {
     const extractLayerMaterials = useCanvasImageLayerMaterials({ projectId, domainProjectId: currentProject?.projectId, enabled: projectLoaded, nodes, nodesRef, setNodes, setConnections });
 
     const handleNodesDeleted = useCallback(
-        (removedIds: Set<string>, nextNodes: CanvasNodeData[], removedNodes: CanvasNodeData[]) => {
+        (removedIds: Set<string>, nextNodes: CanvasNodeData[]) => {
             const clearDeletedId = (current: string | null) => (current && removedIds.has(current) ? null : current);
             setHoveredNodeId(clearDeletedId);
             setToolbarNodeId(clearDeletedId);
@@ -1050,16 +1057,12 @@ function CanvasViewportPage() {
             setPrevisNodeId(clearDeletedId);
             setScriptScrollTopById((current) => Object.fromEntries(Object.entries(current).filter(([id]) => !removedIds.has(id))));
             setContextMenu((current) => (current?.type === "node" && removedIds.has(current.nodeId) ? null : current));
-            const removedDrawingIds = removedNodes.flatMap((node) => (node.type === CanvasNodeType.Drawing && node.metadata?.drawingId ? [node.metadata.drawingId] : []));
-            if (removedDrawingIds.length) {
-                void Promise.all(removedDrawingIds.map((drawingId) => removeCanvasDrawing(projectId, drawingId))).catch(() => message.warning("绘图节点已删除，但本地绘图缓存清理失败"));
-            }
+            // 删除节点和清空都可撤销。画稿正文只存于本机，历史与剪贴板中仅有文档 ID。
             cleanupCanvasFiles({ projectId, nodes: nextNodes, chatSessions });
         },
         [
             chatSessions,
             cleanupCanvasFiles,
-            message,
             projectId,
             setAngleNodeId,
             setAnnotationNodeId,
@@ -1090,7 +1093,9 @@ function CanvasViewportPage() {
         createStoryboardGroup,
         deleteConnection,
         deleteNodes,
+        dissolveFrame,
         duplicateNode,
+        duplicateSelection,
         hasCopiedNodes,
         pasteCopiedNodes,
         restoreCopiedNodesFromText,
@@ -1103,11 +1108,15 @@ function CanvasViewportPage() {
         extractNodeMediaVersion,
     } = useCanvasNodeOperations({
         projectId,
+        updateProject,
         defaultDrawingEngine,
+        reconcileNodeHistory,
         nodesRef,
         connectionsRef,
         selectedNodeIdsRef,
         getCanvasCenter,
+        getCanvasPlacementBounds,
+        revealCanvasPlacement,
         setNodes,
         setConnections,
         setSelectedNodeIds,
@@ -1189,6 +1198,14 @@ function CanvasViewportPage() {
         [connectionsRef, createFileNode, handleReplaceNodeReference, message, nodesRef, replaceNodeMedia],
     );
 
+    const handleConnectionSelect = useCallback((connectionId: string, event: Pick<MouseEvent, "clientX" | "clientY">) => {
+        setSelectedConnectionId(connectionId);
+        setSelectedNodeIds(new Set());
+        setContextMenu(null);
+        const rect = containerRef.current?.getBoundingClientRect();
+        if (rect) setDisconnectAt({ id: connectionId, x: event.clientX - rect.left, y: event.clientY - rect.top });
+    }, []);
+
     const {
         cancelPendingConnectionCreate,
         closeConnectionCreateMenu,
@@ -1224,6 +1241,7 @@ function CanvasViewportPage() {
         setContextMenu,
         setDialogNodeId,
         setDrawingNodeId,
+        onConnectionSelect: handleConnectionSelect,
         onReplaceReference: handleReplaceNodeReference,
     });
 
@@ -1320,8 +1338,9 @@ function CanvasViewportPage() {
         setVideoDraftFinalNodeId(null);
     }, []);
 
-    const { cancelSelectionBox, deselectCanvas, dragPreview, frameDropTargetId, handleCanvasMouseDown, handleNodeMouseDown, isNodeDragging, nodeDraggingRef, selectionBoundsElementRef, selectionBox } = useCanvasSelectionController({
+    const { cancelSelectionBox, deselectCanvas, dragPreview, frameDropTargetId, handleCanvasMouseDown, handleNodeMouseDown, isNodeDragging, nodeDraggingRef, nudgeSelection, selectionBoundsElementRef, selectionBox } = useCanvasSelectionController({
         containerRef,
+        duplicateSelection,
         nodesRef,
         viewportRef,
         selectedNodeIdsRef,
@@ -1544,6 +1563,7 @@ function CanvasViewportPage() {
         upscaleNode,
         candidateNodes,
         immediateRenderNodeIds,
+        viewportEmpty,
         renderViewBounds,
     } = useCanvasRenderModel({
         nodes,
@@ -1780,7 +1800,7 @@ function CanvasViewportPage() {
         setStylePickerOpen,
     });
 
-    const { addPrevisToCanvas, applyPrevisOutput, createPrevisShot, openPrevisWorkbench, prepareDramaPrevis, savePrevisScene } = useCanvasPrevis({
+    const { addPrevisToCanvas, applyPrevisOutput, createPrevisShot, createPrevisContinuation, openPrevisWorkbench, prepareDramaPrevis, savePrevisScene } = useCanvasPrevis({
         projectId,
         domainProjectId: currentProject?.projectId,
         previsNodeId,
@@ -1788,6 +1808,8 @@ function CanvasViewportPage() {
         nodesRef,
         connectionsRef,
         getCanvasCenter,
+        getCanvasPlacementBounds,
+        revealCanvasPlacement,
         setNodes,
         setConnections,
         setSelectedNodeIds,
@@ -1830,10 +1852,6 @@ function CanvasViewportPage() {
     const shortDramaGuide = shortDramaEnabled && !currentProject?.projectId && shortDramaProgress.active ? { progress: shortDramaProgress, collapsed: shortDramaGuideCollapsed, onToggle: () => setShortDramaGuideCollapsed((value) => !value) } : undefined;
 
     const clearCanvas = useCallback(() => {
-        const drawingIds = nodesRef.current.flatMap((node) => (node.type === CanvasNodeType.Drawing && node.metadata?.drawingId ? [node.metadata.drawingId] : []));
-        if (drawingIds.length) {
-            void Promise.all(drawingIds.map((drawingId) => removeCanvasDrawing(projectId, drawingId))).catch(() => message.warning("画布已清空，但部分本地绘图缓存清理失败"));
-        }
         setNodes([]);
         setConnections([]);
         setTextEditorNodeId(null);
@@ -1851,11 +1869,11 @@ function CanvasViewportPage() {
         deselectCanvas();
         setClearConfirmOpen(false);
         clearCanvasFiles();
-    }, [clearCanvasFiles, deselectCanvas, message, nodesRef, projectId, setEmotionNodeId]);
+    }, [clearCanvasFiles, deselectCanvas, setConnections, setEmotionNodeId, setNodes]);
 
     useCanvasKeyboard({
-        // 资产视图覆盖画布时，删除、粘贴、撤销等画布快捷键不能作用到看不见的节点上。
-        enabled: projectLoaded && canvasView === "canvas",
+        // 全屏编辑器会把焦点交还给 body，此时快捷键仍属于编辑器。
+        enabled: projectLoaded && canvasView === "canvas" && !(previsNodeId && activePrevisScene) && !drawingNode && !regionEditNode && !annotationNode && !cropNode,
         nodesRef,
         selectedNodeIdsRef,
         selectedConnectionId,
@@ -1875,6 +1893,9 @@ function CanvasViewportPage() {
         redoCanvas,
         cancelSelectionBox,
         copySelectedNodes,
+        duplicateNode,
+        duplicateSelection,
+        nudgeSelection,
         pasteCopiedNodes,
         restoreCopiedNodesFromText,
         shouldPreferCopiedNodes,
@@ -2609,12 +2630,11 @@ function CanvasViewportPage() {
         ],
     );
 
-    // 世界层是 memo 组件；连线回调保持稳定，悬停等页面状态变化时不必重排整层节点和连线。
-    const handleConnectionSelect = useCallback((connectionId: string) => {
-        setSelectedConnectionId(connectionId);
-        setSelectedNodeIds(new Set());
-        setContextMenu(null);
-    }, []);
+    const dismissDisconnect = useCallback(() => setDisconnectAt(null), []);
+    const disconnectTarget = disconnectAt && disconnectAt.id === selectedConnectionId ? displayConnections.find(({ connection }) => connection.id === selectedConnectionId) : undefined;
+    useEffect(() => {
+        if (disconnectAt && (!disconnectTarget || contextMenu || canvasView !== "canvas")) dismissDisconnect();
+    }, [disconnectAt, disconnectTarget, contextMenu, canvasView, dismissDisconnect]);
     const handleConnectionContextMenu = useCallback(
         (event: ReactMouseEvent<SVGPathElement>, connectionId: string) => {
             setSelectedConnectionId(connectionId);
@@ -3076,7 +3096,7 @@ function CanvasViewportPage() {
     );
 
     return (
-        <CanvasNodeResizeMotionProvider key={projectId} nodes={candidateNodes}>
+        <CanvasNodeResizeMotionProvider key={projectId} nodes={candidateNodes} selectedNodeIds={selectedNodeIds}>
             <a
                 href="#canvas-main"
                 className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[var(--z-toast)] focus:rounded-md focus:border focus:bg-background focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:shadow-lg"
@@ -3262,6 +3282,8 @@ function CanvasViewportPage() {
                                                 <CanvasNodeActionContext.Provider value={canvasNodeActions}>
                                                     <CanvasNodeGraphContext.Provider value={nodeGraphContext}>
                                                         <CanvasProjectWorldLayers
+                                                            containerRef={containerRef}
+                                                            hoveredNodeId={hoveredNodeId}
                                                             connectionApproach={connectionApproach}
                                                             isConnecting={Boolean(connectingParams || batchConnectionPreview)}
                                                             projectId={projectId}
@@ -3332,6 +3354,12 @@ function CanvasViewportPage() {
                                             </CanvasViewport>
                                         )}
                                     </CanvasGestureRenderWindow>
+
+                                    {disconnectAt && disconnectTarget && !contextMenu && canvasView === "canvas" ? (
+                                        <CanvasConnectionDisconnect point={disconnectAt} edge={disconnectTarget} onDisconnect={deleteConnection} onDismiss={dismissDisconnect} />
+                                    ) : null}
+
+                                    {viewportEmpty && canvasView === "canvas" && !onboardingOpen ? <CanvasViewportHint theme={theme} onFit={fitCanvasContent} /> : null}
 
                                     {currentProject?.purpose === "tutorial" ? (
                                         <CanvasOnboarding
@@ -3542,6 +3570,7 @@ function CanvasViewportPage() {
                                     onCreateFrame={createFrameAroundSelection}
                                     onCreateReferenceGroup={createReferenceGroup}
                                     onBatchConnect={() => beginBatchConnectionMode(batchSourceNodeIds)}
+                                    onDuplicateSelection={() => duplicateSelection(selectedNodeIds)}
                                     onCompareImages={selectedNodeIds.size === 2 && selectionImages.length === 2 ? () => setComparedImageIds(selectionImages.map((node) => node.id)) : undefined}
                                     onCreateImageCollage={canCreateImageCollage ? () => setCollageSources(selectionImages) : undefined}
                                     onSendSelectionToAgent={() => sendSelectionToAgent()}
@@ -3695,6 +3724,8 @@ function CanvasViewportPage() {
                                 onCopyNode={(nodeId) => copyNodesToClipboard(new Set([nodeId]))}
                                 onCreateGenerationCopy={(nodeId) => duplicateNode(nodeId, "copy")}
                                 onDuplicate={duplicateNode}
+                                onDuplicateSelection={() => duplicateSelection(selectedNodeIds)}
+                                onDissolveFrame={canDissolveFrame(contextMenuNode, nodes) ? dissolveFrame : undefined}
                                 onDeleteNode={(nodeId) => deleteNodes(new Set([nodeId]))}
                                 onDeleteConnection={deleteConnection}
                                 onSaveAsset={(node) => {
@@ -3998,6 +4029,7 @@ function CanvasViewportPage() {
                                     }
                                 >
                                     <CanvasPrevisWorkbench
+                                        key={activePrevisScene.id}
                                         open
                                         canvasId={projectId}
                                         scene={activePrevisScene}
@@ -4008,6 +4040,7 @@ function CanvasViewportPage() {
                                             setDramaPrevisEntry(null);
                                         }}
                                         onChange={savePrevisScene}
+                                        onContinue={createPrevisContinuation}
                                         onApply={applyPrevisOutput}
                                         onAddToCanvas={addPrevisToCanvas}
                                         onDeleteImageNode={(nodeId) => deleteNodes(new Set([nodeId]))}

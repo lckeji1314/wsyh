@@ -74,6 +74,8 @@ export const enUS: DeepStringRecord<typeof zhCN> = {
         collapseBoard: "Collapse board",
         scriptSummary: "Storyboard · {{count}} shots",
         emptyBoard: "Empty board",
+        runningCount: "Running {{count}}",
+        failedCount: "Failed {{count}}",
         resizeBoard: "Resize board",
     },
     gridSplit: {

@@ -38,7 +38,9 @@ export const zhCN = {
     },
     nodeList: {
         title: "画布节点",
-        searchPlaceholder: "搜索节点、章节、镜头、模型或标签…",
+        searchPlaceholder: "搜索节点、ID、章节、镜头、模型或标签…",
+        recent: "最近编辑 {{count}} 个节点",
+        limited: "找到 {{total}} 个节点，显示前 {{count}} 个",
         searchLabel: "搜索画布节点",
         clearSearch: "清空搜索",
         found: "找到 {{count}} 个节点",

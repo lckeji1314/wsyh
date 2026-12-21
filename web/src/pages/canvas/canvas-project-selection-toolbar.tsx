@@ -21,6 +21,7 @@ type CanvasProjectSelectionToolbarProps = {
     onCreateFrame: () => void;
     onCreateReferenceGroup: () => void;
     onBatchConnect: () => void;
+    onDuplicateSelection: () => void;
     onCompareImages?: () => void;
     onCreateImageCollage?: () => void;
     onSendSelectionToAgent: () => void;
@@ -38,6 +39,7 @@ export function CanvasProjectSelectionToolbar({
     onCreateFrame,
     onCreateReferenceGroup,
     onBatchConnect,
+    onDuplicateSelection,
     onCompareImages,
     onCreateImageCollage,
     onSendSelectionToAgent,
@@ -52,6 +54,7 @@ export function CanvasProjectSelectionToolbar({
         onCreateFrame,
         onCreateReferenceGroup,
         onBatchConnect,
+        onDuplicateSelection,
         onCompareImages,
         onCreateImageCollage,
         onSendSelectionToAgent,
@@ -81,7 +84,7 @@ export function CanvasProjectSelectionToolbar({
 
     return (
         <CanvasSelectionToolbar anchorRef={anchorRef} containerRef={containerRef} count={count}>
-            <FloatingDock items={items} size="compact" className="canvas-floating-dock" style={canvasDockStyle(theme)} ariaLabel={t("canvasPage.selectionToolbar.ariaLabel")} />
+            <FloatingDock items={items} size="compact" className="canvas-floating-dock flex-wrap justify-center" style={canvasDockStyle(theme)} ariaLabel={t("canvasPage.selectionToolbar.ariaLabel")} />
         </CanvasSelectionToolbar>
     );
 }

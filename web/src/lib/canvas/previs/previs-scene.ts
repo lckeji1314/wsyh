@@ -1,5 +1,5 @@
 import { nanoid } from "nanoid";
-import { Color, Euler, Quaternion } from "three";
+import { Color, Euler, Matrix4, Quaternion, Vector3 } from "three";
 
 import { resolvePrevisCatalogProp, resolvePrevisPropParams } from "@/lib/canvas/previs/previs-prop-catalog";
 
@@ -169,9 +169,10 @@ export function touchPrevisScene(scene: PrevisScene): PrevisScene {
 /** 关键帧命中容差：upsert 与 remove 必须同判据，否则会出现「记录能覆盖但删不掉」。 */
 export const PREVIS_KEYFRAME_EPSILON = 0.001;
 
-export function upsertPrevisKeyframe(keyframes: PrevisKeyframe[], time: number, transform: PrevisTransform) {
+export function upsertPrevisKeyframe(keyframes: PrevisKeyframe[], time: number, transform: PrevisTransform, target?: PrevisVec3): PrevisKeyframe[] {
     const current = keyframes.find((item) => Math.abs(item.time - time) < PREVIS_KEYFRAME_EPSILON);
-    const next = current ? keyframes.map((item) => (item.id === current.id ? { ...item, transform } : item)) : [...keyframes, { id: nanoid(), time, transform }];
+    const frame = { ...(current || { id: nanoid(), time }), transform, ...(target ? { target } : {}) };
+    const next = current ? keyframes.map((item) => (item.id === current.id ? frame : item)) : [...keyframes, frame];
     return next.toSorted((a, b) => a.time - b.time);
 }
 
@@ -296,6 +297,31 @@ export function previsTransformPathLength(keyframes: PrevisKeyframe[]) {
         length += Math.hypot(current[0] - previous[0], current[1] - previous[1], current[2] - previous[2]);
     }
     return length;
+}
+
+/** 没有掌镜焦点的普通关键帧仍使用整条轨道共用的 camera.target。 */
+export function interpolatePrevisCameraTarget(keyframes: PrevisKeyframe[], time: number): PrevisVec3 | undefined {
+    const first = keyframes.find((item) => item.target);
+    if (!first) return;
+    const previous = keyframes.findLast((item) => item.target && item.time <= time) ?? first;
+    const next = keyframes.find((item) => item.target && item.time >= time);
+    if (!next || previous === next) return previous.target;
+    const progress = resolvePrevisKeyframeProgress((time - previous.time) / Math.max(next.time - previous.time, PREVIS_KEYFRAME_EPSILON), previous.easing);
+    // 对向机位直接连焦点会穿过相机，导致画面突然翻面。大转角改为球面插值朝向，单独补间视距。
+    const start = new Vector3(...previous.transform.position);
+    const end = new Vector3(...next.transform.position);
+    const from = new Vector3(...previous.target!).sub(start);
+    const to = new Vector3(...next.target!).sub(end);
+    if (from.dot(to) < -0.5 * from.length() * to.length()) {
+        const orientation = (frame: PrevisKeyframe, eye: Vector3) => {
+            const up = new Vector3(0, 1, 0).applyEuler(new Euler(...frame.transform.rotation));
+            return new Quaternion().setFromRotationMatrix(new Matrix4().lookAt(eye, new Vector3(...frame.target!), up));
+        };
+        const rotation = orientation(previous, start).slerp(orientation(next, end), progress);
+        const distance = from.length() * (1 - progress) + to.length() * progress;
+        return new Vector3(0, 0, -distance).applyQuaternion(rotation).add(start.lerp(end, progress)).toArray() as PrevisVec3;
+    }
+    return lerpVec3(previous.target!, next.target!, progress);
 }
 
 export function interpolatePrevisTransform(base: PrevisTransform, keyframes: PrevisKeyframe[], time: number): PrevisTransform {

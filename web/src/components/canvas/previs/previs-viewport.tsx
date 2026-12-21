@@ -1,6 +1,8 @@
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { Grid, Html, Line, OrbitControls, TransformControls } from "@react-three/drei";
-import { Component, forwardRef, memo, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useReducer, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { previsClipSampleTime } from "@/lib/canvas/previs/previs-shot-tools";
+import { previsPilotCameraAt } from "@/lib/canvas/previs/previs-pilot";
+import { Component, forwardRef, memo, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import {
     AnimationClip,
     AnimationMixer,
@@ -84,6 +86,7 @@ import { resolvePrevisActiveShot } from "@/lib/canvas/previs/previs-view-modes";
 import { buildPrevisMannequin, isPrevisStandardActor, loadPrevisMannequinTemplate, previsMannequinProfileKey, resolvePrevisMannequinProfile } from "@/lib/canvas/previs/previs-mannequin";
 import { PrevisActorSilhouette } from "./previs-actor-silhouette";
 import { isPrevisUprightObject } from "@/lib/canvas/previs/previs-grounding";
+import { createPrevisObjectSnap } from "@/lib/canvas/previs/previs-object-snap";
 import { evaluatePrevisActorPose, PREVIS_MANNEQUIN_BONES } from "@/lib/canvas/previs/previs-motion";
 import { PREVIS_WORLD_CAMERA_FAR, resolvePrevisWorldLighting } from "@/lib/canvas/previs/previs-world";
 import { evaluatePrevisTravel } from "@/lib/canvas/previs/previs-travel";
@@ -126,6 +129,7 @@ type PrevisViewportProps = {
     showNavigation?: boolean;
     /** 辅助监看不重复显示同一模型的错误提示；主视口保留唯一可操作重试入口。 */
     showModelLoadNotice?: boolean;
+    onPreviewReady?: () => void;
     onSelectObject: (id: string | null) => void;
     onSelectBone: (bone: string | null) => void;
     /** 点击地面直接落位；不提供则只保留视口观察行为。 */
@@ -240,9 +244,18 @@ export const PrevisViewport = forwardRef<PrevisViewportHandle, PrevisViewportPro
         setFailedLoads({});
         setRetryKey((value) => value + 1);
     }, [releaseCapture]);
-    const onLoadStateChange = useCallback((id: string, signal: PrevisLoadSignal, retryLoad: () => void) => {
-        setFailedLoads((current) => upsertPrevisFailedLoad(current, id, signal, retryLoad));
-    }, []);
+    const { onPreviewReady } = props;
+    const canPreview = previsCaptureUsable(capture);
+    useEffect(() => {
+        if (canPreview) onPreviewReady?.();
+    }, [canPreview, onPreviewReady]);
+    const onLoadStateChange = useCallback(
+        (id: string, signal: PrevisLoadSignal, retryLoad: () => void) => {
+            setFailedLoads((current) => upsertPrevisFailedLoad(current, id, signal, retryLoad));
+            if (signal === "ready") onPreviewReady?.();
+        },
+        [onPreviewReady],
+    );
     // 稳定引用：否则新的监听 effect 会在每次父级 render 时摘除重装。
     const onContextLost = useCallback(() => {
         // 上下文丢失后相机与射线结果都不可信，旧地面点必须作废，恢复后需重新移动 pointer。
@@ -512,6 +525,7 @@ function PrevisSceneContent({
     transformMode: requestedTransformMode,
     renderMode,
     playhead,
+    playing,
     showMotionPaths = false,
     viewMode = PREVIS_DEFAULT_VIEW_MODE,
     onSelectObject,
@@ -579,6 +593,35 @@ function PrevisSceneContent({
     const camFraming = rawCamFraming ? { ...rawCamFraming, fov: resolvePrevisContainerFov(rawCamFraming.fov, shotAspect, containerAspect), far: scene.world ? Math.max(rawCamFraming.far, PREVIS_WORLD_CAMERA_FAR) : rawCamFraming.far } : null;
     const orthoFraming = resolvePrevisOrthographicFraming({ scene, mode: viewMode });
     const effectiveViewport = resolvePrevisEffectiveViewport({ mode: viewMode, framing: camFraming });
+    // 只有观察相机在移动时，固定太阳和静止物体的阴影可复用。第一帧和任何场景变化都重新计算。
+    useLayoutEffect(() => {
+        const controls = orbitRef.current;
+        if (!controls || !effectiveViewport.orbit || !scene.world || playing || transforming || !gl.shadowMap.enabled || !gl.shadowMap.autoUpdate || scene.objects.some((item) => item.url || item.kind === "model")) return;
+        let pending = 0;
+        const restore = () => {
+            if (!pending) return;
+            window.clearTimeout(pending);
+            pending = 0;
+            gl.shadowMap.autoUpdate = true;
+            invalidate();
+        };
+        const change = () => {
+            if (!controls.enabled) return;
+            if (!pending) {
+                gl.shadowMap.needsUpdate = true;
+                gl.shadowMap.autoUpdate = false;
+            }
+            window.clearTimeout(pending);
+            pending = window.setTimeout(restore, 120);
+        };
+        controls.addEventListener("change", change);
+        window.addEventListener("blur", restore);
+        return () => {
+            controls.removeEventListener("change", change);
+            window.removeEventListener("blur", restore);
+            restore();
+        };
+    }, [effectiveViewport.orbit, gl, invalidate, scene, playing, playhead, transforming, renderMode]);
     const setTransformingState = useCallback(
         (active: boolean) => {
             setTransforming(active);
@@ -1060,7 +1103,7 @@ function PrevisSceneContent({
                 : scene.cameras.map((cam) => (
                       <PrevisCameraView
                           key={cam.id}
-                          camera={cam}
+                          camera={previsPilotCameraAt(cam, playhead)}
                           selected={selectedCameraId === cam.id}
                           transformMode={transformMode}
                           onSelect={() => {
@@ -1570,19 +1613,21 @@ function PrevisObjectView({
     frozenRef.current = frozen;
     useEffect(() => {
         if (!target) return;
+        target.userData.previsSupport = !isPrevisUprightObject(object) && (object.kind === "prop" || object.kind === "primitive" || object.kind === "model");
         target.userData.previsEvaluate = (time: number) => {
             if (frozenRef.current) return;
             applyObject3DTransform(target, interpolatePrevisTransform(object.transform, object.keyframes, time));
         };
         return () => {
             delete target.userData.previsEvaluate;
+            delete target.userData.previsSupport;
         };
-    }, [object.keyframes, object.transform, target]);
+    }, [object.keyframes, object.kind, object.primitive, object.transform, target]);
     const groundPlane = useMemo(() => new Plane(new Vector3(0, 1, 0), 0), []);
     const raycaster = useMemo(() => new Raycaster(), []);
     const ndc = useMemo(() => new Vector2(), []);
     const hit = useMemo(() => new Vector3(), []);
-    const dragRef = useRef<{ pointerId: number; startGround: Vector3; from: PrevisTransform; to: PrevisTransform; moved: boolean } | null>(null);
+    const dragRef = useRef<{ pointerId: number; startGround: Vector3; from: PrevisTransform; to: PrevisTransform; moved: boolean; snap?: ReturnType<typeof createPrevisObjectSnap>; terminal: AbortController } | null>(null);
     const onTransformRef = useRef(onTransform);
     const onTransformingRef = useRef(onTransforming);
     onTransformRef.current = onTransform;
@@ -1629,6 +1674,8 @@ function PrevisObjectView({
             const drag = dragRef.current;
             if (!drag || drag.pointerId !== pointerId) return;
             dragRef.current = null;
+            drag.terminal.abort();
+            drag.snap?.dispose();
             releasePointerCapture(pointerId);
             onTransformingRef.current(false);
             if (!cancel && drag.moved) onTransformRef.current(drag.from, drag.to);
@@ -1645,12 +1692,15 @@ function PrevisObjectView({
             event.preventDefault();
             const point = resolveGroundPoint(event);
             if (!point) return;
+            if (!drag.moved && Math.hypot(point.x - drag.startGround.x, point.z - drag.startGround.z) <= 0.01) return;
+            if (!drag.moved && target) drag.snap = createPrevisObjectSnap(target, object);
+            drag.moved = true;
             const next: PrevisTransform = {
                 ...drag.from,
                 position: [drag.from.position[0] + point.x - drag.startGround.x, drag.from.position[1], drag.from.position[2] + point.z - drag.startGround.z],
             };
+            if (drag.snap) next.position = drag.snap.move(next.position, "XZ", event.altKey, raycaster);
             drag.to = next;
-            drag.moved = drag.moved || Math.hypot(point.x - drag.startGround.x, point.z - drag.startGround.z) > 0.01;
             setFrozen(next);
             invalidate();
         };
@@ -1665,7 +1715,7 @@ function PrevisObjectView({
             window.removeEventListener("pointercancel", onPointerCancel);
             if (dragRef.current) finishDirectDrag(dragRef.current.pointerId, true);
         };
-    }, [finishDirectDrag, invalidate, resolveGroundPoint]);
+    }, [finishDirectDrag, invalidate, object, raycaster, resolveGroundPoint, target]);
 
     return (
         <>
@@ -1687,7 +1737,17 @@ function PrevisObjectView({
                     const startGround = event.ray.intersectPlane(groundPlane, new Vector3());
                     if (!startGround) return;
                     const from = target ? readObject3DTransform(target) : readObject3DTransform(event.object.parent || event.object);
-                    dragRef.current = { pointerId: nativeEvent.pointerId, startGround: startGround.clone(), from, to: from, moved: false };
+                    const terminal = new AbortController();
+                    const cancel = () => finishDirectDrag(nativeEvent.pointerId, true);
+                    window.addEventListener("blur", cancel, { signal: terminal.signal });
+                    window.addEventListener(
+                        "keydown",
+                        (key) => {
+                            if (key.key === "Escape") cancel();
+                        },
+                        { signal: terminal.signal },
+                    );
+                    dragRef.current = { pointerId: nativeEvent.pointerId, startGround: startGround.clone(), from, to: from, moved: false, terminal };
                     capturePointer(nativeEvent.pointerId);
                     setFrozen(from);
                     onTransforming(true);
@@ -1706,7 +1766,7 @@ function PrevisObjectView({
                 />
             </group>
             {selected && target && transformMode !== "select" ? (
-                <PrevisObjectGizmo target={target} transformMode={transformMode} uprightOnly={isPrevisUprightObject(object)} onFreeze={setFrozen} onTransforming={onTransforming} onTransform={onTransform} />
+                <PrevisObjectGizmo target={target} object={object} transformMode={transformMode} uprightOnly={isPrevisUprightObject(object)} onFreeze={setFrozen} onTransforming={onTransforming} onTransform={onTransform} />
             ) : null}
         </>
     );
@@ -1995,6 +2055,7 @@ function PrevisCameraView({
 
 function PrevisObjectGizmo({
     target,
+    object,
     transformMode,
     uprightOnly = false,
     onFreeze,
@@ -2002,6 +2063,7 @@ function PrevisObjectGizmo({
     onTransform,
 }: {
     target: Group;
+    object?: PrevisObject;
     transformMode: Exclude<PrevisToolMode, "select">;
     /** 演员保持直立：旋转时只允许绕 Y 转身；平移保留 Y 轴，可抬到台面上，低于地面在提交时拉回。 */
     uprightOnly?: boolean;
@@ -2009,17 +2071,35 @@ function PrevisObjectGizmo({
     onTransforming: (value: boolean) => void;
     onTransform: (from: PrevisTransform, to: PrevisTransform) => void;
 }) {
+    const snap = useRef<ReturnType<typeof createPrevisObjectSnap>>(null);
+    const controlsRef = useRef<ComponentRef<typeof TransformControls>>(null);
+    const bypass = useRef(false);
+    const readModifier = useCallback((event: PointerEvent) => {
+        bypass.current = event.altKey;
+    }, []);
     const transaction = usePrevisGizmoTransaction<PrevisTransform>({
         read: () => readObject3DTransform(target),
         restore: (snapshot) => applyObject3DTransform(target, snapshot),
         commit: onTransform,
         onActive: (active, snapshot) => {
+            if (active && object && transformMode === "translate") {
+                snap.current = createPrevisObjectSnap(target, object);
+                window.addEventListener("pointermove", readModifier, true);
+            } else if (!active) {
+                window.removeEventListener("pointermove", readModifier, true);
+                snap.current?.dispose();
+                snap.current = null;
+            }
             onFreeze(active ? snapshot : null);
             onTransforming(active);
         },
     });
     const yawOnly = uprightOnly && transformMode === "rotate";
-    const controlsRef = useRef<ComponentRef<typeof TransformControls>>(null);
+    const snapPosition = () => {
+        const axis = (controlsRef.current as unknown as { axis?: string } | null)?.axis;
+        if (!axis || !snap.current || !transaction.active()) return;
+        target.position.fromArray(snap.current.move(target.position.toArray(), axis, bypass.current));
+    };
     useEffect(() => {
         // 平移手柄只留三根轴和贴地平面（XZ）：竖直平面与中心方块挤在对象上像一堆彩色积木，
         // 平面拖动在透视下也难以预测。gizmo 与 picker 要同时移除，否则看不见的手柄仍会被点中。
@@ -2028,7 +2108,7 @@ function PrevisObjectGizmo({
             group?.children.filter((child) => child.name === "XY" || child.name === "YZ" || child.name === "XYZ").forEach((child) => group.remove(child));
         }
     }, [target, transformMode]);
-    return <TransformControls ref={controlsRef} object={target} mode={transformMode} size={0.62} showX={!yawOnly} showY showZ={!yawOnly} onMouseDown={() => transaction.begin()} onMouseUp={() => transaction.end("commit")} />;
+    return <TransformControls ref={controlsRef} object={target} mode={transformMode} size={0.62} showX={!yawOnly} showY showZ={!yawOnly} onMouseDown={() => transaction.begin()} onObjectChange={snapPosition} onMouseUp={() => transaction.end("commit")} />;
 }
 
 /**
@@ -2352,9 +2432,7 @@ function PrevisModel({
     useEffect(() => {
         if (!model || !mixerRef.current) return;
         if (activeAnimation && motion) {
-            const localTime = Math.max(0, playhead - motion.start) * motion.playbackRate;
-            const clipDuration = motion.duration || activeAnimation.duration;
-            mixerRef.current.setTime(motion.loop && clipDuration > 0 ? localTime % clipDuration : localTime);
+            mixerRef.current.setTime(previsClipSampleTime(motion, playhead, activeAnimation.duration));
         }
         applyPrevisBoneTracks(model, object, playhead, rig, restRotations, Boolean(activeAnimation && motion));
         helper?.updateMatrixWorld(true);
@@ -2366,9 +2444,7 @@ function PrevisModel({
         model.userData.previsEvaluate = (time: number) => {
             const mixer = mixerRef.current;
             if (activeAnimation && motion && mixer) {
-                const localTime = Math.max(0, time - motion.start) * motion.playbackRate;
-                const clipDuration = motion.duration || activeAnimation.duration;
-                mixer.setTime(motion.loop && clipDuration > 0 ? localTime % clipDuration : localTime);
+                mixer.setTime(previsClipSampleTime(motion, time, activeAnimation.duration));
             }
             applyPrevisBoneTracks(model, object, time, rig, restRotations, Boolean(activeAnimation && motion));
         };

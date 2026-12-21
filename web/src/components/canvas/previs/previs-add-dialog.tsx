@@ -102,7 +102,7 @@ export function PrevisAddDialog({
     const [layoutDensity, setLayoutDensity] = useState(0.75);
     const [layoutSeed, setLayoutSeed] = useState(() => Math.floor(Math.random() * 1_000_000));
     const [layoutCrowd, setLayoutCrowd] = useState(true);
-    const thumbnails = usePrevisPropThumbnails(open && kind === "prop");
+    const thumbnails = usePrevisPropThumbnails(open && kind === "prop", propCategory);
     const [lightPreset, setLightPreset] = useState<PrevisLightPreset>(PREVIS_LIGHT_PRESETS[0]);
     const [cameraPreset, setCameraPreset] = useState<PrevisCameraPreset>(PREVIS_CAMERA_PRESETS[1]);
     const [currentView, setCurrentView] = useState<PrevisTransform | null>(null);

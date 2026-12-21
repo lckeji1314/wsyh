@@ -1,7 +1,7 @@
-import { Euler, Quaternion } from "three";
+import { Euler, Quaternion, Vector3 } from "three";
 
 import type { PrevisBoneKeyframe, PrevisCamera, PrevisKeyframe, PrevisQuat, PrevisTransform, PrevisVec3 } from "../../../types/previs";
-import { interpolatePrevisBoneRotation, interpolatePrevisTransform, upsertPrevisKeyframe } from "./previs-scene";
+import { interpolatePrevisBoneRotation, interpolatePrevisCameraTarget, interpolatePrevisTransform, upsertPrevisKeyframe } from "./previs-scene";
 
 // 缩放为 0 时无法用比例表达增量，改用绝对偏移；阈值同时兼顾数值噪声。
 const SCALE_EPSILON = 1e-6;
@@ -118,7 +118,8 @@ export function reducePrevisGesture(state: PrevisGestureState, event: PrevisGest
  */
 export function resolvePrevisKeyframeRecord(input: { base: PrevisTransform; keyframes: PrevisKeyframe[]; rawTime: number; snappedTime: number }) {
     const rendered = interpolatePrevisTransform(input.base, input.keyframes, input.rawTime);
-    return { time: input.snappedTime, transform: rendered, keyframes: upsertPrevisKeyframe(input.keyframes, input.snappedTime, rendered) };
+    const target = interpolatePrevisCameraTarget(input.keyframes, input.rawTime);
+    return { time: input.snappedTime, transform: rendered, keyframes: upsertPrevisKeyframe(input.keyframes, input.snappedTime, rendered, target) };
 }
 
 /**
@@ -129,7 +130,17 @@ export function resolvePrevisKeyframeRecord(input: { base: PrevisTransform; keyf
  */
 export function resolvePrevisCameraAlignment(camera: PrevisCamera, transform: PrevisTransform, time: number): PrevisCamera {
     if (!camera.keyframes.length) return { ...camera, transform };
-    return { ...camera, keyframes: upsertPrevisKeyframe(camera.keyframes, time, transform) };
+    const previous = interpolatePrevisCameraTarget(camera.keyframes, time);
+    let target: PrevisVec3 | undefined;
+    if (previous) {
+        const from = interpolatePrevisTransform(camera.transform, camera.keyframes, time);
+        const distance = Math.max(0.5, new Vector3(...previous).distanceTo(new Vector3(...from.position)));
+        target = new Vector3(0, 0, -distance)
+            .applyEuler(new Euler(...transform.rotation))
+            .add(new Vector3(...transform.position))
+            .toArray() as PrevisVec3;
+    }
+    return { ...camera, keyframes: upsertPrevisKeyframe(camera.keyframes, time, transform, target) };
 }
 
 /** 播放头按镜头时长循环；非法输入回落 0，长帧也保留越界余量。 */
@@ -150,6 +161,7 @@ export function previsCameraSyncKey(input: { camera?: { id: string; transform: P
     if (!camera) return null;
     const animated = playing || camera.keyframes.length > 0;
     const resolved = interpolatePrevisTransform(camera.transform, camera.keyframes, playhead);
-    const statics = [camera.id, ...resolved.position, ...resolved.rotation, ...resolved.scale, ...camera.target, camera.fov, camera.near, camera.far].join(":");
+    const target = interpolatePrevisCameraTarget(camera.keyframes, playhead) ?? camera.target;
+    const statics = [camera.id, ...resolved.position, ...resolved.rotation, ...resolved.scale, ...target, camera.fov, camera.near, camera.far].join(":");
     return animated ? `${statics}@${playhead.toFixed(4)}` : statics;
 }

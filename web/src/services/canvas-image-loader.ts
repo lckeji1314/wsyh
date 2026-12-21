@@ -6,14 +6,16 @@ const MAX_CACHED_IMAGES = 48;
 const MAX_CACHED_PIXELS = 16_000_000;
 const IMAGE_CACHE_TTL_MS = 60_000;
 
-type SharedPreparation = { controller: AbortController; promise: Promise<HTMLImageElement>; consumers: number };
+/** 屏内为 0，近屏缓冲区为 (0, 1]，更远按距离递增，手势期间的屏外请求暂缓。 */
+type ImageDistance = () => number;
+type SharedPreparation = { controller: AbortController; promise: Promise<HTMLImageElement>; consumers: Set<ImageDistance> };
 const preparations = new Map<string, SharedPreparation>();
 const preparedImages = new Map<string, { image: HTMLImageElement; pixels: number; expiresAt: number }>();
 let preparedPixels = 0;
 let preparationScope = "";
 
 /** Share work across nodes and LOD remounts without letting one consumer cancel the others. */
-export function prepareCanvasImage(src: string, signal: AbortSignal, timeoutMs = IMAGE_PREPARATION_TIMEOUT_MS): Promise<HTMLImageElement> {
+export function prepareCanvasImage(src: string, signal: AbortSignal, timeoutMs = IMAGE_PREPARATION_TIMEOUT_MS, distance?: ImageDistance): Promise<HTMLImageElement> {
     if (signal.aborted) return Promise.reject(abortError());
     const scope = getActiveUserScope();
     if (scope !== preparationScope) {
@@ -38,7 +40,8 @@ export function prepareCanvasImage(src: string, signal: AbortSignal, timeoutMs =
     let pending = preparations.get(src);
     if (!pending) {
         const controller = new AbortController();
-        const entry: SharedPreparation = { controller, consumers: 0, promise: enqueueCanvasImage(src, controller.signal, timeoutMs) };
+        const consumers = new Set<ImageDistance>();
+        const entry: SharedPreparation = { controller, consumers, promise: enqueueCanvasImage(src, controller.signal, timeoutMs, consumers) };
         entry.promise = entry.promise
             .then((image) => {
                 if (controller.signal.aborted || scope !== getActiveUserScope() || preparations.get(src) !== entry) throw abortError();
@@ -62,14 +65,17 @@ export function prepareCanvasImage(src: string, signal: AbortSignal, timeoutMs =
         preparations.set(src, pending);
     }
     const shared = pending;
-    shared.consumers += 1;
+    // 同一 URL 可同时出现在屏内、屏外。出队时读取所有仍然存在的消费者，取最近者。
+    const consumer = () => distance?.() ?? 0;
+    shared.consumers.add(consumer);
+    refreshCanvasImageQueue();
     return new Promise((resolve, reject) => {
         let settled = false;
         const finish = (image?: HTMLImageElement, error?: unknown) => {
             if (settled) return;
             settled = true;
             signal.removeEventListener("abort", onAbort);
-            shared.consumers -= 1;
+            shared.consumers.delete(consumer);
             if (error !== undefined) reject(error);
             else resolve(image!);
         };
@@ -78,7 +84,7 @@ export function prepareCanvasImage(src: string, signal: AbortSignal, timeoutMs =
             // React can immediately remount the same image. Allow that consumer
             // to join before cancelling an otherwise unreferenced job.
             queueMicrotask(() => {
-                if (shared.consumers === 0 && preparations.get(src) === shared) {
+                if (shared.consumers.size === 0 && preparations.get(src) === shared) {
                     preparations.delete(src);
                     shared.controller.abort();
                 }
@@ -94,6 +100,7 @@ export function prepareCanvasImage(src: string, signal: AbortSignal, timeoutMs =
 
 type ImagePreparationJob = {
     src: string;
+    consumers: Set<ImageDistance>;
     signal: AbortSignal;
     resolve: (image: HTMLImageElement) => void;
     reject: (error: unknown) => void;
@@ -130,10 +137,10 @@ export function isCanvasImageActive(src: string) {
 }
 
 /** Load and decode one image under a shared concurrency budget. Queued work is cancellable. */
-function enqueueCanvasImage(src: string, signal: AbortSignal, timeoutMs: number): Promise<HTMLImageElement> {
+function enqueueCanvasImage(src: string, signal: AbortSignal, timeoutMs: number, consumers: Set<ImageDistance>): Promise<HTMLImageElement> {
     if (signal.aborted) return Promise.reject(abortError());
     return new Promise((resolve, reject) => {
-        const job: ImagePreparationJob = { src, signal, resolve, reject, started: false, settled: false, timeoutMs, onAbort: () => {} };
+        const job: ImagePreparationJob = { src, consumers, signal, resolve, reject, started: false, settled: false, timeoutMs, onAbort: () => {} };
         job.onAbort = () => {
             if (job.settled) return;
             if (!job.started) {
@@ -147,7 +154,6 @@ function enqueueCanvasImage(src: string, signal: AbortSignal, timeoutMs: number)
         };
         signal.addEventListener("abort", job.onAbort, { once: true });
         queue.push(job);
-        pump();
     });
 }
 
@@ -155,9 +161,51 @@ export function canvasImagePreparationStats() {
     return { active: activePreparations, queued: queue.length, limit: MAX_ACTIVE_IMAGE_PREPARATIONS };
 }
 
-function pump() {
+let pumpPending = false;
+let idlePending = false;
+
+/** 合并同轮入队和取消，防止批量卸载时每取消一张又启动下一张。 */
+export function refreshCanvasImageQueue() {
+    if (pumpPending || !queue.length || activePreparations >= MAX_ACTIVE_IMAGE_PREPARATIONS) return;
+    pumpPending = true;
+    queueMicrotask(() => {
+        pumpPending = false;
+        pump(false);
+    });
+}
+
+function pump(idle: boolean) {
     while (activePreparations < MAX_ACTIVE_IMAGE_PREPARATIONS && queue.length) {
-        const job = queue.shift()!;
+        let best = -1;
+        let nearest = Infinity;
+        for (let i = 0; i < queue.length && nearest > 0; i++) {
+            for (const distance of queue[i].consumers) {
+                const value = distance();
+                if (value < nearest) {
+                    nearest = value;
+                    best = i;
+                }
+            }
+        }
+        if (best < 0) return;
+        // 邻屏只用两个槽，远处仅在空闲时占一个，始终给新入屏的图片预留空间。
+        if (nearest > 0 && activePreparations >= 2) return;
+        if (nearest > 1) {
+            if (activePreparations) return;
+            if (!idle) {
+                if (!idlePending) {
+                    idlePending = true;
+                    const run = () => {
+                        idlePending = false;
+                        pump(true);
+                    };
+                    if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: 500 });
+                    else setTimeout(run, 40);
+                }
+                return;
+            }
+        }
+        const [job] = queue.splice(best, 1);
         if (job.settled || job.signal.aborted) {
             settle(job, undefined, abortError());
             continue;
@@ -199,7 +247,7 @@ function settle(job: ImagePreparationJob, image?: HTMLImageElement, error?: unkn
     if (job.started) {
         activePreparations = Math.max(0, activePreparations - 1);
         markActiveSource(job.src, -1);
-        pump();
+        refreshCanvasImageQueue();
     }
     if (error !== undefined) job.reject(error);
     else if (image) job.resolve(image);

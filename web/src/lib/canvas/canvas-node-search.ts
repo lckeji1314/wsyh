@@ -13,10 +13,11 @@ const searchTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
 });
 
 export function searchCanvasNodes(nodes: CanvasNodeData[], query: string, limit = 80, config?: AiConfig) {
-    const keyword = query.trim().toLocaleLowerCase();
+    const raw = query.trim();
+    const keyword = raw.toLocaleLowerCase();
     return nodes
-        .filter((node) => !keyword || canvasNodeSearchTerms(node, config).some((value) => value.toLocaleLowerCase().includes(keyword)))
-        .toSorted((left, right) => timestampValue(canvasNodeUpdatedAt(right)) - timestampValue(canvasNodeUpdatedAt(left)))
+        .filter((node) => !keyword || node.id === raw || canvasNodeSearchTerms(node, config).some((value) => value.toLocaleLowerCase().includes(keyword)))
+        .toSorted((left, right) => Number(right.id === raw) - Number(left.id === raw) || timestampValue(canvasNodeUpdatedAt(right)) - timestampValue(canvasNodeUpdatedAt(left)))
         .slice(0, keyword ? limit : Math.min(limit, 40));
 }
 

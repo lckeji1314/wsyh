@@ -74,6 +74,8 @@ export const jaJP: DeepStringRecord<typeof zhCN> = {
         collapseBoard: "ボードを折りたたむ",
         scriptSummary: "絵コンテ · {{count}} カット",
         emptyBoard: "空のボード",
+        runningCount: "生成中 {{count}}",
+        failedCount: "失敗 {{count}}",
         resizeBoard: "ボードのサイズを変更",
     },
     gridSplit: {

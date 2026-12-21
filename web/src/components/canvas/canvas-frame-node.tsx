@@ -1,19 +1,23 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, MouseEvent as ReactMouseEvent } from "react";
 import { agentNodeEntranceDelay } from "@/lib/canvas/agent-canvas-entrance";
-import { ChevronDown, ChevronRight, Video } from "lucide-react";
+import { isCanvasNodeGenerating } from "@/lib/canvas/canvas-node-task-state";
+import { ChevronDown, ChevronRight, Pencil, Video } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { CometCard } from "@/components/ui/aceternity/comet-card";
 import { CanvasFolderPreview } from "@/components/canvas/canvas-folder-preview";
+import { CanvasNodeTitleInput } from "@/components/canvas/canvas-node";
+import { CanvasNodeImageThumbnail } from "@/components/canvas/canvas-node-media-content";
 import { CanvasVideoPreviewImage } from "@/components/canvas/canvas-video-preview-image";
-import { FRAME_HEADER_HEIGHT, FRAME_PADDING, isCanvasFolderNode } from "@/lib/canvas/canvas-frame";
+import { FRAME_HEADER_HEIGHT, isCanvasFolderNode } from "@/lib/canvas/canvas-frame";
+import type { NodeResizeCorner } from "@/lib/canvas/node-resize-geometry";
+import { useCanvasNodeResizeStyle } from "./canvas-node-resize-motion";
+import { useCanvasNodeResize } from "./use-canvas-node-resize";
 import type { CanvasNodeRenderLOD } from "@/lib/canvas/canvas-node-lod";
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { CanvasNodeType, type CanvasFolderStyle, type CanvasFolderTheme, type CanvasNodeData, type Position } from "@/types/canvas";
-
-type ResizeCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
 export const CanvasFrameNode = React.memo(function CanvasFrameNode({
     data,
@@ -58,30 +62,13 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
     const { t } = useTranslation();
     const [editing, setEditing] = useState(false);
     const [hovered, setHovered] = useState(false);
-    const [title, setTitle] = useState(data.title);
-    const resizeRef = useRef({
-        active: false,
-        corner: "bottom-right" as ResizeCorner,
-        startX: 0,
-        startY: 0,
-        startLeft: 0,
-        startTop: 0,
-        startWidth: 0,
-        startHeight: 0,
-        nodeId: data.id,
-        scale,
-        childBounds: null as { left: number; top: number; right: number; bottom: number } | null,
-        onResize,
-    });
+    const titleEditable = !readOnly && !data.metadata?.locked && !data.metadata?.folder?.assetFolderId;
+    const frameRef = useRef<HTMLDivElement>(null);
+    useCanvasNodeResizeStyle(frameRef, data, dragOffset);
 
-    useEffect(() => setTitle(data.title), [data.title]);
-
-    const commitTitle = () => {
-        const next = title.trim() || (folder ? t("canvasB.common.untitledFolder") : t("canvasB.common.untitledBoard"));
-        setTitle(next);
-        setEditing(false);
-        onTitleChange(data.id, next);
-    };
+    useEffect(() => {
+        if (!titleEditable || (folder && collapsed)) setEditing(false);
+    }, [titleEditable, folder, collapsed]);
 
     const childBounds = useMemo(() => {
         if (!childNodes.length) return null;
@@ -92,63 +79,7 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
         return { left, top, right, bottom };
     }, [childNodes]);
 
-    const handleResizeMove = useCallback((event: MouseEvent) => {
-        const state = resizeRef.current;
-        if (!state.active) return;
-        const dx = (event.clientX - state.startX) / state.scale;
-        const dy = (event.clientY - state.startY) / state.scale;
-        const fromLeft = state.corner.includes("left");
-        const fromTop = state.corner.includes("top");
-        const startRight = state.startLeft + state.startWidth;
-        const startBottom = state.startTop + state.startHeight;
-        let left = fromLeft ? Math.min(state.startLeft + dx, startRight - 360) : state.startLeft;
-        let top = fromTop ? Math.min(state.startTop + dy, startBottom - 240) : state.startTop;
-        let right = fromLeft ? startRight : Math.max(state.startLeft + 360, startRight + dx);
-        let bottom = fromTop ? startBottom : Math.max(state.startTop + 240, startBottom + dy);
-
-        if (state.childBounds) {
-            if (fromLeft) left = Math.min(left, state.childBounds.left - FRAME_PADDING);
-            else right = Math.max(right, state.childBounds.right + FRAME_PADDING);
-            if (fromTop) top = Math.min(top, state.childBounds.top - FRAME_HEADER_HEIGHT - FRAME_PADDING);
-            else bottom = Math.max(bottom, state.childBounds.bottom + FRAME_PADDING);
-        }
-        state.onResize(state.nodeId, right - left, bottom - top, { x: left, y: top });
-    }, []);
-
-    const handleResizeUp = useCallback(() => {
-        resizeRef.current.active = false;
-        window.removeEventListener("mousemove", handleResizeMove);
-        window.removeEventListener("mouseup", handleResizeUp);
-    }, [handleResizeMove]);
-
-    useEffect(
-        () => () => {
-            window.removeEventListener("mousemove", handleResizeMove);
-            window.removeEventListener("mouseup", handleResizeUp);
-        },
-        [handleResizeMove, handleResizeUp],
-    );
-
-    const startResize = (event: ReactMouseEvent, corner: ResizeCorner) => {
-        event.preventDefault();
-        event.stopPropagation();
-        resizeRef.current = {
-            active: true,
-            corner,
-            startX: event.clientX,
-            startY: event.clientY,
-            startLeft: data.position.x,
-            startTop: data.position.y,
-            startWidth: data.width,
-            startHeight: data.height,
-            nodeId: data.id,
-            scale,
-            childBounds,
-            onResize,
-        };
-        window.addEventListener("mousemove", handleResizeMove);
-        window.addEventListener("mouseup", handleResizeUp);
-    };
+    const startResize = useCanvasNodeResize(data, scale, null, onResize, readOnly || collapsed, childBounds);
 
     const active = isSelected || isDropTarget;
     const linkedFolder = Boolean(data.metadata?.folder?.assetFolderId);
@@ -159,6 +90,7 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
 
     return (
         <div
+            ref={frameRef}
             data-node-id={data.id}
             data-node-lod={fullDetail ? "full" : renderLOD}
             data-agent-enter={entranceDelay === null ? undefined : "true"}
@@ -247,36 +179,37 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
                             >
                                 {collapsed ? <ChevronRight className="size-4" /> : <ChevronDown className="size-4" />}
                             </button>
-                            {editing ? (
-                                <input
-                                    autoFocus
-                                    className="h-7 min-w-0 flex-1 rounded border bg-transparent px-2 text-sm font-semibold outline-none"
-                                    style={{ borderColor: theme.frame.activeStroke, color: theme.node.text }}
-                                    value={title}
-                                    onChange={(event) => setTitle(event.target.value)}
-                                    onBlur={commitTitle}
-                                    onMouseDown={(event) => event.stopPropagation()}
-                                    onKeyDown={(event) => {
-                                        if (event.key === "Enter") commitTitle();
-                                        if (event.key === "Escape") {
-                                            setTitle(data.title);
-                                            setEditing(false);
-                                        }
-                                    }}
+                            {editing && titleEditable ? (
+                                <CanvasNodeTitleInput
+                                    node={data}
+                                    label={t("canvasB.folderCard.renameTitle", { title: data.title })}
+                                    emptyTitle={folder ? t("canvasB.common.untitledFolder") : t("canvasB.common.untitledBoard")}
+                                    onTitleChange={onTitleChange}
+                                    onClose={() => setEditing(false)}
+                                    className="h-7 min-w-0 flex-1 rounded border bg-transparent px-2 text-sm font-semibold focus-visible:outline focus-visible:outline-1"
+                                    style={{ borderColor: theme.frame.activeStroke, color: theme.node.text, outlineColor: theme.frame.activeStroke }}
                                 />
-                            ) : (
+                            ) : titleEditable ? (
                                 <button
                                     type="button"
-                                    className="min-w-0 truncate text-left text-sm font-semibold"
-                                    title={data.title}
-                                    onDoubleClick={(event) => {
+                                    className="group flex h-7 min-w-0 items-center gap-1 rounded text-left text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1"
+                                    style={{ outlineColor: theme.frame.activeStroke }}
+                                    title={t("canvasB.folderPreview.clickToRename", { title: data.title })}
+                                    aria-label={t("canvasB.folderCard.renameTitle", { title: data.title })}
+                                    onMouseDown={(event) => event.stopPropagation()}
+                                    onPointerDown={(event) => event.stopPropagation()}
+                                    onClick={(event) => {
                                         event.stopPropagation();
-                                        if (readOnly) return;
                                         setEditing(true);
                                     }}
                                 >
-                                    {data.title}
+                                    <span className="truncate">{data.title}</span>
+                                    <Pencil className="size-3 shrink-0 opacity-60 group-hover:opacity-100" aria-hidden="true" />
                                 </button>
+                            ) : (
+                                <span className="min-w-0 truncate text-sm font-semibold" title={data.title}>
+                                    {data.title}
+                                </span>
                             )}
                             <span className="ml-auto shrink-0 pr-1 text-[var(--fs-label)] tabular-nums" style={{ color: theme.node.muted }}>
                                 {childNodes.length}
@@ -289,10 +222,10 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
             </CometCard>
             {!readOnly && !collapsed && isSelected && !data.metadata?.locked ? (
                 <>
-                    <ResizeHandle corner="top-left" scale={scale} theme={theme} onMouseDown={startResize} />
-                    <ResizeHandle corner="top-right" scale={scale} theme={theme} onMouseDown={startResize} />
-                    <ResizeHandle corner="bottom-left" scale={scale} theme={theme} onMouseDown={startResize} />
-                    <ResizeHandle corner="bottom-right" scale={scale} theme={theme} onMouseDown={startResize} />
+                    <ResizeHandle corner="top-left" scale={scale} theme={theme} onPointerDown={startResize} />
+                    <ResizeHandle corner="top-right" scale={scale} theme={theme} onPointerDown={startResize} />
+                    <ResizeHandle corner="bottom-left" scale={scale} theme={theme} onPointerDown={startResize} />
+                    <ResizeHandle corner="bottom-right" scale={scale} theme={theme} onPointerDown={startResize} />
                 </>
             ) : null}
         </div>
@@ -301,6 +234,16 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
 
 function FramePreview({ nodes, frame, theme }: { nodes: CanvasNodeData[]; frame: CanvasNodeData; theme: CanvasTheme }) {
     const { t } = useTranslation();
+    const { running, failed } = useMemo(() => {
+        let running = 0;
+        let failed = 0;
+        for (const node of nodes) {
+            if (isCanvasNodeGenerating(node)) running++;
+            else if (node.metadata?.taskStatus === "failed" || (node.metadata?.status === "error" && node.metadata.taskStatus !== "cancelled" && node.metadata.taskStatus !== "succeeded")) failed++;
+        }
+        return { running, failed };
+    }, [nodes]);
+    const hasTasks = running + failed > 0;
     const layout = useMemo(() => {
         if (!nodes.length) return [];
         const previewNodes = nodes.slice(0, 24);
@@ -311,7 +254,7 @@ function FramePreview({ nodes, frame, theme }: { nodes: CanvasNodeData[]; frame:
         const width = Math.max(right - left, 1);
         const height = Math.max(bottom - top, 1);
         const previewWidth = Math.max(frame.width - 16, 1);
-        const previewHeight = Math.max(frame.height - FRAME_HEADER_HEIGHT - 8, 1);
+        const previewHeight = Math.max(frame.height - FRAME_HEADER_HEIGHT - 8 - (hasTasks ? 24 : 0), 1);
         const scale = Math.min(previewWidth / width, previewHeight / height);
         const offsetX = (previewWidth - width * scale) / 2;
         const offsetY = (previewHeight - height * scale) / 2;
@@ -322,7 +265,7 @@ function FramePreview({ nodes, frame, theme }: { nodes: CanvasNodeData[]; frame:
             width: Math.max(node.width * scale, 12),
             height: Math.max(node.height * scale, 10),
         }));
-    }, [frame.height, frame.width, nodes]);
+    }, [frame.height, frame.width, nodes, hasTasks]);
 
     return (
         <div className="pointer-events-none absolute inset-x-2 bottom-2 overflow-hidden rounded-md" style={{ top: FRAME_HEADER_HEIGHT, background: theme.frame.preview }}>
@@ -330,7 +273,7 @@ function FramePreview({ nodes, frame, theme }: { nodes: CanvasNodeData[]; frame:
                 layout.map(({ node, ...style }) => {
                     return (
                         <div key={node.id} className="absolute overflow-hidden rounded-[var(--r-xs)] border" style={{ ...style, background: theme.node.fill, borderColor: theme.node.stroke }}>
-                            {node.type === CanvasNodeType.Image && node.metadata?.content ? <img src={node.metadata.content} alt="" className="h-full w-full object-cover" loading="lazy" decoding="async" draggable={false} /> : null}
+                            {node.type === CanvasNodeType.Image ? <CanvasNodeImageThumbnail node={node} /> : null}
                             {node.type === CanvasNodeType.Video ? (
                                 <CanvasVideoPreviewImage node={node} alt="" className="h-full w-full object-cover" loading="lazy" decoding="async" draggable={false} fallback={<Video className="m-auto size-4 h-full opacity-40" />} />
                             ) : null}
@@ -352,11 +295,27 @@ function FramePreview({ nodes, frame, theme }: { nodes: CanvasNodeData[]; frame:
                     {t("canvasB.frameNode.emptyBoard")}
                 </div>
             )}
+            {hasTasks ? (
+                <div role="status" className="absolute inset-x-0 bottom-0 flex h-6 items-center justify-center gap-3 text-[var(--fs-label)] font-medium tabular-nums" style={{ color: theme.node.text, background: theme.toolbar.panel }}>
+                    {running > 0 ? (
+                        <span className="inline-flex items-center gap-1">
+                            <span className="size-1.5 rounded-full bg-status-warning" aria-hidden />
+                            {t("canvasB.frameNode.runningCount", { count: running })}
+                        </span>
+                    ) : null}
+                    {failed > 0 ? (
+                        <span className="inline-flex items-center gap-1">
+                            <span className="size-1.5 rounded-full bg-status-error" aria-hidden />
+                            {t("canvasB.frameNode.failedCount", { count: failed })}
+                        </span>
+                    ) : null}
+                </div>
+            ) : null}
         </div>
     );
 }
 
-function ResizeHandle({ corner, scale, theme, onMouseDown }: { corner: ResizeCorner; scale: number; theme: CanvasTheme; onMouseDown: (event: ReactMouseEvent, corner: ResizeCorner) => void }) {
+function ResizeHandle({ corner, scale, theme, onPointerDown }: { corner: NodeResizeCorner; scale: number; theme: CanvasTheme; onPointerDown: (event: React.PointerEvent<HTMLElement>, corner: NodeResizeCorner) => void }) {
     const { t } = useTranslation();
     const inverseScale = 1 / Math.max(scale, 0.05);
     const size = 14 * inverseScale;
@@ -369,7 +328,7 @@ function ResizeHandle({ corner, scale, theme, onMouseDown }: { corner: ResizeCor
         <button
             type="button"
             aria-label={t("canvasB.frameNode.resizeBoard")}
-            className="pointer-events-auto absolute z-20 rounded-sm shadow-sm"
+            className="pointer-events-auto absolute z-20 touch-none rounded-sm shadow-sm"
             style={{
                 top: fromTop ? offset : undefined,
                 bottom: fromTop ? undefined : offset,
@@ -381,7 +340,8 @@ function ResizeHandle({ corner, scale, theme, onMouseDown }: { corner: ResizeCor
                 background: theme.frame.activeStroke,
                 border: `${2 * inverseScale}px solid ${theme.canvas.background}`,
             }}
-            onMouseDown={(event) => onMouseDown(event, corner)}
+            onPointerDown={(event) => onPointerDown(event, corner)}
+            onMouseDown={(event) => event.stopPropagation()}
         />
     );
 }

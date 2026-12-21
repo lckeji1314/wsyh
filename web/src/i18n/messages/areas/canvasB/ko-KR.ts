@@ -74,6 +74,8 @@ export const koKR: DeepStringRecord<typeof zhCN> = {
         collapseBoard: "보드 접기",
         scriptSummary: "스토리보드 · {{count}}컷",
         emptyBoard: "빈 보드",
+        runningCount: "생성 중 {{count}}",
+        failedCount: "실패 {{count}}",
         resizeBoard: "보드 크기 조정",
     },
     gridSplit: {

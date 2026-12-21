@@ -39,7 +39,9 @@ export const frFR: DeepStringRecord<typeof zhCN> = {
     },
     nodeList: {
         title: "Nœuds du canevas",
-        searchPlaceholder: "Rechercher des nœuds, chapitres, plans, modèles ou tags…",
+        searchPlaceholder: "Rechercher des nœuds, ID, chapitres, plans, modèles ou tags…",
+        recent: "Modifiés récemment · {{count}}",
+        limited: "{{count}} résultats affichés sur {{total}}",
         searchLabel: "Rechercher des nœuds du canevas",
         clearSearch: "Effacer la recherche",
         found: "{{count}} nœuds trouvés",

@@ -1,24 +1,34 @@
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Input, Modal, type InputRef } from "antd";
 import { AudioLines, BookOpenText, Clock3, FileText, Image, Pencil, Search, Video } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
-import { CanvasVideoPreviewImage } from "@/components/canvas/canvas-video-preview-image";
+import { CanvasNodeListThumbnail } from "@/components/canvas/canvas-workspace-node-list-panel";
 import { WorkspaceState } from "@/components/layout/workspace-state";
+import { currentLocale } from "@/i18n";
 import { canvasNodeMaterialSummary, canvasNodeSearchContext, canvasNodeSearchTimes, canvasNodeSearchType, searchCanvasNodes } from "@/lib/canvas/canvas-node-search";
 import { useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
 import { getNodeListLabel } from "@/lib/canvas/node-registry";
-import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
+import type { CanvasNodeData } from "@/types/canvas";
 
 const RESULT_LIST_ID = "canvas-node-search-results";
+const SEARCH_RESULT_LIMIT = 80;
 
 export function CanvasNodeSearchModal({ open, nodes, onClose, onFocus }: { open: boolean; nodes: CanvasNodeData[]; onClose: () => void; onFocus: (nodeId: string) => void }) {
+    const { t } = useTranslation();
     const [query, setQuery] = useState("");
     const [activeIndex, setActiveIndex] = useState(0);
     const searchInputRef = useRef<InputRef>(null);
     const config = useEffectiveConfig();
-    const results = useMemo(() => searchCanvasNodes(nodes, query, 80, config), [config, nodes, query]);
+    const resultsRef = useRef<HTMLDivElement>(null);
+    const matches = useMemo(() => (open ? searchCanvasNodes(nodes, query, nodes.length, config) : []), [open, config, nodes, query]);
+    const results = matches.slice(0, SEARCH_RESULT_LIMIT);
+    const count = results.length.toLocaleString(currentLocale());
 
-    useEffect(() => setActiveIndex(0), [query, open]);
+    useEffect(() => {
+        setActiveIndex(0);
+        if (resultsRef.current) resultsRef.current.scrollTop = 0;
+    }, [query, open]);
     useEffect(() => setActiveIndex((current) => Math.min(current, Math.max(0, results.length - 1))), [results.length]);
     useEffect(() => {
         if (!open) return;
@@ -40,12 +50,12 @@ export function CanvasNodeSearchModal({ open, nodes, onClose, onFocus }: { open:
     };
 
     const handleInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-        if (event.key === "ArrowDown") {
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || !results.length) return;
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
-            setActiveIndex((current) => Math.min(results.length - 1, current + 1));
-        } else if (event.key === "ArrowUp") {
-            event.preventDefault();
-            setActiveIndex((current) => Math.max(0, current - 1));
+            const next = Math.max(0, Math.min(results.length - 1, activeIndex + (event.key === "ArrowDown" ? 1 : -1)));
+            setActiveIndex(next);
+            resultsRef.current?.children[next]?.scrollIntoView({ block: "nearest" });
         } else if (event.key === "Enter") {
             event.preventDefault();
             focusNode(results[activeIndex]);
@@ -54,7 +64,7 @@ export function CanvasNodeSearchModal({ open, nodes, onClose, onFocus }: { open:
 
     return (
         <Modal
-            title="搜索画布节点"
+            title={t("canvasC.nodeList.searchLabel")}
             open={open}
             footer={null}
             width="min(760px, calc(100vw - 32px))"
@@ -74,16 +84,18 @@ export function CanvasNodeSearchModal({ open, nodes, onClose, onFocus }: { open:
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={handleInputKeyDown}
                 prefix={<Search className="size-4 opacity-50" />}
-                placeholder="搜索节点、章节、镜头、模型或标签…"
-                aria-label="搜索画布节点"
+                placeholder={t("canvasC.nodeList.searchPlaceholder")}
+                aria-label={t("canvasC.nodeList.searchLabel")}
                 aria-controls={RESULT_LIST_ID}
                 aria-activedescendant={results[activeIndex] ? `canvas-node-search-result-${results[activeIndex].id}` : undefined}
             />
-            <div className="mt-2 flex min-h-7 items-center justify-between gap-3 border-b pb-2 text-[var(--fs-label)] tracking-[0.015em] text-foreground/45">
-                <span className="tabular-nums">{query.trim() ? `找到 ${results.length} 个节点` : `最近编辑 · ${results.length} 个节点`}</span>
+            <div className="mt-2 flex min-h-7 items-center justify-between gap-3 border-b pb-2 text-[var(--fs-label)] tracking-[0.015em] text-foreground/70">
+                <span role="status" className="tabular-nums">
+                    {!query.trim() ? t("canvasC.nodeList.recent", { count }) : matches.length > results.length ? t("canvasC.nodeList.limited", { total: matches.length.toLocaleString(currentLocale()), count }) : t("canvasC.nodeList.found", { count })}
+                </span>
                 <span className="hidden sm:inline">↑↓ 选择 · Enter 定位 · Esc 关闭</span>
             </div>
-            <div id={RESULT_LIST_ID} role="listbox" aria-label="画布节点搜索结果" className="thin-scrollbar max-h-[54vh] overflow-y-auto overscroll-contain py-2">
+            <div ref={resultsRef} id={RESULT_LIST_ID} role="listbox" aria-label={t("canvasC.nodeList.listLabel")} className="thin-scrollbar max-h-[54vh] overflow-y-auto overscroll-contain py-2">
                 {results.length ? (
                     results.map((node, index) => <CanvasNodeSearchResult key={node.id} node={node} config={config} active={index === activeIndex} onActivate={() => setActiveIndex(index)} onSelect={() => focusNode(node)} />)
                 ) : (
@@ -112,28 +124,28 @@ const CanvasNodeSearchResult = memo(function CanvasNodeSearchResult({ node, conf
                 contentVisibility: "auto",
                 containIntrinsicSize: "56px",
             }}
-            onMouseEnter={onActivate}
+            onMouseMove={active ? undefined : onActivate}
             onFocus={onActivate}
             onClick={onSelect}
         >
-            <CanvasNodeSearchThumbnail node={node} />
+            <CanvasNodeListThumbnail node={node} large />
             <span className="min-w-0 self-center">
                 <span className="flex min-w-0 items-center gap-2">
                     <NodeTypeBadge kind={nodeType.kind} label={nodeType.label} />
                     <span className="min-w-0 truncate text-[var(--fs-ui)] font-medium leading-5 text-foreground" title={node.title}>
                         {node.title || getNodeListLabel(node.type)}
                     </span>
-                    <span className="max-w-[210px] shrink truncate rounded-full bg-foreground/[0.055] px-2 py-0.5 text-[var(--fs-label)] font-medium tracking-[0.02em] text-foreground/50" title={materialSummary}>
+                    <span className="max-w-[210px] shrink truncate rounded-full bg-foreground/[0.055] px-2 py-0.5 text-[var(--fs-label)] font-medium tracking-[0.02em] text-foreground/70" title={materialSummary}>
                         {materialSummary}
                     </span>
                 </span>
-                <span className="mt-0.5 flex min-w-0 items-center gap-2 text-[var(--fs-label)] leading-4 text-foreground/45">
+                <span className="mt-0.5 flex min-w-0 items-center gap-2 text-[var(--fs-label)] leading-4 text-foreground/70">
                     {node.metadata?.chapterTitle ? <BookOpenText className="size-3 shrink-0" /> : null}
                     <span className="truncate" title={context}>
                         {context}
                     </span>
                 </span>
-                <span className="mt-1 hidden items-center gap-3 text-[var(--fs-label)] tabular-nums tracking-[0.015em] text-foreground/40 max-sm:flex">
+                <span className="mt-1 hidden items-center gap-3 text-[var(--fs-label)] tabular-nums tracking-[0.015em] text-foreground/70 max-sm:flex">
                     <time dateTime={times.createdAt} title={fullTime(times.createdAt)}>
                         创建 {times.createdLabel}
                     </time>
@@ -142,7 +154,7 @@ const CanvasNodeSearchResult = memo(function CanvasNodeSearchResult({ node, conf
                     </time>
                 </span>
             </span>
-            <span className="grid min-w-[112px] gap-0.5 border-l pl-3 text-[var(--fs-label)] tabular-nums tracking-[0.015em] text-foreground/40 max-sm:hidden" style={{ borderColor: "color-mix(in srgb, var(--foreground) 8%, transparent)" }}>
+            <span className="grid min-w-[112px] gap-0.5 border-l pl-3 text-[var(--fs-label)] tabular-nums tracking-[0.015em] text-foreground/70 max-sm:hidden" style={{ borderColor: "color-mix(in srgb, var(--foreground) 8%, transparent)" }}>
                 <span className="flex items-center gap-2">
                     <Clock3 className="size-3" />
                     <span>创建</span>
@@ -171,62 +183,13 @@ function NodeTypeBadge({ kind, label }: { kind: ReturnType<typeof canvasNodeSear
         drawing: { Icon: Pencil, className: "bg-rose-500/12 text-rose-700 dark:text-rose-300" },
         layout: { Icon: BookOpenText, className: "bg-cyan-500/12 text-cyan-700 dark:text-cyan-300" },
         workflow: { Icon: Video, className: "bg-fuchsia-500/12 text-fuchsia-700 dark:text-fuchsia-300" },
-        other: { Icon: FileText, className: "bg-foreground/[0.07] text-foreground/60" },
+        other: { Icon: FileText, className: "bg-foreground/[0.07] text-foreground/70" },
     }[kind];
     const Icon = appearance.Icon;
     return (
         <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[var(--fs-micro)] font-semibold leading-4 ${appearance.className}`}>
             <Icon className="size-3" aria-hidden="true" />
             {label}
-        </span>
-    );
-}
-
-function CanvasNodeSearchThumbnail({ node }: { node: CanvasNodeData }) {
-    const [failed, setFailed] = useState(false);
-    const mediaSource =
-        node.metadata?.drawingPreviewUrl ||
-        node.metadata?.characterCoverUrl ||
-        node.metadata?.folder?.themeCover ||
-        (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Panorama || node.type === CanvasNodeType.ColorGrade ? node.metadata?.content : undefined);
-    const commonClass = "h-11 w-16 rounded-[var(--r-sm)] border object-cover";
-    const commonStyle = { borderColor: "color-mix(in srgb, var(--foreground) 9%, transparent)", background: "color-mix(in srgb, var(--foreground) 5%, transparent)" };
-
-    if (node.type === CanvasNodeType.Video) {
-        const fallback = (
-            <span aria-hidden="true" className="grid h-11 w-16 place-items-center rounded-[var(--r-sm)] border text-foreground/48" style={commonStyle}>
-                <Video className="size-4" />
-            </span>
-        );
-        return <CanvasVideoPreviewImage node={node} alt="" width={64} height={44} loading="lazy" decoding="async" className={commonClass} style={commonStyle} fallback={fallback} />;
-    }
-
-    if (mediaSource && !failed) {
-        return <img src={mediaSource} alt="" width={64} height={44} loading="lazy" decoding="async" className={commonClass} style={commonStyle} onError={() => setFailed(true)} />;
-    }
-
-    const textPreview = node.metadata?.previewContent || node.metadata?.composerContent || node.metadata?.prompt || node.metadata?.content;
-    if (textPreview && (node.type === CanvasNodeType.Text || node.type === CanvasNodeType.Script)) {
-        return (
-            <span aria-hidden="true" className="line-clamp-3 h-11 w-16 overflow-hidden rounded-[var(--r-sm)] border px-2 py-1 text-[var(--fs-label)] leading-[11px] text-foreground/55" style={commonStyle}>
-                {textPreview}
-            </span>
-        );
-    }
-
-    return (
-        <span aria-hidden="true" className="grid h-11 w-16 place-items-center rounded-[var(--r-sm)] border text-foreground/48" style={commonStyle}>
-            {node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Panorama ? (
-                <Image className="size-4" />
-            ) : node.type === CanvasNodeType.Video ? (
-                <Video className="size-4" />
-            ) : node.type === CanvasNodeType.Audio ? (
-                <AudioLines className="size-4" />
-            ) : node.type === CanvasNodeType.Drawing ? (
-                <Pencil className="size-4" />
-            ) : (
-                <FileText className="size-4" />
-            )}
         </span>
     );
 }

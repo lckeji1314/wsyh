@@ -62,6 +62,7 @@ export type ToolbarHandlers = {
     onCreateFrame: () => void;
     onCreateReferenceGroup: () => void;
     onBatchConnect: () => void;
+    onDuplicateSelection?: () => void;
     onCompareImages?: () => void;
     onCreateImageCollage?: () => void;
     onSendSelectionToAgent: () => void;

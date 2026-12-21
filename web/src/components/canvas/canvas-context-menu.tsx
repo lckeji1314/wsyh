@@ -1,4 +1,6 @@
 import { AnimatePresence } from "motion/react";
+import { useTranslation } from "react-i18next";
+import { canvasModifierKey } from "@/lib/canvas/canvas-shortcuts";
 import { createPortal } from "react-dom";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import {
@@ -11,6 +13,7 @@ import {
     Clipboard,
     CloudUpload,
     Copy,
+    CopyPlus,
     Download,
     FolderOpen,
     FolderPlus,
@@ -27,6 +30,7 @@ import {
     Tags,
     Trash2,
     Undo2,
+    Ungroup,
     Upload,
     UserRound,
 } from "lucide-react";
@@ -74,6 +78,8 @@ type CanvasNodeContextMenuProps = {
     onCopyNode: () => void;
     onCreateGenerationCopy: () => void;
     onDuplicate: () => void;
+    onDuplicateSelection?: () => void;
+    onDissolveFrame?: () => void;
     onDelete: () => void;
     onSaveAsset: () => void;
     onViewMedia: () => void;
@@ -124,6 +130,8 @@ export function CanvasNodeContextMenu({
     onCopyNode,
     onCreateGenerationCopy,
     onDuplicate,
+    onDuplicateSelection,
+    onDissolveFrame,
     onDelete,
     onSaveAsset,
     onViewMedia,
@@ -146,6 +154,9 @@ export function CanvasNodeContextMenu({
     onAdoptToDrama,
     onCreateDramaFromStoryboard,
 }: CanvasNodeContextMenuProps) {
+    const { t } = useTranslation();
+    const modifier = canvasModifierKey();
+    const duplicateShortcut = modifier + "D";
     const theme = canvasThemes[useActiveTheme()];
     const [addOpen, setAddOpen] = useState(false);
     const [categoryOpen, setCategoryOpen] = useState(false);
@@ -285,9 +296,9 @@ export function CanvasNodeContextMenu({
                             <MenuButton icon={<Upload className="size-4" />} label="上传到这里" onClick={() => runAction(onUpload)} />
                             {!isProjectLinked ? <MenuButton icon={<FolderOpen className="size-4" />} label="从素材库插入" onClick={() => runAction(onOpenAssets)} /> : null}
                             <MenuDivider />
-                            <MenuButton icon={<Undo2 className="size-4" />} label="撤销" shortcut="⌘Z" disabled={!canUndo} onClick={() => runAction(onUndo)} />
-                            <MenuButton icon={<Redo2 className="size-4" />} label="重做" shortcut="⇧⌘Z" disabled={!canRedo} onClick={() => runAction(onRedo)} />
-                            <MenuButton icon={<Clipboard className="size-4" />} label="粘贴" shortcut="⌘V" disabled={!canPaste} onClick={() => runAction(onPaste)} />
+                            <MenuButton icon={<Undo2 className="size-4" />} label="撤销" shortcut={modifier + "Z"} disabled={!canUndo} onClick={() => runAction(onUndo)} />
+                            <MenuButton icon={<Redo2 className="size-4" />} label="重做" shortcut={modifier === "⌘" ? "⇧⌘Z" : "Ctrl+Shift+Z"} disabled={!canRedo} onClick={() => runAction(onRedo)} />
+                            <MenuButton icon={<Clipboard className="size-4" />} label="粘贴" shortcut={modifier + "V"} disabled={!canPaste} onClick={() => runAction(onPaste)} />
                         </>
                     ) : menu.type === "node" && hasMultiSelection ? (
                         <>
@@ -295,7 +306,8 @@ export function CanvasNodeContextMenu({
                             <MenuSection label="选区" />
                             <MenuButton icon={<LayoutTemplate />} label="自适应整理画布" detail="保持相对布局并加大边距" disabled={!onSpreadSelection} onClick={() => onSpreadSelection && runAction(onSpreadSelection)} />
                             <MenuDivider />
-                            <MenuButton icon={<Copy />} label={`复制 ${selectedCount} 个节点`} shortcut="⌘C" disabled={!onCopySelection} onClick={() => onCopySelection && runAction(onCopySelection)} />
+                            <MenuButton icon={<Copy />} label={`复制 ${selectedCount} 个节点`} shortcut={modifier + "C"} disabled={!onCopySelection} onClick={() => onCopySelection && runAction(onCopySelection)} />
+                            {onDuplicateSelection && <MenuButton icon={<CopyPlus />} label={t("canvasPage.editActions.duplicateSelection")} shortcut={duplicateShortcut} onClick={() => runAction(onDuplicateSelection)} />}
                             {downloadSelectionButton}
                             <MenuButton icon={<AtSign />} label="发送到 Agent" disabled={!onSendToAgent} onClick={() => onSendToAgent && runAction(onSendToAgent)} />
                             <MenuButton icon={<Trash2 />} label={`删除 ${selectedCount} 个节点`} danger disabled={!onDeleteSelection} onClick={() => onDeleteSelection && runAction(onDeleteSelection)} />
@@ -310,8 +322,8 @@ export function CanvasNodeContextMenu({
                                     <MenuDivider />
                                     <MenuSection label="节点" />
                                     <MenuButton icon={<AtSign />} label="发送到 Agent" disabled={!onSendToAgent} onClick={() => onSendToAgent && runAction(onSendToAgent)} />
-                                    <MenuButton icon={<Copy />} label="复制角色引用" shortcut="⌘C" onClick={() => runAction(onCopyNode)} />
-                                    <MenuButton icon={<Layers3 />} label="创建引用副本" shortcut="⌘D" onClick={() => runAction(onDuplicate)} />
+                                    <MenuButton icon={<Copy />} label="复制角色引用" shortcut={modifier + "C"} onClick={() => runAction(onCopyNode)} />
+                                    <MenuButton icon={<Layers3 />} label="创建引用副本" shortcut={duplicateShortcut} onClick={() => runAction(onDuplicate)} />
                                     <MenuButton icon={<Trash2 />} label="删除节点" danger onClick={() => runAction(onDelete)} />
                                 </>
                             ) : isMedia ? (
@@ -326,11 +338,11 @@ export function CanvasNodeContextMenu({
                                     <MenuDivider />
                                     <MenuSection label="节点" />
                                     <MenuButton icon={<AtSign />} label="发送到 Agent" disabled={!onSendToAgent} onClick={() => onSendToAgent && runAction(onSendToAgent)} />
-                                    <MenuButton icon={<Copy />} label="复制节点" shortcut="⌘C" onClick={() => runAction(onCopyNode)} />
+                                    <MenuButton icon={<Copy />} label="复制节点" shortcut={modifier + "C"} onClick={() => runAction(onCopyNode)} />
                                     {isImage ? <MenuButton icon={<Clipboard />} label="复制图片" disabled={!hasNodeContent} onClick={() => runAction(onCopyContent)} /> : null}
                                     <MenuButton icon={<Link2 />} label={isImage ? "复制图片地址" : "复制视频地址"} disabled={!canCopyMediaUrl} onClick={() => runAction(onCopyMediaUrl)} />
                                     <MenuButton icon={<Copy />} label="创建生成副本" onClick={() => runAction(onCreateGenerationCopy)} />
-                                    <MenuButton icon={<Layers3 />} label="创建参数变体" shortcut="⌘D" onClick={() => runAction(onDuplicate)} />
+                                    <MenuButton icon={<Layers3 />} label="创建参数变体" shortcut={duplicateShortcut} onClick={() => runAction(onDuplicate)} />
                                     <MenuButton icon={<Trash2 />} label="删除节点" danger onClick={() => runAction(onDelete)} />
                                 </>
                             ) : (
@@ -357,11 +369,15 @@ export function CanvasNodeContextMenu({
                                     <MenuDivider />
                                     <MenuSection label="副本与内容" />
                                     <MenuButton icon={<AtSign />} label="发送到 Agent" disabled={!onSendToAgent} onClick={() => onSendToAgent && runAction(onSendToAgent)} />
-                                    <MenuButton icon={<Copy />} label={isFrame ? `复制${isFolder ? "文件夹" : "背板"}及内容` : "复制节点"} shortcut="⌘C" onClick={() => runAction(onCopyNode)} />
+                                    <MenuButton icon={<Copy />} label={isFrame ? `复制${isFolder ? "文件夹" : "背板"}及内容` : "复制节点"} shortcut={modifier + "C"} onClick={() => runAction(onCopyNode)} />
                                     {isText ? <MenuButton icon={<Clipboard />} label="复制文本" disabled={!hasNodeContent} onClick={() => runAction(onCopyContent)} /> : null}
-                                    <MenuButton icon={<Copy />} label={isFrame ? `创建${isFolder ? "文件夹" : "背板"}副本` : "创建参数变体"} shortcut="⌘D" onClick={() => runAction(onDuplicate)} />
-                                    <MenuButton icon={<Clipboard />} label="粘贴" shortcut="⌘V" disabled={!canPaste} onClick={() => runAction(onPaste)} />
-                                    <MenuButton icon={<Trash2 />} label={isFrame ? `删除${isFolder ? "文件夹" : "背板"}` : "删除节点"} danger onClick={() => runAction(onDelete)} />
+                                    <MenuButton icon={<Copy />} label={isFrame ? `创建${isFolder ? "文件夹" : "背板"}副本` : "创建参数变体"} shortcut={duplicateShortcut} onClick={() => runAction(onDuplicate)} />
+                                    <MenuButton icon={<Clipboard />} label="粘贴" shortcut={modifier + "V"} disabled={!canPaste} onClick={() => runAction(onPaste)} />
+                                    {onDissolveFrame ? (
+                                        <MenuButton icon={<Ungroup />} label={t("canvasPage.editActions.dissolve")} onClick={() => runAction(onDissolveFrame)} />
+                                    ) : (
+                                        <MenuButton icon={<Trash2 />} label={isFrame ? `删除${isFolder ? "文件夹" : "背板"}` : "删除节点"} danger onClick={() => runAction(onDelete)} />
+                                    )}
                                 </>
                             )}
                         </>

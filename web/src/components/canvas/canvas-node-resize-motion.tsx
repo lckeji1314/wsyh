@@ -8,7 +8,7 @@ import type { CanvasNodeData, Position } from "@/types/canvas";
 const RESIZE_SPRING = { type: "spring", stiffness: 360, damping: 32, mass: 0.6, restDelta: 0.0005, restSpeed: 0.005 } as const;
 const ResizeMotionContext = createContext<CanvasNodeResizeMotion | null>(null);
 
-export function CanvasNodeResizeMotionProvider({ nodes, children }: { nodes: CanvasNodeData[]; children: ReactNode }) {
+export function CanvasNodeResizeMotionProvider({ nodes, selectedNodeIds, children }: { nodes: CanvasNodeData[]; selectedNodeIds?: ReadonlySet<string>; children: ReactNode }) {
     const [enabled, setEnabled] = useState(() => typeof window !== "undefined" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches && !motionDisabled());
     const [motion] = useState(() =>
         createCanvasNodeResizeMotion((onUpdate, onComplete) => {
@@ -20,6 +20,8 @@ export function CanvasNodeResizeMotionProvider({ nodes, children }: { nodes: Can
     useLayoutEffect(() => {
         motion.sync(nodes, enabled);
     }, [motion, nodes, enabled]);
+
+    useLayoutEffect(() => motion.setSelection(selectedNodeIds), [motion, selectedNodeIds]);
 
     useLayoutEffect(() => {
         const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -46,6 +48,13 @@ export function CanvasNodeResizeMotionProvider({ nodes, children }: { nodes: Can
 
 export function useCanvasNodeResizeMotion() {
     return useContext(ResizeMotionContext);
+}
+
+export function useCanvasResizeSelection() {
+    const motion = useCanvasNodeResizeMotion();
+    const subscribe = useCallback((listener: () => void) => motion?.subscribe(listener) || (() => {}), [motion]);
+    const snapshot = useCallback(() => motion?.getSelectionPreview() ?? null, [motion]);
+    return useSyncExternalStore(subscribe, snapshot, () => null);
 }
 
 /** 节点只更新 DOM 几何，不逐帧重渲染媒体、编辑器或整张画布。 */

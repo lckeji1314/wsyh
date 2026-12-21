@@ -19,6 +19,8 @@ import {
 import { type PrevisModeCapabilities } from "@/lib/canvas/previs/previs-modes";
 import { PREVIS_ACTOR_ARCHETYPES, PREVIS_ACTOR_COLORS, previsActorArchetypeLabel, previsActorProfileForArchetype, previsBoneLabel, previsPoseLabel } from "@/lib/canvas/previs/previs-scene";
 import { PREVIS_ASPECT_RATIOS, previsAspectOption, previsHorizontalFov } from "@/lib/canvas/previs/previs-optics";
+import { previsPilotCameraAt, updatePrevisPilotPoint } from "@/lib/canvas/previs/previs-pilot";
+import { snapPrevisTime } from "@/lib/canvas/previs/previs-animation-semantics";
 import { Button, ColorPicker, Dropdown, Input, InputNumber, type MenuProps, Slider } from "antd";
 import { Select } from "@/components/ui/base/select";
 import { Switch } from "@/components/ui/base/switch";
@@ -238,9 +240,9 @@ export function ObjectInspector({
     const mappedBones = Object.keys(object.rig?.boneMap || {}) as PrevisHumanoidBone[];
     const poseBones = mappedBones.length ? mappedBones : poseEditBones;
     const selectedBoneId = selectedBone as PrevisHumanoidBone | null;
-    const selectedBoneRotation = selectedBoneId ? object.boneOverrides?.[selectedBoneId] || ([0, 0, 0, 1] as PrevisQuat) : null;
+    const selectedBoneRotation = selectedBoneId ? object.boneOverrides?.[selectedBoneId] || object.initialBoneRotations?.[selectedBoneId] || ([0, 0, 0, 1] as PrevisQuat) : null;
     const updateActiveMotion = (patch: Partial<NonNullable<PrevisObject["motionClips"]>[number]>) => activeMotionClip && onUpdate({ motionClips: motionClips.map((clip) => (clip.id === activeMotionClip.id ? { ...clip, ...patch } : clip)) });
-    const applyPose = (pose: PrevisPose) => onUpdate({ pose, activeMotionClipId: undefined, boneOverrides: {} });
+    const applyPose = (pose: PrevisPose) => onUpdate({ pose, activeMotionClipId: undefined, initialBoneRotations: undefined, boneOverrides: {} });
     const resetSelectedBone = () => {
         if (!selectedBoneId) return;
         const boneOverrides = { ...(object.boneOverrides || {}) };
@@ -349,7 +351,7 @@ export function ObjectInspector({
                                 options={[{ label: "静态姿势", value: "" }, ...motionClips.map((clip) => ({ label: clip.name, value: clip.id }))]}
                                 onChange={(activeMotionClipId) => onUpdate({ activeMotionClipId: activeMotionClipId || undefined })}
                             />
-                            {activeMotionClip ? (
+                            {activeMotionClip && activeMotionClip.frozenTime === undefined ? (
                                 <div className="grid grid-cols-2 gap-2">
                                     <Field label="播放速度">
                                         <InputNumber className="w-full" size="small" min={0.1} max={4} step={0.1} value={activeMotionClip.playbackRate} onChange={(playbackRate) => updateActiveMotion({ playbackRate: playbackRate || 1 })} />
@@ -379,10 +381,16 @@ export function ObjectInspector({
             ) : null}
 
             {activeTab === "pose" ? (
-                <InspectorGroup title="姿势" hint={previsPoseLabel(object.pose || "stand")}>
+                <InspectorGroup title="姿势" hint={object.initialBoneRotations ? "接拍姿势" : previsPoseLabel(object.pose || "stand")}>
                     <div className="previs-pose-grid">
                         {poseOptions.map((option) => (
-                            <button key={option.value} type="button" className={`previs-pose-button ${object.pose === option.value && !object.activeMotionClipId ? "is-active" : ""}`} title={option.label} onClick={() => applyPose(option.value)}>
+                            <button
+                                key={option.value}
+                                type="button"
+                                className={`previs-pose-button ${object.pose === option.value && !object.activeMotionClipId && !object.initialBoneRotations ? "is-active" : ""}`}
+                                title={option.label}
+                                onClick={() => applyPose(option.value)}
+                            >
                                 {option.label}
                             </button>
                         ))}
@@ -629,6 +637,14 @@ export function ShotInspector({
     onDeleteSketchPath?: (id: string) => void;
 }) {
     const setFocal = (focalLength: number) => onUpdateCamera({ focalLength, fov: previsHorizontalFov(focalLength) });
+    const pose = camera && previsPilotCameraAt(camera, playhead);
+    const editPose = (change: { position?: PrevisVec3; target?: PrevisVec3 }) => {
+        if (!camera || !pose) return;
+        const transform = change.position ? { ...pose.transform, position: change.position } : pose.transform;
+        const target = change.target ?? pose.target;
+        if (pose === camera) onUpdateCamera(change.target ? { target } : { transform });
+        else onUpdateCamera(updatePrevisPilotPoint(camera, snapPrevisTime(playhead, shot.fps), transform, target));
+    };
     const hasCameraPath = Boolean(camera?.motionPath);
     const [motionTab, setMotionTab] = useState<CameraMotionTab>(() => (hasCameraPath && !camera?.moves?.length ? "path" : "technique"));
     // 刚画出一条运镜路径（从无到有）时切到「画路径」页，直接看到它的速率、开始时间和途经点。
@@ -694,8 +710,9 @@ export function ShotInspector({
                         <details className="previs-inspector-advanced">
                             <summary>精确坐标</summary>
                             <div className="previs-inspector-advanced__body">
-                                <Vec3Field label="摄影机位置" unit="m" value={camera.transform.position} onChange={(position) => onUpdateCamera({ transform: { ...camera.transform, position } })} />
-                                <Vec3Field label="焦点" unit="m" value={camera.target} onChange={(target) => onUpdateCamera({ target })} />
+                                {pose !== camera ? <div className="previs-inspector-note">修改位置或焦点会在当前时间记录掌镜关键帧。</div> : null}
+                                <Vec3Field label="摄影机位置" unit="m" value={(pose ?? camera).transform.position} onChange={(position) => editPose({ position })} />
+                                <Vec3Field label="焦点" unit="m" value={(pose ?? camera).target} onChange={(target) => editPose({ target })} />
                             </div>
                         </details>
                     </InspectorGroup>

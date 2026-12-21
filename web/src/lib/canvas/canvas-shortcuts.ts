@@ -1,3 +1,5 @@
+import { translate } from "@/i18n";
+
 export type CanvasShortcutCategoryId = "common" | "navigation" | "selection" | "editing";
 
 export type CanvasShortcutCategory = {
@@ -16,6 +18,11 @@ export type CanvasShortcutItem = {
 };
 
 export const CANVAS_MODIFIER_KEY = "Ctrl / Cmd";
+
+const apple = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
+export function canvasModifierKey() {
+    return apple ? "⌘" : "Ctrl+";
+}
 
 export const CANVAS_SHORTCUT_CATEGORIES: CanvasShortcutCategory[] = [
     { id: "common", label: "常用", description: "搜索、保存与界面" },
@@ -179,6 +186,44 @@ export const CANVAS_SHORTCUTS: CanvasShortcutItem[] = [
         description: "复制当前选中的节点",
         keys: [[CANVAS_MODIFIER_KEY, "C"]],
         keywords: ["copy"],
+    },
+    {
+        id: "duplicate-selection",
+        category: "editing",
+        get title() {
+            return translate("canvasPage.editActions.duplicate");
+        },
+        get description() {
+            return translate("canvasPage.editActions.duplicateHelp");
+        },
+        keys: [[apple ? "⌘" : "Ctrl", "D"]],
+        keywords: ["副本", "复制", "duplicate"],
+    },
+    {
+        id: "drag-copy",
+        category: "editing",
+        get title() {
+            return translate("canvasPage.editActions.dragCopy");
+        },
+        get description() {
+            return translate("canvasPage.editActions.dragCopyHelp");
+        },
+        get keys() {
+            return [[apple ? "⌘" : "Ctrl", apple ? "Option" : "Alt", translate("canvasPage.editActions.drag")]];
+        },
+        keywords: ["副本", "复制", "duplicate", "drag"],
+    },
+    {
+        id: "nudge",
+        category: "selection",
+        get title() {
+            return translate("canvasPage.editActions.nudge");
+        },
+        get description() {
+            return translate("canvasPage.editActions.nudgeHelp");
+        },
+        keys: [["← ↑ ↓ →"], ["Shift", "← ↑ ↓ →"]],
+        keywords: ["方向键", "移动", "arrow", "nudge"],
     },
     {
         id: "paste",

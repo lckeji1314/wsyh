@@ -16,6 +16,20 @@ export function isCanvasFolderNode(node?: CanvasNodeData | null) {
     return isFrameNode(node) && Boolean(node.metadata?.folder);
 }
 
+export function isOrdinaryCanvasFrame(node: CanvasNodeData | undefined | null) {
+    if (!isFrameNode(node)) return false;
+    const metadata = node.metadata;
+    return !metadata?.folder && !metadata?.dramaRef && (!metadata?.workflowKind || metadata.workflowKind === "free");
+}
+
+export function isCopyDropFrame(node: CanvasNodeData) {
+    return isOrdinaryCanvasFrame(node) && !node.metadata?.locked && !node.metadata?.frame?.collapsed;
+}
+
+export function canDissolveFrame(node: CanvasNodeData | undefined | null, nodes: CanvasNodeData[]) {
+    return Boolean(node && isOrdinaryCanvasFrame(node) && !node.metadata?.locked && nodes.some((child) => child.parentId === node.id));
+}
+
 export function canFrameContain(node: CanvasNodeData) {
     return node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Text || node.type === CanvasNodeType.Drawing || node.type === CanvasNodeType.Script || node.type === CanvasNodeType.Video;
 }
@@ -60,11 +74,7 @@ export function findFrameDropTarget(nodes: CanvasNodeData[], draggedNodeIds: Set
     const dragged = nodes.filter((node) => draggedNodeIds.has(node.id));
     if (!dragged.length) return null;
 
-    return (
-        [...nodes]
-            .reverse()
-            .find((frame) => isValidFrameDropTarget(frame, dragged, draggedNodeIds))?.id || null
-    );
+    return [...nodes].reverse().find((frame) => isValidFrameDropTarget(frame, dragged, draggedNodeIds))?.id || null;
 }
 
 export type CanvasFrameDropIndex = CanvasSpatialIndex<CanvasNodeData>;
@@ -81,9 +91,7 @@ export function findFrameDropTargetFromIndex(index: CanvasFrameDropIndex, dragge
     const top = Math.min(...centers.map((center) => center.y)) - 0.01;
     const right = Math.max(...centers.map((center) => center.x)) + 0.01;
     const bottom = Math.max(...centers.map((center) => center.y)) + 0.01;
-    return [...index.query({ left, top, right, bottom })]
-        .reverse()
-        .find((frame) => isValidFrameDropTarget(frame, draggedNodes, draggedNodeIds, offset))?.id || null;
+    return [...index.query({ left, top, right, bottom })].reverse().find((frame) => isValidFrameDropTarget(frame, draggedNodes, draggedNodeIds, offset))?.id || null;
 }
 
 function isValidFrameDropTarget(frame: CanvasNodeData, dragged: CanvasNodeData[], draggedNodeIds: Set<string>, offset: Position = { x: 0, y: 0 }) {
@@ -135,6 +143,7 @@ export function applyFrameDrop(nodes: CanvasNodeData[], draggedNodeIds: Set<stri
                   metadata: {
                       ...node.metadata,
                       frame: {
+                          ...node.metadata?.frame,
                           collapsed: false,
                           expandedWidth: right - left,
                           expandedHeight: bottom - top,

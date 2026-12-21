@@ -39,7 +39,9 @@ export const deDE: DeepStringRecord<typeof zhCN> = {
     },
     nodeList: {
         title: "Canvas-Knoten",
-        searchPlaceholder: "Knoten, Kapitel, Einstellungen, Modelle oder Tags suchen …",
+        searchPlaceholder: "Knoten, IDs, Kapitel, Einstellungen, Modelle oder Tags suchen …",
+        recent: "Zuletzt bearbeitet · {{count}}",
+        limited: "{{count}} von {{total}} Treffern angezeigt",
         searchLabel: "Canvas-Knoten suchen",
         clearSearch: "Suche löschen",
         found: "{{count}} Knoten gefunden",

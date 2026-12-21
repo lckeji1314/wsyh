@@ -6,8 +6,9 @@
 import { Image as ImageIcon, ImageOff, LoaderCircle, Music2, Play, RotateCw, Video } from "lucide-react";
 import "./canvas-image-state.css";
 import "./canvas-video-preview-play.css";
-import { type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type CSSProperties, type ReactNode, type RefObject, createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useCanvasNodeActions } from "./canvas-node-action-context";
+import { CachedResourceImage } from "@/components/cached-resource-image";
 import { canvasNodeVideoPreviewReference } from "@/lib/canvas/canvas-media-preview";
 import { createDefaultSubtitleStyle } from "@/types/timeline";
 import { CanvasVideoPreviewImage } from "./canvas-video-preview-image";
@@ -510,6 +511,8 @@ export function EmptyMediaContent({ icon, label, color }: { icon: ReactNode; lab
     );
 }
 
+export const CanvasImageDistanceContext = createContext<(id: string) => number>(() => 0);
+
 export function ImageContent({
     renderLOD = "full",
     node,
@@ -579,6 +582,7 @@ export function ImageContent({
         >
             <div ref={imageContainerRef} className="relative h-full w-full overflow-hidden rounded-[var(--node-radius)]">
                 <RetainedCanvasImage
+                    nodeId={node.id}
                     identity={`${getActiveUserScope()}:${node.id}:${node.metadata?.storageKey || node.metadata?.content || "empty"}`}
                     src={url}
                     storageKey={node.metadata?.storageKey}
@@ -610,6 +614,7 @@ const IMAGE_SLOW_HINT_MS = 8000;
 
 /** A stable visible img is updated only after a queued candidate has loaded and decoded. */
 export function RetainedCanvasImage({
+    nodeId,
     identity,
     src,
     storageKey,
@@ -622,6 +627,7 @@ export function RetainedCanvasImage({
     accessFailed = false,
     theme,
 }: {
+    nodeId?: string;
     identity: string;
     src: string;
     storageKey?: string;
@@ -636,6 +642,7 @@ export function RetainedCanvasImage({
     theme: CanvasTheme;
 }) {
     const [displayed, setDisplayed] = useState<{ identity: string; src: string } | null>(null);
+    const distance = useContext(CanvasImageDistanceContext);
     const [preparing, setPreparing] = useState(false);
     const [slowIdentity, setSlowIdentity] = useState("");
     const [failedIdentity, setFailedIdentity] = useState("");
@@ -675,7 +682,7 @@ export function RetainedCanvasImage({
         };
         const attempt = (url: string) => {
             if (!controller.signal.aborted) setAttemptSrc(url);
-            return prepareCanvasImage(url, controller.signal);
+            return prepareCanvasImage(url, controller.signal, undefined, nodeId ? () => distance(nodeId) : undefined);
         };
         const prepare = async () => {
             try {
@@ -718,7 +725,7 @@ export function RetainedCanvasImage({
             window.clearTimeout(slowTimer);
             controller.abort();
         };
-    }, [identity, originalHeight, originalWidth, retryCount, src, storageKey]);
+    }, [distance, identity, nodeId, originalHeight, originalWidth, retryCount, src, storageKey]);
 
     const failed = !currentDisplayedSrc && !preparing && (failedIdentity === identity || (accessFailed && !loading));
     const surfaceStyle = { "--canvas-gen-ink": theme.node.text, "--canvas-gen-surface": theme.node.fill, "--canvas-image-muted": theme.node.muted } as CSSProperties;
@@ -861,14 +868,32 @@ export function useNearViewport(ref: RefObject<Element | null>, enabled = true) 
     return nearViewport;
 }
 
-export function BatchPreviewImage({ node }: { node: CanvasNodeData }) {
-    const ref = useRef<HTMLDivElement>(null);
+/** Keep even inline data URLs and local files out of the decode queue until their preview is near the viewport. */
+export function CanvasNodeImageThumbnail({ node, cover, contain = false, alt = "", fallback = null }: { node: CanvasNodeData; cover?: string; contain?: boolean; alt?: string; fallback?: ReactNode }) {
+    const ref = useRef<HTMLSpanElement>(null);
     const nearViewport = useNearViewport(ref);
-    const { url } = useNodeResourceUrl(node, nearViewport);
+    const storageKey = cover ? undefined : node.metadata?.storageKey;
+    const cached = useCachedResourceUrl(resourceIdFromStorageKey(storageKey) ? storageKey : undefined, nearViewport);
+    const content = node.metadata?.content || "";
+    const src = cached || cover || node.metadata?.previewContent || (node.metadata?.importSource?.provider === "libtv" ? buildLibTVImagePreviewUrl(content) : content);
     return (
-        <div ref={ref} className="h-full w-full overflow-hidden rounded-[inherit]">
-            {url ? <img src={url} alt={`子图预览：${node.title}`} className="h-full w-full object-contain" draggable={false} /> : null}
-        </div>
+        <span ref={ref} className="canvas-batch-thumbnail grid size-full place-items-center rounded-[inherit]">
+            {nearViewport && (src || storageKey) ? (
+                <CachedResourceImage
+                    storageKey={cached ? undefined : storageKey}
+                    src={src}
+                    variant="thumbnail"
+                    eager
+                    alt={alt}
+                    decoding="async"
+                    draggable={false}
+                    className={contain ? "size-full object-contain" : "size-full object-cover"}
+                    fallback={fallback}
+                />
+            ) : (
+                fallback
+            )}
+        </span>
     );
 }
 
@@ -920,7 +945,7 @@ export function BatchFrame({
                                 zIndex: -index - 1,
                             }}
                         >
-                            {batchPreviewNodes?.[index] ? <BatchPreviewImage node={batchPreviewNodes[index]} /> : null}
+                            {batchPreviewNodes?.[index] ? <CanvasNodeImageThumbnail node={batchPreviewNodes[index]} contain alt={`子图预览：${batchPreviewNodes[index].title}`} /> : null}
                         </div>
                     ))}
                 </div>

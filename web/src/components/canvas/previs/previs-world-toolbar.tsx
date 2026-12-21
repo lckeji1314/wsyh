@@ -1,10 +1,10 @@
-import { Building2, Camera, Clapperboard, Film, Globe2, Keyboard, Layers, ListTree, Map as MapIcon, Shapes, Trees, UserRound, Video, type LucideIcon } from "lucide-react";
+import { Building2, Images, Joystick, GalleryHorizontalEnd, Camera, Clapperboard, Film, Globe2, Keyboard, Layers, ListTree, Map as MapIcon, Shapes, Trees, UserRound, Video, type LucideIcon } from "lucide-react";
 
 /**
  * 世界引擎左侧悬浮工具条：按工作流分组「搭世界 → 拍戏 → 出片」，每个入口直达对应面板或添加页。
  * 只负责触发，不持有状态；激活态由工作台传入。
  */
-export type PrevisWorldToolbarAction = "world" | "building" | "nature" | "base" | "layout" | "actor" | "camera" | "shot" | "animate" | "clay" | "depth" | "list" | "shortcuts";
+export type PrevisWorldToolbarAction = "world" | "building" | "nature" | "base" | "layout" | "actor" | "camera" | "shot" | "frames" | "reference" | "pilot" | "animate" | "clay" | "depth" | "list" | "shortcuts";
 
 type ToolbarItem = { action: PrevisWorldToolbarAction; label: string; icon: LucideIcon; hint: string };
 
@@ -25,6 +25,9 @@ const GROUPS: Array<{ title: string; items: ToolbarItem[] }> = [
         items: [
             { action: "camera", label: "机位", icon: Camera, hint: "加入摄影机机位" },
             { action: "shot", label: "镜头", icon: Clapperboard, hint: "景别、焦段、运镜与镜头意图" },
+            { action: "frames", label: "分镜", icon: GalleryHorizontalEnd, hint: "镜头列表、起中末构图、接拍和对话机位" },
+            { action: "reference", label: "参考", icon: Images, hint: "叠加构图参考图" },
+            { action: "pilot", label: "掌镜", icon: Joystick, hint: "自由掌镜 · WASD 移动，Enter 记录机位" },
             { action: "animate", label: "动画", icon: Film, hint: "走位、动作与关键帧时间轴" },
         ],
     },
@@ -48,9 +51,9 @@ export function PrevisWorldToolbar({ active, busy, onAction }: { active: Partial
                             key={item.action}
                             type="button"
                             className={`pv-world-toolbar__item ${active[item.action] ? "is-active" : ""}`}
-                            aria-pressed={active[item.action] ? true : undefined}
+                            aria-pressed={active[item.action]}
                             title={item.hint}
-                            disabled={busy && (item.action === "clay" || item.action === "depth")}
+                            disabled={busy && (item.action === "clay" || item.action === "depth" || item.action === "pilot")}
                             onClick={() => onAction(item.action)}
                         >
                             <item.icon className="size-[18px]" aria-hidden />

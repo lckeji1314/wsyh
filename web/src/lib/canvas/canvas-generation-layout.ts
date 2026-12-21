@@ -1,4 +1,5 @@
 import { CanvasNodeType, type CanvasNodeData, type Position } from "@/types/canvas";
+import type { CanvasBounds } from "./canvas-viewport";
 
 type Size = {
     width: number;
@@ -7,7 +8,7 @@ type Size = {
 
 const BATCH_CHILD_OFFSET_X = 120;
 const BATCH_CHILD_GAP = 36;
-const NODE_CLEARANCE = 36;
+export const NODE_CLEARANCE = 36;
 
 export function canGenerateImageInPlace(sourceNode: CanvasNodeData | undefined, outputCount = 1) {
     return canGenerateMediaInPlace(sourceNode, CanvasNodeType.Image, outputCount);
@@ -52,6 +53,84 @@ export function findAvailableGenerationGroupPosition(nodes: CanvasNodeData[], pr
     const downDistance = down.y - preferred.y;
     const rightDistance = right.x - preferred.x;
     return downDistance <= rightDistance ? down : right;
+}
+
+/** 新增与复制只移动新内容。preferred 和返回值都是整组左上角的画布坐标。 */
+export function findAvailableCanvasPosition(nodes: CanvasNodeData[], preferred: Position, size: Size, view?: CanvasBounds): Position {
+    const byId = new Map(nodes.map((node) => [node.id, node]));
+    const visible = nodes.filter((node) => {
+        if (node.parentId && byId.get(node.parentId)?.metadata?.frame?.collapsed) return false;
+        const root = node.metadata?.batchRootId ? byId.get(node.metadata.batchRootId) : undefined;
+        return !root || root.metadata?.imageBatchExpanded;
+    });
+    if (!view) return findAvailableGenerationGroupPosition(visible, preferred, size);
+
+    // 如果整组比视口大，保留落点，不把它强行推到视口的某一角。
+    const right = view.right - size.width;
+    const bottom = view.bottom - size.height;
+    const x = right < view.left ? preferred.x : Math.max(view.left, Math.min(right, preferred.x));
+    const y = bottom < view.top ? preferred.y : Math.max(view.top, Math.min(bottom, preferred.y));
+    const start = { x, y };
+    if (!visible.some((node) => rectanglesOverlap(start, size, node.position, node))) return start;
+    if (right < view.left || bottom < view.top) return findAvailableGenerationGroupPosition(visible, start, size);
+
+    // 在每个障碍上、下沿查找空隙。只需按横坐标排序一次，无需按像素扫描整屏。
+    const nearby = visible.filter((node) => rectanglesOverlap({ x: view.left, y: view.top }, { width: view.right - view.left, height: view.bottom - view.top }, node.position, node)).sort((a, b) => a.position.x - b.position.x);
+    const rows = new Set([y]);
+    for (const node of nearby) {
+        rows.add(node.position.y + node.height + NODE_CLEARANCE);
+        rows.add(node.position.y - size.height - NODE_CLEARANCE);
+    }
+    let best: Position | undefined;
+    let distance = Infinity;
+    for (const top of [...rows].sort((a, b) => Math.abs(a - y) - Math.abs(b - y))) {
+        if (Math.abs(top - y) >= distance) break;
+        if (top < view.top || top > bottom) continue;
+        let left = view.left;
+        const tryGap = (end: number) => {
+            if (end < left) return;
+            const candidate = Math.max(left, Math.min(end, x));
+            const delta = Math.hypot(candidate - x, top - y);
+            if (delta <= distance) {
+                best = { x: candidate, y: top };
+                distance = delta;
+            }
+        };
+        for (const node of nearby) {
+            if (top >= node.position.y + node.height + NODE_CLEARANCE || top <= node.position.y - size.height - NODE_CLEARANCE) continue;
+            tryGap(Math.min(right, node.position.x - size.width - NODE_CLEARANCE));
+            left = Math.max(left, node.position.x + node.width + NODE_CLEARANCE);
+            if (left > right) break;
+        }
+        tryGap(right);
+    }
+    return best ?? findAvailableGenerationGroupPosition(visible, start, size);
+}
+
+/** 按实际尺寸和文件顺序换行。素材库显式指定了首项位置时保留该位置，其余情况以整个批次避让。 */
+export function layoutCanvasFileBatch(nodes: CanvasNodeData[], files: CanvasNodeData[], center: Position | "keep-first", columns: number, view?: CanvasBounds): CanvasNodeData[] {
+    if (!files.length) return [];
+    const availableWidth = view ? view.right - view.left : Infinity;
+    let width = 0;
+    let rowWidth = 0;
+    let rowHeight = 0;
+    let y = 0;
+    let column = 0;
+    const offsets = files.map((node) => {
+        if (column && (column >= columns || rowWidth + NODE_CLEARANCE + node.width > availableWidth)) {
+            y += rowHeight + NODE_CLEARANCE;
+            column = rowWidth = rowHeight = 0;
+        }
+        const x = column ? rowWidth + NODE_CLEARANCE : 0;
+        column++;
+        rowWidth = x + node.width;
+        rowHeight = Math.max(rowHeight, node.height);
+        width = Math.max(width, rowWidth);
+        return { x, y };
+    });
+    const height = y + rowHeight;
+    const origin = center === "keep-first" ? files[0].position : findAvailableCanvasPosition(nodes, { x: center.x - width / 2, y: center.y - files[0].height / 2 }, { width, height }, view);
+    return files.map((node, index) => ({ ...node, position: { x: origin.x + offsets[index].x, y: origin.y + offsets[index].y } }));
 }
 
 // 分别沿下方和右侧求出最近空位，再选择移动距离更短的方向，避免生成组覆盖已有节点。
