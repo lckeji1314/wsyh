@@ -92,7 +92,7 @@
 
 ### 插件、存储与交付
 
-账号两步验证。保留管理员默认必须绑定、普通用户默认自愿、后台四项独立策略和现有登录弹窗及整页入口。所有新登录统一在 `backend/internal/auth/totp_login.go` 判断是否需要短期验证，验证成功后才颁发 12 小时管理员会话或 30 天普通会话。保留 `backend/internal/auth/totp*.go`、`repository/totp.go`、`handler/auth_totp.go`、定制迁移 149 和 `web/src/components/auth/auth-totp-form.tsx`、`pages/settings/profile-totp-card.tsx`、`pages/admin/components/totp-settings-section.tsx`。
+账号两步验证。保留管理员默认必须绑定、普通用户默认自愿、后台四项独立策略和现有登录弹窗及整页入口。所有新登录统一在 `backend/internal/auth/totp_login.go` 判断是否需要短期验证，验证成功后才颁发 12 小时管理员会话或 30 天普通会话。保留 `backend/internal/auth/totp*.go`、`repository/totp.go`、`handler/auth_totp.go`、定制迁移 149、150 和 `web/src/components/auth/auth-totp-form.tsx`、`pages/settings/profile-totp-card.tsx`、`pages/admin/components/totp-settings-section.tsx`。
 
 音频协议的本地扩展：Provider 的 `audio` 声明统一控制参数、参考素材、是否需要正文与输出类型，复用现有声明式执行器、任务和资源恢复。音乐、多角色对白、变声、分轨、转写、音色资料与 HTTP 语音对话不新增厂商专用接口；多音频完整入库，逐曲 metadata 和后续来源编号保留，音频参数随节点保存与重试。保护 `backend/internal/protocol/audio_contract.go`、`backend/internal/app/audio_capability.go`、协议结果/目录投影以及前端音频参数、任务、画布、素材相关调用链。第三方协议以独立 JSON 提供，由管理员自行新建，未新增内置插件包。
 
@@ -1139,3 +1139,8 @@
 
 - `backend/internal/handler/user_inspiration.go` 统一处理灵感列表、筛选查询、详情、预览、只读画布和头像的可选登录。未指定账号或声明游客时，认证返回 401 才按游客权限读取已审核内容。保留明确账号绑定、禁用账号、修订校验和其他服务异常的原有处理。
 - `backend/internal/handler/user_data_page_test.go` 覆盖推荐页原始查询、过期与失效会话、已审核和待审内容可见性、只读画布及头像，并检查账号不匹配、写入、复制和审核权限。
+
+### 2026-12-21 · 两步验证通过后登录会话写入修复
+
+- 在 `backend/internal/database/migration_custom.go` 追加定制迁移 150，保留 149 的名称和校验值。对已登记 149 的旧库，仅补齐 `auth_sessions` 缺失的 `totp_verified_at` 或 `totp_setup_until`。旧会话的验证时间与绑定授权保持原值，缺失列新增后为空。
+- `backend/internal/database/migrations.go` 同步定制版本。保留 `migrations_test.go` 对旧库重复升级、已有会话保留和新会话字段写入及读取的回归检查。

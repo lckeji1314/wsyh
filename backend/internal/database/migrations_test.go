@@ -64,8 +64,35 @@ func TestTOTPUpgradePreservesMemberSessions(t *testing.T) {
 	if err := db.Find(&sessions).Error; err != nil || len(sessions) != 1 || sessions[0].UserID != string(model.UserRoleUser) {
 		t.Fatalf("unexpected sessions after migration: %v", err)
 	}
-	if !db.Migrator().HasColumn(&model.AuthSession{}, "TOTPVerifiedAt") || !db.Migrator().HasTable(&model.UserTOTP{}) || !db.Migrator().HasTable(&model.TOTPChallenge{}) {
+	if !db.Migrator().HasColumn(&model.AuthSession{}, "TOTPVerifiedAt") || !db.Migrator().HasColumn(&model.AuthSession{}, "TOTPSetupUntil") || !db.Migrator().HasTable(&model.UserTOTP{}) || !db.Migrator().HasTable(&model.TOTPChallenge{}) {
 		t.Fatal("missing two-step verification schema")
+	}
+
+	// 早期 149 已登记，但只创建了 totp_verified_at。升级时不能重放 149 的会话清理。
+	if err := db.Migrator().DropColumn(&model.AuthSession{}, "TOTPSetupUntil"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO auth_sessions(id, user_id) VALUES (?, ?)", "existing-admin", string(model.UserRoleAdmin)).Error; err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := db.Transaction(func(tx *gorm.DB) error { return migrateCustomSchema(tx, 148, 150) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var retained int64
+	if err := db.Model(&model.AuthSession{}).Where("totp_setup_until IS NULL AND totp_verified_at IS NULL").Count(&retained).Error; err != nil || retained != 2 {
+		t.Fatalf("repair should preserve existing sessions without new grants: count=%d err=%v", retained, err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	until := now.Add(5 * time.Minute)
+	session := model.AuthSession{ID: "new-admin", UserID: string(model.UserRoleAdmin), TOTPVerifiedAt: &now, TOTPSetupUntil: &until}
+	if err := db.Create(&session).Error; err != nil {
+		t.Fatal(err)
+	}
+	var saved model.AuthSession
+	if err := db.First(&saved, "id = ?", session.ID).Error; err != nil || saved.TOTPSetupUntil == nil || !saved.TOTPSetupUntil.Equal(until) || saved.TOTPVerifiedAt == nil || !saved.TOTPVerifiedAt.Equal(now) {
+		t.Fatalf("two-step session fields did not round-trip after upgrade: %v", err)
 	}
 }
 

@@ -95,6 +95,18 @@ var customSchemaMigrations = []migration{
 		admins := tx.Model(&model.User{}).Select("id").Where("role = ?", model.UserRoleAdmin)
 		return tx.Where("user_id IN (?) AND totp_verified_at IS NULL", admins).Delete(&model.AuthSession{}).Error
 	}},
+	{version: 150, name: "auth_session_totp_columns", checksum: "sha256:auth-session-totp-columns-v150", apply: func(tx *gorm.DB) error {
+		// 部分旧库已登记 149，单独补列，避免重放其中的管理员会话清理。
+		migrator := tx.Migrator()
+		for _, field := range []string{"TOTPVerifiedAt", "TOTPSetupUntil"} {
+			if !migrator.HasColumn(&model.AuthSession{}, field) {
+				if err := migrator.AddColumn(&model.AuthSession{}, field); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}},
 }
 
 // V143 has already been applied locally. Retain its ledger identity and schema
