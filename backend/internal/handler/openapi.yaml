@@ -8480,6 +8480,17 @@ components:
             size: "16:9"
             videoSeconds: 5
             videoGenerateAudio: true
+        prompt:
+          type: string
+          description: 音频按字符计价使用的正文或对白场景说明
+        audioParameters:
+          type: object
+          description: 当前型号的音频参数，使用协议参数名与原值，包含对白、引擎和时长等
+          additionalProperties: true
+        referenceAudioDurationsMs:
+          type: array
+          description: 音频报价使用的参考音频时长（毫秒），数量与 inputs.audio 一致；真实扣费按保存的素材实测
+          items: { type: integer, format: int64, minimum: 1, maximum: 3600000 }
         referenceVideoDurationsMs:
           type: array
           description: 仅报价使用；按顺序给出参考视频时长（毫秒），长度必须等于 inputs.video。省略时按 15 秒上限预估。真实任务不读取该字段，按秒计费的参考视频时长由后端实测
@@ -8518,12 +8529,12 @@ components:
           description: 真实逻辑路由模型ID；系统渠道直接报价时为空
         billingMode:
           type: string
-          enum: [fixed_request, per_second, token, image_usage]
+          enum: [fixed_request, per_second, token, image_usage, per_kchar, per_kchar_han, per_input_second, per_input_minute, per_input_minute_ceil, per_declared_minute]
         quantity:
           type: integer
           format: int64
           minimum: 1
-          description: 按次为 1，按秒为生成秒数，按 Token 为预留用量（视频含平台预留余量），图片用量模式为最多输出张数
+          description: 按次为 1，按秒为生成秒数，按 Token 为预留用量，图片用量为最多输出张数。千字符模式为计费字符数；按输入秒或进位分钟为对应整数；输入比例分钟和申报分钟为毫秒数
         amountMicrocredits:
           type: integer
           format: int64
@@ -8531,7 +8542,7 @@ components:
           description: 预估预留微积分，1000000 微积分等于 1 积分；明确配置的免费价格返回 0
         estimated:
           type: boolean
-          description: Token 和图片用量计费为 true。图片用量报价金额为预留上限，按实际输入与逐张输出像素结算并退回差额；Token 模式沿用实际用量结算策略
+          description: 音频实测时长、分时价格、Token 和图片用量计费为 true。图片用量报价金额为预留上限，按实际输入与逐张输出像素结算并退回差额；Token 模式沿用实际用量结算策略
         imageUsage:
           type: object
           required: [inputImages, maxOutputImages]

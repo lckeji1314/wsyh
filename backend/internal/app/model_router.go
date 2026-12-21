@@ -230,6 +230,10 @@ func (s *Service) resolveLogicalModel(access *userGroupAccess, logicalModelID st
 		return nil, BadAuthRequest("当前模型暂时无法满足这组输入和参数")
 	}
 	selected := weightedRoute(eligible)
+	intent.AudioParameters, err = resolveAudioParameterValues(selected.CapabilitySpec.Audio, intent.AudioParameters)
+	if err != nil {
+		return nil, err
+	}
 	if normalizeCapability(intent.Capability) == "video" {
 		value, exists := intent.Options["videoPromptOptimization"]
 		if !exists || value == nil || strings.TrimSpace(fmt.Sprint(value)) == "" {
@@ -301,6 +305,15 @@ func channelPriceSelector(channelModel model.ChannelModel, intent ModelRequestIn
 	if channelModel.Capability == "model" {
 		return modelPriceSelector(channelModel, "", intent, defaults), nil
 	}
+	if channelModel.Capability == "audio" {
+		var fields []protocol.ImageParameter
+		if len(specs) != 0 {
+			fields = audioPriceParameters(specs[0].Audio)
+		} else if config, err := DecodeModelCapabilityConfig(channelModel.CapabilityConfigJSON); err == nil {
+			fields = channelPriceParameters(config)
+		}
+		return audioPriceSelector(fields, intent, defaults), fields
+	}
 	if fields := imagePriceParametersForChannel(channelModel, specs...); fields != nil {
 		return imagePriceSelectorForParameters(fields, intent), fields
 	}
@@ -342,7 +355,7 @@ func channelModelPriceTierForIntent(channelModel model.ChannelModel, intent Mode
 		tierSelector := skuSelectorForTier(*tier)
 		if parameters != nil {
 			tierSelector = model.DecodeSKUSelector(tier.SelectorJSON)
-			if validateImageParameterPriceSelector(parameters, tierSelector) != nil {
+			if validateParameterPriceSelector(channelModel.Capability, parameters, tierSelector) != nil {
 				continue
 			}
 		}
@@ -374,7 +387,7 @@ func channelModelHasCompatiblePriceTier(channelModel model.ChannelModel, intent 
 		tierSelector := skuSelectorForTier(tier)
 		if parameters != nil {
 			tierSelector = model.DecodeSKUSelector(tier.SelectorJSON)
-			if validateImageParameterPriceSelector(parameters, tierSelector) != nil {
+			if validateParameterPriceSelector(channelModel.Capability, parameters, tierSelector) != nil {
 				continue
 			}
 		}

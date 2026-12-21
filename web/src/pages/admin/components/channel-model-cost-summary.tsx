@@ -4,6 +4,8 @@ import type { ChannelModel, ChannelModelPriceTier } from "@/services/api/wallet"
 import { priceCurrencyUnit } from "@/services/api/user-groups";
 import { AdminStatusBadge } from "./admin-ui";
 import { formatModelMarkup, formatModelPrice, modelPriceFields } from "./channel-model-pricing";
+import { audioParameterLabel } from "@/lib/audio-parameters";
+import { audioPriceOption } from "./channel-model-templates";
 
 export function ChannelModelCostSummary({ item }: { item: ChannelModel }) {
     const tiers = item.priceTiers?.filter((tier) => tier.enabled) || [];
@@ -64,6 +66,18 @@ function priceLabel(tier: ChannelModelPriceTier, capability: ChannelModel["capab
 export function specificationLabel(tier: ChannelModelPriceTier, item?: ChannelModel) {
     const selector = tier.selector || {};
     if (item?.capability === "model") return modelPriceSpecLabel(selector) || "默认规格";
+    if (item?.capability === "audio") {
+        const audio = item.capabilityConfig?.audio;
+        return (
+            Object.entries(selector)
+                .filter(([, value]) => value && value !== "*")
+                .map(([name, value]) => {
+                    const field = audio?.parameters?.find((item) => item.name === name);
+                    return (field ? audioParameterLabel(field) + "：" : "") + audioPriceOption(audio, name, value);
+                })
+                .join(" / ") || "默认规格"
+        );
+    }
     const specific = (value?: string) => (value && value !== "*" ? value : "");
     const operation = specific(selector.operation);
     const resolution = specific(selector.vquality) || specific(tier.resolution);

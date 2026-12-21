@@ -56,6 +56,7 @@ func (s *Service) QuoteChannelModel(userID string, req ChannelModelQuoteRequest)
 	config = input["config"].(map[string]any)
 	estimate := estimateTaskBillingTokens(input, req.Intent.Capability)
 	intent := ModelRequestIntentFromTaskInput(input, "canvas_"+req.Intent.Capability, req.Intent.Operation)
+	intent.ReferenceAudioDurationsMs = req.Intent.ReferenceAudioDurationsMs
 	order, err := s.newBillingOrderWithPriceTier(userID, "", "quote", req.ChannelID, req.ModelKey, req.Intent.Capability, "model_quote", requestedBillingQuantity(req.Intent.Capability, config), estimate, stringValue(config["priceTierId"]), intent)
 	if err != nil {
 		return nil, err
@@ -72,20 +73,24 @@ func validateQuoteIntent(intent ModelRequestIntent) error {
 			return BadAuthRequest("报价参考素材数量必须为 0 到 128 的整数")
 		}
 	}
-	if durations := intent.ReferenceVideoDurationsMs; len(durations) > 0 {
-		if len(durations) != intent.Inputs["video"] {
-			return BadAuthRequest("参考视频时长数量必须与参考视频数量一致")
+	for kind, durations := range map[string][]int64{"video": intent.ReferenceVideoDurationsMs, "audio": intent.ReferenceAudioDurationsMs} {
+		if len(durations) == 0 {
+			continue
+		}
+		label := capabilityInputLabel(kind)
+		if len(durations) != intent.Inputs[kind] {
+			return BadAuthRequest(label + "时长数量必须与" + label + "数量一致")
 		}
 		for _, duration := range durations {
 			if duration <= 0 || duration > maxQuoteReferenceVideoMillis {
-				return BadAuthRequest("参考视频时长必须为 1 毫秒到 1 小时之间的整数")
+				return BadAuthRequest(label + "时长必须为 1 毫秒到 1 小时之间的整数")
 			}
 		}
 	}
 	return nil
 }
 
-// maxQuoteReferenceVideoMillis 限制报价声明的单个参考视频时长，避免溢出；真实任务另行实测。
+// maxQuoteReferenceVideoMillis 限制报价声明的单个音视频时长，真实任务另行实测。
 const maxQuoteReferenceVideoMillis int64 = 3_600_000
 
 // QuoteReferenceVideo 是挂参考视频时的报价构成，供创作端写出“生成 5 秒 + 参考视频 8 秒”。
@@ -128,7 +133,7 @@ func quoteReferenceVideo(order *model.BillingOrder, estimate tokenBillingEstimat
 }
 
 func quoteFromOrder(logicalModelID string, order *model.BillingOrder, estimate tokenBillingEstimate) *LogicalModelQuote {
-	quote := &LogicalModelQuote{LogicalModelID: logicalModelID, BillingMode: order.BillingMode, Quantity: order.Quantity, AmountMicrocredits: order.AmountMicrocredits, Estimated: order.BillingMode == "token" || order.TimeBasedPricing, TimeBased: order.TimeBasedPricing}
+	quote := &LogicalModelQuote{LogicalModelID: logicalModelID, BillingMode: order.BillingMode, Quantity: order.Quantity, AmountMicrocredits: order.AmountMicrocredits, Estimated: order.BillingMode == "token" || order.TimeBasedPricing || estimatedAudioDuration(order.Capability, order.BillingMode), TimeBased: order.TimeBasedPricing}
 	if order.BillingMode == "image_usage" {
 		quote.Estimated = true
 		quote.ImageUsage = &ImageQuote{InputImages: order.ImageInputImages, MaxOutputImages: order.ImageMaxOutputImages}
@@ -235,7 +240,14 @@ func (s *Service) QuoteLogicalModel(userID string, logicalModelID string, intent
 		amount, err = tokenEstimateAmount(tokenPricing, tokenEstimate, groupBPS)
 		quantity = tokenEstimate.InputTokens + tokenEstimate.OutputTokens
 	default:
-		return nil, BadAuthRequest("当前模型计费方式暂不支持")
+		mode := routed.LogicalModel.BillingMode
+		if !isAudioInputBillingMode(mode) {
+			return nil, BadAuthRequest("当前模型计费方式暂不支持")
+		}
+		quantity, err = s.audioInputQuantity(mode, &routed.ChannelModel, resolvedIntent, tokenEstimate)
+		if err == nil {
+			amount, err = audioInputAmount(mode, routed.LogicalModel.UnitPriceMicrocredits, quantity, groupBPS)
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -248,7 +260,7 @@ func (s *Service) QuoteLogicalModel(userID string, logicalModelID string, intent
 		BillingMode:        routed.LogicalModel.BillingMode,
 		Quantity:           quantity,
 		AmountMicrocredits: amount,
-		Estimated:          routed.LogicalModel.BillingMode == "token",
+		Estimated:          routed.LogicalModel.BillingMode == "token" || estimatedAudioDuration(capability, routed.LogicalModel.BillingMode),
 	}
 	if routed.LogicalModel.BillingMode == imagebilling.Mode {
 		imageInputs, imageOutputs, imageErr := imageBillingReservation(resolvedIntent)
@@ -280,11 +292,22 @@ func quoteInput(intent ModelRequestIntent, modelKey string) map[string]any {
 	}
 	config["model"] = modelKey
 	input := map[string]any{"mode": intent.Capability, "config": config}
+	if intent.Capability == "audio" {
+		input["prompt"] = intent.Prompt
+		config["audioParameters"] = intent.AudioParameters
+	}
 	for kind, key := range map[string]string{"image": "referenceImages", "video": "referenceVideos", "audio": "referenceAudios"} {
 		if count := intent.Inputs[kind]; count > 0 {
 			references := make([]any, count)
-			if kind == "video" && len(intent.ReferenceVideoDurationsMs) == count {
-				for index, duration := range intent.ReferenceVideoDurationsMs {
+			var durations []int64
+			switch kind {
+			case "audio":
+				durations = intent.ReferenceAudioDurationsMs
+			case "video":
+				durations = intent.ReferenceVideoDurationsMs
+			}
+			if len(durations) == count {
+				for index, duration := range durations {
 					references[index] = map[string]any{"durationMs": duration}
 				}
 			}

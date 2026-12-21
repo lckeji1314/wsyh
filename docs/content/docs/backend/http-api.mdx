@@ -56,6 +56,17 @@ description: 信封、错误码与 OpenAPI
 
 按输出秒数计费只适用于实际返回音频的操作。明确声明 `text/data/file` 输出时，渠道价格、前台模型统一价格、报价与建单拒绝 `per_second`；`fixed_request` 保持可用。`audio/mixed` 沿用已交付首个音频资源的实测时长结算，不能据此推断多音轨累计时长或输入音频时长计费。没有总时长依据时，前端只展示每秒单价，不将一秒单价作为本次总费用。
 
+音频报价使用 `intent.prompt`、`intent.audioParameters` 和 `intent.inputs`。参考音频时长按顺序放在 `intent.referenceAudioDurationsMs`，每段为 1–3,600,000 毫秒，数量与 `inputs.audio` 一致。它只参与预估；任务根据实际提交的正文、参数和已保存的输入音频重新计量。输出按秒时仍在成功后实测首段成品。
+
+| 音频计费方式 | 数量 `quantity` 与单价 |
+| --- | --- |
+| `per_kchar`、`per_kchar_han` | 正文加所有已启用对白的逐句文本，按 Unicode 码点计数，后者汉字计 2 个。数量为计费字符，单价按千字符，按比例计费。 |
+| `per_input_second`、`per_input_minute_ceil` | 服务端合计输入音频时长，分别向上取整为秒或分钟。 |
+| `per_input_minute` | 数量为实测输入毫秒，按每分钟单价折算。 |
+| `per_declared_minute` | 读取启用的数字参数 `duration_minutes`，数量存为毫秒，按每分钟单价折算。 |
+
+渠道规格条件使用参数原名和原值，例如 `{"v4_engine":"turbo"}`。支持参考视频的音频模型还可按 `hasReferenceVideo` 的字符串值 `true` / `false` 分档。实际任务由服务端选择有效价格档，计费数量、单价和成本随订单保存。
+
 ## 数据库备份
 
 以下路径位于 `/api` 下，全部要求管理员 Cookie，会在服务层再次校验管理员身份；配置不返回访问密钥或恢复私钥。

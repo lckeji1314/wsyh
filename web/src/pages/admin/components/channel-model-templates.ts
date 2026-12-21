@@ -1,4 +1,6 @@
 import { defaultModelCapabilityConfig } from "@/lib/model-capabilities";
+import { translate } from "@/i18n";
+import { audioOptionLabel, audioParameterLabel, type AudioCapabilityConfig } from "@/lib/audio-parameters";
 import { imageHostControls, imageParameterAccepts, initializeImageRatioDefaults, resolveImageParameters, type ImageParameter } from "@/lib/image-parameters";
 import { imageResolutionTiers } from "@/lib/image-size-presets";
 import { MODEL_PRICE_OPTIONS, modelPriceOptionNames, modelPriceSpecLabel, normalizeTierResolution } from "@/lib/model-pricing";
@@ -93,12 +95,28 @@ export function needsModelTexture(field: string) {
     return field === "texture_quality" || field === "pbr";
 }
 
+export function audioPriceOption(audio: AudioCapabilityConfig | undefined, name: string, value: string) {
+    if (name === "hasReferenceVideo") return translate(value === "true" ? "create.audioSettings.withVideo" : "create.audioSettings.withoutVideo");
+    const field = audio?.parameters?.find((p) => p.name === name);
+    if (!field) return "不支持的规格";
+    return audioOptionLabel(field, field.type === "boolean" ? value === "true" : value);
+}
+
 export function pricingDimensions(values: PricingContext): PricingDimension[] {
     const dimensions: PricingDimension[] = [];
     const add = (id: string, label: string, choices: string[], field = id, imageParameter = false) => {
         const unique = [...new Set(choices.filter((value) => value && value !== "*" && value !== "auto"))];
         if (unique.length) dimensions.push({ id, label, values: unique, field, imageParameter });
     };
+    if (values.capability === "audio") {
+        const audio = values.capabilityConfig?.audio;
+        for (const field of audio?.parameters || []) {
+            if (field.enabled === false || !field.pricing || field.type === "dialogue" || field.type === "json") continue;
+            const choices = field.values?.length ? field.values : field.type === "boolean" ? [true, false] : [];
+            if (choices.length) dimensions.push({ id: "audio:" + field.name, label: audioParameterLabel(field), values: choices.map(String), field: field.name, imageParameter: true });
+        }
+        if (audio?.references.maxVideos) add("audio:hasReferenceVideo", "参考视频", ["true", "false"], "hasReferenceVideo", true);
+    }
     if (values.capability === "image") {
         const image = values.capabilityConfig?.image;
         if (!image) return dimensions;
@@ -217,12 +235,16 @@ export function priceSelectorProblems(values: PricingContext & { priceTiers: Pri
                 const operations = values.capability === "text" ? ["text_generation"] : dimensions.find((item) => item.id === "operation")?.values;
                 if (operations && !operations.includes(tier.operation)) fail(`生成方式 ${values.capability === "model" ? modelPriceSpecLabel({ operation: tier.operation }) || tier.operation : tier.operation} 与当前模型能力不匹配`);
             }
-            if (values.capability === "model") {
+            if (values.capability === "audio" || values.capability === "model") {
                 for (const [name, value] of Object.entries(tier.imageSelector || {})) {
                     if (!specific(value)) continue;
                     const dimension = dimensions.find((item) => item.imageParameter && item.field === name);
-                    if (tier.imageSelector?.texture === "false" && needsModelTexture(name)) fail(`关闭贴图时不能按「${modelParameterLabel(name)}」定价`);
-                    if (!dimension?.values.includes(value)) fail(`「${modelParameterLabel(name)}」的价格条件已失效，请恢复可选值或移除该条件`);
+                    if (values.capability === "model" && tier.imageSelector?.texture === "false" && needsModelTexture(name)) fail(`关闭贴图时不能按「${modelParameterLabel(name)}」定价`);
+                    if (!dimension?.values.includes(value)) {
+                        const field = values.capabilityConfig?.audio?.parameters?.find((item) => item.name === name);
+                        const label = values.capability === "model" ? modelParameterLabel(name) : dimension?.label || (field ? audioParameterLabel(field) : "音频参数");
+                        fail(`「${label}」的价格条件已失效，请恢复可选值或移除该条件`);
+                    }
                 }
             }
             if (values.capability === "image" && values.capabilityConfig?.image) {

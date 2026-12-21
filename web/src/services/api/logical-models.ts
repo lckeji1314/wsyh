@@ -1,7 +1,7 @@
 import { http } from "@/services/api/request";
 import type { ModelTag } from "@/lib/model-tags";
 import type { ImageResolutionOption } from "@/lib/image-resolution-tiers";
-import type { TokenPriceRule } from "@/services/api/wallet";
+import type { ChannelModel, TokenPriceRule } from "@/services/api/wallet";
 
 export type InputConstraint = { min: number; max: number };
 export type OptionConstraint = { values?: unknown[]; min?: number; max?: number; step?: number };
@@ -25,6 +25,9 @@ export type CapabilitySpec = {
 
 export type ModelRequestIntent = {
     capability: CapabilitySpec["capability"];
+    prompt?: string;
+    audioParameters?: Record<string, unknown>;
+    referenceAudioDurationsMs?: number[];
     operation?: string;
     inputs?: Record<string, number>;
     options?: Record<string, unknown>;
@@ -42,7 +45,7 @@ export type PublicLogicalModel = {
     capability: CapabilitySpec["capability"];
     sortOrder: number;
     pricePolicy: "channel" | "unified";
-    billingMode: "fixed_request" | "per_second" | "token" | "image_usage";
+    billingMode: ChannelModel["billingMode"];
     unitPriceMicrocredits: number;
     inputPriceMicrocredits: number;
     outputPriceMicrocredits: number;
@@ -62,7 +65,7 @@ export type PublicLogicalModelPriceTier = {
     selector: Record<string, string>;
     resolution: string;
     videoSeconds: number;
-    billingMode: "fixed_request" | "per_second" | "token" | "image_usage";
+    billingMode: ChannelModel["billingMode"];
     unitPriceMicrocredits: number;
     inputTokenPriceMicrocredits: number;
     outputTokenPriceMicrocredits: number;
@@ -238,7 +241,7 @@ export type PublicChannelModelPriceTier = {
     selector?: Record<string, string>;
     resolution: string;
     videoSeconds: number;
-    billingMode: string;
+    billingMode: ChannelModel["billingMode"];
     unitPriceMicrocredits: number;
     inputTokenPriceMicrocredits: number;
     outputTokenPriceMicrocredits: number;

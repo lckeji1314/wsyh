@@ -1,6 +1,7 @@
 import { Form, InputNumber, Switch, type FormInstance } from "antd";
 import type { ChannelModelFormValues } from "./channel-model-editor-form";
 import { ImageUsagePriceFields } from "./image-usage-price-fields";
+import { audioBillingUnit } from "@/lib/audio-parameters";
 
 export function CreditCostFields({
     index,
@@ -28,7 +29,7 @@ export function CreditCostFields({
                       ["costCachedTokenPrice", "缓存命中 / 百万 Token"],
                       ["costCacheWriteTokenPrice", "缓存写入 / 百万 Token"],
                   ]
-            : [["costUnitPrice", billingMode === "per_second" ? "积分 / 秒" : "积分 / 次"], ...(referenceVideoCost ? [["costReferenceVideoUnitPrice", "带参考视频 积分 / 秒"]] : [])];
+            : [["costUnitPrice", `积分 / ${audioBillingUnit(billingMode) ?? (billingMode === "per_second" ? "秒" : "次")}`], ...(referenceVideoCost ? [["costReferenceVideoUnitPrice", "带参考视频 积分 / 秒"]] : [])];
     return (
         <section className="admin-price-tier-cost-panel" aria-label="积分成本设置">
             <header className="admin-price-tier-cost-header">

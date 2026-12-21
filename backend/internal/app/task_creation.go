@@ -264,14 +264,13 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 			}
 			return nil, BadAuthRequest("模型调用报价超过本轮 Agent 积分上限，尚未创建任务或扣费")
 		}
-		switch billingOrder.BillingMode {
-		case "fixed_request", "per_second", "token":
-			billingOrder.ChargeLimitSet = true
-			billingOrder.ChargeLimitMicrocredits = billingOrder.AmountMicrocredits
-			task.AuthorizedChargeMicrocredits = billingOrder.AmountMicrocredits
-		default:
+		mode := billingOrder.BillingMode
+		if mode != "fixed_request" && mode != "per_second" && mode != "token" && !isAudioInputBillingMode(mode) {
 			return nil, BadAuthRequest("Agent 暂不支持当前模型计费方式")
 		}
+		billingOrder.ChargeLimitSet = true
+		billingOrder.ChargeLimitMicrocredits = billingOrder.AmountMicrocredits
+		task.AuthorizedChargeMicrocredits = billingOrder.AmountMicrocredits
 	}
 	if req.creationPrepare != nil {
 		encoded, encodeErr := json.Marshal(normalizedInput)
@@ -465,6 +464,9 @@ func applyRoutedProviderSelection(input map[string]any, routed *RoutedModel) map
 		parameters, _ := nextConfig["modelParameters"].(map[string]any)
 		nextConfig["modelParameters"] = mergeIntentDefaults(routed.Intent.Options, parameters)
 		input["capabilityOptions"] = maps.Clone(routed.Intent.Options)
+	}
+	if routed.CapabilitySpec.Audio != nil {
+		nextConfig["audioParameters"] = maps.Clone(routed.Intent.AudioParameters)
 	}
 	if routed.Intent.Capability == "image" && routed.CapabilitySpec.ImageParameters != nil {
 		nextConfig["imageParameters"] = maps.Clone(routed.Intent.Options)
@@ -679,7 +681,7 @@ func (s *Service) resolveSystemChannelModelSelection(access *userGroupAccess, in
 	// 只有真实能力配置声明过的参数才能进入路由意图。客户端 config 可能保留
 	// 旧模型的质量/分辨率值；若直接重新汇总，会把已关闭的参数误报为“不支持”。
 	var capabilitySpec *CapabilitySpec
-	if normalizeCapability(channelModel.Capability) != "audio" {
+	if normalizeCapability(channelModel.Capability) != "audio" || capabilityConfig != nil && capabilityConfig.Audio != nil {
 		spec, specErr := CapabilitySpecFromModelCapabilityConfig(capabilityConfig, channelModel.Capability)
 		if specErr != nil {
 			return input, InvalidModelSelection("指定的模型能力配置无效，请联系管理员")
@@ -693,6 +695,14 @@ func (s *Service) resolveSystemChannelModelSelection(access *userGroupAccess, in
 		defaults, _ := namespaces[string(channelModel.Protocol)].(map[string]any)
 		parameters, _ := nextConfig["modelParameters"].(map[string]any)
 		nextConfig["modelParameters"] = mergeIntentDefaults(parameters, defaults)
+	}
+	if capabilitySpec != nil && capabilitySpec.Audio != nil {
+		values, _ := nextConfig["audioParameters"].(map[string]any)
+		resolved, err := resolveAudioParameterValues(capabilitySpec.Audio, values)
+		if err != nil {
+			return input, err
+		}
+		nextConfig["audioParameters"] = resolved
 	}
 	if capabilityConfig != nil && capabilityConfig.Image != nil && capabilityConfig.Image.Parameters != nil {
 		parameters := capabilityConfig.Image.Parameters
@@ -749,7 +759,7 @@ func (s *Service) resolveSystemChannelModelSelection(access *userGroupAccess, in
 	if normalizeCapability(intent.Capability) != normalizeCapability(channelModel.Capability) {
 		return input, ModelCapabilityNotSupported("所选模型与任务能力不匹配")
 	}
-	if normalizeCapability(channelModel.Capability) != "audio" {
+	if normalizeCapability(channelModel.Capability) != "audio" || capabilitySpec != nil {
 		if capabilitySpec == nil {
 			return input, InvalidModelSelection("指定的模型能力配置无效，请联系管理员")
 		}

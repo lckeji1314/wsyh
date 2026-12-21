@@ -4,6 +4,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,7 +20,21 @@ func validateChannelModelTierCapabilities(tiers []model.ChannelModelPriceTier, r
 		if err != nil {
 			return err
 		}
+		parameters := channelPriceParameters(config)
 		for _, tier := range tiers {
+			if err := validateParameterPriceSelector("audio", parameters, model.DecodeSKUSelector(tier.SelectorJSON)); err != nil {
+				return err
+			}
+			if tier.BillingMode == "per_declared_minute" {
+				if config == nil || config.Audio == nil || !slices.ContainsFunc(config.Audio.Parameters, func(p protocolcontract.AudioParameter) bool {
+					return p.IsEnabled() && p.Name == "duration_minutes" && (p.Type == "number" || p.Type == "integer")
+				}) {
+					return BadAuthRequest("按申报分钟计费需要启用源音频分钟数参数")
+				}
+			}
+			if strings.HasPrefix(tier.BillingMode, "per_input_") && config != nil && config.Audio != nil && config.Audio.References.MaxAudios == 0 {
+				return BadAuthRequest("按输入时长计费需要支持参考音频")
+			}
 			if tier.BillingMode == "per_second" && config != nil {
 				if err := validateAudioDurationPricing(config.Audio); err != nil {
 					return err
@@ -141,6 +156,19 @@ func (s *Service) normalizeChannelModelPriceTiers(req ChannelModelRequest, capab
 	return normalizeChannelModelPriceTiersWithIDs(req, capability, protocol, fallbackProviderModelKey, s.repo.NextPrefixedID)
 }
 
+func channelPriceParameters(config *ModelCapabilityConfig) []protocolcontract.ImageParameter {
+	if config == nil {
+		return nil
+	}
+	if config.Audio != nil {
+		return audioPriceParameters(config.Audio)
+	}
+	if config.Image != nil {
+		return config.Image.Parameters
+	}
+	return nil
+}
+
 func normalizeChannelModelPriceTiersWithIDs(req ChannelModelRequest, capability string, protocol model.ChannelInterfaceType, fallbackProviderModelKey string, nextID func(string) (string, error)) ([]model.ChannelModelPriceTier, error) {
 	inputs := req.PriceTiers
 	// 兼容旧管理 API：没有 priceTiers 的请求等价于一个默认价格档。
@@ -156,11 +184,8 @@ func normalizeChannelModelPriceTiersWithIDs(req ChannelModelRequest, capability 
 	}
 	result := make([]model.ChannelModelPriceTier, 0, len(inputs))
 	seen := make(map[string]bool, len(inputs))
+	parameters := channelPriceParameters(req.CapabilityConfig)
 	for _, input := range inputs {
-		var parameters []protocolcontract.ImageParameter
-		if req.CapabilityConfig != nil && req.CapabilityConfig.Image != nil {
-			parameters = req.CapabilityConfig.Image.Parameters
-		}
 		selector, resolution, videoSeconds, selectorErr := normalizeChannelModelTierSelector(capability, input, parameters)
 		if selectorErr != nil {
 			return nil, selectorErr
@@ -188,6 +213,8 @@ func normalizeChannelModelPriceTiersWithIDs(req ChannelModelRequest, capability 
 					}
 				}
 			}
+		}
+		if capability == "audio" || capability == "model" {
 			for _, other := range result {
 				if batchSelectorsOverlapAtSamePriority(capability, selector, other.Selector) {
 					return nil, BadAuthRequest("价格档的匹配条件重叠，请为每种规格设置唯一价格")
@@ -354,7 +381,7 @@ func modelPriceDefaults(protocolID, upstream string) map[string]string {
 }
 
 func normalizeChannelModelTierSelector(capability string, input ChannelModelPriceTierRequest, parameters ...[]protocolcontract.ImageParameter) (map[string]string, string, int, error) {
-	if capability == "model" || capability == "image" && len(parameters) > 0 && parameters[0] != nil {
+	if capability == "model" || (capability == "image" || capability == "audio") && len(parameters) > 0 && parameters[0] != nil {
 		if input.VideoSeconds != 0 || input.Resolution != "" && input.Resolution != "*" {
 			return nil, "", 0, BadAuthRequest("非视频模型价格不接受视频规格")
 		}
@@ -383,7 +410,7 @@ func normalizeChannelModelTierSelector(capability string, input ChannelModelPric
 			if selector["texture"] == "false" && (selector["texture_quality"] != "" || selector["pbr"] != "") {
 				return nil, "", 0, BadAuthRequest("关闭贴图的价格档不能再指定贴图质量或 PBR")
 			}
-		} else if err := validateImageParameterPriceSelector(parameters[0], selector); err != nil {
+		} else if err := validateParameterPriceSelector(capability, parameters[0], selector); err != nil {
 			return nil, "", 0, err
 		}
 		return selector, "*", 0, nil
@@ -525,8 +552,12 @@ func validateChannelModelTierPricing(capability string, protocol model.ChannelIn
 	} else if input.ImagePricing != nil {
 		return BadAuthRequest("图片用量价格仅用于图片用量计费模式")
 	}
-	if billingMode != "fixed_request" && billingMode != "per_second" && billingMode != "token" && billingMode != imagebilling.Mode {
-		return BadAuthRequest("模型计费方式仅支持按次、按秒、Token 或图片用量")
+	if isAudioInputBillingMode(billingMode) {
+		if capability != "audio" {
+			return BadAuthRequest("仅音频模型支持按字符或输入音频时长计费")
+		}
+	} else if billingMode != "fixed_request" && billingMode != "per_second" && billingMode != "token" && billingMode != imagebilling.Mode {
+		return BadAuthRequest("当前模型不支持该计费方式")
 	}
 	if billingMode == "per_second" && capability != "video" && capability != "audio" {
 		return BadAuthRequest("只有视频或音频模型可以按秒计费")

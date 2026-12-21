@@ -104,7 +104,7 @@ export type ChannelModel = {
     capability: "text" | "image" | "video" | "audio" | "model" | "";
     protocol?: import("@/lib/model-protocols").ModelProtocol;
     protocolRelease?: string;
-    billingMode: "fixed_request" | "per_second" | "token" | "image_usage";
+    billingMode: "fixed_request" | "per_second" | "token" | "image_usage" | import("@/lib/audio-parameters").AudioBillingMode;
     unitPriceMicrocredits: number;
     inputTokenPriceMicrocredits: number;
     outputTokenPriceMicrocredits: number;

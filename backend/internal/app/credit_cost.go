@@ -29,6 +29,26 @@ func validateCreditCostPricing(capability, billingMode string, cost model.Credit
 	return validateTokenPrices(capability, cost.InputTokenPriceMicrocredits, cost.OutputTokenPriceMicrocredits, cost.CachedTokenPriceMicrocredits, cost.CacheWriteTokenPriceMicrocredits)
 }
 
+// 前台统一定价的计量单位可能不同于供应线路。首次下单和换线都按实际命中的成本档重算。
+func (s *Service) snapshotTaskCost(order *model.BillingOrder, item *model.ChannelModel, tier *model.ChannelModelPriceTier, intent ModelRequestIntent, config map[string]any, estimate tokenBillingEstimate) error {
+	quantity := requestedBillingQuantity(item.Capability, config)
+	if tier != nil && item.Capability == "audio" && tier.BillingMode == "per_second" && order.BillingMode != "per_second" {
+		quantity = 0 // 成片秒数只能由结算阶段实测。
+	}
+	if tier != nil && tier.CostPricing.Configured && isAudioInputBillingMode(tier.BillingMode) {
+		quantity = order.Quantity
+		if tier.BillingMode != order.BillingMode {
+			var err error
+			quantity, err = s.audioInputQuantity(tier.BillingMode, item, intent, estimate)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	snapshotCreditCost(order, tier, quantity, estimate)
+	return nil
+}
+
 func snapshotCreditCost(order *model.BillingOrder, tier *model.ChannelModelPriceTier, quantity int64, estimate tokenBillingEstimate) {
 	if tier == nil {
 		return
@@ -36,7 +56,7 @@ func snapshotCreditCost(order *model.BillingOrder, tier *model.ChannelModelPrice
 	order.CostPricing = tier.CostPricing
 	order.CostBillingMode = tier.BillingMode
 	order.CostQuantity = 1
-	if tier.BillingMode == "per_second" {
+	if tier.BillingMode == "per_second" || isAudioInputBillingMode(tier.BillingMode) {
 		order.CostQuantity = quantity
 	}
 	if tier.BillingMode == "token" && estimate.Video != nil {
@@ -68,6 +88,9 @@ func billingCreditCost(order model.BillingOrder) (*int64, error) {
 	case imagebilling.Mode:
 		amount, err = imagebilling.Amount(cost.ImagePricing, order.ImageUsage, 10_000)
 	case "fixed_request", "per_second":
+		if order.CostBillingMode == "per_second" && order.CostQuantity == 0 {
+			return nil, nil
+		}
 		amount, err = creditAmount(cost.UnitPriceMicrocredits, order.CostQuantity, 10_000)
 	case "token":
 		input, output, cached, cacheWrite := order.InputTokens, order.OutputTokens, order.CachedTokens, order.CacheWriteTokens
@@ -84,7 +107,10 @@ func billingCreditCost(order model.BillingOrder) (*int64, error) {
 			kernel.TokenBillingTerm{Tokens: cacheWrite, PriceMicrocredits: cost.CacheWriteTokenPriceMicrocredits},
 		)
 	default:
-		return nil, nil
+		if !isAudioInputBillingMode(order.CostBillingMode) {
+			return nil, nil
+		}
+		amount, err = audioInputAmount(order.CostBillingMode, cost.UnitPriceMicrocredits, order.CostQuantity, 10_000)
 	}
 	if err != nil {
 		return nil, err

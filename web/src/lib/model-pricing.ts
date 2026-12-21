@@ -4,6 +4,8 @@ import { videoResolutionComparisonKey } from "@/lib/video-generation-options";
 import { imagePriceSelector, normalizeImagePriceSelector } from "@/lib/image-pricing";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { MODEL_GENERATION_OPERATIONS, modelParameterLabel, modelParameterValueLabel, modelParameterValues } from "@/lib/model-generation";
+import { audioCapabilityForConfig, audioParameterValuesForConfig } from "@/lib/audio-generation";
+import { audioBillingOptions, audioBillingUnit, audioUsageLabel } from "@/lib/audio-parameters";
 import type { LogicalModelQuote, ModelQuoteRequest, ModelRequestIntent } from "@/services/api/logical-models";
 import { modelOptionName, resolveModelChannel, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
 
@@ -57,7 +59,7 @@ export function modelPriceOptions(config: AiConfig, defaults?: Record<string, un
 type ModelCreditCost = {
     model: string;
     pricePolicy?: "channel" | "unified";
-    billingMode: "fixed_request" | "per_second" | "token" | "image_usage";
+    billingMode: ModelPriceTier["billingMode"];
     unitPriceMicrocredits: number;
     promptOptimizationPriceMicrocredits?: number;
     logicalPriceTiers?: ModelPriceTier[];
@@ -76,7 +78,7 @@ export function requestCreditCost(options: { channelMode: string; modelCosts?: M
         const tiers = priceTiersForCurrentSelection(cost.logicalPriceTiers || [], options.capability, options.config, options.requirements);
         if (!tiers.length) return null;
         const first = tiers[0];
-        if (!first || first.billingMode === "token" || first.billingMode === "image_usage") return null;
+        if (!first || (first.billingMode !== "fixed_request" && first.billingMode !== "per_second")) return null;
         // 分时按次价格由服务端报价，不能把目录基础价当作本次实际价格。
         if (hasFixedRequestTimePricing(tiers)) return null;
         // 同一精确规格可能来自多个逻辑路由；只有价格一致时才可在客户端安全展示。
@@ -89,7 +91,7 @@ export function requestCreditCost(options: { channelMode: string; modelCosts?: M
         return creditAmount(first.billingMode, first.unitPriceMicrocredits, options.count, options.seconds) + optimizationFee(first.promptOptimizationPriceMicrocredits);
     }
     // Token 订单由服务端按请求体预授权并在 usage 返回后结算，前端不展示无依据的固定价格。
-    if (cost.billingMode === "token" || cost.billingMode === "image_usage") return null;
+    if (cost.billingMode !== "fixed_request" && cost.billingMode !== "per_second") return null;
     return creditAmount(cost.billingMode, cost.unitPriceMicrocredits, options.count, options.seconds) + optimizationFee(cost.promptOptimizationPriceMicrocredits);
 }
 
@@ -98,7 +100,7 @@ export function priceTiersForCurrentSelection(tiers: ModelPriceTier[], capabilit
     let bestScore = -1;
     let matched: ModelPriceTier[] = [];
     for (const tier of tiers) {
-        const selector = priceSelectorForTier(tier, Boolean(modelCapabilityConfigFor(config, config.model || config.imageModel).image?.parameters));
+        const selector = priceSelectorForTier(tier, capability === "audio" || Boolean(modelCapabilityConfigFor(config, config.model || config.imageModel).image?.parameters));
         const conditions = Object.entries(selector).filter(([, value]) => value && value !== "*");
         if (conditions.some(([key, value]) => requested[key] !== value)) continue;
         const score = conditions.length;
@@ -135,6 +137,10 @@ export function priceTierSummaryLabel(tiers: ModelPriceTier[], capability?: Mode
         [
             fixedRequestValues.length ? `${formatPriceRange(fixedRequestValues, fixedTimeBased ? "积分/次" : "积分")}${fixedTimeBased ? " · 分时" : ""}` : "",
             perSecondValues.length ? formatPriceRange(perSecondValues, "积分/秒") : "",
+            ...audioBillingOptions.map(({ value, unit }) => {
+                const prices = unitPrices(value);
+                return prices.length ? formatPriceRange(prices, "积分/" + unit) : "";
+            }),
             tokenValues.length ? `${capability === "video" ? "" : "输出 "}${formatPriceRange(tokenValues, compactTokenUnit ? "/M Token" : capability === "video" ? "积分/百万视频 Token" : "积分/百万 Token")}${timeBased ? " · 分时" : ""}` : "",
         ]
             .filter(Boolean)
@@ -170,6 +176,8 @@ export function modelQuoteDescription(quote: LogicalModelQuote) {
     const amount = (quote.amountMicrocredits / 1_000_000).toLocaleString("zh-CN", { maximumFractionDigits: 6 });
     if (quote.billingMode === "image_usage") return `最多冻结 ${amount} 积分；输入 ${quote.imageUsage?.inputImages ?? 0} 张，最多输出 ${quote.imageUsage?.maxOutputImages ?? quote.quantity} 张（含底图）；完成后按实际输入张数及每张输出像素结算，退回差额`;
     const descriptions = [`${quote.estimated ? "预计" : "本次"}消耗 ${amount} 积分`];
+    const audioUsage = audioUsageLabel(quote.billingMode, quote.quantity);
+    if (audioUsage) descriptions.push(audioUsage);
     const breakdown = referenceVideoQuoteBreakdown(quote.referenceVideo);
     if (breakdown) descriptions.push(breakdown);
     const estimate = quote.videoTokenEstimate;
@@ -185,7 +193,7 @@ export function modelQuoteDescription(quote: LogicalModelQuote) {
 }
 
 /**
- * 逻辑模型、视频模型、3D 规格档和按次分时价格使用服务端报价；
+ * 逻辑模型、视频、音频用量或规格档、3D 规格档和按次分时价格使用服务端报价；
  * 其余直连文本 / 图片模型沿用前端价格档展示。
  */
 export function modelQuoteRequest(config: AiConfig, value: string, capability?: ModelCapability, requirements?: ModelRequirements): ModelQuoteRequest | undefined {
@@ -198,6 +206,7 @@ export function modelQuoteRequest(config: AiConfig, value: string, capability?: 
         !cost.logicalModelId &&
         capability !== "video" &&
         !(capability === "model" && hasModelSpecPricing(cost.logicalPriceTiers)) &&
+        !(capability === "audio" && (audioBillingUnit(cost.billingMode) || cost.logicalPriceTiers?.some((tier) => audioBillingUnit(tier.billingMode) || Object.keys(tier.selector || {}).length > 0))) &&
         cost.billingMode !== "image_usage" &&
         !cost.logicalPriceTiers?.some((tier) => tier.billingMode === "image_usage") &&
         !hasFixedRequestTimePricing(cost.logicalPriceTiers)
@@ -246,6 +255,21 @@ export function systemModelQuoteRequest(config: AiConfig, value: string, capabil
     }
     const durations = referenceVideoQuoteDurations(input);
     if (capability === "video" && durations) intent.referenceVideoDurationsMs = durations;
+    if (capability === "audio") {
+        if (audioCapabilityForConfig(config, value)) {
+            try {
+                intent.audioParameters = audioParameterValuesForConfig(config, value);
+            } catch {
+                return undefined;
+            }
+            intent.options = {};
+        }
+        if ([cost.billingMode, ...(cost.logicalPriceTiers || []).map((tier) => tier.billingMode)].some((mode) => mode === "per_kchar" || mode === "per_kchar_han")) {
+            intent.prompt = requirements?.prompt?.trim();
+        }
+        const times = input?.audioDurationsMs;
+        if (times?.length && times.length === input?.audioCount && times.every((ms) => Number.isSafeInteger(ms) && ms > 0)) intent.referenceAudioDurationsMs = times;
+    }
     return cost.logicalModelId ? { logicalModelID: cost.logicalModelId, intent } : { channelId: channel.id, modelKey: modelOptionName(value), intent };
 }
 
@@ -300,6 +324,21 @@ function priceSelectorForRequest(capability: ModelCapability | undefined, config
             for (const [name, value] of Object.entries(modelPriceOptions(config))) requested[name] = String(value);
         } catch {
             // 输入错误由参数面板显示。
+        }
+        return requested;
+    }
+    if (capability === "audio") {
+        const model = config.model || config.audioModel;
+        const audio = audioCapabilityForConfig(config, model);
+        if (!audio) return requested;
+        if (audio.references.maxVideos) requested.hasReferenceVideo = String(Boolean(requirements?.input?.videoCount));
+        try {
+            const values = audioParameterValuesForConfig(config, model, false);
+            for (const field of audio.parameters || []) {
+                if (field.pricing && values[field.name] !== undefined) requested[field.name] = String(values[field.name]);
+            }
+        } catch {
+            // 参数编辑器负责提示尚未填完的 JSON。
         }
         return requested;
     }

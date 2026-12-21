@@ -5,6 +5,7 @@ import { ModelIcon } from "@/components/model-picker";
 import { isDirectSystemModel, modelChannelLabel } from "@/lib/model-picker-groups";
 import { configuredModelDisplayName } from "@/lib/model-selection";
 import { hasFixedRequestTimePricing, priceTierSummaryLabel } from "@/lib/model-pricing";
+import { audioBillingUnit } from "@/lib/audio-parameters";
 import { currentLocale } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { filterModelsByCapability, modelOptionName, resolveModelChannel, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
@@ -53,6 +54,7 @@ export function ModelDefaultGrid({ config, onChange }: { config: AiConfig; onCha
                                     const selected = config[group.modelKey] === model;
                                     const cost = channel.modelCosts?.find((item) => item.model === modelOptionName(model));
                                     const timePrice = cost?.pricePolicy === "channel" && hasFixedRequestTimePricing(cost.logicalPriceTiers) ? priceTierSummaryLabel(cost.logicalPriceTiers || [], group.capability) : undefined;
+                                    const audioPrice = group.capability === "audio" && cost?.logicalPriceTiers?.length ? priceTierSummaryLabel(cost.logicalPriceTiers, "audio") : undefined;
                                     const directSystemModel = isDirectSystemModel(config, model);
                                     const modelName = directSystemModel ? modelChannelLabel(config, model) : configuredModelDisplayName(config, model);
                                     const groupName = directSystemModel ? cost?.displayName?.trim() || t("account.settings.models.uncategorized") : "";
@@ -86,14 +88,14 @@ export function ModelDefaultGrid({ config, onChange }: { config: AiConfig; onCha
                                                         <span className="model-default-option-scope">{channel.scope === "system" ? t("account.settings.models.scopeSystem") : t("account.settings.models.scopeCustom")}</span>
                                                         {creditsEnabled && cost ? (
                                                             <span className="model-default-price" title={timePrice ? "按北京时间的星期与时段定价，任务创建时锁定价格" : undefined}>
-                                                                {timePrice || (
+                                                                {timePrice || audioPrice || (
                                                                     <>
                                                                         {formatPrice(cost.billingMode === "token" ? cost.outputTokenPriceMicrocredits || 0 : cost.unitPriceMicrocredits)} /
                                                                         {cost.billingMode === "token"
                                                                             ? t("account.settings.models.unitToken")
                                                                             : cost.billingMode === "per_second"
                                                                               ? t("account.settings.models.unitSecond")
-                                                                              : t("account.settings.models.unitCall")}
+                                                                              : audioBillingUnit(cost.billingMode) || t("account.settings.models.unitCall")}
                                                                     </>
                                                                 )}
                                                             </span>

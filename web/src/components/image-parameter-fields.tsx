@@ -16,12 +16,16 @@ export function ImageParameterInput({
     value,
     disabled,
     inlineChoices = false,
+    optionLabel,
+    placeholder = "跟随模型默认",
     onChange,
 }: {
     field: ImageParameter;
     value?: ImageParameterValue;
     disabled?: boolean;
     inlineChoices?: boolean;
+    optionLabel?: (value: ImageParameterValue) => string;
+    placeholder?: string;
     onChange: (value: ImageParameterValue | undefined) => void;
 }) {
     const [draft, setDraft] = useState(value);
@@ -80,8 +84,8 @@ export function ImageParameterInput({
                 disabled={disabled}
                 allowClear={!field.required}
                 value={value === undefined ? undefined : String(value)}
-                placeholder="跟随模型默认"
-                options={field.values.map((v) => ({ value: String(v), label: typeof v === "boolean" ? (v ? "开启" : "关闭") : String(v) }))}
+                placeholder={placeholder}
+                options={field.values.map((v) => ({ value: String(v), label: optionLabel ? optionLabel(v) : typeof v === "boolean" ? (v ? "开启" : "关闭") : String(v) }))}
                 onChange={(next) => onChange(field.values!.find((v) => String(v) === next))}
             />
         );
@@ -106,7 +110,7 @@ export function ImageParameterInput({
                 max={field.max}
                 step={field.step ?? (field.type === "integer" ? 1 : undefined)}
                 precision={field.type === "integer" ? 0 : undefined}
-                placeholder="跟随模型默认"
+                placeholder={placeholder}
                 onChange={(next) => changeDraft(next ?? undefined)}
             />
         );
@@ -117,7 +121,7 @@ export function ImageParameterInput({
             value={typeof draft === "string" ? draft : ""}
             status={invalid ? "error" : undefined}
             maxLength={field.maxLength}
-            placeholder="跟随模型默认"
+            placeholder={placeholder}
             onFocus={() => {
                 editing.current = true;
             }}

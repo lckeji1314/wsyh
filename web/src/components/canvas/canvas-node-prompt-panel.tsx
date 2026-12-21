@@ -19,7 +19,7 @@ import { useCanvasPromptPreferencesStore } from "@/stores/canvas/use-canvas-prom
 import { CanvasPromptFontSizeControl } from "./canvas-prompt-font-size-control";
 import { CreditSymbol, requestCreditCost } from "@/constant/credits";
 import { canvasThemes } from "@/lib/canvas-theme";
-import { modelQuoteDescription, modelQuoteRequest } from "@/lib/model-pricing";
+import { modelQuoteDescription, modelQuoteRequest, priceTiersForCurrentSelection } from "@/lib/model-pricing";
 import { modelCompatibilityError, modelRequestOptions, resolveVideoOperation, type ModelRequirements } from "@/lib/model-selection";
 import { canvasVideoFrameIssue, canvasVideoOperation, canvasVideoReferenceMode, usesProjectedVideoReferences, videoMediaMentionIssue, videoReferenceOperation } from "@/lib/canvas/canvas-video-reference-mode";
 import { videoRemakeInputIssue } from "@/lib/canvas/canvas-video-regeneration";
@@ -62,7 +62,7 @@ import { promptOptimizerPlugin, PROMPT_OPTIMIZER_PLUGIN_ID } from "@/lib/plugins
 import { createPluginHostContext } from "@/services/plugin-host";
 import { usePluginStore } from "@/stores/use-plugin-store";
 import { useResolvedCanvasResourceReferences } from "./use-resolved-canvas-resource-references";
-import { quoteModel, type LogicalModelQuote } from "@/services/api/logical-models";
+import { useModelQuote } from "@/hooks/use-model-quote";
 import { ConnectedReferenceShelf, ReferenceToolsPopover, referenceShelfHeading } from "./canvas-node-prompt-references";
 import { PromptModalResizeHandle, PromptResizeHandle, clampExpandedModalSize, clampPromptHeight, estimatePromptContentHeight, promptEditorBounds } from "./canvas-node-prompt-resize";
 import { audioConfigPatch, buildNodeConfig, defaultMode, modeDisplayName, promptPlaceholder, videoConfigPatch } from "./canvas-node-prompt-config";
@@ -208,6 +208,7 @@ export function CanvasNodePromptPanel({
         audioCount: usedReferences.filter((item) => item.kind === "audio").length,
         characterCount: usedReferences.filter((item) => item.kind === "character").length,
         videoDurationsMs: mode === "video" ? usedReferences.filter((item) => item.kind === "video").map((item) => item.durationMs ?? 0) : undefined,
+        audioDurationsMs: mode === "audio" ? usedReferences.filter((item) => item.kind === "audio").map((item) => item.durationMs ?? 0) : undefined,
     };
     const requirements: ModelRequirements = {
         capability: mode,
@@ -238,6 +239,7 @@ export function CanvasNodePromptPanel({
     const config = buildNodeConfig(globalConfig, node, mode, requirements, referenceImageSize);
     const resolvedRequirements: ModelRequirements = {
         ...requirements,
+        prompt: mode === "audio" ? [prompt, ...usedReferences.filter((item) => item.kind === "text").map((item) => item.text)].filter(Boolean).join("\n\n") : undefined,
         options: modelRequestOptions(config, mode),
         videoSeconds: mode === "video" ? config.videoSeconds : undefined,
     };
@@ -263,9 +265,11 @@ export function CanvasNodePromptPanel({
     // 服务端按单任务报价，图片按每单 1 张询价，显示时再乘实际单数。
     const quoteRequirements: ModelRequirements = mode === "image" ? { ...resolvedRequirements, options: { ...resolvedRequirements.options, count: 1 } } : resolvedRequirements;
     const quoteRequest = modelQuoteRequest(config, config.model, mode, quoteRequirements);
-    const quoteRequestKey = JSON.stringify(quoteRequest || null);
-    const [routeQuote, setRouteQuote] = useState<LogicalModelQuote | null>(null);
-    const credits = routeQuote ? batchQuoteTotal(routeQuote.amountMicrocredits, mode === "image" ? generationCount : 1) : configuredCredits;
+    const routeQuote = useModelQuote(quoteRequest, creditsEnabled);
+    const audioCost = mode === "audio" ? priceChannel.modelCosts?.find((item) => item.model === modelOptionName(config.model)) : undefined;
+    const audioRate = audioCost?.pricePolicy === "channel" ? priceTiersForCurrentSelection(audioCost.logicalPriceTiers || [], mode, config, resolvedRequirements)[0]?.billingMode : audioCost?.billingMode;
+    const audioPerSecond = mode === "audio" && (routeQuote?.billingMode || audioRate) === "per_second";
+    const credits = routeQuote ? batchQuoteTotal(routeQuote.amountMicrocredits, mode === "image" ? generationCount : 1) / (audioPerSecond ? Math.max(1, routeQuote.quantity) : 1) : configuredCredits;
     const activeReferenceCount = activeReferences.length;
     const canPickReferences = Boolean(onAddReference && !node.metadata?.locked);
     const hasShelf = activeReferenceCount > 0 || canPickReferences;
@@ -346,23 +350,6 @@ export function CanvasNodePromptPanel({
         window.addEventListener("resize", constrainSize);
         return () => window.removeEventListener("resize", constrainSize);
     }, [expandedPromptOpen]);
-
-    useEffect(() => {
-        if (!creditsEnabled || !quoteRequest) {
-            setRouteQuote(null);
-            return;
-        }
-        const controller = new AbortController();
-        setRouteQuote(null);
-        quoteModel(quoteRequest, controller.signal)
-            .then(({ quote }) => setRouteQuote(quote))
-            .catch(() => {
-                if (!controller.signal.aborted) setRouteQuote(null);
-            });
-        return () => controller.abort();
-        // quoteRequestKey captures the full normalized request without retriggering on object identity.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [creditsEnabled, quoteRequestKey]);
 
     const skillReferences = useMemo(() => resolvedMentionReferences.filter((item) => item.kind === "skill"), [resolvedMentionReferences]);
 
@@ -566,16 +553,14 @@ export function CanvasNodePromptPanel({
             );
         const showCost = creditsEnabled && credits !== null;
         const formattedCredits = credits?.toLocaleString("zh-CN", { maximumFractionDigits: 6 });
-        const actionLabel = isRunning ? "生成中" : showCost ? `${routeQuote?.estimated ? "预估" : "消耗"} ${formattedCredits} 积分，生成` : "生成";
+        const costLabel = audioPerSecond ? `${formattedCredits} 积分/秒` : `${routeQuote?.estimated ? "约 " : ""}${formattedCredits} 积分`;
+        const actionLabel = isRunning ? "生成中" : showCost ? `${costLabel}，生成` : "生成";
         return (
             <div className="canvas-node-generate">
                 {showCost ? (
-                    <span className="canvas-node-generate-cost" title={routeQuote ? modelQuoteDescription(routeQuote) : actionLabel}>
+                    <span className="canvas-node-generate-cost" title={audioPerSecond ? "按实际输出时长结算" : routeQuote ? modelQuoteDescription(routeQuote) : actionLabel}>
                         <CreditSymbol />
-                        <span>
-                            {routeQuote?.estimated ? "约 " : ""}
-                            {formattedCredits} 积分
-                        </span>
+                        <span>{costLabel}</span>
                     </span>
                 ) : null}
                 <button

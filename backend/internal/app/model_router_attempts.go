@@ -271,6 +271,10 @@ func (s *Service) switchTaskToNextRoute(task *model.Task, attempts []model.Route
 		return nil, BadAuthRequest("当前模型暂时无法满足这组输入和参数")
 	}
 	selected := weightedRoute(eligible)
+	intent.AudioParameters, err = resolveAudioParameterValues(selected.CapabilitySpec.Audio, intent.AudioParameters)
+	if err != nil {
+		return nil, err
+	}
 	var priceTier *model.ChannelModelPriceTier
 	if logicalModel.PricePolicy == "channel" {
 		priceTier = channelModelPriceTierForIntent(selected.ChannelModel, intent, selected.CapabilitySpec)
@@ -320,7 +324,10 @@ func (s *Service) switchTaskToNextRoute(task *model.Task, attempts []model.Route
 	} else if task.BillingOrderID != "" {
 		config, _ := nextInput["config"].(map[string]any)
 		capability := selected.ChannelModel.Capability
-		snapshotCreditCost(&costOrder, channelModelPriceTierForIntent(selected.ChannelModel, intent, selected.CapabilitySpec), requestedBillingQuantity(capability, config), estimateTaskBillingTokens(nextInput, capability))
+		tier := channelModelPriceTierForIntent(selected.ChannelModel, intent, selected.CapabilitySpec)
+		if err := s.snapshotTaskCost(&costOrder, &selected.ChannelModel, tier, intent, config, s.estimateTaskBilling(actorID, nextInput, capability)); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.repo.SwitchTaskLogicalRoute(task.ID, previousRouteID, selected.Route.ID, string(encoded), task.BillingOrderID, selected.ChannelModel.ChannelID, selected.ChannelModel.ID, replacement, costOrder.BillingCostSnapshot, binding); err != nil {
 		if errors.Is(err, repository.ErrInsufficientCredits) {
@@ -498,8 +505,12 @@ func (s *Service) resolveArchivedTaskRoute(task *model.Task, intent ModelRequest
 	if logicalModel.PricePolicy == "channel" && !channelModel.PriceConfigured {
 		return nil, BadAuthRequest("历史任务原模型价格配置已失效，无法重试")
 	}
+	intent.AudioParameters, err = resolveAudioParameterValues(capabilitySpec.Audio, intent.AudioParameters)
+	if err != nil {
+		return nil, err
+	}
 	routed := &RoutedModel{LogicalModel: *logicalModel, Revision: *revision, Route: *route, ChannelModel: *channelModel, CapabilitySpec: capabilitySpec, Defaults: defaults, Intent: intent}
-	if logicalModel.PricePolicy == "channel" && capabilitySpec.Capability == "model" {
+	if logicalModel.PricePolicy == "channel" && (capabilitySpec.Audio != nil || capabilitySpec.Capability == "model") {
 		routed.PriceTier = channelModelPriceTierForIntent(*channelModel, intent, capabilitySpec)
 		if routed.PriceTier == nil {
 			return nil, BadAuthRequest("历史任务原模型价格配置已失效，无法重试")

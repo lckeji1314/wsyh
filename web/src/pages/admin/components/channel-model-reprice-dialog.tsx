@@ -190,7 +190,7 @@ export function ChannelModelRepriceTable({
                                 return (
                                     <div key={row.key} className="admin-model-reprice-spec-row">
                                         <div className="admin-model-reprice-identity">
-                                            <span>{specificationLabel(row.tier)}</span>
+                                            <span>{specificationLabel(row.tier, row.model)}</span>
                                             {row.field.label && <small>{row.field.label}</small>}
                                             {row.tier.providerModelKey && row.tier.providerModelKey !== (model.providerModelKey || model.modelKey) && <small className="admin-monospace">上游：{row.tier.providerModelKey}</small>}
                                         </div>
@@ -201,7 +201,7 @@ export function ChannelModelRepriceTable({
                                         <div className="admin-model-reprice-sale">
                                             <InputNumber<string>
                                                 stringMode
-                                                aria-label={`${model.displayName || model.modelKey} ${specificationLabel(row.tier)} ${row.field.label} 销售价`}
+                                                aria-label={`${model.displayName || model.modelKey} ${specificationLabel(row.tier, row.model)} ${row.field.label} 销售价`}
                                                 size="middle"
                                                 value={row.sale}
                                                 min="0"

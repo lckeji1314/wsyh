@@ -158,10 +158,7 @@ func validateBatchFinalPrices(item model.ChannelModel, config *ModelCapabilityCo
 		if _, err := normalizeTokenPriceRules(item.Capability, tier.BillingMode, tier.TokenPriceRulesEnabled, tier.TokenPriceRules); err != nil {
 			return err
 		}
-		selector, _, _, err := normalizeChannelModelTierSelector(item.Capability, input)
-		if config != nil && config.Image != nil && config.Image.Parameters != nil {
-			selector, _, _, err = normalizeChannelModelTierSelector(item.Capability, input, config.Image.Parameters)
-		}
+		selector, _, _, err := normalizeChannelModelTierSelector(item.Capability, input, channelPriceParameters(config))
 		if err != nil {
 			return err
 		}

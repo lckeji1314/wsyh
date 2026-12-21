@@ -1,4 +1,5 @@
 import type { ChannelModel, ChannelModelPriceTier, ChannelModelRepriceInput } from "@/services/api/wallet";
+import { audioBillingUnit } from "@/lib/audio-parameters";
 
 const validPrice = (value: number | undefined): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
@@ -26,7 +27,7 @@ export function modelPriceFields(tier: ChannelModelPriceTier, capability: Channe
                 { key: "referenceVideoOutputTokenPriceMicrocredits" as const, label: "带参考视频", unit: "百万视频 Token" },
             ];
     }
-    if (tier.billingMode !== "token") return [{ key: "unitPriceMicrocredits" as const, label: "", unit: tier.billingMode === "per_second" ? "秒" : "次" }];
+    if (tier.billingMode !== "token") return [{ key: "unitPriceMicrocredits" as const, label: "", unit: audioBillingUnit(tier.billingMode) ?? (tier.billingMode === "per_second" ? "秒" : "次") }];
     if (capability === "video") return [{ key: "outputTokenPriceMicrocredits" as const, label: "视频", unit: "百万视频 Token" }];
     return [
         { key: "inputTokenPriceMicrocredits" as const, label: "输入", unit: "百万 Token" },

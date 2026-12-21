@@ -185,14 +185,18 @@ func publicLogicalModelPriceTiers(cached cachedLogicalModel) []PublicLogicalMode
 		if !route.Route.Enabled || route.Route.Weight <= 0 {
 			continue
 		}
+		parameters := route.CapabilitySpec.ImageParameters
+		if route.CapabilitySpec.Audio != nil {
+			parameters = audioPriceParameters(route.CapabilitySpec.Audio)
+		}
 		for _, tier := range route.ChannelModel.PriceTiers {
 			if !tier.Enabled || !tier.PriceConfigured {
 				continue
 			}
 			selector := skuSelectorForTier(tier)
-			if parameters := route.CapabilitySpec.ImageParameters; parameters != nil {
+			if parameters != nil {
 				selector = model.DecodeSKUSelector(tier.SelectorJSON)
-				if validateImageParameterPriceSelector(parameters, selector) != nil {
+				if validateParameterPriceSelector(route.ChannelModel.Capability, parameters, selector) != nil {
 					continue
 				}
 			}

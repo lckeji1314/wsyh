@@ -8,6 +8,8 @@ import { imageQualityLabel } from "@/lib/image-quality";
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
 import { modelCapabilityConfigFor, videoDraftCapabilityFor, videoDurationOptions } from "@/lib/model-capabilities";
 import { formatPriceRange, hasModelSpecPricing, modelPriceSpecLabel, modelQuoteDescription, modelQuoteRequest, normalizeTierResolution, priceTierSummaryLabel, priceTiersForCurrentSelection, tokenPriceRuleDescription } from "@/lib/model-pricing";
+import { translate } from "@/i18n";
+import { audioBillingUnit, audioOptionLabel, audioParameterLabel, type AudioCapabilityConfig } from "@/lib/audio-parameters";
 import { compatibleModelInGroup, configuredModelDisplayName, modelCompatibilityError, resolveCompatibleModel, type DisplayModelGroup, type ModelRequirements } from "@/lib/model-selection";
 import { groupModelsForPicker, isDirectSystemModel, modelChannelLabel, type ModelPickerGroup } from "@/lib/model-picker-groups";
 import { cn } from "@/lib/utils";
@@ -18,7 +20,8 @@ import { useModelCatalogStore } from "@/stores/use-model-catalog-store";
 import { ModelLogo } from "@/components/model-logo";
 import { ModelTags } from "@/components/model-tags";
 import { referenceCapabilityTag } from "@/lib/model-tags";
-import { quoteModel, type LogicalModelQuote, type PublicChannelModelAvailability } from "@/services/api/logical-models";
+import { useModelQuote } from "@/hooks/use-model-quote";
+import type { LogicalModelQuote, PublicChannelModelAvailability } from "@/services/api/logical-models";
 
 type ModelPickerProps = {
     config: AiConfig;
@@ -120,7 +123,7 @@ export function ModelPicker({
     const currentProductLabel = current && isDirectSystemModel(config, current) ? modelChannelLabel(config, current) : "";
     const currentPrice = modelMenuPrice(config, current, capability, false, requirements);
     const quoteRequest = useMemo(() => modelQuoteRequest(config, current, capability, requirements), [capability, config, current, requirements]);
-    const [routeQuote, setRouteQuote] = useState<LogicalModelQuote | undefined>();
+    const routeQuote = useModelQuote(quoteRequest, Boolean(showSelectedPrice && creditsEnabled));
     const creationVariant = variant === "creation";
     const currentChannel = current ? resolveModelChannel(config, current) : undefined;
     const isCurrentCustomChannel = Boolean(current && currentChannel && currentChannel.scope !== "system");
@@ -141,21 +144,6 @@ export function ModelPicker({
             window.removeEventListener("scroll", updateAvailableHeight, true);
         };
     }, [open]);
-
-    useEffect(() => {
-        if (!userId || !showSelectedPrice || !creditsEnabled || !quoteRequest) {
-            setRouteQuote(undefined);
-            return;
-        }
-        const controller = new AbortController();
-        setRouteQuote(undefined);
-        quoteModel(quoteRequest, controller.signal)
-            .then((payload) => setRouteQuote(payload.quote))
-            .catch(() => {
-                if (!controller.signal.aborted) setRouteQuote(undefined);
-            });
-        return () => controller.abort();
-    }, [creditsEnabled, quoteRequest, showSelectedPrice, userId]);
 
     useEffect(() => {
         const closeOtherPicker = (event: Event) => {
@@ -658,7 +646,7 @@ function formatDurationSummary(profile: NonNullable<ReturnType<typeof modelCapab
     return `${profile.duration.min || values[0]}-${profile.duration.max || values[values.length - 1]}s`;
 }
 
-type ModelMenuPrice = { kind: "tiers"; label: string; compactLabel: string; title: string } | { kind: "estimate"; label?: string; title?: string } | { kind: "fixed"; value: number; unit: "次" | "秒" };
+type ModelMenuPrice = { kind: "tiers"; label: string; compactLabel: string; title: string } | { kind: "estimate"; label?: string; title?: string } | { kind: "fixed"; value: number; unit: string };
 
 function modelMenuPrice(config: AiConfig, model: string, capability?: ModelCapability, summary = false, requirements?: ModelRequirements): ModelMenuPrice | null | undefined {
     if (!model) return undefined;
@@ -671,7 +659,7 @@ function modelMenuPrice(config: AiConfig, model: string, capability?: ModelCapab
         if (!summary && capability === "model" && hasModelSpecPricing(tiers)) return null;
         const matched = summary ? tiers : priceTiersForCurrentSelection(tiers, capability, config, requirements);
         if (!summary && !matched.length) return { kind: "tiers", label: "当前规格无报价", compactLabel: "当前规格无报价", title: "请调整参数，或选择支持当前规格的渠道" };
-        return channelTierPriceSummary(matched.length ? matched : tiers, tiers, capability);
+        return channelTierPriceSummary(matched.length ? matched : tiers, tiers, capability, cost.capabilityConfig?.audio || cost.logicalCapabilitySpec?.audio);
     }
     if (cost.billingMode === "token") {
         const rate = cost.outputTokenPriceMicrocredits;
@@ -679,7 +667,7 @@ function modelMenuPrice(config: AiConfig, model: string, capability?: ModelCapab
             ? { kind: "estimate", label: formatPriceRange([rate / 1_000_000], "/M Token"), title: `${formatPriceRange([rate / 1_000_000], "积分/百万视频 Token")}；按视频 Token 单价预估，优先按有效上游用量结算；未返回用量时按视频公式结算` }
             : { kind: "estimate" };
     }
-    return { kind: "fixed", value: cost.unitPriceMicrocredits / 1_000_000, unit: cost.billingMode === "per_second" ? "秒" : "次" };
+    return { kind: "fixed", value: cost.unitPriceMicrocredits / 1_000_000, unit: audioBillingUnit(cost.billingMode) || (cost.billingMode === "per_second" ? "秒" : "次") };
 }
 
 function pickerModelDisplayName(config: AiConfig, model: string, showConfiguredModelName: boolean) {
@@ -712,6 +700,7 @@ function channelTierPriceSummary(
     visibleTiers: NonNullable<NonNullable<AiConfig["channels"][number]["modelCosts"]>[number]["logicalPriceTiers"]>,
     allTiers: NonNullable<NonNullable<AiConfig["channels"][number]["modelCosts"]>[number]["logicalPriceTiers"]>,
     capability?: ModelCapability,
+    audio?: AudioCapabilityConfig,
 ): Extract<ModelMenuPrice, { kind: "tiers" }> {
     const label = priceTierSummaryLabel(visibleTiers, capability, true);
     const ruleNotes = allTiers.flatMap((tier) => (tier.tokenPriceRules || []).filter((rule) => rule.enabled).map((rule) => tokenPriceRuleDescription(rule, tier.billingMode)));
@@ -720,7 +709,7 @@ function channelTierPriceSummary(
         kind: "tiers",
         label,
         compactLabel: label,
-        title: `系统规格价格：${allTiers.map((tier) => `${tierSpecificationLabel(tier, capability)} ${priceTierSummaryLabel([tier], capability)}`).join("；")}${allTiers.some((tier) => tier.billingMode === "token") ? (capability === "video" ? "；优先按有效上游用量结算，未返回用量时按视频公式结算" : "；Token 费用为预估，最终按成功任务的实际用量结算") : ""}${ruleNotes.length ? `。星期与时段价格（北京时间，任务创建时锁定，按顺序取首条命中${hasTokenRules ? "，Token 档还按实际输入 Token 选档" : ""}，未命中按价格档基础价）：${ruleNotes.join("；")}` : ""}`,
+        title: `系统规格价格：${allTiers.map((tier) => `${tierSpecificationLabel(tier, capability, audio)} ${priceTierSummaryLabel([tier], capability)}`).join("；")}${allTiers.some((tier) => tier.billingMode === "token") ? (capability === "video" ? "；优先按有效上游用量结算，未返回用量时按视频公式结算" : "；Token 费用为预估，最终按成功任务的实际用量结算") : ""}${ruleNotes.length ? `。星期与时段价格（北京时间，任务创建时锁定，按顺序取首条命中${hasTokenRules ? "，Token 档还按实际输入 Token 选档" : ""}，未命中按价格档基础价）：${ruleNotes.join("；")}` : ""}`,
     };
 }
 
@@ -733,9 +722,14 @@ function tierDurationLabel(seconds: number) {
     return seconds > 0 ? `${seconds} 秒` : "全部时长";
 }
 
-function tierSpecificationLabel(tier: NonNullable<NonNullable<AiConfig["channels"][number]["modelCosts"]>[number]["logicalPriceTiers"]>[number], capability?: ModelCapability) {
+function tierSpecificationLabel(tier: NonNullable<NonNullable<AiConfig["channels"][number]["modelCosts"]>[number]["logicalPriceTiers"]>[number], capability?: ModelCapability, audio?: AudioCapabilityConfig) {
     const selector = tier.selector || {};
     if (capability === "model") return modelPriceSpecLabel(selector) || "默认规格";
+    if (audio) {
+        const parts = (audio.parameters || []).filter((field) => selector[field.name] && selector[field.name] !== "*").map((field) => audioParameterLabel(field) + "：" + audioOptionLabel(field, selector[field.name]));
+        if (selector.hasReferenceVideo === "true" || selector.hasReferenceVideo === "false") parts.push(translate(selector.hasReferenceVideo === "true" ? "create.audioSettings.withVideo" : "create.audioSettings.withoutVideo"));
+        return parts.join(" / ") || "默认规格";
+    }
     const operationLabels: Record<string, string> = { text_to_image: "文生图", image_to_image: "图生图", text_to_video: "文生视频", image_to_video: "图生视频", video_to_video: "视频生视频" };
     const operation = selector.operation && selector.operation !== "*" ? operationLabels[selector.operation] || selector.operation : "";
     const details = [

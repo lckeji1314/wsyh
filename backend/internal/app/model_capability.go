@@ -274,8 +274,16 @@ func NormalizeModelCapabilityConfigForModel(capability string, protocol string, 
 	if capability == "audio" {
 		if registry != nil {
 			if adapter, ok := registry.Resolve(protocol); ok && adapter.Metadata().Audio != nil {
-				return &ModelCapabilityConfig{Version: 1, MediaTransport: transport, Audio: adapter.Metadata().Audio.ForModel(modelName)}, nil
+				audio := adapter.Metadata().Audio.ForModel(modelName)
+				if input != nil && input.Audio != nil {
+					if err := configureAudioCapability(audio, input.Audio); err != nil {
+						return nil, err
+					}
+				}
+				return &ModelCapabilityConfig{Version: 1, MediaTransport: transport, Audio: audio}, nil
 			}
+		} else if input != nil && input.Audio != nil {
+			return input, nil
 		}
 		return nil, nil
 	}

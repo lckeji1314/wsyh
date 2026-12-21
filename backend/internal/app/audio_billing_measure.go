@@ -205,6 +205,10 @@ func (s *Service) measuredAudioOutput(task model.Task) (*model.Resource, int64, 
 	if err != nil {
 		return nil, 0, err
 	}
+	return s.measuredAudioResource(task.UserID, res)
+}
+
+func (s *Service) measuredAudioResource(userID string, res *model.Resource) (*model.Resource, int64, error) {
 	if res.Kind != "audio" {
 		return nil, 0, audioReviewError("audio_output_required", "原产物不是音频资源")
 	}
@@ -239,7 +243,7 @@ func (s *Service) measuredAudioOutput(task model.Task) (*model.Resource, int64, 
 	if strings.Trim(res.ETag, "\"") == "" || strings.HasPrefix(res.ETag, "W/") {
 		return nil, 0, audioReviewError("audio_duration_unverified", "原音频对象缺少可核对的版本")
 	}
-	stream, err := s.openResourceRange(task.UserID, res, "")
+	stream, err := s.openResourceRange(userID, res, "")
 	if err != nil {
 		return nil, 0, WrapAppError(503, "暂时无法读取原音频对象，请确认存储可用后重试", err)
 	}

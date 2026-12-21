@@ -8,10 +8,11 @@ import (
 // AudioCapabilityConfig describes inputs and delivered output independently of
 // the upstream endpoint name. Provider fields remain in providerOptions.
 type AudioCapabilityConfig struct {
-	Output         string               `json:"output"`
-	PromptRequired *bool                `json:"promptRequired,omitempty"`
-	References     AudioReferenceConfig `json:"references"`
-	Parameters     []AudioParameter     `json:"parameters,omitempty"`
+	Output           string                          `json:"output"`
+	PromptRequired   *bool                           `json:"promptRequired,omitempty"`
+	References       AudioReferenceConfig            `json:"references"`
+	ReferenceByModel map[string]AudioReferenceConfig `json:"referenceByModel,omitempty"`
+	Parameters       []AudioParameter                `json:"parameters,omitempty"`
 }
 
 type AudioReferenceConfig struct {
@@ -23,8 +24,9 @@ type AudioReferenceConfig struct {
 
 type AudioParameter struct {
 	ImageParameter
-	Advanced  bool `json:"advanced,omitempty"`
-	Multiline bool `json:"multiline,omitempty"`
+	Advanced    bool              `json:"advanced,omitempty"`
+	Multiline   bool              `json:"multiline,omitempty"`
+	ValueLabels map[string]string `json:"valueLabels,omitempty"`
 }
 
 func (a *AudioCapabilityConfig) RequiresPrompt() bool {
@@ -36,6 +38,8 @@ func (a *AudioCapabilityConfig) ForModel(model string) *AudioCapabilityConfig {
 		return nil
 	}
 	resolved := *a
+	resolved.References = a.referencesForModel(model)
+	resolved.ReferenceByModel = nil
 	resolved.Parameters = make([]AudioParameter, 0, len(a.Parameters))
 	for _, p := range a.Parameters {
 		if p.AppliesTo(model) && p.IsEnabled() {
@@ -44,6 +48,13 @@ func (a *AudioCapabilityConfig) ForModel(model string) *AudioCapabilityConfig {
 		}
 	}
 	return &resolved
+}
+
+func (a *AudioCapabilityConfig) referencesForModel(model string) AudioReferenceConfig {
+	if limits, ok := a.ReferenceByModel[strings.TrimPrefix(strings.TrimSpace(model), "models/")]; ok {
+		return limits
+	}
+	return a.References
 }
 
 func ValidateAudioCapability(a *AudioCapabilityConfig) error {
@@ -55,12 +66,19 @@ func ValidateAudioCapability(a *AudioCapabilityConfig) error {
 	default:
 		return fmt.Errorf("unsupported audio output %q", a.Output)
 	}
-	r := a.References
-	if r.MinAudios < 0 || r.MinAudios > r.MaxAudios || r.MaxAudios > 32 || r.MaxImages < 0 || r.MaxImages > 32 || r.MaxVideos < 0 || r.MaxVideos > 32 {
+	if !a.References.valid() {
 		return fmt.Errorf("invalid audio reference limits")
+	}
+	for model, limits := range a.ReferenceByModel {
+		if strings.TrimSpace(model) == "" || !limits.valid() {
+			return fmt.Errorf("invalid audio reference limits for %q", model)
+		}
 	}
 	seen := map[string]bool{}
 	for _, p := range a.Parameters {
+		if p.Name == "hasReferenceVideo" {
+			return fmt.Errorf("参考视频条件由实际素材确定，不能声明为音频参数")
+		}
 		if seen[p.Name] {
 			return fmt.Errorf("duplicate audio parameter %q", p.Name)
 		}
@@ -78,6 +96,10 @@ func ValidateAudioCapability(a *AudioCapabilityConfig) error {
 		}
 	}
 	return nil
+}
+
+func (r AudioReferenceConfig) valid() bool {
+	return r.MinAudios >= 0 && r.MinAudios <= r.MaxAudios && r.MaxAudios <= 32 && r.MaxImages >= 0 && r.MaxImages <= 32 && r.MaxVideos >= 0 && r.MaxVideos <= 32
 }
 
 func (p AudioParameter) Accepts(value any) bool {
@@ -101,7 +123,9 @@ func (p AudioParameter) Accepts(value any) bool {
 	}
 	for _, item := range items {
 		line, ok := item.(map[string]any)
-		if !ok || strings.TrimSpace(manifestString(line["text"])) == "" || strings.TrimSpace(manifestString(line["voice"])) == "" {
+		text, _ := line["text"].(string)
+		voice, _ := line["voice"].(string)
+		if !ok || strings.TrimSpace(text) == "" || strings.TrimSpace(voice) == "" {
 			return false
 		}
 	}
@@ -113,10 +137,13 @@ func ApplyAudioParameters(request GenerationRequest, id string, a *AudioCapabili
 		return request, nil
 	}
 	request.Capability = CapabilityAudio
+	if request.AudioProfile != nil {
+		a = request.AudioProfile
+	}
 	if a.RequiresPrompt() && strings.TrimSpace(request.Prompt) == "" {
 		return request, fmt.Errorf("请填写提示词")
 	}
-	r := a.References
+	r := a.referencesForModel(request.Model)
 	if len(request.Audios) < r.MinAudios || len(request.Audios) > r.MaxAudios || len(request.Images) > r.MaxImages || len(request.Videos) > r.MaxVideos {
 		return request, fmt.Errorf("当前音频操作支持 %d–%d 段音频、最多 %d 张图片和 %d 段视频", r.MinAudios, r.MaxAudios, r.MaxImages, r.MaxVideos)
 	}

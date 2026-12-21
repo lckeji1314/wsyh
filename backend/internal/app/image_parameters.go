@@ -457,6 +457,10 @@ func resolveImageParameterValues(parameters []protocol.ImageParameter, values ma
 }
 
 func validateImageParameterPriceSelector(parameters []protocol.ImageParameter, selector map[string]string) error {
+	return validateParameterPriceSelector("image", parameters, selector)
+}
+
+func validateParameterPriceSelector(capability string, parameters []protocol.ImageParameter, selector map[string]string) error {
 	allowed := map[string]protocol.ImageParameter{}
 	for _, p := range parameters {
 		if p.IsEnabled() && p.Pricing {
@@ -464,7 +468,7 @@ func validateImageParameterPriceSelector(parameters []protocol.ImageParameter, s
 		}
 	}
 	for name, value := range selector {
-		if name == "operation" {
+		if capability == "image" && name == "operation" {
 			if value != "text_to_image" && value != "image_to_image" && value != "" && value != "*" {
 				return BadAuthRequest("图片价格生成方式无效")
 			}
@@ -472,16 +476,20 @@ func validateImageParameterPriceSelector(parameters []protocol.ImageParameter, s
 		}
 		p, ok := allowed[name]
 		if !ok {
+			if capability == "audio" {
+				return BadAuthRequest("当前音频模型未启用此计价参数：" + name)
+			}
 			return BadAuthRequest("当前图片模型未声明此计价参数：" + name)
 		}
 		if value == "" || value == "*" {
 			continue
 		}
-		if !p.Accepts(imageParameterValue(p, value)) {
+		parsed := imageParameterValue(p, value)
+		if !p.Accepts(parsed) {
 			return BadAuthRequest("价格档参数不在支持范围内：" + p.Label)
 		}
 		// 价格档同样按声明写法匹配，避免大小写不同导致命中不了价格。
-		selector[name] = fmt.Sprint(p.CanonicalValue(imageParameterValue(p, value)))
+		selector[name] = fmt.Sprint(p.CanonicalValue(parsed))
 	}
 	return nil
 }

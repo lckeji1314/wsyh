@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Button, Input, InputNumber, Radio, Select } from "antd";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { ImageSettingsTheme } from "@/components/image-settings-panel";
 import { ImageParameterInput } from "@/components/image-parameter-fields";
 import { IconButton } from "@/components/ui/base/buttons/icon-button";
-import { audioParameterIssue, type AudioCapabilityConfig, type AudioDialogueLine, type AudioParameter } from "@/lib/audio-parameters";
+import { audioOptionLabel, audioParameterHint, audioParameterIssue, audioParameterLabel, type AudioCapabilityConfig, type AudioDialogueLine, type AudioParameter } from "@/lib/audio-parameters";
 import type { ImageParameterValue } from "@/lib/image-parameters";
 import {
     audioCapabilityForConfig,
@@ -215,13 +216,14 @@ export function AudioSettingsPanel({ config, referenceAudioLabels, references = 
 }
 
 function ProtocolAudioSettings({ config, capability, onConfigChange, theme, showTitle, className }: Pick<AudioSettingsPanelProps, "config" | "onConfigChange" | "theme" | "showTitle" | "className"> & { capability: AudioCapabilityConfig }) {
+    const { t } = useTranslation();
     const [touched, setTouched] = useState<ReadonlySet<string>>(() => new Set());
     let values: Record<string, unknown> = {};
     let parseIssue = "";
     try {
         values = audioParameterValuesForConfig(config, undefined, false);
     } catch (error) {
-        parseIssue = error instanceof Error ? error.message : "音频参数格式不正确";
+        parseIssue = error instanceof Error ? error.message : t("create.audioSettings.invalidJson");
     }
     const fields = capability.parameters || [];
     const primary = fields.filter((field) => !field.advanced || field.required || field.type === "dialogue");
@@ -233,14 +235,15 @@ function ProtocolAudioSettings({ config, capability, onConfigChange, theme, show
         else next[field.name] = value;
         onConfigChange("audioParameters", JSON.stringify(next));
     };
-    const renderField = (field: AudioParameter) => {
+    const renderField = (parameter: AudioParameter) => {
+        const field = { ...parameter, label: audioParameterLabel(parameter), description: audioParameterHint(parameter) };
         const value = values[field.name];
         const issue = (value !== undefined && value !== "") || touched.has(field.name) ? audioParameterIssue(field, value) : "";
         return (
             <fieldset key={field.name} className="min-w-0 space-y-2" disabled={Boolean(parseIssue)}>
                 <legend className="mb-2 text-xs" style={{ color: theme.node.muted }}>
                     {field.label}
-                    {field.required ? <span className="ml-1">（必填）</span> : null}
+                    {field.required ? <span className="ml-1">{t("create.modelSettings.required")}</span> : null}
                 </legend>
                 {field.type === "dialogue" ? (
                     <AudioDialogueInput field={field} value={value} onChange={(next) => update(field, next)} />
@@ -249,7 +252,13 @@ function ProtocolAudioSettings({ config, capability, onConfigChange, theme, show
                 ) : field.type === "string" && !field.values?.length && (field.multiline || (field.maxLength || 0) > 160) ? (
                     <Input.TextArea aria-label={field.label} rows={3} maxLength={field.maxLength} value={typeof value === "string" ? value : ""} status={issue ? "error" : undefined} onChange={(event) => update(field, event.target.value || undefined)} />
                 ) : (
-                    <ImageParameterInput field={field} value={value as ImageParameterValue | undefined} onChange={(next) => update(field, next)} />
+                    <ImageParameterInput
+                        field={field}
+                        placeholder={t("create.modelSettings.defaultValue")}
+                        optionLabel={(option) => audioOptionLabel(field, option)}
+                        value={value as ImageParameterValue | undefined}
+                        onChange={(next) => update(field, next)}
+                    />
                 )}
                 {field.description ? (
                     <p className="text-xs leading-5" style={{ color: theme.node.muted }}>
@@ -266,26 +275,26 @@ function ProtocolAudioSettings({ config, capability, onConfigChange, theme, show
     };
     return (
         <ImageSettingsTheme theme={theme}>
-            <section className={className} style={{ color: theme.node.text }} onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} aria-label="音频生成参数">
-                {showTitle ? <h3 className="text-base font-semibold">音频设置</h3> : null}
+            <section className={className} style={{ color: theme.node.text }} onPointerDown={(event) => event.stopPropagation()} onMouseDown={(event) => event.stopPropagation()} aria-label={t("create.audioSettings.group")}>
+                {showTitle ? <h3 className="text-base font-semibold">{t("create.audioSettings.title")}</h3> : null}
                 {parseIssue ? (
                     <div className="space-y-2">
                         <p role="alert" className="text-xs text-status-error">
                             {parseIssue}
                         </p>
-                        <Input.TextArea aria-label="修正音频参数 JSON" rows={5} value={config.audioParameters || ""} onChange={(event) => onConfigChange("audioParameters", event.target.value)} />
+                        <Input.TextArea aria-label={t("create.audioSettings.repairJson")} rows={5} value={config.audioParameters || ""} onChange={(event) => onConfigChange("audioParameters", event.target.value)} />
                     </div>
                 ) : null}
                 {primary.map(renderField)}
                 {advanced.length ? (
                     <details className="space-y-3" open={advanced.some((field) => audioParameterIssue(field, values[field.name])) || undefined}>
-                        <summary className="cursor-pointer text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">更多参数</summary>
+                        <summary className="cursor-pointer text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{t("create.audioSettings.more")}</summary>
                         {advanced.map(renderField)}
                     </details>
                 ) : null}
                 {!fields.length ? (
                     <p className="text-xs leading-5" style={{ color: theme.node.muted }}>
-                        此模型使用节点中的文字与已连接素材。
+                        {t("create.audioSettings.empty")}
                     </p>
                 ) : null}
             </section>
@@ -294,6 +303,7 @@ function ProtocolAudioSettings({ config, capability, onConfigChange, theme, show
 }
 
 function AudioJSONInput({ field, value, onChange }: { field: AudioParameter; value: unknown; onChange: (value: unknown) => void }) {
+    const { t } = useTranslation();
     const displayValue = typeof value === "string" ? value : value === undefined ? "" : JSON.stringify(value, null, 2);
     const [draft, setDraft] = useState(displayValue);
     const editing = useRef(false);
@@ -307,7 +317,7 @@ function AudioJSONInput({ field, value, onChange }: { field: AudioParameter; val
             status={audioParameterIssue(field, value, false) ? "error" : undefined}
             rows={4}
             value={draft}
-            placeholder="填写 JSON 对象或数组"
+            placeholder={t("create.audioSettings.enterJson")}
             onFocus={() => {
                 editing.current = true;
             }}
@@ -329,6 +339,7 @@ function AudioJSONInput({ field, value, onChange }: { field: AudioParameter; val
 }
 
 function AudioDialogueInput({ field, value, onChange }: { field: AudioParameter; value: unknown; onChange: (value: AudioDialogueLine[]) => void }) {
+    const { t } = useTranslation();
     const lines: AudioDialogueLine[] = Array.isArray(value) ? value.map((line) => ({ text: typeof line?.text === "string" ? line.text : "", voice: typeof line?.voice === "string" ? line.voice : "" })) : [];
     const update = (index: number, patch: Partial<AudioDialogueLine>) => onChange(lines.map((line, i) => (i === index ? { ...line, ...patch } : line)));
     const move = (index: number, offset: number) => {
@@ -341,25 +352,25 @@ function AudioDialogueInput({ field, value, onChange }: { field: AudioParameter;
             {lines.map((line, index) => (
                 <div key={index} className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs">第 {index + 1} 句</span>
+                        <span className="text-xs">{t("create.audioSettings.line", { index: index + 1 })}</span>
                         <div className="flex items-center gap-2">
-                            <IconButton icon={ArrowUp} aria-label={`上移第 ${index + 1} 句`} disabled={index === 0} onClick={() => move(index, -1)} />
-                            <IconButton icon={ArrowDown} aria-label={`下移第 ${index + 1} 句`} disabled={index === lines.length - 1} onClick={() => move(index, 1)} />
-                            <IconButton icon={Trash2} aria-label={`删除第 ${index + 1} 句`} onClick={() => onChange(lines.filter((_, i) => i !== index))} />
+                            <IconButton icon={ArrowUp} aria-label={t("create.audioSettings.moveUp", { index: index + 1 })} disabled={index === 0} onClick={() => move(index, -1)} />
+                            <IconButton icon={ArrowDown} aria-label={t("create.audioSettings.moveDown", { index: index + 1 })} disabled={index === lines.length - 1} onClick={() => move(index, 1)} />
+                            <IconButton icon={Trash2} aria-label={t("create.audioSettings.remove", { index: index + 1 })} onClick={() => onChange(lines.filter((_, i) => i !== index))} />
                         </div>
                     </div>
                     <label className="block space-y-1 text-xs">
-                        <span>音色 ID</span>
-                        <Input aria-label={`第 ${index + 1} 句音色 ID`} value={line.voice} onChange={(event) => update(index, { voice: event.target.value })} />
+                        <span>{t("create.audioSettings.voice")}</span>
+                        <Input aria-label={t("create.audioSettings.lineVoice", { index: index + 1 })} value={line.voice} onChange={(event) => update(index, { voice: event.target.value })} />
                     </label>
                     <label className="block space-y-1 text-xs">
-                        <span>台词</span>
-                        <Input.TextArea aria-label={`第 ${index + 1} 句台词`} rows={2} value={line.text} onChange={(event) => update(index, { text: event.target.value })} />
+                        <span>{t("create.audioSettings.text")}</span>
+                        <Input.TextArea aria-label={t("create.audioSettings.lineText", { index: index + 1 })} rows={2} value={line.text} onChange={(event) => update(index, { text: event.target.value })} />
                     </label>
                 </div>
             ))}
             <Button block icon={<Plus aria-hidden className="size-4" />} disabled={field.max !== undefined && lines.length >= field.max} onClick={() => onChange([...lines, { text: "", voice: lines.at(-1)?.voice || "" }])}>
-                添加台词
+                {t("create.audioSettings.add")}
             </Button>
         </div>
     );

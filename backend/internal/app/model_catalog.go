@@ -231,6 +231,7 @@ func (s *Service) sanitizeChannelModel(cm *model.ChannelModel) (PublicChannelMod
 	}
 	// 仓储层已预加载价格档；这里只发布当前启用且价格字段自洽的活动档位。
 	priceTiers := cm.PriceTiers
+	parameters := channelPriceParameters(normalized)
 
 	referenceVideoBilling := cm.Capability == "video" && cm.ReferenceVideoBilling
 	publicTiers := make([]PublicChannelModelPriceTier, 0, len(priceTiers))
@@ -238,8 +239,8 @@ func (s *Service) sanitizeChannelModel(cm *model.ChannelModel) (PublicChannelMod
 		if !tier.Enabled || !tier.PriceConfigured || !ValidatePriceTierPrice(&tier, cm.Capability, cm.Protocol) {
 			continue
 		}
-		if normalized != nil && normalized.Image != nil && normalized.Image.Parameters != nil {
-			if validateImageParameterPriceSelector(normalized.Image.Parameters, model.DecodeSKUSelector(tier.SelectorJSON)) != nil {
+		if parameters != nil {
+			if validateParameterPriceSelector(cm.Capability, parameters, model.DecodeSKUSelector(tier.SelectorJSON)) != nil {
 				continue
 			}
 		}
@@ -443,7 +444,7 @@ func computeChannelModelPriceDisplay(cm *model.ChannelModel, priceTiers []Public
 
 // getChannelTierDisplayPrice 获取渠道价格档的展示价格
 func getChannelTierDisplayPrice(tier PublicChannelModelPriceTier) int64 {
-	if tier.BillingMode == "fixed_request" || tier.BillingMode == "per_second" {
+	if tier.BillingMode == "fixed_request" || tier.BillingMode == "per_second" || isAudioInputBillingMode(tier.BillingMode) {
 		return tier.UnitPriceMicrocredits
 	}
 	if tier.OutputTokenPriceMicrocredits > 0 {
@@ -456,7 +457,6 @@ func getChannelTierDisplayPrice(tier PublicChannelModelPriceTier) int64 {
 }
 
 // channelModelMatchesIntent 使用与任务 admission 相同的服务端能力合同过滤目录。
-// 音频能力当前没有可编辑的细分能力 JSON，只校验能力类型；其参数仍由 provider 专用校验负责。
 func (s *Service) channelModelMatchesIntent(cm *model.ChannelModel, intent *ModelRequestIntent) (bool, error) {
 	if cm == nil || intent == nil {
 		return true, nil
@@ -464,12 +464,15 @@ func (s *Service) channelModelMatchesIntent(cm *model.ChannelModel, intent *Mode
 	if normalizeCapability(intent.Capability) != "" && normalizeCapability(cm.Capability) != normalizeCapability(intent.Capability) {
 		return false, nil
 	}
-	if normalizeCapability(cm.Capability) == "audio" {
+	if normalizeCapability(cm.Capability) == "audio" && len(intent.AudioParameters) == 0 && len(intent.Inputs) == 0 {
 		return true, nil
 	}
 	config, err := normalizedChannelModelCapability(cm, s.protocolRegistry())
 	if err != nil {
 		return false, err
+	}
+	if cm.Capability == "audio" && (config == nil || config.Audio == nil) {
+		return true, nil
 	}
 	spec, err := CapabilitySpecFromModelCapabilityConfig(config, cm.Capability)
 	if err != nil {

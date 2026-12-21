@@ -467,8 +467,12 @@ func (s *Service) logicalModelBundle(actor *model.User, id string, req LogicalMo
 		billingMode = "fixed_request"
 		req.PromptOptimizationPriceMicrocredits = 0
 		req.UnitPriceMicrocredits, req.InputPriceMicrocredits, req.OutputPriceMicrocredits, req.CachedPriceMicrocredits, req.CacheWritePriceMicrocredits = 0, 0, 0, 0, 0
+	} else if isAudioInputBillingMode(billingMode) {
+		if capability != "audio" {
+			return nil, nil, nil, false, BadAuthRequest("按音频输入计费仅适用于音频模型")
+		}
 	} else if billingMode != "fixed_request" && billingMode != "per_second" && billingMode != "token" && billingMode != imagebilling.Mode {
-		return nil, nil, nil, false, BadAuthRequest("前台模型计费方式仅支持按次、按秒、Token 或图片用量")
+		return nil, nil, nil, false, BadAuthRequest("不支持的前台模型计费方式")
 	}
 	if pricePolicy == "unified" && billingMode == "per_second" && capability != "video" && capability != "audio" {
 		return nil, nil, nil, false, BadAuthRequest("只有视频或音频前台模型可以按秒计费")
@@ -681,7 +685,7 @@ func defaultMap(value map[string]any) map[string]any {
 
 func channelModelCapabilitySpec(channelModel model.ChannelModel, registries ...*protocol.Registry) (CapabilitySpec, error) {
 	var config *ModelCapabilityConfig
-	if strings.TrimSpace(channelModel.CapabilityConfigJSON) != "" {
+	if strings.TrimSpace(channelModel.CapabilityConfigJSON) != "" || channelModel.Capability == "audio" {
 		var err error
 		config, err = normalizedChannelModelCapability(&channelModel, registries...)
 		if err != nil {
@@ -845,7 +849,7 @@ func computeModelPriceDisplay(model model.LogicalModel, priceTiers []PublicLogic
 			tier := priceTiers[0]
 			price := getTierDisplayPrice(tier)
 			if price > 0 {
-				return "provider", &price, ""
+				return "provider", &price, audioInputRates[tier.BillingMode].label
 			}
 		}
 		// 多个价格档或价格为0，显示"按渠道规格计费"
@@ -853,6 +857,10 @@ func computeModelPriceDisplay(model model.LogicalModel, priceTiers []PublicLogic
 	}
 
 	// 统一定价模式
+	if rate, ok := audioInputRates[model.BillingMode]; ok {
+		price := model.UnitPriceMicrocredits
+		return "unified", &price, rate.label
+	}
 	if model.BillingMode == "fixed_request" && model.UnitPriceMicrocredits > 0 {
 		price := model.UnitPriceMicrocredits
 		return "unified", &price, ""
@@ -873,7 +881,7 @@ func computeModelPriceDisplay(model model.LogicalModel, priceTiers []PublicLogic
 
 // getTierDisplayPrice 获取价格档的展示价格
 func getTierDisplayPrice(tier PublicLogicalModelPriceTier) int64 {
-	if tier.BillingMode == "fixed_request" || tier.BillingMode == "per_second" {
+	if tier.BillingMode == "fixed_request" || tier.BillingMode == "per_second" || isAudioInputBillingMode(tier.BillingMode) {
 		return tier.UnitPriceMicrocredits
 	}
 	// Token 计费返回输出价格（如果有）

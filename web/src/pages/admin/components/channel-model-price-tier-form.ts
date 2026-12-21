@@ -111,7 +111,7 @@ export type PriceTierFormValues = {
     imagePricing?: ImagePricingForm;
     costImagePricing?: ImagePricingForm;
     promptOptimizationPrice?: number | null;
-    /** 图片和 3D 协议的动态参数条件，存入同一个价格档选择器。 */
+    /** 图片、音频和 3D 协议的动态参数条件，存入同一个价格档选择器。 */
     imageSelector?: Record<string, string>;
     matchMode: PriceTierMatchMode;
     operation: string;
@@ -188,20 +188,24 @@ export function defaultPriceTier(matchMode: PriceTierMatchMode = "default"): Pri
     };
 }
 
-export function priceTierToForm(tier: ChannelModelPriceTier, image?: ImageCapabilityConfig, protocol?: string): PriceTierFormValues {
-    const salePrice = (amount: number | undefined) => (tier.priceConfigured === false && tier.enabled === false && !amount ? null : (amount || 0) / 1_000_000);
+export function priceTierToForm(tier: ChannelModelPriceTier, image?: ImageCapabilityConfig, protocol?: string, audio = false): PriceTierFormValues {
+    // 首次导入可能只提供顶层未定价标志，自动补出的音频默认档不能把空金额显示成免费。
+    const disabled = tier.enabled === false || (audio && tier.priceConfigured === false);
+    const salePrice = (amount: number | undefined) => (tier.priceConfigured === false && disabled && !amount ? null : (amount || 0) / 1_000_000);
     const selector = { ...(tier.selector || {}) };
     // 旧定价把分辨率档位存在 quality / resolution 里；统一迁移到 imageResolution，
     // 1.5K 也走这条路径，避免重复档位。
     const legacyResolution = (selector.quality || selector.resolution || selector.imageResolution)?.toLowerCase();
     const isResolutionTier = Boolean(legacyResolution && (["1k", "1.5k", "2k", "4k"].includes(legacyResolution) || image?.resolution.values.some((value) => value.toLowerCase() === legacyResolution)));
-    if (isResolutionTier && (!image?.quality.supported || image?.resolution.supported) && !selector.imageResolution) {
+    if (!audio && isResolutionTier && (!image?.quality.supported || image?.resolution.supported) && !selector.imageResolution) {
         selector.imageResolution = legacyResolution;
         delete selector.quality;
         delete selector.resolution;
     }
     const candidates =
-        image?.parameters || Object.keys(selector).some((key) => Object.hasOwn(MODEL_PRICE_OPTIONS, key)) ? Object.values(selector) : [selector.operation, selector.imageResolution, selector.quality, selector.resolution, selector.size, selector.fpsBand];
+        audio || image?.parameters || Object.keys(selector).some((key) => Object.hasOwn(MODEL_PRICE_OPTIONS, key))
+            ? Object.values(selector)
+            : [selector.operation, selector.imageResolution, selector.quality, selector.resolution, selector.size, selector.fpsBand];
     const hasSpecificMatch = candidates.some((value) => value && value !== "*") || (tier.resolution && tier.resolution !== "*");
     return {
         imagePricing: imagePricingToForm(tier.imagePricing),
@@ -238,7 +242,7 @@ export function priceTierToForm(tier: ChannelModelPriceTier, image?: ImageCapabi
         tokenRulesEnabled: tier.tokenPriceRulesEnabled === true,
         tokenRules: (tier.tokenPriceRules || []).map(tokenPriceRuleToForm),
         priceConfigured: tier.priceConfigured,
-        enabled: tier.enabled,
+        enabled: !disabled,
     };
 }
 
@@ -261,8 +265,8 @@ export function legacyPriceTierToForm(item: ChannelModel): PriceTierFormValues {
 export function skuSelectorFromForm(capability: ModelCapabilityChoice, tier: PriceTierFormValues, capabilityConfig?: ModelCapabilityConfig) {
     if (tier.matchMode !== "advanced") return {};
     const selector: Record<string, string> = {};
-    if (tier.operation && tier.operation !== "*") selector.operation = tier.operation;
-    if (capability === "model") {
+    if (capability !== "audio" && tier.operation && tier.operation !== "*") selector.operation = tier.operation;
+    if (capability === "audio" || capability === "model") {
         for (const [name, value] of Object.entries(tier.imageSelector || {})) {
             if (value && value !== "*") selector[name] = value;
         }

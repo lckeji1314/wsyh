@@ -404,6 +404,10 @@ func (r *Repository) settleBillingOrder(id string, providerRequestID string, aud
 		if order.BillingMode == imagebilling.Mode {
 			return settleImageBillingOrder(tx, order, providerRequestID)
 		}
+		// 前台可按输入或按次统一定价，供应线路仍按成片秒数核算成本。
+		if order.Capability == "audio" && order.CostBillingMode == "per_second" && order.BillingMode != "per_second" && audioDurationMs != nil && *audioDurationMs > 0 {
+			order.CostQuantity = 1 + (*audioDurationMs-1)/1000
+		}
 		if order.BillingMode != "token" {
 			if err := validateBillingChargeLimit(order, order.AmountMicrocredits); err != nil {
 				return err
@@ -444,6 +448,7 @@ func (r *Repository) settleBillingOrder(id string, providerRequestID string, aud
 			supplement := settlement.TotalSupplemnt
 			now := time.Now()
 			updates := map[string]any{"status": model.BillingStatusSettled, "settled_at": &now, "updated_at": now,
+				"cost_quantity":              order.CostQuantity,
 				"actual_amount_microcredits": actual, "uncapped_amount_microcredits": uncappedActual, "refunded_amount_microcredits": refund,
 				"image_actual_microcredits": settlement.Actual.Image, "video_actual_microcredits": settlement.Actual.Video,
 				"input_tokens": usage.InputTokens, "output_tokens": usage.OutputTokens, "cached_tokens": usage.CachedTokens, "cache_write_tokens": usage.CacheWriteTokens,
@@ -490,7 +495,7 @@ func (r *Repository) settleBillingOrder(id string, providerRequestID string, aud
 		quantity := order.Quantity
 		refund := int64(0)
 		supplement := int64(0)
-		// 音频始终按实测时长结算；视频处理任务（画质增强等）由调用方显式传入输出时长，
+		// 按成片秒数定价的音频按实测时长结算；视频处理任务（画质增强等）由调用方显式传入输出时长，
 		// 普通视频生成仍传 nil，保持按请求时长一次扣定。
 		if order.BillingMode == "per_second" && (order.Capability == "audio" || (order.Capability == "video" && audioDurationMs != nil)) {
 			mediaLabel := "音频"
@@ -574,6 +579,7 @@ func (r *Repository) settleBillingOrder(id string, providerRequestID string, aud
 		account := settlement.Account
 		now := time.Now()
 		orderUpdates := map[string]any{"status": model.BillingStatusSettled, "actual_amount_microcredits": order.AmountMicrocredits, "uncapped_amount_microcredits": order.AmountMicrocredits, "image_actual_microcredits": settlement.Actual.Image, "video_actual_microcredits": settlement.Actual.Video, "settled_at": &now, "updated_at": now}
+		orderUpdates["cost_quantity"] = order.CostQuantity
 		if providerRequestID != "" {
 			orderUpdates["provider_request_id"] = providerRequestID
 		}

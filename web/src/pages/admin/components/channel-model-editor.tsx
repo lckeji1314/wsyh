@@ -9,6 +9,7 @@ import { ModelIcon } from "@/components/model-picker";
 import { ModelProtocolBrowser } from "@/components/model-protocol-browser";
 import { MediaTransportFields } from "./media-transport-fields";
 import { ModelCapabilityEditor } from "@/components/model-capability-editor";
+import { AudioCapabilityEditor } from "./audio-capability-editor";
 import { defaultModelCapabilityConfig, normalizeModelCapabilityConfig, type ModelCapabilityConfig } from "@/lib/model-capabilities";
 import { definitionForRelease, type ModelProtocolDefinition } from "@/lib/model-protocols";
 import { createAdminChannelModel, getAdminChannelProtocolSuggestion, testAdminChannelModel, updateAdminChannelModel, type ChannelModel, type ChannelProtocolSuggestion } from "@/services/api/wallet";
@@ -20,7 +21,7 @@ import { PriceTierFields } from "./channel-model-price-tier-fields";
 import { TokenPriceRulesSection } from "./channel-model-token-rules";
 import { ChannelModelTagsEditor } from "./channel-model-tags-editor";
 import { CapabilityTemplatePanel, PricingTemplatePanel } from "./channel-model-template-panels";
-import { priceSelectorProblems } from "./channel-model-templates";
+import { buildPricingTemplate, MAX_TEMPLATE_PRICE_TIERS, priceSelectorProblems, pricingDimensions } from "./channel-model-templates";
 import {
     changeChannelModelCapability,
     changeChannelModelProtocol,
@@ -110,6 +111,10 @@ export function ChannelModelEditor({
     };
     const busy = saving || testing;
     const selectorIssues = modelCapability ? priceSelectorProblems({ capability: modelCapability, protocol: modelProtocol, providerModelKey: modelUpstream, capabilityConfig, priceTiers, protocols }) : [];
+    const audioSetup =
+        modelCapability === "audio" && priceTiers.length === 1 && hasDefaultPriceTier && !priceTiers[0].priceConfigured && priceTiers[0].unitPrice == null && !priceTiers[0].costConfigured && !priceTiers[0].tokenRules?.length
+            ? pricingDimensions({ capability: modelCapability, capabilityConfig }).filter((item) => item.values.length > 1 && item.values.length <= MAX_TEMPLATE_PRICE_TIERS)
+            : [];
 
     useEffect(() => {
         // 复制草稿保留预填协议，但预填本身不构成新的明确选择事件。
@@ -213,8 +218,7 @@ export function ChannelModelEditor({
         const values = await validateEditor();
         if (!values || useUserStore.getState().user?.id !== openedBy) return;
         const upstreamModel = values.providerModelKey?.trim() || values.modelKey.trim();
-        const capabilityConfig =
-            values.capability === "text" || values.capability === "image" || values.capability === "video" ? normalizeModelCapabilityConfig(values.capabilityConfig || defaultModelCapabilityConfig(values.protocol, upstreamModel)) : undefined;
+        const capabilityConfig = editorCapabilityConfig(values, upstreamModel);
         busyRef.current = true;
         setSaving(true);
         try {
@@ -259,8 +263,7 @@ export function ChannelModelEditor({
         const values = await validateEditor(["modelKey", "providerModelKey", "capability", "protocol", "protocolRelease", "capabilityConfig"]);
         if (!values || useUserStore.getState().user?.id !== openedBy) return;
         const upstreamModel = values.providerModelKey?.trim() || values.modelKey.trim();
-        const capabilityConfig =
-            values.capability === "text" || values.capability === "image" || values.capability === "video" ? normalizeModelCapabilityConfig(values.capabilityConfig || defaultModelCapabilityConfig(values.protocol, upstreamModel)) : undefined;
+        const capabilityConfig = editorCapabilityConfig(values, upstreamModel);
         busyRef.current = true;
         setTesting(true);
         try {
@@ -546,7 +549,7 @@ export function ChannelModelEditor({
                                             ))
                                         }
                                     />
-                                    {modelCapability === "audio" && <Alert type="info" title="音频模型无需额外配置引用与参数" description="调用协议和积分定价仍需在对应分组中配置。" />}
+                                    {modelCapability === "audio" && <AudioCapabilityEditor {...capabilityEditorProps} disabled={busy} />}
                                 </div>
                             ),
                         },
@@ -584,7 +587,10 @@ export function ChannelModelEditor({
                                     ) : null}
                                     {configurationChanged && <Alert type="warning" showIcon title="请核对定价" description="能力或协议已变更。请重新检查规格条件、计费方式和金额；不会自动转换价格单位。" />}{" "}
                                     <section className="admin-model-editor-section">
-                                        <SectionHeading title="用户积分价格" description="默认只需填写一个统一价格；需要区分生成方式、质量或尺寸时，再添加规格价格。" />
+                                        <SectionHeading
+                                            title="用户积分价格"
+                                            description={modelCapability === "audio" ? "按规格定价时，在「能力与参数」中勾选参与定价的选项，再为不同规格填写售价和成本。" : "默认只需填写一个统一价格；需要区分生成方式、质量或尺寸时，再添加规格价格。"}
+                                        />
                                         <div className="admin-model-editor-section-content">
                                             <Form.Item name="priceCurrency" label="计价货币" extra="积分：售价即扣除的积分。USD / CNY：售价按货币填写，扣费时按用户分组的「1 USD / 1 CNY = N 积分」换算；成本价仍以积分计。">
                                                 <Segmented
@@ -613,6 +619,27 @@ export function ChannelModelEditor({
                                                     />
                                                 </Form.Item>
                                             ) : null}
+                                            {audioSetup.length > 0 && (
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <span>快速分档</span>
+                                                    {audioSetup.map((dimension) => (
+                                                        <Button
+                                                            key={dimension.id}
+                                                            onClick={() => {
+                                                                const rows = buildPricingTemplate("specification", [dimension.id], { capability: "audio", capabilityConfig });
+                                                                form.setFieldValue(
+                                                                    "priceTiers",
+                                                                    rows.map((tier) => ({ ...tier, billingMode: priceTiers[0].billingMode })),
+                                                                );
+                                                                dirtyRef.current = true;
+                                                                pages.reveal(0);
+                                                            }}
+                                                        >
+                                                            按{dimension.label}生成 {dimension.values.length} 档
+                                                        </Button>
+                                                    ))}
+                                                </div>
+                                            )}
                                             <Form.List
                                                 name="priceTiers"
                                                 rules={[
@@ -672,7 +699,7 @@ export function ChannelModelEditor({
                                                                 icon={<Plus className="size-4" />}
                                                                 onClick={() => {
                                                                     const tier = defaultPriceTier(hasDefaultPriceTier ? "advanced" : "default");
-                                                                    add(modelCapability === "model" ? { ...tier, unitPrice: null, priceConfigured: false, enabled: false } : tier);
+                                                                    add(modelCapability === "model" || modelCapability === "audio" ? { ...tier, unitPrice: null, priceConfigured: false, enabled: false } : tier);
                                                                     pages.reveal(fields.length);
                                                                 }}
                                                             >
@@ -702,8 +729,15 @@ export function ChannelModelEditor({
     );
 }
 
+function editorCapabilityConfig(values: FormValues, upstreamModel: string) {
+    if (values.capability === "audio") return values.capabilityConfig;
+    if (values.capability === "model") return undefined;
+    return normalizeModelCapabilityConfig(values.capabilityConfig || defaultModelCapabilityConfig(values.protocol, upstreamModel));
+}
+
 function CapabilitySections({ capability, protocol, templates, inputs, parameters }: { capability?: FormValues["capability"]; protocol?: ModelProtocolDefinition; templates: ReactNode; inputs: ReactNode; parameters: ReactNode }) {
     const [view, setView] = useState<"parameters" | "inputs" | "templates">("parameters");
+    if (capability === "audio") return null;
     if (capability === "model") return <Alert type="info" title="3D 参数由所选协议提供" description="在「积分定价」中可设置统一价格，也可按生成方式、贴图或网格规格分别设置每次价格。" />;
     if (capability !== "image" && capability !== "video")
         return (

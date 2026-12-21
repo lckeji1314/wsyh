@@ -155,8 +155,8 @@ func (s *Service) processCanvasGenerationTask(ctx context.Context, userID string
 		input.Mode = "video"
 	}
 	promptTemplateOperation := metadataString(input.Metadata, "promptTemplateOperation")
-	// 视频节点的最终 Prompt 只取输入框内容，不能被分镜模板替换；图片和文本仍沿用模板能力。
-	if input.Mode != "video" && promptTemplateOperation != "" {
+	// 音频正文已在下单时计量；音频和视频都不能在执行时被分镜模板替换。
+	if input.Mode != "video" && input.Mode != "audio" && promptTemplateOperation != "" {
 		values := metadataStringValues(input.Metadata["promptTemplateVariables"])
 		compiled, compileErr := s.compilePrompt(userID, promptTemplateOperation, values)
 		if compileErr != nil {
@@ -453,7 +453,7 @@ func (s *Service) resolveProviderConfig(config providerConfig, task *model.Task)
 		return providerConfig{}, err
 	}
 	capability := normalizeCapability(channelModel.Capability)
-	if profile != nil || capability == "text" || config.pinned {
+	if profile != nil || capability == "text" || capability == "audio" || config.pinned {
 		profile, err = NormalizeModelCapabilityConfigForModel(capability, string(channelModel.Protocol), firstNonEmpty(channelModel.ProviderModelKey, channelModel.ModelKey), profile, config.registry)
 		if err != nil {
 			return providerConfig{}, InvalidModelSelection("指定的模型能力配置无效，请联系管理员")

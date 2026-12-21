@@ -23,6 +23,9 @@ func validateTokenPrices(capability string, inputPrice, outputPrice, cachedPrice
 // ValidateChannelModelPrice 校验渠道模型价格配置的有效性
 // 根据 billingMode 检查必要的价格字段是否已配置
 func ValidateChannelModelPrice(billingMode string, capability string, protocol model.ChannelInterfaceType, unitPrice, inputPrice, outputPrice, cachedPrice, cacheWritePrice int64) bool {
+	if isAudioInputBillingMode(billingMode) {
+		return (capability == "audio" || capability == "") && unitPrice >= 0
+	}
 	switch billingMode {
 	case "fixed_request":
 		// 固定价格模式：0 表示免费，负数无效。

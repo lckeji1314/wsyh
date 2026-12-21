@@ -11,6 +11,7 @@ import { defaultPriceTier, legacyPriceTierToForm, normalizeUpstreamModelKey, pri
 import { validImagePricingForm } from "@/lib/image-usage-pricing";
 import type { PriceCurrency } from "@/services/api/user-groups";
 import { priceSelectorProblems } from "./channel-model-templates";
+import { audioBillingOptions, audioParametersForModel, audioReferencesForModel, type AudioCapabilityConfig } from "@/lib/audio-parameters";
 
 export type ChannelModelFormValues = {
     modelKey: string;
@@ -35,7 +36,28 @@ export type ChannelModelFormValues = {
 export type EditorSection = "identity" | "capabilities" | "pricing";
 
 export function opensModelParameters(model: Pick<ChannelModel, "capability" | "protocol"> | null) {
-    return Boolean(model?.protocol && (model.capability === "image" || model.capability === "video"));
+    return Boolean(model?.protocol && (model.capability === "image" || model.capability === "video" || model.capability === "audio"));
+}
+
+export function protocolAudioConfig(audio: AudioCapabilityConfig | undefined, model: string): ModelCapabilityConfig | undefined {
+    if (!audio) return undefined;
+    return {
+        version: 1,
+        audio: {
+            output: audio.output,
+            promptRequired: audio.promptRequired,
+            references: audioReferencesForModel(audio, model),
+            parameters: audioParametersForModel(audio, model).map(({ models: _models, ...field }) => field),
+        },
+    };
+}
+
+export function audioBillingChoices(audio?: AudioCapabilityConfig) {
+    return audioBillingOptions.filter(({ value }) => {
+        if (value === "per_declared_minute") return audio?.parameters?.some((p) => p.enabled !== false && p.name === "duration_minutes");
+        if (value.startsWith("per_input_")) return !audio || Boolean(audio.references.maxAudios);
+        return true;
+    });
 }
 
 export function replaceChannelModelFormValues(form: Pick<FormInstance<ChannelModelFormValues>, "setFieldsValue" | "setFieldValue">, values: ChannelModelFormValues) {
@@ -64,6 +86,7 @@ export function initialChannelModelValues(item: ChannelModel | null, protocols: 
     const family = protocols.find((p) => p.value === protocol);
     const protocolRelease = item?.protocolRelease || family?.releases?.find((release) => release.current)?.sha256;
     const target = definitionForRelease(family, protocolRelease);
+    if (capability === "audio") capabilityConfig = item?.capabilityConfig?.audio ? item.capabilityConfig : protocolAudioConfig(target?.audio, upstreamModel);
     if (capability === "video" && capabilityConfig?.video && target) {
         const preset = !item?.capabilityConfig && officialVideoCapabilityPreset(protocol, upstreamModel, target);
         capabilityConfig = { ...capabilityConfig, video: { ...(preset || capabilityConfig.video), modeLimits: target.videoModes?.[upstreamModel] } };
@@ -88,7 +111,7 @@ export function initialChannelModelValues(item: ChannelModel | null, protocols: 
         capability,
         protocol,
         protocolRelease,
-        priceTiers: item ? (item.priceTiers?.length ? item.priceTiers.map((tier) => priceTierToForm(tier, capabilityConfig?.image, protocol)) : [legacyPriceTierToForm(item)]) : [defaultPriceTier()],
+        priceTiers: item ? (item.priceTiers?.length ? item.priceTiers.map((tier) => priceTierToForm(tier, capabilityConfig?.image, protocol, capability === "audio")) : [legacyPriceTierToForm(item)]) : [defaultPriceTier()],
         priceCurrency: item?.priceCurrency || "credits",
         referenceVideoBilling: capability === "video" && item?.referenceVideoBilling === true,
         enabled: item?.enabled ?? true,
@@ -167,6 +190,11 @@ export function updateChannelModelUpstreamCapabilities(values: ChannelModelFormV
         values.protocolRelease,
     );
     const workflows = target?.workflows;
+    if (values.capability === "audio") {
+        const capabilityConfig = protocolAudioConfig(target?.audio, values.providerModelKey?.trim() || values.modelKey.trim());
+        if (capabilityConfig) capabilityConfig.mediaTransport = values.capabilityConfig?.mediaTransport;
+        return { ...values, capabilityConfig };
+    }
     if (values.capability === "video" && workflows?.length) {
         // 工作流协议的画面规格必须写回表单；只在界面上投影会让保存提交旧协议的分辨率。
         const profile = values.capabilityConfig || defaultModelCapabilityConfig(values.protocol, values.providerModelKey || values.modelKey);
@@ -246,7 +274,8 @@ export function validateChannelModelPrices(
             throw new PriceTierIssue(index, `价格档 ${index + 1}：${text}`);
         };
         if (!tier.matchMode) fail("请选择价格规则适用范围");
-        if (!["fixed_request", "per_second", "token", "image_usage"].includes(tier.billingMode)) fail("请选择计费方式");
+        if (!["fixed_request", "per_second", "token", "image_usage"].includes(tier.billingMode) && !(capability === "audio" && audioBillingChoices(values.capabilityConfig?.audio).some(({ value }) => value === tier.billingMode)))
+            fail("请选择当前模型支持的计费方式");
         if (tier.billingMode === "image_usage" && (capability !== "image" || !validImagePricingForm(tier.imagePricing))) fail("请配置完整有效的图片用量价格");
         if (tier.billingMode === "image_usage" && tier.costConfigured && !validImagePricingForm(tier.costImagePricing)) fail("请配置完整有效的图片用量成本价");
         if (tier.billingMode === "per_second" && capability !== "video" && capability !== "audio") fail("按秒计费仅支持视频或音频，请重新选择计费方式并核对价格");
@@ -257,7 +286,7 @@ export function validateChannelModelPrices(
             if (tier.operation && tier.operation !== "*" && !operations[capability]?.includes(tier.operation)) fail("生成方式与模型能力不匹配");
             const specific = (value: string | undefined) => Boolean(value && value !== "*");
             const image = values.capabilityConfig?.image;
-            if (!tier.operation) fail("请选择生成方式");
+            if (capability !== "audio" && !tier.operation) fail("请选择生成方式");
             if (capability === "video" && !tier.resolution) fail("请选择分辨率");
             if (capability === "image" && image && !image.parameters) {
                 if ((image.resolution.supported || imageResolutionTiers(image).length) && !tier.imageResolution) fail("请选择上游分辨率");
@@ -271,7 +300,7 @@ export function validateChannelModelPrices(
                 specific(tier.size);
             if (!(
                 specific(tier.operation) ||
-                (capability === "model" && Object.values(tier.imageSelector || {}).some(specific)) ||
+                ((capability === "audio" || capability === "model") && Object.values(tier.imageSelector || {}).some(specific)) ||
                 (capability === "image" && imageCondition) ||
                 (capability === "video" && (specific(tier.resolution) || (values.capabilityConfig?.video?.processing && specific(tier.fpsBand))))
             ))

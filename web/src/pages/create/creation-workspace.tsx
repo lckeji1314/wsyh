@@ -34,7 +34,7 @@ import { MediaSettingsNotice } from "@/components/media-settings-notice";
 import { inferVideoOperation, mergedImageCapabilityConfig, modelRequestOptions, type ModelRequirements } from "@/lib/model-selection";
 import { imageQualityLabel } from "@/lib/image-quality";
 import { modelQuoteDescription, modelQuoteRequest, priceTiersForCurrentSelection } from "@/lib/model-pricing";
-import { quoteModel, type LogicalModelQuote } from "@/services/api/logical-models";
+import { useModelQuote } from "@/hooks/use-model-quote";
 import { modelOptionName, resolveModelChannel, type AiConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { useGenerationBatchLimit, batchQuoteTotal } from "@/lib/generation-batch-limit";
@@ -60,6 +60,7 @@ const CanvasPromptOptimizerDrawer = lazy(() => import("@/components/canvas/canva
 export const creationAssetCategoryLabels: Record<string, string> = { all: "全部素材", ...ASSET_CATEGORY_LABELS };
 
 function CreationProtocolSettings(props: ComposerProps & { disabled: boolean }) {
+    const { t } = useTranslation();
     const [open, setOpen] = useState(false);
     const trigger = useRef<HTMLButtonElement>(null);
     const panel = useRef<HTMLDivElement>(null);
@@ -88,7 +89,7 @@ function CreationProtocolSettings(props: ComposerProps & { disabled: boolean }) 
                     id={panelId}
                     ref={panel}
                     role="dialog"
-                    aria-label={`${modeLabels[props.mode]}参数`}
+                    aria-label={props.mode === "audio" ? t("create.audioSettings.title") : `${modeLabels[props.mode]}参数`}
                     className="max-h-[min(65vh,36rem)] w-[min(22rem,calc(100vw-3rem))] overflow-auto p-1"
                     onKeyDown={(event) => {
                         if (event.key === "Escape") {
@@ -139,7 +140,7 @@ function CreationProtocolSettings(props: ComposerProps & { disabled: boolean }) 
                 }}
             >
                 <SlidersHorizontal aria-hidden="true" />
-                <span>参数</span>
+                <span>{props.mode === "audio" ? t("create.audioSettings.button") : "参数"}</span>
                 <ChevronDown aria-hidden="true" />
             </button>
         </Popover>
@@ -336,9 +337,15 @@ export function CreationComposer(props: ComposerProps) {
     // 实际提交单数与 index.tsx 的 taskCount 同样 clamp。
     const imageTaskCount = Math.max(1, Math.min(imageBatchLimit, Math.floor(Number(props.count)) || 1));
     // 服务端按单任务报价，图片按每单 1 张询价，显示时再乘实际单数。
-    const quoteRequirements = useMemo(() => (props.mode === "image" ? { ...props.modelRequirements, options: { ...props.modelRequirements.options, count: 1 } } : props.modelRequirements), [props.mode, props.modelRequirements]);
+    const quoteRequirements = useMemo(() => {
+        if (props.mode === "image") return { ...props.modelRequirements, options: { ...props.modelRequirements.options, count: 1 } };
+        if (props.mode !== "audio") return props.modelRequirements;
+        const input = props.modelRequirements.input;
+        const audioDurationsMs = splitCreationAttachments(props.attachments).referenceAudios.map((audio) => audio.durationMs ?? 0);
+        return { ...props.modelRequirements, prompt: props.prompt, input: input && { ...input, audioDurationsMs } };
+    }, [props.mode, props.modelRequirements, props.attachments, props.prompt]);
     const quoteRequest = useMemo(() => modelQuoteRequest(props.config, props.model, props.mode, quoteRequirements), [props.config, props.mode, props.model, quoteRequirements]);
-    const [routeQuote, setRouteQuote] = useState<LogicalModelQuote | null>(null);
+    const routeQuote = useModelQuote(quoteRequest, creditsEnabled);
     const canOptimizePrompt = Boolean(props.promptOptimizerProvider) && (props.mode === "image" || props.mode === "video");
     const optimizerReferences = props.references.filter((reference) => reference.active && reference.kind !== "skill");
     const credits = requestCreditCost({
@@ -351,20 +358,6 @@ export function CreationComposer(props: ComposerProps) {
         config: props.config,
         requirements: props.modelRequirements,
     });
-    useEffect(() => {
-        if (!userId || !creditsEnabled || !quoteRequest) {
-            setRouteQuote(null);
-            return;
-        }
-        const controller = new AbortController();
-        setRouteQuote(null);
-        quoteModel(quoteRequest, controller.signal)
-            .then(({ quote }) => setRouteQuote(quote))
-            .catch(() => {
-                if (!controller.signal.aborted) setRouteQuote(null);
-            });
-        return () => controller.abort();
-    }, [creditsEnabled, quoteRequest, userId]);
     const selectedCost = priceChannel.modelCosts?.find((item) => item.model === modelOptionName(props.model));
     const audioBillingMode =
         routeQuote?.billingMode || (selectedCost?.pricePolicy === "channel" ? priceTiersForCurrentSelection(selectedCost.logicalPriceTiers || [], props.mode, props.config, props.modelRequirements)[0]?.billingMode : selectedCost?.billingMode);

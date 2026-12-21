@@ -256,15 +256,17 @@ func (c *taskTerminalCoordinator) handleSuccessWithSettlement(task *model.Task, 
 		}
 		if audioBilling, ok := c.billing.(audioDurationTaskBilling); ok && capabilityFromTaskType(task.Type) == "audio" {
 			orderReader, readerOK := c.billing.(billingOrderReader)
+			costOnly := false
 			if readerOK {
 				order, err := orderReader.BillingOrder(task.BillingOrderID)
 				if err != nil {
 					return err
 				}
-				// Only audio orders priced per second need measured output duration.
-				// Fixed-request audio must retain the ordinary settlement path even
-				// when the stored resource has no duration metadata.
-				if order == nil || order.Capability != "audio" || order.BillingMode != "per_second" {
+				if order == nil || order.Capability != "audio" {
+					return c.billing.SettleBilling(task.BillingOrderID, "")
+				}
+				costOnly = order.BillingMode != "per_second"
+				if costOnly && (!order.CostPricing.Configured || order.CostBillingMode != "per_second" || completedTask == nil) {
 					return c.billing.SettleBilling(task.BillingOrderID, "")
 				}
 			}
@@ -274,6 +276,10 @@ func (c *taskTerminalCoordinator) handleSuccessWithSettlement(task *model.Task, 
 					return errors.New("任务成功后无法读取音频产物")
 				}
 				durationMs, err := output.AudioOutputDurationMs(*completedTask)
+				if err != nil && costOnly {
+					// 仅供应成本按成片时长核算时，测量失败保留未知成本，不改变用户已确认的售价。
+					return c.billing.SettleBilling(task.BillingOrderID, "")
+				}
 				if err != nil {
 					return err
 				}

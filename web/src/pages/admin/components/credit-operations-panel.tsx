@@ -8,6 +8,7 @@ import { CreditStar } from "@/components/ui/credit-star";
 
 import { PaginationBar } from "@/pages/admin/components/admin-ui";
 import { formatCredits } from "@/constant/credits";
+import { audioBillingUnit, audioUsageLabel } from "@/lib/audio-parameters";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { listAdminUsers, type AdminReferenceData, type AdminUser } from "@/services/api/auth";
 import { adjustAdminUserCredits, getAdminCreditPolicy, listAdminBillingOrders, resolveAdminBillingOrder, resolveAdminBillingOrders, updateAdminCreditPolicy, type BillingOrder, type BillingUsageInput, type CreditPolicy } from "@/services/api/wallet";
@@ -398,6 +399,11 @@ export default function CreditOperationsPanel({ users, activeOperation, onOperat
                                 {order.imageUsage.outputs.length > 3 ? "…" : ""}
                             </div>
                         ) : null}
+                    </div>
+                ) : audioBillingUnit(order.billingMode) ? (
+                    <div className="text-xs leading-5">
+                        <div className="font-medium tabular-nums">{order.status === "settled" ? `${formatCredits(order.actualAmountMicrocredits)} 积分` : "--"}</div>
+                        <div>{audioUsageLabel(order.billingMode, order.quantity)}</div>
                     </div>
                 ) : order.billingMode === "token" ? (
                     <div className="text-xs leading-5">

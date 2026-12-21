@@ -2,7 +2,8 @@ import { doubaoAudioVoiceOptions, doubaoDefaultAudioVoice } from "@/lib/doubao-a
 import { modelOptionName, resolveModelChannel, resolveModelRequestConfig } from "@/stores/use-config-store";
 import type { AiConfig } from "@/stores/use-config-store";
 import type { ReferenceAudio } from "@/types/media";
-import { audioParameterIssue, audioParametersForModel, parseAudioParameters, type AudioCapabilityConfig } from "./audio-parameters";
+import { translate } from "@/i18n";
+import { audioOptionLabel, audioParameterIssue, audioParametersForModel, audioReferencesForModel, parseAudioParameters, type AudioCapabilityConfig } from "./audio-parameters";
 
 export { doubaoAudioVoiceOptions, doubaoDefaultAudioVoice };
 
@@ -28,7 +29,7 @@ export function audioCapabilityForConfig(config: AiConfig, model = config.model 
     const channel = resolveModelChannel(config, model);
     const cost = channel.modelCosts?.find((item) => item.model === modelOptionName(model));
     const capability = cost?.capabilityConfig?.audio || cost?.logicalCapabilitySpec?.audio;
-    return capability ? { ...capability, parameters: audioParametersForModel(capability, modelOptionName(model)) } : undefined;
+    return capability ? { ...capability, references: audioReferencesForModel(capability, modelOptionName(model)), parameters: audioParametersForModel(capability, modelOptionName(model)) } : undefined;
 }
 
 export function audioParameterValuesForConfig(config: AiConfig, model = config.model || config.audioModel, validate = true): Record<string, unknown> {
@@ -223,11 +224,17 @@ export function canvasAudioSource(config: AiConfig, referenceLabels: string[]) {
         try {
             values = audioParameterValuesForConfig(config);
         } catch {
-            return { mode: "protocol", label: "参数待检查" };
+            return { mode: "protocol", label: translate("create.audioSettings.check") };
         }
-        const voice = values.voice_id || values.voice;
-        const output = { audio: "音频", mixed: "语音对话", text: "文本", data: "音色资料", file: "文件" }[capability.output];
-        return { mode: "protocol", label: voice ? `音色：${voice}` : referenceLabels.length ? `参考素材：${referenceLabels.length} 段` : output };
+        const fields = capability.parameters || [];
+        const voice = fields.find((field) => (values.voice_id ? field.name === "voice_id" : ["voice", "eleven_voice", "gemini_voice"].includes(field.name) && values[field.name]));
+        const label = voice
+            ? translate("create.audioSettings.voiceSummary", { voice: audioOptionLabel(voice, values[voice.name]) })
+            : referenceLabels.length
+              ? translate("create.audioSettings.refsSummary", { amount: referenceLabels.length })
+              : translate(`create.audioSettings.output.${capability.output}`);
+        const options = fields.filter((field) => (field.pricing || field.name === "task_type" || field.name === "scenario") && field !== voice && values[field.name] !== undefined);
+        return { mode: "protocol", label: [label, ...options.map((field) => audioOptionLabel(field, values[field.name]))].join(" · ") };
     }
     const mode = config.audioMode === "tts" || config.audioMode === "unified_edit" ? config.audioMode : referenceLabels.length ? "unified_edit" : "tts";
     if (mode === "unified_edit" && referenceLabels.length) {

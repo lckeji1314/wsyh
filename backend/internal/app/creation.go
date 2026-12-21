@@ -458,7 +458,7 @@ func creationQuoteFor(task *model.Task, order *model.BillingOrder, signature str
 		quote.BillingMode = order.BillingMode
 		quote.Quantity = order.Quantity
 		quote.AmountMicrocredits = order.AmountMicrocredits
-		quote.Estimated = order.BillingMode == "token"
+		quote.Estimated = order.BillingMode == "token" || estimatedAudioDuration(order.Capability, order.BillingMode)
 	}
 	var input map[string]any
 	_ = json.Unmarshal([]byte(task.InputJSON), &input)

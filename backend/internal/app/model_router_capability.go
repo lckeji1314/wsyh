@@ -51,10 +51,13 @@ type OptionConstraint struct {
 }
 
 type ModelRequestIntent struct {
-	Capability string         `json:"capability"`
-	Operation  string         `json:"operation,omitempty"`
-	Inputs     map[string]int `json:"inputs,omitempty"`
-	Options    map[string]any `json:"options,omitempty"`
+	Capability                string         `json:"capability"`
+	Operation                 string         `json:"operation,omitempty"`
+	Inputs                    map[string]int `json:"inputs,omitempty"`
+	Options                   map[string]any `json:"options,omitempty"`
+	Prompt                    string         `json:"prompt,omitempty"`
+	AudioParameters           map[string]any `json:"audioParameters,omitempty"`
+	ReferenceAudioDurationsMs []int64        `json:"referenceAudioDurationsMs,omitempty"`
 	// ReferenceVideoDurationsMs 仅用于报价：按顺序给出参考视频时长，长度须等于 inputs.video。
 	// 真实任务不读取它，按秒计费的参考视频时长始终由后端实测。
 	ReferenceVideoDurationsMs []int64 `json:"referenceVideoDurationsMs,omitempty"`
@@ -67,6 +70,11 @@ func ModelRequestIntentFromTaskInput(input map[string]any, taskType string, oper
 		capability = capabilityFromTaskType(taskType)
 	}
 	intent := ModelRequestIntent{Capability: capability, Operation: strings.TrimSpace(operation), Inputs: map[string]int{}, Options: map[string]any{}}
+	if capability == "audio" {
+		intent.Prompt, _ = input["prompt"].(string)
+		config, _ := input["config"].(map[string]any)
+		intent.AudioParameters, _ = config["audioParameters"].(map[string]any)
+	}
 	if capability == "model" {
 		intent.Operation = firstNonEmpty(stringValue(input["operation"]), intent.Operation)
 	}
@@ -392,6 +400,11 @@ func MatchCapability(spec CapabilitySpec, intent ModelRequestIntent) CapabilityM
 	}
 	if normalizeCapability(intent.Capability) != normalizeCapability(spec.Capability) {
 		addIssue("capability", "capability", "能力类型不匹配")
+	}
+	if spec.Capability == "audio" && spec.Audio != nil && len(intent.AudioParameters) > 0 {
+		if _, err := resolveAudioParameterValues(spec.Audio, intent.AudioParameters); err != nil {
+			addIssue("audio_parameter", "audioParameters", err.Error())
+		}
 	}
 	if operation := normalizeCapabilityValue(intent.Operation); operation != "" && len(spec.Operations) > 0 && !containsNormalized(spec.Operations, operation) {
 		addIssue("operation", "operation", "不支持操作 "+intent.Operation)

@@ -1,10 +1,138 @@
 package app
 
 import (
+	"fmt"
 	"strings"
 
 	"yingce/backend/internal/protocol"
 )
+
+// 渠道只能收窄协议能力；类型、展示名称和必填要求始终来自绑定版本。
+func configureAudioCapability(audio, settings *protocol.AudioCapabilityConfig) error {
+	base, refs := audio.References, settings.References
+	if refs.MinAudios < base.MinAudios || refs.MaxAudios > base.MaxAudios || refs.MaxImages > base.MaxImages || refs.MaxVideos > base.MaxVideos {
+		return BadAuthRequest("音频模型的素材数量超出协议支持范围")
+	}
+	audio.References = refs
+	fields := make(map[string]*protocol.AudioParameter, len(audio.Parameters))
+	for i := range audio.Parameters {
+		p := &audio.Parameters[i]
+		fields[p.Name] = p
+	}
+	for _, setting := range settings.Parameters {
+		p := fields[setting.Name]
+		if p == nil || setting.Type != "" && p.Type != setting.Type {
+			return BadAuthRequest("音频参数已变更，请重新选择当前协议支持的参数")
+		}
+		delete(fields, setting.Name)
+		p.Enabled = setting.Enabled
+		if !p.IsEnabled() && p.Required {
+			return BadAuthRequest("不能关闭必填参数：" + p.Label)
+		}
+		if setting.Values != nil {
+			if len(setting.Values) == 0 && len(p.Values) > 0 || len(setting.Values) > 0 && len(p.Values) == 0 {
+				return BadAuthRequest("请检查可选值：" + p.Label)
+			}
+			values := make([]any, 0, len(setting.Values))
+			for _, v := range setting.Values {
+				if v == nil || !p.Accepts(v) {
+					return BadAuthRequest("可选值超出协议支持范围：" + p.Label)
+				}
+				values = append(values, p.CanonicalValue(v))
+			}
+			narrowed := len(values) > 0 && len(values) < len(p.Values)
+			p.Values = values
+			if narrowed && (p.Default == nil || !p.Accepts(p.Default)) {
+				p.Default = values[0]
+			}
+		}
+		if setting.Default != nil {
+			if p.Required && p.Type == "boolean" && p.Default == nil {
+				return BadAuthRequest("必填确认项不能预设默认值：" + p.Label)
+			}
+			if !p.Accepts(setting.Default) {
+				return BadAuthRequest("默认值超出可选范围：" + p.Label)
+			}
+			p.Default = p.CanonicalValue(setting.Default)
+		}
+		p.Pricing = setting.Pricing && p.IsEnabled()
+		if p.Pricing && p.Type != "boolean" && len(p.Values) == 0 {
+			return BadAuthRequest("仅可按开关或枚举选项定价：" + p.Label)
+		}
+	}
+	if err := protocol.ValidateAudioCapability(audio); err != nil {
+		return BadAuthRequest("音频能力配置无效：" + err.Error())
+	}
+	return nil
+}
+
+// 目录可能只收到部分参数。此处统一计价和请求值，必填项在实际提交时校验。
+func resolveAudioParameterValues(audio *protocol.AudioCapabilityConfig, input map[string]any) (map[string]any, error) {
+	if audio == nil {
+		return input, nil
+	}
+	values := make(map[string]any, len(input))
+	known := 0
+	for _, p := range audio.Parameters {
+		if !p.IsEnabled() {
+			continue
+		}
+		v, exists := input[p.Name]
+		if exists {
+			known++
+		}
+		if v == nil || v == "" {
+			v = p.Default
+		}
+		if v == nil {
+			continue
+		}
+		if !p.Accepts(v) {
+			return nil, BadAuthRequest("请检查" + p.Label)
+		}
+		values[p.Name] = p.CanonicalValue(v)
+	}
+	if known != len(input) {
+		return nil, BadAuthRequest("当前音频模型不支持所选参数，请重新选择")
+	}
+	return values, nil
+}
+
+func audioPriceParameters(audio *protocol.AudioCapabilityConfig) []protocol.ImageParameter {
+	if audio == nil {
+		return nil
+	}
+	fields := make([]protocol.ImageParameter, 0, len(audio.Parameters)+1)
+	for _, p := range audio.Parameters {
+		if p.IsEnabled() && p.Pricing {
+			fields = append(fields, p.ImageParameter)
+		}
+	}
+	if audio.References.MaxVideos > 0 {
+		fields = append(fields, protocol.ImageParameter{Name: "hasReferenceVideo", Type: "boolean", Label: "是否有参考视频", Pricing: true})
+	}
+	return fields
+}
+
+func audioPriceSelector(parameters []protocol.ImageParameter, intent ModelRequestIntent, defaults bool) map[string]string {
+	selector := make(map[string]string, len(parameters))
+	for _, p := range parameters {
+		if p.Name == "hasReferenceVideo" {
+			if count, provided := intent.Inputs["video"]; defaults || provided {
+				selector[p.Name] = fmt.Sprint(count > 0)
+			}
+			continue
+		}
+		v := intent.AudioParameters[p.Name]
+		if defaults && (v == nil || v == "") {
+			v = p.Default
+		}
+		if v != nil {
+			selector[p.Name] = fmt.Sprint(p.CanonicalValue(v))
+		}
+	}
+	return selector
+}
 
 func audioCapabilityForConfig(config providerConfig) *protocol.AudioCapabilityConfig {
 	if config.registry != nil {
@@ -23,13 +151,20 @@ func (s *Service) validateAudioTask(input canvasGenerationInput) error {
 		if err != nil || item.Capability != "audio" {
 			return BadAuthRequest("当前系统渠道音频模型未配置或已停用")
 		}
-		release, err := selectModelRelease(registry, string(item.Protocol), item.ProtocolRelease)
+		profile, err := normalizedChannelModelCapability(item, registry)
 		if err != nil {
 			return err
 		}
-		registry = release.Registry
+		input.Config.ChannelID = channelID
+		input.Config.CapabilityConfig = profile
 		input.Config.InterfaceType = string(item.Protocol)
 		input.Config.Model = firstNonEmpty(item.ProviderModelKey, item.ModelKey)
+		if profile != nil && profile.Audio != nil {
+			if _, err := resolveAudioParameterValues(profile.Audio, input.Config.AudioParameters); err != nil {
+				return err
+			}
+			return validateAudioInput(input, profile.Audio)
+		}
 	}
 	adapter, ok := registry.Resolve(input.Config.InterfaceType)
 	if !ok || adapter.Metadata().Audio == nil {
@@ -39,12 +174,16 @@ func (s *Service) validateAudioTask(input canvasGenerationInput) error {
 		refs := map[string]any{"referenceImages": make([]any, len(input.ReferenceImages)), "referenceVideos": make([]any, len(input.ReferenceVideos)), "referenceAudios": make([]any, len(input.ReferenceAudios))}
 		return validateCloudAgentMediaReferences("audio", refs, input.Config.AudioMode, nil)
 	}
+	return validateAudioInput(input, adapter.Metadata().Audio)
+}
+
+func validateAudioInput(input canvasGenerationInput, audio *protocol.AudioCapabilityConfig) error {
 	request := protocolRequestFromInput(input)
 	// Admission sees resource keys before worker hydration supplies URLs.
 	request.Images = make([]protocol.MediaReference, len(input.ReferenceImages))
 	request.Videos = make([]protocol.MediaReference, len(input.ReferenceVideos))
 	request.Audios = make([]protocol.MediaReference, len(input.ReferenceAudios))
-	_, err := protocol.ApplyAudioParameters(request, adapter.Metadata().ID, adapter.Metadata().Audio)
+	_, err := protocol.ApplyAudioParameters(request, input.Config.InterfaceType, audio)
 	if err != nil {
 		return BadAuthRequest(err.Error())
 	}

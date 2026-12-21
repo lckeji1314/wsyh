@@ -133,6 +133,7 @@ type tokenBillingEstimate struct {
 	Video        *VideoTokenEstimate
 	// ReferenceVideos 与计费方式无关地描述参考视频，按秒和 Token 都据此决定是否计入参考视频。
 	ReferenceVideos referenceVideoUsage
+	measureAudio    func() (int64, error)
 	Err             error
 }
 
@@ -643,11 +644,11 @@ func (s *Service) newLogicalModelBillingOrder(userID string, task *model.Task, i
 	}
 	groupBPS := pricing.MultiplierBPS
 	quantity := int64(1)
-	tokenEstimate := estimateTaskBillingTokens(input, capability)
+	intent := ModelRequestIntentFromTaskInput(input, task.Type, task.Operation)
+	tokenEstimate := s.estimateTaskBilling(userID, input, capability)
 	amount := int64(0)
 	switch logicalModel.BillingMode {
 	case imagebilling.Mode:
-		intent := ModelRequestIntentFromTaskInput(input, task.Type, task.Operation)
 		imageInputs, imageOutputs, imageErr := imageBillingReservation(intent)
 		if imageErr != nil {
 			return nil, imageErr
@@ -672,7 +673,13 @@ func (s *Service) newLogicalModelBillingOrder(userID string, task *model.Task, i
 		amount, err = tokenEstimateAmount(tokenPricing, tokenEstimate, groupBPS)
 		quantity = tokenEstimate.InputTokens + tokenEstimate.OutputTokens
 	default:
-		return nil, BadAuthRequest("当前模型计费方式暂不支持")
+		if !isAudioInputBillingMode(logicalModel.BillingMode) {
+			return nil, BadAuthRequest("当前模型计费方式暂不支持")
+		}
+		quantity, err = s.audioInputQuantity(logicalModel.BillingMode, channelModel, intent, tokenEstimate)
+		if err == nil {
+			amount, err = audioInputAmount(logicalModel.BillingMode, logicalModel.UnitPriceMicrocredits, quantity, groupBPS)
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -702,13 +709,12 @@ func (s *Service) newLogicalModelBillingOrder(userID string, task *model.Task, i
 	}
 	if logicalModel.BillingMode == imagebilling.Mode {
 		order.ImagePricing = logicalModel.ImagePricing
-		order.ImageInputImages, order.ImageMaxOutputImages, err = imageBillingReservation(ModelRequestIntentFromTaskInput(input, task.Type, task.Operation))
+		order.ImageInputImages, order.ImageMaxOutputImages, err = imageBillingReservation(intent)
 		if err != nil {
 			return nil, err
 		}
 		order.Quantity = order.ImageMaxOutputImages
 	}
-	intent := ModelRequestIntentFromTaskInput(input, task.Type, task.Operation)
 	if err := applyPromptOptimizationCharge(order, logicalModel.PromptOptimizationPriceMicrocredits, intent); err != nil {
 		return nil, err
 	}
@@ -717,7 +723,9 @@ func (s *Service) newLogicalModelBillingOrder(userID string, task *model.Task, i
 	if err != nil {
 		return nil, err
 	}
-	snapshotCreditCost(order, costTier, requestedBillingQuantity(capability, config), tokenEstimate)
+	if err := s.snapshotTaskCost(order, channelModel, costTier, intent, config, tokenEstimate); err != nil {
+		return nil, err
+	}
 	if order.CostBillingMode == imagebilling.Mode && order.BillingMode != imagebilling.Mode {
 		order.ImageInputImages, order.ImageMaxOutputImages, err = imageBillingReservation(intent)
 		if err != nil {
@@ -856,7 +864,13 @@ func (s *Service) newBillingOrderWithPriceTierAt(pricedAt time.Time, userID stri
 		}
 		quantity = tokenEstimate.InputTokens + tokenEstimate.OutputTokens
 	default:
-		return nil, BadAuthRequest("当前模型计费方式暂不支持")
+		if !isAudioInputBillingMode(tier.BillingMode) || len(intents) == 0 || capability != "audio" {
+			return nil, BadAuthRequest("当前模型计费方式暂不支持")
+		}
+		quantity, err = s.audioInputQuantity(tier.BillingMode, item, intents[0], tokenEstimate)
+		if err != nil {
+			return nil, err
+		}
 	}
 	// 分组是账单的强校验边界：目录隐藏的渠道即使被客户端直接提交，也不能预留积分。
 	access, err := s.userGroupAccess(userID)
@@ -905,6 +919,8 @@ func (s *Service) newBillingOrderWithPriceTierAt(pricedAt time.Time, userID stri
 			holdPrices = tierCreditPrices{Input: rule.Input, Output: rule.Output, Cached: rule.Cached, CacheWrite: rule.CacheWrite}
 		}
 		amount, err = tokenEstimateAmount(&model.ChannelModel{InputTokenPriceMicrocredits: holdPrices.Input, OutputTokenPriceMicrocredits: holdPrices.Output, CachedTokenPriceMicrocredits: holdPrices.Cached, CacheWriteTokenPriceMicrocredits: holdPrices.CacheWrite}, tokenEstimate, multiplierBPS)
+	} else if isAudioInputBillingMode(tier.BillingMode) {
+		amount, err = audioInputAmount(tier.BillingMode, prices.Unit, quantity, multiplierBPS)
 	} else {
 		if tier.BillingMode == "fixed_request" && tier.TokenPriceRulesEnabled {
 			for _, rule := range tier.TokenPriceRules {
@@ -957,7 +973,7 @@ func (s *Service) newBillingOrderWithPriceTierAt(pricedAt time.Time, userID stri
 	if err := applyPromptOptimizationCharge(order, prices.PromptOptimization, intents...); err != nil {
 		return nil, err
 	}
-	snapshotCreditCost(order, tier, requestedQuantity, costEstimate)
+	snapshotCreditCost(order, tier, quantity, costEstimate)
 	if order.CostBillingMode == imagebilling.Mode && order.BillingMode != imagebilling.Mode {
 		if len(intents) == 0 {
 			return nil, BadAuthRequest("图片用量成本缺少实际请求规格")
@@ -1087,7 +1103,7 @@ func (s *Service) channelModelPriceTierForBilling(channelModel model.ChannelMode
 		}
 	}
 	var specs []CapabilitySpec
-	if capability == "model" {
+	if capability == "audio" || capability == "model" {
 		spec, err := channelModelCapabilitySpec(channelModel, s.protocolRegistry())
 		if err != nil {
 			return nil, err

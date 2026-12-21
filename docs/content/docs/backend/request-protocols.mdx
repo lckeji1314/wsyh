@@ -66,7 +66,10 @@ description: 基于声明式 .yingce-plugin 发行模型在后台配置、校验
 - `response.audios` 支持多音频，显式映射的逐项 `metadata` 跟随保存；`response.text/data/files/metadata` 承接其他结果。同一次任务的多首歌曲或分轨分别入库并显示在画布，重试保存沿用原任务。
 - 后续操作连接同渠道的上一首音频时，可从实际返回的 `metadata.job_id/audio_id` 预填 `source_task_id/source_audio_id`。轮询回执 ID 与歌曲来源编号是不同字段，不互相替代。也可手动输入来源编号。
 - 首页历史保留音频参数、受控的曲目来源身份与资源结果摘要，访问地址按资源重新解析。任务详情按实际输出提供播放、文本、资料或下载，不能仅因任务能力是 `audio` 就要求音频播放器。
-- 输出为 `text/data/file` 时不能配置按输出秒数计费，使用按次等适用价格。`audio/mixed` 保留首个已交付音频资源的实测时长结算；当前不新增按输入时长、累计音轨、字符或分钟计价。
+- 输出为 `text/data/file` 时不能配置按输出秒数计费。`audio/mixed` 保留首个已交付音频资源的实测时长结算。按输入时长与字符的口径见[音频操作输出与计价](/docs/backend/http-api#音频操作输出与计价)。
+- 共享协议可以用 `audio.referenceByModel` 按上游型号覆盖 `references`。单个型号只读取对应的一组限制，未列出的型号沿用 `references`。
+- 枚举或开关参数可用 `pricing: true` 开放规格定价，例如 `{"name":"v4_engine","label":"引擎","type":"string","values":["v4","turbo"],"default":"v4","pricing":true}`。已知音频字段的名称、选项和说明随前端界面语言显示，无需在后台逐项填写翻译。自定义字段可用 `label`、`description`、`valueLabels` 提供显示文案；定价匹配与上游请求仍用原名和原值。
+- 在「渠道与模型 → 能力与参数」设置启用状态、默认值和可选范围，再在「积分定价」按引擎等条件填写各档的售价和成本。已有模型需选中刚发布的版本并保存；协议升级不会自动改变已绑定版本或价格。
 
 请求与响应仍通过原有 JSON、Multipart、二进制及轮询能力完成。新建协议时粘贴完整 JSON，再在「校验与发布」填写匹配的示例请求和响应；校验通过不代表已经调用真实供应商。普通 HTTP 语音对话可返回文字与完整音频，WebSocket 实时通话需要独立的实时会话能力。
 
