@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -198,18 +199,10 @@ func RegisterUserInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
 }
 
 func inspirationReadContext(c *gin.Context, svc *service.Service, rawRevision string) (*model.User, int64, bool) {
-	readerID, err := userInspirationReaderID(c, svc)
+	actor, err := userInspirationReader(c, svc)
 	if err != nil {
 		failService(c, err)
 		return nil, 0, false
-	}
-	var actor *model.User
-	if readerID != "" {
-		actor, err = currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return nil, 0, false
-		}
 	}
 	revision, err := strconv.ParseInt(rawRevision, 10, 64)
 	if err != nil || revision < 1 {
@@ -307,13 +300,24 @@ func registerAdminInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
 }
 
 func userInspirationReaderID(c *gin.Context, svc *service.Service) (string, error) {
-	expectedUser := c.GetHeader("X-Canvas-Expected-User")
-	if sessionCookie(c) == "" && (expectedUser == "" || expectedUser == "guest") {
-		return "", nil
-	}
-	user, err := currentUser(c, svc)
-	if err != nil {
+	user, err := userInspirationReader(c, svc)
+	if err != nil || user == nil {
 		return "", err
 	}
 	return user.ID, nil
+}
+
+func userInspirationReader(c *gin.Context, svc *service.Service) (*model.User, error) {
+	expectedUser := c.GetHeader("X-Canvas-Expected-User")
+	allowGuest := expectedUser == "" || expectedUser == "guest"
+	if allowGuest && sessionCookie(c) == "" {
+		return nil, nil
+	}
+	user, err := currentUser(c, svc)
+	// 公开读取可能仍携带旧 Cookie。指定账号、账号切换、禁用和服务异常均保留原错误。
+	var appErr *service.AppError
+	if allowGuest && errors.As(err, &appErr) && appErr.Status == http.StatusUnauthorized {
+		return nil, nil
+	}
+	return user, err
 }

@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -78,6 +79,8 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 	}
 	readerCookie := "inspiration-user.inspiration-http-token"
 	adminCookie := "inspiration-admin.inspiration-http-token"
+	const staleCookie = "removed-session.old-token"
+	const recommended = "/api/inspirations?page=1&pageSize=24&media=all&feed=recommended"
 	request := func(method, route, body, cookie string, want int) json.RawMessage {
 		t.Helper()
 		response := profileRequest(router, method, route, body, cookie)
@@ -200,8 +203,52 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 	request("POST", "/api/inspirations", draft, "", 401)
 	request("PUT", route, draft, "", 401)
 	request("DELETE", route, "", "", 401)
-	request("GET", route, "", "invalid-session", 401)
-	request("GET", route+"/preview", "", "invalid-session", 401)
+	if err := db.Model(&model.AuthSession{}).Where("id = ?", "profile-other-session").Update("expires_at", time.Now().Add(-time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		cookie, expectedUser string
+		want                 int
+	}{
+		{"profile-other-session.other-token", "guest", 200},
+		{staleCookie, "", 200},
+		{"profile-session.wrong-token", "guest", 200},
+		{staleCookie, "profile-user", 401},
+		{ownerCookie, "another-account", 403},
+		{ownerCookie, "guest", 403},
+		{ownerCookie, "profile-user", 200},
+	} {
+		req := httptest.NewRequest("GET", recommended, nil)
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: tc.cookie})
+		if tc.expectedUser != "" {
+			req.Header.Set("X-Canvas-Expected-User", tc.expectedUser)
+		}
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, req)
+		if response.Code != tc.want || response.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("recommended expected user %q: status=%d want %d, body=%s", tc.expectedUser, response.Code, tc.want, response.Body.String())
+			continue
+		}
+		if tc.want == 200 {
+			var page struct {
+				Data struct {
+					Entries []model.UserInspiration `json:"entries"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || len(page.Data.Entries) != 1 || page.Data.Entries[0].ID != entry.ID || page.Data.Entries[0].Status != model.InspirationApproved {
+				t.Errorf("unexpected recommended response: %s", response.Body.String())
+			}
+		}
+	}
+	request("GET", route, "", staleCookie, 200)
+	preview(staleCookie, model.InspirationApproved, entry.Title, 1)
+	request("GET", route+"/preview", "", "invalid-session", 200)
+	request("POST", "/api/inspirations/query", `{"feed":"recommended"}`, staleCookie, 200)
+	request("POST", "/api/inspirations", draft, staleCookie, 401)
+	request("PUT", route, draft, staleCookie, 401)
+	request("DELETE", route, "", staleCookie, 401)
+	request("POST", route+"/canvas/copy", `{"revision":1}`, staleCookie, 401)
+	request("POST", "/api/admin/inspirations/"+entry.ID+"/review", `{"revision":1,"approved":true}`, staleCookie, 401)
 	for _, cookie := range []string{readerCookie, adminCookie} {
 		request("PUT", route, draft, cookie, 403)
 		request("DELETE", route, "", cookie, 403)
@@ -222,6 +269,11 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 	updatedDraft := `{"revision":1,"title":"HTTP 公开灵感 2","mode":"image","workUrl":"https://example.com/work.png","prompt":"所有人可见"}`
 	request("PUT", route, updatedDraft, ownerCookie, 200)
 	list("")
+	list(staleCookie)
+	request("GET", route, "", staleCookie, 404)
+	request("GET", route+"/preview", "", staleCookie, 404)
+	request("GET", route+"/canvas?revision=2", "", staleCookie, 404)
+	request("GET", route+"/author-avatar?revision=2&v=preview-avatar", "", staleCookie, 404)
 	preview(ownerCookie, model.InspirationPending, "HTTP 公开灵感 2", 2)
 	request("GET", route+"/preview", "", "", 404)
 	request("POST", "/api/admin/inspirations/"+entry.ID+"/review", `{"revision":1,"approved":true}`, adminCookie, 409)
@@ -232,6 +284,26 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 	if err := json.Unmarshal(request("GET", route, "", readerCookie, 200), &readerEntry); err != nil || readerEntry.Revision != 2 || readerEntry.Prompt != "所有人可见" {
 		t.Fatalf("public detail after update=%#v, error=%v", readerEntry, err)
 	}
+	if err := db.Model(&model.UserInspiration{}).Where("id = ?", entry.ID).Update("canvas_snapshot", `{"title":"公开快照","nodes":[]}`).Error; err != nil {
+		t.Fatal(err)
+	}
+	var share service.PublicCanvasShare
+	if err := json.Unmarshal(request("GET", route+"/canvas?revision=2", "", staleCookie, 200), &share); err != nil || share.Project["title"] != "公开快照" {
+		t.Fatalf("guest canvas=%#v, error=%v", share, err)
+	}
+	request("GET", route+"/canvas?revision=1", "", staleCookie, 404)
+	avatar := model.UserAvatar{UserID: entry.OwnerID, Data: []byte("public-avatar")}
+	if err := db.Create(&avatar).Error; err != nil {
+		t.Fatal(err)
+	}
+	image := profileRequest(router, "GET", route+"/author-avatar?revision=2&v=preview-avatar", "", staleCookie)
+	if image.Code != http.StatusOK || !bytes.Equal(image.Body.Bytes(), avatar.Data) || image.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("guest author avatar: status=%d cache=%q", image.Code, image.Header().Get("Cache-Control"))
+	}
+	if err := db.Model(&model.User{}).Where("id = ?", "inspiration-user").Update("status", model.UserStatusDisabled).Error; err != nil {
+		t.Fatal(err)
+	}
+	request("GET", recommended, "", readerCookie, 403)
 	var deleted struct {
 		OK bool `json:"ok"`
 	}
