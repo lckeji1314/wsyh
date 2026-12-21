@@ -1,9 +1,11 @@
 import { Alert, Button, Form, Input, InputNumber, Segmented, Switch, type FormInstance } from "antd";
 import { Trash2 } from "lucide-react";
 import type { ModelCapabilityConfig } from "@/lib/model-capabilities";
-import { modelProtocolSupportsTokenBilling, type ModelProtocol } from "@/lib/model-protocols";
+import { modelProtocolSupportsTokenBilling, type ModelProtocol, type ModelProtocolDefinition } from "@/lib/model-protocols";
+import { MODEL_GENERATION_OPERATIONS, modelParameterValueLabel } from "@/lib/model-generation";
 import type { ModelCapabilityChoice as EditableCapability } from "@/components/model-protocol-picker";
 import type { ChannelModelFormValues as FormValues } from "./channel-model-editor-form";
+import { needsModelTexture, pricingDimensions } from "./channel-model-templates";
 import { normalizeUpstreamModelKey, priceTierAmountsComplete } from "./channel-model-price-tier-form";
 import { CreditCostFields } from "./credit-cost-fields";
 import { ImageUsagePriceFields } from "./image-usage-price-fields";
@@ -23,6 +25,7 @@ export function PriceTierFields({
     protocol,
     capabilityConfig,
     modelUpstream,
+    protocols,
     audioOutput,
     onDirty,
     onRemove,
@@ -35,6 +38,7 @@ export function PriceTierFields({
     protocol: ModelProtocol | undefined;
     capabilityConfig?: ModelCapabilityConfig;
     modelUpstream: string;
+    protocols?: ModelProtocolDefinition[];
     audioOutput?: import("@/lib/audio-parameters").AudioCapabilityConfig["output"];
     onDirty: () => void;
     onRemove: () => void;
@@ -55,12 +59,17 @@ export function PriceTierFields({
     const isVideo = capability === "video";
     const promptOptimizationSupported = isVideo && (protocol === "minimax-video" || protocol === "bby-h3");
     const isAudio = capability === "audio";
+    const isModel = capability === "model";
+    const dimensions = isModel ? pricingDimensions({ capability, protocol, capabilityConfig, protocols, providerModelKey: tierUpstream || modelUpstream }) : [];
     const isDurationPriced = isVideo || (isAudio && (!audioOutput || audioOutput === "audio" || audioOutput === "mixed"));
     const isImage = capability === "image";
     const referenceVideoBillingValue = Form.useWatch("referenceVideoBilling", form);
     const referenceVideoBilling = isVideo && referenceVideoBillingValue === true;
     const referenceVideoPriced = referenceVideoBilling && (billingMode === "per_second" || billingMode === "token");
-    const watchedTier = Form.useWatch(["priceTiers", index], form);
+    const watchedTier = Form.useWatch(["priceTiers", index], { form, preserve: true });
+    const selectors: Record<string, string> = watchedTier?.imageSelector || {};
+    const parameterDimensions = dimensions.filter((d) => d.imageParameter && !(selectors.texture === "false" && needsModelTexture(d.field)));
+    const validSelectors = isModel ? Object.entries(selectors).filter(([name, value]) => !value || value === "*" || parameterDimensions.some((d) => d.field === name && d.values.includes(value))) : [];
     const amountsComplete = Boolean(watchedTier && priceTierAmountsComplete(capability, watchedTier, referenceVideoBilling));
     const requirePrice = priceConfigured || tierEnabled;
     return (
@@ -76,9 +85,7 @@ export function PriceTierFields({
                     <span className="admin-price-tier-card-index">{String(ordinal).padStart(2, "0")}</span>
                     <div className="admin-price-tier-card-heading-copy">
                         <div className="admin-price-tier-card-title">{matchMode === "default" ? "默认价格" : `规格价格 ${ordinal}`}</div>
-                        <div className="admin-price-tier-card-summary">
-                            {matchMode === "default" ? "所有请求使用同一价格" : capability === "model" ? "按文字、图片或多视图生成匹配" : isVideo ? "按生成方式与分辨率匹配" : "按生成方式、画质、分辨率或尺寸匹配"}
-                        </div>
+                        <div className="admin-price-tier-card-summary">{matchMode === "default" ? "所有请求使用同一价格" : isModel ? "按生成方式和模型规格匹配" : isVideo ? "按生成方式与分辨率匹配" : "按生成方式、画质、分辨率或尺寸匹配"}</div>
                     </div>
                 </div>
                 <div className="admin-price-tier-card-actions">
@@ -132,8 +139,33 @@ export function PriceTierFields({
                             </div>
                             <div className="admin-price-tier-match-grid">
                                 <Form.Item className="mb-0" name={[index, "operation"]} label="生成方式" rules={[{ required: true, message: "请选择生成方式" }]}>
-                                    <Select options={operationOptions(capability)} />
+                                    <Select options={operationOptions(capability, dimensions.find((d) => d.id === "operation")?.values)} />
                                 </Form.Item>
+                                {parameterDimensions.map((dimension) => (
+                                    <Form.Item key={dimension.id} className="mb-0" name={[index, "imageSelector", dimension.field]} label={dimension.label}>
+                                        <Select
+                                            ariaLabel={dimension.label + "价格条件"}
+                                            placeholder="不限"
+                                            options={[{ value: "*", label: "不限" }, ...dimension.values.map((value) => ({ value, label: modelParameterValueLabel(dimension.field, value) }))]}
+                                            onChange={(value) => {
+                                                if (dimension.field === "texture" && value === "false") {
+                                                    for (const name of Object.keys(selectors).filter(needsModelTexture)) form.setFieldValue(["priceTiers", index, "imageSelector", name], "*");
+                                                }
+                                            }}
+                                        />
+                                    </Form.Item>
+                                ))}
+                                {isModel && validSelectors.length < Object.keys(selectors).length && (
+                                    <Button
+                                        className="col-span-full"
+                                        onClick={() => {
+                                            onDirty();
+                                            form.setFieldValue(["priceTiers", index, "imageSelector"], Object.fromEntries(validSelectors));
+                                        }}
+                                    >
+                                        清除已失效的价格条件
+                                    </Button>
+                                )}
                                 {isVideo ? (
                                     <Form.Item className="mb-0" name={[index, "resolution"]} label="分辨率" rules={[{ required: true, message: "请选择分辨率" }]}>
                                         <Select options={[{ label: "任意分辨率", value: "*" }, ...resolutionOptions.map((value) => ({ label: value.toUpperCase(), value: normalizeTierResolution(value) }))]} />
@@ -326,12 +358,12 @@ const fpsBandOptions = [
     { label: "60–120fps", value: "le120" },
 ];
 
-function operationOptions(capability: EditableCapability | undefined) {
+function operationOptions(capability: EditableCapability | undefined, modelOperations?: string[]) {
     const options = [{ label: "任意生成方式", value: "*" }];
     if (capability === "image") return [...options, { label: "文生图", value: "text_to_image" }, { label: "图生图", value: "image_to_image" }];
     if (capability === "video")
         return [...options, { label: "文生视频", value: "text_to_video" }, { label: "图生视频", value: "image_to_video" }, { label: "视频生视频", value: "video_to_video" }, { label: "画质增强", value: "enhance" }, { label: "相对深度", value: "depth" }];
     if (capability === "text") return [...options, { label: "文本生成", value: "text_generation" }];
-    if (capability === "model") return [...options, { label: "文字生成 3D", value: "text_to_model" }, { label: "图片生成 3D", value: "image_to_model" }, { label: "多视图生成 3D", value: "multiview_to_model" }];
+    if (capability === "model") return [...options, ...MODEL_GENERATION_OPERATIONS.filter(({ value }) => modelOperations?.includes(value))];
     return options;
 }

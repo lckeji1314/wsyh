@@ -461,6 +461,11 @@ func applyRoutedProviderSelection(input map[string]any, routed *RoutedModel) map
 		providerModelKey = firstNonEmpty(routed.PriceTier.ProviderModelKey, providerModelKey)
 	}
 	nextConfig["providerModelKey"] = firstNonEmpty(providerModelKey, routed.ChannelModel.ModelKey)
+	if routed.Intent.Capability == "model" {
+		parameters, _ := nextConfig["modelParameters"].(map[string]any)
+		nextConfig["modelParameters"] = mergeIntentDefaults(routed.Intent.Options, parameters)
+		input["capabilityOptions"] = maps.Clone(routed.Intent.Options)
+	}
 	if routed.Intent.Capability == "image" && routed.CapabilitySpec.ImageParameters != nil {
 		nextConfig["imageParameters"] = maps.Clone(routed.Intent.Options)
 		for _, key := range []string{"size", "quality", "imageResolution", "transparentBackground", "count"} {
@@ -682,6 +687,13 @@ func (s *Service) resolveSystemChannelModelSelection(access *userGroupAccess, in
 		capabilitySpec = &spec
 	}
 	applyChannelCapabilityDefaults(nextConfig, channelModel.Capability, capabilityConfig)
+	if channelModel.Capability == "model" {
+		metadata, _ := input["metadata"].(map[string]any)
+		namespaces, _ := metadata["providerOptions"].(map[string]any)
+		defaults, _ := namespaces[string(channelModel.Protocol)].(map[string]any)
+		parameters, _ := nextConfig["modelParameters"].(map[string]any)
+		nextConfig["modelParameters"] = mergeIntentDefaults(parameters, defaults)
+	}
 	if capabilityConfig != nil && capabilityConfig.Image != nil && capabilityConfig.Image.Parameters != nil {
 		parameters := capabilityConfig.Image.Parameters
 		values := declaredImageParameterValues(nextConfig, parameters)
@@ -715,9 +727,16 @@ func (s *Service) resolveSystemChannelModelSelection(access *userGroupAccess, in
 	if capabilitySpec != nil {
 		declaredOptions = capabilitySpec.Options
 	}
-	input["capabilityOptions"] = capabilityOptionsFromConfig(channelModel.Capability, nextConfig, declaredOptions)
+	if channelModel.Capability != "model" {
+		input["capabilityOptions"] = capabilityOptionsFromConfig(channelModel.Capability, nextConfig, declaredOptions)
+	}
 
 	intent := ModelRequestIntentFromTaskInput(input, taskType, operation)
+	if intent.Capability == "model" {
+		parameters, _ := nextConfig["modelParameters"].(map[string]any)
+		nextConfig["modelParameters"] = mergeIntentDefaults(intent.Options, parameters)
+		input["capabilityOptions"] = maps.Clone(intent.Options)
+	}
 	if capabilitySpec != nil && normalizeCapability(intent.Capability) == "image" {
 		intent = normalizeImageSizeIntent(*capabilitySpec, intent)
 		input["capabilityOptions"] = maps.Clone(intent.Options)

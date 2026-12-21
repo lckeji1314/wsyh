@@ -1,19 +1,31 @@
+import { translate } from "@/i18n";
 import type { AiConfig } from "@/stores/use-config-store";
 import type { ReferenceImage } from "@/types/image";
 import type { ModelGenerationOperation } from "@/services/api/generation-task";
 
-export const MODEL_GENERATION_OPERATIONS: Array<{ value: ModelGenerationOperation; label: string }> = [
-    { value: "text_to_model", label: "文本生成" },
-    { value: "image_to_model", label: "单图生成" },
-    { value: "multiview_to_model", label: "多视图生成" },
-];
-export const MODEL_REFERENCE_VIEWS = [
-    { value: "front", label: "正面" },
-    { value: "left", label: "左面" },
-    { value: "back", label: "背面" },
-    { value: "right", label: "右面" },
-] as const;
+export const MODEL_GENERATION_OPERATIONS = (["text_to_model", "image_to_model", "multiview_to_model"] as const satisfies readonly ModelGenerationOperation[]).map((value) => ({
+    value,
+    get label() {
+        return translate(`create.modelSettings.operations.${value}`);
+    },
+}));
+export const MODEL_REFERENCE_VIEWS = (["front", "left", "back", "right"] as const).map((value) => ({
+    value,
+    get label() {
+        return translate(`create.modelSettings.views.${value}`);
+    },
+}));
 export type ModelReferenceView = (typeof MODEL_REFERENCE_VIEWS)[number]["value"];
+
+export function modelParameterLabel(name: string): string {
+    return translate(`create.modelSettings.fields.${name}`, { defaultValue: name.replaceAll("_", " ") });
+}
+
+export function modelParameterValueLabel(name: string, value: string): string {
+    if (name === "texture_size" && /^\d+$/.test(value)) return `${value} × ${value}`;
+    if (name === "export_orientation") return value.toUpperCase();
+    return translate(`create.modelSettings.choices.${value}`, { defaultValue: value });
+}
 
 export function modelParameterValues(config: Pick<AiConfig, "modelParameters">): Record<string, unknown> {
     const value: unknown = JSON.parse(config.modelParameters || "{}");

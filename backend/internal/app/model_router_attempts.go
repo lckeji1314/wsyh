@@ -498,7 +498,14 @@ func (s *Service) resolveArchivedTaskRoute(task *model.Task, intent ModelRequest
 	if logicalModel.PricePolicy == "channel" && !channelModel.PriceConfigured {
 		return nil, BadAuthRequest("历史任务原模型价格配置已失效，无法重试")
 	}
-	return &RoutedModel{LogicalModel: *logicalModel, Revision: *revision, Route: *route, ChannelModel: *channelModel, CapabilitySpec: capabilitySpec, Defaults: defaults, Intent: intent}, nil
+	routed := &RoutedModel{LogicalModel: *logicalModel, Revision: *revision, Route: *route, ChannelModel: *channelModel, CapabilitySpec: capabilitySpec, Defaults: defaults, Intent: intent}
+	if logicalModel.PricePolicy == "channel" && capabilitySpec.Capability == "model" {
+		routed.PriceTier = channelModelPriceTierForIntent(*channelModel, intent, capabilitySpec)
+		if routed.PriceTier == nil {
+			return nil, BadAuthRequest("历史任务原模型价格配置已失效，无法重试")
+		}
+	}
+	return routed, nil
 }
 
 func (s *Service) finishTaskRouteAttempt(attempt *model.RouteAttempt, task *model.Task, taskErr error) {

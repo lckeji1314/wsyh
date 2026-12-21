@@ -1,10 +1,11 @@
 import { defaultModelCapabilityConfig } from "@/lib/model-capabilities";
 import { imageHostControls, imageParameterAccepts, initializeImageRatioDefaults, resolveImageParameters, type ImageParameter } from "@/lib/image-parameters";
 import { imageResolutionTiers } from "@/lib/image-size-presets";
-import { normalizeTierResolution } from "@/lib/model-pricing";
+import { MODEL_PRICE_OPTIONS, modelPriceOptionNames, modelPriceSpecLabel, normalizeTierResolution } from "@/lib/model-pricing";
+import { MODEL_GENERATION_OPERATIONS, modelParameterLabel } from "@/lib/model-generation";
 import { modelProtocolSupportsTokenBilling, type ModelProtocolDefinition } from "@/lib/model-protocols";
 import type { ChannelModelFormValues } from "./channel-model-editor-form";
-import { defaultPriceTier, skuSelectorFromForm, type PriceTierFormValues } from "./channel-model-price-tier-form";
+import { defaultPriceTier, normalizeUpstreamModelKey, skuSelectorFromForm, type PriceTierFormValues } from "./channel-model-price-tier-form";
 
 // 固定版本的能力预设。来源仅用于构造默认参数，不要求安装来源协议，也不限定目标型号。
 const gptImageParameters: ImageParameter[] = [
@@ -86,7 +87,11 @@ export const pricingTemplates = [
 ] as const;
 export const MAX_TEMPLATE_PRICE_TIERS = 48;
 export type PricingDimension = { id: string; label: string; values: string[]; field: string; imageParameter?: boolean };
-type PricingContext = Pick<ChannelModelFormValues, "capability" | "protocol" | "capabilityConfig"> & { protocols?: ModelProtocolDefinition[] };
+type PricingContext = Pick<ChannelModelFormValues, "capability" | "protocol" | "capabilityConfig" | "providerModelKey"> & { modelKey?: string; protocols?: ModelProtocolDefinition[] };
+
+export function needsModelTexture(field: string) {
+    return field === "texture_quality" || field === "pbr";
+}
 
 export function pricingDimensions(values: PricingContext): PricingDimension[] {
     const dimensions: PricingDimension[] = [];
@@ -115,7 +120,22 @@ export function pricingDimensions(values: PricingContext): PricingDimension[] {
             if (image.size.parameter !== "none") add("size", "画幅 / 尺寸", image.size.values);
         }
     }
-    if (values.capability === "model") add("operation", "生成方式", ["text_to_model", "image_to_model", "multiview_to_model"]);
+    if (values.capability === "model") {
+        const model = normalizeUpstreamModelKey(values.providerModelKey || values.modelKey).toLowerCase();
+        const parameters = values.protocols?.find((p) => p.value === values.protocol)?.parameters;
+        const operations = parameters?.find((p) => p.name === "operation")?.values;
+        add(
+            "operation",
+            "生成方式",
+            MODEL_GENERATION_OPERATIONS.map(({ value }) => value).filter((value) => (!operations?.length || operations.includes(value)) && (model !== "trellis" || value === "image_to_model")),
+        );
+        for (const name of modelPriceOptionNames(model)) {
+            const field = parameters?.find((p) => p.name === name);
+            if (values.protocols && !field) continue;
+            const choices = MODEL_PRICE_OPTIONS[name].filter((v) => (!field?.values?.length || field.values.includes(v)) && !(name === "texture_quality" && v === "fast" && model.startsWith("tp1-")));
+            add("model:" + name, modelParameterLabel(name), choices, name, true);
+        }
+    }
     if (values.capability === "video") {
         const video = values.capabilityConfig?.video;
         if (!video) return dimensions;
@@ -154,8 +174,8 @@ export function buildPricingTemplate(id: string, selectedDimensions: string[], v
                   return dimension;
               });
     if (id === "specification" && !selected.length) throw new Error("请选择至少一个计价维度");
-    const count = selected.reduce((total, item) => total * item.values.length, 1);
-    if (count > MAX_TEMPLATE_PRICE_TIERS) throw new Error(`将生成 ${count} 个档位，最多允许 ${MAX_TEMPLATE_PRICE_TIERS} 个；请减少计价维度`);
+    // 先展开贴图开关，关闭贴图的档位不再按材质和贴图质量重复展开。
+    if (values.capability === "model") selected.sort((a, b) => Number(b.field === "texture") - Number(a.field === "texture"));
     let tiers: PriceTierFormValues[] = [
         {
             ...defaultPriceTier(selected.length ? "advanced" : "default"),
@@ -171,7 +191,13 @@ export function buildPricingTemplate(id: string, selectedDimensions: string[], v
             enabled: false,
         },
     ];
-    for (const dimension of selected) tiers = tiers.flatMap((tier) => dimension.values.map((value) => (dimension.imageParameter ? { ...tier, imageSelector: { ...tier.imageSelector, [dimension.field]: value } } : { ...tier, [dimension.field]: value })));
+    for (const dimension of selected) {
+        tiers = tiers.flatMap((tier) => {
+            if (values.capability === "model" && tier.imageSelector?.texture === "false" && needsModelTexture(dimension.field)) return [tier];
+            return dimension.values.map((value) => (dimension.imageParameter ? { ...tier, imageSelector: { ...tier.imageSelector, [dimension.field]: value } } : { ...tier, [dimension.field]: value }));
+        });
+        if (tiers.length > MAX_TEMPLATE_PRICE_TIERS) throw new Error(`将生成 ${tiers.length} 个档位，最多允许 ${MAX_TEMPLATE_PRICE_TIERS} 个；请减少计价维度`);
+    }
     return tiers;
 }
 
@@ -181,14 +207,23 @@ export function priceSelectorIssues(values: PricingContext & { priceTiers: Price
 
 export function priceSelectorProblems(values: PricingContext & { priceTiers: PriceTierFormValues[] }) {
     const issues: { row: number; message: string }[] = [];
-    const dimensions = pricingDimensions(values);
+    const baseDimensions = pricingDimensions(values);
     const specific = (value: unknown) => value !== undefined && value !== "" && value !== "*";
     const selectors = values.priceTiers.map((tier, index) => {
         const fail = (message: string) => issues.push({ row: index, message: `价格档 ${index + 1}：${message}` });
         if (tier.matchMode === "advanced") {
+            const dimensions = values.capability === "model" && tier.providerModelKey && tier.providerModelKey !== values.providerModelKey ? pricingDimensions({ ...values, providerModelKey: tier.providerModelKey }) : baseDimensions;
             if (specific(tier.operation)) {
                 const operations = values.capability === "text" ? ["text_generation"] : dimensions.find((item) => item.id === "operation")?.values;
-                if (operations && !operations.includes(tier.operation)) fail(`生成方式 ${tier.operation} 与当前模型能力不匹配`);
+                if (operations && !operations.includes(tier.operation)) fail(`生成方式 ${values.capability === "model" ? modelPriceSpecLabel({ operation: tier.operation }) || tier.operation : tier.operation} 与当前模型能力不匹配`);
+            }
+            if (values.capability === "model") {
+                for (const [name, value] of Object.entries(tier.imageSelector || {})) {
+                    if (!specific(value)) continue;
+                    const dimension = dimensions.find((item) => item.imageParameter && item.field === name);
+                    if (tier.imageSelector?.texture === "false" && needsModelTexture(name)) fail(`关闭贴图时不能按「${modelParameterLabel(name)}」定价`);
+                    if (!dimension?.values.includes(value)) fail(`「${modelParameterLabel(name)}」的价格条件已失效，请恢复可选值或移除该条件`);
+                }
             }
             if (values.capability === "image" && values.capabilityConfig?.image) {
                 const image = values.capabilityConfig.image;
@@ -226,6 +261,7 @@ export function priceSelectorProblems(values: PricingContext & { priceTiers: Pri
         for (let previous = 0; previous < index; previous++) {
             const other = selectors[previous];
             if (Object.keys(other).length !== entries.length) continue;
+            if (values.capability === "model" && ((selector.texture === "false" && Object.keys(other).some(needsModelTexture)) || (other.texture === "false" && Object.keys(selector).some(needsModelTexture)))) continue;
             if (entries.every(([key, value]) => other[key] === undefined || other[key] === value)) issues.push({ row: index, message: `价格档 ${previous + 1} 与 ${index + 1} 条件重复或同优先级重叠，请调整` });
         }
     });
@@ -236,5 +272,7 @@ export function priceTierTemplateSummary(tier: PriceTierFormValues) {
     const conditions = Object.entries({ operation: tier.operation, ...(tier.imageSelector || {}), imageResolution: tier.imageResolution, quality: tier.quality, size: tier.size, resolution: tier.resolution, fpsBand: tier.fpsBand }).filter(
         ([, value]) => value && value !== "*",
     );
-    return tier.matchMode === "default" ? "所有规格" : conditions.map(([key, value]) => `${key}=${value}`).join(" · ");
+    if (tier.matchMode === "default") return "所有规格";
+    if (tier.operation?.endsWith("_to_model") || conditions.some(([key]) => Object.hasOwn(MODEL_PRICE_OPTIONS, key))) return modelPriceSpecLabel(Object.fromEntries(conditions));
+    return conditions.map(([key, value]) => `${key}=${value}`).join(" · ");
 }

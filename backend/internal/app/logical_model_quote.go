@@ -271,8 +271,12 @@ func (s *Service) QuoteLogicalModel(userID string, logicalModelID string, intent
 
 func quoteInput(intent ModelRequestIntent, modelKey string) map[string]any {
 	config := make(map[string]any, len(intent.Options)+1)
-	for key, value := range intent.Options {
-		config[key] = value
+	if intent.Capability == "model" {
+		config["modelParameters"] = intent.Options
+	} else {
+		for key, value := range intent.Options {
+			config[key] = value
+		}
 	}
 	config["model"] = modelKey
 	input := map[string]any{"mode": intent.Capability, "config": config}

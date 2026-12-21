@@ -6,6 +6,7 @@ import { initialChannelModelValues, validateChannelModelPrices } from "../src/pa
 import { defaultPriceTier, priceTierAmountsComplete, priceTierPayloadFromForm, priceTierToForm } from "../src/pages/admin/components/channel-model-price-tier-form";
 import { applyCapabilityTemplate, buildPricingTemplate, capabilityTemplateReason, priceSelectorIssues, pricingDimensions } from "../src/pages/admin/components/channel-model-templates";
 import type { ChannelModelPriceTier } from "../src/services/api/wallet";
+import { pricingSnapshot } from "../src/pages/admin/components/saved-pricing-templates";
 
 const protocols: ModelProtocolDefinition[] = await Promise.all(
     ["openai-images", "google-gemini-image"].map(async (name) => {
@@ -87,6 +88,81 @@ test("定价模板只展开开启且允许计价的值，保留币种且不携�
     resolution.values = ["1k", "8k"];
     expect(buildPricingTemplate("specification", ["image:imageResolution"], { ...values, protocols }).map((tier) => tier.imageSelector)).toEqual([{ imageResolution: "1k" }, { imageResolution: "8k" }]);
     expect(priceSelectorIssues({ ...values, protocols, priceTiers: [{ ...tiers[0], imageSelector: { imageResolution: "8k" } }] })).toEqual([]);
+});
+
+test("Tripo 按生成方式、贴图和质量分档，模板往返保留关闭条件和未配置售价", () => {
+    const values = {
+        ...initialChannelModelValues(null, []),
+        capability: "model" as const,
+        modelKey: "tp1-tripo3d-p1",
+        protocol: "tripo",
+        protocols: [
+            {
+                value: "tripo",
+                capability: "model" as const,
+                label: "Tripo",
+                create: "POST /3d",
+                contentType: "application/json",
+                media: "model",
+                parameters: [
+                    { name: "texture", type: "boolean" },
+                    { name: "texture_quality", type: "string", values: ["fast", "standard", "detailed", "extreme"] },
+                    { name: "geometry_quality", type: "string", values: ["standard", "detailed"] },
+                    { name: "quad", type: "boolean" },
+                ],
+            },
+        ],
+    };
+    expect(pricingDimensions(values).map(({ field }) => field)).toEqual(["operation", "texture", "texture_quality"]);
+    const priceTiers = buildPricingTemplate("specification", ["operation", "model:texture_quality", "model:texture"], values);
+    expect(priceTiers).toHaveLength(12);
+    const snapshot = pricingSnapshot({ ...values, priceTiers });
+    expect(() => validateChannelModelPrices({ ...values, ...snapshot })).not.toThrow();
+    const payload = snapshot.priceTiers.map((tier) => priceTierPayloadFromForm("model", tier, values.modelKey));
+    expect(payload.filter((tier) => tier.selector.texture === "false")).toHaveLength(3);
+    for (const tier of payload) {
+        expect(tier.priceConfigured).toBe(false);
+        expect(tier.enabled).toBe(false);
+        if (tier.selector.texture === "false") expect(tier.selector.texture_quality).toBeUndefined();
+        expect(priceTierPayloadFromForm("model", priceTierToForm(tier as ChannelModelPriceTier), values.modelKey).selector).toEqual(tier.selector);
+    }
+    const qualityOnly = { ...defaultPriceTier("advanced"), imageSelector: { texture_quality: "standard" } };
+    const plain = { ...defaultPriceTier("advanced"), imageSelector: { texture: "false" } };
+    expect(() => validateChannelModelPrices({ ...values, priceTiers: [plain, qualityOnly] })).not.toThrow();
+    expect(() => validateChannelModelPrices({ ...values, priceTiers: [plain, plain] })).toThrow("重复");
+    expect(() => validateChannelModelPrices({ ...values, priceTiers: [{ ...plain, imageSelector: { texture: "false", texture_quality: "standard" } }] })).toThrow("关闭贴图");
+    expect(() => validateChannelModelPrices({ ...values, priceTiers: [{ ...plain, imageSelector: { quad: "true" } }] })).toThrow("失效");
+});
+
+test("Trellis 仅允许单图和贴图尺寸，未限制生成方式的尺寸档重新打开保留规格", () => {
+    const values = {
+        ...initialChannelModelValues(null, []),
+        capability: "model" as const,
+        providerModelKey: "trellis",
+        protocol: "trellis",
+        protocols: [
+            {
+                value: "trellis",
+                capability: "model" as const,
+                label: "Trellis",
+                create: "POST /3d",
+                contentType: "application/json",
+                media: "model",
+                parameters: [
+                    { name: "operation", type: "string", values: ["image_to_model"] },
+                    { name: "texture_size", type: "string", values: ["512", "1024", "2048"] },
+                    { name: "seed", type: "integer" },
+                ],
+            },
+        ],
+    };
+    expect(pricingDimensions(values).map((field) => field.values)).toEqual([["image_to_model"], ["512", "1024", "2048"]]);
+    const priceTiers = buildPricingTemplate("specification", ["model:texture_size"], values);
+    expect(() => validateChannelModelPrices({ ...values, priceTiers })).not.toThrow();
+    const saved = priceTierPayloadFromForm("model", priceTiers[1], "trellis");
+    expect(saved.selector).toEqual({ texture_size: "1024" });
+    expect(priceTierToForm(saved as ChannelModelPriceTier)).toMatchObject({ matchMode: "advanced", imageSelector: saved.selector, unitPrice: null });
+    expect(() => validateChannelModelPrices({ ...values, priceTiers: [{ ...priceTiers[0], operation: "text_to_model" }] })).toThrow("生成方式");
 });
 
 test("空价可作为停用结构保存，不能启用；显式零价仍可免费", () => {

@@ -450,25 +450,33 @@ func TestCreateModelTaskQuotesAndReservesOperationPrice(t *testing.T) {
 		}
 	}
 	tests := []struct {
-		operation, upstream, prompt string
-		images                      int
-		price                       int64
+		key, operation, upstream, prompt string
+		images                           int
+		price                            int64
+		selector                         map[string]string
+		parameters                       map[string]any
 	}{
-		{"text_to_model", "v3.1-20260211", "A gray robot", 0, 100},
-		{"image_to_model", "P1-20260311", "", 1, 200},
-		{"multiview_to_model", "P2-20260801", "", 2, 300},
+		{"text", "text_to_model", "v3.1-20260211", "A gray robot", 0, 100, map[string]string{}, nil},
+		{"image", "image_to_model", "P1-20260311", "", 1, 200, map[string]string{}, nil},
+		{"multiview", "multiview_to_model", "P2-20260801", "", 2, 300, map[string]string{}, nil},
+		{"untextured", "text_to_model", "v3.1-20260211", "Boat", 0, 400, map[string]string{"texture": "false"}, map[string]any{"texture": false, "texture_quality": "detailed", "pbr": true}},
+		{"detailed", "text_to_model", "v3.1-20260211", "Boat", 0, 500, map[string]string{"texture_quality": "detailed"}, map[string]any{"texture_quality": "detailed", "face_limit": float64(5000)}},
 	}
 	for _, test := range tests {
-		selector := `{"operation":"` + test.operation + `"}`
-		tier := newSelectionPriceTier("model-"+test.operation, selector, test.upstream, "fixed_request")
+		test.selector["operation"] = test.operation
+		selector, err := json.Marshal(test.selector)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tier := newSelectionPriceTier("model-"+test.key, string(selector), test.upstream, "fixed_request")
 		tier.ChannelModelID, tier.UnitPriceMicrocredits = channelModel.ID, test.price
 		if err := db.Create(&tier).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, test := range tests {
-		t.Run(test.operation, func(t *testing.T) {
-			quote, err := svc.QuoteChannelModel("user", ChannelModelQuoteRequest{ChannelID: channel.ID, ModelKey: channelModel.ModelKey, Intent: ModelRequestIntent{Capability: "model", Operation: test.operation, Inputs: map[string]int{"image": test.images}}})
+		t.Run(test.key, func(t *testing.T) {
+			quote, err := svc.QuoteChannelModel("user", ChannelModelQuoteRequest{ChannelID: channel.ID, ModelKey: channelModel.ModelKey, Intent: ModelRequestIntent{Capability: "model", Operation: test.operation, Options: test.parameters, Inputs: map[string]int{"image": test.images}}})
 			if err != nil || quote.BillingMode != "fixed_request" || quote.Quantity != 1 || quote.AmountMicrocredits != test.price || quote.Estimated {
 				t.Fatalf("quote=%+v err=%v", quote, err)
 			}
@@ -476,15 +484,22 @@ func TestCreateModelTaskQuotesAndReservesOperationPrice(t *testing.T) {
 			for _, role := range []string{"front", "back"}[:test.images] {
 				references = append(references, map[string]any{"url": "https://example.com/" + role + ".png", "mimeType": "image/png", "role": role})
 			}
+			config := map[string]any{"channelId": channel.ID, "model": channelModel.ModelKey, "providerModelKey": "untrusted-client-model", "priceTierId": "untrusted-client-tier"}
+			if test.parameters != nil {
+				encoded, _ := json.Marshal(test.parameters)
+				config["modelParameters"] = string(encoded)
+			}
 			task, err := svc.CreateTask("user", CreateTaskRequest{Type: "canvas_model", Operation: test.operation, Prompt: test.prompt, Model: channelModel.ModelKey, Input: map[string]any{
 				"mode": "model", "operation": test.operation, "prompt": test.prompt, "referenceImages": references,
-				"config": map[string]any{"channelId": channel.ID, "model": channelModel.ModelKey, "providerModelKey": "untrusted-client-model", "priceTierId": "untrusted-client-tier"},
+				"config":            config,
+				"capabilityOptions": map[string]any{"texture_quality": "standard"},
+				"metadata":          map[string]any{"providerOptions": map[string]any{"tripo-official": map[string]any{"texture": true, "texture_quality": "standard"}}},
 			}})
 			if err != nil || task.Status != model.TaskStatusQueued || task.BillingOrderID == "" || task.Prompt != test.prompt {
 				t.Fatalf("task=%+v err=%v", task, err)
 			}
 			order, err := svc.repo.BillingOrder(task.BillingOrderID)
-			if err != nil || order.Capability != "model" || order.BillingMode != "fixed_request" || order.Quantity != 1 || order.AmountMicrocredits != quote.AmountMicrocredits || order.PriceTierID != "model-"+test.operation || order.Status != model.BillingStatusReserved {
+			if err != nil || order.Capability != "model" || order.BillingMode != "fixed_request" || order.Quantity != 1 || order.AmountMicrocredits != quote.AmountMicrocredits || order.PriceTierID != "model-"+test.key || order.Status != model.BillingStatusReserved {
 				t.Fatalf("order=%+v err=%v", order, err)
 			}
 			stored, err := svc.repo.Task(task.ID)
@@ -499,6 +514,12 @@ func TestCreateModelTaskQuotesAndReservesOperationPrice(t *testing.T) {
 			if err := json.Unmarshal([]byte(plain), &input); err != nil {
 				t.Fatal(err)
 			}
+			actual := protocolRequestFromInput(input).ProviderOptions["tripo-official"]
+			for field, expected := range test.parameters {
+				if actual[field] != expected {
+					t.Fatalf("provider option %s=%v, want %v", field, actual[field], expected)
+				}
+			}
 			resolved, err := svc.resolveProviderConfig(input.Config, stored)
 			if err != nil || resolved.Model != test.upstream || resolved.ChannelModelKey != channelModel.ModelKey || resolved.InterfaceType != "tripo-official" || input.Operation != test.operation {
 				t.Fatalf("resolved model=%+v operation=%q err=%v", resolved, input.Operation, err)
@@ -506,7 +527,7 @@ func TestCreateModelTaskQuotesAndReservesOperationPrice(t *testing.T) {
 		})
 	}
 	var account model.CreditAccount
-	if err := db.First(&account, "user_id = ?", "user").Error; err != nil || account.ReservedMicrocredits != 600 || account.AvailableMicrocredits != 9400 {
+	if err := db.First(&account, "user_id = ?", "user").Error; err != nil || account.ReservedMicrocredits != 1500 || account.AvailableMicrocredits != 8500 {
 		t.Fatalf("reservation=%+v err=%v", account, err)
 	}
 	var calls int64

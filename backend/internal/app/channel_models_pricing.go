@@ -173,6 +173,27 @@ func normalizeChannelModelPriceTiersWithIDs(req ChannelModelRequest, capability 
 			return nil, BadAuthRequest("同一个操作和规格组合只能配置一个价格档")
 		}
 		seen[key] = true
+		if capability == "model" {
+			upstream := strings.TrimPrefix(firstNonEmpty(input.ProviderModelKey, fallbackProviderModelKey), "models/")
+			if upstream == "trellis" && selector["operation"] != "" && selector["operation"] != "image_to_model" {
+				return nil, BadAuthRequest("Trellis 只支持按单图生成定价")
+			}
+			if defaults := modelPriceDefaults(string(protocol), upstream); defaults != nil {
+				for field, value := range selector {
+					if _, supported := defaults[field]; field != "operation" && !supported {
+						return nil, BadAuthRequest("当前 3D 型号不支持此定价规格：" + field)
+					}
+					if field == "texture_quality" && value == "fast" && strings.HasPrefix(upstream, "tp1-") {
+						return nil, BadAuthRequest("当前 3D 型号不支持快速贴图")
+					}
+				}
+			}
+			for _, other := range result {
+				if batchSelectorsOverlapAtSamePriority(capability, selector, other.Selector) {
+					return nil, BadAuthRequest("价格档的匹配条件重叠，请为每种规格设置唯一价格")
+				}
+			}
+		}
 		billingMode := strings.TrimSpace(input.BillingMode)
 		if billingMode == "" {
 			billingMode = "fixed_request"
@@ -297,10 +318,45 @@ func normalizeTokenPriceRules(capability string, billingMode string, enabled boo
 	return result, nil
 }
 
+// 3D 只按可枚举的生成规格定价，随机种子、描述等自由输入不参与选档。
+var modelPriceOptions = map[string][]string{
+	"texture": {"true", "false"}, "pbr": {"true", "false"}, "quad": {"true", "false"}, "smart_low_poly": {"true", "false"},
+	"texture_quality": {"fast", "standard", "detailed", "extreme"}, "geometry_quality": {"standard", "detailed"},
+	"texture_size": {"512", "1024", "2048"},
+}
+
+// 通用协议参数尚不声明默认值。这里只补选档所需的有效规格，不把计价默认值发给供应商。
+func modelPriceDefaults(protocolID, upstream string) map[string]string {
+	upstream = strings.TrimPrefix(strings.TrimSpace(upstream), "models/")
+	if upstream == "trellis" {
+		return map[string]string{"texture_size": "1024"}
+	}
+	official := protocolID == "tripo-official"
+	tp1 := strings.HasPrefix(upstream, "tp1-tripo3d-")
+	if !official && !tp1 && !strings.HasPrefix(upstream, "tripo3d-") {
+		return nil
+	}
+	fields := map[string]string{"texture": "true", "texture_quality": "standard", "pbr": "true"}
+	if tp1 && protocolID != "cangyuan-tripo3d" {
+		// TP1 专用协议省略 PBR 时由上游决定。旧六型号协议则会明确发 true。
+		fields["pbr"] = ""
+		if upstream != "tp1-tripo3d-p1" {
+			fields["quad"] = "false"
+		}
+	}
+	if strings.HasSuffix(upstream, "-v3.1") || strings.HasPrefix(upstream, "v3.1-") {
+		fields["geometry_quality"] = "standard"
+		if official {
+			fields["smart_low_poly"] = "false"
+		}
+	}
+	return fields
+}
+
 func normalizeChannelModelTierSelector(capability string, input ChannelModelPriceTierRequest, parameters ...[]protocolcontract.ImageParameter) (map[string]string, string, int, error) {
-	if capability == "image" && len(parameters) > 0 && parameters[0] != nil {
+	if capability == "model" || capability == "image" && len(parameters) > 0 && parameters[0] != nil {
 		if input.VideoSeconds != 0 || input.Resolution != "" && input.Resolution != "*" {
-			return nil, "", 0, BadAuthRequest("图片价格不接受视频规格")
+			return nil, "", 0, BadAuthRequest("非视频模型价格不接受视频规格")
 		}
 		selector := make(map[string]string, len(input.Selector))
 		for name, value := range input.Selector {
@@ -313,7 +369,21 @@ func normalizeChannelModelTierSelector(capability string, input ChannelModelPric
 			}
 			selector[name] = value
 		}
-		if err := validateImageParameterPriceSelector(parameters[0], selector); err != nil {
+		if capability == "model" {
+			for name, value := range selector {
+				choices := modelPriceOptions[name]
+				if name == "operation" {
+					choices = []string{"text_to_model", "image_to_model", "multiview_to_model"}
+				}
+				if !containsCapabilityString(choices, value) {
+					return nil, "", 0, BadAuthRequest("3D 模型价格档不支持该规格：" + name + "=" + value)
+				}
+				selector[name] = strings.ToLower(value)
+			}
+			if selector["texture"] == "false" && (selector["texture_quality"] != "" || selector["pbr"] != "") {
+				return nil, "", 0, BadAuthRequest("关闭贴图的价格档不能再指定贴图质量或 PBR")
+			}
+		} else if err := validateImageParameterPriceSelector(parameters[0], selector); err != nil {
 			return nil, "", 0, err
 		}
 		return selector, "*", 0, nil

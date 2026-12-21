@@ -1,10 +1,12 @@
 import { useEffect, useId } from "react";
+import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Input, InputNumber, Select } from "antd";
+import { translate } from "@/i18n";
 import { modelOptionName, resolveModelChannel, type AiConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { fetchPluginProviderCatalog, USER_CUSTOM_CHANNEL_SCOPE } from "@/services/api/plugin-catalog";
-import { MODEL_GENERATION_OPERATIONS, MODEL_REFERENCE_VIEWS, modelParameterValues, type ModelReferenceView } from "@/lib/model-generation";
+import { MODEL_GENERATION_OPERATIONS, MODEL_REFERENCE_VIEWS, modelParameterLabel, modelParameterValueLabel, modelParameterValues, type ModelReferenceView } from "@/lib/model-generation";
 
 const INPUT_PARAMETERS = new Set(["model", "prompt", "operation", "image", "images", "referenceImages"]);
 
@@ -37,8 +39,8 @@ export function useModelGenerationSettings(config: AiConfig, enabled = true) {
     let error = "";
     try {
         parameters = { ...parameters, ...modelParameterValues(config) };
-    } catch (cause) {
-        error = cause instanceof Error ? cause.message : "模型参数无效";
+    } catch {
+        error = translate("create.modelSettings.invalid");
     }
     return { operations, fields, parameters, error, catalog };
 }
@@ -57,6 +59,7 @@ export function ModelSettingsPanel({
     onReferenceRoleChange?: (id: string, role: ModelReferenceView) => void;
 }) {
     const id = useId();
+    const { t } = useTranslation();
     const { operations, fields, parameters, error, catalog } = useModelGenerationSettings(config);
     const operation = config.modelOperation || "text_to_model";
     const operationValues = operations.map((item) => item.value).join(",");
@@ -66,9 +69,9 @@ export function ModelSettingsPanel({
     const updateParameter = (name: string, value: unknown) => onChange({ modelParameters: JSON.stringify({ ...parameters, [name]: value }) });
     return (
         <div className="space-y-3" data-canvas-no-zoom>
-            <label className="block space-y-1">
-                <span className="text-sm">生成方式</span>
-                <Select className="w-full" aria-label="3D 模型生成方式" value={operation} options={operations} disabled={disabled} onChange={(modelOperation) => onChange({ modelOperation })} />
+            <label className="grid min-w-0 grid-cols-1 gap-1">
+                <span className="text-sm">{t("create.modelSettings.method")}</span>
+                <Select className="w-full" aria-label={t("create.modelSettings.method")} value={operation} options={operations} disabled={disabled} onChange={(modelOperation) => onChange({ modelOperation })} />
             </label>
             {operation === "multiview_to_model" && onReferenceRoleChange
                 ? references.map((reference, index) => (
@@ -78,7 +81,7 @@ export function ModelSettingsPanel({
                           </span>
                           <Select
                               className="w-full"
-                              aria-label={`${reference.name}的视角`}
+                              aria-label={t("create.modelSettings.viewFor", { name: reference.name })}
                               value={MODEL_REFERENCE_VIEWS.find((view) => view.value === reference.role)?.value || MODEL_REFERENCE_VIEWS[index]?.value}
                               options={[...MODEL_REFERENCE_VIEWS]}
                               disabled={disabled}
@@ -87,59 +90,57 @@ export function ModelSettingsPanel({
                       </label>
                   ))
                 : null}
-            {fields.map((field) => (
-                <label className="block space-y-1" key={field.name} htmlFor={`${id}-${field.name}`}>
-                    <span className="text-sm" title={field.description}>
-                        {field.name}
-                        {field.required ? "（必填）" : ""}
-                    </span>
-                    {field.type === "boolean" ? (
-                        <Select
-                            id={`${id}-${field.name}`}
-                            className="w-full"
-                            allowClear
-                            disabled={disabled}
-                            placeholder="使用模型默认值"
-                            value={typeof parameters[field.name] === "boolean" ? String(parameters[field.name]) : undefined}
-                            options={[
-                                { label: "开启", value: "true" },
-                                { label: "关闭", value: "false" },
-                            ]}
-                            onChange={(value) => updateParameter(field.name, value === undefined ? undefined : value === "true")}
-                        />
-                    ) : field.values?.length ? (
-                        <Select
-                            id={`${id}-${field.name}`}
-                            className="w-full"
-                            allowClear
-                            disabled={disabled}
-                            placeholder="使用模型默认值"
-                            value={parameters[field.name] === undefined ? undefined : String(parameters[field.name])}
-                            options={field.values.map((value) => ({ label: value, value }))}
-                            onChange={(value) => updateParameter(field.name, value === undefined ? undefined : field.type === "number" || field.type === "integer" ? Number(value) : value)}
-                        />
-                    ) : field.type === "number" || field.type === "integer" ? (
-                        <InputNumber
-                            id={`${id}-${field.name}`}
-                            className="w-full"
-                            disabled={disabled}
-                            precision={field.type === "integer" ? 0 : undefined}
-                            value={parameters[field.name] as number | undefined}
-                            onChange={(value) => updateParameter(field.name, value ?? undefined)}
-                        />
-                    ) : (
-                        <Input id={`${id}-${field.name}`} disabled={disabled} value={String(parameters[field.name] ?? "")} onChange={(event) => updateParameter(field.name, event.target.value || undefined)} />
-                    )}
-                </label>
-            ))}
+            {fields.map(({ name, type, values, description, required }) => {
+                const label = modelParameterLabel(name);
+                const hint = t(`create.modelSettings.hints.${name}`, { defaultValue: "" }) || description;
+                const inputId = `${id}-${name}`;
+                const control = { id: inputId, disabled, "aria-describedby": hint ? `${inputId}-hint` : undefined, placeholder: required ? undefined : t("create.modelSettings.defaultValue") };
+                const choices = type === "boolean" ? ["true", "false"] : values;
+                const numeric = type === "number" || type === "integer";
+                const value = parameters[name];
+                return (
+                    <div key={name} className="grid min-w-0 grid-cols-1 gap-1">
+                        <label htmlFor={inputId} className="text-sm break-words">
+                            {label}
+                            {required ? <span className="ml-1 text-xs">{t("create.modelSettings.required")}</span> : null}
+                        </label>
+                        {choices?.length ? (
+                            <Select
+                                {...control}
+                                className="w-full"
+                                allowClear
+                                value={value === undefined ? undefined : String(value)}
+                                options={choices.map((choice) => ({ label: modelParameterValueLabel(name, choice), value: choice }))}
+                                onChange={(next) => updateParameter(name, next === undefined ? undefined : type === "boolean" ? next === "true" : numeric ? Number(next) : next)}
+                            />
+                        ) : numeric ? (
+                            <InputNumber
+                                {...control}
+                                style={{ width: "100%" }}
+                                precision={type === "integer" ? 0 : undefined}
+                                step={name === "mesh_simplify" ? 0.01 : 1}
+                                value={value as number | undefined}
+                                onChange={(next) => updateParameter(name, next ?? undefined)}
+                            />
+                        ) : (
+                            <Input {...control} value={String(value ?? "")} onChange={(event) => updateParameter(name, event.target.value || undefined)} />
+                        )}
+                        {hint ? (
+                            <span id={`${inputId}-hint`} className="text-xs leading-5 text-muted-foreground break-words">
+                                {hint}
+                            </span>
+                        ) : null}
+                    </div>
+                );
+            })}
             {error ? <Alert type="error" title={error} /> : null}
             {catalog.isError ? (
                 <Alert
                     type="warning"
-                    title="模型参数加载失败"
+                    title={t("create.modelSettings.loadFailed")}
                     action={
                         <Button size="small" onClick={() => void catalog.refetch()}>
-                            重试
+                            {t("common.retry")}
                         </Button>
                     }
                 />

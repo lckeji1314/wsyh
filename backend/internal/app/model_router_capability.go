@@ -78,6 +78,22 @@ func ModelRequestIntentFromTaskInput(input map[string]any, taskType string, oper
 	if mask, exists := input["mask"]; exists && mask != nil {
 		intent.Inputs["mask"] = 1
 	}
+	if capability == "model" {
+		// 只投影定价规格；面数、种子等其余模型参数仍由绑定协议读取。
+		config, _ := input["config"].(map[string]any)
+		parameters, _ := config["modelParameters"].(map[string]any)
+		options, _ := input["capabilityOptions"].(map[string]any)
+		for name := range modelPriceOptions {
+			value, ok := parameters[name]
+			if !ok {
+				value = options[name]
+			}
+			if value != nil {
+				intent.Options[name] = value
+			}
+		}
+		return intent
+	}
 	explicitOptions := false
 	if options, ok := input["capabilityOptions"].(map[string]any); ok {
 		explicitOptions = true
@@ -406,10 +422,19 @@ func MatchCapability(spec CapabilitySpec, intent ModelRequestIntent) CapabilityM
 			continue
 		}
 		canonical := canonicalModelOptionName(spec.Capability, name)
-		if inactiveCapabilityOptionValue(canonical, value) {
+		constraint, declared := spec.Options[canonical]
+		if choices := modelPriceOptions[canonical]; spec.Capability == "model" && choices != nil {
+			// 3D 价格条件可独立于逻辑模型选项，已声明的限制仍需检查，包括 false。
+			if !containsCapabilityString(choices, normalizedScalar(value)) {
+				addIssue("option", canonical, "3D 模型规格超出支持范围："+canonical, choices)
+				continue
+			}
+			if !declared {
+				continue
+			}
+		} else if inactiveCapabilityOptionValue(canonical, value) {
 			continue
 		}
-		constraint, declared := spec.Options[canonical]
 		if !declared {
 			addIssue("option", canonical, "不支持参数 "+capabilityOptionLabel(name))
 			continue

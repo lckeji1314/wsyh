@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AudioSettingsPanel } from "../src/components/audio-settings-panel";
+import { ModelSettingsPanel } from "../src/components/model-settings-panel";
+import { i18n, i18nReady } from "../src/i18n";
 import { audioConfigPatch, buildNodeConfig } from "../src/components/canvas/canvas-node-prompt-config";
 import { canvasThemes } from "../src/lib/canvas-theme";
 import { createModelChannel, defaultConfig } from "../src/stores/use-config-store";
@@ -19,6 +22,43 @@ const config = {
     audioVoice: "",
     audioSpeed: "",
 };
+
+test("3D controls localize protocol fields, choices and hints while preserving custom descriptions", async () => {
+    await i18nReady;
+    const previous = i18n.language;
+    const client = new QueryClient();
+    const provider = "custom-3d";
+    const parameters = [
+        { name: "texture_size", type: "string", values: ["512", "1024"] },
+        { name: "mesh_simplify", type: "number" },
+        { name: "ss_guidance_strength", type: "number" },
+        { name: "slat_sampling_steps", type: "integer" },
+        { name: "geometry_quality", type: "string", values: ["standard", "detailed"] },
+        { name: "vendor_field", type: "string", description: "自定义模型说明" },
+    ];
+    client.setQueryData(["model-generation-protocols", ""], [{ value: provider, parameters }]);
+    const channel = createModelChannel({ id: "custom", interfaceType: provider, models: ["shape"] });
+    const settings = { ...defaultConfig, channels: [channel], model: "custom::shape", modelParameters: JSON.stringify({ texture_size: "1024", mesh_simplify: 0.95, geometry_quality: "detailed" }) };
+    const render = () =>
+        renderToStaticMarkup(
+            <QueryClientProvider client={client}>
+                <ModelSettingsPanel config={settings} onChange={() => {}} />
+            </QueryClientProvider>,
+        );
+    try {
+        await i18n.changeLanguage("zh-CN");
+        const html = render();
+        for (const value of ["贴图尺寸", "1024 × 1024", "网格简化程度", "0.9–0.98", "0.95", "结构引导强度", "细节采样步数", "几何精度", "精细", "自定义模型说明"]) expect(html).toContain(value);
+        expect(html).not.toContain(">mesh_simplify<");
+        await i18n.changeLanguage("en-US");
+        const english = render();
+        expect(english).toContain("Mesh simplification");
+        expect(english).toContain("Detailed");
+    } finally {
+        client.clear();
+        await i18n.changeLanguage(previous);
+    }
+});
 
 describe("canvas audio settings", () => {
     test("declared audio renders its controls and editable dialogue without legacy TTS controls", () => {

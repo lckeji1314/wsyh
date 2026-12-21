@@ -7,7 +7,7 @@ import { usePopoverAnchorAlign } from "@/hooks/use-popover-anchor-align";
 import { imageQualityLabel } from "@/lib/image-quality";
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
 import { modelCapabilityConfigFor, videoDraftCapabilityFor, videoDurationOptions } from "@/lib/model-capabilities";
-import { formatPriceRange, modelQuoteDescription, modelQuoteRequest, normalizeTierResolution, priceTierSummaryLabel, priceTiersForCurrentSelection, tokenPriceRuleDescription } from "@/lib/model-pricing";
+import { formatPriceRange, hasModelSpecPricing, modelPriceSpecLabel, modelQuoteDescription, modelQuoteRequest, normalizeTierResolution, priceTierSummaryLabel, priceTiersForCurrentSelection, tokenPriceRuleDescription } from "@/lib/model-pricing";
 import { compatibleModelInGroup, configuredModelDisplayName, modelCompatibilityError, resolveCompatibleModel, type DisplayModelGroup, type ModelRequirements } from "@/lib/model-selection";
 import { groupModelsForPicker, isDirectSystemModel, modelChannelLabel, type ModelPickerGroup } from "@/lib/model-picker-groups";
 import { cn } from "@/lib/utils";
@@ -630,7 +630,7 @@ function logicalCapabilitySummary(spec: NonNullable<NonNullable<AiConfig["channe
         audioSpeed: "语速",
     };
     const values: string[] = [];
-    values.push(...(spec.operations || []).map((operation) => operationLabels[operation] || operation));
+    values.push(...(spec.operations || []).map((operation) => (spec.capability === "model" ? modelPriceSpecLabel({ operation }) : operationLabels[operation] || operation)));
     for (const [name, constraint] of Object.entries(spec.inputs || {})) {
         if (constraint.max <= 0) continue;
         const definition = inputLabels[name];
@@ -668,6 +668,7 @@ function modelMenuPrice(config: AiConfig, model: string, capability?: ModelCapab
     if (cost.pricePolicy === "channel") {
         const tiers = cost.logicalPriceTiers || [];
         if (!tiers.length) return null;
+        if (!summary && capability === "model" && hasModelSpecPricing(tiers)) return null;
         const matched = summary ? tiers : priceTiersForCurrentSelection(tiers, capability, config, requirements);
         if (!summary && !matched.length) return { kind: "tiers", label: "当前规格无报价", compactLabel: "当前规格无报价", title: "请调整参数，或选择支持当前规格的渠道" };
         return channelTierPriceSummary(matched.length ? matched : tiers, tiers, capability);
@@ -719,7 +720,7 @@ function channelTierPriceSummary(
         kind: "tiers",
         label,
         compactLabel: label,
-        title: `系统规格价格：${allTiers.map((tier) => `${tierSpecificationLabel(tier)} ${priceTierSummaryLabel([tier], capability)}`).join("；")}${allTiers.some((tier) => tier.billingMode === "token") ? (capability === "video" ? "；优先按有效上游用量结算，未返回用量时按视频公式结算" : "；Token 费用为预估，最终按成功任务的实际用量结算") : ""}${ruleNotes.length ? `。星期与时段价格（北京时间，任务创建时锁定，按顺序取首条命中${hasTokenRules ? "，Token 档还按实际输入 Token 选档" : ""}，未命中按价格档基础价）：${ruleNotes.join("；")}` : ""}`,
+        title: `系统规格价格：${allTiers.map((tier) => `${tierSpecificationLabel(tier, capability)} ${priceTierSummaryLabel([tier], capability)}`).join("；")}${allTiers.some((tier) => tier.billingMode === "token") ? (capability === "video" ? "；优先按有效上游用量结算，未返回用量时按视频公式结算" : "；Token 费用为预估，最终按成功任务的实际用量结算") : ""}${ruleNotes.length ? `。星期与时段价格（北京时间，任务创建时锁定，按顺序取首条命中${hasTokenRules ? "，Token 档还按实际输入 Token 选档" : ""}，未命中按价格档基础价）：${ruleNotes.join("；")}` : ""}`,
     };
 }
 
@@ -732,8 +733,9 @@ function tierDurationLabel(seconds: number) {
     return seconds > 0 ? `${seconds} 秒` : "全部时长";
 }
 
-function tierSpecificationLabel(tier: NonNullable<NonNullable<AiConfig["channels"][number]["modelCosts"]>[number]["logicalPriceTiers"]>[number]) {
+function tierSpecificationLabel(tier: NonNullable<NonNullable<AiConfig["channels"][number]["modelCosts"]>[number]["logicalPriceTiers"]>[number], capability?: ModelCapability) {
     const selector = tier.selector || {};
+    if (capability === "model") return modelPriceSpecLabel(selector) || "默认规格";
     const operationLabels: Record<string, string> = { text_to_image: "文生图", image_to_image: "图生图", text_to_video: "文生视频", image_to_video: "图生视频", video_to_video: "视频生视频" };
     const operation = selector.operation && selector.operation !== "*" ? operationLabels[selector.operation] || selector.operation : "";
     const details = [

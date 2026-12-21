@@ -169,7 +169,7 @@ func validateBatchFinalPrices(item model.ChannelModel, config *ModelCapabilityCo
 			return err
 		}
 		for i, other := range selectors {
-			if batchSelectorsOverlapAtSamePriority(selector, other) {
+			if batchSelectorsOverlapAtSamePriority(item.Capability, selector, other) {
 				return BadAuthRequest(fmt.Sprintf("价格档 %d 与 %d 条件重复或同优先级重叠", i+1, len(selectors)+1))
 			}
 		}
@@ -181,7 +181,7 @@ func validateBatchFinalPrices(item model.ChannelModel, config *ModelCapabilityCo
 	return validateChannelModelTierCapabilities(tiers, item.CapabilityConfigJSON, item.Capability, string(item.Protocol))
 }
 
-func batchSelectorsOverlapAtSamePriority(left, right map[string]string) bool {
+func batchSelectorsOverlapAtSamePriority(capability string, left, right map[string]string) bool {
 	requested := make(map[string]string, len(left)+len(right))
 	for _, selector := range []map[string]string{left, right} {
 		for key, value := range selector {
@@ -194,6 +194,9 @@ func batchSelectorsOverlapAtSamePriority(left, right map[string]string) bool {
 			}
 			requested[key] = value
 		}
+	}
+	if capability == "model" && requested["texture"] == "false" && (requested["texture_quality"] != "" || requested["pbr"] != "") {
+		return false
 	}
 	// Use the actual router's match and score. A wildcard is not an extra
 	// constraint and must not give an otherwise ambiguous tier priority.

@@ -223,7 +223,9 @@ export class PriceTierIssue extends Error {
     }
 }
 
-export function validateChannelModelPrices(values: Pick<ChannelModelFormValues, "capability" | "protocol" | "priceTiers" | "capabilityConfig"> & { referenceVideoBilling?: boolean; protocols?: ModelProtocolDefinition[] }) {
+export function validateChannelModelPrices(
+    values: Pick<ChannelModelFormValues, "capability" | "protocol" | "priceTiers" | "capabilityConfig" | "providerModelKey"> & { modelKey?: string; referenceVideoBilling?: boolean; protocols?: ModelProtocolDefinition[] },
+) {
     const { capability, protocol, priceTiers } = values;
     const referenceVideoBilling = capability === "video" && values.referenceVideoBilling === true;
     if (!priceTiers?.length) throw new Error("请至少配置一个价格档");
@@ -267,7 +269,12 @@ export function validateChannelModelPrices(values: Pick<ChannelModelFormValues, 
                 (image?.quality.supported !== false && specific(tier.quality)) ||
                 specific(tier.resolution) ||
                 specific(tier.size);
-            if (!(specific(tier.operation) || (capability === "image" && imageCondition) || (capability === "video" && (specific(tier.resolution) || (values.capabilityConfig?.video?.processing && specific(tier.fpsBand))))))
+            if (!(
+                specific(tier.operation) ||
+                (capability === "model" && Object.values(tier.imageSelector || {}).some(specific)) ||
+                (capability === "image" && imageCondition) ||
+                (capability === "video" && (specific(tier.resolution) || (values.capabilityConfig?.video?.processing && specific(tier.fpsBand))))
+            ))
                 fail("规格价格至少需要一个匹配条件；统一价格请选择默认价格");
         }
         const prices =

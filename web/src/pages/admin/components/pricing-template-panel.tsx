@@ -259,6 +259,7 @@ function PricingTemplateEditor({
                                         protocol={values.protocol}
                                         capabilityConfig={values.capabilityConfig}
                                         modelUpstream={values.providerModelKey || values.modelKey}
+                                        protocols={protocols}
                                         onDirty={() => setError("")}
                                         onRemove={() => {
                                             remove(field.name);

@@ -13,12 +13,12 @@ import { dramaSegmentVideoRequirements } from "../src/pages/projects/studio/segm
 import type { DramaSegmentRequest } from "../src/services/api/drama";
 
 function systemConfig(input: {
-    capability?: "image" | "video";
+    capability?: "image" | "video" | "model";
     logicalModelId?: string;
     tiers: Array<{ selector: Record<string, string>; billingMode: "fixed_request" | "per_second" | "token" | "image_usage"; unitPriceMicrocredits: number; outputTokenPriceMicrocredits?: number }>;
 }) {
     const capability = input.capability || "video";
-    const model = capability === "video" ? "agnes-video-2.5" : "image-model";
+    const model = capability === "video" ? "agnes-video-2.5" : capability === "model" ? "tp1-tripo3d-p2" : "image-model";
     const channel = createModelChannel({
         id: "system-channel",
         name: "系统渠道",
@@ -71,6 +71,38 @@ const textVideoRequirements: ModelRequirements = {
 };
 
 describe("model request pricing", () => {
+    test("3D 规格价按当前操作询价，只提交影响价格的选项，关闭贴图不沿用之前的精细档", () => {
+        const config = systemConfig({
+            capability: "model",
+            tiers: [
+                { selector: { operation: "image_to_model" }, billingMode: "fixed_request", unitPriceMicrocredits: 1_000_000 },
+                { selector: { operation: "image_to_model", texture_quality: "detailed" }, billingMode: "fixed_request", unitPriceMicrocredits: 3_000_000 },
+            ],
+        });
+        config.modelOperation = "image_to_model";
+        const req: ModelRequirements = { capability: "model", input: { imageCount: 1, textCount: 0, videoCount: 0, audioCount: 0, characterCount: 0 } };
+        const tiers = resolveModelChannel(config, config.model).modelCosts![0].logicalPriceTiers!;
+        config.modelParameters = JSON.stringify({ texture_quality: "detailed", quad: false, negative_prompt: "private", face_limit: 5000 });
+        const quote = modelQuoteRequest(config, config.model, "model", req);
+        expect(quote?.intent.operation).toBe("image_to_model");
+        expect(quote?.intent.options).toEqual({ texture_quality: "detailed", quad: false });
+        expect(priceTiersForCurrentSelection(tiers, "model", config, req)).toEqual([tiers[1]]);
+        config.modelParameters = JSON.stringify({ texture: false, texture_quality: "detailed", pbr: true });
+        expect(modelQuoteRequest(config, config.model, "model", req)?.intent.options).toEqual({ texture: false });
+        expect(priceTiersForCurrentSelection(tiers, "model", config, req)).toEqual([tiers[0]]);
+    });
+
+    test("旧 3D 按次档保持本地报价，逻辑模型报价保留单图贴图尺寸", () => {
+        const tier = { selector: { operation: "image_to_model" }, billingMode: "fixed_request" as const, unitPriceMicrocredits: 350_000 };
+        const config = systemConfig({ capability: "model", tiers: [tier] });
+        config.modelOperation = "image_to_model";
+        expect(modelQuoteRequest(config, config.model, "model")).toBeUndefined();
+        const cost = resolveModelChannel(config, config.model).modelCosts![0];
+        expect(requestCreditCost({ channelMode: "remote", modelCosts: [cost], model: cost.model, capability: "model", config })).toBe(0.35);
+        cost.logicalModelId = "3d";
+        config.modelParameters = JSON.stringify({ texture_size: "2048", seed: 0 });
+        expect(modelQuoteRequest(config, config.model, "model")).toMatchObject({ logicalModelID: "3d", intent: { operation: "image_to_model", options: { texture_size: "2048" } } });
+    });
     test("image usage uses the server quote and never displays a zero fixed price", () => {
         const config = systemConfig({ capability: "image", tiers: [{ selector: {}, billingMode: "image_usage", unitPriceMicrocredits: 0 }] });
         const quote = modelQuoteRequest(config, config.imageModel, "image", { capability: "image", input: { textCount: 1, imageCount: 3, videoCount: 0, audioCount: 0, characterCount: 0 } });

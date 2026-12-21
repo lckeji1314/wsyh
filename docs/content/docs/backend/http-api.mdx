@@ -40,6 +40,10 @@ description: 信封、错误码与 OpenAPI
 
 成功任务的 `resultJson` 包含 `{mode: "model", models: [...]}`，各项为已转存的 `url`、`storageKey`、`resourceId`、`bytes`、`mimeType` 和 `fileName`。素材按已有生成任务身份登记为 `kind: "model"`，可以在素材库使用，或加入世界引擎。
 
+3D 价格档使用 `priceTiers[].selector.operation` 区分三种生成方式，并可组合 `texture`、`texture_quality`、`geometry_quality`、`quad`、`pbr`、`texture_size`、`smart_low_poly`。选择器值为字符串，布尔写作 `"true"` / `"false"`；只接受当前协议与上游型号支持的条件。报价请求使用 `intent.operation` 和 `intent.options` 表达同一选择，任务从 `config.modelParameters` 解析同一组参数，客户端不能通过另一组 `capabilityOptions` 改写实际计价条件。
+
+服务端按协议及实际上游型号统一补齐已知计价默认值，显式选择优先；默认值用于规格选档，不擅自增加供应商请求字段。关闭贴图时不再匹配贴图质量或 PBR。报价与建单均采用最具体匹配档优先、`*` 或无条件默认档回退的规则；没有启用且已配置的匹配价格时拒绝当前规格。`seed`、各类随机种子及 `face_limit` 不参与价格条件。计费方式仍为 `fixed_request`，按生成次数预扣和结算配置的固定价，不按 Tripo 上游积分点数实际用量结算。
+
 首页、画布、素材库和世界引擎共用此任务合同。画布模型节点保存 `assetId` 与对应 `storageKey`，展示模型文件信息及可用缩略图；交互式模型加载仍在世界引擎内。生成与从素材库选择已有模型是两个独立操作。
 
 站内 Agent 沿用 `model_list`、`generate_media` 与生成审批。3D 参数包括 `modelOperation`、JSON 对象字符串 `modelParameters`，以及将参考节点 ID 映射到视角的 `modelReferenceViews`；参数与参考进入生成摘要，结果写回模型节点和持久素材。音频沿用 `audioParameters`，按协议实际输出回写音频、文本或文件结果。

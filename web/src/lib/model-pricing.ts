@@ -3,10 +3,56 @@ import { mediaSettingIssues, resolvedMediaConfig } from "@/lib/media-settings";
 import { videoResolutionComparisonKey } from "@/lib/video-generation-options";
 import { imagePriceSelector, normalizeImagePriceSelector } from "@/lib/image-pricing";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
+import { MODEL_GENERATION_OPERATIONS, modelParameterLabel, modelParameterValueLabel, modelParameterValues } from "@/lib/model-generation";
 import type { LogicalModelQuote, ModelQuoteRequest, ModelRequestIntent } from "@/services/api/logical-models";
 import { modelOptionName, resolveModelChannel, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
 
 export type ModelPriceTier = NonNullable<NonNullable<AiConfig["channels"][number]["modelCosts"]>[number]["logicalPriceTiers"]>[number];
+
+export const MODEL_PRICE_OPTIONS: Record<string, string[]> = {
+    texture: ["true", "false"],
+    texture_quality: ["fast", "standard", "detailed", "extreme"],
+    pbr: ["true", "false"],
+    geometry_quality: ["standard", "detailed"],
+    quad: ["true", "false"],
+    smart_low_poly: ["true", "false"],
+    texture_size: ["512", "1024", "2048"],
+};
+
+export function modelPriceOptionNames(providerModelKey: string): string[] {
+    const model = providerModelKey.trim().toLowerCase();
+    if (model === "trellis") return ["texture_size"];
+    const tripo = /^(tp1-)?tripo3d-(v3\.1|p1|p2)$/.exec(model);
+    const official = /^(v3\.1|p1|p2)-\d{8}$/.exec(model);
+    if (!tripo && !official) return Object.keys(MODEL_PRICE_OPTIONS);
+    const series = tripo?.[2] || official?.[1];
+    const names = ["texture", "texture_quality", "pbr"];
+    if (series === "v3.1") names.push("geometry_quality", ...(official ? ["smart_low_poly"] : []));
+    if (tripo?.[1] && series !== "p1") names.push("quad");
+    return names;
+}
+
+export function modelPriceSpecLabel(selector: Record<string, string>) {
+    const operation = MODEL_GENERATION_OPERATIONS.find((item) => item.value === selector.operation);
+    const options = Object.keys(MODEL_PRICE_OPTIONS)
+        .filter((name) => selector[name] && selector[name] !== "*")
+        .map((name) => `${modelParameterLabel(name)}：${modelParameterValueLabel(name, selector[name])}`);
+    return [operation?.label, ...options].filter(Boolean).join(" / ");
+}
+
+// 上游型号可能由所选价格档覆盖。默认值和最终计价统一由后端按实际线路确定。
+export function hasModelSpecPricing(tiers: ModelPriceTier[] = []) {
+    return tiers.some((tier) => Object.keys(tier.selector || {}).some((name) => Object.hasOwn(MODEL_PRICE_OPTIONS, name)));
+}
+
+export function modelPriceOptions(config: AiConfig, defaults?: Record<string, unknown>) {
+    const parameters = { ...defaults, ...modelParameterValues(config) };
+    return Object.fromEntries(
+        Object.keys(MODEL_PRICE_OPTIONS)
+            .filter((name) => parameters[name] != null && parameters[name] !== "" && !(parameters.texture === false && (name === "pbr" || name === "texture_quality")))
+            .map((name) => [name, parameters[name]]),
+    );
+}
 
 type ModelCreditCost = {
     model: string;
@@ -26,6 +72,7 @@ export function requestCreditCost(options: { channelMode: string; modelCosts?: M
     const optimizationFee = (price: number | undefined) => (promptOptimizationEnabled ? (price || 0) / 1_000_000 : 0);
     if (cost.pricePolicy === "channel") {
         if (!options.config) return null;
+        if (options.capability === "model" && hasModelSpecPricing(cost.logicalPriceTiers)) return null;
         const tiers = priceTiersForCurrentSelection(cost.logicalPriceTiers || [], options.capability, options.config, options.requirements);
         if (!tiers.length) return null;
         const first = tiers[0];
@@ -138,7 +185,7 @@ export function modelQuoteDescription(quote: LogicalModelQuote) {
 }
 
 /**
- * 逻辑模型、直连视频模型和启用按次分时价格的模型使用服务端报价；
+ * 逻辑模型、视频模型、3D 规格档和按次分时价格使用服务端报价；
  * 其余直连文本 / 图片模型沿用前端价格档展示。
  */
 export function modelQuoteRequest(config: AiConfig, value: string, capability?: ModelCapability, requirements?: ModelRequirements): ModelQuoteRequest | undefined {
@@ -150,6 +197,7 @@ export function modelQuoteRequest(config: AiConfig, value: string, capability?: 
         cost &&
         !cost.logicalModelId &&
         capability !== "video" &&
+        !(capability === "model" && hasModelSpecPricing(cost.logicalPriceTiers)) &&
         cost.billingMode !== "image_usage" &&
         !cost.logicalPriceTiers?.some((tier) => tier.billingMode === "image_usage") &&
         !hasFixedRequestTimePricing(cost.logicalPriceTiers)
@@ -179,12 +227,23 @@ export function systemModelQuoteRequest(config: AiConfig, value: string, capabil
             video: input?.videoCount || 0,
             audio: input?.audioCount || 0,
         },
-        options: {
-            ...(capability === "image" || capability === "video" ? {} : requirements?.options || {}),
-            ...modelRequestOptions(config, capability),
-            ...(capability === "image" ? { count: 1 } : {}),
-        },
+        options:
+            capability === "model"
+                ? {}
+                : {
+                      ...(capability === "image" || capability === "video" ? {} : requirements?.options || {}),
+                      ...modelRequestOptions(config, capability),
+                      ...(capability === "image" ? { count: 1 } : {}),
+                  },
     };
+    if (capability === "model") {
+        intent.operation = requirements?.operation || config.modelOperation || "text_to_model";
+        try {
+            intent.options = modelPriceOptions(config, cost.defaultOptions);
+        } catch {
+            return undefined;
+        }
+    }
     const durations = referenceVideoQuoteDurations(input);
     if (capability === "video" && durations) intent.referenceVideoDurationsMs = durations;
     return cost.logicalModelId ? { logicalModelID: cost.logicalModelId, intent } : { channelId: channel.id, modelKey: modelOptionName(value), intent };
@@ -235,7 +294,15 @@ function creditAmount(billingMode: "fixed_request" | "per_second", unitPriceMicr
 
 function priceSelectorForRequest(capability: ModelCapability | undefined, config: AiConfig, requirements?: ModelRequirements) {
     const requested: Record<string, string> = {};
-    if (capability === "model" && requirements?.operation) requested.operation = requirements.operation;
+    if (capability === "model") {
+        requested.operation = requirements?.operation || config.modelOperation || "text_to_model";
+        try {
+            for (const [name, value] of Object.entries(modelPriceOptions(config))) requested[name] = String(value);
+        } catch {
+            // 输入错误由参数面板显示。
+        }
+        return requested;
+    }
     if (capability) config = requestPricingConfig(config, config.model || (capability === "image" ? config.imageModel : config.videoModel), capability, requirements);
     if (capability === "video") {
         const input = requirements?.input;

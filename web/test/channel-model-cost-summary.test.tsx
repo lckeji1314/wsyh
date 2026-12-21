@@ -47,6 +47,12 @@ const item: ChannelModel = {
 };
 const render = (tiers: ChannelModelPriceTier[], capability: ChannelModel["capability"] = "image") => renderToStaticMarkup(<ChannelModelCostSummary item={{ ...item, capability, priceTiers: tiers }} />);
 
+test("3D 价格摘要显示生成方式、贴图和网格规格的中文名称", () => {
+    const html = render([{ ...tier, selector: { operation: "multiview_to_model", texture_quality: "detailed", quad: "true" } }], "model");
+    for (const label of ["多视图生成", "贴图质量", "精细", "四边面网格", "开启"]) expect(html).toContain(label);
+    expect(html).not.toContain("texture_quality");
+});
+
 test("fixed and per-second specifications show cost, sale and markup", () => {
     const fixed = render([tier]);
     expect(fixed).toContain("默认规格");

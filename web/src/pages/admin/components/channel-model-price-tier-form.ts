@@ -3,6 +3,7 @@ import type { ModelCapabilityConfig } from "@/lib/model-capabilities";
 import type { ImageCapabilityConfig } from "@/lib/model-capabilities";
 import type { ChannelModel, ChannelModelPriceTier, TokenPriceRule } from "@/services/api/wallet";
 import { imagePricingToForm, imagePricingPayload, validImagePricingForm, type ImagePricingForm } from "@/lib/image-usage-pricing";
+import { MODEL_PRICE_OPTIONS } from "@/lib/model-pricing";
 
 export type PriceTierMatchMode = "default" | "advanced";
 
@@ -110,6 +111,7 @@ export type PriceTierFormValues = {
     imagePricing?: ImagePricingForm;
     costImagePricing?: ImagePricingForm;
     promptOptimizationPrice?: number | null;
+    /** 图片和 3D 协议的动态参数条件，存入同一个价格档选择器。 */
     imageSelector?: Record<string, string>;
     matchMode: PriceTierMatchMode;
     operation: string;
@@ -198,7 +200,8 @@ export function priceTierToForm(tier: ChannelModelPriceTier, image?: ImageCapabi
         delete selector.quality;
         delete selector.resolution;
     }
-    const candidates = image?.parameters ? Object.values(selector) : [selector.operation, selector.imageResolution, selector.quality, selector.resolution, selector.size, selector.fpsBand];
+    const candidates =
+        image?.parameters || Object.keys(selector).some((key) => Object.hasOwn(MODEL_PRICE_OPTIONS, key)) ? Object.values(selector) : [selector.operation, selector.imageResolution, selector.quality, selector.resolution, selector.size, selector.fpsBand];
     const hasSpecificMatch = candidates.some((value) => value && value !== "*") || (tier.resolution && tier.resolution !== "*");
     return {
         imagePricing: imagePricingToForm(tier.imagePricing),
@@ -259,6 +262,12 @@ export function skuSelectorFromForm(capability: ModelCapabilityChoice, tier: Pri
     if (tier.matchMode !== "advanced") return {};
     const selector: Record<string, string> = {};
     if (tier.operation && tier.operation !== "*") selector.operation = tier.operation;
+    if (capability === "model") {
+        for (const [name, value] of Object.entries(tier.imageSelector || {})) {
+            if (value && value !== "*") selector[name] = value;
+        }
+        return selector;
+    }
     if (capability === "video") {
         if (tier.resolution && tier.resolution !== "*") selector.vquality = tier.resolution;
         if (capabilityConfig?.video?.processing && tier.fpsBand && tier.fpsBand !== "*") selector.fpsBand = tier.fpsBand;

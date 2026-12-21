@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/protocol"
 )
 
 func (s *Service) invalidateRouteCatalog() {
@@ -296,14 +297,41 @@ func channelModelHasActivePriceTier(channelModel model.ChannelModel) bool {
 	return false
 }
 
+func channelPriceSelector(channelModel model.ChannelModel, intent ModelRequestIntent, defaults bool, specs ...CapabilitySpec) (map[string]string, []protocol.ImageParameter) {
+	if channelModel.Capability == "model" {
+		return modelPriceSelector(channelModel, "", intent, defaults), nil
+	}
+	if fields := imagePriceParametersForChannel(channelModel, specs...); fields != nil {
+		return imagePriceSelectorForParameters(fields, intent), fields
+	}
+	return skuSelectorForIntent(intent), nil
+}
+
+func modelPriceSelector(channel model.ChannelModel, upstream string, intent ModelRequestIntent, defaults bool) map[string]string {
+	selector := skuSelectorForIntent(intent)
+	fields := modelPriceDefaults(string(channel.Protocol), firstNonEmpty(upstream, channel.ProviderModelKey, channel.ModelKey))
+	for name := range modelPriceOptions {
+		value, supported := fields[name]
+		if fields != nil && !supported {
+			continue
+		}
+		if explicit := intent.Options[name]; explicit != nil && explicit != "" {
+			selector[name] = normalizedScalar(explicit)
+		} else if defaults && value != "" {
+			selector[name] = value
+		}
+	}
+	if selector["texture"] == "false" {
+		delete(selector, "texture_quality")
+		delete(selector, "pbr")
+	}
+	return selector
+}
+
 // channelModelPriceTierForIntent 使用“精确规格优先、通配规格兜底”的规则。SKU 选择器与
 // 运行意图使用同一组规范键，因而图片质量/画幅、视频分辨率/时长和生成操作都能独立定价。
 func channelModelPriceTierForIntent(channelModel model.ChannelModel, intent ModelRequestIntent, specs ...CapabilitySpec) *model.ChannelModelPriceTier {
-	selector := skuSelectorForIntent(intent)
-	parameters := imagePriceParametersForChannel(channelModel, specs...)
-	if parameters != nil {
-		selector = imagePriceSelectorForParameters(parameters, intent)
-	}
+	selector, parameters := channelPriceSelector(channelModel, intent, true, specs...)
 	bestScore := -1
 	var best *model.ChannelModelPriceTier
 	for index := range channelModel.PriceTiers {
@@ -318,7 +346,11 @@ func channelModelPriceTierForIntent(channelModel model.ChannelModel, intent Mode
 				continue
 			}
 		}
-		matched, score := matchSKUSelector(tierSelector, selector)
+		requested := selector
+		if channelModel.Capability == "model" && tier.ProviderModelKey != "" && tier.ProviderModelKey != channelModel.ProviderModelKey {
+			requested = modelPriceSelector(channelModel, tier.ProviderModelKey, intent, true)
+		}
+		matched, score := matchSKUSelector(tierSelector, requested)
 		if !matched {
 			continue
 		}
@@ -333,11 +365,7 @@ func channelModelPriceTierForIntent(channelModel model.ChannelModel, intent Mode
 // omitted from the intent is still a choice, while every supplied selector
 // value must be compatible with at least one active, configured tier.
 func channelModelHasCompatiblePriceTier(channelModel model.ChannelModel, intent ModelRequestIntent, specs ...CapabilitySpec) bool {
-	requested := skuSelectorForIntent(intent)
-	parameters := imagePriceParametersForChannel(channelModel, specs...)
-	if parameters != nil {
-		requested = imagePriceSelectorForParameters(parameters, intent)
-	}
+	requested, parameters := channelPriceSelector(channelModel, intent, false, specs...)
 	for _, tier := range channelModel.PriceTiers {
 		if !tier.Enabled || !tier.PriceConfigured {
 			continue

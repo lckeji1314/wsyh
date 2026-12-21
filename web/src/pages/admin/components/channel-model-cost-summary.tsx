@@ -1,4 +1,5 @@
 import { imageQualityLabel } from "@/lib/image-quality";
+import { modelPriceSpecLabel } from "@/lib/model-pricing";
 import type { ChannelModel, ChannelModelPriceTier } from "@/services/api/wallet";
 import { priceCurrencyUnit } from "@/services/api/user-groups";
 import { AdminStatusBadge } from "./admin-ui";
@@ -9,7 +10,7 @@ export function ChannelModelCostSummary({ item }: { item: ChannelModel }) {
     if (!tiers.length) return <AdminStatusBadge label="无已启用规格" tone="warning" />;
     const renderTier = (tier: ChannelModelPriceTier) => (
         <div className="admin-model-cost-tier" key={tier.id}>
-            <div className="admin-model-cost-spec">{specificationLabel(tier)}</div>
+            <div className="admin-model-cost-spec">{specificationLabel(tier, item)}</div>
             <div className="admin-model-cost-value">{priceLabel(tier, item.capability, item.priceCurrency)}</div>
         </div>
     );
@@ -60,8 +61,9 @@ function priceLabel(tier: ChannelModelPriceTier, capability: ChannelModel["capab
     });
 }
 
-export function specificationLabel(tier: ChannelModelPriceTier) {
+export function specificationLabel(tier: ChannelModelPriceTier, item?: ChannelModel) {
     const selector = tier.selector || {};
+    if (item?.capability === "model") return modelPriceSpecLabel(selector) || "默认规格";
     const specific = (value?: string) => (value && value !== "*" ? value : "");
     const operation = specific(selector.operation);
     const resolution = specific(selector.vquality) || specific(tier.resolution);

@@ -1087,6 +1087,17 @@ func (s *Service) channelModelPriceTierForBilling(channelModel model.ChannelMode
 		}
 	}
 	var specs []CapabilitySpec
+	if capability == "model" {
+		spec, err := channelModelCapabilitySpec(channelModel, s.protocolRegistry())
+		if err != nil {
+			return nil, err
+		}
+		tier := channelModelPriceTierForIntent(channelModel, intent, spec)
+		if priceTierID != "" && (tier == nil || tier.ID != priceTierID) {
+			return nil, BadAuthRequest("价格档与实际生成参数不一致，请重新选择")
+		}
+		return tier, nil
+	}
 	if normalizeCapability(capability) == "image" && strings.TrimSpace(channelModel.CapabilityConfigJSON) != "" {
 		spec, err := channelModelCapabilitySpec(channelModel, s.protocolRegistry())
 		if err != nil {

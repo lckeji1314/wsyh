@@ -60,6 +60,75 @@ func TestResolveLogicalModelFreezesPromptOptimizationBeforeBilling(t *testing.T)
 	}
 }
 
+func TestModelPriceTiersMatchEffectiveParameters(t *testing.T) {
+	item := model.ChannelModel{Capability: "model", Protocol: "cangyuan-tripo3d-tp1", ProviderModelKey: "tp1-tripo3d-p2"}
+	item.PriceTiers = []model.ChannelModelPriceTier{
+		newSelectionPriceTier("base", `{}`, "", "fixed_request"),
+		newSelectionPriceTier("plain", `{"texture":"false"}`, "", "fixed_request"),
+		newSelectionPriceTier("standard", `{"texture_quality":"standard","quad":"false"}`, "", "fixed_request"),
+		newSelectionPriceTier("pbr", `{"texture_quality":"standard","quad":"false","pbr":"true"}`, "", "fixed_request"),
+	}
+	for _, tc := range []struct {
+		options map[string]any
+		want    string
+	}{
+		{nil, "standard"},
+		{map[string]any{"pbr": true}, "pbr"},
+		{map[string]any{"texture": false, "pbr": true, "texture_quality": "standard"}, "plain"},
+		{map[string]any{"quad": true}, "base"},
+	} {
+		tier := channelModelPriceTierForIntent(item, ModelRequestIntent{Capability: "model", Operation: "text_to_model", Options: tc.options})
+		if tier == nil || tier.ID != tc.want {
+			t.Fatalf("options=%v tier=%+v want=%s", tc.options, tier, tc.want)
+		}
+	}
+	item.ProviderModelKey = "trellis"
+	item.Protocol = "cangyuan-trellis"
+	item.PriceTiers = []model.ChannelModelPriceTier{newSelectionPriceTier("default-size", `{"texture_size":"1024","operation":"image_to_model"}`, "", "fixed_request")}
+	intent := ModelRequestIntent{Capability: "model", Operation: "image_to_model"}
+	if tier := channelModelPriceTierForIntent(item, intent); tier == nil || tier.ID != "default-size" {
+		t.Fatalf("Trellis default size = %+v", tier)
+	}
+	intent.Options = map[string]any{"texture_size": "2048"}
+	if tier := channelModelPriceTierForIntent(item, intent); tier != nil {
+		t.Fatalf("unexpected Trellis tier %+v", tier)
+	}
+}
+
+func TestLogicalModelPriceUsesActual3DParameters(t *testing.T) {
+	tier := newSelectionPriceTier("precise", `{"operation":"image_to_model","texture_quality":"detailed"}`, "tp1-tripo3d-p2", "fixed_request")
+	svc, _, _, channel := createSystemChannelSelectionFixture(t, "model", "cangyuan-tripo3d-tp1", nil, []model.ChannelModelPriceTier{tier})
+	channel.PriceTiers = []model.ChannelModelPriceTier{tier}
+	spec, err := CapabilitySpecFromModelCapabilityConfig(nil, "model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.routeCatalogTTL = time.Hour
+	svc.routeCatalog = &routeCatalogSnapshot{LoadedAt: time.Now(), Models: map[string]cachedLogicalModel{"logical": {
+		Model:       model.LogicalModel{ID: "logical", Capability: "model", PricePolicy: "channel"},
+		ProductSpec: spec, Routes: []cachedLogicalRoute{{
+			Route: model.LogicalModelRoute{ID: "route", Enabled: true, Weight: 1}, CapabilitySpec: spec, ChannelModel: channel,
+		}},
+	}}}
+	input := map[string]any{
+		"mode": "model", "operation": "image_to_model", "referenceImages": []any{map[string]any{}},
+		"config":            map[string]any{"modelParameters": map[string]any{"texture_quality": "detailed", "face_limit": 2000}},
+		"capabilityOptions": map[string]any{"texture_quality": "standard"},
+	}
+	routed, selected, err := svc.resolveTaskModelSelection(testGroupUserID(svc), input, "logical", "canvas_model", "image_to_model", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := selected["config"].(map[string]any)
+	params := config["modelParameters"].(map[string]any)
+	if routed.PriceTier == nil || routed.PriceTier.ID != "precise" || params["texture_quality"] != "detailed" || params["face_limit"] != 2000 || config["providerModelKey"] != "tp1-tripo3d-p2" {
+		t.Fatalf("selection drifted: %+v", config)
+	}
+	if _, err := svc.ResolveLogicalModel(nil, "logical", ModelRequestIntent{Capability: "model", Operation: "image_to_model", Options: map[string]any{"texture_quality": "standard"}}); err == nil {
+		t.Fatal("unpriced 3D specification matched")
+	}
+}
+
 func TestImagePriceTiersMatchResolutionAndActualReferences(t *testing.T) {
 	channelModel := model.ChannelModel{}
 	for _, operation := range []string{"text_to_image", "image_to_image"} {

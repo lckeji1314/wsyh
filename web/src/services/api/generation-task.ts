@@ -4,6 +4,7 @@ import { createClientUUID } from "@/lib/client-id";
 import { audioCapabilityForConfig, audioConfigWithSourceParameters, audioParameterValuesForConfig, normalizeAudioFormatForConfig, normalizeAudioVoiceForConfig } from "@/lib/audio-generation";
 import { imageParameterRequest } from "@/lib/image-parameters";
 import { modelGenerationReferences, modelParameterValues } from "@/lib/model-generation";
+import { modelPriceOptions } from "@/lib/model-pricing";
 import { getMediaBlob } from "@/services/file-storage";
 import { getImageBlob } from "@/services/image-storage";
 import { resourceIdFromStorageKey, resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
@@ -573,7 +574,7 @@ function workflowPublicExecution(workflow: GenerationWorkflowExecution) {
 }
 
 function logicalCapabilityOptions(config: AiConfig, mode: BackendGenerationMode) {
-    if (mode === "model") return modelParameterValues(config);
+    if (mode === "model") return modelPriceOptions(config);
     if (mode === "audio" && audioCapabilityForConfig(config)) return {};
     if (mode === "image") {
         const values = imageParameterRequest(modelCapabilityConfigFor(config, config.model).image!, config, true);

@@ -29,9 +29,17 @@ description: 基于声明式 .yingce-plugin 发行模型在后台配置、校验
 
 3D 协议使用能力 `model`，通过 `request.operation` 区分 `text_to_model`、`image_to_model`、`multiview_to_model`，参考图片继续使用 `request.images`。供应商参数放在 `request.providerOptions[providerId]`，模型结果映射到 `response.models`。支持自包含 GLB/glTF，复用现有任务轮询、下载转存和素材登记。
 
-官方 Tripo `1.0.2` 包位于 `plugin-packages/tripo-official.yingce-plugin`，作用域包含系统渠道、用户渠道、画布和首页创作（`creation`）。第三方文档对应的 `plugin-packages/cangyuan-tripo3d.protocol.json` 是可整体粘贴到高级 JSON 编辑器的单协议清单，无需另装第三方包。模型渠道选择“3D 模型”，配置按次价格，可按三种生成方式分别定价；上游积分字段不直接作为本平台积分售价。完整请求与响应校验示例见官方包内 README。
+官方 Tripo `1.0.2` 包位于 `plugin-packages/tripo-official.yingce-plugin`，作用域包含系统渠道、用户渠道、画布和首页创作（`creation`）。第三方文档对应的 `plugin-packages/cangyuan-tripo3d.protocol.json` 是可整体粘贴到高级 JSON 编辑器的单协议清单，无需另装第三方包。模型渠道选择“3D 模型”，配置按次价格；每个价格档可绑定上游型号，并按操作和有效模型规格设置条件。完整请求与响应校验示例见官方包内 README。
 
 首页、画布节点和素材生成窗口复用相同参数面板，选择的参数保存在 `modelParameters`，请求时合入当前绑定协议的参数命名空间。多视图使用 `front/left/back/right`，需要正面，视角不得重复；参考图片必须能通过公共 HTTP(S) 地址交付给 Tripo。Tripo 的图片和多视图操作不发送文本提示词，界面不提供无效的补充描述。结果在画布以模型文件卡片呈现，保存后可在世界引擎选择并加载；不新增画布内交互式 3D 预览。
+
+### 3D 规格价格选择
+
+价格档 `selector` 可包含 `operation`（`text_to_model`、`image_to_model`、`multiview_to_model`）以及模型规格 `texture`、`texture_quality`、`geometry_quality`、`quad`、`pbr`、`texture_size`、`smart_low_poly`。布尔条件使用 `"true"` / `"false"`；质量条件采用协议允许值，`texture_size` 为 `"512"`、`"1024"` 或 `"2048"`。后台按绑定协议和上游型号展示及校验有效条件，不能据全局字段列表假定每个型号都支持。关闭贴图的价格档不能再指定贴图质量或 PBR。
+
+默认计价规格由服务端按协议和上游型号统一解析，显式请求值优先；报价与建单共用同一操作、参数及价格选择。多档匹配时优先采用条件最具体的已配置档，`*` 或无条件档可作默认回退。没有启用且已配置的匹配价格时，不开放该规格的生成。`seed`、各类随机种子及 `face_limit` 不参与定价。当前 3D 仍按次使用配置的固定价格预扣和结算，不按上游积分点数实际用量结算。
+
+中文界面中的参数名称、选项标签和说明复用共享本地化内容，提交仍保持协议字段名及原始值；首页、画布与素材生成窗口遵循相同参数合同。
 
 ## 音频与音乐操作
 

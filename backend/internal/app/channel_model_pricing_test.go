@@ -11,6 +11,30 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestModelPriceTierSelectorValidation(t *testing.T) {
+	request := ChannelModelRequest{PriceTiers: []ChannelModelPriceTierRequest{
+		{Selector: map[string]string{"operation": "image_to_model", "texture": "false"}},
+		{Selector: map[string]string{"operation": "image_to_model", "texture_quality": "standard"}},
+	}}
+	nextID := func(string) (string, error) { return newID(), nil }
+	tiers, err := normalizeChannelModelPriceTiersWithIDs(request, "model", "cangyuan-tripo3d-tp1", "tp1-tripo3d-p2", nextID)
+	if err != nil || len(tiers) != 2 {
+		t.Fatalf("mutually exclusive texture tiers = %v %v", tiers, err)
+	}
+	for _, invalid := range []map[string]string{
+		{"texture": "false", "texture_quality": "detailed"}, {"texture": "false", "pbr": "false"}, {"seed": "1"}, {"geometry_quality": "detailed"}, {"texture_quality": "fast"}, {"texture": "on"},
+	} {
+		request.PriceTiers = []ChannelModelPriceTierRequest{{Selector: invalid}}
+		if _, err := normalizeChannelModelPriceTiersWithIDs(request, "model", "cangyuan-tripo3d-tp1", "tp1-tripo3d-p2", nextID); err == nil {
+			t.Fatalf("invalid tier accepted: %v", invalid)
+		}
+	}
+	request.PriceTiers = []ChannelModelPriceTierRequest{{ProviderModelKey: "trellis", Selector: map[string]string{"operation": "text_to_model"}}}
+	if _, err := normalizeChannelModelPriceTiersWithIDs(request, "model", "cangyuan-trellis", "trellis", nextID); err == nil {
+		t.Fatal("Trellis accepted a text-only price tier")
+	}
+}
+
 func TestNormalizeFixedRequestTimePriceRules(t *testing.T) {
 	price, zero, negative, excessive := int64(6*CreditScale), int64(0), int64(-1), int64(1_000_000*CreditScale+1)
 	valid := model.TokenPriceRule{Enabled: true, Weekdays: []int{7, 1, 1}, Start: "00:00", End: "24:00", UnitPriceMicrocredits: &price}

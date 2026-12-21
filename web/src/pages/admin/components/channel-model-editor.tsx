@@ -109,7 +109,7 @@ export function ChannelModelEditor({
         },
     };
     const busy = saving || testing;
-    const selectorIssues = modelCapability ? priceSelectorProblems({ capability: modelCapability, protocol: modelProtocol, capabilityConfig, priceTiers, protocols }) : [];
+    const selectorIssues = modelCapability ? priceSelectorProblems({ capability: modelCapability, protocol: modelProtocol, providerModelKey: modelUpstream, capabilityConfig, priceTiers, protocols }) : [];
 
     useEffect(() => {
         // 复制草稿保留预填协议，但预填本身不构成新的明确选择事件。
@@ -623,6 +623,7 @@ export function ChannelModelEditor({
                                                                 validateChannelModelPrices({
                                                                     capability: form.getFieldValue("capability"),
                                                                     protocol: form.getFieldValue("protocol"),
+                                                                    providerModelKey: modelUpstream,
                                                                     priceTiers: value,
                                                                     capabilityConfig: form.getFieldValue("capabilityConfig"),
                                                                     protocols,
@@ -651,6 +652,7 @@ export function ChannelModelEditor({
                                                                     protocol={modelProtocol}
                                                                     capabilityConfig={capabilityConfig}
                                                                     modelUpstream={modelUpstream}
+                                                                    protocols={protocols}
                                                                     audioOutput={protocolDefinition?.audio?.output}
                                                                     onDirty={() => {
                                                                         dirtyRef.current = true;
@@ -669,7 +671,8 @@ export function ChannelModelEditor({
                                                                 block
                                                                 icon={<Plus className="size-4" />}
                                                                 onClick={() => {
-                                                                    add(defaultPriceTier(hasDefaultPriceTier ? "advanced" : "default"));
+                                                                    const tier = defaultPriceTier(hasDefaultPriceTier ? "advanced" : "default");
+                                                                    add(modelCapability === "model" ? { ...tier, unitPrice: null, priceConfigured: false, enabled: false } : tier);
                                                                     pages.reveal(fields.length);
                                                                 }}
                                                             >
@@ -701,7 +704,7 @@ export function ChannelModelEditor({
 
 function CapabilitySections({ capability, protocol, templates, inputs, parameters }: { capability?: FormValues["capability"]; protocol?: ModelProtocolDefinition; templates: ReactNode; inputs: ReactNode; parameters: ReactNode }) {
     const [view, setView] = useState<"parameters" | "inputs" | "templates">("parameters");
-    if (capability === "model") return <Alert type="info" title="3D 参数由所选协议提供" description="生成时选择文字、图片或多视图及协议参数；在积分定价中设置统一或按生成方式的每次价格。" />;
+    if (capability === "model") return <Alert type="info" title="3D 参数由所选协议提供" description="在「积分定价」中可设置统一价格，也可按生成方式、贴图或网格规格分别设置每次价格。" />;
     if (capability !== "image" && capability !== "video")
         return (
             <>

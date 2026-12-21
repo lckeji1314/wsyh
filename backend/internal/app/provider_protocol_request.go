@@ -118,7 +118,8 @@ func protocolRequestFromInput(input canvasGenerationInput) protocol.GenerationRe
 		Watermark: request.Watermark, Format: input.Config.AudioFormat,
 	}
 	request.ProviderOptions = make(map[string]map[string]any)
-	if configured, ok := input.Metadata["providerOptions"].(map[string]any); ok && (input.Mode != "image" || input.Config.ImageParameters == nil) {
+	// 系统 3D 任务在选价时已确定参数，不能再从客户端元数据补入未计价的规格。
+	if configured, ok := input.Metadata["providerOptions"].(map[string]any); ok && (input.Mode != "image" || input.Config.ImageParameters == nil) && (input.Mode != "model" || input.Config.ChannelID == "") {
 		for namespace, raw := range configured {
 			if options, ok := raw.(map[string]any); ok {
 				request.ProviderOptions[strings.TrimSpace(namespace)] = options

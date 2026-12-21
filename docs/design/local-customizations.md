@@ -100,7 +100,7 @@
 
 | 内容 | 保留的行为 | 主要代码入口 |
 | --- | --- | --- |
-| 3D 模型生成 | 首页、画布、素材库与世界引擎复用文字、单图和多视图生成及参数设置；`model` 节点保存操作、参数、视角与素材身份，沿用任务轮询、转存、恢复和按次计费。节点展示文件信息或可用缩略图，模型加载在世界引擎内完成；世界引擎同时保留生成与选择已有模型素材。Agent/MCP 沿用媒体目录、生成审批和回写。官方 Tripo 1.0.2 增加 creation 作用域，第三方六型号保持可粘贴协议 JSON；不另建供应商 API、存储或钱包链路 | `web/src/pages/create/`、`web/src/components/model-settings-panel.tsx`、`components/assets/model-generation-modal.tsx`、`components/canvas/`、`lib/canvas/generation-contract.ts`、`services/api/generation-task.ts`、`services/project-asset-sync.ts`、`backend/internal/canvas/contract/`、`internal/app/cloud_agent_media*`、`provider_protocol*`、`task_media*`、`plugin-packages/tripo-official/`、`plugin-packages/cangyuan-tripo3d.protocol.json` |
+| 3D 模型生成 | 首页、画布、素材库与世界引擎复用文字、单图、多视图及中文参数标签和说明；`model` 节点保存操作、参数、视角与素材身份，沿用任务轮询、转存与恢复。后台按协议、上游型号、操作及有效规格配置固定按次价格，服务端统一解析计价默认值，报价和建单共用参数，最具体规格优先、默认档回退，未配置匹配价不开放；随机种子和 `face_limit` 不参与定价，不按上游积分点数实际用量结算。节点展示文件信息或可用缩略图，模型加载在世界引擎内完成；世界引擎同时保留生成与选择已有模型素材。Agent/MCP 沿用媒体目录、生成审批和回写。官方 Tripo 1.0.2 增加 creation 作用域，第三方六型号保持可粘贴协议 JSON；不另建供应商 API、存储或钱包链路 | `web/src/pages/create/`、`web/src/components/model-settings-panel.tsx`、`components/assets/model-generation-modal.tsx`、`components/canvas/`、`lib/canvas/generation-contract.ts`、`lib/model-pricing.ts`、`services/api/generation-task.ts`、`services/project-asset-sync.ts`、`backend/internal/canvas/contract/`、`internal/app/channel_models_pricing.go`、`model_router.go`、`task_creation.go`、`logical_model_quote.go`、`cloud_agent_media*`、`provider_protocol*`、`task_media*`、`plugin-packages/tripo-official/`、`plugin-packages/cangyuan-tripo3d.protocol.json` |
 | 音频与模型创作历史 | 首页五种模式保留各自模型与参数，音频按实际输出展示多音轨、文本、资料或文件；历史复用原修订接口，保存音频参数、模型操作及参数、受控曲目来源身份和资源结果摘要，云端校验归属，临时地址不持久化。非音频输出禁止按输出秒数计价，audio/mixed 保留既有首个音频实测结算，按次计价保持 | `web/src/pages/create/`、`stores/use-creation-preferences-store.ts`、`pages/tasks/task-detail-modal.tsx`、`backend/internal/app/creation_history.go`、`channel_models_pricing.go`、`logical_models.go`、`finance.go`、`logical_model_quote.go` |
 | 管理员邮件群发 | 邮件记录页提供全体用户、逐行邮箱和搜索多选用户三种收件方式；主题与纯文本正文复用现有通知模板、SMTP 和发送日志。批次冻结去重收件人，管理员幂等键防重复提交；已有 Worker 逐封领取投递，进度来自持久明细，未知结果不自动重发，重启继续未领取项。无邮箱/无效邮箱用户统计跳过；不套用验证码登录的已验证资格 | `web/src/pages/admin/email-logs/`、`web/src/services/api/email.ts`、`backend/internal/app/email_broadcast.go`、`backend/internal/repository/email_broadcast.go`、`backend/internal/model/models_email.go`、`backend/internal/handler/email_routes.go`、定制迁移 142 |
 | 邮箱验证码登录 | 后台「登录与注册」复用现有认证策略开关，保存时保留其他策略并刷新公开登录配置；前台复用共用验证码表单。仅已有、启用且邮箱已验证的账号可登录。沿用六位码、十分钟有效、五次尝试和一次性消费；登录票据绑定已有凭据摘要，改密后失效，邮箱比较忽略大小写。统一验证码与个人邮箱验证共享六十秒冷却及每小时五次、每天二十次额度，跨 UTC 日期也保留冷却；管理员实际更换邮箱时清除验证状态 | `web/src/pages/admin/components/access-settings-panel.tsx`、`email-settings-panel.tsx`、`web/src/pages/admin/settings/runtime-policy-settings-page.tsx`、`backend/internal/auth/verification.go`、`account.go`、`backend/internal/repository/notifications.go`、`backend/internal/app/admin_users.go` |
@@ -1144,3 +1144,10 @@
 
 - 在 `backend/internal/database/migration_custom.go` 追加定制迁移 150，保留 149 的名称和校验值。对已登记 149 的旧库，仅补齐 `auth_sessions` 缺失的 `totp_verified_at` 或 `totp_setup_until`。旧会话的验证时间与绑定授权保持原值，缺失列新增后为空。
 - `backend/internal/database/migrations.go` 同步定制版本。保留 `migrations_test.go` 对旧库重复升级、已有会话保留和新会话字段写入及读取的回归检查。
+
+### 2026-12-11：3D 规格定价与参数中文说明
+
+- 首页、画布和素材生成窗口共用的模型设置显示中文字段标签、选项与说明，协议原始参数名和值保持。后台价格条件根据绑定协议及上游型号筛选，支持 `selector.operation` 和 `texture/texture_quality/geometry_quality/quad/pbr/texture_size/smart_low_poly` 中当前型号有效的规格。
+- 服务端统一解析计价默认值，报价和建单读取同一组生成参数；最具体匹配档优先，通配或无条件档回退，未启用或未配置价格不开放。`seed`、各类随机种子及 `face_limit` 不参与价格档匹配。当前仍按规格固定按次价预扣和结算，不宣称按上游积分点数实际用量结算。
+- 合并时保留共享参数本地化、按协议与型号校验价格条件、服务端默认值及报价/建单一致性；主要入口为 `model-settings-panel.tsx`、`lib/model-pricing.ts`、后台价格档表单、`channel_models_pricing.go`、`model_router.go`、`task_creation.go` 和 `logical_model_quote.go`。未新增计费制度、接口或数据表。
+- 验证：前后端规格定价专项已通过，覆盖价格条件、默认值、报价和实际预扣；完整构建与 lint 由本次集成验证统一汇总，未调用真实付费上游。
