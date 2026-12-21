@@ -24,6 +24,7 @@ import { profileWechatURL } from "@/services/api/wechat";
 import { getNotificationSettings, updateNotificationSettings } from "@/services/api/email";
 import { Switch } from "@/components/ui/base/switch";
 import { useUserStore } from "@/stores/use-user-store";
+import { ProfileTOTPCard } from "./profile-totp-card";
 import { profileAvatarError, profilePasswordError, profileReauthReady, profileSecondsRemaining } from "./profile-validation";
 import "./profile-pane.css";
 
@@ -388,7 +389,9 @@ export function ProfilePane() {
                                 ? t("account.settings.profile.verified", { seconds: profileSecondsRemaining(Date.parse(profile.reauthenticatedUntil!), now) })
                                 : (profile.wechatEnabled && profile.wechatBound) || (profile.linuxdoEnabled && profile.linuxdoBound)
                                   ? t("auth.wechat.verifyHint")
-                                  : t("account.settings.profile.verifyUnavailable")}
+                                  : profile.oidcBound
+                                    ? t("account.settings.profile.totp.oidcAccount")
+                                    : t("account.settings.profile.verifyUnavailable")}
                             {reauthResult === "error" && !reauthReady ? (
                                 <p className="profile-reauth-error" role="alert">
                                     {t("account.settings.profile.verifyFailed")}
@@ -401,6 +404,19 @@ export function ProfilePane() {
                         <h3>{t("account.settings.profile.securityTitle")}</h3>
                     </div>
                     <div className="profile-security-grid">
+                        {profile.totp && (profile.totp.enabled || profile.totp.available) ? (
+                            <ProfileTOTPCard
+                                key={profile.user.id}
+                                status={profile.totp}
+                                hasPassword={profile.hasPassword}
+                                identityReady={identityReady}
+                                oidcBound={!!profile.oidcBound}
+                                setupAuthorized={profileReauthReady(profile.totp.setupAuthorizedUntil, now)}
+                                disabled={!!pending}
+                                onFinished={finishSecurityChange}
+                                onRefresh={() => void profileQuery.refetch()}
+                            />
+                        ) : null}
                         <section className="profile-security-card" aria-labelledby="profile-password-title">
                             <div className="profile-card-heading">
                                 <span className="profile-card-icon is-indigo">

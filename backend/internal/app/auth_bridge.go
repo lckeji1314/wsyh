@@ -18,6 +18,8 @@ type (
 	PublicAuthSettings          = auth.PublicAuthSettings
 	AuthSessionResult           = auth.AuthSessionResult
 	AuthUser                    = auth.AuthUser
+	TOTPPolicy                  = auth.TOTPPolicy
+	TOTPRequest                 = auth.TOTPRequest
 	RegistrationSettingRequest  = auth.RegistrationSettingRequest
 	PublicRegistrationSetting   = auth.PublicRegistrationSetting
 	CaptchaSettingRequest       = auth.CaptchaSettingRequest
@@ -157,6 +159,34 @@ func (s *Service) Register(req RegisterRequest) (*AuthSessionResult, error) {
 
 func (s *Service) Login(req LoginRequest) (*AuthSessionResult, error) {
 	return s.authDomain().Login(req)
+}
+
+func (s *Service) TOTPChallenge(cookie string) (*auth.TOTPChallengeInfo, error) {
+	return s.authDomain().TOTPChallenge(cookie)
+}
+
+func (s *Service) VerifyTOTPLogin(cookie, code string, ctx LoginContext) (*AuthSessionResult, error) {
+	return s.authDomain().VerifyTOTPLogin(cookie, code, ctx)
+}
+
+func (s *Service) StartProfileTOTP(actor *model.User, cookie string, req TOTPRequest) (*auth.TOTPSetup, error) {
+	return s.authDomain().StartProfileTOTP(actor, cookie, req)
+}
+
+func (s *Service) ConfirmProfileTOTP(actor *model.User, cookie string, req TOTPRequest) ([]string, error) {
+	return s.authDomain().ConfirmProfileTOTP(actor, cookie, req)
+}
+
+func (s *Service) DisableProfileTOTP(actor *model.User, cookie string, req TOTPRequest) error {
+	return s.authDomain().DisableProfileTOTP(actor, cookie, req)
+}
+
+func (s *Service) AdminTOTPPolicy(actor *model.User) (*TOTPPolicy, error) {
+	return s.authDomain().AdminTOTPPolicy(actor)
+}
+
+func (s *Service) UpdateTOTPPolicy(actor *model.User, policy TOTPPolicy) (*TOTPPolicy, error) {
+	return s.authDomain().UpdateTOTPPolicy(actor, policy)
 }
 
 func (s *Service) LoginRateLimitSubject(account string) (string, error) {

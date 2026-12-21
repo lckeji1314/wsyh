@@ -23,6 +23,7 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 	registerChannelOrderRoutes(r, svc)
 	registerNotificationRoutes(r, svc)
 	registerAuthProfileRoutes(r, svc)
+	registerTOTPRoutes(r, svc)
 	registerWechatRoutes(r, svc)
 	r.GET("/auth/settings", func(c *gin.Context) {
 		settings, err := svc.PublicAuthSettings()
@@ -50,8 +51,7 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		setSessionCookie(c, result.Session, result.MaxAgeSecs)
-		ok(c, gin.H{"user": result.User})
+		respondLogin(c, result, "")
 	})
 	r.POST("/auth/email-code", func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
@@ -144,8 +144,7 @@ func RegisterAuthRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		setSessionCookie(c, result.Session, result.MaxAgeSecs)
-		ok(c, gin.H{"user": result.User})
+		respondLogin(c, result, "")
 	})
 	r.GET("/auth/linuxdo/start", func(c *gin.Context) {
 		if !enforceRateLimit(c, "linuxdo-start:"+c.GetHeader("X-Visitor-IP"), 20, 10*time.Minute) {
@@ -250,7 +249,8 @@ func linuxDOCallbackHandler(svc *service.Service) gin.HandlerFunc {
 			return
 		}
 		if !result.Reauthenticated {
-			setSessionCookie(c, result.Session.Session, result.Session.MaxAgeSecs)
+			redirectLogin(c, result.Session, result.Next)
+			return
 		}
 		c.Redirect(http.StatusFound, result.Next)
 	}
@@ -682,12 +682,12 @@ func passwordResetRateLimitSubject(value string) string {
 	return fmt.Sprintf("%x", sum[:])
 }
 
-func setSessionCookie(c *gin.Context, value string, maxAge int) {
+func setAuthCookie(c *gin.Context, name, path, value string, maxAge int) {
 	secure := c.Request.TLS != nil || strings.EqualFold(strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")), "https")
 	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     service.SessionCookieName,
+		Name:     name,
 		Value:    value,
-		Path:     "/",
+		Path:     path,
 		MaxAge:   maxAge,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
@@ -696,14 +696,43 @@ func setSessionCookie(c *gin.Context, value string, maxAge int) {
 }
 
 func clearSessionCookie(c *gin.Context) {
-	secure := c.Request.TLS != nil || strings.EqualFold(strings.TrimSpace(c.GetHeader("X-Forwarded-Proto")), "https")
-	http.SetCookie(c.Writer, &http.Cookie{
-		Name:     service.SessionCookieName,
-		Value:    "",
-		Path:     "/",
-		MaxAge:   -1,
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		Secure:   secure,
-	})
+	setAuthCookie(c, service.SessionCookieName, "/", "", -1)
+	setAuthCookie(c, totpCookieName, totpCookiePath, "", -1)
+}
+
+// 待验证票据仅发往两步验证接口，所有登录入口在完成验证之前都不能写入正式会话。
+func writeLoginCookies(c *gin.Context, result *service.AuthSessionResult) {
+	c.Header("Cache-Control", "no-store")
+	c.Header("Referrer-Policy", "no-referrer")
+	if result.TOTP != "" {
+		setAuthCookie(c, totpCookieName, totpCookiePath, result.Challenge, 300)
+		return
+	}
+	setAuthCookie(c, service.SessionCookieName, "/", result.Session, result.MaxAgeSecs)
+	setAuthCookie(c, totpCookieName, totpCookiePath, "", -1)
+}
+
+func respondLogin(c *gin.Context, result *service.AuthSessionResult, next string) {
+	writeLoginCookies(c, result)
+	data := gin.H{}
+	if result.TOTP != "" {
+		data["totp"] = result.TOTP
+	} else {
+		data["user"] = result.User
+		if len(result.RecoveryCodes) > 0 {
+			data["recoveryCodes"] = result.RecoveryCodes
+		}
+	}
+	if next != "" {
+		data["next"] = next
+	}
+	ok(c, data)
+}
+
+func redirectLogin(c *gin.Context, result *service.AuthSessionResult, next string) {
+	writeLoginCookies(c, result)
+	if result.TOTP != "" {
+		next = "/login?totp=1&next=" + url.QueryEscape(next)
+	}
+	c.Redirect(http.StatusFound, next)
 }

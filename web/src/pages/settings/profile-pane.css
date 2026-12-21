@@ -241,18 +241,25 @@
 .dark .profile-security-card {
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.025) 0%, transparent 60%), var(--user-surface);
 }
-.profile-report-card {
+.profile-report-card,
+.profile-totp-card {
     grid-column: 1 / -1;
     padding: 16px 20px;
 }
-.profile-report-main {
+.profile-report-main,
+.profile-totp-main {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 16px;
 }
-.profile-report-card .profile-card-heading {
-    margin-bottom: 0;
+.profile-totp-main {
+    flex-wrap: wrap;
+}
+.profile-totp-main .profile-card-heading {
+    flex: 1 1 18rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 .profile-card-heading {
     display: flex;
@@ -260,8 +267,10 @@
     gap: 10px;
     margin-bottom: 16px;
 }
-.profile-report-card .profile-card-heading {
+.profile-report-card .profile-card-heading,
+.profile-totp-card .profile-card-heading {
     align-items: flex-start;
+    margin-bottom: 0;
 }
 .profile-card-icon {
     display: inline-flex;

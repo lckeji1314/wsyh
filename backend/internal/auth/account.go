@@ -15,6 +15,7 @@ import (
 )
 
 type UserProfile struct {
+	TOTP                 TOTPStatus `json:"totp"`
 	User                 AuthUser   `json:"user"`
 	HasPassword          bool       `json:"hasPassword"`
 	EmailEnabled         bool       `json:"emailEnabled"`
@@ -22,6 +23,7 @@ type UserProfile struct {
 	LinuxDOBound         bool       `json:"linuxdoBound"`
 	WechatEnabled        bool       `json:"wechatEnabled"`
 	WechatBound          bool       `json:"wechatBound"`
+	OIDCBound            bool       `json:"oidcBound"`
 	ReauthenticatedUntil *time.Time `json:"reauthenticatedUntil,omitempty"`
 }
 type ProfilePasswordRequest struct {
@@ -112,7 +114,14 @@ func (s *Service) UserProfile(actor *model.User, cookie string) (*UserProfile, e
 		return nil, err
 	}
 	result := &UserProfile{User: public, HasPassword: user.PasswordHash != "", EmailEnabled: emailEnabled, LinuxDOEnabled: linuxdo.Enabled}
-	for _, provider := range []string{"linuxdo", "wechat"} {
+	result.TOTP, err = s.totpStatus(user)
+	if err != nil {
+		return nil, err
+	}
+	if session.TOTPSetupUntil != nil && session.TOTPSetupUntil.After(time.Now()) {
+		result.TOTP.SetupAuthorizedUntil = session.TOTPSetupUntil
+	}
+	for _, provider := range []string{"linuxdo", "wechat", oidcProvider} {
 		identity, err := s.repo.UserIdentityForUser(user.ID, provider)
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, err
@@ -122,6 +131,9 @@ func (s *Service) UserProfile(actor *model.User, cookie string) (*UserProfile, e
 		}
 		if provider == "wechat" {
 			result.WechatBound = identity != nil
+		}
+		if provider == oidcProvider {
+			result.OIDCBound = identity != nil && readOIDCConfig().enabled()
 		}
 	}
 	result.WechatEnabled = s.WechatEnabled()

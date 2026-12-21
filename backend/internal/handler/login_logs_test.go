@@ -4,14 +4,126 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+	"github.com/pquerna/otp/totp"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
 	"yingce/backend/internal/service"
 )
+
+func totpHTTP(t *testing.T, router http.Handler, method, path, body string, cookie *http.Cookie, status int) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, "https://example.test/api"+path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != status {
+		var failure struct{ Msg string }
+		_ = json.Unmarshal(rec.Body.Bytes(), &failure)
+		t.Fatalf("%s %s got %d, want %d: %s", method, path, rec.Code, status, failure.Msg)
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("%s %s must not be cached", method, path)
+	}
+	return rec
+}
+
+func totpResponseCookie(t *testing.T, rec *httptest.ResponseRecorder, name string, age int) *http.Cookie {
+	t.Helper()
+	for _, cookie := range rec.Result().Cookies() {
+		if cookie.Name != name {
+			continue
+		}
+		if !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteLaxMode || cookie.Domain != "" || cookie.MaxAge != age {
+			t.Fatalf("invalid attributes for %s", name)
+		}
+		if age > 0 && (cookie.Value == "" || strings.Contains(rec.Body.String(), cookie.Value)) {
+			t.Fatalf("%s missing credential or exposed it in the response", name)
+		}
+		return cookie
+	}
+	t.Fatalf("missing cookie %s", name)
+	return nil
+}
+
+func TestTOTPLoginAndPolicyHTTP(t *testing.T) {
+	router, db, _ := profileHandlerFixture(t, "sqlite")
+	if err := db.Model(&model.User{}).Where("id = ?", "profile-user").Update("role", model.UserRoleAdmin).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Where("user_id = ?", "profile-user").Delete(&model.AuthSession{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	login := totpHTTP(t, router, "POST", "/auth/login", `{"username":"profile-user","password":"old-password"}`, nil, 200)
+	var pending struct{ Data map[string]string }
+	if json.Unmarshal(login.Body.Bytes(), &pending) != nil || len(pending.Data) != 1 || pending.Data["totp"] != "setup" || len(login.Result().Cookies()) != 1 {
+		t.Fatal("password step must only return the pending setup")
+	}
+	challenge := totpResponseCookie(t, login, totpCookieName, 300)
+	if challenge.Path != "/api/auth/totp" {
+		t.Fatal("verification cookie is not restricted to the challenge endpoints")
+	}
+	var count int64
+	if err := db.Model(&model.AuthSession{}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatal("password step must not issue a session")
+	}
+	if err := db.Model(&model.LoginLog{}).Where("result = ?", "success").Count(&count).Error; err != nil || count != 0 {
+		t.Fatal("password step must not log a successful login")
+	}
+	setup := totpHTTP(t, router, "GET", "/auth/totp/challenge", "", challenge, 200)
+	var data struct {
+		Data struct{ TOTP, Secret, URI string }
+	}
+	if json.Unmarshal(setup.Body.Bytes(), &data) != nil || data.Data.TOTP != "setup" || data.Data.Secret == "" || !strings.HasPrefix(data.Data.URI, "otpauth://totp/") {
+		t.Fatal("invalid authenticator setup response")
+	}
+	code, err := totp.GenerateCode(data.Data.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified := totpHTTP(t, router, "POST", "/auth/totp/verify", `{"code":"`+code+`"}`, challenge, 200)
+	totpResponseCookie(t, verified, totpCookieName, -1)
+	admin := totpResponseCookie(t, verified, service.SessionCookieName, 12*3600)
+	var done struct {
+		Data struct {
+			User          model.User
+			RecoveryCodes []string
+		}
+	}
+	if json.Unmarshal(verified.Body.Bytes(), &done) != nil || done.Data.User.ID != "profile-user" || len(done.Data.RecoveryCodes) != 10 || strings.Contains(verified.Body.String(), data.Data.Secret) {
+		t.Fatal("setup must return the account and recovery codes once")
+	}
+	totpHTTP(t, router, "GET", "/auth/totp/challenge", "", challenge, 410)
+	totpHTTP(t, router, "GET", "/admin/settings/totp", "", admin, 200)
+	totpHTTP(t, router, "PUT", "/admin/settings/totp", `{"enabled":true}`, admin, 400)
+	totpHTTP(t, router, "PUT", "/admin/settings/totp", `{"enabled":true,"requireAdmin":true,"requireUser":false,"allowUserDisable":true}`, admin, 200)
+}
+
+func TestTOTPOAuthRedirect(t *testing.T) {
+	rec := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(rec)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "https://example.test/api/auth/oidc/callback", nil)
+	const next = "/create?project=one&tab=two"
+	redirectLogin(ctx, &service.AuthSessionResult{TOTP: "verify", Challenge: "test-pending-ticket"}, next)
+	location, err := url.Parse(rec.Header().Get("Location"))
+	if err != nil || rec.Code != http.StatusFound || location.Path != "/login" || location.Query().Get("totp") != "1" || location.Query().Get("next") != next {
+		t.Fatal("pending OAuth login lost its return path")
+	}
+	cookie := totpResponseCookie(t, rec, totpCookieName, 300)
+	if len(rec.Result().Cookies()) != 1 || strings.Contains(location.String(), cookie.Value) {
+		t.Fatal("pending OAuth login must only set an HttpOnly pending cookie")
+	}
+}
 
 func TestLoginLogsPasswordAndLogoutLifecycle(t *testing.T) {
 	router, db, _ := profileHandlerFixture(t)

@@ -82,9 +82,12 @@ type PublicAuthSettings struct {
 }
 
 type AuthSessionResult struct {
-	User       AuthUser `json:"user"`
-	Session    string   `json:"session"`
-	MaxAgeSecs int      `json:"maxAgeSecs"`
+	User          AuthUser `json:"user"`
+	Session       string   `json:"-"`
+	TOTP          string   `json:"totp,omitempty"`
+	Challenge     string   `json:"-"`
+	RecoveryCodes []string `json:"-"`
+	MaxAgeSecs    int      `json:"maxAgeSecs"`
 }
 
 type AuthUser struct {
@@ -395,12 +398,6 @@ func (s *Service) Login(req LoginRequest) (result *AuthSessionResult, err error)
 	if !verifyPassword(req.Password, user.PasswordHash) {
 		return nil, kernel.Unauthorized("用户名、邮箱或密码不正确")
 	}
-	now := time.Now()
-	user.LastLoginAt = &now
-	user.UpdatedAt = now
-	if err := s.repo.UpdateUserLoginTime(user.ID, now); err != nil {
-		return nil, err
-	}
 	return s.createAuthSession(user, event)
 }
 
@@ -517,13 +514,17 @@ func (s *Service) CurrentUser(cookieValue string) (*model.User, error) {
 
 // 认证响应只补充当前用户自己的第三方公开身份，不把身份表或密钥字段暴露给其他列表接口。
 func (s *Service) PublicAuthUser(user *model.User) (AuthUser, error) {
+	return publicAuthUser(s.repo, user)
+}
+
+func publicAuthUser(repo *repository.Repository, user *model.User) (AuthUser, error) {
 	result := AuthUser{User: *user}
 	if user.AvatarMode == "custom" {
 		result.AvatarURL = profileAvatarURL(user)
 	}
-	identity, err := s.repo.UserIdentityForUser(user.ID, "linuxdo")
+	identity, err := repo.UserIdentityForUser(user.ID, "linuxdo")
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		identity, err = s.repo.UserIdentityForUser(user.ID, "wechat")
+		identity, err = repo.UserIdentityForUser(user.ID, "wechat")
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return result, nil
 		}
@@ -540,29 +541,46 @@ func (s *Service) PublicAuthUser(user *model.User) (AuthUser, error) {
 	return result, nil
 }
 
-func (s *Service) createAuthSession(user *model.User, event *model.LoginLog) (*AuthSessionResult, error) {
+func (s *Service) issueSession(tx *repository.Repository, user *model.User, event *model.LoginLog, verified, lastRecovery bool) (*AuthSessionResult, error) {
 	loginLogUser(event, user)
-	publicUser, err := s.PublicAuthUser(user)
+	now := time.Now()
+	user.LastLoginAt = &now
+	user.UpdatedAt = now
+	if err := tx.UpdateUserLoginTime(user.ID, now); err != nil {
+		return nil, err
+	}
+	publicUser, err := publicAuthUser(tx, user)
 	if err != nil {
 		return nil, err
 	}
 	token := RandomToken()
-	now := time.Now()
+	lifetime := sessionMaxAge
+	if user.Role == model.UserRoleAdmin {
+		lifetime = 12 * time.Hour
+	}
 	session := model.AuthSession{
 		ID:        kernel.NewID(),
 		UserID:    user.ID,
 		TokenHash: HashToken(token),
-		ExpiresAt: now.Add(sessionMaxAge),
+		ExpiresAt: now.Add(lifetime),
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
+	if verified {
+		session.TOTPVerifiedAt = &now
+	}
+	// Only enrollment or replacement may use this short grant. Never extend
+	// the profile reauthentication window for password/email changes.
+	if lastRecovery || (!verified && user.PasswordHash == "" && event.Method == oidcProvider) {
+		until := now.Add(totpLifetime)
+		session.TOTPSetupUntil = &until
+	}
 	event.SessionRef = HashToken(session.ID)
 	event.CreatedAt = now.UTC()
-	if err := s.repo.CreateAuthSessionForUser(user, &session, event); err != nil {
+	if err := tx.CreateAuthSessionForUser(user, &session, event); err != nil {
 		return nil, profileWriteError(err)
 	}
-	s.host.RecordActivity(user.ID, "login", 1)
-	return &AuthSessionResult{User: publicUser, Session: session.ID + "." + token, MaxAgeSecs: int(sessionMaxAge.Seconds())}, nil
+	return &AuthSessionResult{User: publicUser, Session: session.ID + "." + token, MaxAgeSecs: int(lifetime.Seconds())}, nil
 }
 
 func HashPassword(password string) (string, error) {

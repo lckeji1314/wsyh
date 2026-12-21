@@ -348,12 +348,6 @@ func (s *Service) finishOAuthLogin(state *model.OAuthState, event *model.LoginLo
 	if user.Status != model.UserStatusActive {
 		return nil, kernel.Forbidden("该账号已被禁用")
 	}
-	now := time.Now()
-	user.LastLoginAt = &now
-	user.UpdatedAt = now
-	if err := s.repo.UpdateUserLoginTime(user.ID, now); err != nil {
-		return nil, err
-	}
 	session, err := s.createAuthSession(user, event)
 	if err != nil {
 		return nil, err

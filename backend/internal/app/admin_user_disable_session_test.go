@@ -21,7 +21,7 @@ func TestUpdateUserDisableRevokesSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.User{}, &model.AuthSession{}, &model.AdminAuditEvent{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.AuthSession{}, &model.TOTPChallenge{}, &model.AdminAuditEvent{}); err != nil {
 		t.Fatal(err)
 	}
 	svc := &Service{repo: repository.New(db)}
@@ -68,6 +68,12 @@ func TestUpdateUserDisableRevokesSessions(t *testing.T) {
 	}
 	if _, err := svc.CurrentUser("other.token-other"); err != nil {
 		t.Fatalf("other user's session revoked: %v", err)
+	}
+	if _, err := svc.UpdateUser(actor, other.ID, UpdateUserRequest{Role: model.UserRoleAdmin}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CurrentUser("other.token-other"); err == nil {
+		t.Fatal("promoted user retained an unverified session")
 	}
 }
 

@@ -1,5 +1,5 @@
 import { apiBaseURL, http } from "./request";
-import { invalidateAuthSessionCache, type LocalUser } from "./auth";
+import { invalidateAuthSessionCache, type AuthLoginResult } from "./auth";
 import type { VerificationDraft } from "./verification";
 import type { CaptchaProof } from "./captcha";
 
@@ -15,7 +15,7 @@ export type WechatRegistrationInfo = { displayName: string; next: string; accept
 export const getWechatRegistration = (signal?: AbortSignal) => http.get<WechatRegistrationInfo>("/auth/wechat/registration", { signal });
 export const cancelWechatRegistration = () => http.delete<{ cleared: true }>("/auth/wechat/registration");
 export async function completeWechatRegistration(input: Partial<VerificationDraft> & { email: string; acceptedTerms: boolean; referralCode?: string } & CaptchaProof) {
-    const result = await http.post<{ user: LocalUser; next: string }>("/auth/wechat/registration", input);
+    const result = await http.post<AuthLoginResult & { next: string }>("/auth/wechat/registration", input, { session: "public" });
     invalidateAuthSessionCache();
     return result;
 }

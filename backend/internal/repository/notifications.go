@@ -163,7 +163,6 @@ func (r *Repository) CompleteAuthVerification(v *model.AuthVerification, bind bo
 			if v.Phone != "" {
 				query = query.Where("phone = ? AND phone_verified_at IS NOT NULL", v.Phone)
 			}
-			updates["last_login_at"] = now
 		}
 		result := query.Updates(updates)
 		if result.Error != nil {

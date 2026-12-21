@@ -50,8 +50,8 @@ func assertLoginPreservesDisable(t *testing.T, db *gorm.DB, fired *bool, loginEr
 	if user.DisplayName != "Admin Edit" {
 		t.Errorf("display name after login = %q, want Admin Edit", user.DisplayName)
 	}
-	if user.LastLoginAt == nil || user.UpdatedAt.Before(*user.LastLoginAt) {
-		t.Error("login timestamps were not updated")
+	if user.LastLoginAt != nil {
+		t.Error("rejected login incorrectly recorded a successful login time")
 	}
 	if loginErr == nil {
 		t.Error("login issued a session after concurrent disable")

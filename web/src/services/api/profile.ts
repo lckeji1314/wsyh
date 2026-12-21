@@ -9,7 +9,9 @@ export type UserProfile = {
     linuxdoBound?: boolean;
     wechatEnabled?: boolean;
     wechatBound?: boolean;
+    oidcBound?: boolean;
     reauthenticatedUntil?: string;
+    totp?: { enabled: boolean; required: boolean; available: boolean; canDisable: boolean; recoveryRemaining: number; setupAuthorizedUntil?: string };
 };
 
 export type ProfileEmailTicket = { ticket: string; expiresIn: number; retryAfter: number };

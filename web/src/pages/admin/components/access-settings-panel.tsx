@@ -14,6 +14,8 @@ import { Select } from "@/components/ui/base/select";
 import { getAdminWechatSetting, type WechatSetting } from "@/services/api/wechat";
 import { WechatSettingsSection } from "./wechat-settings-section";
 import { CaptchaSettingsSection } from "./captcha-settings-section";
+import { TOTPSettingsSection } from "./totp-settings-section";
+import { getTOTPPolicy, type TOTPPolicy } from "@/services/api/totp";
 import { getAdminCaptchaSetting, type AdminCaptchaSetting } from "@/services/api/captcha";
 import { getVerificationPolicy, saveVerificationPolicy, type VerificationPolicy } from "@/services/api/verification";
 
@@ -52,6 +54,9 @@ export default function AccessSettingsPanel() {
     const [captcha, setCaptcha] = useState<AdminCaptchaSetting | null>(null);
     const [captchaDirty, setCaptchaDirty] = useState(false);
     const [captchaSaving, setCaptchaSaving] = useState(false);
+    const [totp, setTOTP] = useState<TOTPPolicy | null>(null);
+    const [totpDirty, setTOTPDirty] = useState(false);
+    const [totpSaving, setTOTPSaving] = useState(false);
     const [registration, setRegistration] = useState<RegistrationSetting | null>(null);
     const [verificationPolicy, setVerificationPolicy] = useState<VerificationPolicy | null>(null);
     const [loading, setLoading] = useState(true);
@@ -81,13 +86,21 @@ export default function AccessSettingsPanel() {
             else setRefreshing(true);
             setLoadError("");
             try {
-                const [linuxdoData, registrationData, wechatData, captchaData, policyData] = await Promise.all([getAdminLinuxDOSetting(), getAdminRegistrationSetting(), getAdminWechatSetting(), getAdminCaptchaSetting(), getVerificationPolicy()]);
+                const [linuxdoData, registrationData, wechatData, captchaData, policyData, totpData] = await Promise.all([
+                    getAdminLinuxDOSetting(),
+                    getAdminRegistrationSetting(),
+                    getAdminWechatSetting(),
+                    getAdminCaptchaSetting(),
+                    getVerificationPolicy(),
+                    getTOTPPolicy(),
+                ]);
                 if (requestVersion !== requestVersionRef.current) return;
                 setLinuxdo(linuxdoData.setting);
                 setWechat(wechatData.setting);
                 setCaptcha(captchaData);
                 setRegistration(registrationData.setting);
                 setVerificationPolicy(policyData);
+                setTOTP(totpData);
                 setAgreementTitle(registrationData.setting.agreementTitle || "");
                 setAgreementContent(registrationData.setting.agreementContent || "");
                 setAgreementDirty(false);
@@ -122,8 +135,9 @@ export default function AccessSettingsPanel() {
         setDraftLinuxDOEnabled(linuxdo.enabled);
     }, [form, linuxdo, loading, registration]);
 
-    const savingAny = savingLinuxDO || savingRegistration || savingLoginMode || savingAgreement || Boolean(savingEmailPolicy) || savingEmailLogin || wechatSaving || captchaSaving;
-    const unsaved = (dirty && !savingLinuxDO) || (agreementDirty && !savingAgreement) || wechatDirty || wechatSaving || captchaDirty || captchaSaving;
+    const savingAny = savingLinuxDO || savingRegistration || savingLoginMode || savingAgreement || Boolean(savingEmailPolicy) || savingEmailLogin || wechatSaving || captchaSaving || totpSaving;
+    const loginDirty = dirty || wechatDirty || captchaDirty || totpDirty;
+    const unsaved = (dirty && !savingLinuxDO) || (agreementDirty && !savingAgreement) || wechatDirty || wechatSaving || captchaDirty || captchaSaving || totpDirty || totpSaving;
     const blocker = useBlocker(unsaved);
 
     // 条款编辑区下方的字数与段落提示：与注册页的分段规则保持一致（按空行分段），
@@ -211,7 +225,7 @@ export default function AccessSettingsPanel() {
 
     const requestRefresh = () => {
         if (savingAny || refreshing) return;
-        if (!dirty && !agreementDirty && !wechatDirty && !captchaDirty) {
+        if (!loginDirty && !agreementDirty) {
             void load(false, true);
             return;
         }
@@ -357,7 +371,7 @@ export default function AccessSettingsPanel() {
         );
     }
 
-    if (!linuxdo || !registration || !wechat || !captcha || !verificationPolicy) {
+    if (!linuxdo || !registration || !wechat || !captcha || !verificationPolicy || !totp) {
         return (
             <div className="admin-settings-stack admin-access-settings">
                 <div className="admin-access-load-error" role="alert">
@@ -378,15 +392,15 @@ export default function AccessSettingsPanel() {
 
     return (
         <div className="admin-settings-stack admin-access-settings">
-            <div className={cn("admin-access-command-bar", (dirty || wechatDirty || captchaDirty) && "is-dirty")}>
+            <div className={cn("admin-access-command-bar", loginDirty && "is-dirty")}>
                 <div className="admin-access-command-copy" aria-live="polite">
                     <span className="admin-access-command-icon">
                         <ShieldCheck className="size-4" aria-hidden="true" />
                     </span>
                     <div>
-                        <strong>{dirty || wechatDirty || captchaDirty ? "登录方式有未保存的调整" : "登录与注册设置"}</strong>
+                        <strong>{loginDirty ? "登录方式有未保存的调整" : "登录与注册设置"}</strong>
                         <p>
-                            {dirty || wechatDirty || captchaDirty
+                            {loginDirty
                                 ? "完成接入信息后保存生效。"
                                 : `新用户注册${registration.enabled ? "已开放" : "已关闭"} · 邮箱登录${verificationPolicy.emailLogin ? "已启用" : "未启用"} · Linux.do ${linuxdo.enabled ? "已启用" : "未启用"} · 微信 ${wechat.enabled ? "已启用" : "未启用"} · ${(registration.loginMode ?? "modal") === "page" ? "独立页面登录" : "弹窗登录"}`}
                         </p>
@@ -757,6 +771,7 @@ export default function AccessSettingsPanel() {
                 </SettingsSectionCard>
             </div>
             <CaptchaSettingsSection setting={captcha} refreshing={refreshing || savingAny} onSaved={setCaptcha} onDirtyChange={setCaptchaDirty} onSavingChange={setCaptchaSaving} onRefresh={requestRefresh} />
+            <TOTPSettingsSection setting={totp} refreshing={refreshing || savingAny} onSaved={setTOTP} onDirtyChange={setTOTPDirty} onSavingChange={setTOTPSaving} onRefresh={requestRefresh} />
         </div>
     );
 }

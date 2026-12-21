@@ -5434,10 +5434,31 @@ paths:
     get:
       tags: [auth]
       summary: 当前用户个人信息及安全能力
-      description: 返回 user、hasPassword、emailEnabled、linuxdoEnabled、linuxdoBound、wechatEnabled、wechatBound 和可选 reauthenticatedUntil；个人头像选择覆盖第三方头像。内部密码散列与头像版本字段不返回。
+      description: 返回 user、hasPassword、emailEnabled、linuxdoEnabled、linuxdoBound、wechatEnabled、wechatBound、totp 和可选 reauthenticatedUntil。个人头像选择覆盖第三方头像。内部密码散列、验证器密钥与头像版本字段不返回。
       responses:
         "200":
-          $ref: "#/components/responses/Envelope"
+          description: 当前账号与两步验证状态
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Envelope" }
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          oidcBound: { type: boolean, description: 账号已绑定可用的 OIDC 身份 }
+                          totp:
+                            type: object
+                            required: [enabled, required, available, canDisable, recoveryRemaining]
+                            properties:
+                              setupAuthorizedUntil: { type: string, format: date-time, description: 当前会话可直接初绑或换绑的截止时间，不能用于关闭 }
+                              enabled: { type: boolean, description: 当前账号已绑定验证器 }
+                              required: { type: boolean, description: 当前角色要求两步验证 }
+                              available: { type: boolean, description: 当前账号可用两步验证 }
+                              canDisable: { type: boolean, description: 当前账号可以自行关闭 }
+                              recoveryRemaining: { type: integer, minimum: 0, description: 可用恢复码数量 }
         "401":
           $ref: "#/components/responses/Error"
         "403":
@@ -5564,6 +5585,92 @@ paths:
           $ref: "#/components/responses/Error"
         "429":
           $ref: "#/components/responses/Error"
+  /auth/profile/totp/start:
+    post:
+      tags: [auth]
+      summary: 开始绑定或更换身份验证器
+      description: 首次绑定检查当前密码或近期第三方身份核验。更换验证器使用原动态码或一次性恢复码。无密码 OIDC 账号刚登录或刚使用最后一个恢复码登录的会话，可在 setupAuthorizedUntil 前分别直接开始初绑或换绑。确认前保留原验证器。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TOTPProfileProof" }
+      responses:
+        "200":
+          description: 绑定票据及身份验证器设置
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Envelope" }
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [ticket, secret, uri]
+                        properties:
+                          ticket: { type: string, description: 绑定当前账号与当前会话的短期票据 }
+                          secret: { type: string, description: 手工输入验证器的密钥 }
+                          uri: { type: string, description: 用于本地生成二维码的 otpauth URI }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /auth/profile/totp/confirm:
+    post:
+      tags: [auth]
+      summary: 用新验证器的动态码确认绑定
+      description: 成功后撤销该用户的旧会话、清除登录 Cookie，并一次性返回新的恢复码。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ticket, code]
+              properties:
+                ticket: { type: string, writeOnly: true }
+                code: { type: string, writeOnly: true, pattern: '^[0-9]{6}$' }
+      responses:
+        "200":
+          description: 绑定成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Envelope" }
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [recoveryCodes]
+                        properties:
+                          recoveryCodes: { $ref: "#/components/schemas/TOTPRecoveryCodes" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /auth/profile/totp/disable:
+    post:
+      tags: [auth]
+      summary: 关闭当前账号两步验证
+      description: 仅策略允许时可关闭。通过当前动态码或一次性恢复码校验后撤销该用户的旧会话并清除登录 Cookie。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/TOTPProfileProof" }
+                - type: object
+                  required: [code]
+      responses:
+        "200": { description: "data={changed:true}" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
   /auth/profile/email-code:
     post:
       tags: [auth]
@@ -5764,7 +5871,7 @@ paths:
     post:
       tags: [auth]
       security: []
-      summary: 登录并设置会话 Cookie
+      summary: 使用账号密码登录
       requestBody:
         required: true
         content:
@@ -5784,7 +5891,7 @@ paths:
                 geetest: { $ref: "#/components/schemas/GeetestProof" }
       responses:
         "200":
-          $ref: "#/components/responses/Envelope"
+          $ref: "#/components/responses/AuthLogin"
         "401":
           $ref: "#/components/responses/Error"
         "404":
@@ -5793,7 +5900,7 @@ paths:
     post:
       tags: [auth]
       security: []
-      summary: 注册并设置会话 Cookie
+      summary: 注册并按账号策略完成登录
       description: 首次创建管理员与公开注册都使用此接口；acceptedTerms 必须为 true。启用人机验证时必须提供当前配置服务的有效证明。发送验证码已用过的证明不能再次用于注册。
       requestBody:
         required: true
@@ -5819,7 +5926,7 @@ paths:
                 geetest: { $ref: "#/components/schemas/GeetestProof" }
       responses:
         "200":
-          $ref: "#/components/responses/Envelope"
+          $ref: "#/components/responses/AuthLogin"
         "400":
           $ref: "#/components/responses/Error"
         "403":
@@ -5891,7 +5998,7 @@ paths:
       tags: [auth]
       security: []
       summary: 使用短信或邮箱验证码登录
-      description: 验证当前人机验证证明后，原子消费验证码票据并创建登录会话；不得重用发送验证码时的证明。
+      description: 验证当前人机验证证明后，原子消费验证码票据并按账号策略完成登录。不得重用发送验证码时的证明。
       requestBody:
         required: true
         content:
@@ -5906,10 +6013,98 @@ paths:
                     emailCode: { type: string }
                     smsCode: { type: string }
       responses:
-        "200": { $ref: "#/components/responses/Envelope" }
+        "200": { $ref: "#/components/responses/AuthLogin" }
         "400": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /auth/totp/challenge:
+    get:
+      tags: [auth]
+      security: [{ totpCookie: [] }]
+      summary: 读取当前浏览器待完成的两步验证
+      description: 仅首次绑定返回密钥和二维码内容。响应禁止缓存，票据失效时需重新登录。
+      responses:
+        "200":
+          description: 当前验证步骤
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Envelope" }
+                  - type: object
+                    properties:
+                      data:
+                        oneOf:
+                          - type: object
+                            required: [totp]
+                            properties:
+                              totp: { type: string, enum: [verify] }
+                          - type: object
+                            required: [totp, secret, uri]
+                            properties:
+                              totp: { type: string, enum: [setup] }
+                              secret: { type: string }
+                              uri: { type: string }
+        "403": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+  /auth/totp/verify:
+    post:
+      tags: [auth]
+      security: [{ totpCookie: [] }]
+      summary: 完成验证器绑定或两步登录
+      description: 通过后清除待验证 Cookie，建立正式会话。首次绑定时一并返回一次性恢复码，响应禁止缓存。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, writeOnly: true, description: 首次绑定须使用动态码，已绑定账号也可使用一次性恢复码 }
+      responses:
+        "200":
+          description: 登录成功
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/Envelope" }
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [user]
+                        properties:
+                          user: { type: object }
+                          recoveryCodes: { $ref: "#/components/schemas/TOTPRecoveryCodes" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /admin/settings/totp:
+    get:
+      tags: [admin]
+      summary: 读取全站两步验证策略
+      responses:
+        "200": { $ref: "#/components/responses/TOTPPolicy" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [admin]
+      summary: 更新全站两步验证策略
+      description: 仅管理员可操作，须完整提交四项布尔配置。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TOTPPolicy" }
+      responses:
+        "200": { $ref: "#/components/responses/TOTPPolicy" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
   /admin/settings/captcha:
     get:
       tags: [admin]
@@ -5999,7 +6194,7 @@ paths:
         - { name: state, in: query, required: true, schema: { type: string } }
         - { name: code, in: query, required: true, schema: { type: string } }
       responses:
-        "302": { description: 返回原页面、个人设置或注册补全页；授权失败返回对应入口 }
+        "302": { description: 需要两步验证时写入待验证 Cookie 并跳转登录页。其余情况返回原页面、个人设置或注册补全页，授权失败返回对应入口 }
         "400": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
   /auth/wechat/registration:
@@ -6015,7 +6210,7 @@ paths:
       tags: [auth]
       security: []
       summary: 完成微信注册并登录
-      description: 按本站策略验证联系方式与服务协议；同一事务消费票据和验证码、创建用户和身份。返回 user、next，写入会话 Cookie；无需用户名和密码。
+      description: 按本站策略验证联系方式与服务协议，同一事务消费票据和验证码、创建用户和身份。无需用户名和密码，返回 user 或待验证步骤 totp，并保留 next。
       requestBody:
         required: true
         content:
@@ -6036,7 +6231,7 @@ paths:
                   description: 当前服务为 Turnstile 时必需的一次性令牌
                 geetest: { $ref: "#/components/schemas/GeetestProof" }
       responses:
-        "200": { $ref: "#/components/responses/Envelope" }
+        "200": { $ref: "#/components/responses/AuthLogin" }
         "400": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
@@ -6064,6 +6259,17 @@ paths:
         "302": { description: 写入浏览器状态 Cookie 并跳转微信授权页 }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+  /auth/linuxdo/callback:
+    get:
+      tags: [auth]
+      security: []
+      summary: 处理 Linux.do 授权回调
+      parameters:
+        - { name: state, in: query, required: true, schema: { type: string } }
+        - { name: code, in: query, required: true, schema: { type: string } }
+      responses:
+        "302": { description: 重新核验时返回个人设置，登录需要两步验证时仅写入待验证 Cookie 并跳转登录页，其余登录成功后返回原页面 }
+        "429": { $ref: "#/components/responses/Error" }
   /auth/oidc/start:
     get:
       tags: [auth]
@@ -6089,7 +6295,7 @@ paths:
         - { name: code, in: query, schema: { type: string } }
       responses:
         "302":
-          description: 登录后设置会话 Cookie 并跳转，或返回登录页显示认证错误
+          description: 需要两步验证时仅写入待验证 Cookie 并跳转登录页。其余登录成功后返回原页面，失败返回登录页显示认证错误
         "400":
           $ref: "#/components/responses/Error"
         "429":
@@ -6804,6 +7010,11 @@ components:
       type: apiKey
       in: cookie
       name: open_ai_canvas_session
+    totpCookie:
+      type: apiKey
+      in: cookie
+      name: open_ai_canvas_totp
+      description: 验证第一步身份后签发，五分钟内有效的 HttpOnly Cookie，仅限 /api/auth/totp，不能用于访问业务接口。
     mcpBearer:
       type: http
       scheme: bearer
@@ -7199,6 +7410,23 @@ components:
       properties:
         turnstileToken: { type: string, maxLength: 4096 }
         geetest: { $ref: "#/components/schemas/GeetestProof" }
+    TOTPProfileProof:
+      type: object
+      properties:
+        currentPassword: { type: string, writeOnly: true, description: 有密码的账号首次绑定时须提供当前密码 }
+        code: { type: string, writeOnly: true, description: 更换或关闭验证器时提供原动态码或一次性恢复码 }
+    TOTPRecoveryCodes:
+      type: array
+      description: 每个恢复码仅可使用一次，绑定成功时一次性展示
+      items: { type: string }
+    TOTPPolicy:
+      type: object
+      required: [enabled, requireAdmin, requireUser, allowUserDisable]
+      properties:
+        enabled: { type: boolean, default: true, description: 开放首次绑定。关闭时不得强制任何角色，已绑定账号仍需验证 }
+        requireAdmin: { type: boolean, default: true, description: 管理员必须开启 }
+        requireUser: { type: boolean, default: false, description: 普通用户必须开启 }
+        allowUserDisable: { type: boolean, default: true, description: 允许普通用户自行关闭 }
     AuthEmailCodeRequest:
       allOf:
         - { $ref: "#/components/schemas/CaptchaProof" }
@@ -8759,6 +8987,7 @@ components:
                   403,
                   404,
                   409,
+                  410,
                   429,
                   500,
                   502,
@@ -8799,6 +9028,37 @@ components:
                 - model_catalog_mismatch
                 - invalid_model_selection
   responses:
+    AuthLogin:
+      description: 登录完成时设置正式会话 Cookie 并返回 user。待验证时只写入短期待验证 Cookie，返回 totp，不授予业务权限。微信注册补全另返回 next。
+      content:
+        application/json:
+          schema:
+            allOf:
+              - { $ref: "#/components/schemas/Envelope" }
+              - type: object
+                properties:
+                  data:
+                    oneOf:
+                      - type: object
+                        required: [user]
+                        properties:
+                          user: { type: object }
+                          next: { type: string }
+                      - type: object
+                        required: [totp]
+                        properties:
+                          totp: { type: string, enum: [setup, verify] }
+                          next: { type: string }
+    TOTPPolicy:
+      description: 全站两步验证策略
+      content:
+        application/json:
+          schema:
+            allOf:
+              - { $ref: "#/components/schemas/Envelope" }
+              - type: object
+                properties:
+                  data: { $ref: "#/components/schemas/TOTPPolicy" }
     MCPCatalog:
       description: MCP 市场条目列表；空列表返回 items 数组
       content:

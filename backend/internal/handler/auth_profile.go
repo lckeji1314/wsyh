@@ -27,6 +27,7 @@ func registerAuthProfileRoutes(r *gin.RouterGroup, svc *service.Service) {
 			enforceRateLimit(c, "profile-security-user:"+actor(c).ID, policy.Request.LoginAccountPerTenMinutes, 10*time.Minute)
 	}
 	profile.GET("", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
 		result, err := svc.UserProfile(actor(c), sessionCookie(c))
 		if err != nil {
 			failService(c, err)
@@ -106,6 +107,56 @@ func registerAuthProfileRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		if err := svc.ChangeProfilePassword(actor(c), sessionCookie(c), req); err != nil {
+			failService(c, err)
+			return
+		}
+		clearSessionCookie(c)
+		ok(c, gin.H{"changed": true})
+	})
+	totp := profile.Group("/totp", protectTOTP)
+	totpRequest := func(c *gin.Context) *service.TOTPRequest {
+		if !securityWrite(c) {
+			return nil
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
+		var req service.TOTPRequest
+		if c.ShouldBindJSON(&req) != nil {
+			failService(c, service.BadAuthRequest("两步验证参数无效"))
+			return nil
+		}
+		return &req
+	}
+	totp.POST("/start", func(c *gin.Context) {
+		req := totpRequest(c)
+		if req == nil {
+			return
+		}
+		setup, err := svc.StartProfileTOTP(actor(c), sessionCookie(c), *req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, setup)
+	})
+	totp.POST("/confirm", func(c *gin.Context) {
+		req := totpRequest(c)
+		if req == nil {
+			return
+		}
+		codes, err := svc.ConfirmProfileTOTP(actor(c), sessionCookie(c), *req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		clearSessionCookie(c)
+		ok(c, gin.H{"recoveryCodes": codes})
+	})
+	totp.POST("/disable", func(c *gin.Context) {
+		req := totpRequest(c)
+		if req == nil {
+			return
+		}
+		if err := svc.DisableProfileTOTP(actor(c), sessionCookie(c), *req); err != nil {
 			failService(c, err)
 			return
 		}

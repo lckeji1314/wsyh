@@ -408,6 +408,8 @@ type (
 	TextCapabilityConfig                   = app.TextCapabilityConfig
 	TextReferenceConfig                    = app.TextReferenceConfig
 	TextReplayResult                       = app.TextReplayResult
+	TOTPPolicy                             = app.TOTPPolicy
+	TOTPRequest                            = app.TOTPRequest
 	TimelineRenderCreateRequest            = app.TimelineRenderCreateRequest
 	RevokeStorageGrantRequest              = app.RevokeStorageGrantRequest
 	TopupProductRequest                    = app.TopupProductRequest

@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
-import type { AuthSessionPayload, AuthSettings, LocalUser } from "../../src/services/api/auth";
+import type { AuthLoginResult, AuthSessionPayload, AuthSettings, LocalUser } from "../../src/services/api/auth";
 
 const dom = new Window({ url: "http://localhost/", settings: { disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
 const originals = new Map<string, PropertyDescriptor | undefined>();
@@ -26,7 +26,7 @@ for (const [key, value] of Object.entries({
     originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
 }
-const { act } = await import("react");
+const { act, useState } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const antd = await import("antd");
 const notifications: { kind: string; message: string }[] = [];
@@ -35,6 +35,7 @@ mock.module("antd", () => ({ ...antd, App: { ...antd.App, useApp: () => ({ messa
 const applied: AuthSessionPayload[] = [];
 mock.module("@/lib/user-session", () => ({ applyUserSession: async (payload: AuthSessionPayload) => applied.push(payload) }));
 const { AuthLoginForm } = await import("../../src/components/auth/auth-login-form");
+const { AuthTOTPForm } = await import("../../src/components/auth/auth-totp-form");
 const { AuthRecoveryForm } = await import("../../src/components/auth/auth-recovery-form");
 const { ApiError, http } = await import("../../src/services/api/request");
 const { invalidateAuthSessionCache } = await import("../../src/services/api/auth");
@@ -67,7 +68,7 @@ let logins = 0;
 let sessions = 0;
 let authenticated = 0;
 let loginExisting = false;
-let registerResponse: () => Promise<{ user: LocalUser }>;
+let registerResponse: () => Promise<AuthLoginResult>;
 let sessionResponse: () => Promise<AuthSessionPayload>;
 let challenges: Array<Record<string, unknown>> = [];
 
@@ -131,6 +132,11 @@ async function input(label: string, value: string) {
 async function submit() {
     await act(async () => document.querySelector("form")!.dispatchEvent(new dom.Event("submit", { bubbles: true, cancelable: true })));
 }
+function LoginSteps({ overrides }: { overrides: Partial<AuthSettings> }) {
+    const [pending, setPending] = useState(false);
+    if (pending) return <AuthTOTPForm onAuthenticated={() => authenticated++} onCancel={() => setPending(false)} />;
+    return <AuthLoginForm settings={{ ...settings, ...overrides }} settingsFailed={false} onReloadSettings={() => {}} next="/" onAuthenticated={() => authenticated++} onTOTP={() => setPending(true)} onViewChange={() => {}} />;
+}
 async function showLogin(overrides: Partial<AuthSettings> = {}) {
     const host = document.createElement("div");
     document.body.append(host);
@@ -138,7 +144,7 @@ async function showLogin(overrides: Partial<AuthSettings> = {}) {
     await act(async () => {
         root!.render(
             <antd.ConfigProvider theme={{ token: { motion: false } }}>
-                <AuthLoginForm settings={{ ...settings, ...overrides }} settingsFailed={false} onReloadSettings={() => {}} next="/" onAuthenticated={() => authenticated++} onViewChange={() => {}} />
+                <LoginSteps overrides={overrides} />
             </antd.ConfigProvider>,
         );
     });
@@ -158,6 +164,86 @@ async function beginRegistration(overrides: Partial<AuthSettings> = {}) {
     expect(document.body.textContent).toContain("该账号尚未注册");
     await input("确认密码", "local-test-only-password");
 }
+
+test("密码登录待验证时不恢复会话，错误码可重试，恢复码成功后不重复提交", async () => {
+    const writes: unknown[] = [];
+    post.mockImplementation(async (path, body) => {
+        if (path === "/auth/login") return { totp: "verify" };
+        expect(path).toBe("/auth/totp/verify");
+        writes.push(body);
+        if (writes.length === 1) throw new ApiError("动态码错误", { status: 400 });
+        return { user };
+    });
+    get.mockImplementation(async (path) => {
+        if (path === "/auth/totp/challenge") return { totp: "verify" };
+        expect(path).toBe("/auth/session");
+        sessions++;
+        return { user: sessions === 1 ? { ...user, id: "other-account" } : user };
+    });
+    await showLogin();
+    await submit();
+    expect(sessions).toBe(0);
+    await input("6 位动态码", "010203");
+    await submit();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("动态码错误");
+    expect(sessions).toBe(0);
+    const toggle = [...document.querySelectorAll("button")].find((button) => button.textContent === "使用恢复码")!;
+    await act(async () => toggle.click());
+    await input("一次性恢复码", "abcd ef01 2345 6789");
+    await submit();
+    expect(sessions).toBe(1);
+    expect(applied).toEqual([]);
+    await submit();
+    expect(writes).toEqual([{ code: "010203" }, { code: "ABCD-EF01-2345-6789" }]);
+    expect(sessions).toBe(2);
+    expect(applied).toEqual([{ user }]);
+    expect(authenticated).toBe(1);
+});
+
+test("强制绑定时先确认动态码，保存恢复码后才进入，不重新注册", async () => {
+    const codes = ["0123-4567-89AB-CDEF", "CDEF-89AB-4567-0123"];
+    registerResponse = async () => ({ totp: "setup" });
+    get.mockImplementation(async (path) => {
+        if (path === "/auth/totp/challenge") return { totp: "setup", secret: "TEST", uri: "otpauth://totp/test?secret=TEST" };
+        expect(path).toBe("/auth/session");
+        sessions++;
+        return { user };
+    });
+    await beginRegistration({ firstUser: true });
+    await submit();
+    expect(registrations).toBe(1);
+    expect(document.querySelector('[role="img"][aria-label="身份验证器绑定二维码"] svg')).toBeTruthy();
+    expect(document.body.textContent).not.toContain("使用恢复码");
+    post.mockImplementation(async (path, body) => {
+        expect(path).toBe("/auth/totp/verify");
+        expect(body).toEqual({ code: "100001" });
+        return { user, recoveryCodes: codes };
+    });
+    await input("6 位动态码", "100001");
+    await submit();
+    expect(document.body.textContent).toContain(codes[0]);
+    expect(document.querySelector("details")).toBeNull();
+    expect(sessions).toBe(0);
+    expect(authenticated).toBe(0);
+    await submit();
+    expect(sessions).toBe(1);
+    expect(authenticated).toBe(1);
+    expect(registrations).toBe(1);
+});
+
+test("过期的两步验证只能返回登录", async () => {
+    post.mockImplementation(async () => ({ totp: "verify" }));
+    get.mockImplementation(async () => {
+        throw new ApiError("两步验证已过期", { status: 410 });
+    });
+    await showLogin();
+    await submit();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("两步验证已过期");
+    expect(document.querySelector('button[type="submit"]')).toBeNull();
+    await act(async () => document.querySelector<HTMLButtonElement>("form button")!.click());
+    expect(document.querySelector('input[autocomplete="current-password"]')).toBeTruthy();
+    expect(authenticated).toBe(0);
+});
 
 test("注册成功后多次会话失败只重试读取，最后正常进入", async () => {
     sessionResponse = async () => {
@@ -382,11 +468,7 @@ test("验证码登录的发码与提交各自验证，取消发码不会启动�
     });
     document.body.innerHTML = "<main></main>";
     root = createRoot(document.querySelector("main")!);
-    await act(async () =>
-        root!.render(
-            <AuthLoginForm settings={{ ...settings, emailLogin: true, captcha: { provider: "geetest", captchaId: "captcha" } }} settingsFailed={false} onReloadSettings={() => {}} next="/" onAuthenticated={() => authenticated++} onViewChange={() => {}} />,
-        ),
-    );
+    await act(async () => root!.render(<LoginSteps overrides={{ emailLogin: true, captcha: { provider: "geetest", captchaId: "captcha" } }} />));
     await input("邮箱", "login@example.com");
     await act(async () => instances[0].callbacks.ready!());
     const send = () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("获取验证码"))!;
@@ -447,8 +529,7 @@ test("切换登录方式后，旧发码响应不能覆盖当前验证码票据",
     });
     document.body.innerHTML = "<main></main>";
     root = createRoot(document.querySelector("main")!);
-    const renderLogin = async (emailLogin: boolean) =>
-        act(async () => root!.render(<AuthLoginForm settings={{ ...settings, emailLogin, smsLogin: !emailLogin }} settingsFailed={false} onReloadSettings={() => {}} next="/" onAuthenticated={() => authenticated++} onViewChange={() => {}} />));
+    const renderLogin = async (emailLogin: boolean) => act(async () => root!.render(<LoginSteps overrides={{ emailLogin, smsLogin: !emailLogin }} />));
     await renderLogin(true);
     await input("邮箱", "old@example.com");
     const send = [...document.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("获取验证码"))!;

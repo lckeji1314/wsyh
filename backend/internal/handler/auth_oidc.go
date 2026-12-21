@@ -58,8 +58,7 @@ func registerOIDCRoutes(r *gin.RouterGroup, svc *service.Service) {
 			c.Redirect(http.StatusFound, "/login?oauth_error="+url.QueryEscape(message))
 			return
 		}
-		setSessionCookie(c, result.Session.Session, result.Session.MaxAgeSecs)
-		c.Redirect(http.StatusFound, result.Next)
+		redirectLogin(c, result.Session, result.Next)
 	})
 }
 

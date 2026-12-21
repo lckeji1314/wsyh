@@ -6,11 +6,12 @@ import { useTranslation } from "react-i18next";
 import { VerificationFields } from "@/components/auth/verification-fields";
 import { CaptchaCancelledError, useAuthCaptcha } from "@/components/auth/use-auth-captcha";
 import { clearReferralCode, readReferralCode, type AuthView } from "@/lib/auth-entry";
-import { getAuthSession, invalidateAuthSessionCache, linuxDOLoginURL, login, oidcLoginURL, register, type AuthSettings } from "@/services/api/auth";
+import { linuxDOLoginURL, login, oidcLoginURL, register, type AuthSettings } from "@/services/api/auth";
 import { ApiError } from "@/services/api/request";
 import { wechatLoginURL } from "@/services/api/wechat";
 import { emptyVerification, loginVerification, registrationVerificationRequired, verificationMethods, type VerificationMethod } from "@/services/api/verification";
 import { AuthAgreementDialog, AuthNotice, AuthTabs, LinuxDOIcon, authTabId, authTabPanelId, useAuthAgreement } from "./auth-form-parts";
+import { restoreLoginSession } from "./restore-login-session";
 
 type LoginMethod = "password" | VerificationMethod;
 
@@ -19,6 +20,7 @@ export type AuthFormProps = {
     /** 登录成功后的站内地址，第三方登录跳转回站时同样使用。 */
     next: string;
     onAuthenticated: () => void;
+    onTOTP: () => void;
     onViewChange: (view: AuthView) => void;
 };
 
@@ -29,7 +31,7 @@ type PendingRegistration = { accountKind: "username" | "email" };
  * 登录注册一体表单：密码登录时账号不存在且允许注册，服务端返回 account_not_registered，
  * 表单原地补齐注册所需信息（确认密码、邮箱或验证码、服务协议）后创建账号并登录。
  */
-export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next, onAuthenticated, onViewChange }: AuthFormProps & { settingsFailed: boolean; onReloadSettings: () => void }) {
+export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next, onAuthenticated, onTOTP, onViewChange }: AuthFormProps & { settingsFailed: boolean; onReloadSettings: () => void }) {
     const { message } = App.useApp();
     const { t } = useTranslation();
     const tabsId = useId();
@@ -81,19 +83,10 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
         if (createdAccount) recoveryNoticeRef.current?.focus();
     }, [createdAccount]);
 
-    const finish = async (successText: string, expectedUserId?: string) => {
-        const session = await getAuthSession();
-        if (!session.user?.id || session.user.status !== "active" || (expectedUserId !== undefined && session.user.id !== expectedUserId)) throw new Error(t("auth.login.sessionUnavailable"));
-        const { applyUserSession } = await import("@/lib/user-session");
-        await applyUserSession(session);
+    const finish = async (successText: string, expectedUserId: string) => {
+        await restoreLoginSession(expectedUserId);
         message.success(successText);
         onAuthenticated();
-    };
-
-    const restoreCreatedAccount = async (account: { userId: string; successText: string }) => {
-        // A successful registration must never be repeated because session recovery failed.
-        invalidateAuthSessionCache();
-        await finish(account.successText, account.userId);
     };
 
     const startRegistration = (accountKind: PendingRegistration["accountKind"]) => {
@@ -114,12 +107,10 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
 
     const submitLogin = async () => {
         try {
-            if (method === "password") await captcha.run((proof) => login({ username: username.trim(), password, autoRegister: canRegister, ...proof }));
-            else {
-                if (!verification.ticket) throw new Error(t("auth.login.needCode"));
-                await captcha.run((proof) => loginVerification({ ...verification, ...proof }));
-            }
-            await finish(t("auth.login.success"));
+            if (method !== "password" && !verification.ticket) throw new Error(t("auth.login.needCode"));
+            const result = await captcha.run((proof) => (method === "password" ? login({ username: username.trim(), password, autoRegister: canRegister, ...proof }) : loginVerification({ ...verification, ...proof })));
+            if ("totp" in result) return onTOTP();
+            await finish(t("auth.login.success"), result.user.id);
         } catch (error) {
             if (error instanceof ApiError && error.reason === "account_not_registered") {
                 // The login proof has been consumed; registration obtains its own proof.
@@ -153,15 +144,16 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
                     ...proof,
                 }),
             );
+            clearReferralCode();
+            if (!settings?.firstUser) window.sessionStorage.setItem("yingce:model-setup-guide", "1");
+            if ("totp" in result) return onTOTP();
             created = { userId: result.user?.id || "", successText: settings?.firstUser ? t("auth.register.adminCreated") : t("auth.register.success") };
             setCreatedAccount(created);
         } catch (error) {
             if (error instanceof ApiError && error.status === 429) setRetryCountdown(Math.max(1, Math.ceil((error.retryAfterMs ?? 60000) / 1000)));
             throw error;
         }
-        clearReferralCode();
-        if (!settings?.firstUser) window.sessionStorage.setItem("yingce:model-setup-guide", "1");
-        await restoreCreatedAccount(created);
+        await finish(created.successText, created.userId);
     };
 
     const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -171,7 +163,7 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
         submissionRef.current = true;
         setSubmitting(true);
         try {
-            if (createdAccount) await restoreCreatedAccount(createdAccount);
+            if (createdAccount) await finish(createdAccount.successText, createdAccount.userId);
             else if (pending) await submitRegistration(pending);
             else await submitLogin();
         } catch (error) {

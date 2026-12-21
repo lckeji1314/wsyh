@@ -1,4 +1,5 @@
 import { Clapperboard, LayoutGrid, ShoppingBag, Sparkles, type LucideIcon } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { BrandLogo } from "@/components/brand/brand-logo";
@@ -32,6 +33,7 @@ export default function AuthDialog({ navigate }: { navigate: (to: string) => voi
     const setView = useAuthDialogStore((state) => state.setView);
     const closeDialog = useAuthDialogStore((state) => state.closeDialog);
     const signedIn = useUserStore((state) => Boolean(state.user));
+    const [totpLocked, setTOTPLocked] = useState(false);
 
     // 登录过程中会话切换会重挂整棵应用，这里在提交时捕获 next，不依赖弹窗仍在渲染。
     const finish = () => {
@@ -44,7 +46,10 @@ export default function AuthDialog({ navigate }: { navigate: (to: string) => voi
             flush
             centered
             open={open && !signedIn}
-            onCancel={closeDialog}
+            closable={!totpLocked}
+            keyboard={!totpLocked}
+            mask={{ closable: !totpLocked }}
+            onCancel={totpLocked ? undefined : closeDialog}
             footer={null}
             width="min(1000px, calc(100vw - 32px))"
             className="auth-dialog"
@@ -56,7 +61,7 @@ export default function AuthDialog({ navigate }: { navigate: (to: string) => voi
                 <AuthDialogStage />
                 <div className="auth-dialog-form">
                     <div className="auth-dialog-form-inner">
-                        <AuthPanel variant="dialog" view={view} onViewChange={setView} next={next ?? currentPath()} onAuthenticated={finish} />
+                        <AuthPanel variant="dialog" view={view} onViewChange={setView} next={next ?? currentPath()} onAuthenticated={finish} onTOTPLock={setTOTPLocked} />
                     </div>
                 </div>
             </div>

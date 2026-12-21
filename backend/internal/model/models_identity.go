@@ -27,6 +27,8 @@ type User struct {
 }
 
 type AuthSession struct {
+	TOTPSetupUntil    *time.Time `json:"-"`
+	TOTPVerifiedAt    *time.Time `json:"-"`
 	ReauthenticatedAt *time.Time `json:"-"`
 	ID                string     `json:"id" gorm:"primaryKey;size:36"`
 	UserID            string     `json:"userId" gorm:"index;size:36"`
@@ -34,6 +36,28 @@ type AuthSession struct {
 	ExpiresAt         time.Time  `json:"expiresAt" gorm:"index"`
 	CreatedAt         time.Time  `json:"createdAt"`
 	UpdatedAt         time.Time  `json:"updatedAt"`
+}
+
+type UserTOTP struct {
+	UserID         string `json:"-" gorm:"primaryKey;size:36"`
+	EncryptedKey   string `json:"-"`
+	RecoveryHashes string `json:"-"`
+	LastStep       int64  `json:"-"`
+	UpdatedAt      time.Time
+}
+
+// A pending login has no authenticated session. Profile enrollment is bound
+// to the specific session that authorized it.
+type TOTPChallenge struct {
+	TokenHash      string    `json:"-" gorm:"primaryKey;size:64"`
+	UserID         string    `json:"-" gorm:"size:36;index"`
+	SessionID      string    `json:"-" gorm:"size:36"`
+	CredentialHash string    `json:"-" gorm:"size:64"`
+	EncryptedKey   string    `json:"-"`
+	Method         string    `json:"-" gorm:"size:24"`
+	Source         string    `json:"-" gorm:"size:24"`
+	Attempts       int       `json:"-"`
+	ExpiresAt      time.Time `json:"-" gorm:"index"`
 }
 
 type UserIdentity struct {

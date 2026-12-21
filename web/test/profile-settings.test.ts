@@ -4,6 +4,7 @@ import { profileAvatarError, PROFILE_AVATAR_MAX_BYTES, profilePasswordError, pro
 import { settingsPath } from "../src/lib/settings-navigation";
 import { changeProfileEmail, changeProfilePassword, getUserProfile, profileLinuxDOReauthURL, requestProfileEmailCode, resetProfileAvatar, selectDefaultProfileAvatar, uploadProfileAvatar } from "../src/services/api/profile";
 import { ApiError, apiClient } from "../src/services/api/request";
+import { confirmProfileTOTP, disableProfileTOTP, getTOTPPolicy, saveTOTPPolicy, startProfileTOTP } from "../src/services/api/totp";
 import { getActiveUserScope } from "../src/lib/user-scope";
 
 describe("profile input and security expiry", () => {
@@ -95,6 +96,36 @@ describe("profile API request contract", () => {
             expect(requests[2].data).toEqual({ ticket: "test-ticket", emailCode: "123456", currentPassword: "old-password" });
             expect(profileLinuxDOReauthURL()).toEndWith("/auth/profile/linuxdo/start");
             expect(profileLinuxDOReauthURL()).not.toContain("?");
+        } finally {
+            apiClient.request = original;
+        }
+    });
+    test("keeps authenticator proofs in account-scoped POST bodies and saves the full admin policy together", async () => {
+        const original = apiClient.request;
+        const requests: AxiosRequestConfig[] = [];
+        const policy = { enabled: true, requireAdmin: true, requireUser: false, allowUserDisable: true };
+        apiClient.request = (async (config: AxiosRequestConfig) => {
+            requests.push(config);
+            const data = config.url === "/admin/settings/totp" ? policy : { ticket: "sample-ticket", recoveryCodes: [], changed: true };
+            return { data: { code: 0, data, msg: "ok" }, status: 200 };
+        }) as typeof apiClient.request;
+        try {
+            const setup = await startProfileTOTP({ currentPassword: "sample-password", code: "" });
+            await confirmProfileTOTP({ ticket: setup.ticket, code: "012345" });
+            await disableProfileTOTP({ currentPassword: "", code: "123456" });
+            const current = await getTOTPPolicy();
+            await saveTOTPPolicy(current);
+            expect(requests.map(({ method, url, data }) => [method, url, data])).toEqual([
+                ["post", "/auth/profile/totp/start", { currentPassword: "sample-password", code: "" }],
+                ["post", "/auth/profile/totp/confirm", { ticket: "sample-ticket", code: "012345" }],
+                ["post", "/auth/profile/totp/disable", { currentPassword: "", code: "123456" }],
+                ["get", "/admin/settings/totp", undefined],
+                ["put", "/admin/settings/totp", policy],
+            ]);
+            for (const request of requests) {
+                expect(request.params).toBeUndefined();
+                expect(AxiosHeaders.from(request.headers).get("X-Canvas-Expected-User")).toBe(getActiveUserScope());
+            }
         } finally {
             apiClient.request = original;
         }

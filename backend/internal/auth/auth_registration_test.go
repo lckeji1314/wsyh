@@ -64,14 +64,18 @@ func TestRegisterRequiresAcceptedTermsBeforeWriting(t *testing.T) {
 
 func TestRegisterAcceptedTermsCreatesFirstAdmin(t *testing.T) {
 	svc, _ := newRegistrationTestService(t)
-	bonusHost := &signupBonusSpyHost{Host: svc.host}
+	bonusHost := &signupBonusSpyHost{Host: captchaSecretHost{}}
 	svc.host = bonusHost
 	result, err := svc.Register(RegisterRequest{Username: "new-user", Password: "password", AcceptedTerms: true})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if result.Session != "" || result.TOTP != "setup" || result.Challenge == "" {
+		t.Fatal("first admin must complete enrollment before login")
+	}
+	result = completeAdminSetup(t, svc, result, LoginContext{})
 	if result.User.Username != "new-user" || result.User.Role != model.UserRoleAdmin || result.Session == "" {
-		t.Fatalf("Register() result = %#v", result)
+		t.Fatal("admin session was not issued after setup")
 	}
 	if len(bonusHost.userIDs) != 1 || bonusHost.userIDs[0] != result.User.ID {
 		t.Fatalf("signup bonus calls = %v, want [%s]", bonusHost.userIDs, result.User.ID)

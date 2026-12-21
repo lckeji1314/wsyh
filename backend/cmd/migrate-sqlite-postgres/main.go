@@ -390,6 +390,8 @@ func migrations() []tableMigration {
 		migrateTable[model.DramaSegment]("drama_segments"),
 		migrateTable[model.DramaJob]("drama_jobs"),
 		migrateTable[model.AuthSession]("auth_sessions"),
+		migrateTable[model.UserTOTP]("user_totps"),
+		migrateTable[model.TOTPChallenge]("totp_challenges"),
 		migrateTable[model.LoginLog]("login_logs"),
 		migrateTable[model.UserIdentity]("user_identities"),
 		migrateTable[model.OAuthState]("o_auth_states"),

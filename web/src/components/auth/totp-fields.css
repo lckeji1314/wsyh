@@ -1,0 +1,65 @@
+.totp-fields {
+    display: grid;
+    min-width: 0;
+    gap: var(--space-3);
+    color: var(--foreground);
+    font-size: var(--fs-ui);
+    line-height: var(--lh-body);
+}
+
+.totp-fields p {
+    margin: 0;
+    color: var(--muted-foreground);
+}
+
+.totp-fields summary {
+    cursor: pointer;
+}
+
+.totp-fields summary:focus-visible {
+    outline: var(--focus-ring-width) solid var(--ring);
+    outline-offset: var(--space-1);
+}
+
+.totp-qr {
+    justify-self: center;
+}
+
+.totp-fields label {
+    display: grid;
+    gap: var(--space-2);
+}
+
+.totp-fields code,
+.totp-codes {
+    display: grid;
+    padding: var(--space-3);
+    border-radius: var(--r-md);
+    background: var(--muted);
+    font-family: var(--font-mono);
+    font-size: var(--fs-caption);
+    overflow-wrap: anywhere;
+    user-select: all;
+}
+
+.totp-fields code {
+    margin-top: var(--space-2);
+}
+
+.totp-codes {
+    margin: 0;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20ch), 1fr));
+    gap: var(--space-2);
+    list-style: none;
+    text-align: center;
+}
+
+.totp-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.totp-actions > button {
+    flex: 1;
+}

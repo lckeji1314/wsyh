@@ -56,6 +56,8 @@ export type AdminUser = LocalUser & {
     consumedMicrocredits?: number;
 };
 
+export type AuthLoginResult = { user: LocalUser } | { totp: "setup" | "verify" };
+
 export type AuthSessionPayload = {
     user: LocalUser | null;
     runtimeLimits?: RuntimeLimits;
@@ -577,7 +579,7 @@ export function updateAdminFeatureAvailability(
 
 /** autoRegister：一体表单在账号不存在且允许注册时收到 reason=account_not_registered，而不是“密码不正确”。 */
 export async function login(input: { username: string; password: string; autoRegister?: boolean } & CaptchaProof) {
-    const result = await http.post<{ user: LocalUser }>("/auth/login", input, { session: "public" });
+    const result = await http.post<AuthLoginResult>("/auth/login", input, { session: "public" });
     // 登录会改变服务端会话身份，不能让登录前缓存的游客 session 污染后续恢复。
     invalidateAuthSessionCache();
     return result;
@@ -609,7 +611,7 @@ export async function register(
         referralCode?: string;
     } & CaptchaProof,
 ) {
-    const result = await http.post<{ user: LocalUser }>("/auth/register", input, { session: "public" });
+    const result = await http.post<AuthLoginResult>("/auth/register", input, { session: "public" });
     invalidateAuthSessionCache();
     return result;
 }

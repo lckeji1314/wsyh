@@ -5,7 +5,6 @@ package app
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -280,15 +279,8 @@ func (s *Service) UpdateUser(actor *model.User, userID string, req UpdateUserReq
 			return nil, err
 		}
 		user.PasswordHash = hash
-		if err := s.repo.DeleteUserAuthSessions(user.ID); err != nil {
-			return nil, fmt.Errorf("清理旧登录会话失败，密码未更新：%w", err)
-		}
 	}
-	if nextStatus == model.UserStatusDisabled {
-		if err := s.repo.DeleteUserAuthSessions(user.ID); err != nil {
-			return nil, err
-		}
-	}
+	revokeSessions := req.Password != "" || nextStatus == model.UserStatusDisabled || user.Role != nextRole
 	user.Role = nextRole
 	user.Status = nextStatus
 	if req.IsPromoter != nil {
@@ -302,7 +294,15 @@ func (s *Service) UpdateUser(actor *model.User, userID string, req UpdateUserReq
 		user.UserGroup = groupCode
 	}
 	user.UpdatedAt = time.Now()
-	if err := s.repo.Save(user); err != nil {
+	if err := s.repo.Transaction(func(tx *repository.Repository) error {
+		if err := tx.Save(user); err != nil || !revokeSessions {
+			return err
+		}
+		if err := tx.RevokeTOTPChallenges(user.ID); err != nil {
+			return err
+		}
+		return tx.DeleteUserAuthSessions(user.ID)
+	}); err != nil {
 		return nil, err
 	}
 	if err := s.appendAdminAudit(actor, "user.update", "user", user.ID, "更新用户账号状态或资料", map[string]any{"role": user.Role, "status": user.Status, "isPromoter": user.IsPromoter, "userGroup": normalizeUserGroupCode(user.UserGroup)}); err != nil {

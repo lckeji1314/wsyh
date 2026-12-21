@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
-import type { AuthSessionPayload, AuthSettings, LocalUser } from "../../src/services/api/auth";
+import type { AuthLoginResult, AuthSessionPayload, AuthSettings, LocalUser } from "../../src/services/api/auth";
 
 const dom = new Window({ url: "http://localhost/", settings: { disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
 const originals = new Map<string, PropertyDescriptor | undefined>();
@@ -74,7 +74,7 @@ let sessions = 0;
 let registrationsRead = 0;
 let cancellations = 0;
 let verifications = 0;
-let registerResponse: () => Promise<{ user: LocalUser; next: string }>;
+let registerResponse: () => Promise<AuthLoginResult & { next: string }>;
 let sessionResponse: () => Promise<AuthSessionPayload>;
 let registrationBodies: unknown[] = [];
 let challenges: Array<Record<string, unknown>> = [];
@@ -181,6 +181,16 @@ async function clickButton(text: string) {
     expect(button.disabled).toBe(false);
     await act(async () => button.click());
 }
+
+test("微信注册后需绑定时只转到验证页并保留目标路径", async () => {
+    registerResponse = async () => ({ totp: "setup", next: target });
+    await showRegistration();
+    await submit();
+    expect(currentLocation()).toBe(`/login?${new URLSearchParams({ totp: "1", next: target })}`);
+    expect(registrations).toBe(1);
+    expect(sessions).toBe(0);
+    expect(applied).toEqual([]);
+});
 
 test("微信注册成功后多次会话失败只重试读取，最后进入回执目标", async () => {
     sessionResponse = async () => {

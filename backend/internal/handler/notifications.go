@@ -58,8 +58,7 @@ func registerNotificationRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		setSessionCookie(c, result.Session, result.MaxAgeSecs)
-		ok(c, gin.H{"user": result.User})
+		respondLogin(c, result, "")
 	})
 	r.POST("/auth/verification/bind", func(c *gin.Context) {
 		actor, err := currentUser(c, svc)

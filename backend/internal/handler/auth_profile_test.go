@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/pquerna/otp/totp"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -176,6 +177,8 @@ func TestProfileRoutesRejectAnonymousBeforeMutation(t *testing.T) {
 		{"DELETE", "/api/auth/profile/avatar"}, {"GET", "/api/auth/profile/avatar/profile-user"},
 		{"POST", "/api/auth/profile/avatar/default"},
 		{"POST", "/api/auth/profile/password"}, {"POST", "/api/auth/profile/email-code"},
+		{"POST", "/api/auth/profile/totp/start"}, {"POST", "/api/auth/profile/totp/confirm"},
+		{"POST", "/api/auth/profile/totp/disable"},
 		{"POST", "/api/auth/profile/email"}, {"GET", "/api/auth/profile/linuxdo/start"},
 	} {
 		rec := profileRequest(router, route.method, route.path, "{}", "")
@@ -204,6 +207,57 @@ func TestSessionRestoresUserWithLegacyAgentHistoryQuota(t *testing.T) {
 	}
 	if response.Code != http.StatusOK || session.Code != 0 || session.Data.User.ID != "profile-user" || session.Data.RuntimeLimits.ActiveTaskLimit != 17 {
 		t.Fatalf("restore session: status=%d payload=%+v", response.Code, session)
+	}
+}
+
+func TestTOTPProfileHTTP(t *testing.T) {
+	router, _, cookie := profileHandlerFixture(t, "sqlite")
+	member := &http.Cookie{Name: auth.SessionCookieName, Value: cookie}
+	totpHTTP(t, router, "GET", "/admin/settings/totp", "", member, 403)
+	totpHTTP(t, router, "PUT", "/admin/settings/totp", `{"enabled":true,"requireAdmin":true,"requireUser":false,"allowUserDisable":true}`, member, 403)
+	start := totpHTTP(t, router, "POST", "/auth/profile/totp/start", `{"currentPassword":"old-password"}`, member, 200)
+	var setup struct {
+		Data struct{ Ticket, Secret, URI string }
+	}
+	if json.Unmarshal(start.Body.Bytes(), &setup) != nil || setup.Data.Ticket == "" || setup.Data.Secret == "" || setup.Data.URI == "" {
+		t.Fatal("profile setup must supply the binding ticket and authenticator details")
+	}
+	code, err := totp.GenerateCode(setup.Data.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirm := totpHTTP(t, router, "POST", "/auth/profile/totp/confirm", `{"ticket":"`+setup.Data.Ticket+`","code":"`+code+`"}`, member, 200)
+	totpResponseCookie(t, confirm, auth.SessionCookieName, -1)
+	var bound struct {
+		Data struct{ RecoveryCodes []string }
+	}
+	if json.Unmarshal(confirm.Body.Bytes(), &bound) != nil || len(bound.Data.RecoveryCodes) != 10 {
+		t.Fatal("profile setup did not return recovery codes")
+	}
+	if profileRequest(router, "GET", "/api/auth/profile", "", cookie).Code != http.StatusUnauthorized {
+		t.Fatal("profile enrollment must revoke the previous session")
+	}
+	login := totpHTTP(t, router, "POST", "/auth/login", `{"username":"profile-user","password":"old-password"}`, nil, 200)
+	challenge := totpResponseCookie(t, login, totpCookieName, 300)
+	pending := totpHTTP(t, router, "GET", "/auth/totp/challenge", "", challenge, 200)
+	var verification struct{ Data map[string]string }
+	if json.Unmarshal(pending.Body.Bytes(), &verification) != nil || len(verification.Data) != 1 || verification.Data["totp"] != "verify" {
+		t.Fatal("existing authenticator must not return enrollment material")
+	}
+	verified := totpHTTP(t, router, "POST", "/auth/totp/verify", `{"code":"`+bound.Data.RecoveryCodes[0]+`"}`, challenge, 200)
+	member = totpResponseCookie(t, verified, auth.SessionCookieName, 30*24*3600)
+	if strings.Contains(verified.Body.String(), "recoveryCodes") {
+		t.Fatal("subsequent logins must not return recovery codes")
+	}
+	profile := totpHTTP(t, router, "GET", "/auth/profile", "", member, 200)
+	if !strings.Contains(profile.Body.String(), `"recoveryRemaining":9`) || strings.Contains(profile.Body.String(), setup.Data.Secret) {
+		t.Fatal("profile must only report the remaining recovery code count")
+	}
+	totpHTTP(t, router, "POST", "/auth/profile/totp/disable", `{"code":"`+bound.Data.RecoveryCodes[0]+`"}`, member, 400)
+	disable := totpHTTP(t, router, "POST", "/auth/profile/totp/disable", `{"code":"`+bound.Data.RecoveryCodes[1]+`"}`, member, 200)
+	totpResponseCookie(t, disable, auth.SessionCookieName, -1)
+	if profileRequest(router, "GET", "/api/auth/profile", "", member.Value).Code != http.StatusUnauthorized {
+		t.Fatal("disabling must revoke the old session")
 	}
 }
 

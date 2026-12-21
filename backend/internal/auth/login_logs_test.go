@@ -205,10 +205,12 @@ func TestLoginLogsExcludeIncompleteProfileReauthentication(t *testing.T) {
 
 func TestLoginLogRegistrationSource(t *testing.T) {
 	s, db := newRegistrationTestService(t)
+	s.host = captchaSecretHost{}
 	result, err := s.Register(RegisterRequest{Username: "creator", Password: "test-password", AcceptedTerms: true, LoginContext: LoginContext{IP: "192.0.2.2", UserAgent: "test-client"}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	result = completeAdminSetup(t, s, result, LoginContext{IP: "192.0.2.2", UserAgent: "test-client"})
 	var event model.LoginLog
 	if err := db.First(&event).Error; err != nil {
 		t.Fatal(err)

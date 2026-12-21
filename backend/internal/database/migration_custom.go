@@ -88,6 +88,13 @@ var customSchemaMigrations = []migration{
 	{version: 148, name: "workbench_template_fields", checksum: "sha256:workbench-template-fields-v148", apply: func(tx *gorm.DB) error {
 		return tx.AutoMigrate(&model.WorkbenchPreset{})
 	}},
+	{version: 149, name: "account_totp", checksum: "sha256:account-totp-v149", apply: func(tx *gorm.DB) error {
+		if err := tx.AutoMigrate(&model.AuthSession{}, &model.UserTOTP{}, &model.TOTPChallenge{}); err != nil {
+			return err
+		}
+		admins := tx.Model(&model.User{}).Select("id").Where("role = ?", model.UserRoleAdmin)
+		return tx.Where("user_id IN (?) AND totp_verified_at IS NULL", admins).Delete(&model.AuthSession{}).Error
+	}},
 }
 
 // V143 has already been applied locally. Retain its ledger identity and schema

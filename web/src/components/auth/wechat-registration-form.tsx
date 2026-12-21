@@ -4,8 +4,8 @@ import { Info, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 import { authPageURL, clearReferralCode, readReferralCode, safeAuthNext } from "@/lib/auth-entry";
-import { applyUserSession } from "@/lib/user-session";
-import { getAuthSession, invalidateAuthSessionCache, type AuthSettings } from "@/services/api/auth";
+import type { AuthSettings } from "@/services/api/auth";
+import { restoreLoginSession } from "./restore-login-session";
 import { cancelWechatRegistration, completeWechatRegistration, getWechatRegistration, type WechatRegistrationInfo } from "@/services/api/wechat";
 import { emptyVerification, registrationVerificationRequired, verificationMethods, type VerificationMethod } from "@/services/api/verification";
 import { VerificationFields } from "./verification-fields";
@@ -71,13 +71,6 @@ export function WechatRegistrationForm({ settings, settingsFailed, onReloadSetti
             setSubmitting(false);
         }
     };
-    const restoreCreatedAccount = async (account: { userId: string; next: string }) => {
-        invalidateAuthSessionCache();
-        const session = await getAuthSession();
-        if (!account.userId || session.user?.id !== account.userId || session.user.status !== "active") throw new Error(t("auth.login.sessionUnavailable"));
-        await applyUserSession(session);
-        navigate(account.next, { replace: true });
-    };
     const submit = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         if (submittingRef.current || (!createdAccount && (blocked || !info || !accepted || captcha.blocked || captcha.busy))) return;
@@ -90,11 +83,16 @@ export function WechatRegistrationForm({ settings, settingsFailed, onReloadSetti
                 const contactEmail = method === "email" || method === "sms_email" ? verification.email : email.trim();
                 const result = await captcha.run((proof) => completeWechatRegistration({ ...(required ? verification : {}), email: contactEmail, acceptedTerms: accepted, referralCode: readReferralCode() || undefined, ...proof }));
                 // The registration ticket and captcha proof are consumed; only restore this confirmed account.
+                clearReferralCode();
+                if ("totp" in result) {
+                    navigate(`/login?${new URLSearchParams({ totp: "1", next: safeAuthNext(result.next) })}`, { replace: true });
+                    return;
+                }
                 account = { userId: result.user?.id || "", next: safeAuthNext(result.next) };
                 setCreatedAccount(account);
-                clearReferralCode();
             }
-            await restoreCreatedAccount(account);
+            await restoreLoginSession(account.userId);
+            navigate(account.next, { replace: true });
         } catch (cause) {
             if (cause instanceof CaptchaCancelledError) return;
             setError(cause instanceof Error ? cause.message : account ? t("auth.login.sessionUnavailable") : "微信注册失败");

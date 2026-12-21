@@ -14,13 +14,14 @@ export function AuthRoutePanel({ view }: { view: AuthView }) {
     const user = useUserStore((state) => state.user);
     const hydrated = useUserStore((state) => state.hydrated);
     const next = safeAuthNext(params.get("next"));
+    const verifying = params.get("totp") === "1";
     // 首次渲染即写入推广码，注册表单在同一轮渲染里读取。
     useState(() => rememberReferralCode(params.get("ref")));
 
-    // 已登录用户直接进入目标页面。
+    // 第三方登录回跳的验证应先由待验证票据完成，不能拿浏览器先前的登录态直接跳转。
     useEffect(() => {
-        if (hydrated && user) navigate(next, { replace: true });
-    }, [hydrated, user, next, navigate]);
+        if (hydrated && user && !verifying) navigate(next, { replace: true });
+    }, [hydrated, user, next, navigate, verifying]);
 
     useEffect(() => {
         const oauthError = params.get("oauth_error");

@@ -29,6 +29,46 @@ func TestRetireDiscoverAndExternalInspirationsUpgrade(t *testing.T) {
 	assertRetireDiscoverUpgrade(t, db)
 }
 
+func TestTOTPUpgradePreservesMemberSessions(t *testing.T) {
+	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"}, &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if err := db.AutoMigrate(&model.User{}, &model.AuthSession{}, &model.SystemSetting{}, &customSchemaMigration{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, col := range []string{"TOTPVerifiedAt", "TOTPSetupUntil"} {
+		if err := db.Migrator().DropColumn(&model.AuthSession{}, col); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, role := range []model.UserRole{model.UserRoleAdmin, model.UserRoleUser} {
+		if err := db.Create(&model.User{ID: string(role), Username: string(role), Role: role}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Exec("INSERT INTO auth_sessions(id, user_id) VALUES (?, ?)", string(role), string(role)).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := db.Transaction(func(tx *gorm.DB) error { return migrateCustomSchema(tx, 148, 149) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var sessions []model.AuthSession
+	if err := db.Find(&sessions).Error; err != nil || len(sessions) != 1 || sessions[0].UserID != string(model.UserRoleUser) {
+		t.Fatalf("unexpected sessions after migration: %v", err)
+	}
+	if !db.Migrator().HasColumn(&model.AuthSession{}, "TOTPVerifiedAt") || !db.Migrator().HasTable(&model.UserTOTP{}) || !db.Migrator().HasTable(&model.TOTPChallenge{}) {
+		t.Fatal("missing two-step verification schema")
+	}
+}
+
 func TestWorkbenchTemplateFieldsMigrationPreservesPresets(t *testing.T) {
 	db, err := gorm.Open(sqlite.Dialector{DriverName: "sqlite", DSN: "file:" + t.Name() + "?mode=memory&cache=shared"}, &gorm.Config{})
 	if err != nil {
@@ -682,7 +722,7 @@ func setupMembershipRetirementDB(t *testing.T, through int64) *gorm.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&customSchemaMigration{}, &model.TopupProduct{}, &model.PaymentOrder{}, &model.BillingOrder{}, &model.CreditAccount{}, &model.CreditLedgerEntry{}, &model.UserGroup{}); err != nil {
+	if err := db.AutoMigrate(&customSchemaMigration{}, &model.TopupProduct{}, &model.PaymentOrder{}, &model.BillingOrder{}, &model.CreditAccount{}, &model.CreditLedgerEntry{}, &model.UserGroup{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range []any{

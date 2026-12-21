@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pquerna/otp/totp"
 	"gorm.io/gorm"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
@@ -17,6 +18,179 @@ import (
 )
 
 type profileTestHost struct{ nopHost }
+
+func completeAdminSetup(t *testing.T, s *Service, pending *AuthSessionResult, ctx LoginContext) *AuthSessionResult {
+	t.Helper()
+	info, err := s.TOTPChallenge(pending.Challenge)
+	if err != nil || info.TOTP != "setup" || info.Secret == "" || pending.Session != "" {
+		t.Fatalf("missing restricted enrollment: %v", err)
+	}
+	code, err := totp.GenerateCode(info.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.VerifyTOTPLogin(pending.Challenge, code, ctx)
+	if err != nil || len(result.RecoveryCodes) != 10 || result.MaxAgeSecs != 43200 {
+		t.Fatalf("admin enrollment: %v", err)
+	}
+	return result
+}
+
+func TestTOTPPolicySessionAndProofLifecycle(t *testing.T) {
+	s, db, user, cookie := newProfileTestService(t)
+	s.host = captchaSecretHost{}
+	user.Role = model.UserRoleUser
+	if err := db.Save(user).Error; err != nil {
+		t.Fatal(err)
+	}
+	admin := &model.User{ID: "policy-admin", Role: model.UserRoleAdmin}
+	if _, err := s.UpdateTOTPPolicy(user, TOTPPolicy{}); err == nil {
+		t.Fatal("user changed policy")
+	}
+	if _, err := s.UpdateTOTPPolicy(admin, TOTPPolicy{Enabled: true, RequireAdmin: true, RequireUser: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CurrentUser(cookie); err == nil {
+		t.Fatal("old session survived mandatory enrollment")
+	}
+	login := func(want string) string {
+		t.Helper()
+		pending, err := s.Login(LoginRequest{Username: user.Username, Password: "old-password"})
+		if err != nil || pending.TOTP != want || pending.Session != "" || pending.Challenge == "" {
+			t.Fatalf("pending %s login: %v", want, err)
+		}
+		return pending.Challenge
+	}
+	token := login("setup")
+	for i := 1; i <= 5; i++ {
+		_, err := s.VerifyTOTPLogin(token, "invalid", LoginContext{})
+		var appErr *kernel.AppError
+		if !errors.As(err, &appErr) || (i < 5 && appErr.Status != 400) || (i == 5 && appErr.Status != 410) {
+			t.Fatalf("attempt %d: %v", i, err)
+		}
+	}
+	if _, err := s.TOTPChallenge(token); err == nil {
+		t.Fatal("exhausted challenge still available")
+	}
+	token = login("setup")
+	if err := db.Model(&model.TOTPChallenge{}).Where("token_hash = ?", HashToken(token)).Update("expires_at", time.Now().Add(-time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.TOTPChallenge(token); err == nil {
+		t.Fatal("expired challenge still available")
+	}
+	token = login("setup")
+	info, err := s.TOTPChallenge(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := totp.GenerateCode(info.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.VerifyTOTPLogin(token, code, LoginContext{})
+	if err != nil || result.MaxAgeSecs != 2592000 || len(result.RecoveryCodes) != 10 {
+		t.Fatalf("member enrollment: %v", err)
+	}
+	if _, err := s.VerifyTOTPLogin(token, code, LoginContext{}); err == nil {
+		t.Fatal("challenge used twice")
+	}
+	if err := s.DisableProfileTOTP(user, result.Session, TOTPRequest{Code: result.RecoveryCodes[0]}); err == nil {
+		t.Fatal("mandatory factor disabled")
+	}
+	if _, err := s.UpdateTOTPPolicy(admin, TOTPPolicy{AllowUserDisable: true}); err != nil {
+		t.Fatal(err)
+	}
+	token = login("verify")
+	if _, err := s.VerifyTOTPLogin(token, code, LoginContext{}); err == nil {
+		t.Fatal("enrollment code used twice")
+	}
+	verified, err := s.VerifyTOTPLogin(token, result.RecoveryCodes[0], LoginContext{})
+	if err != nil || verified.Session == "" || len(verified.RecoveryCodes) != 0 {
+		t.Fatalf("recovery login: %v", err)
+	}
+	if _, err := s.VerifyTOTPLogin(login("verify"), result.RecoveryCodes[0], LoginContext{}); err == nil {
+		t.Fatal("recovery code used twice")
+	}
+	rotation, err := s.StartProfileTOTP(user, verified.Session, TOTPRequest{Code: result.RecoveryCodes[1]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextCode, err := totp.GenerateCode(rotation.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := TOTPRequest{Code: nextCode, Ticket: rotation.Ticket}
+	if _, err := s.ConfirmProfileTOTP(user, result.Session, proof); err == nil {
+		t.Fatal("profile enrollment moved between sessions")
+	}
+	if codes, err := s.ConfirmProfileTOTP(user, verified.Session, proof); err != nil || len(codes) != 10 {
+		t.Fatalf("rotation: %v", err)
+	}
+	if _, err := s.CurrentUser(verified.Session); err == nil {
+		t.Fatal("rotation did not revoke sessions")
+	}
+	if _, err := s.VerifyTOTPLogin(login("verify"), result.RecoveryCodes[2], LoginContext{}); err == nil {
+		t.Fatal("old recovery code survived rotation")
+	}
+}
+
+func TestTOTPEnrollmentGrantsStayWithOriginalSession(t *testing.T) {
+	s, db, user, oldCookie := newProfileTestService(t)
+	s.host = captchaSecretHost{}
+	user.PasswordHash = ""
+	user.Role = model.UserRoleUser
+	if err := db.Save(user).Error; err != nil {
+		t.Fatal(err)
+	}
+	oidcLogin, err := s.createAuthSession(user, NewLoginLog(oidcProvider, "login", LoginContext{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StartProfileTOTP(user, oldCookie, TOTPRequest{}); err == nil {
+		t.Fatal("OIDC grant was shared with another session")
+	}
+	setup, err := s.StartProfileTOTP(user, oidcLogin.Session, TOTPRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := totp.GenerateCode(setup.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes, err := s.ConfirmProfileTOTP(user, oidcLogin.Session, TOTPRequest{Ticket: setup.Ticket, Code: code})
+	if err != nil || len(codes) != 10 {
+		t.Fatalf("OIDC enrollment failed: %v", err)
+	}
+	for index, recovery := range codes {
+		pending, err := s.createAuthSession(user, NewLoginLog(oidcProvider, "login", LoginContext{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		login, err := s.VerifyTOTPLogin(pending.Challenge, recovery, LoginContext{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, session, err := s.profileSession(user, login.Session)
+		if err != nil || (session.TOTPSetupUntil != nil) != (index == len(codes)-1) || session.ReauthenticatedAt != nil {
+			t.Fatalf("unexpected recovery grant at index %d: %v", index, err)
+		}
+		if index == len(codes)-1 {
+			if err := s.DisableProfileTOTP(user, login.Session, TOTPRequest{}); err == nil {
+				t.Fatal("grant allowed disabling the authenticator")
+			}
+			if _, err := s.StartProfileTOTP(user, login.Session, TOTPRequest{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Model(session).Update("totp_setup_until", time.Now().Add(-time.Second)).Error; err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.StartProfileTOTP(user, login.Session, TOTPRequest{}); err == nil {
+				t.Fatal("expired setup grant was accepted")
+			}
+		}
+	}
+}
 
 func (profileTestHost) SettingsEncryptionKey() ([]byte, error) {
 	return []byte("profile-test-key-32-bytes-long!!!"), nil
@@ -26,7 +200,7 @@ func newProfileTestService(t *testing.T) (*Service, *gorm.DB, *model.User, strin
 	t.Helper()
 	s, db := newPasswordResetTestService(t)
 	s.host = profileTestHost{}
-	if err := db.AutoMigrate(&model.AuthVerification{}, &model.NotificationQuota{}, &model.UserIdentity{}, &model.OAuthState{}); err != nil {
+	if err := db.AutoMigrate(&model.AuthVerification{}, &model.NotificationQuota{}, &model.UserIdentity{}, &model.OAuthState{}, &model.AdminAuditEvent{}); err != nil {
 		t.Fatal(err)
 	}
 	hash, err := HashPassword("old-password")

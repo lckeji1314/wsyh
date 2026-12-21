@@ -1,5 +1,5 @@
 import { http } from "./request";
-import { invalidateAuthSessionCache, type LocalUser } from "./auth";
+import { invalidateAuthSessionCache, type AuthLoginResult, type LocalUser } from "./auth";
 import type { CaptchaProof } from "./captcha";
 
 export type VerificationPolicy = {
@@ -28,7 +28,7 @@ export function verificationMethods(policy: VerificationPolicy, purpose: "login"
 export const startVerification = (input: { purpose: VerificationPurpose; method: VerificationMethod; email?: string; phone?: string; password?: string } & CaptchaProof) =>
     http.post<{ ticket: string; expiresIn: number; retryAfter: number }>("/auth/verification", input, input.purpose === "bind" ? undefined : { session: "public" });
 export async function loginVerification(input: VerificationDraft & CaptchaProof) {
-    const result = await http.post<{ user: LocalUser }>("/auth/verification/login", input, { session: "public" });
+    const result = await http.post<AuthLoginResult>("/auth/verification/login", input, { session: "public" });
     invalidateAuthSessionCache();
     return result;
 }

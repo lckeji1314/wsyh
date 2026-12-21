@@ -3,6 +3,7 @@ package main
 import (
 	"sync"
 	"testing"
+	"time"
 
 	"yingce/backend/internal/database"
 	"yingce/backend/internal/model"
@@ -51,6 +52,52 @@ func TestTargetTablesAllowIndependentMigrationLedgers(t *testing.T) {
 	}
 	if err := validateTargetTableNames(tables[1:]); err == nil {
 		t.Fatal("missing business table accepted")
+	}
+}
+
+func TestTOTPTableCopyAndVerification(t *testing.T) {
+	open := func() *gorm.DB {
+		t.Helper()
+		db, err := database.Open(database.Config{Driver: "sqlite", DSN: t.TempDir() + "/auth.db"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := db.DB()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		if err := db.AutoMigrate(&model.UserTOTP{}, &model.TOTPChallenge{}, &model.AuthSession{}); err != nil {
+			t.Fatal(err)
+		}
+		return db
+	}
+	source, target := open(), open()
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, row := range []any{
+		&model.UserTOTP{UserID: "member", EncryptedKey: "sealed", LastStep: 123, RecoveryHashes: "digest"},
+		&model.TOTPChallenge{UserID: "member", TokenHash: "ticket-digest", Attempts: 1, ExpiresAt: now.Add(time.Minute)},
+		&model.AuthSession{ID: "session", UserID: "member", TOTPVerifiedAt: &now, ExpiresAt: now.Add(time.Hour)},
+	} {
+		if err := source.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending := map[string]bool{"auth_sessions": true, "user_totps": true, "totp_challenges": true}
+	for _, migration := range migrations() {
+		if !pending[migration.name] {
+			continue
+		}
+		for _, copyRows := range []bool{true, false} {
+			count, err := migration.run(source, target, copyRows)
+			if err != nil || count != 1 {
+				t.Fatalf("%s: %d rows, %v", migration.name, count, err)
+			}
+		}
+		delete(pending, migration.name)
+	}
+	if len(pending) > 0 {
+		t.Fatalf("unregistered tables: %v", pending)
 	}
 }
 

@@ -390,6 +390,7 @@ func TestCaptchaDamagedStoredConfigFailsClosed(t *testing.T) {
 
 func TestCaptchaFirstAdminRegistrationAndPasswordLogin(t *testing.T) {
 	svc, _ := newRegistrationTestService(t)
+	svc.host = captchaSecretHost{}
 	configureGeetest(t, svc)
 	used := map[string]bool{}
 	svc.SetGeetestHTTPClient(&http.Client{Transport: turnstileRoundTripper(func(req *http.Request) (*http.Response, error) {
@@ -405,15 +406,20 @@ func TestCaptchaFirstAdminRegistrationAndPasswordLogin(t *testing.T) {
 	})})
 	proof := geetestTestProof()
 	created, err := svc.Register(RegisterRequest{Username: "creator", Password: "strong-password", AcceptedTerms: true, CaptchaProof: proof})
-	if err != nil || created.User.Role != model.UserRoleAdmin || created.Session == "" {
-		t.Fatalf("first admin registration failed: result=%+v err=%v", created, err)
+	if err != nil || created.TOTP != "setup" || created.Session != "" {
+		t.Fatalf("first admin enrollment failed: %v", err)
 	}
+	created = completeAdminSetup(t, svc, created, LoginContext{})
 	login := LoginRequest{Username: "creator", Password: "strong-password", CaptchaProof: proof}
 	_, err = svc.Login(login)
 	captchaErrorStatus(t, err, 400)
 	login.Geetest = &GeetestProof{LotNumber: "fresh-login-proof", CaptchaOutput: "output", PassToken: "token", GenTime: "1796490000"}
 	session, err := svc.Login(login)
+	if err != nil || session.TOTP != "verify" || session.Session != "" {
+		t.Fatalf("fresh captcha must still require TOTP: %v", err)
+	}
+	session, err = svc.VerifyTOTPLogin(session.Challenge, created.RecoveryCodes[0], LoginContext{})
 	if err != nil || session.User.ID != created.User.ID || session.Session == "" {
-		t.Fatalf("fresh captcha login failed: result=%+v err=%v", session, err)
+		t.Fatalf("fresh captcha and recovery login failed: %v", err)
 	}
 }

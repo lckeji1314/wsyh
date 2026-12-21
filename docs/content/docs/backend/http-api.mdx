@@ -161,11 +161,31 @@ description: 信封、错误码与 OpenAPI
 
 `POST /model-catalog/quote` 与逻辑模型报价沿用 `intent` 合同，图片拆分选项包含 `layerDecomposition`、`maxImages`。图片用量报价增加 `imageUsage={inputImages,maxOutputImages}`，`amountMicrocredits` 为预留上限，`estimated=true`。订单返回实际 `imageUsage={inputImages,outputs:[{index,width,height}],source}`；内部成本快照不进入用户响应。详见[图片用量计费](/docs/backend/image-usage-billing)。
 
+## 验证器两步验证
+
+普通账号可在「个人设置 → 账号安全」启用。管理员默认强制绑定，首位管理员注册后也须先完成绑定。普通用户的正式会话有效期为 30 天，管理员为 12 小时。
+
+1. 密码登录、验证码登录、注册和微信补全需要二次验证时，响应数据为 `{totp: "setup" | "verify"}`，微信补全另带 `next`。微信、LinuxDO、OIDC 登录回调统一跳转至 `/login?totp=1&next=...`。服务器仅写入限定在 `/api/auth/totp` 的临时 HttpOnly Cookie，不在 URL 或 JSON 中提供登录票据。
+2. `GET /auth/totp/challenge` 读取当前步骤。首次绑定返回 `{totp:"setup",secret,uri}`，供本地绘制二维码或手动添加密钥。后续登录只返回 `{totp:"verify"}`。
+3. `POST /auth/totp/verify` 提交 `{code}`。首次绑定须输入 6 位动态码，已绑定账号可改用一次性恢复码。动态码每 30 秒更新，服务端容许相邻一个时间步，同一时间步只能使用一次。验证票据 5 分钟有效，验证码错误返回 400，过期、已使用或第 5 次错误返回 410，须重新登录。
+4. 成功后签发正式会话 Cookie 并返回 `{user}`。新绑定另返回 10 个一次性 `recoveryCodes`。请立即离线保存。登录及个人设置的验证器响应禁止缓存，客户端不持久化二维码、密钥或恢复码。
+
+| 个人设置接口 | 行为 |
+| --- | --- |
+| `GET /auth/profile` | 返回 `oidcBound` 和 `totp`，包括绑定状态、强制策略、能否新绑定或关闭、剩余恢复码数，以及可选的 `setupAuthorizedUntil` |
+| `POST /auth/profile/totp/start` | 首次绑定提交 `currentPassword`，无密码用户先通过已绑定的第三方重新核验。换绑提交现有动态码或恢复码 `code`，恢复码会立即消费。返回 `{ticket,secret,uri}`，确认前保留旧验证器 |
+| `POST /auth/profile/totp/confirm` | 提交 `{ticket,code}`，须来自发起绑定的会话。成功后返回新一组 `recoveryCodes` 并撤销全部旧会话 |
+| `POST /auth/profile/totp/disable` | 允许关闭时提交 `{code}` 验证当前动态码或恢复码，成功返回 `{changed:true}` 并撤销全部旧会话 |
+
+无密码的 OIDC 用户重新登录后可在当前会话 5 分钟内开始首次绑定。使用最后一个恢复码登录的用户可在当前会话 5 分钟内开始换绑。两种授权均不能用于关闭验证器或修改密码、邮箱。
+
+后台「登录与注册 → 两步验证」通过 `GET /admin/settings/totp` 读取，`PUT` 须提交全部四个布尔值。默认 `enabled=true`、`requireAdmin=true`、`requireUser=false`、`allowUserDisable=true`。禁止新绑定时必须同时关闭两项强制要求，已绑定账号仍需验证并可更换验证器。角色强制优先于自主关闭。收紧策略后受影响的未验证会话失效。
+
 ## 微信登录
 
 - `GET/PATCH /admin/settings/wechat`：仅管理员；读取 `data.setting`，保存 `{enabled, appId, appSecret, redirectUrl}`。读取仅返回 `hasAppSecret`；密钥留空保留。回调须为 HTTPS 且路径固定为 `/api/auth/wechat/callback`。
 - `GET /auth/wechat/start?next=...&acceptedTerms=true`：写入一次性浏览器状态 Cookie 并跳转微信官方授权页。
-- `GET /auth/wechat/callback?state=...&code=...`：校验浏览器 Cookie 与一次性 state；已有绑定签发本站会话，新身份写入注册补全 Cookie 并跳转 `/login?wechat_register=1`。敏感凭证不进入重定向 URL。
+- `GET /auth/wechat/callback?state=...&code=...` 校验浏览器 Cookie 与一次性 state。已有绑定按两步验证策略继续登录，新身份写入注册补全 Cookie 并跳转 `/login?wechat_register=1`。敏感凭证不进入重定向 URL。
 - `GET /auth/wechat/registration`：根据 HttpOnly Cookie 返回 `{displayName, next, acceptedTerms}`，不返回身份标识或票据。`POST` 接收与普通注册相同的邮箱／短信验证码、验证 ticket、服务协议和可选推广码，创建并登录后返回 `{user, next}`；无需密码或客户端指定用户名。`DELETE` 清除浏览器中的待注册票据。
 - `GET /auth/profile/wechat/bind`：已登录用户发起绑定；原账号、原会话及身份唯一性在回调中再次校验。
 - `GET /auth/profile/wechat/start`：已登录且已绑定的用户发起五分钟身份核验；只更新原会话，不创建账号或新登录会话。
@@ -179,7 +199,7 @@ description: 信封、错误码与 OpenAPI
 | 操作 | 请求与结果 |
 | --- | --- |
 | 发送登录验证码 | `POST /auth/verification`，提交 `{purpose:"login", method:"email", email, ...人机验证凭据}`；返回 `{ticket, expiresIn, retryAfter}`，后两项单位为秒。 |
-| 验证并登录 | `POST /auth/verification/login`，提交 `{ticket, emailCode, ...人机验证凭据}`；成功返回 `{user}` 并写入普通登录会话 Cookie。 |
+| 验证并登录 | `POST /auth/verification/login` 提交 `{ticket, emailCode, ...人机验证凭据}`，按两步验证策略继续验证或返回 `{user}` 并签发正式登录会话。 |
 
 仅已有、启用且邮箱已验证的账号可通过验证码登录，不自动创建账号或合并第三方身份。未知、未验证和停用邮箱返回同形票据但不发邮件。验证码为六位随机数字，十分钟有效，每票据最多尝试五次且只能成功使用一次；更改或重置密码后，之前发出的登录票据失效。管理员更换邮箱会清除旧地址的验证状态，须在个人设置中验证新邮箱后才能使用该方式登录。
 
