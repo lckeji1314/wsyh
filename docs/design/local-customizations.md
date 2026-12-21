@@ -27,6 +27,7 @@
 | 内容 | 保留的行为 | 主要代码入口 |
 | --- | --- | --- |
 | 大画布总览与图片加载 | 大项目远景共用一张位图绘制普通图文，保留节点命中、选区、悬停、编辑、连线和堆叠顺序。屏内图片优先，手势期间暂缓屏外任务，未被引用的排队请求取消 | `web/src/pages/canvas/canvas-{project-world-layers,overview-layer}.tsx`、`web/src/components/canvas/canvas-node{,-media-content}.tsx`、`web/src/lib/canvas/canvas-live-viewport.ts`、`web/src/services/canvas-image-loader.ts` |
+| 世界引擎 3D 素材库 | 4,836 个内置模型分为 23 类、72 个主题，其中 60 套为可进入的组合场景。浏览只加载当前页缩略图，选中后可旋转模型、预览动作并带入场景。内置编号和米制尺寸与 Agent 共用一份目录。普通素材在当前观察中心附近添加，按大小自动聚焦一次。保留原程序化道具、已有模型上传、模型生成和个人素材库。 | `web/src/components/canvas/previs/previs-model-library.tsx`、`web/src/components/canvas/previs/previs-viewport.tsx`、`web/src/lib/canvas/previs/previs-placement.ts`、`web/public/previs/library/`、`backend/internal/app/previs_model_library.json`、`cloud_agent_previs_models.go` |
 | 世界引擎分镜与掌镜 | 末帧接拍与复制在画布生成独立场景，镜头列表支持真实构图与起中末帧跳转。保留对话机位、构图参考、掌镜轨迹、表面吸附、静态卡片、按需监看与道具预览 | `web/src/pages/canvas/{project.tsx,use-canvas-previs.ts}`、`web/src/components/canvas/previs/`、`web/src/lib/canvas/previs/`、`web/src/types/previs.ts` |
 | 画布编辑与内容保护 | 删除和清空可恢复本地画稿，编辑器独占快捷键与粘贴，生成进度不计入编辑历史。拖放按可见层级命中，上传完成尊重用户的新选择。镜头副本独立，新镜头自动避让，粘贴保留参考顺序，候选图各复制入口一致，拖动副本可加入普通背板 | `web/src/pages/canvas/project.tsx`、`web/src/pages/canvas/use-canvas-{project-lifecycle,keyboard,generation,upload,previs,node-operations,selection-controller}.ts`、`web/src/lib/canvas/canvas-{drawing-storage,node-copy,frame}.ts` |
 | 画布放置、复制与撤销 | 无指定位置的新增节点优先在可见空位放置，多文件按拖入顺序和实际尺寸排版。多选工具栏、右键、快捷键和拖动可创建副本，保留内部连线及有效参考，清除任务绑定。保留方向键微调、普通连线就近断开、普通背板解散和快速撤销重做 | `web/src/pages/canvas/use-canvas-{history,selection-controller,node-operations,upload,keyboard,connection-controller}.ts`、`web/src/lib/canvas/canvas-{generation-layout,node-copy,frame,shortcuts}.ts`、`web/src/components/canvas/canvas-{connections,context-menu}.tsx`、`web/src/lib/canvas/tool-registry/` |
@@ -1168,3 +1169,14 @@
 
 - 在 `backend/internal/database/migration_custom.go` 追加定制迁移 151，`migrations.go` 同步版本。旧库缺少 `database_backups.artifact_reconciled` 时按现有模型补列，将空值回填为 `false`，让调度器能核对未处理的备份文件。保留已完成标记、任务状态、更新时间和迁移 139 的台账记录。
 - 合并时保留独立升级步骤与 `migrations_test.go` 对两种旧表结构的覆盖。隔离 SQLite 环境在修复前复现缺列报错和空值漏查，修复后 15 项迁移、备份及恢复专项通过。未在实际业务库或 PostgreSQL 上执行迁移。
+
+### 2026-12-21 · 世界引擎内置 3D 素材
+
+- 将两批经过校验的 GLB 与预览图独立放入静态目录，来源和授权见同目录 `CREDITS.json`。前端懒加载搜索目录，后端只嵌入目录数据。同步构建时保留根 Dockerfile 中对应的目录复制步骤。
+- 在「搭世界 → 素材」或「添加到场景 → 3D 素材」选择模型。组合场景保留尺寸和内部拍摄空间，可在场景列表选中后整体调整。自有模型可在属性中切换「作为整套布景」。动画片段跟随模型骨架，保留原始片段名称供导出和重开使用。
+- `previs_scene_read` 用 `modelQuery` 检索，每次最多返回 12 项。审批后的 `object_add` 仅能依据目录编号引用本地模型，回读不暴露文件地址。保留原 63 种程序化道具和 7 套可调整的外景布置。
+
+### 2026-12-21 · 世界引擎新增素材的落点与聚焦
+
+- `canvas-previs-workbench.tsx` 和 `previs-placement.ts` 以当前自由视角、机位或正交视图的观察中心为落点。普通新增在 3 米内优先寻找空位，拥挤时选择重叠较少的位置。批量排布保留相对间距，组合布景仍按原点放置。右键取点、演员走位和明确指定的坐标保持原样。
+- `previs-viewport.tsx` 和 `previs-frame-bounds.ts` 按新增对象的尺寸、观察方向与视口比例对自由视角取景一次。遇到已有物件遮挡时尝试切换观察方向。保留模型尺寸和拍摄机位，手动平移、普通选择或更新模型信息不会重复触发新增聚焦。

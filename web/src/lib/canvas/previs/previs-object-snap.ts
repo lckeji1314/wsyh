@@ -34,7 +34,7 @@ type Body = NonNullable<ReturnType<typeof readBody>>;
 /** 只给平移使用。沿单根轴只允许该轴上的邻面贴合，手动高度和摄影机不参与。 */
 export function createPrevisObjectSnap(target: Group, object: PrevisObject) {
     const parent = target.parent;
-    if (!parent || object.kind === "layout" || object.kind === "billboard") return null;
+    if (!parent || object.kind === "layout" || object.modelScene || object.kind === "billboard") return null;
     const moving = readBody(target);
     if (!moving) return null;
     const others: Body[] = [];

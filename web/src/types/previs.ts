@@ -316,6 +316,11 @@ export type PrevisObject = {
     boneTracks?: PrevisBoneTrack[];
     sourceNodeId?: string;
     assetId?: string;
+    /** 内置模型使用稳定目录编号，保存场景时不写入文件地址。 */
+    libraryId?: string;
+    /** 导入后未应用用户缩放的宽、高、深（米）。布景允许镜头和演员进入。 */
+    modelSize?: PrevisVec3;
+    modelScene?: boolean;
     storageKey?: string;
     url?: string;
     mimeType?: string;

@@ -18,23 +18,25 @@ export function previsFingerGroup(bone: string | null) {
     return match ? `${match[1]}${match[2]}` : null;
 }
 
-export function normalizeModel(root: Object3D, castShadow: boolean, receiveShadow: boolean) {
+export function normalizeModel(root: Object3D, castShadow: boolean, receiveShadow: boolean, preserveMeters = false) {
     root.updateMatrixWorld(true);
     const bounds = new Box3().setFromObject(root, true);
     const size = bounds.getSize(new Vector3());
-    const maxSize = Math.max(size.x, size.y, size.z, 0.001);
-    root.scale.multiplyScalar(2 / maxSize);
+    if (bounds.isEmpty() || !size.toArray().every(Number.isFinite)) throw new Error("模型没有有效的空间范围");
+    const scale = preserveMeters ? 1 : 2 / Math.max(size.x, size.y, size.z, 0.001);
+    const center = bounds.getCenter(new Vector3());
+    center.y = bounds.min.y;
+    // glTF 根层不一定在原点。将底面中心锚定到场景中的放置点。
+    root.position.sub(center).multiplyScalar(scale);
+    root.scale.multiplyScalar(scale);
     root.updateMatrixWorld(true);
-    const centered = new Box3().setFromObject(root, true);
-    const center = centered.getCenter(new Vector3());
-    root.position.sub(center);
-    root.position.y -= centered.min.y - center.y;
     root.traverse((child) => {
         const mesh = child as Mesh;
         if (!mesh.isMesh) return;
         mesh.castShadow = castShadow;
         mesh.receiveShadow = receiveShadow;
     });
+    return size.multiplyScalar(scale).toArray() as [number, number, number];
 }
 
 export function applyActorReferenceMaterial(root: Object3D, baseColor: string) {

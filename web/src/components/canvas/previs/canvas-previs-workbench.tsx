@@ -69,6 +69,7 @@ import { ConfigProvider, Dropdown } from "antd";
 import { getAntThemeConfig } from "@/lib/app-theme";
 import { formatPrevisTimeOfDay } from "@/lib/canvas/previs/previs-world";
 import { PrevisWorldToolbar } from "./previs-world-toolbar";
+import { previsModelClips } from "@/lib/canvas/previs/previs-model-paths";
 import { PrevisPilot } from "./previs-pilot";
 import { PrevisShotStrip } from "./previs-shot-strip";
 import { PrevisReferenceOverlay } from "./previs-reference-overlay";
@@ -655,25 +656,33 @@ export function CanvasPrevisWorkbench({
         }));
     };
 
-    /**
-     * 所有「新增到场景」的唯一入口。
-     * 在 commit 内读取一次 placement intent：因此模型上传等异步路径拿到的是
-     * 「点击添加完成那一刻」的意图，而不是发起上传时捕获的过时坐标。
-     * 锚点只提供 XZ，Y 严格保留构造器给定值，再交给 resolvePrevisPlacement 做碰撞避让。
-     */
-    const addObject = (object: PrevisObject) => {
+    // 一次添加只读取一次当前视角。批量排布保留相对坐标，普通对象逐个避让。
+    const addObjects = (objects: PrevisObject[], arranged = false) => {
+        if (!objects.length) return;
+        const target = viewportRef.current?.readPlacementTarget() ?? null;
+        const anchor = resolvePrevisPlacementAnchor({ target, fallback: [0, 0, 0] });
+        const focus = !piloting && !trajectoryDrawing;
+        if (focus) viewportRef.current?.focusOnAdd(objects.map((item) => item.id));
         commit((current) => {
-            const anchored = resolvePrevisPlacementAnchor({
-                intent: viewportRef.current?.readPlacementIntent() ?? null,
-                fallback: object.transform.position,
-            });
-            const position = resolvePrevisPlacement({ object: { ...object, transform: { ...object.transform, position: anchored } }, existing: current.objects });
-            return { ...current, objects: [...current.objects, { ...object, transform: { ...object.transform, position } }] };
+            const next = [...current.objects];
+            for (const object of objects) {
+                const [x, y, z] = object.transform.position;
+                const position: PrevisVec3 = arranged
+                    ? [x + anchor[0], y, z + anchor[2]]
+                    : resolvePrevisPlacement({
+                          object: { ...object, transform: { ...object.transform, position: resolvePrevisPlacementAnchor({ target, fallback: object.transform.position }) } },
+                          existing: next,
+                          nearby: true,
+                      });
+                next.push({ ...object, transform: { ...object.transform, position } });
+            }
+            return { ...current, objects: next };
         });
-        setSelectedObjectId(object.id);
+        setSelectedObjectId(objects[0].id);
+        if (focus) setViewMode("free");
     };
 
-    const addModelAsset = (asset: ModelAsset) => addObject(createPrevisModel({ name: asset.title, assetId: asset.id, storageKey: asset.data.storageKey, url: asset.data.url, mimeType: asset.data.mimeType }));
+    const addModelAsset = (asset: ModelAsset) => addObjects([createPrevisModel({ name: asset.title, assetId: asset.id, storageKey: asset.data.storageKey, url: asset.data.url, mimeType: asset.data.mimeType })]);
 
     const uploadModel = async (file?: File) => {
         if (!file || !/\.(glb|gltf)$/i.test(file.name)) return;
@@ -714,7 +723,7 @@ export function CanvasPrevisWorkbench({
             }
         }
         const billboard = createPrevisBillboard(node.title || "背板", actualUrl, node.metadata?.storageKey, node.id);
-        addObject(billboard);
+        addObjects([billboard]);
         message.success(`已添加背板：${node.title || "图片"}`);
     };
     const setPanoramaEnvironment = (node: CanvasNodeData) => {
@@ -774,27 +783,20 @@ export function CanvasPrevisWorkbench({
     const closeAddDialog = () => setAddDialog((current) => ({ ...current, open: false }));
     const confirmAddDialog = (result: PrevisAddResult) => {
         closeAddDialog();
-        if (result.kind === "layout") {
+        if (result.kind === "layout" || (result.kind === "library" && result.objects[0]?.modelScene)) {
             // 布景铺满地面，固定在世界原点，不走碰撞避让；演员和道具之后可以直接放进街道。
             const [layout] = result.objects;
             if (!layout) return;
             commit((current) => ({ ...current, objects: [...current.objects, layout] }));
             setSelectedObjectId(layout.id);
-            message.success(`已搭建「${layout.name}」，可在右侧调整范围、密度或换一版`);
+            if (layout.modelScene) {
+                setViewMode("free");
+                message.success(`已加入「${layout.name}」，可在布景中摆放演员和道具`);
+            } else message.success(`已搭建「${layout.name}」，可在右侧调整范围、密度或换一版`);
             return;
         }
-        if (result.kind === "prop" && result.arranged) {
-            // 批量排布：整组平移到放置锚点，保持排布的相对位置，不逐个避让打散。
-            const anchor = resolvePrevisPlacementAnchor({ intent: viewportRef.current?.readPlacementIntent() ?? null, fallback: [0, 0, 0] });
-            const placed = result.objects.map((object) => ({ ...object, transform: { ...object.transform, position: [object.transform.position[0] + anchor[0], object.transform.position[1], object.transform.position[2] + anchor[2]] as PrevisVec3 } }));
-            commit((current) => ({ ...current, objects: [...current.objects, ...placed] }));
-            setSelectedObjectId(placed[0]?.id ?? null);
-            message.success(`已加入 ${placed.length} 个「${result.objects[0]?.name.replace(/ \d+$/, "")}」`);
-            return;
-        }
-        if (result.kind === "actor" || result.kind === "prop") {
-            // 逐个经过 addObject：统一走放置锚点、碰撞避让与落地规则。
-            result.objects.forEach((object) => addObject(object));
+        if (result.kind === "actor" || result.kind === "prop" || result.kind === "library") {
+            addObjects(result.objects, result.kind === "prop" && result.arranged);
             message.success(result.objects.length > 1 ? `已加入 ${result.objects.length} 个对象` : `已加入「${result.objects[0]?.name}」`);
             return;
         }
@@ -1040,14 +1042,14 @@ export function CanvasPrevisWorkbench({
     const handleBoneTransform = useCallback((id: string, bone: string, rotation: PrevisQuat) => writeBoneRotation(id, bone, rotation, "commit"), [writeBoneRotation]);
 
     const handleActorRigReady = useCallback(
-        (id: string, rig: PrevisRig, animations: AnimationClip[]) => {
+        (id: string, rig: PrevisRig, animations: AnimationClip[], modelSize?: PrevisVec3) => {
             replaceWithoutHistory((current) => ({
                 ...current,
                 objects: current.objects.map((item) => {
                     if (item.id !== id) return item;
                     const existing = item.motionClips || [];
-                    const motionClips = existing.length ? existing : animations.map((clip) => ({ id: nanoid(), name: clip.name || "动作片段", sourceAnimation: clip.name, start: 0, duration: Math.max(0.1, clip.duration), playbackRate: 1, loop: true }));
-                    return { ...item, rig, motionClips };
+                    const motionClips = existing.length ? existing : previsModelClips(item.libraryId, animations);
+                    return { ...item, rig, motionClips, modelSize: item.libraryId ? item.modelSize : modelSize };
                 }),
             }));
         },
@@ -1916,6 +1918,7 @@ export function CanvasPrevisWorkbench({
                         busy={outputBusy || trajectoryDrawing}
                         active={{
                             world: !selectedObject && !selectedLight && sceneTab === "world" && inspectorDocked,
+                            library: addDialog.open && addDialog.kind === "library",
                             shot: !selectedObject && !selectedLight && sceneTab === "shot" && inspectorDocked,
                             frames: !selectedObject && !selectedLight && sceneTab === "frames" && inspectorDocked,
                             reference: referenceOpen,
@@ -1940,6 +1943,7 @@ export function CanvasPrevisWorkbench({
                                 setShortcutHelpOpen(false);
                                 setPiloting(true);
                             } else if (action === "layout") openAddDialog("layout");
+                            else if (action === "library") openAddDialog("library");
                             else if (action === "building") openAddDialog("prop", "base");
                             else if (action === "nature") openAddDialog("prop", "plant");
                             else if (action === "base") openAddDialog("prop", "base");
@@ -2081,11 +2085,13 @@ export function CanvasPrevisWorkbench({
                                             <span className="pv-entity-row__info">
                                                 <span className="pv-entity-row__name">{obj.name}</span>
                                                 <span className="pv-entity-row__meta">
-                                                    {obj.kind === "layout" && obj.layout
-                                                        ? `布景 · ${Math.round(obj.layout.size)}m`
-                                                        : obj.kind === "prop"
-                                                          ? (resolvePrevisCatalogProp(obj.propId)?.name ?? "道具")
-                                                          : `${obj.kind === "billboard" ? "背板" : obj.kind === "model" ? "模型" : obj.primitive === "plane" ? "平面" : obj.primitive === "sphere" ? "球体" : obj.primitive === "cylinder" ? "圆柱" : "几何体"} · ${obj.transform.scale.map((v) => v.toFixed(1)).join("×")}m`}
+                                                    {obj.kind === "model" && obj.modelSize
+                                                        ? `${obj.modelScene ? "布景" : "模型"} · ${obj.modelSize.map((v, i) => Number((v * Math.abs(obj.transform.scale[i])).toFixed(3))).join("×")}m`
+                                                        : obj.kind === "layout" && obj.layout
+                                                          ? `布景 · ${Math.round(obj.layout.size)}m`
+                                                          : obj.kind === "prop"
+                                                            ? (resolvePrevisCatalogProp(obj.propId)?.name ?? "道具")
+                                                            : `${obj.kind === "billboard" ? "背板" : obj.kind === "model" ? "模型" : obj.primitive === "plane" ? "平面" : obj.primitive === "sphere" ? "球体" : obj.primitive === "cylinder" ? "圆柱" : "几何体"} · ${obj.transform.scale.map((v) => v.toFixed(1)).join("×")}m`}
                                                 </span>
                                             </span>
                                         </button>

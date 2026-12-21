@@ -42,7 +42,7 @@ import { GLTFLoader, SkeletonUtils } from "three-stdlib";
 
 import { applyClaySceneMaterials } from "@/lib/canvas/previs/previs-clay-materials";
 import { createPrevisTransaction, installPrevisTerminalListeners } from "@/lib/canvas/previs/previs-gesture-transaction";
-import { emptyPrevisPlacementIntent, finitePrevisGroundPoint, type PrevisGroundPoint, type PrevisPlacementIntent } from "@/lib/canvas/previs/previs-placement";
+import { finitePrevisGroundPoint, type PrevisGroundPoint } from "@/lib/canvas/previs/previs-placement";
 import { previsDiagnosticObjectKind } from "@/lib/canvas/previs/previs-diagnostics";
 import { recordPrevisDiagnostic } from "@/lib/canvas/previs/previs-diagnostics-recorder";
 import { PREVIS_INITIAL_FRAME_PADDING, PREVIS_MIN_ORBIT_DISTANCE, resolvePrevisFrameBounds, resolvePrevisInitialFrame, resolvePrevisObjectBox, resolvePrevisZoomMinDistance } from "@/lib/canvas/previs/previs-frame-bounds";
@@ -62,6 +62,7 @@ import {
     type PrevisLoadSignal,
 } from "@/lib/canvas/previs/previs-recovery";
 import { disposePrevisAdoptionFailure, disposePrevisHelper, disposePrevisModelResources, disposePrevisObject3D, resolvePrevisLoadOwnership } from "@/lib/canvas/previs/previs-resources";
+import { previsLibraryModelUrl } from "@/lib/canvas/previs/previs-model-paths";
 import { resolvePrevisActorColor, previsTransformPathLength, finitePrevisTransformKeyframes, interpolatePrevisKeyframeLift, interpolatePrevisTransform } from "@/lib/canvas/previs/previs-scene";
 import { previsMotionPathDisplayPoints } from "@/lib/canvas/previs/previs-motion-path";
 import {
@@ -107,9 +108,11 @@ export type PrevisViewportHandle = {
     frameScene: () => void;
     resetCamera: () => void;
     zoom: (factor: number) => void;
-    /** 只读放置意图。上下文不可用或从未产生合法点时返回空意图，绝不抛异常。 */
-    readPlacementIntent: () => PrevisPlacementIntent;
+    readPlacementTarget: () => PrevisGroundPoint | null;
+    focusOnAdd: (ids: string[]) => void;
 };
+
+type PrevisNavigation = Pick<PrevisViewportHandle, "focusSelected" | "frameScene" | "resetCamera" | "zoom" | "readPlacementTarget" | "focusOnAdd">;
 
 type PrevisViewportProps = {
     scene: PrevisScene;
@@ -147,7 +150,7 @@ type PrevisViewportProps = {
     onTrajectoryFinish?: () => void;
     onObjectTransform: (id: string, from: PrevisTransform, to: PrevisTransform) => void;
     onBoneTransform: (id: string, bone: string, rotation: PrevisQuat) => void;
-    onActorRigReady: (id: string, rig: PrevisRig, animations: AnimationClip[]) => void;
+    onActorRigReady: (id: string, rig: PrevisRig, animations: AnimationClip[], modelSize?: PrevisVec3) => void;
     /** 选中的摄影机 id；导演视角中显示可拖动的摄影机 gizmo。 */
     selectedCameraId?: string | null;
     onSelectCamera?: (id: string) => void;
@@ -163,7 +166,6 @@ type PrevisViewportProps = {
     onPickLayoutInstance?: (objectId: string, index: number) => void;
     /** 右键（未拖动）点在地面上：返回地面坐标与屏幕位置，宿主弹出取点菜单。 */
     onGroundContextMenu?: (point: PrevisGroundPoint, screen: { x: number; y: number }) => void;
-    onNavigationReady?: (navigation: Pick<PrevisViewportHandle, "focusSelected" | "frameScene" | "resetCamera" | "zoom">) => void;
 };
 
 export type PrevisPathDragPoint = { x: number; z: number; y?: number };
@@ -201,20 +203,6 @@ export const PrevisViewport = forwardRef<PrevisViewportHandle, PrevisViewportPro
     sceneRef.current = props.scene;
     const playheadRef = useRef(props.playhead);
     playheadRef.current = props.playhead;
-    // 地面点连同 owner canvas 一起记录：owner 不是当前 renderer 的 canvas 就是陈旧值。
-    const groundRef = useRef<{ owner: HTMLCanvasElement; point: PrevisGroundPoint } | null>(null);
-    const orbitControlsRef = useRef<PrevisOrbitControls | null>(null);
-    /** pointermove 高频路径只写 ref，不触发 render；清空只允许由该点的 owner 发起。 */
-    const onGroundPoint = useCallback((owner: HTMLCanvasElement, point: PrevisGroundPoint | null) => {
-        if (point) {
-            groundRef.current = { owner, point };
-            return;
-        }
-        if (groundRef.current?.owner === owner) groundRef.current = null;
-    }, []);
-    const onOrbitControls = useCallback((controls: PrevisOrbitControls | null) => {
-        orbitControlsRef.current = controls;
-    }, []);
     // retryKey 变化会真正重建 Canvas 与 ErrorBoundary，而不是只换文案。
     const [retryKey, setRetryKey] = useState(0);
     // capture 可用性：上下文丢失期间不得再使用失效 renderer；恢复后需重新登记。
@@ -235,9 +223,6 @@ export const PrevisViewport = forwardRef<PrevisViewportHandle, PrevisViewportPro
             },
             onAvailability: dispatchCapture,
         });
-        // 地面点与 controls 都属于已销毁的 renderer，必须一并作废。
-        groundRef.current = null;
-        orbitControlsRef.current = null;
     }, []);
     const retry = useCallback(() => {
         releaseCapture();
@@ -258,8 +243,6 @@ export const PrevisViewport = forwardRef<PrevisViewportHandle, PrevisViewportPro
     );
     // 稳定引用：否则新的监听 effect 会在每次父级 render 时摘除重装。
     const onContextLost = useCallback(() => {
-        // 上下文丢失后相机与射线结果都不可信，旧地面点必须作废，恢复后需重新移动 pointer。
-        groundRef.current = null;
         recordPrevisDiagnostic("PREVIS_VIEWPORT_CONTEXT_LOST");
         dispatchCapture("lost");
     }, []);
@@ -273,9 +256,9 @@ export const PrevisViewport = forwardRef<PrevisViewportHandle, PrevisViewportPro
         if (!previsCaptureUsable(captureRef.current) || !captureContext.current) return null;
         return { ...captureContext.current, document: sceneRef.current, playhead: playheadRef.current };
     };
-    const navigationRef = useRef<Pick<PrevisViewportHandle, "focusSelected" | "frameScene" | "resetCamera" | "zoom"> | null>(null);
-    const [navigation, setNavigation] = useState<Pick<PrevisViewportHandle, "focusSelected" | "frameScene" | "resetCamera" | "zoom"> | null>(null);
-    const handleNavigationReady = useCallback((next: Pick<PrevisViewportHandle, "focusSelected" | "frameScene" | "resetCamera" | "zoom">) => {
+    const navigationRef = useRef<PrevisNavigation | null>(null);
+    const [navigation, setNavigation] = useState<PrevisNavigation | null>(null);
+    const handleNavigationReady = useCallback((next: PrevisNavigation | null) => {
         navigationRef.current = next;
         setNavigation(next);
     }, []);
@@ -293,16 +276,8 @@ export const PrevisViewport = forwardRef<PrevisViewportHandle, PrevisViewportPro
             frameScene: () => navigationRef.current?.frameScene(),
             resetCamera: () => navigationRef.current?.resetCamera(),
             zoom: (factor) => navigationRef.current?.zoom(factor),
-            readPlacementIntent: () => {
-                const context = usableContext();
-                if (!context) return emptyPrevisPlacementIntent;
-                // owner 校验：上下文重建后，旧 renderer canvas 记录的点一律不采用。
-                const tracked = groundRef.current;
-                const pointer = tracked && tracked.owner === context.gl.domElement ? tracked.point : null;
-                // 读实例当前 target，而不是 activeCamera.target prop；投影到 y=0 即取 x/z。
-                const target = orbitControlsRef.current?.target;
-                return { pointer, orbitTarget: finitePrevisGroundPoint(target?.x, target?.z) };
-            },
+            readPlacementTarget: () => (usableContext() ? (navigationRef.current?.readPlacementTarget() ?? null) : null),
+            focusOnAdd: (ids) => navigationRef.current?.focusOnAdd(ids),
         }),
         [],
     );
@@ -348,8 +323,6 @@ export const PrevisViewport = forwardRef<PrevisViewportHandle, PrevisViewportPro
                     onContextLost={onContextLost}
                     onContextRestored={onContextRestored}
                     onLoadStateChange={onLoadStateChange}
-                    onGroundPoint={onGroundPoint}
-                    onOrbitControls={onOrbitControls}
                     onNavigationReady={handleNavigationReady}
                 />
             </PrevisViewportErrorBoundary>
@@ -382,9 +355,7 @@ type PrevisCanvasSurfaceProps = Omit<PrevisViewportProps, "onViewModeChange"> & 
     onContextLost: () => void;
     onContextRestored: () => void;
     onLoadStateChange: (id: string, signal: PrevisLoadSignal, retry: () => void) => void;
-    onGroundPoint: (owner: HTMLCanvasElement, point: PrevisGroundPoint | null) => void;
-    onOrbitControls: (controls: PrevisOrbitControls | null) => void;
-    onNavigationReady?: (navigation: Pick<PrevisViewportHandle, "focusSelected" | "frameScene" | "resetCamera" | "zoom">) => void;
+    onNavigationReady: (navigation: PrevisNavigation | null) => void;
 };
 
 /**
@@ -397,7 +368,7 @@ type PrevisCanvasSurfaceProps = Omit<PrevisViewportProps, "onViewModeChange"> & 
  * 只有 props 真的变化才重渲染，retryKey 变化仍由外层 key 触发真正 remount。
  */
 const PrevisCanvasSurface = memo(function PrevisCanvasSurface(props: PrevisCanvasSurfaceProps) {
-    const { onCaptureContext, onRelease, onContextLost, onContextRestored, onLoadStateChange, onGroundPoint, onOrbitControls, onNavigationReady, ...sceneProps } = props;
+    const { onCaptureContext, onRelease, onContextLost, onContextRestored, onLoadStateChange, onNavigationReady, ...sceneProps } = props;
     const onSelectObject = sceneProps.onSelectObject;
     const onPointerMissed = useCallback(() => onSelectObject(null), [onSelectObject]);
 
@@ -440,8 +411,6 @@ const PrevisCanvasSurface = memo(function PrevisCanvasSurface(props: PrevisCanva
                     onContextLost={onContextLost}
                     onContextRestored={onContextRestored}
                     onLoadStateChange={onLoadStateChange}
-                    onGroundPoint={onGroundPoint}
-                    onOrbitControls={onOrbitControls}
                     onNavigationReady={onNavigationReady}
                 />
             </Suspense>
@@ -480,7 +449,7 @@ class PrevisViewportErrorBoundary extends Component<{ children: ReactNode; onRel
     }
 }
 
-function PrevisNavigationToolbar({ navigation }: { navigation: Pick<PrevisViewportHandle, "focusSelected" | "frameScene" | "resetCamera" | "zoom"> | null }) {
+function PrevisNavigationToolbar({ navigation }: { navigation: PrevisNavigation | null }) {
     const action = (run: () => void) => {
         run();
     };
@@ -553,8 +522,6 @@ function PrevisSceneContent({
     onContextLost,
     onContextRestored,
     onLoadStateChange,
-    onGroundPoint,
-    onOrbitControls,
     onNavigationReady,
 }: PrevisCanvasSurfaceProps) {
     // 画轨迹时笔画常从对象、摄影机或已有路径点上起笔：这期间不显示 gizmo、不拖机身、不拖路径点，
@@ -593,6 +560,8 @@ function PrevisSceneContent({
     const camFraming = rawCamFraming ? { ...rawCamFraming, fov: resolvePrevisContainerFov(rawCamFraming.fov, shotAspect, containerAspect), far: scene.world ? Math.max(rawCamFraming.far, PREVIS_WORLD_CAMERA_FAR) : rawCamFraming.far } : null;
     const orthoFraming = resolvePrevisOrthographicFraming({ scene, mode: viewMode });
     const effectiveViewport = resolvePrevisEffectiveViewport({ mode: viewMode, framing: camFraming });
+    const lockedTarget = useRef<PrevisVec3 | undefined>(undefined);
+    lockedTarget.current = camFraming?.target ?? orthoFraming?.target;
     // 只有观察相机在移动时，固定太阳和静止物体的阴影可复用。第一帧和任何场景变化都重新计算。
     useLayoutEffect(() => {
         const controls = orbitRef.current;
@@ -683,13 +652,13 @@ function PrevisSceneContent({
      * 地面拾取：renderer 自己的 canvas 上做 pointer 监听，再用真实 Raycaster 与
      * 世界 y=0 Plane 求交。不走 mesh onPointerMove（会被物体 stopPropagation 截断），
      * 也不做 DOM 像素伪换算；因此 pointer 悬停在物体上方时射线仍与地面相交。
-     * 高频路径只写 ref，绝不 setState。
+     * 只在明确点击或绘制时取点，移向顶部工具条的鼠标轨迹不参与新增落位。
      *
      * 回调从 ref 读：宿主每次渲染都会换回调引用（播放、保存状态都会触发渲染），
      * 若作为依赖，监听会在画到一半时被拆掉重装，正在画的这一笔随之丢失。
      */
-    const groundHandlersRef = useRef({ onGroundClick, onGroundContextMenu, onGroundPoint, onTrajectoryComplete, onTrajectoryPoint, onTrajectoryFinish });
-    groundHandlersRef.current = { onGroundClick, onGroundContextMenu, onGroundPoint, onTrajectoryComplete, onTrajectoryPoint, onTrajectoryFinish };
+    const groundHandlersRef = useRef({ onGroundClick, onGroundContextMenu, onTrajectoryComplete, onTrajectoryPoint, onTrajectoryFinish });
+    groundHandlersRef.current = { onGroundClick, onGroundContextMenu, onTrajectoryComplete, onTrajectoryPoint, onTrajectoryFinish };
     useEffect(() => {
         const handlers = groundHandlersRef;
         const canvasElement = gl.domElement;
@@ -712,11 +681,9 @@ function PrevisSceneContent({
         };
 
         const onPointerMove = (event: PointerEvent) => {
-            const point = resolveGroundPoint(event);
-            // 射线与地面平行或背离时保留上一个合法点，不写非法值。
-            if (!point) return;
-            handlers.current.onGroundPoint(canvasElement, point);
             if (!pathDrawing) return;
+            const point = resolveGroundPoint(event);
+            if (!point) return;
             const next: PrevisVec3 = [point.x, 0, point.z];
             const previous = pathPoints[pathPoints.length - 1];
             if (previous && Math.hypot(next[0] - previous[0], next[2] - previous[2]) < 0.04) return;
@@ -833,30 +800,44 @@ function PrevisSceneContent({
             pathDrawing = false;
             pathPoints = [];
             setDraftPath([]);
-            // 这个 renderer 的 canvas 卸载后，它记录的地面点不得再被读到。
-            handlers.current.onGroundPoint(canvasElement, null);
         };
     }, [camera, effectiveViewport.orbit, gl, trajectoryDrawing, trajectoryTool, transforming]);
 
     // 滚轮/触控缩放与按钮缩放共用同一最近距离：环绕目标落在演员体内时不允许推进到身体内部。
-    // 走 state 而不是直接写 controls.minDistance，否则 drei 每次 render 回写 props 会把它重置。
+    // 单独框选小件时，大建筑的包围盒也可能包含焦点。平移离开焦点后再恢复场景整体的最近距离。
+    const focused = useRef<{ ids: Set<string>; target: Vector3 } | null>(null);
+    const zoomLimit = useCallback(
+        (target: Vector3) => {
+            const focus = focused.current;
+            if (focus && focus.target.distanceToSquared(target) < 1e-8) {
+                const subjects = scene.objects.filter((item) => focus.ids.has(item.id) && item.visible);
+                if (subjects.length) return resolvePrevisZoomMinDistance(subjects, target);
+            }
+            focused.current = null;
+            return resolvePrevisZoomMinDistance(scene.objects, target);
+        },
+        [scene.objects],
+    );
     const [orbitMinDistance, setOrbitMinDistance] = useState(PREVIS_MIN_ORBIT_DISTANCE);
     useEffect(() => {
         const controls = orbitRef.current;
         if (!controls) return;
         const sync = () => {
-            const next = resolvePrevisZoomMinDistance(scene.objects, controls.target);
+            const next = zoomLimit(controls.target);
             setOrbitMinDistance((current) => (Math.abs(current - next) > 0.01 ? next : current));
         };
         sync();
         controls.addEventListener("end", sync);
         return () => controls.removeEventListener("end", sync);
-    }, [scene.objects]);
+    }, [zoomLimit]);
 
-    // 导航只改 free 相机，不写回场景坐标。初次挂载自动适配一次，避免对象出现在视口角落；之后由用户按钮控制取景。
+    // 只有明确的新增操作才请求一次聚焦。普通选择、撤销、Agent 同步和模型加载回写都不触发新请求。
+    const pendingFocus = useRef<Set<string> | null>(null);
     const initialFrameSceneRef = useRef<string | null>(null);
+    const framedSetIds = useRef(new Set<string>());
     useEffect(() => {
         const resetCamera = () => {
+            focused.current = null;
             freeCamera.position.set(...previsCanvasCamera.position);
             freeCamera.lookAt(...PREVIS_FREE_ORBIT_TARGET);
             orbitRef.current?.target.set(...PREVIS_FREE_ORBIT_TARGET);
@@ -865,20 +846,66 @@ function PrevisSceneContent({
         };
         const frame = (ids?: Set<string>, fixedDirection = false, padding = PREVIS_INITIAL_FRAME_PADDING) => {
             const aspect = size.width / Math.max(size.height, 1);
-            const bounds = resolvePrevisFrameBounds(scene.objects, ids, aspect, freeCamera.fov);
-            if (!bounds) return resetCamera();
-
             const orbitTarget = orbitRef.current?.target || new Vector3(...PREVIS_FREE_ORBIT_TARGET);
-            const direction = fixedDirection ? new Vector3(...PREVIS_DEFAULT_VIEW_DIRECTION) : freeCamera.position.clone().sub(orbitTarget);
+            const overview = scene.objects.some((item) => item.modelScene && item.visible && (!ids || ids.has(item.id)));
+            const direction = overview ? new Vector3(0.46, 1.05, 1) : fixedDirection ? new Vector3(...PREVIS_DEFAULT_VIEW_DIRECTION) : freeCamera.position.clone().sub(orbitTarget);
             if (direction.lengthSq() < 0.01) direction.set(...PREVIS_DEFAULT_VIEW_DIRECTION);
             direction.normalize();
-            orbitRef.current?.target.copy(bounds.target);
-            freeCamera.position.copy(bounds.target).add(direction.multiplyScalar(Math.max(1.8, bounds.fitDistance * padding)));
+            const bounds = resolvePrevisFrameBounds(scene.objects, ids, aspect, freeCamera.fov, direction);
+            if (!bounds) return resetCamera();
+            const controls = orbitRef.current;
+            focused.current = ids ? { ids, target: bounds.target } : null;
+            const minDistance = zoomLimit(bounds.target);
+            setOrbitMinDistance(minDistance);
+            if (controls) {
+                controls.target.copy(bounds.target);
+                // 本帧立即更新，否则上个大模型的最近距离会把小道具推到远处。
+                controls.minDistance = minDistance;
+            }
+            // 组合场景沿对角线俯拍，按包围球计算距离，避免透视近侧的外墙挡住全景。
+            const halfFov = (freeCamera.fov * Math.PI) / 360;
+            const fit = overview ? bounds.span.length() / (2 * Math.sin(Math.min(halfFov, Math.atan(Math.tan(halfFov) * aspect)))) : bounds.fitDistance;
+            let distance = Math.max(minDistance, fit * padding);
+            if (ids && ids === pendingFocus.current) {
+                // 拥挤处可能隔着建筑外墙。只在新物件的视线被挡时换观察方向，不移动物件或拍摄机位。
+                const obstacles = threeScene.children.filter((child) => child.visible && child.userData.previsObjectId && !ids.has(child.userData.previsObjectId));
+                const probe = new Raycaster();
+                const blocked = (back: Vector3, radius: number) => {
+                    probe.ray.origin.copy(bounds.target).addScaledVector(back, radius);
+                    probe.ray.direction.copy(back).negate();
+                    probe.near = previsCanvasCamera.near;
+                    probe.far = radius;
+                    return obstacles.some((obstacle) => probe.intersectObject(obstacle, true).length > 0);
+                };
+                if (obstacles.length && blocked(direction, distance)) {
+                    for (const side of [new Vector3(0, 1, -1), new Vector3(1, 1, 0), new Vector3(-1, 1, 0), new Vector3(0, 1, 1)]) {
+                        side.normalize();
+                        const alternate = resolvePrevisFrameBounds(scene.objects, ids, aspect, freeCamera.fov, side);
+                        if (!alternate) continue;
+                        const radius = Math.max(minDistance, alternate.fitDistance * padding);
+                        if (blocked(side, radius)) continue;
+                        direction.copy(side);
+                        distance = radius;
+                        break;
+                    }
+                }
+            }
+            freeCamera.position.copy(bounds.target).addScaledVector(direction, distance);
             freeCamera.lookAt(bounds.target);
             orbitRef.current?.update();
             invalidate();
         };
-        const navigation = {
+        const navigation: PrevisNavigation = {
+            readPlacementTarget: () => {
+                const target = lockedTarget.current;
+                if (target) return finitePrevisGroundPoint(target[0], target[2]);
+                // 平移不会触发 React 渲染，确认添加时直接读实时环绕中心。
+                const center = orbitRef.current?.target;
+                return finitePrevisGroundPoint(center?.x, center?.z);
+            },
+            focusOnAdd: (ids) => {
+                pendingFocus.current = new Set(ids);
+            },
             focusSelected: () => (selectedObjectId ? frame(new Set([selectedObjectId])) : frame()),
             frameScene: () => frame(),
             resetCamera,
@@ -887,7 +914,7 @@ function PrevisSceneContent({
                 const offset = freeCamera.position.clone().sub(target);
                 const currentDistance = offset.length();
                 const direction = currentDistance > 0.01 ? offset.multiplyScalar(1 / currentDistance) : new Vector3(4.8, 2.7, 6.8).normalize();
-                const minDistance = resolvePrevisZoomMinDistance(scene.objects, target);
+                const minDistance = zoomLimit(target);
                 const nextDistance = Math.max(minDistance, currentDistance * Math.max(0.2, Math.min(2, factor)));
                 freeCamera.position.copy(target).add(direction.multiplyScalar(nextDistance));
                 freeCamera.lookAt(target);
@@ -895,16 +922,32 @@ function PrevisSceneContent({
                 invalidate();
             },
         };
-        onNavigationReady?.(navigation);
-        // 首次取景：等容器有真实尺寸再做；优先对准演员（道具可能是 8m 山体或地面板，会把人挤成小点），
-        // 没有演员时不算背景板与地面。用固定的 3/4 略俯视角，地平线落在画面上部三分之一附近。
-        if (initialFrameSceneRef.current !== scene.id && size.width > 0 && size.height > 0) {
+        onNavigationReady(navigation);
+        // 等到新布景真正进入视口状态再取景，重开时也能从室外看到全貌。只改观察视角，不改拍摄机位。
+        if (size.width > 0 && size.height > 0) {
+            const first = initialFrameSceneRef.current !== scene.id;
+            const sets = scene.objects.filter((item) => item.modelScene && item.modelSize && item.visible);
+            const added = sets.filter((item) => first || !framedSetIds.current.has(item.id)).at(-1);
+            framedSetIds.current = new Set(sets.map((item) => item.id));
             initialFrameSceneRef.current = scene.id;
-            const initial = resolvePrevisInitialFrame(scene.objects);
-            frame(initial.ids, true, initial.padding);
+            const pending = pendingFocus.current;
+            if (added) {
+                pendingFocus.current = null;
+                frame(new Set([added.id]), true, 1.04);
+            } else if (pending && selectedObjectId && pending.has(selectedObjectId)) {
+                const subjects = scene.objects.filter((item) => pending.has(item.id) && item.visible);
+                if (subjects.length !== pending.size) pendingFocus.current = null;
+                else if (subjects.every((item) => item.kind !== "model" || item.modelSize)) {
+                    frame(pending);
+                    pendingFocus.current = null;
+                }
+            } else if (first) {
+                const initial = resolvePrevisInitialFrame(scene.objects);
+                frame(initial.ids, true, initial.padding);
+            }
         }
-        return () => onNavigationReady?.({ focusSelected: () => undefined, frameScene: () => undefined, resetCamera: () => undefined, zoom: () => undefined });
-    }, [freeCamera, invalidate, onNavigationReady, scene.id, scene.objects, selectedObjectId, size.height, size.width]);
+        return () => onNavigationReady(null);
+    }, [freeCamera, invalidate, onNavigationReady, scene.id, scene.objects, selectedObjectId, size.height, size.width, threeScene, zoomLimit]);
 
     // 世界环境开启时，背景色取雾色，远山与天幕无缝衔接；纯色背景只在无世界时使用。
     const world = scene.world;
@@ -928,7 +971,7 @@ function PrevisSceneContent({
 
     // 世界尺度：相机远裁剪面与环绕距离随地面边长放大，否则 1km 街景会被裁掉。
     const worldFar = world ? PREVIS_WORLD_CAMERA_FAR : previsCanvasCamera.far;
-    const orbitMaxDistance = world ? Math.max(300, world.groundSize * 0.9) : 80;
+    const orbitMaxDistance = world ? Math.max(350, world.groundSize * 0.9) : 350;
     useEffect(() => {
         for (const instance of [freeCamera, camCamera]) {
             instance.far = worldFar;
@@ -1085,7 +1128,7 @@ function PrevisSceneContent({
                         onTransforming={setTransformingState}
                         onTransform={(from, to) => onObjectTransform(object.id, from, to)}
                         onBoneTransform={(bone, rotation) => onBoneTransform(object.id, bone, rotation)}
-                        onActorRigReady={(rig, animations) => onActorRigReady(object.id, rig, animations)}
+                        onActorRigReady={(rig, animations, modelSize) => onActorRigReady(object.id, rig, animations, modelSize)}
                         onLoadStateChange={onLoadStateChange}
                         onPickLayoutInstance={
                             onPickLayoutInstance
@@ -1599,7 +1642,7 @@ function PrevisObjectView({
     onTransforming: (value: boolean) => void;
     onTransform: (from: PrevisTransform, to: PrevisTransform) => void;
     onBoneTransform: (bone: string, rotation: PrevisQuat) => void;
-    onActorRigReady: (rig: PrevisRig, animations: AnimationClip[]) => void;
+    onActorRigReady: (rig: PrevisRig, animations: AnimationClip[], modelSize?: PrevisVec3) => void;
     onLoadStateChange: (id: string, signal: PrevisLoadSignal, retry: () => void) => void;
 }) {
     const [target, setTarget] = useState<Group | null>(null);
@@ -1613,7 +1656,8 @@ function PrevisObjectView({
     frozenRef.current = frozen;
     useEffect(() => {
         if (!target) return;
-        target.userData.previsSupport = !isPrevisUprightObject(object) && (object.kind === "prop" || object.kind === "primitive" || object.kind === "model");
+        target.userData.previsObjectId = object.id;
+        target.userData.previsSupport = !object.modelScene && !isPrevisUprightObject(object) && (object.kind === "prop" || object.kind === "primitive" || object.kind === "model");
         target.userData.previsEvaluate = (time: number) => {
             if (frozenRef.current) return;
             applyObject3DTransform(target, interpolatePrevisTransform(object.transform, object.keyframes, time));
@@ -1621,8 +1665,9 @@ function PrevisObjectView({
         return () => {
             delete target.userData.previsEvaluate;
             delete target.userData.previsSupport;
+            delete target.userData.previsObjectId;
         };
-    }, [object.keyframes, object.kind, object.primitive, object.transform, target]);
+    }, [object.id, object.keyframes, object.kind, object.modelScene, object.primitive, object.transform, target]);
     const groundPlane = useMemo(() => new Plane(new Vector3(0, 1, 0), 0), []);
     const raycaster = useMemo(() => new Raycaster(), []);
     const ndc = useMemo(() => new Vector2(), []);
@@ -1727,7 +1772,7 @@ function PrevisObjectView({
                 onPointerDown={(event) => {
                     // 整片布景是背景：按下不选中、不拖动，留给视角旋转；点击单栋建筑由布景自己拆出。
                     // 需要整体移动时从对象列表选中，用坐标轴拖动。
-                    if (object.kind === "layout") return;
+                    if (object.kind === "layout" || object.modelScene) return;
                     event.stopPropagation();
                     onSelect();
                     // 白膜对象摆位接受主鼠标或触摸指针；点击对象仍然会选中对象。
@@ -2192,14 +2237,14 @@ function PrevisObjectVisual({
     onPickLayoutInstance?: (index: number) => void;
     onSelectBone: (bone: string | null) => void;
     onBoneTransform: (bone: string, rotation: PrevisQuat) => void;
-    onActorRigReady: (rig: PrevisRig, animations: AnimationClip[]) => void;
+    onActorRigReady: (rig: PrevisRig, animations: AnimationClip[], modelSize?: PrevisVec3) => void;
     onLoadStateChange: (id: string, signal: PrevisLoadSignal, retry: () => void) => void;
 }) {
     if (isPrevisStandardActor(object))
         return (
             <PrevisMannequinActor object={object} selected={selected} selectedBone={selectedBone} playhead={playhead} onSelectBone={onSelectBone} onBoneTransform={onBoneTransform} onActorRigReady={onActorRigReady} onLoadStateChange={onLoadStateChange} />
         );
-    if ((object.kind === "model" || object.kind === "actor") && object.url)
+    if ((object.kind === "model" && (object.libraryId || object.url)) || (object.kind === "actor" && object.url))
         return <PrevisModel object={object} selected={selected} selectedBone={selectedBone} playhead={playhead} onSelectBone={onSelectBone} onBoneTransform={onBoneTransform} onActorRigReady={onActorRigReady} onLoadStateChange={onLoadStateChange} />;
     if (object.kind === "billboard" && object.url) return <PrevisBillboard object={object} selected={selected} />;
     if (object.kind === "prop" && object.propId) return <PrevisPropVisual object={object} selected={selected} />;
@@ -2237,7 +2282,7 @@ function PrevisModel({
     playhead: number;
     onSelectBone: (bone: string | null) => void;
     onBoneTransform: (bone: string, rotation: PrevisQuat) => void;
-    onActorRigReady: (rig: PrevisRig, animations: AnimationClip[]) => void;
+    onActorRigReady: (rig: PrevisRig, animations: AnimationClip[], modelSize?: PrevisVec3) => void;
     onLoadStateChange: (id: string, signal: PrevisLoadSignal, retry: () => void) => void;
 }) {
     const actorColor = resolvePrevisActorColor(object.color);
@@ -2245,10 +2290,12 @@ function PrevisModel({
     const loadRef = useRef(load);
     loadRef.current = load;
     const loadGeneration = load.generation;
-    const modelUrl = object.url;
+    const modelUrl = object.libraryId ? previsLibraryModelUrl(object.libraryId) : object.url;
+    const storageKey = object.libraryId ? undefined : object.storageKey;
+    const preserveMeters = Boolean(object.libraryId || object.modelScene);
     // 展示身份 = generation + 解析输入。render 阶段用它屏蔽旧资源，
     // 因此 prop/retry 变化的第一次 render 就已卸下上一代 model，随后 cleanup 才 dispose。
-    const identity = previsLoadIdentity({ generation: loadGeneration, url: modelUrl, storageKey: object.storageKey, kind: object.kind });
+    const identity = previsLoadIdentity({ generation: loadGeneration, url: modelUrl, storageKey, kind: object.kind }) + (preserveMeters ? ":meters" : ":fitted");
     type LoadedModel = { model: Object3D; rig: PrevisRig; animations: AnimationClip[]; restRotations: Partial<Record<PrevisHumanoidBone, PrevisQuat>> };
     const [loaded, setLoaded] = useState<{ identity: string; value: LoadedModel } | null>(null);
     const display = resolvePrevisDisplay(loaded, identity);
@@ -2332,10 +2379,11 @@ function PrevisModel({
             setLoadPhase("error");
         };
         const loader = new GLTFLoader();
-        void resolveMediaUrl(object.storageKey, modelUrl)
+        void resolveMediaUrl(storageKey, modelUrl)
             .then((url) => {
                 // 解析完成时已失效：不再发起无意义的网络加载。
                 if (!active || generation !== loadRef.current.generation) return;
+                if (!url) return failLoad();
                 loader.load(
                     url,
                     (gltf) => {
@@ -2354,7 +2402,7 @@ function PrevisModel({
                             // 采纳后 source 的 Object3D 层级可被 GC，共享 GPU 资源由 owned clone 持有，
                             // 最终只在 clone 的 cleanup 里释放一次；这里绝不 dispose source。
                             clone = SkeletonUtils.clone(gltf.scene);
-                            normalizeModel(clone, object.castShadow, object.receiveShadow);
+                            const size = normalizeModel(clone, object.castShadow, object.receiveShadow, preserveMeters);
                             const nextRig = inferPrevisRig(
                                 clone,
                                 gltf.animations.map((clip) => clip.name),
@@ -2369,7 +2417,7 @@ function PrevisModel({
                                 value: { model: clone, rig: nextRig, animations: gltf.animations, restRotations: readRigRestRotations(clone, nextRig) },
                             });
                             setLoadPhase("ready");
-                            onActorRigReadyRef.current(nextRig, gltf.animations);
+                            onActorRigReadyRef.current(nextRig, gltf.animations, size);
                         } catch {
                             // 只记录稳定错误码：原始 error / URL / 素材正文都不落日志。
                             recordPrevisDiagnostic("PREVIS_MODEL_ADOPT_FAILED", { objectId: object.id, objectKind: previsDiagnosticObjectKind(object) });
@@ -2396,7 +2444,7 @@ function PrevisModel({
             mixerRef.current = null;
             disposePrevisModelResources({ model: owned.model, mixer: owned.mixer });
         };
-    }, [identity, modelUrl, object.storageKey]);
+    }, [identity, modelUrl, storageKey, preserveMeters]);
 
     useEffect(() => {
         if (!model) return;

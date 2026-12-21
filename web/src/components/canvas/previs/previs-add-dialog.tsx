@@ -1,8 +1,8 @@
 import { Canvas, useThree } from "@react-three/fiber";
 import { Grid, OrbitControls } from "@react-three/drei";
 import { ColorPicker, Modal, Slider } from "antd";
-import { Box, Building2, Camera, FileUp, Lightbulb, Shuffle, UserRound, Users } from "lucide-react";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Box, Boxes, Building2, Camera, FileUp, Lightbulb, Shuffle, UserRound, Users } from "lucide-react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Color, Object3D, type PerspectiveCamera } from "three";
 
 import { PrevisLayoutVisual, PrevisPropVisual } from "./previs-prop-view";
@@ -31,20 +31,28 @@ import { previsVerticalFov } from "@/lib/canvas/previs/previs-optics";
 import type { PrevisCamera, PrevisLight, PrevisObject, PrevisPose, PrevisPropParams, PrevisTransform } from "@/types/previs";
 import { poseOptions } from "./previs-inspectors";
 
+const PrevisModelLibrary = lazy(() => import("./previs-model-library"));
+
 /**
  * 「添加到场景」弹窗：左侧选项、右侧实时 3D 预览，确认后才写入场景。
  * 预览与写入调用 previs-add-catalog 的同一组 build 函数，保证看到的就是加进去的。
  * 弹窗只在打开时挂载 Canvas（destroyOnHidden），不长期占用第二个 WebGL 上下文。
  */
-export type PrevisAddKind = "actor" | "prop" | "layout" | "light" | "camera";
+export type PrevisAddKind = "actor" | "prop" | "library" | "layout" | "light" | "camera";
 
 /** arranged=true 表示对象已按批量排布算好相对位置，工作台整体平移落位，不逐个避让。 */
 export type PrevisAddResult =
-    { kind: "actor"; objects: PrevisObject[] } | { kind: "prop"; objects: PrevisObject[]; arranged?: boolean } | { kind: "layout"; objects: PrevisObject[] } | { kind: "light"; light: PrevisLight } | { kind: "camera"; camera: PrevisCamera };
+    | { kind: "actor"; objects: PrevisObject[] }
+    | { kind: "library"; objects: PrevisObject[] }
+    | { kind: "prop"; objects: PrevisObject[]; arranged?: boolean }
+    | { kind: "layout"; objects: PrevisObject[] }
+    | { kind: "light"; light: PrevisLight }
+    | { kind: "camera"; camera: PrevisCamera };
 
 const TABS: Array<{ kind: PrevisAddKind; label: string; icon: typeof UserRound }> = [
     { kind: "actor", label: "角色", icon: UserRound },
     { kind: "prop", label: "道具", icon: Box },
+    { kind: "library", label: "3D 素材", icon: Boxes },
     { kind: "layout", label: "搭世界", icon: Building2 },
     { kind: "light", label: "灯光", icon: Lightbulb },
     { kind: "camera", label: "机位", icon: Camera },
@@ -148,7 +156,7 @@ export function PrevisAddDialog({
         } else if (kind === "prop") onConfirm({ kind, objects: previewProps, arranged: previewProps.length > 1 });
         else if (kind === "layout") onConfirm({ kind, objects: [previewLayout] });
         else if (kind === "light") onConfirm({ kind, light: previewLight });
-        else onConfirm({ kind, camera: previewCamera });
+        else if (kind === "camera") onConfirm({ kind, camera: previewCamera });
     };
 
     const confirmLabel =
@@ -168,9 +176,9 @@ export function PrevisAddDialog({
     const categoryItems = PREVIS_PROP_CATALOG.filter((item) => item.category === propCategory);
 
     return (
-        <Modal open={open} onCancel={onClose} footer={null} width={880} title="添加到场景" destroyOnHidden rootClassName="previs-add-dialog-root" centered>
+        <Modal open={open} onCancel={onClose} footer={null} width={kind === "library" ? 1080 : 880} title="添加到场景" destroyOnHidden rootClassName="previs-add-dialog-root" centered>
             <div className="previs-add-dialog">
-                <div className="previs-add-dialog__tabs" role="tablist" aria-label="添加类型">
+                <div className="previs-add-dialog__tabs max-w-full overflow-x-auto whitespace-nowrap" role="tablist" aria-label="添加类型">
                     {TABS.map((tab) => (
                         <button key={tab.kind} type="button" role="tab" aria-selected={kind === tab.kind} className={`previs-add-dialog__tab ${kind === tab.kind ? "is-active" : ""}`} onClick={() => setKind(tab.kind)}>
                             <tab.icon className="size-4" />
@@ -178,6 +186,18 @@ export function PrevisAddDialog({
                         </button>
                     ))}
                 </div>
+                {kind === "library" ? (
+                    <Suspense fallback={<div role="status">正在加载 3D 素材目录…</div>}>{open && <PrevisModelLibrary onAdd={(object) => onConfirm({ kind: "library", objects: [object] })} onClose={onClose} />}</Suspense>
+                ) : (
+                    renderStandardPicker()
+                )}
+            </div>
+        </Modal>
+    );
+
+    function renderStandardPicker() {
+        return (
+            <>
                 <div className="previs-add-dialog__body">
                     <div className="previs-add-dialog__options">
                         {kind === "actor" ? (
@@ -397,9 +417,9 @@ export function PrevisAddDialog({
                         {confirmLabel}
                     </button>
                 </div>
-            </div>
-        </Modal>
-    );
+            </>
+        );
+    }
 }
 
 function OptionGrid({ children }: { children: React.ReactNode }) {

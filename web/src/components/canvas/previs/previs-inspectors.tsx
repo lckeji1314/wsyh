@@ -443,6 +443,14 @@ export function ObjectInspector({
                             贴地
                         </Button>
                     </InspectorGroup>
+                    {object.kind === "model" && !object.libraryId && (
+                        <InspectorGroup title="模型用途" hint="整套布景保留原始尺寸，镜头和演员可以进入内部。">
+                            <label className="previs-inspector-toggle">
+                                <span>作为整套布景</span>
+                                <Switch checked={Boolean(object.modelScene)} onChange={(modelScene) => onUpdate({ modelScene, modelSize: undefined })} />
+                            </label>
+                        </InspectorGroup>
+                    )}
                     {isActor || object.kind === "layout" ? null : <PrevisObjectSizeGroup object={object} rendered={rendered} onTransformEdit={onTransformEdit} />}
                     {isActor ? (
                         <InspectorGroup title="体型">

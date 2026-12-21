@@ -1,0 +1,123 @@
+import { nanoid } from "nanoid";
+import type { AnimationClip } from "three";
+import type { PrevisMotionClip } from "@/types/previs";
+
+// 画布可能来自分享或导入。只允许拼接本地目录编号，不接受路径或协议。
+function modelPath(id: string, extension: "glb" | "webp") {
+    return /^(?:a\d+|k\d+|[pq]_[a-z0-9_-]+)$/.test(id) && id.length <= 40 ? `/previs/library/${id}.${extension}` : "";
+}
+
+export const previsLibraryModelUrl = (id: string) => modelPath(id, "glb");
+export const previsLibraryThumbnailUrl = (id: string) => modelPath(id, "webp");
+
+const CHARACTER_CLIPS: Record<string, string> = {
+    A_TPose: "标准 T 姿",
+    Crouch_Fwd_Loop: "蹲姿前进循环",
+    Crouch_Idle_Loop: "蹲姿待机循环",
+    Dance_Loop: "跳舞循环",
+    Death01: "倒地死亡",
+    Driving_Loop: "驾车循环",
+    Fixing_Kneeling: "跪姿维修",
+    Hit_Chest: "胸部受击",
+    Hit_Head: "头部受击",
+    Idle_Loop: "站姿待机循环",
+    Idle_Talking_Loop: "站立交谈循环",
+    Idle_Torch_Loop: "持火把待机循环",
+    Interact: "伸手交互",
+    Jog_Fwd_Loop: "向前慢跑循环",
+    Jump_Land: "跳跃落地",
+    Jump_Loop: "跳跃腾空循环",
+    Jump_Start: "起跳",
+    PickUp_Table: "拾取桌上物品",
+    Pistol_Aim_Down: "手枪向下瞄准",
+    Pistol_Aim_Neutral: "手枪平视瞄准",
+    Pistol_Aim_Up: "手枪向上瞄准",
+    Pistol_Idle_Loop: "持手枪待机循环",
+    Pistol_Reload: "手枪换弹",
+    Pistol_Shoot: "手枪射击",
+    Punch_Cross: "后手直拳",
+    Punch_Jab: "前手刺拳",
+    Push_Loop: "推物循环",
+    Roll: "翻滚",
+    Roll_RM: "翻滚（带根位移）",
+    Sitting_Enter: "坐下",
+    Sitting_Exit: "起身离座",
+    Sitting_Idle_Loop: "坐姿待机循环",
+    Sitting_Talking_Loop: "坐姿交谈循环",
+    Spell_Simple_Enter: "施法起势",
+    Spell_Simple_Exit: "施法收势",
+    Spell_Simple_Idle_Loop: "施法待机循环",
+    Spell_Simple_Shoot: "施法发射",
+    Sprint_Loop: "冲刺循环",
+    Swim_Fwd_Loop: "向前游泳循环",
+    Swim_Idle_Loop: "原地踩水循环",
+    Sword_Attack: "挥剑攻击",
+    Sword_Attack_RM: "挥剑攻击（带根位移）",
+    Sword_Idle: "持剑待机",
+    Walk_Formal_Loop: "正式步行循环",
+    Walk_Loop: "步行循环",
+    Chest_Open: "打开宝箱",
+    ClimbUp_1m_RM: "攀上1米高台（带根位移）",
+    Consume: "进食或饮用",
+    Farm_Harvest: "收割",
+    Farm_PlantSeed: "播种",
+    Farm_Watering: "浇水",
+    Hit_Knockback: "受击击退",
+    Hit_Knockback_RM: "受击击退（带根位移）",
+    Idle_FoldArms_Loop: "抱臂待机循环",
+    Idle_Lantern_Loop: "提灯待机循环",
+    Idle_No_Loop: "摇头否定循环",
+    Idle_Rail_Call: "倚栏呼唤",
+    Idle_Rail_Loop: "倚栏待机循环",
+    Idle_Shield_Break: "持盾破防",
+    Idle_Shield_Loop: "持盾待机循环",
+    Idle_TalkingPhone_Loop: "打电话循环",
+    LayToIdle: "从躺姿起身",
+    Melee_Hook: "近身勾拳",
+    Melee_Hook_Rec: "勾拳收招",
+    NinjaJump_Idle_Loop: "忍者跳跃腾空循环",
+    NinjaJump_Land: "忍者跳跃落地",
+    NinjaJump_Start: "忍者起跳",
+    OverhandThrow: "过肩投掷",
+    Shield_Dash_RM: "持盾冲刺（带根位移）",
+    Shield_OneShot: "持盾单次动作",
+    Slide_Exit: "滑行结束",
+    Slide_Loop: "滑行循环",
+    Slide_Start: "滑行起势",
+    Sword_Block: "持剑格挡",
+    Sword_Dash_RM: "持剑冲刺（带根位移）",
+    Sword_Regular_A: "剑击A",
+    Sword_Regular_A_Rec: "剑击A收招",
+    Sword_Regular_B: "剑击B",
+    Sword_Regular_B_Rec: "剑击B收招",
+    Sword_Regular_C: "剑击C",
+    Sword_Regular_Combo: "剑术连击",
+    TreeChopping_Loop: "伐木循环",
+    Walk_Carry_Loop: "搬运步行循环",
+    Yes: "点头肯定",
+    Zombie_Idle_Loop: "丧尸待机循环",
+    Zombie_Scratch: "丧尸抓挠",
+    Zombie_Walk_Fwd_Loop: "丧尸前进循环",
+    Dance: "跳舞",
+    Death: "倒地死亡",
+    Idle: "待机",
+    Jump: "跳跃",
+    No: "摇头否定",
+    Punch: "挥拳",
+    Running: "跑步",
+    Sitting: "坐姿",
+    Standing: "站立",
+    ThumbsUp: "竖起拇指",
+    Walking: "行走",
+    WalkJump: "行走跳跃",
+    Wave: "挥手",
+};
+
+export function previsLibraryClipName(libraryId: string | undefined, name: string) {
+    if (libraryId && ["q_ual1", "q_ual2", "q_robot"].includes(libraryId) && Object.hasOwn(CHARACTER_CLIPS, name)) return CHARACTER_CLIPS[name];
+    return name || "动作片段";
+}
+
+export function previsModelClips(libraryId: string | undefined, animations: AnimationClip[]): PrevisMotionClip[] {
+    return animations.map((clip) => ({ id: nanoid(), name: previsLibraryClipName(libraryId, clip.name), sourceAnimation: clip.name, start: 0, duration: Math.max(0.1, clip.duration), playbackRate: 1, loop: true }));
+}

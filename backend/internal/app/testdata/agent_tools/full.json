@@ -317,6 +317,11 @@
             "description": "可选。说明书主题，首次操作先读 rules",
             "type": "string"
           },
+          "modelQuery": {
+            "description": "单独检索内置 3D 素材，关键词用空格分隔，取前 12 项",
+            "maxLength": 80,
+            "type": "string"
+          },
           "objectIds": {
             "items": {
               "description": "可选。精读特定对象 ID",

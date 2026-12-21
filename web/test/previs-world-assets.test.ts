@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { readdirSync } from "node:fs";
+import { BoxGeometry, Group, Mesh } from "three";
 
+import { normalizeModel } from "@/components/canvas/previs/previs-viewport-rig";
+import { createPrevisLibraryModel, PREVIS_MODEL_GROUPS, PREVIS_MODEL_ITEMS, previsLibraryModelUrl, previsLibraryThumbnailUrl } from "@/lib/canvas/previs/previs-model-library";
+import { PREVIS_MIN_ORBIT_DISTANCE, resolvePrevisObjectBox, resolvePrevisZoomMinDistance } from "@/lib/canvas/previs/previs-frame-bounds";
+import { resolvePrevisPlacement } from "@/lib/canvas/previs/previs-placement";
+import { createPrevisActor } from "@/lib/canvas/previs/previs-scene";
 import { generatePrevisLayout } from "@/lib/canvas/previs/previs-layout";
 import { PREVIS_LAYOUT_MAX_INSTANCES } from "@/lib/canvas/previs/previs-layout-core";
 import { PREVIS_LAYOUT_TEMPLATES, PREVIS_PROP_CATALOG } from "@/lib/canvas/previs/previs-prop-catalog";
@@ -7,6 +14,49 @@ import { buildPrevisPropParts, hasPrevisPropBuilder, previsPropPartsBounds } fro
 import { normalizePrevisWorld, resolvePrevisWorldLighting } from "@/lib/canvas/previs/previs-world";
 
 const HALF_BURIED = new Set(["rock", "boulder", "bush", "hill"]);
+
+describe("内置 3D 素材", () => {
+    test("目录编号与本地模型、缩略图一一对应", () => {
+        const files = new Set(readdirSync(new URL("../public/previs/library/", import.meta.url)));
+        const groups = new Set(PREVIS_MODEL_GROUPS.map((group) => group.id));
+        expect(groups.size).toBe(PREVIS_MODEL_GROUPS.length);
+        for (const item of PREVIS_MODEL_ITEMS) {
+            expect(groups.has(item.group)).toBe(true);
+            expect(item.size.every((value) => Number.isFinite(value) && value > 0)).toBe(true);
+            expect(files.delete(previsLibraryModelUrl(item.id).split("/").pop()!)).toBe(true);
+            expect(files.delete(previsLibraryThumbnailUrl(item.id).split("/").pop()!)).toBe(true);
+        }
+        expect([...files]).toEqual(["CREDITS.json"]);
+        expect(previsLibraryModelUrl("../../file")).toBe("");
+        expect(previsLibraryModelUrl("https://invalid.example/item")).toBe("");
+    });
+
+    test("组合场景能回读原尺寸，允许演员和摄影机进入布景内部", () => {
+        const ward = PREVIS_MODEL_ITEMS.find((item) => item.scene && item.name.includes("病房"))!;
+        const scene = JSON.parse(JSON.stringify(createPrevisLibraryModel(ward)));
+        expect(scene.libraryId).toBe(ward.id);
+        expect(scene.url).toBeUndefined();
+        expect(scene.storageKey).toBeUndefined();
+        const box = resolvePrevisObjectBox(scene);
+        expect(box.max.clone().sub(box.min).toArray()).toEqual(ward.size);
+        expect(resolvePrevisZoomMinDistance([scene], box.max.clone().multiplyScalar(0.5))).toBe(PREVIS_MIN_ORBIT_DISTANCE);
+        expect(resolvePrevisPlacement({ object: createPrevisActor("演员"), existing: [scene] })).toEqual([0, 0, 0]);
+    });
+
+    test("米制模型保留尺寸，旧上传模型仍按两米适配，底面都在原点", () => {
+        for (const native of [true, false]) {
+            const group = new Group();
+            const mesh = new Mesh(new BoxGeometry(8, 4, 6));
+            mesh.position.set(4, 2, -1);
+            group.add(mesh);
+            const size = normalizeModel(group, true, false, native);
+            expect(size).toEqual(native ? [8, 4, 6] : [2, 1, 1.5]);
+            expect(mesh.matrixWorld.elements.slice(12, 15)).toEqual([0, size[1] / 2, 0]);
+            mesh.geometry.dispose();
+            mesh.material.dispose();
+        }
+    });
+});
 
 describe("previs prop catalog", () => {
     test("every catalog prop has a builder that yields finite, grounded geometry", () => {

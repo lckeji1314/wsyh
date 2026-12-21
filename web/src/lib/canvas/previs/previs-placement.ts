@@ -6,13 +6,16 @@ export type PrevisPlacementCandidate = { footprint: PrevisFootprint; position: P
 
 /** 摆放最小间隙，保证新对象与既有对象之间肉眼可分。 */
 export const PREVIS_PLACEMENT_MARGIN = 0.25;
+export const PREVIS_ADD_RADIUS = 3;
 const SEARCH_STEP = 0.75;
 const MAX_RINGS = 24;
 const SAMPLES_PER_RING = 12;
-// 模型导入后被 normalizeModel 缩放到最大边 2，未知尺寸时按此保守占位。
+// 非目录模型尚未读取实际尺寸时按常规导入尺寸保守占位。
 const MODEL_FOOTPRINT = 2;
 
-function baseFootprint(object: Pick<PrevisObject, "kind" | "primitive" | "propId" | "params">): PrevisFootprint {
+type PlacementObject = Pick<PrevisObject, "kind" | "primitive" | "transform" | "propId" | "params" | "modelSize" | "modelScene">;
+
+function baseFootprint(object: PlacementObject): PrevisFootprint {
     if (object.kind === "actor" || object.primitive === "character") return { width: 0.8, depth: 0.8 };
     if (object.kind === "prop") {
         const size = resolvePrevisPropSize(object.propId, object.params);
@@ -25,8 +28,18 @@ function baseFootprint(object: Pick<PrevisObject, "kind" | "primitive" | "propId
     return { width: 1, depth: 1 };
 }
 
-/** XZ 平面占位：只用 scale 的 x/z，取绝对值以容忍负缩放；不参与 Y 判断。 */
-export function previsObjectFootprint(object: Pick<PrevisObject, "kind" | "primitive" | "transform"> & Partial<Pick<PrevisObject, "propId" | "params">>): PrevisFootprint {
+/** 外部模型以米制底面参与放置、取景和吸附，旋转后按 XZ 轴包围范围计算。 */
+export function previsModelFootprint(size: PrevisVec3, transform: PrevisObject["transform"]): PrevisFootprint {
+    const width = size[0] * Math.abs(transform.scale[0]);
+    const depth = size[2] * Math.abs(transform.scale[2]);
+    const cos = Math.abs(Math.cos(transform.rotation[1]));
+    const sin = Math.abs(Math.sin(transform.rotation[1]));
+    return { width: width * cos + depth * sin, depth: depth * cos + width * sin };
+}
+
+/** XZ 平面占位不参与 Y 判断。 */
+export function previsObjectFootprint(object: PlacementObject): PrevisFootprint {
+    if (object.kind === "model" && object.modelSize) return previsModelFootprint(object.modelSize, object.transform);
     const base = baseFootprint(object);
     const scaleX = Math.abs(object.transform?.scale?.[0] ?? 1);
     const scaleZ = Math.abs(object.transform?.scale?.[2] ?? 1);
@@ -36,17 +49,19 @@ export function previsObjectFootprint(object: Pick<PrevisObject, "kind" | "primi
     };
 }
 
-function overlaps(a: PrevisPlacementCandidate, b: PrevisPlacementCandidate, margin: number) {
+function overlapDepth(a: PrevisPlacementCandidate, b: PrevisPlacementCandidate, margin: number) {
     const halfX = (a.footprint.width + b.footprint.width) / 2 + margin;
     const halfZ = (a.footprint.depth + b.footprint.depth) / 2 + margin;
-    return Math.abs(a.position[0] - b.position[0]) < halfX && Math.abs(a.position[2] - b.position[2]) < halfZ;
+    return Math.max(0, Math.min(halfX - Math.abs(a.position[0] - b.position[0]), halfZ - Math.abs(a.position[2] - b.position[2])));
 }
 
 /** 确定性 ring 采样：先原位，再逐环外扩；索引顺序固定，便于测试与复现。 */
-function candidateOffsets() {
+function candidateOffsets(nearby: boolean) {
     const offsets: Array<[number, number]> = [[0, 0]];
-    for (let ring = 1; ring <= MAX_RINGS; ring += 1) {
-        const radius = ring * SEARCH_STEP;
+    const step = nearby ? 0.25 : SEARCH_STEP;
+    const rings = nearby ? PREVIS_ADD_RADIUS / step : MAX_RINGS;
+    for (let ring = 1; ring <= rings; ring += 1) {
+        const radius = ring * step;
         for (let sample = 0; sample < SAMPLES_PER_RING; sample += 1) {
             const angle = (sample / SAMPLES_PER_RING) * Math.PI * 2;
             offsets.push([radius * Math.cos(angle), radius * Math.sin(angle)]);
@@ -58,17 +73,13 @@ function candidateOffsets() {
 /**
  * 为新对象求不与任何既有对象 XZ 占位相交的位置。
  * 只改 X/Z，保留调用方给定的 Y（actor/model 的地面 y、primitive 的 0.5、billboard 的 1.1）。
- * 隐藏对象同样占位；ring 采样耗尽时回退到「所有占位最右边界之外」的确定性位置，
- * 该位置在有限 existing 集合下必然不与任何 AABB 相交。
+ * 编辑器新增时限制在观察中心附近，实在放不下则选重叠最少的位置。
+ * 模板和复现场景仍要求严格避让，允许向外寻找空位。
  */
-export function resolvePrevisPlacement(input: {
-    object: Pick<PrevisObject, "kind" | "primitive" | "transform"> & Partial<Pick<PrevisObject, "propId" | "params">>;
-    existing: Array<Pick<PrevisObject, "kind" | "primitive" | "transform"> & Partial<Pick<PrevisObject, "propId" | "params">>>;
-    margin?: number;
-}): PrevisVec3 {
+export function resolvePrevisPlacement(input: { object: PlacementObject; existing: PlacementObject[]; margin?: number; nearby?: boolean }): PrevisVec3 {
     const { object } = input;
     // 整片布景铺满地面，不作为避让障碍；否则在城里加任何东西都会被推到城外。
-    const existing = input.existing.filter((item) => item.kind !== "layout");
+    const existing = input.existing.filter((item) => item.kind !== "layout" && !item.modelScene);
     const margin = input.margin ?? PREVIS_PLACEMENT_MARGIN;
     const desired = object.transform?.position ?? [0, 0, 0];
     const safeY = Number.isFinite(desired[1]) ? desired[1] : 0;
@@ -81,10 +92,23 @@ export function resolvePrevisPlacement(input: {
         const z = Number.isFinite(position?.[2]) ? position![2] : 0;
         return [{ footprint: previsObjectFootprint(item), position: [x, safeY, z] as PrevisVec3 }];
     });
-    for (const [offsetX, offsetZ] of candidateOffsets()) {
+    let best: PrevisVec3 = [originX, safeY, originZ];
+    let leastOverlap = Infinity;
+    for (const [offsetX, offsetZ] of candidateOffsets(Boolean(input.nearby))) {
         const position: PrevisVec3 = [originX + offsetX, safeY, originZ + offsetZ];
-        if (!occupied.some((item) => overlaps({ footprint, position }, item, margin))) return position;
+        const candidate = { footprint, position };
+        let overlap = 0;
+        for (const item of occupied) {
+            overlap += overlapDepth(candidate, item, margin);
+            if (overlap >= leastOverlap) break;
+        }
+        if (overlap === 0) return position;
+        if (overlap < leastOverlap) {
+            leastOverlap = overlap;
+            best = position;
+        }
     }
+    if (input.nearby) return best;
     return [clearRightOfAll(occupied, footprint, margin, originX), safeY, originZ];
 }
 
@@ -103,17 +127,6 @@ function clearRightOfAll(occupied: PrevisPlacementCandidate[], footprint: Previs
 export type PrevisGroundPoint = { x: number; z: number };
 
 /**
- * 新增对象时的空间意图。两个来源都可能缺失（尚未移动过 pointer、上下文不可用）。
- * 顺序固定：pointer > orbit target > 对象自身默认 XZ。
- */
-export type PrevisPlacementIntent = {
-    pointer: PrevisGroundPoint | null;
-    orbitTarget: PrevisGroundPoint | null;
-};
-
-export const emptyPrevisPlacementIntent: PrevisPlacementIntent = { pointer: null, orbitTarget: null };
-
-/**
  * 归一化任意数值来源为合法地面点：非有限（NaN / ±Infinity）一律判为不可用。
  * 射线与地面平行、相机在平面内、上下文半失效时都会产出这类值，必须在入口挡掉。
  */
@@ -123,21 +136,9 @@ export function finitePrevisGroundPoint(x: unknown, z: unknown): PrevisGroundPoi
     return { x, z };
 }
 
-/**
- * 按固定优先级选出锚点 XZ，并严格保留 fallback 的 Y。
- * fallback 来自构造器（primitive 0.5 / actor 0 / model 0 / billboard 1.1），
- * 因此「贴地对象不悬空、billboard 不落地」这一语义只依赖构造器，不受指针高度影响。
- *
- * 两个来源都在选择时重新归一化：intent 可能携带结构完整但数值非法的点
- * （NaN / ±Infinity）。若只用 `??` 判空，非法 pointer 会遮蔽合法 orbitTarget，
- * 两者都非法时也无法可靠回退 fallback。
- */
-export function resolvePrevisPlacementAnchor(input: { intent: PrevisPlacementIntent | null; fallback: PrevisVec3 }): PrevisVec3 {
-    const { intent, fallback } = input;
-    const fallbackY = Number.isFinite(fallback?.[1]) ? fallback[1] : 0;
-    const pointer = finitePrevisGroundPoint(intent?.pointer?.x, intent?.pointer?.z);
-    const orbitTarget = finitePrevisGroundPoint(intent?.orbitTarget?.x, intent?.orbitTarget?.z);
-    const fallbackPoint = finitePrevisGroundPoint(fallback?.[0], fallback?.[2]);
-    const chosen = pointer ?? orbitTarget ?? fallbackPoint ?? { x: 0, z: 0 };
-    return [chosen.x, fallbackY, chosen.z];
+/** 只取当前观察中心的 XZ，保留对象自身的落地高度。指针经过视口不构成放置指令。 */
+export function resolvePrevisPlacementAnchor(input: { target: PrevisGroundPoint | null; fallback: PrevisVec3 }): PrevisVec3 {
+    const { target, fallback } = input;
+    const point = finitePrevisGroundPoint(target?.x, target?.z) ?? finitePrevisGroundPoint(fallback[0], fallback[2]);
+    return [point?.x ?? 0, Number.isFinite(fallback[1]) ? fallback[1] : 0, point?.z ?? 0];
 }

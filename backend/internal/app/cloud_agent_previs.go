@@ -37,9 +37,18 @@ func cloudAgentPrevisSceneRead(repo *repository.Repository, userID, canvasID str
 		ObjectIDs         []string `json:"objectIds"`
 		IncludeTransforms bool     `json:"includeTransforms"` // Return exact position/rotation/fov for spatial planning
 		Manual            string   `json:"manual"`
+		ModelQuery        *string  `json:"modelQuery"`
 	}
 	if err := decodeCloudAgentJSONObject(call.Function.Arguments, &args); err != nil {
 		return nil, cloudAgentJSONArgumentError(err)
+	}
+	if args.ModelQuery != nil {
+		if args.Manual != "" || args.SceneID != "" || args.ShotID != "" || len(args.ObjectIDs) > 0 || args.IncludeTransforms {
+			return nil, BadAuthRequest("modelQuery 仅用于单独检索内置模型，请另行读取场景或手册")
+		}
+		if err := cloudAgentPrevisValidateText(*args.ModelQuery, "模型关键词", 80, true); err != nil {
+			return nil, BadAuthRequest(err.Error())
+		}
 	}
 	if manual := strings.TrimSpace(args.Manual); manual != "" {
 		// 说明书是静态工具参考资料，不读画布，也不需要 sceneId。
@@ -79,6 +88,9 @@ func cloudAgentPrevisSceneRead(repo *repository.Repository, userID, canvasID str
 	canvas, err := repo.CanvasProjectForUser(userID, canvasID)
 	if err != nil {
 		return nil, err
+	}
+	if args.ModelQuery != nil {
+		return cloudAgentPrevisSearchModels(*args.ModelQuery), nil
 	}
 	doc, err := creationDocument(canvas.PayloadJSON)
 	if err != nil {
@@ -408,6 +420,12 @@ func cloudAgentPrevisProjectCatalogFields(entry map[string]any, object map[strin
 		entry["motionPath"] = path
 	}
 	switch stringValue(object["kind"]) {
+	case "model":
+		if id, ok := object["libraryId"].(string); ok {
+			if model := cloudAgentPrevisModels().byID[id]; model != nil {
+				model.project(entry)
+			}
+		}
 	case "prop":
 		entry["propId"] = stringValue(object["propId"])
 		entry["variant"] = int(numberValue(object["variant"], 0))

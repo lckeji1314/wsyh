@@ -239,10 +239,11 @@ function collectPrevisFramingPoints(scene: PrevisScene): PrevisVec3[] {
         if (!object.visible || !previsFinitePoint(position)) continue;
         points.push(position);
         if (![...rotation, ...scale].every(Number.isFinite)) continue;
-        const half = scale.map((value) => Math.abs(value) / 2) as PrevisVec3;
+        const modelSize = object.kind === "model" ? object.modelSize : undefined;
+        const half = scale.map((value, axis) => (Math.abs(value) * (modelSize?.[axis] ?? 1)) / 2) as PrevisVec3;
         const euler = new Euler(...rotation);
         for (const x of [-half[0], half[0]]) {
-            for (const y of [-half[1], half[1]]) {
+            for (const y of modelSize ? [0, 2 * half[1]] : [-half[1], half[1]]) {
                 for (const z of [-half[2], half[2]]) {
                     const corner = new Vector3(x, y, z).applyEuler(euler).add(new Vector3(...position));
                     points.push(corner.toArray() as PrevisVec3);

@@ -2,6 +2,7 @@ import { Vector3 } from "three";
 
 import { previsMannequinExtents, resolvePrevisMannequinProfile } from "@/lib/canvas/previs/previs-mannequin";
 import { resolvePrevisPropSize } from "@/lib/canvas/previs/previs-prop-catalog";
+import { previsModelFootprint } from "@/lib/canvas/previs/previs-placement";
 import type { PrevisObject } from "@/types/previs";
 
 export type PrevisFrameBounds = {
@@ -30,6 +31,10 @@ export function resolvePrevisObjectBox(object: PrevisObject): { min: Vector3; ma
         const halfDepth = Math.max(extents.halfDepth, 0.3 * profile.height) * Math.max(0.1, Math.abs(sz));
         return { min: new Vector3(x - halfWidth, y, z - halfDepth), max: new Vector3(x + halfWidth, y + height, z + halfDepth) };
     }
+    if (object.kind === "model" && object.modelSize) {
+        const { width, depth } = previsModelFootprint(object.modelSize, object.transform);
+        return { min: new Vector3(x - width / 2, y, z - depth / 2), max: new Vector3(x + width / 2, y + object.modelSize[1] * Math.abs(sy), z + depth / 2) };
+    }
     // 目录道具与布景的原点在底面中心，按目录尺寸 / 布景边长求包围盒。
     const catalogSize = object.kind === "prop" ? resolvePrevisPropSize(object.propId, object.params) : object.kind === "layout" && object.layout ? ([object.layout.size, 18, object.layout.size] as const) : undefined;
     if (catalogSize) {
@@ -48,19 +53,22 @@ export function resolvePrevisObjectBox(object: PrevisObject): { min: Vector3; ma
  * 只看包含目标的对象，大场景里推近其它区域不受整体尺寸限制。
  */
 export function resolvePrevisZoomMinDistance(objects: PrevisObject[], target: Vector3): number {
-    let minDistance = PREVIS_MIN_ORBIT_DISTANCE;
+    let minDistance = 0;
     const margin = 0.15;
     objects.forEach((object) => {
         // 布景是一整片地面区域，相机本来就要进到里面去拍。
-        if (!object.visible || object.primitive === "plane" || object.kind === "layout") return;
+        if (!object.visible || object.primitive === "plane" || object.kind === "layout" || object.modelScene) return;
         const box = resolvePrevisObjectBox(object);
         const contains = target.x >= box.min.x - margin && target.x <= box.max.x + margin && target.y >= box.min.y - margin && target.y <= box.max.y + margin && target.z >= box.min.z - margin && target.z <= box.max.z + margin;
         if (!contains) return;
         // 目标到盒子最远角的距离 + 近裁剪余量，保证整个体积都在相机前方。
         const farthest = new Vector3(Math.max(target.x - box.min.x, box.max.x - target.x), Math.max(target.y - box.min.y, box.max.y - target.y), Math.max(target.z - box.min.z, box.max.z - target.z));
-        minDistance = Math.max(minDistance, farthest.length() + 0.35);
+        // 厘米级模型也能靠近观察，同时在 5 cm 的近裁剪面前留出余量。
+        const radius = farthest.length();
+        const clearance = object.kind === "model" && object.modelSize ? Math.min(0.35, Math.max(0.075, radius * 0.4)) : 0.35;
+        minDistance = Math.max(minDistance, radius + clearance);
     });
-    return minDistance;
+    return minDistance || PREVIS_MIN_ORBIT_DISTANCE;
 }
 
 /** 首次取景的默认留白倍数；只框一个非演员主体时收紧一些，主体不至于显得太小。 */
@@ -81,7 +89,7 @@ export function resolvePrevisInitialFrame(objects: PrevisObject[]): { ids?: Set<
 }
 
 /** 可见对象（可选限定 ids）的联合包围盒，以及在给定 aspect/fov 下完整入画所需的距离。 */
-export function resolvePrevisFrameBounds(objects: PrevisObject[], ids?: Set<string>, aspect = 1, fov = 50): PrevisFrameBounds | null {
+export function resolvePrevisFrameBounds(objects: PrevisObject[], ids?: Set<string>, aspect = 1, fov = 50, direction = new Vector3(0, 0, 1)): PrevisFrameBounds | null {
     const visible = objects.filter((object) => object.visible && (!ids || ids.has(object.id)));
     if (!visible.length) return null;
 
@@ -95,8 +103,20 @@ export function resolvePrevisFrameBounds(objects: PrevisObject[], ids?: Set<stri
 
     const target = min.clone().add(max).multiplyScalar(0.5);
     const span = max.clone().sub(min);
-    const verticalHalfFov = (Math.max(1, fov) * Math.PI) / 360;
-    const horizontalHalfFov = Math.atan(Math.tan(verticalHalfFov) * Math.max(0.1, aspect));
-    const fitDistance = Math.max(span.y / 2 / Math.tan(verticalHalfFov), Math.max(span.x, span.z) / 2 / Math.tan(horizontalHalfFov)) * 1.08;
+    // 将八个角投影到当前观察方向。近侧角点离镜头更近，单看世界坐标轴的宽高会裁掉车头等突出部分。
+    const back = direction.clone().normalize();
+    const right = new Vector3(back.z, 0, -back.x);
+    if (right.lengthSq() < 1e-12) right.set(1, 0, 0);
+    right.normalize();
+    const up = new Vector3().crossVectors(back, right);
+    const tanY = Math.tan((Math.max(1, fov) * Math.PI) / 360);
+    const tanX = tanY * Math.max(0.1, aspect);
+    const corner = new Vector3();
+    let fitDistance = 0;
+    for (let i = 0; i < 8; i++) {
+        corner.set(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z).sub(target);
+        const projected = Math.max(Math.abs(corner.dot(right)) / tanX, Math.abs(corner.dot(up)) / tanY);
+        fitDistance = Math.max(fitDistance, corner.dot(back) + projected);
+    }
     return { min, max, span, target, fitDistance };
 }

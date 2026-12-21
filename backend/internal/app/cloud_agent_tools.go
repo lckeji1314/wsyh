@@ -184,6 +184,7 @@ func cloudAgentAllToolSchemas() []map[string]any {
 		"objectIds":         map[string]any{"type": "array", "maxItems": 16, "items": str("可选。精读特定对象 ID")},
 		"includeTransforms": map[string]any{"type": "boolean"},
 		"manual":            str("可选。说明书主题，首次操作先读 rules"),
+		"modelQuery":        map[string]any{"type": "string", "maxLength": 80, "description": "单独检索内置 3D 素材，关键词用空格分隔，取前 12 项"},
 	})
 	add("previs_preview", "请求当前世界引擎生成白模视频；先用 previs_scene_read 确认 sceneId、shotId。", map[string]any{
 		"sceneId":  str("导演场景 ID"),

@@ -1,14 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import {
-    PREVIS_PLACEMENT_MARGIN,
-    previsObjectFootprint,
-    emptyPrevisPlacementIntent,
-    finitePrevisGroundPoint,
-    resolvePrevisPlacement,
-    resolvePrevisPlacementAnchor,
-    type PrevisGroundPoint,
-} from "../src/lib/canvas/previs/previs-placement";
+import { PREVIS_PLACEMENT_MARGIN, previsObjectFootprint, PREVIS_ADD_RADIUS, finitePrevisGroundPoint, resolvePrevisPlacement, resolvePrevisPlacementAnchor, type PrevisGroundPoint } from "../src/lib/canvas/previs/previs-placement";
 import { createPrevisActor, createPrevisBillboard, createPrevisModel, createPrevisObject } from "../src/lib/canvas/previs/previs-scene";
 import type { PrevisObject, PrevisVec3 } from "../src/types/previs";
 
@@ -157,125 +149,69 @@ describe("地面锚点归一化", () => {
     });
 });
 
-describe("放置来源优先级", () => {
-    test("pointer 存在时优先于 orbit target", () => {
-        const anchor = resolvePrevisPlacementAnchor({
-            intent: { pointer: { x: 3, z: -4 }, orbitTarget: { x: 9, z: 9 } },
-            fallback: [0, 0.5, 0],
-        });
-        expect(anchor).toEqual([3, 0.5, -4]);
+describe("视野中心落位", () => {
+    test("按平移后的观察中心放置，世界原点也是合法目标", () => {
+        expect(resolvePrevisPlacementAnchor({ target: { x: -2.5, z: 6 }, fallback: [0, 0.5, 0] })).toEqual([-2.5, 0.5, 6]);
+        expect(resolvePrevisPlacementAnchor({ target: { x: 0, z: 0 }, fallback: [7, 0.5, -8] })).toEqual([0, 0.5, 0]);
     });
 
-    test("pointer 缺失时回退 orbit target", () => {
-        const anchor = resolvePrevisPlacementAnchor({
-            intent: { pointer: null, orbitTarget: { x: -2.5, z: 6 } },
-            fallback: [0, 0.5, 0],
-        });
-        expect(anchor).toEqual([-2.5, 0.5, 6]);
+    test("没有可用观察中心时保留对象坐标，非法值不会进入场景", () => {
+        const cases: (PrevisGroundPoint | null)[] = [null, { x: Number.NaN, z: 0 }, { x: 0, z: Infinity }, { x: -Infinity, z: 0 }];
+        for (const target of cases) {
+            expect(resolvePrevisPlacementAnchor({ target, fallback: [7, 0.5, -8] })).toEqual([7, 0.5, -8]);
+            expect(resolvePrevisPlacementAnchor({ target, fallback: [NaN, 1.1, Infinity] })).toEqual([0, 1.1, 0]);
+        }
+        expect(resolvePrevisPlacementAnchor({ target: { x: 2, z: 2 }, fallback: [0, NaN, 0] })).toEqual([2, 0, 2]);
     });
 
-    test("两者都不可用时保留对象原始 XZ", () => {
-        expect(resolvePrevisPlacementAnchor({ intent: emptyPrevisPlacementIntent, fallback: [7, 0.5, -8] })).toEqual([7, 0.5, -8]);
-        expect(resolvePrevisPlacementAnchor({ intent: null, fallback: [7, 0.5, -8] })).toEqual([7, 0.5, -8]);
-    });
-
-    test("上下文不可用返回 null intent 时不抛异常且退回默认原点", () => {
-        expect(resolvePrevisPlacementAnchor({ intent: null, fallback: [0, 0, 0] })).toEqual([0, 0, 0]);
-    });
-
-    test("fallback 自身 XZ 非有限时归零，Y 仍保留", () => {
-        expect(resolvePrevisPlacementAnchor({ intent: null, fallback: [Number.NaN, 1.1, Number.NaN] })).toEqual([0, 1.1, 0]);
-    });
-    test("非法 pointer 不得遮蔽合法 orbit target", () => {
-        const cases: PrevisGroundPoint[] = [
-            { x: Number.NaN, z: 0 },
-            { x: 0, z: Number.NaN },
-            { x: Number.POSITIVE_INFINITY, z: 0 },
-            { x: 0, z: Number.NEGATIVE_INFINITY },
-            { x: Number.NaN, z: Number.NaN },
-        ];
-        for (const pointer of cases) {
-            expect(
-                resolvePrevisPlacementAnchor({
-                    intent: { pointer, orbitTarget: { x: -2.5, z: 6 } },
-                    fallback: [0, 0.5, 0],
-                }),
-            ).toEqual([-2.5, 0.5, 6]);
+    test("新增优先选附近的空位，紧邻障碍时保留间隔", () => {
+        const existing = [createPrevisActor("演员", [3, 0, 6])];
+        const object = createPrevisObject("box", "物体", [3, 0.5, 6]);
+        for (let i = 0; i < 6; i++) {
+            const position = resolvePrevisPlacement({ object, existing, nearby: true });
+            const placed = { ...object, transform: { ...object.transform, position } };
+            expect(Math.hypot(position[0] - 3, position[2] - 6)).toBeLessThanOrEqual(PREVIS_ADD_RADIUS);
+            expect(existing.some((other) => overlapsXZ(placed, other))).toBe(false);
+            existing.push(placed);
         }
     });
 
-    test("非法 pointer + 非法 orbit 时回退到合法 fallback XZ", () => {
-        expect(
-            resolvePrevisPlacementAnchor({
-                intent: { pointer: { x: Number.NaN, z: Number.NaN }, orbitTarget: { x: Number.POSITIVE_INFINITY, z: 3 } },
-                fallback: [7, 0.5, -8],
-            }),
-        ).toEqual([7, 0.5, -8]);
-    });
-
-    test("三个来源全非法时归零且仍保留构造器 Y", () => {
-        expect(
-            resolvePrevisPlacementAnchor({
-                intent: { pointer: { x: Number.NaN, z: 0 }, orbitTarget: { x: Number.NaN, z: 0 } },
-                fallback: [Number.NaN, 1.1, Number.POSITIVE_INFINITY],
-            }),
-        ).toEqual([0, 1.1, 0]);
-    });
-
-    test("合法 pointer 含 0 不被误判为缺失", () => {
-        expect(
-            resolvePrevisPlacementAnchor({
-                intent: { pointer: { x: 0, z: 0 }, orbitTarget: { x: 9, z: 9 } },
-                fallback: [7, 0.5, -8],
-            }),
-        ).toEqual([0, 0.5, 0]);
-    });
-
-    test("非法 orbit 不影响合法 pointer", () => {
-        expect(
-            resolvePrevisPlacementAnchor({
-                intent: { pointer: { x: 3, z: -4 }, orbitTarget: { x: Number.NaN, z: Number.NaN } },
-                fallback: [0, 0.5, 0],
-            }),
-        ).toEqual([3, 0.5, -4]);
-    });
-
-    test("非有限 fallback Y 归零，XZ 来源仍生效", () => {
-        expect(
-            resolvePrevisPlacementAnchor({
-                intent: { pointer: { x: 2, z: 2 }, orbitTarget: null },
-                fallback: [0, Number.NaN, 0],
-            }),
-        ).toEqual([2, 0, 2]);
+    test("局部完全被占用时限制偏移，不因远处有对象而跳到场景最右侧", () => {
+        const object = createPrevisObject("box", "物体", [12, 0.5, -5]);
+        const existing = [scaled(createPrevisObject("box", "巨大", [12, 0.5, -5]), [80, 1, 80]), createPrevisObject("box", "远处", [300, 0.5, 0])];
+        const position = resolvePrevisPlacement({ object, existing, nearby: true });
+        expect(Math.hypot(position[0] - 12, position[2] + 5)).toBeCloseTo(PREVIS_ADD_RADIUS, 6);
+        expect(position[1]).toBe(0.5);
+        expect(resolvePrevisPlacement({ object, existing, nearby: true })).toEqual(position);
     });
 });
 
 describe("锚点不改变构造器 Y", () => {
-    const pointer = { pointer: { x: 4, z: 5 }, orbitTarget: null };
+    const target = { x: 4, z: 5 };
 
     test("primitive 保持 0.5", () => {
         const box = createPrevisObject("box", "立方体");
         expect(box.transform.position[1]).toBe(0.5);
-        expect(resolvePrevisPlacementAnchor({ intent: pointer, fallback: box.transform.position })[1]).toBe(0.5);
+        expect(resolvePrevisPlacementAnchor({ target, fallback: box.transform.position })[1]).toBe(0.5);
     });
 
     test("actor 保持 0", () => {
         const actor = createPrevisActor("演员");
-        expect(resolvePrevisPlacementAnchor({ intent: pointer, fallback: actor.transform.position })[1]).toBe(0);
+        expect(resolvePrevisPlacementAnchor({ target, fallback: actor.transform.position })[1]).toBe(0);
     });
 
     test("model 保持 0", () => {
         const model = createPrevisModel({ name: "模型", assetId: "a", storageKey: "k", url: "u", mimeType: "model/gltf-binary" });
-        expect(resolvePrevisPlacementAnchor({ intent: pointer, fallback: model.transform.position })[1]).toBe(0);
+        expect(resolvePrevisPlacementAnchor({ target, fallback: model.transform.position })[1]).toBe(0);
     });
 
     test("billboard 保持 1.1", () => {
         const billboard = createPrevisBillboard("立牌", "https://example.invalid/a.png");
         expect(billboard.transform.position[1]).toBe(1.1);
-        expect(resolvePrevisPlacementAnchor({ intent: pointer, fallback: billboard.transform.position })[1]).toBe(1.1);
+        expect(resolvePrevisPlacementAnchor({ target, fallback: billboard.transform.position })[1]).toBe(1.1);
     });
 
-    test("四种 kind 的锚点 XZ 都来自 pointer", () => {
+    test("四种 kind 的锚点 XZ 都来自观察中心", () => {
         const objects = [
             createPrevisObject("box", "立方体"),
             createPrevisActor("演员"),
@@ -283,7 +219,7 @@ describe("锚点不改变构造器 Y", () => {
             createPrevisBillboard("立牌", "https://example.invalid/a.png"),
         ];
         for (const object of objects) {
-            const anchor = resolvePrevisPlacementAnchor({ intent: pointer, fallback: object.transform.position });
+            const anchor = resolvePrevisPlacementAnchor({ target, fallback: object.transform.position });
             expect([anchor[0], anchor[2]]).toEqual([4, 5]);
         }
     });
@@ -292,14 +228,14 @@ describe("锚点不改变构造器 Y", () => {
 describe("锚点与碰撞避让组合", () => {
     test("锚点空闲时精确落在锚点 XZ", () => {
         const box = createPrevisObject("box", "立方体");
-        const anchored = { ...box, transform: { ...box.transform, position: resolvePrevisPlacementAnchor({ intent: { pointer: { x: 6, z: -6 }, orbitTarget: null }, fallback: box.transform.position }) } };
+        const anchored = { ...box, transform: { ...box.transform, position: resolvePrevisPlacementAnchor({ target: { x: 6, z: -6 }, fallback: box.transform.position }) } };
         expect(resolvePrevisPlacement({ object: anchored, existing: [] })).toEqual([6, 0.5, -6]);
     });
 
     test("锚点被占用时从锚点向外避让，且仍保持 Y", () => {
         const occupant = createPrevisObject("box", "占位", [6, 0.5, -6]);
         const box = createPrevisObject("box", "立方体");
-        const anchored = { ...box, transform: { ...box.transform, position: resolvePrevisPlacementAnchor({ intent: { pointer: { x: 6, z: -6 }, orbitTarget: null }, fallback: box.transform.position }) } };
+        const anchored = { ...box, transform: { ...box.transform, position: resolvePrevisPlacementAnchor({ target: { x: 6, z: -6 }, fallback: box.transform.position }) } };
         const placed = resolvePrevisPlacement({ object: anchored, existing: [occupant] });
 
         expect(placed[1]).toBe(0.5);
@@ -312,7 +248,7 @@ describe("锚点与碰撞避让组合", () => {
     test("避让结果对同一输入确定", () => {
         const occupant = createPrevisObject("box", "占位", [6, 0.5, -6]);
         const box = createPrevisObject("box", "立方体");
-        const anchored = { ...box, transform: { ...box.transform, position: resolvePrevisPlacementAnchor({ intent: { pointer: { x: 6, z: -6 }, orbitTarget: null }, fallback: box.transform.position }) } };
+        const anchored = { ...box, transform: { ...box.transform, position: resolvePrevisPlacementAnchor({ target: { x: 6, z: -6 }, fallback: box.transform.position }) } };
         const first = resolvePrevisPlacement({ object: anchored, existing: [occupant] });
         const second = resolvePrevisPlacement({ object: anchored, existing: [occupant] });
         expect(first).toEqual(second);
@@ -326,7 +262,7 @@ describe("锚点与碰撞避让组合", () => {
             }
         }
         const box = createPrevisObject("box", "立方体");
-        const anchored = { ...box, transform: { ...box.transform, position: resolvePrevisPlacementAnchor({ intent: { pointer: { x: 6, z: -6 }, orbitTarget: null }, fallback: box.transform.position }) } };
+        const anchored = { ...box, transform: { ...box.transform, position: resolvePrevisPlacementAnchor({ target: { x: 6, z: -6 }, fallback: box.transform.position }) } };
         const placed = resolvePrevisPlacement({ object: anchored, existing: crowd });
         const settled = { ...anchored, transform: { ...anchored.transform, position: placed } };
 
@@ -334,10 +270,10 @@ describe("锚点与碰撞避让组合", () => {
         expect(crowd.some((item) => overlapsXZ(settled, item))).toBe(false);
     });
 
-    test("orbit 回退来源同样参与避让", () => {
+    test("平移后的观察中心同样参与避让", () => {
         const occupant = createPrevisObject("box", "占位", [-3, 0.5, 2]);
         const box = createPrevisObject("box", "立方体");
-        const anchored = { ...box, transform: { ...box.transform, position: resolvePrevisPlacementAnchor({ intent: { pointer: null, orbitTarget: { x: -3, z: 2 } }, fallback: box.transform.position }) } };
+        const anchored = { ...box, transform: { ...box.transform, position: resolvePrevisPlacementAnchor({ target: { x: -3, z: 2 }, fallback: box.transform.position }) } };
         const placed = resolvePrevisPlacement({ object: anchored, existing: [occupant] });
 
         expect(placed[1]).toBe(0.5);

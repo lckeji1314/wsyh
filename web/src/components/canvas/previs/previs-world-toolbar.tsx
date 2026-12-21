@@ -1,10 +1,10 @@
-import { Building2, Images, Joystick, GalleryHorizontalEnd, Camera, Clapperboard, Film, Globe2, Keyboard, Layers, ListTree, Map as MapIcon, Shapes, Trees, UserRound, Video, type LucideIcon } from "lucide-react";
+import { Boxes, Building2, Images, Joystick, GalleryHorizontalEnd, Camera, Clapperboard, Film, Globe2, Keyboard, Layers, ListTree, Map as MapIcon, Shapes, Trees, UserRound, Video, type LucideIcon } from "lucide-react";
 
 /**
  * 世界引擎左侧悬浮工具条：按工作流分组「搭世界 → 拍戏 → 出片」，每个入口直达对应面板或添加页。
  * 只负责触发，不持有状态；激活态由工作台传入。
  */
-export type PrevisWorldToolbarAction = "world" | "building" | "nature" | "base" | "layout" | "actor" | "camera" | "shot" | "frames" | "reference" | "pilot" | "animate" | "clay" | "depth" | "list" | "shortcuts";
+export type PrevisWorldToolbarAction = "world" | "library" | "building" | "nature" | "base" | "layout" | "actor" | "camera" | "shot" | "frames" | "reference" | "pilot" | "animate" | "clay" | "depth" | "list" | "shortcuts";
 
 type ToolbarItem = { action: PrevisWorldToolbarAction; label: string; icon: LucideIcon; hint: string };
 
@@ -14,6 +14,7 @@ const GROUPS: Array<{ title: string; items: ToolbarItem[] }> = [
         items: [
             { action: "world", label: "天气", icon: Globe2, hint: "光照时刻、天气、远景与地面范围" },
             { action: "layout", label: "布景", icon: MapIcon, hint: "一键生成城池、街道、乡村、园林、森林" },
+            { action: "library", label: "素材", icon: Boxes, hint: "3D 素材库 · 搜索组合场景、模型和动画" },
             { action: "building", label: "建筑", icon: Building2, hint: "可调层数和尺寸的楼房、古建、塔楼" },
             { action: "nature", label: "花木", icon: Trees, hint: "树木、花草、山石" },
             { action: "base", label: "组件", icon: Shapes, hint: "道路、墙体、地面、台阶、房间等基础组件，可批量排布" },

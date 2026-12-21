@@ -112,6 +112,7 @@ func cloudAgentPrevisCatalogGuide() map[string]any {
 	return map[string]any{
 		"manual":        cloudAgentPrevisManualGuide(),
 		"props":         grouped,
+		"models":        "用 previs_scene_read(modelQuery=关键词) 单独查内置模型。整套场景可搜“病房 场景”。用 object_add kind=prop，propId 取检索结果，不要拼接地址。",
 		"layouts":       strings.Join(layouts, "；"),
 		"params":        cloudAgentPrevisParamsGuide(),
 		"cameraMoves":   cloudAgentPrevisCameraMovesGuide(),
@@ -211,7 +212,20 @@ func cloudAgentPrevisAddCatalogObject(operation cloudAgentPrevisPatchOperation, 
 	case "prop":
 		prop, ok := cloudAgentPrevisFindProp(operation.PropID)
 		if !ok {
-			return nil, "", BadAuthRequest("propId 不在世界引擎道具目录中，先读 previs_scene_read 的 catalog")
+			model := cloudAgentPrevisModels().byID[operation.PropID]
+			if model == nil {
+				return nil, "", BadAuthRequest("propId 不在世界引擎道具目录中，请先读 previs_scene_read 的 catalog 或用 modelQuery 检索")
+			}
+			if operation.Type != "object_add" || operation.Variant != nil || len(operation.Params) > 0 || operation.Color != nil {
+				return nil, "", BadAuthRequest("内置模型请用 object_add 单独放置，不支持 variant、params 或 color")
+			}
+			if name == "" {
+				name = model.Name
+			}
+			item["kind"] = "model"
+			item["color"] = "#8795a5"
+			model.project(item)
+			break
 		}
 		if name == "" {
 			name = prop.Name

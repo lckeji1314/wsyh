@@ -6,6 +6,82 @@ import (
 	"testing"
 )
 
+func TestCloudAgentPrevisModelLibrarySearchAndPlace(t *testing.T) {
+	s, canvas := previsMutationFixture(t)
+	query := func(user, text string) (map[string]any, error) {
+		call := previsMutationCall(t, "search", "previs_scene_read", map[string]any{"modelQuery": text})
+		value, err := cloudAgentPrevisSceneRead(s.repo, user, canvas.ID, call)
+		if err != nil {
+			return nil, err
+		}
+		return value.(map[string]any), nil
+	}
+	if _, err := query("other", "病房"); err == nil {
+		t.Fatal("library lookup must respect canvas ownership")
+	}
+	if _, err := query("user", "  "); err == nil {
+		t.Fatal("blank query accepted")
+	}
+	result, err := query("user", "场景")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result["total"].(int) <= 12 || len(result["items"].([]map[string]any)) != 12 {
+		t.Fatalf("library search must be bounded: %#v", result)
+	}
+	for _, item := range result["items"].([]map[string]any) {
+		if item["scene"] != true {
+			t.Fatalf("scene query returned an individual part: %#v", item)
+		}
+	}
+	result, err = query("user", "医院 场景")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hits := result["items"].([]map[string]any)
+	if len(hits) == 0 || hits[0]["scene"] != true {
+		t.Fatalf("missing hospital set: %#v", result)
+	}
+	id := stringValue(hits[0]["propId"])
+	byID, err := query("user", strings.ToUpper(id))
+	if err != nil || byID["items"].([]map[string]any)[0]["propId"] != id {
+		t.Fatalf("model ID lookup failed: %#v, %v", byID, err)
+	}
+	scene, err := cloudAgentPrevisSceneCreateTemplate(cloudAgentPrevisSceneCreateArgs{SceneID: "room", Title: "病房", TemplateID: "empty"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := cloudAgentPrevisPatchOperation{Type: "object_add", Kind: "prop", ID: "ward", PropID: id}
+	if _, err := cloudAgentPrevisApplyPatchOperation(scene, add, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := cloudAgentPrevisValidateScene(scene); err != nil {
+		t.Fatal(err)
+	}
+	obj := cloudAgentPrevisFindByID(creationMaps(scene["objects"]), "ward")
+	if obj["kind"] != "model" || obj["libraryId"] != id || obj["modelScene"] != true || obj["name"] != hits[0]["name"] {
+		t.Fatalf("library model not saved by ID: %#v", obj)
+	}
+	projected := projectPrevisScene(scene, "", nil)["objects"].([]map[string]any)[0]
+	if size, ok := cloudAgentPrevisNumberVec3(projected["modelSize"]); !ok || [3]float64(size) != hits[0]["sizeMeters"] || projected["libraryId"] != id {
+		t.Fatalf("bad projected model: %#v", projected)
+	}
+	for _, field := range []string{"url", "storageKey", "assetId"} {
+		if obj[field] != nil || projected[field] != nil || hits[0][field] != nil {
+			t.Fatalf("published reference %s for built-in asset", field)
+		}
+		obj[field] = "foreign"
+		if err := cloudAgentPrevisValidateScene(scene); err == nil {
+			t.Fatalf("mixed built-in and external reference %s accepted", field)
+		}
+		delete(obj, field)
+	}
+	obj["libraryId"] = "not-in-library"
+	if err := cloudAgentPrevisValidateScene(scene); err == nil {
+		t.Fatal("unknown model ID accepted")
+	}
+}
+
 // Agent 用目录道具、整片布景和 world_update 搭外景，而不是用 box 拼房子。
 func TestCloudAgentPrevisCatalogPropsLayoutAndWorld(t *testing.T) {
 	scene, err := cloudAgentPrevisSceneCreateTemplate(cloudAgentPrevisSceneCreateArgs{SceneID: "street", Title: "长安街", TemplateID: "empty"})

@@ -581,6 +581,14 @@ func cloudAgentPrevisValidateScene(scene map[string]any) error {
 			// 整场景校验：任何一个对象不合法都会拒绝整次补丁，必须指明是哪个对象，否则 Agent 会误以为是自己要改的对象有问题。
 			return BadAuthRequest(fmt.Sprintf("场景中的对象 %s（%s）类型 %q 不受当前服务支持；这不是本次操作对象的问题，请把错误原样告知用户（可能需要更新后端）", id, truncateRunes(stringValue(object["name"]), 40), stringValue(object["kind"])))
 		}
+		if ref, present := object["libraryId"]; present {
+			libraryID, _ := ref.(string)
+			model := cloudAgentPrevisModels().byID[libraryID]
+			if model == nil || stringValue(object["kind"]) != "model" || stringValue(object["url"]) != "" || stringValue(object["storageKey"]) != "" || stringValue(object["assetId"]) != "" {
+				return BadAuthRequest("世界引擎内置模型 " + id + " 引用无效，不能与上传素材混用")
+			}
+			model.project(object)
+		}
 		if stringValue(object["kind"]) == "prop" {
 			if _, ok := cloudAgentPrevisFindProp(stringValue(object["propId"])); !ok {
 				return BadAuthRequest("世界引擎道具 " + id + " 的 propId 不在目录中")
@@ -1474,7 +1482,9 @@ func cloudAgentPrevisApplyObjectPatch(objects *[]map[string]any, operation cloud
 			}
 			items = append(items, item)
 			addedTitle = title
-			if operation.Kind == "layout" {
+			if item["kind"] == "model" {
+				summary = fmt.Sprintf("新增内置模型《%s》", title)
+			} else if operation.Kind == "layout" {
 				summary = fmt.Sprintf("搭建布景《%s》", title)
 			} else {
 				summary = fmt.Sprintf("新增道具《%s》", title)
