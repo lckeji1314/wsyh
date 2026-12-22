@@ -9,6 +9,7 @@
 }
 .commerce-output-gallery-header {
     display: flex;
+    flex: none;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
@@ -35,12 +36,14 @@
 }
 .commerce-output-tools {
     display: flex;
+    min-width: 0;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
 }
 .commerce-output-filters {
     display: inline-flex;
+    flex-wrap: wrap;
     gap: 2px;
     padding: 3px;
     border-radius: var(--r-lg);

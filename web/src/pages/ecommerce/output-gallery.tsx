@@ -36,6 +36,7 @@ export function EcommerceOutputGallery({
     onDownload,
     onRemove,
     onRegenerate,
+    onSaveCopy,
     onRetry,
     generationPending,
     regeneratingIds = new Set<string>(),
@@ -63,7 +64,8 @@ export function EcommerceOutputGallery({
     onSelect: (id: string) => void;
     onDownload: (item: EcommerceExportItem) => void;
     onRemove: (image: EcommercePlanImage) => Promise<void>;
-    onRegenerate: (image: EcommercePlanImage) => Promise<void>;
+    onRegenerate: (image: EcommercePlanImage, originalResourceId?: string) => Promise<void>;
+    onSaveCopy: (image: EcommercePlanImage, copy: string) => Promise<void>;
     onRetry: (image: EcommercePlanImage) => void;
     generationPending: boolean;
     regeneratingIds?: Set<string>;
@@ -87,7 +89,7 @@ export function EcommerceOutputGallery({
     onMakeVideo?: (resourceId: string) => void;
 }) {
     const [preview, setPreview] = useState<OutputImage | null>(null);
-    const [editing, setEditing] = useState<string | null>(null);
+    const [editing, setEditing] = useState<Pick<EcommercePlanImage, "id" | "taskId"> | null>(null);
     const [filter, setFilter] = useState<OutputFilter>("all");
     const images = [...(plan?.previousImages || []), ...(plan?.images || [])];
     const stateOf = (image: EcommercePlanImage, pending: boolean): OutputFilter => {
@@ -108,7 +110,7 @@ export function EcommerceOutputGallery({
     const visible = (image: EcommercePlanImage, pending: boolean) => filter === "all" || stateOf(image, pending) === filter;
     const card = (image: EcommercePlanImage, index: number, pending: boolean) => (
         <OutputCard
-            key={image.id}
+            key={`${image.id}:${image.taskId}`}
             image={image}
             index={index}
             task={image.taskId ? tasks[image.taskId] : undefined}
@@ -122,7 +124,7 @@ export function EcommerceOutputGallery({
             onPreview={(value) => setPreview(value)}
             onDownload={onDownload}
             onRetry={() => onRetry(image)}
-            onEdit={() => setEditing(image.id)}
+            onEdit={() => setEditing({ id: image.id, taskId: image.taskId })}
             onRemove={() => void onRemove(image)}
             onMakeVideo={onMakeVideo}
         />
@@ -241,11 +243,23 @@ export function EcommerceOutputGallery({
             ) : null}
             {editing
                 ? (() => {
-                      const image = images.find((item) => item.id === editing);
+                      const image = images.find((item) => item.id === editing.id && item.taskId === editing.taskId);
                       if (!image) return null;
+                      const batch = plan?.previousImages?.includes(image) ? plan.previousImages : plan!.images;
                       return (
-                          <AppModal open onCancel={() => setEditing(null)} footer={null} width="min(600px, calc(100vw - 32px))" title={`修改第 ${images.indexOf(image) + 1} 张`}>
-                              <SingleImageEditor config={config} draft={image.sourceDraft || draft} image={image} imageModels={imageModels} onClose={() => setEditing(null)} onGenerate={onRegenerate} />
+                          <AppModal open onCancel={() => setEditing(null)} footer={null} width="min(600px, calc(100vw - 32px))" title={`修改第 ${batch.indexOf(image) + 1} 张`}>
+                              <SingleImageEditor
+                                  inModal
+                                  key={`${image.id}:${image.taskId}`}
+                                  config={config}
+                                  draft={image.sourceDraft || draft}
+                                  image={image}
+                                  imageModels={imageModels}
+                                  onClose={() => setEditing(null)}
+                                  onGenerate={onRegenerate}
+                                  originalResourceId={resourceFor(image, tasks)}
+                                  onSaveCopy={onSaveCopy}
+                              />
                           </AppModal>
                       );
                   })()
@@ -336,7 +350,7 @@ function OutputCard({
                         {task!.canRecoverMedia ? "重新保存" : "重试"}
                     </Button>
                 ) : null}
-                <Button size="small" type="text" icon={<RotateCcw size={14} />} onClick={onEdit}>
+                <Button size="small" type="text" icon={<RotateCcw size={14} />} onClick={onEdit} disabled={working}>
                     修改这张
                 </Button>
                 {assetId && resourceId && onMakeVideo ? (

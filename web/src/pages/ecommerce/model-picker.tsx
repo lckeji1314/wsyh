@@ -1,26 +1,45 @@
-import { App, Button, Modal, Select, Switch } from "antd";
-import { Check, Images, Search, Trash2, ZoomIn } from "lucide-react";
-import { useState } from "react";
+import { App, Button, Select } from "antd";
+import { Check, Images, Trash2, Upload, ZoomIn } from "lucide-react";
+import { useRef, useState } from "react";
 import { resourceStorageKey } from "@/services/api/resources";
 import { CachedResourceImage } from "@/components/cached-resource-image";
+import { AppModal } from "@/components/ui/product/app-modal/app-modal";
 import type { EcommerceReference } from "@/services/api/ecommerce";
 import { commerceModelCatalog, commerceModelById, type CommerceModelProfile } from "./model-catalog";
 import "./model-picker.css";
 
 type Props = {
-    enabled: boolean;
     references: EcommerceReference[];
     primaryId?: string;
     uploading: boolean;
-    onEnabledChange: (enabled: boolean) => void;
     onUpload: (files: FileList | null) => void;
     onAddCatalog: (profile: CommerceModelProfile) => Promise<void>;
     onRemove: (resourceId: string) => void;
     onPrimary: (resourceId: string) => void;
 };
 
-export function EcommerceModelPicker({ enabled, references, primaryId, uploading, onEnabledChange, onUpload, onAddCatalog, onRemove, onPrimary }: Props) {
+function CatalogImage({ item, preview = false }: { item: CommerceModelProfile; preview?: boolean }) {
+    const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+    return (
+        <span className="ecommerce-catalog-picture">
+            {state !== "ready" && <span>{state === "loading" ? "正在加载三视图…" : "图片暂时无法预览"}</span>}
+            <img
+                src={item.image}
+                alt={`${item.name}三视图及细节`}
+                loading={preview ? "eager" : "lazy"}
+                fetchPriority={preview ? "high" : "low"}
+                decoding="async"
+                className={preview ? "ecommerce-model-preview" : undefined}
+                onLoad={() => setState("ready")}
+                onError={() => setState("error")}
+            />
+        </span>
+    );
+}
+
+export function EcommerceModelPicker({ references, primaryId, uploading, onUpload, onAddCatalog, onRemove, onPrimary }: Props) {
     const { message } = App.useApp();
+    const fileInput = useRef<HTMLInputElement>(null);
     const [open, setOpen] = useState(false);
     const [preview, setPreview] = useState<CommerceModelProfile | null>(null);
     const [kind, setKind] = useState("all");
@@ -28,85 +47,73 @@ export function EcommerceModelPicker({ enabled, references, primaryId, uploading
     const [age, setAge] = useState("all");
     const [country, setCountry] = useState("all");
     const [adding, setAdding] = useState("");
+    const locked = uploading || Boolean(adding);
+    const primary = references.find((item) => item.resourceId === primaryId) ?? references[0];
+    const selected = (item: CommerceModelProfile) => references.some((ref) => ref.catalogId === item.id);
     const visible = commerceModelCatalog.filter((item) => (kind === "all" || item.kind === kind) && (gender === "all" || item.gender === gender) && (age === "all" || item.age === age) && (country === "all" || item.country === country));
     const add = async (profile: CommerceModelProfile) => {
-        if (references.some((ref) => ref.catalogId === profile.id)) return;
+        if (locked || selected(profile)) return;
         setAdding(profile.id);
         try {
             await onAddCatalog(profile);
-            message.success(`已添加 ${profile.name}`);
+            setPreview(null);
         } catch (cause) {
-            message.error(cause instanceof Error ? cause.message : "添加模特失败");
+            message.error(cause instanceof Error && cause.name === "TimeoutError" ? "读取模特图超时，请检查网络后重试" : cause instanceof Error ? cause.message : "添加模特失败");
         } finally {
             setAdding("");
         }
     };
     return (
-        <section className="ecommerce-model-picker" aria-label="模特参考图">
+        <section className="ecommerce-model-picker" aria-label="模特参考图" aria-busy={locked}>
             <div className="ecommerce-model-heading">
-                <strong>模特参考图</strong>
-                <div>
-                    <span>启用模特</span>
-                    <Switch aria-label="启用模特" checked={enabled} onChange={onEnabledChange} />
-                    <Button size="small" icon={<Images size={14} />} onClick={() => setOpen(true)}>
-                        案例库
-                    </Button>
-                </div>
+                <Button icon={<Images size={15} />} disabled={locked} onClick={() => setOpen(true)}>
+                    内置模特库 · {commerceModelCatalog.length}
+                </Button>
+                <Button icon={<Upload size={15} />} disabled={locked} onClick={() => fileInput.current?.click()}>
+                    上传模特图
+                </Button>
+                <input
+                    ref={fileInput}
+                    type="file"
+                    hidden
+                    aria-label="上传模特参考图"
+                    accept="image/png,image/jpeg,image/webp"
+                    multiple
+                    disabled={locked}
+                    onChange={(event) => {
+                        onUpload(event.target.files);
+                        event.target.value = "";
+                    }}
+                />
             </div>
-            {enabled ? (
-                <>
-                    <p className="ecommerce-model-hint">可上传真人或假人，也可从案例库选择。未选择时 Agent 会在需要人物的图片提示词中设计合适模特；白底、规格、材质等图片不强制出现人物。</p>
-                    <div className="ecommerce-model-refs">
-                        {references.map((ref) => (
+            {references.length ? (
+                <div className="ecommerce-model-refs">
+                    {references.map((ref) => {
+                        const name = ref.name || commerceModelById(ref.catalogId)?.name || "自定义模特";
+                        return (
                             <div className="ecommerce-model-ref" key={ref.resourceId}>
-                                <CachedResourceImage
-                                    storageKey={resourceStorageKey(ref.resourceId)}
-                                    alt={ref.name || "模特参考图"}
-                                    loading="lazy"
-                                    decoding="async"
-                                    fallback={<span className="ecommerce-model-ref-image-fallback" aria-label="图片暂不可用" />}
-                                    loadingFallback={<span className="ecommerce-model-ref-image-fallback" aria-label="正在读取图片" />}
-                                />
-                                <div>
-                                    <strong>{ref.name || commerceModelById(ref.catalogId)?.name || "自定义模特"}</strong>
-                                    <Button type="text" size="small" aria-label={`移除 ${ref.name || "模特"}`} icon={<Trash2 size={13} />} onClick={() => onRemove(ref.resourceId)} />
+                                <div className="ecommerce-model-ref-thumb">
+                                    <CachedResourceImage storageKey={resourceStorageKey(ref.resourceId)} alt={name} variant="thumbnail" loading="lazy" decoding="async" fallback={<span>无预览</span>} loadingFallback={<span>读取中</span>} />
                                 </div>
-                                <Select
-                                    size="small"
-                                    aria-label={`${ref.name || "模特"}的角色`}
-                                    value={primaryId === ref.resourceId ? "primary" : "support"}
-                                    options={[
-                                        { value: "primary", label: "主模特 · 全套贯穿" },
-                                        { value: "support", label: "辅助模特 · 仅多人画面" },
-                                    ]}
-                                    onChange={(value) => {
-                                        if (value === "primary") onPrimary(ref.resourceId);
-                                        else if (primaryId === ref.resourceId) onPrimary(references.find((item) => item.resourceId !== ref.resourceId)?.resourceId || ref.resourceId);
-                                    }}
-                                />
+                                <div className="ecommerce-model-ref-info">
+                                    <strong title={name}>{name}</strong>
+                                    <span>{ref === primary ? "主模特" : "辅助模特"}</span>
+                                </div>
+                                {ref !== primary && (
+                                    <Button size="small" disabled={locked} aria-label={`将 ${name} 设为主模特`} onClick={() => onPrimary(ref.resourceId)}>
+                                        设为主模特
+                                    </Button>
+                                )}
+                                <Button type="text" disabled={locked} aria-label={`移除 ${name}`} icon={<Trash2 size={15} />} onClick={() => onRemove(ref.resourceId)} />
                             </div>
-                        ))}
-                    </div>
-                    <label className="ecommerce-model-upload">
-                        {uploading ? "上传中…" : "+ 上传模特参考图"}
-                        <input
-                            type="file"
-                            aria-label="上传模特参考图"
-                            accept="image/png,image/jpeg,image/webp"
-                            multiple
-                            disabled={uploading}
-                            onChange={(event) => {
-                                onUpload(event.target.files);
-                                event.target.value = "";
-                            }}
-                        />
-                    </label>
-                </>
+                        );
+                    })}
+                </div>
             ) : (
-                <p className="ecommerce-model-hint">关闭时，策划与生成均不使用模特参考图。</p>
+                <p className="ecommerce-model-hint">未指定模特时，Agent 会为整套图片设计统一的人物形象。</p>
             )}
-            <Modal title="模特案例库 · 三视图与细节" open={open} onCancel={() => setOpen(false)} footer={<Button onClick={() => setOpen(false)}>完成</Button>} width={1000} destroyOnHidden>
-                <p className="ecommerce-model-hint">首批覆盖中国、美国、印度、日本和欧洲市场。每张 16:9 角色卡包含正面、侧面、斜侧或背面与细节，可多选。</p>
+            <AppModal title="内置模特库" open={open} onCancel={() => setOpen(false)} footer={<Button onClick={() => setOpen(false)}>完成</Button>} width={960} centered>
+                <p className="ecommerce-model-hint">首位选中的人物为主模特，可在创作面板更换。辅助模特仅用于多人画面。</p>
                 <div className="ecommerce-model-filters">
                     <Select
                         aria-label="角色类型"
@@ -142,45 +149,45 @@ export function EcommerceModelPicker({ enabled, references, primaryId, uploading
                     <Select aria-label="国家和地区" value={country} onChange={setCountry} options={[{ value: "all", label: "全部市场" }, ...[...new Set(commerceModelCatalog.map((item) => item.country))].map((value) => ({ value, label: value }))]} />
                 </div>
                 <div className="ecommerce-model-grid">
+                    {!visible.length && <p className="ecommerce-model-hint">暂无符合条件的模特，请调整筛选条件。</p>}
                     {visible.map((item) => {
-                        const selected = references.some((ref) => ref.catalogId === item.id);
+                        const chosen = selected(item);
                         return (
                             <article className="ecommerce-model-card" key={item.id}>
-                                <div className="ecommerce-model-card-image">
-                                    <button type="button" className="ecommerce-model-image-open" aria-label={`放大查看 ${item.name}`} onClick={() => setPreview(item)}>
-                                        <img src={item.image} alt={`${item.name}三视图及细节`} loading="lazy" />
-                                    </button>
-                                    <div className="ecommerce-model-card-actions">
-                                        <Button icon={<ZoomIn size={14} />} onClick={() => setPreview(item)}>
-                                            放大
-                                        </Button>
-                                        <Button type={selected ? "default" : "primary"} icon={selected ? <Check size={14} /> : <Search size={14} />} loading={adding === item.id} disabled={selected || Boolean(adding)} onClick={() => void add(item)}>
-                                            {selected ? "已选定" : "选定"}
-                                        </Button>
+                                <button type="button" className="ecommerce-model-image-open" aria-label={`放大查看 ${item.name}`} onClick={() => setPreview(item)}>
+                                    <CatalogImage item={item} />
+                                    <ZoomIn size={24} />
+                                </button>
+                                <div className="ecommerce-model-card-actions">
+                                    <div>
+                                        <strong>{item.name}</strong>
+                                        <small>{item.description}</small>
                                     </div>
+                                    <Button icon={chosen ? <Check size={14} /> : undefined} loading={adding === item.id} disabled={chosen || locked} onClick={() => void add(item)}>
+                                        {chosen ? "已选定" : adding === item.id ? "添加中" : "选定"}
+                                    </Button>
                                 </div>
-                                <strong>{item.name}</strong>
-                                <small>{item.description}</small>
                             </article>
                         );
                     })}
                 </div>
-            </Modal>
-            <Modal
+            </AppModal>
+            <AppModal
                 title={preview?.name || "模特预览"}
                 open={Boolean(preview)}
                 onCancel={() => setPreview(null)}
                 footer={
                     preview ? (
-                        <Button type="primary" disabled={references.some((ref) => ref.catalogId === preview.id)} loading={adding === preview.id} onClick={() => void add(preview)}>
-                            {references.some((ref) => ref.catalogId === preview.id) ? "已选定" : "选定此模特"}
+                        <Button type="primary" disabled={locked || selected(preview)} loading={adding === preview.id} onClick={() => void add(preview)}>
+                            {selected(preview) ? "已选定" : adding === preview.id ? "正在添加模特…" : "选定此模特"}
                         </Button>
                     ) : null
                 }
                 width={1120}
+                centered
             >
-                {preview ? <img className="ecommerce-model-preview" src={preview.image} alt={`${preview.name}正面、侧面、斜侧和细节`} /> : null}
-            </Modal>
+                {preview ? <CatalogImage key={preview.id} item={preview} preview /> : null}
+            </AppModal>
         </section>
     );
 }

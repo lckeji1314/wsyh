@@ -1047,6 +1047,14 @@
     padding: 4px;
     color: var(--user-ink);
 }
+.ecommerce-image-editor.in-modal {
+    width: 100%;
+    max-height: calc(100dvh - 168px);
+    box-sizing: border-box;
+}
+.ecommerce-image-editor.in-modal footer {
+    flex-wrap: wrap;
+}
 .ecommerce-image-editor header,
 .ecommerce-image-editor header > div,
 .ecommerce-image-editor footer {
@@ -1066,7 +1074,7 @@
 }
 .ecommerce-image-editor-parameters {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
 }
 .ecommerce-image-editor footer {

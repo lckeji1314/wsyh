@@ -20,6 +20,7 @@ type EcommerceRoundView struct {
 	CreatedAt  time.Time            `json:"createdAt"`
 	UpdatedAt  time.Time            `json:"updatedAt"`
 	Plan       *model.EcommercePlan `json:"plan"`
+	Draft      *EcommerceDraft      `json:"draft,omitempty"`
 }
 
 type EcommerceRoundPageResult struct {
@@ -52,6 +53,11 @@ func ecommerceRoundView(round *model.EcommerceRound) EcommerceRoundView {
 		Version:    round.Version,
 		CreatedAt:  round.CreatedAt,
 		UpdatedAt:  round.UpdatedAt,
+	}
+	// 每轮只传一次当时的商品资料，避免对每张图片重复拷贝整套参考图清单。
+	var draft EcommerceDraft
+	if json.Unmarshal([]byte(round.DraftJSON), &draft) == nil && draft.ImageType != "" {
+		view.Draft = &draft
 	}
 	var plan model.EcommercePlan
 	if json.Unmarshal([]byte(round.PlanJSON), &plan) == nil {

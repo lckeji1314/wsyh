@@ -57,7 +57,8 @@
 | 助手形象和面板 | Lumi 头像；面板默认宽度 530px；桌面各页面沿用形象高度设置，窄屏另限高；保留当前折叠按钮，不恢复官方非画布桌面 120px 高度限制 | `web/src/assets/lumi-avatar.webp`、`web/src/components/canvas/canvas-agent-welcome.tsx`、`canvas-cloud-agent-panel-parts.tsx`、`canvas-cloud-agent.css`、`agent-launcher-position.ts`、`web/src/lib/canvas/agent-panel-layout.ts` |
 | 主题切换动画与默认亮色 | 明转暗从按钮展开，暗转明沿用从左下向右上的圆形动画；未保存主题选择时默认亮色（白色 `light`），已保存选择优先 | `web/src/components/ui/animated-theme-toggler.tsx`、`web/src/stores/use-theme-store.ts`、`web/index.html` |
 | 工作台画廊和工具示例 | 本地统一画廊外壳、工具示例及媒体预览；官方进行中/失败批次数已经接入此布局 | `web/src/components/ui/product/artwork-gallery-shell.tsx`、`artwork-gallery-shell.css`、`web/src/pages/workbench/workbench-gallery.tsx`、`workbench-composer.tsx`、`workbench.css` |
-| 电商页内商品视频 | `/ecommerce` 内切换商品图片和商品视频，复用现有 `WorkbenchPage` 视频能力，保留图片草稿及作品、视频参数与原账号视频历史；图片首帧交接不跳独立影视页。电商视频须关联本人真实电商项目，仅受电商与商品视频开关控制；独立影视入口仍受自己的开关控制，资源归属、模型权限与计费保持 | `web/src/pages/ecommerce/index.tsx`、`web/src/pages/workbench/image-workbench-page.tsx`、`web/src/services/api/workbench.ts`、`backend/internal/app/workbench_bridge.go`、`task_creation.go`、`backend/internal/handler/workbench.go` |
+| 电商商品档案与图片 | 商品名称、品类、说明与已核实卖点在图片工作区与分镜页直接编辑，其他字段在「更多资料」中编辑，手机端在创作面板填写。统一模特可从内置库选择或上传，维护主辅关系，与商品图分开管理。本轮需求独立编辑。保留先策划、选方向出图和直接出图。自动出图只对应获准的策划任务。新方案默认勾选全部待生成项，清空后禁止提交，部分出图后可手动续做。配文保存与参考原图改画面、重新设计分开。历史轮次按当时商品资料核对 | `web/src/pages/ecommerce/`、`web/src/services/api/ecommerce.ts`、`backend/internal/app/ecommerce_rounds.go` |
+| 电商页内商品视频 | `/ecommerce` 内切换商品图片、快速视频、广告脚本与分镜。单张操作使用指定版本，批量入口优先采用勾选作品，默认仅本轮。带入商品首帧后切回创作并定位到该图。沿用全局悬浮助手。图片和视频之间只保留一处可见切换，分镜和窄屏作品视图可直接切回图片。分镜与图片共用商品草稿，手动保存。脚本按用户和项目在本机恢复，带入镜头需手动生成。复用 `WorkbenchPage`，保留草稿、视频参数、本商品及全部账号历史。视频和脚本均校验本人电商项目及电商、商品视频开关。独立影视入口仍受自己的开关控制，资源归属、模型权限与计费保持 | `web/src/pages/ecommerce/video-script.tsx`、`web/src/pages/ecommerce/video-script-plan.ts`、`web/src/pages/workbench/image-workbench-page.tsx`、`web/src/services/api/workbench.ts`、`backend/internal/app/workbench_bridge.go`、`task_creation.go`、`backend/internal/handler/workbench.go` |
 | 技能库发现页 | 顶部四个范围页签、搜索与行业推荐/安装入口；默认广场首页展示热门技能主预览与五项列表，点击条目切换预览，使用真实加入数排序，初始优先展示带图片的条目。搜索、分类、其它排序和后续页不展示热门区，清空筛选后只接受正确来源的结果；刷新保留当前推荐，首次加载预留骨架。返回窗口时继续检查策展分类，返回内容不变则保留原对象、不重复请求技能列表；分类或关联变化仍正常刷新。分类横排并支持二级分类，个人/平台分类管理与原权限保留；分类统一字重，未选项透明弱悬停，选中使用中性底色与细边。精选标题22px并与简介各预留两行，作者和分类用细线分隔，查看技能使用普通按钮；热门悬停与持久选中分开，计数预留等宽空间。媒体卡片与骨架统一16:9、8px媒体内缩，真实图片或可视区视频首帧保留；视频仅悬停/聚焦预览并遵循减少动态效果，失效/缺失媒体使用低对比类别图标封面，不重复正文名称与分类。卡片标题、摘要各预留两行，作者与统计对齐，统计区细线分隔、卡片短阴影、已加入弱化边界。加入、收藏、作者、统计和管理操作保持独立，默认每页20条，按容器宽度4/3/2/1列，手机范围页签为两列。已删除原页内左栏、文字卡片和旧主题覆盖，不恢复双实现 | `web/src/pages/skills/index.tsx`、`skills.css`、`skill-showcase-media.tsx`、`skill-catalog.ts`、`web/src/styles/workspace-product.css`、`globals.css` |
 | 素材库浏览工作台 | 个人空间增加“我的素材／官方素材”来源切换（采用弹簧回弹滑块与高对比分段表面），官方页复用发布列表、独立详情与幂等导入；类型筛选按现有后端仅提供全部/图片/视频，业务分类排除方舟认证；全部列表中的音频可用，角色仅详情并指引画布引用。详情显示真实来源、授权和使用说明，缺失说明不声称可商用；账号切换隔离查询与导入结果，成功后旧GET不能覆盖已加入状态。个人页类型横向导航、搜索/文件夹/业务分类统一工具栏，批量模式原位替换并交接键盘焦点；保留真实计数与容量异常文字、三档密度、分页和跨页选择。媒体卡片统一4:3预览框，画面保持原比例；两行标题、独立铅笔和单行规格，来源/时间/项目放入详情。详情使用AppDrawer，预览优先、规格与归档分组，手机满宽；共享画布档案也加载同一样式。加载、刷新、空态、无结果、连接失败/本地未同步分别提示。旧页内侧栏、叠图空态、六张主题专用装饰图及配置退场，不恢复双实现；Eagle和素材选择器仍使用的共享布局保留 | `web/src/pages/assets/index.tsx`、`assets.css`、`asset-library-cards.tsx`、`asset-library-panels.tsx`、`asset-storage-usage.tsx`、`official-assets-panel.tsx`、`web/src/styles/globals.css`、`workspace-product.css`、`web/src/themes/` |
 | 个人主题选择退场与个人设置中心 | 个人设置不提供界面皮肤选择；AppProviders和主题包直接读取站点activeSkin，删除个人skinId及选择枚举、解析覆盖hook和专属文案。设置中心去除外层整块大卡片框与导航双行描述，改为左窄单行分组导航栏 + 右侧 1140px 宽舒展内容区（问题诊断等子页同步铺满）；个人设置采用无遮挡水平创作者名片卡（柔和极光右翼 + `MagnetDotField` 磁吸点阵、双层光环可编辑头像、昵称/创作者或管理员身份徽章、账号与邮箱验证状态、快捷操作）+ 空间积分条 + 亮暗清晰边界的双列安全卡片与表单输入框 + 带按压形变回弹开关的消费报告卡片，保留密码、邮箱验证码、微信/LinuxDo 二次验证及头像裁剪逻辑 | `web/src/pages/settings/index.tsx`、`settings-page.css`、`profile-pane.tsx`、`profile-pane.css`、`diagnostics-panel.tsx`、`preferences-pane.tsx`、`web/src/stores/use-appearance-preferences-store.ts`、`web/src/components/layout/app-providers.tsx` |
@@ -1197,6 +1198,19 @@
 - `canvas-previs-workbench.tsx` 和 `previs-placement.ts` 以当前自由视角、机位或正交视图的观察中心为落点。普通新增在 3 米内优先寻找空位，拥挤时选择重叠较少的位置。批量排布保留相对间距，组合布景仍按原点放置。右键取点、演员走位和明确指定的坐标保持原样。
 - `previs-viewport.tsx` 和 `previs-frame-bounds.ts` 按新增对象的尺寸、观察方向与视口比例对自由视角取景一次。遇到已有物件遮挡时尝试切换观察方向。保留模型尺寸和拍摄机位，手动平移、普通选择或更新模型信息不会重复触发新增聚焦。
 
+### 2026-12-21 · 电商商品档案、逐图审阅与广告分镜
+
+- `ecommerce/index.tsx`、`product-brief.tsx` 和 `planner.ts` 支持直接使用商品资料策划，逐图展示购买问题、画面依据和预计消耗。审阅与出图分开，上一轮授权不带入新任务。保留方向推荐、逐屏参考、直接出图与未提交图片续做。
+- `result-gallery.tsx` 与 `workflow.ts` 按任务版本保存配文，修改画面时优先使用所选作品。合并时保留轮次归属校验、版本关系和原有批量导出范围。
+- `video-script.tsx`、`video-script-plan.ts`、`task_creation.go` 复用后台策划模型和任务报价。合并时保留商品专属的分镜交接与历史筛选，普通生成入口不传这些参数。镜头之间不自动串联提交。
+- 验证覆盖隔离环境下的电商页面、工作台任务和电商后端专项。模拟接口核对了多轮策划、首帧、按张计价、配文保存和分镜恢复，未调用付费供应商。
+
+### 2026-12-22 · 电商创作、审阅和分镜交接
+
+- `ecommerce/index.tsx` 和 `composer.css` 在窄屏创作区显示商品档案，收到新方向或待审方案时定位一次。勾选项决定报价和提交范围，清空勾选不再恢复整套出图，保存已选任务回执后可继续剩余图片。
+- `output-gallery.css` 为作品筛选和导出保留换行高度。`output-gallery.tsx`、`result-gallery.tsx` 和 `workspace.css` 让改稿弹窗使用可用宽度和单一关闭入口，保留独立编辑浮层的关闭操作。
+- 手机端电商面板与广告分镜复用工具栏助手入口，离开时恢复原布局。`workbench/image-workbench-page.tsx` 仅在商品首帧交接时显示创作面板并定位首帧，保留现有视频参数与草稿。
+
 ### 2026-12-22 · 短剧审阅、生成、配音与剪辑衔接
 
 - 选段报价、补图与提交核对实际参考和容量。提示词按镜头区分人物、造型、场景和道具，编辑后只沿有效续接关系更新下游状态。
@@ -1220,3 +1234,9 @@
 - 制作路线卡的说明样式仅应用于正文，保留选中圆点的居中布局。列表和新建页统一支持文稿及分镜表，保真导入选项随创建页加载。
 - 固定分集报价按连续分组后的每组一集计算，实际建档仍提交原始章节、选中位置和每集章数。自动预算跟随报价，手动填写的上限和草稿原值优先，包括明确设置的 0。
 - 创建页和制作台按可用宽度排布，选章、文字步骤、剧集标题和工具不互相遮挡。删除本集保留在更多菜单内，桌面收起剧集栏后仍可在手机切换剧集。
+
+### 2026-12-22 · 电商图片与分镜资料录入、模特选择
+
+- 撤销电商页面对助手入口的接管，保留原有悬浮、拖动和收起操作。快速生成沿用创作栏内的图片与视频切换，分镜及窄屏作品视图在顶部切换。
+- 图片和广告脚本共用一份商品资料，直接展示名称、品类、说明和已核实卖点。保存商品资料仍走原有草稿保存流程，广告目标、时长及逐镜编辑继续按用户和项目缓存在本机。
+- 统一模特接回内置图库与本地上传。内置图先入库为当前账号素材，保留目录标识和主辅关系。添加和移除模特不替换商品图，白底图、智能匹配和生成规则不变。

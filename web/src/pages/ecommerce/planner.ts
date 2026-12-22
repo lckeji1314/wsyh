@@ -473,7 +473,12 @@ export function plannerPrompt(draft: EcommerceDraft, skillPrompt = "", random: (
     const skuInstruction = draft.imageType === "sku" ? `每个SKU必须按其 count 规划对应张数，图片条目写入对应 skuId，只引用该SKU已确认的颜色、规格和参考图。没有专属参考图的SKU列入 uncertainFacts，避免假称外观准确。` : "";
     // 多张类型逐张分配机位、景别与场景（每次策划随机抽取）；服务端【本轮版式方案】存在时以其逐张版式为准。
     const displayAssignment = detailReference ? "" : commerceDisplayAssignment(draft, random);
-    const mainAlternatives = displayAssignment ? `${displayAssignment}每张 copy 的主标题和说明应对应各自画面，不重复同一句口号。` : "";
+    const mainAlternatives = [
+        "在 visualStrategy 说明目标买家、核心顾虑和整套说服顺序，区分人群推测与商品事实。每张 goal 写清解决哪个购买问题、带来什么新信息，mainVisual 和 composition 指明用什么可见细节或已核实资料支撑。相同商品的多种备选图可用不同角度回答同一问题。保持所选张数、SKU、平台与逐屏参考约束。",
+        displayAssignment ? `${displayAssignment}每张 copy 的主标题和说明应对应各自画面，不重复同一句口号。` : "",
+    ]
+        .filter(Boolean)
+        .join("\n");
     const referenceSchema = detailReference ? ', "referenceScreen": { "sourceResourceId": string, "screenIndex": number, "top": number, "bottom": number, "content": string, "layout": string, "visual": string, "sourceCopy": string }' : "";
     const countInstruction = `${detailReference ? "images 数量必须等于参考长图实际识别的屏数，范围1到30；每屏独立一项，不使用旧count凑数" : `images 必须恰好 ${draft.count} 项`}${draft.imageType === "detail" ? "；每项还必须输出 informationComponent 字符串，写清本页信息组件类型与版式" : ""}`;
     const performanceBrief =

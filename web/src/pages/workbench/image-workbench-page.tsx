@@ -17,7 +17,7 @@ import { togglePromptPhrase } from "@/lib/prompt-phrases";
 import { compileWorkbenchTemplate, mergeWorkbenchTemplateValues } from "@/lib/workbench-template";
 import { imageQualityLabel } from "@/lib/image-quality";
 import { imageResolutionUsesQuality } from "@/lib/image-size-presets";
-import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
+import { modelCapabilityConfigFor, videoDurationAllowed } from "@/lib/model-capabilities";
 import { preserveImageSettings as normalizeImageValue, preserveVideoSettings as normalizeVideoValue, mediaSettingIssues } from "@/lib/media-settings";
 import { MediaSettingsNotice } from "@/components/media-settings-notice";
 import { modelQuoteRequest, requestCreditCost } from "@/lib/model-pricing";
@@ -169,15 +169,17 @@ function mergeTaskUpdate(previous: GenerationTask | undefined, next: GenerationT
 export function WorkbenchPage({
     kind,
     ecommerceProjectId,
+    productHistoryOnly,
     active = true,
     onProductImages,
     firstFrameRequest,
 }: {
     kind: WorkbenchKind;
     ecommerceProjectId?: string;
+    productHistoryOnly?: boolean;
     active?: boolean;
     onProductImages?: () => void;
-    firstFrameRequest?: { id: string; resourceId: string };
+    firstFrameRequest?: { id: string; resourceId?: string; shot?: { prompt: string; seconds: number } };
 }) {
     const { message, modal } = App.useApp();
     const navigate = useNavigate();
@@ -240,9 +242,13 @@ export function WorkbenchPage({
     const [seconds, setSeconds] = useState("6");
     const [videoQuality, setVideoQuality] = useState("720");
 
-    const [tasks, setTasks] = useState<GenerationTask[]>([]);
+    const historyProjectId = kind === "video" && productHistoryOnly ? ecommerceProjectId : undefined;
+    const [historyTasks, setTasks] = useState<GenerationTask[]>([]);
+    const tasks = useMemo(() => (historyProjectId ? historyTasks.filter((task) => task.projectId === historyProjectId) : historyTasks), [historyTasks, historyProjectId]);
     const [tasksLoading, setTasksLoading] = useState(true);
-    const [localBatches, setLocalBatchesState] = useState<LocalBatch[]>([]);
+    const [allLocalBatches, setLocalBatchesState] = useState<LocalBatch[]>([]);
+    // 仅筛选展示，切换商品时尚未提交完的批次仍使用原请求与回执。
+    const localBatches = useMemo(() => (historyProjectId ? allLocalBatches.filter((batch) => batch.request.ecommerceProjectId === historyProjectId) : allLocalBatches), [allLocalBatches, historyProjectId]);
     const localBatchesRef = useRef<LocalBatch[]>([]);
     const setLocalBatches = useCallback((update: (current: LocalBatch[]) => LocalBatch[]) => {
         localBatchesRef.current = update(localBatchesRef.current);
@@ -476,20 +482,34 @@ export function WorkbenchPage({
 
     // ---------- 任务列表轮询 ----------
     const loadFailedRef = useRef(false);
+    const historyVersion = useRef(0);
     const loadTasks = useCallback(async () => {
+        const version = historyVersion.current;
         try {
-            const result = await listWorkbenchTasks(kind, 100);
+            const result = historyProjectId ? await listWorkbenchTasks(kind, 100, false, undefined, historyProjectId) : await listWorkbenchTasks(kind, 100);
+            if (version !== historyVersion.current) return null;
             loadFailedRef.current = false;
             setTasks(result);
             return result;
         } catch (error) {
+            if (version !== historyVersion.current) return null;
             if (!loadFailedRef.current) message.error(errorMessage(error, "作品列表加载失败"));
             loadFailedRef.current = true;
             return null;
         } finally {
-            setTasksLoading(false);
+            if (version === historyVersion.current) setTasksLoading(false);
         }
-    }, [kind, message]);
+    }, [kind, message, historyProjectId]);
+    const lastHistoryProject = useRef(historyProjectId);
+    useEffect(() => {
+        if (historyProjectId === lastHistoryProject.current) return;
+        lastHistoryProject.current = historyProjectId;
+        historyVersion.current += 1;
+        loadFailedRef.current = false;
+        setTasks([]);
+        setTasksLoading(true);
+        setViewer(null);
+    }, [historyProjectId]);
     const taskIds = useMemo(() => new Set(tasks.map((task) => task.id)), [tasks]);
     const hasActiveWork = tasks.some(isActiveWorkbenchTask) || localBatches.some((batch) => batch.submitting || Object.values(batch.receipts).some((receipt) => !taskIds.has(receipt.id) && isActiveWorkbenchTask(receipt)));
     const hasActiveWorkRef = useRef(hasActiveWork);
@@ -988,8 +1008,11 @@ export function WorkbenchPage({
         if (kind === "image") rememberImageSettings({ count: String(value) });
     };
 
+    const [consumedFirstFrame, setConsumedFirstFrame] = useState("");
+    const receivingFrame = Boolean(active && ecommerceProjectId && firstFrameRequest && consumedFirstFrame !== firstFrameRequest.id);
     const resetComposer = (announce = true) => {
         composerEpoch.current += 1;
+        if (announce && receivingFrame) setConsumedFirstFrame(firstFrameRequest!.id);
         referencesRef.current.forEach(revokeReferencePreview);
         setReferences([]);
         setUploadSlotKey(undefined);
@@ -1025,40 +1048,80 @@ export function WorkbenchPage({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [ecommerceProjectId]);
 
-    const consumedFirstFrame = useRef("");
     useEffect(() => {
-        if (!active || !ecommerceProjectId || directoryProject !== ecommerceProjectId || !firstFrameRequest || directoryLoading || consumedFirstFrame.current === firstFrameRequest.id) return;
+        if (!receivingFrame || directoryProject !== ecommerceProjectId || !firstFrameRequest || directoryLoading) return;
+        const { id, resourceId, shot } = firstFrameRequest;
+        if (shot && !settingsReady) return;
         let current = true;
         const ownerEpoch = composerEpoch.current;
         const valid = () => current && currentEcommerceProject.current === ecommerceProjectId && composerEpoch.current === ownerEpoch;
-        void resolveWorkbenchResourceURL(firstFrameRequest.resourceId).then((previewUrl) => {
+        const receive = async () => {
+            const previewUrl = resourceId ? await resolveWorkbenchResourceURL(resourceId) : undefined;
             if (!valid()) return;
-            consumedFirstFrame.current = firstFrameRequest.id;
-            if (!previewUrl) {
-                message.warning("商品图暂时无法读取，原首帧已保留");
+            setConsumedFirstFrame(id);
+            if (resourceId && !previewUrl) {
+                message.warning(shot ? "首帧无法读取，未载入这个镜头，请重新选择素材" : "商品图暂时无法读取，原首帧已保留");
+                return;
+            }
+            if (shot) {
+                // 整个镜头一起交接，避免新文案套用上一镜的模板、首尾帧或附加素材。
+                if (resourceId && !referenceLimitFor("image")) {
+                    message.warning("当前模型不支持商品图，换用支持图片的模型后再载入镜头");
+                    return;
+                }
+                composerEpoch.current += 1;
+                clearReferences();
+                chooseTool(null);
+                setAssetPicker(null);
+                setPrompt(shot.prompt);
+                setCount(1);
+                if (resourceId && previewUrl) {
+                    setReferences([{ id: createClientUUID(), kind: "image", name: "商品图", resourceId, previewUrl, progress: 100, uploading: false, role: "first_frame" }]);
+                }
+                if (videoProfile && videoProfile.durationSupported !== false && videoDurationAllowed(videoProfile, shot.seconds)) {
+                    setSeconds(String(shot.seconds));
+                    message.success("已载入镜头，请核对后生成");
+                } else {
+                    message.warning(`已载入镜头，模型不支持指定 ${shot.seconds} 秒，沿用当前视频时长`);
+                }
+                return;
+            }
+            if (!resourceId || !previewUrl) {
+                for (const reference of referencesRef.current) if (reference.role === "first_frame") removeReference(reference);
                 return;
             }
             const previous = referencesRef.current;
-            const existing = previous.find((reference) => reference.resourceId === firstFrameRequest.resourceId);
+            const existing = previous.find((reference) => reference.resourceId === resourceId);
             const replaced = previous.filter((reference) => reference.role === "first_frame" && reference !== existing);
             setReferences(previous.filter((reference) => !replaced.includes(reference)));
-            const inserted = existing || appendReferences([{ resourceId: firstFrameRequest.resourceId, kind: "image", name: "商品图", previewUrl }])[0]?.reference;
+            const inserted = existing || appendReferences([{ resourceId, kind: "image", name: "商品图", previewUrl }])[0]?.reference;
             if (!inserted) {
                 setReferences(previous);
                 return;
             }
             replaced.forEach(revokeReferencePreview);
             setReferences((items) => withUniqueFrameRole(items, inserted.id, "first_frame"));
+            setMobileTab("compose");
             message.success("已放入商品首帧，描述镜头后即可生成视频");
-        });
+        };
+        void receive();
         return () => {
             current = false;
         };
         // 一个交接请求只消费一次，编辑参数和参考变化不能重新插入。
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [active, directoryLoading, directoryProject, ecommerceProjectId, firstFrameRequest]);
+    }, [receivingFrame, directoryLoading, directoryProject, ecommerceProjectId, firstFrameRequest, settingsReady, selectedModel]);
 
     const productVideoButton = useRef<HTMLButtonElement>(null);
+    useEffect(() => {
+        if (!consumedFirstFrame || firstFrameRequest?.id !== consumedFirstFrame || !firstFrameRequest.resourceId) return;
+        const frame = referencesRef.current.find((item) => item.role === "first_frame" && item.resourceId === firstFrameRequest.resourceId);
+        if (!frame) return;
+        const images = productVideoButton.current?.closest(".wb-composer")?.querySelectorAll<HTMLImageElement>(".wb-ref img");
+        Array.from(images ?? [])
+            .find((image) => image.getAttribute("src") === frame.previewUrl)
+            ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }, [consumedFirstFrame, firstFrameRequest]);
     useEffect(() => {
         if (active && onProductImages) productVideoButton.current?.focus({ preventScroll: true });
         if (!active) {
@@ -1079,23 +1142,25 @@ export function WorkbenchPage({
         restoredTemplateVersion && (!currentTemplateTool || !currentTemplatePreset || currentTemplateTool.version !== restoredTemplateVersion.toolVersion || currentTemplatePreset.version !== restoredTemplateVersion.presetVersion),
     );
     const staleTemplate = templateRefreshRequired || templateVersionChanged;
-    const disabledReason = staleTemplate
-        ? "模板已更新或停用，请选择当前模板后再提交"
-        : settingsError
-          ? settingsError
-          : !selectedModel
-            ? `先选择${kindLabel}模型`
-            : missingInput
-              ? `请上传“${missingInput.name || "必填素材"}”`
-              : references.some((reference) => reference.uploading)
-                ? "素材上传中，请稍候"
-                : references.some((reference) => reference.error)
-                  ? "请移除上传失败的素材"
-                  : templateActive && templateResult.issues.length
-                    ? templateResult.issues[0]
-                    : promptRequired && !prompt.trim()
-                      ? "请填写画面描述"
-                      : undefined;
+    const disabledReason = receivingFrame
+        ? "正在载入商品视频素材"
+        : staleTemplate
+          ? "模板已更新或停用，请选择当前模板后再提交"
+          : settingsError
+            ? settingsError
+            : !selectedModel
+              ? `先选择${kindLabel}模型`
+              : missingInput
+                ? `请上传“${missingInput.name || "必填素材"}”`
+                : references.some((reference) => reference.uploading)
+                  ? "素材上传中，请稍候"
+                  : references.some((reference) => reference.error)
+                    ? "请移除上传失败的素材"
+                    : templateActive && templateResult.issues.length
+                      ? templateResult.issues[0]
+                      : promptRequired && !prompt.trim()
+                        ? "请填写画面描述"
+                        : undefined;
 
     const buildBatchRequest = (): BatchRequest | string => {
         if (staleTemplate) return "模板已更新或停用，请选择当前模板后再提交";
@@ -1271,7 +1336,7 @@ export function WorkbenchPage({
     };
 
     const submit = async () => {
-        if (busy) return;
+        if (busy || receivingFrame) return;
         const request = buildBatchRequest();
         if (typeof request === "string") {
             message.warning(request);

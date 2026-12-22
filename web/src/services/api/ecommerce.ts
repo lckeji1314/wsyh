@@ -180,6 +180,7 @@ export type EcommerceProject = {
 export type EcommerceRound = {
     id: string;
     projectId: string;
+    draft?: EcommerceDraft;
     ordinal: number;
     imageCount: number;
     version: number;

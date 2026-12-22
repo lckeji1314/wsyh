@@ -101,12 +101,13 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	}
 	if metadata, ok := normalizedInput["metadata"].(map[string]any); ok && stringValue(metadata["source"]) == "ecommerce-agent" {
 		stage := stringValue(metadata["stage"])
-		if stage == "planning" || stage == "creative-directions" || stage == "product-understanding" {
+		planning := stage == "planning" || stage == "video-script"
+		if planning || stage == "creative-directions" || stage == "product-understanding" {
 			setting, settingErr := s.EcommerceAgentSetting()
 			if settingErr != nil {
 				return nil, settingErr
 			}
-			if stage == "planning" {
+			if planning {
 				if !ecommerceTaskUsesModel(setting.planningRef(), req.LogicalModelID, normalizedInput) {
 					return nil, InvalidModelSelection("电商 Agent 策划模型已由管理员更新，请刷新页面后重试")
 				}
@@ -115,7 +116,7 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 			}
 			// 工作台走通用任务队列，阶段思考意图同模型一样由后台配置决定，不能信任客户端覆盖。
 			thinking := setting.VisionThinkingLevel
-			if stage == "planning" {
+			if planning {
 				thinking = setting.ThinkingLevel
 			}
 			options, _ := normalizedInput["textOptions"].(map[string]any)
@@ -385,6 +386,14 @@ func (s *Service) requireTaskGenerationFeatures(userID, projectID, taskType, ope
 			return err
 		}
 		mode := stringValue(input["mode"])
+		if stringValue(metadata["source"]) == "ecommerce-agent" && stringValue(metadata["stage"]) == "video-script" {
+			// 广告脚本消耗一次策划模型调用，仍须校验商品视频开关，不能借用其他项目或执行器。
+			if ecommerceID == "" || projectID != ecommerceID || taskType != "canvas_text" || mode != "text" || operation != "text" || workbenchKind != "" ||
+				taskInputUsesWorkflowProvider(input) || isTextReplayTaskRequest(input) {
+				return BadAuthRequest("请在当前电商项目中使用策划模型生成广告脚本")
+			}
+			return s.RequireFeature(FeatureEcommerceVideo)
+		}
 		if taskType == "canvas_audio" || taskType == "canvas_model" || mode == "audio" || mode == "model" || workbenchKind == "audio" || workbenchKind == "model" {
 			return BadAuthRequest("电商项目不支持音频或 3D 工具任务")
 		}
