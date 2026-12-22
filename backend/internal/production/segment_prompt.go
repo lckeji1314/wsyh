@@ -8,17 +8,19 @@ import (
 
 // SegmentShot 是剧情段提示词需要的单镜信息。
 type SegmentShot struct {
-	Scene       string
-	Props       []string
-	ShotSize    string
-	Camera      string
-	ImagePrompt string
-	Action      string
-	VideoPrompt string
-	Speaker     string
-	Dialogue    string
-	DurationMs  int64
-	Transition  string
+	Scene            string
+	Characters       []string
+	OffscreenSpeaker bool
+	Props            []string
+	ShotSize         string
+	Camera           string
+	ImagePrompt      string
+	Action           string
+	VideoPrompt      string
+	Speaker          string
+	Dialogue         string
+	DurationMs       int64
+	Transition       string
 }
 
 // SegmentReference 是段内出场的角色、道具或场景；Label 与提交时参考图的顺序一致（参考图1、参考图2…）。
@@ -312,6 +314,17 @@ func SegmentVideoPrompt(in SegmentPromptInput) string {
 		}
 		if framing != "" {
 			b.WriteString(strings.TrimPrefix(framing, "，") + "。\n")
+		}
+		if scene := strings.TrimSpace(shot.Scene); scene != "" {
+			b.WriteString("本镜场景：" + scene + "。\n")
+		}
+		if len(shot.Characters) > 0 {
+			b.WriteString("本镜出镜：" + strings.Join(shot.Characters, "、") + "。按本镜指定造型与人物安排入画。\n")
+		} else if shot.Characters != nil {
+			b.WriteString("本镜未指定出镜人物，不因段内其他镜头的参考图增加角色。\n")
+		}
+		if shot.OffscreenSpeaker && strings.TrimSpace(shot.Dialogue) != "" {
+			b.WriteString("本镜画外声源：" + firstNonEmpty(shot.Speaker, "旁白") + "。保留原声与台词，不为画外声增加出镜或口型。\n")
 		}
 		if len(shot.Props) > 0 {
 			b.WriteString("本镜关联道具：" + strings.Join(shot.Props, "、") + "。\n")

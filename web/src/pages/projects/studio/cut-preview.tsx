@@ -21,7 +21,7 @@ import { cutAudioSeam, musicFadeLength } from "@/lib/drama/cut-audio";
 import { paintCutCaption } from "@/lib/drama/cut-caption";
 import { cutAssetUrl } from "@/services/drama-cut-media";
 
-function useCutUrl(asset: CutAsset | undefined, storageKey: string) {
+export function useCutUrl(asset: CutAsset | undefined, storageKey: string) {
     const [state, setState] = useState<{ storageKey: string; origin: CutAsset["origin"]; id: string; url: string; error: string }>();
     const id = asset?.id;
     const origin = asset?.origin;
@@ -260,7 +260,18 @@ export function CutPreview({
                         />
                     )}
                     {layers?.map((layer) => (
-                        <CutAudioMonitor key={layer.id} track={layer} storageKey={storageKey} duration={layer.asset.durationMs} offset={position - layer.startMs} volume={layer.volume} playing={playing} video={video} onError={onError} />
+                        <CutAudioMonitor
+                            key={layer.id}
+                            track={layer}
+                            storageKey={storageKey}
+                            duration={layer.playMs ?? layer.asset.durationMs}
+                            sourceOffset={layer.offsetMs}
+                            offset={position - layer.startMs}
+                            volume={layer.volume}
+                            playing={playing}
+                            video={video}
+                            onError={onError}
+                        />
                     ))}
                 </>
             )}
@@ -269,8 +280,9 @@ export function CutPreview({
     );
 }
 
-function CutAudioMonitor({
+export function CutAudioMonitor({
     track,
+    sourceOffset = 0,
     url,
     storageKey,
     duration,
@@ -281,13 +293,14 @@ function CutAudioMonitor({
     onError,
 }: {
     track?: CutMusic;
+    sourceOffset?: number;
     url?: string;
     storageKey?: string;
     duration: number;
     offset: number;
     volume: number;
     playing: boolean;
-    video: React.RefObject<HTMLVideoElement | null>;
+    video?: React.RefObject<HTMLVideoElement | null>;
     onError: (text: string) => void;
 }) {
     const source = useCutUrl(track?.asset, storageKey ?? "");
@@ -299,16 +312,17 @@ function CutAudioMonitor({
         const element = audio.current;
         if (!element || !src) return;
         element.volume = volume * gain;
-        if (!playing || offset < 0 || offset >= duration || !video.current || video.current.paused || video.current.seeking) {
+        if (!playing || offset < 0 || offset >= duration || (video && (!video.current || video.current.paused || video.current.seeking))) {
             if (!element.paused) element.pause();
             return;
         }
-        if (Math.abs(element.currentTime - offset / 1000) > 0.16 || element.paused) element.currentTime = offset / 1000;
+        const target = (offset + sourceOffset) / 1000;
+        if (Math.abs(element.currentTime - target) > 0.16 || element.paused) element.currentTime = target;
         if (element.paused)
             void element.play().catch((error) => {
                 if (error?.name !== "AbortError") onError("音轨播放失败");
             });
-    }, [src, offset, duration, volume, gain, playing, video, onError]);
+    }, [src, offset, sourceOffset, duration, volume, gain, playing, video, onError]);
     if (source.error) return <span role="alert">{source.error}</span>;
     return src ? <audio ref={audio} src={src} preload="auto" onError={() => onError(`无法解码${track?.asset.name || "混音试听"}`)} /> : null;
 }

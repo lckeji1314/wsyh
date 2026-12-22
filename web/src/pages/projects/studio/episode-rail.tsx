@@ -246,11 +246,6 @@ export function EpisodeRail({
                                                     </button>
                                                 ) : null}
                                                 <EpisodeMenu episode={episode} onRename={onRename} onRewrite={onRewrite} onInsert={onInsert} onDelete={onDelete} />
-                                                {onDelete && (
-                                                    <button type="button" className="drama-ep-more is-delete" aria-label={`删除第 ${episode.number} 集`} title="删除本集" onClick={() => onDelete(episode)}>
-                                                        <Trash2 className="size-3.5" />
-                                                    </button>
-                                                )}
                                             </div>
                                         ) : null}
                                     </div>

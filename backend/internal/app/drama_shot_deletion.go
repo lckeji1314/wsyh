@@ -26,6 +26,9 @@ func (s *Service) ScheduleDramaShotDeletion(userID, projectID, shotID string) (t
 	if shot.DeleteAfter != nil {
 		return *shot.DeleteAfter, nil
 	}
+	if err := s.checkDramaShotEditable(shot); err != nil {
+		return time.Time{}, err
+	}
 	jobs, err := s.repo.DramaJobsByStatus(projectID, model.DramaJobRunning)
 	if err != nil {
 		return time.Time{}, err

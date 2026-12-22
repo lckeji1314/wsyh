@@ -80,6 +80,212 @@ func (fixture episodeRewriteFixture) detail(t *testing.T, episodeID string) Dram
 	return detail
 }
 
+func (fixture episodeRewriteFixture) adoptStoryboard(t *testing.T, before DramaEpisodeDetail) {
+	t.Helper()
+	waiting := fixture.detail(t, before.Episode.ID)
+	candidate := waiting.StoryboardCandidate
+	if candidate == nil || len(candidate.Shots) == 0 || !reflect.DeepEqual(waiting.Shots, before.Shots) || len(waiting.Segments) != len(before.Segments) || waiting.Segments[0].ID != before.Segments[0].ID {
+		t.Fatalf("expected a separate storyboard preview before adoption: stage=%s error=%s", waiting.Episode.Stage, waiting.Episode.Error)
+	}
+	adopted, err := fixture.service.ApproveDramaEpisode(rewriteTestOwner, fixture.project, before.Episode.ID, ApproveDramaEpisodeRequest{StoryboardDecision: "accept", Revision: &waiting.Episode.Revision})
+	if err != nil || adopted.StoryboardCandidate != nil || len(adopted.Shots) != len(candidate.Shots) || adopted.Shots[0].ID != candidate.Shots[0].ID || !adopted.Episode.RewriteReviewRequired {
+		t.Fatalf("adoption should install the selected storyboard and still require review: %v", err)
+	}
+}
+
+func TestDramaHistoryIndependentSourceAndBoard(t *testing.T) {
+	f := newEpisodeRewriteFixture(t)
+	s, ep := f.service, f.episode.Episode
+	chapterID := f.episode.Chapters[0].ID
+	history := func(chapter string) DramaHistoryView {
+		t.Helper()
+		view, err := s.DramaHistory(rewriteTestOwner, f.project, ep.ID, chapter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	source := history(chapterID)
+	update := "新版原文，一切从这里开始。"
+	if _, err := s.UpdateDramaChapter(rewriteTestOwner, f.project, chapterID, UpdateDramaChapterRequest{Text: &update}); err != nil {
+		t.Fatal(err)
+	}
+	changed := history(chapterID)
+	if len(changed.Versions) != 1 || changed.Current.SourceText != update || len(history("").Versions) != 0 {
+		t.Fatal("source save changed the storyboard or missed its checkpoint")
+	}
+	req := DramaHistoryRequest{ChapterID: chapterID, Revision: &source.Revision, BaseHash: source.BaseHash}
+	restore := func(id string, request DramaHistoryRequest) error {
+		_, err := s.WriteDramaHistory(rewriteTestOwner, f.project, ep.ID, id, request)
+		return err
+	}
+	if err := restore(changed.Versions[0].ID, req); err == nil {
+		t.Fatal("stale chapter was overwritten")
+	}
+	req.BaseHash = changed.BaseHash
+	if err := restore(changed.Versions[0].ID, req); err != nil {
+		t.Fatal(err)
+	}
+	reverted := history(chapterID)
+	if reverted.BaseHash != source.BaseHash || len(reverted.Versions) != 3 {
+		t.Fatal("source restore should be reversible")
+	}
+	if _, err := s.DramaHistory("other-user", f.project, ep.ID, chapterID); err == nil {
+		t.Fatal("other user read source history")
+	}
+	board := history("")
+	req = DramaHistoryRequest{Revision: &board.Revision, BaseHash: board.BaseHash, Label: "导演审稿"}
+	for range 2 {
+		if err := restore("", req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := history("")
+	if len(saved.Versions) != 1 || saved.Versions[0].Label != req.Label {
+		t.Fatal("identical snapshots were not deduplicated")
+	}
+	id := saved.Versions[0].ID
+	if _, err := s.DramaHistoryDetail(rewriteTestOwner, f.project, f.sibling.Episode.ID, "", id); err == nil {
+		t.Fatal("history escaped the episode")
+	}
+	first := board.Current.Shots[0]
+	segment := board.Current.Segments[0]
+	if protected, err := s.repo.HasDramaHistoryReferences([]string{segment.VideoResourceID}); err != nil || !protected {
+		t.Fatalf("missing historical video reference: %v", err)
+	}
+	if err := f.backend.db.Model(&model.DramaShot{}).Where("id = ?", first.ID).Update("action", "新动作").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := restore(id, req); err == nil {
+		t.Fatal("stale shot accepted")
+	}
+	req.BaseHash = history("").BaseHash
+	req.SourceShotID, req.TargetShotID = first.ID, first.ID
+	if err := restore(id, req); err != nil {
+		t.Fatal(err)
+	}
+	after := history("")
+	if after.Current.Shots[0].Action != first.Action || after.Current.Segments[0].ID != segment.ID || after.Current.Segments[0].PromptStatus != model.DramaPromptConflict {
+		t.Fatal("single restore lost identity or review barrier")
+	}
+	req = DramaHistoryRequest{Revision: &after.Revision, BaseHash: after.BaseHash}
+	if err := restore(after.Versions[1].ID, req); err != nil {
+		t.Fatal(err)
+	}
+	full := history("")
+	if full.Current.Shots[0].Action != "新动作" || full.Current.Segments[0].VideoResourceID != segment.VideoResourceID || full.Current.Segments[0].VideoStatus != model.DramaMediaStale {
+		t.Fatal("full restore lost the saved media or script")
+	}
+	detail := f.detail(t, ep.ID)
+	if !detail.Episode.RewriteReviewRequired || !detail.Episode.HistoryMediaHeld || detail.Episode.MediaReleased || detail.Episode.Approved {
+		t.Fatal("restore released paid tasks")
+	}
+	if jobs, err := s.repo.ActiveDramaEpisodeJobs(f.project, ep.ID, -1); err != nil || len(jobs) != 0 {
+		t.Fatalf("restore created jobs: %v %v", jobs, err)
+	}
+	for _, seg := range detail.Segments {
+		if err := s.UpdateDramaSegment(rewriteTestOwner, f.project, ep.ID, seg.Index, UpdateDramaSegmentRequest{VideoPromptOverride: &seg.VideoPrompt}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	current := f.detail(t, ep.ID)
+	_, err := s.ApproveDramaEpisode(rewriteTestOwner, f.project, ep.ID, ApproveDramaEpisodeRequest{})
+	assertSkillRuntimeStatus(t, err, 400)
+	_, err = s.ApproveDramaEpisode(rewriteTestOwner, f.project, ep.ID, ApproveDramaEpisodeRequest{Revision: &detail.Episode.Revision})
+	assertSkillRuntimeStatus(t, err, 409)
+	calls := len(f.backend.requests)
+	approved, err := s.ApproveDramaEpisode(rewriteTestOwner, f.project, ep.ID, ApproveDramaEpisodeRequest{Revision: &current.Episode.Revision})
+	if err != nil || !approved.Episode.HistoryMediaHeld || !approved.Episode.Approved || approved.Episode.RewriteReviewRequired || approved.Episode.MediaReleased {
+		t.Fatalf("history approval should keep media held: %+v %v", approved.Episode, err)
+	}
+	runDramaTicks(t, s, f.project, 5)
+	if len(f.backend.requests) != calls || f.detail(t, ep.ID).Segments[0].VideoResourceID != segment.VideoResourceID {
+		t.Fatal("approving history generated new media or removed the archived video")
+	}
+	generate := GenerateDramaSegmentsRequest{Segments: []int{0}, OnlySelected: true, ExpectedRevision: &approved.Episode.Revision}
+	beforeVideo := f.backend.byKind["video"]
+	if _, err := s.GenerateDramaSegments(rewriteTestOwner, f.project, ep.ID, generate); err != nil {
+		t.Fatal(err)
+	}
+	runDramaTicks(t, s, f.project, 8)
+	partial := f.detail(t, ep.ID)
+	if f.backend.byKind["video"] != beforeVideo+1 || !partial.Episode.HistoryMediaHeld || partial.Segments[1].VideoResourceID != approved.Segments[1].VideoResourceID {
+		t.Fatal("selective regeneration should only submit the chosen segment")
+	}
+	if _, err := s.GenerateDramaSegments(rewriteTestOwner, f.project, ep.ID, generate); err == nil {
+		t.Fatal("old confirmation generated the same selection twice")
+	}
+	generate.ExpectedRevision = &partial.Episode.Revision
+	generate.Segments = nil
+	for _, seg := range partial.Segments {
+		generate.Segments = append(generate.Segments, seg.Index)
+	}
+	if _, err := s.GenerateDramaSegments(rewriteTestOwner, f.project, ep.ID, generate); err != nil {
+		t.Fatal(err)
+	}
+	runDramaTicks(t, s, f.project, 20)
+	done := f.detail(t, ep.ID)
+	if f.backend.byKind["video"] != beforeVideo+1+len(generate.Segments) || done.Episode.HistoryMediaHeld || done.Episode.Stage != model.DramaEpisodeRender {
+		t.Fatalf("full remake failed to return to editing: %+v", done.Episode)
+	}
+}
+
+func TestDramaHistoryShotPreservesManualReferenceIdentity(t *testing.T) {
+	f := newEpisodeRewriteFixture(t)
+	s, shot := f.service, f.episode.Shots[0]
+	ids := decodeStringList(shot.CastIDsJSON)
+	if len(ids) < 2 {
+		t.Fatal("fixture must have two characters on screen")
+	}
+	history := func() DramaHistoryView {
+		t.Helper()
+		view, err := s.DramaHistory(rewriteTestOwner, f.project, shot.EpisodeID, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	setActors := func(actors ...string) {
+		t.Helper()
+		if err := f.backend.db.Model(&model.DramaShot{}).Where("id = ?", shot.ID).Update("cast_ids_json", encodeStringList(actors)).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	save := func() string {
+		t.Helper()
+		view := history()
+		saved, err := s.WriteDramaHistory(rewriteTestOwner, f.project, shot.EpisodeID, "", DramaHistoryRequest{Revision: &view.Revision, BaseHash: view.BaseHash, Label: "镜头设定"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved.ID
+	}
+	setActors(ids[1], ids[0])
+	reordered := save()
+	setActors(ids[1])
+	removed := save()
+	setActors(ids[0], ids[1])
+	if err := s.repo.UpdateDramaSegmentFields(f.episode.Segments[0].ID, map[string]any{
+		"reference_cast_ids_json": "", "reference_order_json": "", "video_prompt_override": "参考图1回头，参考图2进门。",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	current := history()
+	request := DramaHistoryRequest{Revision: &current.Revision, BaseHash: current.BaseHash, SourceShotID: shot.ID, TargetShotID: shot.ID}
+	if _, err := s.WriteDramaHistory(rewriteTestOwner, f.project, shot.EpisodeID, removed, request); err == nil || !strings.Contains(err.Error(), "参考图1") {
+		t.Fatalf("removing a referenced actor should identify the conflicting token: %v", err)
+	}
+	if after := history(); after.BaseHash != current.BaseHash || after.Revision != current.Revision || len(after.Versions) != len(current.Versions) {
+		t.Fatal("a rejected restore changed the board or saved a partial version")
+	}
+	if _, err := s.WriteDramaHistory(rewriteTestOwner, f.project, shot.EpisodeID, reordered, request); err != nil {
+		t.Fatal(err)
+	}
+	if after := history().Current.Segments[0]; after.VideoPromptOverride != "参考图2回头，参考图1进门。" || after.PromptStatus != model.DramaPromptConflict {
+		t.Fatalf("restore did not remap the handwritten prompt atomically: %+v", after)
+	}
+}
+
 func TestDramaEpisodeRewriteUsesSelectedModelsAndSkills(t *testing.T) {
 	for _, scope := range []string{"storyboard_and_prompts", "prompts"} {
 		t.Run(scope, func(t *testing.T) {
@@ -108,6 +314,10 @@ func TestDramaEpisodeRewriteUsesSelectedModelsAndSkills(t *testing.T) {
 			}
 			if !reflect.DeepEqual(queued.Shots, before.Shots) || queued.Segments[0].VideoResourceID != before.Segments[0].VideoResourceID || !queued.Episode.RewriteReviewRequired {
 				t.Fatal("queuing replaced the current media or storyboard before a new result")
+			}
+			if req.Script != nil {
+				runDramaTicks(t, service, projectID, 4)
+				fixture.adoptStoryboard(t, before)
 			}
 			runDramaTicks(t, service, projectID, 12)
 			after := fixture.detail(t, episodeID)
@@ -214,13 +424,27 @@ func TestDramaEpisodeRewriteRejectsInvalidScopesAndConcurrentChanges(t *testing.
 		t.Fatal("rewrite was not submitted before the competing edit")
 	}
 	action := "她把桌上的信折好。"
-	if _, err := service.UpdateDramaShot(rewriteTestOwner, projectID, fixture.episode.Shots[0].ID, UpdateDramaShotRequest{Action: &action}); err != nil {
-		t.Fatal(err)
-	}
+	shotID := fixture.episode.Shots[0].ID
+	_, err = service.UpdateDramaShot(rewriteTestOwner, projectID, shotID, UpdateDramaShotRequest{Action: &action})
+	assertSkillRuntimeStatus(t, err, 409)
 	runDramaTicks(t, service, projectID, 8)
 	after := fixture.detail(t, episodeID)
-	if len(after.Shots) != len(fixture.episode.Shots) || after.Shots[0].ID != fixture.episode.Shots[0].ID || after.Shots[0].Action != action || len(fixture.backend.requests) != start+1 {
-		t.Fatal("late storyboard result replaced the user edit or dispatched dependent work")
+	if after.StoryboardCandidate == nil || !reflect.DeepEqual(after.Shots, fixture.episode.Shots) || len(fixture.backend.requests) != start+1 {
+		t.Fatal("competing edit lost the candidate, altered the original or dispatched dependent work")
+	}
+	_, err = service.UpdateDramaShot(rewriteTestOwner, projectID, shotID, UpdateDramaShotRequest{Action: &action})
+	assertSkillRuntimeStatus(t, err, 409)
+	err = service.UpdateDramaSegment(rewriteTestOwner, projectID, episodeID, 0, UpdateDramaSegmentRequest{VideoPromptOverride: &action})
+	assertSkillRuntimeStatus(t, err, 409)
+	_, err = service.InsertDramaShot(rewriteTestOwner, projectID, shotID, InsertDramaShotRequest{Position: "after"})
+	assertSkillRuntimeStatus(t, err, 409)
+	_, err = service.ScheduleDramaShotDeletion(rewriteTestOwner, projectID, shotID)
+	assertSkillRuntimeStatus(t, err, 409)
+	if _, err = service.ApproveDramaEpisode(rewriteTestOwner, projectID, episodeID, ApproveDramaEpisodeRequest{StoryboardDecision: "discard", Revision: &after.Episode.Revision}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.UpdateDramaShot(rewriteTestOwner, projectID, shotID, UpdateDramaShotRequest{Action: &action}); err != nil || fixture.detail(t, episodeID).Shots[0].Action != action {
+		t.Fatalf("discarding candidate did not restore editing: %v", err)
 	}
 }
 
@@ -355,6 +579,101 @@ func TestDramaEpisodeRewriteFailedScriptKeepsPreviousBoard(t *testing.T) {
 	}
 }
 
+func TestDramaEpisodeRescriptWaitsForDecision(t *testing.T) {
+	fixture := newEpisodeRewriteFixture(t)
+	service, projectID, before := fixture.service, fixture.project, fixture.episode
+	id := before.Episode.ID
+	start := len(fixture.backend.requests)
+	queued, err := service.RescriptDramaEpisode(rewriteTestOwner, projectID, id)
+	if err != nil || !reflect.DeepEqual(queued.Shots, before.Shots) || queued.StoryboardCandidate != nil {
+		t.Fatalf("rescript should leave the old storyboard visible: %v", err)
+	}
+	runDramaTicks(t, service, projectID, 10)
+	waiting := fixture.detail(t, id)
+	if waiting.StoryboardCandidate == nil || !reflect.DeepEqual(waiting.Segments, before.Segments) || len(fixture.backend.requests) != start+1 {
+		t.Fatalf("preview should leave segments intact and only request the script: %d requests, %s", len(fixture.backend.requests)-start, waiting.Episode.Error)
+	}
+	summary, err := service.DramaSummary(rewriteTestOwner, projectID)
+	if err != nil || len(summary.Inbox) == 0 || summary.Inbox[0].ID != "storyboard:"+id {
+		t.Fatalf("missing comparison in inbox: %+v, %v", summary.Inbox, err)
+	}
+	if _, err := service.RescriptDramaEpisode(rewriteTestOwner, projectID, id); err == nil {
+		t.Fatal("rescript must not overwrite a pending candidate")
+	}
+	if _, err := service.ApproveDramaEpisode(rewriteTestOwner, projectID, id, ApproveDramaEpisodeRequest{StoryboardDecision: "accept", Revision: &before.Episode.Revision}); err == nil {
+		t.Fatal("accepted a stale decision")
+	}
+	decision := ApproveDramaEpisodeRequest{StoryboardDecision: "discard", Revision: &waiting.Episode.Revision}
+	if _, err := service.ApproveDramaEpisode("other-owner", projectID, id, decision); err == nil {
+		t.Fatal("accepted a decision from another user")
+	}
+	after, err := service.ApproveDramaEpisode(rewriteTestOwner, projectID, id, decision)
+	if err != nil || after.StoryboardCandidate != nil || after.Episode.Stage != before.Episode.Stage || after.Episode.RewriteReviewRequired || !reflect.DeepEqual(after.Shots, before.Shots) || !reflect.DeepEqual(after.Segments, before.Segments) {
+		t.Fatalf("discard should restore the previous workflow without touching media: %v", err)
+	}
+	if _, err := service.ApproveDramaEpisode(rewriteTestOwner, projectID, id, decision); err == nil {
+		t.Fatal("discard could be applied twice")
+	}
+	fixture.backend.fail = func(task CreateTaskRequest) bool { return task.Type == "canvas_text" }
+	if _, err := service.RescriptDramaEpisode(rewriteTestOwner, projectID, id); err != nil {
+		t.Fatal(err)
+	}
+	runDramaTicks(t, service, projectID, 8)
+	failed := fixture.detail(t, id)
+	if !failed.CanDiscardStoryboard || failed.StoryboardCandidate != nil || failed.ScriptJob == nil || failed.ScriptJob.Status != model.DramaJobFailed || !reflect.DeepEqual(failed.Shots, before.Shots) || !reflect.DeepEqual(failed.Segments, before.Segments) {
+		t.Fatal("a failed rescript must keep the storyboard and all its media")
+	}
+	decision.Revision = &failed.Episode.Revision
+	restored, err := service.ApproveDramaEpisode(rewriteTestOwner, projectID, id, decision)
+	if err != nil || restored.CanDiscardStoryboard || restored.Episode.Stage != before.Episode.Stage || restored.Episode.RewriteReviewRequired || !reflect.DeepEqual(restored.Segments, before.Segments) {
+		t.Fatalf("failed rescript should release the original board: %v", err)
+	}
+	again, err := service.RescriptDramaEpisode(rewriteTestOwner, projectID, id)
+	if err != nil || again.ScriptJob == nil {
+		t.Fatalf("queue another rescript: %v", err)
+	}
+	if _, err := service.CancelDramaJob(rewriteTestOwner, projectID, again.ScriptJob.ID); err != nil {
+		t.Fatal(err)
+	}
+	cancelled := fixture.detail(t, id)
+	if cancelled.Episode.Stage != before.Episode.Stage || cancelled.Episode.RewriteReviewRequired || !reflect.DeepEqual(cancelled.Segments, before.Segments) {
+		t.Fatal("cancel must release the original storyboard")
+	}
+}
+
+func TestDramaEpisodeRescriptPassthrough(t *testing.T) {
+	fixture := newEpisodeRewriteFixture(t)
+	service, projectID := fixture.service, fixture.project
+	id := fixture.episode.Episode.ID
+	chapter := fixture.episode.Chapters[0].ID
+	if err := fixture.backend.db.Model(&model.DramaEpisode{}).Where("id = ?", id).Updates(map[string]any{
+		"source_format": production.SourceStoryboard, "passthrough": true, "chapter_ids_json": encodeStringList([]string{chapter}), "source_windows_json": "",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	text := `[{"scene":"纸伞铺","action":"她抬手","durationSeconds":3,"videoPrompt":"镜头推进"}]`
+	if _, err := service.UpdateDramaChapter(rewriteTestOwner, projectID, chapter, UpdateDramaChapterRequest{Text: &text}); err != nil {
+		t.Fatal(err)
+	}
+	before := fixture.detail(t, id)
+	start := len(fixture.backend.requests)
+	if _, err := service.RescriptDramaEpisode(rewriteTestOwner, projectID, id); err != nil {
+		t.Fatal(err)
+	}
+	scene := model.DramaCast{ID: newID(), ProjectID: projectID, Kind: "scene", Name: "纸伞铺"}
+	if err := service.repo.CreateDramaCasts([]model.DramaCast{scene}); err != nil {
+		t.Fatal(err)
+	}
+	fixture.adoptStoryboard(t, before)
+	after := fixture.detail(t, id)
+	if after.Shots[0].SceneCastID != scene.ID {
+		t.Fatal("adoption must reuse assets added while comparing")
+	}
+	if after.Episode.Stage != model.DramaEpisodeReview || len(after.Segments) != 1 || after.Segments[0].VideoPrompt != "镜头推进" || len(fixture.backend.requests) != start {
+		t.Fatalf("import should preserve authored prompts without using a text model: %s", after.Episode.Stage)
+	}
+}
+
 func TestDramaEpisodeRewriteKeepsExecutableTimingBeyondTarget(t *testing.T) {
 	fixture := newEpisodeRewriteFixture(t)
 	service, projectID, episodeID := fixture.service, fixture.project, fixture.episode.Episode.ID
@@ -409,6 +728,8 @@ func TestDramaEpisodeRewriteKeepsExecutableTimingBeyondTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	runDramaTicks(t, service, projectID, 4)
+	fixture.adoptStoryboard(t, before)
 	runDramaTicks(t, service, projectID, 12)
 	after := fixture.detail(t, episodeID)
 	if len(scriptTasks) != 1 || len(after.Shots) != 73 || after.Episode.Stage != model.DramaEpisodeReview || after.Episode.Error != "" || promptCalls != len(after.Segments) || reflect.DeepEqual(after.Shots, before.Shots) {
@@ -489,6 +810,8 @@ func TestDramaEpisodeRewriteDoesNotResubmitForSceneRounding(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
+			runDramaTicks(t, service, projectID, 4)
+			fixture.adoptStoryboard(t, before)
 			runDramaTicks(t, service, projectID, 16)
 			after := fixture.detail(t, episodeID)
 			if len(scriptTasks) != 1 {
@@ -560,6 +883,16 @@ func TestDramaEpisodeRewriteOnInactiveProductionOnlySchedulesRequestedText(t *te
 			start := len(fixture.backend.requests)
 			if _, err := service.RewriteDramaEpisode(rewriteTestOwner, projectID, original.ID, req); err != nil {
 				t.Fatal(err)
+			}
+			if req.Script != nil {
+				runDramaTicks(t, service, projectID, 4)
+				for _, job := range superseded {
+					stored, err := service.repo.DramaJob(projectID, job.ID)
+					if err != nil || stored.Status != model.DramaJobQueued || stored.TaskID != "" {
+						t.Fatalf("the old job must wait for the decision: %+v, %v", stored, err)
+					}
+				}
+				fixture.adoptStoryboard(t, fixture.episode)
 			}
 			for _, job := range superseded {
 				stored, err := service.repo.DramaJob(projectID, job.ID)

@@ -18,6 +18,18 @@ import (
 
 // 逐集追加、插入与删除集、原文与镜头编辑、上传锁定参考图。修改只把受影响的下游标记过期，不会自动花钱重做媒体。
 
+func (s *Service) SearchDramaShots(userID, projectID, query string) ([]repository.DramaShotMatch, error) {
+	project, _, err := s.dramaForUser(userID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	query = strings.TrimSpace(query)
+	if query == "" || utf8.RuneCountInString(query) > 120 {
+		return nil, BadAuthRequest("请输入 1 至 120 个字查找分镜")
+	}
+	return s.repo.SearchDramaShots(project.ID, query, 60)
+}
+
 // AddDramaEpisode 新增一集：这段原文直接成为新的一集，调度循环为它写剧本，已有各集的内容不受影响。
 // 不指定锚点时追加到末尾；指定时插到那一集之前或之后，后续集号顺延。
 func (s *Service) AddDramaEpisode(userID, projectID string, req AddDramaEpisodeRequest) (DramaEpisodeDetail, error) {
@@ -418,6 +430,9 @@ func (s *Service) InsertDramaShot(userID, projectID, shotID string, req InsertDr
 	if err != nil {
 		return model.DramaShot{}, err
 	}
+	if err := s.checkDramaShotEditable(anchor); err != nil {
+		return model.DramaShot{}, err
+	}
 	position := anchor.Position
 	switch req.Position {
 	case "after":
@@ -477,6 +492,9 @@ func (s *Service) DeleteDramaShot(userID, projectID, shotID string) error {
 	defer release()
 	shot, err := s.repo.DramaShot(project.ID, shotID)
 	if err != nil {
+		return err
+	}
+	if err := s.checkDramaShotEditable(shot); err != nil {
 		return err
 	}
 	if err := s.repo.DeleteDramaShot(*shot); err != nil {

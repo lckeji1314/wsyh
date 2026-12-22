@@ -77,6 +77,8 @@ export const REVIEW_LABEL = {
 };
 
 /** 素材类型文案：新建页、追加单集与原文编辑共用。placeholder 是粘贴框的格式提示。 */
+export const DRAMA_SOURCE_ACCEPT = ".txt,.md,.markdown,.csv,.tsv,.xlsx,.json,text/plain,text/markdown";
+
 export const SOURCE_FORMAT_LABEL: Record<DramaSourceFormat, { title: string; detail: string; placeholder: string; guide: string[] }> = {
     novel: {
         title: "小说原文",
@@ -99,15 +101,15 @@ export const SOURCE_FORMAT_LABEL: Record<DramaSourceFormat, { title: string; det
 };
 
 /** 每集章数：1 为每章一集；集数随章数实时换算。新建页与设置页共用。 */
-export function EpisodeGroupField({ value, onChange, chapterCount, error, disabled }: { value: number; onChange: (value: number) => void; chapterCount?: number; error?: string; disabled?: boolean }) {
+export function EpisodeGroupField({ value, onChange, chapterCount, episodeCount, error, disabled }: { value: number; onChange: (value: number) => void; chapterCount?: number; episodeCount?: number; error?: string; disabled?: boolean }) {
     return (
         <div className="drama-episode-group">
             <span>每</span>
             <InputNumber size="small" min={1} max={12} precision={0} value={value} disabled={disabled} onChange={(next) => onChange(Math.max(1, Math.min(12, Number(next) || 1)))} aria-label="每集章数" />
             <span>章一集</span>
-            {chapterCount ? (
+            {chapterCount !== undefined && (chapterCount > 0 || episodeCount !== undefined) ? (
                 <small>
-                    共 {chapterCount} 章 → {Math.ceil(chapterCount / value)} 集
+                    {episodeCount === undefined ? "共" : "已选"} {chapterCount} 章 → {episodeCount ?? Math.ceil(chapterCount / value)} 集{episodeCount !== undefined && value > 1 ? "（跳章另起一集）" : ""}
                 </small>
             ) : null}
             {error ? (

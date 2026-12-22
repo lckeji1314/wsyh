@@ -1,16 +1,35 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Input, InputNumber } from "antd";
 import { createStore, useStore } from "zustand";
-import { ArrowDownToLine, ArrowLeft, ArrowRight, CheckCheck, ChevronRight, FileVideo, Film, PanelLeftClose, PanelLeftOpen, Pause, Play, Plus, Ratio, SkipBack, SkipForward, StepBack, StepForward, Upload } from "lucide-react";
+import { ArrowDownToLine, ArrowLeft, ArrowRight, CheckCheck, ChevronRight, FileVideo, Film, MessageSquareText, PanelLeftClose, PanelLeftOpen, Pause, Play, Plus, Ratio, SkipBack, SkipForward, StepBack, StepForward, Upload } from "lucide-react";
 import { WorkspaceErrorState, WorkspaceLoadingState } from "@/components/layout/workspace-state";
 import { SegmentedControl } from "@/components/ui/base/segmented-control";
-import { canSplitClip, clipOffsetAt, CUT_FPS, cutFramingAt, cutLayout, cutTimecode, MIN_CUT_MS, ORIGINAL_FRAMING, sourceAt, wholeClip, type CutEdit, type CutFraming } from "@/lib/drama/episode-cut";
+import {
+    canSplitClip,
+    clipOffsetAt,
+    CUT_FPS,
+    cutDubTrack,
+    cutFramingAt,
+    cutLayout,
+    cutReviewPoints,
+    cutTakeShift,
+    cutTimecode,
+    MIN_CUT_MS,
+    ORIGINAL_FRAMING,
+    sourceAt,
+    wholeClip,
+    type CutClip,
+    type CutEdit,
+    type CutFraming,
+    type CutReviewNote,
+} from "@/lib/drama/episode-cut";
 import { cutCaptionTrack, editedCueTrack } from "@/lib/drama/cut-captions";
 import { needsCutMixdown } from "@/lib/drama/cut-audio";
+import { voiceScript } from "@/lib/drama/voice-room";
 import { assertCurrentUserSession } from "@/lib/user-scope";
 import { downloadCutFile, importCutFile } from "@/services/drama-cut-media";
 import type { CutRenderProgress } from "@/services/drama-cut-render";
-import { saveDramaFinal, type DramaEpisodeDetail } from "@/services/api/drama";
+import { saveDramaFinal, type DramaCast, type DramaEpisodeDetail } from "@/services/api/drama";
 import { uploadResourceFile } from "@/services/api/resources";
 import { downloadResource, formatClock, MediaThumb, useResourceMediaUrl } from "../drama-shared";
 import { JianyingDraftPanel } from "./asset-transfer";
@@ -18,7 +37,7 @@ import { CutPreview } from "./cut-preview";
 import { CutStart } from "./cut-start";
 import { CutTaskProgress } from "./cut-task-progress";
 import { CutCueTools } from "./cut-cue-tools";
-import { CutOverlayTools, CutPictureTools } from "./cut-picture-tools";
+import { CutOverlayTools, CutPictureTools, CutReviewTools, CutTakePicker } from "./cut-picture-tools";
 import { CutTimeline } from "./cut-timeline";
 import { CutAudioTools } from "./cut-audio-tools";
 import { useEpisodeCut } from "./use-episode-cut";
@@ -27,6 +46,7 @@ import { useResourceMediaRefresh } from "@/hooks/use-resource-access-revision";
 
 export function FinalView({
     projectId,
+    cast,
     title,
     detail,
     aspectRatio,
@@ -38,6 +58,7 @@ export function FinalView({
     onToggleRail,
 }: {
     projectId: string;
+    cast?: DramaCast[];
     title: string;
     detail: DramaEpisodeDetail;
     aspectRatio: string;
@@ -49,13 +70,14 @@ export function FinalView({
     onToggleRail?: () => void;
 }) {
     const { episode } = detail;
-    const { message } = App.useApp();
+    const { message, modal } = App.useApp();
     const originalVideoRef = useRef<HTMLVideoElement>(null);
     useResourceMediaRefresh(() => originalVideoRef.current, episode.finalResourceId || episode.id);
     const [previewChoice, setPreviewChoice] = useState<"original" | "cut">("original");
     const [editSource, setEditSource] = useState<"cut" | "segments">("cut");
     const reviewing = Boolean(episode.finalResourceId) && previewChoice === "original";
-    const [panel, setPanel] = useState<"picture" | "clip" | "audio" | "captions" | "overlay" | "assets">("picture");
+    const [panel, setPanel] = useState<"picture" | "clip" | "takes" | "audio" | "captions" | "overlay" | "assets" | "review">("picture");
+    const [filmPosition, setFilmPosition] = useState(0);
     const editor = useEpisodeCut(projectId, detail, reviewing ? "original" : editSource, panel === "assets");
     const { cut } = editor;
     const [mixPreview, setMixPreview] = useState<{ cut: typeof cut; url: string } | null>(null);
@@ -67,6 +89,7 @@ export function FinalView({
     );
     const mixUrl = mixPreview?.cut === cut ? mixPreview.url : undefined;
     const layout = useMemo(() => cutLayout(cut.clips), [cut.clips]);
+    const points = useMemo(() => (reviewing && !editor.filmReview ? [] : cutReviewPoints(layout, reviewing ? editor.filmReview : undefined)), [layout, reviewing, editor.filmReview]);
     const duration = layout.at(-1)?.end ?? 0;
     const [head, setHead] = useState(0);
     const [seekSerial, setSeekSerial] = useState(0);
@@ -75,11 +98,12 @@ export function FinalView({
     const [dock, setDock] = useState<"timeline" | "properties">("timeline");
     const [cueTarget, setCueTarget] = useState<{ id?: string; startMs: number; serial: number }>({ startMs: 0, serial: 0 });
     const cues = useMemo(() => cutCaptionTrack(cut), [cut.captions, cut.clips]);
+    const dubs = useMemo(() => cutDubTrack(cut.clips), [cut.clips]);
     const [progressStore] = useState(() => createStore<CutRenderProgress | null>(() => null));
     const busy = useStore(progressStore, Boolean);
     const [error, setError] = useState("");
     const [draftOpen, setDraftOpen] = useState(false);
-    const [exported, setExported] = useState<{ blob: Blob; fileName: string; revision: number; durationMs: number; uploadKey: string; resourceId?: string } | null>(null);
+    const [exported, setExported] = useState<{ blob: Blob; fileName: string; revision: number; durationMs: number; uploadKey: string; resourceId?: string; clips: CutClip[] } | null>(null);
     const [saved, setSaved] = useState(false);
     const originalUrl = useResourceMediaUrl(reviewing ? episode.finalResourceId : undefined);
     const workspace = useRef<HTMLElement>(null);
@@ -94,6 +118,10 @@ export function FinalView({
     const index = position === duration ? layout.length - 1 : layout.findIndex((item) => item.end > position);
     const active = layout[index];
     const selected = active?.clip;
+    const sourceSegment =
+        (panel === "clip" || panel === "takes") && selected?.asset.origin === "episode" && selected.asset.segmentIndex !== undefined
+            ? detail.segments.find((segment) => (selected.asset.segmentId ? segment.id === selected.asset.segmentId : segment.index === selected.asset.segmentIndex))
+            : undefined;
     const sourceMs = active ? sourceAt(active.clip, position - active.start) : 0;
     const framing = framingPreview ?? (selected ? cutFramingAt(selected, sourceMs) : ORIGINAL_FRAMING);
     const disabled = busy || !editor.ready;
@@ -101,7 +129,7 @@ export function FinalView({
     const missing = detail.segments.length - editor.sources.length;
     const hasVideo = duration > 0 || reviewing;
     const loadingCut = !hasVideo && (editor.readingDraft || (!editor.hasDraft && editor.measuring));
-    const saveLabel = !busy && !reviewing && (editor.measuring && !editor.hasDraft && duration > 0 ? `正在读取镜头 ${editor.assets.length} / ${editor.sources.length}` : editor.storageStatus);
+    const saveLabel = !busy && (!reviewing || panel === "review") && (editor.measuring && !editor.hasDraft && duration > 0 ? `正在读取镜头 ${editor.assets.length} / ${editor.sources.length}` : editor.storageStatus);
     function seek(ms: number) {
         setFramingPreview(null);
         setPreviewChoice("cut");
@@ -172,7 +200,31 @@ export function FinalView({
             progressStore.setState(null, true);
         }
     }
-    function exportCut(format: "mp4" | "timeline" | "storyboard") {
+    function replaceTake(resourceId: string, contentDurationMs?: number) {
+        if (!sourceSegment || !selected || disabled || selected.asset.id === resourceId) return;
+        void runTask("正在核对视频时长…", async (signal) => {
+            const asset = await editor.readTake(sourceSegment, resourceId, contentDurationMs, signal);
+            const shift = cutTakeShift(selected, asset.durationMs);
+            if (shift === null) throw new Error(`视频仅 ${asset.durationMs / 1000} 秒，无法保留原剪辑时长。请先缩短片段或另选版本。`);
+            change({ type: "take", id: selected.id, asset });
+            if (shift) message.info(`已保留片段时长，入点和出点均提前 ${shift / 1000} 秒。`);
+        });
+    }
+    function exportCut(format: "mp4" | "timeline" | "storyboard", reviewed = false) {
+        if (!reviewed && format !== "storyboard" && dubs.length) {
+            const lines = new Set(voiceScript(detail, cast ?? []).lines.map((line) => line.id));
+            const unmatched = new Set(dubs.filter(({ dub }) => !lines.has(dub.lineId)).map(({ dub }) => dub.lineId));
+            if (unmatched.size) {
+                modal.confirm({
+                    title: "保留待核对的配音并导出？",
+                    content: `剪辑中有 ${unmatched.size} 句旧录音未关联当前台词，会和已采用的配音一起导出。可先在配音间核对或移出旧音轨。`,
+                    okText: "保留并导出",
+                    cancelText: "暂不导出",
+                    onOk: () => exportCut(format, true),
+                });
+                return;
+            }
+        }
         void runTask("正在准备本机导出…", async (signal, report) => {
             const fileBase = `${title}-第${episode.number}集`;
             if (format === "timeline") {
@@ -193,7 +245,7 @@ export function FinalView({
             assertCurrentUserSession(editor.session);
             const fileName = `${fileBase}-${format === "storyboard" ? "分镜版" : "剪辑版"}.mp4`;
             downloadCutFile(blob, fileName);
-            if (episode.stage === "render" || episode.stage === "done") setExported({ blob, fileName, revision: episode.revision, durationMs, uploadKey: crypto.randomUUID() });
+            if (episode.stage === "render" || episode.stage === "done") setExported({ blob, fileName, revision: episode.revision, durationMs, uploadKey: crypto.randomUUID(), clips: sequence.clips });
             else void message.success(`已在本机导出 ${fileName}`);
         });
     }
@@ -215,6 +267,7 @@ export function FinalView({
             assertCurrentUserSession(editor.session);
             report({ kind: "indeterminate", label: "正在登记本集成片…" });
             await saveDramaFinal(projectId, episode.id, resourceId, exported.revision, signal);
+            if (!signal.aborted) editor.saveFilmReview(resourceId, { clips: exported.clips });
             setExported(null);
             setSaved(true);
             setPreviewChoice("original");
@@ -243,6 +296,56 @@ export function FinalView({
             setDock(kind === "video" ? "timeline" : "properties");
         });
     }
+    function pauseReview() {
+        setPlaying(false);
+        const video = originalVideoRef.current;
+        if (video) {
+            video.pause();
+            setFilmPosition(Math.round(video.currentTime * 1000));
+        }
+    }
+    function updateNotes(notes: CutReviewNote[], clip?: CutClip) {
+        if (clip) editor.change({ type: "notes", id: clip.id, notes });
+        else if (episode.finalResourceId) editor.saveFilmReview(episode.finalResourceId, { notes });
+    }
+    const reviewTools = panel === "review" && (
+        <CutReviewTools
+            key={reviewing ? episode.finalResourceId : "cut"}
+            points={points}
+            segments={detail.segments}
+            original={reviewing}
+            position={reviewing ? filmPosition : position}
+            disabled={disabled || (reviewing && !originalUrl)}
+            onPause={pauseReview}
+            onAdd={(text) => {
+                pauseReview();
+                const clip = reviewing ? undefined : selected;
+                const notes = clip ? clip.notes : editor.filmReview?.notes;
+                const time = clip ? Math.min(clip.outMs - 1, sourceMs) : Math.round((originalVideoRef.current?.currentTime ?? 0) * 1000);
+                updateNotes([...(notes ?? []), { id: crypto.randomUUID(), sourceMs: time, text, resolved: false }], clip);
+            }}
+            onSeek={(ms) => {
+                if (!reviewing) return seek(ms);
+                const video = originalVideoRef.current;
+                if (video) {
+                    video.pause();
+                    video.currentTime = ms / 1000;
+                    setFilmPosition(ms);
+                }
+            }}
+            onEdit={({ note, clip }, action) => {
+                const notes = (clip ? clip.notes : editor.filmReview?.notes) ?? [];
+                updateNotes(action === "delete" ? notes.filter((item) => item !== note) : notes.map((item) => (item === note ? { ...note, resolved: !note.resolved } : item)), clip);
+            }}
+            onOpenSegment={onOpenSegment}
+            onTake={(ms) => {
+                if (reviewing) editor.openReviewCut();
+                seek(ms);
+                setPanel("takes");
+                setDock("properties");
+            }}
+        />
+    );
     return (
         <section
             ref={workspace}
@@ -315,6 +418,22 @@ export function FinalView({
                 </div>
                 {hasVideo && (
                     <div className="cut-actions">
+                        <Button
+                            size="small"
+                            className="cut-review-toggle"
+                            icon={<MessageSquareText />}
+                            aria-label="审阅批注"
+                            title="审阅批注"
+                            aria-pressed={panel === "review"}
+                            disabled={busy}
+                            onClick={() => {
+                                pauseReview();
+                                setDock("properties");
+                                setPanel(panel === "review" ? "picture" : "review");
+                            }}
+                        >
+                            <span className="cut-action-label">批注</span>
+                        </Button>
                         {reviewing ? (
                             <>
                                 <Button
@@ -450,6 +569,7 @@ export function FinalView({
                                             controls
                                             playsInline
                                             preload="metadata"
+                                            onTimeUpdate={panel === "review" ? (event) => setFilmPosition(Math.round(event.currentTarget.currentTime * 1000)) : undefined}
                                             onError={() => fail("成片暂时无法播放，可下载视频查看。")}
                                         />
                                     ) : (
@@ -468,7 +588,7 @@ export function FinalView({
                                     seekSerial={seekSerial}
                                     playing={playing}
                                     music={cut.music}
-                                    layers={cut.audioLayers}
+                                    layers={[...(cut.audioLayers ?? []), ...dubs.filter(({ startMs, playMs }) => startMs <= position + 1500 && startMs + playMs > position)]}
                                     mixUrl={mixUrl}
                                     timelineDuration={duration}
                                     clips={cut.clips}
@@ -501,8 +621,9 @@ export function FinalView({
                                 </div>
                             )}
                         </section>
-                        {reviewing && (episode.synopsis || episode.finalStale || sampleReview) && (
+                        {reviewing && (episode.synopsis || episode.finalStale || sampleReview || reviewTools) && (
                             <aside className="cut-film-notes">
+                                {reviewTools}
                                 {episode.synopsis && (
                                     <div>
                                         <h3>本集简介</h3>
@@ -533,12 +654,14 @@ export function FinalView({
                                             ["assets", "素材"],
                                         ] as const
                                     ).map(([value, label]) => (
-                                        <button key={value} type="button" aria-pressed={panel === value} onClick={() => (value === "captions" ? openCaptions(position, cue?.id) : setPanel(value))}>
+                                        <button key={value} type="button" aria-pressed={panel === value || (panel === "takes" && value === "clip")} onClick={() => (value === "captions" ? openCaptions(position, cue?.id) : setPanel(value))}>
                                             {label}
                                         </button>
                                     ))}
                                 </div>
-                                {panel === "picture" && selected ? (
+                                {panel === "review" ? (
+                                    reviewTools
+                                ) : panel === "picture" && selected ? (
                                     <CutPictureTools
                                         clip={selected}
                                         framing={framing}
@@ -614,6 +737,7 @@ export function FinalView({
                                                     <Film />
                                                     <strong>{selected.asset.name}</strong>
                                                 </div>
+                                                {sourceSegment?.id && <CutTakePicker key={selected.id} projectId={projectId} segment={sourceSegment} clip={selected} disabled={disabled} onPick={replaceTake} initiallyOpen={panel === "takes"} />}
                                                 <div className="cut-trim">
                                                     {(
                                                         [
@@ -690,8 +814,8 @@ export function FinalView({
                                                     >
                                                         后移
                                                     </Button>
-                                                    {selected.asset.segmentIndex !== undefined && (
-                                                        <Button size="small" type="link" onClick={() => onOpenSegment(selected.asset.segmentIndex!)}>
+                                                    {sourceSegment && (
+                                                        <Button size="small" type="link" onClick={() => onOpenSegment(sourceSegment.index)}>
                                                             看分镜
                                                         </Button>
                                                     )}
@@ -782,6 +906,12 @@ export function FinalView({
                         layers={cut.audioLayers}
                         overlay={cut.overlay}
                         cues={cues}
+                        reviews={points}
+                        onReview={(time) => {
+                            seek(time);
+                            setPanel("review");
+                            setDock("properties");
+                        }}
                         onTitleCard={(atMs, text, durationMs) => {
                             void runTask("正在本机制作黑底字卡…", async (signal) => {
                                 const { createCutTitleCard } = await import("@/services/drama-cut-render");

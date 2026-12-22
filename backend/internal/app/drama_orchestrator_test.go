@@ -315,6 +315,60 @@ func TestDramaManualMediaWaitsForRelease(t *testing.T) {
 	}
 }
 
+func TestDramaSelectedVideoUsesOnlyEffectiveReferences(t *testing.T) {
+	svc, fake := newDramaTestService(t)
+	project := createTestDramaWithMedia(t, svc, DramaReviewAuto, DramaMediaManual).Project.ID
+	runDramaTicks(t, svc, project, 20)
+	summary, err := svc.DramaSummary("usr-drama", project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	episode := summary.Episodes[0].ID
+	settings := summary.Production.Settings
+	settings.ReferenceLimit = 1
+	if err := svc.repo.UpdateDramaProduction(project, map[string]any{"settings_json": encodeDramaSettings(settings)}); err != nil {
+		t.Fatal(err)
+	}
+	chosen := createDramaMaterial(t, svc, project, "character", "白泽")
+	overflow := createDramaMaterial(t, svc, project, "character", "小林")
+	ids, prompt := []string{chosen.ID, overflow.ID}, "参考图1转身。"
+	if err := svc.UpdateDramaSegment("usr-drama", project, episode, 0, UpdateDramaSegmentRequest{ReferenceCastIDs: &ids, VideoPromptOverride: &prompt}); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := svc.DramaEpisodeDetail("usr-drama", project, episode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := detail.Segments[0].Request
+	if !slices.Equal(preview.PendingImageCastIDs, []string{chosen.ID}) || preview.PlannedImageCount != 1 {
+		t.Fatalf("wrong reference estimate: %+v", preview)
+	}
+	if err := svc.repo.UpdateDramaSegmentFields(detail.Segments[0].ID, map[string]any{"prompt_seconds": 99}); err != nil {
+		t.Fatal(err)
+	}
+	request := GenerateDramaSegmentsRequest{Segments: []int{0}, OnlySelected: true, ExpectedRevision: &detail.Episode.Revision}
+	if _, err := svc.GenerateDramaSegments("usr-drama", project, episode, request); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.GenerateDramaSegments("usr-drama", project, episode, request); err == nil {
+		t.Fatal("accepted an obsolete episode revision")
+	}
+	detail, err = svc.DramaEpisodeDetail("usr-drama", project, episode)
+	if err != nil || !strings.Contains(detail.Segments[0].VideoWait, chosen.Name) || strings.Contains(detail.Segments[0].VideoWait, overflow.Name) {
+		t.Fatalf("unexpected reference wait: %+v, %v", detail.Segments, err)
+	}
+	runDramaTicks(t, svc, project, 12)
+	requests := dramaVideoRequests(fake)
+	if len(requests) != 1 || fake.byKind["image"] != 1 || !strings.Contains(requests[0].Prompt, chosen.Name) {
+		t.Fatalf("selected video should only generate and attach the chosen image: %v %+v", fake.byKind, requests)
+	}
+	media := requests[0].Input["referenceImages"].([]any)
+	ready, err := svc.repo.DramaCast(project, chosen.ID)
+	if err != nil || len(media) != 1 || media[0].(map[string]any)["storageKey"] != "resource:"+ready.ImageResourceID {
+		t.Fatalf("wrong reference payload: %+v, %v", media, err)
+	}
+}
+
 func TestDramaEveryEpisodeRequiresPromptApproval(t *testing.T) {
 	svc, fake := newDramaTestService(t)
 	project := createTestDrama(t, svc, DramaReviewEvery).Project.ID

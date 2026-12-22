@@ -360,6 +360,9 @@ func (s *Service) prepareDramaSegmentAdoption(userID, projectID, episodeID strin
 		}
 		return nil, err
 	}
+	if err := requireDramaStoryboardDecision(episode); err != nil {
+		return nil, err
+	}
 	rows, err := s.repo.DramaSegments(episode.ID)
 	if err != nil {
 		return nil, err
@@ -582,6 +585,9 @@ func (s *Service) applyDramaSegmentAdoption(plan *dramaSegmentAdoption, resume b
 	}
 	fields := map[string]any{"video_resource_id": plan.resource.ID, "video_seconds": seconds, "video_content_duration_ms": plan.contentDurationMs, "tail_frame_resource_id": "", "video_status": model.DramaMediaReady, "video_error": ""}
 	adopted, requeued, err := s.repo.AdoptDramaSegmentVideo(plan.segment, fields, plan.cascadeThrough)
+	if errors.Is(err, repository.ErrDramaSegmentChanged) {
+		return nil, dramaSegmentChangedError()
+	}
 	if err != nil {
 		return nil, err
 	}

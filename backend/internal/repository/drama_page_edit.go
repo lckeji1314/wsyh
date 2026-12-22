@@ -17,6 +17,30 @@ func (r *Repository) DramaProductionStatusForUpdate(projectID string) (string, e
 	return production.Status, err
 }
 
+// PendingDramaStoryboards 只取当前版本已生成候选分镜的集 ID，避免摘要逐集读取整份分镜。
+func (r *Repository) PendingDramaStoryboards(projectID string, episodeIDs []string) (map[string]bool, error) {
+	pending := make(map[string]bool)
+	if len(episodeIDs) == 0 {
+		return pending, nil
+	}
+	query := r.db.Model(&model.DramaJob{}).
+		Joins("JOIN drama_episodes ON drama_episodes.id = drama_jobs.episode_id AND drama_episodes.project_id = drama_jobs.project_id").
+		Where("drama_jobs.project_id = ? AND drama_jobs.episode_id IN ? AND drama_jobs.kind = ? AND drama_jobs.status = ?", projectID, episodeIDs, model.DramaJobScript, model.DramaJobSucceeded)
+	if r.db.Dialector.Name() == "postgres" {
+		query = query.Where("(NULLIF(payload_json, '')::json ->> 'revision')::bigint = drama_episodes.revision AND NULLIF(payload_json, '')::json -> 'rewrite' -> 'candidate' IS NOT NULL")
+	} else {
+		query = query.Where("json_extract(NULLIF(payload_json, ''), '$.revision') = drama_episodes.revision AND json_type(NULLIF(payload_json, ''), '$.rewrite.candidate') = 'object'")
+	}
+	var ids []string
+	if err := query.Pluck("drama_jobs.episode_id", &ids).Error; err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		pending[id] = true
+	}
+	return pending, nil
+}
+
 func (r *Repository) FailedDramaRewriteTextJobs(projectID string) ([]model.DramaJob, error) {
 	var jobs []model.DramaJob
 	err := r.db.Model(&model.DramaJob{}).Select("drama_jobs.*").

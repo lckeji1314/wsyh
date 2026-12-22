@@ -64,6 +64,11 @@ func registerTaskSubmissionRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		task, err := svc.CreateTask(user.ID, req)
 		if err != nil {
+			metadata, _ := req.Input["metadata"].(map[string]any)
+			if metadata["source"] == "drama-voice" || metadata["source"] == "drama-continuity" {
+				failService(c, err)
+				return
+			}
 			fail(c, http.StatusBadRequest, err)
 			return
 		}

@@ -1,12 +1,171 @@
-import { Button, InputNumber, Select, Slider } from "antd";
-import { DiamondMinus, DiamondPlus, Frame, Gauge, PictureInPicture2, RotateCcw, Sun, Upload } from "lucide-react";
-import { clipDuration, CUT_SPEEDS, cutFades, cutFramingKeyNear, ORIGINAL_FRAMING, type CutClip, type CutEdit, type CutFraming, type CutOverlay } from "@/lib/drama/episode-cut";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Button, Input, InputNumber, Select, Slider } from "antd";
+import { Check, DiamondMinus, DiamondPlus, Frame, Gauge, PictureInPicture2, RotateCcw, Sun, Trash2, Upload } from "lucide-react";
+import { dramaKeys } from "@/lib/drama/drama-query-keys";
+import { clipDuration, CUT_SPEEDS, cutFades, cutFramingKeyNear, cutTimecode, ORIGINAL_FRAMING, type CutClip, type CutEdit, type CutFraming, type CutOverlay, type CutReviewPoint } from "@/lib/drama/episode-cut";
+import { listDramaTakes, type DramaSegment } from "@/services/api/drama";
 
 const FRAMING_PRESETS: Array<{ label: string; scale: number }> = [
     { label: "适应 100%", scale: 1 },
     { label: "裁剪 135%", scale: 1.35 },
     { label: "铺满 178%", scale: 1.78 },
 ];
+
+export function CutReviewTools({
+    points,
+    segments,
+    original,
+    position,
+    disabled,
+    onPause,
+    onAdd,
+    onSeek,
+    onOpenSegment,
+    onTake,
+    onEdit,
+}: {
+    points: CutReviewPoint[];
+    segments: DramaSegment[];
+    original: boolean;
+    position: number;
+    disabled: boolean;
+    onPause: () => void;
+    onAdd: (text: string) => void;
+    onSeek: (ms: number) => void;
+    onOpenSegment: (index: number) => void;
+    onTake: (ms: number) => void;
+    onEdit: (point: CutReviewPoint, action: "toggle" | "delete") => void;
+}) {
+    const [text, setText] = useState("");
+    const ordered = [...points].sort((left, right) => Number(left.note.resolved) - Number(right.note.resolved) || (left.time ?? Infinity) - (right.time ?? Infinity));
+    return (
+        <section className="cut-fields cut-reviews thin-scrollbar" aria-label="本机审阅批注">
+            <div className="cut-review-heading">
+                <h3>{original ? "成片" : "剪辑"}批注</h3>
+                <span>仅存本机 · {ordered.filter(({ note }) => !note.resolved).length} 条待处理</span>
+            </div>
+            <Input.TextArea aria-label="问题描述" value={text} onFocus={onPause} onChange={(event) => setText(event.target.value)} disabled={disabled} autoSize={{ minRows: 2, maxRows: 4 }} placeholder="记录这个时间点的问题…" />
+            <div className="cut-review-heading">
+                <span className="cut-timecode">{cutTimecode(position)}</span>
+                <Button
+                    size="small"
+                    disabled={disabled || !text.trim()}
+                    onClick={() => {
+                        onAdd(text.trim());
+                        setText("");
+                    }}
+                >
+                    添加批注
+                </Button>
+            </div>
+            {ordered.map((point) => {
+                const { note, time, segmentId, takeAt } = point;
+                const segment = segmentId ? segments.find((segment) => segment.id === segmentId) : undefined;
+                return (
+                    <article key={note.id} data-resolved={note.resolved}>
+                        <div className="cut-review-heading">
+                            {time === undefined ? (
+                                <span>已裁出画面</span>
+                            ) : (
+                                <button type="button" className="cut-timecode" disabled={disabled} aria-label={`跳转到 ${cutTimecode(time)}`} onClick={() => onSeek(time)}>
+                                    {cutTimecode(time)}
+                                </button>
+                            )}
+                            <div className="cut-actions">
+                                <Button size="small" type="text" aria-pressed={note.resolved} title={note.resolved ? "重新打开" : "标记完成"} disabled={disabled} icon={note.resolved ? <RotateCcw /> : <Check />} onClick={() => onEdit(point, "toggle")}>
+                                    {note.resolved ? "已完成" : "完成"}
+                                </Button>
+                                <Button size="small" type="text" aria-label="删除批注" title="删除批注" disabled={disabled} icon={<Trash2 />} onClick={() => onEdit(point, "delete")} />
+                            </div>
+                        </div>
+                        <p>{note.text}</p>
+                        {segment && (
+                            <div className="cut-actions">
+                                <Button size="small" type="link" disabled={disabled} onClick={() => onOpenSegment(segment.index)}>
+                                    第 {segment.index + 1} 段分镜
+                                </Button>
+                                {takeAt !== undefined ? (
+                                    <Button size="small" disabled={disabled} onClick={() => onTake(takeAt)}>
+                                        精剪换版
+                                    </Button>
+                                ) : time !== undefined ? (
+                                    <span>未能在当前剪辑中定位此画面</span>
+                                ) : null}
+                            </div>
+                        )}
+                    </article>
+                );
+            })}
+        </section>
+    );
+}
+
+export function CutTakePicker({
+    projectId,
+    segment,
+    clip,
+    disabled,
+    onPick,
+    initiallyOpen,
+}: {
+    projectId: string;
+    segment: DramaSegment;
+    clip: CutClip;
+    disabled: boolean;
+    onPick: (resourceId: string, contentDurationMs?: number) => void;
+    initiallyOpen?: boolean;
+}) {
+    const [open, setOpen] = useState(Boolean(initiallyOpen));
+    const query = useQuery({
+        queryKey: dramaKeys.takes(projectId, "video", segment.id),
+        queryFn: ({ signal }) => listDramaTakes(projectId, segment.id, "video", signal),
+        enabled: open,
+        staleTime: 10_000,
+    });
+    // 同一视频的多个正片标记不改变已有剪点，只显示一次。
+    const options = new Map<string, { label: string; contentDurationMs?: number }>();
+    for (const take of query.data?.takes ?? []) {
+        if (!take.resourceId || take.kind !== "video" || take.ownerId !== segment.id || (options.has(take.resourceId) && !take.current)) continue;
+        options.set(take.resourceId, { label: `V${take.version}`, contentDurationMs: take.contentDurationMs });
+    }
+    const current = segment.videoResourceId;
+    if (current && !options.has(current) && (segment.videoStatus === "ready" || segment.videoStatus === "stale")) {
+        options.set(current, { label: "分镜用片", contentDurationMs: segment.videoContentDurationMs });
+    }
+    const selected = options.get(clip.asset.id);
+    return (
+        <div className="cut-take-picker">
+            <Button size="small" block aria-label="视频版本" aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)}>
+                视频版本{selected ? ` · ${selected.label}` : ""}
+            </Button>
+            {open &&
+                (query.isPending ? (
+                    <span role="status">正在读取本段版本…</span>
+                ) : query.isError ? (
+                    <Button size="small" type="link" disabled={disabled} onClick={() => void query.refetch()}>
+                        读取失败，重试
+                    </Button>
+                ) : !clip.asset.segmentId && !selected ? (
+                    <span>分镜已变动，无法确认原片段。</span>
+                ) : options.size <= (selected ? 1 : 0) ? (
+                    <span>本段暂无其他视频。</span>
+                ) : (
+                    <>
+                        <div className="cut-take-options thin-scrollbar" role="group" aria-label="切换片段视频版本">
+                            {Array.from(options, ([id, option]) => (
+                                <button key={id} type="button" aria-pressed={id === clip.asset.id} disabled={disabled || id === clip.asset.id} onClick={() => onPick(id, option.contentDurationMs)}>
+                                    {option.label}
+                                    {id === current && option.label !== "分镜用片" ? " · 分镜" : ""}
+                                </button>
+                            ))}
+                        </div>
+                        <span>仅替换当前剪辑片段，保留时长，可撤销。</span>
+                    </>
+                ))}
+        </div>
+    );
+}
 
 export function CutPictureTools({ clip, framing, sourceMs, disabled, onChange, onPreview }: { clip: CutClip; framing: CutFraming; sourceMs: number; disabled: boolean; onChange: (edit: CutEdit) => void; onPreview: (framing: CutFraming) => void }) {
     const keyHere = cutFramingKeyNear(clip, sourceMs);

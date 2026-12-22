@@ -76,7 +76,7 @@ func dramaSceneCut(shots []model.DramaShot, position int) bool {
 }
 
 // dramaVideoWaitReason 说明第 index 段视频为何还不能提交；空串表示调度会提交它。调度与详情页共用。
-func dramaVideoWaitReason(settings DramaSettings, p *model.DramaProduction, e *model.DramaEpisode, segments []model.DramaSegment, index int, shots []model.DramaShot, lookup func(string) (model.DramaCast, bool), extractPending, scoped bool) string {
+func dramaVideoWaitReason(settings DramaSettings, p *model.DramaProduction, e *model.DramaEpisode, segments []model.DramaSegment, index int, shots []model.DramaShot, lookup func(string) (model.DramaCast, bool), videoProfile func(DramaModelChoice) (dramaVideoProfile, error), extractPending, scoped bool) string {
 	if wait := dramaProductionWait(p); !scoped && wait != "" {
 		return wait
 	}
@@ -90,57 +90,155 @@ func dramaVideoWaitReason(settings DramaSettings, p *model.DramaProduction, e *m
 	case settings.ReviewMode == DramaReviewSample && !p.SampleApproved && e.Number != 1:
 		return "等待确认第 1 集样片"
 	}
-	if index > 0 && !settings.parallelVideo() && !dramaSegmentVideoDone(segments[index-1]) {
-		start := slices.IndexFunc(shots, func(shot model.DramaShot) bool { return shot.SegmentIndex == segments[index].SegmentIndex })
-		if settings.VideoContinuity != DramaContinuityScene || start <= 0 || !dramaSceneCut(shots, start) {
-			return "等待上一段视频生成（需要正片尾帧）"
-		}
+	segment := segments[index]
+	start := slices.IndexFunc(shots, func(shot model.DramaShot) bool { return shot.SegmentIndex == segment.SegmentIndex })
+	tail := index > 0 && !settings.parallelVideo() && (settings.VideoContinuity != DramaContinuityScene || start <= 0 || !dramaSceneCut(shots, start))
+	if tail && !dramaSegmentVideoDone(segments[index-1]) {
+		return "等待上一段视频生成（需要正片尾帧）"
 	}
 	if !dramaPromptReady(segments[index]) {
 		return "等待本段视频提示词撰写完成"
 	}
-	if extractPending {
-		return "等待补全后出现角色、道具或场景的外貌"
+	// 暂停中单独出片只用现有图片，不能等待不会启动的补图任务。
+	if start < 0 || scoped && p.Status == model.DramaStatusPaused {
+		return ""
 	}
-	// 未生成的参考图在自动生图或已放行、且已有外貌依据时会被调度排队，同样要等。
-	// 没有外貌的后出现设定不会自动生图，不能一直卡住出片。
+	end := start
+	ids := decodeStringList(segment.ReferenceCastIDsJSON)
+	for end < len(shots) && shots[end].SegmentIndex == segment.SegmentIndex {
+		ids = append(ids, dramaShotCastIDs(shots[end])...)
+		end++
+	}
+	casts := map[string]model.DramaCast{}
+	for _, id := range ids {
+		if cast, ok := lookup(id); ok {
+			casts[id] = cast
+		}
+	}
+	if len(casts) == 0 {
+		return ""
+	}
+	profile, err := videoProfile(segmentVideoChoice(segment, settings.Models.Video))
+	if err != nil {
+		// 模型失效由提交路径明确报错，不让作业在此无限等待。
+		return ""
+	}
+	draft := buildDramaSegmentDrafts(settings, dramaBibleMeta{}, shots[start:end], casts, []model.DramaSegment{segment})[0]
 	requested := p.Status == model.DramaStatusRunning && (settings.MediaMode != DramaMediaManual || p.AssetsReleased)
-	if names := dramaReferencesInProgress(segments[index].SegmentIndex, shots, lookup, requested); len(names) > 0 {
+	slots := profile.plannedImageSlots(settings, tail)
+	if slots == 0 {
+		return ""
+	}
+	if extractPending {
+		for _, ref := range draft.view.Request.References[:min(slots, len(draft.view.Request.References))] {
+			if cast, ok := casts[ref.CastID]; ok && !cast.Locked && cast.ImageResourceID == "" && !dramaCastHasImageBrief(cast) {
+				return "等待补全后出现角色、道具或场景的外貌"
+			}
+		}
+	}
+	var names []string
+	pending, _ := dramaReferencesInProgress(draft.view.Request.References, slots, lookup, requested)
+	for _, cast := range pending {
+		name := cast.Name
+		if cast.ParentID != "" && strings.TrimSpace(cast.LookName) != "" {
+			name += "·" + cast.LookName
+		}
+		names = append(names, name)
+	}
+	if len(names) > 0 {
 		return "等待参考图生成：" + strings.Join(names, "、")
 	}
 	return ""
 }
 
-// dramaReferencesInProgress 返回本段引用、仍在生成的参考图名称。等它们能提升角色一致性；
-// 失败、锁定或从未请求的参考图不再等待，提交时改用文字设定（见 prepareDramaSegment）。
-// 造型行与本体一样参与等待；草稿/空状态在已放行自动排队时也算“进行中”，避免出片只带文字外观。
-func dramaReferencesInProgress(segmentIndex int, shots []model.DramaShot, lookup func(string) (model.DramaCast, bool), unrequestedQueued bool) []string {
-	names := []string{}
+// 按提交顺序预留图片名额。自定义图片和已有图片占用名额，造型依赖的底图不额外占用视频名额。
+func dramaReferencesInProgress(refs []DramaSegmentReference, slots int, lookup func(string) (model.DramaCast, bool), unrequestedQueued bool) ([]model.DramaCast, int) {
+	capacity := slots
+	var pending []model.DramaCast
 	seen := map[string]bool{}
-	for _, shot := range shots {
-		if shot.SegmentIndex != segmentIndex {
-			continue
-		}
-		for _, id := range dramaShotCastIDs(shot) {
-			cast, ok := lookup(id)
-			if !ok || seen[id] || cast.Locked {
-				continue
-			}
-			seen[id] = true
-			hasBrief := dramaCastHasImageBrief(cast)
-			pending := hasBrief && (cast.ImageStatus == model.DramaMediaQueued || cast.ImageStatus == model.DramaMediaRunning ||
-				((cast.ImageStatus == "" || cast.ImageStatus == model.DramaMediaDraft) && unrequestedQueued))
-			if !pending {
-				continue
-			}
-			name := cast.Name
-			if cast.ParentID != "" && strings.TrimSpace(cast.LookName) != "" {
-				name = cast.Name + "·" + cast.LookName
-			}
-			names = append(names, name)
+	add := func(cast model.DramaCast) {
+		if !seen[cast.ID] {
+			pending = append(pending, cast)
+			seen[cast.ID] = true
 		}
 	}
-	return names
+	canWait := func(cast model.DramaCast) bool {
+		return !cast.Locked && dramaCastHasImageBrief(cast) && (mediaBusyStatus(cast.ImageStatus) ||
+			unrequestedQueued && (cast.ImageStatus == "" || cast.ImageStatus == model.DramaMediaDraft))
+	}
+	for _, ref := range refs {
+		if slots <= 0 {
+			break
+		}
+		if ref.CastID == "" {
+			slots--
+			continue
+		}
+		cast, ok := lookup(ref.CastID)
+		if !ok {
+			continue
+		}
+		if cast.ImageStatus == model.DramaMediaReady && cast.ImageResourceID != "" {
+			slots--
+			continue
+		}
+		if !canWait(cast) {
+			continue
+		}
+		if cast.ParentID != "" && cast.ImageStatus != model.DramaMediaRunning {
+			base, ok := lookup(cast.ParentID)
+			if !ok || base.ImageStatus != model.DramaMediaReady || base.ImageResourceID == "" {
+				if !ok || !canWait(base) {
+					continue
+				}
+				add(base)
+			}
+		}
+		add(cast)
+		slots--
+	}
+	return pending, capacity - slots
+}
+
+// 放行、等待和实际提交使用相同的模型限制、尾帧占位和作品上限。
+func (profile dramaVideoProfile) imageSlots(settings DramaSettings, tail, hasReferences bool) (operation string, modelMax, capacity int, settingLimited bool) {
+	mode := profile.tailFrameMode()
+	switch {
+	case tail:
+		operation = profile.tailFrameOperation(hasReferences && mode == protocol.DramaTailFrameReference && profile.video.maxImagesFor("reference_to_video") > 1)
+	case profile.supports("reference_to_video"):
+		operation = "reference_to_video"
+	default:
+		operation = "text_to_video"
+	}
+	if !profile.supports(operation) {
+		return operation, 0, 0, false
+	}
+	modelMax = profile.video.maxImagesFor(operation)
+	if tail && operation == "image_to_video" && (mode == protocol.DramaTailFrameReference || mode == protocol.DramaTailFrameOmni) {
+		modelMax = min(modelMax, 1)
+	}
+	capacity = modelMax
+	if tail {
+		capacity--
+	}
+	if operation == "text_to_video" {
+		capacity = 0
+	}
+	settingLimited = settings.ReferenceLimit > 0 && settings.ReferenceLimit < capacity
+	if settingLimited {
+		capacity = settings.ReferenceLimit
+	}
+	return operation, modelMax, max(capacity, 0), settingLimited
+}
+
+// 视频工作流没有编号规则时，提交阶段会拒绝附图，放行时也不要为其付费补图。
+func (profile dramaVideoProfile) plannedImageSlots(settings DramaSettings, tail bool) int {
+	_, _, slots, _ := profile.imageSlots(settings, tail, true)
+	if slots > 0 && !profile.video.attachmentsOnly && profile.video.referenceContract.CheckNumbering(profile.video.providerID, profile.video.providerModel) != nil {
+		return 0
+	}
+	return slots
 }
 
 func segmentVideoChoice(segment model.DramaSegment, fallback DramaModelChoice) DramaModelChoice {
@@ -166,6 +264,14 @@ func (d dramaSegmentDraft) requestSeconds(settings DramaSettings, model producti
 		limits = production.SegmentLimits{}
 	}
 	return limits.RequestSeconds(d.view.DurationMs, model)
+}
+
+// 时长档位属于自动撰写的版本，已核对的手写稿按当前分镜和模型重新计时。
+func segPromptDurationIssue(segment model.DramaSegment, seconds int) error {
+	if strings.TrimSpace(segment.VideoPromptOverride) == "" && segment.PromptSeconds > 0 && segment.PromptSeconds != seconds {
+		return fmt.Errorf("第 %d 段所选模型时长档位与提示词不同，请先用该模型重新撰写提示词", segment.SegmentIndex+1)
+	}
+	return nil
 }
 
 func (s *Service) prepareDramaSegment(settings DramaSettings, draft dramaSegmentDraft, segment model.DramaSegment, previous *model.DramaSegment, casts map[string]model.DramaCast) (DramaSegmentRequest, []any, []any, error) {
@@ -207,17 +313,17 @@ func (preparation dramaSegmentPreparation) prepare(settings DramaSettings, draft
 		header = append(header, "【作品世界锚卡】\n"+draft.input.WorldDirection)
 	}
 	tailMode := profile.tailFrameMode()
+	hasReferences := slices.ContainsFunc(draft.view.Request.References, func(ref DramaSegmentReference) bool {
+		cast := casts[ref.CastID]
+		return ref.CastID == "" || cast.ImageStatus == model.DramaMediaReady && cast.ImageResourceID != ""
+	})
+	var settingLimited bool
+	request.Operation, request.ModelMaxImages, request.ReferenceCapacity, settingLimited = profile.imageSlots(settings, previous != nil, hasReferences)
 	if previous != nil {
 		if issue := profile.continuityIssue(settings); issue != "" {
 			request.Warning = issue
 			return request, nil, nil, errors.New(issue)
 		}
-		canSendReferenceImages := tailMode == protocol.DramaTailFrameReference && profile.video.maxImagesFor("reference_to_video") > 1 &&
-			slices.ContainsFunc(draft.view.Request.References, func(ref DramaSegmentReference) bool {
-				cast := casts[ref.CastID]
-				return ref.CastID == "" || cast.ImageStatus == model.DramaMediaReady && cast.ImageResourceID != ""
-			})
-		request.Operation = profile.tailFrameOperation(canSendReferenceImages)
 		request.TailFrameAsReference = request.Operation == "reference_to_video" && tailMode == protocol.DramaTailFrameReference
 		role := "first_frame"
 		if request.TailFrameAsReference {
@@ -235,33 +341,12 @@ func (preparation dramaSegmentPreparation) prepare(settings DramaSettings, draft
 			}
 			refs = append(refs, ref)
 		}
-	} else if profile.supports("reference_to_video") {
-		request.Operation = "reference_to_video"
-	} else {
-		request.Operation = "text_to_video"
 	}
 	if !profile.supports(request.Operation) {
 		return request, nil, nil, fmt.Errorf("所选模型不支持本段所需的 %s", request.Operation)
 	}
-	request.ModelMaxImages = profile.video.maxImagesFor(request.Operation)
 	request.ReferenceAttachmentsOnly = profile.video.attachmentsOnly
-	tailOnly := previous != nil && request.Operation == "image_to_video" &&
-		(tailMode == protocol.DramaTailFrameReference || tailMode == protocol.DramaTailFrameOmni)
-	if tailOnly {
-		request.ModelMaxImages = min(request.ModelMaxImages, 1)
-	}
-	capacity := request.ModelMaxImages
-	if previous != nil {
-		capacity--
-	}
-	if request.Operation == "text_to_video" {
-		capacity = 0
-	}
-	settingLimited := settings.ReferenceLimit > 0 && settings.ReferenceLimit < capacity
-	if settingLimited {
-		capacity = settings.ReferenceLimit
-	}
-	request.ReferenceCapacity = max(capacity, 0)
+	capacity := request.ReferenceCapacity
 	if request.Operation == "text_to_video" && len(draft.view.Request.References) > 0 {
 		request.Warning = "所选视频模型不支持参考图生视频，本段按文生视频生成，人物、道具与场景只按文字设定"
 	}
@@ -367,7 +452,7 @@ func (preparation dramaSegmentPreparation) prepare(settings DramaSettings, draft
 	if request.Warning == "" {
 		notes := []string{}
 		if len(missing) > 0 {
-			notes = append(notes, "参考图未就绪，本段按文字设定生成："+strings.Join(missing, "、")+"；重新生成参考图后再生成本段，形象更一致")
+			notes = append(notes, "当前图片未就绪："+strings.Join(missing, "、")+"。提交时仍未附图的设定按文字描述生成。")
 		}
 		if request.ReferenceLimited {
 			notes = append(notes, fmt.Sprintf("本段引用 %d 个设定，按每段最多 %d 张参考图发送，其余按文字设定；可在生成依据里手动调整", len(draft.view.Request.References), settings.ReferenceLimit))
@@ -416,8 +501,8 @@ func (preparation dramaSegmentPreparation) prepare(settings DramaSettings, draft
 	}
 	if len(unsent) > 0 {
 		request.Warning = "提示词引用的 " + strings.Join(unsent, "、") + " 未附图，无法对应模型图片；请补齐图片、调整参考图上限或修改正文中的引用后再生成"
-		if tailOnly {
-			request.Warning = "所选模型在尾帧续接时只能使用上一段尾帧，正文仍引用 " + strings.Join(unsent, "、") + "。请调整引用、改用并行出片或换用支持混合参考的模型"
+		if previous != nil && request.Operation == "image_to_video" && profile.plannedImageSlots(settings, true) == 0 {
+			request.Warning = "所选模型在尾帧续接时只能使用上一段尾帧，正文引用的 " + strings.Join(unsent, "、") + " 未附图。请调整引用、改用并行出片或换用支持混合参考的模型"
 		}
 		return request, refs, audios, errors.New(request.Warning)
 	}
@@ -521,7 +606,8 @@ func dramaSegmentAudioSpeakers(shots []model.DramaShot, casts map[string]model.D
 		if strings.TrimSpace(shot.Dialogue) == "" || production.IsNarrator(shot.Speaker) {
 			continue
 		}
-		id, ok := index.Lookup(shot.Speaker)
+		name, _ := production.SpeakerIdentity(shot.Speaker)
+		id, ok := index.Lookup(name)
 		if !ok || seen[id] {
 			continue
 		}
@@ -672,8 +758,8 @@ func (r *dramaRun) submitSegmentVideo(job *model.DramaJob) (*model.Task, bool, e
 		if err != nil {
 			return nil, false, err
 		}
-		if segment.PromptSeconds > 0 && segment.PromptSeconds != request.Seconds {
-			return nil, false, errors.New("所选模型时长档位与提示词不同，请先用该模型重新撰写提示词")
+		if err := segPromptDurationIssue(*segment, request.Seconds); err != nil {
+			return nil, false, err
 		}
 		if len(request.UnknownReferences) > 0 {
 			return nil, false, errors.New(request.Warning)

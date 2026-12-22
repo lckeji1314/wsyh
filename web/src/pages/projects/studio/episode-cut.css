@@ -81,7 +81,8 @@
     flex: none;
     color: var(--text-secondary);
 }
-.cut-rail-toggle[aria-pressed="true"].ant-btn {
+.cut-rail-toggle[aria-pressed="true"].ant-btn,
+.cut-review-toggle[aria-pressed="true"].ant-btn {
     background: var(--workspace-accent-soft);
     color: var(--workspace-accent);
 }
@@ -367,6 +368,11 @@
     max-height: 100%;
     overflow: auto;
 }
+.cut-film-notes:has(.cut-reviews) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: max-content;
+    padding-inline-end: var(--space-3);
+}
 .cut-film-notes h3 {
     margin-bottom: var(--space-2);
 }
@@ -500,6 +506,41 @@
 .cut-picture-tools {
     gap: var(--space-1);
 }
+.cut-review-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    color: var(--text-secondary);
+}
+.cut-review-heading h3 {
+    color: var(--foreground);
+    margin: 0;
+}
+.cut-review-heading button.cut-timecode {
+    color: var(--workspace-accent);
+    cursor: pointer;
+}
+.cut-review-heading button.cut-timecode:hover {
+    text-decoration: underline;
+}
+.cut-reviews article {
+    display: grid;
+    gap: var(--space-1);
+    border-top: 1px solid var(--drama-line);
+    padding-block-start: var(--space-2);
+}
+.cut-reviews article p {
+    color: var(--foreground);
+    font-size: var(--fs-body);
+    line-height: var(--lh-body);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.cut-reviews article[data-resolved="true"] p {
+    color: var(--text-tertiary);
+}
 .cut-adjust .ant-slider {
     margin-block: var(--space-1);
 }
@@ -520,6 +561,37 @@
 }
 .cut-fields input[type="range"] {
     height: 18px;
+}
+.cut-take-picker {
+    display: grid;
+    gap: var(--space-1);
+    color: var(--drama-muted);
+    font-size: var(--fs-tiny);
+}
+.cut-take-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+    gap: var(--space-1);
+    max-height: 108px;
+    padding: var(--space-1);
+    overflow-y: auto;
+    background: var(--drama-sunken);
+    border-radius: var(--radius-md);
+}
+.cut-take-options button {
+    min-height: 28px;
+    border: 1px solid var(--drama-line);
+    border-radius: var(--radius-sm);
+    font-variant-numeric: tabular-nums;
+    color: var(--text-secondary);
+}
+.cut-take-options button:enabled:hover {
+    background: var(--surface-hover);
+}
+.cut-take-options button[aria-pressed="true"] {
+    background: var(--control-selected-bg);
+    border-color: var(--control-selected-border);
+    color: var(--control-selected-fg);
 }
 .cut-trim {
     display: grid;
@@ -632,6 +704,24 @@
 }
 .cut-ruler:focus-within {
     outline: 1px solid var(--workspace-accent);
+}
+.cut-review-mark {
+    position: absolute;
+    bottom: 0;
+    width: 14px;
+    height: 14px;
+    transform: translateX(-50%);
+    cursor: pointer;
+}
+.cut-review-mark::after {
+    content: "";
+    display: block;
+    width: 8px;
+    height: 8px;
+    margin: auto;
+    background: var(--drama-warn);
+    border-radius: var(--r-full);
+    border: 1px solid var(--surface);
 }
 .cut-ticks {
     width: 100%;
@@ -1188,6 +1278,12 @@
     }
     .cut-desk.is-original .cut-film-notes {
         max-height: 100px;
+    }
+    .cut-desk.is-original:has(.cut-reviews) {
+        grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    }
+    .cut-desk.is-original .cut-film-notes:has(.cut-reviews) {
+        max-height: 100%;
     }
     .cut-toolbar .cut-save {
         max-width: 14ch;

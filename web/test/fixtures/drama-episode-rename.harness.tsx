@@ -322,7 +322,7 @@ test("重做分镜列出两个步骤和替换范围，继承各自模型与技�
     await chooseMenu("重做分镜及视频提示词");
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect([...dialog.querySelectorAll("legend")].map((item) => item.textContent)).toEqual(["分镜拆分", "视频提示词"]);
-    expect(dialog.textContent).toContain("新分镜成功后会替换本集镜头、剧情段及段内编辑");
+    expect(dialog.textContent).toContain("新分镜生成后先对比，采用后再替换本集镜头、剧情段及段内编辑");
     await act(async () => button("取消").click());
     expect(post).not.toHaveBeenCalled();
     await openMenu(2);
@@ -392,12 +392,23 @@ function studioEpisodeDetail(episodeRow: DramaEpisodeRow, initialSegments: Drama
 async function mountRewriteStudio(
     episodeRow: DramaEpisodeRow,
     initialSegments: DramaSegment[],
-    options: { mode?: "auto" | "manual"; reviewMode?: DramaSettings["reviewMode"]; scriptJob?: DramaJob; jobs?: DramaJob[]; queue?: DramaJob[]; search?: string; rewriteReviewRequired?: boolean; grid?: boolean; confirmBatch?: boolean } = {},
+    options: {
+        mode?: "auto" | "manual";
+        reviewMode?: DramaSettings["reviewMode"];
+        scriptJob?: DramaJob;
+        jobs?: DramaJob[];
+        queue?: DramaJob[];
+        search?: string;
+        rewriteReviewRequired?: boolean;
+        grid?: boolean;
+        director?: boolean;
+        confirmBatch?: boolean;
+    } = {},
 ) {
     const { default: DramaStudioPage } = await import("../../src/pages/projects/detail");
     const { MemoryRouter, Route, Routes } = await import("react-router");
     const { mode = "auto", reviewMode = "auto", scriptJob, jobs = [], search = "", rewriteReviewRequired = true } = options;
-    if (options.grid) dom.localStorage.setItem("drama-board-layout", "grid");
+    if (!options.director) dom.localStorage.setItem("drama-board-layout", options.grid ? "grid" : "pipeline");
     const path = `/dramas/p1/episodes/${episodeRow.id}`;
     const previous = episodes.filter((episode) => episode.number < episodeRow.number);
     const earlierDetails = new Map(previous.map((episode) => [`/dramas/p1/episodes/${episode.id}`, studioEpisodeDetail(episode, [rewriteSegment(0, { title: `${episode.title}分镜` })])]));
@@ -451,7 +462,7 @@ async function mountRewriteStudio(
             return canceled as never;
         }
         if (requestedPath !== `${path}/approve`) throw new Error(`Unexpected write: ${requestedPath}`);
-        detail = { ...detail, episode: { ...detail.episode, stage: body ? "review" : "video", approved: true, rewriteReviewRequired: false } };
+        detail = { ...detail, storyboardCandidate: undefined, episode: { ...detail.episode, revision: detail.episode.revision + 1, stage: body ? "review" : "video", approved: true, rewriteReviewRequired: false } };
         return detail as never;
     });
     await act(async () =>
@@ -470,7 +481,7 @@ async function mountRewriteStudio(
         ),
     );
     const deadline = Date.now() + 3_000;
-    const rowSelector = options.grid ? "[data-segment]" : ".drama-sheet-row";
+    const rowSelector = options.director ? ".director-frame" : options.grid ? "[data-segment]" : ".drama-sheet-row";
     while (!host.querySelector(rowSelector) && Date.now() < deadline) await settle();
     expect(host.querySelector(rowSelector)).not.toBeNull();
     return {
@@ -484,6 +495,58 @@ async function mountRewriteStudio(
         episode: detail.episode,
     };
 }
+
+test("导演台按镜定位，多镜头共用一段，只提交当前段，切换视图记住选择", async () => {
+    const row = { ...episodes[1], stage: "video" as const, approved: true };
+    const segments = [rewriteSegment(0), rewriteSegment(1)];
+    const { post, replaceDetail } = await mountRewriteStudio(row, segments, { mode: "manual", director: true, rewriteReviewRequired: false });
+    const [first, second] = studioEpisodeDetail(row, segments).shots;
+    await replaceDetail({ shots: [first, { ...first, id: "insert", position: 1, action: "转身", dialogue: "明日再会" }, { ...second, position: 2 }] });
+    expect(host.querySelectorAll(".director-cues button")).toHaveLength(2);
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="下一镜"]')!.click());
+    await settle();
+    expect(host.querySelector(".director-transport")?.textContent).toContain("明日再会");
+    expect(host.querySelector('.director-frame[aria-pressed="true"]')?.getAttribute("aria-label")).toContain("第 1 段");
+    await act(async () => host.querySelectorAll<HTMLButtonElement>(".director-frame")[1].click());
+    await settle();
+    await act(async () => button("生成本段视频").click());
+    await settle();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith("/dramas/p1/episodes/ep2/segments/generate", { segments: [1], onlySelected: true });
+    await act(async () => button("流水线").click());
+    await settle();
+    expect(host.querySelector(".drama-sheet-row")).not.toBeNull();
+    expect(dom.localStorage.getItem("drama-board-layout")).toBe("pipeline");
+});
+
+test("导演台对比新旧稿，暂缓决定不写入，保留原分镜按本集版本提交", async () => {
+    const row = { ...episodes[1], stage: "script" as const };
+    const segments = [rewriteSegment(0)];
+    const { post, replaceDetail } = await mountRewriteStudio(row, segments, { director: true });
+    const [shot] = studioEpisodeDetail(row, segments).shots;
+    await replaceDetail({ storyboardCandidate: { shots: [{ ...shot, dialogue: "改写后的台词" }], durationMs: shot.durationMs } });
+    await act(async () => button("对比新旧稿").click());
+    await settle();
+    expect(document.querySelector('[aria-label="分镜逐镜对比"]')?.textContent).toContain("改写后的台词");
+    await act(async () => button("稍后决定").click());
+    await settle();
+    expect(post).not.toHaveBeenCalled();
+    await act(async () => button("对比新旧稿").click());
+    await settle();
+    await act(async () => button("保留原分镜").click());
+    await settle();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith("/dramas/p1/episodes/ep2/approve", { storyboardDecision: "discard", revision: 14 });
+    expect(host.textContent).not.toContain("对比新旧稿");
+});
+
+test("分镜重写失败后可按当前版本返回原稿", async () => {
+    const { post, replaceDetail } = await mountRewriteStudio({ ...episodes[1], stage: "script" }, [rewriteSegment(0)], { director: true, scriptJob: rewriteScriptJob("failed") });
+    await replaceDetail({ canDiscardStoryboard: true });
+    await act(async () => button("返回原稿").click());
+    await settle();
+    expect(post).toHaveBeenCalledWith("/dramas/p1/episodes/ep2/approve", { storyboardDecision: "discard", revision: 14 });
+});
 
 test("流水线首次点击可弹窗编辑对白、管理参考资产、修改批产设置与试看单帧版本", async () => {
     await mountRewriteStudio(episodes[1], [rewriteSegment(0, { videoResourceId: "current-video", videoStatus: "ready" })]);
@@ -528,6 +591,30 @@ test("暂停的自动制作作品可在实际分镜页确认第二集新稿", as
     expect(post).toHaveBeenCalledWith("/dramas/p1/episodes/ep2/approve");
 });
 
+for (const scope of ["keep", "selected", "all"] as const) {
+    test("恢复稿在制作台确认的生成范围与实际请求一致 " + scope, async () => {
+        const { post } = await mountRewriteStudio({ ...episodes[1], historyMediaHeld: true }, [rewriteSegment(0, { videoResourceId: "saved", videoStatus: "ready" }), rewriteSegment(1, { videoResourceId: "old", videoStatus: "stale" })], {
+            mode: "manual",
+        });
+        await act(async () => button("确认恢复稿").click());
+        const deadline = Date.now() + 3000;
+        while (!document.querySelector('input[type="radio"][value="keep"]') && Date.now() < deadline) await settle();
+        expect(document.querySelector<HTMLInputElement>('input[type="radio"][value="keep"]')?.checked).toBe(true);
+        if (scope !== "keep") await act(async () => document.querySelector<HTMLInputElement>(`input[type="radio"][value="${scope}"]`)!.click());
+        await settle();
+        const writes = () => post.mock.calls.filter(([path]) => path.startsWith("/dramas/") || path === "/tasks");
+        expect(writes()).toEqual([]);
+        const confirm = button(scope === "keep" ? "仅确认恢复稿" : scope === "all" ? "确认重做整集" : "确认重做 1 段");
+        expect(confirm.disabled).toBe(false);
+        await act(async () => confirm.click());
+        await settle();
+        expect(writes()).toEqual([
+            ["/dramas/p1/episodes/ep2/approve", { revision: 14 }],
+            ...(scope === "keep" ? [] : [["/dramas/p1/episodes/ep2/segments/generate", { segments: scope === "all" ? [0, 1] : [1], onlySelected: true, expectedRevision: 15 }]]),
+        ]);
+    });
+}
+
 test("第三集重写失败后可沿用四段现有提示词并继续手动生成", async () => {
     const scriptJob = rewriteScriptJob("failed", { error: "自动重写后仍未通过：换场后的模型时长不符" });
     const row = { ...episodes[1], id: "ep3", number: 3, title: "第三章", stage: "script" as const, stats: { segments: 4, promptReady: 4, videoReady: 1, videoGenerated: 1, failed: 0 } };
@@ -561,7 +648,7 @@ test("第三集重写失败后可沿用四段现有提示词并继续手动生�
     expect(generate.disabled).toBe(false);
     await act(async () => generate.click());
     await settle();
-    expect(post).toHaveBeenNthCalledWith(2, "/dramas/p1/episodes/ep3/segments/generate", { segments: [1] });
+    expect(post).toHaveBeenNthCalledWith(2, "/dramas/p1/episodes/ep3/segments/generate", { segments: [1], onlySelected: true });
     await act(async () => button("第二章 入门").click());
     await settle();
     expect(host.textContent).toContain("第二章 入门分镜");
@@ -569,7 +656,7 @@ test("第三集重写失败后可沿用四段现有提示词并继续手动生�
     await act(async () => host.querySelector<HTMLInputElement>('[data-segment="0"] input[type="checkbox"]')!.click());
     await act(async () => button("生成视频 · 1 段").click());
     await settle();
-    expect(post).toHaveBeenNthCalledWith(3, "/dramas/p1/episodes/ep2/segments/generate", { segments: [0] });
+    expect(post).toHaveBeenNthCalledWith(3, "/dramas/p1/episodes/ep2/segments/generate", { segments: [0], onlySelected: true });
 }, 15000);
 
 test("失败分镜仍有未就绪旧提示词时可定位修改", async () => {
@@ -595,7 +682,7 @@ test("沿用后通过书签直接打开旧段时可以正常生成", async () =>
     expect(generate.disabled).toBe(false);
     await act(async () => generate.click());
     await settle();
-    expect(post).toHaveBeenCalledWith("/dramas/p1/episodes/ep3/segments/generate", { segments: [1] });
+    expect(post).toHaveBeenCalledWith("/dramas/p1/episodes/ep3/segments/generate", { segments: [1], onlySelected: true });
 });
 
 test("第三集只在重写分镜和每段有效提示词就绪后确认新稿", async () => {

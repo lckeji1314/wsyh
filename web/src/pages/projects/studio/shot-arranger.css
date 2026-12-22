@@ -1,0 +1,264 @@
+.shot-arranger {
+    --film-bed: var(--color-neutral-950);
+    --film-rail: var(--color-neutral-900);
+    --film-edge: color-mix(in oklab, var(--color-neutral-50) 16%, transparent);
+    --film-label: var(--color-neutral-300);
+    --film-mark: color-mix(in oklab, var(--palette-node-image) 74%, var(--color-neutral-0));
+    display: grid;
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    height: min(86dvh, 920px);
+    background: var(--surface);
+    color: var(--foreground);
+    font-size: var(--fs-body);
+}
+.arrange-line {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+.shot-arranger > .arrange-line {
+    padding: var(--space-3) var(--space-4);
+    border-bottom: 1px solid var(--drama-line);
+}
+.shot-arranger > footer.arrange-line {
+    border-top: 1px solid var(--drama-line);
+    border-bottom: 0;
+}
+.shot-arranger > .arrange-line > span:first-of-type {
+    flex: 1 1 180px;
+    color: var(--drama-muted);
+    line-height: 1.5;
+}
+.arrange-tools {
+    background: var(--drama-sunken);
+}
+.arrange-tools .ant-select {
+    min-width: 138px;
+}
+.arrange-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(288px, 25vw, 382px);
+    min-height: 0;
+}
+.arrange-roll,
+.arrange-inspector {
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+.arrange-roll {
+    color: var(--color-neutral-50);
+    background: var(--film-bed);
+}
+.arrange-lane {
+    display: grid;
+    grid-template-columns: 116px minmax(0, 1fr);
+    align-items: stretch;
+    border-bottom: 1px solid var(--film-edge);
+    padding: var(--space-2);
+}
+.arrange-lane[data-target="true"] {
+    box-shadow: inset 0 0 0 2px var(--film-mark);
+}
+.arrange-leader {
+    display: flex;
+    align-items: start;
+    justify-content: center;
+    flex-direction: column;
+    gap: var(--space-1);
+    font-size: var(--fs-tiny);
+    color: var(--film-label);
+    padding-left: var(--space-2);
+    cursor: grab;
+}
+.arrange-leader > button {
+    display: flex;
+    align-items: center;
+    font-size: var(--fs-body);
+    font-weight: 600;
+    gap: var(--space-1);
+    color: var(--color-neutral-50);
+}
+.arrange-leader .ant-btn:not(:disabled) {
+    color: var(--film-label);
+}
+.arrange-leader .ant-btn:disabled {
+    color: var(--film-edge);
+}
+.arrange-leader [data-over="true"] {
+    color: var(--color-orange-300);
+}
+.arrange-strip {
+    display: flex;
+    align-items: stretch;
+    gap: var(--space-2);
+    padding: 14px var(--space-2);
+    overflow-x: auto;
+    background:
+        repeating-linear-gradient(90deg, var(--film-edge) 0 8px, transparent 8px 16px) top left / 100% 5px no-repeat,
+        repeating-linear-gradient(90deg, var(--film-edge) 0 8px, transparent 8px 16px) bottom left / 100% 5px no-repeat;
+}
+.arrange-frame {
+    position: relative;
+    flex: 0 0 173px;
+    min-width: 0;
+    border-radius: var(--radius-sm);
+    background: var(--film-rail);
+    box-shadow: inset 0 0 0 1px var(--film-edge);
+}
+.arrange-frame[data-active="true"] {
+    outline: 2px solid var(--film-mark);
+}
+.arrange-frame[data-insert="before"] {
+    box-shadow: -5px 0 var(--film-mark);
+}
+.arrange-frame[data-insert="after"] {
+    box-shadow: 5px 0 var(--film-mark);
+}
+.arrange-frame > button {
+    display: grid;
+    width: 100%;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+    padding: var(--space-2);
+    text-align: left;
+    color: inherit;
+    cursor: grab;
+}
+.arrange-frame > button:disabled,
+.arrange-leader > button:disabled {
+    cursor: default;
+}
+.arrange-frame > input {
+    position: absolute;
+    left: var(--space-3);
+    top: var(--space-3);
+    width: 17px;
+    height: 17px;
+    cursor: pointer;
+    accent-color: var(--film-mark);
+}
+.arrange-thumb {
+    display: grid;
+    place-items: center;
+    height: 82px;
+    background: var(--film-bed);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    color: var(--film-label);
+}
+.arrange-thumb img {
+    width: 100%;
+    height: 82px;
+    object-fit: cover;
+    pointer-events: none;
+}
+.arrange-caption {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-variant-numeric: tabular-nums;
+    font-size: var(--fs-label);
+}
+.arrange-caption b {
+    color: var(--film-mark);
+}
+.arrange-caption > span,
+.arrange-excerpt {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.arrange-excerpt {
+    color: var(--film-label);
+    font-size: var(--fs-tiny);
+}
+.arrange-inspector {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-4);
+}
+.arrange-inspector > * {
+    flex-shrink: 0;
+}
+.arrange-inspector h3 {
+    font-size: var(--fs-body);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+.arrange-inspector p,
+.arrange-impact {
+    font-size: var(--fs-label);
+    line-height: 1.6;
+    color: var(--drama-muted);
+    overflow-wrap: anywhere;
+}
+.arrange-inspector input[type="range"] {
+    width: 100%;
+    accent-color: var(--drama-run);
+}
+.arrange-field,
+.arrange-review,
+.arrange-impact {
+    display: grid;
+    gap: var(--space-2);
+}
+.arrange-field textarea {
+    width: 100%;
+    padding: var(--space-2);
+    border: 1px solid var(--drama-line-strong);
+    border-radius: var(--radius-sm);
+    color: var(--foreground);
+    background: var(--drama-sunken);
+    resize: vertical;
+    user-select: text;
+}
+.arrange-part {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: var(--fs-label);
+}
+.arrange-part b {
+    margin-right: var(--space-2);
+    color: var(--drama-run);
+}
+.arrange-impact {
+    border-top: 1px solid var(--drama-line);
+    padding: var(--space-3) 0;
+    gap: var(--space-1);
+}
+.arrange-impact strong {
+    color: var(--foreground);
+}
+.arrange-inspector p.arrange-warning,
+.shot-arranger > footer > span.arrange-warning:first-of-type {
+    color: var(--drama-warn);
+}
+@media (max-width: 850px) {
+    .shot-arranger {
+        height: 92dvh;
+        overflow: auto;
+        grid-template-rows: auto auto minmax(370px, 1fr) auto;
+    }
+    .arrange-body {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(192px, 1fr) minmax(156px, 0.9fr);
+    }
+    .arrange-lane {
+        grid-template-columns: 92px minmax(0, 1fr);
+    }
+    .arrange-frame {
+        flex-basis: 140px;
+    }
+    .arrange-thumb,
+    .arrange-thumb img {
+        height: 65px;
+    }
+    .shot-arranger > .arrange-line {
+        padding: var(--space-2);
+    }
+}

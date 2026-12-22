@@ -25,6 +25,7 @@ import {
     type DramaCapability,
     type DramaCast,
     type DramaCastKind,
+    type DramaCastPatch,
     type DramaEpisodeMode,
     type DramaSettings,
     type DramaMediaMode,
@@ -395,7 +396,10 @@ function CastEditor({
     const [previewing, setPreviewing] = useState(false);
     const [name, setName] = useState(cast.lookName || cast.name);
     const [category, setCategory] = useState(cast.category || "");
-    const [aliases, setAliases] = useState(parseList(cast.aliasesJson));
+    const originalAliases = parseList(cast.aliasesJson)
+        .map((alias) => alias.trim())
+        .filter(Boolean);
+    const [aliases, setAliases] = useState(originalAliases);
     const [appearance, setAppearance] = useState(cast.appearance);
     const [voiceInstructions, setVoiceInstructions] = useState(cast.voiceInstructions);
     const [imageFields, setImageFields] = useState<CastImageFieldsValue>({ imagePrompt: cast.imagePrompt || "", imageStyleId: cast.imageStyleId || "", imageStyleName: cast.imageStyleName || "", imageStylePrompt: cast.imageStylePrompt || "" });
@@ -403,19 +407,34 @@ function CastEditor({
     const [to, setTo] = useState<number | null>(cast.lookToChapter || null);
     const [restyle, setRestyle] = useState(true);
     const isLook = Boolean(cast.parentId);
+    const isCharacter = cast.kind === "character" && !isLook;
     const impactQuery = useQuery({ queryKey: dramaKeys.castImpact(projectId, cast.id), queryFn: ({ signal }) => getDramaCastImpact(projectId, cast.id, signal) });
-    const imageDirty = (["imagePrompt", "imageStyleId", "imageStyleName", "imageStylePrompt"] as const).some((key) => (imageFields[key] || "") !== (cast[key] || ""));
-    const contentDirty =
-        imageDirty ||
-        name !== (cast.lookName || cast.name) ||
-        appearance !== cast.appearance ||
-        voiceInstructions !== cast.voiceInstructions ||
-        aliases.join("|") !== parseList(cast.aliasesJson).join("|") ||
-        (isLook && ((from || 0) !== (cast.lookFromChapter || 0) || (to || 0) !== (cast.lookToChapter || 0)));
-    const categoryDirty = !isLook && category.trim() !== (cast.category || "");
-    const dirty = contentDirty || categoryDirty;
-    const fields = { ...(contentDirty ? { name, aliases, appearance, voiceInstructions, ...imageFields } : {}), ...(categoryDirty ? { category: category.trim() } : {}) };
-    const saveFields = () => (isLook ? updateDramaCastLook(projectId, cast.id, { lookName: name, appearance, ...imageFields, fromChapter: from || 0, toChapter: to || 0, restyleSegments: restyle }) : updateDramaCast(projectId, cast.id, fields));
+    const fields: DramaCastPatch = {};
+    if (name.trim() !== (cast.lookName || cast.name).trim()) fields.name = name.trim();
+    if (appearance.trim() !== cast.appearance.trim()) fields.appearance = appearance.trim();
+    if (isCharacter) {
+        if (voiceInstructions.trim() !== cast.voiceInstructions.trim()) fields.voiceInstructions = voiceInstructions.trim();
+        const nextAliases = aliases.map((item) => item.trim()).filter(Boolean);
+        if (JSON.stringify(nextAliases) !== JSON.stringify(originalAliases)) fields.aliases = nextAliases;
+    }
+    const promptInputsChanged = fields.appearance !== undefined || (!isLook && Object.keys(fields).length > 0);
+    if (!isLook && category.trim() !== (cast.category || "")) fields.category = category.trim();
+    for (const key of ["imagePrompt", "imageStyleId", "imageStyleName", "imageStylePrompt"] as const) {
+        const value = (imageFields[key] || "").trim();
+        if (value !== (cast[key] || "").trim()) fields[key] = value;
+    }
+    const rangeChanged = isLook && ((from || 0) !== (cast.lookFromChapter || 0) || (to || 0) !== (cast.lookToChapter || 0));
+    const dirty = Object.keys(fields).length > 0 || rangeChanged;
+    const saveFields = () => {
+        if (!isLook) return updateDramaCast(projectId, cast.id, fields);
+        const { name: lookName, ...look } = fields;
+        return updateDramaCastLook(projectId, cast.id, {
+            ...look,
+            ...(lookName !== undefined ? { lookName } : {}),
+            ...(rangeChanged ? { fromChapter: from || 0, toChapter: to || 0 } : {}),
+            ...(fields.appearance !== undefined ? { restyleSegments: restyle } : {}),
+        });
+    };
     const save = useMutation({
         mutationFn: async () => {
             await saveFields();
@@ -457,7 +476,6 @@ function CastEditor({
     // 素材库选图的失败由选择弹窗内联显示，这里只处理成功。
     const adoptLibraryImage = async (resourceId: string) => imageAdopted(await setDramaCastImage(projectId, cast.id, resourceId, restyle));
     const impact = impactQuery.data;
-    const isCharacter = cast.kind === "character" && !isLook;
     const kindLabel = isLook ? "造型" : CAST_KIND_LABEL[cast.kind];
     const busy = save.isPending || regenerate.isPending || upload.isPending || mediaBusy(cast.imageStatus);
     const parentReady = !isLook || (parent?.imageStatus === "ready" && Boolean(parent.imageResourceId));
@@ -602,7 +620,7 @@ function CastEditor({
                     {isCharacter ? <CastLooks projectId={projectId} character={cast} looks={looks} restyle={restyle} onChanged={onChanged} /> : null}
                     <div className="drama-editor-impact">
                         <Checkbox checked={restyle} onChange={(event) => setRestyle(event.target.checked)}>
-                            让引用它的剧情段视频重新生成
+                            更换参考图或声音后，将关联视频标为待重做
                         </Checkbox>
                         {impact ? (
                             <span>
@@ -610,6 +628,11 @@ function CastEditor({
                             </span>
                         ) : null}
                     </div>
+                    {promptInputsChanged && impact?.segments ? (
+                        <small className="drama-editor-note" role="status">
+                            保存后，关联剧情段需核对提示词。手写内容会保留，可确认沿用或重新撰写。
+                        </small>
+                    ) : null}
                 </div>
             </div>
             <footer className="drama-cast-modal-foot">

@@ -2,10 +2,10 @@ import { nanoid } from "nanoid";
 import { Box3, Euler, Matrix4, Quaternion, Ray, Vector3 } from "three";
 
 import { evaluatePrevisCamera, resolvePrevisSubjectState } from "@/lib/canvas/previs/previs-camera-moves";
-import { resolvePrevisObjectBox } from "@/lib/canvas/previs/previs-frame-bounds";
+import { resolvePrevisFrameBounds, resolvePrevisObjectBox } from "@/lib/canvas/previs/previs-frame-bounds";
 import { isPrevisStandardActor, resolvePrevisMannequinProfile } from "@/lib/canvas/previs/previs-mannequin";
 import { evaluatePrevisActorPose } from "@/lib/canvas/previs/previs-motion";
-import { PREVIS_SENSOR_WIDTH_MM, previsAspectValue, previsHorizontalFov } from "@/lib/canvas/previs/previs-optics";
+import { PREVIS_SENSOR_WIDTH_MM, previsAspectValue, previsFramingDistance, previsHorizontalFov, previsVerticalFov } from "@/lib/canvas/previs/previs-optics";
 import { createPrevisCamera, interpolatePrevisBoneRotation, interpolatePrevisTransform, uniquePrevisName } from "@/lib/canvas/previs/previs-scene";
 import { resolvePrevisActiveCamera, resolvePrevisActiveShot, resolvePrevisViewFraming } from "@/lib/canvas/previs/previs-view-modes";
 import type { PrevisCamera, PrevisMotionClip, PrevisObject, PrevisScene, PrevisShot, PrevisVec3 } from "@/types/previs";
@@ -50,7 +50,7 @@ function freezeObject(object: PrevisObject, time: number, duration: number): Pre
 }
 
 function staticShot(source: PrevisShot, cameraId: string, name: string, shotSize: PrevisShot["shotSize"]): PrevisShot {
-    return { id: nanoid(), cameraId, name, shotSize, duration: source.duration, fps: source.fps, aspectRatio: source.aspectRatio, cameraMove: "static", prompt: "" };
+    return { id: nanoid(), sourceDramaShotId: source.sourceDramaShotId, cameraId, name, shotSize, duration: source.duration, fps: source.fps, aspectRatio: source.aspectRatio, cameraMove: "static", prompt: "" };
 }
 
 /** 取时间区间 [0, duration) 内最后一帧，避免循环动作在 duration 处回到首帧。 */
@@ -88,9 +88,7 @@ export function continuePrevisScene(scene: PrevisScene, shot: PrevisShot): Previ
     };
 }
 
-function dialogueActor(scene: PrevisScene, id: string, time: number) {
-    const object = scene.objects.find((item) => item.id === id && item.visible && (item.kind === "actor" || item.primitive === "character"));
-    if (!object) throw new Error("请选择两位可见演员");
+function dialogueActor(object: PrevisObject, time: number) {
     const { transform } = sampleObject(object, time);
     const { min, max } = resolvePrevisObjectBox({ ...object, transform });
     const height = max.y - min.y;
@@ -98,19 +96,154 @@ function dialogueActor(scene: PrevisScene, id: string, time: number) {
     face.y += height * 0.87;
     const forward = new Vector3(...resolvePrevisSubjectState(object, time).forward);
     const half = max.clone().sub(min).multiplyScalar(0.5);
-    return { name: object.name, face, forward, height, min, max, half };
+    return { object: { ...object, transform }, name: object.name, face, forward, height, min, max, half };
 }
 
 type DialogueActor = ReturnType<typeof dialogueActor>;
-type DialogueView = { name: string; position: Vector3; target: Vector3; focal: number };
+type DialogueView = { name: string; position: Vector3; target: Vector3; focal: number; size: PrevisShot["shotSize"] };
+export type DramaCoveragePreset = "pair" | "reverse" | "over" | "close" | "reaction" | "wide" | "group";
+
+function appendCoverage(scene: PrevisScene, source: PrevisShot, views: DialogueView[]): PrevisScene {
+    const cameras = [...scene.cameras];
+    const shots = [...scene.shots];
+    for (const view of views) {
+        const camera = createPrevisCamera(
+            uniquePrevisName(
+                cameras.map((item) => item.name),
+                view.name,
+            ),
+        );
+        camera.transform.position = view.position.toArray() as PrevisVec3;
+        camera.target = view.target.toArray() as PrevisVec3;
+        camera.focalLength = view.focal;
+        camera.fov = previsHorizontalFov(view.focal);
+        camera.focusDistance = view.position.distanceTo(view.target);
+        cameras.push(camera);
+        shots.push(
+            staticShot(
+                source,
+                camera.id,
+                uniquePrevisName(
+                    shots.map((item) => item.name),
+                    view.name,
+                ),
+                view.size,
+            ),
+        );
+    }
+    return { ...scene, shots, cameras, activeShotId: shots[scene.shots.length].id };
+}
+
+function sightTest(scene: PrevisScene, time: number) {
+    // 布景的包围盒覆盖整片街区，不是实心障碍物。对独立可见对象做机位及视线的近似遮挡检查。
+    const obstacles = scene.objects
+        .filter((item) => item.visible && item.kind !== "layout" && !item.modelScene && item.kind !== "actor" && item.primitive !== "character")
+        .map((item) => {
+            const transform = interpolatePrevisTransform(item.transform, item.keyframes, time);
+            const { min, max } = resolvePrevisObjectBox({ ...item, transform: { ...transform, position: [0, 0, 0] } });
+            const matrix = new Matrix4().makeRotationFromEuler(new Euler(...transform.rotation)).setPosition(...transform.position);
+            return new Box3(min, max).applyMatrix4(matrix);
+        });
+    return (position: Vector3, face: Vector3, allowTargetInside = false) => {
+        const ray = new Ray(position, face.clone().sub(position).normalize());
+        const distance = position.distanceToSquared(face);
+        const hit = new Vector3();
+        return !obstacles.some((box) => box.containsPoint(position) || ((!allowTargetInside || !box.containsPoint(face)) && ray.intersectBox(box, hit) && position.distanceToSquared(hit) < distance));
+    };
+}
+
+const up = new Vector3(0, 1, 0);
+const sideAngles = [0, 15, -15, 32, -32, 50, -50].map((degrees) => (degrees * Math.PI) / 180);
 
 /** 以当前播放头的站位取景，整组三机位在轴线同侧。只新增镜头，不修改演员、原机位或时间轴。 */
 export function createDialogueCoverage(scene: PrevisScene, firstId: string, secondId: string, time: number, viewportAspect?: number): PrevisScene {
-    if (firstId === secondId) throw new Error("请选择两位不同的演员");
+    return coverage(scene, "dialogue", firstId, secondId, time, viewportAspect);
+}
+
+export function createDramaCoverage(scene: PrevisScene, preset: DramaCoveragePreset, firstId: string, secondId: string, time: number, viewportAspect?: number): PrevisScene {
+    return coverage(scene, preset, firstId, secondId, time, viewportAspect);
+}
+
+function coverage(scene: PrevisScene, preset: DramaCoveragePreset | "dialogue", firstId: string, secondId: string, time: number, viewportAspect?: number): PrevisScene {
     const source = resolvePrevisActiveShot(scene);
     if (!source) throw new Error("请先建立镜头");
-    const first = dialogueActor(scene, firstId, time);
-    const second = dialogueActor(scene, secondId, time);
+    const aspect = previsAspectValue(source.aspectRatio, viewportAspect);
+    const active = resolvePrevisActiveCamera(scene);
+    const frame = active && evaluatePrevisCamera(scene, active, time);
+    const clear = sightTest(scene, time);
+
+    if (preset === "wide") {
+        if (!frame) throw new Error("请先建立摄影机");
+        const target = new Vector3(...frame.target);
+        const offset = new Vector3(...frame.position).sub(target);
+        if (offset.lengthSq() < 1e-6) offset.set(0, 0, 3);
+        for (const scale of [1.6, 1.3, 1.1])
+            for (const angle of sideAngles) {
+                const position = target.clone().addScaledVector(offset.clone().applyAxisAngle(up, angle), scale);
+                position.y = Math.max(0.05, position.y);
+                if (clear(position, target, true)) {
+                    return appendCoverage(scene, source, [{ name: "环境交代", size: "extreme_wide", position, target, focal: Math.min(28, frame.focalLength) }]);
+                }
+            }
+        throw new Error("当前机位后方有遮挡，请调整摄影机再试");
+    }
+
+    const actors = scene.objects.filter((item) => item.visible && (item.kind === "actor" || item.primitive === "character")).map((item) => dialogueActor(item, time));
+    const first = actors.find((actor) => actor.object.id === firstId);
+    const second = actors.find((actor) => actor.object.id === secondId);
+    // 手臂展开的包围盒会误挡正常的过肩镜头。只检查其他演员的头部与前景身体。
+    const visible = (position: Vector3, subject: DialogueActor) => {
+        if (!clear(position, subject.face)) return false;
+        const line = subject.face.clone().sub(position);
+        const length = line.lengthSq();
+        return !actors.some((other) => {
+            if (other === subject) return false;
+            const progress = other.face.clone().sub(position).dot(line) / length;
+            if (progress >= 1) return false;
+            const hit = position.clone().addScaledVector(line, Math.max(progress, 0));
+            return hit.y >= other.min.y && hit.y <= other.max.y && Math.hypot(hit.x - other.face.x, hit.z - other.face.z) < other.height * 0.11;
+        });
+    };
+
+    if (preset === "group") {
+        if (actors.length < 3) throw new Error("多人机位至少需要三位可见演员");
+        const objects = actors.map((actor) => actor.object);
+        const center = actors.reduce((sum, actor) => sum.add(actor.face), new Vector3()).divideScalar(actors.length);
+        const view = frame ? new Vector3(...frame.position).sub(center).setY(0) : new Vector3();
+        if (view.lengthSq() < 1e-6) view.set(0, 0, 1);
+        view.normalize();
+        for (const angle of sideAngles)
+            for (const focal of [35, 28, 22]) {
+                const direction = view.clone().applyAxisAngle(up, angle).setY(0.16).normalize();
+                const bounds = resolvePrevisFrameBounds(objects, undefined, aspect, previsVerticalFov(focal, aspect), direction)!;
+                const position = bounds.target.clone().addScaledVector(direction, bounds.fitDistance * 1.1);
+                if (actors.every((actor) => visible(position, actor))) return appendCoverage(scene, source, [{ name: "多人全景", size: "wide", position, target: bounds.target, focal }]);
+            }
+        throw new Error("多人站位有遮挡，请错开演员或移开遮挡物");
+    }
+
+    if (!first) throw new Error("请选择一位可见的主角");
+    if (preset === "close" && (!second || second === first || first.face.clone().sub(second.face).setY(0).length() <= 0.2)) {
+        const view = portrait(
+            first,
+            "主角特写",
+            sideAngles.map((angle) => first.forward.clone().applyAxisAngle(up, angle)),
+        );
+        if (view) return appendCoverage(scene, source, [view]);
+        throw new Error("主角前方有遮挡，请调整站位或移开遮挡物");
+    }
+    if (!second || second === first) throw new Error("请选择两位不同的可见演员");
+
+    function portrait(subject: DialogueActor, label: string, directions: Vector3[], medium = false): DialogueView | undefined {
+        const target = subject.face.clone();
+        target.y -= subject.height * (medium ? 0.12 : 0.035);
+        const width = subject.height * (medium ? 0.56 : 0.31);
+        for (const focal of medium ? [50, 40, 32] : [75, 60, 50])
+            for (const direction of directions) {
+                const position = subject.face.clone().addScaledVector(direction, previsFramingDistance(width, focal, aspect));
+                if (visible(position, subject)) return { name: label + " · " + subject.name, size: medium ? "medium" : "close_up", position, target, focal };
+            }
+    }
     const axis = second.face.clone().sub(first.face).setY(0);
     const separation = axis.length();
     if (!(separation > 0.2)) throw new Error("演员站位过近，请拉开距离再生成对话机位");
@@ -122,36 +255,18 @@ export function createDialogueCoverage(scene: PrevisScene, firstId: string, seco
         .clone()
         .lerp(second.face, 0.5)
         .setY((top + bottom) / 2);
-    const active = resolvePrevisActiveCamera(scene);
-    const current = active ? new Vector3(...evaluatePrevisCamera(scene, active, time).position).sub(middle) : null;
+    const current = frame ? new Vector3(...frame.position).sub(middle) : null;
     // 并排同向时尽量拍到正脸。面对面时优先沿用原摄影机所在的一侧。
     const facing = first.forward.clone().add(second.forward).dot(side);
     if ((Math.abs(facing) > 1 ? facing : current?.dot(side) || facing) < 0) side.negate();
 
-    // 布景的包围盒覆盖整片街区，不是实心障碍物。对独立可见对象做机位及视线的近似遮挡检查。
-    const obstacles = scene.objects
-        .filter((item) => item.visible && item.id !== firstId && item.id !== secondId && item.kind !== "layout")
-        .map((item) => {
-            const transform = interpolatePrevisTransform(item.transform, item.keyframes, time);
-            const { min, max } = resolvePrevisObjectBox({ ...item, transform: { ...transform, position: [0, 0, 0] } });
-            const matrix = new Matrix4().makeRotationFromEuler(new Euler(...transform.rotation)).setPosition(...transform.position);
-            return new Box3(min, max).applyMatrix4(matrix);
-        });
-    const clear = (position: Vector3, face: Vector3) => {
-        const ray = new Ray(position, face.clone().sub(position).normalize());
-        const distance = position.distanceToSquared(face);
-        const hit = new Vector3();
-        return !obstacles.some((box) => box.containsPoint(position) || (ray.intersectBox(box, hit) && position.distanceToSquared(hit) < distance));
-    };
-
-    const aspect = previsAspectValue(source.aspectRatio, viewportAspect);
     const projectedHalf = (direction: Vector3) => Math.max(...[first, second].map(({ half }) => Math.abs(direction.x) * half.x + Math.abs(direction.z) * half.z));
     const frameWidth = Math.max(separation + 2 * projectedHalf(axis), (top - bottom) * aspect) * 1.1;
     const wide = (): DialogueView | undefined => {
         for (const focal of [35, 28, 22]) {
             const distance = (frameWidth * focal) / PREVIS_SENSOR_WIDTH_MM + projectedHalf(side);
             const position = middle.clone().addScaledVector(side, distance);
-            if (clear(position, first.face) && clear(position, second.face)) return { name: "双人全景", position, target: middle, focal };
+            if (visible(position, first) && visible(position, second)) return { name: "双人全景", size: "wide", position, target: middle, focal };
         }
     };
     const over = (near: DialogueActor, far: DialogueActor, sign: number): DialogueView | undefined => {
@@ -168,42 +283,49 @@ export function createDialogueCoverage(scene: PrevisScene, firstId: string, seco
                 .addScaledVector(axis, -sign * back)
                 .addScaledVector(side, offset * spread);
             position.y += 0.05;
-            if (clear(position, far.face)) return { name: `过${near.name}肩拍${far.name}`, position, target, focal };
+            if (visible(position, far)) return { name: `过${near.name}肩拍${far.name}`, size: "medium", position, target, focal };
         }
     };
+
+    // 正反打优先靠近视线轴，两台都能看清脸才采用这一侧。过肩保留前景人物。
+    const single = (actor: DialogueActor, sign: number, label: string, medium = false) => {
+        if (actor.forward.dot(axis) * sign < -0.55) sign *= -1;
+        const angles = actor.forward.dot(side) > 0.7 ? [0.3, 0.55, 0, 1] : [1.65, 1, 0.55, 0.2];
+        return portrait(
+            actor,
+            label,
+            angles.map((k) =>
+                side
+                    .clone()
+                    .addScaledVector(axis, k * sign)
+                    .normalize(),
+            ),
+            medium,
+        );
+    };
     for (let attempt = 0; attempt < 2; attempt++, side.negate()) {
-        const master = wide();
-        const reverse = over(first, second, 1);
-        const counter = over(second, first, -1);
-        if (!master || !reverse || !counter) continue;
-        const cameras = [...scene.cameras];
-        const shots = [...scene.shots];
-        for (const view of [master, reverse, counter]) {
-            const camera = createPrevisCamera(
-                uniquePrevisName(
-                    cameras.map((item) => item.name),
-                    view.name,
-                ),
-            );
-            camera.transform.position = view.position.toArray() as PrevisVec3;
-            camera.target = view.target.toArray() as PrevisVec3;
-            camera.focalLength = view.focal;
-            camera.fov = previsHorizontalFov(view.focal);
-            camera.focusDistance = view.position.distanceTo(view.target);
-            cameras.push(camera);
-            shots.push(
-                staticShot(
-                    source,
-                    camera.id,
-                    uniquePrevisName(
-                        shots.map((item) => item.name),
-                        view.name,
-                    ),
-                    view === master ? "wide" : "medium",
-                ),
-            );
+        let views: (DialogueView | undefined)[];
+        switch (preset) {
+            case "dialogue":
+                views = [wide(), over(first, second, 1), over(second, first, -1)];
+                break;
+            case "pair":
+                views = [wide()];
+                break;
+            case "over":
+                views = [over(second, first, -1)];
+                break;
+            case "close":
+                views = [single(first, 1, "主角特写")];
+                break;
+            case "reaction":
+                views = [single(second, -1, "听者反应")];
+                break;
+            case "reverse":
+                views = [single(first, 1, "正打", true), single(second, -1, "反打", true)];
+                break;
         }
-        return { ...scene, shots, cameras, activeShotId: shots[scene.shots.length].id };
+        if (views.every((view): view is DialogueView => !!view)) return appendCoverage(scene, source, views);
     }
     throw new Error("对话机位两侧都有遮挡，请调整站位或移开遮挡物");
 }

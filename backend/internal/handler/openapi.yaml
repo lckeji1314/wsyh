@@ -1107,23 +1107,177 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { description: 作业已离开队列，reason 为 drama_job_not_cancelable }
+  /dramas/{id}/voice-tasks/{operationId}:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string } }
+      - { in: path, name: operationId, required: true, schema: { type: string, maxLength: 128 } }
+    get:
+      tags: [dramas]
+      summary: 按配音操作编号找回本人的任务
+      description: 查询当前用户在该作品通过 POST /tasks 创建的配音任务。创建时 idempotencyKey 与 input.metadata.clientOperationId 一致，input.metadata.source 为 drama-voice。重复提交同一内容复用任务，修改参数复用同一编号返回 409。
+      responses:
+        "200": { description: 业务信封的 data.taskId 为原任务 ID，查询不创建新任务 }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /dramas/{id}/episodes/{episodeId}/history:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string } }
+      - { in: path, name: episodeId, required: true, schema: { type: string } }
+    get:
+      tags: [dramas]
+      summary: 读取当前稿和版本摘要
+      description: 省略 chapterId 时返回本集分镜历史，指定本集章节时返回整章原文历史。data 包含 current、versions、revision、baseHash 与 affectedEpisodes。每条摘要包含 id、number、label、origin、createdAt、fingerprint、shotCount、segmentCount、durationMs、wordCount。
+      parameters:
+        - { in: query, name: chapterId, schema: { type: string } }
+      responses:
+        "200": { description: 当前内容与按版本号倒序排列的留稿摘要 }
+        "404": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [dramas]
+      summary: 为当前分镜或整章原文手动留稿
+      description: 内容与最近版本一致时更新该版本名称。传入读取历史时返回的 revision 和 baseHash。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [label, revision, baseHash]
+              properties:
+                chapterId: { type: string }
+                label: { type: string, minLength: 1, maxLength: 120 }
+                revision: { type: integer, format: int64, minimum: 0 }
+                baseHash: { type: string }
+      responses:
+        "200": { description: 保存的版本摘要 }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /dramas/{id}/episodes/{episodeId}/history/{versionId}:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string } }
+      - { in: path, name: episodeId, required: true, schema: { type: string } }
+      - { in: path, name: versionId, required: true, schema: { type: string } }
+    get:
+      tags: [dramas]
+      summary: 按归属读取指定历史稿
+      parameters:
+        - { in: query, name: chapterId, schema: { type: string } }
+      responses:
+        "200": { description: 分镜返回 shots、segments 和 casts，章节返回 title、sourceText }
+        "404": { $ref: "#/components/responses/Error" }
+  /dramas/{id}/episodes/{episodeId}/history/{versionId}/restore:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string } }
+      - { in: path, name: episodeId, required: true, schema: { type: string } }
+      - { in: path, name: versionId, required: true, schema: { type: string } }
+    post:
+      tags: [dramas]
+      summary: 恢复整章原文、整集分镜或一个镜头
+      description: 指定 chapterId 恢复整章原文。不传 chapterId 时默认恢复整集分镜，同时提供 sourceShotId 和 targetShotId 时仅将历史镜头文字、设定与时长恢复至当前目标镜头。恢复前自动留稿，恢复后不自动发起生成。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, baseHash]
+              properties:
+                chapterId: { type: string }
+                sourceShotId: { type: string }
+                targetShotId: { type: string }
+                revision: { type: integer, format: int64, minimum: 0 }
+                baseHash: { type: string }
+      responses:
+        "200": { description: 恢复后保存的版本摘要 }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /dramas/{id}/episodes/{episodeId}/arrange:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string } }
+      - { in: path, name: episodeId, required: true, schema: { type: string } }
+    post:
+      tags: [dramas]
+      summary: 预览或提交镜头与剧情段编排
+      description: 不带 confirmation 时只预演。确认后原样重发并携带返回的 confirmation，提交前重新校验版本和影响。分割点以镜内毫秒及 Unicode 字符数表示。段列表按最终顺序提交，每镜恰好一次。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, segments]
+              properties:
+                revision: { type: integer, format: int64, minimum: 0 }
+                confirmation: { type: string }
+                edits:
+                  type: array
+                  items:
+                    type: object
+                    required: [kind, shotId]
+                    properties:
+                      kind: { type: string, enum: [split, merge] }
+                      shotId: { type: string }
+                      newId: { type: string }
+                      otherId: { type: string }
+                      atMs: { type: integer }
+                      dialogueAt: { type: integer, minimum: 0 }
+                      actionAt: { type: integer, minimum: 0 }
+                segments:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [sourceId, shotIds]
+                    properties:
+                      sourceId: { type: string, description: 原剧情段 ID，拆段时可重复使用 }
+                      shotIds: { type: array, minItems: 1, items: { type: string } }
+      responses:
+        "200": { description: 返回 applied、confirmation、shotCount、retired、warnings 和各段时长、参考数量、续接及视频影响 segments。仅提交成功后附带最终顺序的真实镜头 ID 列表 shotIds }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /dramas/{id}/episodes/{episodeId}/approve:
     parameters:
       - { in: path, name: id, required: true, schema: { type: string } }
       - { in: path, name: episodeId, required: true, schema: { type: string } }
     post:
       tags: [dramas]
-      summary: 确认本集提示词或样片
-      description: 分镜重写失败且原有提示词全部就绪时，可传 useExistingPrompts 和当前集 revision 确认沿用原稿。保留原有生成放行状态与段视频。
+      summary: 处理本集候选分镜、确认提示词或样片
+      description: 常规确认无需请求体。恢复分镜后 historyMediaHeld 为真，确认文字需提交 revision，不会自动生成媒体。出现 storyboardCandidate 时，提交当前集 revision 和 storyboardDecision。accept 替换本集分镜及剧情段，随后撰写提示词，原样导入则保留已有文本。discard 放弃候选稿，恢复此前制作状态。采纳后仍需单独确认提示词。重写失败且 canDiscardStoryboard 为 true 时也可用 discard 返回原稿。原有提示词全部就绪时，可传 useExistingPrompts 和当前集 revision 沿用原稿，保留原有生成放行状态与段视频。
       requestBody:
         content:
           application/json:
             schema:
               type: object
-              required: [useExistingPrompts, revision]
+              required: [revision]
+              oneOf:
+                - not:
+                    anyOf:
+                      - required: [useExistingPrompts]
+                      - required: [storyboardDecision]
+                - required: [useExistingPrompts]
+                - required: [storyboardDecision]
               properties:
                 useExistingPrompts: { type: boolean, enum: [true] }
+                storyboardDecision: { type: string, enum: [accept, discard] }
                 revision: { type: integer, format: int64, minimum: 0 }
+      responses:
+        "200": { description: 业务信封的 data 为更新后的单集详情 }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /dramas/{id}/episodes/{episodeId}/rescript:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string } }
+      - { in: path, name: episodeId, required: true, schema: { type: string } }
+    post:
+      tags: [dramas]
+      summary: 从当前原文重新改编或导入分镜
+      description: 使用作品设置，能直接解析的分镜跳过文本模型。已有镜头时，成功后在单集详情的 storyboardCandidate 返回 shots 和 durationMs，等待通过 approve 选择采用或放弃。此期间和生成失败时保留原有镜头、剧情段和视频。
       responses:
         "200": { description: 业务信封的 data 为更新后的单集详情 }
         "400": { $ref: "#/components/responses/Error" }
@@ -1137,7 +1291,7 @@ paths:
     post:
       tags: [dramas]
       summary: 按本次选择的模型和技能重新设计整集分镜或重写全部段提示词
-      description: storyboard_and_prompts 要求提供 script 和 prompt 两步，prompts 只提供 prompt。提交时校验本集版本。暂停或已完成的作品只运行本次文字作业，新稿就绪后可单独确认本集。
+      description: storyboard_and_prompts 要求提供 script 和 prompt 两步，prompts 只提供 prompt。提交时校验本集版本。整集重写且已有镜头时，单集详情通过 storyboardCandidate 返回候选镜头 shots 和总时长 durationMs。采用前不会替换分镜或发起后续提示词任务。暂停或已完成的作品仅运行本次文字任务，提示词就绪后需单独确认本集。
       requestBody:
         required: true
         content:
@@ -1164,7 +1318,7 @@ paths:
     post:
       tags: [dramas]
       summary: 请求指定剧情段生成视频
-      description: 逐段检查有效提示词、当前生成状态和模型规格。样片确认、整集重写审阅与尾帧依赖按作品设置执行。
+      description: 逐段检查有效提示词、当前生成状态和模型规格。样片确认、整集重写审阅与尾帧依赖按作品设置执行。恢复稿仅提交指定段。详情的 request.pendingImageCastIds 列出待补设定，plannedImageCount 为补齐后的预计图片数，不含尾帧。
       requestBody:
         required: true
         content:
@@ -1182,6 +1336,7 @@ paths:
                     channelId: { type: string }
                     modelKey: { type: string }
                 onlySelected: { type: boolean, default: false, description: 仅放行所选段及所需参考图 }
+                expectedRevision: { type: integer, format: int64, minimum: 0, description: 当前集版本，变化时返回 409 }
       responses:
         "200": { description: 业务信封的 data.queued 为本次入队段数 }
         "400": { $ref: "#/components/responses/Error" }
@@ -1217,10 +1372,86 @@ paths:
       responses:
         "200": { description: 参考顺序和正文已保存 }
         "409": { $ref: "#/components/responses/Error" }
+  /dramas/{id}/shots/search:
+    parameters:
+      - { in: path, name: id, required: true, schema: { type: string } }
+    post:
+      tags: [dramas]
+      summary: 在作品内跨集查找分镜
+      description: 按出镜角色名、场景、说话人、台词、动作或原文片段搜索，排除待删除镜头。按集号、镜头位置顺序返回前 60 条。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: { type: string, minLength: 1, maxLength: 120, description: 去除首尾空白后的关键词 }
+      responses:
+        "200":
+          description: 业务信封的 data.matches 为命中的分镜
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      matches:
+                        type: array
+                        maxItems: 60
+                        items:
+                          type: object
+                          properties:
+                            id: { type: string }
+                            episodeId: { type: string }
+                            episodeNumber: { type: integer }
+                            position: { type: integer, minimum: 0, description: 从零开始的镜头位置 }
+                            sourceNumber: { type: string }
+                            scene: { type: string }
+                            speaker: { type: string }
+                            dialogue: { type: string }
+                            action: { type: string }
+                            sourceQuote: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /dramas/{id}/shots/{shotId}:
     parameters: &dramaShotParams
       - { in: path, name: id, required: true, schema: { type: string } }
       - { in: path, name: shotId, required: true, schema: { type: string } }
+    patch:
+      tags: [dramas]
+      summary: 编辑分镜内容和出镜素材
+      description: 仅更新提交的字段。出镜角色与说话人独立，素材须属于当前作品。空数组清除对应选择。手选的段参考图保持原顺序，自动参考变化时同步调整手写提示词中的图号，无法保留引用时拒绝修改。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                castIds: { type: array, items: { type: string }, uniqueItems: true, description: 出镜角色本体 ID。移除角色会同时移除其造型 }
+                lookCastIds: { type: array, items: { type: string }, uniqueItems: true, description: 所选出镜角色的造型 ID，每个角色最多一套 }
+                propIds: { type: array, items: { type: string }, uniqueItems: true }
+                sceneCastId: { type: string, description: 选择场景时同步场景名。空字符串解除绑定并保留原场景文字 }
+                speaker: { type: string, maxLength: 60 }
+                dialogue: { type: string, maxLength: 500 }
+                action: { type: string, maxLength: 1000 }
+                shotSize: { type: string, maxLength: 30 }
+                camera: { type: string, maxLength: 60 }
+                imagePrompt: { type: string, maxLength: 2000 }
+                videoPrompt: { type: string, maxLength: 2000 }
+                transition: { type: string, enum: [cut, fadeblack, fadewhite] }
+                durationSeconds: { type: number, minimum: 1, maximum: 60, description: 总时长仍受本段视频模型上限约束 }
+      responses:
+        "200": { description: 业务信封的 data.shot 为保存后的分镜 }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
     delete:
       tags: [dramas]
       summary: 删除分镜

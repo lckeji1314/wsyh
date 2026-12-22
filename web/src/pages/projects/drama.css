@@ -119,6 +119,9 @@
 }
 
 /* ===== 新建流程：铺满工作区的三栏 ===== */
+.drama-create-page {
+    container: drama-create / inline-size;
+}
 .drama-compose-head {
     display: flex;
     align-items: center;
@@ -136,6 +139,7 @@
     display: flex;
     flex-direction: column;
     height: 100%;
+    overflow-y: auto;
     padding: 0 16px 16px;
 }
 .drama-compose-empty .drama-compose-head {
@@ -163,6 +167,26 @@
         border-color 180ms ease,
         box-shadow 180ms ease,
         background-color 180ms ease;
+}
+.drama-drop.is-pasting {
+    width: 100%;
+    max-width: 860px;
+    margin-inline: auto;
+    padding: var(--space-4);
+    min-height: 300px;
+}
+.drama-paste-editor {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: var(--space-3);
+    width: 100%;
+    flex: 1;
+    min-height: 0;
+}
+.drama-paste-editor textarea.ant-input {
+    height: 100%;
+    resize: none;
+    line-height: 1.8;
 }
 .dark .drama-drop {
     background: radial-gradient(64% 58% at 50% -10%, rgba(129, 140, 248, 0.14), rgba(56, 189, 248, 0.06) 48%, transparent 74%), var(--user-surface, #151821);
@@ -253,28 +277,9 @@
     min-height: 0;
     background: var(--background);
 }
-@media (max-width: 1280px) {
+@container drama-create (max-width: 1260px) {
     .drama-compose {
         grid-template-columns: 260px minmax(0, 1fr) 340px;
-    }
-}
-@media (max-width: 1024px) {
-    .drama-compose {
-        grid-template-columns: minmax(0, 1fr) 340px;
-    }
-    .drama-compose-novel {
-        display: none;
-    }
-}
-@media (max-width: 760px) {
-    .drama-compose {
-        grid-template-columns: 1fr;
-        grid-template-rows: auto auto;
-        height: auto;
-    }
-    .drama-compose-side {
-        border-left: 0;
-        border-top: 1px solid var(--drama-line);
     }
 }
 
@@ -310,10 +315,12 @@
 }
 
 .drama-compose-main {
+    container: drama-options / inline-size;
     min-height: 0;
     overflow-y: auto;
     padding: 20px 28px 28px;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 28px;
     align-content: start;
 }
@@ -324,6 +331,7 @@
 .drama-compose-text {
     max-height: 420px;
     overflow-y: auto;
+    overflow-wrap: anywhere;
     padding: 16px 24px;
     border-radius: var(--radius-xl);
     border: 1px solid var(--drama-line);
@@ -395,6 +403,32 @@
     border-top: 1px solid var(--drama-line);
     background: var(--background);
 }
+@container drama-create (max-width: 1080px) {
+    .drama-compose {
+        display: flex;
+        flex-direction: column;
+        overflow-y: auto;
+    }
+    .drama-compose-novel {
+        flex: 0 0 clamp(390px, 52vh, 560px);
+        border-right: 0;
+        border-bottom: 1px solid var(--drama-line);
+    }
+    .drama-compose-main,
+    .drama-compose-side,
+    .drama-compose-side-scroll {
+        flex: none;
+        overflow: visible;
+    }
+    .drama-compose-main {
+        padding: var(--space-4);
+        gap: var(--space-5);
+    }
+    .drama-compose-side {
+        border-left: 0;
+        border-top: 1px solid var(--drama-line);
+    }
+}
 .drama-compose-estimate {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -435,6 +469,7 @@
     margin-bottom: 12px;
 }
 .drama-section-title h2 {
+    flex-shrink: 0;
     font-size: var(--fs-section);
     font-weight: 600;
 }
@@ -1055,12 +1090,23 @@
     cursor: pointer;
     padding-block: var(--space-2);
 }
-.drama-review-mode span {
+.drama-review-mode > span > span {
     display: block;
     margin-top: 4px;
     font-size: var(--fs-tiny);
     color: var(--drama-muted);
     line-height: 1.55;
+}
+.drama-compose-main .drama-review-modes {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@container drama-options (max-width: 600px) {
+    .drama-compose-main .drama-review-modes {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .drama-review-mode {
+        padding: var(--space-3);
+    }
 }
 
 /* ===== 制作台 ===== */
@@ -1086,7 +1132,7 @@
 }
 .drama-topbar {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto minmax(584px, 1fr);
     grid-template-areas: "context stages controls";
     align-items: center;
     gap: var(--space-1) var(--space-3);
@@ -1265,26 +1311,35 @@
     background: var(--drama-err);
     color: #fff;
 }
-@container drama-studio (max-width: 1450px) {
+@container drama-studio (max-width: 1600px) {
     .drama-topbar-progress {
         display: none;
     }
 }
-@container drama-studio (max-width: 1320px) {
+@container drama-studio (max-width: 1440px) {
     .drama-topbar {
         grid-template-columns: minmax(0, 1fr) auto;
         grid-template-areas: "context controls" "stages stages";
         column-gap: var(--space-2);
     }
 }
-@container drama-studio (max-width: 640px) {
+@container drama-studio (max-width: 1000px) {
+    .drama-topbar {
+        grid-template-areas: "context tools" "stages actions";
+    }
+    .drama-topbar-controls {
+        display: contents;
+    }
+    .drama-topbar-actions {
+        padding-right: 0;
+        border-right: 0;
+    }
+}
+@container drama-studio (max-width: 800px) {
     .drama-topbar {
         grid-template-areas: "context tools" "actions actions" "stages stages";
         grid-template-rows: minmax(var(--space-12), auto) minmax(var(--space-10), auto) auto;
         padding: var(--space-1) var(--space-2);
-    }
-    .drama-topbar-controls {
-        display: contents;
     }
     .drama-topbar-title {
         flex-direction: column;
@@ -1304,7 +1359,7 @@
         height: var(--space-10);
     }
     .drama-topbar-tools {
-        max-width: min(66cqi, 20rem);
+        max-width: min(60cqi, 20rem);
     }
 }
 
@@ -1322,8 +1377,10 @@
 .drama-body.is-rail-hidden.is-inspector-hidden {
     grid-template-columns: minmax(0, 1fr);
 }
-.drama-body.is-rail-hidden .drama-rail {
-    display: none;
+@media (min-width: 721px) {
+    .drama-body.is-rail-hidden .drama-rail {
+        display: none;
+    }
 }
 @media (max-width: 1280px) {
     .drama-body {
@@ -1640,6 +1697,7 @@
 
 /* 中栏 */
 .drama-main {
+    container: drama-episode / inline-size;
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -6080,7 +6138,18 @@
 .drama-compose-formats {
     width: 100%;
     max-width: 860px;
+    flex: none;
     margin: 0 auto 12px;
+}
+.drama-root .drama-import-toggle {
+    display: flex;
+    width: fit-content;
+    padding-block: var(--space-2);
+    font-size: var(--fs-label);
+}
+.drama-compose-formats .drama-import-toggle {
+    margin-top: var(--space-2);
+    margin-inline: auto;
 }
 @media (max-width: 720px) {
     .drama-media-modes.is-row,
@@ -6247,6 +6316,32 @@
     gap: 12px;
     padding: 8px 20px;
 }
+.drama-episode-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+}
+@container drama-episode (max-width: 900px) {
+    .drama-ep-header {
+        flex-wrap: wrap;
+        gap: var(--space-1);
+        padding-inline: var(--space-3);
+    }
+    .drama-ep-header .drama-ep-heading {
+        flex-basis: 100%;
+    }
+}
+@container drama-studio (max-width: 640px) {
+    .drama-episode-tools .ant-btn {
+        padding-inline: var(--space-1);
+        font-size: var(--fs-tiny);
+    }
+    .drama-episode-tools .ant-btn-icon,
+    .drama-stage-nav-item svg {
+        display: none;
+    }
+}
 .drama-ep-heading {
     display: flex;
     flex: 1;
@@ -6260,10 +6355,15 @@
 }
 .drama-ep-heading h2 {
     min-width: 0;
-    overflow: hidden;
     font-size: var(--fs-section);
+}
+.drama-ep-heading h2 > span {
+    overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+}
+.drama-ep-heading .drama-title-edit {
+    flex: none;
 }
 .drama-ep-heading p {
     flex: none;
@@ -6276,7 +6376,7 @@
     flex: 1;
     min-width: 0;
 }
-@media (max-width: 960px) {
+@container drama-episode (max-width: 560px) {
     .drama-ep-heading p {
         display: none;
     }
@@ -8542,6 +8642,7 @@
 
 /* ===== 制作步骤：文字步骤（文本模型 + 技能）与参考图（图片模型 + 分辨率），一类一行 ===== */
 .drama-steps {
+    container: drama-steps / inline-size;
     display: grid;
     border: 1px solid var(--drama-line);
     border-radius: var(--radius-lg);
@@ -8560,7 +8661,7 @@
 }
 .drama-step-row {
     display: grid;
-    grid-template-columns: 148px repeat(3, minmax(0, 1fr));
+    grid-template-columns: 148px minmax(0, 1fr) minmax(190px, 1.4fr) minmax(104px, 0.85fr);
     align-items: start;
     gap: 10px 16px;
     padding: 14px 16px;
@@ -8591,6 +8692,7 @@
 }
 .drama-step-field {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 4px;
     min-width: 0;
 }
@@ -8649,13 +8751,23 @@
     outline: 2px solid var(--control-focus-ring);
     outline-offset: 1px;
 }
-@media (max-width: 960px) {
+@container drama-steps (max-width: 720px) {
+    .drama-step-row {
+        grid-template-columns: minmax(0, 1fr) minmax(180px, 1.5fr) minmax(104px, 0.85fr);
+        column-gap: var(--space-2);
+    }
+    .drama-step-row.is-image {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .drama-step-label {
+        grid-column: 1 / -1;
+        padding-top: 0;
+    }
+}
+@container drama-steps (max-width: 456px) {
     .drama-step-row,
     .drama-step-row.is-image {
         grid-template-columns: minmax(0, 1fr);
-    }
-    .drama-step-label {
-        padding-top: 0;
     }
 }
 

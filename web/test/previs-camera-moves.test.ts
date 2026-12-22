@@ -14,7 +14,8 @@ import {
 } from "@/lib/canvas/previs/previs-camera-techniques";
 import { previsAspectValue, previsFramingDistance, previsVerticalFov } from "@/lib/canvas/previs/previs-optics";
 import { compilePrevisPrompt } from "@/lib/canvas/previs/previs-prompt-compiler";
-import { createPrevisActor, createPrevisCamera, createPrevisScene, previsIdentityTransform } from "@/lib/canvas/previs/previs-scene";
+import { createPrevisActor, createPrevisCamera, createPrevisObject, createPrevisScene, previsIdentityTransform } from "@/lib/canvas/previs/previs-scene";
+import { createDialogueCoverage, createDramaCoverage } from "@/lib/canvas/previs/previs-shot-tools";
 import { applyPrevisActorTravel } from "@/lib/canvas/previs/previs-travel";
 import { resolvePrevisViewFraming } from "@/lib/canvas/previs/previs-view-modes";
 import type { PrevisCamera, PrevisCameraMoveSegment, PrevisCameraTechnique, PrevisObject, PrevisScene, PrevisVec3 } from "@/types/previs";
@@ -36,6 +37,77 @@ function expectVec(actual: PrevisVec3, expected: PrevisVec3, digits = 4) {
 }
 
 const distance = (a: PrevisVec3, b: PrevisVec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+describe("短剧机位", () => {
+    test("正反打保持同侧，其他预设只追加指定镜头并保留原机位、走位、时长与画幅", () => {
+        const a = createPrevisActor("甲", [-1, 0, 0]);
+        const b = createPrevisActor("乙", [1, 0, 0]);
+        a.transform.rotation[1] = Math.PI / 2;
+        b.transform.rotation[1] = -Math.PI / 2;
+        const { scene } = setup([], [a, b]);
+        scene.shots[0].sourceDramaShotId = "原镜头";
+        const before = structuredClone(scene);
+        const reverse = createDramaCoverage(scene, "reverse", a.id, b.id, 0);
+        expect(reverse.shots.slice(1).map((shot) => shot.name)).toEqual(["正打 · 甲", "反打 · 乙"]);
+        expect(reverse.cameras.slice(1).map((cam) => cam.target[0])).toEqual([-1, 1]);
+        expect(reverse.activeShotId).toBe(reverse.shots[1].id);
+        expect(reverse.shots.slice(1).every((shot) => shot.sourceDramaShotId === "原镜头")).toBe(true);
+        expect(reverse.cameras.slice(1).every((cam) => cam.transform.position[2] > 0)).toBe(true);
+        expect(reverse.shots.slice(1).every((shot) => shot.duration === 6 && shot.aspectRatio === scene.shots[0].aspectRatio && shot.fps === scene.shots[0].fps)).toBe(true);
+        expect(reverse.cameras[0]).toBe(scene.cameras[0]);
+        expect(reverse.shots[0]).toBe(scene.shots[0]);
+        expect(reverse.objects).toBe(scene.objects);
+        const pair = createDramaCoverage(scene, "pair", a.id, b.id, 0);
+        expect(pair.shots).toHaveLength(2);
+        expect(pair.shots[1].name).toBe("双人全景");
+        expect(createDramaCoverage(pair, "pair", a.id, b.id, 0).shots[2].name).toBe("双人全景 2");
+        const over = createDramaCoverage(scene, "over", a.id, b.id, 0);
+        expect(over.shots[1].name).toBe("过乙肩拍甲");
+        expect(over.cameras[1].target[0]).toBe(-1);
+        const reaction = createDramaCoverage(scene, "reaction", a.id, b.id, 0);
+        expect(reaction.shots[1].shotSize).toBe("close_up");
+        expect(reaction.cameras[1].target[0]).toBe(1);
+        expect(
+            createDialogueCoverage(scene, a.id, b.id, 0)
+                .shots.slice(1)
+                .map((shot) => shot.name),
+        ).toEqual(["双人全景", "过甲肩拍乙", "过乙肩拍甲"]);
+        expect(scene).toEqual(before);
+    });
+
+    test("特写使用播放头走位，自动避开遮挡，环境交代允许无人并沿运镜后的机位拉远", () => {
+        const hero = applyPrevisActorTravel(createPrevisActor("主角"), { from: [0, 0, 0], to: [0, 0, 8], start: 0, duration: 6, style: "walk" });
+        const { scene } = setup([], [hero]);
+        const close = createDramaCoverage(scene, "close", hero.id, "", 3);
+        expect(close.cameras[1].target[2]).toBeCloseTo(resolvePrevisSubjectState(hero, 3).root[2]);
+        const actor = createPrevisActor();
+        const pillar = createPrevisObject("box", "立柱", [0, 1.5, 0.5]);
+        pillar.transform.scale = [0.1, 2, 0.1];
+        const blocked = setup([], [actor, pillar]).scene;
+        expect(Math.abs(createDramaCoverage(blocked, "close", actor.id, "", 0).cameras[1].transform.position[0])).toBeGreaterThan(0.1);
+        pillar.transform.scale = [5, 5, 5];
+        expect(() => createDramaCoverage(blocked, "close", actor.id, "", 0)).toThrow("遮挡");
+        const empty = setup([move("push_in", 0, 2, { params: { distance: 2 } })], []).scene;
+        const wide = createDramaCoverage(empty, "wide", "", "", 2);
+        expectVec(wide.cameras[1].transform.position, [0, 1.5, 6.4]);
+        expectVec(wide.cameras[1].target, [0, 1.5, 0]);
+        expect(wide.shots[1].shotSize).toBe("extreme_wide");
+    });
+
+    test("多人机位按所有可见演员取景，缺少演员时给出明确提示", () => {
+        const a = createPrevisActor("甲", [-3, 0, 0]);
+        const b = createPrevisActor("乙");
+        const c = createPrevisActor("丙", [5, 0, 0]);
+        const { scene } = setup([], [a, b, c]);
+        const group = createDramaCoverage(scene, "group", "", "", 0);
+        expect(group.cameras[1].target[0]).toBeCloseTo(1);
+        expect(group.shots[1].name).toBe("多人全景");
+        c.visible = false;
+        expect(() => createDramaCoverage(scene, "group", "", "", 0)).toThrow("三位可见演员");
+        expect(() => createDramaCoverage(scene, "reverse", a.id, c.id, 0)).toThrow("两位");
+        expect(() => createDramaCoverage(scene, "pair", a.id, a.id, 0)).toThrow("两位");
+    });
+});
 
 describe("运镜手法求值", () => {
     test("推镜头沿视线推近，开始前不动、结束后保持，焦点不变", () => {

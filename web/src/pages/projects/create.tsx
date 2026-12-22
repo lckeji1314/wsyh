@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { App, Button, Input, InputNumber, Select } from "antd";
+import { App, Button, Checkbox, Input, InputNumber, Select } from "antd";
 import { AlertTriangle, ArrowLeft, BookOpenText, ClipboardPaste, FileUp, Cpu, Play } from "lucide-react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
@@ -40,7 +40,7 @@ import {
     type DramaSoundMode,
 } from "@/services/api/drama";
 
-import { EpisodeGroupField, formatCount, formatCredits, MEDIA_MODE_LABEL, NovelDialogueField, SOURCE_FORMAT_LABEL, SourceFormatPicker, VIDEO_CONTINUITY_LABEL } from "./drama-shared";
+import { DRAMA_SOURCE_ACCEPT, EpisodeGroupField, formatCount, formatCredits, MEDIA_MODE_LABEL, NovelDialogueField, SOURCE_FORMAT_LABEL, SourceFormatPicker, VIDEO_CONTINUITY_LABEL } from "./drama-shared";
 import { AssetSchemePicker, defaultAssetSettings, useAssetSchemes } from "./asset-scheme";
 import { DramaModelPicker, useDramaModelCatalog } from "./drama-model-picker";
 import { DramaAssetImageModels, DramaTextSteps, VideoResolutionField } from "./step-settings";
@@ -156,7 +156,7 @@ function DramaCreateForm({ draft, recommendation }: { draft: DramaDraft; recomme
     const [textThinking, setTextThinking] = useState<DramaTextThinking>(draft?.settings.textThinking ?? {});
     const [videoResolution, setVideoResolution] = useState<string | undefined>(draft?.settings.videoResolution);
     const [models, setModels] = useState<Partial<DramaModels>>(draft?.settings.models ?? {});
-    const [budgetCredits, setBudgetCredits] = useState<number | null>(draft ? draft.budgetMicrocredits / 1_000_000 : null);
+    const [customBudget, setCustomBudget] = useState<number | null>(draft ? draft.budgetMicrocredits / 1_000_000 : null);
     const assetCatalog = useAssetSchemes();
     const [assetDraft, setAssetDraft] = useState<DramaAssetSettings | undefined>(draft?.settings.assets);
     const assets = assetDraft || defaultAssetSettings(assetCatalog.data);
@@ -221,10 +221,12 @@ function DramaCreateForm({ draft, recommendation }: { draft: DramaDraft; recomme
         chaptersPerEpisode,
         ...(assets ? { assets } : {}),
     };
+    // 按章报价接口只按数量整除。先按连续章节分好组，每组作为一集报价，开工仍提交原始选章和每集章数。
+    const quoteCount = perEpisode ? episodeGroups.length : selectedIndexes.length;
     const estimateQuery = useQuery({
         queryKey: [
             "drama-estimate",
-            selectedIndexes.length,
+            quoteCount,
             selectedWords,
             episodeMode,
             chaptersPerEpisode,
@@ -237,14 +239,12 @@ function DramaCreateForm({ draft, recommendation }: { draft: DramaDraft; recomme
             effectiveVideoResolution || "",
             JSON.stringify(resolvedModels || {}),
         ],
-        queryFn: ({ signal }) => estimateDrama({ chapterCount: selectedIndexes.length, wordCount: selectedWords, settings, episodeMode }, signal),
+        queryFn: ({ signal }) => estimateDrama({ chapterCount: quoteCount, wordCount: selectedWords, settings: perEpisode ? { ...settings, chaptersPerEpisode: 1 } : settings, episodeMode }, signal),
         enabled: Boolean(analysis && resolvedModels && selectedIndexes.length),
         staleTime: 30_000,
     });
     const estimate = estimateQuery.data;
-    useEffect(() => {
-        if (estimate && budgetCredits === null && estimate.maxMicrocredits > 0) setBudgetCredits(Math.ceil(estimate.maxMicrocredits / 1_000_000));
-    }, [estimate, budgetCredits]);
+    const budgetCredits = customBudget ?? (estimate && estimate.maxMicrocredits > 0 ? Math.ceil(estimate.maxMicrocredits / 1_000_000) : null);
 
     const loadText = (text: string, fileName?: string) => {
         const result = strictImport || /\.(xlsx|csv|tsv|json)$/i.test(fileName || "") ? analyzeStoryboardImport(text) : analyzeNovel(text, { perEpisode });
@@ -253,7 +253,7 @@ function DramaCreateForm({ draft, recommendation }: { draft: DramaDraft; recomme
             return;
         }
         setSourceText(text);
-        setBudgetCredits(null);
+        setCustomBudget(null);
         if (fileName && !name) setName(titleFromFileName(fileName));
         if (!fileName && !name) setName(result.chapters[0]?.title.slice(0, 20) || "未命名短剧");
     };
@@ -342,7 +342,8 @@ function DramaCreateForm({ draft, recommendation }: { draft: DramaDraft; recomme
     });
     const tooLong = longSelected > 0 || Boolean(oversizedGroup);
     // 草稿不要求模型齐全（服务端只在开工时检查），但画幅与续接方式仍会被服务端校验；分辨率给不出时按模型默认。
-    const canSaveDraft = Boolean(analysis && selectedIndexes.length && name.trim() && resolvedModels && !videoRatioProblem && !tailFrameProblem && !tooLong && !create.isPending);
+    const awaitingBudget = customBudget === null && estimateQuery.isLoading;
+    const canSaveDraft = Boolean(analysis && selectedIndexes.length && name.trim() && resolvedModels && !videoRatioProblem && !tailFrameProblem && !tooLong && !create.isPending && !awaitingBudget);
     const canStart = canSaveDraft && missingCapabilities.length === 0;
     const productionRoute = PRODUCTION_ROUTES.find((route) => route.media === mediaMode && route.review === reviewMode);
     const reservedCount = analysis ? analysis.chapters.length - selectedIndexes.length : 0;
@@ -390,14 +391,13 @@ function DramaCreateForm({ draft, recommendation }: { draft: DramaDraft; recomme
                     <div className="drama-compose-formats">
                         <SourceFormatPicker value={sourceFormat} onChange={setSourceFormat} row />
                         {sourceFormat === "storyboard" && (
-                            <label className="drama-import-toggle">
-                                <input type="checkbox" checked={passthrough} onChange={(event) => setPassthrough(event.target.checked)} />
+                            <Checkbox className="drama-import-toggle" checked={passthrough} onChange={(event) => setPassthrough(event.target.checked)}>
                                 直通保真导入 · 保留镜号、分段、时长和台词
-                            </label>
+                            </Checkbox>
                         )}
                     </div>
                     <div
-                        className={`drama-drop ${dragOver ? "is-over" : ""}`}
+                        className={`drama-drop ${pasteMode ? "is-pasting" : ""} ${dragOver ? "is-over" : ""}`}
                         onDragOver={(event) => {
                             event.preventDefault();
                             setDragOver(true);
@@ -406,13 +406,13 @@ function DramaCreateForm({ draft, recommendation }: { draft: DramaDraft; recomme
                         onDrop={onDrop}
                     >
                         {pasteMode ? (
-                            <div className="grid w-full max-w-[860px] gap-3">
+                            <div className="drama-paste-editor">
                                 <Input.TextArea
                                     autoFocus
                                     value={pasteText}
                                     onChange={(event) => setPasteText(event.target.value)}
                                     placeholder={`${SOURCE_FORMAT_LABEL[sourceFormat].placeholder}\n\n包含“第一章 / 第1集 / Chapter 1”这类标题时会自动拆分；${sourceFormat === "novel" ? "" : "每个标题就是一集，"}也可以只放第 1 集，之后在制作台逐集追加。`}
-                                    autoSize={{ minRows: 14, maxRows: 24 }}
+                                    rows={12}
                                 />
                                 <div className="flex justify-end gap-2">
                                     <Button onClick={() => setPasteMode(false)}>取消</Button>
@@ -456,7 +456,7 @@ function DramaCreateForm({ draft, recommendation }: { draft: DramaDraft; recomme
                                 <input
                                     ref={fileInputRef}
                                     type="file"
-                                    accept=".txt,.md,.markdown,.csv,.tsv,.xlsx,.json,text/plain,text/markdown"
+                                    accept={DRAMA_SOURCE_ACCEPT}
                                     className="hidden"
                                     onChange={(event) => {
                                         const file = event.target.files?.[0];
@@ -499,7 +499,7 @@ function DramaCreateForm({ draft, recommendation }: { draft: DramaDraft; recomme
                             <div className="drama-stat-label">字</div>
                         </div>
                         <div className="drama-stat">
-                            <div className="drama-stat-value">{estimate && selectedIndexes.length ? `≈${estimate.episodes}` : "—"}</div>
+                            <div className="drama-stat-value">{perEpisode ? formatCount(episodeGroups.length) : estimate && selectedIndexes.length ? `≈${estimate.episodes}` : "—"}</div>
                             <div className="drama-stat-label">集</div>
                         </div>
                     </div>
@@ -547,7 +547,7 @@ function DramaCreateForm({ draft, recommendation }: { draft: DramaDraft; recomme
                             ))}
                         </div>
                         <details className="drama-route-options">
-                            <summary>自定义生成与审阅{!productionRoute && ` · ${REVIEW_LABELS[reviewMode]}`}</summary>
+                            <summary>{productionRoute ? "自定义生成与审阅" : `当前为自定义路线 · ${mediaMode === "manual" ? "手动放行" : "自动生成"} · ${REVIEW_LABELS[reviewMode]}`}</summary>
                             <div className="grid gap-2 sm:grid-cols-2">
                                 <label>
                                     媒体生成
@@ -574,10 +574,9 @@ function DramaCreateForm({ draft, recommendation }: { draft: DramaDraft; recomme
                         <div className="grid gap-3">
                             <SourceFormatPicker value={sourceFormat} onChange={setSourceFormat} row />
                             {sourceFormat === "storyboard" && (
-                                <label className="drama-import-toggle">
-                                    <input type="checkbox" checked={passthrough} onChange={(event) => setPassthrough(event.target.checked)} />
+                                <Checkbox className="drama-import-toggle" checked={passthrough} onChange={(event) => setPassthrough(event.target.checked)}>
                                     直通保真导入
-                                </label>
+                                </Checkbox>
                             )}
                             {sourceFormat === "novel" && <NovelDialogueField value={novelDialogueMode} onChange={setNovelDialogueMode} />}
                             {sourceFormat === "novel" ? (
@@ -600,7 +599,8 @@ function DramaCreateForm({ draft, recommendation }: { draft: DramaDraft; recomme
                                 <EpisodeGroupField
                                     value={groupSize}
                                     onChange={setGroupSize}
-                                    chapterCount={analysis.chapters.length}
+                                    chapterCount={selectedIndexes.length}
+                                    episodeCount={episodeGroups.length}
                                     error={oversizedGroup ? `${oversizedGroup.label}合计 ${formatCount(oversizedGroup.chars)} 字，每集原文不超过 ${formatCount(EPISODE_GROUP_CHARS)} 字，请减少每集章数` : undefined}
                                 />
                             ) : null}
@@ -767,9 +767,9 @@ function DramaCreateForm({ draft, recommendation }: { draft: DramaDraft; recomme
                         <div className="drama-field">
                             <div className="drama-field-label">
                                 <span>预算上限</span>
-                                <small>留空或 0 为不限，达到后自动暂停</small>
+                                <small>{customBudget === null && budgetCredits !== null ? "随估算更新，手动修改后固定" : "留空或 0 为不限，达到后自动暂停"}</small>
                             </div>
-                            <InputNumber className="!w-full" min={0} precision={0} value={budgetCredits} onChange={(value) => setBudgetCredits(value ?? 0)} suffix="积分" aria-label="预算上限" />
+                            <InputNumber className="!w-full" min={0} precision={0} value={budgetCredits} onChange={(value) => setCustomBudget(value ?? 0)} suffix="积分" aria-label="预算上限" />
                         </div>
                         {unavailableCapabilities.length ? (
                             <p className="flex items-start gap-2 text-[var(--fs-tiny)] leading-5 text-[var(--status-error)]">
@@ -803,6 +803,11 @@ function DramaCreateForm({ draft, recommendation }: { draft: DramaDraft; recomme
                             <div className="text-[var(--fs-tiny)] text-foreground/50">开工只消耗文本模型费用；剧本、设定与段提示词确认后，再逐集生成参考图与视频</div>
                         ) : reviewMode === "sample" && estimate?.priced ? (
                             <div className="text-[var(--fs-tiny)] text-foreground/50">先做第 1 集样片，约 {formatCredits(estimate.sampleMicrocredits)} 积分，确认后再跑全剧</div>
+                        ) : null}
+                        {awaitingBudget ? (
+                            <div role="status" className="text-[var(--fs-tiny)] text-foreground/60">
+                                正在更新预算估算…
+                            </div>
                         ) : null}
                         {estimate?.note ? <div className="text-[var(--fs-micro)] text-foreground/40">{estimate.note}</div> : null}
                         {!selectedIndexes.length ? <div className="text-[var(--fs-tiny)] text-[var(--status-error)]">请至少选择 1 章</div> : null}

@@ -275,12 +275,12 @@ export function SourceEditModal({
     const original = query.data?.chapter.sourceText || "";
     const [text, setText] = useState("");
     const [format, setFormat] = useState<DramaSourceFormat>(episodeFormat);
-    const [rescript, setRescript] = useState(true);
+    const [rescript, setRescript] = useState(false);
     useEffect(() => {
         if (!open) return;
         setText(original);
         setFormat(episodeFormat);
-        setRescript(true);
+        setRescript(false);
     }, [episodeFormat, open, original]);
     const limit = passthrough && format === "storyboard" ? MAX_CHAPTER_WORDS : Math.max(EPISODE_SOURCE_CHARS, sourceChars(original));
     const chars = sourceChars(text);
@@ -292,7 +292,7 @@ export function SourceEditModal({
         },
         onSuccess: () => {
             void queryClient.invalidateQueries({ queryKey });
-            message.success(rescript ? "原文已保存，正在按新原文重新改编" : "原文已保存，点“重新改编”后生效");
+            message.success(rescript ? "原文已保存" : "原文已保存，当前分镜保持不变");
             onSaved(rescript);
         },
         onError: (error) => message.error(error instanceof Error ? error.message : "保存失败"),
@@ -301,7 +301,7 @@ export function SourceEditModal({
         <SourceComposer
             open={open}
             title={chapter ? `编辑原文 · ${chapter.title}` : "编辑原文"}
-            subtitle="改的是这一章的原文；已写好的剧本保持不变，重新改编后才按新原文重写"
+            subtitle="保存原文会保留当前分镜。勾选重新改编后，已有分镜可先与新稿对比，再决定是否替换。"
             format={format}
             onFormat={setFormat}
             text={text}
@@ -310,14 +310,14 @@ export function SourceEditModal({
             onClose={onClose}
             footer={
                 <>
-                    <Checkbox checked={rescript} onChange={(event) => setRescript(event.target.checked)}>
-                        保存后重新改编本集
+                    <Checkbox checked={rescript} disabled={save.isPending} onChange={(event) => setRescript(event.target.checked)}>
+                        {passthrough && format === "storyboard" ? "保存后重新导入分镜" : "保存后重新改编本集"}
                     </Checkbox>
                     <CharCounter chars={chars} limit={limit} />
                     <span className="flex-1" />
                     <Button onClick={onClose}>取消</Button>
                     <Button type="primary" loading={save.isPending} disabled={!changed || !chars || chars > limit || query.isLoading} onClick={() => save.mutate()}>
-                        {rescript ? "保存并重新改编" : "保存原文"}
+                        {rescript ? (passthrough && format === "storyboard" ? "保存并导入" : "保存并重新改编") : "保存原文"}
                     </Button>
                 </>
             }

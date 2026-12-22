@@ -4,17 +4,17 @@ import { getCachedResourceBlob } from "@/services/resource-blob-cache";
 import { probeMediaDurationMs } from "@/lib/media-metadata";
 import { captureVideoFrames } from "@/lib/canvas/canvas-video-frame";
 import { computeWaveformPeaks } from "@/lib/canvas/canvas-audio-waveform";
-import type { CutAsset, EpisodeCut } from "@/lib/drama/episode-cut";
+import type { CutAsset, EpisodeCutDraft } from "@/lib/drama/episode-cut";
 
 const drafts = localforage.createInstance({ name: "yingce", storeName: "episode_cuts" });
 const media = localforage.createInstance({ name: "yingce", storeName: "episode_cut_files" });
 
-const pendingWrites = new Map<string, Promise<EpisodeCut>>();
+const pendingWrites = new Map<string, Promise<EpisodeCutDraft>>();
 export async function readCutDraft(key: string) {
     await pendingWrites.get(key);
-    return drafts.getItem<EpisodeCut>(key);
+    return drafts.getItem<EpisodeCutDraft>(key);
 }
-export async function writeCutDraft(key: string, cut: EpisodeCut) {
+export async function writeCutDraft(key: string, cut: EpisodeCutDraft) {
     const write = (pendingWrites.get(key) ?? Promise.resolve()).then(
         () => drafts.setItem(key, cut),
         () => drafts.setItem(key, cut),

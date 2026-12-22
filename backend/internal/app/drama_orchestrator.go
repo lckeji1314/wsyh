@@ -124,8 +124,27 @@ type dramaRun struct {
 	running            map[string]int
 	newJobs            []model.DramaJob
 	pendingShotDeletes map[string]bool
+	// 暂停期间排队且尚未派发的原稿任务，恢复制作时仍须等用户先选稿。
+	heldStoryboards map[string]bool
 	// imageSizes 缓存本轮调度中“期望画幅 → 模型尺寸参数”的换算，避免每张参考图重复读取能力合同。
-	imageSizes map[string]dramaImageRequest
+	imageSizes    map[string]dramaImageRequest
+	videoProfiles map[DramaModelChoice]dramaVideoProfile
+}
+
+// 同一轮调度和批量放行只读取一次各视频模型的能力。
+func (r *dramaRun) videoProfile(choice DramaModelChoice) (dramaVideoProfile, error) {
+	key := dramaVideoProfileChoice(choice)
+	if profile, ok := r.videoProfiles[key]; ok {
+		return profile, nil
+	}
+	profile, err := r.s.dramaVideoProfile(choice)
+	if err == nil {
+		if r.videoProfiles == nil {
+			r.videoProfiles = make(map[DramaModelChoice]dramaVideoProfile)
+		}
+		r.videoProfiles[key] = profile
+	}
+	return profile, err
 }
 
 func dramaJobKey(kind, episodeID, shotID, castID string) string {
@@ -655,9 +674,13 @@ func (r *dramaRun) plan() error {
 		return err
 	}
 	inFlight := 0
+	r.heldStoryboards = map[string]bool{}
 	var activeVideoEpisodes []string
 	for i := range episodes {
 		episode := &episodes[i]
+		if episode.RewriteReviewRequired && episode.Stage == model.DramaEpisodeScript {
+			r.heldStoryboards[episode.ID] = true
+		}
 		// 等待放行生图的集不占制作窗口，剧本可以全部先写出来供审阅。
 		if episode.Stage != model.DramaEpisodeQueued && episode.Stage != model.DramaEpisodeDone && episode.Stage != model.DramaEpisodeReview && episode.Stage != model.DramaEpisodeRender && !r.mediaHeld(episode) {
 			inFlight++
@@ -757,7 +780,7 @@ func (r *dramaRun) mediaHeld(episode *model.DramaEpisode) bool {
 }
 
 func dramaMediaHeld(settings DramaSettings, e *model.DramaEpisode) bool {
-	return e.RewriteReviewRequired || (settings.MediaMode == DramaMediaManual && !e.MediaReleased && (e.Stage == model.DramaEpisodePrompts || e.Stage == model.DramaEpisodeReview || e.Stage == model.DramaEpisodeVideo))
+	return e.RewriteReviewRequired || e.HistoryMediaHeld || (settings.MediaMode == DramaMediaManual && !e.MediaReleased && (e.Stage == model.DramaEpisodePrompts || e.Stage == model.DramaEpisodeReview || e.Stage == model.DramaEpisodeVideo))
 }
 
 func (r *dramaRun) sampleBlocked(episode *model.DramaEpisode) bool {
@@ -832,7 +855,11 @@ func (r *dramaRun) advanceEpisode(e *model.DramaEpisode, loadedStage string) err
 	case model.DramaEpisodeReview:
 		if !r.mediaHeld(e) && !r.sampleBlocked(e) && !r.needsReview(e) {
 			e.Stage = model.DramaEpisodeVideo
-		} else if _, err := r.enqueueSegmentVideos(e, segments, true); err != nil {
+		} else if ready, err := r.enqueueSegmentVideos(e, segments, true); err != nil {
+			return err
+		} else if ready && e.HistoryMediaHeld && !e.RewriteReviewRequired && !r.sampleBlocked(e) && !r.needsReview(e) {
+			// 用户分批补齐了恢复稿视频，可以直接进入成片，无需整集再次放行。
+			_, err = r.s.repo.UpdateDramaEpisodeIfRevision(e.ID, e.Revision, map[string]any{"stage": model.DramaEpisodeRender, "history_media_held": false})
 			return err
 		}
 	case model.DramaEpisodeVideo:
@@ -895,7 +922,7 @@ func (r *dramaRun) enqueueSegmentVideos(e *model.DramaEpisode, segments []model.
 			}
 			shots = loaded
 		}
-		if dramaVideoWaitReason(r.settings, r.production, e, segments, i, shots, r.castLookup, r.episodeCastExtractPending(e.ID), false) == "" {
+		if dramaVideoWaitReason(r.settings, r.production, e, segments, i, shots, r.castLookup, r.videoProfile, r.episodeCastExtractPending(e.ID), false) == "" {
 			r.enqueueSegmentVideo(e, seg)
 		}
 		return false, nil
@@ -924,7 +951,7 @@ func (r *dramaRun) enqueueParallelSegmentVideos(e *model.DramaEpisode, segments 
 			}
 			shots = loaded
 		}
-		if dramaVideoWaitReason(r.settings, r.production, e, segments, i, shots, r.castLookup, r.episodeCastExtractPending(e.ID), false) == "" {
+		if dramaVideoWaitReason(r.settings, r.production, e, segments, i, shots, r.castLookup, r.videoProfile, r.episodeCastExtractPending(e.ID), false) == "" {
 			r.enqueueSegmentVideo(e, seg)
 		}
 	}
@@ -972,6 +999,9 @@ func (r *dramaRun) dispatch(allowGeneration bool) error {
 	}
 	for i := range queued {
 		job := &queued[i]
+		if r.heldStoryboards[job.EpisodeID] && job.Kind != model.DramaJobScript {
+			continue
+		}
 		if job.Kind == model.DramaJobRender || job.Kind == model.DramaJobCompose {
 			now := time.Now()
 			job.Status, job.FinishedAt = model.DramaJobCanceled, &now
@@ -1356,18 +1386,34 @@ func (r *dramaRun) applyScript(job *model.DramaJob, task *model.Task) error {
 	}
 	if payload.Rewrite != nil {
 		payload.Rewrite.runWhilePaused = job.RunWhilePaused
+		if episode.ShotCount > 0 {
+			candidate, err := r.prepareScriptShots(episode, scripted, production.ParseScriptCast(text), production.ParseScriptEpisode(text), false)
+			if err != nil {
+				return err
+			}
+			payload.Rewrite.Candidate = candidate
+			encoded, err := json.Marshal(payload)
+			if err != nil {
+				return err
+			}
+			// 与作业成功在同一次 SaveDramaJob 中写入，未采用前不创建新设定或提示词作业。
+			job.PayloadJSON = string(encoded)
+			return nil
+		}
 	}
 	return r.applyScriptShots(episode, scripted, production.ParseScriptCast(text), production.ParseScriptEpisode(text), false, payload.Rewrite)
 }
 
-// applyDirectStoryboard 用户上传的分镜能直接解析时跳过文本模型，镜头与台词原样入库。返回是否已处理。
-func (r *dramaRun) applyDirectStoryboard(e *model.DramaEpisode) (bool, error) {
+func (r *dramaRun) readDirectStoryboard(e *model.DramaEpisode) ([]production.ScriptShot, error) {
 	if production.NormalizeSourceFormat(e.SourceFormat) != production.SourceStoryboard {
-		return false, nil
+		return nil, nil
 	}
 	chapters, err := r.loadEpisodeSources(e)
-	if err != nil || len(chapters) == 0 {
-		return false, err
+	if err != nil {
+		return nil, err
+	}
+	if len(chapters) == 0 {
+		return nil, errors.New("本集没有可导入的原文")
 	}
 	texts := make([]string, 0, len(chapters))
 	for _, chapter := range chapters {
@@ -1377,7 +1423,12 @@ func (r *dramaRun) applyDirectStoryboard(e *model.DramaEpisode) (bool, error) {
 	if e.Passthrough {
 		parse = production.ParsePassthroughStoryboard
 	}
-	scripted, err := parse(strings.Join(texts, "\n"))
+	return parse(strings.Join(texts, "\n"))
+}
+
+// applyDirectStoryboard 用户上传的分镜能直接解析时跳过文本模型，镜头与台词原样入库。返回是否已处理。
+func (r *dramaRun) applyDirectStoryboard(e *model.DramaEpisode) (bool, error) {
+	scripted, err := r.readDirectStoryboard(e)
 	if err == nil {
 		if scripted == nil {
 			return false, nil
@@ -1392,18 +1443,19 @@ func (r *dramaRun) applyDirectStoryboard(e *model.DramaEpisode) (bool, error) {
 	return true, nil
 }
 
-// applyScriptShots 把镜头表写入本集：解析角色、道具与场景引用，按分镜规则计时并切分剧情段。
-// hints 是剧本给出的新设定外观，用于即时建档；info 补齐逐集追加时缺少的梗概。
-// imported 表示镜头来自用户分镜：写明的时长照写执行，只有模型写的剧本才按镜头节奏夹紧。
-func (r *dramaRun) applyScriptShots(episode *model.DramaEpisode, scripted []production.ScriptShot, hints []production.ScriptCast, info production.ScriptEpisode, imported bool, rewrite *dramaRewriteSteps) error {
-	casts, err := r.s.repo.DramaCasts(r.project.ID)
+// bindStoryboardAssets 只解析引用并返回待建档的设定，避免对比前就写入设定库。
+func (r *dramaRun) bindStoryboardAssets(repo *repository.Repository, episode *model.DramaEpisode, shots []model.DramaShot, names []dramaShotAssetNames, hints []production.ScriptCast) ([]model.DramaCast, error) {
+	if len(shots) == 0 || len(shots) != len(names) {
+		return nil, errors.New("没有可用的新分镜")
+	}
+	casts, err := repo.DramaCasts(r.project.ID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// 本集对应的原著章节序号（从 1 起），用于按章节选默认造型。
-	chapterNumbers, err := r.dramaEpisodeChapterNumbers(episode)
+	chapterNumbers, err := r.dramaEpisodeChapterNumbers(repo, episode)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	hintByKey := map[string]production.ScriptCast{}
 	lookHints := map[string]production.ScriptCast{}
@@ -1479,8 +1531,7 @@ func (r *dramaRun) applyScriptShots(episode *model.DramaEpisode, scripted []prod
 		looksByCharacter[characterID] = append(looksByCharacter[characterID], look)
 		return look.ID
 	}
-	shots := make([]model.DramaShot, 0, len(scripted))
-	for index, item := range scripted {
+	for index, item := range names {
 		// 剧本列出的人物与道具全部挂到镜头上；每段实际发几张参考图由“每段最多参考图”和模型上限决定，人物优先。
 		castIDs := []string{}
 		lookIDs := []string{}
@@ -1497,21 +1548,46 @@ func (r *dramaRun) applyScriptShots(episode *model.DramaEpisode, scripted []prod
 		for _, name := range item.Characters {
 			resolveCharacter(name)
 		}
-		resolveCharacter(item.Speaker)
 		propIDs := []string{}
 		for _, name := range item.Props {
 			if id := resolve(props, "prop", name); id != "" && !containsString(propIDs, id) {
 				propIDs = append(propIDs, id)
 			}
 		}
-		scripted[index].SceneCastID = resolve(scenes, "scene", item.Scene)
-		shot := model.DramaShot{ID: newID(), ProjectID: r.project.ID, EpisodeID: episode.ID, Position: index, Scene: truncateRunes(item.Scene, 120), SceneCastID: scripted[index].SceneCastID, CastIDsJSON: encodeStringList(castIDs), LookCastIDsJSON: encodeStringList(lookIDs), PropIDsJSON: encodeStringList(propIDs), Speaker: truncateRunes(item.Speaker, 60), Dialogue: truncateRunes(item.Dialogue, dramaMaxDialogueRunes), Action: truncateRunes(item.Action, 1000), ShotSize: truncateRunes(item.ShotSize, 30), Camera: truncateRunes(item.Camera, 60), ImagePrompt: truncateRunes(item.ImagePrompt, 2000), VideoPrompt: truncateRunes(item.VideoPrompt, 2000), SourceQuote: truncateRunes(item.SourceQuote, 300), Transition: production.NormalizeTransition(item.Transition), CreatedAt: now, UpdatedAt: now}
+		shots[index].SceneCastID = resolve(scenes, "scene", item.Scene)
+		shots[index].CastIDsJSON = encodeStringList(castIDs)
+		shots[index].LookCastIDsJSON = encodeStringList(lookIDs)
+		shots[index].PropIDsJSON = encodeStringList(propIDs)
+	}
+	return created, nil
+}
+
+// prepareScriptShots 按分镜规则计时并切分剧情段。导入分镜按原时长执行，模型剧本才按节奏夹紧。
+func (r *dramaRun) prepareScriptShots(episode *model.DramaEpisode, scripted []production.ScriptShot, hints []production.ScriptCast, info production.ScriptEpisode, imported bool) (*dramaPreparedStoryboard, error) {
+	now := time.Now()
+	shots := make([]model.DramaShot, len(scripted))
+	names := make([]dramaShotAssetNames, len(scripted))
+	for index, item := range scripted {
+		// 只在没有出镜名单时从说话人推断，显式空名单和画外声都不增加出镜人物。
+		characters := item.Characters
+		if speaker, offscreen := production.SpeakerIdentity(item.Speaker); characters == nil && !offscreen && speaker != "" {
+			characters = []string{speaker}
+		}
+		names[index] = dramaShotAssetNames{Scene: item.Scene, Characters: characters, Props: item.Props, Looks: item.Looks}
+		shot := model.DramaShot{ID: newID(), ProjectID: r.project.ID, EpisodeID: episode.ID, Position: index, Scene: truncateRunes(item.Scene, 120), Speaker: truncateRunes(item.Speaker, 60), Dialogue: truncateRunes(item.Dialogue, dramaMaxDialogueRunes), Action: truncateRunes(item.Action, 1000), ShotSize: truncateRunes(item.ShotSize, 30), Camera: truncateRunes(item.Camera, 60), ImagePrompt: truncateRunes(item.ImagePrompt, 2000), VideoPrompt: truncateRunes(item.VideoPrompt, 2000), SourceQuote: truncateRunes(item.SourceQuote, 300), Transition: production.NormalizeTransition(item.Transition), CreatedAt: now, UpdatedAt: now}
 		if imported && episode.Passthrough {
 			shot.SourceNumber, shot.Dialogue, shot.Action = item.SourceNumber, item.Dialogue, item.Action
 			shot.ImagePrompt, shot.VideoPrompt = item.ImagePrompt, item.VideoPrompt
 			shot.Scene, shot.Speaker, shot.ShotSize, shot.Camera, shot.SourceQuote = item.Scene, item.Speaker, item.ShotSize, item.Camera, item.SourceQuote
 		}
-		shots = append(shots, shot)
+		shots[index] = shot
+	}
+	created, err := r.bindStoryboardAssets(r.s.repo, episode, shots, names, hints)
+	if err != nil {
+		return nil, err
+	}
+	for index := range scripted {
+		scripted[index].SceneCastID = shots[index].SceneCastID
 	}
 	var durations []int64
 	var segments []production.Segment
@@ -1521,13 +1597,13 @@ func (r *dramaRun) applyScriptShots(episode *model.DramaEpisode, scripted []prod
 	} else {
 		profile, err := r.s.dramaVideoProfile(r.settings.Models.Video)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		var timingErr error
 		durations, segments, timingErr = dramaScriptTiming(r.settings, scripted, episode.SourceFormat, imported, profile)
 		if timingErr != nil {
 			var modelTiming *production.EpisodeModelTimingError
-			return &dramaTextOutputIssue{message: timingErr.Error(), timingConflict: errors.As(timingErr, &modelTiming)}
+			return nil, &dramaTextOutputIssue{message: timingErr.Error(), timingConflict: errors.As(timingErr, &modelTiming)}
 		}
 	}
 	var total int64
@@ -1543,12 +1619,35 @@ func (r *dramaRun) applyScriptShots(episode *model.DramaEpisode, scripted []prod
 			total += durations[position]
 		}
 	}
-	fields := map[string]any{"shot_count": len(shots), "duration_ms": total, "stage": model.DramaEpisodePrompts, "error": "", "approved": false, "novel_dialogue_mode": episode.NovelDialogueMode}
+	return &dramaPreparedStoryboard{
+		DramaStoryboardCandidate: DramaStoryboardCandidate{Shots: shots, DurationMs: total},
+		Created:                  created, Segments: segments, Info: info, Locked: locked, SourceFormat: episode.SourceFormat,
+		NovelDialogueMode: episode.NovelDialogueMode, Assets: names, Hints: hints,
+	}, nil
+}
+
+func (r *dramaRun) applyScriptShots(episode *model.DramaEpisode, scripted []production.ScriptShot, hints []production.ScriptCast, info production.ScriptEpisode, imported bool, rewrite *dramaRewriteSteps) error {
+	board, err := r.prepareScriptShots(episode, scripted, hints, info, imported)
+	if err != nil {
+		return err
+	}
+	return r.storeDramaStoryboard(r.s.repo, episode, board, rewrite)
+}
+
+func (r *dramaRun) storeDramaStoryboard(repo *repository.Repository, episode *model.DramaEpisode, board *dramaPreparedStoryboard, rewrite *dramaRewriteSteps) error {
+	shots, created, info := board.Shots, board.Created, board.Info
+	fields := map[string]any{"shot_count": len(shots), "duration_ms": board.DurationMs, "stage": model.DramaEpisodePrompts, "error": "", "approved": false, "novel_dialogue_mode": board.NovelDialogueMode}
 	if strings.TrimSpace(episode.Synopsis) == "" && info.Synopsis != "" {
 		fields["synopsis"], fields["hook"], fields["cliffhanger"] = truncateRunes(info.Synopsis, 1000), truncateRunes(info.Hook, 300), truncateRunes(info.Cliffhanger, 300)
 	}
 	revision := episode.Revision
 	if rewrite != nil {
+		if rewrite.Candidate != nil {
+			fields["revision"] = revision + 1
+		}
+		if board.Locked {
+			fields["stage"] = model.DramaEpisodeReview
+		}
 		fields["final_stale"] = episode.FinalResourceID != ""
 		for index := range created {
 			if r.assetsReleased() {
@@ -1560,22 +1659,22 @@ func (r *dramaRun) applyScriptShots(episode *model.DramaEpisode, scripted []prod
 	}
 	var applied bool
 	extract := lateAssetExtractJob(episode, created)
-	err = r.s.repo.Transaction(func(repo *repository.Repository) error {
+	err := repo.Transaction(func(repo *repository.Repository) error {
 		var saveErr error
-		applied, saveErr = repo.ApplyDramaScript(episode.ID, &revision, fields, shots)
+		applied, saveErr = repo.ApplyDramaScript(episode, fields, shots)
 		if saveErr != nil || !applied {
 			return saveErr
 		}
 		if err := repo.CreateDramaCasts(created); err != nil {
 			return err
 		}
-		if locked {
+		if board.Locked {
 			rows, err := repo.DramaSegments(episode.ID)
 			if err != nil {
 				return err
 			}
 			for _, row := range rows {
-				group := segments[row.SegmentIndex]
+				group := board.Segments[row.SegmentIndex]
 				var parts []string
 				var span int64
 				for _, shot := range shots[group.Start:group.End] {
@@ -1599,7 +1698,7 @@ func (r *dramaRun) applyScriptShots(episode *model.DramaEpisode, scripted []prod
 				return err
 			}
 		}
-		if rewrite == nil {
+		if rewrite == nil || board.Locked {
 			return nil
 		}
 		segments, err := repo.DramaSegments(episode.ID)
@@ -1608,6 +1707,9 @@ func (r *dramaRun) applyScriptShots(episode *model.DramaEpisode, scripted []prod
 		}
 		return queueEpisodeRewritePrompts(repo, episode, segments, rewrite)
 	})
+	if err == nil && !applied && rewrite != nil && rewrite.Candidate != nil {
+		return repository.ErrDramaEpisodeRevisionConflict
+	}
 	if err == nil && applied && extract != nil {
 		if r.active == nil {
 			r.active = map[string]bool{}
@@ -1621,12 +1723,12 @@ func (r *dramaRun) applyScriptShots(episode *model.DramaEpisode, scripted []prod
 const dramaMaxDialogueRunes = 500
 
 // dramaEpisodeChapterNumbers 返回本集引用的原著章节序号（从 1 起，即 position+1），按序号升序去重。
-func (r *dramaRun) dramaEpisodeChapterNumbers(episode *model.DramaEpisode) ([]int, error) {
+func (r *dramaRun) dramaEpisodeChapterNumbers(repo *repository.Repository, episode *model.DramaEpisode) ([]int, error) {
 	ids := decodeStringList(episode.ChapterIDsJSON)
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	units, err := r.s.repo.DramaChaptersByIDs(r.project.ID, ids)
+	units, err := repo.DramaChaptersByIDs(r.project.ID, ids)
 	if err != nil {
 		return nil, err
 	}

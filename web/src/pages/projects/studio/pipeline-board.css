@@ -1,6 +1,5 @@
 .drama-batch-trigger,
-.drama-board-layout,
-.drama-import-toggle {
+.drama-board-layout {
     display: flex;
     align-items: center;
     gap: var(--space-2);
@@ -35,9 +34,6 @@
 }
 .drama-batch-trigger small {
     display: none;
-}
-.drama-import-toggle {
-    padding: var(--space-2);
 }
 .drama-batch-options {
     display: grid;

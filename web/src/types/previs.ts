@@ -373,6 +373,7 @@ export type PrevisLight = {
 
 export type PrevisShot = {
     id: string;
+    sourceDramaShotId?: string;
     name: string;
     cameraId: string;
     duration: number;
@@ -401,6 +402,12 @@ export type PrevisEnvironment = {
 export type PrevisScene = {
     id: string;
     version: 1;
+    /** 对比上次从制作台带入的内容，区分原镜头和用户追加的同源机位。 */
+    dramaSource?: {
+        signature: string;
+        shots: { id: string; duration: number; promptHash: string; aspectRatio?: PrevisAspectRatio; shotSize: PrevisShotSize; name: string }[];
+        referenceNodeIds?: string[];
+    };
     title: string;
     background: string;
     environmentIntensity: number;
@@ -425,7 +432,7 @@ export type PrevisCanvasExport = {
     shotId: string;
     title: string;
     prompt: string;
-} & ({ kind: "prompt" } | { kind: "screenshot"; image: Blob; renderMode: PrevisRenderMode; timecode: string; duration: number });
+} & ({ kind: "prompt" } | { kind: "screenshot"; image: Blob; endImage?: Blob; renderMode: PrevisRenderMode; timecode: string; duration: number });
 
 export type PrevisSceneOutput = {
     scene: PrevisScene;

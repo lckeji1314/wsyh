@@ -46,18 +46,13 @@ const OPERATION_LABEL: Record<DramaSegment["request"]["operation"], string> = {
     "": "未确定",
 };
 
-type Props = {
-    detail?: DramaEpisodeDetail;
-    segmentIndex?: number;
-    focusPrompt?: boolean;
-    shotId?: string;
+export type SegmentWorkspaceProps = {
     castById: Map<string, DramaCast>;
     aspectRatio: string;
     busy: boolean;
+    boardLocked?: boolean;
     videoBlockedReason?: string;
     writing: boolean;
-    onClose: () => void;
-    onNavigate: (segmentIndex: number, shotId?: string) => void;
     onPatchShot: (shot: DramaShot, patch: DramaShotPatch) => void;
     /** 在镜头前后插入空镜头；不传时不显示插入入口。 */
     onInsertShot?: (shot: DramaShot, position: "before" | "after") => void;
@@ -82,6 +77,15 @@ type Props = {
     canvasOpening: boolean;
 };
 
+type Props = SegmentWorkspaceProps & {
+    detail?: DramaEpisodeDetail;
+    segmentIndex?: number;
+    focusPrompt?: boolean;
+    shotId?: string;
+    onClose: () => void;
+    onNavigate: (segmentIndex: number, shotId?: string) => void;
+};
+
 /**
  * 剧情段弹窗（生成节点）：上方是本段的生成控制（视频模型、时长、画幅与操作），
  * 接着是本段使用的参考资产（可逐个勾选）、生成依据回执与按时间排开的镜头脚本，最后是提交时发送的完整提示词；
@@ -95,6 +99,7 @@ export function SegmentDialog({
     castById,
     aspectRatio,
     busy,
+    boardLocked,
     videoBlockedReason,
     writing,
     reprocessing,
@@ -224,7 +229,7 @@ export function SegmentDialog({
                                             number={index + 1}
                                             startMs={shots.slice(0, index).reduce((sum, previous) => sum + previous.durationMs, 0)}
                                             castById={castById}
-                                            editing={item.id === shotId}
+                                            editing={item.id === shotId && !boardLocked}
                                             busy={busy}
                                             onEdit={() => onNavigate(segment.index, item.id === shotId ? undefined : item.id)}
                                             onPatch={(patch) => onPatchShot(item, patch)}
@@ -433,6 +438,7 @@ export function SegmentToolbar({
                 </p>
             ) : null}
             {quoteMissing && !running ? <p className="drama-sdx-hint is-error">{SEGMENT_NO_QUOTE_HINT}</p> : null}
+            {!running && !changed && Boolean(segment.request.pendingImageCastIds?.length) && <p className="drama-sdx-hint">生成视频时会先补 {segment.request.pendingImageCastIds?.length} 张参考图（含所需造型底图），图片另计费用。</p>}
             {!segment.request.referenceAttachmentsOnly && segment.request.unknownReferences?.length ? <p className="drama-sdx-hint is-error">提示词里的 {segment.request.unknownReferences.join("、")} 不是本段的参考图，改正编号后才能生成视频</p> : null}
         </section>
     );
@@ -465,7 +471,11 @@ function SegmentReceipt({ segment }: { segment: DramaSegment }) {
           ]
         : [];
     const rows: ReceiptRow[] = [
-        { tone: sent === references ? "ok" : "warn", label: "参考图实发", value: `${sent}/${references} 张${references > sent ? "（未附图的按文字设定生成）" : ""}` },
+        {
+            tone: sent === references ? "ok" : "warn",
+            label: "参考图预演",
+            value: `当前可附 ${sent}/${references} 张${request.pendingImageCastIds?.length || (request.plannedImageCount ?? 0) > sent ? `，补齐后预计附 ${request.plannedImageCount} 张` : ""}`,
+        },
         {
             tone: request.firstFramePending ? "warn" : "ok",
             label: request.tailFrameAsReference ? "开场参考" : "首帧",
@@ -594,7 +604,7 @@ function ShotCard({
                         <Button size="small" icon={<Trash2 className="size-3.5" />} aria-label="删除镜头" disabled={busy} onClick={onDelete} />
                     </Tooltip>
                 ) : null}
-                <Button size="small" type={editing ? "primary" : "default"} icon={<Pencil className="size-3.5" />} aria-pressed={editing} onClick={onEdit}>
+                <Button size="small" disabled={busy} type={editing ? "primary" : "default"} icon={<Pencil className="size-3.5" />} aria-pressed={editing} onClick={onEdit}>
                     {editing ? "完成" : "编辑"}
                 </Button>
             </div>
@@ -807,7 +817,8 @@ export function SegmentPrompt({
                         {request.firstFramePending || request.firstFrameResourceId ? <span className="drama-sdx-prefix-ref is-frame">{request.tailFrameAsReference ? "开场参考" : "首帧"} · 上一段正片尾帧</span> : null}
                         {request.references.map((ref, index) => {
                             const resourceId = ref.resourceId || castById.get(ref.castId)?.imageResourceId;
-                            const caption = `${attachmentsOnly ? ref.name : `${ref.label}：${ref.name}`} · ${ref.sent ? "随请求发送" : "未附图，按文字设定生成"}`;
+                            const pending = request.pendingImageCastIds?.includes(ref.castId);
+                            const caption = `${attachmentsOnly ? ref.name : `${ref.label}：${ref.name}`} · ${pending ? "生成时补图" : ref.sent ? "当前可发送" : "当前未附图"}`;
                             const chip = (
                                 <span
                                     key={ref.castId || ref.resourceId}
@@ -820,7 +831,7 @@ export function SegmentPrompt({
                                     <span className="drama-sdx-prefix-thumb">{resourceId ? <MediaThumb resourceId={resourceId} alt="" /> : null}</span>
                                     <b>{DRAMA_ASSET_KIND_LABEL[ref.kind]}</b>
                                     {attachmentsOnly ? ref.name : references[index].displayLabel}
-                                    <small>{attachmentsOnly ? (ref.sent ? "随请求发送" : "未附图") : ref.label}</small>
+                                    <small>{pending ? "待补图" : attachmentsOnly ? (ref.sent ? "当前可发送" : "未附图") : ref.label}</small>
                                 </span>
                             );
                             if (!resourceId) return chip;
@@ -912,9 +923,9 @@ function PromptNotice({ segment, text }: { segment: DramaSegment; text: ReactNod
 }
 
 /** 单个镜头的剧本内容；镜头是撰写段提示词的素材，不再单独生成媒体。 */
-export function ShotEditor({ shot, onPatch }: { shot: DramaShot; onPatch: (patch: DramaShotPatch) => void }) {
+export function ShotEditor({ shot, onPatch, locked }: { shot: DramaShot; onPatch: (patch: DramaShotPatch) => void; locked?: boolean }) {
     return (
-        <div className="drama-sd-form">
+        <div className="drama-sd-form" inert={locked}>
             <FieldText label="台词" value={shot.dialogue} placeholder="无台词" onSave={(value) => onPatch({ dialogue: value })} />
             <div className="drama-sd-row">
                 <label className="drama-sd-field">

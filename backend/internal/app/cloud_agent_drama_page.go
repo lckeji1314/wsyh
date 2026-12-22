@@ -230,6 +230,10 @@ func parseCloudAgentDramaShotUpdate(call cloudAgentCall) (cloudAgentDramaShotUpd
 		return args, cloudAgentFieldError("expectedRevision", "required", "请先用 drama_shot_read 读取最新镜头版本")
 	}
 	f := args.Fields
+	// 助手审批预览只展示剧本字段，不能夹带页面独有的出镜资产变更。
+	if f.CastIDs != nil || f.LookCastIDs != nil || f.PropIDs != nil || f.SceneCastID != nil {
+		return args, cloudAgentFieldError("fields", "invalid_value", "请在分镜编辑器中修改出镜角色、造型、道具和场景")
+	}
 	if f.Speaker == nil && f.Dialogue == nil && f.Action == nil && f.ShotSize == nil && f.Camera == nil && f.ImagePrompt == nil && f.VideoPrompt == nil && f.Transition == nil && f.DurationSeconds == nil {
 		return args, cloudAgentFieldError("fields", "required", "至少提供一个需要修改的镜头字段")
 	}

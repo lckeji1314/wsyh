@@ -50,6 +50,7 @@ export function ScriptView({
     storyboard,
     currentId,
     busy,
+    boardLocked,
     onCurrent,
     onRescript,
     onPatchShot,
@@ -64,6 +65,7 @@ export function ScriptView({
     storyboard: DramaStoryboardSettings;
     currentId: string;
     busy: boolean;
+    boardLocked?: boolean;
     onCurrent: (id: string) => void;
     onRescript: () => void;
     onPatchShot: (shot: DramaShot, patch: DramaShotPatch) => void;
@@ -188,7 +190,7 @@ export function ScriptView({
                                             {shot.id === currentId ? (
                                                 // 选中的镜头直接在剧本里改：失焦保存，改动只让本段提示词与视频过期。
                                                 <div className="drama-screenplay-editor" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
-                                                    <ShotEditor shot={shot} onPatch={(patch) => onPatchShot(shot, patch)} />
+                                                    <ShotEditor shot={shot} locked={boardLocked} onPatch={(patch) => onPatchShot(shot, patch)} />
                                                     <div className="drama-screenplay-editor-actions">
                                                         <Button size="small" icon={<ArrowUpToLine className="size-3.5" />} disabled={busy} onClick={() => onInsertShot(shot, "before")}>
                                                             在前面插入镜头

@@ -2,9 +2,28 @@ import { nanoid } from "nanoid";
 
 import { dramaSegmentPrompt } from "@/lib/canvas/drama-canvas-projection";
 import { createPrevisSceneFromTemplate } from "@/lib/canvas/previs/previs-templates";
+import { generationPromptFingerprint } from "@/lib/generation-error";
 import type { DramaEpisode, DramaSegment, DramaShot } from "@/services/api/drama";
 import type { CanvasNodeData } from "@/types/canvas";
-import type { PrevisAspectRatio, PrevisScene, PrevisShotSize } from "@/types/previs";
+import type { PrevisAspectRatio, PrevisScene, PrevisShot, PrevisShotSize } from "@/types/previs";
+
+export function previsSamplePoints(shot: Pick<PrevisShot, "duration" | "fps">, mode: "start" | "ends" | "all") {
+    const last = Math.max(0, Math.ceil(shot.duration * shot.fps - 1e-8) - 1);
+    const points = [{ name: "首帧", time: 0 }];
+    if (mode === "all" && last >= 2) points.push({ name: "中帧", time: Math.round(last / 2) / shot.fps });
+    if (mode !== "start" && last > 0) points.push({ name: "尾帧", time: last / shot.fps });
+    return points;
+}
+
+export function previsReferencePlan(segment: DramaSegment, frames: { name: string; sourceDramaShotId?: string }[]) {
+    const current = segment.request.references;
+    const existing = current.filter((r) => r.kind === "image");
+    const available = Math.max(0, Math.min(20 - existing.length, segment.request.referenceCapacity - current.length));
+    if (frames.some((f) => f.sourceDramaShotId && !segment.shotIds.includes(f.sourceDramaShotId))) throw new Error("来源镜头已移出该段，请回到制作台核对分镜");
+    if (existing.some((r) => !r.resourceId)) throw new Error("原参考图片缺失，请先在制作台核对");
+    if (!frames.length || frames.length > available) throw new Error("保留原参考后可追加 " + available + " 张，请调整选图或更换模型");
+    return existing.map((r) => ({ resourceId: r.resourceId!, name: r.name }));
+}
 
 export type DramaPrevisRequest = {
     episode: Pick<DramaEpisode, "id" | "projectId" | "number">;
@@ -26,7 +45,7 @@ const SHOT_SIZES: Record<string, PrevisShotSize> = {
 };
 
 export function findDramaPrevisDraft(nodes: CanvasNodeData[], scenes: PrevisScene[], projectId: string, segmentId: string) {
-    for (const node of nodes) {
+    for (const node of nodes.slice().reverse()) {
         const metadata = node.metadata;
         const source = metadata?.dramaRef;
         if (metadata?.workflowKind !== "shot" || source?.projectId !== projectId || source.kind !== "segment" || source.id !== segmentId) continue;
@@ -51,6 +70,7 @@ export function buildDramaPrevisScene({ episode, segment, shots, aspectRatio }: 
     const projectedShots = segmentShots.map((shot, index) => ({
         ...scene.shots[0],
         id: nanoid(),
+        sourceDramaShotId: shot.id,
         name: `镜头 ${shot.position + 1}${shot.scene ? ` · ${shot.scene}` : ""}`,
         cameraId: cameras[index].id,
         duration: shot.durationMs / 1000,
@@ -71,5 +91,50 @@ export function buildDramaPrevisScene({ episode, segment, shots, aspectRatio }: 
             .filter(Boolean)
             .join("\n"),
     }));
-    return { ...scene, cameras, shots: projectedShots, activeShotId: projectedShots[0].id };
+    const sourceShots = projectedShots.map(({ id, duration, prompt, aspectRatio, shotSize, name }) => ({ id, duration, promptHash: generationPromptFingerprint(prompt), aspectRatio, shotSize, name }));
+    const signature = generationPromptFingerprint(
+        JSON.stringify([
+            title,
+            sourceShots.map(({ id, ...fields }, index) => [projectedShots[index].sourceDramaShotId, fields]),
+            segment.request.operation,
+            segment.request.firstFrameResourceId,
+            segment.request.tailFrameAsReference,
+            segment.request.references.filter((r) => r.sent).map((r) => [r.kind, r.castId, r.resourceId, r.label, r.name]),
+        ]),
+    );
+    return { ...scene, cameras, shots: projectedShots, activeShotId: projectedShots[0].id, dramaSource: { signature, shots: sourceShots } };
+}
+
+export function syncDramaPrevisScene(saved: PrevisScene, fresh: PrevisScene): PrevisScene {
+    if (!fresh.dramaSource) throw new Error("缺少制作台镜头来源");
+    const original = new Map(saved.dramaSource?.shots.map((shot) => [shot.id, shot]));
+    const primary = new Map<string, PrevisShot>();
+    const extras: PrevisShot[] = [];
+    for (const shot of saved.shots) {
+        const source = shot.sourceDramaShotId;
+        if (source && !primary.has(source) && (!saved.dramaSource || original.has(shot.id))) primary.set(source, shot);
+        else extras.push(shot);
+    }
+    const cameras = [...saved.cameras];
+    const shots = fresh.shots.map((shot, index) => {
+        const current = primary.get(shot.sourceDramaShotId!);
+        if (!current || !saved.cameras.some((camera) => camera.id === current.cameraId)) {
+            cameras.push(fresh.cameras.find((camera) => camera.id === shot.cameraId)!);
+            return shot;
+        }
+        const base = original.get(current.id);
+        const next = fresh.dramaSource!.shots[index];
+        return {
+            ...current,
+            name: base?.name === next.name ? current.name : shot.name,
+            duration: base?.duration === next.duration ? current.duration : shot.duration,
+            prompt: base?.promptHash === next.promptHash ? current.prompt : shot.prompt,
+            aspectRatio: base && base.aspectRatio === next.aspectRatio ? current.aspectRatio : shot.aspectRatio,
+            shotSize: base?.shotSize === next.shotSize ? current.shotSize : shot.shotSize,
+        };
+    });
+    const dramaSource = { ...fresh.dramaSource, shots: fresh.dramaSource.shots.map((shot, index) => ({ ...shot, id: shots[index].id })) };
+    const sources = new Set(shots.map((shot) => shot.sourceDramaShotId));
+    for (const extra of extras) shots.push(sources.has(extra.sourceDramaShotId) ? extra : { ...extra, sourceDramaShotId: undefined });
+    return { ...saved, title: fresh.title, shots, cameras, dramaSource, activeShotId: shots.some((shot) => shot.id === saved.activeShotId) ? saved.activeShotId : shots[0].id, updatedAt: new Date().toISOString() };
 }

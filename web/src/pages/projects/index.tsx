@@ -11,7 +11,7 @@ import { PageHeader, PaginationBar, WorkspacePage } from "@/components/layout/wo
 import { WorkspaceErrorState, WorkspaceLoadingState, WorkspaceNoResultsState } from "@/components/layout/workspace-state";
 import { deleteDrama, listDramas, type DramaListItem, type DramaStatus } from "@/services/api/drama";
 
-import { formatCredits, MediaThumb, STATUS_LABEL } from "./drama-shared";
+import { DRAMA_SOURCE_ACCEPT, formatCredits, MediaThumb, STATUS_LABEL } from "./drama-shared";
 import { dramaSummaryQuery } from "@/lib/drama/drama-summary-query";
 import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
 import { MagnetDotField } from "@/components/ui/product/magnet-dot-field";
@@ -27,7 +27,6 @@ const STATUS_FILTERS: Array<{ value: DramaStatus | "all"; label: string }> = [
     { value: "completed", label: "已完成" },
     { value: "draft", label: "未开始" },
 ];
-const ACCEPT = ".txt,.md,.markdown,text/plain,text/markdown";
 
 export default function DramaListPage() {
     const navigate = useNavigate();
@@ -110,7 +109,7 @@ export default function DramaListPage() {
                 粘贴正文
             </Button>
             <Button type="primary" icon={<Plus />} onClick={() => fileRef.current?.click()}>
-                上传小说
+                导入文件
             </Button>
         </div>
     );
@@ -192,7 +191,7 @@ export default function DramaListPage() {
                 <input
                     ref={fileRef}
                     type="file"
-                    accept={ACCEPT}
+                    accept={DRAMA_SOURCE_ACCEPT}
                     className="hidden"
                     onChange={(event) => {
                         const file = event.target.files?.[0];
@@ -214,11 +213,11 @@ function UploadHero({ onPick, onPaste }: { onPick: () => void; onPaste: () => vo
             <span className="drama-drop-icon">
                 <BookOpenText className="size-7" />
             </span>
-            <h2>拖入一本小说，开始做短剧</h2>
-            <p>支持 TXT / Markdown，最多 600 万字。确认风格、参考图方案和审阅方式后，系统自动改编、拆集、建角色、出分镜并合成成片。</p>
+            <h2>从小说、剧本或分镜开始做短剧</h2>
+            <p>拖入 TXT、Markdown 文稿或粘贴正文。已有分镜可直接导入 XLSX、CSV、TSV 或 JSON，保留镜号、分段和台词。</p>
             <div className="flex flex-wrap justify-center gap-2">
                 <Button type="primary" size="large" icon={<FileUp className="size-4" />} onClick={onPick}>
-                    选择小说文件
+                    选择文件
                 </Button>
                 <Button size="large" icon={<ClipboardPaste className="size-4" />} onClick={onPaste}>
                     粘贴正文

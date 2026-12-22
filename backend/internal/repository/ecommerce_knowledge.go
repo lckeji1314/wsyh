@@ -326,8 +326,16 @@ func (r *Repository) EcommerceKnowledgeDomainStatusCounts(sourcePrefix string) (
 		ReviewStatus    string
 		Count           int64
 	}
-	if err := r.db.Model(&model.EcommerceKnowledgeEntry{}).Select("knowledge_domain, review_status, count(*) AS count").
-		Where("source_id LIKE ?", sourcePrefix+"%").Group("knowledge_domain, review_status").Scan(&rows).Error; err != nil {
+	query := r.db.Model(&model.EcommerceKnowledgeEntry{})
+	if r.Dialect() == "sqlite" {
+		// 先从来源索引筛出匹配项，避免 SQLite 为了分组按领域索引遍历整张知识表。
+		sources := r.db.Model(&model.EcommerceKnowledgeEntry{}).Distinct("source_id").Where("source_id LIKE ?", sourcePrefix+"%")
+		query = query.Where("source_id IN (?)", sources)
+	} else {
+		query = query.Where("source_id LIKE ?", sourcePrefix+"%")
+	}
+	if err := query.Select("knowledge_domain, review_status, count(*) AS count").
+		Group("knowledge_domain, review_status").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	counts := map[string]map[string]int64{}

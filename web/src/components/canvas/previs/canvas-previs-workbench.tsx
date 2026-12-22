@@ -49,6 +49,7 @@ import {
     Route,
     Search,
     Aperture,
+    PanelsTopLeft,
     Circle as RecordDot,
     Layers,
     MonitorUp,
@@ -72,6 +73,7 @@ import { PrevisWorldToolbar } from "./previs-world-toolbar";
 import { previsModelClips } from "@/lib/canvas/previs/previs-model-paths";
 import { PrevisPilot } from "./previs-pilot";
 import { PrevisShotStrip } from "./previs-shot-strip";
+import { PrevisContactSheet } from "./previs-contact-sheet";
 import { PrevisReferenceOverlay } from "./previs-reference-overlay";
 import { previsPilotCameraAt, updatePrevisPilotPoint } from "@/lib/canvas/previs/previs-pilot";
 import { continuePrevisScene, createDialogueCoverage } from "@/lib/canvas/previs/previs-shot-tools";
@@ -130,7 +132,7 @@ import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { usePrevisWorkbenchStore } from "@/stores/canvas/use-previs-workbench-store";
 import { useCopyText } from "@/hooks/use-copy-text";
 import { PREVIS_MODES, previsModeCapabilities, type PrevisMode } from "@/lib/canvas/previs/previs-modes";
-import type { CanvasNodeData } from "@/types/canvas";
+import type { CanvasDramaRef, CanvasNodeData } from "@/types/canvas";
 import type { PrevisCanvasExport, PrevisRenderMode, PrevisScene, PrevisSceneOutput, PrevisTransform, PrevisTravelStyle, PrevisVec3, PrevisWeather } from "@/types/previs";
 export { cameraMoveOptions, poseOptions, shotSizeOptions } from "./previs-inspectors";
 
@@ -138,6 +140,7 @@ export function CanvasPrevisWorkbench({
     open,
     canvasId,
     scene,
+    dramaRef,
     imageNodes,
     onboardingScope,
     initialMode,
@@ -152,6 +155,7 @@ export function CanvasPrevisWorkbench({
     open: boolean;
     canvasId?: string;
     scene: PrevisScene | null;
+    dramaRef?: CanvasDramaRef;
     imageNodes: CanvasNodeData[];
     onboardingScope: string;
     initialMode?: PrevisMode;
@@ -208,6 +212,7 @@ export function CanvasPrevisWorkbench({
     const outputLockRef = useRef(false);
     const [screenRecording, setScreenRecording] = useState<"shot" | "window" | null>(null);
     const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
+    const [contactOpen, setContactOpen] = useState(false);
     const [referenceOpen, setReferenceOpen] = useState(false);
     const [piloting, setPiloting] = useState(false);
     const [pilotCamera, setPilotCamera] = useState<PrevisCamera | null>(null);
@@ -899,7 +904,7 @@ export function CanvasPrevisWorkbench({
      * 没有选中对象时的 Delete 仍然交还给浏览器。
      */
     const runShortcut = (action: PrevisShortcutAction): boolean => {
-        if (piloting || switching) return false;
+        if (piloting || switching || contactOpen) return false;
         switch (action.kind) {
             case "transform-mode":
                 setTransformMode(action.mode);
@@ -1853,6 +1858,19 @@ export function CanvasPrevisWorkbench({
                             </button>
                         ) : null}
                         <Select className="previs-desk-header-select" aria-label="预览模式" value={renderMode} options={renderModeOptions} onChange={(value: PrevisRenderMode) => setRenderMode(value)} size="small" />
+                        <button
+                            type="button"
+                            className="previs-desk-header-action"
+                            title="分镜联络表 · 批量出图"
+                            disabled={outputBusy || piloting || trajectoryDrawing}
+                            onClick={() => {
+                                setPlaying(false);
+                                setContactOpen(true);
+                            }}
+                        >
+                            <PanelsTopLeft className="size-3.5" />
+                            批量出图
+                        </button>
                         <button type="button" className="previs-desk-header-action" title="截图：当前渲染模式 · 镜头摄影机 (P)" disabled={capturing} onClick={() => void downloadShotScreenshot()}>
                             <Aperture className="size-3.5" />
                             截图
@@ -2492,7 +2510,7 @@ export function CanvasPrevisWorkbench({
                                 active={activeShot}
                                 viewport={viewportRef}
                                 ready={previewReady}
-                                paused={playing || piloting || outputBusy || trajectoryDrawing}
+                                paused={playing || piloting || outputBusy || trajectoryDrawing || contactOpen}
                                 busy={outputBusy}
                                 onAdd={addShot}
                                 onSeek={seekShot}
@@ -2692,6 +2710,25 @@ export function CanvasPrevisWorkbench({
                     }}
                 />
                 <ModelGenerationModal open={modelGenerationOpen} onClose={() => setModelGenerationOpen(false)} onUse={addModelAsset} />
+                {contactOpen && (
+                    <PrevisContactSheet
+                        scene={draft}
+                        dramaRef={dramaRef}
+                        viewport={viewportRef}
+                        actorId={selectedActor?.id}
+                        playhead={playhead}
+                        aspect={viewportArea.current ? viewportArea.current.clientWidth / Math.max(1, viewportArea.current.clientHeight) : undefined}
+                        onCoverage={(next) => {
+                            commit(() => next);
+                            setSelectedObjectId(null);
+                            setSelectedLightId(null);
+                            setViewMode("camera");
+                            setSceneTab("frames");
+                        }}
+                        onSend={onAddToCanvas}
+                        onClose={() => setContactOpen(false)}
+                    />
+                )}
             </div>
         </ConfigProvider>
     );

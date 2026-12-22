@@ -10,6 +10,36 @@ import (
 	"yingce/backend/internal/model"
 )
 
+func TestDramaShotSearchAcrossEpisodes(t *testing.T) {
+	const userID = "usr-drama"
+	service, fixture := newDramaTestService(t)
+	projectID := createTestDrama(t, service, DramaReviewSample).Project.ID
+	episodes := []model.DramaEpisode{{ID: "first", ProjectID: projectID, Number: 1}, {ID: "second", ProjectID: projectID, Number: 2}}
+	actor := model.DramaCast{ID: "silent", ProjectID: projectID, Name: "阿宁", Kind: "character"}
+	shots := []model.DramaShot{
+		{ID: "b", ProjectID: projectID, EpisodeID: "second", Dialogue: "还有 50% 的机会", Speaker: "阿宁"},
+		{ID: "a", ProjectID: projectID, EpisodeID: "first", CastIDsJSON: `["silent"]`, SourceQuote: "长街尽头"},
+	}
+	for _, row := range []any{&episodes, &actor, &shots} {
+		if err := fixture.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for query, ids := range map[string]string{"阿宁": "ab", " % ": "b", "尽头": "a", "_": ""} {
+		hits, err := service.SearchDramaShots(userID, projectID, query)
+		found := ""
+		for _, hit := range hits {
+			found += hit.ID
+		}
+		if err != nil || found != ids {
+			t.Fatalf("query %q: got %q, %v", query, found, err)
+		}
+	}
+	if _, err := service.SearchDramaShots("other-user", projectID, "阿宁"); err == nil {
+		t.Fatal("another user searched this project")
+	}
+}
+
 func TestDramaEpisodeDetailBatchesSegmentModelsAndResources(t *testing.T) {
 	const userID = "usr-drama"
 	service, fixture := newDramaTestService(t)

@@ -181,6 +181,8 @@ func Models() []any {
 		&model.DramaSettingsPreset{},
 		&model.DramaCast{},
 		&model.DramaEpisode{},
+		&model.DramaRevision{},
+		&model.DramaRevisionResource{},
 		&model.DramaShot{},
 		&model.DramaTake{},
 		&model.DramaSegment{},

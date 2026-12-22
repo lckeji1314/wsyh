@@ -10,6 +10,8 @@ import {
     normalizeAudioVoiceValue,
 } from "../src/lib/audio-generation";
 import { audioParameterIssue, type AudioCapabilityConfig } from "../src/lib/audio-parameters";
+import type { VoiceLine } from "../src/lib/drama/voice-room";
+import { voicePlan } from "../src/services/drama-voice";
 import { createModelChannel, defaultConfig } from "../src/stores/use-config-store";
 
 const declaredAudio: AudioCapabilityConfig = {
@@ -88,6 +90,27 @@ describe("audio speed normalization", () => {
 });
 
 describe("audio voice protocol handling", () => {
+    test("短剧 Seed Audio 支持纯文本和可选样音，声明必需样音的模型仍会校验", () => {
+        const line = { text: "出发吧。" } as VoiceLine & { text: string };
+        const model = "doubao-seed-audio-1-0";
+        const channel = createModelChannel({
+            id: "seed",
+            models: [model],
+            interfaceType: "evolink-seed-audio",
+            modelCosts: [{ model, capability: "audio", protocol: "evolink-seed-audio", billingMode: "fixed_request", unitPriceMicrocredits: 0 }],
+        });
+        const base = { ...defaultConfig, channels: [channel] };
+        const plain = voicePlan(base, line, "seed::" + model);
+        expect(plain.issue).toBe("");
+        expect(plain.config.audioMode).toBe("tts");
+        expect(plain.prompt).toBe(line.text);
+        const referenced = voicePlan(base, { ...line, sample: "sample" }, "seed::" + model);
+        expect(referenced.sample).toBe("sample");
+        expect(referenced.prompt).toContain("@audio1");
+        const required = { ...channel, modelCosts: channel.modelCosts!.map((cost) => ({ ...cost, capabilityConfig: { version: 1 as const, audio: { output: "audio" as const, references: { minAudios: 1, maxAudios: 1 } } } })) };
+        expect(voicePlan({ ...base, channels: [required] }, line, "seed::" + model).issue).toContain("需要参考音频");
+    });
+
     test("keeps custom voice identifiers for non-OpenAI channels", () => {
         expect(normalizeAudioVoiceValue("voice_001")).toBe("voice_001");
     });

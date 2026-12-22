@@ -331,7 +331,7 @@ function PipelineRow({
                 highlightLabels={active}
             />
             <div className="drama-sheet-script">
-                <button type="button" className="drama-sheet-dialogue" aria-label={`编辑镜 ${shotNumber(shot)} 的动作与对白`} onClick={() => onEditShot(shot)}>
+                <button type="button" className="drama-sheet-dialogue" disabled={busy} aria-label={`编辑镜 ${shotNumber(shot)} 的动作与对白`} onClick={() => onEditShot(shot)}>
                     <span>
                         <b>{shot.dialogue ? shot.speaker || "对白" : showAction ? "动作" : "无对白"}</b>
                         <Pencil size={11} />
@@ -487,7 +487,8 @@ export function PipelineBoard({
                     <span>资产库</span>
                 </button>
                 <Button size="small" type="primary" icon={<Play size={13} />} disabled={busy || !!blocked || (!onBatch && !available.length)} title={blocked} onClick={onBatch || (() => actions.onGenerate(available.map((s) => s.index)))}>
-                    一键批产{available.length ? ` · ${available.length}` : ""}
+                    {onBatch ? "生成本集待产内容" : "补齐缺失视频"}
+                    {available.length ? ` · ${available.length}` : ""}
                 </Button>
             </div>
             <div className="drama-sheet-list">

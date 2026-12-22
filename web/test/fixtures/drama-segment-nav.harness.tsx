@@ -581,8 +581,18 @@ test("成片导出在工具栏下显示实时阶段，取消或失败后恢复�
     expect(exportButton.disabled).toBe(false);
 });
 
-test("仅有成片也能从原片剪辑，保存与样片确认均需显式操作", async () => {
-    spyOn(cutMedia, "readCutDraft").mockResolvedValue(null);
+async function writeReview(text: string) {
+    await act(async () => {
+        const field = host.querySelector<HTMLTextAreaElement>('[aria-label="问题描述"]')!;
+        Object.getOwnPropertyDescriptor(dom.HTMLTextAreaElement.prototype, "value")!.set!.call(field, text);
+        field.dispatchEvent(new dom.Event("input", { bubbles: true }));
+    });
+    await act(async () => [...host.querySelectorAll("button")].find((button) => button.textContent === "添加批注")!.click());
+}
+
+test("成片批注可单独保存恢复；仅有成片也能从原片剪辑，保存与样片确认均需显式操作", async () => {
+    const draft = spyOn(cutMedia, "readCutDraft").mockResolvedValue(null);
+    const write = spyOn(cutMedia, "writeCutDraft").mockResolvedValue(undefined);
     const probe = spyOn(mediaMetadata, "probeMediaUrlDurationMs").mockResolvedValue(undefined);
     const read = spyOn(cutMedia, "cutAssetUrl").mockResolvedValue({ url: "/original.mp4", release: () => {} });
     spyOn(cutMedia, "downloadCutFile").mockImplementation(() => {});
@@ -618,7 +628,27 @@ test("仅有成片也能从原片剪辑，保存与样片确认均需显式操�
     expect(host.querySelector('video[aria-label="本集成片"]')).not.toBeNull();
     expect(host.textContent).not.toContain("确认样片");
     expect(read).not.toHaveBeenCalled();
-    const click = async (label: string) => act(async () => [...host.querySelectorAll("button")].find((button) => button.textContent === label)!.click());
+    const click = async (label: string) => act(async () => [...host.querySelectorAll("button")].find((button) => button.textContent === label || button.getAttribute("aria-label") === label || button.title === label)!.click());
+    Object.defineProperty(host.querySelector("video")!, "currentTime", { value: 1.5, writable: true });
+    await click("审阅批注");
+    await writeReview("片尾字幕错字");
+    const stored = write.mock.calls.at(-1)![1];
+    expect(stored.clips).toBeUndefined();
+    expect(stored.films?.[0]).toMatchObject({ resourceId: "film", notes: [{ sourceMs: 1500, text: "片尾字幕错字", resolved: false }] });
+    draft.mockResolvedValue(stored);
+    await act(async () => root.render(null));
+    await show(false);
+    await click("审阅批注");
+    expect(host.textContent).toContain("片尾字幕错字");
+    await click("跳转到 00:00:01:15");
+    expect(host.querySelector("video")!.currentTime).toBe(1.5);
+    await click("标记完成");
+    expect(write.mock.calls.at(-1)![1].films?.[0].notes[0].resolved).toBe(true);
+    await click("重新打开");
+    await click("删除批注");
+    expect(write.mock.calls.at(-1)![1].films?.[0].notes).toEqual([]);
+    expect(upload).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
     await click("继续剪辑");
     expect(host.querySelector('[aria-label="剪辑时间线"]')).not.toBeNull();
     expect(read.mock.calls[0][0].id).toBe("film");
@@ -667,26 +697,35 @@ test("查看成片和恢复空草稿不会探测后台分镜或用原片填回�
     expect(read).not.toHaveBeenCalled();
 });
 
-test("从分镜打开时间线时使用各段已标记出点，旧素材使用实长", async () => {
+test("从分镜开始剪辑时使用标记出点；精剪换版按实长校验，仅修改本机片段，可撤销重做", async () => {
     spyOn(cutMedia, "readCutDraft").mockResolvedValue(null);
+    const save = spyOn(cutMedia, "writeCutDraft").mockResolvedValue(undefined);
+    const restore = spyOn(api, "restoreDramaSegmentTake");
+    const openSegment = mock((_index: number) => {});
+    const take = { id: "take", ownerId: "seg-0", kind: "video" as const, resourceId: "old-video", version: 1, prompt: "", source: "pipeline" as const, current: false, createdAt: "2026-01-01", durationMs: 2500 };
+    const list = spyOn(api, "listDramaTakes").mockResolvedValue({ currentResourceId: "video-0", takes: [take, { ...take, version: 2, id: "short", resourceId: "short-video" }] });
     const read = spyOn(cutMedia, "cutAssetUrl").mockResolvedValue({ url: "/test/segment-video", release: () => {} });
-    const probe = spyOn(mediaMetadata, "probeMediaUrlDurationMs");
+    const probe = spyOn(mediaMetadata, "probeMediaUrlDurationMs").mockResolvedValueOnce(1000).mockResolvedValueOnce(2100);
     const segments = [detail.segments[1], detail.segments[0]].map((segment) => ({ ...segment, videoDurationMs: segment.index === 0 ? 1700 : 2300, videoContentDurationMs: segment.index === 0 ? 1400 : undefined }));
-    await act(async () =>
-        root.render(
-            <App>
-                <FinalView
-                    projectId="p1"
-                    title="短剧"
-                    detail={{ ...detail, finalDurationMs: 9000, episode: { ...detail.episode, finalResourceId: "film" }, segments }}
-                    aspectRatio="9:16"
-                    onOpenStudio={() => {}}
-                    onOpenSegment={() => {}}
-                    onFinalSaved={() => {}}
-                />
-            </App>,
-        ),
-    );
+    const show = (finalResourceId: string) =>
+        act(async () =>
+            root.render(
+                <QueryClientProvider client={client}>
+                    <App>
+                        <FinalView
+                            projectId="p1"
+                            title="短剧"
+                            detail={{ ...detail, finalDurationMs: 9000, episode: { ...detail.episode, stage: "done", finalResourceId }, segments }}
+                            aspectRatio="9:16"
+                            onOpenStudio={() => {}}
+                            onOpenSegment={openSegment}
+                            onFinalSaved={() => {}}
+                        />
+                    </App>
+                </QueryClientProvider>,
+            ),
+        );
+    await show("film");
     await act(async () => host.querySelector("summary")!.click());
     expect(read).not.toHaveBeenCalled();
     await act(async () => [...host.querySelectorAll("button")].find((button) => button.textContent === "从分镜开始剪辑")!.click());
@@ -694,6 +733,56 @@ test("从分镜打开时间线时使用各段已标记出点，旧素材使用�
     expect(clips.map((clip) => clip.getAttribute("aria-label"))).toEqual(["选择片段 1 第 1 段 · 场景1", "选择片段 2 第 2 段 · 场景2"]);
     expect(host.querySelector('[aria-label="时间线播放头"]')?.getAttribute("max")).toBe("3700");
     expect(probe).not.toHaveBeenCalled();
+    const click = async (label: string) => act(async () => [...host.querySelectorAll("button")].find((button) => button.textContent === label || button.getAttribute("aria-label") === label)!.click());
+    await click("精剪");
+    expect(list).not.toHaveBeenCalled();
+    await click("视频版本");
+    const deadline = Date.now() + 2000;
+    while (!host.querySelector(".cut-take-options") && Date.now() < deadline) await act(async () => Bun.sleep(10));
+    expect(list.mock.calls[0].slice(0, 3)).toEqual(["p1", "seg-0", "video"]);
+    await click("V2");
+    expect(host.textContent).toContain("无法保留原剪辑时长");
+    expect(save).not.toHaveBeenCalled();
+    await click("V1");
+    const latest = () => save.mock.calls.at(-1)![1].clips!;
+    expect(latest().map((clip) => [clip.asset.id, clip.asset.durationMs, clip.outMs])).toEqual([
+        ["old-video", 2100, 1400],
+        ["video-1", 2300, 2300],
+    ]);
+    await click("撤销");
+    expect(latest()[0].asset.id).toBe("video-0");
+    await click("重做");
+    expect(latest()[0].asset.id).toBe("old-video");
+    await click("下一帧");
+    await click("审阅批注");
+    await writeReview("人物视线需要修正");
+    expect(latest()[0].notes?.[0]).toMatchObject({ sourceMs: 33, text: "人物视线需要修正" });
+    await click("下一片段");
+    await click("查看批注 00:00:00:01");
+    expect(host.querySelector<HTMLInputElement>('[aria-label="时间线播放头"]')!.value).toBe("33");
+    await click("第 1 段分镜");
+    expect(openSegment).toHaveBeenCalledWith(0);
+    await click("精剪换版");
+    expect(host.querySelector('[aria-label="视频版本"]')?.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => root.render(null));
+    spyOn(cutMedia, "downloadCutFile").mockImplementation(() => {});
+    spyOn(resources, "uploadResourceFile").mockResolvedValue({ id: "storyboard" } as never);
+    spyOn(api, "saveDramaFinal").mockResolvedValue(detail.episode);
+    await show("film");
+    await act(async () => host.querySelector("summary")!.click());
+    await click("按分镜在本机合成 MP4");
+    await click("上传并保存为本集成片");
+    expect(save.mock.calls.at(-1)![1].clips).toBeUndefined();
+    await show("storyboard");
+    Object.defineProperty(host.querySelector("video")!, "currentTime", { value: 1.6, writable: true });
+    await click("审阅批注");
+    await writeReview("第二段过暗");
+    await click("第 2 段分镜");
+    expect(openSegment).toHaveBeenCalledWith(1);
+    await click("精剪换版");
+    expect(latest().map(({ asset }) => asset.id)).toEqual(["video-0", "video-1"]);
+    expect(host.querySelector<HTMLInputElement>('[aria-label="时间线播放头"]')!.value).toBe("1600");
+    expect(restore).not.toHaveBeenCalled();
 });
 
 test("段详情区分同一素材的历史剪点、当前入片时长和待测实长", async () => {

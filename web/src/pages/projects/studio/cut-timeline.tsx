@@ -1,7 +1,7 @@
-import { Fragment, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { Button } from "antd";
 import { AudioLines, Captions, Copy, Diamond, Film, Magnet, Music2, PictureInPicture2, Plus, Redo2, Trash2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
-import { CUT_FPS, clipOffsetAt, cutInsertionTime, cutTimecode, type cutLayout, type CutAudioLayer, type CutCue, type CutEdit, type CutMusic, type CutOverlay } from "@/lib/drama/episode-cut";
+import { CUT_FPS, clipOffsetAt, cutDubTrack, cutInsertionTime, cutTimecode, type cutLayout, type CutAudioLayer, type CutCue, type CutEdit, type CutMusic, type CutOverlay, type CutReviewPoint } from "@/lib/drama/episode-cut";
 import { formatClock } from "../drama-shared";
 import { CutPictureLane } from "./cut-picture-lane";
 import { CutSplitTools } from "./cut-split-tools";
@@ -20,6 +20,8 @@ export function CutTimeline({
     layers,
     overlay,
     cues,
+    reviews,
+    onReview,
     onOverlay,
     onImport,
     onSourceAudio,
@@ -47,6 +49,8 @@ export function CutTimeline({
     layers?: CutAudioLayer[];
     overlay?: CutOverlay | null;
     cues: CutCue[];
+    reviews: CutReviewPoint[];
+    onReview: (time: number) => void;
     onImport: (file: File, kind: "audio" | "overlay", time: number) => void;
     onSourceAudio: (time: number) => void;
     onSetKey: () => void;
@@ -71,6 +75,7 @@ export function CutTimeline({
     const [waveRequests, setWaveRequests] = useState<string[]>([]);
     const anchors = snap ? [0, ...layout.map((row) => row.end), position] : [];
     const insertionTime = active ? cutInsertionTime(active, position) : position;
+    const dubs = useMemo(() => cutDubTrack(layout.map(({ clip }) => clip)), [layout]);
     function fileDrop(kind: "overlay" | "audio") {
         return {
             onDragOver(event: React.DragEvent<HTMLDivElement>) {
@@ -151,6 +156,22 @@ export function CutTimeline({
                             ))}
                         </div>
                         <input data-cut-playhead type="range" aria-label="时间线播放头" min={0} max={duration || 1} step={1} value={position} disabled={!duration || disabled} onChange={(event) => onSeek(Number(event.target.value))} />
+                        {reviews.map(
+                            ({ note, time }) =>
+                                !note.resolved &&
+                                time !== undefined && (
+                                    <button
+                                        type="button"
+                                        className="cut-review-mark"
+                                        key={note.id}
+                                        aria-label={`查看批注 ${cutTimecode(time)}`}
+                                        title={note.text}
+                                        style={{ left: `${(time * 100) / duration}%` }}
+                                        disabled={disabled}
+                                        onClick={() => onReview(time)}
+                                    />
+                                ),
+                        )}
                     </div>
                     <div className="cut-lane-title">
                         <Film />
@@ -293,6 +314,30 @@ export function CutTimeline({
                             </button>
                         )}
                     </div>
+                    {dubs.length > 0 && (
+                        <>
+                            <div className="cut-lane-title">
+                                <AudioLines />
+                                对白
+                            </div>
+                            <div className="cut-aux-lane">
+                                {dubs.map((layer) => (
+                                    <button
+                                        key={layer.id}
+                                        className="cut-timed-block cut-music-block"
+                                        type="button"
+                                        aria-label={`监听对白 ${layer.asset.name}`}
+                                        title={layer.asset.name}
+                                        disabled={disabled}
+                                        style={{ left: `${(100 * layer.startMs) / duration}%`, width: `${(100 * layer.playMs) / duration}%` }}
+                                        onClick={() => onLayer(layer)}
+                                    >
+                                        <span>{layer.asset.name}</span>
+                                    </button>
+                                ))}
+                            </div>
+                        </>
+                    )}
                     {layers?.map((layer) => (
                         <Fragment key={layer.id}>
                             <div className="cut-lane-title">

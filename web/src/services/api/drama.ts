@@ -247,6 +247,7 @@ export type DramaEpisodeRow = {
     mediaReleased: boolean;
     awaitingMedia: boolean;
     rewriteReviewRequired?: boolean;
+    historyMediaHeld?: boolean;
     finalResourceId?: string;
     finalStale: boolean;
     stats: DramaEpisodeStats;
@@ -328,6 +329,7 @@ export type DramaEpisode = {
     durationMs: number;
     approved: boolean;
     rewriteReviewRequired?: boolean;
+    historyMediaHeld?: boolean;
     finalResourceId?: string;
     finalStale: boolean;
     subtitleSrt: string;
@@ -393,6 +395,9 @@ export type DramaChapterRef = { id: string; title: string; position: number; wor
 
 export type DramaEpisodeDetail = {
     sourceIssue?: string;
+    /** 待采用的新分镜。shots 和 segments 始终指向当前在用稿。 */
+    storyboardCandidate?: { shots: DramaShot[]; durationMs: number };
+    canDiscardStoryboard?: boolean;
     episode: DramaEpisode;
     finalDurationMs?: number;
     shots: DramaShot[];
@@ -485,6 +490,9 @@ export type DramaSegmentRequest = {
     firstFramePending: boolean;
     tailFrameAsReference?: boolean;
     references: DramaSegmentReference[];
+    /** 当前选用的模型还需补齐的设定图，以及补齐后随视频发送的参考图数量（不含首帧）。 */
+    pendingImageCastIds?: string[];
+    plannedImageCount?: number;
     referenceAttachmentsOnly?: boolean;
     /** 本段最多随请求发送的参考图张数（已扣除首帧并受每段上限约束）；modelMaxImages 是模型声明的图片上限。 */
     referenceCapacity: number;
@@ -642,6 +650,10 @@ function withoutRestrictedSkillRefs<T extends { settings?: Partial<DramaSettings
 
 const base = (projectId: string) => `/dramas/${encodeURIComponent(projectId)}`;
 
+export function findDramaVoiceTask(projectId: string, operationId: string, signal: AbortSignal) {
+    return http.get<{ taskId: string }>(`${base(projectId)}/voice-tasks/${encodeURIComponent(operationId)}`, { signal });
+}
+
 export function listDramas(params: { page: number; pageSize: number; q?: string; status?: DramaStatus }, signal?: AbortSignal) {
     return http.get<DramaListPage>("/dramas", { params: compactApiParams(params), signal });
 }
@@ -721,6 +733,12 @@ export function getDramaEpisode(projectId: string, episodeId: string, signal?: A
     return http.get<DramaEpisodeDetail>(`${base(projectId)}/episodes/${encodeURIComponent(episodeId)}`, { signal });
 }
 
+export type DramaShotMatch = Pick<DramaShot, "id" | "episodeId" | "position" | "sourceNumber" | "scene" | "speaker" | "dialogue" | "action" | "sourceQuote"> & { episodeNumber: number };
+
+export function searchDramaShots(projectId: string, query: string, signal?: AbortSignal) {
+    return http.post<{ matches: DramaShotMatch[] | null }>(`${base(projectId)}/shots/search`, { query }, { signal });
+}
+
 export function updateDramaEpisode(projectId: string, episodeId: string, patch: { title?: string; sourceFormat?: DramaSourceFormat }) {
     return http.patch<{ episode: DramaEpisode }>(`${base(projectId)}/episodes/${encodeURIComponent(episodeId)}`, patch);
 }
@@ -778,7 +796,7 @@ export function insertFirstDramaShot(projectId: string, episodeId: string) {
     return http.post<{ shot: DramaShot }>(`${base(projectId)}/episodes/${encodeURIComponent(episodeId)}/shots`);
 }
 
-export function approveDramaEpisode(projectId: string, episodeId: string, input?: { useExistingPrompts: true; revision: number }) {
+export function approveDramaEpisode(projectId: string, episodeId: string, input?: { revision: number } | { useExistingPrompts: true; revision: number } | { storyboardDecision: "accept" | "discard"; revision: number }) {
     const path = `${base(projectId)}/episodes/${encodeURIComponent(episodeId)}/approve`;
     return input ? http.post<DramaEpisodeDetail>(path, input) : http.post<DramaEpisodeDetail>(path);
 }
@@ -795,7 +813,13 @@ export function saveDramaFinal(projectId: string, episodeId: string, resourceId:
     return http.put<DramaEpisode>(`${base(projectId)}/episodes/${encodeURIComponent(episodeId)}/final`, { resourceId, revision }, { signal });
 }
 
-export type DramaShotPatch = Partial<Pick<DramaShot, "speaker" | "dialogue" | "action" | "shotSize" | "camera" | "imagePrompt" | "videoPrompt">> & { transition?: DramaTransition; durationSeconds?: number };
+export type DramaShotPatch = Partial<Pick<DramaShot, "speaker" | "dialogue" | "action" | "shotSize" | "camera" | "imagePrompt" | "videoPrompt" | "sceneCastId">> & {
+    transition?: DramaTransition;
+    durationSeconds?: number;
+    castIds?: string[];
+    lookCastIds?: string[];
+    propIds?: string[];
+};
 
 /** 让文本模型（重新）撰写指定剧情段的完整视频提示词。 */
 export function writeDramaSegmentPrompts(projectId: string, episodeId: string, segments: number[]) {
@@ -890,9 +914,9 @@ export function reprocessDramaSegmentVideo(projectId: string, episodeId: string,
     return http.post<{ reprocessing: boolean }>(`${base(projectId)}/episodes/${encodeURIComponent(episodeId)}/segments/${segmentIndex}/reprocess`);
 }
 
-/** 按剧情段生成视频；段会按顺序提交，第 2 段起等上一段最后一帧。可同时换视频模型。 */
-export function generateDramaSegments(projectId: string, episodeId: string, input: { segments: number[]; videoModel?: DramaModelChoice; onlySelected?: true }) {
-    return http.post<{ queued: number }>(`${base(projectId)}/episodes/${encodeURIComponent(episodeId)}/segments/generate`, input);
+/** 指定段号始终只请求这些段及其所需参考图。整集放行由 releaseDramaMedia 处理。 */
+export function generateDramaSegments(projectId: string, episodeId: string, input: { segments: number[]; videoModel?: DramaModelChoice; expectedRevision?: number }) {
+    return http.post<{ queued: number }>(`${base(projectId)}/episodes/${encodeURIComponent(episodeId)}/segments/generate`, { ...input, onlySelected: true });
 }
 
 export function regenerateDramaCasts(projectId: string, kind: DramaCastKind, restyleSegments: boolean) {

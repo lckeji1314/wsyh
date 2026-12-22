@@ -114,6 +114,18 @@ func IsNarrator(speaker string) bool {
 	return key == "旁白" || key == "narrator" || key == "画外音"
 }
 
+var offscreenSpeakerSuffix = regexp.MustCompile(`(?i)(?:[（(【\[]\s*(?:画外音?|画外声|旁白|O\.?S\.?|V\.?O\.?)\s*[）)】\]]|\s+(?:O\.?S\.?|V\.?O\.?)|画外音|画外声)$`)
+
+// SpeakerIdentity 提取声线匹配用的人名，保留分镜中的原始说话人及画外标注。
+func SpeakerIdentity(speaker string) (name string, offscreen bool) {
+	speaker = strings.TrimSpace(speaker)
+	if IsNarrator(speaker) || speaker == "内心独白" || speaker == "画外声" {
+		return "", true
+	}
+	name = strings.TrimSpace(offscreenSpeakerSuffix.ReplaceAllString(speaker, ""))
+	return name, name != speaker
+}
+
 // Segment 是一集中连续的一段剧情，一段一次调用视频模型。
 type Segment struct {
 	Start int

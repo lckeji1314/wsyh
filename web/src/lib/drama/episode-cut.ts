@@ -1,16 +1,21 @@
-export type CutAsset = { id: string; origin: "episode" | "file"; name: string; durationMs: number; contentDurationMs?: number; segmentIndex?: number; posterId?: string };
+export type CutAsset = { id: string; origin: "episode" | "file"; name: string; durationMs: number; contentDurationMs?: number; segmentId?: string; segmentIndex?: number; posterId?: string };
 export type CutFraming = { scale: number; panX: number; panY: number };
 export type CutFramingKey = { sourceMs: number; framing: CutFraming };
-export type CutClip = {
+export type CutReviewNote = { id: string; sourceMs: number; text: string; resolved: boolean };
+type CutRange = { inMs: number; outMs: number; speed?: number; takeShiftMs?: number };
+export type CutFilmMarker = CutRange & { start: number; end: number; clipId: string; segmentId: string };
+export type CutFilmReview = { resourceId: string; markers: CutFilmMarker[]; notes: CutReviewNote[]; sourceClips?: CutClip[] };
+export type CutDub = { lineId: string; versionId: string; sourceMs: number; asset: CutAsset; volume: number; caption?: string; offsetMs?: number; endOffsetMs?: number };
+export type CutClip = CutRange & {
     id: string;
+    originClipId?: string;
     asset: CutAsset;
-    inMs: number;
-    outMs: number;
     volume: number;
     caption: string;
-    speed?: number;
     framing?: CutFraming;
     framingKeys?: CutFramingKey[];
+    notes?: CutReviewNote[];
+    dubs?: CutDub[];
     fadeInMs?: number;
     fadeOutMs?: number;
     fadeInAnchorMs?: number;
@@ -19,10 +24,12 @@ export type CutClip = {
     softenJoin?: boolean;
 };
 export type CutMusic = { asset: CutAsset; startMs: number; volume: number; fadeMs?: number; duckVoice?: boolean };
-export type CutAudioLayer = { id: string; role: "voice" | "ambience"; asset: CutAsset; startMs: number; volume: number };
-export type CutCue = { id: string; startMs: number; endMs: number; text: string };
+export type CutAudioLayer = { id: string; role: "voice" | "ambience"; asset: CutAsset; startMs: number; volume: number; offsetMs?: number; playMs?: number };
+export type CutCue = { id: string; startMs: number; endMs: number; text: string; linkedDub?: boolean };
 export type CutOverlay = { asset: CutAsset; startMs: number; durationMs: number; corner: "tl" | "tr" | "bl" | "br"; scale: number };
 export type EpisodeCut = { clips: CutClip[]; music: CutMusic | null; audioLayers?: CutAudioLayer[]; overlay?: CutOverlay | null; captions?: CutCue[] };
+// 原片审阅不创建时间线，保留「从分镜开始剪辑」和已清空的剪辑稿的区别。
+export type EpisodeCutDraft = (EpisodeCut | { clips?: never }) & { films?: CutFilmReview[] };
 export type CutEdit =
     | { type: "append"; clip: CutClip }
     | { type: "insert"; clip: CutClip; atMs: number; rightId: string }
@@ -31,6 +38,12 @@ export type CutEdit =
     | { type: "split"; id: string; offsetMs: number; newId: string }
     | { type: "splitEqual"; id: string; newIds: string[] }
     | { type: "trim"; id: string; inMs: number; outMs: number }
+    | { type: "take"; id: string; asset: CutAsset }
+    | { type: "notes"; id: string; notes: CutReviewNote[] }
+    | { type: "dub"; placements: { clipId: string; dub: CutDub }[] }
+    | { type: "removeDub"; lineId: string }
+    | { type: "relinkDub"; lineId: string; target: string }
+    | { type: "dubVolume"; lineId: string; volume: number }
     | { type: "speed"; id: string; speed: number }
     | { type: "framing"; id: string; framing: CutFraming }
     | { type: "framingKey"; id: string; sourceMs: number; framing: CutFraming | null }
@@ -94,16 +107,28 @@ export function cutFramingKeyNear(clip: CutClip, sourceMs: number) {
     return clip.framingKeys?.find((key) => key.sourceMs >= clip.inMs && key.sourceMs <= clip.outMs && Math.abs(key.sourceMs - sourceMs) <= halfFrame);
 }
 
-export function clipOffsetAt(clip: CutClip, sourceMs: number) {
+export function clipOffsetAt(clip: CutRange, sourceMs: number) {
     const speed = clip.speed ?? 1;
     return Math.round(sourceMs / speed) - Math.round(clip.inMs / speed);
 }
 
-export function clipDuration(clip: CutClip) {
+export function clipDuration(clip: CutRange) {
     return clipOffsetAt(clip, clip.outMs);
 }
 
-export function sourceAt(clip: CutClip, offsetMs: number) {
+/** 短素材优先向前平移剪点。变速后两端分别取整，须确保后续镜头的时间不变。 */
+export function cutTakeShift(clip: CutClip, durationMs: number) {
+    if (!Number.isSafeInteger(durationMs) || durationMs <= 0) return null;
+    if (durationMs >= clip.outMs) return 0;
+    const duration = clipDuration(clip);
+    const speed = clip.speed ?? 1;
+    for (let shift = clip.outMs - durationMs; shift <= clip.inMs; shift++) {
+        if (Math.round((clip.outMs - shift) / speed) - Math.round((clip.inMs - shift) / speed) === duration) return shift;
+    }
+    return null;
+}
+
+export function sourceAt(clip: CutRange, offsetMs: number) {
     if (offsetMs <= 0) return clip.inMs;
     if (offsetMs >= clipDuration(clip)) return clip.outMs;
     const speed = clip.speed ?? 1;
@@ -170,6 +195,80 @@ export function cutLayout(clips: CutClip[]) {
     });
 }
 
+export function cutFilmMarkers(clips: CutClip[]): CutFilmMarker[] {
+    return cutLayout(clips).flatMap(({ start, end, clip }) => {
+        const { id, originClipId, inMs, outMs, speed, takeShiftMs, asset } = clip;
+        return asset.segmentId ? [{ start, end, clipId: originClipId ?? id, segmentId: asset.segmentId, inMs, outMs, speed, takeShiftMs }] : [];
+    });
+}
+
+// 配音入点跟随画面，录音偏移和结束位置始终使用原声的毫秒数。
+export function cutDubTrack(clips: CutClip[]) {
+    return cutLayout(clips).flatMap(({ clip, start, end }) =>
+        (clip.dubs ?? []).flatMap((dub) => {
+            const at = start + clipOffsetAt(clip, dub.sourceMs);
+            const startMs = Math.max(at, start);
+            const offsetMs = (dub.offsetMs ?? 0) + startMs - at;
+            const playMs = Math.min(end - startMs, Math.min(dub.endOffsetMs ?? Infinity, dub.asset.durationMs) - offsetMs);
+            if (playMs <= 0) return [];
+            return [{ id: `dub-${clip.id}-${dub.lineId}`, role: "voice" as const, asset: dub.asset, volume: dub.volume, startMs, playMs, offsetMs, clipId: clip.id, dub }];
+        }),
+    );
+}
+
+export function remapDubClips(clips: CutClip[], mapping: Map<string, string>) {
+    if (!clips.some((clip) => clip.dubs?.some(({ lineId }) => mapping.has(lineId) && mapping.get(lineId) !== lineId))) return clips;
+    return clips.map((clip) => {
+        if (!clip.dubs?.length) return clip;
+        const dubs = clip.dubs.map((dub) => ({ ...dub, lineId: mapping.get(dub.lineId) ?? dub.lineId }));
+        return { ...clip, dubs };
+    });
+}
+
+export function cutDialogueCaptions(cut: EpisodeCut) {
+    const cues: CutCue[] =
+        cut.captions ??
+        cutLayout(cut.clips)
+            .filter(({ clip }) => clip.caption.trim())
+            .map(({ clip, start, end }) => ({ id: `caption-${clip.id}`, text: clip.caption, startMs: start, endMs: end }));
+    const visible = [...cues];
+    for (const { id, dub, startMs, playMs } of cutDubTrack(cut.clips)) {
+        const endMs = startMs + playMs;
+        if (!dub.caption || Math.ceil((startMs * CUT_FPS) / 1000) >= Math.ceil((endMs * CUT_FPS) / 1000) || visible.some((cue) => cue.startMs < endMs && cue.endMs > startMs)) continue;
+        visible.push({ id, startMs, endMs, text: dub.caption, linkedDub: true });
+    }
+    return visible.sort((a, b) => a.startMs - b.startMs);
+}
+
+export type CutReviewPoint = { note: CutReviewNote; clip?: CutClip; segmentId?: string; time?: number; takeAt?: number };
+
+export function cutReviewPoints(layout: ReturnType<typeof cutLayout>, film?: CutFilmReview): CutReviewPoint[] {
+    if (film) {
+        // 原片只信任本机合成时的分镜切点。外部上传的成片可能已经重新剪过。
+        return film.notes.map((note) => {
+            const time = note.sourceMs;
+            const marker = film.markers.find(({ start, end }) => time >= start && time < end);
+            if (!marker || !Number.isFinite(marker.inMs)) return { note, time, segmentId: marker?.segmentId };
+            // 先从成片还原素材帧。拆开的片段共享原片段编号，换短版时需抵消平移。
+            const source = Math.min(marker.outMs - 1, sourceAt(marker, time - marker.start)) + (marker.takeShiftMs ?? 0);
+            const matches = layout.flatMap(({ clip, start, end }) => {
+                if ((clip.originClipId ?? clip.id) !== marker.clipId || clip.asset.segmentId !== marker.segmentId) return [];
+                const at = source - (clip.takeShiftMs ?? 0);
+                if (at < clip.inMs || at >= clip.outMs) return [];
+                return [Math.min(end - 1, start + clipOffsetAt(clip, at))];
+            });
+            return { note, time, segmentId: marker.segmentId, takeAt: matches.length === 1 ? matches[0] : undefined };
+        });
+    }
+    return layout.flatMap(({ clip, start, end }) =>
+        (clip.notes ?? []).map((note) => {
+            const visible = note.sourceMs >= clip.inMs && note.sourceMs < clip.outMs;
+            const time = visible ? Math.min(end - 1, start + clipOffsetAt(clip, note.sourceMs)) : undefined;
+            return { note, clip, time, segmentId: clip.asset.segmentId, takeAt: time };
+        }),
+    );
+}
+
 export function cutInsertionTime(row: ReturnType<typeof cutLayout>[number], position: number) {
     const offset = position - row.start;
     if (canSplitClip(row.clip, offset)) return row.start + clipOffsetAt(row.clip, sourceAt(row.clip, offset));
@@ -212,7 +311,59 @@ function insertCutClip(project: EpisodeCut, edit: Extract<CutEdit, { type: "inse
 
 export function applyCutEdit(project: EpisodeCut, edit: CutEdit): EpisodeCut {
     if (edit.type === "insert") return insertCutClip(project, edit);
-    if (edit.type === "captions") return { ...project, captions: edit.cues };
+    if (edit.type === "relinkDub") {
+        if (!edit.target || project.clips.some((clip) => clip.dubs?.some((dub) => dub.lineId === edit.target))) return project;
+        const clips = remapDubClips(project.clips, new Map([[edit.lineId, edit.target]]));
+        return clips === project.clips ? project : { ...project, clips };
+    }
+    if (edit.type === "dubVolume") {
+        if (!Number.isFinite(edit.volume) || edit.volume < 0 || edit.volume > 1) return project;
+        return { ...project, clips: project.clips.map((clip) => (!clip.dubs ? clip : { ...clip, dubs: clip.dubs.map((dub) => (dub.lineId === edit.lineId ? { ...dub, volume: edit.volume } : dub)) })) };
+    }
+    if (edit.type === "dub" || edit.type === "removeDub") {
+        const placements = edit.type === "dub" ? edit.placements : [];
+        if (
+            placements.some(
+                ({ clipId, dub }) =>
+                    !project.clips.some((clip) => clip.id === clipId) ||
+                    !dub.asset.id ||
+                    !dub.lineId ||
+                    !dub.versionId ||
+                    !Number.isSafeInteger(dub.sourceMs) ||
+                    !(dub.asset.durationMs > 0) ||
+                    !Number.isFinite(dub.volume) ||
+                    dub.volume < 0 ||
+                    dub.volume > 1,
+            )
+        )
+            return project;
+        const changed = new Set(edit.type === "removeDub" ? [edit.lineId] : placements.map(({ dub }) => dub.lineId));
+        // 原位换录音保留既有拆分和剪点。只有重新定位才将同一句归到目标片段。
+        const replacements = new Map(placements.filter(({ clipId, dub }) => project.clips.find((c) => c.id === clipId)?.dubs?.some((d) => d.lineId === dub.lineId && d.sourceMs === dub.sourceMs)).map(({ dub }) => [dub.lineId, dub]));
+        return {
+            ...project,
+            clips: project.clips.map((clip) => {
+                const add = placements.filter((item) => item.clipId === clip.id && !replacements.has(item.dub.lineId)).map(({ dub }) => dub);
+                if (!add.length && !clip.dubs?.some((d) => changed.has(d.lineId))) return clip;
+                const keep = (clip.dubs ?? []).flatMap((dub) => {
+                    const version = replacements.get(dub.lineId);
+                    if (version) return [{ ...version, sourceMs: dub.sourceMs, offsetMs: dub.offsetMs, endOffsetMs: dub.endOffsetMs }];
+                    return changed.has(dub.lineId) ? [] : [dub];
+                });
+                return { ...clip, dubs: [...keep, ...add] };
+            }),
+        };
+    }
+    if (edit.type === "captions") {
+        // 单独改过字、时间或删除的字幕脱离配音。其余自动字幕继续跟随音轨。
+        const detached = new Set(
+            cutDialogueCaptions(project)
+                .filter((cue) => cue.linkedDub && !edit.cues.some((next) => next.id === cue.id && next.linkedDub && next.startMs === cue.startMs && next.endMs === cue.endMs && next.text === cue.text))
+                .map(({ id }) => id),
+        );
+        const clips = !detached.size ? project.clips : project.clips.map((clip) => (!clip.dubs ? clip : { ...clip, dubs: clip.dubs.map((dub) => (detached.has(`dub-${clip.id}-${dub.lineId}`) ? { ...dub, caption: undefined } : dub)) }));
+        return { ...project, clips, captions: edit.cues.filter((cue) => !cue.linkedDub || detached.has(cue.id)).map(({ linkedDub, ...cue }) => cue) };
+    }
     if (edit.type === "music") return { ...project, music: edit.music };
     if (edit.type === "audioLayer") {
         const layer = edit.layer;
@@ -233,6 +384,29 @@ export function applyCutEdit(project: EpisodeCut, edit: CutEdit): EpisodeCut {
     if (index < 0) return project;
     const clip = clips[index];
     switch (edit.type) {
+        case "notes":
+            clips[index] = { ...clip, notes: edit.notes };
+            break;
+        case "take": {
+            const { asset } = edit;
+            if (clip.asset.origin !== "episode" || asset.origin !== "episode" || !asset.id || asset.id === clip.asset.id || !asset.segmentId) return project;
+            if (clip.asset.segmentId ? asset.segmentId !== clip.asset.segmentId : clip.asset.segmentIndex === undefined || asset.segmentIndex !== clip.asset.segmentIndex) return project;
+            const shift = cutTakeShift(clip, asset.durationMs);
+            if (shift === null) return project;
+            clips[index] = { ...clip, asset };
+            if (shift) {
+                const next = clips[index];
+                next.takeShiftMs = (clip.takeShiftMs ?? 0) + shift;
+                next.inMs -= shift;
+                next.outMs -= shift;
+                if (next.fadeInAnchorMs !== undefined) next.fadeInAnchorMs -= shift;
+                if (next.fadeOutAnchorMs !== undefined) next.fadeOutAnchorMs -= shift;
+                if (clip.framingKeys) next.framingKeys = clip.framingKeys.map((key) => ({ ...key, sourceMs: key.sourceMs - shift }));
+                if (clip.notes) next.notes = clip.notes.map((note) => ({ ...note, sourceMs: note.sourceMs - shift }));
+                if (clip.dubs) next.dubs = clip.dubs.map((dub) => ({ ...dub, sourceMs: dub.sourceMs - shift }));
+            }
+            break;
+        }
         case "remove":
             clips.splice(index, 1);
             break;
@@ -256,11 +430,22 @@ export function applyCutEdit(project: EpisodeCut, edit: CutEdit): EpisodeCut {
                 const outMs = edges[part + 1];
                 const keepIn = fadeIn > 0 && clipOffsetAt(clip, inMs) < inStart + fadeIn;
                 const keepOut = fadeOut > 0 && clipOffsetAt(clip, outMs) > outEnd - fadeOut;
+                const dubs = clip.dubs?.flatMap((dub) => {
+                    if (dub.sourceMs >= outMs) return [];
+                    const audioAt = (ms: number) => (dub.offsetMs ?? 0) + clipOffsetAt(clip, ms) - clipOffsetAt(clip, dub.sourceMs);
+                    const endOffsetMs = part === count - 1 ? dub.endOffsetMs : Math.min(dub.endOffsetMs ?? Infinity, audioAt(outMs));
+                    if (audioAt(inMs) >= Math.min(dub.asset.durationMs, endOffsetMs ?? Infinity)) return [];
+                    if (part && dub.sourceMs < inMs) return [{ ...dub, sourceMs: inMs, offsetMs: audioAt(inMs), endOffsetMs }];
+                    return [{ ...dub, endOffsetMs }];
+                });
                 return {
                     ...clip,
                     id,
+                    originClipId: clip.originClipId ?? clip.id,
                     inMs,
                     outMs,
+                    notes: clip.notes?.filter(({ sourceMs }) => (part === 0 || sourceMs >= inMs) && (part === count - 1 || sourceMs < outMs)),
+                    dubs,
                     softenJoin: part === 0 && clip.softenJoin,
                     fadeInMs: keepIn ? fadeIn : 0,
                     fadeInAnchorMs: keepIn ? (clip.fadeInAnchorMs ?? clip.inMs) : undefined,
@@ -295,7 +480,7 @@ export function applyCutEdit(project: EpisodeCut, edit: CutEdit): EpisodeCut {
             break;
         }
         case "duplicate":
-            clips.splice(index + 1, 0, { ...clip, id: edit.newId });
+            clips.splice(index + 1, 0, { ...clip, id: edit.newId, originClipId: undefined, notes: undefined });
             break;
         case "fade": {
             const entering = edit.edge === "fadeInMs";

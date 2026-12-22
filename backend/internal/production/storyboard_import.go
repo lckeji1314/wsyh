@@ -204,7 +204,7 @@ func storyboardRow(columns []storyboardColumn, cells []string) (ScriptShot, erro
 	var shot ScriptShot
 	dialogue, narration := "", ""
 	for i, cell := range cells {
-		if i >= len(columns) || cell == "" {
+		if i >= len(columns) || cell == "" && columns[i] != columnCharacters {
 			continue
 		}
 		switch columns[i] {

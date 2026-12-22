@@ -34,6 +34,7 @@ const { ReferenceBoard } = await import("../../src/pages/projects/studio/segment
 const projects = await import("../../src/services/api/projects");
 const drama = await import("../../src/services/api/drama");
 const resources = await import("../../src/services/api/resources");
+const imageLoader = await import("../../src/services/canvas-image-loader");
 const sync = await import("../../src/services/user-data-sync");
 const { useUserStore } = await import("../../src/stores/use-user-store");
 const { useAssetStore } = await import("../../src/stores/use-asset-store");
@@ -51,6 +52,7 @@ beforeEach(() => {
     client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     useUserStore.setState({ hydrated: true, user: { id: "user", username: "test", displayName: "测试", role: "user", status: "active" } });
     spyOn(resources, "getResourceAccess").mockResolvedValue({ url: "/image.png" } as Awaited<ReturnType<typeof resources.getResourceAccess>>);
+    spyOn(imageLoader, "prepareCanvasImage").mockResolvedValue(document.createElement("img"));
 });
 afterEach(async () => {
     await act(async () => root.unmount());

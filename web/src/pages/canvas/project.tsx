@@ -361,6 +361,13 @@ function CanvasViewportPage() {
     const [batchScrollById, setBatchScrollById] = useState<Record<string, BatchScroll>>({});
     const [previsNodeId, setPrevisNodeId] = useState<string | null>(null);
     const [dramaPrevisEntry, setDramaPrevisEntry] = useState<{ nodeId: string; mode: "layout" | "animate" } | null>(null);
+    const [draftChoice, setDraftChoice] = useState<{ resolve: (choice: "keep" | "sync" | "new" | "cancel") => void } | null>(null);
+    useEffect(() => setDraftChoice(null), [projectId]);
+    useEffect(() => () => draftChoice?.resolve("cancel"), [draftChoice]);
+    const finishDraftChoice = (choice: "keep" | "sync" | "new" | "cancel") => {
+        draftChoice?.resolve(choice);
+        setDraftChoice(null);
+    };
     const [libTVImportOpen, setLibTVImportOpen] = useState(false);
     const [titleEditing, setTitleEditing] = useState(false);
     const [titleDraft, setTitleDraft] = useState("");
@@ -1819,7 +1826,8 @@ function CanvasViewportPage() {
     });
 
     dramaPrevisRef.current = async (request, editor) => {
-        const nodeId = await prepareDramaPrevis(request);
+        const nodeId = await prepareDramaPrevis(request, () => new Promise((resolve) => setDraftChoice({ resolve })));
+        if (!nodeId) return;
         setDramaPrevisEntry({ nodeId, mode: editor === "timeline" ? "animate" : "layout" });
         setPrevisNodeId(nodeId);
     };
@@ -4020,6 +4028,27 @@ function CanvasViewportPage() {
                                 onVideoInputModeChange={(storyboardVideoInputMode) => activeScriptNode && handleConfigNodeChange(activeScriptNode.id, { storyboardVideoInputMode })}
                             />
 
+                            {draftChoice && (
+                                <AppModal
+                                    centered
+                                    open
+                                    title="制作台分镜与预演草稿需要核对"
+                                    width={520}
+                                    onCancel={() => finishDraftChoice("cancel")}
+                                    footer={
+                                        <div className="flex flex-wrap justify-end gap-2">
+                                            <Button onClick={() => finishDraftChoice("new")}>另建空场景</Button>
+                                            <Button onClick={() => finishDraftChoice("sync")}>同步分镜</Button>
+                                            <Button type="primary" onClick={() => finishDraftChoice("keep")}>
+                                                继续原稿
+                                            </Button>
+                                        </div>
+                                    }
+                                >
+                                    <p>同步会更新有变化的脚本、时长和参考图，移除已撤下的原分镜，保留布景、同一镜头的机位和手动追加的镜头。</p>
+                                    <p className="mt-2">如需同时保留两个版本，可以另建空场景，从最新分镜开始。</p>
+                                </AppModal>
+                            )}
                             {previsNodeId && activePrevisScene ? (
                                 <Suspense
                                     fallback={
@@ -4033,6 +4062,7 @@ function CanvasViewportPage() {
                                         open
                                         canvasId={projectId}
                                         scene={activePrevisScene}
+                                        dramaRef={nodes.find((node) => node.id === previsNodeId)?.metadata?.dramaRef}
                                         imageNodes={nodes.filter((node) => node.type === CanvasNodeType.Image && Boolean(node.metadata?.content || node.metadata?.storageKey))}
                                         initialMode={dramaPrevisEntry?.nodeId === previsNodeId ? dramaPrevisEntry.mode : undefined}
                                         onClose={() => {

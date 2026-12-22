@@ -26,7 +26,7 @@ export function CutAudioTools({
     const input = useRef<HTMLInputElement>(null);
     const kind = useRef<"voice" | "ambience" | "audio">("voice");
     const music = cut.music;
-    const voices = cut.audioLayers?.some((layer) => layer.role === "voice" && layer.volume > 0 && layer.startMs < duration);
+    const voices = cut.clips.some((item) => item.dubs?.length) || cut.audioLayers?.some((layer) => layer.role === "voice" && layer.volume > 0 && layer.startMs < duration);
     const imports = [
         ["voice", "导入独立配音"],
         ["ambience", "导入环境声"],
@@ -72,6 +72,26 @@ export function CutAudioTools({
                     </Checkbox>
                 </>
             )}
+            {clip?.dubs?.map((dub) => (
+                <div key={dub.lineId} className="cut-music-fields">
+                    <strong>配音间 · {dub.asset.name}</strong>
+                    <label>
+                        音量 · {Math.round(dub.volume * 100)}%
+                        <input
+                            id={`cut-layer-dub-${clip.id}-${dub.lineId}`}
+                            type="range"
+                            min={0}
+                            max={100}
+                            value={Math.round(dub.volume * 100)}
+                            disabled={disabled}
+                            onChange={(event) => onChange({ type: "dubVolume", lineId: dub.lineId, volume: Number(event.target.value) / 100 })}
+                        />
+                    </label>
+                    <Button size="small" disabled={disabled} onClick={() => onChange({ type: "removeDub", lineId: dub.lineId })}>
+                        移除此句配音及关联字幕
+                    </Button>
+                </div>
+            ))}
             {(cut.audioLayers ?? []).map((layer) => (
                 <div key={layer.id} className="cut-music-fields">
                     <strong>

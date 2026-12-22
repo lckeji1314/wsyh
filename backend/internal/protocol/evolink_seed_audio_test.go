@@ -6,6 +6,19 @@ import (
 	"testing"
 )
 
+func TestEvoLinkSeedAudioTextOnly(t *testing.T) {
+	adapter := officialPackageAdapter(t, "evolink-seed-audio.yingce-plugin", "evolink-seed-audio")
+	request := GenerationRequest{Capability: CapabilityAudio, Model: "doubao-seed-audio-1-0", Prompt: "夜幕降临"}
+	created, err := adapter.BuildCreate(context.Background(), RequestContext{Request: request})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := manifestTestBody(t, created)
+	if _, hasReference := body["audio_references"]; hasReference || body["prompt"] != request.Prompt {
+		t.Fatalf("expected a text-only voice request, got %#v", body)
+	}
+}
+
 func TestEvoLinkSeedAudioUploadCreateAndPoll(t *testing.T) {
 	adapter := officialPackageAdapter(t, "evolink-seed-audio.yingce-plugin", "evolink-seed-audio")
 	uploader, ok := adapter.(MediaUploadAdapter)

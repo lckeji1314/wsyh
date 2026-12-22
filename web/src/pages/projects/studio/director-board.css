@@ -1,0 +1,501 @@
+/* 中间监看区保持暗场，编辑器与分集栏跟随工作区主题。 */
+.is-directing .drama-scroll {
+    container: directing / inline-size;
+}
+.drama-director {
+    --monitor-base: var(--color-neutral-950);
+    --monitor-chrome: color-mix(in oklab, var(--color-neutral-900) 84%, var(--palette-node-text));
+    --monitor-ink: var(--color-neutral-50);
+    --monitor-label: var(--color-neutral-300);
+    --monitor-edge: color-mix(in oklab, var(--monitor-ink) 13%, transparent);
+    --monitor-marker: color-mix(in oklab, var(--palette-node-image) 76%, var(--color-neutral-0));
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    height: 100%;
+    min-height: 492px;
+    color: var(--foreground);
+    font-size: var(--fs-body);
+}
+.director-bar,
+.director-monitor header,
+.director-heading,
+.director-reel-head,
+.director-transport {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+}
+.director-bar {
+    flex-wrap: wrap;
+    padding: var(--space-2) var(--space-4);
+    border-bottom: 1px solid var(--drama-line);
+}
+.director-find {
+    flex: 1 1 180px;
+    min-width: 140px;
+    max-width: 312px;
+    margin-right: auto;
+}
+.director-desk {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(352px, 33%, 428px);
+    grid-template-rows: minmax(0, 1fr);
+    min-height: 0;
+}
+.director-monitor {
+    --drama-muted: var(--monitor-label);
+    --drama-line: var(--monitor-edge);
+    --drama-run: var(--monitor-marker);
+    --drama-ok: var(--color-emerald-300);
+    --drama-warn: var(--monitor-marker);
+    --drama-err: var(--color-rose-300);
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto auto auto;
+    min-width: 0;
+    color: var(--monitor-ink);
+    background: var(--monitor-chrome);
+}
+.director-monitor header {
+    height: 42px;
+    padding: 0 var(--space-4);
+    border-bottom: 1px solid var(--monitor-edge);
+}
+.director-monitor header > span:first-child,
+.director-caption {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--fs-tiny);
+    white-space: nowrap;
+    color: var(--monitor-label);
+}
+.director-monitor header strong,
+.director-transport > span,
+.director-heading strong,
+.director-caption {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.director-monitor header strong,
+.director-transport > span,
+.director-heading strong,
+.director-reel-head span {
+    flex: 1;
+    min-width: 0;
+}
+.director-monitor header .drama-sg-status {
+    max-width: 46%;
+    background: transparent;
+    overflow: hidden;
+}
+.director-screen {
+    position: relative;
+    display: grid;
+    isolation: isolate;
+    place-items: center;
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
+    background: var(--monitor-base);
+    overflow: hidden;
+}
+.director-screen[data-compare="true"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-half);
+}
+.director-screen figure {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    justify-content: center;
+    min-width: 0;
+}
+.director-screen figcaption {
+    position: absolute;
+    z-index: 1;
+    top: var(--space-2);
+    left: var(--space-2);
+    padding: var(--space-1) var(--space-2);
+    font-size: var(--fs-label);
+    color: var(--monitor-ink);
+    background: color-mix(in oklab, var(--monitor-base) 80%, transparent);
+    border-radius: var(--radius-sm);
+    pointer-events: none;
+}
+.director-screen .drama-sg-video {
+    width: 100%;
+    height: 100%;
+    border: none;
+    box-shadow: none;
+    border-radius: 0;
+    background: transparent;
+}
+.director-screen .drama-sg-video video {
+    background: var(--monitor-base);
+}
+.director-slate {
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    text-align: center;
+    width: 100%;
+    height: 100%;
+    gap: var(--space-3);
+    padding: var(--space-5) 10%;
+    background: radial-gradient(ellipse at center, var(--monitor-chrome), transparent 75%);
+}
+.director-slate::after {
+    content: "";
+    position: absolute;
+    inset: 7% 6%;
+    border: 1px solid var(--monitor-edge);
+    pointer-events: none;
+    clip-path: polygon(0 0, 22px 0, 22px 100%, 0 100%, 0 calc(100% - 16px), 100% calc(100% - 16px), 100% 100%, calc(100% - 22px) 100%, calc(100% - 22px) 0, 100% 0, 100% 16px, 0 16px);
+}
+.director-still {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    opacity: 0.44;
+}
+.director-slate strong,
+.director-slate p,
+.director-negative > span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+.director-slate strong {
+    font:
+        600 clamp(19px, 2.8cqi, 38px)/1.4 "Songti SC",
+        "STSong",
+        "SimSun",
+        serif;
+    letter-spacing: 0.08em;
+}
+.director-slate p {
+    line-height: 1.8;
+    max-width: 35em;
+}
+.director-slate span,
+.director-slate small,
+.director-transport time,
+.director-transport b,
+.director-negative b,
+.director-negative small,
+.director-cues button {
+    font:
+        500 var(--fs-tiny)/1.5 var(--font-mono),
+        var(--font-sans);
+    color: var(--monitor-label);
+    font-variant-numeric: tabular-nums;
+}
+.director-slate span,
+.director-transport b {
+    letter-spacing: 0.06em;
+    color: var(--monitor-marker);
+}
+.director-monitor button {
+    cursor: pointer;
+    min-width: 0;
+}
+.director-monitor button:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+.drama-director .director-monitor button:focus-visible {
+    outline-color: var(--monitor-marker);
+    outline-offset: -2px;
+}
+.director-transport {
+    padding: 6px var(--space-3);
+    font-size: var(--fs-tiny);
+    border-top: 1px solid var(--monitor-edge);
+}
+.director-transport button,
+.director-reel-head button {
+    display: grid;
+    place-items: center;
+    height: 26px;
+    width: 26px;
+    border-radius: var(--radius-sm);
+}
+.director-transport button:hover:not(:disabled),
+.director-reel-head button:hover,
+.director-cues button:hover {
+    background: var(--monitor-edge);
+}
+.director-cues,
+.director-strip {
+    display: flex;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--monitor-edge) transparent;
+}
+.director-cues {
+    gap: var(--space-half);
+    padding: 0 var(--space-4);
+}
+.director-cues button {
+    flex-basis: 0;
+    min-width: 76px;
+    line-height: 26px;
+    background: color-mix(in oklab, var(--monitor-ink) 6%, transparent);
+    border-top: 2px solid var(--monitor-edge);
+}
+.director-cues button[aria-pressed="true"] {
+    color: var(--monitor-marker);
+    border-color: currentColor;
+    background: color-mix(in oklab, currentColor 9%, transparent);
+}
+.director-reel {
+    min-width: 0;
+    padding-bottom: var(--space-2);
+}
+.director-reel-head {
+    font-size: var(--fs-tiny);
+    padding: 6px var(--space-4);
+}
+.director-reel-head span {
+    color: var(--monitor-label);
+}
+.director-strip {
+    gap: var(--space-2);
+    padding: 0 var(--space-4);
+    scroll-padding: var(--space-4);
+}
+.director-frame {
+    flex: 0 0 124px;
+    display: grid;
+    gap: 5px;
+    grid-template-columns: minmax(0, 1fr);
+    padding-bottom: var(--space-1);
+}
+.director-negative {
+    position: relative;
+    display: grid;
+    place-items: center;
+    height: 72px;
+    background: var(--monitor-base);
+    border: 1px solid var(--monitor-edge);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+}
+.director-negative > span {
+    font-size: var(--fs-label);
+    padding: 0 10px;
+    color: var(--monitor-label);
+}
+.director-negative img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+.director-negative b,
+.director-negative small {
+    position: absolute;
+    padding: 0 var(--space-1);
+    font-size: var(--fs-label);
+    background: color-mix(in oklab, var(--monitor-base) 78%, transparent);
+    color: var(--monitor-ink);
+}
+.director-negative b {
+    top: 0;
+    left: 0;
+}
+.director-negative small {
+    bottom: 0;
+    right: 0;
+}
+.director-frame:hover .director-negative {
+    border-color: var(--monitor-label);
+}
+.director-frame[aria-pressed="true"] .director-negative {
+    border-color: var(--monitor-marker);
+}
+.director-frame[aria-pressed="true"] .director-negative b {
+    color: var(--monitor-base);
+    background: var(--monitor-marker);
+}
+.director-caption {
+    font-size: var(--fs-label);
+}
+.director-caption i {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--monitor-label);
+}
+.director-caption i[data-tone="ready"] {
+    background: var(--drama-ok);
+}
+.director-caption i[data-tone="failed"] {
+    background: var(--drama-err);
+}
+.director-caption i:is([data-tone="busy"], [data-tone="blocked"], [data-tone="stale"]) {
+    background: var(--monitor-marker);
+}
+
+.director-inspector {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: var(--space-3);
+    padding-top: var(--space-3);
+    min-width: 0;
+    min-height: 0;
+    background: var(--surface);
+}
+.director-inspector > .app-segmented {
+    margin-inline: var(--space-3);
+    width: auto;
+}
+.director-inspector footer,
+.director-panel {
+    overflow: auto;
+    overscroll-behavior: contain;
+    min-width: 0;
+    padding: 0 var(--space-4);
+}
+.director-panel > p,
+.director-panel details p,
+.director-bindings small {
+    font-size: var(--fs-tiny);
+    line-height: 1.65;
+    overflow-wrap: anywhere;
+    color: var(--drama-muted);
+}
+.director-heading {
+    margin-bottom: var(--space-2);
+}
+.director-inspector :is(.drama-sdx-toolbar, .drama-sdx-section, .drama-sd-form) {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    grid-template-columns: minmax(0, 1fr);
+}
+.director-inspector .drama-sd-form {
+    gap: var(--space-3);
+}
+.director-bindings {
+    display: grid;
+    gap: 6px;
+    margin-block: var(--space-4);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--drama-line);
+}
+.director-bindings label {
+    display: grid;
+    gap: var(--space-1);
+    font-size: var(--fs-tiny);
+    min-width: 0;
+}
+.director-inspector footer {
+    border-top: 1px solid var(--drama-line);
+    background: var(--drama-panel);
+    padding-block: var(--space-3);
+    max-height: min(36vh, 242px);
+}
+.director-inspector .drama-sdx-toolbar-row {
+    gap: 6px;
+}
+.director-inspector .drama-sdx-model {
+    flex: 1 1 100%;
+}
+.director-inspector .drama-sdx-toolbar-row .ant-btn-primary {
+    margin-left: auto;
+}
+.director-inspector .drama-sdx-toolbar-row .drama-sdx-spacer {
+    display: none;
+}
+.director-inspector .drama-sdx-section-head small {
+    flex-basis: 100%;
+}
+.director-inspector .drama-sdx-assets {
+    grid-template-columns: minmax(0, 1fr);
+}
+.director-failure {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    align-items: center;
+    color: var(--drama-err);
+    margin-bottom: var(--space-2);
+    font-size: var(--fs-tiny);
+    overflow-wrap: anywhere;
+}
+@container directing (max-width: 790px) {
+    .drama-director {
+        height: auto;
+    }
+    .director-desk {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: auto auto;
+    }
+    .director-monitor {
+        grid-template-rows: auto clamp(220px, 42vh, 450px) auto auto auto;
+    }
+    .director-inspector {
+        grid-template-rows: auto auto auto;
+    }
+    .director-inspector footer,
+    .director-panel {
+        max-height: none;
+        overflow: visible;
+    }
+    .director-bar {
+        gap: var(--space-1);
+        padding-inline: var(--space-2);
+    }
+    .director-find {
+        max-width: none;
+    }
+    .director-negative {
+        height: 60px;
+    }
+    .director-frame {
+        flex-basis: 106px;
+    }
+}
+@container directing (max-width: 450px) {
+    .director-find {
+        order: 2;
+        flex-basis: 100%;
+    }
+    .director-bar .ant-btn {
+        padding-inline: var(--space-1);
+    }
+    .director-transport {
+        gap: var(--space-1);
+    }
+    .director-transport time {
+        font-size: var(--fs-label);
+    }
+}
+@media (max-height: 780px) {
+    .director-negative {
+        height: 54px;
+    }
+    .director-frame {
+        flex-basis: 100px;
+    }
+    .director-slate {
+        gap: var(--space-1);
+    }
+    .director-slate p {
+        -webkit-line-clamp: 1;
+    }
+    .director-slate strong {
+        font-size: var(--fs-heading);
+    }
+}

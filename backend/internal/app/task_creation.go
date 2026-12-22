@@ -1,6 +1,8 @@
 package app
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,6 +46,33 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	normalizedInput, err := normalizeTaskInput(req.Input)
 	if err != nil {
 		return nil, err
+	}
+	var voiceID, voiceDigest string
+	if meta, ok := normalizedInput["metadata"].(map[string]any); ok {
+		source := stringValue(meta["source"])
+		if source == "drama-voice" || source == "drama-continuity" {
+			if _, _, err := s.dramaForUser(userID, req.ProjectID); err != nil {
+				return nil, err
+			}
+		}
+		if source == "drama-voice" {
+			if taskType != "canvas_audio" || normalizedInput["mode"] != "audio" || req.admission != nil || req.creationPrepare != nil || req.IdempotencyKey != stringValue(meta["clientOperationId"]) {
+				return nil, BadAuthRequest("配音提交标识或音频模式不匹配")
+			}
+			voiceID, err = dramaVoiceTaskID(userID, req.ProjectID, req.IdempotencyKey)
+			if err != nil {
+				return nil, err
+			}
+			raw, err := json.Marshal(req)
+			if err != nil {
+				return nil, err
+			}
+			digest := sha256.Sum256(raw)
+			voiceDigest = hex.EncodeToString(digest[:])
+			if existing, err := s.existingDramaVoiceTask(userID, req.ProjectID, voiceID, voiceDigest); err != nil || existing != nil {
+				return existing, err
+			}
+		}
 	}
 	if taskType == "canvas_model" {
 		if normalizedInput["mode"] != "model" {
@@ -202,6 +231,9 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		workbenchKind = workbenchKindFromTaskInput(normalizedInput, taskType)
 	}
 	task := model.Task{ID: newID(), UserID: userID, TraceID: req.TraceID, RequestID: req.RequestID, ProjectID: req.ProjectID, Type: taskType, WorkbenchKind: workbenchKind, Status: model.TaskStatusQueued, Stage: "等待队列调度", Progress: 5, Prompt: prompt, Operation: req.Operation, Provider: req.Provider, Model: req.Model}
+	if voiceID != "" {
+		task.ID, task.SubmissionHash = voiceID, voiceDigest
+	}
 	var selected *model.ChannelModel
 	if routed != nil {
 		selected = &routed.ChannelModel
@@ -293,6 +325,11 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		task.BillingOrderID = billingOrder.ID
 	}
 	err = s.createTaskWithinStorageQuota(&task, billingOrder, policy)
+	if err != nil && voiceID != "" {
+		if saved, lookupErr := s.existingDramaVoiceTask(userID, req.ProjectID, voiceID, voiceDigest); lookupErr != nil || saved != nil {
+			return saved, lookupErr
+		}
+	}
 	if errors.Is(err, repository.ErrActiveTaskLimit) {
 		return nil, BadAuthRequest(fmt.Sprintf("同时排队或运行的任务最多 %d 个，请等待已有任务完成", policy.Task.ActiveTaskLimit))
 	}

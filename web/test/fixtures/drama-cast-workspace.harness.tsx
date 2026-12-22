@@ -193,7 +193,7 @@ test("character thumbnails select the look id and save only that look from the m
     await fill("外貌描述", "深红礼服，珍珠耳饰", editor);
     await fill("参考图生成提示词", "红毯暖光，保持人物五官", editor);
     await click("保存设定", editor);
-    expect(updateLook).toHaveBeenCalledWith("current", evening.id, expect.objectContaining({ lookName: "红毯晚宴", appearance: "深红礼服，珍珠耳饰", imagePrompt: "红毯暖光，保持人物五官", fromChapter: 2, toChapter: 4 }));
+    expect(updateLook).toHaveBeenCalledWith("current", evening.id, { lookName: "红毯晚宴", appearance: "深红礼服，珍珠耳饰", imagePrompt: "红毯暖光，保持人物五官", restyleSegments: true });
     expect(updateBase).not.toHaveBeenCalled();
     expectNoGeneration(generation);
     await click("切换到幼年", host);
@@ -212,6 +212,23 @@ test("a creator can enter a new category and save it independently of generated 
     await fill("创作分类", "契约灵兽", editor);
     await click("保存设定", editor);
     expect(update).toHaveBeenCalledWith("current", hero.id, { category: "契约灵兽" });
+    expectNoGeneration(generation);
+});
+
+test("saving an image prompt omits unchanged script inputs and keeps explicit clears", async () => {
+    const item = { ...hero, imagePrompt: "柔和侧光", aliasesJson: '["小溪"]', voiceInstructions: "轻声说话" };
+    const update = spyOn(api, "updateDramaCast").mockResolvedValue({ cast: item });
+    const generation = spyGeneration();
+    await render(<PanelHarness items={[item]} />);
+    const editor = document.querySelector(".drama-cast-modal")!;
+    await fill("名称", `  ${item.name}  `, editor);
+    expect(button("保存设定", editor).disabled).toBe(true);
+    await fill("参考图生成提示词", "清晨的暖光", editor);
+    await click("保存设定", editor);
+    expect(update).toHaveBeenCalledWith("current", item.id, { imagePrompt: "清晨的暖光" });
+    await fill("参考图生成提示词", "", editor);
+    await click("保存设定", editor);
+    expect(update).toHaveBeenLastCalledWith("current", item.id, { imagePrompt: "" });
     expectNoGeneration(generation);
 });
 
@@ -263,11 +280,7 @@ test("refetching saved appearance and style for the same cast id rehydrates the 
     expect(button("保存设定", editor).disabled).toBe(true);
     await fill("外貌描述", `${refreshed.appearance}，增加防护手套`, editor);
     await click("保存设定", editor);
-    expect(save).toHaveBeenCalledWith(
-        "current",
-        hero.id,
-        expect.objectContaining({ appearance: `${refreshed.appearance}，增加防护手套`, imagePrompt: refreshed.imagePrompt, imageStyleId: styleOnly.id, imageStyleName: styleOnly.name, imageStylePrompt: styleOnly.prompt }),
-    );
+    expect(save).toHaveBeenCalledWith("current", hero.id, { appearance: `${refreshed.appearance}，增加防护手套` });
 });
 
 test("media status and lock polling preserve unsaved appearance, prompt and style edits", async () => {

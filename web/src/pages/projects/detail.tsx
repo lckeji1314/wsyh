@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { App, Button, Dropdown } from "antd";
-import { ArrowLeft, Brush, CheckCheck, Clapperboard, FileDown, FileUp, Film, Inbox, LayoutDashboard, Package, Pause, Pencil, Play, RotateCcw, ScrollText, Settings, UsersRound } from "lucide-react";
+import { ArrowLeft, Brush, CheckCheck, Clapperboard, FileDown, FileUp, Film, Inbox, LayoutDashboard, Package, Pause, Pencil, Play, RotateCcw, ScrollText, Settings, UsersRound, AudioLines, History, PanelsTopLeft, ListChecks } from "lucide-react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 
 import { WorkspacePage } from "@/components/layout/workspace-page";
@@ -43,11 +43,12 @@ import { InboxPanel } from "./studio/inbox-panel";
 import { EpisodeDeleteModal } from "./studio/episode-delete-modal";
 import { EpisodeRail } from "./studio/episode-rail";
 import { EpisodeRenameModal } from "./studio/episode-rename-modal";
-import { EpisodeRewriteModal, type EpisodeRewriteTarget } from "./studio/episode-rewrite-modal";
+import { EpisodeRewriteModal, StoryboardCandidateModal, type EpisodeRewriteTarget } from "./studio/episode-rewrite-modal";
 import { AddEpisodeModal, type EpisodePlacement } from "./studio/episode-source";
 import { StudioOpening } from "./studio/studio-opening";
 import { StudioGenesis } from "./studio/genesis";
-import { SegmentDialog } from "./studio/segment-dialog";
+import { SegmentDialog, type SegmentWorkspaceProps } from "./studio/segment-dialog";
+import { DirectorBoard } from "./studio/director-board";
 import { QueueBar } from "./studio/queue-bar";
 import { ScriptView } from "./studio/script-view";
 import { StudioSegmentFocus } from "./studio/segment-focus";
@@ -65,11 +66,17 @@ import { useGlobalAgentStore } from "@/stores/use-global-agent-store";
 import { ProjectOverview } from "./project-overview";
 import "./drama.css";
 
-type Tab = "board" | "script" | "final";
+type Tab = "board" | "script" | "final" | "voice";
+type BoardLayout = "director" | "pipeline" | "grid";
 type StudioView = "production" | "cast" | "inbox" | "settings";
 
 const AssetImportModal = lazy(() => import("./studio/asset-transfer").then((module) => ({ default: module.AssetImportModal })));
 const FinalView = lazy(() => import("./studio/final-view").then((module) => ({ default: module.FinalView })));
+const VoiceRoom = lazy(() => import("./studio/voice-room").then((module) => ({ default: module.VoiceRoom })));
+const EpisodeHistory = lazy(() => import("./studio/episode-history").then((module) => ({ default: module.EpisodeHistory })));
+const HistoryMediaModal = lazy(() => import("./studio/episode-history").then((module) => ({ default: module.HistoryMediaModal })));
+const ShotArranger = lazy(() => import("./studio/shot-arranger").then((module) => ({ default: module.ShotArranger })));
+const ContinuityDesk = lazy(() => import("./studio/continuity-desk").then((module) => ({ default: module.ContinuityDesk })));
 const AssetPackageModal = lazy(() => import("./studio/asset-transfer").then((module) => ({ default: module.AssetPackageModal })));
 const ChapterPickerModal = lazy(() => import("./studio/chapter-picker").then((module) => ({ default: module.ChapterPickerModal })));
 
@@ -88,15 +95,20 @@ export default function DramaStudioPage() {
     const navigate = useNavigate();
     const { message, modal, notification } = App.useApp();
     const [batchSettings, setBatchSettings] = useState(false);
-    const [boardLayout, setBoardLayout] = useState<"pipeline" | "grid">(() => (localStorage.getItem("drama-board-layout") === "grid" ? "grid" : "pipeline"));
+    const [boardLayout, setBoardLayout] = useState<BoardLayout>(() => {
+        const saved = localStorage.getItem("drama-board-layout");
+        return saved === "grid" || saved === "pipeline" ? saved : "director";
+    });
     const [searchParams, setSearchParams] = useSearchParams();
-    const tab = (["board", "script", "final"].includes(searchParams.get("tab") || "") ? searchParams.get("tab") : "board") as Tab;
+    const tab = (["board", "script", "final", "voice"].includes(searchParams.get("tab") || "") ? searchParams.get("tab") : "board") as Tab;
+    const [tool, setTool] = useState<{ episodeId: string; mode: "history" | "arrange" | "continuity" | "historyMedia" }>();
     const shotParam = searchParams.get("shot") || "";
     const view = (["cast", "inbox", "settings"].includes(searchParams.get("view") || "") ? searchParams.get("view") : "production") as StudioView;
     const castFocus = searchParams.get("cast") || "";
     const assetView = searchParams.get("assets") === "episodes" ? "episodes" : "library";
     const [renaming, setRenaming] = useState<DramaEpisodeRow | null>(null);
     const [rewriting, setRewriting] = useState<EpisodeRewriteTarget | null>(null);
+    const [comparingEpisode, setComparingEpisode] = useState<string>();
     const [adding, setAdding] = useState(false);
     // 有值时“添加一集”弹窗插到这一集前后，否则追加到末尾。
     const [placement, setPlacement] = useState<EpisodePlacement>();
@@ -130,7 +142,7 @@ export default function DramaStudioPage() {
             indices = new Set(shots.map((shot) => shot.segmentIndex));
         return { ...rawDetail, shots, segments: rawDetail.segments.filter((segment) => indices.has(segment.index)) };
     }, [rawDetail]);
-    const needsCast = view === "cast" || view === "settings" || (view === "production" && !isOverview && tab === "board");
+    const needsCast = view === "cast" || view === "settings" || (view === "production" && !isOverview && (tab === "board" || tab === "voice" || tool?.mode === "continuity" || tool?.mode === "historyMedia"));
     const castQuery = useDramaCast(needsCast ? projectId : "", summary);
     const { cast, byId: castById } = castQuery;
     const shots = useMemo(() => detail?.shots || [], [detail]);
@@ -138,7 +150,7 @@ export default function DramaStudioPage() {
 
     // 短剧制作台向全局小影助手发布当前页面的资源身份。正文始终由服务端读取，
     // 页面只冻结项目、集和镜头 ID，避免助手拿到切页前的旧脚本继续写入。
-    const agentView = view === "production" ? (isOverview ? "overview" : tab) : view;
+    const agentView = view === "production" ? (isOverview ? "overview" : tab === "voice" ? "script" : tab) : view;
     const agentShot = routeEpisodeId && (agentView === "script" || agentView === "board") ? shotParam : "";
     const pageContext = useMemo<AgentPageContext | null>(() => {
         if (summary?.project.id !== projectId || (routeEpisodeId && routeEpisodeId !== episodeRow?.id) || (agentShot && currentShot?.id !== agentShot)) return null;
@@ -193,7 +205,7 @@ export default function DramaStudioPage() {
         [navigate, projectId, tab],
     );
     const openStage = useCallback(
-        (stage: "overview" | "script" | "assets" | "studio" | "final") => {
+        (stage: "overview" | "script" | "assets" | "studio" | "final" | "voice") => {
             setMobilePane("production");
             if (stage === "overview") {
                 navigate(`/projects/${projectId}`);
@@ -204,8 +216,8 @@ export default function DramaStudioPage() {
                 return;
             }
             if (!episodeId) return;
-            if (stage === "script") {
-                navigate({ pathname: `/projects/${projectId}/e/${episodeId}`, search: "?tab=script" });
+            if (stage === "script" || stage === "voice") {
+                navigate({ pathname: `/projects/${projectId}/e/${episodeId}`, search: "?tab=" + stage });
                 return;
             }
             if (stage === "final") {
@@ -360,24 +372,23 @@ export default function DramaStudioPage() {
         onError: (error) => errorMessage(error, "提示词重写失败"),
     });
     const approve = useMutation({
-        mutationFn: ({ targetId, existingPromptRevision }: { targetId: string; existingPromptRevision?: number }) =>
-            approveDramaEpisode(projectId, targetId, existingPromptRevision === undefined ? undefined : { useExistingPrompts: true, revision: existingPromptRevision }),
-        onSuccess: (updated, { targetId, existingPromptRevision }) => {
+        mutationFn: ({ targetId, input }: { targetId: string; input?: Parameters<typeof approveDramaEpisode>[2] }) => approveDramaEpisode(projectId, targetId, input),
+        onSuccess: (updated, { targetId, input }) => {
             queryClient.setQueryData(dramaKeys.episode(projectId, targetId), updated);
-            message.success(existingPromptRevision === undefined ? "审阅已通过" : "已沿用本集现有提示词");
+            message.success(!input ? "审阅已通过" : "storyboardDecision" in input ? "已返回原稿" : "useExistingPrompts" in input ? "已沿用本集现有提示词" : "已确认恢复稿，未自动生成视频");
         },
         onSettled: (_, __, { targetId }) => invalidate(targetId),
         onError: (error) => errorMessage(error, "确认失败"),
     });
     const generateSegments = useMutation({
-        mutationFn: async ({ targetId, segments, videoModel }: { targetId: string; segments: number[] | "ready"; videoModel?: DramaModelChoice }) => {
+        mutationFn: async ({ targetId, segments, videoModel, expectedRevision }: { targetId: string; segments: number[] | "ready"; videoModel?: DramaModelChoice; expectedRevision?: number }) => {
             let indexes = segments;
             if (indexes === "ready") {
                 const current = await queryClient.fetchQuery({ queryKey: dramaKeys.episode(projectId, targetId), queryFn: ({ signal }) => getDramaEpisode(projectId, targetId, signal), staleTime: 0 });
                 indexes = current.segments.filter((segment) => !segment.videoResourceId && promptReady(segment) && (segment.videoStatus === "" || segment.videoStatus === "draft" || segment.videoStatus === "stale")).map((segment) => segment.index);
                 if (!indexes.length) throw new Error("本集当前没有可生成的段，请刷新后查看提示词与视频状态");
             }
-            return generateDramaSegments(projectId, targetId, { segments: indexes, ...(videoModel && { videoModel }), ...(segments === "ready" && { onlySelected: true }) });
+            return generateDramaSegments(projectId, targetId, { segments: indexes, expectedRevision, ...(videoModel && { videoModel }) });
         },
         onSuccess: (result, { targetId, segments }) => {
             invalidate(targetId);
@@ -407,12 +418,12 @@ export default function DramaStudioPage() {
     });
     const rescript = useMutation({
         mutationFn: () => rescriptDramaEpisode(projectId, episodeId),
-        onSuccess: () => {
+        onSuccess: (next) => {
+            queryClient.setQueryData(dramaKeys.episode(projectId, next.episode.id), next);
             invalidate(episodeId);
             setParams({ shot: null, segment: null });
-            message.success(running ? "正在重新改编本集" : "已继续制作，正在重新改编本集");
+            message.success(next.storyboardCandidate ? "分镜已解析，等待对比" : next.episode.rewriteReviewRequired ? "正在重写本集分镜，完成后可对比" : running ? "正在重新改编本集" : "已继续制作，正在重新改编本集");
         },
-        // 剧本已重置但恢复制作被拒（如预算或模型不可用）时，也要刷新到真实状态。
         onError: (error) => {
             invalidate(episodeId);
             errorMessage(error, "操作失败");
@@ -452,6 +463,11 @@ export default function DramaStudioPage() {
     const busy =
         approve.isPending || rescript.isPending || generateSegments.isPending || release.isPending || patchShot.isPending || insertShot.isPending || removeShot.isPending || saveReferences.isPending || saveSegment.isPending || repairPrompt.isPending;
     const confirmEpisodeMedia = (target: DramaEpisodeRow) => {
+        if (target.historyMediaHeld) {
+            if (routeEpisodeId !== target.id || view !== "production") navigate(`/projects/${projectId}/e/${target.id}`);
+            setTool({ mode: "historyMedia", episodeId: target.id });
+            return;
+        }
         const partial = hasPartialMedia(target);
         if (!summary?.production.settings.confirmBatch) return partial ? generateSegments.mutate({ targetId: target.id, segments: "ready" }) : release.mutate({ target: "episodes", episodeIds: [target.id] });
         return modal.confirm({
@@ -586,15 +602,21 @@ export default function DramaStudioPage() {
     const aspectRatio = production.settings.aspectRatio;
     const sampleReview = Boolean(pendingSampleId && detail?.episode.id === pendingSampleId && detail.episode.stage === "done" && !detail.episode.finalStale);
     const rewriteReview = detail?.episode.rewriteReviewRequired === true;
+    const restored = detail?.episode.historyMediaHeld === true;
     const pendingPrompts = detail?.segments.filter((segment) => !promptReady(segment)) ?? [];
     const allPromptsReady = Boolean(detail?.segments.length) && pendingPrompts.length === 0;
     const partialMedia = episodeRow && hasPartialMedia(episodeRow);
-    const awaitingMediaBanner = partialMedia ? { title: "部分段的提示词已就绪", text: "可以先生成这些段的视频，其余提示词可继续撰写或重试。" } : AWAITING_MEDIA_BANNER;
+    const awaitingMediaBanner = restored
+        ? { title: "恢复稿已确认，保留现有视频", text: "可单独重做受影响段，也可核对费用后重做整集。" }
+        : partialMedia
+          ? { title: "部分段的提示词已就绪", text: "可以先生成这些段的视频，其余提示词可继续撰写或重试。" }
+          : AWAITING_MEDIA_BANNER;
     const canApproveRewrite = rewriteReview && allPromptsReady && (detail.episode.stage === "prompts" || detail.episode.stage === "review");
     const reviewing = sampleReview || canApproveRewrite || (!rewriteReview && production.settings.reviewMode === "every" && detail?.episode.stage === "review" && !detail.episode.approved && allPromptsReady);
     const rewritingScript = rewriteReview && detail.episode.stage === "script";
     const scriptWork = rewritingScript ? (detail.jobs.find((job) => job.kind === "script") ?? detail.scriptJob) : undefined;
     const scriptFailed = rewritingScript && scriptWork?.status === "failed";
+    const boardLocked = Boolean(detail?.storyboardCandidate) || (rewritingScript && !scriptFailed);
     const canUseExistingPrompts = scriptFailed && Boolean(shots.length) && allPromptsReady && !detail.jobs.some((job) => job.kind === "segment_prompt");
     const promptToReview = pendingPrompts.find((segment) => segment.promptStatus !== "queued" && segment.promptStatus !== "running") ?? pendingPrompts[0];
     const promptReviewAction = promptToReview ? { label: `查看第 ${promptToReview.index + 1} 段提示词`, run: () => setParams({ tab: "board", segment: String(promptToReview.index), shot: null, edit: "prompt" }) } : undefined;
@@ -606,11 +628,19 @@ export default function DramaStudioPage() {
         ((nextAction.action === "release_media" && episodeRow?.awaitingMedia) || (nextAction.action === "review" && (reviewing || (nextAction.nextSegmentIndex === openSegmentIndex && openSegmentIndex != null))));
     const reviewBanner = sampleReview
         ? { title: "第 1 集样片已完成，确认画风与角色形象", text: "观看样片，确认后继续制作其余各集。" }
-        : rewriteReview
-          ? { title: "本集重写稿已就绪，等待你的确认", text: "核对各段视频提示词，确认新稿后可以继续生成视频。" }
-          : { title: "本集视频提示词已就绪，等待你的确认", text: "请核对各段提示词与参考图。你可以修改镜头脚本或提示词，确认后按作品设置生成各段视频。" };
+        : restored
+          ? { title: "恢复稿待确认", text: "可以只确认分镜与提示词。重做视频前可选择范围并核对预计费用。" }
+          : rewriteReview
+            ? { title: "本集重写稿已就绪，等待你的确认", text: "核对各段视频提示词，确认新稿后可以继续生成视频。" }
+            : { title: "本集视频提示词已就绪，等待你的确认", text: "请核对各段提示词与参考图。你可以修改镜头脚本或提示词，确认后按作品设置生成各段视频。" };
     let rewriteProgress: { title: string; text: string; action?: { label: string; run: () => void } } | undefined;
-    if (rewriteReview && !canApproveRewrite) {
+    if (detail?.storyboardCandidate) {
+        rewriteProgress = {
+            title: "新分镜待选用",
+            text: `当前 ${shots.length} 镜，新稿 ${detail.storyboardCandidate.shots.length} 镜。编辑前请先采用新分镜或保留原稿。`,
+            action: { label: "对比新旧稿", run: () => setComparingEpisode(detail.episode.id) },
+        };
+    } else if (rewriteReview && !canApproveRewrite) {
         if (rewritingScript) {
             if (scriptFailed) {
                 const continueText = production.settings.mediaMode === "manual" && !episodeRow?.mediaReleased ? "沿用后可手动开始生成视频。" : "沿用后，作品按当前设置继续制作。";
@@ -618,13 +648,13 @@ export default function DramaStudioPage() {
                     title: "本集分镜重写失败",
                     text: [scriptWork?.error || detail.episode.error, canUseExistingPrompts ? continueText : "当前展示的是上一次的分镜和提示词。"].filter(Boolean).join(" "),
                     action: canUseExistingPrompts
-                        ? { label: "沿用现有提示词", run: () => approve.mutate({ targetId: detail.episode.id, existingPromptRevision: detail.episode.revision }) }
+                        ? { label: "沿用现有提示词", run: () => approve.mutate({ targetId: detail.episode.id, input: { useExistingPrompts: true, revision: detail.episode.revision } }) }
                         : (promptReviewAction ?? (!detail.segments.length && episodeRow ? { label: "重新提交分镜重写", run: () => setRewriting({ episode: episodeRow, scope: "storyboard_and_prompts" }) } : undefined)),
                 };
             } else if (scriptWork?.status === "queued" || scriptWork?.status === "running") {
                 rewriteProgress = {
                     title: scriptWork.status === "queued" ? "本集分镜重写排队中" : "正在重写本集分镜",
-                    text: scriptWork.wait || "新分镜和各段提示词就绪后即可确认。",
+                    text: scriptWork.wait || (shots.length ? "新分镜就绪后可先对比，采用后再撰写各段提示词。" : "新分镜和各段提示词就绪后即可确认。"),
                 };
             } else {
                 rewriteProgress = {
@@ -671,8 +701,40 @@ export default function DramaStudioPage() {
               : { title: "正在编写剧本与分镜", text: "剧本按剧情段切分，每段生成一个带对白和镜头切换的视频。", active: true };
     const sampleWaiting = production.settings.reviewMode === "sample" && !production.sampleApproved && episodeRow && episodeRow.number !== 1 && ["prompts", "review", "video"].includes(episodeRow.stage);
     const pipeline = tab === "board" && boardLayout === "pipeline" && !!detail?.shots.length;
+    const director = tab === "board" && boardLayout === "director" && !!detail?.shots.length && !!detail.segments.length;
+    const closeTool = () => setTool(undefined);
+    const refreshBoard = () => {
+        closeTool();
+        setParams({ segment: null, shot: null, edit: null });
+        void invalidate(episodeId, { assetsChanged: true });
+    };
+    const segmentWorkspace: SegmentWorkspaceProps = {
+        castById,
+        aspectRatio,
+        busy: busy || boardLocked,
+        boardLocked,
+        videoBlockedReason,
+        writing: writeSegment.isPending,
+        onPatchShot: (shot, patch) => patchShot.mutate({ shot, patch }),
+        onInsertShot: (shot, position) => insertShot.mutate({ shot, position }),
+        onDeleteShot: deleteShot,
+        onDiscussShot: discussShot,
+        onSavePrompt: (segment, override) => saveSegment.mutateAsync({ segment, override }),
+        onSaveReferences: (segment, patch) => saveReferences.mutateAsync({ segment, patch }),
+        onWritePrompt: (segment) => writeSegment.mutate([segment.index]),
+        onGenerate: (segment, videoModel) => generateSegments.mutate({ targetId: episodeId, segments: [segment.index], videoModel }),
+        reprocessing: reprocessSegment.isPending,
+        onReprocess: (segment) => reprocessSegment.mutate(segment.index),
+        defaultVideoModel: production.settings.models.video,
+        promptModel: dramaTextModelFor(production.settings.models, "promptText"),
+        videoResolution: production.settings.videoResolution,
+        onOpenCast: (id) => openView("cast", { cast: id, assets: null, segment: null, shot: null }),
+        onOpenAssets: () => openView("cast", { assets: "episodes", segment: null, shot: null }),
+        onOpenCanvas: (segment, target) => void canvas.open({ kind: "segment", episodeId, segmentIndex: segment.index }, target),
+        canvasOpening: Boolean(canvas.opening?.startsWith("segment:")),
+    };
     const boardViewControl = (
-        <SegmentedControl<"pipeline" | "grid">
+        <SegmentedControl<BoardLayout>
             size="sm"
             ariaLabel="片场视图"
             value={boardLayout}
@@ -681,6 +743,7 @@ export default function DramaStudioPage() {
                 localStorage.setItem("drama-board-layout", value);
             }}
             options={[
+                { value: "director", label: "导演台" },
                 { value: "pipeline", label: "流水线" },
                 { value: "grid", label: "卡片网格" },
             ]}
@@ -738,6 +801,9 @@ export default function DramaStudioPage() {
                         <button type="button" className="drama-stage-nav-item" disabled={!episodeId} aria-current={!isOverview && view === "production" && tab === "board" ? "page" : undefined} onClick={() => openStage("studio")}>
                             <Clapperboard className="size-3.5" />
                             片场
+                        </button>
+                        <button type="button" className="drama-stage-nav-item" disabled={!episodeId} aria-current={!isOverview && view === "production" && tab === "voice" ? "page" : undefined} onClick={() => openStage("voice")}>
+                            <AudioLines className="size-3.5" /> 配音间
                         </button>
                         <button type="button" className="drama-stage-nav-item" disabled={!episodeId} aria-current={isFinal ? "page" : undefined} onClick={() => openStage("final")}>
                             <Film className="size-3.5" />
@@ -924,7 +990,7 @@ export default function DramaStudioPage() {
                     <StudioGenesis summary={summary} />
                 ) : (
                     <div
-                        className={`drama-body ${tab !== "board" || !detail || boardLayout === "pipeline" ? "is-inspector-hidden" : ""} ${pipeline ? "is-pipeline" : ""} ${openSegmentIndex !== undefined ? "is-covered" : ""} ${isFinal && finalRailCollapsed ? "is-rail-hidden" : ""}`}
+                        className={`drama-body ${tab !== "board" || !detail || boardLayout !== "grid" ? "is-inspector-hidden" : ""} ${pipeline ? "is-pipeline" : director ? "is-directing" : ""} ${openSegmentIndex !== undefined ? "is-covered" : ""} ${isFinal && finalRailCollapsed ? "is-rail-hidden" : ""}`}
                         data-mobile-pane={mobilePane}
                     >
                         <div className="drama-mobile-tabs">
@@ -970,7 +1036,7 @@ export default function DramaStudioPage() {
                                             第 {episodeRow.number} 集 · {STAGE_LABEL[episodeRow.stage]}
                                         </div>
                                         <h2 title={episodeRow.title}>
-                                            {episodeRow.title}
+                                            <span>{episodeRow.title}</span>
                                             <button type="button" className="drama-title-edit" aria-label="重命名本集" onClick={() => setRenaming(episodeRow)}>
                                                 <Pencil className="size-3.5" />
                                             </button>
@@ -981,16 +1047,29 @@ export default function DramaStudioPage() {
                                             <StagePips episode={episodeRow} size="md" />
                                         </p>
                                     </div>
-                                    <Button
-                                        size="small"
-                                        icon={<Brush className="size-3.5" />}
-                                        disabled={!episodeRow.stats.segments}
-                                        loading={canvas.opening === `episode:${episodeRow.id}`}
-                                        onClick={() => void canvas.open({ kind: "episode", episodeId: episodeRow.id })}
-                                        title={episodeRow.stats.segments ? "把本集全部剧情段投送到精修画布" : "本集还没有剧情段"}
-                                    >
-                                        在画布中打开本集
-                                    </Button>
+                                    <div className="drama-episode-tools">
+                                        {tab === "board" && (
+                                            <Button size="small" type="text" icon={<PanelsTopLeft size={15} />} disabled={busy || boardLocked || !detail?.shots.length || !detail.segments.length} onClick={() => setTool({ mode: "arrange", episodeId })}>
+                                                分镜编排
+                                            </Button>
+                                        )}
+                                        <Button size="small" type="text" icon={<ListChecks size={15} />} disabled={!detail} onClick={() => setTool({ mode: "continuity", episodeId })}>
+                                            连戏检查
+                                        </Button>
+                                        <Button size="small" type="text" icon={<History size={15} />} disabled={!detail} onClick={() => setTool({ mode: "history", episodeId })}>
+                                            历史版本
+                                        </Button>
+                                        <Button
+                                            size="small"
+                                            icon={<Brush className="size-3.5" />}
+                                            disabled={!episodeRow.stats.segments}
+                                            loading={canvas.opening === `episode:${episodeRow.id}`}
+                                            onClick={() => void canvas.open({ kind: "episode", episodeId: episodeRow.id })}
+                                            title={episodeRow.stats.segments ? "把本集全部剧情段投送到精修画布" : "本集还没有剧情段"}
+                                        >
+                                            在画布中打开本集
+                                        </Button>
+                                    </div>
                                 </div>
                             ) : null}
                             {!isFinal && (
@@ -1005,7 +1084,7 @@ export default function DramaStudioPage() {
                                             </div>
                                         </div>
                                     ) : null}
-                                    {episodeRow?.awaitingMedia && !pipeline && !rewriteReview && !reviewing && nextAction.action !== "blocked" ? (
+                                    {episodeRow?.awaitingMedia && (!pipeline || restored) && !rewriteReview && !reviewing && nextAction.action !== "blocked" ? (
                                         <div className="drama-banner is-ready">
                                             <Clapperboard className="size-5 shrink-0 text-[var(--workspace-accent)]" />
                                             <div className="drama-banner-text" title={`${awaitingMediaBanner.title}\n${awaitingMediaBanner.text}`}>
@@ -1020,7 +1099,7 @@ export default function DramaStudioPage() {
                                                     loading={partialMedia ? generateSegments.isPending : release.isPending && release.variables?.target === "episodes"}
                                                     onClick={() => confirmEpisodeMedia(episodeRow)}
                                                 >
-                                                    {partialMedia ? "生成已就绪的段" : "生成本集视频"}
+                                                    {restored ? "选择重做范围" : partialMedia ? "生成已就绪的段" : "生成本集视频"}
                                                 </Button>
                                             </div>
                                         </div>
@@ -1036,9 +1115,13 @@ export default function DramaStudioPage() {
                                                 type="primary"
                                                 disabled={!rewriteReview && nextAction.action === "blocked"}
                                                 loading={approve.isPending}
-                                                onClick={() => (tab === reviewTab ? approve.mutate({ targetId: detail!.episode.id }) : setParams({ tab: reviewTab, segment: null, shot: null }))}
+                                                onClick={() => {
+                                                    if (tab !== reviewTab) return setParams({ tab: reviewTab, segment: null, shot: null });
+                                                    if (restored && !sampleReview) return setTool({ mode: "historyMedia", episodeId });
+                                                    approve.mutate({ targetId: episodeId });
+                                                }}
                                             >
-                                                {tab !== reviewTab ? (sampleReview ? "观看样片" : "核对分镜提示词") : sampleReview ? "确认样片，继续全剧" : rewriteReview ? "确认本集新稿" : "通过本集审阅"}
+                                                {tab !== reviewTab ? (sampleReview ? "观看样片" : "核对分镜提示词") : sampleReview ? "确认样片，继续全剧" : restored ? "确认恢复稿" : rewriteReview ? "确认本集新稿" : "通过本集审阅"}
                                             </Button>
                                         </div>
                                     ) : null}
@@ -1048,6 +1131,11 @@ export default function DramaStudioPage() {
                                                 <strong>{rewriteProgress.title}</strong>
                                                 <span>{rewriteProgress.text}</span>
                                             </div>
+                                            {scriptFailed && detail?.canDiscardStoryboard ? (
+                                                <Button disabled={busy} onClick={() => approve.mutate({ targetId: detail.episode.id, input: { storyboardDecision: "discard", revision: detail.episode.revision } })}>
+                                                    返回原稿
+                                                </Button>
+                                            ) : null}
                                             {rewriteProgress.action ? (
                                                 <Button type={canUseExistingPrompts ? "primary" : "default"} loading={approve.isPending} disabled={busy} onClick={rewriteProgress.action.run}>
                                                     {rewriteProgress.action.label}
@@ -1084,7 +1172,7 @@ export default function DramaStudioPage() {
                                     <WorkspaceLoadingState label="正在读取本集" rows={2} />
                                 ) : tab === "board" ? (
                                     <>
-                                        {!pipeline && (
+                                        {!pipeline && !director && (
                                             <div className="drama-board-layout">
                                                 {boardViewControl}
                                                 {detail.episode.stage === "prompts" && !rawDetail?.shots.length && (
@@ -1094,13 +1182,15 @@ export default function DramaStudioPage() {
                                                 )}
                                             </div>
                                         )}
-                                        {pipeline ? (
+                                        {director ? (
+                                            <DirectorBoard key={episodeId} detail={detail} workspace={segmentWorkspace} viewControl={boardViewControl} shotId={currentShot?.id} onSelect={(shot) => setParams({ shot: shot.id })} onOpen={openSegment} />
+                                        ) : pipeline ? (
                                             <PipelineBoard
                                                 key={episodeId}
                                                 detail={detail}
                                                 castById={castById}
                                                 settings={production.settings}
-                                                busy={busy}
+                                                busy={busy || boardLocked}
                                                 blocked={videoBlockedReason}
                                                 onSettings={() => setBatchSettings(true)}
                                                 viewControl={boardViewControl}
@@ -1131,7 +1221,7 @@ export default function DramaStudioPage() {
                                                 defaultVideoModel={production.settings.models.video}
                                                 videoContinuity={production.settings.videoContinuity}
                                                 videoResolution={production.settings.videoResolution}
-                                                busy={busy}
+                                                busy={busy || boardLocked}
                                                 videoBlockedReason={videoBlockedReason}
                                                 keyboardEnabled={openSegmentIndex === undefined && view === "production"}
                                                 onOpen={openSegment}
@@ -1143,13 +1233,24 @@ export default function DramaStudioPage() {
                                             />
                                         )}
                                     </>
+                                ) : tab === "voice" ? (
+                                    castQuery.isLoading ? (
+                                        <WorkspaceLoadingState label="正在读取角色声音" />
+                                    ) : castQuery.isError ? (
+                                        <WorkspaceErrorState title="角色声音读取失败" description="请重试后再配音" onRetry={() => void castQuery.refetch()} />
+                                    ) : (
+                                        <Suspense fallback={<WorkspaceLoadingState label="正在打开配音间" />}>
+                                            <VoiceRoom key={episodeId} detail={detail} projectId={projectId} cast={cast} onOpenFinal={() => openStage("final")} />
+                                        </Suspense>
+                                    )
                                 ) : tab === "script" ? (
                                     <ScriptView
                                         projectId={projectId}
                                         detail={detail}
                                         storyboard={production.settings.storyboard}
                                         currentId={currentShot?.id || ""}
-                                        busy={busy}
+                                        busy={busy || boardLocked}
+                                        boardLocked={boardLocked}
                                         onCurrent={(id) => setParams({ shot: id })}
                                         onRescript={() => (detail.episode.passthrough ? rescript.mutate() : episodeRow && setRewriting({ episode: episodeRow, scope: "storyboard_and_prompts" }))}
                                         onPatchShot={(shot, patch) => patchShot.mutate({ shot, patch })}
@@ -1166,6 +1267,7 @@ export default function DramaStudioPage() {
                                     <Suspense fallback={<WorkspaceLoadingState label="正在打开成片工作区" />}>
                                         <FinalView
                                             key={episodeId}
+                                            cast={cast}
                                             projectId={projectId}
                                             title={summary.project.name}
                                             detail={detail}
@@ -1194,30 +1296,9 @@ export default function DramaStudioPage() {
                                 segmentIndex={openSegmentIndex}
                                 focusPrompt={searchParams.get("edit") === "prompt"}
                                 shotId={currentShot?.id}
-                                castById={castById}
-                                aspectRatio={aspectRatio}
-                                busy={busy}
-                                videoBlockedReason={videoBlockedReason}
-                                writing={writeSegment.isPending}
-                                onClose={() => openSegment(null)}
+                                {...segmentWorkspace}
+                                onClose={() => (director ? setParams({ segment: null, edit: null }) : openSegment(null))}
                                 onNavigate={openSegment}
-                                onPatchShot={(shot, patch) => patchShot.mutate({ shot, patch })}
-                                onInsertShot={(shot, position) => insertShot.mutate({ shot, position })}
-                                onDeleteShot={deleteShot}
-                                onDiscussShot={discussShot}
-                                onSavePrompt={(segment, override) => saveSegment.mutateAsync({ segment, override })}
-                                onSaveReferences={(segment, patch) => saveReferences.mutateAsync({ segment, patch })}
-                                onWritePrompt={(segment) => writeSegment.mutate([segment.index])}
-                                onGenerate={(segment, videoModel) => generateSegments.mutate({ targetId: detail.episode.id, segments: [segment.index], videoModel })}
-                                reprocessing={reprocessSegment.isPending}
-                                onReprocess={(segment) => reprocessSegment.mutate(segment.index)}
-                                defaultVideoModel={production.settings.models.video}
-                                promptModel={dramaTextModelFor(production.settings.models, "promptText")}
-                                videoResolution={production.settings.videoResolution}
-                                onOpenCast={(id) => openView("cast", { cast: id, assets: null, segment: null, shot: null })}
-                                onOpenAssets={() => openView("cast", { assets: "episodes", segment: null, shot: null })}
-                                onOpenCanvas={(segment, target) => void canvas.open({ kind: "segment", episodeId, segmentIndex: segment.index }, target)}
-                                canvasOpening={Boolean(canvas.opening?.startsWith("segment:"))}
                             />
                         )}
                     </div>
@@ -1251,7 +1332,72 @@ export default function DramaStudioPage() {
                         selectEpisode(id);
                     }}
                 />
+                {tool && tool.episodeId === episodeId && detail && view === "production" && !isOverview && (
+                    <Suspense fallback={<WorkspaceLoadingState label="正在打开制作工具" />}>
+                        {tool.mode === "history" ? (
+                            <EpisodeHistory projectId={projectId} detail={detail} onClose={closeTool} onRestored={refreshBoard} />
+                        ) : tool.mode === "historyMedia" ? (
+                            <HistoryMediaModal
+                                key={detail.episode.id + ":" + detail.episode.revision}
+                                detail={detail}
+                                settings={production.settings}
+                                cast={cast}
+                                sampleWaiting={Boolean(sampleWaiting)}
+                                busy={busy}
+                                onClose={closeTool}
+                                onConfirm={async (indexes) => {
+                                    const { id, revision, approved, rewriteReviewRequired } = detail.episode;
+                                    let expectedRevision = revision;
+                                    if (rewriteReviewRequired || (reviewing && !sampleReview && !approved)) {
+                                        const { episode } = await approve.mutateAsync({ targetId: id, input: { revision } });
+                                        if (episode.revision !== revision + 1 || !episode.approved || episode.rewriteReviewRequired || !episode.historyMediaHeld) {
+                                            message.warning("本集状态已变化，未发起生成，请重新核对范围");
+                                            closeTool();
+                                            return;
+                                        }
+                                        expectedRevision = episode.revision;
+                                    }
+                                    if (indexes.length) await generateSegments.mutateAsync({ targetId: id, segments: indexes, expectedRevision });
+                                    closeTool();
+                                }}
+                            />
+                        ) : tool.mode === "arrange" ? (
+                            <ShotArranger projectId={projectId} detail={detail} cast={cast} shotId={currentShot?.id} onClose={closeTool} onApplied={refreshBoard} />
+                        ) : (
+                            <ContinuityDesk
+                                projectId={projectId}
+                                episodes={episodes}
+                                current={detail}
+                                cast={cast}
+                                castError={castQuery.isError}
+                                castLoading={castQuery.isLoading}
+                                onRetryCast={() => void castQuery.refetch()}
+                                onClose={closeTool}
+                                onLocate={(shot, arrange) => {
+                                    if (arrange) setTool({ mode: "arrange", episodeId: shot.episodeId });
+                                    else closeTool();
+                                    setBoardLayout("director");
+                                    setMobilePane("production");
+                                    navigate({ pathname: `/projects/${projectId}/e/${shot.episodeId}`, search: "?shot=" + encodeURIComponent(shot.id) });
+                                }}
+                            />
+                        )}
+                    </Suspense>
+                )}
                 {renaming ? <EpisodeRenameModal key={renaming.id} projectId={projectId} episode={renaming} onClose={() => setRenaming(null)} /> : null}
+                {comparingEpisode === episodeId && detail?.storyboardCandidate ? (
+                    <StoryboardCandidateModal
+                        key={episodeId}
+                        projectId={projectId}
+                        detail={detail}
+                        onClose={() => setComparingEpisode(undefined)}
+                        onDecided={() => {
+                            setComparingEpisode(undefined);
+                            setParams({ shot: null, segment: null, edit: null });
+                            void invalidate(episodeId);
+                        }}
+                    />
+                ) : null}
                 {rewriting ? (
                     <EpisodeRewriteModal
                         key={`${rewriting.episode.id}:${rewriting.scope}`}

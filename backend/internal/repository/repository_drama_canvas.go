@@ -176,8 +176,12 @@ func (r *Repository) AdoptDramaSegmentVideo(segment model.DramaSegment, fields m
 		if episode.Stage == model.DramaEpisodeDone || episode.Stage == model.DramaEpisodeRender {
 			episodeFields["stage"] = model.DramaEpisodeVideo
 		}
-		if err := tx.Model(&model.DramaEpisode{}).Where("id = ?", episode.ID).Updates(episodeFields).Error; err != nil {
-			return err
+		updated := tx.Model(&model.DramaEpisode{}).Where("id = ? AND NOT (rewrite_review_required = ? AND stage = ? AND COALESCE(error, '') = '')", episode.ID, true, model.DramaEpisodeScript).Updates(episodeFields)
+		if updated.Error != nil {
+			return updated.Error
+		}
+		if updated.RowsAffected == 0 {
+			return ErrDramaSegmentChanged
 		}
 		// 本段排队中的重新生成请求已被采用取代。
 		if err := tx.Model(&model.DramaJob{}).Where("shot_id = ? AND kind = ? AND status = ?", segment.ID, model.DramaJobSegmentVideo, model.DramaJobQueued).
@@ -273,5 +277,15 @@ func (r *Repository) dramaResourceReferences(userID string, resourceIDs []string
 	for _, take := range takes {
 		references = append(references, ResourceDirectReference{Kind: DramaResourceReferenceKind, ID: take.ID, Title: "短剧版本", ResourceID: take.ResourceID})
 	}
-	return references, nil
+	var history []ResourceDirectReference
+	if err := r.db.Table("drama_revision_resources AS refs").Joins("JOIN drama_revisions AS hist ON hist.id = refs.revision_id").
+		Select("hist.id, hist.label AS title, refs.resource_id").
+		Where("hist.project_id IN (?) AND refs.resource_id IN ?", projects, resourceIDs).Scan(&history).Error; err != nil {
+		return nil, err
+	}
+	for i := range history {
+		history[i].Kind = DramaResourceReferenceKind
+		history[i].Title = "剧本历史 · " + history[i].Title
+	}
+	return append(references, history...), nil
 }

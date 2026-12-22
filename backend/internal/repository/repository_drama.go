@@ -11,6 +11,7 @@ import (
 
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
+	dramaproduction "yingce/backend/internal/production"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -250,6 +251,9 @@ func (r *Repository) DeleteDramaEpisode(projectID, episodeID string, releaseChap
 				return ErrDramaEpisodeConfirmRequired
 			}
 		}
+		if err := deleteDramaRevisions(tx, projectID, episodeID); err != nil {
+			return err
+		}
 		segments := tx.Model(&model.DramaSegment{}).Select("id").Where("episode_id = ?", episode.ID)
 		if err := tx.Where("project_id = ? AND ((kind = ? AND owner_id IN (?)) OR (kind = ? AND owner_id = ?))", projectID, "video", segments, "final", episode.ID).Delete(&model.DramaTake{}).Error; err != nil {
 			return err
@@ -365,8 +369,22 @@ func decodeDramaIDs(raw string) []string {
 
 // UpdateDramaChapterSource 修改一章原文与字数。
 func (r *Repository) UpdateDramaChapterSource(projectID, chapterID string, fields map[string]any) error {
-	fields["updated_at"] = time.Now()
-	return r.db.Model(&model.ProjectUnit{}).Where("id = ? AND project_id = ? AND kind = ?", chapterID, projectID, model.ProjectUnitKindChapter).Updates(fields).Error
+	return r.Transaction(func(repo *Repository) error {
+		current, err := repo.DramaHistorySource(projectID, chapterID, true)
+		if err != nil {
+			return err
+		}
+		text, hasText := fields["source_text"].(string)
+		title, hasTitle := fields["title"].(string)
+		if (!hasText || text == current.SourceText) && (!hasTitle || title == current.Title) {
+			return nil
+		}
+		if _, err := repo.SaveDramaRevision(projectID, model.DramaHistorySource, chapterID, "修改原文前", "automatic", current); err != nil {
+			return err
+		}
+		fields["updated_at"] = time.Now()
+		return repo.db.Model(&model.ProjectUnit{}).Where("id = ? AND project_id = ? AND kind = ?", chapterID, projectID, model.ProjectUnitKindChapter).Updates(fields).Error
+	})
 }
 
 // InsertDramaShot 在同一剧情段内插入镜头：后续镜头顺延，本段提示词与视频过期。
@@ -636,7 +654,7 @@ func (r *Repository) DramaVideoWaitStates(projectID string, episodeIDs []string)
 		return states, nil
 	}
 	var episodes []model.DramaEpisode
-	if err := r.db.Select("id", "number", "stage", "media_released", "rewrite_review_required").
+	if err := r.db.Select("id", "number", "stage", "media_released", "rewrite_review_required", "history_media_held").
 		Where("project_id = ? AND id IN ?", projectID, episodeIDs).Find(&episodes).Error; err != nil {
 		return nil, err
 	}
@@ -647,7 +665,7 @@ func (r *Repository) DramaVideoWaitStates(projectID string, episodeIDs []string)
 		states[episodes[index].ID] = &DramaVideoWaitState{Episode: &episodes[index]}
 	}
 	var segments []model.DramaSegment
-	if err := r.db.Select("id", "episode_id", "segment_index", "prompt_status", "video_prompt", "video_prompt_override", "video_status", "video_resource_id", "tail_frame_resource_id").
+	if err := r.db.Select("id", "episode_id", "segment_index", "prompt_status", "video_prompt", "video_prompt_override", "video_status", "video_resource_id", "tail_frame_resource_id", "video_model_json", "reference_cast_ids_json", "reference_images_json", "reference_order_json").
 		Where("project_id = ? AND episode_id IN ?", projectID, episodeIDs).Order("episode_id asc, segment_index asc").Find(&segments).Error; err != nil {
 		return nil, err
 	}
@@ -713,6 +731,37 @@ func (r *Repository) DramaShots(episodeID string) ([]model.DramaShot, error) {
 	var shots []model.DramaShot
 	err := r.db.Where("episode_id = ?", episodeID).Order("position asc").Find(&shots).Error
 	return shots, err
+}
+
+type DramaShotMatch struct {
+	ID            string `json:"id"`
+	EpisodeID     string `json:"episodeId"`
+	EpisodeNumber int    `json:"episodeNumber"`
+	Position      int    `json:"position"`
+	SourceNumber  string `json:"sourceNumber"`
+	Scene         string `json:"scene"`
+	Speaker       string `json:"speaker"`
+	Dialogue      string `json:"dialogue"`
+	Action        string `json:"action"`
+	SourceQuote   string `json:"sourceQuote"`
+}
+
+// 只读定位镜头所需内容，避免搜索时逐集构造模型预演和素材请求。
+func (r *Repository) SearchDramaShots(projectID, keyword string, limit int) ([]DramaShotMatch, error) {
+	term := "%" + strings.ToLower(escapeLike(keyword)) + "%"
+	characters := r.db.Model(&model.DramaCast{}).Select("1").
+		Where("project_id = ? AND kind = ?", projectID, "character").
+		Where(`LOWER(name) LIKE ? ESCAPE '\'`, term).
+		Where(`s.cast_ids_json LIKE ('%"' || id || '"%')`)
+	var matches []DramaShotMatch
+	err := r.db.Table("drama_shots AS s").
+		Select("s.id, s.episode_id, e.number AS episode_number, s.position, s.source_number, s.scene, s.speaker, s.dialogue, s.action, s.source_quote").
+		Joins("JOIN drama_episodes AS e ON e.id = s.episode_id AND e.project_id = s.project_id").
+		Where("s.project_id = ? AND s.delete_after IS NULL", projectID).
+		Where(`(LOWER(s.scene) LIKE ? ESCAPE '\' OR LOWER(s.speaker) LIKE ? ESCAPE '\' OR LOWER(s.dialogue) LIKE ? ESCAPE '\' OR LOWER(s.action) LIKE ? ESCAPE '\' OR LOWER(s.source_quote) LIKE ? ESCAPE '\' OR EXISTS (?))`,
+			term, term, term, term, term, characters).
+		Order("e.number, s.position").Limit(limit).Scan(&matches).Error
+	return matches, err
 }
 
 func (r *Repository) DramaShot(projectID string, id string) (*model.DramaShot, error) {
@@ -868,6 +917,9 @@ func (r *Repository) CancelQueuedDramaJobs(projectID string, filter func(*gorm.D
 
 func (r *Repository) DeleteDramaProductionData(projectID string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := deleteDramaRevisions(tx, projectID, ""); err != nil {
+			return err
+		}
 		for _, entity := range []any{&model.DramaJob{}, &model.DramaTake{}, &model.DramaSegment{}, &model.DramaShot{}, &model.DramaEpisode{}, &model.DramaCast{}, &model.DramaProduction{}} {
 			if err := tx.Where("project_id = ?", projectID).Delete(entity).Error; err != nil {
 				return err
@@ -1052,23 +1104,24 @@ func (r *Repository) UpdateDramaCastIf(id string, allowed []string, fields map[s
 	return result.RowsAffected == 1, result.Error
 }
 
-// ApplyDramaScript 写入一集的新镜头；revision 不为 nil 时要求集版本未变。
-func (r *Repository) ApplyDramaScript(episodeID string, revision *int64, fields map[string]any, shots []model.DramaShot) (bool, error) {
+// ApplyDramaScript 核对集修订号后才留存旧稿，未命中的迟到任务不生成历史。
+func (r *Repository) ApplyDramaScript(episode *model.DramaEpisode, fields map[string]any, shots []model.DramaShot) (bool, error) {
+	episodeID := episode.ID
 	applied := false
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		fields["updated_at"] = time.Now()
-		query := tx.Model(&model.DramaEpisode{}).Where("id = ?", episodeID)
-		if revision != nil {
-			query = query.Where("revision = ?", *revision)
-		} else {
-			fields["revision"] = gorm.Expr("revision + 1")
-		}
+		query := tx.Model(&model.DramaEpisode{}).Where("id = ? AND project_id = ? AND revision = ?", episodeID, episode.ProjectID, episode.Revision)
 		result := query.Updates(fields)
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected != 1 {
 			return nil
+		}
+		if episode.ShotCount > 0 {
+			if err := New(tx).captureDramaBoard(episode, "采用新分镜前"); err != nil {
+				return err
+			}
 		}
 		if err := tx.Where("episode_id = ?", episodeID).Delete(&model.DramaShot{}).Error; err != nil {
 			return err
@@ -1101,28 +1154,47 @@ func (r *Repository) ApplyDramaScript(episodeID string, revision *int64, fields 
 }
 
 func (r *Repository) UpdateDramaCastFields(id string, fields map[string]any) error {
-	if category, ok := fields["category"]; ok && len(fields) == 1 {
-		return r.db.Model(&model.DramaCast{}).Where("id = ?", id).Update("category", category).Error
-	}
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		var cast model.DramaCast
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&cast, "id = ?", id).Error; err != nil {
+			return err
+		}
+		// 完整表单也可能只改了图片画风。按实际变化判断，避免撤销关联段的审阅或中断生成。
+		for key, before := range map[string]string{
+			"name": cast.Name, "appearance": cast.Appearance, "description": cast.Description, "voice_instructions": cast.VoiceInstructions,
+			"category": cast.Category, "image_prompt": cast.ImagePrompt, "image_style_id": cast.ImageStyleID,
+			"image_style_name": cast.ImageStyleName, "image_style_prompt": cast.ImageStylePrompt, "look_name": cast.LookName,
+		} {
+			if next, ok := fields[key].(string); ok && strings.TrimSpace(next) == strings.TrimSpace(before) {
+				delete(fields, key)
+			}
+		}
+		if aliases, ok := fields["aliases_json"].(string); ok && slices.Equal(decodeDramaIDs(aliases), decodeDramaIDs(cast.AliasesJSON)) {
+			delete(fields, "aliases_json")
+		}
+		if fields["locked"] == cast.Locked {
+			delete(fields, "locked")
+		}
+		if len(fields) == 0 {
+			return nil
+		}
+		if category, ok := fields["category"]; ok && len(fields) == 1 {
+			return tx.Model(&cast).Update("category", category).Error
+		}
 		fields["updated_at"] = time.Now()
 		fields["revision"] = gorm.Expr("revision + 1")
 		if err := tx.Model(&model.DramaCast{}).Where("id = ?", id).Updates(fields).Error; err != nil {
 			return err
 		}
-		// Textual cast changes invalidate prompt inputs. Lock-only edits do not change media.
-		changed := false
-		for _, key := range []string{"name", "appearance", "description", "voice_instructions", "aliases_json"} {
-			if _, ok := fields[key]; ok {
-				changed = true
-			}
+		// 跨作品替换素材可能只改变实际图像或声音。单独换图、换声仍遵循用户的重做选项。
+		_, imported := fields["source_cast_id"]
+		changed := fields["name"] != nil || fields["appearance"] != nil || fields["description"] != nil || fields["voice_instructions"] != nil || fields["aliases_json"] != nil
+		if imported {
+			changed = changed || (fields["image_resource_id"] != nil && fields["image_resource_id"] != cast.ImageResourceID) ||
+				(fields["voice_sample_resource_id"] != nil && fields["voice_sample_resource_id"] != cast.VoiceSampleResourceID)
 		}
 		if !changed {
 			return nil
-		}
-		var cast model.DramaCast
-		if err := tx.First(&cast, "id = ?", id).Error; err != nil {
-			return err
 		}
 		shots, err := (&Repository{db: tx}).DramaShotsReferencingCast(cast.ProjectID, id)
 		if err != nil {
@@ -1136,10 +1208,15 @@ func (r *Repository) UpdateDramaCastFields(id string, fields map[string]any) err
 			}
 			seen[key] = true
 			var seg model.DramaSegment
-			if err := tx.Where("episode_id = ? AND segment_index = ?", shot.EpisodeID, shot.SegmentIndex).First(&seg).Error; err != nil {
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("episode_id = ? AND segment_index = ?", shot.EpisodeID, shot.SegmentIndex).First(&seg).Error; err != nil {
 				return err
 			}
-			if err := invalidateDramaSegment(tx, seg, map[string]any{"prompt_status": promptStatusAfterInputChange(seg.PromptStatus), "video_prompt_override": ""}, true); err != nil {
+			prompt := map[string]any{"prompt_status": promptStatusAfterInputChange(seg.PromptStatus)}
+			if strings.TrimSpace(seg.VideoPromptOverride) != "" {
+				prompt["prompt_status"] = model.DramaPromptConflict
+				prompt["prompt_error"] = fmt.Sprintf("「%s」的设定已更新，手写提示词已保留。请核对后确认沿用或重新撰写。", cast.Name)
+			}
+			if err := invalidateDramaSegment(tx, seg, prompt, true); err != nil {
 				return err
 			}
 		}
@@ -1208,7 +1285,11 @@ func (r *Repository) SaveDramaSegmentEdits(segment model.DramaSegment, fields ma
 		if _, explicitStatus := fields["prompt_status"]; referencesChanged && !explicitStatus {
 			fields["prompt_status"] = promptStatusAfterInputChange(current.PromptStatus)
 		}
-		return invalidateDramaSegment(tx, current, fields, true)
+		err := invalidateDramaSegment(tx, current, fields, true)
+		if errors.Is(err, ErrDramaSegmentChanged) {
+			return ErrDramaSegmentEditConflict
+		}
+		return err
 	})
 }
 
@@ -1408,28 +1489,52 @@ func (r *Repository) UpdateDramaSegmentTail(source model.DramaSegment, fields ma
 	return result.RowsAffected > 0, result.Error
 }
 
-// markLaterSegmentsStale 按尾帧依赖使旧结果过期，返回是否需要由全局调度重排其他段的待办。
-func markLaterSegmentsStale(tx *gorm.DB, episodeID string, index int) (bool, error) {
+// markLaterSegmentsStale 只使依赖旧尾帧的连续剧情段过期，返回需要调度重排的段 ID。
+func markLaterSegmentsStale(tx *gorm.DB, episodeID string, index int) ([]string, error) {
 	var production model.DramaProduction
 	if err := tx.Select("drama_productions.settings_json", "drama_productions.status").
 		Joins("JOIN drama_episodes ON drama_episodes.project_id = drama_productions.project_id").
 		Where("drama_episodes.id = ?", episodeID).First(&production).Error; err != nil {
-		return false, err
+		return nil, err
 	}
 	var settings struct {
 		VideoContinuity string `json:"videoContinuity"`
 	}
 	if strings.TrimSpace(production.SettingsJSON) != "" {
 		if err := json.Unmarshal([]byte(production.SettingsJSON), &settings); err != nil {
-			return false, err
+			return nil, err
 		}
 	}
 	if settings.VideoContinuity == "parallel" {
-		return false, nil
+		return nil, nil
+	}
+	later := tx.Model(&model.DramaSegment{}).Where("episode_id = ? AND segment_index > ?", episodeID, index)
+	if settings.VideoContinuity == "scene_tail" {
+		var shots []model.DramaShot
+		if err := tx.Select("segment_index", "scene", "scene_cast_id", "transition").Where("episode_id = ?", episodeID).Order("position asc").Find(&shots).Error; err != nil {
+			return nil, err
+		}
+		var previous dramaproduction.ShotScene
+		for i, shot := range shots {
+			scene := dramaproduction.ShotScene{Name: shot.Scene, CastID: shot.SceneCastID, Transition: shot.Transition}
+			if shot.SegmentIndex > index && i > 0 && shots[i-1].SegmentIndex != shot.SegmentIndex && scene.CutsAfter(previous) {
+				later = later.Where("segment_index < ?", shot.SegmentIndex)
+				break
+			}
+			if scene.HasLocation() {
+				previous = scene
+			}
+		}
+	}
+	var replan []string
+	if production.Status != model.DramaStatusPaused {
+		if err := later.Session(&gorm.Session{}).Pluck("id", &replan).Error; err != nil {
+			return nil, err
+		}
 	}
 	// Queued descendants remain requested, but receive a new revision and wait for the new tail.
 	// The new revision also voids running prompt jobs, so those segments go back to pending instead of staying "running".
-	return production.Status != model.DramaStatusPaused, tx.Model(&model.DramaSegment{}).Where("episode_id = ? AND segment_index > ?", episodeID, index).
+	return replan, later.
 		Updates(map[string]any{
 			"video_status":  gorm.Expr("CASE WHEN video_status IN ? THEN ? ELSE video_status END", []string{"ready", "running"}, "stale"),
 			"prompt_status": gorm.Expr("CASE WHEN prompt_status = ? THEN '' ELSE prompt_status END", model.DramaMediaRunning),
@@ -1458,9 +1563,7 @@ func invalidateDramaSegment(tx *gorm.DB, segment model.DramaSegment, fields map[
 		return err
 	}
 	jobs := tx.Model(&model.DramaJob{}).Where("episode_id = ? AND status = ? AND kind IN ?", segment.EpisodeID, "queued", []string{"segment_prompt", "segment_video", model.DramaJobRender, model.DramaJobCompose})
-	if !replanSiblings {
-		jobs = jobs.Where("shot_id = ? OR kind IN ?", segment.ID, []string{model.DramaJobRender, model.DramaJobCompose})
-	}
+	jobs = jobs.Where("shot_id IN ? OR kind IN ?", append(replanSiblings, segment.ID), []string{model.DramaJobRender, model.DramaJobCompose})
 	return jobs.Updates(map[string]any{"status": "canceled", "updated_at": time.Now()}).Error
 }
 
@@ -1471,7 +1574,12 @@ func updateDramaEpisodeAfterSegmentEdit(tx *gorm.DB, episodeID string, prompts b
 	} else {
 		episodeFields["stage"] = gorm.Expr("CASE WHEN stage IN ? THEN ? ELSE stage END", []string{model.DramaEpisodeRender, model.DramaEpisodeDone}, model.DramaEpisodeVideo)
 	}
-	return tx.Model(&model.DramaEpisode{}).Where("id = ?", episodeID).Updates(episodeFields).Error
+	// 用户开始编辑后可能在另一窗口发起改编，禁止把待选稿的版本和阶段一并改掉。
+	result := tx.Model(&model.DramaEpisode{}).Where("id = ? AND NOT (rewrite_review_required = ? AND stage = ? AND COALESCE(error, '') = '')", episodeID, true, model.DramaEpisodeScript).Updates(episodeFields)
+	if result.Error == nil && result.RowsAffected == 0 {
+		return ErrDramaSegmentChanged
+	}
+	return result.Error
 }
 
 var ErrDramaSegmentChanged = errors.New("drama segment changed")

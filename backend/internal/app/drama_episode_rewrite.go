@@ -10,6 +10,7 @@ import (
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/production"
 	"yingce/backend/internal/repository"
 )
 
@@ -26,9 +27,50 @@ type RewriteDramaEpisodeRequest struct {
 }
 
 type dramaRewriteSteps struct {
-	Script         *DramaRewriteStep `json:"script,omitempty"`
-	Prompt         *DramaRewriteStep `json:"prompt"`
+	Script         *DramaRewriteStep        `json:"script,omitempty"`
+	Prompt         *DramaRewriteStep        `json:"prompt"`
+	Previous       *dramaStoryboardState    `json:"previous,omitempty"`
+	Candidate      *dramaPreparedStoryboard `json:"candidate,omitempty"`
 	runWhilePaused bool
+}
+
+// 只记录需要恢复的集状态。原镜头、剧情段和已排队的任务在采用前仍是原记录。
+type dramaStoryboardState struct {
+	Stage    string `json:"stage"`
+	Approved bool   `json:"approved"`
+	Review   bool   `json:"review"`
+	Error    string `json:"error,omitempty"`
+}
+
+func (state *dramaStoryboardState) restore(repo *repository.Repository, episode *model.DramaEpisode) error {
+	applied, err := repo.UpdateDramaEpisodeIfRevision(episode.ID, episode.Revision, map[string]any{
+		"revision": episode.Revision + 1, "stage": state.Stage, "approved": state.Approved, "rewrite_review_required": state.Review, "error": state.Error,
+	})
+	if err == nil && !applied {
+		return repository.ErrDramaJobChanged
+	}
+	return err
+}
+
+// 候选等待期间，其他集可能已新建设定。保留原文中的名称，采用时按最新档案重新关联。
+type dramaShotAssetNames struct {
+	Scene      string                 `json:"scene,omitempty"`
+	Characters []string               `json:"characters,omitempty"`
+	Props      []string               `json:"props,omitempty"`
+	Looks      production.LookChoices `json:"looks,omitempty"`
+}
+
+// 仅存在于分镜作业的内部载荷，详情只公开镜头和总时长。采用或放弃后清掉候选内容。
+type dramaPreparedStoryboard struct {
+	DramaStoryboardCandidate
+	Created           []model.DramaCast        `json:"-"`
+	Assets            []dramaShotAssetNames    `json:"assets"`
+	Hints             []production.ScriptCast  `json:"hints,omitempty"`
+	Segments          []production.Segment     `json:"segments"`
+	Info              production.ScriptEpisode `json:"info"`
+	Locked            bool                     `json:"locked,omitempty"`
+	SourceFormat      string                   `json:"sourceFormat"`
+	NovelDialogueMode string                   `json:"novelDialogueMode,omitempty"`
 }
 
 func (s *Service) prepareDramaRewriteSteps(userID string, req RewriteDramaEpisodeRequest) (*dramaRewriteSteps, error) {
@@ -82,12 +124,21 @@ func (s *Service) RewriteDramaEpisode(userID, projectID, episodeID string, req R
 	if err != nil {
 		return DramaEpisodeDetail{}, err
 	}
+	return s.beginDramaEpisodeRewrite(project, row, episode, *req.Revision, steps)
+}
+
+func (s *Service) beginDramaEpisodeRewrite(project *model.Project, row *model.DramaProduction, episode *model.DramaEpisode, revision int64, steps *dramaRewriteSteps) (DramaEpisodeDetail, error) {
 	if exhausted, err := s.dramaBudgetExhausted(row); err != nil {
 		return DramaEpisodeDetail{}, err
-	} else if exhausted {
+	} else if exhausted && (steps.Candidate == nil || !steps.Candidate.Locked) {
 		return DramaEpisodeDetail{}, BadAuthRequest("已达到制作预算，请先提高预算")
 	}
-	err = s.repo.WithDramaEpisodeRevision(project.ID, episode.ID, *req.Revision, func(repo *repository.Repository) error {
+	release, err := s.lockDramaSchedule(project.ID)
+	if err != nil {
+		return DramaEpisodeDetail{}, err
+	}
+	defer release()
+	err = s.repo.WithDramaEpisodeRevision(project.ID, episode.ID, revision, func(repo *repository.Repository) error {
 		status, err := repo.DramaProductionStatusForUpdate(project.ID)
 		if err != nil {
 			return err
@@ -95,8 +146,39 @@ func (s *Service) RewriteDramaEpisode(userID, projectID, episodeID string, req R
 		if status == model.DramaStatusDraft {
 			return BadAuthRequest("请先开始制作")
 		}
+		current, err := repo.DramaEpisode(project.ID, episode.ID)
+		if err != nil {
+			return err
+		}
+		pending, err := repo.PendingDramaShotEpisodes(project.ID)
+		if err != nil {
+			return err
+		}
+		if pending[current.ID] {
+			return NewAppError(409, "有镜头正在等待删除，请先撤销或等待删除完成")
+		}
+		if current.RewriteReviewRequired && current.Stage == model.DramaEpisodeScript {
+			latest, err := repo.LatestDramaJob(project.ID, model.DramaJobScript, current.ID)
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+			if latest != nil {
+				previous, err := storyboardRewrite(current, latest)
+				if err != nil {
+					return err
+				}
+				if previous != nil {
+					if previous.Candidate != nil {
+						return BadAuthRequest("请先对比并处理本集已有的新分镜")
+					}
+					steps.Previous = previous.Previous
+				}
+			}
+		}
+		episode = current
+		compare := steps.Script != nil && episode.ShotCount > 0
 		steps.runWhilePaused = status == model.DramaStatusPaused || status == model.DramaStatusCompleted
-		if err := prepareEpisodeRewriteQueue(repo, episode, steps.runWhilePaused); err != nil {
+		if err := prepareEpisodeRewriteQueue(repo, episode, steps.runWhilePaused, compare); err != nil {
 			return err
 		}
 		segments, err := repo.DramaSegments(episode.ID)
@@ -118,19 +200,26 @@ func (s *Service) RewriteDramaEpisode(userID, projectID, episodeID string, req R
 			if len(decodeStringList(episode.ChapterIDsJSON)) == 0 {
 				return BadAuthRequest("本集没有可重新拆镜的原文")
 			}
-			if steps.runWhilePaused {
-				if err := withdrawEpisodeSegmentQueue(repo, segments); err != nil {
-					return err
+			if compare && steps.Previous == nil {
+				steps.Previous = &dramaStoryboardState{Stage: episode.Stage, Approved: episode.Approved, Review: episode.RewriteReviewRequired, Error: episode.Error}
+				if episode.Stage == model.DramaEpisodeScript {
+					steps.Previous = &dramaStoryboardState{Stage: model.DramaEpisodePrompts, Review: true}
 				}
 			}
 			fields["stage"] = model.DramaEpisodeScript
-			job := episodeRewriteJob(episode, model.DramaJobScript, "", *req.Revision+1, steps, episodePriority(dramaRankScript, episode.Number), fmt.Sprintf("第 %d 集 重新设计分镜", episode.Number))
+			job := episodeRewriteJob(episode, model.DramaJobScript, "", revision+1, steps, episodePriority(dramaRankScript, episode.Number), fmt.Sprintf("第 %d 集 重新设计分镜", episode.Number))
+			if steps.Candidate != nil {
+				job.Status, job.FinishedAt, job.Label = model.DramaJobSucceeded, &job.CreatedAt, fmt.Sprintf("第 %d 集 原文分镜导入", episode.Number)
+			}
 			if err := repo.CreateDramaJobs([]model.DramaJob{job}); err != nil {
 				return err
 			}
 		} else {
 			if len(segments) == 0 {
 				return BadAuthRequest("请先完成本集分镜")
+			}
+			if err := repo.CaptureDramaStoryboardRevision(project.ID, episode.ID, "重写提示词前"); err != nil {
+				return err
 			}
 			if err := queueEpisodeRewritePrompts(repo, episode, segments, steps); err != nil {
 				return err
@@ -146,14 +235,30 @@ func (s *Service) RewriteDramaEpisode(userID, projectID, episodeID string, req R
 		return DramaEpisodeDetail{}, err
 	}
 	s.wakeDramaScheduler()
-	return s.DramaEpisodeDetail(userID, projectID, episode.ID)
+	return s.DramaEpisodeDetail(project.UserID, project.ID, episode.ID)
 }
 
 func dramaEpisodeRewriteBusy() error {
 	return &AppError{Status: 409, Code: 409, Reason: "drama_episode_busy", Message: "本集已有作业排队或运行，请在结束后重写"}
 }
 
-func prepareEpisodeRewriteQueue(repo *repository.Repository, episode *model.DramaEpisode, held bool) error {
+func requireDramaStoryboardDecision(episode *model.DramaEpisode) error {
+	// 失败稿没有待选新分镜，允许沿用旧稿并补写提示词。
+	if episode.RewriteReviewRequired && episode.Stage == model.DramaEpisodeScript && episode.Error == "" {
+		return NewAppError(409, "本集正在改编或等待选稿，请先采用新分镜或保留原稿，再编辑当前分镜")
+	}
+	return nil
+}
+
+func (s *Service) checkDramaShotEditable(shot *model.DramaShot) error {
+	episode, err := s.repo.DramaEpisode(shot.ProjectID, shot.EpisodeID)
+	if err != nil {
+		return err
+	}
+	return requireDramaStoryboardDecision(episode)
+}
+
+func prepareEpisodeRewriteQueue(repo *repository.Repository, episode *model.DramaEpisode, held, keepQueued bool) error {
 	jobs, err := repo.ActiveDramaEpisodeJobs(episode.ProjectID, episode.ID, -1)
 	if err != nil {
 		return err
@@ -178,6 +283,12 @@ func prepareEpisodeRewriteQueue(repo *repository.Repository, episode *model.Dram
 		default:
 			continue
 		}
+		if keepQueued {
+			if job.Kind == model.DramaJobScript {
+				return dramaEpisodeRewriteBusy()
+			}
+			continue
+		}
 		now := time.Now()
 		job.Status, job.FinishedAt = model.DramaJobCanceled, &now
 		if err := repo.BindDramaJobTask(job, model.DramaJobQueued, ""); err != nil {
@@ -190,31 +301,88 @@ func prepareEpisodeRewriteQueue(repo *repository.Repository, episode *model.Dram
 	return nil
 }
 
-func withdrawEpisodeSegmentQueue(repo *repository.Repository, segments []model.DramaSegment) error {
-	for _, segment := range segments {
-		fields := map[string]any{}
-		if segment.VideoStatus == model.DramaMediaQueued {
-			fields["video_status"], fields["video_error"] = videoStatusAfterEpisodeRewrite(segment), ""
-		}
-		if segment.PromptStatus == model.DramaMediaQueued {
-			fields["prompt_status"], fields["prompt_error"] = "", ""
-			if segment.VideoPrompt != "" || segment.VideoPromptOverride != "" {
-				fields["prompt_status"] = model.DramaMediaStale
-			}
-		}
-		if len(fields) == 0 {
-			continue
-		}
-		fields["revision"] = segment.Revision + 1
-		applied, err := repo.UpdateDramaSegmentRevision(segment.ID, segment.Revision, fields)
+func storyboardRewrite(episode *model.DramaEpisode, job *model.DramaJob) (*dramaRewriteSteps, error) {
+	if episode.Stage != model.DramaEpisodeScript || !episode.RewriteReviewRequired || job.PayloadJSON == "" {
+		return nil, nil
+	}
+	var payload dramaRevisionPayload
+	if err := json.Unmarshal([]byte(job.PayloadJSON), &payload); err != nil {
+		return nil, err
+	}
+	if payload.Revision != episode.Revision || payload.Rewrite == nil || payload.Rewrite.Script == nil {
+		return nil, nil
+	}
+	return payload.Rewrite, nil
+}
+
+func (s *Service) decideDramaStoryboard(project *model.Project, row *model.DramaProduction, episode *model.DramaEpisode, revision int64, accept bool) error {
+	release, err := s.lockDramaSchedule(project.ID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	err = s.repo.WithDramaEpisodeRevision(project.ID, episode.ID, revision, func(repo *repository.Repository) error {
+		current, err := repo.DramaEpisode(project.ID, episode.ID)
 		if err != nil {
 			return err
 		}
-		if !applied {
+		job, err := repo.LatestDramaJob(project.ID, model.DramaJobScript, current.ID)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return repository.ErrDramaEpisodeRevisionConflict
 		}
+		if err != nil {
+			return err
+		}
+		steps, err := storyboardRewrite(current, job)
+		if err != nil {
+			return err
+		}
+		if steps == nil || steps.Previous == nil {
+			return repository.ErrDramaEpisodeRevisionConflict
+		}
+		if (steps.Candidate == nil || job.Status != model.DramaJobSucceeded) && (accept || job.Status != model.DramaJobFailed) {
+			return repository.ErrDramaEpisodeRevisionConflict
+		}
+		if accept {
+			unchanged, err := repo.DramaChaptersUnchangedSince(project.ID, decodeStringList(current.ChapterIDsJSON), job.CreatedAt)
+			if err != nil {
+				return err
+			}
+			board := steps.Candidate
+			if !unchanged || board.SourceFormat != current.SourceFormat || board.Locked != current.Passthrough {
+				return NewAppError(409, "原文或素材类型已变化，请保留原分镜后重新改编")
+			}
+			status, err := repo.DramaProductionStatusForUpdate(project.ID)
+			if err != nil {
+				return err
+			}
+			steps.runWhilePaused = status == model.DramaStatusPaused || status == model.DramaStatusCompleted
+			if err := prepareEpisodeRewriteQueue(repo, current, true, false); err != nil {
+				return err
+			}
+			run := dramaRun{s: s, project: project, production: row, settings: parseDramaSettings(row.SettingsJSON)}
+			board.Created, err = run.bindStoryboardAssets(repo, current, board.Shots, board.Assets, board.Hints)
+			if err != nil {
+				return err
+			}
+			if err := run.storeDramaStoryboard(repo, current, board, steps); err != nil {
+				return err
+			}
+		} else if err := steps.Previous.restore(repo, current); err != nil {
+			return err
+		}
+		steps.Candidate, steps.Previous = nil, nil
+		encoded, err := json.Marshal(dramaRevisionPayload{Revision: revision, Rewrite: steps})
+		if err != nil {
+			return err
+		}
+		job.PayloadJSON = string(encoded)
+		return repo.BindDramaJobTask(job, job.Status, job.TaskID)
+	})
+	if errors.Is(err, repository.ErrDramaEpisodeRevisionConflict) || errors.Is(err, repository.ErrDramaJobChanged) {
+		return NewAppError(409, "分镜已变化，请刷新后重新对比")
 	}
-	return nil
+	return err
 }
 
 func videoStatusAfterEpisodeRewrite(segment model.DramaSegment) string {
@@ -226,7 +394,10 @@ func videoStatusAfterEpisodeRewrite(segment model.DramaSegment) string {
 
 func (s *Service) approveEpisodeRewrite(episode *model.DramaEpisode, req ApproveDramaEpisodeRequest) error {
 	revision := episode.Revision
-	if req.UseExistingPrompts {
+	if episode.HistoryMediaHeld && req.Revision == nil {
+		return BadAuthRequest("请提供恢复稿的当前版本")
+	}
+	if req.Revision != nil {
 		revision = *req.Revision
 	}
 	err := s.repo.WithDramaEpisodeRevision(episode.ProjectID, episode.ID, revision, func(repo *repository.Repository) error {
@@ -234,7 +405,7 @@ func (s *Service) approveEpisodeRewrite(episode *model.DramaEpisode, req Approve
 		if err != nil {
 			return err
 		}
-		if !current.RewriteReviewRequired {
+		if !current.RewriteReviewRequired && (!current.HistoryMediaHeld || current.Approved) {
 			return repository.ErrDramaEpisodeRevisionConflict
 		}
 		if req.UseExistingPrompts {
@@ -255,19 +426,20 @@ func (s *Service) approveEpisodeRewrite(episode *model.DramaEpisode, req Approve
 			if !dramaPromptReady(segment) {
 				return BadAuthRequest("请先完成并核对全部剧情段提示词")
 			}
-			if !req.UseExistingPrompts && segment.VideoStatus == model.DramaMediaStale {
+			if !current.HistoryMediaHeld && !req.UseExistingPrompts && segment.VideoStatus == model.DramaMediaStale {
 				if err := repo.UpdateDramaSegmentFields(segment.ID, map[string]any{"video_status": "", "video_error": ""}); err != nil {
 					return err
 				}
 			}
 		}
-		if req.UseExistingPrompts {
+		// 历史稿确认只保存审阅结果。视频和参考图由用户另外指定要生成的段。
+		if current.HistoryMediaHeld || req.UseExistingPrompts {
 			return repo.UpdateDramaEpisodeUser(current.ID, map[string]any{"approved": true, "rewrite_review_required": false, "stage": model.DramaEpisodeReview, "error": ""})
 		}
 		if err := repo.UpdateDramaEpisodeUser(current.ID, map[string]any{"approved": true, "rewrite_review_required": false, "media_released": true, "stage": model.DramaEpisodeVideo}); err != nil {
 			return err
 		}
-		return releaseDramaEpisodes(repo, current.ProjectID, []string{current.ID})
+		return s.releaseDramaEpisodes(repo, current.ProjectID, []string{current.ID})
 	})
 	if errors.Is(err, repository.ErrDramaEpisodeRevisionConflict) {
 		return NewAppError(409, "本集已变化，请刷新后重新确认")

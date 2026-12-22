@@ -118,8 +118,9 @@ func dramaProductionWait(p *model.DramaProduction) string {
 }
 
 type dramaDispatchWaitSnapshot struct {
-	state      *repository.DramaVideoWaitState
-	castLookup func(string) (model.DramaCast, bool)
+	state        *repository.DramaVideoWaitState
+	castLookup   func(string) (model.DramaCast, bool)
+	videoProfile func(DramaModelChoice) (dramaVideoProfile, error)
 }
 
 // dramaDispatchWaits 说明已排队的作业为什么还没提交，判断与 dispatch 同源：作品状态、账号同时任务上限、
@@ -234,10 +235,14 @@ func (r *dramaRun) queuedVideoWaits(queued []model.DramaJob, snapshot *dramaDisp
 	}
 	for episodeID, selected := range byEpisode {
 		state := states[episodeID]
+		resolveProfile := r.videoProfile
+		if snapshot != nil && state == snapshot.state && snapshot.videoProfile != nil {
+			resolveProfile = snapshot.videoProfile
+		}
 		extractPending := r.episodeCastExtractPending(episodeID)
 		for index, segment := range state.Segments {
 			if job, ok := selected[segment.ID]; ok {
-				waits[job.ID] = dramaVideoWaitReason(r.settings, r.production, state.Episode, state.Segments, index, state.Shots, lookup, extractPending, job.RunWhilePaused)
+				waits[job.ID] = dramaVideoWaitReason(r.settings, r.production, state.Episode, state.Segments, index, state.Shots, lookup, resolveProfile, extractPending, job.RunWhilePaused)
 			}
 		}
 	}

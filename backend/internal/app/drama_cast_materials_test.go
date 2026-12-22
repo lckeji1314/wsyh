@@ -33,6 +33,47 @@ func createDramaMaterial(t *testing.T, svc *Service, project, kind, name string)
 	return cast
 }
 
+func TestDramaVoiceSubmissionRecovery(t *testing.T) {
+	svc, fake := newDramaTestService(t)
+	svc.dataDir = t.TempDir()
+	project := newDramaMaterialProject(t, svc, "配音找回")
+	key := newID()
+	req := CreateTaskRequest{
+		ProjectID: project, Type: "canvas_audio", Operation: "audio", Prompt: "夜幕降临", Model: "test-voice", IdempotencyKey: key,
+		Input: map[string]any{
+			"mode": "audio", "prompt": "夜幕降临",
+			"config":   map[string]any{"channelId": "", "model": "test-voice", "baseUrl": "https://example.invalid", "apiKey": "test", "interfaceType": "evolink-seed-audio", "audioMode": "tts"},
+			"metadata": map[string]any{"source": "drama-voice", "clientOperationId": key, "lineId": "line-1"},
+		},
+	}
+	task, err := svc.CreateTask("usr-drama", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := svc.DramaVoiceTask("usr-drama", project, key)
+	if err != nil || found["taskId"] != task.ID {
+		t.Fatalf("recover = %+v, err=%v", found, err)
+	}
+	repeated, err := svc.CreateTask("usr-drama", req)
+	if err != nil || repeated.ID != task.ID {
+		t.Fatalf("repeat = %+v, err=%v", repeated, err)
+	}
+	req.Prompt = "另一句"
+	if _, err := svc.CreateTask("usr-drama", req); err == nil {
+		t.Fatal("changed request reused an operation ID")
+	}
+	if _, err := svc.DramaVoiceTask("other", project, key); err == nil {
+		t.Fatal("foreign voice task returned")
+	}
+	if _, err := svc.DramaVoiceTask("usr-drama", newDramaMaterialProject(t, svc, "另一部作品"), key); err == nil {
+		t.Fatal("voice task crossed projects")
+	}
+	var count int64
+	if err := fake.db.Model(&model.Task{}).Where("project_id = ?", project).Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("task count=%d err=%v", count, err)
+	}
+}
+
 func TestDramaManualCastDraftValidation(t *testing.T) {
 	svc, fake := newDramaTestService(t)
 	project := newDramaMaterialProject(t, svc, "手动设定")
@@ -93,6 +134,61 @@ func TestDramaCastCategoryChangesWithoutInvalidatingGeneratedMedia(t *testing.T)
 		if err != nil || updated.Category != next || updated.Kind != base.Kind || updated.Revision != base.Revision {
 			t.Fatalf("category-only update changed generation inputs: %+v, %v", updated, err)
 		}
+	}
+}
+
+func TestDramaCastImagePatchPreservesManualPromptUntilTextChanges(t *testing.T) {
+	svc, fake := newDramaTestService(t)
+	project := newDramaMaterialProject(t, svc, "手写提示词")
+	cast := createDramaMaterial(t, svc, project, "character", "林逸")
+	episode := model.DramaEpisode{ID: newID(), ProjectID: project, Number: 1, Stage: model.DramaEpisodeDone, Approved: true}
+	segment := model.DramaSegment{
+		ID: newID(), ProjectID: project, EpisodeID: episode.ID, VideoPromptOverride: "保留衣袖上的刺绣", VideoPrompt: "模型稿",
+		PromptStatus: model.DramaMediaReady, VideoStatus: model.DramaMediaReady, VideoResourceID: "old-video",
+	}
+	shot := model.DramaShot{ID: newID(), ProjectID: project, EpisodeID: episode.ID, CastIDsJSON: encodeStringList([]string{cast.ID}), DurationMs: 5000}
+	for _, row := range []any{&episode, &segment, &shot} {
+		if err := fake.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 完整表单重复提交相同文字，只有生图设置发生变化。
+	name, style, image, aliases := "  "+cast.Name+"  ", "晨光", "侧面构图", []string{}
+	patch := UpdateDramaCastRequest{
+		Name: &name, Aliases: &aliases, Appearance: &cast.Appearance, Description: &cast.Description, VoiceInstructions: &cast.VoiceInstructions,
+		ImagePrompt: &image, ImageStylePrompt: &style,
+	}
+	saved, err := svc.UpdateDramaCast("usr-drama", project, cast.ID, patch)
+	if err != nil || saved.ImagePrompt != image || saved.ImageStylePrompt != style {
+		t.Fatalf("save image inputs: %+v %v", saved, err)
+	}
+	repeated, err := svc.UpdateDramaCast("usr-drama", project, cast.ID, patch)
+	if err != nil || repeated.Revision != saved.Revision {
+		t.Fatalf("identical patch changed cast revision: %+v %v", repeated, err)
+	}
+	current, err := svc.repo.DramaSegment(project, segment.ID)
+	if err != nil || current.Revision != segment.Revision || current.VideoPromptOverride != segment.VideoPromptOverride || !dramaPromptReady(*current) || current.VideoStatus != model.DramaMediaReady {
+		t.Fatalf("image patch changed segment: %+v %v", current, err)
+	}
+	ep, err := svc.repo.DramaEpisode(project, episode.ID)
+	if err != nil || !ep.Approved || ep.FinalStale || ep.Revision != episode.Revision {
+		t.Fatalf("image patch revoked approval: %+v %v", ep, err)
+	}
+	appearance := "长袖白衫"
+	if _, err := svc.UpdateDramaCast("usr-drama", project, cast.ID, UpdateDramaCastRequest{Appearance: &appearance}); err != nil {
+		t.Fatal(err)
+	}
+	current, err = svc.repo.DramaSegment(project, segment.ID)
+	if err != nil || current.PromptStatus != model.DramaPromptConflict || current.PromptError == "" || dramaPromptReady(*current) ||
+		current.VideoPromptOverride != segment.VideoPromptOverride || current.VideoPrompt != segment.VideoPrompt || current.VideoStatus != model.DramaMediaStale || current.VideoResourceID != segment.VideoResourceID {
+		t.Fatalf("text edit must preserve both drafts and require review: %+v %v", current, err)
+	}
+	if err := svc.UpdateDramaSegment("usr-drama", project, episode.ID, 0, UpdateDramaSegmentRequest{VideoPromptOverride: &segment.VideoPromptOverride}); err != nil {
+		t.Fatal(err)
+	}
+	current, err = svc.repo.DramaSegment(project, segment.ID)
+	if err != nil || !dramaPromptReady(*current) || current.PromptError != "" || len(fake.requests) != 0 {
+		t.Fatalf("manual confirmation should resolve without generating: %+v %v", current, err)
 	}
 }
 

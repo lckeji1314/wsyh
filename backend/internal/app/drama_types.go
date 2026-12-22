@@ -597,6 +597,7 @@ type DramaEpisodeRow struct {
 	Approved              bool              `json:"approved"`
 	MediaReleased         bool              `json:"mediaReleased"`
 	RewriteReviewRequired bool              `json:"rewriteReviewRequired"`
+	HistoryMediaHeld      bool              `json:"historyMediaHeld"`
 	AwaitingMedia         bool              `json:"awaitingMedia"`
 	FinalResourceID       string            `json:"finalResourceId,omitempty"`
 	FinalStale            bool              `json:"finalStale"`
@@ -724,18 +725,25 @@ type DramaChapterRef struct {
 }
 
 type DramaEpisodeDetail struct {
-	SourceIssue     string             `json:"sourceIssue,omitempty"`
-	FinalDurationMs int64              `json:"finalDurationMs,omitempty"`
-	Episode         model.DramaEpisode `json:"episode"`
-	Shots           []model.DramaShot  `json:"shots"`
-	Segments        []DramaSegmentView `json:"segments"`
-	Chapters        []DramaChapterRef  `json:"chapters"`
-	Jobs            []DramaJobView     `json:"jobs"`
+	StoryboardCandidate  *DramaStoryboardCandidate `json:"storyboardCandidate,omitempty"`
+	CanDiscardStoryboard bool                      `json:"canDiscardStoryboard,omitempty"`
+	SourceIssue          string                    `json:"sourceIssue,omitempty"`
+	FinalDurationMs      int64                     `json:"finalDurationMs,omitempty"`
+	Episode              model.DramaEpisode        `json:"episode"`
+	Shots                []model.DramaShot         `json:"shots"`
+	Segments             []DramaSegmentView        `json:"segments"`
+	Chapters             []DramaChapterRef         `json:"chapters"`
+	Jobs                 []DramaJobView            `json:"jobs"`
 	// ScriptJob 是本集最近一次改编剧本的调度工作，可查看改编提示词与模型返回。
 	ScriptJob  *DramaJobView `json:"scriptJob,omitempty"`
 	ComposeJob *DramaJobView `json:"composeJob,omitempty"`
 	// DialogueCheck 只在本集有镜头、且原文章节不与其他集共用时给出（共用时无法判断哪些台词属于本集）。
 	DialogueCheck *DramaDialogueCheck `json:"dialogueCheck,omitempty"`
+}
+
+type DramaStoryboardCandidate struct {
+	Shots      []model.DramaShot `json:"shots"`
+	DurationMs int64             `json:"durationMs"`
 }
 
 // DramaSegmentView 是一个剧情段：视频提示词、参考图、生成方式与视频结果。
@@ -802,6 +810,9 @@ type DramaSegmentRequest struct {
 	// ReferenceCapacity 扣除首帧并受每段上限约束，ModelMaxImages 是所选模型、工作流和生成方式共同允许的图片上限。
 	ReferenceCapacity int `json:"referenceCapacity"`
 	ModelMaxImages    int `json:"modelMaxImages"`
+	// 按当前模型补齐参考后预计带入的视频参考图数量（不含尾帧），以及本次需新增生成的底图和造型。
+	PlannedImageCount   int      `json:"plannedImageCount"`
+	PendingImageCastIDs []string `json:"pendingImageCastIds,omitempty"`
 	// ReferenceLimited 表示有参考图因“每段最多参考图”设置而未发送（而不是模型上限）。
 	ReferenceLimited bool `json:"referenceLimited,omitempty"`
 	// Header 是提交时放在提示词最前面的参考图对应说明，让模型知道每张图是谁。
@@ -854,13 +865,18 @@ type UpdateDramaSegmentRequest struct {
 
 // UpdateDramaShotRequest 修改镜头的剧本内容；镜头只是撰写视频提示词的素材，修改后本段提示词标记过期。
 type UpdateDramaShotRequest struct {
-	Speaker     *string `json:"speaker"`
-	Dialogue    *string `json:"dialogue"`
-	Action      *string `json:"action"`
-	ShotSize    *string `json:"shotSize"`
-	Camera      *string `json:"camera"`
-	ImagePrompt *string `json:"imagePrompt"`
-	VideoPrompt *string `json:"videoPrompt"`
+	// 出镜资产独立于说话人。数组省略保留、空数组清除，场景 ID 传空解除绑定并保留场景文字。
+	CastIDs     *[]string `json:"castIds"`
+	LookCastIDs *[]string `json:"lookCastIds"`
+	PropIDs     *[]string `json:"propIds"`
+	SceneCastID *string   `json:"sceneCastId"`
+	Speaker     *string   `json:"speaker"`
+	Dialogue    *string   `json:"dialogue"`
+	Action      *string   `json:"action"`
+	ShotSize    *string   `json:"shotSize"`
+	Camera      *string   `json:"camera"`
+	ImagePrompt *string   `json:"imagePrompt"`
+	VideoPrompt *string   `json:"videoPrompt"`
 	// Transition 是进入本镜头的转场；DurationSeconds 手动设置镜头时长。
 	Transition      *string  `json:"transition"`
 	DurationSeconds *float64 `json:"durationSeconds"`

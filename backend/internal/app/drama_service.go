@@ -447,6 +447,16 @@ func (s *Service) DramaSummary(userID string, projectID string) (DramaSummary, e
 	if err != nil {
 		return DramaSummary{}, err
 	}
+	var rewrites []string
+	for _, episode := range episodes {
+		if episode.RewriteReviewRequired && episode.Stage == model.DramaEpisodeScript && episode.ShotCount > 0 {
+			rewrites = append(rewrites, episode.ID)
+		}
+	}
+	pendingBoards, err := s.repo.PendingDramaStoryboards(project.ID, rewrites)
+	if err != nil {
+		return DramaSummary{}, err
+	}
 	casts, err := s.repo.DramaCasts(project.ID)
 	if err != nil {
 		return DramaSummary{}, err
@@ -496,12 +506,14 @@ func (s *Service) DramaSummary(userID string, projectID string) (DramaSummary, e
 		}
 		summary.Episodes = append(summary.Episodes, DramaEpisodeRow{
 			ID: episode.ID, Number: episode.Number, Title: episode.Title, Synopsis: truncateRunes(episode.Synopsis, 120), Stage: episode.Stage, SourceFormat: production.NormalizeSourceFormat(episode.SourceFormat), Passthrough: episode.Passthrough, Error: episode.Error,
-			ShotCount: episode.ShotCount, DurationMs: episode.DurationMs, Approved: episode.Approved, MediaReleased: episode.MediaReleased, RewriteReviewRequired: episode.RewriteReviewRequired, AwaitingMedia: held,
+			ShotCount: episode.ShotCount, DurationMs: episode.DurationMs, Approved: episode.Approved, MediaReleased: episode.MediaReleased, RewriteReviewRequired: episode.RewriteReviewRequired, HistoryMediaHeld: episode.HistoryMediaHeld, AwaitingMedia: held,
 			FinalResourceID: episode.FinalResourceID, FinalStale: episode.FinalStale,
 			Stats:    DramaEpisodeStats{Segments: stat.Total, PromptReady: stat.PromptReady, VideoReady: stat.VideoReady, VideoGenerated: stat.VideoGenerated, Failed: stat.Failed},
 			Revision: episode.Revision, UpdatedAt: episode.UpdatedAt.Format(time.RFC3339),
 		})
-		if index := stat.FirstPromptReview; index != nil {
+		if pendingBoards[episode.ID] {
+			summary.Inbox = append(summary.Inbox, DramaInboxItem{ID: "storyboard:" + episode.ID, Kind: "review", Severity: "info", Title: fmt.Sprintf("第 %d 集 · 新分镜待对比", episode.Number), Detail: "对比新旧分镜，选择采用新稿或保留原稿", EpisodeID: episode.ID, EpisodeNumber: episode.Number})
+		} else if index := stat.FirstPromptReview; index != nil {
 			summary.Inbox = append(summary.Inbox, DramaInboxItem{ID: "prompt-review:" + episode.ID, Kind: "review", Severity: "warning", Title: fmt.Sprintf("第 %d 集 · 第 %d 段提示词待核对", episode.Number, *index+1), Detail: "打开本段，核对手稿与镜头或采用 AI 新稿后继续", Media: "prompt", EpisodeID: episode.ID, EpisodeNumber: episode.Number, SegmentIndex: *index})
 		} else if episode.Stage == model.DramaEpisodeReview && (episode.RewriteReviewRequired || (settings.ReviewMode == DramaReviewEvery && !episode.Approved)) {
 			summary.Inbox = append(summary.Inbox, DramaInboxItem{ID: "review:" + episode.ID, Kind: "review", Severity: "info", Title: "第 " + itoa(episode.Number) + " 集视频提示词待审阅", Detail: "确认剧情段提示词后继续生成视频", EpisodeID: episode.ID})
@@ -622,6 +634,19 @@ func (s *Service) DramaEpisodeDetail(userID string, projectID string, episodeID 
 		}
 		view := jobViews[0]
 		detail.ScriptJob = &view
+		if job.Status == model.DramaJobSucceeded || job.Status == model.DramaJobFailed {
+			steps, err := storyboardRewrite(episode, job)
+			if err != nil {
+				return DramaEpisodeDetail{}, err
+			}
+			if steps != nil && steps.Previous != nil && job.Status == model.DramaJobFailed {
+				detail.CanDiscardStoryboard = true
+			} else if steps != nil && steps.Candidate != nil && job.Status == model.DramaJobSucceeded {
+				detail.StoryboardCandidate = &steps.Candidate.DramaStoryboardCandidate
+			}
+		}
+	} else if !errors.Is(jobErr, gorm.ErrRecordNotFound) {
+		return DramaEpisodeDetail{}, jobErr
 	}
 	if job, jobErr := s.repo.LatestDramaJob(project.ID, model.DramaJobCompose, episode.ID); jobErr == nil {
 		jobViews := []DramaJobView{dramaJobView(*job)}
@@ -1003,6 +1028,10 @@ func (s *Service) fillDramaSegmentViews(projectID string, p *model.DramaProducti
 			copyDramaJobProgress(view.VideoJob, *job)
 		}
 	}
+	lookup := func(id string) (model.DramaCast, bool) {
+		cast, ok := castByID[id]
+		return cast, ok
+	}
 	for i, draft := range drafts {
 		draft.passthrough = detail.Episode.Passthrough
 		var previous *model.DramaSegment
@@ -1025,11 +1054,25 @@ func (s *Service) fillDramaSegmentViews(projectID string, p *model.DramaProducti
 				}
 			}
 		}
+		// 待补图可能正是预演提示“正文引用未附图”的原因，报价仍需计算这部分。
+		if p.Status == model.DramaStatusPaused {
+			for _, ref := range request.References {
+				if ref.Sent {
+					request.PlannedImageCount++
+				}
+			}
+		} else if profile, err := preparation.videoProfile(detail.Segments[i].VideoModel); err == nil {
+			tail := previous != nil && !settings.parallelVideo() && (settings.VideoContinuity != DramaContinuityScene || !draft.input.NewScene)
+			slots := profile.plannedImageSlots(settings, tail)
+			pending, count := dramaReferencesInProgress(draft.view.Request.References, slots, lookup, true)
+			request.PlannedImageCount = count
+			for _, cast := range pending {
+				if !mediaBusyStatus(cast.ImageStatus) {
+					request.PendingImageCastIDs = append(request.PendingImageCastIDs, cast.ID)
+				}
+			}
+		}
 		detail.Segments[i].Request = request
-	}
-	lookup := func(id string) (model.DramaCast, bool) {
-		cast, ok := castByID[id]
-		return cast, ok
 	}
 	// 排队作业的等待原因一次算好：本集作业、剧本作业与各段的提示词、视频作业。
 	waiting := []*DramaJobView{detail.ScriptJob}
@@ -1040,8 +1083,9 @@ func (s *Service) fillDramaSegmentViews(projectID string, p *model.DramaProducti
 		waiting = append(waiting, detail.Segments[i].PromptJob, detail.Segments[i].VideoJob)
 	}
 	snapshot := dramaDispatchWaitSnapshot{
-		state:      &repository.DramaVideoWaitState{Episode: &detail.Episode, Segments: rows, Shots: detail.Shots},
-		castLookup: lookup,
+		state:        &repository.DramaVideoWaitState{Episode: &detail.Episode, Segments: rows, Shots: detail.Shots},
+		castLookup:   lookup,
+		videoProfile: preparation.videoProfile,
 	}
 	if err := s.fillDramaJobWaits(p, &snapshot, waiting...); err != nil {
 		return err
@@ -1059,7 +1103,7 @@ func (s *Service) fillDramaSegmentViews(projectID string, p *model.DramaProducti
 			view.VideoWait = job.Wait
 			continue
 		}
-		view.VideoWait = firstNonEmpty(dramaVideoWaitReason(settings, p, &detail.Episode, rows, i, detail.Shots, lookup, dramaJobListExtractPending(detail.Jobs, detail.Episode.ID), false), "排队中，等待调度提交")
+		view.VideoWait = firstNonEmpty(dramaVideoWaitReason(settings, p, &detail.Episode, rows, i, detail.Shots, lookup, preparation.videoProfile, dramaJobListExtractPending(detail.Jobs, detail.Episode.ID), false), "排队中，等待调度提交")
 	}
 	return nil
 }
@@ -1133,6 +1177,7 @@ func buildDramaSegmentDrafts(settings DramaSettings, meta dramaBibleMeta, shots 
 		groups = append(groups, []model.DramaShot{shot})
 	}
 	drafts := make([]dramaSegmentDraft, 0, len(groups))
+	speakers := dramaSpeakerIndex(castByID)
 	groupStart := 0
 	for position, group := range groups {
 		view := DramaSegmentView{Index: group[0].SegmentIndex, Title: firstNonEmpty(group[0].SegmentTitle, group[0].Scene, "剧情段"), ShotIDs: []string{}, Request: DramaSegmentRequest{References: []DramaSegmentReference{}}}
@@ -1165,7 +1210,25 @@ func buildDramaSegmentDrafts(settings DramaSettings, meta dramaBibleMeta, shots 
 		for _, shot := range group {
 			view.ShotIDs = append(view.ShotIDs, shot.ID)
 			view.DurationMs += shot.DurationMs
-			for _, id := range decodeStringList(shot.CastIDsJSON) {
+			// 视频参考按段去重，导演稿必须保留每镜各自的人物、造型和声源。
+			shotLooks := map[string]model.DramaCast{}
+			for _, id := range decodeStringList(shot.LookCastIDsJSON) {
+				if look, ok := castByID[id]; ok && look.ParentID != "" {
+					shotLooks[look.ParentID] = look
+				}
+			}
+			visible := decodeStringList(shot.CastIDsJSON)
+			people := make([]string, 0, len(visible))
+			for _, id := range visible {
+				if person, ok := castByID[id]; ok {
+					name := person.Name
+					if look, ok := shotLooks[id]; ok {
+						name += "·" + firstNonEmpty(look.LookName, look.Appearance)
+					} else if lookForCharacter[id] != "" {
+						name += "（默认造型）"
+					}
+					people = append(people, name)
+				}
 				// 角色选了造型时，参考图与外观用造型行；否则用角色本体。
 				if lookID, ok := lookForCharacter[id]; ok {
 					id = lookID
@@ -1185,11 +1248,22 @@ func buildDramaSegmentDrafts(settings DramaSettings, meta dramaBibleMeta, shots 
 					propIDs = append(propIDs, id)
 				}
 			}
-			if _, ok := castByID[shot.SceneCastID]; ok && !containsString(sceneIDs, shot.SceneCastID) {
-				sceneIDs = append(sceneIDs, shot.SceneCastID)
+			sceneName := shot.Scene
+			if scene, ok := castByID[shot.SceneCastID]; ok {
+				if !containsString(sceneIDs, shot.SceneCastID) {
+					sceneIDs = append(sceneIDs, shot.SceneCastID)
+				}
+				if sceneName == "" {
+					sceneName = scene.Name
+				} else if scene.Name != "" && !strings.Contains(sceneName, scene.Name) {
+					sceneName += "（场景设定：" + scene.Name + "）"
+				}
 			}
+			speaker, offscreen := production.SpeakerIdentity(shot.Speaker)
+			speakerID, known := speakers.Lookup(speaker)
 			input.Shots = append(input.Shots, production.SegmentShot{
-				Scene: shot.Scene, Props: shotProps, ShotSize: shot.ShotSize, Camera: shot.Camera,
+				Scene: sceneName, Characters: people, OffscreenSpeaker: offscreen || !known || !containsString(visible, speakerID),
+				Props: shotProps, ShotSize: shot.ShotSize, Camera: shot.Camera,
 				ImagePrompt: shot.ImagePrompt, Action: shot.Action, VideoPrompt: shot.VideoPrompt,
 				Speaker: shot.Speaker, Dialogue: shot.Dialogue, DurationMs: shot.DurationMs,
 				Transition: settings.Storyboard.EffectiveTransition(shot.Transition, shot.Position == 0),
@@ -1332,6 +1406,9 @@ func (s *Service) UpdateDramaSegment(userID string, projectID string, episodeID 
 	}
 	episode, err := s.repo.DramaEpisode(project.ID, episodeID)
 	if err != nil {
+		return err
+	}
+	if err := requireDramaStoryboardDecision(episode); err != nil {
 		return err
 	}
 	quickReference := req.PrioritizeReference != "" || req.MentionReference != ""

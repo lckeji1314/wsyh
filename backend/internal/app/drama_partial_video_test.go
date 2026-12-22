@@ -19,6 +19,33 @@ func TestDramaSegmentSelectionCoversFullEpisode(t *testing.T) {
 	}
 }
 
+func TestDramaSelectedVideoAfterManualApproval(t *testing.T) {
+	const userID = "usr-drama"
+	svc, upstream := newDramaTestService(t)
+	project := createTestDramaWithMedia(t, svc, DramaReviewEvery, DramaMediaManual).Project.ID
+	runDramaTicks(t, svc, project, 20)
+	summary, err := svc.DramaSummary(userID, project)
+	if err != nil || len(summary.Episodes) == 0 {
+		t.Fatalf("load episodes: %v", err)
+	}
+	id := summary.Episodes[0].ID
+	if _, err := svc.ApproveDramaEpisode(userID, project, id, ApproveDramaEpisodeRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.GenerateDramaSegments(userID, project, id, GenerateDramaSegmentsRequest{Segments: []int{0}, OnlySelected: true}); err != nil {
+		t.Fatal(err)
+	}
+	runDramaTicks(t, svc, project, 20)
+	episode, err := svc.repo.DramaEpisode(project, id)
+	if err != nil || !episode.Approved || episode.MediaReleased || upstream.byKind["video"] != 1 {
+		t.Fatalf("selected one segment after approval: %+v %v %v", episode, upstream.byKind, err)
+	}
+	rows, err := svc.repo.DramaSegments(id)
+	if err != nil || len(rows) < 2 || !dramaSegmentVideoDone(rows[0]) || rows[1].VideoResourceID != "" || mediaBusyStatus(rows[1].VideoStatus) {
+		t.Fatalf("only first segment should have media: %+v %v", rows, err)
+	}
+}
+
 func TestDramaReadySegmentsCanGenerateWhenAnotherPromptFails(t *testing.T) {
 	const userID = "usr-drama"
 	for _, testCase := range []struct{ review, media string }{{DramaReviewAuto, DramaMediaAuto}, {DramaReviewEvery, DramaMediaManual}} {

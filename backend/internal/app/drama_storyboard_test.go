@@ -290,6 +290,265 @@ func TestDramaShotScriptEditAndPromptRewrite(t *testing.T) {
 	}
 }
 
+func TestDramaMergeShotNarration(t *testing.T) {
+	narration := model.DramaShot{Dialogue: "天亮了。", DurationMs: 2000}
+	actor := model.DramaShot{Speaker: "小林", Dialogue: "出发！", DurationMs: 2000}
+	if _, err := mergeDramaShots(narration, actor, nil); err == nil {
+		t.Fatal("merged narration into character dialogue")
+	}
+	actor.Dialogue = ""
+	for _, pair := range [][2]model.DramaShot{{narration, actor}, {actor, narration}} {
+		shot, err := mergeDramaShots(pair[0], pair[1], nil)
+		if err != nil || shot.Speaker != "" || shot.Dialogue != narration.Dialogue {
+			t.Fatalf("narration reassigned to actor: %+v %v", shot, err)
+		}
+	}
+}
+
+func TestDramaArrangePreviewAndAtomicApply(t *testing.T) {
+	svc, fake := newDramaTestService(t)
+	project := newDramaMaterialProject(t, svc, "分镜编排")
+	settings := DramaSettings{Models: fakeDramaModels, MediaMode: DramaMediaManual, VideoContinuity: DramaContinuityScene, ReferenceLimit: 1}
+	if err := svc.repo.UpdateDramaProduction(project, map[string]any{"settings_json": encodeDramaSettings(settings)}); err != nil {
+		t.Fatal(err)
+	}
+	hero := createDramaMaterial(t, svc, project, "character", "白泽")
+	prop := createDramaMaterial(t, svc, project, "prop", "铜铃")
+	episode := model.DramaEpisode{ID: newID(), ProjectID: project, Number: 1, ShotCount: 3, DurationMs: 15000, Stage: model.DramaEpisodeDone, Approved: true}
+	if err := fake.db.Create(&episode).Error; err != nil {
+		t.Fatal(err)
+	}
+	var segments []model.DramaSegment
+	var shots []model.DramaShot
+	for i, scene := range []string{"门前", "门前", "楼上"} {
+		segments = append(segments, model.DramaSegment{
+			ID: newID(), ProjectID: project, EpisodeID: episode.ID, SegmentIndex: i,
+			VideoPromptOverride: "参考图1出现", PromptStatus: model.DramaMediaReady, VideoStatus: model.DramaMediaReady,
+			VideoResourceID: fake.resource("usr-drama", "video", "video/mp4"), TailFrameResourceID: fake.resource("usr-drama", "image", "image/png"),
+		})
+		shots = append(shots, model.DramaShot{
+			ID: newID(), ProjectID: project, EpisodeID: episode.ID, SegmentIndex: i, Position: i, DurationMs: 5000,
+			Scene: scene, Dialogue: "出发。回来！", Action: "抬头转身", SourceQuote: "原文不变", SourceNumber: "1a",
+			CastIDsJSON: encodeStringList([]string{hero.ID}), PropIDsJSON: encodeStringList([]string{prop.ID}),
+		})
+	}
+	if err := fake.db.Create(&shots).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := fake.db.Create(&segments).Error; err != nil {
+		t.Fatal(err)
+	}
+	group := func(source int, keys ...string) DramaArrangeGroup {
+		return DramaArrangeGroup{SourceID: segments[source].ID, ShotIDs: keys}
+	}
+	run := func(req DramaArrangeRequest) (*DramaArrangement, error) {
+		return svc.ArrangeDramaShots("usr-drama", project, episode.ID, req)
+	}
+	first, second, third := shots[0].ID, shots[1].ID, shots[2].ID
+	for _, invalid := range [][]DramaArrangeGroup{
+		{group(0, first, second)}, {group(0, first, first, third)}, {group(0, first, second, third)},
+		{group(0, first), group(1, second), {SourceID: "foreign", ShotIDs: []string{third}}},
+	} {
+		if _, err := run(DramaArrangeRequest{Revision: &episode.Revision, Segments: invalid}); err == nil {
+			t.Fatal("accepted missing, duplicated, overlong or foreign grouping")
+		}
+	}
+	request := DramaArrangeRequest{
+		Revision: &episode.Revision,
+		Edits:    []DramaArrangeEdit{{Kind: "split", ShotID: first, NewID: "b", AtMs: 2100, DialogueAt: 3, ActionAt: 2}},
+		Segments: []DramaArrangeGroup{group(0, first), group(0, "b"), group(1, second), group(2, third)},
+	}
+	if _, err := svc.ArrangeDramaShots("other", project, episode.ID, request); err == nil {
+		t.Fatal("foreign project")
+	}
+	preview, err := run(request)
+	if err != nil || preview.Applied || len(preview.ShotIDs) != 0 || preview.Confirmation == "" || len(preview.Segments) != 4 || !preview.Segments[2].TailChanged || preview.Segments[3].TailChanged || preview.Segments[0].Capacity != 1 || len(preview.Warnings) == 0 {
+		t.Fatalf("preview: %+v %v", preview, err)
+	}
+	request.Confirmation = "outdated"
+	if _, err := run(request); err == nil {
+		t.Fatal("accepted wrong confirmation")
+	}
+	if current, err := svc.repo.DramaShots(episode.ID); err != nil || len(current) != 3 || current[0].Dialogue != shots[0].Dialogue {
+		t.Fatal("preview mutated episode")
+	}
+	request.Confirmation = preview.Confirmation
+	result, err := run(request)
+	if err != nil || !result.Applied || len(result.ShotIDs) != 4 {
+		t.Fatalf("apply: %+v %v", result, err)
+	}
+	if _, err := run(request); err == nil {
+		t.Fatal("accepted stale revision")
+	}
+	saved, err := svc.repo.DramaShots(episode.ID)
+	if err != nil || len(saved) != 4 || saved[0].ID != first || saved[0].Dialogue != "出发。" || saved[1].Dialogue != "回来！" ||
+		saved[1].SourceQuote != shots[0].SourceQuote || saved[1].SourceNumber != "1a" || saved[1].CastIDsJSON != shots[0].CastIDsJSON ||
+		saved[1].Action != "转身" || saved[1].DurationMs != 2900 || saved[1].Position != 1 {
+		t.Fatalf("split lost timing, bindings or source: %+v %v", saved, err)
+	}
+	for i, shot := range saved {
+		if result.ShotIDs[i] != shot.ID {
+			t.Fatalf("incorrect persisted shot mapping at %d: %v", i, result.ShotIDs)
+		}
+	}
+	rows, err := svc.repo.DramaSegments(episode.ID)
+	if err != nil || len(rows) != 4 || rows[0].VideoPromptOverride != segments[0].VideoPromptOverride || rows[0].PromptStatus != model.DramaPromptConflict ||
+		rows[1].ID == rows[0].ID || rows[1].VideoResourceID != "" || rows[1].VideoStatus != "" || rows[2].VideoStatus != model.DramaMediaStale || rows[2].PromptStatus != model.DramaMediaReady ||
+		rows[3].ID != segments[2].ID || rows[3].VideoStatus != model.DramaMediaReady || rows[3].VideoResourceID != segments[2].VideoResourceID {
+		t.Fatalf("incorrect tail or prompt protection: %+v %v", rows, err)
+	}
+	ep, err := svc.repo.DramaEpisode(project, episode.ID)
+	if err != nil || ep.ShotCount != 4 || ep.DurationMs != 15000 || !ep.FinalStale || ep.Approved || len(fake.requests) != 0 {
+		t.Fatalf("incorrect episode after arrange: %+v %v", ep, err)
+	}
+	history, err := svc.repo.DramaRevisions(project, model.DramaHistoryBoard, episode.ID)
+	if err != nil || len(history) != 1 || history[0].ShotCount != 3 {
+		t.Fatalf("missing pre-edit history: %+v %v", history, err)
+	}
+	request = DramaArrangeRequest{
+		Revision: &ep.Revision,
+		Edits:    []DramaArrangeEdit{{Kind: "merge", ShotID: first, OtherID: saved[1].ID}},
+		Segments: []DramaArrangeGroup{group(2, third), group(0, first, second)},
+	}
+	preview, err = run(request)
+	if err != nil || preview.Retired != 2 || preview.Segments[1].DurationMs != 10000 {
+		t.Fatalf("merge preview: %+v %v", preview, err)
+	}
+	request.Confirmation = preview.Confirmation
+	if _, err := run(request); err != nil {
+		t.Fatal(err)
+	}
+	saved, err = svc.repo.DramaShots(episode.ID)
+	if err != nil || len(saved) != 3 || saved[0].ID != third || saved[1].ID != first || saved[1].DurationMs != 5000 || saved[2].SegmentIndex != 1 || len(fake.requests) != 0 {
+		t.Fatalf("move and merge failed: %+v %v", saved, err)
+	}
+}
+
+func TestDramaSceneTailPromptEditStopsAtCut(t *testing.T) {
+	svc, _ := newDramaTestService(t)
+	project := createTestDrama(t, svc, DramaReviewAuto).Project.ID
+	runDramaTicks(t, svc, project, 24)
+	summary, err := svc.DramaSummary("usr-drama", project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := summary.Production.Settings
+	settings.VideoContinuity = DramaContinuityScene
+	if err := svc.repo.UpdateDramaProduction(project, map[string]any{"settings_json": encodeDramaSettings(settings)}); err != nil {
+		t.Fatal(err)
+	}
+	episode := summary.Episodes[0].ID
+	rows, err := svc.repo.DramaSegments(episode)
+	if err != nil || len(rows) != 2 || !dramaSegmentVideoDone(rows[1]) {
+		t.Fatalf("missing second scene: %v %v", rows, err)
+	}
+	prompt := "大厅里，主角转过身。"
+	if err := svc.UpdateDramaSegment("usr-drama", project, episode, 0, UpdateDramaSegmentRequest{VideoPromptOverride: &prompt}); err != nil {
+		t.Fatal(err)
+	}
+	current, err := svc.repo.DramaSegments(episode)
+	if err != nil || current[0].VideoStatus != model.DramaMediaStale || current[1].Revision != rows[1].Revision || !dramaSegmentVideoDone(current[1]) {
+		t.Fatalf("editing the hall should not affect the mountain scene: %v %v", current, err)
+	}
+}
+
+func TestDramaShotPromptUsesVisibleCastAndOffscreenSpeaker(t *testing.T) {
+	casts := map[string]model.DramaCast{
+		"hero":  {ID: "hero", Kind: "character", Name: "阿岚"},
+		"coat":  {ID: "coat", Kind: "character", Name: "阿岚", ParentID: "hero", LookName: "雨衣"},
+		"voice": {ID: "voice", Kind: "character", Name: "小林", VoiceSampleResourceID: "audio"},
+		"prop":  {ID: "prop", Kind: "prop", Name: "铜铃"},
+		"room":  {ID: "room", Kind: "scene", Name: "门廊"},
+	}
+	shots := []model.DramaShot{
+		{Position: 0, DurationMs: 2000, CastIDsJSON: `["hero"]`, SceneCastID: "room", Speaker: "小林（画外音）", Dialogue: "回来。"},
+		{Position: 1, DurationMs: 3000, CastIDsJSON: `["hero"]`, LookCastIDsJSON: `["coat"]`, PropIDsJSON: `["prop"]`, Speaker: "阿岚", Dialogue: "好。"},
+	}
+	draft := buildDramaSegmentDrafts(DramaSettings{}, dramaBibleMeta{}, shots, casts, nil)[0]
+	prompt := production.SegmentWriterPrompt(draft.input, "", nil)
+	for _, text := range []string{"本镜场景：门廊", "本镜出镜：阿岚（默认造型）", "本镜画外声源：小林（画外音）", "本镜出镜：阿岚·雨衣", "本镜关联道具：铜铃"} {
+		if !strings.Contains(prompt, text) {
+			t.Fatalf("writer missing %q: %s", text, prompt)
+		}
+	}
+	voices, err := dramaSegmentAudioSpeakers(shots, casts, dramaSpeakerIndex(casts), "")
+	if err != nil || len(voices) != 1 || voices[0].ID != "voice" || draft.input.Shots[1].OffscreenSpeaker {
+		t.Fatalf("unexpected audio binding: %v %v", voices, err)
+	}
+}
+
+func TestDramaShotAssetBindingsKeepSpeakerAndPromptReferences(t *testing.T) {
+	svc, fake := newDramaTestService(t)
+	project := newDramaMaterialProject(t, svc, "分镜出场")
+	hero := createDramaMaterial(t, svc, project, "character", "林逸")
+	other := createDramaMaterial(t, svc, project, "character", "小江")
+	prop := createDramaMaterial(t, svc, project, "prop", "银铃")
+	scene := createDramaMaterial(t, svc, project, "scene", "客栈")
+	foreign := createDramaMaterial(t, svc, newDramaMaterialProject(t, svc, "另一个作品"), "character", "林逸")
+	look := func(name string) string {
+		result, err := svc.AddDramaCastLook("usr-drama", project, hero.ID, DramaCastLookRequest{LookName: name, Appearance: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result["look"].(model.DramaCast).ID
+	}
+	first, second := look("长袍"), look("短衫")
+	episode := model.DramaEpisode{ID: newID(), ProjectID: project, Number: 1, Stage: model.DramaEpisodeReview}
+	segment := model.DramaSegment{ID: newID(), ProjectID: project, EpisodeID: episode.ID, PromptStatus: model.DramaMediaReady, VideoPromptOverride: "参考图1握着参考图2。"}
+	shot := model.DramaShot{
+		ID: newID(), ProjectID: project, EpisodeID: episode.ID, Speaker: "旁白", Dialogue: "只听一声脆响。", DurationMs: 5000,
+		CastIDsJSON: encodeStringList([]string{hero.ID}), PropIDsJSON: encodeStringList([]string{prop.ID}),
+	}
+	for _, row := range []any{&episode, &segment, &shot} {
+		if err := fake.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	update := func(patch UpdateDramaShotRequest) (model.DramaShot, error) {
+		return svc.UpdateDramaShot("usr-drama", project, shot.ID, patch)
+	}
+	for _, patch := range []UpdateDramaShotRequest{
+		{CastIDs: &[]string{foreign.ID}}, {CastIDs: &[]string{first}}, {CastIDs: &[]string{hero.ID, hero.ID}},
+		{SceneCastID: &prop.ID}, {PropIDs: &[]string{hero.ID}}, {LookCastIDs: &[]string{first, second}},
+		{CastIDs: &[]string{other.ID}, LookCastIDs: &[]string{first}},
+		{SceneCastID: &scene.ID, PropIDs: &[]string{}}, // 正文仍引用银铃，不得静默换成客栈。
+	} {
+		if _, err := update(patch); err == nil {
+			t.Fatalf("invalid asset binding accepted: %+v", patch)
+		}
+	}
+	if current, err := svc.repo.DramaSegment(project, segment.ID); err != nil || current.Revision != segment.Revision {
+		t.Fatalf("failed binding must leave segment unchanged: %+v %v", current, err)
+	}
+	patch := UpdateDramaShotRequest{CastIDs: &[]string{other.ID, hero.ID}, LookCastIDs: &[]string{first}, SceneCastID: &scene.ID}
+	saved, err := update(patch)
+	if err != nil || saved.Speaker != shot.Speaker || saved.Scene != scene.Name || saved.SceneCastID != scene.ID || saved.LookCastIDsJSON != encodeStringList([]string{first}) {
+		t.Fatalf("binding changed speaker or dropped scene/look: %+v %v", saved, err)
+	}
+	current, err := svc.repo.DramaSegment(project, segment.ID)
+	if err != nil || current.VideoPromptOverride != "参考图2握着参考图3。" || current.PromptStatus != model.DramaPromptConflict || dramaPromptReady(*current) {
+		t.Fatalf("manual references lost after cast change: %+v %v", current, err)
+	}
+	if _, err := update(patch); err != nil {
+		t.Fatal(err)
+	}
+	if repeated, err := svc.repo.DramaSegment(project, segment.ID); err != nil || repeated.Revision != current.Revision {
+		t.Fatalf("unchanged assets invalidated segment: %+v %v", repeated, err)
+	}
+	manual, prompt := []string{prop.ID}, "参考图1响了。"
+	if err := svc.UpdateDramaSegment("usr-drama", project, episode.ID, 0, UpdateDramaSegmentRequest{ReferenceCastIDs: &manual, VideoPromptOverride: &prompt}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err = update(UpdateDramaShotRequest{CastIDs: &[]string{other.ID}, PropIDs: &[]string{}, SceneCastID: ptr("")})
+	if err != nil || saved.SceneCastID != "" || saved.Scene != scene.Name || saved.PropIDsJSON != "[]" || saved.LookCastIDsJSON != "[]" || saved.Speaker != shot.Speaker {
+		t.Fatalf("unlink must preserve scene text and speaker and remove orphan look: %+v %v", saved, err)
+	}
+	current, err = svc.repo.DramaSegment(project, segment.ID)
+	if err != nil || current.ReferenceCastIDsJSON != encodeStringList(manual) || current.VideoPromptOverride != prompt || len(fake.requests) != 0 {
+		t.Fatalf("explicit segment reference was overwritten: %+v %v", current, err)
+	}
+}
+
 func TestDramaRequestPreviewEqualsSubmission(t *testing.T) {
 	svc, fake := newDramaTestService(t)
 	project := createTestDramaWithMedia(t, svc, DramaReviewAuto, DramaMediaManual).Project.ID

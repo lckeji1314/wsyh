@@ -56,6 +56,7 @@ let current: {
     setNodes: (nodes: CanvasNodeData[]) => void;
 };
 
+let draftChoice: "keep" | "sync" | "new" | "cancel" = "keep";
 function Harness() {
     const [nodes, publishNodes] = useState<CanvasNodeData[]>([]);
     const [, publishConnections] = useState<CanvasConnection[]>([]);
@@ -97,7 +98,10 @@ function Harness() {
         focusNodes,
         searchParams,
         setSearchParams: (next) => setSearchParams((previous) => createSearchParams(typeof next === "function" ? next(previous) : next)),
-        openPrevis: async (request, editor) => setOpened({ nodeId: await previs.prepareDramaPrevis(request), editor }),
+        openPrevis: async (request, editor) => {
+            const nodeId = await previs.prepareDramaPrevis(request, async () => draftChoice);
+            if (nodeId) setOpened({ nodeId, editor });
+        },
     });
     const enter = (focus?: import("../../src/services/drama-canvas").DramaCanvasFocus) => setSearchParams(new URL(bridge.dramaCanvasPath("canvas-a", "project-a", focus), "http://localhost").searchParams);
     current = { drama, nodes: nodesRef, connections: connectionsRef, focused, enter, scenes, opened, setScenes, setNodes };
@@ -105,6 +109,7 @@ function Harness() {
 }
 
 beforeEach(async () => {
+    draftChoice = "keep";
     detail = {
         episode: { id: "episode-a", projectId: "project-a", number: 1, title: "夜市" },
         shots: [
@@ -409,6 +414,36 @@ test("重复切到动画时间轴会复用已有场景，保留导演修改", as
     expect(current.scenes[0].shots[0].duration).toBe(7.25);
     expect(current.scenes[0].shots[0].prompt).toBe("导演修改后的提示词");
     expect(current.nodes.current).toHaveLength(nodeCount);
+});
+
+test("脚本与参考变更后可以保留、同步或另建独立预演，不串用旧连线", async () => {
+    await act(async () => current.drama.projectSegment("episode-a", 0, "previs"));
+    const oldNode = current.opened!.nodeId;
+    const oldScene = current.scenes[0];
+    const oldImage = current.nodes.current.find((item) => item.id === oldNode)!.metadata!.referenceAssetNodeIds![0];
+    detail = { ...detail, segments: detail.segments.map((segment) => ({ ...segment, videoPrompt: "替换动作", request: { ...segment.request, references: segment.request.references.map((ref) => ({ ...ref, resourceId: "image-new" })) } })) };
+    await act(async () => current.drama.projectSegment("episode-a", 0, "timeline"));
+    expect(current.scenes[0]).toEqual(oldScene);
+    draftChoice = "sync";
+    await act(async () => current.drama.projectSegment("episode-a", 0, "timeline"));
+    expect(current.opened?.nodeId).toBe(oldNode);
+    expect(current.scenes[0].id).toBe(oldScene.id);
+    expect(current.scenes[0].shots[0].prompt).toContain("替换动作");
+    expect(current.scenes[0].shots[0].cameraId).toBe(oldScene.shots[0].cameraId);
+    const links = current.connections.current.filter((edge) => edge.toNodeId === oldNode);
+    expect(links).toHaveLength(1);
+    expect(links[0].fromNodeId).not.toBe(oldImage);
+    expect(current.nodes.current.find((item) => item.id === links[0].fromNodeId)?.metadata?.storageKey).toBe("resource:image-new");
+    draftChoice = "new";
+    detail = { ...detail, shots: detail.shots.map((shot) => ({ ...shot, durationMs: 6500 })) };
+    await act(async () => current.drama.projectSegment("episode-a", 0, "previs"));
+    expect(current.scenes).toHaveLength(2);
+    const newNode = current.opened!.nodeId;
+    expect(newNode).not.toBe(oldNode);
+    expect(current.scenes.find((scene) => scene.id === oldScene.id)?.shots[0].duration).toBe(3.5);
+    await act(async () => current.drama.projectSegment("episode-a", 0, "timeline"));
+    expect(current.opened?.nodeId).toBe(newNode);
+    expect(current.scenes).toHaveLength(2);
 });
 
 test("旧段框的参考图已变化时，新预演使用制作台当前资源，不误用旧图", async () => {

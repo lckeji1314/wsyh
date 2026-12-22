@@ -415,6 +415,19 @@ export function useCanvasPrevis({
                 validateSource();
                 picture.metadata = { ...picture.metadata, assetId: asset.assetId };
                 added.push(picture);
+                let end: CanvasNodeData | undefined;
+                if (output.endImage && output.renderMode === "beauty") {
+                    const endImage = await uploadImage(output.endImage);
+                    validateSource();
+                    end = createCanvasNode(CanvasNodeType.Image, { x: 0, y: 0 }, { ...imageMetadata(endImage), assetTags: ["预演台截图"] });
+                    end.title = output.title + " · 尾帧";
+                    Object.assign(end, fitImageNodeSize(endImage.width, endImage.height));
+                    const lastAsset = await ensureCanvasNodeAsset({ canvasId: projectId, domainProjectId, node: end, source: "canvas-manual" });
+                    validateSource();
+                    end.metadata = { ...end.metadata, assetId: lastAsset.assetId };
+                    added.push(end);
+                    if (lastAsset.syncPending) message.warning("尾帧已保存到本机，云端同步待完成");
+                }
                 // 深度、法线和骨架截图仅作为控制素材，避免误当普通首帧提交。
                 if (output.renderMode === "beauty" || output.renderMode === "clay") {
                     const video = createCanvasNode(
@@ -424,7 +437,8 @@ export function useCanvasPrevis({
                             generationMode: "video",
                             videoEditOperation: "image_to_video",
                             videoStartFrameNodeId: picture.id,
-                            referenceAssetNodeIds: [picture.id],
+                            ...(end ? { videoEndFrameNodeId: end.id, videoReferenceMode: "frames" as const } : {}),
+                            referenceAssetNodeIds: end ? [picture.id, end.id] : [picture.id],
                             prompt: output.prompt,
                             composerContent: output.prompt,
                             seconds: String(output.duration),
@@ -434,6 +448,7 @@ export function useCanvasPrevis({
                     video.title = `${output.title} · 图生视频`;
                     added.push(video);
                     links.push({ id: nanoid(), fromNodeId: picture.id, toNodeId: video.id });
+                    if (end) links.push({ id: nanoid(), fromNodeId: end.id, toNodeId: video.id });
                 }
                 if (asset.syncPending) message.warning("截图已保存到本机素材库，云端同步待完成");
             }
@@ -463,18 +478,20 @@ export function useCanvasPrevis({
     );
 
     const prepareDramaPrevis = useCallback(
-        async (request: DramaPrevisRequest) => {
+        async (request: DramaPrevisRequest, choose: () => Promise<"keep" | "sync" | "new" | "cancel">) => {
             const scope = getActiveUserScope();
-            const { buildDramaPrevisScene, findDramaPrevisDraft } = await import("@/lib/canvas/drama-previs");
+            const { buildDramaPrevisScene, findDramaPrevisDraft, syncDramaPrevisScene } = await import("@/lib/canvas/drama-previs");
             if (projectIdRef.current !== projectId || getActiveUserScope() !== scope) throw new Error("画布或账号已切换，请重新打开剧情段");
             const source = nodesRef.current.find((node) => node.id === request.sourceNodeId);
             const ref = source?.metadata?.dramaRef;
             if (!source || ref?.kind !== "segment" || ref.projectId !== request.episode.projectId || ref.id !== request.segment.id) throw new Error("剧情段来源已变化，请重新投送");
             const scenes = currentPrevisScenes(projectId, previsScenes);
             const existing = findDramaPrevisDraft(nodesRef.current, scenes, request.episode.projectId, request.segment.id);
-            if (existing) return existing.node.id;
-
-            const scene = buildDramaPrevisScene(request);
+            const fresh = buildDramaPrevisScene(request);
+            const choice = existing ? (existing.scene.dramaSource?.signature === fresh.dramaSource?.signature ? "keep" : await choose()) : "new";
+            if (choice === "cancel") return;
+            if (projectIdRef.current !== projectId || getActiveUserScope() !== scope) throw new Error("画布或账号已切换，请重新打开剧情段");
+            if (choice === "keep") return existing?.node.id;
             const prompt = dramaSegmentPrompt(request.segment);
             const referenceInputs = request.segment.request.references.flatMap((reference) => (reference.sent && reference.resourceId ? [{ ...reference, resourceId: reference.resourceId, firstFrame: false }] : []));
             if (request.segment.request.firstFrameResourceId) {
@@ -494,7 +511,9 @@ export function useCanvasPrevis({
             if (missing.some((reference) => !assetIds.has(reference.resourceId))) throw new Error("部分参考图已不可用，请在制作台检查后重试");
             const latestScenes = currentPrevisScenes(projectId, previsScenes);
             const raced = findDramaPrevisDraft(nodesRef.current, latestScenes, request.episode.projectId, request.segment.id);
-            if (raced) return raced.node.id;
+            if (raced?.node.id !== existing?.node.id) throw new Error("预演草稿已变化，请重新打开");
+            const draft = choice === "sync" ? raced : undefined;
+            const scene = draft ? syncDramaPrevisScene(draft.scene, fresh) : fresh;
             const pendingImages: CanvasNodeData[] = [];
             const references = referenceInputs.map((reference) => {
                 const existingImage = imageFor(reference.resourceId) || pendingImages.find((item) => item.metadata?.storageKey === `resource:${reference.resourceId}`);
@@ -514,32 +533,42 @@ export function useCanvasPrevis({
             });
             const firstFrameIndex = referenceInputs.findIndex((reference) => reference.firstFrame);
             const firstFrameNodeId = firstFrameIndex >= 0 ? references[firstFrameIndex].id : undefined;
-            const node = createCanvasNode(CanvasNodeType.Video, findAvailableGenerationGroupPosition([...nodesRef.current, ...pendingImages], getCanvasCenter(), PREVIS_NODE_SIZE), {
+            const previous = draft?.node.metadata;
+            const oldRefs = new Set(draft?.scene.dramaSource?.referenceNodeIds ?? [...(previous?.referenceAssetNodeIds || []), previous?.videoStartFrameNodeId]);
+            const manual = previous?.referenceAssetNodeIds?.filter((id) => !oldRefs.has(id)) ?? [];
+            const refIds = new Set(references.map((item) => item.id));
+            if (scene.dramaSource) scene.dramaSource.referenceNodeIds = [...refIds];
+            const metadata: CanvasNodeMetadata = {
+                ...previous,
                 workflowKind: "shot",
                 workflowTitle: scene.title,
                 workflowDescription: prompt,
                 generationMode: "video",
                 videoEditOperation: request.segment.request.operation || undefined,
                 videoStartFrameNodeId: firstFrameNodeId,
-                referenceAssetNodeIds: references.filter((_, index) => !referenceInputs[index].firstFrame).map((item) => item.id),
-                status: NODE_STATUS_IDLE,
+                referenceAssetNodeIds: [...new Set([...references.filter((_, index) => !referenceInputs[index].firstFrame).map((item) => item.id), ...manual])],
+                status: previous?.status ?? NODE_STATUS_IDLE,
                 composerContent: prompt,
                 prompt,
                 seconds: String(scene.shots.reduce((total, shot) => total + shot.duration, 0)),
-                dramaRef: { ...ref, baseResourceId: request.segment.videoResourceId },
+                dramaRef: { ...ref, episodeId: request.episode.id, segmentIndex: request.segment.index, baseResourceId: previous?.dramaRef ? previous.dramaRef.baseResourceId : request.segment.videoResourceId },
                 previsSceneId: scene.id,
                 previsShotId: scene.activeShotId,
-            });
+            };
+            const node = draft ? { ...draft.node, metadata } : createCanvasNode(CanvasNodeType.Video, findAvailableGenerationGroupPosition([...nodesRef.current, ...pendingImages], getCanvasCenter(), PREVIS_NODE_SIZE), metadata);
             node.title = `${scene.title} · 预演`;
-            Object.assign(node, PREVIS_NODE_SIZE);
-            const nextNodes = [...nodesRef.current, ...pendingImages, node];
-            const nextConnections = [...connectionsRef.current, ...[...new Set(references.map((reference) => reference.id))].map((referenceId) => ({ id: nanoid(), fromNodeId: referenceId, toNodeId: node.id }))];
+            if (!draft) Object.assign(node, PREVIS_NODE_SIZE);
+            const nextNodes = draft ? [...nodesRef.current.map((item) => (item.id === node.id ? node : item)), ...pendingImages] : [...nodesRef.current, ...pendingImages, node];
+            const nextConnections = connectionsRef.current.filter((link) => link.toNodeId !== node.id || !oldRefs.has(link.fromNodeId) || refIds.has(link.fromNodeId));
+            for (const referenceId of refIds) {
+                if (!nextConnections.some((link) => link.fromNodeId === referenceId && link.toNodeId === node.id)) nextConnections.push({ id: nanoid(), fromNodeId: referenceId, toNodeId: node.id });
+            }
             nodesRef.current = nextNodes;
             connectionsRef.current = nextConnections;
             setNodes(nextNodes);
             setConnections(nextConnections);
             updateProject(projectId, { previsScenes: upsertPrevisSceneById(latestScenes, scene) });
-            message.info("已带入本段镜头脚本与参考图；3D 布局从空场景开始，请安排站位与机位");
+            message.info(draft ? "已同步镜头脚本与参考图，保留原有布景和机位" : "已带入本段镜头脚本与参考图，请安排站位与机位");
             return node.id;
         },
         [connectionsRef, getCanvasCenter, message, nodesRef, previsScenes, projectId, setConnections, setNodes, updateProject],

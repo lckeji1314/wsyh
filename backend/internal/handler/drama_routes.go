@@ -54,6 +54,11 @@ func bindDramaJSON(c *gin.Context, target any) error {
 
 func registerDramaRoutes(r *gin.RouterGroup, svc *service.Service) {
 	registerDramaSettingsPresetRoutes(r, svc)
+	registerDramaHistoryRoutes(r, svc)
+	registerDramaArrangeRoutes(r, svc)
+	r.GET("/dramas/:id/voice-tasks/:operationId", dramaRoute(svc, 0, func(c *gin.Context, userID string) (any, error) {
+		return svc.DramaVoiceTask(userID, c.Param("id"), c.Param("operationId"))
+	}))
 	r.GET("/dramas", dramaRoute(svc, 0, func(c *gin.Context, userID string) (any, error) {
 		page, err := parsePositiveQueryInt(c.Query("page"), 1)
 		if err != nil {
@@ -153,6 +158,16 @@ func registerDramaRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return nil, err
 		}
 		return svc.RegenerateDramaCasts(userID, c.Param("id"), req)
+	}))
+	r.POST("/dramas/:id/shots/search", dramaRoute(svc, 4<<10, func(c *gin.Context, userID string) (any, error) {
+		var req struct {
+			Query string `json:"query"`
+		}
+		if err := bindDramaJSON(c, &req); err != nil {
+			return nil, err
+		}
+		hits, err := svc.SearchDramaShots(userID, c.Param("id"), req.Query)
+		return gin.H{"matches": hits}, err
 	}))
 	r.GET("/dramas/:id/chapters", dramaRoute(svc, 0, func(c *gin.Context, userID string) (any, error) {
 		chapters, err := svc.DramaChapterOutline(userID, c.Param("id"))

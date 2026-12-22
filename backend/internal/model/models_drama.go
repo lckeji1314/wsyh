@@ -162,6 +162,7 @@ type DramaEpisode struct {
 	// MediaReleased 为 true 后才为本集生成视频；手动模式下由用户确认剧本与提示词后打开。
 	MediaReleased         bool      `json:"mediaReleased"`
 	RewriteReviewRequired bool      `json:"rewriteReviewRequired" gorm:"not null;default:false"`
+	HistoryMediaHeld      bool      `json:"historyMediaHeld" gorm:"not null;default:false"`
 	FinalResourceID       string    `json:"finalResourceId,omitempty" gorm:"size:36"`
 	FinalStale            bool      `json:"finalStale"`
 	SubtitleSRT           string    `json:"subtitleSrt" gorm:"type:text"`

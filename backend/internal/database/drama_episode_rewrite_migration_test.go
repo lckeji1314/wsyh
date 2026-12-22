@@ -35,8 +35,17 @@ func TestDramaEpisodeRewriteMigrationPreservesExistingRelease(t *testing.T) {
 			}
 		}
 	}
+	for _, item := range customSchemaMigrations {
+		if item.name == "drama_history_media_hold" {
+			for range 2 {
+				if err := item.apply(db); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
 	var released int64
-	if err := db.Table("drama_episodes").Where("id = ? AND media_released = ? AND rewrite_review_required = ?", "episode", true, false).Count(&released).Error; err != nil || released != 1 {
+	if err := db.Table("drama_episodes").Where("id = ? AND media_released = ? AND rewrite_review_required = ? AND history_media_held = ?", "episode", true, false, false).Count(&released).Error; err != nil || released != 1 {
 		t.Fatalf("migrated released episodes = %d, err = %v", released, err)
 	}
 	var ordinary int64

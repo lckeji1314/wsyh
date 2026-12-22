@@ -26,6 +26,9 @@
 
 | 内容 | 保留的行为 | 主要代码入口 |
 | --- | --- | --- |
+| 短剧导入、选章与制作路线 | 列表与新建页共用文稿和分镜文件类型。制作路线标记跟随生成及审阅设置，自定义组合单独说明。按章分集依照已选原始位置连续分组，分集提示、报价和自动预算一致，保留手动预算与草稿上限。窄屏可滚动到选章、参数及开工，长集名保留改名与更多操作。 | `web/src/pages/projects/index.tsx`、`create.tsx`、`drama-shared.tsx`、`drama.css`、`detail.tsx`、`studio/episode-rail.tsx`、`studio/pipeline-board.css` |
+| 短剧导演台、改稿与审片 | 初次进入有分镜的片场默认使用导演台，保留流水线和网格偏好。全剧定位到镜，视频和版本归段。改写已有分镜先比较再采用，手写提示词与手选参考受保护。改写中与候选待选期间保护原分镜。精剪换版、拆分与变速时按原素材定位批注和配音。 | `web/src/pages/projects/detail.tsx`、`studio/director-board.tsx`、`studio/episode-rewrite-modal.tsx`、`studio/final-view.tsx`、`web/src/lib/drama/episode-cut.ts`、`backend/internal/app/drama_episode_rewrite.go`、`drama_actions.go`、`backend/internal/repository/repository_drama.go` |
+| 短剧编排、版本、连戏、配音及预演 | 编排先预览再保存，原文与分镜分别留稿并保护历史媒体。恢复分镜后分开确认文字和生成范围。连戏核对实际段参考，双帧复核绑定作品和两镜。逐句配音按操作号找回，拆合镜后迁移本机剪辑。预演草稿可保留、同步或另建。3D 联络表保留来源镜头和原有参考，首尾帧送入画布视频节点。 | `web/src/pages/projects/studio/{shot-arranger,episode-history,continuity-desk,voice-room}.tsx`、`web/src/components/canvas/previs/previs-contact-sheet.tsx`、`backend/internal/app/drama_{arrange,history,voice}.go`、`backend/internal/repository/drama_history.go` |
 | 大画布总览与图片加载 | 大项目远景共用一张位图绘制普通图文，保留节点命中、选区、悬停、编辑、连线和堆叠顺序。屏内图片优先，手势期间暂缓屏外任务，未被引用的排队请求取消 | `web/src/pages/canvas/canvas-{project-world-layers,overview-layer}.tsx`、`web/src/components/canvas/canvas-node{,-media-content}.tsx`、`web/src/lib/canvas/canvas-live-viewport.ts`、`web/src/services/canvas-image-loader.ts` |
 | 世界引擎 3D 素材库 | 4,941 个内置模型分为 24 类、84 个主题，其中 60 套为可进入的组合场景。「剧情道具」含 12 个主题的 105 件独立道具，支持按中文名称和常用别称搜索。浏览只加载当前页缩略图，选中后可旋转模型、预览动作并带入场景。内置编号和米制尺寸与 Agent 共用一份目录。普通素材在当前观察中心附近添加，按大小自动聚焦一次。保留原程序化道具、已有模型上传、模型生成和个人素材库。 | `web/src/components/canvas/previs/previs-model-library.tsx`、`web/src/components/canvas/previs/previs-viewport.tsx`、`web/src/lib/canvas/previs/previs-placement.ts`、`web/src/lib/canvas/previs/previs-model-paths.ts`、`web/public/previs/library/`、`backend/internal/app/previs_model_library.json`、`cloud_agent_previs_models.go` |
 | 世界引擎分镜与掌镜 | 末帧接拍与复制在画布生成独立场景，镜头列表支持真实构图与起中末帧跳转。保留对话机位、构图参考、掌镜轨迹、表面吸附、静态卡片、按需监看与道具预览 | `web/src/pages/canvas/{project.tsx,use-canvas-previs.ts}`、`web/src/components/canvas/previs/`、`web/src/lib/canvas/previs/`、`web/src/types/previs.ts` |
@@ -117,6 +120,7 @@
 | S3 浏览器上传 | 仅 `provider=s3` 短期签名 PUT；固定使用后台/个人配置的 S3 API Endpoint，不使用展示/CDN 自定义域名，不自动试两套地址；复用解密和存储选择，后端核验、条件复制、原子配额与完成登记；上传占用时间显式按微秒写入，完成及旧占用校验保持严格；可恢复失败以同一上传身份走原服务器路径；其他厂商及特殊系统素材保持原上传方式 | `web/src/services/api/resources.ts`、`backend/internal/handler/resource_direct_upload.go`、`resource_upload_session.go`、`backend/internal/app/resource_direct_upload.go`、`backend/internal/repository/resource_direct_upload.go`、`backend/internal/storage/s3_upload.go` |
 | 私有上传与发版 | 日常上传私有分支；显式手动发布先过质量检查，再发布镜像、Release 和更新器；`.changes` 汇总未发布中文记录 | `.github/workflows/publish-private-images.yml`、`publish-images.yml`、`quality.yml`、`scripts/collect-release-notes.mjs`、`scripts/install-host-updater.sh`、`docs/design/dynamic-update.md` |
 | Host Updater | 私有镜像名前缀、稳定后清理旧备份和本项目未引用镜像；保留当前容器引用；回退允许重拉旧镜像，因而依赖网络和仓库权限 | `backend/internal/hostupdate/manager.go`、`manager_ops.go`、`sources.go` |
+| SQLite 知识统计与任务引用查询 | 按来源索引筛选后统计知识条目。个人批量素材检查按用户逐行预筛任务，保留团队快照、任务状态和原始文档的引用校验。 | `backend/internal/repository/ecommerce_knowledge.go`、`backend/internal/repository/resource_reference.go` |
 | 数据库双账本 | 官方和定制迁移分离；仅在身份/结构完整匹配时转换旧混号记录，保留时间和校验；退场小说迁移不在新库重放；保留灵感和优化费迁移 | `backend/internal/database/migration_custom.go`、`migrations.go`、`schema.go`、`backend/cmd/migrate-sqlite-postgres/main.go`、`scripts/remove-novel-data-postgres.sh` |
 | 升级前协议绑定 | 插件启动同步前，将尚未绑定的旧模型固定到升级前真实包摘要；核验包/ID/版本/provider，事务完成凭证防重跑；价格、能力和启用状态不重置 | `backend/cmd/server/main.go`、`backend/internal/app/legacy_model_protocol_binding.go`、`backend/internal/repository/finance_channel_models.go` |
 
@@ -1176,13 +1180,43 @@
 - 在「搭世界 → 素材」或「添加到场景 → 3D 素材」选择模型。组合场景保留尺寸和内部拍摄空间，可在场景列表选中后整体调整。自有模型可在属性中切换「作为整套布景」。动画片段跟随模型骨架，保留原始片段名称供导出和重开使用。
 - `previs_scene_read` 用 `modelQuery` 检索，每次最多返回 12 项。审批后的 `object_add` 仅能依据目录编号引用本地模型，回读不暴露文件地址。保留原 63 种程序化道具和 7 套可调整的外景布置。
 
+### 2026-12-22 · 短剧编排与制作工具
+
+- 分镜编排按镜头及剧情段来源核对操作，提交前预览手写提示词、参考容量、时长及续接变化。历史版本由定制迁移 152 单独保存原文与分镜，恢复前留稿，历史媒体纳入删除保护。
+- 连戏表按集加载出场记录，造型冲突可定位编排。核对标记和逐句配音草稿按账号及作品隔离，采用的配音与字幕跟随剪辑。模型分析、配音生成均需手动发起。
+- 3D 预演提供七种取景预设，按指定机位逐镜取帧。勾选后可下载联络表或追加到当前剧情段，首尾帧可连接画布视频节点。普通截图和原有对话机位继续使用。
+
+### 2026-12-22 · 短剧导演台与分镜审阅
+
+- 片场按段展示监看画面及横向缩略图，按镜展示动作、台词、时长和出镜设定。保留逐段调模型、手动参考、历史版本对比和现有 3D 预演入口。镜头搜索限当前作品，指定段提交仅放行所选段和所需参考。
+- 已有分镜在重写或重新导入后先生成待选稿。采用与放弃都核对集版本，等待决定时保留原分镜和队列。保留撤销和失败时恢复原稿的路径。手写稿随自动参考排序调整编号，移除仍在引用的素材时提示处理。
+- 精剪换版沿用剪点及占用时长。批注与成片来源映射存于本机，缺少映射时仅按播放时间定位。保留用户已有的剪辑草稿和清空选择。
+
 ### 2026-12-21 · 世界引擎新增素材的落点与聚焦
 
 - `canvas-previs-workbench.tsx` 和 `previs-placement.ts` 以当前自由视角、机位或正交视图的观察中心为落点。普通新增在 3 米内优先寻找空位，拥挤时选择重叠较少的位置。批量排布保留相对间距，组合布景仍按原点放置。右键取点、演员走位和明确指定的坐标保持原样。
 - `previs-viewport.tsx` 和 `previs-frame-bounds.ts` 按新增对象的尺寸、观察方向与视口比例对自由视角取景一次。遇到已有物件遮挡时尝试切换观察方向。保留模型尺寸和拍摄机位，手动平移、普通选择或更新模型信息不会重复触发新增聚焦。
+
+### 2026-12-22 · 短剧审阅、生成、配音与剪辑衔接
+
+- 选段报价、补图与提交核对实际参考和容量。提示词按镜头区分人物、造型、场景和道具，编辑后只沿有效续接关系更新下游状态。
+- 候选分镜保护原稿，恢复单镜按资源身份调整引用。定制迁移 153 保存恢复后的媒体暂缓状态，文字确认与生成分开。
+- 本机配音按操作号查回已有任务，按编排提交后的镜头标识整理录音和字幕。批注跟随原素材位置。连戏复核关联两镜，3D 预演可按来源同步脚本和参考图。
 
 ### 2026-12-22 · 世界引擎剧情道具
 
 - 在世界引擎的 3D 素材库新增「剧情道具」分类，覆盖随身出行、信件交易、首饰梳妆、洗护家务、通信影音、书写阅读、课堂美术、医疗护理、玩具纪念物、桌游游艺、运动比赛和维修户外。尺寸按常见实物估算，模型按适合摆放的方向保存。
 - 合并时保留 `previs-model-paths.ts` 对 `m_` 编号的校验、`previs_model_library.json` 的编号与中文检索词，以及 `web/public/previs/library/` 下同名模型、预览图和授权记录。前后端共用目录，助手仍须通过审批才能放置道具。
 - 隔离验证覆盖 105 件道具的 Chrome WebGL 渲染、米制尺寸、横竖画幅取景、素材与授权对应关系，以及助手按名称和编号查找、审批后放置和回读。前端类型检查、预演专项和 Go 助手专项通过。
+
+### 2026-12-22 · SQLite 知识统计与素材引用查询
+
+- `EcommerceKnowledgeDomainStatusCounts` 先通过现有来源索引筛选，再按知识领域和审核状态分组。保留来源前缀匹配范围，包括历史来源。
+- `resourceReferenceTasks` 对个人账号一次检查 8 至 100 个无通配符的素材 ID 时，按用户逐行筛选任务。合并时保留团队素材检查、上层原文校验和任务状态传递，PostgreSQL 继续在库内筛选。
+- 隔离工作区使用只读 SQLite 连接对照原查询，知识统计分组和任务文档一致。核对了执行计划、不同批量、大小写、通配符、用户和团队范围。
+
+### 2026-12-22 · 短剧创建与制作台布局
+
+- 制作路线卡的说明样式仅应用于正文，保留选中圆点的居中布局。列表和新建页统一支持文稿及分镜表，保真导入选项随创建页加载。
+- 固定分集报价按连续分组后的每组一集计算，实际建档仍提交原始章节、选中位置和每集章数。自动预算跟随报价，手动填写的上限和草稿原值优先，包括明确设置的 0。
+- 创建页和制作台按可用宽度排布，选章、文字步骤、剧集标题和工具不互相遮挡。删除本集保留在更多菜单内，桌面收起剧集栏后仍可在手机切换剧集。

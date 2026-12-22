@@ -1,14 +1,7 @@
 import { parseSrt, serializeSrtEntries } from "@/lib/timeline/srt-parser";
-import { CUT_FPS, cutLayout, type CutCue, type EpisodeCut } from "./episode-cut";
+import { CUT_FPS, type CutCue } from "./episode-cut";
 
-export function cutCaptionTrack(cut: EpisodeCut) {
-    return (
-        cut.captions ??
-        cutLayout(cut.clips)
-            .filter(({ clip }) => clip.caption.trim())
-            .map(({ clip, start, end }) => ({ id: `caption-${clip.id}`, text: clip.caption, startMs: start, endMs: end }))
-    );
-}
+export { cutDialogueCaptions as cutCaptionTrack } from "./episode-cut";
 
 export function editedCueTrack(current: CutCue[], changed: CutCue[], duration: number) {
     const ids = new Set(changed.map((cue) => cue.id));

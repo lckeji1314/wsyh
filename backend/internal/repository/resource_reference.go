@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -135,6 +136,71 @@ func (r *Repository) ResourceStorageReferenceCount(resource *model.Resource, exc
 
 func (r *Repository) ResourceReferenceSnapshot(userID string, excludingAssetID string, resourceIDs []string) (ResourceReferenceSnapshot, error) {
 	return r.ResourceReferenceSnapshotExcludingAssets(userID, []string{excludingAssetID}, resourceIDs)
+}
+
+func (r *Repository) resourceReferenceTasks(userID string, resourceIDs []string, team bool) ([]model.Task, error) {
+	query := r.db.Model(&model.Task{}).Select("id", "prompt", "status", "input_json", "result_json").Where("user_id = ?", userID)
+	var tasks []model.Task
+	// 团队还要按 assetId 检查引用。超过原有批量上限时同样保留完整任务快照。
+	filter := !team && len(resourceIDs) > 0 && len(resourceIDs) <= 100
+	if filter {
+		// SQLite 对每个 %ID% 都要重新扫描两列 JSON。小批量直接查更快，含通配符时保留 LIKE 语义。
+		if r.Dialect() == "sqlite" && len(resourceIDs) >= 8 && !slices.ContainsFunc(resourceIDs, func(id string) bool {
+			return strings.ContainsAny(id, "%_")
+		}) {
+			return r.scanSQLiteReferenceTasks(query, resourceIDs)
+		}
+		conditions := make([]string, 0, len(resourceIDs))
+		args := make([]any, 0, 2*len(resourceIDs))
+		for _, id := range resourceIDs {
+			conditions = append(conditions, "input_json LIKE ? OR result_json LIKE ?")
+			args = append(args, "%"+id+"%", "%"+id+"%")
+		}
+		query = query.Where(strings.Join(conditions, " OR "), args...)
+	}
+	err := query.Find(&tasks).Error
+	return tasks, err
+}
+
+func (r *Repository) scanSQLiteReferenceTasks(query *gorm.DB, resourceIDs []string) ([]model.Task, error) {
+	rows, err := query.Rows()
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	// SQLite 默认 LIKE 只折叠 ASCII 大小写。复用缓冲区，保留原始 JSON 供上层精确判定引用。
+	ids := make([][]byte, len(resourceIDs))
+	for i, id := range resourceIDs {
+		ids[i] = []byte(strings.ToLower(id))
+	}
+	var buf []byte
+	matches := func(raw string) bool {
+		buf = append(buf[:0], raw...)
+		for i, c := range buf {
+			if c >= 'A' && c <= 'Z' {
+				buf[i] = c + ('a' - 'A')
+			}
+		}
+		for _, id := range ids {
+			if bytes.Contains(buf, id) {
+				return true
+			}
+		}
+		return false
+	}
+
+	var tasks []model.Task
+	for rows.Next() {
+		var task model.Task
+		if err := r.db.ScanRows(rows, &task); err != nil {
+			return nil, err
+		}
+		if matches(task.InputJSON) || matches(task.ResultJSON) {
+			tasks = append(tasks, task)
+		}
+	}
+	return tasks, rows.Err()
 }
 
 func (r *Repository) ResourceReferenceSnapshotExcludingAssets(userID string, excludingAssetIDs []string, resourceIDs []string) (ResourceReferenceSnapshot, error) {
@@ -294,20 +360,8 @@ func (r *Repository) ResourceReferenceSnapshotExcludingAssets(userID string, exc
 		}
 	}
 
-	var tasks []model.Task
-	taskQuery := r.db.Select("id", "prompt", "status", "input_json", "result_json").Where("user_id = ?", userID)
-	if !team && len(resourceIDs) <= 100 {
-		var conditions []string
-		var args []interface{}
-		for _, rid := range resourceIDs {
-			conditions = append(conditions, "input_json LIKE ? OR result_json LIKE ?")
-			args = append(args, "%"+rid+"%", "%"+rid+"%")
-		}
-		if len(conditions) > 0 {
-			taskQuery = taskQuery.Where(strings.Join(conditions, " OR "), args...)
-		}
-	}
-	if err := taskQuery.Find(&tasks).Error; err != nil {
+	tasks, err := r.resourceReferenceTasks(userID, resourceIDs, team)
+	if err != nil {
 		return snapshot, err
 	}
 	taskStatuses := make(map[string]model.TaskStatus, len(tasks))
@@ -675,6 +729,11 @@ func (r *Repository) DeleteAssetsAndResources(userID string, assetIDs []string, 
 		} else if err := New(tx).RequireNoCanvasHistoryReferences(resourceIDs); err != nil {
 			// 受保护删除不得让任何画布历史快照失效。
 			return err
+		}
+		if protected, err := New(tx).HasDramaHistoryReferences(resourceIDs); err != nil {
+			return err
+		} else if protected {
+			return ErrDramaHistoryResourceReferenced
 		}
 		versionIDs := tx.Model(&model.AssetVersion{}).Select("id").Where("asset_id IN ?", assetIDs)
 		if err := tx.Where("asset_version_id IN (?)", versionIDs).Delete(&model.ShotAssetReference{}).Error; err != nil {

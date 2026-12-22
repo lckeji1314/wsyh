@@ -402,18 +402,33 @@ func TestDramaShotCastIDsIncludeLooks(t *testing.T) {
 
 func TestDramaReferencesInProgressWaitsForDraftLooks(t *testing.T) {
 	look := model.DramaCast{ID: "look-1", Name: "萧炎", LookName: "内门弟子", ParentID: "char-1", Appearance: "青色劲装", ImageStatus: model.DramaMediaDraft}
-	shots := []model.DramaShot{{SegmentIndex: 0, LookCastIDsJSON: `["look-1"]`, CastIDsJSON: `["char-1"]`}}
+	refs := []DramaSegmentReference{{CastID: look.ID}}
+	base := model.DramaCast{ID: "char-1", Name: "萧炎", Appearance: "黑发", ImageStatus: model.DramaMediaReady, ImageResourceID: "base-img"}
 	lookup := func(id string) (model.DramaCast, bool) {
+		if id == base.ID {
+			return base, true
+		}
 		if id == look.ID {
 			return look, true
 		}
 		return model.DramaCast{}, false
 	}
-	names := dramaReferencesInProgress(0, shots, lookup, true)
-	if len(names) != 1 || names[0] != "萧炎·内门弟子" {
+	names, count := dramaReferencesInProgress(refs, 1, lookup, true)
+	if len(names) != 1 || names[0].LookName != "内门弟子" || count != 1 {
 		t.Fatalf("expected draft look wait name, got %v", names)
 	}
-	if names := dramaReferencesInProgress(0, shots, lookup, false); len(names) != 0 {
+	if names, _ := dramaReferencesInProgress(refs, 1, lookup, false); len(names) != 0 {
 		t.Fatalf("unrequested draft should not block when not queued: %v", names)
+	}
+	base.ImageStatus, base.ImageResourceID = "", ""
+	if pending, count := dramaReferencesInProgress(refs, 1, lookup, true); count != 1 || len(pending) != 2 || pending[0].ID != base.ID || pending[1].ID != look.ID {
+		t.Fatalf("look needs base image without occupying two slots: %+v", pending)
+	}
+	refs = append([]DramaSegmentReference{{ResourceID: "custom-image"}}, refs...)
+	if pending, count := dramaReferencesInProgress(refs, 1, lookup, true); count != 1 || len(pending) != 0 {
+		t.Fatalf("the custom image already filled the one available slot: %+v", pending)
+	}
+	if pending, count := dramaReferencesInProgress(refs, 0, lookup, true); count != 0 || len(pending) != 0 {
+		t.Fatalf("text-to-video should never trigger image generation: %+v", pending)
 	}
 }

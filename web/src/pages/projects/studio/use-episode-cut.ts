@@ -1,32 +1,33 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { applyCutEdit, wholeClip, type CutAsset, type CutEdit, type EpisodeCut } from "@/lib/drama/episode-cut";
+import { applyCutEdit, cutFilmMarkers, wholeClip, type CutAsset, type CutClip, type CutEdit, type CutFilmReview, type EpisodeCut } from "@/lib/drama/episode-cut";
 import { probeMediaUrlDurationMs } from "@/lib/media-metadata";
 import { assertCurrentUserSession, captureUserSession } from "@/lib/user-scope";
-import type { DramaEpisodeDetail } from "@/services/api/drama";
+import type { DramaEpisodeDetail, DramaSegment } from "@/services/api/drama";
 import { cutAssetUrl, readCutDraft, writeCutDraft } from "@/services/drama-cut-media";
 
 type History = { past: EpisodeCut[]; present: EpisodeCut; future: EpisodeCut[] };
 type SourceMetadata = { durationMs: number } | { error: string };
 const reasonText = (reason: unknown) => (reason instanceof Error ? reason.message : String(reason));
 
+function segmentAsset(segment: DramaSegment, id: string, durationMs: number, contentDurationMs?: number): CutAsset {
+    return {
+        id,
+        origin: "episode",
+        name: `第 ${segment.index + 1} 段 · ${segment.title}`,
+        segmentId: segment.id,
+        segmentIndex: segment.index,
+        posterId: segment.videoResourceId === id ? segment.tailFrameResourceId : undefined,
+        durationMs,
+        contentDurationMs,
+    };
+}
+
 export function useEpisodeCut(projectId: string, detail: DramaEpisodeDetail, mode: "original" | "cut" | "segments", showAssets: boolean) {
     const [session] = useState(() => captureUserSession(true));
     const { episode, segments } = detail;
     const key = JSON.stringify([session.scope, projectId, episode.id]);
     const sources = useMemo(() => segments.filter((item) => item.videoResourceId && (item.videoStatus === "ready" || item.videoStatus === "stale")).sort((left, right) => left.index - right.index), [segments]);
-    const segmentAssets = useMemo<CutAsset[]>(
-        () =>
-            sources.map((source) => ({
-                id: source.videoResourceId!,
-                origin: "episode",
-                name: `第 ${source.index + 1} 段 · ${source.title}`,
-                segmentIndex: source.index,
-                posterId: source.tailFrameResourceId,
-                durationMs: source.videoDurationMs || 0,
-                contentDurationMs: source.videoContentDurationMs,
-            })),
-        [sources],
-    );
+    const segmentAssets = useMemo(() => sources.map((source) => segmentAsset(source, source.videoResourceId!, source.videoDurationMs || 0, source.videoContentDurationMs)), [sources]);
     const finalDuration = detail.finalDurationMs || (episode.stage === "done" && !episode.finalStale ? episode.durationMs : 0);
     const final = useMemo<CutAsset | undefined>(
         () => (episode.finalResourceId ? { id: episode.finalResourceId, origin: "episode", name: `第 ${episode.number} 集成片`, durationMs: finalDuration } : undefined),
@@ -38,6 +39,9 @@ export function useEpisodeCut(projectId: string, detail: DramaEpisodeDetail, mod
     const [draftReadAttempt, setDraftReadAttempt] = useState(0);
     const [ready, setReady] = useState(false);
     const [history, setHistory] = useState<History | null>(null);
+    const [films, setFilms] = useState<CutFilmReview[]>([]);
+    const filmReview = films.find(({ resourceId }) => resourceId === final?.id);
+    const reviewClips = mode === "original" ? filmReview?.sourceClips : undefined;
     const [storageStatus, setStorageStatus] = useState("");
     const [storageError, setStorageError] = useState("");
     const serial = useRef(0);
@@ -56,7 +60,11 @@ export function useEpisodeCut(projectId: string, detail: DramaEpisodeDetail, mod
         void readCutDraft(key)
             .then((saved) => {
                 if (!active) return;
-                setHistory(saved ? { past: [], present: saved, future: [] } : null);
+                setFilms(saved?.films ?? []);
+                if (saved?.clips) {
+                    const { films, ...timeline } = saved;
+                    setHistory({ past: [], present: timeline, future: [] });
+                } else setHistory(null);
                 setStorageStatus(saved ? "已恢复本机草稿" : "");
                 setStorageError("");
                 setReady(true);
@@ -112,17 +120,19 @@ export function useEpisodeCut(projectId: string, detail: DramaEpisodeDetail, mod
         return { assets, sourceErrors, measuring };
     }, [metadata, candidates]);
     const original = useMemo<EpisodeCut>(() => {
+        if (reviewClips) return { clips: reviewClips, music: null };
         if (seedFinal) return cutFromAssets(assets.filter((asset) => asset.segmentIndex === undefined));
         return cutFromAssets(measuring || sourceErrors.length ? [] : assets.filter((asset) => asset.segmentIndex !== undefined));
-    }, [assets, seedFinal, sourceErrors, measuring]);
+    }, [assets, seedFinal, sourceErrors, measuring, reviewClips]);
     const cut = history?.present ?? original;
-    function commit(next: History) {
+    function commit(next: History | null, reviews = films) {
         assertCurrentUserSession(session);
         const ticket = ++serial.current;
         setHistory(next);
+        setFilms(reviews);
         setStorageStatus("正在保存…");
         setStorageError("");
-        void writeCutDraft(key, next.present)
+        void writeCutDraft(key, next ? { ...next.present, films: reviews } : { films: reviews })
             .then(() => {
                 if (serial.current === ticket) setStorageStatus("已保存到本机");
             })
@@ -150,6 +160,22 @@ export function useEpisodeCut(projectId: string, detail: DramaEpisodeDetail, mod
         assets,
         sources,
         cut,
+        filmReview,
+        openReviewCut() {
+            if (!history && reviewClips) commit({ past: [], present: original, future: [] });
+        },
+        saveFilmReview(resourceId: string, changes: { clips: CutClip[] } | Pick<CutFilmReview, "notes">) {
+            if (!ready) return;
+            const existing = films.find((film) => film.resourceId === resourceId);
+            const review = { resourceId, markers: existing?.markers ?? [], notes: existing?.notes ?? [], sourceClips: existing?.sourceClips };
+            if ("clips" in changes) {
+                review.markers = cutFilmMarkers(changes.clips);
+                if (!review.markers.length && !existing) return;
+                // 直接合成分镜时可能还没有剪辑稿，等用户选择换版才建稿。
+                review.sourceClips = history ? undefined : changes.clips;
+            } else review.notes = changes.notes;
+            commit(history, [...films.filter((film) => film !== existing), review]);
+        },
         ready: ready && (!!history || !measuring),
         readingDraft: !ready && !storageError,
         draftReadFailed: !ready && Boolean(storageError),
@@ -163,6 +189,12 @@ export function useEpisodeCut(projectId: string, detail: DramaEpisodeDetail, mod
         redo,
         canUndo: !!history?.past.length,
         canRedo: !!history?.future.length,
+        async readTake(segment: DramaSegment, resourceId: string, contentDurationMs: number | undefined, signal: AbortSignal) {
+            // 版本记录可能只有请求时长，替换前按素材实长校验。
+            const durationMs = await sourceDuration(resourceId, key, measured.current, signal);
+            signal.throwIfAborted();
+            return segmentAsset(segment, resourceId, durationMs, contentDurationMs);
+        },
         async storyboardCut(signal: AbortSignal) {
             await readSourceFiles(
                 segmentAssets.filter((asset) => !asset.durationMs).map((asset) => asset.id),
@@ -177,7 +209,7 @@ export function useEpisodeCut(projectId: string, detail: DramaEpisodeDetail, mod
             setRevision((current) => current + 1);
         },
         retryRead: () => setDraftReadAttempt((current) => current + 1),
-        retrySave: () => history && commit(history),
+        retrySave: () => commit(history),
     };
 }
 

@@ -1,5 +1,5 @@
 import { AlertCircle, Check, Film, Loader2 } from "lucide-react";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { useResourceMediaRefresh } from "@/hooks/use-resource-access-revision";
 import { initialCutOutMs } from "@/lib/drama/episode-cut";
 
@@ -86,12 +86,22 @@ export function SegmentStatus({ segment }: { segment: DramaSegment }) {
     );
 }
 
-export function SegmentVideo({ segment, aspectRatio, className = "", previewResourceId }: { segment: DramaSegment; aspectRatio: string; className?: string; previewResourceId?: string }) {
+export function SegmentVideo({ segment, aspectRatio, className = "", previewResourceId, cueMs }: { segment: DramaSegment; aspectRatio: string; className?: string; previewResourceId?: string; cueMs?: number }) {
     const mediaRef = useRef<HTMLVideoElement>(null);
     const viewable = segment.videoStatus === "ready" || segment.videoStatus === "stale" || segment.videoStatus === "failed";
     const resourceId = previewResourceId || (viewable ? segment.videoResourceId : undefined);
     useResourceMediaRefresh(() => mediaRef.current, resourceId || segment.id);
     const url = useResourceMediaUrl(resourceId, "playback");
+    useEffect(() => {
+        const media = mediaRef.current;
+        if (!media || cueMs === undefined) return;
+        const seek = () => {
+            if (Number.isFinite(media.duration)) media.currentTime = Math.min(cueMs / 1000, Math.max(0, media.duration - 0.05));
+        };
+        if (media.readyState >= 1) seek();
+        else media.addEventListener("loadedmetadata", seek, { once: true });
+        return () => media.removeEventListener("loadedmetadata", seek);
+    }, [cueMs, url]);
     const state = segmentState(segment);
     return (
         <div className={`drama-sg-video ${className}${previewResourceId ? " is-preview" : ""}`} style={{ aspectRatio: aspectRatioValue(aspectRatio) }}>
@@ -144,7 +154,7 @@ export function SegmentInputs({ segment, castById, thumbnailsVisible }: { segmen
                 const cast = castById.get(ref.castId);
                 const resourceId = ref.resourceId || cast?.imageResourceId;
                 const reason = ref.sent ? "" : referenceMissingReason(segment, cast, ref.resourceId);
-                const title = `${request.referenceAttachmentsOnly ? "" : `${ref.label} · `}${CAST_KIND_LABEL[ref.kind]} · ${ref.name}${ref.sent ? "" : `（未附图：${reason}，按文字设定生成）`}`;
+                const title = `${request.referenceAttachmentsOnly ? "" : `${ref.label} · `}${CAST_KIND_LABEL[ref.kind]} · ${ref.name}${request.pendingImageCastIds?.includes(ref.castId) ? "（生成时补图，另计费用）" : ref.sent ? "" : `（当前未附图：${reason}）`}`;
                 return (
                     <span key={ref.castId || ref.resourceId} className="drama-sg-input" title={title}>
                         <span className={`drama-sg-thumb is-wide ${ref.sent ? "" : "is-missing"}`}>

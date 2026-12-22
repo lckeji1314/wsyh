@@ -1,7 +1,7 @@
-import { clipDuration, type CutAsset, type CutClip, type EpisodeCut } from "./episode-cut";
+import { clipDuration, cutDubTrack, type CutAsset, type CutClip, type EpisodeCut } from "./episode-cut";
 
 export function needsCutMixdown(cut: EpisodeCut) {
-    return Boolean(cut.audioLayers?.length || cut.music?.fadeMs || cut.clips.some((clip) => clip.matchLoudness || clip.softenJoin));
+    return Boolean(cut.audioLayers?.length || cut.music?.fadeMs || cut.clips.some((clip) => clip.matchLoudness || clip.softenJoin || clip.dubs?.length));
 }
 
 export function cutAudioSeam(clips: CutClip[], index: number) {
@@ -33,12 +33,13 @@ export function cutAudioMix(cut: EpisodeCut, durationMs: number) {
     const voices: string[] = [];
     const mixed = ["[0:a]"];
     let music = "";
-    const tracks = [...(cut.music ? [{ ...cut.music, role: "music" as const }] : []), ...(cut.audioLayers ?? [])];
+    const tracks = [...(cut.music ? [{ ...cut.music, role: "music" as const }] : []), ...(cut.audioLayers ?? []), ...cutDubTrack(cut.clips)];
     for (const track of tracks) {
-        const length = Math.min(track.asset.durationMs, durationMs - track.startMs);
+        const length = Math.min(track.role === "music" ? track.asset.durationMs : (track.playMs ?? track.asset.durationMs), durationMs - track.startMs);
         if (length <= 0 || track.volume === 0) continue;
         const index = sources.push(track.asset);
-        const effects = [`atrim=duration=${length / 1000}`, "asetpts=PTS-STARTPTS", "aformat=sample_rates=48000:channel_layouts=stereo", `volume=${track.volume}`];
+        const offset = track.role !== "music" && track.offsetMs ? `start=${track.offsetMs / 1000}:` : "";
+        const effects = [`atrim=${offset}duration=${length / 1000}`, "asetpts=PTS-STARTPTS", "aformat=sample_rates=48000:channel_layouts=stereo", `volume=${track.volume}`];
         const label = `[track${index}]`;
         if (track.role === "music") {
             const fade = musicFadeLength(track.fadeMs, length);

@@ -125,6 +125,9 @@ func applyDramaJobCancellation(repo *repository.Repository, job *model.DramaJob)
 		if err != nil || episode.Stage != model.DramaEpisodeScript || job.PayloadJSON != "" && payload.Revision != episode.Revision {
 			return err
 		}
+		if episode.RewriteReviewRequired && payload.Rewrite != nil && payload.Rewrite.Previous != nil {
+			return payload.Rewrite.Previous.restore(repo, episode)
+		}
 		_, err = repo.UpdateDramaEpisodeIfRevision(episode.ID, episode.Revision, map[string]any{"error": dramaJobCancellationMessage})
 		return err
 	case model.DramaJobBible, model.DramaJobPlan:

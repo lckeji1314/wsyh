@@ -1,0 +1,374 @@
+.voice-desk {
+    container: voice-room / inline-size;
+    width: 100%;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(345px, 1fr) auto;
+    min-height: 100%;
+    height: 100%;
+    color: var(--text-primary);
+    font-size: var(--fs-tiny);
+}
+.voice-blank {
+    display: grid;
+    place-items: center;
+    align-content: center;
+    gap: var(--space-3);
+    min-height: 260px;
+    color: var(--text-secondary);
+}
+.voice-tools,
+.voice-actions,
+.voice-tools strong,
+.voice-notices,
+.voice-field,
+.voice-monitor-head,
+.voice-monitor-head strong,
+.voice-transport,
+.voice-lane-label,
+.voice-list-head,
+.voice-line-head,
+.voice-line-meta,
+.voice-actors button {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+}
+.voice-tools,
+.voice-actions,
+.voice-notices,
+.voice-transport,
+.voice-line-head,
+.voice-line-meta {
+    flex-wrap: wrap;
+}
+.voice-tools strong {
+    font-size: var(--fs-section);
+}
+.voice-actions {
+    margin-inline-start: auto;
+}
+.voice-model {
+    width: min(230px, 100%);
+}
+.voice-notices,
+.voice-monitor-head,
+.voice-list-head,
+.voice-field {
+    justify-content: space-between;
+}
+.voice-notices {
+    padding-block: var(--space-2);
+    font-size: var(--fs-label);
+    color: var(--text-secondary);
+}
+.voice-desk :is(em, [role="alert"]) {
+    color: var(--drama-warn);
+    font-style: normal;
+    overflow-wrap: anywhere;
+}
+.voice-split {
+    display: grid;
+    grid-template-columns: clamp(144px, 17%, 215px) minmax(0, 1fr) clamp(240px, 26%, 324px);
+    min-height: 0;
+    border: 1px solid var(--drama-line);
+    border-radius: var(--r-md) var(--r-md) 0 0;
+    background: var(--surface);
+    overflow: hidden;
+}
+.voice-split > * {
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    scrollbar-width: thin;
+}
+.voice-actors {
+    padding: var(--space-2);
+    background: var(--drama-sunken);
+}
+.voice-actors button {
+    width: 100%;
+    padding: var(--space-3) var(--space-2);
+    border-radius: var(--r-sm);
+    text-align: start;
+}
+.voice-actors button:hover,
+.voice-line:hover {
+    background: var(--surface-hover);
+}
+.voice-actors button[aria-pressed="true"] {
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--drama-line);
+}
+.voice-actors b {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 500;
+}
+.voice-actors span,
+.voice-line-head time {
+    margin-inline-start: auto;
+    font-variant-numeric: tabular-nums;
+}
+.voice-desk :is(.voice-actors, .voice-line-head, .voice-lane-label) i {
+    display: block;
+    width: 9px;
+    height: 9px;
+    flex: none;
+    border-radius: 50%;
+    background: var(--track-ink);
+}
+.voice-list-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--surface);
+    border-bottom: 1px solid var(--drama-line);
+    padding: var(--space-2) var(--space-3);
+    color: var(--text-secondary);
+}
+.voice-line {
+    display: flex;
+    align-items: start;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border-bottom: 1px solid var(--drama-line);
+}
+.voice-line[data-active="true"] {
+    background: color-mix(in srgb, var(--track-ink) 7%, var(--surface));
+    box-shadow: inset 3px 0 var(--track-ink);
+}
+.voice-content {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    gap: var(--space-1);
+}
+.voice-line-head,
+.voice-copy {
+    text-align: start;
+    overflow-wrap: anywhere;
+    width: 100%;
+    min-width: 0;
+}
+.voice-copy {
+    white-space: pre-wrap;
+    font-size: var(--fs-body);
+    line-height: 1.65;
+}
+.voice-line-meta,
+.voice-line-head span,
+.voice-line-head time,
+.voice-monitor-head span,
+.voice-controls small,
+.voice-actors span {
+    color: var(--text-secondary);
+    font-size: var(--fs-label);
+}
+.voice-row-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+}
+.voice-controls {
+    padding: var(--space-3);
+    border-inline-start: 1px solid var(--drama-line);
+}
+.voice-controls,
+.voice-monitor,
+.voice-params,
+.voice-params > label,
+.voice-confirm {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+.voice-controls > *,
+.voice-params > * {
+    min-width: 0;
+    flex-shrink: 0;
+}
+.voice-params {
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--drama-line);
+}
+.voice-params > label {
+    gap: var(--space-1);
+}
+.voice-monitor audio {
+    width: 100%;
+    height: 36px;
+}
+.voice-monitor .ant-select,
+.voice-params .ant-select {
+    width: 100%;
+}
+.voice-no-take {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    color: var(--text-secondary);
+    font-size: var(--fs-label);
+    padding: var(--space-3);
+    background: var(--drama-sunken);
+    border-radius: var(--r-md);
+}
+.voice-field .ant-slider {
+    flex: 1;
+}
+.voice-field b,
+.voice-transport time,
+.voice-ruler span {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+}
+.voice-confirm blockquote {
+    max-height: 180px;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    padding: var(--space-3);
+    border-radius: var(--r-sm);
+    background: var(--drama-sunken);
+}
+.voice-timeline {
+    --cut-surface: var(--color-neutral-900);
+    --voice-rule: color-mix(in srgb, var(--color-neutral-0) 12%, transparent);
+    padding: var(--space-2) var(--space-3);
+    background: var(--cut-surface);
+    color: var(--color-neutral-0);
+    border-radius: 0 0 var(--r-md) var(--r-md);
+}
+.voice-transport {
+    margin-bottom: var(--space-2);
+}
+.voice-transport > span {
+    color: var(--color-neutral-300);
+    margin-inline-end: auto;
+    font-size: var(--fs-label);
+}
+.voice-timeline .cut-track-scroll {
+    max-height: clamp(144px, 22vh, 245px);
+    overflow: auto;
+    scrollbar-width: thin;
+}
+.voice-grid {
+    display: grid;
+    grid-template-columns: 90px minmax(0, 1fr);
+    gap: var(--space-1);
+}
+.voice-lane {
+    display: contents;
+}
+.voice-lane-label {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--cut-surface);
+    font-size: var(--fs-label);
+    overflow: hidden;
+    white-space: nowrap;
+}
+.voice-ruler,
+.voice-time {
+    position: relative;
+}
+.voice-ruler {
+    height: 24px;
+    overflow: hidden;
+    background: repeating-linear-gradient(90deg, var(--voice-rule) 0 1px, transparent 1px 10px) left bottom/100% 6px no-repeat;
+}
+.voice-ruler input {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    width: 100%;
+    cursor: crosshair;
+}
+.voice-ruler:focus-within {
+    outline: 2px solid var(--workspace-accent);
+    outline-offset: -2px;
+}
+.voice-ruler span {
+    position: absolute;
+    color: var(--color-neutral-300);
+    font-size: var(--fs-label);
+}
+.voice-time {
+    height: 34px;
+    background: var(--voice-rule);
+}
+.voice-time > span,
+.voice-time > b {
+    position: absolute;
+    inset-block: 0;
+    width: 1px;
+    background: var(--voice-rule);
+    pointer-events: none;
+}
+.voice-time > b {
+    background: var(--color-neutral-0);
+    inset-block: -2px;
+}
+.voice-time .voice-block {
+    min-width: 4px;
+    color: var(--color-neutral-0);
+    padding-inline: 0;
+}
+.voice-block.is-preview {
+    border-style: dashed;
+}
+.voice-block.is-selected {
+    box-shadow: inset 0 0 0 1px var(--color-neutral-0);
+}
+.voice-block output {
+    color: var(--text-primary);
+}
+.voice-desk button:focus-visible {
+    outline: 2px solid var(--workspace-accent);
+    outline-offset: -2px;
+}
+@container voice-room (max-width:960px) {
+    .voice-split {
+        grid-template-columns: minmax(0, 1fr) 240px;
+        grid-template-rows: auto minmax(0, 1fr);
+    }
+    .voice-actors {
+        display: flex;
+        grid-column: 1/-1;
+        gap: var(--space-2);
+        overflow-x: auto;
+    }
+    .voice-actors button {
+        width: auto;
+        flex: none;
+        padding-block: var(--space-1);
+    }
+    .voice-row-actions {
+        flex-direction: column;
+    }
+}
+@container voice-room (max-width:640px) {
+    .voice-split {
+        display: flex;
+        flex-direction: column;
+        overflow: visible;
+        min-height: 680px;
+    }
+    .voice-actors {
+        flex-shrink: 0;
+    }
+    .voice-script,
+    .voice-controls {
+        flex: 1;
+    }
+    .voice-controls {
+        border-top: 1px solid var(--drama-line);
+    }
+    .voice-actions {
+        margin: 0;
+    }
+}

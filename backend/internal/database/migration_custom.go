@@ -116,6 +116,15 @@ var customSchemaMigrations = []migration{
 		// 迁移 139 已登记的旧库不会重建备份表，调度器只查询明确为 false 的记录。
 		return tx.Model(&model.DatabaseBackup{}).Where("artifact_reconciled IS NULL").UpdateColumn("artifact_reconciled", false).Error
 	}},
+	{version: 152, name: "drama_revision_history", checksum: "sha256:drama-revision-history-v152", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.DramaRevision{}, &model.DramaRevisionResource{})
+	}},
+	{version: 153, name: "drama_history_media_hold", checksum: "sha256:drama-history-media-hold-v153", apply: func(tx *gorm.DB) error {
+		if !tx.Migrator().HasColumn(&model.DramaEpisode{}, "HistoryMediaHeld") {
+			return tx.Migrator().AddColumn(&model.DramaEpisode{}, "HistoryMediaHeld")
+		}
+		return nil
+	}},
 }
 
 // V143 has already been applied locally. Retain its ledger identity and schema

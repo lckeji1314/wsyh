@@ -73,6 +73,27 @@ func imageJobFor(jobs []model.DramaJob, castID string) bool {
 	return false
 }
 
+func TestDramaImportedCastListDoesNotAddOffscreenSpeakers(t *testing.T) {
+	svc, _, project, episode, hero := setupLateAssetDrama(t, DramaMediaManual)
+	p, err := svc.repo.DramaProduction(project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := lateAssetRun(svc, project, p)
+	shots, err := production.ParseStoryboardSource("角色\t动作\t时长\t对白\n周大明\t回头\t3\t小林：等等。\n\t路灯亮起\t3\t周大明：来了。")
+	if err != nil || len(shots) != 2 {
+		t.Fatalf("read storyboard: %+v %v", shots, err)
+	}
+	episode.SourceFormat = production.SourceStoryboard
+	board, err := run.prepareScriptShots(episode, shots, nil, production.ScriptEpisode{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if board.Shots[0].CastIDsJSON != encodeStringList([]string{hero.ID}) || board.Shots[0].Speaker != "小林" || board.Shots[1].CastIDsJSON != "[]" || board.Shots[1].Speaker != "周大明" {
+		t.Fatalf("explicit cast lists or offscreen speakers lost: %+v", board.Shots)
+	}
+}
+
 func TestLateAssetsExtractFromCurrentEpisodeScript(t *testing.T) {
 	svc, _, project, episode, hero := setupLateAssetDrama(t, DramaMediaAuto)
 	productionRow, err := svc.repo.DramaProduction(project.ID)
@@ -333,23 +354,23 @@ func TestLateAssetHintsSkipExtractAndKeepExisting(t *testing.T) {
 
 func TestDramaReferencesInProgressSkipsEmptyBrief(t *testing.T) {
 	cast := model.DramaCast{ID: "new-1", Name: "张维民", Kind: "character"}
-	shots := []model.DramaShot{{SegmentIndex: 0, CastIDsJSON: `["new-1"]`}}
+	refs := []DramaSegmentReference{{CastID: cast.ID}}
 	lookup := func(id string) (model.DramaCast, bool) {
 		if id == cast.ID {
 			return cast, true
 		}
 		return model.DramaCast{}, false
 	}
-	if names := dramaReferencesInProgress(0, shots, lookup, true); len(names) != 0 {
+	if names, _ := dramaReferencesInProgress(refs, 1, lookup, true); len(names) != 0 {
 		t.Fatalf("empty appearance must not block video: %v", names)
 	}
 	cast.ImageStatus = model.DramaMediaQueued
-	if names := dramaReferencesInProgress(0, shots, lookup, true); len(names) != 0 {
+	if names, _ := dramaReferencesInProgress(refs, 1, lookup, true); len(names) != 0 {
 		t.Fatalf("queued empty appearance must not block video: %v", names)
 	}
 	cast.ImageStatus = ""
 	cast.Appearance = "身材魁梧，穿藏青色中山装"
-	if names := dramaReferencesInProgress(0, shots, lookup, true); len(names) != 1 || names[0] != "张维民" {
+	if names, _ := dramaReferencesInProgress(refs, 1, lookup, true); len(names) != 1 || names[0].Name != "张维民" {
 		t.Fatalf("described asset should wait for its reference image: %v", names)
 	}
 }

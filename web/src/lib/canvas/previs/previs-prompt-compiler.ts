@@ -6,7 +6,7 @@ import { previsActorPositionAt, resolvePrevisTravelStyle } from "@/lib/canvas/pr
 import { previsCameraMovePhrase, resolvePrevisCameraTechnique } from "@/lib/canvas/previs/previs-camera-techniques";
 import { planPrevisMotionPath, PREVIS_PATH_EASINGS } from "@/lib/canvas/previs/previs-motion-path";
 
-const shotSizeLabels: Record<PrevisShot["shotSize"], string> = {
+export const shotSizeLabels: Record<PrevisShot["shotSize"], string> = {
     extreme_wide: "大远景",
     wide: "远景",
     full: "全身景",
@@ -15,7 +15,7 @@ const shotSizeLabels: Record<PrevisShot["shotSize"], string> = {
     extreme_close_up: "大特写",
 };
 
-const cameraMoveLabels: Record<PrevisShot["cameraMove"], string> = {
+export const cameraMoveLabels: Record<PrevisShot["cameraMove"], string> = {
     static: "固定机位",
     push_in: "镜头缓慢推进",
     pull_out: "镜头缓慢拉远",

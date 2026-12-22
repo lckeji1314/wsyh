@@ -1,0 +1,129 @@
+.pv-contacts {
+    /* 预演台固定浅色，避免沿用外层暗色画布的白色按钮文字。 */
+    --button-secondary-bg: var(--pd-s5);
+    --button-secondary-fg: var(--pd-t0);
+    --button-secondary-border: var(--pd-b2);
+    --button-primary-bg: var(--pd-a0);
+    --button-primary-fg: var(--pd-a-on);
+    --button-primary-hover-bg: var(--pd-t1);
+    --button-primary-active-bg: var(--pd-a0);
+    --button-disabled-opacity: 0.76;
+    display: grid;
+    grid-template-columns: 224px minmax(0, 1fr);
+    height: min(73dvh, 770px);
+    font-size: var(--fs-tiny);
+    color: var(--pd-t0);
+    border-block: 1px solid var(--pd-b1);
+}
+.pv-contacts aside,
+.pv-contacts main {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+    overflow: auto;
+    padding: var(--space-3);
+    overscroll-behavior: contain;
+}
+.pv-contacts aside {
+    background: var(--pd-s2);
+    border-right: 1px solid var(--pd-b1);
+}
+.pv-contacts aside > *,
+.pv-contacts main > * {
+    flex: none;
+}
+.pv-contacts aside > span,
+.pv-contacts small,
+.pv-contact-bar > span {
+    color: var(--pd-t1);
+}
+.pv-angles {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-1);
+}
+.pv-contacts .ant-btn:not(:disabled) {
+    background: var(--pd-s5);
+    color: var(--pd-t0);
+    border-color: var(--pd-b2);
+}
+.pv-contacts .ant-btn:not(:disabled):hover {
+    border-color: var(--pd-a0);
+    background: var(--pd-s3);
+}
+.pv-contacts .ant-btn:disabled {
+    --button-secondary-fg: var(--pd-t1);
+    --button-secondary-bg: var(--pd-s3);
+    cursor: not-allowed;
+}
+.pv-contact-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+.pv-contacts [role="alert"] {
+    color: var(--pd-red);
+}
+.pv-contact-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 236px), 1fr));
+    gap: var(--space-3);
+}
+.pv-contact-grid section {
+    display: grid;
+    gap: var(--space-1);
+    align-content: start;
+    min-width: 0;
+}
+.pv-contact-grid button[aria-pressed] {
+    display: grid;
+    gap: var(--space-1);
+    padding: var(--space-2);
+    text-align: left;
+    background: var(--pd-s2);
+    border: 1px solid var(--pd-b1);
+    border-radius: var(--radius-md);
+    overflow-wrap: anywhere;
+}
+.pv-contact-grid button[aria-pressed="true"] {
+    border-color: var(--pd-a0);
+    background: var(--pd-a-bg);
+}
+.pv-contact-grid button:focus-visible {
+    outline: 2px solid var(--pd-a0);
+}
+.pv-contact-grid img,
+.pv-contact-grid button[aria-pressed] > span:first-child {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 180px;
+    object-fit: contain;
+    background: var(--pd-s1);
+}
+.pv-contact-grid button[aria-pressed="true"] strong::before {
+    content: "✓  ";
+    color: var(--pd-a0);
+}
+.pv-contact-confirm {
+    background: var(--pd-a-bg);
+    padding: var(--space-3);
+}
+.pv-contact-confirm button {
+    margin: var(--space-2) var(--space-1) 0 0;
+}
+@media (max-width: 740px) {
+    .pv-contacts {
+        display: block;
+        overflow: auto;
+    }
+    .pv-contacts aside {
+        height: 26dvh;
+        overscroll-behavior: auto;
+    }
+    .pv-contacts main {
+        overflow: visible;
+    }
+}

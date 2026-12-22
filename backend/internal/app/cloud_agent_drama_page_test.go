@@ -381,7 +381,7 @@ func TestCloudAgentDramaPageUpdateUsesBusinessRulesAndRejectsStaleApproval(t *te
 
 func TestCloudAgentDramaPageUpdateValidationAndRollback(t *testing.T) {
 	s, _, page := cloudAgentDramaPageFixture(t)
-	for _, fields := range []map[string]any{{}, {"action": strings.Repeat("长", 1001)}, {"durationSeconds": 61}, {"transition": "unsupported"}, {"videoResourceId": "forged-resource"}} {
+	for _, fields := range []map[string]any{{}, {"action": strings.Repeat("长", 1001)}, {"durationSeconds": 61}, {"transition": "unsupported"}, {"videoResourceId": "forged-resource"}, {"dialogue": "夹带资产变更", "castIds": []string{}}} {
 		call := cloudAgentStoryboardCall(t, agenttool.DramaShotUpdate, "invalid-edit", map[string]any{"expectedRevision": 7, "fields": fields})
 		if _, err := cloudAgentPreviewDramaShotUpdate(s.repo, "user", page, call, s); err == nil {
 			t.Fatalf("invalid fields accepted: %+v", fields)

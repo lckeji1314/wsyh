@@ -244,6 +244,9 @@ func (s *Service) deleteUserAssetsWithResources(userID string, ids []string, pur
 		if errors.Is(err, repository.ErrCanvasHistoryResourceReferenced) {
 			return BadAuthRequest("素材仍被画布历史版本引用，已保留文件")
 		}
+		if errors.Is(err, repository.ErrDramaHistoryResourceReferenced) {
+			return BadAuthRequest("素材仍被剧本历史版本引用，已保留文件")
+		}
 		return fmt.Errorf("素材记录删除失败，请重试：%w", err)
 	}
 	if len(deletionJobs) > 0 {
@@ -357,6 +360,13 @@ func (s *Service) deleteStoredResourceObject(userID string, resource *model.Reso
 	}
 	if protected {
 		return errors.New("资源仍被画布历史版本引用")
+	}
+	protected, err = s.repo.DramaHistoryReferencesObject(resource)
+	if err != nil {
+		return err
+	}
+	if protected {
+		return errors.New("资源仍被剧本历史版本引用")
 	}
 	switch strings.ToLower(strings.TrimSpace(resource.Provider)) {
 	case "", "local":
