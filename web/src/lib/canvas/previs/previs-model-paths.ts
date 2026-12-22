@@ -4,7 +4,7 @@ import type { PrevisMotionClip } from "@/types/previs";
 
 // 画布可能来自分享或导入。只允许拼接本地目录编号，不接受路径或协议。
 function modelPath(id: string, extension: "glb" | "webp") {
-    return /^(?:a\d+|k\d+|[pq]_[a-z0-9_-]+)$/.test(id) && id.length <= 40 ? `/previs/library/${id}.${extension}` : "";
+    return /^(?:a\d+|k\d+|[mpq]_[a-z0-9_-]+)$/.test(id) && id.length <= 40 ? `/previs/library/${id}.${extension}` : "";
 }
 
 export const previsLibraryModelUrl = (id: string) => modelPath(id, "glb");

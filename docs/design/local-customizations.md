@@ -27,7 +27,7 @@
 | 内容 | 保留的行为 | 主要代码入口 |
 | --- | --- | --- |
 | 大画布总览与图片加载 | 大项目远景共用一张位图绘制普通图文，保留节点命中、选区、悬停、编辑、连线和堆叠顺序。屏内图片优先，手势期间暂缓屏外任务，未被引用的排队请求取消 | `web/src/pages/canvas/canvas-{project-world-layers,overview-layer}.tsx`、`web/src/components/canvas/canvas-node{,-media-content}.tsx`、`web/src/lib/canvas/canvas-live-viewport.ts`、`web/src/services/canvas-image-loader.ts` |
-| 世界引擎 3D 素材库 | 4,836 个内置模型分为 23 类、72 个主题，其中 60 套为可进入的组合场景。浏览只加载当前页缩略图，选中后可旋转模型、预览动作并带入场景。内置编号和米制尺寸与 Agent 共用一份目录。普通素材在当前观察中心附近添加，按大小自动聚焦一次。保留原程序化道具、已有模型上传、模型生成和个人素材库。 | `web/src/components/canvas/previs/previs-model-library.tsx`、`web/src/components/canvas/previs/previs-viewport.tsx`、`web/src/lib/canvas/previs/previs-placement.ts`、`web/public/previs/library/`、`backend/internal/app/previs_model_library.json`、`cloud_agent_previs_models.go` |
+| 世界引擎 3D 素材库 | 4,941 个内置模型分为 24 类、84 个主题，其中 60 套为可进入的组合场景。「剧情道具」含 12 个主题的 105 件独立道具，支持按中文名称和常用别称搜索。浏览只加载当前页缩略图，选中后可旋转模型、预览动作并带入场景。内置编号和米制尺寸与 Agent 共用一份目录。普通素材在当前观察中心附近添加，按大小自动聚焦一次。保留原程序化道具、已有模型上传、模型生成和个人素材库。 | `web/src/components/canvas/previs/previs-model-library.tsx`、`web/src/components/canvas/previs/previs-viewport.tsx`、`web/src/lib/canvas/previs/previs-placement.ts`、`web/src/lib/canvas/previs/previs-model-paths.ts`、`web/public/previs/library/`、`backend/internal/app/previs_model_library.json`、`cloud_agent_previs_models.go` |
 | 世界引擎分镜与掌镜 | 末帧接拍与复制在画布生成独立场景，镜头列表支持真实构图与起中末帧跳转。保留对话机位、构图参考、掌镜轨迹、表面吸附、静态卡片、按需监看与道具预览 | `web/src/pages/canvas/{project.tsx,use-canvas-previs.ts}`、`web/src/components/canvas/previs/`、`web/src/lib/canvas/previs/`、`web/src/types/previs.ts` |
 | 画布编辑与内容保护 | 删除和清空可恢复本地画稿，编辑器独占快捷键与粘贴，生成进度不计入编辑历史。拖放按可见层级命中，上传完成尊重用户的新选择。镜头副本独立，新镜头自动避让，粘贴保留参考顺序，候选图各复制入口一致，拖动副本可加入普通背板 | `web/src/pages/canvas/project.tsx`、`web/src/pages/canvas/use-canvas-{project-lifecycle,keyboard,generation,upload,previs,node-operations,selection-controller}.ts`、`web/src/lib/canvas/canvas-{drawing-storage,node-copy,frame}.ts` |
 | 画布放置、复制与撤销 | 无指定位置的新增节点优先在可见空位放置，多文件按拖入顺序和实际尺寸排版。多选工具栏、右键、快捷键和拖动可创建副本，保留内部连线及有效参考，清除任务绑定。保留方向键微调、普通连线就近断开、普通背板解散和快速撤销重做 | `web/src/pages/canvas/use-canvas-{history,selection-controller,node-operations,upload,keyboard,connection-controller}.ts`、`web/src/lib/canvas/canvas-{generation-layout,node-copy,frame,shortcuts}.ts`、`web/src/components/canvas/canvas-{connections,context-menu}.tsx`、`web/src/lib/canvas/tool-registry/` |
@@ -1180,3 +1180,9 @@
 
 - `canvas-previs-workbench.tsx` 和 `previs-placement.ts` 以当前自由视角、机位或正交视图的观察中心为落点。普通新增在 3 米内优先寻找空位，拥挤时选择重叠较少的位置。批量排布保留相对间距，组合布景仍按原点放置。右键取点、演员走位和明确指定的坐标保持原样。
 - `previs-viewport.tsx` 和 `previs-frame-bounds.ts` 按新增对象的尺寸、观察方向与视口比例对自由视角取景一次。遇到已有物件遮挡时尝试切换观察方向。保留模型尺寸和拍摄机位，手动平移、普通选择或更新模型信息不会重复触发新增聚焦。
+
+### 2026-12-22 · 世界引擎剧情道具
+
+- 在世界引擎的 3D 素材库新增「剧情道具」分类，覆盖随身出行、信件交易、首饰梳妆、洗护家务、通信影音、书写阅读、课堂美术、医疗护理、玩具纪念物、桌游游艺、运动比赛和维修户外。尺寸按常见实物估算，模型按适合摆放的方向保存。
+- 合并时保留 `previs-model-paths.ts` 对 `m_` 编号的校验、`previs_model_library.json` 的编号与中文检索词，以及 `web/public/previs/library/` 下同名模型、预览图和授权记录。前后端共用目录，助手仍须通过审批才能放置道具。
+- 隔离验证覆盖 105 件道具的 Chrome WebGL 渲染、米制尺寸、横竖画幅取景、素材与授权对应关系，以及助手按名称和编号查找、审批后放置和回读。前端类型检查、预演专项和 Go 助手专项通过。
