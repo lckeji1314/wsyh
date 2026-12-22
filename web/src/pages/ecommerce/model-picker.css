@@ -1,158 +1,176 @@
 .ecommerce-model-picker {
-    margin: 0 0 15px;
-    padding: 11px;
-    border: 1px solid var(--user-border);
-    border-radius: 12px;
-    background: var(--user-surface-muted);
+    display: grid;
+    min-width: 0;
+    gap: var(--space-2);
 }
 .ecommerce-model-heading {
-    display: grid;
-    gap: 8px;
-    font-size: 12px;
-}
-.ecommerce-model-heading > div {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: var(--space-2);
 }
 .ecommerce-model-heading .ant-btn {
-    margin-left: auto;
+    flex: 1 0 auto;
+    padding-inline: var(--space-2);
+    font-size: var(--fs-caption);
 }
 .ecommerce-model-hint {
-    margin: 8px 0;
+    margin: 0;
     color: var(--user-ink-muted);
-    font-size: 11px;
-    line-height: 1.55;
+    font-size: var(--fs-caption);
+    line-height: var(--lh-body);
 }
 .ecommerce-model-refs {
     display: grid;
-    gap: 8px;
+    gap: var(--space-2);
+    max-height: 220px;
+    overflow-y: auto;
+    scrollbar-width: thin;
 }
 .ecommerce-model-ref {
-    min-width: 0;
-    padding: 6px;
-    border: 1px solid var(--user-border);
-    border-radius: 9px;
-    background: var(--user-surface);
-}
-.ecommerce-model-ref img {
-    width: 100%;
-    aspect-ratio: 16 / 9;
-    object-fit: cover;
-    border-radius: 5px;
-}
-.ecommerce-model-ref > div {
     display: flex;
-    justify-content: space-between;
     align-items: center;
-    gap: 4px;
-    font-size: 11px;
+    min-width: 0;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    background: var(--user-surface-muted);
+    border-radius: var(--r-md);
+    font-size: var(--fs-caption);
+    color: var(--user-ink-muted);
 }
-.ecommerce-model-ref strong {
+.ecommerce-model-ref-thumb {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 60px;
+    height: 40px;
     overflow: hidden;
+    background: var(--user-surface);
+    border-radius: var(--r-sm);
+}
+.ecommerce-model-ref-thumb .cached-resource-image-shell {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.ecommerce-model-ref-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+.ecommerce-model-ref-info {
+    flex: 1;
+    min-width: 0;
+}
+.ecommerce-model-ref-info strong {
+    display: block;
+    overflow: hidden;
+    color: var(--user-ink);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.ecommerce-model-ref .ant-select {
-    width: 100%;
-}
-.ecommerce-model-upload {
-    display: block;
-    margin-top: 8px;
-    padding: 9px;
-    border: 1px dashed var(--user-border);
-    border-radius: 8px;
-    text-align: center;
-    color: var(--user-accent);
-    font-size: 11px;
-    cursor: pointer;
-}
-.ecommerce-model-upload input {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    opacity: 0;
+.ecommerce-model-ref .ant-btn {
+    flex: none;
+    min-height: 32px;
+    font-size: var(--fs-caption);
 }
 .ecommerce-model-filters {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 8px;
-    margin: 12px 0;
+    gap: var(--space-2);
+    margin-block: var(--space-3);
+}
+.ecommerce-model-filters .ant-select {
+    min-width: 0;
 }
 .ecommerce-model-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-    max-height: 58dvh;
-    overflow: auto;
+    gap: var(--space-3);
+    max-height: min(62dvh, max(180px, 100dvh - 244px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
 }
 .ecommerce-model-card {
     min-width: 0;
-    padding: 8px;
+    padding: var(--space-2);
     border: 1px solid var(--user-border);
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     background: var(--user-surface);
 }
-.ecommerce-model-card-image {
-    position: relative;
-    overflow: hidden;
-    border-radius: 7px;
-}
 .ecommerce-model-image-open {
+    position: relative;
     display: block;
     width: 100%;
     padding: 0;
     border: 0;
-    background: none;
+    border-radius: var(--r-md);
+    background: var(--user-surface-muted);
     cursor: zoom-in;
 }
-.ecommerce-model-card-image img {
+.ecommerce-catalog-picture {
+    position: relative;
     display: block;
-    width: 100%;
-    aspect-ratio: 16 / 9;
-    object-fit: cover;
+    border-radius: inherit;
 }
-.ecommerce-model-card-actions {
+.ecommerce-catalog-picture > span {
     position: absolute;
-    inset: auto 0 0;
-    display: flex;
-    justify-content: flex-end;
-    gap: 6px;
-    padding: 8px;
-    background: linear-gradient(transparent, rgb(0 0 0 / 66%));
-    opacity: 0;
-    transition: opacity 0.16s ease;
-}
-.ecommerce-model-card:hover .ecommerce-model-card-actions,
-.ecommerce-model-card:focus-within .ecommerce-model-card-actions {
-    opacity: 1;
-}
-.ecommerce-model-card > strong,
-.ecommerce-model-card > small {
-    display: block;
-    margin-top: 5px;
-}
-.ecommerce-model-card > small {
+    inset: 0;
+    display: grid;
+    place-items: center;
     color: var(--user-ink-muted);
-    line-height: 1.4;
+    font-size: var(--fs-caption);
+    background: var(--user-surface-muted);
+    border-radius: inherit;
 }
-.ecommerce-model-preview {
+.ecommerce-model-image-open img {
     display: block;
     width: 100%;
     aspect-ratio: 16 / 9;
     object-fit: contain;
+    border-radius: inherit;
 }
-@media (hover: none) {
-    .ecommerce-model-card-actions {
-        opacity: 1;
-    }
+.ecommerce-model-image-open svg {
+    position: absolute;
+    inset: var(--space-2) var(--space-2) auto auto;
+    padding: var(--space-1);
+    border-radius: var(--r-md);
+    background: var(--user-surface);
+    color: var(--user-ink);
+}
+.ecommerce-model-card-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+}
+.ecommerce-model-card-actions small {
+    display: block;
+    color: var(--user-ink-muted);
+    line-height: var(--lh-body);
+}
+.ecommerce-model-card-actions .ant-btn {
+    flex: none;
+}
+.ecommerce-model-preview {
+    display: block;
+    width: 100%;
+    max-height: 70dvh;
+    aspect-ratio: 16 / 9;
+    object-fit: contain;
 }
 @media (max-width: 720px) {
     .ecommerce-model-filters {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .ecommerce-model-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
+        max-height: max(160px, 100dvh - 300px);
+    }
+}
+@media (pointer: coarse) {
+    .ecommerce-model-picker .ant-btn,
+    .ecommerce-model-card-actions .ant-btn {
+        min-height: 38px;
+        min-width: 38px;
     }
 }

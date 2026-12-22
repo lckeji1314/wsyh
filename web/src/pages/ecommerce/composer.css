@@ -1,7 +1,4 @@
-/* 电商创作页（/ecommerce）：左侧方案与作品，右侧创作面板。
-   与 /toolbox/image 同一套面板规则：面板只有一层表面，区块之间用细分隔线，不套卡片；
-   字号只用 --fs-label / --fs-caption / --fs-ui / --fs-body / --fs-heading 五档。
-   旧 workspace/studio/agent-theme 仍服务历史弹窗、方向卡片与风格库；这里出现的同名类都在 .ecs-* 作用域内覆盖。 */
+/* 电商创作页。左侧为商品档案、营销方案与作品，右侧为本轮需求。 */
 .ecs-page {
     display: flex;
     min-width: 0;
@@ -145,6 +142,7 @@
     min-height: 0;
     overflow-x: hidden;
     overflow-y: auto;
+    scroll-padding-block-end: min(20dvh, 160px);
     padding: 0 var(--space-4) var(--space-2);
     scrollbar-gutter: stable;
     scrollbar-width: thin;
@@ -826,8 +824,199 @@
 /* 本轮流程区：已发送需求、方向选择、方案审阅、进度与错误 */
 .ecs-stage {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);
     min-width: 0;
+}
+.ecs-brief {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-2xl);
+    background: var(--user-surface);
+    color: var(--user-ink);
+    font-size: var(--fs-ui);
+    overflow-wrap: anywhere;
+}
+.ecs-brief > header,
+.ecs-order,
+.ecs-video-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+}
+.ecs-brief > header > div {
+    min-width: 0;
+    flex: 1 1 12rem;
+}
+.ecs-brief p,
+.ecs-order > span {
+    margin: 0;
+    font-size: var(--fs-caption);
+    color: var(--user-ink-muted);
+    line-height: 1.65;
+}
+.ecs-brief-summary {
+    display: grid;
+    gap: var(--space-1);
+}
+.ecs-brief-summary p:first-of-type {
+    color: var(--user-ink);
+    font-size: var(--fs-ui);
+}
+.ecs-fold {
+    border-top: 1px solid var(--user-border);
+    min-width: 0;
+}
+.ecs-fold > summary {
+    padding: var(--space-3) 0;
+    font-size: var(--fs-ui);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+.ecs-fold > summary span {
+    margin-inline-start: var(--space-3);
+    font-size: var(--fs-caption);
+    font-weight: 400;
+    color: var(--user-ink-muted);
+}
+.ecs-product-fields {
+    min-width: 0;
+    container-type: inline-size;
+}
+.ecs-product-fields .ecs-fold:not([open]) > summary {
+    padding-bottom: 0;
+}
+.ecs-brief-fields {
+    display: grid;
+    gap: var(--space-3);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-bottom: var(--space-3);
+}
+@container (max-width: 420px) {
+    .ecs-brief-fields {
+        grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+        gap: var(--space-2);
+    }
+    .ecs-brief-fields > label:nth-child(n + 3) {
+        grid-column: 1 / -1;
+    }
+    .ecs-brief-fields input {
+        padding-inline: var(--space-2);
+    }
+}
+.ecs-brief-fields > label {
+    display: grid;
+    min-width: 0;
+    gap: var(--space-1);
+    font-size: var(--fs-caption);
+    color: var(--user-ink-muted);
+}
+.ecs-review .ecommerce-plan-list label.ecs-pick-plan {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    cursor: pointer;
+}
+.ecs-mode {
+    padding: var(--space-2) var(--space-4);
+}
+.ecs-video-studio:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    background: var(--user-page-bg);
+    color: var(--user-ink);
+}
+.ecs-video-toolbar {
+    padding: var(--space-2) var(--space-4);
+    border-bottom: 1px solid var(--user-border);
+    font-size: var(--fs-ui);
+}
+/* 快速生成自带类型切换。分镜和窄屏作品视图没有创作栏，才使用顶部切换。 */
+.ecs-video-studio:has(.ecs-video-content:not([hidden]) .wb-shell) .ecs-video-toolbar .ecs-kind-switch {
+    display: none;
+}
+@media (max-width: 1023px) {
+    .ecs-video-studio:has(.ecs-video-content:not([hidden]) .wb-shell[data-mobile-tab="gallery"]) .ecs-video-toolbar .ecs-kind-switch {
+        display: inline-flex;
+    }
+}
+.ecs-video-toolbar strong {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.ecs-video-toolbar .ecs-kind-switch button {
+    white-space: nowrap;
+}
+.ecs-video-content {
+    flex: 1 1 0;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+}
+@media (max-width: 760px) {
+    .ecs-video-toolbar {
+        gap: var(--space-2);
+        padding: var(--space-2);
+    }
+    .ecs-video-toolbar strong {
+        flex-basis: 4rem;
+    }
+    .ecs-video-toolbar .app-segmented {
+        flex: 1 0 auto;
+    }
+    .ecs-video-toolbar [role="radio"] {
+        flex: 1;
+    }
+    .ecs-composer-scroll > .ecs-brief {
+        border: none;
+        padding: var(--space-3) 0;
+        border-radius: 0;
+        border-bottom: 1px solid var(--user-border);
+    }
+    .ecs-footer {
+        padding-inline: var(--space-3);
+    }
+    .ecs-footer .ecs-estimate {
+        flex-basis: 0;
+    }
+    .ecs-footer .ant-btn {
+        padding-inline: var(--space-2);
+    }
+}
+@media (max-width: 379px) {
+    .ecs-composer-head {
+        gap: var(--space-1);
+        padding-inline: var(--space-2);
+    }
+    .ecs-composer-head .ecs-kind-switch button {
+        padding-inline: var(--space-2);
+        white-space: nowrap;
+    }
+    .ecs-composer-head .ecs-kind-switch svg {
+        display: none;
+    }
+}
+@media (max-width: 419px) {
+    .ecs-footer:has(.ecommerce-plan-button) {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .ecs-footer:has(.ecommerce-plan-button) .ecs-estimate {
+        display: flex;
+        align-items: center;
+        gap: var(--space-2);
+        grid-column: 1 / -1;
+    }
+    .ecs-footer:has(.ecommerce-plan-button) .ecs-estimate strong {
+        flex: none;
+    }
 }
 .ecs-stage > .ant-btn {
     justify-self: start;
@@ -1031,7 +1220,10 @@
         padding: var(--space-2);
     }
     .ecs-mobile-tabs {
-        display: block;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-2);
     }
     .ecs-shell[data-mobile-view="create"] .commerce-output-gallery,
     .ecs-shell[data-mobile-view="works"] .ecs-composer {

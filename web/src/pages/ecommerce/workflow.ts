@@ -7,7 +7,7 @@ import { resourceStorageKey } from "@/services/api/resources";
 import { createWorkbenchTask } from "@/services/api/workbench";
 import { createEcommerceProject, getEcommerceSkillPrompt, normalizeEcommerceReferenceGroups, saveEcommerceProject, type EcommerceDraft, type EcommercePlan, type EcommerceProject } from "@/services/api/ecommerce";
 import { logicalModelIDForConfig, modelOptionName, resolveModelChannel, type AiConfig } from "@/stores/use-config-store";
-import { plannerPrompt, parsePlannerOutput, assertCommercePlanCurrent, groundCommerceClaims, assertCommerceDetailRhythm } from "./planner";
+import { plannerPrompt, parsePlannerOutput, assertCommercePlanCurrent, assertCommerceClaimsGrounded, groundCommerceClaims, assertCommerceDetailRhythm } from "./planner";
 import { commerceDisplayDirective } from "./display-slots";
 import { selectedCreationRequirements, typeValidation } from "./type-config";
 import { labelOf, languages, resolveAutoImageSize, styles } from "./catalog";
@@ -28,6 +28,22 @@ export function manuallyEditedCommerceImage(original: EcommercePlan["images"][nu
         composition: "以本张最新 AI 提示词中的构图要求为准",
         mainVisual: "以商品参考图和本张最新 AI 提示词为准",
         lighting: "以本张最新 AI 提示词中的灯光要求为准",
+    };
+}
+
+/** 只更新作品的配文和当前版本快照，不触碰生图时的提示词和其他版本。 */
+export function copyForCommerceVersion(plan: EcommercePlan, image: EcommercePlan["images"][number], draft: EcommerceDraft, value: string) {
+    const copy = value.trim();
+    if (!commerceAllowsText(draft, image.imageType)) throw new Error("当前作品采用无新增文字方案");
+    if (new TextEncoder().encode(copy).length > 32000) throw new Error("配文过长，请精简后再保存");
+    assertCommerceConsumerCopy(copy);
+    const restricted = commerceRestrictedPhrase(copy);
+    if (restricted) throw new Error(`请将「${restricted}」改为有依据的具体描述`);
+    assertCommerceClaimsGrounded({ ...plan, images: [{ ...image, prompt: "", copy }] }, draft);
+    return {
+        ...image,
+        copy,
+        versions: image.versions?.map((version) => (version.taskId === image.taskId ? { ...version, copy } : version)),
     };
 }
 
@@ -251,6 +267,13 @@ export function commerceImageReferences(draft: EcommerceDraft, image: EcommerceP
         return [...draft.references.filter((ref) => ref.role === "primary" || (ref.role === "model" && commerceImageUsesModel(draft, image))), template];
     }
     return activeCommerceReferences(draft).filter((ref) => (ref.role !== "sku" || ref.resourceId === draft.skus.find((sku) => sku.id === image.skuId)?.resourceId) && (ref.role !== "model" || commerceImageUsesModel(draft, image)));
+}
+
+/** 报价和实际提交共用素材顺序。微调时将原作品放在第一位，保留原有商品素材。 */
+export function commerceEditReferences(draft: EcommerceDraft, image: EcommercePlan["images"][number], originalResourceId?: string) {
+    const refs = commerceImageReferences(draft, image, (image.referenceScreen?.screenIndex || 1) - 1, false);
+    if (!originalResourceId) return refs;
+    return [{ resourceId: originalResourceId, role: "style" as const, name: "待修改的原作品" }, ...refs.filter((ref) => ref.resourceId !== originalResourceId)];
 }
 
 export function commerceImageUsesModel(draft: EcommerceDraft, image: EcommercePlan["images"][number]) {

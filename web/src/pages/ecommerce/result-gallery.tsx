@@ -2,6 +2,7 @@ import { Button, Input, Popconfirm, Popover, Select } from "antd";
 import { ArrowDownToLine, Crop, Images, Languages, Layers3, Maximize2, Paintbrush2, RotateCcw, RotateCw, Scissors, Sparkles, Trash2, Type, X } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { ModelPicker } from "@/components/model-picker";
+import { SegmentedControl } from "@/components/ui/base/segmented-control/segmented-control";
 import { RollingCreditAmount } from "@/components/rolling-credit-text";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { systemModelQuoteRequest } from "@/lib/model-pricing";
@@ -12,7 +13,8 @@ import type { GenerationTask } from "@/services/api/task-center";
 import type { EcommerceDraft, EcommercePlan, EcommercePlanImage } from "@/services/api/ecommerce";
 import type { AiConfig } from "@/stores/use-config-store";
 import { imageSizeLabel, imageTypes, labelOf } from "./catalog";
-import { commerceGenerationRatio, commerceImageReferences } from "./workflow";
+import { commerceGenerationRatio, commerceEditReferences, manuallyEditedCommerceImage } from "./workflow";
+import { commerceAllowsText } from "./creative-controls";
 import type { EcommerceExportItem } from "./export";
 import { writeCommerceImageTransfer } from "./image-transfer";
 import { commerceCanvasAspect } from "./canvas-layout";
@@ -37,41 +39,61 @@ const pendingImageTools = [
 ] as const;
 
 export function SingleImageEditor({
+    inModal = false,
     config,
     draft,
     image,
     imageModels,
     onClose,
     onGenerate,
+    originalResourceId,
+    onSaveCopy,
 }: {
+    inModal?: boolean;
     config: AiConfig;
     draft: EcommerceDraft;
     image: EcommercePlanImage;
     imageModels: string[];
     onClose: () => void;
-    onGenerate: (image: EcommercePlanImage) => Promise<void>;
+    onGenerate: (image: EcommercePlanImage, originalResourceId?: string) => Promise<void>;
+    originalResourceId?: string;
+    onSaveCopy?: (image: EcommercePlanImage, copy: string) => Promise<void>;
 }) {
-    const [edited, setEdited] = useState<EcommercePlanImage>(() => ({
-        ...image,
-        copy: "",
-        manualPrompt: true,
-        prompt: image.manualPrompt
-            ? image.prompt
-            : [image.prompt, image.copy?.trim() && !commerceCopyHasDirections(image.copy) ? `成品文案与位置：\n${image.copy}\n文字完整放在画幅内，按本提示词指定位置排版，不遮挡商品。` : ""].filter(Boolean).join("\n\n"),
-    }));
+    const canEditCopy = Boolean(onSaveCopy && image.taskId && commerceAllowsText(draft, image.imageType));
+    const [mode, setMode] = useState<"copy" | "edit" | "redesign">(originalResourceId ? "edit" : "redesign");
+    const [copy, setCopy] = useState(image.copy || "");
+    const [edited, setEdited] = useState(image);
     const [request, setRequest] = useState("");
     const [cost, setCost] = useState<number>();
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const lock = useRef(false);
     const profile = modelCapabilityConfigFor(config, edited.imageModel).image;
-    const refs = commerceImageReferences(draft, edited, 0, false);
+    const copyOnly = mode === "copy";
+    const reference = mode === "edit" ? originalResourceId : undefined;
+    const approvedCopy = commerceAllowsText(draft, edited.imageType) && edited.copy?.trim() && !commerceCopyHasDirections(edited.copy) ? edited.copy : "";
+    const next = {
+        ...edited,
+        manualPrompt: true,
+        prompt: `${edited.prompt}\n\n用户本轮修改要求（优先于原方案）：${request.trim()}`,
+    };
+    const missingSlice = draft.referenceMode === "detail" && !edited.referenceScreen?.resourceId;
+    const refs = copyOnly || missingSlice ? [] : commerceEditReferences(draft, manuallyEditedCommerceImage(image, next), reference);
+    const maxRefs = Math.min(20, profile?.references.maxImages || 0);
+    const unavailable = missingSlice
+        ? "当前作品缺少对应的详情页参考裁片，暂时无法生成。"
+        : mode === "edit" && !reference
+          ? "原作品暂时不可用，请选择重新设计。"
+          : refs.length > maxRefs
+            ? `共需 ${refs.length} 张参考图，当前模型最多支持 ${maxRefs} 张。请更换模型${reference ? "或选择重新设计" : ""}。`
+            : "";
     // Quote the size the image is generated at (自动 resolves to the platform recommendation).
     const quotedRatio = commerceGenerationRatio(config, draft, edited);
     useEffect(() => {
-        const controller = new AbortController();
         setCost(undefined);
         setError("");
+        if (copyOnly || unavailable) return;
+        const controller = new AbortController();
         const request = systemModelQuoteRequest(config, edited.imageModel, "image", {
             capability: "image",
             input: { textCount: 1, imageCount: refs.length, referenceImageCount: refs.length, videoCount: 0, audioCount: 0, characterCount: 0 },
@@ -88,83 +110,124 @@ export function SingleImageEditor({
                 });
         else setError("当前模型无法使用这些参数，请重新选择");
         return () => controller.abort();
-    }, [config, edited.imageModel, quotedRatio, edited.resolution, refs.length]);
+    }, [config, edited.imageModel, quotedRatio, edited.resolution, refs.length, copyOnly, unavailable]);
+    const submit = async () => {
+        if (lock.current) return;
+        lock.current = true;
+        setBusy(true);
+        setError("");
+        try {
+            if (copyOnly) {
+                if (!canEditCopy || !onSaveCopy) throw new Error("这张作品暂时无法修改文案");
+                await onSaveCopy(image, copy);
+            } else {
+                if (unavailable || cost == null || !request.trim()) return;
+                if (new TextEncoder().encode(next.prompt).length > 32000) throw new Error("累计修改要求过长，请先精简本次要求");
+                await onGenerate({ ...next, copy: approvedCopy }, reference);
+            }
+            onClose();
+        } catch (cause) {
+            setError(cause instanceof Error ? cause.message : "修改失败，请重试");
+        } finally {
+            lock.current = false;
+            setBusy(false);
+        }
+    };
     return (
-        <section className="ecommerce-image-editor" aria-label="单张图片 AI 编辑">
-            <header>
-                <div>
-                    <Sparkles size={17} />
-                    <strong>重新编辑这张图片</strong>
-                </div>
-                <Button type="text" aria-label="关闭图片编辑" icon={<X size={17} />} onClick={onClose} disabled={busy} />
-            </header>
-            <p>写下想调整的画面、文字或布局，让这张作品更贴近你的想法。</p>
-            <label className="ecommerce-field">
-                <span>修改要求</span>
-                <Input.TextArea aria-label="图片修改要求" placeholder="例如：标题分成两行，留白再多一些，保留商品原有颜色" autoSize={{ minRows: 4, maxRows: 8 }} value={request} onChange={(event) => setRequest(event.target.value)} />
-            </label>
-            <label className="ecommerce-field">
-                <span>图片模型</span>
-                <ModelPicker
-                    config={config}
-                    capability="image"
-                    value={edited.imageModel}
-                    modelFilter={(value) => imageModels.includes(value) && (modelCapabilityConfigFor(config, value).image?.references.maxImages || 0) >= refs.length}
-                    requirements={{ input: { textCount: 1, imageCount: refs.length, referenceImageCount: refs.length, videoCount: 0, audioCount: 0, characterCount: 0 } }}
-                    fullWidth
-                    showOptionPrices
-                    onChange={(value) => {
-                        const next = modelCapabilityConfigFor(config, value).image;
-                        setEdited({ ...edited, imageModel: value, ratio: next?.size.default || "1:1", resolution: next?.resolution.supported ? next.resolution.default : next?.quality.default || "auto" });
-                    }}
+        <section className={inModal ? "ecommerce-image-editor in-modal" : "ecommerce-image-editor"} aria-label="单张图片 AI 编辑">
+            {!inModal && (
+                <header>
+                    <div>
+                        <Sparkles size={17} />
+                        <strong>重新编辑这张图片</strong>
+                    </div>
+                    <Button type="text" aria-label="关闭图片编辑" icon={<X size={17} />} onClick={onClose} disabled={busy} />
+                </header>
+            )}
+            {onSaveCopy ? (
+                <SegmentedControl<"copy" | "edit" | "redesign">
+                    block
+                    ariaLabel="改稿方式"
+                    value={mode}
+                    disabled={busy}
+                    onChange={setMode}
+                    options={[
+                        { value: "copy", label: "修改文案", disabled: !canEditCopy, title: canEditCopy ? "只保存作品配文" : "请在允许添加文字的已生成作品中修改配文" },
+                        { value: "edit", label: "修改画面", disabled: !originalResourceId, title: originalResourceId ? "以当前作品为参考" : "原作品暂不可用" },
+                        { value: "redesign", label: "重新设计" },
+                    ]}
                 />
-            </label>
-            <div className="ecommerce-image-editor-parameters">
-                <label className="ecommerce-field">
-                    <span>图片比例</span>
-                    <Select aria-label="单图图片比例" value={edited.ratio} options={profile?.size.values.map((value) => ({ value, label: imageSizeLabel(value) }))} onChange={(ratio) => setEdited({ ...edited, ratio })} />
-                </label>
-                <label className="ecommerce-field">
-                    <span>分辨率 / 画质</span>
-                    <Select
-                        aria-label="单图分辨率"
-                        value={edited.resolution}
-                        options={(profile?.resolution.supported ? profile.resolution.values : [profile?.quality.default || "auto"]).map((value) => ({ value, label: value.toUpperCase() }))}
-                        onChange={(resolution) => setEdited({ ...edited, resolution })}
-                    />
-                </label>
-            </div>
-            {error ? <p role="alert">{error}</p> : null}
-            <footer>
-                <span>
-                    1 张 · {cost == null ? "正在计算积分" : "预计 "}
-                    <RollingCreditAmount value={cost ?? null} />
-                    {cost == null ? null : " 积分"}
-                </span>
-                <Button
-                    type="primary"
-                    icon={<Sparkles size={15} />}
-                    loading={busy}
-                    disabled={cost == null || !request.trim()}
-                    onClick={async () => {
-                        if (lock.current) return;
-                        lock.current = true;
-                        setBusy(true);
-                        setError("");
-                        try {
-                            await onGenerate({ ...edited, prompt: `${edited.prompt}\n\n用户本轮修改要求（优先于原方案）：${request.trim()}` });
-                            onClose();
-                        } catch (cause) {
-                            setError(cause instanceof Error ? cause.message : "重新生成失败");
-                        } finally {
-                            lock.current = false;
-                            setBusy(false);
-                        }
-                    }}
-                >
-                    重新生成
-                </Button>
-            </footer>
+            ) : null}
+            {copyOnly ? (
+                <>
+                    <p>只更新这张作品的配文，图片中的文字保持原样。需要改图中文字时请选择“修改画面”。</p>
+                    <label className="ecommerce-field">
+                        <span>作品配文</span>
+                        <Input.TextArea aria-label="作品配文" autoSize={{ minRows: 4, maxRows: 10 }} value={copy} disabled={busy} onChange={(event) => setCopy(event.target.value)} />
+                    </label>
+                    {error ? <p role="alert">{error}</p> : null}
+                    <footer>
+                        <span>不生成图片，不消耗积分</span>
+                        <Button type="primary" disabled={!canEditCopy || copy.trim() === (image.copy || "").trim()} loading={busy} onClick={submit}>
+                            保存文案
+                        </Button>
+                    </footer>
+                </>
+            ) : (
+                <>
+                    <p>{reference ? "将原作品作为第一张参考图，尽量保持未指定修改的部分。生成结果可能与原图有差异。" : "根据商品资料、原方案和修改要求生成新版本，不引用当前成图。"}</p>
+                    <label className="ecommerce-field">
+                        <span>修改要求</span>
+                        <Input.TextArea aria-label="图片修改要求" placeholder="例如：标题分成两行，留白再多一些，保留商品原有颜色" autoSize={{ minRows: 4, maxRows: 8 }} value={request} onChange={(event) => setRequest(event.target.value)} />
+                    </label>
+                    <label className="ecommerce-field">
+                        <span>图片模型</span>
+                        <ModelPicker
+                            config={config}
+                            capability="image"
+                            value={edited.imageModel}
+                            modelFilter={(value) => imageModels.includes(value) && (modelCapabilityConfigFor(config, value).image?.references.maxImages || 0) >= refs.length}
+                            requirements={{ input: { textCount: 1, imageCount: refs.length, referenceImageCount: refs.length, videoCount: 0, audioCount: 0, characterCount: 0 } }}
+                            fullWidth
+                            showOptionPrices
+                            onChange={(value) => {
+                                const next = modelCapabilityConfigFor(config, value).image;
+                                setEdited({ ...edited, imageModel: value, ratio: next?.size.default || "1:1", resolution: next?.resolution.supported ? next.resolution.default : next?.quality.default || "auto" });
+                            }}
+                        />
+                    </label>
+                    <div className="ecommerce-image-editor-parameters">
+                        <label className="ecommerce-field">
+                            <span>图片比例</span>
+                            <Select aria-label="单图图片比例" value={edited.ratio} options={profile?.size.values.map((value) => ({ value, label: imageSizeLabel(value) }))} onChange={(ratio) => setEdited({ ...edited, ratio })} />
+                        </label>
+                        <label className="ecommerce-field">
+                            <span>分辨率 / 画质</span>
+                            <Select
+                                aria-label="单图分辨率"
+                                value={edited.resolution}
+                                options={(profile?.resolution.supported ? profile.resolution.values : [profile?.quality.default || "auto"]).map((value) => ({ value, label: value.toUpperCase() }))}
+                                onChange={(resolution) => setEdited({ ...edited, resolution })}
+                            />
+                        </label>
+                    </div>
+                    {unavailable || error ? <p role="alert">{unavailable || error}</p> : null}
+                    <footer>
+                        {unavailable || (error && cost == null) ? (
+                            <span>暂时无法生成</span>
+                        ) : (
+                            <span>
+                                1 张 · {cost == null ? "正在计算积分" : "预计 "}
+                                <RollingCreditAmount value={cost ?? null} />
+                                {cost == null ? null : " 积分"}
+                            </span>
+                        )}
+                        <Button type="primary" icon={<Sparkles size={15} />} loading={busy} disabled={Boolean(unavailable) || cost == null || !request.trim()} onClick={submit}>
+                            重新生成
+                        </Button>
+                    </footer>
+                </>
+            )}
         </section>
     );
 }
