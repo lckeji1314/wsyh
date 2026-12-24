@@ -37,6 +37,10 @@ func TestAgentEventReplay(t *testing.T) {
 	for _, mode := range []string{"hot", "archived", "compact-between-pages", "archive-unreadable", "archive-missing", "page-read-error", "second-page-error", "live-from-zero", "initial-tail", "resume-zero", "cleanup-pending", "archived-legacy-prefix", "journal-hole"} {
 		t.Run(mode, func(t *testing.T) {
 			router, db, _ := skillAuthorizationFixture(t)
+			// 迁移会清理未完成两步验证的旧管理员会话。跨账号回放需要已登录的管理员。
+			if err := db.Model(&model.AuthSession{}).Where("id = ?", "skill-admin").Update("totp_verified_at", time.Now()).Error; err != nil {
+				t.Fatal(err)
+			}
 			if err := database.MigrateSchema(db); err != nil {
 				t.Fatal(err)
 			}

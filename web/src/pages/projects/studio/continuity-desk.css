@@ -40,7 +40,7 @@
     gap: var(--space-1);
     text-align: left;
     padding: var(--space-3);
-    border-left: 3px solid var(--drama-line-strong);
+    border: 1px solid var(--drama-line-strong);
     background: var(--surface);
 }
 .continuity-ticket:hover,

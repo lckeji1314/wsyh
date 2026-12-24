@@ -173,8 +173,9 @@
     list-style: none;
 }
 .ecs-remake-summary li {
-    padding-inline-start: var(--space-3);
-    border-inline-start: 2px solid var(--user-border-strong);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--user-radius-button);
+    background: var(--user-surface-muted);
 }
 .ecs-remake-summary p {
     white-space: pre-line;

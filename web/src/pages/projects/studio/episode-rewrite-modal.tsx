@@ -128,7 +128,7 @@ function ComparedShot({ shot }: { shot?: DramaShot }) {
             </div>
             {shot.action ? <p className="whitespace-pre-wrap">{shot.action}</p> : null}
             {shot.dialogue ? (
-                <p className="whitespace-pre-wrap border-l-2 border-border pl-2">
+                <p className="rounded-md bg-muted/60 px-2 py-1 whitespace-pre-wrap">
                     {shot.speaker ? <b>{shot.speaker}　</b> : null}
                     {shot.dialogue}
                 </p>

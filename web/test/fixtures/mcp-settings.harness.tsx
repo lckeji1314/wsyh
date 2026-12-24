@@ -614,6 +614,7 @@ test("快速接入新建授权并规范化 IP，安装提示词和原始令牌�
 
     await render(<QuickConnect userId="user-a" />);
     expect(field("授权备注").value).toBe("我的 Agent");
+    for (let attempt = 0; attempt < 40 && !host.querySelector(".mcp-capabilities summary"); attempt++) await settle();
     expect(host.textContent).toContain("查看 1 项可用工具");
     expect(post.mock.calls.map(([path]) => path)).toEqual(["/mcp-access/capabilities/preview"]);
     expect(host.textContent).not.toContain("Agent 客户端");

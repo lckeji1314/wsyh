@@ -33,7 +33,11 @@ describe("新建场景的模板参数显式传入", () => {
     });
 
     test("新建走模板工厂，不再走带默认演员的 createPrevisScene", () => {
-        expect(hook).toContain('createPrevisSceneFromTemplate(templateId, translate("canvasPage.previs.shot", { index: shotIndex }))');
+        const insert = slice(hook, "const insertPrevisScene = useCallback", "const createPrevisShot = useCallback");
+        const create = slice(hook, "const createPrevisShot = useCallback", "const createPrevisContinuation = useCallback");
+        expect(insert).toContain('build(translate("canvasPage.previs.shot", { index: shotIndex }))');
+        expect(create).toContain("insertPrevisScene(");
+        expect(create).toContain("createPrevisSceneFromTemplate(templateId, title)");
         expect(canvasPageZh.previs.shot).toBe("镜头 {{index}}");
         expect(hook).not.toContain("createPrevisScene(");
     });
@@ -69,7 +73,11 @@ describe("已有场景不触发模板选择", () => {
 
     test("workbench 自身不含模板选择逻辑：打开已保存场景不改写内容", () => {
         expect(workbench).not.toContain("PREVIS_TEMPLATES");
-        expect(workbench).not.toContain("createPrevisSceneFromTemplate");
+        const newScene = slice(workbench, "const newScene = async", "const dialogue =");
+        expect(workbench).toContain("onNew={onContinue ? newScene : undefined}");
+        expect(newScene).toContain('createPrevisSceneFromTemplate("empty", "空白镜头")');
+        expect(newScene).toContain("onContinue(source.id, next)");
+        expect(workbench.replace(newScene, "")).not.toMatch(/createPrevisSceneFromTemplate\s*\(/);
     });
 });
 

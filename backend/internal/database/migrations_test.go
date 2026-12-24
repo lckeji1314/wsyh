@@ -443,7 +443,7 @@ func assertRetireDiscoverUpgrade(t *testing.T, db *gorm.DB) {
 
 func createUnrelatedUpgradeTables(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	if err := db.AutoMigrate(&model.DramaCast{}, &model.DramaEpisode{}, &model.DramaShot{}, &model.DramaJob{}, &model.DramaSegment{}, &model.DramaTake{}, &model.ApiCallLog{}); err != nil {
+	if err := db.AutoMigrate(&model.DramaCast{}, &model.DramaEpisode{}, &model.DramaShot{}, &model.DramaJob{}, &model.DramaSegment{}, &model.DramaTake{}, &model.ApiCallLog{}, &model.EcommerceProject{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -816,6 +816,7 @@ func setupMembershipRetirementDB(t *testing.T, through int64) *gorm.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
+	createUnrelatedUpgradeTables(t, db)
 	if err := db.AutoMigrate(&customSchemaMigration{}, &model.TopupProduct{}, &model.PaymentOrder{}, &model.BillingOrder{}, &model.CreditAccount{}, &model.CreditLedgerEntry{}, &model.UserGroup{}, &model.User{}); err != nil {
 		t.Fatal(err)
 	}

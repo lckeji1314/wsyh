@@ -11,6 +11,7 @@ for (const [key, value] of Object.entries({
     localStorage: dom.localStorage,
     sessionStorage: dom.sessionStorage,
     HTMLElement: dom.HTMLElement,
+    Image: dom.Image,
     HTMLAnchorElement: dom.HTMLAnchorElement,
     HTMLInputElement: dom.HTMLInputElement,
     HTMLTextAreaElement: dom.HTMLTextAreaElement,
