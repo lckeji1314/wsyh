@@ -185,14 +185,6 @@ func (s *Service) validateCanvasMediaAssets(userID string, raw json.RawMessage) 
 	return s.canvasDomain().ValidateCanvasMediaAssets(userID, raw)
 }
 
-func (s *Service) validateAssetCanvasReferences(userID string, asset model.Asset) error {
-	return s.canvasDomain().ValidateAssetCanvasReferences(userID, asset)
-}
-
-func (s *Service) validateAssetReplacementCanvasReferences(userID string, replacement []model.Asset) error {
-	return s.canvasDomain().ValidateAssetReplacementCanvasReferences(userID, replacement)
-}
-
 func (s *Service) UserDataSnapshot(userID string) (UserDataSnapshot, error) {
 	return s.canvasDomain().UserDataSnapshot(userID)
 }

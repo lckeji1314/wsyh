@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import * as storage from "../src/lib/localforage-storage";
 import { emptyEcommerceDraft, type EcommerceProject } from "../src/services/api/ecommerce";
 import {
     clearEcommercePlanningReceipt,
@@ -260,4 +261,19 @@ describe("电商项目跨页面恢复", () => {
             else Reflect.deleteProperty(globalThis, "window");
         }
     });
+});
+
+test("损坏的本机图片清单不参与恢复，也不覆盖已有检查点", async () => {
+    const valid = { sessionId: crypto.randomUUID(), project: project(), draft: emptyEcommerceDraft(), plan: null, creationMode: "ai", autoGenerate: false } satisfies EcommerceWorkspaceCheckpoint;
+    const invalid = { ...valid, plan: { images: [null] } } as unknown as EcommerceWorkspaceCheckpoint;
+    const store = spyOn(storage, "localForageStorageForScope").mockReturnValue({ getItem: async () => JSON.stringify(invalid), setItem: () => {}, removeItem: () => {} });
+    try {
+        const scope = crypto.randomUUID();
+        expect(await readEcommerceWorkspace(scope)).toBeNull();
+        await writeEcommerceWorkspace(scope, valid);
+        await expect(writeEcommerceWorkspace(scope, invalid)).rejects.toThrow("图片");
+        expect(await readEcommerceWorkspace(scope)).toEqual(valid);
+    } finally {
+        store.mockRestore();
+    }
 });

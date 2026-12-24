@@ -9,9 +9,22 @@ import { useAssetStore } from "@/stores/use-asset-store";
 import { loadAssetsForUse } from "@/services/user-data-sync";
 import type { EcommercePlanImage } from "@/services/api/ecommerce";
 import { ecommerceOutputSize } from "./output-size";
+import { commerceImageGroup } from "./production-groups";
 
-export type EcommerceExportItem = { image: EcommercePlanImage; assetId: string; index: number; resourceId?: string };
+const deliveryFolders = { main: "01_商品主图", set: "02_产品套图", detail: "03_商品详情页", other: "04_其他作品" };
+export type EcommerceExportItem = { image: EcommercePlanImage; assetId: string; index: number; resourceId?: string; groupId?: keyof typeof deliveryFolders };
 export type EcommerceDownload = { blob: Blob; fileName: string };
+
+function deliveryGroup(item: EcommerceExportItem) {
+    return item.groupId ?? commerceImageGroup(item.image, item.image.sourceDraft);
+}
+
+/** 仅调整交付顺序，保留方案、详情页和历史轮次中的位置。 */
+export function orderedCommerceDelivery(items: EcommerceExportItem[], order: readonly string[]) {
+    const groups = Object.keys(deliveryFolders);
+    const rank = new Map(order.map((id, index) => [id, index]));
+    return [...items].sort((a, b) => groups.indexOf(deliveryGroup(a)) - groups.indexOf(deliveryGroup(b)) || (rank.get(a.image.taskId!) ?? order.length) - (rank.get(b.image.taskId!) ?? order.length)).map((item, index) => ({ ...item, index }));
+}
 
 function deliverDownload(blob: Blob, fileName: string): EcommerceDownload {
     saveAs(blob, fileName);
@@ -68,12 +81,21 @@ export function startEcommerceDownload(items: EcommerceExportItem[]): boolean {
         form.action = `${String(apiBaseURL).replace(/\/+$/, "")}/ecommerce/download`;
         form.hidden = true;
         form.target = frame.name;
-        for (const item of items) {
+        const groups = items.map(deliveryGroup);
+        const categorized = groups.some((group) => group !== "other");
+        for (const [index, item] of items.entries()) {
             const field = document.createElement("input");
             field.type = "hidden";
             field.name = "resourceId";
             field.value = item.resourceId!;
             form.append(field);
+            if (categorized) {
+                const group = document.createElement("input");
+                group.type = "hidden";
+                group.name = "groupId";
+                group.value = groups[index];
+                form.append(group);
+            }
         }
         document.body.append(form);
         submitted = true;
@@ -94,7 +116,7 @@ export function startEcommerceDownload(items: EcommerceExportItem[]): boolean {
 async function imageBlob(assetId: string): Promise<Blob> {
     if (!useAssetStore.getState().assets.some((item) => item.id === assetId)) await loadAssetsForUse([assetId]);
     const asset = useAssetStore.getState().assets.find((item) => item.id === assetId && item.kind === "image");
-    if (!asset || asset.kind !== "image") throw new Error("图片尚未保存到资产库，请稍后重试");
+    if (!asset || asset.kind !== "image") throw new Error("图片尚未保存到素材库，请稍后重试");
     if (asset.data.storageKey) {
         const stored = await getResourceBlob(asset.data.storageKey, "ecommerce-export");
         if (stored) return stored;
@@ -142,10 +164,13 @@ export async function downloadEcommerceImage(item: EcommerceExportItem) {
 
 export async function exportEcommerceZip(projectName: string, items: EcommerceExportItem[]) {
     if (!items.length) throw new Error("请先选择已完成的图片");
+    const sequence = { main: 0, set: 0, detail: 0, other: 0 };
     const files = await Promise.all(
         items.map(async (item) => {
+            const group = deliveryGroup(item);
+            const number = String(++sequence[group]).padStart(2, "0");
             const data = await composedImageBlob(item);
-            return { name: `${safeName(item.image.imageType)}/${String(item.index + 1).padStart(2, "0")}.${imageExtension(data)}`, data };
+            return { name: `${deliveryFolders[group]}/${number}.${imageExtension(data)}`, data };
         }),
     );
     files.push({

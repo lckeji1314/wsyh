@@ -2,14 +2,19 @@ import { createContext, useContext, useLayoutEffect, useRef, useState, type Reac
 
 const WorkspaceTopBarMountContext = createContext<HTMLElement | null | undefined>(undefined);
 const WorkspaceTopBarMountSetterContext = createContext<(node: HTMLElement | null) => void>(() => undefined);
+const WorkspaceCreationFocusContext = createContext<boolean>(false);
+const WorkspaceCreationFocusSetterContext = createContext<(active: boolean) => void>(() => undefined);
 
 export function WorkspaceTopBarExtensionProvider({ children }: { children: ReactNode }) {
     const [mount, setMount] = useState<HTMLElement | null>(null);
+    const [creationFocusActive, setCreationFocusActive] = useState(false);
 
     return (
         <WorkspaceTopBarMountSetterContext.Provider value={setMount}>
             <WorkspaceTopBarMountContext.Provider value={mount}>
-                {children}
+                <WorkspaceCreationFocusSetterContext.Provider value={setCreationFocusActive}>
+                    <WorkspaceCreationFocusContext.Provider value={creationFocusActive}>{children}</WorkspaceCreationFocusContext.Provider>
+                </WorkspaceCreationFocusSetterContext.Provider>
             </WorkspaceTopBarMountContext.Provider>
         </WorkspaceTopBarMountSetterContext.Provider>
     );
@@ -29,4 +34,12 @@ export function WorkspaceTopBarExtensionSlot() {
 
 export function useWorkspaceTopBarMount() {
     return useContext(WorkspaceTopBarMountContext);
+}
+
+export function useWorkspaceCreationFocus() {
+    return useContext(WorkspaceCreationFocusContext);
+}
+
+export function useSetWorkspaceCreationFocus() {
+    return useContext(WorkspaceCreationFocusSetterContext);
 }

@@ -2,6 +2,7 @@ package mcpintegration
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"yingce/backend/internal/model"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -33,6 +36,30 @@ func TestMCPTransportDoesNotForwardCredentialsAcrossOrigins(t *testing.T) {
 	}
 	if calls.Load() != 0 {
 		t.Fatal("cross-origin requests reached network transport")
+	}
+}
+
+func TestMCPRefreshOnlyRetainsUnchangedTools(t *testing.T) {
+	old := []Tool{{Name: "keep"}, {Name: "remove"}, {Name: "schema"}, {Name: "behavior"}, {Name: "description"}}
+	raw, _ := json.Marshal(old)
+	row := model.MCPConnection{Enabled: true, ToolsJSON: string(raw), AllowedToolsJSON: `["keep","remove","schema","behavior","description"]`, ToolPoliciesJSON: `{"keep":{"type":"object"},"schema":{"type":"object"},"remove":{"type":"object"}}`}
+	next := []Tool{{Name: "keep"}, {Name: "new"}, {Name: "schema", InputSchema: map[string]any{"type": "object"}}, {Name: "behavior", ReadOnly: true}, {Name: "description", Description: "different"}}
+	changes, err := refreshToolGrants(&row, next)
+	if err != nil || len(changes.Changed) != 3 || len(changes.Removed) != 1 || len(changes.Added) != 1 || !row.Enabled || row.AllowedToolsJSON != `["keep"]` || row.ToolPoliciesJSON != `{"keep":{"type":"object"}}` {
+		t.Fatalf("refresh = %+v %v grants=%s policies=%s", changes, err, row.AllowedToolsJSON, row.ToolPoliciesJSON)
+	}
+	if _, err := refreshToolGrants(&row, nil); err != nil || row.Enabled || row.AllowedToolsJSON != "[]" {
+		t.Fatalf("removed all tools: enabled=%v err=%v", row.Enabled, err)
+	}
+}
+
+func TestMCPCheckDoesNotEchoRemoteErrors(t *testing.T) {
+	t.Setenv("CANVAS_MCP_ALLOWED_PRIVATE_HOSTS", "127.0.0.1")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "private-token", http.StatusUnauthorized) }))
+	defer server.Close()
+	_, err := discover(t.Context(), remoteConfig{URL: server.URL, Transport: "streamable_http"})
+	if err == nil || !strings.Contains(err.Error(), "认证失败") || strings.Contains(err.Error(), "private-token") {
+		t.Fatalf("unexpected auth diagnostic %v", err)
 	}
 }
 

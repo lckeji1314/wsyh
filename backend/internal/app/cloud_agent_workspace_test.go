@@ -54,6 +54,28 @@ func TestCloudAgentWorkspaceAdmissionAndGovernance(t *testing.T) {
 	if open("home") != nil || open("canvases") != nil {
 		t.Fatal("ordinary user lost personal routes")
 	}
+	for _, tc := range []struct{ ecommerce, image, video bool }{
+		{image: true, video: true},
+		{ecommerce: true, image: true},
+		{ecommerce: true, video: true},
+	} {
+		features := defaultFeatureAvailability()
+		features.EcommerceEnabled, features.ImageWorkbenchEnabled = tc.ecommerce, tc.image
+		features.EcommerceVideoEnabled, features.VideoWorkbenchEnabled = tc.video, !tc.video
+		saveAdmissionFeatures(t, service, features)
+		result, err := cloudAgentWorkspaceRead(service.repo, "user", &state, cloudAgentStoryboardCall(t, agenttool.WorkspaceRead, "pages", map[string]any{"section": "pages"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pages := result.(map[string]any)["pages"].(map[string]string)
+		for id, enabled := range map[string]bool{"image": tc.image, "video": tc.video} {
+			want := tc.ecommerce && enabled
+			_, listed := pages[id]
+			if err := open(id); listed != want || (err == nil) != want {
+				t.Fatalf("%s with %+v: listed=%v, open=%v, want access=%v", id, tc, listed, err, want)
+			}
+		}
+	}
 	if err = service.authorizeAgentPage("user", &CloudAgentPageContext{Kind: "workspace", PageID: "channels"}); err == nil {
 		t.Fatal("forged admin page")
 	}

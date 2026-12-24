@@ -52,8 +52,6 @@ export const frFR: Messages = {
             projects: "Studio de courts métrages",
             ecommerce: "Agent e-commerce",
             canvas: "Canevas libre",
-            toolboxImage: "Génération d'images",
-            toolboxVideo: "Audiovisuel",
             skills: "Compétences",
             plugins: "Extensions",
             mcp: "Accès MCP",
@@ -81,8 +79,6 @@ export const frFR: Messages = {
             plugins: "Extensions",
             mcp: "Accès MCP",
             settings: "Paramètres",
-            toolboxImage: "Génération d'images",
-            toolboxVideo: "Audiovisuel",
         },
     },
     shell: {
@@ -284,6 +280,7 @@ export const frFR: Messages = {
             mismatch: "Les mots de passe ne correspondent pas",
             success: "Mot de passe réinitialisé. Connectez-vous avec le nouveau mot de passe.",
             failed: "Échec de la réinitialisation",
+            mailHelp: "Code non reçu ?",
             notReceived:
                 "Pas d'e-mail ? Vérifiez vos spams et que l'adresse est bien celle liée au compte. Les comptes créés par téléphone ou LinuxDO sans mot de passe ne peuvent pas être récupérés par e-mail : connectez-vous comme d'habitude et définissez un mot de passe dans les paramètres du compte.",
         },

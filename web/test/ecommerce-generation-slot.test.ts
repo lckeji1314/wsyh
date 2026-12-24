@@ -3,6 +3,10 @@ import { assertCommerceBatchHealthy, CommerceBatchPausedError, submitCommerceTas
 import { ApiError } from "../src/services/api/request";
 
 describe("commerce account task slots", () => {
+    test("cancellation and recoverable media pause the batch with distinct actions", () => {
+        expect(() => assertCommerceBatchHealthy([{ status: "cancelled" }])).toThrow("任务已取消");
+        expect(() => assertCommerceBatchHealthy([{ status: "failed", canRecoverMedia: true }])).toThrow("重新保存原图");
+    });
     test("a failed image pauses the remaining batch when capacity becomes free", async () => {
         let status = "running";
         let submissions = 0;

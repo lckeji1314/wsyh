@@ -1,6 +1,6 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { App, Button, Input } from "antd";
-import { ArrowLeft, MailQuestion, TriangleAlert } from "lucide-react";
+import { ArrowLeft, Check, LockKeyhole, Mail, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import type { AuthView } from "@/lib/auth-entry";
@@ -13,6 +13,7 @@ type RecoveryStage = "request" | "reset";
 export function AuthRecoveryForm({ settings, onViewChange }: { settings: AuthSettings | null; onViewChange: (view: AuthView) => void }) {
     const { message } = App.useApp();
     const { t } = useTranslation();
+    const fieldId = useId();
     const [stage, setStage] = useState<RecoveryStage>("request");
     const [email, setEmail] = useState("");
     const [emailCode, setEmailCode] = useState("");
@@ -91,6 +92,19 @@ export function AuthRecoveryForm({ settings, onViewChange }: { settings: AuthSet
         setCountdown(0);
     };
 
+    const steps = (
+        <ol className="auth-recovery-steps">
+            <li aria-current={stage === "request" ? "step" : undefined}>
+                <span aria-hidden>{stage === "reset" ? <Check /> : 1}</span>
+                {t("auth.recovery.send")}
+            </li>
+            <li aria-current={stage === "reset" ? "step" : undefined}>
+                <span aria-hidden>2</span>
+                {t("auth.recovery.submit")}
+            </li>
+        </ol>
+    );
+
     const backToLogin = (
         <div className="auth-form-switch">
             <button type="button" className="auth-form-link has-icon" onClick={() => onViewChange("login")}>
@@ -103,19 +117,25 @@ export function AuthRecoveryForm({ settings, onViewChange }: { settings: AuthSet
     if (stage === "request") {
         return (
             <form onSubmit={requestCode} className="auth-form">
+                {steps}
                 {emailDisabled ? <AuthNotice icon={<TriangleAlert className="size-3.5" />}>{t("auth.recovery.disabled")}</AuthNotice> : null}
-                <Input
-                    size="large"
-                    type="email"
-                    value={email}
-                    onChange={(event) => setEmail(event.target.value)}
-                    aria-label={t("auth.recovery.email")}
-                    placeholder={t("auth.recovery.emailPlaceholder")}
-                    autoComplete="email"
-                    inputMode="email"
-                    required
-                    disabled={emailDisabled || sendingCode}
-                />
+                <div className="auth-field">
+                    <label htmlFor={fieldId}>{t("auth.recovery.email")}</label>
+                    <Input
+                        id={fieldId}
+                        prefix={<Mail aria-hidden />}
+                        size="large"
+                        type="email"
+                        value={email}
+                        onChange={(event) => setEmail(event.target.value)}
+                        aria-label={t("auth.recovery.email")}
+                        placeholder={t("auth.recovery.emailPlaceholder")}
+                        autoComplete="email"
+                        inputMode="email"
+                        required
+                        disabled={emailDisabled || sendingCode}
+                    />
+                </div>
                 {captcha.widget}
                 <Button type="primary" htmlType="submit" size="large" block loading={sendingCode} disabled={emailDisabled || captcha.blocked || captcha.busy || countdown > 0}>
                     {countdown > 0 ? t("auth.verification.resendIn", { seconds: countdown }) : t("auth.recovery.send")}
@@ -127,42 +147,55 @@ export function AuthRecoveryForm({ settings, onViewChange }: { settings: AuthSet
 
     return (
         <form onSubmit={submitReset} className="auth-form">
-            <AuthNotice tone="blue" icon={<MailQuestion className="size-3.5" />}>
-                {t("auth.recovery.notReceived")}
-            </AuthNotice>
+            {steps}
+            {/* 让密码管理器把新密码关联到当前重置的账号。 */}
+            <input type="text" name="username" value={email} autoComplete="username" readOnly hidden />
             <div className="auth-form-fields">
-                <div className="auth-code-row">
-                    <Input size="large" value={email} readOnly autoComplete="email" aria-label={t("auth.recovery.email")} />
-                    <Button htmlType="button" size="large" className="auth-code-button" disabled={sendingCode || submitting} onClick={editEmail}>
+                <div className="auth-recovery-recipient">
+                    <Mail aria-hidden />
+                    <bdi>{email}</bdi>
+                    <button type="button" className="auth-form-link" disabled={sendingCode || submitting} onClick={editEmail}>
                         {t("auth.recovery.editEmail")}
-                    </Button>
+                    </button>
                 </div>
-                <div className="auth-code-row">
-                    <Input
-                        size="large"
-                        value={emailCode}
-                        onChange={(event) => setEmailCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
-                        aria-label={t("auth.recovery.code")}
-                        placeholder={t("auth.recovery.codePlaceholder")}
-                        inputMode="numeric"
-                        autoComplete="one-time-code"
-                        required
-                    />
-                    <Button
-                        htmlType="button"
-                        size="large"
-                        className="auth-code-button"
-                        data-counting={countdown > 0 ? "true" : "false"}
-                        loading={sendingCode}
-                        disabled={countdown > 0 || captcha.blocked || captcha.busy}
-                        onClick={() => void sendCode(false)}
-                    >
-                        {countdown > 0 ? t("auth.verification.resendIn", { seconds: countdown }) : t("auth.recovery.resend")}
-                    </Button>
+                <div className="auth-field">
+                    <label htmlFor={`${fieldId}-code`}>{t("auth.recovery.code")}</label>
+                    <div className="auth-code-row">
+                        <Input
+                            id={`${fieldId}-code`}
+                            size="large"
+                            autoFocus
+                            value={emailCode}
+                            onChange={(event) => setEmailCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                            aria-label={t("auth.recovery.code")}
+                            placeholder={t("auth.recovery.codePlaceholder")}
+                            inputMode="numeric"
+                            autoComplete="one-time-code"
+                            required
+                        />
+                        <Button
+                            htmlType="button"
+                            size="large"
+                            className="auth-code-button"
+                            data-counting={countdown > 0 ? "true" : "false"}
+                            loading={sendingCode}
+                            disabled={submitting || countdown > 0 || captcha.blocked || captcha.busy}
+                            onClick={() => void sendCode(false)}
+                        >
+                            {countdown > 0 ? t("auth.verification.resendIn", { seconds: countdown }) : t("auth.recovery.resend")}
+                        </Button>
+                    </div>
+                    <details className="auth-mail-help">
+                        <summary>{t("auth.recovery.mailHelp")}</summary>
+                        {t("auth.recovery.notReceived")}
+                    </details>
                 </div>
-                <div className="auth-form-pair">
+                <div className="auth-field">
+                    <label htmlFor={`${fieldId}-password`}>{t("auth.recovery.newPassword")}</label>
                     <Input.Password
                         size="large"
+                        id={`${fieldId}-password`}
+                        prefix={<LockKeyhole aria-hidden />}
                         value={password}
                         onChange={(event) => setPassword(event.target.value)}
                         aria-label={t("auth.recovery.newPassword")}
@@ -171,7 +204,12 @@ export function AuthRecoveryForm({ settings, onViewChange }: { settings: AuthSet
                         minLength={8}
                         required
                     />
+                </div>
+                <div className="auth-field">
+                    <label htmlFor={`${fieldId}-confirm`}>{t("auth.recovery.confirmPassword")}</label>
                     <Input.Password
+                        id={`${fieldId}-confirm`}
+                        prefix={<LockKeyhole aria-hidden />}
                         size="large"
                         value={confirmPassword}
                         onChange={(event) => setConfirmPassword(event.target.value)}

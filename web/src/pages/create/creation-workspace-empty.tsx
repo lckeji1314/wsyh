@@ -2,7 +2,7 @@
 
 import { ArrowUpRight, Boxes, Check, ChevronRight, Clapperboard, Megaphone, Palette, Puzzle, RefreshCw, ShoppingBag, Sparkles, type LucideIcon } from "lucide-react";
 import { useReducedMotion } from "motion/react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Skill } from "@/services/api/skills";
 import { Popover } from "antd";
 import { useTranslation } from "react-i18next";
@@ -43,10 +43,13 @@ type CreationEmptySuggestProps = {
     onOpenSkill: (skillId: string) => void;
     onOpenLibrary: () => void;
     onRetry: () => void;
+    onPreviewOpenChange?: (open: boolean) => void;
 };
 
-export function CreationEmptySuggest({ skills, status, selectedSkillIds, disabled = false, onUseSkill, onOpenSkill, onOpenLibrary, onRetry }: CreationEmptySuggestProps) {
+export function CreationEmptySuggest({ skills, status, selectedSkillIds, disabled = false, onUseSkill, onOpenSkill, onOpenLibrary, onRetry, onPreviewOpenChange }: CreationEmptySuggestProps) {
     const { t } = useTranslation();
+    const listRef = useRef<HTMLDivElement>(null);
+    const [overflowState, setOverflowState] = useState({ start: false, end: false });
     const availableSkills = useMemo(() => {
         const unique = new Map<string, Skill>();
         for (const skill of skills) {
@@ -68,11 +71,45 @@ export function CreationEmptySuggest({ skills, status, selectedSkillIds, disable
         if (disabled || status !== "ready") setPreviewSkillId("");
     }, [disabled, status]);
 
+    useEffect(() => {
+        onPreviewOpenChange?.(Boolean(previewSkillId));
+    }, [previewSkillId, onPreviewOpenChange]);
+
     const loading = status === "idle" || status === "loading" || (status === "ready" && recommendation.catalogKey !== catalogKey);
-    const recommended = recommendation.ids.flatMap((id) => {
-        const skill = availableSkills.get(id);
-        return skill ? [skill] : [];
-    });
+    const recommended = useMemo(
+        () =>
+            recommendation.ids.flatMap((id) => {
+                const skill = availableSkills.get(id);
+                return skill ? [skill] : [];
+            }),
+        [availableSkills, recommendation.ids],
+    );
+
+    useLayoutEffect(() => {
+        const node = listRef.current;
+        if (!node || loading || !recommended.length) {
+            setOverflowState({ start: false, end: false });
+            return;
+        }
+        const syncOverflow = () => {
+            const maxScroll = Math.max(0, node.scrollWidth - node.clientWidth);
+            const start = node.scrollLeft > 2;
+            const end = maxScroll > 2 && node.scrollLeft < maxScroll - 2;
+            setOverflowState((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
+        };
+        syncOverflow();
+        node.addEventListener("scroll", syncOverflow, { passive: true });
+        if (typeof ResizeObserver === "undefined") {
+            return () => node.removeEventListener("scroll", syncOverflow);
+        }
+        const observer = new ResizeObserver(syncOverflow);
+        observer.observe(node);
+        return () => {
+            node.removeEventListener("scroll", syncOverflow);
+            observer.disconnect();
+        };
+    }, [loading, recommended]);
+
     const selected = new Set(selectedSkillIds);
     const useSkill = (skill: Skill) => {
         setPreviewSkillId("");
@@ -82,6 +119,7 @@ export function CreationEmptySuggest({ skills, status, selectedSkillIds, disable
         if (disabled || loading || status !== "ready") return;
         setPreviewSkillId("");
         setRecommendation({ catalogKey, ids: sampleSkillIds([...availableSkills.keys()], recommendation.ids), revision: recommendation.revision + 1 });
+        if (listRef.current) listRef.current.scrollTo({ left: 0, behavior: "auto" });
     };
 
     return (
@@ -108,7 +146,7 @@ export function CreationEmptySuggest({ skills, status, selectedSkillIds, disable
                         </button>
                     </div>
                 ) : (
-                    <div className="creation-skill-list">
+                    <div ref={listRef} className="creation-skill-list" data-overflow-start={overflowState.start || undefined} data-overflow-end={overflowState.end || undefined}>
                         {recommended.map((skill) => (
                             <CreationSkillChip
                                 key={skill.skillId}
@@ -162,7 +200,7 @@ function CreationSkillChip({ skill, selected, disabled, open, onOpenChange, onUs
     const [failedMediaUrl, setFailedMediaUrl] = useState("");
 
     const categoryKey = Object.hasOwn(skillCategoryKeys, skill.tag) ? skillCategoryKeys[skill.tag] : undefined;
-    const CategoryIcon = skillCategoryIcons[skill.tag] || Boxes;
+    const CategoryIcon = Object.hasOwn(skillCategoryIcons, skill.tag) ? skillCategoryIcons[skill.tag] : Boxes;
 
     const useSkill = () => {
         previewDismissedRef.current = true;
@@ -315,7 +353,9 @@ function CreationSkillChip({ skill, selected, disabled, open, onOpenChange, onUs
                     }
                 }}
             >
-                {selected ? <Check aria-hidden="true" /> : <Sparkles aria-hidden="true" />}
+                <span className="creation-skill-check-slot" aria-hidden="true">
+                    {selected ? <Check aria-hidden="true" /> : <CategoryIcon aria-hidden="true" />}
+                </span>
                 <span>{skill.skillName}</span>
             </button>
         </Popover>

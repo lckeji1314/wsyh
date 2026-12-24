@@ -2,6 +2,8 @@ package handler
 
 import (
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -24,4 +26,14 @@ func TestEcommerceDownloadHTTPRequiresOwnerBeforeSendingBytes(t *testing.T) {
 	}
 	githubSkillHTTPRequest(t, router, http.MethodGet, "/api/ecommerce/download?resourceId=foreign", "", true, http.StatusNotFound)
 	githubSkillHTTPRequest(t, router, http.MethodGet, "/api/ecommerce/download", "", true, http.StatusBadRequest)
+	for _, body := range []string{"resourceId=foreign&groupId=main&groupId=set", "resourceId=foreign&groupId=../unknown"} {
+		req := httptest.NewRequest(http.MethodPost, "/api/ecommerce/download", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.AddCookie(&http.Cookie{Name: service.SessionCookieName, Value: "github-session.github-test-token"})
+		out := httptest.NewRecorder()
+		router.ServeHTTP(out, req)
+		if out.Code != http.StatusBadRequest || out.Header().Get("Content-Disposition") != "" {
+			t.Fatalf("malformed groups reached archive writer: %d %s", out.Code, out.Body.String())
+		}
+	}
 }

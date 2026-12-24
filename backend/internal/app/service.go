@@ -464,38 +464,8 @@ func (s *Service) cancelActiveTask(id string) {
 	}
 }
 
-func nodeOp(id string, nodeType string, title string, x int, y int, workflowKind string, content string) map[string]any {
-	return nodeOpWithMetadata(id, nodeType, title, x, y, map[string]any{"content": content, "workflowKind": workflowKind, "status": "idle"})
-}
-
-func nodeOpWithMetadata(id string, nodeType string, title string, x int, y int, metadata map[string]any) map[string]any {
-	return map[string]any{
-		"type":     "add_node",
-		"id":       id,
-		"nodeType": nodeType,
-		"title":    title,
-		"position": map[string]int{"x": x, "y": y},
-		"metadata": metadata,
-	}
-}
-
-func connectOp(from string, to string) map[string]any {
-	return map[string]any{"type": "connect_nodes", "fromNodeId": from, "toNodeId": to}
-}
-
 func ptr[T any](value T) *T {
 	return kernel.Ptr(value)
-}
-
-func shortTitle(value string, max int) string {
-	title := strings.TrimSpace(value)
-	if title == "" {
-		title = "影视分镜"
-	}
-	if len([]rune(title)) > max {
-		return string([]rune(title)[:max]) + "..."
-	}
-	return title
 }
 
 func defaultString(value string, fallback string) string {

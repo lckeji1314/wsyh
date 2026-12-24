@@ -157,7 +157,7 @@ export function WorkspaceAccountMenu({ showSpaceCredits = false, showWallet = fa
                     }}
                 >
                     <UserGroupAvatarRing>
-                        <UserAvatar user={user} className="size-6" />
+                        <UserAvatar user={user} className="size-7 text-[12px]" />
                     </UserGroupAvatarRing>
                 </button>
             </Popover>

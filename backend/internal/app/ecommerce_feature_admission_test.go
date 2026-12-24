@@ -10,6 +10,7 @@ import (
 
 	"yingce/backend/internal/ecommerceagent"
 	"yingce/backend/internal/model"
+	"yingce/backend/internal/protocol"
 
 	"gorm.io/gorm"
 )
@@ -67,6 +68,74 @@ func TestEcommerceFeatureAliasesAndJSONSchema(t *testing.T) {
 	}
 }
 
+func TestMCPEcommerceScriptSyncDoesNotCompeteWithDraftSaves(t *testing.T) {
+	s, db, _, _ := ecommerceCreationTestService(t)
+	project, err := s.CreateEcommerceProject("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := EcommerceMCPScriptRequest{Shots: []EcommerceMCPShot{{Description: "展示商品", Seconds: 5, Voiceover: "第一版"}}}
+	if _, err = s.UpdateEcommerceMCPScript("other", project.ID, request); err == nil {
+		t.Fatal("foreign merchant synced a script")
+	}
+	shared, err := s.UpdateEcommerceMCPScript("user", project.ID, request)
+	if err != nil || shared.SharedAt == "" {
+		t.Fatalf("sync: %v", err)
+	}
+	if retry, err := s.UpdateEcommerceMCPScript("user", project.ID, request); err != nil || retry.SharedAt != shared.SharedAt {
+		t.Fatalf("replay did not reuse receipt: %+v %v", retry, err)
+	}
+	unchanged, err := s.repo.EcommerceProject("user", project.ID)
+	if err != nil || unchanged.Revision != project.Revision || !unchanged.UpdatedAt.Equal(project.UpdatedAt) {
+		t.Fatalf("sync changed project revision or order: %v", err)
+	}
+	project.Name = "修改商品名"
+	if err = s.repo.SaveEcommerceProject(project, project.Revision); err != nil {
+		t.Fatal(err)
+	}
+	request.ExpectedSharedAt = shared.SharedAt
+	request.Shots[0].Voiceover = "第二版"
+	updated, err := s.UpdateEcommerceMCPScript("user", project.ID, request)
+	if err != nil || updated.SharedAt == shared.SharedAt {
+		t.Fatalf("draft save destroyed sync: %v", err)
+	}
+	clear := EcommerceMCPScriptRequest{ExpectedSharedAt: shared.SharedAt, Shots: []EcommerceMCPShot{}}
+	if _, err = s.UpdateEcommerceMCPScript("user", project.ID, clear); err == nil {
+		t.Fatal("stale clear removed the new version")
+	}
+	request.ExpectedSharedAt = updated.SharedAt
+	request.Shots[0].Voiceover = "https://example.invalid/private?token=secret"
+	if _, err = s.UpdateEcommerceMCPScript("user", project.ID, request); err == nil {
+		t.Fatal("synced a signed URL")
+	}
+	current, err := s.EcommerceMCPScript("user", project.ID)
+	if err != nil || len(current.Shots) != 1 || current.Shots[0].Voiceover != "第二版" {
+		t.Fatalf("wrong retained copy: %+v %v", current, err)
+	}
+	clear.ExpectedSharedAt = current.SharedAt
+	cleared, err := s.UpdateEcommerceMCPScript("user", project.ID, clear)
+	if err != nil || cleared.SharedAt == "" || cleared.SharedAt == current.SharedAt || cleared.Shots == nil || len(cleared.Shots) != 0 {
+		t.Fatalf("clear must persist a versioned empty array: %+v %v", cleared, err)
+	}
+	if retry, err := s.UpdateEcommerceMCPScript("user", project.ID, clear); err != nil || retry.SharedAt != cleared.SharedAt {
+		t.Fatalf("clear replay failed: %+v %v", retry, err)
+	}
+	request.ExpectedSharedAt = ""
+	request.Shots[0].Voiceover = "第一版"
+	if _, err = s.UpdateEcommerceMCPScript("user", project.ID, request); err == nil {
+		t.Fatal("stale browser restored a cleared script")
+	}
+	var stored model.EcommerceProject
+	if err = db.First(&stored, "id = ?", project.ID).Error; err != nil || !strings.Contains(stored.MCPScriptJSON, `"shots":[]`) || stored.Name != project.Name {
+		t.Fatalf("clear lost draft or kept synced content: %v", err)
+	}
+	saveAdmissionFeatures(t, s, defaultFeatureAvailability())
+	request.ExpectedSharedAt = cleared.SharedAt
+	if _, err = s.UpdateEcommerceMCPScript("user", project.ID, request); err == nil {
+		t.Fatal("synced with disabled feature")
+	}
+}
+
 func TestEcommerceTaskAdmissionUsesOwnedProjectAndMediaKind(t *testing.T) {
 	s, db, _, _ := ecommerceCreationTestService(t)
 	project, err := s.CreateEcommerceProject("user")
@@ -108,6 +177,241 @@ func TestEcommerceTaskAdmissionUsesOwnedProjectAndMediaKind(t *testing.T) {
 				t.Fatalf("admission = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestEcommerceVoiceTaskAdmission(t *testing.T) {
+	testEcommerceAudioAdmission(t, "video-voice", "tts")
+}
+
+func TestEcommerceMusicTaskAdmission(t *testing.T) {
+	testEcommerceAudioAdmission(t, "video-music", "auto")
+}
+
+func testEcommerceAudioAdmission(t *testing.T, stage, mode string) {
+	s, _, _, _ := ecommerceCreationTestService(t)
+	project, err := s.CreateEcommerceProject("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := func() map[string]any {
+		return map[string]any{
+			"mode": "audio", "config": map[string]any{"audioMode": mode},
+			"metadata": map[string]any{"source": "ecommerce-agent", "stage": stage, "ecommerceProjectId": project.ID},
+		}
+	}
+	check := func(projectID, taskType, operation, kind string, value map[string]any, want bool) {
+		t.Helper()
+		err := s.requireTaskGenerationFeatures("user", projectID, taskType, operation, kind, value)
+		if (err == nil) != want {
+			t.Fatalf("admission project=%q type=%q operation=%q kind=%q input=%v err=%v, want=%v", projectID, taskType, operation, kind, value, err, want)
+		}
+	}
+	check(project.ID, "canvas_audio", "audio", "", input(), true)
+	check(project.ID, "canvas_audio", "", "", input(), false)
+	check(project.ID, "canvas_text", "audio", "", input(), false)
+	check(project.ID, "canvas_audio", "audio", "audio", input(), false)
+	check("", "canvas_audio", "audio", "", input(), false)
+	check("other-project", "canvas_audio", "audio", "", input(), false)
+	for name, change := range map[string]func(map[string]any){
+		"other mode":         func(v map[string]any) { v["mode"] = "video" },
+		"unified edit":       func(v map[string]any) { v["config"].(map[string]any)["audioMode"] = "unified_edit" },
+		"image":              func(v map[string]any) { v["referenceImages"] = []any{map[string]any{}} },
+		"video":              func(v map[string]any) { v["referenceVideos"] = []any{map[string]any{}} },
+		"audio":              func(v map[string]any) { v["referenceAudios"] = []any{map[string]any{}} },
+		"invalid references": func(v map[string]any) { v["referenceAudios"] = "bad" },
+		"mask":               func(v map[string]any) { v["mask"] = map[string]any{} },
+		"workbench":          func(v map[string]any) { v["metadata"].(map[string]any)["workbench"] = map[string]any{} },
+		"workflow":           func(v map[string]any) { v["config"].(map[string]any)["interfaceType"] = "runninghub-workflow-audio" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			value := input()
+			change(value)
+			check(project.ID, "canvas_audio", "audio", "", value, false)
+		})
+	}
+	for _, flags := range []struct{ ecommerce, video bool }{{true, false}, {false, true}} {
+		features := defaultFeatureAvailability()
+		features.EcommerceEnabled, features.EcommerceVideoEnabled = flags.ecommerce, flags.video
+		saveAdmissionFeatures(t, s, features)
+		check(project.ID, "canvas_audio", "audio", "", input(), false)
+	}
+}
+
+func TestEcommerceVoiceProtocolRequiresTrustedSpeechModel(t *testing.T) {
+	s, db, _, _ := ecommerceCreationTestService(t)
+	for _, tc := range []struct {
+		protocol model.ChannelInterfaceType
+		want     bool
+	}{
+		{model.ChannelInterfaceOpenAIAudio, true},
+		{model.ChannelInterfaceMiniMaxSpeech, true},
+		{model.ChannelInterfaceDoubaoStreamingTTS, true},
+		{model.ChannelInterfaceEvoLinkQwenAudioTTS, true},
+		{model.ChannelInterfaceEvoLinkSeedAudio, false},
+		{model.ChannelInterfaceAsyncAudio, false},
+	} {
+		t.Run(string(tc.protocol), func(t *testing.T) {
+			item := model.ChannelModel{ID: "voice-" + string(tc.protocol), ChannelID: "channel", ModelKey: string(tc.protocol), Capability: "audio", Protocol: tc.protocol, Enabled: true}
+			if err := db.Create(&item).Error; err != nil {
+				t.Fatal(err)
+			}
+			input := canvasGenerationInput{
+				Mode: "audio", Prompt: "商品介绍",
+				Config:   providerConfig{ChannelID: "channel", Model: item.ModelKey, AudioMode: "tts", InterfaceType: string(model.ChannelInterfaceOpenAIAudio)},
+				Metadata: map[string]any{"source": "ecommerce-agent", "stage": "video-voice"},
+			}
+			err := s.validateAudioTask(input)
+			if (err == nil) != tc.want {
+				t.Fatalf("protocol %s error=%v want=%v", tc.protocol, err, tc.want)
+			}
+		})
+	}
+	input := canvasGenerationInput{Mode: "audio", Prompt: "商品介绍", Config: providerConfig{InterfaceType: string(model.ChannelInterfaceOpenAIAudio), AudioMode: "tts"}, Metadata: map[string]any{"source": "ecommerce-agent", "stage": "video-voice"}}
+	if err := s.validateAudioTask(input); err == nil {
+		t.Fatal("custom channel passed as a trusted speech model")
+	}
+}
+
+func TestEcommerceMusicSubmissionRecovery(t *testing.T) {
+	s, db, _, _ := ecommerceCreationTestService(t)
+	project, err := s.CreateEcommerceProject("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := []byte(`{"apiVersion":"yingce.plugin/v2","id":"shop-music","version":"1.0.0","name":"Music","contributes":{"providers":[{
+		"id":"shop-music","label":"Music","capabilities":["audio"],"scopes":["canvas"],
+		"audio":{"output":"audio","references":{},"parameters":[
+			{"name":"task_type","label":"Task","type":"string","values":["text_to_music","sound_effects"],"models":["multi"]},
+			{"name":"instrumental","label":"Instrumental","type":"boolean","models":["multi","instrumental"]},
+			{"name":"lyrics","label":"Lyrics","type":"string"}
+		]},"create":{"method":"POST","path":"/audio"},"response":{"audios":{"$ref":"response.audio"}}
+	}]}}`)
+	adapters, err := protocol.LoadInstalledProviders(manifest, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := protocol.NewRegistry(adapters...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.pluginRuntime = &pluginRuntime{registry: registry}
+	for _, key := range []string{"multi", "instrumental", "other"} {
+		item := model.ChannelModel{ID: "music-" + key, ChannelID: "channel", ModelKey: key, Capability: "audio", Protocol: "shop-music", BillingMode: "fixed_request", UnitPriceMicrocredits: 100, PriceConfigured: true, Enabled: true}
+		if err := db.Create(&item).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Create(&model.ChannelModelPriceTier{ID: "tier-" + key, ChannelModelID: item.ID, SelectorKey: "{}", SelectorJSON: "{}", BillingMode: "fixed_request", UnitPriceMicrocredits: 100, PriceConfigured: true, Enabled: true}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := newID()
+	params := map[string]any{"task_type": "text_to_music", "instrumental": true}
+	config := map[string]any{"channelId": "channel", "model": "multi", "audioMode": "auto", "audioParameters": params}
+	req := CreateTaskRequest{
+		ProjectID: project.ID, Type: "canvas_audio", Operation: "audio", Prompt: "轻快的钢琴配乐", Model: "multi", IdempotencyKey: key,
+		Input: map[string]any{
+			"mode": "audio", "prompt": "轻快的钢琴配乐", "config": config,
+			"metadata": map[string]any{"source": "ecommerce-agent", "stage": "video-music", "ecommerceProjectId": project.ID, "clientOperationId": key},
+		},
+	}
+	for _, invalid := range []map[string]any{
+		{"task_type": "sound_effects", "instrumental": true},
+		{"task_type": "text_to_music", "instrumental": false},
+		{"task_type": "text_to_music", "instrumental": true, "lyrics": "演唱"},
+		{"instrumental": true},
+	} {
+		config["audioParameters"] = invalid
+		if _, err := s.CreateTask("user", req); err == nil {
+			t.Fatalf("accepted invalid music parameters %#v", invalid)
+		}
+	}
+	config["audioParameters"] = params
+	task, err := s.CreateTask("user", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	voiceID, err := voiceTaskID("ecommerce-voice", "user", project.ID, key)
+	if err != nil || task.ID == voiceID {
+		t.Fatalf("music and voice must use independent submissions: %v", err)
+	}
+	if repeated, err := s.CreateTask("user", req); err != nil || repeated.ID != task.ID {
+		t.Fatalf("repeated task=%+v err=%v", repeated, err)
+	}
+	if _, err := s.CreateTask("other", req); err == nil {
+		t.Fatal("foreign user recovered music")
+	}
+	req.Prompt = "另一段"
+	if _, err := s.CreateTask("user", req); err == nil {
+		t.Fatal("changed prompt reused the music operation")
+	}
+	config["model"], config["audioParameters"] = "instrumental", map[string]any{"instrumental": true}
+	if err := s.ValidateTaskCapability(req.Input); err != nil {
+		t.Fatalf("instrumental-only model: %v", err)
+	}
+	config["model"], config["audioParameters"] = "other", map[string]any{}
+	if err := s.ValidateTaskCapability(req.Input); err == nil {
+		t.Fatal("non-music audio model passed admission")
+	}
+}
+
+func TestEcommerceVoiceSubmissionRecovery(t *testing.T) {
+	s, db, _, _ := ecommerceCreationTestService(t)
+	project, err := s.CreateEcommerceProject("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := model.ChannelModel{ID: "voice-model", ChannelID: "channel", ModelKey: "voice-test", Capability: "audio", Protocol: model.ChannelInterfaceOpenAIAudio, BillingMode: "fixed_request", UnitPriceMicrocredits: 100, PriceConfigured: true, Enabled: true}
+	if err := db.Create(&item).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.ChannelModelPriceTier{ID: "voice-tier", ChannelModelID: item.ID, SelectorKey: "{}", SelectorJSON: "{}", BillingMode: "fixed_request", UnitPriceMicrocredits: 100, PriceConfigured: true, Enabled: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	key := newID()
+	req := CreateTaskRequest{
+		ProjectID: project.ID, Type: "canvas_audio", Operation: "audio", Prompt: "商品介绍", Model: item.ModelKey, IdempotencyKey: key,
+		Input: map[string]any{
+			"mode": "audio", "prompt": "商品介绍",
+			"config":   map[string]any{"channelId": "channel", "model": item.ModelKey, "audioMode": "tts"},
+			"metadata": map[string]any{"source": "ecommerce-agent", "stage": "video-voice", "ecommerceProjectId": project.ID, "clientOperationId": key},
+		},
+	}
+	task, err := s.CreateTask("user", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeated, err := s.CreateTask("user", req)
+	if err != nil || repeated.ID != task.ID {
+		t.Fatalf("repeat task=%+v err=%v", repeated, err)
+	}
+	req.Prompt = "另一句"
+	if _, err := s.CreateTask("user", req); err == nil {
+		t.Fatal("changed request reused an operation ID")
+	}
+	req.Prompt = "商品介绍"
+	if _, err := s.CreateTask("other", req); err == nil {
+		t.Fatal("foreign user recovered a task")
+	}
+	req.IdempotencyKey = "different-key"
+	if _, err := s.CreateTask("user", req); err == nil {
+		t.Fatal("mismatched operation identifiers accepted")
+	}
+	req.IdempotencyKey = key
+	features := defaultFeatureAvailability()
+	features.EcommerceEnabled = true
+	saveAdmissionFeatures(t, s, features)
+	if recovered, err := s.CreateTask("user", req); err != nil || recovered.ID != task.ID {
+		t.Fatalf("disabled feature prevented recovery: task=%+v err=%v", recovered, err)
+	}
+	req.IdempotencyKey = newID()
+	req.Input["metadata"].(map[string]any)["clientOperationId"] = req.IdempotencyKey
+	if _, err := s.CreateTask("user", req); err == nil {
+		t.Fatal("disabled feature admitted a new voice task")
+	}
+	var count int64
+	if err := db.Model(&model.Task{}).Where("project_id = ? AND type = ?", project.ID, "canvas_audio").Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("task count=%d err=%v", count, err)
 	}
 }
 

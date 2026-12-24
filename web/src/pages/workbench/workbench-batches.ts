@@ -1,3 +1,4 @@
+import { videoDurationOptions, videoProfileForOperation, type VideoCapabilityConfig } from "@/lib/model-capabilities";
 import { playbackVariantUrl, resourceFileUrl, resourceIdFromStorageKey } from "@/services/api/resources";
 import type { GenerationTask } from "@/services/api/task-center";
 import type { WorkbenchKind, WorkbenchTemplateField, WorkbenchTemplateValues, WorkbenchTemplateMode } from "@/services/api/workbench";
@@ -5,6 +6,33 @@ import type { WorkbenchKind, WorkbenchTemplateField, WorkbenchTemplateValues, Wo
 /** 一次提交的作品数上限：图片宫格最多 12 张，视频最多 8 条。实际上限还受模型单次张数和账号并发约束。 */
 export const IMAGE_BATCH_MAX = 12;
 export const VIDEO_BATCH_MAX = 8;
+
+export type ProductShotRequest = { shotId: string; ordinal: number; prompt: string; seconds: number; resourceId?: string; ratio?: string; independentVoice?: boolean };
+export type ProductShotSubmit = (shots: ProductShotRequest[], onCreated: (shot: ProductShotRequest, task: GenerationTask) => void) => Promise<void>;
+
+/** 每镜按所用模式选取最接近的规格，报价和提交共用这一份结果。 */
+export function workbenchShotSettings(profile: VideoCapabilityConfig, shot: ProductShotRequest, fallbackRatio: string) {
+    const mode = videoProfileForOperation(profile, shot.resourceId ? "image_to_video" : "text_to_video");
+    const durations = profile.durationSupported === false ? [] : videoDurationOptions(profile);
+    const seconds = durations.reduce((best, value) => (Math.abs(value - shot.seconds) < Math.abs(best - shot.seconds) ? value : best), durations[0] ?? profile.duration.default);
+    const requested = shot.ratio || fallbackRatio;
+    const target = aspectRatioOf(requested);
+    let ratio = mode.defaultRatio;
+    if (mode.ratios.includes(requested)) ratio = requested;
+    else if (target) {
+        let best = Infinity;
+        for (const value of mode.ratios) {
+            const candidate = aspectRatioOf(value);
+            if (!candidate) continue;
+            const distance = Math.abs(Math.log(candidate / target));
+            if (distance < best) {
+                ratio = value;
+                best = distance;
+            }
+        }
+    }
+    return { seconds: String(seconds), ratio };
+}
 
 const RESOURCE_FILE_URL = /\/resources\/([A-Za-z0-9_-]{1,80})\/file(?:[?#]|$)/;
 

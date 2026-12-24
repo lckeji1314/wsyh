@@ -103,6 +103,7 @@ func TestEcommerceAgentHTTPMockSSEAndTaskRecovery(t *testing.T) {
 	}
 	for _, item := range []any{
 		&model.EcommerceProject{ID: "foreign-video-project", UserID: "other", DraftJSON: "{}", PlanJSON: "{}", Revision: 1},
+		&model.WorkbenchTool{ID: "product-image-tool", Kind: model.WorkbenchKindImage, Name: "Product photo", Enabled: true, Version: 1},
 		&model.WorkbenchTool{ID: "product-video-tool", Kind: model.WorkbenchKindVideo, Name: "Product motion", Enabled: true, Version: 1, CapabilityJSON: `{"surfaces": ["workbench", "ecommerce_video"]}`},
 	} {
 		if err := db.Create(item).Error; err != nil {
@@ -110,24 +111,25 @@ func TestEcommerceAgentHTTPMockSSEAndTaskRecovery(t *testing.T) {
 		}
 	}
 	RegisterWorkbenchRoutes(router.Group("/api"), svc)
-	if err := repository.New(db).SaveSystemSetting(&model.SystemSetting{Key: "feature_availability", ValueJSON: `{"ecommerceEnabled":true,"ecommerceVideoEnabled":true,"videoWorkbenchEnabled":false}`}); err != nil {
+	if err := repository.New(db).SaveSystemSetting(&model.SystemSetting{Key: "feature_availability", ValueJSON: `{"ecommerceEnabled":true,"imageWorkbenchEnabled":true,"ecommerceVideoEnabled":true,"videoWorkbenchEnabled":false}`}); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name, query string
-		auth        bool
-		status      int
+		name, query, toolID string
+		auth                bool
+		status              int
 	}{
 		{name: "anonymous", query: "kind=video&ecommerceProjectId=" + run.ProjectID, status: http.StatusUnauthorized},
 		{name: "ordinary_video_closed", query: "kind=video", auth: true, status: http.StatusForbidden},
-		{name: "owned_product_video", query: "kind=video&ecommerceProjectId=" + run.ProjectID, auth: true, status: http.StatusOK},
+		{name: "owned_product_video", query: "kind=video&ecommerceProjectId=" + run.ProjectID, auth: true, status: http.StatusOK, toolID: "product-video-tool"},
+		{name: "owned_product_image", query: "kind=image&ecommerceProjectId=" + run.ProjectID, auth: true, status: http.StatusOK, toolID: "product-image-tool"},
 		{name: "foreign_project", query: "kind=video&ecommerceProjectId=foreign-video-project", auth: true, status: http.StatusNotFound},
 		{name: "missing_project", query: "kind=video&ecommerceProjectId=missing-project", auth: true, status: http.StatusNotFound},
-		{name: "image_context_rejected", query: "kind=image&ecommerceProjectId=" + run.ProjectID, auth: true, status: http.StatusBadRequest},
+		{name: "image_foreign_project", query: "kind=image&ecommerceProjectId=foreign-video-project", auth: true, status: http.StatusNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := call(tc.auth, "GET", "/api/workbench/tools?"+tc.query, "")
-			if r.Code != tc.status || tc.status == http.StatusOK && !strings.Contains(r.Body.String(), `"id":"product-video-tool"`) {
+			if r.Code != tc.status || tc.status == http.StatusOK && !strings.Contains(r.Body.String(), `"id":"`+tc.toolID+`"`) {
 				t.Fatalf("catalog status=%d body=%s", r.Code, r.Body.String())
 			}
 		})

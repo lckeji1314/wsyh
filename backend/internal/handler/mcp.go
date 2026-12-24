@@ -73,6 +73,19 @@ func RegisterMCPRoutes(api *gin.RouterGroup, svc *service.Service) {
 			}
 			ok(c, gin.H{"deleted": true})
 		})
+		group.POST("/connections/:id/check", func(c *gin.Context) {
+			actor, err := currentUser(c, svc)
+			if err != nil {
+				failService(c, err)
+				return
+			}
+			count, err := svc.CheckMCPConnection(c.Request.Context(), actor, c.Param("id"), admin)
+			if err != nil {
+				failService(c, err)
+				return
+			}
+			ok(c, gin.H{"toolCount": count})
+		})
 		group.POST("/connections/:id/test", func(c *gin.Context) {
 			actor, err := currentUser(c, svc)
 			if err != nil {

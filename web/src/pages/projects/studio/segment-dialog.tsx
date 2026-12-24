@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { App, Button, Dropdown, Input, InputNumber, Popover, Select } from "antd";
+import { Button, Dropdown, Input, InputNumber, Popover, Select } from "antd";
+import { useCopyText } from "@/hooks/use-copy-text";
 import { CachedResourceImage } from "@/components/cached-resource-image";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
 import { AlertTriangle, Box, Brush, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Film, Info, Loader2, MessageCircle, Pencil, Play, Plus, RotateCcw, Trash2, X, PenLine } from "lucide-react";
@@ -13,6 +14,7 @@ import { dramaChoiceKey, dramaChoiceLabel, dramaVideoResolutionValue } from "@/l
 import { formatVideoResolutionLabel } from "@/lib/video-generation-options";
 
 import { DramaModelPicker, useDramaModelCatalog } from "../drama-model-picker";
+import { useEffectiveCanvasAppearance } from "@/stores/use-appearance-preferences-store";
 import { useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { dramaSegmentQuoteMissing, dramaSegmentVideoRequirements, dramaVideoOptionFor, SEGMENT_NO_QUOTE_HINT } from "./segment-quote";
@@ -334,7 +336,7 @@ export function SegmentToolbar({
     onViewEpisode: () => void;
     compact?: boolean;
 }) {
-    const { message } = App.useApp();
+    const copyText = useCopyText();
     const baseline = segment.videoModel?.logicalModelId || segment.videoModel?.modelKey ? segment.videoModel : defaultVideoModel;
     const [choice, setChoice] = useState<DramaModelChoice>(baseline);
     const changed = dramaChoiceKey(choice) !== dramaChoiceKey(baseline);
@@ -397,17 +399,7 @@ export function SegmentToolbar({
                 <Button size="small" icon={<PenLine className="size-3.5" />} loading={writing} disabled={busy || writingNow} onClick={onWritePrompt}>
                     {segment.promptStatus === "none" ? "AI 撰写提示词" : "AI 重新撰写（可选）"}
                 </Button>
-                <Button
-                    size="small"
-                    icon={<Copy className="size-3.5" />}
-                    disabled={!segment.videoPrompt}
-                    onClick={() =>
-                        void navigator.clipboard.writeText(sent).then(
-                            () => message.success("已复制提示词"),
-                            () => message.error("复制失败"),
-                        )
-                    }
-                >
+                <Button size="small" icon={<Copy className="size-3.5" />} disabled={!segment.videoPrompt} onClick={() => void copyText(sent, "已复制提示词")}>
                     复制提示词
                 </Button>
                 <span className="drama-sdx-spacer" />
@@ -561,6 +553,7 @@ function ShotCard({
     onDelete?: () => void;
     onDiscuss?: () => void;
 }) {
+    const { agentName } = useEffectiveCanvasAppearance();
     const names = useMemo(
         () =>
             [...castById.values()]
@@ -589,7 +582,9 @@ function ShotCard({
                 <span className="drama-sdx-spacer" />
                 {onDiscuss ? (
                     <Button size="small" type="text" icon={<MessageCircle className="size-3.5" />} disabled={busy} onClick={onDiscuss}>
-                        与小影讨论
+                        <span title={agentName}>
+                            与<span className="inline-block max-w-[7em] truncate align-bottom">{agentName}</span>讨论
+                        </span>
                     </Button>
                 ) : null}
                 {onInsert ? (

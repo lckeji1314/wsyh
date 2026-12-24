@@ -43,7 +43,7 @@ mock.module("@/components/video-player", () => ({
 }));
 const { CanvasViewport } = await import("@/components/canvas/canvas-viewport");
 const { useCanvasSelectionController } = await import("@/pages/canvas/use-canvas-selection-controller");
-const { subscribeCanvasNodeDragPreview, observeCanvasGestureActive, setCanvasGestureActive, applyCanvasLiveViewport } = await import("@/lib/canvas/canvas-live-viewport");
+const { subscribeCanvasNodeDragPreview, observeCanvasGestureActive, setCanvasGestureActive, applyCanvasLiveViewport, applyCanvasNodeDragPreview, refreshCanvasNodeDragPreview } = await import("@/lib/canvas/canvas-live-viewport");
 const { CanvasGestureRenderWindow } = await import("@/pages/canvas/canvas-gesture-render-window");
 const { buildCanvasSpatialIndex, canvasNodeBounds } = await import("@/lib/canvas/canvas-spatial-index");
 const { CanvasNodeType } = await import("@/types/canvas");
@@ -313,6 +313,9 @@ test("跨吸附线时只刷新绘制预览，松手提交最后的位置并清�
         const node = host.querySelector<HTMLElement>("[data-node-id]")!;
         await act(async () => node.dispatchEvent(new dom.MouseEvent("mousedown", { bubbles: true, button: 0, clientX: 140, clientY: 140 })));
         const afterDown = commits;
+        await act(async () => window.dispatchEvent(new dom.MouseEvent("mousemove", { clientX: 142, clientY: 143 })));
+        expect(guides).toEqual([]);
+        expect(node.style.translate).toBe("");
         for (const clientX of [338, 441, 467, 443]) {
             await act(async () => {
                 window.dispatchEvent(new dom.MouseEvent("mousemove", { clientX, clientY: 177 }));
@@ -464,15 +467,18 @@ test("平移中补入新视区，折返或结束后不累积预览节点", async
                 size={{ width: 400, height: 200 }}
                 connections={[]}
                 filterConnections={(entries) => entries}
-                query={(_view, bounds) => {
+                query={(_view, bounds, _scale, moving) => {
                     queryCount++;
-                    const visible = index.query(bounds);
+                    const visible = index.query(bounds).filter((node) => !moving || moving.has(node.id));
                     return { nodes: visible, connections: visible.includes(nodes[0]) ? [connection] : [] };
                 }}
             >
                 {(incoming, edges) => (
                     <div ref={containerRef} data-canvas-viewport>
                         {[...incoming.map((node) => node.id), ...edges.map((edge) => edge.connection.id)].join(",")}
+                        {incoming.map((node) => (
+                            <span key={node.id} data-node-id={node.id} />
+                        ))}
                     </div>
                 )}
             </CanvasGestureRenderWindow>
@@ -493,6 +499,19 @@ test("平移中补入新视区，折返或结束后不累积预览节点", async
         expect(container.textContent).toBe("");
         await move(-1400);
         await act(async () => setCanvasGestureActive(container, "canvasViewportInteracting", false));
+        expect(container.textContent).toBe("");
+        const selected = new Set(["1600", "3000", ...Array.from({ length: 1000 }, (_, i) => "offscreen-" + i)]);
+        const drag = (x: number) => act(async () => applyCanvasNodeDragPreview(container, { x, y: 0, nodeIds: selected }));
+        await drag(-1400);
+        expect(container.textContent).toBe("1600,adjacent");
+        refreshCanvasNodeDragPreview(container);
+        const first = container.querySelector<HTMLElement>("[data-node-id]")!;
+        expect(first.style.translate).toBe("-1400px 0px");
+        await drag(-1450);
+        expect(first.style.translate).toBe("-1450px 0px");
+        await drag(-2800);
+        expect(container.textContent).toBe("3000");
+        await act(async () => applyCanvasNodeDragPreview(container, null));
         expect(container.textContent).toBe("");
         expect(pageCommits).toBe(1);
     } finally {

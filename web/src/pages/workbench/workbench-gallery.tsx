@@ -1,5 +1,5 @@
 import { Button, Dropdown } from "antd";
-import { ArrowUpRight, CircleAlert, Clapperboard, Copy, Download, Ellipsis, ImageOff, ImagePlus, LoaderCircle, Maximize2, Play, RotateCcw, SquarePen, X } from "lucide-react";
+import { ArrowUpRight, CircleAlert, Clapperboard, Copy, Download, Ellipsis, ImageOff, ImagePlus, Layers, LoaderCircle, Maximize2, Music2, Play, RotateCcw, SquarePen, X } from "lucide-react";
 import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
 import { WorkspaceNoResultsState, WorkspaceState } from "@/components/layout/workspace-state";
@@ -46,6 +46,8 @@ export type GalleryActions = {
     openOutput: (batch: GalleryBatch, output: WorkbenchOutput) => void;
     download: (output: WorkbenchOutput, batch: GalleryBatch) => void;
     useAsReference?: (output: WorkbenchOutput) => void;
+    remake?: (output: WorkbenchOutput) => void;
+    soundtrack?: (output: WorkbenchOutput) => void;
     makeVideo?: (output: WorkbenchOutput) => void;
     cancelTask: (task: GenerationTask) => void;
     retryTask: (task: GenerationTask) => void;
@@ -76,29 +78,35 @@ function tileMinWidth(ratio?: number) {
     return 208;
 }
 
-function useOnceVisible<T extends Element>(onVisible: () => void) {
-    const ref = useRef<T | null>(null);
+function useBatchVisibility(onVisible: () => void, video: boolean) {
+    const ref = useRef<HTMLElement | null>(null);
     const callback = useRef(onVisible);
     callback.current = onVisible;
+    const [nearby, setNearby] = useState(false);
     useEffect(() => {
         const element = ref.current;
         if (!element) return;
         if (typeof IntersectionObserver === "undefined") {
+            if (video) setNearby(true);
             callback.current();
             return;
         }
+        let loaded = false;
         const observer = new IntersectionObserver(
             (entries) => {
-                if (!entries.some((entry) => entry.isIntersecting)) return;
-                observer.disconnect();
+                const visible = entries[entries.length - 1]?.isIntersecting ?? false;
+                if (video) setNearby(visible);
+                if (!visible || loaded) return;
+                loaded = true;
                 callback.current();
+                if (!video) observer.disconnect();
             },
             { rootMargin: "480px 0px" },
         );
         observer.observe(element);
         return () => observer.disconnect();
-    }, []);
-    return ref;
+    }, [video]);
+    return { ref, nearby };
 }
 
 const prefersReducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -122,26 +130,55 @@ function TileAction({ label, icon, onClick, primary }: { label: string; icon: Re
     );
 }
 
-function OutputTile({ batch, tile, kind, actions }: { batch: GalleryBatch; tile: Extract<GalleryTile, { type: "output" }>; kind: WorkbenchKind; actions: GalleryActions }) {
+function OutputTile({ batch, tile, kind, actions, nearby }: { batch: GalleryBatch; tile: Extract<GalleryTile, { type: "output" }>; kind: WorkbenchKind; actions: GalleryActions; nearby: boolean }) {
     const { output } = tile;
-    const [failed, setFailed] = useState(false);
+    const [failedUrl, setFailedUrl] = useState<string>();
+    const [brokenPoster, setBrokenPoster] = useState<string>();
+    const [hovered, setHovered] = useState(false);
     const [playing, setPlaying] = useState(false);
     const videoRef = useRef<HTMLVideoElement | null>(null);
+    const poster = output.thumbUrl !== brokenPoster ? output.thumbUrl : undefined;
+    const failed = failedUrl === (output.kind === "video" ? output.url : output.thumbUrl || output.url);
+    useEffect(() => {
+        if (!hovered || !nearby) return;
+        const video = videoRef.current;
+        if (!video) return;
+        void video.play().catch(() => undefined);
+        return () => video.pause();
+    }, [hovered, nearby, output.url, poster]);
     const reportSize = (width: number, height: number) => {
         if (width > 0 && height > 0 && !batch.ratio) actions.measure(batch.key, width / height);
     };
     const preview =
         output.kind === "video" ? (
-            output.thumbUrl ? (
-                <>
-                    <img src={output.thumbUrl} alt="" loading="lazy" onLoad={(event) => reportSize(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)} onError={() => setFailed(true)} />
-                    <video ref={videoRef} className={cn("wb-tile-hover-video", playing && "is-playing")} src={output.url} muted loop playsInline preload="none" onPlaying={() => setPlaying(true)} onPause={() => setPlaying(false)} />
-                </>
-            ) : (
-                <video ref={videoRef} src={output.url} muted loop playsInline preload="metadata" onLoadedMetadata={(event) => reportSize(event.currentTarget.videoWidth, event.currentTarget.videoHeight)} onError={() => setFailed(true)} />
-            )
+            <>
+                {poster && <img src={poster} alt="" loading="lazy" onLoad={(event) => reportSize(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)} onError={() => setBrokenPoster(poster)} />}
+                {nearby && (!poster || hovered) && (
+                    <video
+                        ref={videoRef}
+                        className={poster ? cn("wb-tile-hover-video", playing && "is-playing") : undefined}
+                        src={output.url}
+                        muted
+                        loop
+                        playsInline
+                        preload={hovered ? "auto" : "metadata"}
+                        onPlaying={() => setPlaying(true)}
+                        onPause={() => setPlaying(false)}
+                        onLoadedMetadata={(event) => reportSize(event.currentTarget.videoWidth, event.currentTarget.videoHeight)}
+                        onError={() => {
+                            if (!poster) setFailedUrl(output.url);
+                        }}
+                    />
+                )}
+            </>
         ) : (
-            <img src={output.thumbUrl || output.url} alt={batch.prompt.slice(0, 40) || "生成结果"} loading="lazy" onLoad={(event) => reportSize(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)} onError={() => setFailed(true)} />
+            <img
+                src={output.thumbUrl || output.url}
+                alt={batch.prompt.slice(0, 40) || "生成结果"}
+                loading="lazy"
+                onLoad={(event) => reportSize(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)}
+                onError={() => setFailedUrl(output.thumbUrl || output.url)}
+            />
         );
     return (
         <div
@@ -158,15 +195,11 @@ function OutputTile({ batch, tile, kind, actions }: { batch: GalleryBatch; tile:
                 }
             }}
             onMouseEnter={() => {
-                const video = videoRef.current;
-                if (!video || prefersReducedMotion()) return;
-                video.preload = "auto";
-                void video.play().catch(() => undefined);
+                if (output.kind === "video" && !prefersReducedMotion()) setHovered(true);
             }}
             onMouseLeave={() => {
-                const video = videoRef.current;
-                if (!video) return;
-                video.pause();
+                setHovered(false);
+                setPlaying(false);
             }}
         >
             {failed ? (
@@ -187,6 +220,17 @@ function OutputTile({ batch, tile, kind, actions }: { batch: GalleryBatch; tile:
                 <TileAction label="下载" icon={<Download />} onClick={() => actions.download(output, batch)} />
                 {kind === "image" && actions.useAsReference && output.resourceId ? <TileAction label="用作参考图" icon={<ImagePlus />} onClick={() => actions.useAsReference?.(output)} /> : null}
                 {kind === "image" && actions.makeVideo && output.resourceId ? <TileAction label="做成视频" icon={<Clapperboard />} onClick={() => actions.makeVideo?.(output)} /> : null}
+                {actions.remake && output.resourceId ? <TileAction label="用作复刻参考" icon={<Layers />} onClick={() => actions.remake?.(output)} /> : null}
+                {output.kind === "video" && actions.soundtrack ? (
+                    <TileAction
+                        label="配乐与合成"
+                        icon={<Music2 />}
+                        onClick={() => {
+                            videoRef.current?.pause();
+                            actions.soundtrack?.(output);
+                        }}
+                    />
+                ) : null}
                 <TileAction label="查看大图" icon={<Maximize2 />} onClick={() => actions.openOutput(batch, output)} primary />
             </span>
         </div>
@@ -238,8 +282,8 @@ function FailedTile({ task, actions, busy }: { task: GenerationTask; actions: Ga
     );
 }
 
-const BatchCard = memo(function BatchCard({ batch, kind, actions, busyTaskIds }: { batch: GalleryBatch; kind: WorkbenchKind; actions: GalleryActions; busyTaskIds: ReadonlySet<string> }) {
-    const ref = useOnceVisible<HTMLElement>(() => actions.visible(batch.key));
+const BatchCard = memo(function BatchCard({ batch, kind, actions, busyTaskIds, productVideo }: { batch: GalleryBatch; kind: WorkbenchKind; actions: GalleryActions; busyTaskIds: ReadonlySet<string>; productVideo?: boolean }) {
+    const { ref, nearby } = useBatchVisibility(() => actions.visible(batch.key), kind === "video");
     const { counts } = batch;
     const style = { "--wb-tile-ratio": batch.ratio ? String(batch.ratio) : "1", "--artwork-tile-min": `${tileMinWidth(batch.ratio)}px` } as CSSProperties;
     const unit = kind === "image" ? "张" : "条";
@@ -266,7 +310,11 @@ const BatchCard = memo(function BatchCard({ batch, kind, actions, busyTaskIds }:
                     {batch.modelLabel ? <span>{batch.modelLabel}</span> : null}
                 </div>
                 <div className="wb-batch-actions">
-                    {batch.tasks.length ? (
+                    {batch.tasks.length && productVideo ? (
+                        <Button size="small" onClick={() => actions.reuse(batch)}>
+                            再做一版
+                        </Button>
+                    ) : batch.tasks.length ? (
                         <Tooltip title="复用这组的场景、素材和参数">
                             <button type="button" className="wb-icon-button" data-icon-only aria-label="复用参数" onClick={() => actions.reuse(batch)}>
                                 <SquarePen />
@@ -331,7 +379,7 @@ const BatchCard = memo(function BatchCard({ batch, kind, actions, busyTaskIds }:
             <div className="artwork-gallery-grid wb-tiles" style={style}>
                 {batch.tiles.map((tile) =>
                     tile.type === "output" ? (
-                        <OutputTile key={tile.key} batch={batch} tile={tile} kind={kind} actions={actions} />
+                        <OutputTile key={tile.key} batch={batch} tile={tile} kind={kind} actions={actions} nearby={nearby} />
                     ) : tile.type === "active" ? (
                         <ProgressTile key={tile.key} tile={tile} actions={actions} busy={busyTaskIds.has(tile.task.id)} />
                     ) : tile.type === "failed" ? (
@@ -357,6 +405,7 @@ const BatchCard = memo(function BatchCard({ batch, kind, actions, busyTaskIds }:
 
 export function WorkbenchGallery({
     kind,
+    productVideo,
     batches,
     loading,
     filter,
@@ -372,6 +421,7 @@ export function WorkbenchGallery({
     onChooseTool,
 }: {
     kind: WorkbenchKind;
+    productVideo?: boolean;
     batches: GalleryBatch[];
     loading: boolean;
     filter: GalleryFilter;
@@ -437,12 +487,12 @@ export function WorkbenchGallery({
                         description={kind === "image" ? "选好图片工具，添加商品图，设置数量后生成。作品会按批次保存在这里。" : "选好镜头场景，上传商品首帧，一次可并行生成多条。生成的视频按批次保存在这里。"}
                         action={
                             <Button type="primary" onClick={onOpenLibrary}>
-                                {kind === "image" ? "选择图片工具" : "选择出品场景"}
+                                {kind === "image" ? "选择图片工具" : "选择视频工具"}
                             </Button>
                         }
                     />
                     {quickTools.length ? (
-                        <div className="wb-empty-scenes" role="group" aria-label="常用场景">
+                        <div className="wb-empty-scenes" role="group" aria-label="推荐工具">
                             {quickTools.slice(0, 3).map((tool) => (
                                 <button key={tool.id} type="button" className="wb-empty-scene" onClick={() => onChooseTool(tool)}>
                                     <SceneGlyph tool={tool} kind={kind} />
@@ -470,7 +520,7 @@ export function WorkbenchGallery({
             ) : (
                 <div className="artwork-gallery-batches">
                     {visible.map((batch) => (
-                        <BatchCard key={batch.key} batch={batch} kind={kind} actions={actions} busyTaskIds={busyTaskIds} />
+                        <BatchCard key={batch.key} batch={batch} kind={kind} actions={actions} busyTaskIds={busyTaskIds} productVideo={productVideo} />
                     ))}
                     {historyCapped ? <p className="wb-gallery-end">这里显示最近 100 个任务，更早的记录可在任务中心查看。</p> : null}
                 </div>

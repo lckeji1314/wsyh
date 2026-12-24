@@ -15,6 +15,7 @@ import {
     getMCPAccessNetwork,
     getMCPInstallation,
     listMCPAccessTokens,
+    previewMCPAccess,
     revokeMCPAccessToken,
     updateMCPAccessToken,
     type MCPAccessScope,
@@ -33,7 +34,49 @@ const SCOPES: Array<{ value: MCPAccessScope; label: string; description: string 
     { value: "resources", label: "读取素材", description: "查找并访问有权使用的素材" },
     { value: "projects", label: "读取项目", description: "查看项目及创作上下文" },
     { value: "memory", label: "读取记忆", description: "读取你的助手记忆与偏好" },
+    { value: "ecommerce", label: "读取电商", description: "只读本人全部商品资料、策划、已同步分镜及作品摘要，包含后续更新" },
 ];
+const PRESETS: Array<{ label: string; scopes: MCPAccessScope[] }> = [
+    { label: "只读分析", scopes: ["read", "skills", "resources"] },
+    { label: "画布创作", scopes: ["read", "skills", "resources", "write"] },
+    { label: "完整创作", scopes: ["read", "skills", "resources", "write", "generate"] },
+];
+
+function CapabilityPreview({ userId, scopes, restricted }: { userId: string; scopes: MCPAccessScope[]; restricted: boolean }) {
+    const preview = useQuery({
+        queryKey: ["mcp-access", userId, "capabilities", [...scopes].sort(), restricted],
+        queryFn: ({ signal }) => previewMCPAccess(scopes, restricted, signal),
+        enabled: scopes.length > 0,
+        staleTime: 60_000,
+        retry: false,
+    });
+    if (!scopes.length) return null;
+    if (preview.error) return <ErrorNotice error={preview.error} onRetry={() => void preview.refetch()} />;
+    if (!preview.data) return <p className="mcp-access-muted">正在核对可用工具…</p>;
+    const tools = preview.data.items;
+    const names = new Set(tools.map((tool) => tool.name));
+    return (
+        <div className="mcp-capabilities">
+            <p>
+                {names.has("canvas_apply_ops") ? "可编辑画布" : names.has("canvas_get_state") ? "可查看画布" : "未授权画布读取"} · {names.has("generate_media") ? "可申请生成，需审批" : "不可提交媒体生成"}
+            </p>
+            {restricted && <p className="mcp-access-muted">仅限选中的画布。无法新建画布、搜索全部素材、读取全局项目、电商项目或助手记忆。</p>}
+            {names.has("ecommerce_project_list") && <p className="mcp-access-muted">电商仅供读取。{names.has("ecommerce_script_read") ? "分镜编辑后自动同步，取消「读取电商」即可停止该授权的访问。" : "当前未开放商品视频。"}</p>}
+            <details>
+                <summary>查看 {tools.length} 项可用工具</summary>
+                <ul className="thin-scrollbar">
+                    {tools.map((tool) => (
+                        <li key={tool.name}>
+                            <strong>{tool.name}</strong> · {tool.readOnly ? "读取" : "操作"}
+                            <p className="mcp-access-muted">{tool.description}</p>
+                        </li>
+                    ))}
+                </ul>
+            </details>
+        </div>
+    );
+}
+
 type AuthorizationValues = MCPAccessTokenInput & { expiresAt: string };
 type FormValues = Omit<MCPAccessTokenInput, "allowedIPs"> & { canvasScope: "all" | "selected"; ipRestricted: boolean; ipLines: string; expiry: Dayjs };
 
@@ -148,7 +191,10 @@ function AuthorizationForm({
     const [searchTerm, setSearchTerm] = useState("");
     const [selectedLabels, setSelectedLabels] = useState<Array<{ value: string; label: string }>>((token?.canvasIds || []).map((id) => ({ value: id, label: id })));
     const scopes = Form.useWatch("scopes", form) as MCPAccessScope[] | undefined;
+    const [custom, setCustom] = useState(false);
+    const preset = custom ? undefined : PRESETS.find((item) => item.scopes.length === scopes?.length && item.scopes.every((value) => scopes.includes(value)));
     const canvasScope = Form.useWatch("canvasScope", form);
+    const ecommerceEnabled = useUserStore((state) => state.features.ecommerceEnabled);
     const ipRestricted = Form.useWatch("ipRestricted", form);
     const canvases = useQuery({
         queryKey: ["mcp-access", userId, "canvases", searchTerm],
@@ -173,7 +219,7 @@ function AuthorizationForm({
             className="mcp-access-authorization-form"
             initialValues={{
                 name: token?.name || "我的 Agent",
-                scopes: token?.scopes || ["read", "skills", "resources"],
+                scopes: token?.scopes || [...PRESETS[0].scopes],
                 canvasScope: token?.canvasIds.length ? "selected" : "all",
                 canvasIds: token?.canvasIds || [],
                 expiresInDays: 30,
@@ -222,6 +268,19 @@ function AuthorizationForm({
                     </Form.Item>
                 )}
             </div>
+            <Form.Item label="快捷授权方案">
+                <Radio.Group
+                    className="mcp-presets"
+                    optionType="button"
+                    value={preset?.label ?? "自定义"}
+                    options={[...PRESETS.map((item) => item.label), "自定义"]}
+                    onChange={({ target }) => {
+                        const selected = PRESETS.find((item) => item.label === target.value);
+                        setCustom(!selected);
+                        if (selected) form.setFieldValue("scopes", [...selected.scopes]);
+                    }}
+                />
+            </Form.Item>
             <Form.Item
                 name="scopes"
                 label="允许的功能"
@@ -232,8 +291,8 @@ function AuthorizationForm({
                 }}
             >
                 <Checkbox.Group className="mcp-access-scopes">
-                    {SCOPES.map((scope) => (
-                        <Checkbox value={scope.value} key={scope.value}>
+                    {SCOPES.filter((scope) => scope.value !== "ecommerce" || ecommerceEnabled || scopes?.includes("ecommerce")).map((scope) => (
+                        <Checkbox value={scope.value} key={scope.value} disabled={scope.value === "ecommerce" && canvasScope === "selected" && !scopes?.includes("ecommerce")}>
                             <span className="mcp-access-scope-label">{scope.label}</span>
                             <span className="mcp-access-scope-description">{scope.description}</span>
                         </Checkbox>
@@ -248,6 +307,13 @@ function AuthorizationForm({
             ) : null}
             <Form.Item name="canvasScope" label="画布范围">
                 <Radio.Group
+                    onChange={({ target }) => {
+                        if (target.value === "selected" && scopes?.includes("ecommerce"))
+                            form.setFieldValue(
+                                "scopes",
+                                scopes.filter((value) => value !== "ecommerce"),
+                            );
+                    }}
                     options={[
                         { value: "all", label: "我的全部画布" },
                         { value: "selected", label: "指定画布" },
@@ -273,6 +339,7 @@ function AuthorizationForm({
                     {canvases.data?.hasMore ? <p className="mcp-access-muted">当前显示前 50 个结果，可输入名称缩小范围。</p> : null}
                 </>
             ) : null}
+            <CapabilityPreview userId={userId} scopes={scopes ?? []} restricted={canvasScope === "selected"} />
             <div className="mcp-access-ip-setting">
                 <div className="mcp-access-inline-setting">
                     <div>

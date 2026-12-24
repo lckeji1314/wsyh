@@ -172,7 +172,8 @@ export function useCanvasRenderModel({
         return index;
     }, [layoutNodes]);
     const renderedNodeIdsRef = useRef<Set<string>>(new Set());
-    const forcedRenderNodeIds = useMemo(() => new Set([...selectedNodeIds, ...(dragPreview?.nodeIds || [])]), [dragPreview, selectedNodeIds]);
+    // 单选保留正在编辑的节点。多选完整保存在选区中，屏外成员继续按视口裁剪。
+    const forcedRenderNodeIds = useMemo(() => (selectedNodeIds.size === 1 ? selectedNodeIds : new Set<string>()), [selectedNodeIds]);
     const candidateNodes = useMemo(() => {
         const frames: CanvasNodeData[] = [];
         const regular: CanvasNodeData[] = [];
@@ -193,13 +194,14 @@ export function useCanvasRenderModel({
         const ids = new Set(forcedRenderNodeIds);
         let inView = false;
         candidateNodes.forEach((node) => {
-            // 选中节点和预加载节点即使在屏幕外也可能挂载。
+            // 拖动开始时挂载近处的缓冲节点，更远的成员由手势窗口按移动方向补入。
+            if (dragPreview?.nodeIds.has(node.id)) ids.add(node.id);
             if (!intersectsCanvasBounds(canvasNodeBounds(node), renderBounds.view)) return;
             inView = true;
             ids.add(node.id);
         });
         return { immediateRenderNodeIds: ids, viewportEmpty: !inView && nodeById.size > renderHiddenNodeIds.size && viewportSize.width > 0 && viewportSize.height > 0 };
-    }, [candidateNodes, forcedRenderNodeIds, nodeById, renderBounds.view, renderHiddenNodeIds, viewportSize.width, viewportSize.height]);
+    }, [candidateNodes, dragPreview, forcedRenderNodeIds, nodeById, renderBounds.view, renderHiddenNodeIds, viewportSize.width, viewportSize.height]);
     // 屏外缓冲节点的分帧挂载放在世界层内部（useCanvasProgressiveNodeMount）。
     // 这里的派生数据按候选集一次算好，挂载进度不再逐帧重渲染整页并重建引用映射。
     const overviewRef = useRef(false);
@@ -210,7 +212,6 @@ export function useCanvasRenderModel({
     const nodeRenderLODById = useMemo(() => {
         const result = new Map<string, CanvasNodeRenderLOD>();
         for (const node of candidateNodes) {
-            // Selection/drag keeps every node visible, not every editor mounted.
             const editing = selectedNodeIds.size === 1 && selectedNodeIds.has(node.id);
             const inView = intersectsCanvasBounds(canvasNodeBounds(node), renderBounds.view);
             const inEntry = intersectsCanvasBounds(canvasNodeBounds(node), renderBounds.enter);
@@ -315,7 +316,7 @@ export function useCanvasRenderModel({
         const mountedEdges = new Set(displayConnections.map(({ connection }) => connection.id));
         const coveredIds = new Set(renderHiddenNodeIds);
         for (const [id, lod] of nodeRenderLODById) if (lod !== "shell") coveredIds.add(id);
-        return (view: CanvasSpatialBounds, bounds: CanvasSpatialBounds, scale: number) => {
+        return (view: CanvasSpatialBounds, bounds: CanvasSpatialBounds, scale: number, movingIds?: ReadonlySet<string>) => {
             const previewNodes = selectCanvasVisibleNodes({
                 index: nodeSpatialIndex,
                 nodeById,
@@ -323,12 +324,13 @@ export function useCanvasRenderModel({
                 enter: bounds,
                 retain: bounds,
                 hiddenIds: coveredIds,
+                includeIds: movingIds,
                 retainedIds: forcedRenderNodeIds,
                 forcedIds: forcedRenderNodeIds,
                 budget: Math.max(0, canvasNodeRenderBudget(scale) - nodeRenderLODById.size),
             });
             const extraConnections = connectionSpatialIndex.index.query(bounds, CANVAS_MAX_RENDERED_CONNECTIONS).flatMap(({ connection, fromId, toId }) => {
-                if (mountedEdges.has(connection.id)) return [];
+                if (mountedEdges.has(connection.id) || (movingIds && !movingIds.has(fromId) && !movingIds.has(toId))) return [];
                 const from = nodeById.get(fromId);
                 const to = nodeById.get(toId);
                 return from && to ? [{ connection, from, to }] : [];

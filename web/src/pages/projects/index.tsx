@@ -90,19 +90,6 @@ export default function DramaListPage() {
         },
     };
 
-    if (query.isLoading)
-        return (
-            <WorkspacePage className="studio-collection-page">
-                <WorkspaceLoadingState label="正在读取作品" />
-            </WorkspacePage>
-        );
-    if (query.isError && !data)
-        return (
-            <WorkspacePage className="studio-collection-page">
-                <WorkspaceErrorState description="作品列表暂时无法读取。" onRetry={() => void query.refetch()} />
-            </WorkspacePage>
-        );
-
     const actions = (
         <div className="collection-header-actions">
             <Button ref={agentCommandRef("pasteScript")} icon={<ClipboardPaste />} onClick={() => navigate("/projects/new?paste=1")}>
@@ -118,8 +105,12 @@ export default function DramaListPage() {
         <WorkspacePage className="studio-collection-page drama-library">
             <div className="drama-root" {...dragProps}>
                 <div className="studio-band">
-                    <PageHeader title="短剧" meta={<span className="app-projects-header-meta">{total} 部</span>} actions={total ? actions : undefined} />
-                    {total ? (
+                    <PageHeader
+                        title="短剧工坊"
+                        meta={query.isLoading || (query.isError && !data) ? undefined : <span className="app-projects-header-meta">{total} 部</span>}
+                        actions={query.isLoading || (query.isError && !data) || total ? actions : undefined}
+                    />
+                    {!query.isLoading && total ? (
                         <CollectionToolbar
                             label="短剧浏览工具"
                             active={filtered}
@@ -146,7 +137,11 @@ export default function DramaListPage() {
                     ) : null}
                 </div>
 
-                {!total ? (
+                {query.isLoading ? (
+                    <WorkspaceLoadingState label="正在读取作品" variant="projects" gridClassName="drama-library-grid" rows={6} />
+                ) : query.isError && !data ? (
+                    <WorkspaceErrorState description="作品列表暂时无法读取。" onRetry={() => void query.refetch()} />
+                ) : !total ? (
                     <UploadHero onPick={() => fileRef.current?.click()} onPaste={() => navigate("/projects/new?paste=1")} />
                 ) : data?.items.length ? (
                     <>

@@ -9,7 +9,7 @@ import { CanvasFrameNode } from "@/components/canvas/canvas-frame-node";
 import { CanvasNode } from "@/components/canvas/canvas-node";
 import { useCanvasResizeSelection, useCanvasVisualNode } from "@/components/canvas/canvas-node-resize-motion";
 import type { CanvasConnectionApproach } from "@/lib/canvas/canvas-connection-tilt";
-import { CANVAS_SCREEN_CONTROL_SCALE, registerCanvasScreenControl, observeCanvasGestureActive, subscribeCanvasGraphicsViewportPreview } from "@/lib/canvas/canvas-live-viewport";
+import { CANVAS_SCREEN_CONTROL_SCALE, registerCanvasScreenControl, refreshCanvasNodeDragPreview, observeCanvasGestureActive, subscribeCanvasGraphicsViewportPreview } from "@/lib/canvas/canvas-live-viewport";
 import { CanvasImageDistanceContext } from "@/components/canvas/canvas-node-media-content";
 import { canvasNodeRenderPadding } from "@/lib/canvas/canvas-render-budget";
 import { refreshCanvasImageQueue } from "@/services/canvas-image-loader";
@@ -158,6 +158,9 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
         const mountedIds = new Set(mountedNodes.map((node) => node.id));
         return [...mountedNodes, ...props.gestureNodes.filter((node) => !mountedIds.has(node.id))];
     }, [mountedNodes, props.gestureNodes]);
+    useLayoutEffect(() => {
+        refreshCanvasNodeDragPreview(props.containerRef.current);
+    }, [props.containerRef, visibleNodes]);
     const orderedVisibleNodes = useMemo(
         () => [
             ...visibleNodes.filter(isFrameNode),

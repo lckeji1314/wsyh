@@ -2,6 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { emptyEcommerceDraft, type EcommerceDraft, type EcommercePlan } from "../src/services/api/ecommerce";
 import { assertCommercePlanCurrent, commerceInputSignature, parsePlannerOutput, plannerPrompt } from "../src/pages/ecommerce/planner";
 import { directCommercePlan } from "../src/pages/ecommerce/direct-plan";
+import { groupedCommerceDraft } from "../src/pages/ecommerce/production-groups";
+import { defaultModelCapabilityConfig } from "../src/lib/model-capabilities";
+import { defaultConfig, type AiConfig } from "../src/stores/use-config-store";
 
 const draft: EcommerceDraft = {
     ...emptyEcommerceDraft(),
@@ -57,6 +60,134 @@ function planned(count = 3): EcommercePlan {
     };
 }
 const parse = (plan: EcommercePlan, source = draft) => parsePlannerOutput(JSON.stringify(plan), source);
+
+describe("按用途分组制作", () => {
+    const base: EcommerceDraft = { ...draft, referenceMode: "product", layoutReferenceId: undefined, layoutReferences: [] };
+    const mixed = groupedCommerceDraft(base, [
+        { id: "main", count: 1, ratio: "1:1" },
+        { id: "detail", count: 2, ratio: "3:4", instruction: "不新增文字" },
+    ]);
+    test("采用各组用途及画幅，清除策划模型伪造的已生成记录", () => {
+        const prompt = plannerPrompt(mixed);
+        expect(prompt).toContain("groupId=main");
+        expect(prompt).toContain("groupId=detail");
+        expect(prompt).toContain("ratio=3:4");
+        expect(prompt).toContain("images 必须恰好 3 项");
+        const raw = planned();
+        Object.assign(raw.images[0], { imageType: "main", taskId: "fake", versions: [{ taskId: "fake" }], reused: true, productReferenceIds: ["invented"] });
+        Object.assign(raw, { trialImageId: "fake", sample: { imageId: "fake" }, previousImages: [raw.images[0]] });
+        const result = parse(raw, mixed);
+        expect(result.images.map((image) => [image.groupId, image.ratio])).toEqual([
+            ["main", "1:1"],
+            ["detail", "3:4"],
+            ["detail", "3:4"],
+        ]);
+        expect(result.images[0].copy).not.toBe("");
+        expect(result.images[1].copy).toBe("");
+        expect(result.images[0].taskId).toBeUndefined();
+        expect(result.images[0].productReferenceIds).toBeUndefined();
+        expect(result.images[0].versions).toBeUndefined();
+        expect(result.images[0].reused).toBeUndefined();
+        expect(result.sample).toBeUndefined();
+        expect(result.trialImageId).toBeUndefined();
+        expect(result.previousImages).toBeUndefined();
+        expect(() => assertCommercePlanCurrent(result, mixed)).not.toThrow();
+        expect(() => assertCommercePlanCurrent(result, { ...mixed, productionGroups: mixed.productionGroups!.map((group) => ({ ...group, ratio: "9:16" })) })).toThrow("变更");
+        raw.images[1].groupId = "set";
+        expect(() => parse(raw, mixed)).toThrow("分组");
+        delete raw.images[1].groupId;
+        raw.images[1].performanceAngle = "";
+        expect(() => parse(raw, mixed)).toThrow("性能");
+        expect(() => directCommercePlan(mixed)).toThrow("详情页");
+    });
+    test("精准出图按组交付，独立要求不串到其他图片", () => {
+        const result = directCommercePlan(
+            groupedCommerceDraft(base, [
+                { id: "main", count: 1, ratio: "1:1" },
+                { id: "set", count: 2, ratio: "4:3", instruction: "木纹桌面" },
+            ]),
+        );
+        expect(result.images.map((image) => [image.groupId, image.ratio])).toEqual([
+            ["main", "1:1"],
+            ["set", "4:3"],
+            ["set", "4:3"],
+        ]);
+        expect(new Set(result.images.map((image) => image.id)).size).toBe(3);
+        expect(result.images[0].prompt).not.toContain("木纹桌面");
+        expect(result.images[1].prompt).toContain("木纹桌面");
+        const supplement = directCommercePlan(groupedCommerceDraft(base, [{ id: "set", count: 2, ratio: "1:1" }]));
+        expect(supplement.images.map((image) => image.imageType)).toEqual(["secondary", "secondary"]);
+        const listing = plannerPrompt(groupedCommerceDraft({ ...base, platform: "amazon" }, [{ id: "set", count: 2, ratio: "1:1" }]));
+        expect(listing).not.toContain("第 1 张必须是 imageType=main");
+    });
+});
+
+describe("商品图片复刻策划", () => {
+    const capabilityConfig = defaultModelCapabilityConfig(undefined, "test-image");
+    capabilityConfig.image!.size = { parameter: "aspect_ratio", values: ["1:1", "16:9", "3:4"], default: "1:1", allowCustom: false };
+    const config: AiConfig = {
+        ...defaultConfig,
+        channels: [
+            {
+                id: "relay",
+                name: "测试",
+                baseUrl: "https://api.example.com",
+                apiKey: "",
+                apiFormat: "openai",
+                models: ["test-image"],
+                modelCosts: [{ model: "test-image", capability: "image", billingMode: "fixed_request", unitPriceMicrocredits: 1, capabilityConfig }],
+            },
+        ],
+        models: ["relay::test-image"],
+        imageModels: ["relay::test-image"],
+        imageModel: "relay::test-image",
+        model: "relay::test-image",
+    };
+    const source: EcommerceDraft = {
+        ...draft,
+        imageType: "set",
+        imageModel: config.imageModel!,
+        count: 2,
+        ratio: "1:1",
+        referenceMode: "style",
+        layoutReferences: [
+            { resourceId: "wide", role: "style", width: 1910, height: 1080 },
+            { resourceId: "tall", role: "style", width: 750, height: 1000 },
+        ],
+        cloneOptions: { kind: "set", focus: "layout", copyMode: "rewrite", ratioMode: "follow" },
+    };
+    test("套图按上传顺序绑定模板和最接近模型的比例，不采信模型返回的资源 ID", () => {
+        const plan = planned(2);
+        for (const image of plan.images) Object.assign(image, { layoutReferenceId: "forged", imageType: "scene", composition: "居中构图" });
+        const result = parsePlannerOutput(JSON.stringify(plan), source, config);
+        expect(result.images.map((image) => [image.layoutReferenceId, image.ratio])).toEqual([
+            ["wide", "16:9"],
+            ["tall", "3:4"],
+        ]);
+        expect(plannerPrompt(source)).toContain("只借鉴构图");
+        expect(plannerPrompt(source)).not.toContain("多图方案须像分镜而非复刻");
+        expect(() => parse(plan, { ...source, count: 1 })).toThrow("套图复刻");
+        expect(() => assertCommercePlanCurrent(result, { ...source, cloneOptions: { ...source.cloneOptions!, focus: "copy" } })).toThrow("已变更");
+    });
+    test("一张参考可出多款，自选比例和无字规则保持一致", () => {
+        const plan = planned(2);
+        for (const image of plan.images) Object.assign(image, { imageType: "main", composition: "居中构图" });
+        const single: EcommerceDraft = { ...source, imageType: "main", layoutReferences: source.layoutReferences?.slice(0, 1), cloneOptions: { kind: "single", focus: "style", copyMode: "none", ratioMode: "selected" } };
+        const result = parsePlannerOutput(JSON.stringify(plan), single, config);
+        expect(result.images.map(({ layoutReferenceId, ratio, copy }) => [layoutReferenceId, ratio, copy])).toEqual([
+            ["wide", "1:1", ""],
+            ["wide", "1:1", ""],
+        ]);
+        expect(() => parse(plan, { ...single, references: [{ role: "primary", resourceId: "wide" }] })).toThrow("分开选择");
+    });
+    test("详情页跟随实际屏幕宽高而非整张长图", () => {
+        const detail: EcommerceDraft = { ...draft, imageModel: config.imageModel!, layoutReferences: [{ role: "style", resourceId: "long-reference", width: 750, height: 2750 }], cloneOptions: { ...source.cloneOptions!, kind: "detail" } };
+        const plan = planned(2);
+        plan.images[0].referenceScreen!.bottom = 750 / 2750;
+        plan.images[1].referenceScreen!.top = 750 / 2750;
+        expect(parsePlannerOutput(JSON.stringify(plan), detail, config).images.map((image) => image.ratio)).toEqual(["1:1", "3:4"]);
+    });
+});
 
 describe("电商长图参考策划合同", () => {
     test("逐屏模式携带参考来源与观察Schema，不附加固定九屏或强制换角度", () => {

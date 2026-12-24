@@ -10,8 +10,6 @@ export const workspaceRoutePages = {
     canvasProject: preloadableLazy(() => import("@/pages/canvas/project")),
     create: preloadableLazy(() => import("@/pages/create")),
     ecommerce: preloadableLazy(() => import("@/pages/ecommerce")),
-    imageWorkbench: preloadableLazy(() => import("@/pages/workbench/image-workbench-route")),
-    videoWorkbench: preloadableLazy(() => import("@/pages/workbench/video-workbench-page")),
     projects: preloadableLazy(() => import("@/pages/projects")),
     projectDetail: preloadableLazy(() => import("@/pages/projects/detail")),
     projectCreate: preloadableLazy(() => import("@/pages/projects/create")),
@@ -46,11 +44,13 @@ export function preloadInitialWorkspace({ pathname, search }: Pick<Location, "pa
     if (authenticated) void ClientRootInit.preload().catch(() => undefined);
     if (isGuestWorkspacePath(pathname)) {
         if (new URLSearchParams(search).get("inspiration")) return true; // Redirects to a public page.
-    } else if (!authenticated || !/^\/canvas(?:\/[^/]+)?\/?$/.test(pathname)) {
+    } else if (!authenticated) {
         return false;
     }
+    const page = workspaceRoutePage(pathname);
+    if (!page) return false;
     void UserLayout.preload().catch(() => undefined);
-    preloadWorkspaceRoute(pathname, "navigate");
+    warm(page);
     return true;
 }
 
@@ -75,31 +75,27 @@ function warm(key: keyof typeof workspaceRoutePages) {
 
 export function preloadWorkspaceRoute(pathnameOrSlug: string, intent: LoadIntent = "preview") {
     if (intent === "preview" && !canPrefetchWorkspace()) return;
+    const page = workspaceRoutePage(pathnameOrSlug);
+    if (page) warm(page);
+}
+
+// 直达和站内导航只预载同一个目标，团队、管理和分享入口仍交给各自的路由守卫。
+function workspaceRoutePage(pathnameOrSlug: string): keyof typeof workspaceRoutePages | undefined {
     // 根路径就是创作页，预加载时仍映射到其内部模块名。
     const segments = pathnameOrSlug.split(/[?#]/, 1)[0].split("/").filter(Boolean);
     const slug = segments[0] || "create";
     // A direct project link needs the editor, not the canvas library.
     if (slug === "canvas" && segments.length > 1) {
-        if (segments.length === 2) warm("canvasProject");
-        return;
+        return segments.length === 2 ? "canvasProject" : undefined;
     }
     if (slug === "projects" && segments.length > 1) {
-        warm(segments[1] === "new" ? "projectCreate" : "projectDetail");
-        return;
+        return segments[1] === "new" ? "projectCreate" : "projectDetail";
     }
     if (slug === "skills" && segments[2] === "edit") {
-        warm("skillWorkbench");
-        return;
+        return "skillWorkbench";
     }
     if (slug === "plugins" && segments[1] === "eagle") {
-        warm("eagleLibrary");
-        return;
+        return "eagleLibrary";
     }
-    if (slug === "toolbox") {
-        if (segments[1] === "image") warm("imageWorkbench");
-        if (segments[1] === "video") warm("videoWorkbench");
-        return;
-    }
-    const key = workspaceRouteSlugs[slug];
-    if (key) warm(key);
+    return segments.length <= 1 && Object.hasOwn(workspaceRouteSlugs, slug) ? workspaceRouteSlugs[slug] : undefined;
 }

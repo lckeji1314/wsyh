@@ -69,31 +69,17 @@ func (s *Service) EnsureBuiltinWorkbenchCatalog() error {
 	return s.workbenchDomain().EnsureBuiltinCatalog()
 }
 
+// 工具目录和新任务共用项目归属及生成开关，历史作品只校验归属。
+func (s *Service) requireWorkbenchGeneration(userID, kind, projectID string) error {
+	if kind != WorkbenchKindImage && kind != WorkbenchKindVideo {
+		return BadAuthRequest("工作台类型无效")
+	}
+	return s.requireTaskGenerationFeatures(userID, "", "canvas_"+kind, "", kind, map[string]any{"metadata": map[string]any{"ecommerceProjectId": projectID}})
+}
+
 func (s *Service) PublicWorkbenchTools(userID, kind, ecommerceProjectID string) ([]WorkbenchToolView, error) {
-	ecommerceProjectID = strings.TrimSpace(ecommerceProjectID)
-	if ecommerceProjectID != "" {
-		if kind != workbench.KindVideo {
-			return nil, BadAuthRequest("电商项目仅用于商品视频目录")
-		}
-		if _, err := s.repo.EcommerceProject(userID, ecommerceProjectID); err != nil {
-			return nil, NotFound("电商项目不存在")
-		}
-		if err := s.RequireFeature(FeatureEcommerce); err != nil {
-			return nil, err
-		}
-		if err := s.RequireFeature(FeatureEcommerceVideo); err != nil {
-			return nil, err
-		}
-	} else if kind == workbench.KindImage {
-		if err := s.RequireFeature(FeatureImageWorkbench); err != nil {
-			return nil, err
-		}
-	} else if kind == workbench.KindVideo {
-		if err := s.RequireFeature(FeatureVideoWorkbench); err != nil {
-			return nil, err
-		}
-	} else {
-		return nil, BadAuthRequest("工作台类型无效")
+	if err := s.requireWorkbenchGeneration(userID, kind, ecommerceProjectID); err != nil {
+		return nil, err
 	}
 	return s.workbenchDomain().PublicTools(kind)
 }
@@ -122,11 +108,34 @@ func (s *Service) SetWorkbenchPresetEnabled(actor *model.User, id string, enable
 
 func (s *Service) CreateWorkbenchTask(userID string, req WorkbenchTaskInput, traceID, requestID string) (*model.Task, error) {
 	projectID := strings.TrimSpace(req.EcommerceProjectID)
-	if err := s.requireTaskGenerationFeatures(userID, "", "canvas_"+req.Kind, "", req.Kind, map[string]any{"metadata": map[string]any{"ecommerceProjectId": projectID}}); err != nil {
+	if err := s.requireWorkbenchGeneration(userID, req.Kind, projectID); err != nil {
 		return nil, err
 	}
-	if req.Kind != WorkbenchKindImage && req.Kind != WorkbenchKindVideo {
-		return nil, BadAuthRequest("工作台类型无效")
+	if req.EcommerceSampleTaskID != "" {
+		if projectID == "" || req.Kind != WorkbenchKindImage {
+			return nil, BadAuthRequest("仅商品图片任务可以使用已确认样稿")
+		}
+		project, err := s.repo.EcommerceProject(userID, projectID)
+		if err != nil {
+			return nil, NotFound("电商项目不存在")
+		}
+		var plan model.EcommercePlan
+		if json.Unmarshal([]byte(project.PlanJSON), &plan) != nil || plan.Sample == nil || plan.Sample.TaskID != req.EcommerceSampleTaskID {
+			return nil, BadAuthRequest("样稿已更换，请重新确认")
+		}
+		if err := s.validateEcommerceSample(userID, projectID, &plan); err != nil {
+			return nil, err
+		}
+		found := false
+		for _, ref := range req.References {
+			if ref.Kind == "image" && ref.ResourceID == plan.Sample.ResourceID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, BadAuthRequest("图片任务未引用已确认的样稿")
+		}
 	}
 	resolved, err := s.workbenchDomain().ResolveTask(userID, req)
 	if err != nil {
@@ -139,6 +148,9 @@ func (s *Service) CreateWorkbenchTask(userID string, req WorkbenchTaskInput, tra
 	resolved.Input["config"] = providerConfig
 	if projectID != "" {
 		resolved.Input["metadata"].(map[string]any)["ecommerceProjectId"] = projectID
+		if req.EcommerceSampleTaskID != "" {
+			resolved.Input["metadata"].(map[string]any)["ecommerceSampleTaskId"] = req.EcommerceSampleTaskID
+		}
 	}
 	modelName, ok := providerConfig["model"].(string)
 	if !ok || strings.TrimSpace(modelName) == "" {
@@ -249,9 +261,6 @@ func (s *Service) WorkbenchTasks(userID, kind string, activeOnly bool, limit int
 		projectID = strings.TrimSpace(ecommerceProjectIDs[0])
 	}
 	if projectID != "" {
-		if kind != WorkbenchKindVideo {
-			return nil, BadAuthRequest("电商项目筛选仅用于商品视频")
-		}
 		if _, err := s.repo.EcommerceProject(userID, projectID); err != nil {
 			return nil, NotFound("电商项目不存在")
 		}

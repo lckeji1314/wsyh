@@ -114,12 +114,12 @@ export const AgentLauncher = memo(function AgentLauncher({
     const minRight = matchPath("/admin/channels", pathname) ? 44 : 0;
     // 收起后只留小圆球入口：不加载 Live2D / 动画，也不挡画布。位置以右下角为锚点，收起展开不跳位。
     const keepsAvatarSize = largeAvatar && !collapsed;
-    const height = capsule ? 40 : compactOrb ? 48 : collapsed ? AGENT_LAUNCHER_COLLAPSED_SIZE : keepsAvatarSize ? resolveAgentLauncherAvatarHeight(appearance.avatarHeight, aspectRatio, viewport) : 76;
-    const width = capsule ? Math.min(180, 52 + Array.from(capsuleText).length * 14) : compactOrb ? 48 : collapsed ? AGENT_LAUNCHER_COLLAPSED_SIZE : keepsAvatarSize ? Math.round(height * aspectRatio) : 76;
+    const height = capsule ? 40 : compactOrb ? 48 : collapsed ? AGENT_LAUNCHER_COLLAPSED_SIZE : keepsAvatarSize ? resolveAgentLauncherAvatarHeight(appearance.avatarHeight, aspectRatio, viewport) : 64;
+    const width = capsule ? Math.min(180, 52 + Array.from(capsuleText).length * 14) : compactOrb ? 48 : collapsed ? AGENT_LAUNCHER_COLLAPSED_SIZE : keepsAvatarSize ? Math.round(height * aspectRatio) : 64;
     const { position, dragging, handlers } = useAgentLauncherPosition(onOpen, width, height, inCanvasEditor, minRight);
     const { onClick, onKeyDown, onDoubleClick, ...pointerHandlers } = handlers;
     // 大形象的外框大多是透明像素：外框不接收指针，只有身体热区可点、可拖，透明处的点击落到下面的页面。
-    // 键盘聚焦与激活仍在按钮上；小圆球和默认 76px 入口整块可点。
+    // 键盘聚焦与激活仍在按钮上；小圆球和默认 64px 入口整块可点。
     const bodyHitOnly = keepsAvatarSize;
     const hitInset = bodyHitOnly && (!avatarLoading || showBuiltinPoster) ? AGENT_LAUNCHER_HIT_INSET : null;
     const showToggle = !hidden && (largeAvatar || collapsed) && (!avatarLoading || showBuiltinPoster);
@@ -169,7 +169,7 @@ export const AgentLauncher = memo(function AgentLauncher({
                         width={width}
                         height={height}
                         reducedMotion={reducedMotion}
-                        fallback={<AgentOrb state={agentOrbStateForAvatar(avatarState)} size={60} color="#7164f6" />}
+                        fallback={<AgentOrb state={agentOrbStateForAvatar(avatarState)} size={50} color="#7164f6" />}
                         onReady={() => setLive2DError("")}
                         onError={setLive2DError}
                     />
@@ -183,7 +183,7 @@ export const AgentLauncher = memo(function AgentLauncher({
                         onError={() => setMediaError(true)}
                     />
                 ) : bundleManifestLoading ? null : (
-                    <AgentOrb state={agentOrbStateForAvatar(avatarState)} size={60} color="#7164f6" />
+                    <AgentOrb state={agentOrbStateForAvatar(avatarState)} size={50} color="#7164f6" />
                 )}
                 {avatarLoading ? (
                     <span className="canvas-agent-launcher-label canvas-agent-launcher-loading" role="status" aria-busy="true" {...pointerHandlers}>

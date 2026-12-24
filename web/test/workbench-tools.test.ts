@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { filterWorkbenchTools, workbenchTaskSnapshot } from "../src/pages/workbench/image-workbench-page";
+import { workbenchPageCategories, workbenchPageTools, workbenchQuickTools } from "../src/pages/workbench/workbench-presets";
 import type { GenerationTask } from "@/services/api/task-center";
 import type { WorkbenchTool } from "@/services/api/workbench";
 import { compileWorkbenchTemplate, mergeWorkbenchTemplateValues, validateWorkbenchTemplateDefinition } from "../src/lib/workbench-template";
@@ -125,6 +126,23 @@ describe("workbenchTaskSnapshot", () => {
 });
 
 describe("filterWorkbenchTools", () => {
+    test("prioritizes product tools and keeps other recommended tools searchable for both media types", () => {
+        for (const kind of ["image", "video"] as const) {
+            const directory = [
+                { ...tools[0], kind, recommended: true, searchKeywords: ["Portrait"] },
+                { ...tools[1], kind },
+                { ...tools[1], kind, id: "model", name: "模特展示", categoryId: "ecommerce", recommended: true, sortOrder: 2 },
+            ];
+            const ordered = workbenchPageTools(directory);
+            expect(ordered.map((tool) => tool.id)).toEqual(["model", "product", "face"]);
+            expect(workbenchQuickTools(directory).map((tool) => tool.id)).toEqual(["model", "product"]);
+            expect(workbenchPageCategories(directory).map((item) => item.value)).toEqual(["ecommerce", "recommended", "people"]);
+            expect(filterWorkbenchTools(ordered, "ecommerce", "").map((tool) => tool.id)).toEqual(["model", "product"]);
+            expect(filterWorkbenchTools(ordered, "all", "portrait").map((tool) => tool.id)).toEqual(["face"]);
+            expect(directory[0].id).toBe("face");
+        }
+    });
+
     test("combines category and case-insensitive text search", () => {
         expect(filterWorkbenchTools(tools, "people", "侧脸").map((tool) => tool.id)).toEqual(["face"]);
         expect(filterWorkbenchTools(tools, "people", "商品")).toEqual([]);

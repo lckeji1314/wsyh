@@ -1,17 +1,17 @@
 import { Select } from "antd";
-import { Images, LoaderCircle, Upload, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, FolderOpen, Images, LoaderCircle, Plus, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { EcommerceDraft, EcommerceReference, EcommerceReferenceMode, EcommerceReferenceScreen } from "@/services/api/ecommerce";
 import { resourceStorageKey } from "@/services/api/resources";
 import { CachedResourceImage } from "@/components/cached-resource-image";
-import { COMMERCE_IMAGE_ACCEPT, mightContainCommerceImage, readCommerceImageTransfer, type CommerceImageTransfer } from "./image-transfer";
+import { COMMERCE_IMAGE_ACCEPT, mightContainCommerceImage, readCommerceImageTransfer, remainingCommerceImages, type CommerceImageTransfer } from "./image-transfer";
 
 const modeOptions: Array<{ value: EcommerceReferenceMode; label: string; description: string }> = [
     { value: "product", label: "商品自主策划", description: "根据商品图和已确认资料，自主设计卖点、场景、文案与画面。" },
     { value: "style", label: "参考风格与排版", description: "借鉴下方图片的色彩、构图与排版，用上方自己的商品和已核实资料重新策划。" },
-    { value: "detail", label: "长图详情页逐屏参考", description: "按上传顺序识别每张长图中每一屏的内容、排版与画面，逐屏策划生成。" },
+    { value: "detail", label: "长图详情页逐屏参考", description: "按添加顺序识别每张长图中每一屏的内容、排版与画面，逐屏策划生成。" },
 ];
-const uploadLabels: Record<EcommerceReferenceMode, string> = { product: "商品图", style: "风格与排版参考图", detail: "逐屏参考长图" };
+export const referenceUploadLabels: Record<EcommerceReferenceMode, string> = { product: "商品图", style: "风格与排版参考图", detail: "逐屏参考长图" };
 const fallbackNames: Record<EcommerceReferenceMode, string> = { product: "商品参考图", style: "风格参考图", detail: "详情长图" };
 
 function referenceName(reference: EcommerceReference, mode: EcommerceReferenceMode, index?: number) {
@@ -47,15 +47,21 @@ function ReferenceThumbnail({ reference, name }: { reference: EcommerceReference
 export function ReferenceModePanel({
     draft,
     onChange,
+    onOpenLibrary,
     onUpload,
     uploading = false,
     uploadProgress,
+    remake = false,
+    onPreview,
 }: {
     draft: EcommerceDraft;
     onChange: (patch: Partial<EcommerceDraft>) => void;
+    onOpenLibrary: (mode: EcommerceReferenceMode) => void;
     onUpload: (source: CommerceImageTransfer, mode: EcommerceReferenceMode) => Promise<void>;
     uploading?: boolean;
     uploadProgress?: string;
+    remake?: boolean;
+    onPreview?: (reference: EcommerceReference) => void;
 }) {
     const fileInput = useRef<HTMLInputElement>(null);
     const mounted = useRef(false);
@@ -76,13 +82,19 @@ export function ReferenceModePanel({
     }, []);
     const mode = modeOptions.find((option) => option.value === draft.referenceMode) || modeOptions[0];
     const references = draft.layoutReferences || [];
-    const label = uploadLabels[mode.value];
+    const label = referenceUploadLabels[mode.value];
+    const full = remainingCommerceImages(draft) === 0;
 
     const chooseMode = (value: EcommerceReferenceMode) => {
         if (busy || lock.current) return;
         setError("");
         lastUpload.current = undefined;
         onChange({ referenceMode: value, ...(value === "detail" ? { imageType: "detail" } : {}) });
+    };
+    const moveReference = (from: number, to: number) => {
+        const next = [...references];
+        next.splice(to, 0, ...next.splice(from, 1));
+        onChange({ layoutReferences: next });
     };
     const removeReference = (index: number) => {
         if (busy || lock.current) return;
@@ -101,13 +113,13 @@ export function ReferenceModePanel({
         setPending(true);
         setError("");
         lastUpload.current = undefined;
-        const items: CommerceImageTransfer[] = source.files.length ? source.files.map((file) => ({ files: [file] })) : [source];
+        const items: CommerceImageTransfer[] = !remake && source.files.length ? source.files.map((file) => ({ files: [file] })) : [source];
         const failed: CommerceImageTransfer[] = [];
         const messages: string[] = [];
         try {
             for (const [index, item] of items.entries()) {
                 if (!mounted.current) return;
-                const name = item.files[0]?.name || item.name || uploadLabels[uploadMode];
+                const name = item.files[0]?.name || item.name || referenceUploadLabels[uploadMode];
                 setBatchProgress(`正在添加 ${index + 1}/${items.length} · ${name}`);
                 try {
                     await onUpload(item, uploadMode);
@@ -131,13 +143,13 @@ export function ReferenceModePanel({
         }
     };
     return (
-        <section className="ecommerce-reference-mode" aria-label="参考方式设置">
-            <Select<EcommerceReferenceMode> variant="filled" aria-label="参考方式" value={mode.value} options={modeOptions.map(({ value, label }) => ({ value, label }))} onChange={chooseMode} disabled={busy} />
+        <section className="ecommerce-reference-mode" aria-label={remake ? "复刻参考图片" : "参考方式设置"}>
+            {!remake && <Select<EcommerceReferenceMode> variant="filled" aria-label="参考方式" value={mode.value} options={modeOptions.map(({ value, label }) => ({ value, label }))} onChange={chooseMode} disabled={busy} />}
             {mode.value === "product" ? (
                 <p className="ecommerce-reference-mode-description">使用上方“自己的商品图”自主策划卖点、场景与文案，无需上传借鉴图片。</p>
             ) : (
                 <>
-                    <p className="ecommerce-reference-mode-description">{mode.description}</p>
+                    {!remake && <p className="ecommerce-reference-mode-description">{mode.description}</p>}
                     <div
                         className={`ecommerce-reference-upload${dragging ? " is-dragging" : ""}`}
                         role="group"
@@ -182,7 +194,25 @@ export function ReferenceModePanel({
                                     const name = referenceName(reference, mode.value, index);
                                     return (
                                         <li key={`${reference.resourceId}:${index}`}>
-                                            <ReferenceThumbnail reference={reference} name={name} />
+                                            {onPreview ? (
+                                                <div className="ecs-remake-thumb">
+                                                    <button type="button" aria-label={`预览${name}`} onClick={() => onPreview(reference)}>
+                                                        <ReferenceThumbnail reference={reference} name={name} />
+                                                    </button>
+                                                    {references.length > 1 && (
+                                                        <div>
+                                                            <button type="button" aria-label={`前移${name}`} disabled={busy || index === 0} onClick={() => moveReference(index, index - 1)}>
+                                                                <ArrowLeft size={14} />
+                                                            </button>
+                                                            <button type="button" aria-label={`后移${name}`} disabled={busy || index === references.length - 1} onClick={() => moveReference(index, index + 1)}>
+                                                                <ArrowRight size={14} />
+                                                            </button>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            ) : (
+                                                <ReferenceThumbnail reference={reference} name={name} />
+                                            )}
                                             <span className="ecommerce-reference-gallery-name" title={name}>
                                                 <small>{index + 1}</small>
                                                 {name}
@@ -195,13 +225,33 @@ export function ReferenceModePanel({
                                 })}
                             </ol>
                         ) : null}
-                        <button type="button" className="ecommerce-reference-upload-button" disabled={busy} aria-label={`上传${label}`} onClick={() => fileInput.current?.click()}>
-                            <Upload size={25} strokeWidth={1.5} aria-hidden="true" />
-                            <span>
-                                <strong>{references.length ? `继续添加${label}` : `点击上传${label}`}</strong>
-                                <small>{busy ? "正在上传…" : dragging ? "松开添加图片" : "支持多张 · 也可拖入或粘贴图片"}</small>
+                        {!references.length && (
+                            <span className="ecs-upload-symbol" aria-hidden>
+                                <Images size={30} strokeWidth={1.5} />
                             </span>
-                        </button>
+                        )}
+                        <strong>{remake ? (references.length ? "继续添加参考案例" : "添加参考案例") : references.length ? `继续添加${label}` : `添加${label}`}</strong>
+                        <div className="ecs-reference-sources">
+                            <button type="button" className="ecommerce-reference-upload-button" disabled={busy || full} aria-label={`上传${label}`} onClick={() => fileInput.current?.click()}>
+                                <Plus size={18} aria-hidden="true" />
+                                本地上传
+                            </button>
+                            <button
+                                type="button"
+                                className="ecommerce-reference-upload-button"
+                                disabled={busy || full}
+                                aria-label={`从素材库选择${label}`}
+                                onClick={() => {
+                                    setError("");
+                                    lastUpload.current = undefined;
+                                    onOpenLibrary(mode.value);
+                                }}
+                            >
+                                <FolderOpen size={18} aria-hidden="true" />
+                                素材库
+                            </button>
+                        </div>
+                        <small>{busy ? "正在添加…" : full ? "图片合计已满 24 张，请先移除部分图片" : dragging ? "松开添加图片" : "支持多张 · 也可拖入或粘贴图片"}</small>
                         <input
                             ref={fileInput}
                             type="file"
@@ -209,7 +259,7 @@ export function ReferenceModePanel({
                             hidden
                             aria-label={`上传${label}文件`}
                             accept={COMMERCE_IMAGE_ACCEPT}
-                            disabled={busy}
+                            disabled={busy || full}
                             onChange={(event) => {
                                 const files = Array.from(event.target.files || []);
                                 event.target.value = "";
@@ -217,8 +267,8 @@ export function ReferenceModePanel({
                             }}
                         />
                     </div>
-                    <p id={helpId} className="ecommerce-reference-upload-help">
-                        只放需要借鉴的图片，全部按上传顺序使用；参考图中未经核实的规格、性能与承诺不会移用。
+                    <p id={helpId} className="sr-only">
+                        只放需要借鉴的图片，全部按添加顺序使用。参考图中未经核实的规格、性能与承诺不会移用。
                     </p>
                     {busy ? (
                         <p className="ecommerce-reference-upload-status" role="status">
@@ -244,7 +294,7 @@ export function ReferenceModePanel({
                     ) : null}
                     {!references.length ? (
                         <p className="sr-only" role="status">
-                            请在这里上传需要借鉴的图片；自己的商品图请放在上方。
+                            请在这里上传需要借鉴的图片或从素材库中选择。自己的商品图请放在{remake ? "下方" : "上方"}。
                         </p>
                     ) : null}
                 </>

@@ -78,6 +78,7 @@ function workspacePageAvailable(pageId: WorkspacePageId, access: PageAccess) {
     const page = workspacePages[pageId];
     if (page.path.startsWith("/admin") && !access.admin) return false;
     if (pageId === "referral" && !access.referralAvailable) return false;
+    if ((pageId === "image" || pageId === "video") && !access.features.ecommerceEnabled) return false;
     return !("feature" in page) || access.features[`${page.feature}Enabled` as keyof FeatureAvailability] === true;
 }
 

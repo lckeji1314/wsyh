@@ -60,7 +60,7 @@ export default function EcommerceAgentConfigPage() {
               {
                   key: "image",
                   title: "图片生成已开放",
-                  description: "商品图按方案逐张出图，走图片生成能力；未开放时用户只能做到确认方案。",
+                  description: "商品方案出图和图片工具均需开启图片生成。关闭后用户仍可确认方案。",
                   icon: <ImageIcon className="size-4" aria-hidden="true" />,
                   ready: features.imageWorkbenchEnabled,
                   required: true,
@@ -78,7 +78,7 @@ export default function EcommerceAgentConfigPage() {
               {
                   key: "video",
                   title: "商品视频（可选）",
-                  description: "电商 Agent 与商品视频开放后，可在电商页内制作视频并使用商品图做首帧，不受独立影视创作开关影响。",
+                  description: "电商 Agent 与商品视频开放后，可使用视频工具、编写脚本与分镜，并将商品图用作首帧。",
                   icon: <Clapperboard className="size-4" aria-hidden="true" />,
                   ready: features.ecommerceEnabled && features.ecommerceVideoEnabled,
                   required: false,

@@ -1,5 +1,4 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
@@ -20,8 +19,6 @@ import { workspacePath } from "@/lib/workspace-routes";
 import { useUserStore } from "@/stores/use-user-store";
 import type { CreationMode } from "./creation-assets";
 import "./creation-feature-showcase.css";
-
-const SHOWCASE_AUTO_SLIDE_MS = 5500;
 
 type ShowcaseBanner = {
     id: "drama" | "canvas" | "ecommerce" | "skills" | "assets";
@@ -55,7 +52,6 @@ export type CreationFeatureShowcaseProps = {
 export function CreationFeatureShowcase({ disabled = false, onRequireLogin, onQuickStart }: CreationFeatureShowcaseProps) {
     const { t } = useTranslation();
     const navigate = useNavigate();
-    const reducedMotion = useReducedMotion();
     const features = useUserStore((state) => state.features);
 
     const banners = useMemo<ShowcaseBanner[]>(
@@ -116,17 +112,17 @@ export function CreationFeatureShowcase({ disabled = false, onRequireLogin, onQu
                 id: "drama-studio",
                 thumbUrl: thumbDramaUrl,
                 tone: "cinema",
-                title: t("create.empty.showcase.cards.dramaTitle"),
-                subtitle: t("create.empty.showcase.cards.dramaSubtitle"),
                 badge: "new",
                 badgeLabel: "New",
+                title: t("create.empty.showcase.cards.dramaTitle"),
+                subtitle: t("create.empty.showcase.cards.dramaSubtitle"),
                 to: "/projects",
             });
         } else {
             items.push({
                 id: "asset-vault",
                 thumbUrl: thumbDramaUrl,
-                tone: "cinema",
+                tone: "neutral",
                 title: t("create.empty.showcase.cards.assetsTitle"),
                 subtitle: t("create.empty.showcase.cards.assetsSubtitle"),
                 to: "/assets",
@@ -147,20 +143,19 @@ export function CreationFeatureShowcase({ disabled = false, onRequireLogin, onQu
                 id: "ecommerce-agent",
                 thumbUrl: thumbEcommerceUrl,
                 tone: "amber",
-                title: t("create.empty.showcase.cards.ecommerceTitle"),
-                subtitle: t("create.empty.showcase.cards.ecommerceSubtitle"),
                 badge: "hot",
                 badgeLabel: "Hot",
+                title: t("create.empty.showcase.cards.ecommerceTitle"),
+                subtitle: t("create.empty.showcase.cards.ecommerceSubtitle"),
                 to: "/ecommerce",
             });
         } else {
             items.push({
-                id: "image-workbench",
+                id: "image",
                 thumbUrl: thumbEcommerceUrl,
                 tone: "neutral",
                 title: t("create.empty.showcase.cards.imageTitle"),
                 subtitle: t("create.empty.showcase.cards.imageSubtitle"),
-                to: features.imageWorkbenchEnabled ? "/toolbox/image" : undefined,
                 mode: "image",
             });
         }
@@ -176,15 +171,16 @@ export function CreationFeatureShowcase({ disabled = false, onRequireLogin, onQu
             promptSeed: t("create.empty.showcase.cards.storyboardSeed"),
         });
 
+        const productVideo = features.ecommerceEnabled && features.ecommerceVideoEnabled;
         items.push({
-            id: "video-cinema",
+            id: "video",
             thumbUrl: thumbVideoUrl,
             tone: "neutral",
-            title: t("create.empty.showcase.cards.videoTitle"),
-            subtitle: t("create.empty.showcase.cards.videoSubtitle"),
             badge: "hot",
             badgeLabel: "Hot",
-            to: features.videoWorkbenchEnabled ? "/toolbox/video" : undefined,
+            title: productVideo ? t("create.empty.showcase.cards.productVideoTitle") : t("create.empty.showcase.cards.videoTitle"),
+            subtitle: t("create.empty.showcase.cards.videoSubtitle"),
+            to: productVideo ? "/ecommerce?mode=video" : undefined,
             mode: "video",
         });
 
@@ -198,17 +194,13 @@ export function CreationFeatureShowcase({ disabled = false, onRequireLogin, onQu
         });
 
         return items;
-    }, [features.ecommerceEnabled, features.imageWorkbenchEnabled, features.shortDramaEnabled, features.videoWorkbenchEnabled, t]);
+    }, [features.ecommerceEnabled, features.ecommerceVideoEnabled, features.shortDramaEnabled, t]);
 
     const [activeIndex, setActiveIndex] = useState(0);
     const [warmedSlides, setWarmedSlides] = useState(false);
-    const [hovered, setHovered] = useState(false);
-    const [focused, setFocused] = useState(false);
-    const [pageVisible, setPageVisible] = useState(() => (typeof document === "undefined" ? true : document.visibilityState === "visible"));
 
     const safeIndex = banners.length ? activeIndex % banners.length : 0;
     const currentBanner = banners[safeIndex];
-    const autoPlaying = banners.length > 1 && pageVisible && !hovered && !focused && !reducedMotion && !disabled;
 
     useEffect(() => {
         if (warmedSlides || banners.length <= 1 || !canPrefetchWorkspace()) return;
@@ -222,20 +214,6 @@ export function CreationFeatureShowcase({ disabled = false, onRequireLogin, onQu
         const timer = window.setTimeout(warm, 1200);
         return () => window.clearTimeout(timer);
     }, [banners.length, warmedSlides]);
-
-    useEffect(() => {
-        const handleVisibility = () => setPageVisible(document.visibilityState === "visible");
-        document.addEventListener("visibilitychange", handleVisibility);
-        return () => document.removeEventListener("visibilitychange", handleVisibility);
-    }, []);
-
-    useEffect(() => {
-        if (!autoPlaying) return;
-        const timer = window.setTimeout(() => {
-            setActiveIndex((index) => (index + 1) % banners.length);
-        }, SHOWCASE_AUTO_SLIDE_MS);
-        return () => window.clearTimeout(timer);
-    }, [autoPlaying, banners.length, safeIndex]);
 
     const warmDestination = (to?: string) => {
         if (to) preloadWorkspaceRoute(to);
@@ -274,20 +252,13 @@ export function CreationFeatureShowcase({ disabled = false, onRequireLogin, onQu
             {currentBanner ? (
                 <div
                     className="creation-showcase-carousel"
-                    data-autoplay={autoPlaying || undefined}
                     onMouseEnter={() => {
-                        setHovered(true);
                         if (canPrefetchWorkspace()) setWarmedSlides(true);
                         warmDestination(currentBanner.to);
                     }}
-                    onMouseLeave={() => setHovered(false)}
                     onFocusCapture={() => {
-                        setFocused(true);
                         if (canPrefetchWorkspace()) setWarmedSlides(true);
                         warmDestination(currentBanner.to);
-                    }}
-                    onBlurCapture={(event) => {
-                        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
                     }}
                     onKeyDown={handleCarouselKeyDown}
                 >

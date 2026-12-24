@@ -3,15 +3,14 @@ import { audioCapabilityForConfig, audioParameterValuesForConfig, isDoubaoAudioC
 import { audioParameterIssue } from "@/lib/audio-parameters";
 import type { VoiceDraft, VoiceLine, VoiceOrder, VoiceSettings, VoiceVersion } from "@/lib/drama/voice-room";
 import { probeMediaUrlDurationMs } from "@/lib/media-metadata";
-import { systemModelQuoteRequest } from "@/lib/model-pricing";
 import { configuredModelMatchesCapability, type AiConfig } from "@/stores/use-config-store";
 import { generationResultAudios, parseBackendGenerationResult, prepareBackendGenerationTask } from "./api/generation-task";
-import { quoteModel } from "./api/logical-models";
 import { resourceIdFromStorageKey, resourceStorageKey } from "./api/resources";
 import { waitForGenerationTask } from "./api/task-center";
 import { findDramaVoiceTask } from "./api/drama";
 import { ApiError } from "./api/request";
 import { cutAssetUrl, importCutFile } from "./drama-cut-media";
+import { createVoiceConfig, voiceQuoteSummary } from "./voice-generation";
 
 const drafts = localforage.createInstance({ name: "yingce", storeName: "episode_voices" });
 const writes = new Map<string, Promise<VoiceDraft>>();
@@ -32,18 +31,7 @@ export async function saveVoices(key: string, draft: VoiceDraft) {
 
 export function voicePlan(base: AiConfig, line: VoiceLine & { text: string }, roomModel: string, settings: VoiceSettings = {}) {
     const model = settings.audioModel || roomModel;
-    const config: AiConfig = {
-        ...base,
-        taskWorkflowProvider: "model",
-        model,
-        audioModel: model,
-        count: "1",
-        audioFormat: "mp3",
-        audioParameters: settings.audioParameters || "{}",
-        audioSpeed: settings.audioSpeed || "1",
-        audioInstructions: "",
-        audioVoice: "",
-    };
+    const config: AiConfig = createVoiceConfig(base, model, { audioParameters: settings.audioParameters, audioSpeed: settings.audioSpeed });
     const capability = audioCapabilityForConfig(config);
     const seed = isEvoLinkSeedAudioConfig(config);
     const doubao = isDoubaoAudioConfig(config);
@@ -97,36 +85,7 @@ export function prepareVoiceTask(plan: VoicePlan, projectId: string, episodeId: 
 }
 
 export async function voiceQuote(plans: VoicePlan[], signal: AbortSignal) {
-    const requests = new Map<string, ReturnType<typeof quoteModel>>();
-    let total = 0,
-        unknown = 0,
-        priced = 0;
-    const units = new Set<string>();
-    for (const { config, prompt, sample } of plans) {
-        signal.throwIfAborted();
-        const request = systemModelQuoteRequest(config, config.audioModel, "audio", { prompt, input: { textCount: 1, imageCount: 0, characterCount: 0, audioCount: sample ? 1 : 0, videoCount: 0 } });
-        if (!request) {
-            unknown++;
-            continue;
-        }
-        const key = JSON.stringify(request);
-        try {
-            if (!requests.has(key)) requests.set(key, quoteModel(request, signal));
-            const { quote } = await requests.get(key)!;
-            if (!Number.isSafeInteger(quote.amountMicrocredits) || quote.amountMicrocredits < 0) {
-                unknown++;
-                continue;
-            }
-            if (quote.billingMode === "per_second" && quote.quantity > 0) units.add(quote.amountMicrocredits / quote.quantity / 1e6 + " 积分/秒");
-            else {
-                total += quote.amountMicrocredits;
-                priced++;
-            }
-        } catch {
-            signal.throwIfAborted();
-            unknown++;
-        }
-    }
+    const { priced, total, units, unknown } = await voiceQuoteSummary(plans, signal);
     return [priced ? priced + " 句预估 " + total / 1e6 + " 积分" : "", ...units, unknown ? unknown + " 句未取得报价，费用按实际渠道结算" : ""].filter(Boolean).join(" · ");
 }
 

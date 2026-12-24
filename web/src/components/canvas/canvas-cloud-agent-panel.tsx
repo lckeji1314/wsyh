@@ -124,6 +124,7 @@ import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { LEGACY_TEXT_THINKING_CONFIG } from "@/lib/text-thinking";
 import { logicalModelIDForConfig, modelSelectionLabel, modelOptionName, resolveModelRequestConfig, selectableModelsByCapability, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { modelSupportsImageInspection, selectImageInspectionModel } from "@/lib/canvas/image-to-previs-agent";
+import { useEffectiveCanvasAppearance } from "@/stores/use-appearance-preferences-store";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { getActiveUserScope } from "@/lib/user-scope";
@@ -272,6 +273,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
     const references = useGlobalAgentStore((state) => state.canvas?.references ?? EMPTY_REFERENCES);
     const canvasPrefillRequest = useGlobalAgentStore((state) => state.canvas?.prefillRequest ?? null);
     const pageContext = useGlobalAgentStore((state) => (state.canvas ? undefined : state.page?.context));
+    const { agentName } = useEffectiveCanvasAppearance();
     const pageLabel = useGlobalAgentStore((state) => (state.canvas ? "" : state.page?.label || ""));
     const launcherHost = useGlobalAgentStore((state) => !state.canvas && state.page?.launcherHost);
     const globalPrefillRequest = useGlobalAgentStore((state) => state.prefillRequest);
@@ -2833,7 +2835,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
         ) : null;
 
     const studioLauncherStatus = approval ? "待审批" : running ? statusLabel : "";
-    const studioLauncherLabel = `${open ? "收起" : "打开"}小影助手${studioLauncherStatus ? `（${studioLauncherStatus}）` : ""}`;
+    const studioLauncherLabel = `${open ? "收起" : "打开"}${agentName}${studioLauncherStatus ? `（${studioLauncherStatus}）` : ""}`;
 
     return (
         <>
@@ -2859,7 +2861,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                             </svg>
                         }
                     >
-                        小影
+                        <span className="drama-agent-name">{agentName}</span>
                     </Button>,
                     launcherHost,
                 )
@@ -3196,7 +3198,7 @@ export const CanvasCloudAgentPanel = memo(function CanvasCloudAgentPanel() {
                                         running={running}
                                         placeholder={
                                             pageContext?.kind === "workspace"
-                                                ? `问问${pageLabel}怎么用，或告诉小影你要做什么…`
+                                                ? `问问${pageLabel}怎么用，或告诉${agentName}你要做什么…`
                                                 : pageContext?.kind === "drama"
                                                   ? "问制作进度、比较模型，或打开某集剧本…"
                                                   : ["说说你的创作想法", canvasId && "@ 引用节点", canUseSkills && "/ 或 、 引用技能"].filter(Boolean).join("，")

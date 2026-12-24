@@ -58,6 +58,22 @@ describe("workspace route loading", () => {
             expect(loaded).toEqual([]);
             preloadInitialWorkspace({ pathname: "/canvas/shot", search: "" }, true);
             expect(loaded.splice(0)).toEqual(["ClientRootInit", "UserLayout", "canvasProject"]);
+            for (const [pathname, page] of [
+                ["/ecommerce", "ecommerce"],
+                ["/assets", "assets"],
+                ["/tasks", "tasks"],
+                ["/projects", "projects"],
+                ["/projects/one/e/two", "projectDetail"],
+            ]) {
+                expect(preloadInitialWorkspace({ pathname, search: "" }, false)).toBe(false);
+                expect(loaded).toEqual([]);
+                expect(preloadInitialWorkspace({ pathname, search: "" }, true)).toBe(true);
+                expect(loaded.splice(0)).toEqual(["ClientRootInit", "UserLayout", page]);
+            }
+            for (const pathname of ["/teams/group/canvas", "/admin", "/share/canvas/token", "/constructor"]) {
+                expect(preloadInitialWorkspace({ pathname, search: "" }, true)).toBe(false);
+                expect(loaded.splice(0)).toEqual(["ClientRootInit"]);
+            }
             preloadInitialWorkspace({ pathname: "/", search: "" }, false);
             expect(loaded.splice(0)).toEqual(["UserLayout", "create"]);
             preloadWorkspaceRoute("/canvas", "navigate");

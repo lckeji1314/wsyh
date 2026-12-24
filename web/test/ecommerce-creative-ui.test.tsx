@@ -29,10 +29,13 @@ for (const [key, value] of Object.entries({
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { CommerceDirectionCards } = await import("@/pages/ecommerce/direction-cards");
+const { ProductionList } = await import("@/pages/ecommerce/production-list");
 const { CommerceMarketPicker } = await import("@/pages/ecommerce/market-picker");
 const { languages } = await import("@/pages/ecommerce/catalog");
 const { CommerceResultImage } = await import("@/pages/ecommerce/result-image");
-const { EcommerceResultGallery } = await import("@/pages/ecommerce/result-gallery");
+const { EcommerceResultGallery, prepareCommerceEdit } = await import("@/pages/ecommerce/result-gallery");
+const { batchEditIssue, batchEditState, submitBatchEdits } = await import("@/pages/ecommerce/batch-edit");
+const { regionEditHint } = await import("@/pages/ecommerce/region-edit");
 const { EcommerceAgentFeed } = await import("@/pages/ecommerce/agent-feed");
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot> | undefined;
@@ -57,22 +60,55 @@ afterAll(() => {
     }
 });
 
+test("组合清单默认分列主图、其余套图和详情，勾选改变清单，保留原商品", async () => {
+    let draft = { ...emptyEcommerceDraft("single"), productName: "桌面香薰机" };
+    const draw = () =>
+        render(
+            <ProductionList
+                draft={draft}
+                onChange={(next) => {
+                    draft = next;
+                }}
+                ratios={["1:1", "3:4"]}
+                disabled={false}
+            />,
+        );
+    await draw();
+    await act(async () => host.querySelector<HTMLButtonElement>(".ecs-production-open")!.click());
+    expect(draft.count).toBe(17);
+    expect(draft.productionGroups?.map((group) => group.count)).toEqual([1, 7, 9]);
+    await draw();
+    expect(host.querySelector('[aria-label="商品详情页比例"]')).toBeTruthy();
+    await act(async () => host.querySelectorAll<HTMLInputElement>('.ecs-production-group input[type="checkbox"]')[2].click());
+    expect(draft.count).toBe(8);
+    expect(draft.productName).toBe("桌面香薰机");
+    draft = { ...draft, imageType: "sku" };
+    await draw();
+    expect(host.textContent).toBe("");
+});
+
 test("style selection is reviewable and only confirmation starts generation", async () => {
     const directions = ["赛博朋克", "潮流穿搭", "潮酷电音", "日系唱片"].map((name, index) => ({ id: String(index), name, summary: "独立的字体、场景与美术规则", tags: ["9:16"] }));
     const choose = mock(() => {});
-    await render(<CommerceDirectionCards directions={directions} followup={false} disabled={false} degraded={false} onChoose={choose} onRefresh={() => {}} />);
+    await render(<CommerceDirectionCards directions={directions} followup={false} disabled={false} degraded={false} planningCost={2} imageCost={8} imageCount={8} onChoose={choose} onRefresh={() => {}} />);
     const confirm = () => host.querySelector<HTMLButtonElement>(".commerce-direction-confirm")!;
     expect(confirm().disabled).toBe(true);
     expect(confirm().textContent).toContain("先选择一个方向");
     await act(async () => host.querySelectorAll<HTMLButtonElement>(".flylep-direction-card")[1].click());
     expect(choose).not.toHaveBeenCalled();
     expect(confirm().disabled).toBe(false);
-    expect(confirm().textContent).toContain("按此风格生成");
+    expect(confirm().textContent).toContain("先看方案");
+    expect(confirm().textContent).toContain("仅策划约 2 积分");
+    const generate = host.querySelector<HTMLButtonElement>(".commerce-direction-generate")!;
+    expect(generate.textContent).toContain("策划与出图约 10 积分");
     expect(host.querySelector('[aria-pressed="true"]')?.textContent).toContain("潮流穿搭");
     await act(async () => confirm().click());
-    expect(choose).toHaveBeenCalledWith(directions[1]);
+    expect(choose).toHaveBeenCalledWith(directions[1], "review");
+    await act(async () => generate.click());
+    expect(choose).toHaveBeenCalledWith(directions[1], "generate");
     await render(<CommerceDirectionCards directions={directions.map((item) => ({ ...item, id: `new-${item.id}` }))} followup disabled={false} degraded={false} onChoose={choose} onRefresh={() => {}} />);
     expect(confirm().disabled).toBe(true);
+    expect(host.querySelector(".commerce-direction-generate")).toBeNull();
 });
 
 test("image loading reveals on load, stops on failure, and resets for a new result", async () => {
@@ -105,6 +141,96 @@ test("resized and rotated result frames keep the entire artwork visible", async 
     } finally {
         style.remove();
     }
+});
+
+function editItem(index: number) {
+    const image: EcommercePlan["images"][number] = {
+        id: `item-${index}`,
+        taskId: `original-${index}`,
+        imageType: "main",
+        platform: "taobao",
+        language: "zh-CN",
+        goal: "真实设计",
+        theme: "日常",
+        composition: "留白",
+        mainVisual: "耳机",
+        verifiedClaims: "",
+        copy: "",
+        lighting: "日光",
+        fidelity: "原色",
+        prompt: "保留耳机轮廓",
+        negativePrompt: "",
+        imageModel: "image",
+        ratio: "1:1",
+        resolution: "2k",
+    };
+    return { image, index, assetId: `asset-${index}`, resourceId: `source-${index}` };
+}
+
+test("批量修改严格核对勾选项，保留逐图选择的真实商品素材", () => {
+    const items = [editItem(2), editItem(1)];
+    const selected = new Set(["original-1", "original-2"]);
+    expect(batchEditIssue(items, selected)).toBe("");
+    expect(batchEditIssue(items, new Set())).toContain("勾选");
+    expect(batchEditIssue(items.slice(1), selected)).toContain("变化");
+    expect(batchEditIssue([items[0], items[0]], selected)).toContain("变化");
+    expect(batchEditIssue([items[0], { ...items[1], resourceId: "" }], selected)).toContain("原图");
+    const draft = { ...emptyEcommerceDraft("single"), imageType: "main" };
+    draft.references = [
+        { role: "primary", resourceId: "front" },
+        { role: "detail", resourceId: "logo" },
+    ];
+    const image = { ...items[0].image, productReferenceIds: ["front"] };
+    const prepared = prepareCommerceEdit(draft, image, items[0].resourceId, "换成浅灰背景", ["商品颜色"]);
+    expect(prepared.issue).toBe("");
+    expect(prepared.referenceCount).toBe(2);
+    expect(prepared.next.prompt).toContain("请保持商品颜色不变");
+    expect(image.prompt).toBe("保留耳机轮廓");
+    expect(prepareCommerceEdit(draft, { ...image, productReferenceIds: ["missing"] }, "source", "调亮", []).issue).toContain("素材");
+});
+
+test("批改按所选顺序逐张等待回执，仅失败项可再次提交，保存失败走原任务", async () => {
+    const rows = [2, 4, 1].map((index) => ({ index, next: editItem(index).image, resourceId: `source-${index}`, cost: index }));
+    const attempts: string[] = [];
+    const submissions: Record<number, { taskId?: string; error?: string }> = {};
+    const run = (pending: typeof rows) =>
+        submitBatchEdits(
+            pending,
+            "调亮",
+            new AbortController().signal,
+            async (_, source, request, cost, options) => {
+                attempts.push(`${source}/${request}/${cost}/${options?.batch?.index}`);
+                await Promise.resolve();
+                if (source === "source-4" && attempts.length < 4) throw new Error("报价变化");
+                return `new-${source}`;
+            },
+            (index, value) => {
+                submissions[index] = value;
+                if (value.taskId) attempts.push(`saved-${index}`);
+            },
+        );
+    await run(rows);
+    expect(attempts).toEqual(["source-2/调亮/2/0", "saved-2", "source-4/调亮/4/1", "source-1/调亮/1/2", "saved-1"]);
+    const retry = rows.filter((row) => batchEditState(submissions[row.index], {}).canSubmit);
+    expect(retry.map((row) => row.index)).toEqual([4]);
+    await run(retry);
+    expect(attempts.slice(5)).toEqual(["source-4/调亮/4/0", "saved-4"]);
+    const failed = { id: "new-source-4", type: "canvas_image", status: "failed", prompt: "", attempts: 1, createdAt: "", updatedAt: "" } as const;
+    expect(batchEditState(submissions[4], { [failed.id]: failed }).retry).toBe(true);
+    const state = batchEditState(submissions[4], { [failed.id]: { ...failed, canRecoverMedia: true } });
+    expect(state.resave).toBe(true);
+    expect(state.canSubmit).toBe(false);
+});
+
+test("局部修改保留相对坐标，不允许无标注图的涂抹或空选区", () => {
+    const size = { width: 1200, height: 600 };
+    const boxes = [{ index: 1, x: 120, y: 150, width: 240, height: 300 }];
+    const hint = regionEditHint(boxes, size, false, false);
+    expect(hint).toContain("左 10%，上 25%，宽 20%，高 50%");
+    expect(hint).not.toContain("第二张图");
+    expect(regionEditHint([], size, true, true)).toContain("蓝色涂抹");
+    expect(() => regionEditHint(boxes, size, true, false)).toThrow("更换");
+    expect(() => regionEditHint([], size, false, true)).toThrow("框选");
 });
 
 test("all nine slots animate before submission and while task receipts recover", async () => {

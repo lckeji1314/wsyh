@@ -12,30 +12,30 @@ import (
 
 // These conservative checks cover high-risk concrete claims. They are not a
 // substitute for reviewing model-generated copy and cannot detect every claim.
-// hard claims are advertising red lines (certification, health, medical and
-// absolute safety promises); they are always removed unless the seller
-// supplied them. Soft claims (material, capacity, function, specs) may be
-// written by the Agent as inferred product-information copy and are listed
-// for the seller to verify before publishing.
 var ecommerceClaimPatterns = []struct {
 	label   string
 	pattern *regexp.Regexp
-	hard    bool
 }{
-	{"具体材质", regexp.MustCompile(`(?i)真皮|真鳄鱼皮|纯金|不锈钢|\bleather\b|\bstainless\s+steel\b|\bsolid\s+gold\b`), false},
-	{"认证", regexp.MustCompile(`(?i)(?:FDA|CE|FCC|RoHS|3C|CCC)\s*(?:认证|certified|approved|certification)|(?:通过|获得).{0,8}(?:认证|检测)|权威检测|国家认证`), true},
-	{"防水或防护等级", regexp.MustCompile(`(?i)防水|\bwaterproof\b|\bwater[-\s]resistant\b|\bIPX?[0-9]{1,2}\b`), false},
-	{"降噪功能", regexp.MustCompile(`(?i)主动降噪|自适应降噪|\bANC\b|active\s+noise\s+cancel(?:l)?ing`), false},
-	{"健康或安全功效", regexp.MustCompile(`(?i)抗菌|抑菌|无毒|食品级|医用级|不含\s*BPA|\bBPA[-\s]*free\b|临床验证|防过敏|绝对安全|治疗|治愈|预防疾病`), true},
-	// Structural design claims common in the category; written by the Agent
-	// and listed for the seller to verify.
-	{"未证实的功能", regexp.MustCompile(`(?i)防胀气|防漏|低延迟|低时延`), false},
-	{"容量", regexp.MustCompile(`(?i)[0-9]+(?:\.[0-9]+)?\s*(?:ml\b|毫升|升|l\b)`), false},
-	{"蓝牙版本", regexp.MustCompile(`(?i)(?:蓝牙|bluetooth)\s*(?:版本|v)?\s*[0-9]+(?:\.[0-9]+)?`), false},
-	{"续航时长", regexp.MustCompile(`(?i)(?:续航|播放时长|待机)\s*(?:达|约|长达)?\s*[0-9]+(?:\.[0-9]+)?\s*(?:小时|hours?|h\b)|[0-9]+(?:\.[0-9]+)?\s*(?:小时|hours?|h\b)\s*(?:的)?(?:长)?续航`), false},
+	{"具体材质", regexp.MustCompile(`(?i)真皮|真鳄鱼皮|纯金|不锈钢|\bleather\b|\bstainless\s+steel\b|\bsolid\s+gold\b`)},
+	{"认证", regexp.MustCompile(`(?i)(?:FDA|CE|FCC|RoHS|3C|CCC)\s*(?:认证|certified|approved|certification)|(?:通过|获得).{0,8}(?:认证|检测)|权威检测|国家认证`)},
+	{"防水或防护等级", regexp.MustCompile(`(?i)防水|\bwaterproof\b|\bwater[-\s]resistant\b|\bIPX?[0-9]{1,2}\b`)},
+	{"降噪功能", regexp.MustCompile(`(?i)主动降噪|自适应降噪|\bANC\b|active\s+noise\s+cancel(?:l)?ing`)},
+	{"健康或安全功效", regexp.MustCompile(`(?i)抗菌|抑菌|无毒|食品级|医用级|不含\s*BPA|\bBPA[-\s]*free\b|临床验证|防过敏|绝对安全|治疗|治愈|预防疾病`)},
+	{"未证实的功能", regexp.MustCompile(`(?i)防胀气|防漏|低延迟|低时延|亲肤透气|(?:久戴|长时间佩戴)(?:不压耳|不夹头|不闷|无感)`)},
+	{"容量", regexp.MustCompile(`(?i)[0-9]+(?:\.[0-9]+)?\s*(?:ml\b|毫升|升|l\b)`)},
+	{"功率", regexp.MustCompile(`(?i)[0-9]+(?:\.[0-9]+)?\s*(?:kw\b|w\b|千瓦|瓦)`)},
+	{"尺寸", regexp.MustCompile(`(?i)[0-9]+(?:\.[0-9]+)?\s*(?:厘米|cm\b|英寸|毫米|mm\b)`)},
+	{"价格或优惠", regexp.MustCompile(`(?i)(?:[￥¥$]\s*[0-9]+(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?\s*(?:元|折)|满\s*[0-9]+\s*减\s*[0-9]+|买[一二三四五六七八九十0-9]+送[一二三四五六七八九十0-9]+)`)},
+	{"蓝牙版本", regexp.MustCompile(`(?i)(?:蓝牙|bluetooth)\s*(?:版本|v)?\s*[0-9]+(?:\.[0-9]+)?`)},
+	{"续航时长", regexp.MustCompile(`(?i)(?:续航|播放时长|待机)\s*(?:达|约|长达)?\s*[0-9]+(?:\.[0-9]+)?\s*(?:小时|hours?|h\b)|[0-9]+(?:\.[0-9]+)?\s*(?:小时|hours?|h\b)\s*(?:的)?(?:长)?续航`)},
 }
 
 var ecommerceSpecificMaterial = regexp.MustCompile(`(?i)硅胶|聚丙烯|聚碳酸酯|玻璃|纯棉|聚酯|塑料|\bsilicone\b|\bpolypropylene\b|\bpolycarbonate\b`)
+var ecommerceDimensionContext = regexp.MustCompile(`(?i)(?:尺寸|长度|宽度|高度|长|宽|高|径|厚度|规格|单元|商品|产品|机身|瓶身|dimension|size|diameter|width|height)[^，,。；;！？!?\n]{0,12}$`)
+var ecommerceReviewTerms = strings.NewReplacer("bluetooth", "蓝牙", "毫米", "mm", "厘米", "cm", "毫升", "ml", "千瓦", "kw", "瓦", "w", "小时", "h", "hours", "h", "hour", "h", "activenoisecancelling", "主动降噪", "activenoisecanceling", "主动降噪")
+var ecommerceANC = regexp.MustCompile(`(?i)\banc\b`)
+var ecommerceAlternateDuration = regexp.MustCompile(`([0-9]+(?:\.[0-9]+)?)h(?:的)?(?:长)?续航`)
+var ecommerceDurationValue = regexp.MustCompile(`续航(?:达|约|长达)([0-9]+(?:\.[0-9]+)?)h`)
 
 func ecommerceMaterialRefersToProduct(text string, start int) bool {
 	prefix := text[:start]
@@ -56,38 +56,50 @@ func ecommerceMaterialRefersToProduct(text string, start int) bool {
 	return false
 }
 
+// 在压缩空格前按词界和分句剔除否定资料，保留转折后的独立说明。
+var ecommerceClaimBoundary = regexp.MustCompile(`(?i)但是|然而|不过|而是|并且|同时|而且|然后|另外|仍然|但|\b(?:but|however|yet|and\s+(?:show|highlight|add|display|claim|promote|include|emphasize))\b|\.\s+|\b(?:not|[a-z]+n['’]t)\s+(?:forget|only|just)\b`)
+var ecommerceNegativeEvidence = regexp.MustCompile(`(?i)\b(?:not|[a-z]+n['’]t|no|without|avoid|never)\b[^，,。；;！？!?\n]*`)
+
+// “No logo on this waterproof speaker” 只否定标志。生成文案须明确否定卖点本身或禁止写入。
+var ecommerceExcludedClaim = regexp.MustCompile(`(?i)\b(?:not|[a-z]+n['’]t|no|without|avoid|never)\b[ \t]*(?:(?:a|an|any)[ \t]+|(?:add(?:ing)?|claim(?:ing)?|writ(?:e|ing)|show(?:ing)?|stat(?:e|ing)|includ(?:e|ing)|invent(?:ing)?|imply(?:ing)?|render(?:ing)?|depict(?:ing)?|support(?:ing)?|have)\b[^，,。；;！？!?\n]{0,80})?$`)
+
 func normalizeEcommerceClaim(value string) string {
-	return strings.ToLower(strings.Map(func(r rune) rune {
+	value = ecommerceANC.ReplaceAllString(value, "主动降噪")
+	compact := strings.ToLower(strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) && r != '\n' {
 			return -1
 		}
 		return r
 	}, value))
+	compact = ecommerceReviewTerms.Replace(compact)
+	compact = ecommerceAlternateDuration.ReplaceAllString(compact, "续航${1}h")
+	return ecommerceDurationValue.ReplaceAllString(compact, "续航${1}h")
 }
 
 func ecommerceClaimIsNegated(text string, start int) bool {
-	prefix := text[:start]
+	prefix := ecommerceClaimBoundary.ReplaceAllString(text[:start], "\n")
+	return ecommerceExcludedClaim.MatchString(prefix) || ecommercePrefixNegated(prefix)
+}
+
+func ecommercePrefixNegated(prefix string) bool {
 	if at := strings.LastIndexAny(prefix, "，,。；;！？!?\n"); at >= 0 {
 		_, size := utf8.DecodeRuneInString(prefix[at:])
 		prefix = prefix[at+size:]
-	}
-	for _, sep := range []string{"但是", "然而", "不过", "而是", "并且", "同时", "而且", "然后", "另外", "仍然", "但"} {
-		if at := strings.LastIndex(prefix, sep); at >= 0 {
-			prefix = prefix[at+len(sep):]
-		}
 	}
 	runes := []rune(prefix)
 	if len(runes) > 48 {
 		prefix = string(runes[len(runes)-48:])
 	}
-	prefix = strings.ToLower(prefix)
-	for _, negation := range []string{"禁止", "不得", "不要", "不应", "不可", "不允许", "切勿", "未确认", "未获得", "不宣称", "不支持", "不具备", "未配备", "不含有", "没有", "do not", "does not", "must not", "don't", "avoid", "never"} {
+	if strings.Contains(prefix, "不要忘记") || strings.Contains(prefix, "不得遗漏") {
+		return false
+	}
+	for _, negation := range []string{"禁止", "不得", "不要", "不应", "不可", "不允许", "切勿", "未确认", "未获得", "不宣称", "不支持", "不具备", "未配备", "不含有", "没有"} {
 		if strings.Contains(prefix, negation) {
 			return true
 		}
 	}
 	trimmed := strings.TrimSpace(prefix)
-	return strings.HasSuffix(trimmed, "不") || strings.HasSuffix(trimmed, "无") || strings.HasSuffix(trimmed, "without")
+	return strings.HasSuffix(trimmed, "不") || strings.HasSuffix(trimmed, "无")
 }
 
 func ecommerceClaimHasEvidence(evidence, claim string) bool {
@@ -100,7 +112,12 @@ func ecommerceClaimHasEvidence(evidence, claim string) bool {
 			return false
 		}
 		at += offset
-		if !ecommerceClaimIsNegated(evidence, at) {
+		// Match a whole number, not the end of a different SKU's 1500ml.
+		end := at + len(claim)
+		numeric := func(c byte) bool { return (c >= '0' && c <= '9') || c == '.' }
+		left := at > 0 && numeric(claim[0]) && numeric(evidence[at-1])
+		right := end < len(evidence) && numeric(claim[len(claim)-1]) && numeric(evidence[end])
+		if !left && !right && !ecommercePrefixNegated(evidence[:at]) {
 			return true
 		}
 		offset = at + len(claim)
@@ -119,32 +136,33 @@ func ecommercePageEvidence(draft EcommerceDraft, page model.EcommercePlanTask) s
 	// The product name the seller typed (e.g. "防胀气奶瓶") is their own
 	// statement; the free-form instruction is not, because it can also list
 	// claims the seller asked to exclude.
-	evidence := []string{draft.Claims, draft.Materials, draft.Specifications, draft.Description, draft.Dimensions, draft.Packaging, draft.ProductName}
+	evidence := []string{draft.Claims, draft.Materials, draft.Specifications, draft.Description, draft.Dimensions, draft.Packaging, draft.ProductName, draft.PricePosition}
 	for _, sku := range draft.Skus {
 		if sku.ID == page.SkuID && page.SkuID != "" {
-			evidence = append(evidence, sku.Claims, sku.Spec, sku.Packaging)
+			evidence = append(evidence, sku.Claims, sku.Spec, sku.Packaging, sku.Price)
 		}
 	}
-	return normalizeEcommerceClaim(strings.Join(evidence, "\n"))
+	clauses := ecommerceClaimBoundary.ReplaceAllString(strings.Join(evidence, "\n"), "\n")
+	return normalizeEcommerceClaim(ecommerceNegativeEvidence.ReplaceAllString(clauses, "\n"))
+}
+
+func ecommerceClaimFields(page *model.EcommercePlanTask) []*string {
+	return []*string{&page.Prompt, &page.Copy, &page.VerifiedClaims, &page.Composition, &page.MainVisual, &page.Goal, &page.Theme, &page.Lighting, &page.Fidelity, &page.InformationComponent, &page.PerformanceAngle}
 }
 
 // findUngroundedEcommerceClaim applies the conservative claim checks field by
 // field and returns the first positive claim the seller's data does not support.
-func findUngroundedEcommerceClaim(draft EcommerceDraft, plan model.EcommercePlan, page model.EcommercePlanTask, index int) (ecommerceUngroundedClaim, bool) {
-	return findEcommerceClaim(draft, plan, page, index, false)
-}
-
-// findEcommerceClaim returns the first claim the seller's data does not
-// support. hardOnly limits the search to advertising red lines.
-func findEcommerceClaim(draft EcommerceDraft, plan model.EcommercePlan, page model.EcommercePlanTask, index int, hardOnly bool) (ecommerceUngroundedClaim, bool) {
-	verified := ecommercePageEvidence(draft, page)
-	fields := []string{page.Prompt, page.Copy, page.VerifiedClaims}
-	for field, text := range fields {
+func findUngroundedEcommerceClaim(verified string, plan model.EcommercePlan, page model.EcommercePlanTask, index int) (ecommerceUngroundedClaim, bool) {
+	fields := ecommerceClaimFields(&page)
+	for field, valuePtr := range fields {
+		text := *valuePtr
 		for _, check := range ecommerceClaimPatterns {
-			if hardOnly && !check.hard {
-				continue
-			}
 			for _, loc := range check.pattern.FindAllStringIndex(text, -1) {
+				// A focal length such as 85mm is a camera setting. In a prompt
+				// require a product dimension context, unlike consumer-facing copy.
+				if field != 1 && field != 2 && check.label == "尺寸" && !ecommerceDimensionContext.MatchString(text[:loc[0]]) {
+					continue
+				}
 				if ecommerceClaimIsNegated(text, loc[0]) {
 					continue
 				}
@@ -155,12 +173,10 @@ func findEcommerceClaim(draft EcommerceDraft, plan model.EcommercePlan, page mod
 			}
 		}
 	}
-	if hardOnly {
-		return ecommerceUngroundedClaim{}, false
-	}
-	for field, text := range fields {
+	for field, valuePtr := range fields {
+		text := *valuePtr
 		for _, loc := range ecommerceSpecificMaterial.FindAllStringIndex(text, -1) {
-			if ecommerceClaimIsNegated(text, loc[0]) || (field == 0 && !ecommerceMaterialRefersToProduct(text, loc[0])) {
+			if ecommerceClaimIsNegated(text, loc[0]) || (field != 1 && field != 2 && !ecommerceMaterialRefersToProduct(text, loc[0])) {
 				continue
 			}
 			if !ecommerceClaimHasEvidence(verified, normalizeEcommerceClaim(text[loc[0]:loc[1]])) {
@@ -179,7 +195,8 @@ func findEcommerceClaim(draft EcommerceDraft, plan model.EcommercePlan, page mod
 			// assertions remain subject to the checks above.
 			continue
 		}
-		for field, text := range fields {
+		for field, valuePtr := range fields {
+			text := *valuePtr
 			for offset := 0; offset < len(text); {
 				at := strings.Index(text[offset:], value)
 				if at < 0 {
@@ -197,7 +214,7 @@ func findEcommerceClaim(draft EcommerceDraft, plan model.EcommercePlan, page mod
 }
 
 func validateEcommercePageClaims(draft EcommerceDraft, plan model.EcommercePlan, page model.EcommercePlanTask, index int) error {
-	if found, ok := findUngroundedEcommerceClaim(draft, plan, page, index); ok {
+	if found, ok := findUngroundedEcommerceClaim(ecommercePageEvidence(draft, page), plan, page, index); ok {
 		return BadAuthRequest(found.message)
 	}
 	return nil
@@ -217,12 +234,13 @@ func groundEcommercePageClaims(draft EcommerceDraft, plan model.EcommercePlan, p
 	if at := strings.Index(page.Prompt, ecommerceUnverifiedClaimMarker); at >= 0 {
 		page.Prompt = strings.TrimSpace(page.Prompt[:at])
 	}
+	verified := ecommercePageEvidence(draft, *page)
 	for attempts := 0; attempts < 40; attempts++ {
-		found, ok := findEcommerceClaim(draft, plan, *page, index, true)
+		found, ok := findUngroundedEcommerceClaim(verified, plan, *page, index)
 		if !ok {
 			break
 		}
-		fields := []*string{&page.Prompt, &page.Copy, &page.VerifiedClaims}
+		fields := ecommerceClaimFields(page)
 		text := *fields[found.field]
 		removed = append(removed, strings.TrimSpace(text[found.start:found.end]))
 		if found.field == 1 {
@@ -264,34 +282,6 @@ func ecommerceDropCopyClaim(copy string, start, end int) string {
 		return strings.TrimSpace(copy[:start] + copy[end:])
 	}
 	return result
-}
-
-// ecommerceInferredClaims lists the soft claims (material, capacity, function,
-// specs) on a page that the seller's data does not support. They stay in the
-// page and are shown to the seller as items to verify before publishing.
-func ecommerceInferredClaims(draft EcommerceDraft, page model.EcommercePlanTask) []string {
-	verified := ecommercePageEvidence(draft, page)
-	found := []string{}
-	for _, text := range []string{page.Copy, page.VerifiedClaims} {
-		for _, check := range ecommerceClaimPatterns {
-			if check.hard {
-				continue
-			}
-			for _, loc := range check.pattern.FindAllStringIndex(text, -1) {
-				claim := strings.TrimSpace(text[loc[0]:loc[1]])
-				if !ecommerceClaimIsNegated(text, loc[0]) && !ecommerceClaimHasEvidence(verified, normalizeEcommerceClaim(claim)) {
-					found = append(found, claim)
-				}
-			}
-		}
-		for _, loc := range ecommerceSpecificMaterial.FindAllStringIndex(text, -1) {
-			claim := strings.TrimSpace(text[loc[0]:loc[1]])
-			if !ecommerceClaimIsNegated(text, loc[0]) && !ecommerceClaimHasEvidence(verified, normalizeEcommerceClaim(claim)) {
-				found = append(found, claim)
-			}
-		}
-	}
-	return ecommerceUniqueStrings(found)
 }
 
 func ecommerceUniqueStrings(values []string) []string {

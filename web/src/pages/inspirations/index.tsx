@@ -372,7 +372,15 @@ function InspirationHallContent({ userId, onUse }: { userId: string | undefined;
                 {!shouldLoad ? (
                     <div className="inspiration-hall-deferred" aria-hidden="true" />
                 ) : !hydrated || remote.query.isPending ? (
-                    <WorkspaceLoadingState label="正在准备灵感" rows={3} />
+                    <div className="inspiration-gallery" role="status" aria-label="正在准备灵感">
+                        {Array.from({ length: 8 }, (_, index) => (
+                            <div key={index} className="inspiration-card-skeleton" aria-hidden="true">
+                                <span className="inspiration-card-skeleton-cover" />
+                                <span className="inspiration-card-skeleton-title" />
+                                <span className="inspiration-card-skeleton-meta" />
+                            </div>
+                        ))}
+                    </div>
                 ) : galleryItems.length ? (
                     <>
                         <div className="inspiration-gallery">
@@ -541,7 +549,10 @@ function InspirationCard({ item, category, authorName, owned, currentUser, onOpe
             >
                 <span className="inspiration-card-cover">
                     <InspirationCover key={`${item.image}|${item.workUrl ?? ""}`} image={item.image} fallbackVideoUrl={isVideo ? item.workUrl : undefined} defer />
-                    <span className="inspiration-card-category">{category}</span>
+                    {(() => {
+                        const normalized = item.category?.trim() || "";
+                        return normalized && normalized !== "未分类" && normalized.toLowerCase() !== "uncategorized" ? <span className="inspiration-card-category">{category}</span> : null;
+                    })()}
                     {isCanvas ? (
                         <span className="inspiration-card-pill" data-kind="canvas">
                             <Workflow aria-hidden="true" />

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"yingce/backend/internal/kernel"
@@ -29,12 +30,16 @@ type Tool struct {
 	InputSchema    map[string]any `json:"inputSchema,omitempty"`
 	ArgumentPolicy map[string]any `json:"argumentPolicy,omitempty"`
 	ReadOnly       bool           `json:"readOnly"`
+	Destructive    *bool          `json:"destructiveHint,omitempty"`
+	OpenWorld      *bool          `json:"openWorldHint,omitempty"`
+	Idempotent     bool           `json:"idempotentHint,omitempty"`
 }
 
 type remoteConfig struct {
 	URL       string
 	Transport string
 	Headers   map[string]string
+	status    *atomic.Int32
 }
 
 // The same origin check also applies to legacy SSE's server-selected POST
@@ -43,6 +48,7 @@ type guardedTransport struct {
 	base    http.RoundTripper
 	origin  *url.URL
 	headers map[string]string
+	status  *atomic.Int32
 }
 
 func (t guardedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -59,6 +65,9 @@ func (t guardedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	response, err := t.base.RoundTrip(copy)
 	if err == nil {
+		if t.status != nil {
+			t.status.Store(int32(response.StatusCode))
+		}
 		response.Body = &boundedBody{Reader: io.LimitReader(response.Body, 4<<20), Closer: response.Body}
 	}
 	return response, err
@@ -69,13 +78,31 @@ type boundedBody struct {
 	io.Closer
 }
 
+// Report only a locally classified failure. The upstream body and URL may contain secrets.
+func connectionFailure(ctx context.Context, cfg remoteConfig, fallback string) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return kernel.NewAppError(504, "MCP 服务器响应超时，请稍后重试")
+	}
+	if cfg.status != nil {
+		switch cfg.status.Load() {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return kernel.NewAppError(502, "MCP 认证失败，请检查访问令牌和应用权限")
+		case http.StatusNotFound, http.StatusMethodNotAllowed:
+			return kernel.NewAppError(502, "MCP 服务地址或传输方式不匹配，请检查接口路径和协议")
+		case http.StatusTooManyRequests:
+			return kernel.NewAppError(502, "MCP 服务请求过于频繁，请稍后重试")
+		}
+	}
+	return kernel.NewAppError(502, fallback)
+}
+
 func connect(ctx context.Context, cfg remoteConfig) (*mcp.ClientSession, error) {
 	origin, err := outbound.ValidateMCPURL(ctx, cfg.URL)
 	if err != nil {
 		return nil, err
 	}
 	httpClient := outbound.MCPHTTPClient(45 * time.Second)
-	httpClient.Transport = guardedTransport{base: httpClient.Transport, origin: origin, headers: cfg.Headers}
+	httpClient.Transport = guardedTransport{base: httpClient.Transport, origin: origin, headers: cfg.Headers, status: cfg.status}
 	var transport mcp.Transport
 	switch cfg.Transport {
 	case "streamable_http":
@@ -89,12 +116,13 @@ func connect(ctx context.Context, cfg remoteConfig) (*mcp.ClientSession, error) 
 	client := mcp.NewClient(&mcp.Implementation{Name: "yingce", Version: "1"}, nil)
 	session, err := client.Connect(ctx, transport, nil)
 	if err != nil {
-		return nil, kernel.WrapAppError(502, "MCP 连接失败，请检查服务地址、授权参数和服务状态", err)
+		return nil, connectionFailure(ctx, cfg, "无法连接 MCP 服务器，请检查服务地址和服务状态")
 	}
 	return session, nil
 }
 
 func discover(ctx context.Context, cfg remoteConfig) ([]Tool, error) {
+	cfg.status = new(atomic.Int32)
 	session, err := connect(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -107,7 +135,7 @@ func discover(ctx context.Context, cfg remoteConfig) ([]Tool, error) {
 	for page := 0; page < 10; page++ {
 		result, err := session.ListTools(ctx, &mcp.ListToolsParams{Cursor: cursor})
 		if err != nil {
-			return nil, kernel.WrapAppError(502, "MCP 工具发现失败，请检查应用权限", err)
+			return nil, connectionFailure(ctx, cfg, "已连接 MCP 服务器，但未能获取工具列表，请检查应用权限")
 		}
 		for _, item := range result.Tools {
 			if item == nil || item.Name == "" || len(item.Name) > 128 || seen[item.Name] {
@@ -126,6 +154,9 @@ func discover(ctx context.Context, cfg remoteConfig) ([]Tool, error) {
 				return nil, kernel.BadAuthRequest("MCP 工具参数 Schema 无效或包含外部引用")
 			}
 			tool := Tool{Name: item.Name, Description: truncate(item.Description, 1200), InputSchema: schema, ReadOnly: item.Annotations != nil && item.Annotations.ReadOnlyHint}
+			if hints := item.Annotations; hints != nil {
+				tool.Destructive, tool.OpenWorld, tool.Idempotent = hints.DestructiveHint, hints.OpenWorldHint, hints.IdempotentHint
+			}
 			encoded, err := json.Marshal(tool)
 			if err != nil {
 				return nil, kernel.BadAuthRequest("MCP 工具定义无效")

@@ -6,18 +6,36 @@ test("ZIP download submits its native request synchronously and preserves select
     const dom = new Window({ url: "http://localhost/ecommerce" });
     const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
     Object.defineProperty(globalThis, "document", { value: dom.document, configurable: true });
-    const { startEcommerceDownload } = await import("../src/pages/ecommerce/export");
+    const { startEcommerceDownload, orderedCommerceDelivery } = await import("../src/pages/ecommerce/export");
     let requested: string[] = [];
+    let groups: string[] = [];
     const submit = spyOn(dom.HTMLFormElement.prototype, "submit").mockImplementation(function (this: HTMLFormElement) {
         expect(this.method).toBe("post");
         expect(this.action).toContain("/api/ecommerce/download");
-        requested = Array.from(this.querySelectorAll("input")).map((field) => field.value);
+        requested = Array.from(this.querySelectorAll<HTMLInputElement>("input[name=resourceId]")).map((field) => field.value);
+        groups = Array.from(this.querySelectorAll<HTMLInputElement>("input[name=groupId]")).map((field) => field.value);
     });
     try {
         const items = Array.from({ length: 9 }, (_, i) => ({ resourceId: `image-${i}`, assetId: `asset-${i}`, index: i, image: {} })) as EcommerceExportItem[];
         expect(startEcommerceDownload(items)).toBe(true);
         expect(submit).toHaveBeenCalledTimes(1);
         expect(requested).toEqual(items.map((item) => item.resourceId!));
+        expect(groups).toEqual([]);
+        const categorized = items.slice(0, 4);
+        categorized[0].image.groupId = "detail";
+        categorized[1].image.groupId = "main";
+        categorized[3].image.groupId = "set";
+        expect(startEcommerceDownload(categorized)).toBe(true);
+        expect(groups).toEqual(["detail", "main", "other", "set"]);
+        expect(requested).toEqual(categorized.map((item) => item.resourceId!));
+        categorized[2].image.groupId = "detail";
+        categorized.forEach((item, i) => (item.image.taskId = `task-${i}`));
+        const delivery = orderedCommerceDelivery(categorized, ["task-2", "task-0"]);
+        expect(startEcommerceDownload(delivery)).toBe(true);
+        expect(groups).toEqual(["main", "set", "detail", "detail"]);
+        expect(requested).toEqual(["image-1", "image-3", "image-2", "image-0"]);
+        expect(delivery.map((item) => item.index)).toEqual([0, 1, 2, 3]);
+        expect(categorized.map((item) => item.image.taskId)).toEqual(["task-0", "task-1", "task-2", "task-3"]);
         expect(dom.document.querySelector("form")).toBeNull();
     } finally {
         submit.mockRestore();

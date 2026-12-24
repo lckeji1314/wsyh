@@ -108,6 +108,7 @@ export type WorkbenchToolDirectory = {
 
 export type CreateWorkbenchTaskInput = WorkbenchTemplateSelection & {
     ecommerceProjectId?: string;
+    ecommerceSampleTaskId?: string;
     kind: WorkbenchKind;
     toolId?: string;
     presetId?: string;
@@ -133,7 +134,7 @@ export type WorkbenchTaskBatch = { id: string; index: number; count: number };
 export async function listWorkbenchTasks(kind: WorkbenchKind, limit = 100, activeOnly = false, signal?: AbortSignal, ecommerceProjectId?: string) {
     const pageSize = Number.isFinite(limit) ? Math.max(1, Math.min(100, Math.trunc(limit))) : 100;
     const tasks = await http.get<GenerationTask[]>("/workbench/tasks", {
-        params: { kind, pageSize, activeOnly: activeOnly || undefined, ...(kind === "video" && ecommerceProjectId ? { ecommerceProjectId } : {}) },
+        params: { kind, pageSize, activeOnly: activeOnly || undefined, ...(ecommerceProjectId ? { ecommerceProjectId } : {}) },
         signal,
     });
     observeGenerationTaskStatuses(tasks);

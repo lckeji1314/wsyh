@@ -11,6 +11,7 @@ import { Trans, useTranslation } from "react-i18next";
 
 import type { AssetLibraryPickerItem } from "@/components/assets/asset-library-picker-modal";
 import { useWorkspaceSidebarExtension } from "@/components/layout/workspace-sidebar-extension";
+import { useSetWorkspaceCreationFocus } from "@/components/layout/workspace-top-bar-extension";
 import { MagnetDotField } from "@/components/ui/product/magnet-dot-field";
 import { generationErrorCode, generationErrorMessage } from "@/lib/generation-error";
 import { creationMessageMayHaveExternalVideoResult } from "@/lib/creation-message-recovery";
@@ -482,6 +483,14 @@ export default function CreatePage() {
     );
     const isEmpty = !activeConversation?.messages.length;
     const showHome = isEmpty || entryTab === "canvas";
+    const setWorkspaceCreationFocus = useSetWorkspaceCreationFocus();
+    const [composerActive, setComposerActive] = useState(false);
+    const [skillPreviewOpen, setSkillPreviewOpen] = useState(false);
+    const creationFocusActive = hydrated && Boolean(activeConversation) && showHome && (composerActive || Boolean(prompt.trim()) || attachments.length > 0 || libraryOpen || skillPreviewOpen);
+    useEffect(() => {
+        setWorkspaceCreationFocus(creationFocusActive);
+    }, [creationFocusActive, setWorkspaceCreationFocus]);
+    useEffect(() => () => setWorkspaceCreationFocus(false), [setWorkspaceCreationFocus]);
 
     // 空首页从顶部开始；有消息的对话由跟随消息逻辑管理滚动。
     useLayoutEffect(() => {
@@ -2031,6 +2040,7 @@ export default function CreatePage() {
         promptOptimizerProvider,
         composerFocusRef,
         onPromptFocus: loadAddedSkills,
+        onInteractionActiveChange: setComposerActive,
         onSubmit: () => {
             if (prompt.trim() && !busy && !referenceReplacementBusy) trackSiteTrafficAction(mode === "text" ? "creation_submit_text" : mode === "image" ? "creation_submit_image" : "creation_submit_video");
             if (entryTab === "canvas") void submitCanvasIdea();
@@ -2073,7 +2083,7 @@ export default function CreatePage() {
                         </AnimatePresence>
                         <main ref={threadScrollRef} onScroll={handleThreadScroll} className="creation-home-scroll creation-scrollbar">
                             <section ref={launchpadRef} className="creation-launchpad" data-active-mode={mode} aria-label={t("create.page.launchpadLabel")}>
-                                <MagnetDotField spacing={22} fallbackColumns={48} fallbackRows={18} radius={152} maxPull={11.5} dotSize={3} baseOpacity={0.22} listenRef={threadScrollRef} className="creation-launchpad-magnet" />
+                                <MagnetDotField spacing={22} fallbackColumns={48} fallbackRows={18} radius={124} maxPull={7.5} dotSize={3} baseOpacity={0.14} paused={creationFocusActive} listenRef={threadScrollRef} className="creation-launchpad-magnet" />
                                 <header className="creation-start-heading">
                                     <h1>{themeHomeHeading || <Trans i18nKey="create.page.heading" values={{ brand: brandName }} components={{ accent: <span className="creation-heading-accent" /> }} />}</h1>
                                 </header>
@@ -2115,6 +2125,7 @@ export default function CreatePage() {
                                     onOpenSkill={(skillId) => navigate(`/skills?skillId=${encodeURIComponent(skillId)}`)}
                                     onOpenLibrary={() => navigate("/skills")}
                                     onRetry={loadAddedSkills}
+                                    onPreviewOpenChange={setSkillPreviewOpen}
                                 />
                             ) : null}
                             {!workspaceTeamId && entryTab === "generate" ? (

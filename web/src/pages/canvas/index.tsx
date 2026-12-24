@@ -5,7 +5,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { App, Button, Dropdown, Modal } from "antd";
 import { Select } from "@/components/ui/base/select";
-import { ArrowDownAZ, Clock3, Download, FileUp, History, ListFilter, LoaderCircle, Plus, SlidersHorizontal } from "lucide-react";
+import { ArrowDownAZ, Clock3, Download, FileUp, ListFilter, LoaderCircle, Plus, SlidersHorizontal } from "lucide-react";
 import { ListSearchInput } from "@/components/ui/base/list-search-input";
 
 import { CollectionGrid, PageHeader, WorkspacePage } from "@/components/layout/workspace-page";
@@ -16,7 +16,6 @@ import { readZip } from "@/lib/zip";
 import { setMediaBlob } from "@/services/file-storage";
 import { setImageBlob } from "@/services/image-storage";
 import { CanvasFolderCard } from "@/components/canvas/canvas-folder-card";
-import { CanvasHistoryDrawer } from "@/components/canvas/canvas-history-drawer";
 import type { CanvasExportFile } from "@/types/canvas-export";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import { canvasDraftNavigationState, flushCanvasStorePersistence, useCanvasStore } from "@/stores/canvas/use-canvas-store";
@@ -89,7 +88,6 @@ export default function CanvasPage() {
     const selectedIds = useCanvasUiStore((state) => state.selectedProjectIds);
     const setDeleteIds = useCanvasUiStore((state) => state.setDeleteProjectIds);
     const updateProject = useCanvasStore((state) => state.updateProject);
-    const [historyOpen, setHistoryOpen] = useState(false);
     const [associationOpen, setAssociationOpen] = useState(false);
     const [associationProjectId, setAssociationProjectId] = useState("");
     const projectQuery = useQuery({ queryKey: ["projects"], queryFn: () => listProjects(), enabled: !workspaceTeamId });
@@ -470,11 +468,6 @@ export default function CanvasPage() {
                         setProjectFilter("all");
                         setSort("updated");
                     }}
-                    trailing={
-                        <Button type="text" icon={<History />} onClick={() => setHistoryOpen(true)}>
-                            创作历史
-                        </Button>
-                    }
                 >
                     <ListSearchInput value={keyword} placeholder="搜索画布" aria-label="搜索画布" onValueChange={setKeyword} />
                     {!workspaceTeamId && (
@@ -532,7 +525,7 @@ export default function CanvasPage() {
                 {userId && libraryQuery.isError && !hasRenderableProjects ? (
                     <WorkspaceErrorState compact title="画布列表读取失败" description={libraryQuery.error instanceof Error ? libraryQuery.error.message : "请检查网络后重试。"} actionLabel="重试" onRetry={() => void libraryQuery.refetch()} />
                 ) : !hydrated || (userId && libraryQuery.isPending && !hasRenderableProjects) ? (
-                    <WorkspaceLoadingState label="正在恢复画布" detail="读取本地缓存与账号同步状态" />
+                    <WorkspaceLoadingState label="正在恢复画布" detail="读取本地缓存与账号同步状态" variant="canvas" gridClassName="canvas-collection-grid" rows={6} />
                 ) : visibleProjects.length ? (
                     <>
                         <CollectionGrid className={`canvas-collection-grid${libraryQuery.isFetching && !libraryQuery.isPlaceholderData ? " is-stale" : ""}`}>
@@ -605,7 +598,6 @@ export default function CanvasPage() {
                     onChange={setAssociationProjectId}
                 />
             </Modal>
-            <CanvasHistoryDrawer open={historyOpen} onClose={() => setHistoryOpen(false)} />
         </WorkspacePage>
     );
 }

@@ -29,10 +29,7 @@ function shortReference(value: unknown): string {
     return id.length <= 16 ? id : `${id.slice(0, 8)}…${id.slice(-4)}`;
 }
 
-function nodeTypeLabel(value: unknown): string {
-    const type = text(value, 32).toLowerCase();
-    return ({ text: "文本", markdown: "Markdown", image: "图片", video: "视频", audio: "音频", frame: "画框", script: "脚本", character: "角色卡" } as Record<string, string>)[type] || (type ? "节点" : "");
-}
+const nodeTypeLabels: Record<string, string> = { text: "文本", markdown: "Markdown", image: "图片", video: "视频", audio: "音频", frame: "画框", script: "脚本", character: "角色卡" };
 
 function fieldLabel(key: string, nodeType: string): string {
     if (key === "title") return "节点名称";
@@ -40,24 +37,37 @@ function fieldLabel(key: string, nodeType: string): string {
     return key === "composerContent" ? "下一版提示词" : "已配置字段";
 }
 
-function operation(value: unknown): AgentApprovalPreviewOperation | null {
-    if (value === "update_drama_shot" || value === "update_drama_settings" || value === "update_channel" || value === "create_canvas" || value === "page_control") return value;
-    return value === "add_node" ||
-        value === "update_node" ||
-        value === "connect_nodes" ||
-        value === "arrange_nodes" ||
-        value === "generate_media" ||
-        value === "generate_media_item" ||
-        value === "build_board" ||
-        value === "create_storyboard" ||
-        value === "edit_storyboard" ||
-        value === "create_character" ||
-        value === "plan_step" ||
-        value === "adopt_drama_media" ||
-        value === "previs_scene_create" ||
-        value === "previs_apply_patch"
-        ? value
-        : null;
+export const approvalOperationLabels: Record<AgentApprovalPreviewOperation, string> = {
+    add_node: "新增",
+    update_node: "修改",
+    connect_nodes: "连线",
+    arrange_nodes: "整理",
+    generate_media: "生成",
+    generate_media_item: "生成",
+    build_board: "搭建看板",
+    create_storyboard: "创建分镜",
+    edit_storyboard: "修改分镜",
+    bind_assets: "绑定素材",
+    bind_outputs: "绑定产出",
+    edit_batch_table: "修改批量创作表",
+    mcp_call: "调用外部工具",
+    create_character: "创建角色卡",
+    plan_step: "计划",
+    adopt_drama_media: "采用到短剧",
+    update_drama_shot: "修改分镜",
+    update_drama_settings: "修改制作参数",
+    create_drama_project: "创建短剧",
+    create_drama_episode: "新增剧集",
+    update_drama_chapter: "修改章节",
+    update_channel: "修改渠道",
+    page_control: "操作页面",
+    create_canvas: "新建画布",
+    previs_scene_create: "创建场景",
+    previs_apply_patch: "修改场景",
+};
+
+function isApprovalOperation(value: unknown): value is AgentApprovalPreviewOperation {
+    return typeof value === "string" && Object.hasOwn(approvalOperationLabels, value);
 }
 
 /** 世界引擎审批项的 nodeId 是场景 ID，不是画布节点：不能当成「定位到画布节点」的目标。 */
@@ -72,9 +82,9 @@ function normalizeServerPreview(value: unknown): AgentApprovalPresentation | nul
     const items: AgentApprovalPreviewItem[] = [];
     for (const raw of rawItems) {
         const item = record(raw);
-        const op = operation(item?.operation);
+        const op = item?.operation;
         const summary = text(item?.summary);
-        if (!item || !op || !summary) continue;
+        if (!item || !isApprovalOperation(op) || !summary) continue;
         items.push({
             operation: op,
             nodeId: isPrevisOperation(op) ? undefined : text(item.nodeId, 120) || undefined,
@@ -111,43 +121,41 @@ function canvasFallback(args: RecordValue | null): AgentApprovalPresentation {
     const items: AgentApprovalPreviewItem[] = [];
     for (const raw of rawOps) {
         const op = record(raw);
-        const kind = operation(op?.type);
-        if (!op || !kind || kind === "generate_media") continue;
+        if (!op) continue;
+        const kind = op.type;
         const type = text(op.nodeType, 32).toLowerCase();
-        const label = nodeTypeLabel(type);
+        const label = Object.hasOwn(nodeTypeLabels, type) ? nodeTypeLabels[type] : "节点";
         if (kind === "add_node") {
-            const title = text(op.title, 120) || `未命名${label || "节点"}`;
+            const title = text(op.title, 120) || `未命名${label}`;
             items.push({
                 operation: kind,
                 nodeTitle: title,
                 nodeType: type || undefined,
-                nodeTypeLabel: label || undefined,
+                nodeTypeLabel: type ? label : undefined,
                 fields: ["节点名称", label === "文本" || label === "Markdown" ? "正文" : "初始内容"],
-                summary: `新增${label || "节点"}《${title}》`,
+                summary: `新增${label}《${title}》`,
             });
             continue;
         }
         if (kind === "update_node") {
             const patch = record(op.patch);
             const id = shortReference(op.id);
-            const fields = patch
-                ? Object.keys(patch)
-                      .map((key) => fieldLabel(key, type))
-                      .filter(Boolean)
-                : [];
+            const fields = [...new Set(Object.keys(patch || {}).map((key) => fieldLabel(key, type)))];
+            if (!fields.length) fields.push("已配置字段");
             const resultTitle = text(patch?.title, 120);
             const target = `目标节点（引用 ${id}）`;
             items.push({
                 operation: kind,
                 nodeTitle: target,
                 nodeType: type || undefined,
-                nodeTypeLabel: label || undefined,
+                nodeTypeLabel: type ? label : undefined,
                 resultTitle: resultTitle || undefined,
-                fields: fields.length ? [...new Set(fields)] : ["已配置字段"],
-                summary: `修改${label || "节点"}《${target}》的${fields.length ? [...new Set(fields)].join("、") : "已配置字段"}${resultTitle ? `，名称改为《${resultTitle}》` : ""}`,
+                fields,
+                summary: `修改${label}《${target}》的${fields.join("、")}${resultTitle ? `，名称改为《${resultTitle}》` : ""}`,
             });
             continue;
         }
+        if (kind !== "connect_nodes") continue;
         const from = shortReference(op.fromNodeId);
         const to = shortReference(op.toNodeId);
         items.push({ operation: kind, nodeTitle: `来源（引用 ${from}）`, targetNodeTitle: `目标（引用 ${to}）`, summary: `建立来源（引用 ${from}）→目标（引用 ${to}）的引用连线` });
@@ -168,11 +176,12 @@ function canvasFallback(args: RecordValue | null): AgentApprovalPresentation {
 
 function mediaFallback(args: RecordValue | null, payload: RecordValue | null): AgentApprovalPresentation {
     const mode = text(args?.mode, 32).toLowerCase();
-    const type = mode === "video" ? "视频" : mode === "image" ? "图片" : mode === "audio" ? "音频" : mode === "model" ? "3D 模型" : "媒体";
+    const type = ["image", "video", "audio"].includes(mode) ? nodeTypeLabels[mode] : mode === "model" ? "3D 模型" : "媒体";
+    const model = text(payload?.modelName) || text(args?.channelModelKey) || text(args?.logicalModelId);
     const references = Array.isArray(args?.referenceNodeIds) ? args.referenceNodeIds.filter((id) => typeof id === "string") : [];
     const title = text(args?.title, 120) || `未命名${type}`;
     const details = [
-        text(payload?.modelName) ? `模型：${text(payload?.modelName)}` : text(args?.channelModelKey) || text(args?.logicalModelId) ? `模型：${text(args?.channelModelKey) || text(args?.logicalModelId)}` : "",
+        model ? `模型：${model}` : "",
         references.length ? `引用 ${references.length} 个画布资产，并建立连线` : "不引用画布媒体资产",
         typeof args?.durationSeconds === "number" && args.durationSeconds > 0 ? `时长：${args.durationSeconds} 秒` : "",
         text(args?.size) ? `画幅：${text(args?.size, 40)}` : "",

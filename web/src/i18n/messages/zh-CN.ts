@@ -22,7 +22,7 @@ export const zhCN = {
     nav: {
         tools: {
             create: "创作",
-            projects: "短剧工作室",
+            projects: "短剧工坊",
             canvas: "画布",
             tasks: "任务",
             assets: "素材",
@@ -50,11 +50,9 @@ export const zhCN = {
             canvasesFailed: "画布暂时无法加载",
             switchUnavailable: "创作进行中，稍后可切换对话",
             home: "创作台",
-            projects: "短剧工作室",
-            ecommerce: "电商 Agent",
+            projects: "短剧工坊",
+            ecommerce: "电商影棚",
             canvas: "画布",
-            toolboxImage: "图片生成",
-            toolboxVideo: "影视创作",
             skills: "技能库",
             plugins: "插件",
             mcp: "MCP 接入",
@@ -74,7 +72,7 @@ export const zhCN = {
         },
         pageTitles: {
             home: "创作台",
-            projects: "短剧工作室",
+            projects: "短剧工坊",
             canvas: "画布",
             tasks: "创作历史",
             assets: "素材库",
@@ -82,8 +80,6 @@ export const zhCN = {
             plugins: "插件",
             mcp: "MCP 接入",
             settings: "设置",
-            toolboxImage: "图片生成",
-            toolboxVideo: "影视创作",
         },
     },
     shell: {
@@ -285,6 +281,7 @@ export const zhCN = {
             mismatch: "两次输入的密码不一致",
             success: "密码已重置，请使用新密码登录",
             failed: "密码重置失败",
+            mailHelp: "没收到验证码？",
             notReceived: "没收到邮件？请检查垃圾邮件/广告邮件文件夹，并确认填写的是账号绑定的邮箱。用手机号、LinuxDO 等方式注册且从未设置密码的账号无法用邮件找回，请用原方式登录后在账号设置中设置密码。",
         },
         verification: {

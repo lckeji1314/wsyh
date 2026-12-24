@@ -1,6 +1,6 @@
 import { getActiveUserScope } from "@/lib/user-scope";
 import { importResourceFromUrl, refreshResource, resourceFileUrl, uploadResourceFile, type RemoteResource } from "@/services/api/resources";
-import type { EcommerceReference, EcommerceReferenceRole } from "@/services/api/ecommerce";
+import type { EcommerceDraft, EcommerceReference, EcommerceReferenceRole } from "@/services/api/ecommerce";
 
 export const COMMERCE_IMAGE_RESOURCE_DND_TYPE = "application/x-yingce-image-resource";
 export const COMMERCE_IMAGE_ACCEPT = "image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp";
@@ -8,7 +8,11 @@ const maxImageBytes = 30 * 1024 * 1024;
 const imageMime = /^image\/(?:png|jpeg|webp|gif|avif|bmp)$/i;
 const extensionMimes: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", avif: "image/avif", bmp: "image/bmp" };
 
-export type CommerceImageTransfer = { files: File[]; resourceId?: string; name?: string; url?: string };
+export type CommerceImageTransfer = { files: File[]; resourceId?: string; name?: string; url?: string; resources?: readonly { resourceId: string; name: string }[] };
+
+export function remainingCommerceImages(draft: EcommerceDraft) {
+    return Math.max(0, 24 - draft.references.length - (draft.reserveReferences?.length || 0) - (draft.layoutReferences?.length || 0));
+}
 
 export function normalizeCommerceImageFile(file: File): File {
     const inferred = extensionMimes[file.name.toLowerCase().split(".").pop() || ""];
@@ -150,10 +154,26 @@ export async function importCommerceImageTransfer(
     }
     if (resourceId && seen.has(resourceId)) return { references, errors };
     if (capacity === 0) throw new Error("参考图片已达上限，请先移除部分图片");
-    if (resourceId) {
-        options.onProgress?.("正在读取站内图片…");
-        // A typed drag payload is untrusted. Always check ownership and current status on the server.
-        add(await refreshResource(resourceId), source.name || "生成结果参考图");
+    if (resourceId || source.resources?.length) {
+        const resources = source.resources || [{ resourceId, name: source.name || "生成结果参考图" }];
+        for (const [index, item] of resources.entries()) {
+            assertScope();
+            if (seen.has(item.resourceId)) continue;
+            if (references.length >= capacity) {
+                errors.push("参考图片已达上限，剩余图片未添加");
+                break;
+            }
+            const name = item.name || "素材库图片";
+            options.onProgress?.(`正在读取 ${index + 1}/${resources.length} · ${name}`);
+            try {
+                // 站内拖入和素材库都要重新确认原图的归属及可用状态。
+                add(await refreshResource(item.resourceId), name);
+            } catch (error) {
+                assertScope();
+                if (!source.resources) throw error;
+                errors.push(`“${name}”：${error instanceof Error ? error.message : "图片读取失败"}`);
+            }
+        }
         return { references, errors };
     }
     const url = supportedImageUrl(source.url || "", globalThis.location?.href);

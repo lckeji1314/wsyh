@@ -1,6 +1,7 @@
 import type { EcommerceDraft, EcommercePlanImage } from "@/services/api/ecommerce";
 import { commerceShuffle } from "./art-direction";
 import { commercePlatformFamily, commercePlatformListingMain } from "./platform-style";
+import { commercePeopleMode } from "./creative-controls";
 
 /**
  * 多张图的逐张展示分配。
@@ -82,7 +83,7 @@ const packageSlots: DisplaySlot[] = [
 // 张数超过分配表时，重复出现的机位改用不同景别，并换新的场景与主体位置。
 const extraScales = ["近景", "特写", "宽景", "中景", "全景"];
 
-type DisplayDraft = Pick<EcommerceDraft, "count" | "referenceMode" | "cloneOptions" | "imageType"> & Partial<Pick<EcommerceDraft, "platform" | "typeOptions">>;
+type DisplayDraft = Pick<EcommerceDraft, "count" | "referenceMode" | "cloneOptions" | "imageType"> & Partial<Pick<EcommerceDraft, "platform" | "typeOptions" | "instruction" | "stylePrompt" | "productionGroups">>;
 
 /** 这些类型的第 1 张固定为完整商品的英雄视角，其余张随机。 */
 const heroFirstTypes = new Set(["main", "detail", "set", "amazon-a-plus", "poster"]);
@@ -94,8 +95,10 @@ function paletteFor(draft: DisplayDraft): DisplaySlot[] {
     if (draft.imageType === "package") return packageSlots;
     // Amazon 一类平台的 listing 主图只能是纯白背景，只在角度与光影上区分。
     if (commercePlatformListingMain(draft.platform || "", draft.imageType, draft.typeOptions?.purpose)) return whiteSlots;
-    if (draft.imageType === "detail") return detailSlots;
-    return generalSlots;
+    const slots = draft.imageType === "detail" ? detailSlots : generalSlots;
+    const mode = commercePeopleMode(draft);
+    if (mode !== "none" && mode !== "hands") return slots;
+    return slots.filter((slot) => !/人物|人与商品|使用者|越肩|手部/.test(slot.view + slot.scene));
 }
 
 /**
@@ -127,6 +130,14 @@ export function commerceDisplaySlotsApply(draft: Pick<EcommerceDraft, "count" | 
 /** 整套逐张展示分配（每次调用重新随机抽取）；不需要分配时返回空数组。任意两张的分配互不相同。 */
 export function commerceDisplaySlots(draft: DisplayDraft, random: () => number = Math.random): string[] {
     if (!commerceDisplaySlotsApply(draft)) return [];
+    if (draft.productionGroups?.length) {
+        const mainCount = draft.productionGroups.find((group) => group.id === "main")?.count ?? 1;
+        return draft.productionGroups.flatMap(({ id, count, instruction }) => {
+            const palette = drawPalette({ ...draft, imageType: id, instruction: [draft.instruction, instruction].filter(Boolean).join("\n") }, random);
+            // 主图即使未勾选也不能在补齐套图时重复制作。
+            return Array.from({ length: count }, (_, index) => describeSlot(palette, index + (id === "set" ? mainCount : 0)));
+        });
+    }
     const palette = drawPalette(draft, random);
     return Array.from({ length: draft.count }, (_, index) => describeSlot(palette, index));
 }
@@ -147,12 +158,13 @@ function displayIndex(image: Pick<EcommercePlanImage, "id">): number {
  * 机位取自本张策划写下的 composition（它落实了本轮分配与服务端版式方案），
  * 不在出图时按序号重新推算，所以策划与出图始终一致。
  */
-export function commerceDisplayDirective(draft: DisplayDraft, image: Pick<EcommercePlanImage, "id"> & Partial<Pick<EcommercePlanImage, "composition" | "displayAssignment">>): string {
+export function commerceDisplayDirective(draft: DisplayDraft, image: Pick<EcommercePlanImage, "id"> & Partial<Pick<EcommercePlanImage, "composition" | "displayAssignment" | "groupId">>): string {
     if (image.displayAssignment) return `【本张展示·强制】${image.displayAssignment}\n参考图只锁定商品身份；按指定机位重新拍摄，不得把参考商品原角度贴到新背景中。不得虚构不可见结构或功能。`;
     if (!commerceDisplaySlotsApply(draft)) return "";
     const index = displayIndex(image);
-    if (!Number.isInteger(index) || index < 0 || index >= draft.count) return "";
+    if (!image.groupId && (!Number.isInteger(index) || index < 0 || index >= draft.count)) return "";
     const composition = (image.composition || "").trim().replace(/\s+/g, " ");
     const shot = composition ? `按本张分镜的机位、主体朝向、景别和场景重新拍摄商品：${composition.length > 160 ? `${composition.slice(0, 160)}…` : composition}。` : "按本张分镜写明的机位、主体朝向、景别和场景重新拍摄商品。";
-    return `【本张展示·强制】本套共 ${draft.count} 张，这是第 ${index + 1} 张。${shot}商品参考图只用来识别商品外观，不沿用参考图的拍摄角度、朝向和裁切。本套每张的展示方式都不同，本张不能做成只换背景、文案或排版的同一画面。白底、无人物与平台主图等硬性规则优先于本条的场景描述。`;
+    const position = image.groupId ? "" : `本套共 ${draft.count} 张，这是第 ${index + 1} 张。`;
+    return `【本张展示·强制】${position}${shot}商品参考图只用来识别商品外观，不沿用参考图的拍摄角度、朝向和裁切。本套每张的展示方式都不同，本张不能做成只换背景、文案或排版的同一画面。白底、无人物与平台主图等硬性规则优先于本条的场景描述。`;
 }

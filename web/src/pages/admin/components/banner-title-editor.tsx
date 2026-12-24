@@ -12,7 +12,6 @@ import { BannerNoticeEmojiPopover } from "./banner-notice-emoji-picker";
 import { Select } from "@/components/ui/base/select";
 import {
     BANNER_TITLE_DEFAULT_FONT_SIZE,
-    BANNER_TITLE_DEFAULT_FONT_WEIGHT,
     BANNER_TITLE_FONT_FAMILIES,
     BANNER_TITLE_FONT_SIZES,
     BANNER_TITLE_FONT_WEIGHTS,
@@ -48,7 +47,9 @@ export function BannerTitleEditor({ value, stylePreset = "graphite", palette = n
     const [selectionStyle, setSelectionStyle] = useState<BannerTitleSelectionStyle>({});
     const [charCount, setCharCount] = useState(() => bannerTitleCharCount(value));
     const recommendedColors = recommendedBannerTitleColors({ stylePreset, palette });
-    const presetLabel = bannerStylePresetMeta(stylePreset).label;
+    const presetMeta = bannerStylePresetMeta(stylePreset);
+    const presetLabel = presetMeta.label;
+    const defaultFontSize = presetMeta.group === "holiday" ? 12 : BANNER_TITLE_DEFAULT_FONT_SIZE;
 
     const editor = useEditor({
         immediatelyRender: false,
@@ -90,7 +91,7 @@ export function BannerTitleEditor({ value, stylePreset = "graphite", palette = n
                     aria-label="标题字号"
                     value={selectionStyle.fontSize ?? DEFAULT_OPTION}
                     onChange={(next) => applyStyle({ fontSize: next === DEFAULT_OPTION ? null : Number(next) })}
-                    options={[{ value: DEFAULT_OPTION, label: `默认（${BANNER_TITLE_DEFAULT_FONT_SIZE}px）` }, ...BANNER_TITLE_FONT_SIZES.map((size) => ({ value: size, label: `${size}px` }))]}
+                    options={[{ value: DEFAULT_OPTION, label: `默认（${defaultFontSize}px）` }, ...BANNER_TITLE_FONT_SIZES.map((size) => ({ value: size, label: `${size}px` }))]}
                 />
                 <Select
                     size="small"
@@ -175,9 +176,7 @@ export function BannerTitleEditor({ value, stylePreset = "graphite", palette = n
                 <EditorContent editor={editor} />
             </div>
 
-            <p className="text-[var(--fs-label)] text-foreground/45">
-                选中文字后调整样式；未选中时设置后续输入的文字样式。「图标」可在光标处插入 emoji 素材，位置与个数不限。默认字号 {BANNER_TITLE_DEFAULT_FONT_SIZE}px、字重 {BANNER_TITLE_DEFAULT_FONT_WEIGHT}，与通知条一致。
-            </p>
+            <p className="text-[var(--fs-label)] text-foreground/45">选中文字后调整样式；未选中时设置后续输入的文字样式。「图标」可在光标处插入 emoji 素材，位置与个数不限。桌面默认字号 {defaultFontSize}px，字重随模板变化。</p>
         </div>
     );
 }
@@ -201,7 +200,7 @@ export function BannerNoticePreview({ banner }: { banner: Pick<BannerAnnouncemen
     const ended = (banner.countdownMode === "end" && banner.countdownAt && Date.parse(banner.countdownAt) <= now) || (banner.countdownMode === "auto" && banner.endsAt && Date.parse(banner.endsAt) <= now);
     return (
         <div className="space-y-1.5">
-            <div className="announcement-banner admin-banner-live-preview" data-preset={banner.stylePreset} style={bannerAnnouncementBarStyle(banner)}>
+            <div className="announcement-banner admin-banner-live-preview" data-preset={banner.stylePreset} data-group={bannerStylePresetMeta(banner.stylePreset).group} style={bannerAnnouncementBarStyle(banner)}>
                 <BannerAnnouncementArtwork preset={banner.stylePreset} />
                 <div className="banner-content">
                     <BannerAnnouncementContent banner={banner} now={now} />

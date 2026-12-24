@@ -31,8 +31,8 @@ export type CanvasNodeDragPreview = {
 };
 
 type NodeDragPreviewDomState = {
-    elementsById: Map<string, HTMLElement>;
-    previousIds: Set<string>;
+    elements: HTMLElement[];
+    preview: CanvasNodeDragPreview;
     selectionBounds: HTMLElement | null;
 };
 
@@ -152,53 +152,39 @@ export function subscribeCanvasViewportPreview(container: HTMLDivElement, listen
     return () => container.removeEventListener(CANVAS_VIEWPORT_PREVIEW_EVENT, handlePreview);
 }
 
-/**
- * Applies transient node movement without changing React state. Only nodes
- * currently mounted in the virtualized world are touched; the committed
- * positions are still written by the drag-end path.
- */
+// 只缓存已挂载且正在移动的节点。世界层补入新节点时再扫描，不逐帧寻找屏外成员。
+export function refreshCanvasNodeDragPreview(container: HTMLDivElement | null) {
+    if (!container) return;
+    const state = nodeDragPreviewDomStates.get(container);
+    if (!state) return;
+    state.elements = Array.from(container.querySelectorAll<HTMLElement>("[data-node-id]")).filter((element) => state.preview.nodeIds.has(element.dataset.nodeId!));
+    translateDragElements(state);
+}
+
+function translateDragElements(state: NodeDragPreviewDomState) {
+    const offset = `${state.preview.x}px ${state.preview.y}px`;
+    for (const element of state.elements) element.style.translate = offset;
+    if (state.selectionBounds) state.selectionBounds.style.translate = offset;
+}
+
 export function applyCanvasNodeDragPreview(container: HTMLDivElement | null, preview: CanvasNodeDragPreview | null, selectionBounds: HTMLElement | null = null) {
     if (!container) return;
     setCanvasGestureActive(container, "canvasNodeDragging", Boolean(preview));
 
-    let state = nodeDragPreviewDomStates.get(container);
-    if (!state) {
-        state = { elementsById: new Map(), previousIds: new Set(), selectionBounds: null };
-        nodeDragPreviewDomStates.set(container, state);
+    const state = nodeDragPreviewDomStates.get(container);
+    if (state && (!preview || state.selectionBounds !== selectionBounds)) state.selectionBounds?.style.removeProperty("translate");
+    if (state && state.preview.nodeIds !== preview?.nodeIds) {
+        for (const element of state.elements) element.style.removeProperty("translate");
     }
-
-    for (const nodeId of state.previousIds) {
-        if (!preview?.nodeIds.has(nodeId)) state.elementsById.get(nodeId)?.style.removeProperty("translate");
-    }
-    if (state.selectionBounds !== selectionBounds) state.selectionBounds?.style.removeProperty("translate");
-    state.selectionBounds = selectionBounds;
-
-    state.previousIds.clear();
-    if (preview) {
-        // Build the lookup once per drag session. A single DOM scan is much
-        // cheaper than one selector query per selected node on every frame.
-        if (state.elementsById.size === 0) {
-            container.querySelectorAll<HTMLElement>("[data-node-id]").forEach((element) => {
-                const nodeId = element.dataset.nodeId;
-                if (nodeId) state?.elementsById.set(nodeId, element);
-            });
-        }
-        for (const nodeId of preview.nodeIds) {
-            let element = state.elementsById.get(nodeId);
-            // 远景命中壳在按下后会替换成可编辑节点，仅失效时重新取引用。
-            if (element && !element.isConnected) {
-                element = container.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(nodeId)}"]`) || undefined;
-                if (element) state.elementsById.set(nodeId, element);
-                else state.elementsById.delete(nodeId);
-            }
-            if (!element || !element.isConnected) continue;
-            element.style.setProperty("translate", `${preview.x}px ${preview.y}px`);
-            state.previousIds.add(nodeId);
-        }
-        state.selectionBounds?.style.setProperty("translate", `${preview.x}px ${preview.y}px`);
+    if (!preview) {
+        nodeDragPreviewDomStates.delete(container);
+    } else if (!state || state.preview.nodeIds !== preview.nodeIds || state.elements.some((element) => !element.isConnected)) {
+        nodeDragPreviewDomStates.set(container, { elements: [], preview, selectionBounds });
+        refreshCanvasNodeDragPreview(container);
     } else {
-        state.elementsById.clear();
-        state.selectionBounds = null;
+        state.preview = preview;
+        state.selectionBounds = selectionBounds;
+        translateDragElements(state);
     }
 
     container.dispatchEvent(new CustomEvent<CanvasNodeDragPreview | null>(CANVAS_NODE_DRAG_PREVIEW_EVENT, { detail: preview }));

@@ -792,6 +792,19 @@ function CanvasViewportPage() {
     });
 
     useEffect(() => {
+        const nodeId = searchParams.get("focusNodeId");
+        if (!projectLoaded || !nodeId || !size.width || !size.height) return;
+        const frame = requestAnimationFrame(() => {
+            if (nodesRef.current.some((node) => node.id === nodeId)) focusCanvasNode(nodeId);
+            else message.info("相关节点已移除或当前画布尚未同步");
+            const next = new URLSearchParams(searchParams);
+            next.delete("focusNodeId");
+            setSearchParams(next, { replace: true });
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [projectLoaded, searchParams, size.width, size.height, nodesRef, focusCanvasNode, message, setSearchParams]);
+
+    useEffect(() => {
         // 短剧的画风写在制作设置里，由短剧流水线使用；精修画布不再生成项目画风节点。
         if (drama.active) return;
         const project = linkedProjectQuery.data?.project;

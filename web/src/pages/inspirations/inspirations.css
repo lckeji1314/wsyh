@@ -27,45 +27,46 @@
     position: absolute;
     top: 0;
     left: 50%;
-    width: min(1040px, calc(100% - var(--space-8)));
+    width: min(1304px, 100%);
     height: 1px;
-    background: linear-gradient(90deg, transparent 0, color-mix(in srgb, var(--user-border) 82%, transparent) 18%, color-mix(in srgb, var(--user-border) 82%, transparent) 82%, transparent 100%);
+    background: linear-gradient(90deg, transparent 0, color-mix(in srgb, var(--user-border) 82%, transparent) 12%, color-mix(in srgb, var(--user-border) 82%, transparent) 88%, transparent 100%);
     content: "";
     pointer-events: none;
     transform: translateX(-50%);
 }
 .inspiration-hall-head {
+    --inspiration-control-height: var(--user-control-height-sm, 28px);
     display: flex;
     min-width: 0;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--space-3) var(--space-4);
-    margin-bottom: var(--space-3);
+    gap: var(--space-2) var(--space-4);
+    margin-bottom: var(--space-2);
 }
 .inspiration-hall-feeds {
     display: inline-flex;
     min-width: 0;
+    min-height: var(--inspiration-control-height);
     flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
-    padding: 3px;
+    align-items: stretch;
+    gap: var(--space-half);
+    padding: var(--space-half);
     border: 1px solid var(--user-border);
-    border-radius: 10px;
+    border-radius: var(--user-radius-button-sm);
     background: var(--user-surface);
 }
 .inspiration-feed-tab {
     display: inline-flex;
-    min-height: 29px;
     align-items: center;
-    gap: 6px;
-    padding: 3px 12px;
+    gap: var(--space-1);
+    padding: 0 var(--space-2);
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--r-xs);
     background: transparent;
     color: var(--user-ink-muted);
     font: inherit;
-    font-size: 13px;
+    font-size: var(--fs-caption);
     font-weight: 500;
     white-space: nowrap;
     cursor: pointer;
@@ -75,8 +76,8 @@
         box-shadow var(--user-motion);
 }
 .inspiration-feed-tab svg {
-    width: 14px;
-    height: 14px;
+    width: 13px;
+    height: 13px;
     flex-shrink: 0;
 }
 .inspiration-feed-tab small {
@@ -96,16 +97,15 @@
     color: var(--user-ink);
 }
 .inspiration-feed-tab[aria-pressed="true"] {
-    background: var(--user-surface-raised, #ffffff);
-    color: var(--user-ink);
-    box-shadow:
-        0 1px 3px rgb(15 23 42 / 0.08),
-        inset 0 0 0 1px color-mix(in srgb, var(--user-ink) 8%, transparent);
+    background: rgba(79, 70, 229, 0.09);
+    color: #3730a3;
+    font-weight: 600;
+    box-shadow: inset 0 0 0 1px rgba(79, 70, 229, 0.18);
 }
 .dark .inspiration-feed-tab[aria-pressed="true"] {
-    background: color-mix(in srgb, var(--color-neutral-0) 11%, transparent);
-    color: var(--color-neutral-0);
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12);
+    background: rgba(99, 102, 241, 0.2);
+    color: #c7d2fe;
+    box-shadow: inset 0 0 0 1px rgba(129, 140, 248, 0.28);
 }
 .inspiration-hall-controls {
     display: flex;
@@ -115,24 +115,30 @@
     gap: 8px;
     margin-inline-start: auto;
 }
+.inspiration-hall-controls > .ant-btn {
+    height: var(--inspiration-control-height);
+    padding-inline: 10px;
+    border-radius: var(--user-radius-button-sm);
+    flex-shrink: 0;
+}
 .inspiration-hall-media-switch {
     display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    padding: 2px;
+    align-items: stretch;
+    min-height: var(--inspiration-control-height);
+    gap: var(--space-half);
+    padding: var(--space-half);
     border: 1px solid var(--user-border);
     border-radius: var(--user-radius-button-sm, 8px);
-    background: transparent;
+    background: var(--user-surface);
 }
 .inspiration-hall-media-switch button {
-    min-height: 24px;
-    padding: 2px 9px;
+    padding: 0 var(--space-2);
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-xs);
     background: transparent;
     color: var(--user-ink-muted);
     font: inherit;
-    font-size: 12px;
+    font-size: var(--fs-caption);
     font-weight: 500;
     white-space: nowrap;
     cursor: pointer;
@@ -144,12 +150,13 @@
     color: var(--user-ink);
 }
 .inspiration-hall-media-switch button[aria-pressed="true"] {
-    background: color-mix(in srgb, var(--user-ink) 10%, transparent);
-    color: var(--user-ink);
+    background: rgba(79, 70, 229, 0.1);
+    color: #3730a3;
+    font-weight: 600;
 }
 .dark .inspiration-hall-media-switch button[aria-pressed="true"] {
-    background: color-mix(in srgb, var(--color-neutral-0) 14%, transparent);
-    color: var(--color-neutral-0);
+    background: rgba(99, 102, 241, 0.22);
+    color: #c7d2fe;
 }
 :is(.inspiration-feed-tab, .inspiration-hall-media-switch button):focus-visible {
     outline: var(--stroke-2) solid var(--control-focus-ring);
@@ -168,7 +175,7 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3) var(--space-4);
-    margin-bottom: var(--space-4);
+    margin-bottom: var(--space-3);
 }
 .inspiration-hall-secondary {
     display: flex;
@@ -232,14 +239,15 @@
     max-height: min(360px, 60dvh);
     overflow-y: auto;
 }
-.inspiration-hall-search.ant-input-affix-wrapper {
-    width: 168px;
+.inspiration-hall-controls > .inspiration-hall-search.ant-input-affix-wrapper {
+    width: 160px;
     min-width: 120px;
-    min-height: var(--space-7);
-    padding-block: var(--space-half);
-    background: transparent;
+    height: var(--inspiration-control-height);
+    min-height: var(--inspiration-control-height);
+    padding-block: 0;
+    background: var(--user-surface);
     border: 1px solid var(--user-border);
-    border-radius: var(--user-radius-button-sm);
+    border-radius: var(--user-radius-button-sm, 8px);
     color: var(--user-ink);
     font-size: var(--fs-caption);
     box-shadow: none;
@@ -292,14 +300,14 @@
     flex: 0 0 auto;
     align-items: center;
     gap: var(--space-1);
-    min-height: 28px;
-    padding: 4px 12px;
+    min-height: var(--space-6);
+    padding: 0 var(--space-2);
     border: 1px solid transparent;
-    border-radius: 7px;
+    border-radius: var(--user-radius-button-sm);
     background: transparent;
     color: var(--user-ink-muted);
     font: inherit;
-    font-size: 13px;
+    font-size: var(--fs-caption);
     font-weight: 500;
     white-space: nowrap;
     cursor: pointer;
@@ -313,19 +321,17 @@
     color: var(--user-ink);
 }
 .inspiration-hall-categories button[aria-pressed="true"] {
-    border-color: rgba(99, 102, 241, 0.24);
-    background: linear-gradient(125deg, #ffffff 0%, #f5f3ff 52%, #f0f9ff 100%);
-    color: var(--user-ink);
-    box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.9),
-        0 2px 6px -2px rgba(79, 70, 229, 0.12);
+    border-color: rgba(79, 70, 229, 0.22);
+    background: rgba(79, 70, 229, 0.085);
+    color: #3730a3;
+    font-weight: 600;
+    box-shadow: none;
 }
 .dark .inspiration-hall-categories button[aria-pressed="true"] {
-    border-color: rgba(165, 180, 252, 0.24);
-    background: linear-gradient(125deg, rgba(129, 140, 248, 0.2) 0%, rgba(255, 255, 255, 0.08) 55%, rgba(56, 189, 248, 0.14) 100%);
-    box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.12),
-        0 3px 10px -3px rgba(0, 0, 0, 0.4);
+    border-color: rgba(129, 140, 248, 0.28);
+    background: rgba(99, 102, 241, 0.2);
+    color: #c7d2fe;
+    box-shadow: none;
 }
 .inspiration-hall-categories button:focus-visible {
     outline: var(--stroke-2) solid var(--control-focus-ring);
@@ -333,6 +339,34 @@
 }
 .inspiration-hall-deferred {
     min-height: calc(var(--space-24) * 2);
+}
+.inspiration-card-skeleton {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+}
+.inspiration-card-skeleton-cover {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    border-radius: var(--user-radius-card);
+    background: var(--user-surface-muted);
+}
+.inspiration-card-skeleton-title {
+    display: block;
+    width: 72%;
+    height: 15px;
+    border-radius: 6px;
+    background: var(--user-surface-muted);
+}
+.inspiration-card-skeleton-meta {
+    display: block;
+    width: 44%;
+    height: 13px;
+    border-radius: 6px;
+    background: var(--user-surface-muted);
+    opacity: 0.72;
 }
 .inspiration-gallery {
     display: grid;
@@ -380,8 +414,60 @@
 .inspiration-card:focus-within .inspiration-card-cover {
     box-shadow:
         inset 0 1px 0 rgba(255, 255, 255, 0.16),
-        inset 0 0 0 1px var(--user-border-strong),
+        inset 0 0 0 1px rgba(79, 70, 229, 0.36),
         var(--user-shadow-hover);
+}
+.inspiration-card-open:focus-visible {
+    outline: none;
+}
+.inspiration-card-open:focus-visible .inspiration-card-cover {
+    outline: 2px solid var(--control-focus-ring);
+    outline-offset: 2px;
+}
+.inspiration-card:hover .inspiration-card-title,
+.inspiration-card:focus-within .inspiration-card-title {
+    color: #3730a3;
+}
+.dark .inspiration-card:hover .inspiration-card-title,
+.dark .inspiration-card:focus-within .inspiration-card-title {
+    color: #c7d2fe;
+}
+@container inspiration-hall (max-width: 640px) {
+    .inspiration-hall-feeds {
+        width: 100%;
+        justify-content: space-between;
+        flex-wrap: nowrap;
+    }
+    .inspiration-feed-tab {
+        flex: 1 1 0;
+        min-width: 0;
+        justify-content: center;
+        padding: 3px 6px;
+        font-size: 12.5px;
+        gap: 4px;
+    }
+    .inspiration-feed-tab svg {
+        display: none;
+    }
+    .inspiration-hall-controls {
+        width: 100%;
+        margin-inline-start: 0;
+        gap: 8px;
+    }
+    .inspiration-hall-media-switch {
+        flex: 1 0 100%;
+        width: 100%;
+        justify-content: space-between;
+    }
+    .inspiration-hall-media-switch button {
+        flex: 1 1 0;
+        padding-inline: 6px;
+    }
+    .inspiration-hall-controls > .inspiration-hall-search.ant-input-affix-wrapper {
+        flex: 1 1 0;
+        width: auto;
+        min-width: 0;
+    }
 }
 .inspiration-card-cover img,
 .inspiration-cover-video-host,
@@ -391,6 +477,26 @@
     height: 100%;
     object-fit: cover;
     transition: transform 240ms var(--product-ease, ease);
+}
+.inspiration-cover-placeholder {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    background: linear-gradient(145deg, color-mix(in srgb, var(--user-surface-muted) 92%, #6366f1 4%), var(--user-surface-muted));
+    color: var(--user-ink-soft);
+    font-size: 12px;
+    letter-spacing: 0.01em;
+}
+.inspiration-cover-placeholder svg {
+    opacity: 0.62;
+}
+.inspiration-cover-placeholder[data-state="failed"] {
+    background: var(--user-surface-muted);
+    color: var(--user-ink-muted);
 }
 .inspiration-card-video {
     position: absolute;
@@ -482,7 +588,7 @@
 .inspiration-card-body {
     display: flex;
     min-width: 0;
-    flex: 1 1 auto;
+    flex: 0 0 auto;
     flex-direction: column;
     gap: 6px;
     padding: 8px 2px 0;
@@ -501,7 +607,7 @@
 .inspiration-card-meta {
     display: flex;
     min-width: 0;
-    margin-top: auto;
+    margin-top: 0;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
@@ -1175,7 +1281,22 @@
     }
 }
 @container inspiration-hall (max-width: 720px) {
+    .inspiration-hall-head {
+        --inspiration-control-height: var(--space-8);
+    }
+    .inspiration-feed-tab {
+        min-height: 29px;
+    }
+    .inspiration-hall-controls > .ant-btn {
+        padding-inline: var(--space-3);
+    }
+    .inspiration-hall-categories button {
+        min-height: var(--space-8);
+        padding-inline: var(--space-3);
+        font-size: var(--fs-ui);
+    }
     .inspiration-hall-feeds {
+        padding: 3px;
         max-width: 100%;
         flex-wrap: nowrap;
         overflow-x: auto;
@@ -1201,7 +1322,7 @@
         flex: 1 1 auto;
         margin-left: 0;
     }
-    .inspiration-hall-search.ant-input-affix-wrapper {
+    .inspiration-hall-controls > .inspiration-hall-search.ant-input-affix-wrapper {
         width: auto;
         flex: 1 1 120px;
     }

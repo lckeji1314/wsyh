@@ -35,7 +35,7 @@ import {
 import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 
-import { bannerAccentForeground, bannerCountdownParts, resolveBannerPalette, type BannerStylePreset } from "@/lib/announcements/banner-notice";
+import { bannerAccentForeground, bannerCountdownParts, bannerStylePresetMeta, resolveBannerPalette, type BannerStylePreset } from "@/lib/announcements/banner-notice";
 import { bannerTitleRunStyle, type BannerTitleRun } from "@/lib/announcements/banner-title";
 import type { BannerAnnouncement } from "@/services/api/announcements";
 import "./banner-announcements.css";
@@ -181,13 +181,14 @@ const BANNER_MOTIFS = {
     },
 } as const;
 
-/** Layered dynamic ornaments shared by the live banner, editor and template thumbnails. */
+/** Layered static ornaments shared by commerce/holiday banners, editor and template thumbnails. */
 export function BannerAnnouncementArtwork({ preset }: { preset: BannerStylePreset }) {
+    const group = bannerStylePresetMeta(preset)?.group ?? "classic";
+    if (group === "classic") return null;
     const motif = BANNER_MOTIFS[preset] || BANNER_MOTIFS.graphite;
     const { icon: Icon, secondary: Secondary, path, ribbon } = motif;
     return (
         <span className="banner-artwork" aria-hidden="true">
-            <span className="banner-sheen" />
             <span className="banner-ornament banner-ornament-leading">
                 <svg className="banner-motif-lines" viewBox="0 0 200 80" fill="none" focusable="false">
                     <path className="banner-motif-ribbon" d={ribbon} />

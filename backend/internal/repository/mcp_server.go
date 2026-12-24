@@ -501,6 +501,53 @@ func (r *Repository) MCPUnsubmittedGenerationIDs(userID, tokenID string) ([]stri
 	return ids, err
 }
 
+// MCPHistory is owner-only. Keep the external operation_list and approval queue
+// scoped and ordered independently. Only the current page needs receipt data.
+func (r *Repository) MCPHistory(userID, canvasID, kind, status string, page int) ([]model.MCPOperation, map[string]string, bool, error) {
+	if userID == "" || page < 1 || page > 10000 {
+		return nil, nil, false, gorm.ErrInvalidData
+	}
+	query := r.db.Model(&model.MCPOperation{}).Where("user_id = ?", userID)
+	if canvasID != "" {
+		query = query.Where("canvas_id = ?", canvasID)
+	}
+	switch kind {
+	case "generation":
+		query = query.Where("tool_name = ?", "generate_media")
+	case "canvas":
+		query = query.Where("tool_name NOT IN ?", []string{"generate_media", "canvas_add_assets"})
+	case "assets":
+		query = query.Where("tool_name = ?", "canvas_add_assets")
+	}
+	if status != "" {
+		query = query.Where("status = ?", status)
+	}
+	const size = 30
+	var rows []model.MCPOperation
+	if err := query.Select("id", "canvas_id", "source_name", "tool_name", "status", "created_at", "updated_at", "expires_at", "result_json", "prepared_json", "task_ids_json").Order("created_at DESC, id DESC").Offset((page - 1) * size).Limit(size + 1).Find(&rows).Error; err != nil {
+		return nil, nil, false, err
+	}
+	more := len(rows) > size
+	if more {
+		rows = rows[:size]
+	}
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.CanvasID)
+	}
+	var canvases []model.CanvasProject
+	if len(ids) > 0 {
+		if err := r.db.Select("id", "title").Where("user_id = ? AND id IN ?", userID, ids).Find(&canvases).Error; err != nil {
+			return nil, nil, false, err
+		}
+	}
+	titles := make(map[string]string, len(canvases))
+	for _, canvas := range canvases {
+		titles[canvas.ID] = canvas.Title
+	}
+	return rows, titles, more, nil
+}
+
 type MCPOperationSummary struct {
 	ID          string    `json:"id"`
 	TokenID     string    `json:"tokenId"`
@@ -566,6 +613,9 @@ func (r *Repository) ListMCPOperations(userID, tokenID string, canvasIDs []strin
 // Only status fields are fetched for polling, never the task input or output.
 func (r *Repository) MCPTaskSummaries(userID, canvasID string, ids []string, page int) ([]model.Task, error) {
 	query := r.db.Select("id", "type", "project_id", "status", "progress", "stage", "created_at", "updated_at").Where("user_id = ? AND type IN ?", userID, []string{"canvas_image", "canvas_video", "canvas_audio", "canvas_model", "canvas_text"})
+	// Ecommerce workbench tasks use the same canvas_* types. Only a real
+	// canvas owned by the account belongs in canvas task tools.
+	query = query.Where("project_id IN (?)", r.db.Model(&model.CanvasProject{}).Select("id").Where("user_id = ?", userID))
 	if canvasID != "" {
 		query = query.Where("project_id = ?", canvasID)
 	}

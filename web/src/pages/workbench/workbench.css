@@ -1,4 +1,4 @@
-/* 图片 / 视频生成工作台（/toolbox/image、/toolbox/video）。
+/* 电商 Agent 内的图片与视频工具。
    页面只组合全站 token：表面与文字来自 --user-*，选中态来自 --control-selected-*，分类色来自 --product-accent-*。
    规范见 docs/ui-design-system.md：卡片默认无边、hover 只换表面、按钮不加渐变与发光、左侧不画竖条。 */
 
@@ -15,7 +15,6 @@
     --wb-selected-bg: var(--control-selected-bg);
     --wb-selected-fg: var(--control-selected-fg);
     --wb-selected-line: var(--control-selected-border);
-    --wb-thumb: var(--user-surface);
     /* 媒体上的浮层控件与预览舞台不随主题反相：深底白字保证在任何图片上都可读。 */
     --wb-stage: #0e0e11;
     --wb-glass: rgba(16, 16, 20, 0.58);
@@ -28,9 +27,6 @@
     --wb-media-key-fg: #141417;
     --wb-media-scrim: linear-gradient(to top, rgba(8, 8, 10, 0.55), rgba(8, 8, 10, 0) 46%);
     --wb-motion: var(--motion-dur-base) var(--motion-ease-out);
-}
-.dark :is(.wb-shell, .wb-library-modal, .wb-viewer-modal) {
-    --wb-thumb: color-mix(in srgb, var(--user-ink) 12%, var(--user-surface-muted));
 }
 
 .wb-template-form,
@@ -121,26 +117,17 @@
     min-height: 0;
     overflow: hidden;
 }
-.wb-page > div:first-child {
-    display: flex;
-    flex: 1 1 auto;
-    min-width: 0;
-    min-height: 0;
-}
 .wb-shell {
     display: grid;
-    grid-template-columns: minmax(360px, 400px) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) clamp(344px, 32%, 440px);
+    grid-template-rows: minmax(0, 1fr);
     gap: var(--space-4);
     width: 100%;
     height: 100%;
     min-width: 0;
     min-height: 0;
-    padding: var(--space-3) var(--space-4) var(--space-3) var(--space-3);
     background: var(--wb-page);
     color: var(--wb-ink);
-}
-.wb-mobile-tabs {
-    display: none;
 }
 
 /* ---------- 通用小件 ---------- */
@@ -353,43 +340,6 @@
 .wb-composer-title {
     font-size: var(--fs-heading);
     font-weight: 600;
-}
-.wb-kind-switch {
-    display: inline-flex;
-    gap: 2px;
-    padding: var(--space-1);
-    border-radius: var(--r-lg);
-    background: var(--wb-muted);
-}
-.wb-kind-switch button {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    padding: 0 var(--space-3);
-    border: 0;
-    border-radius: var(--r-md);
-    background: transparent;
-    color: var(--wb-ink-2);
-    font-size: var(--fs-ui);
-    font-weight: 500;
-    cursor: pointer;
-    transition:
-        background-color var(--wb-motion),
-        color var(--wb-motion);
-}
-.wb-kind-switch button:hover {
-    color: var(--wb-ink);
-}
-.wb-kind-switch button.is-active {
-    background: var(--wb-thumb);
-    color: var(--wb-ink);
-    box-shadow: 0 1px 2px color-mix(in srgb, var(--wb-ink) 10%, transparent);
-}
-.wb-kind-switch svg {
-    width: 15px;
-    height: 15px;
-    stroke-width: 1.75;
 }
 .wb-composer-scroll {
     display: flex;
@@ -2061,29 +2011,7 @@
 }
 
 /* ---------- 响应式 ---------- */
-@media (max-width: 1279px) {
-    .wb-shell {
-        grid-template-columns: minmax(340px, 360px) minmax(0, 1fr);
-        gap: var(--space-3);
-    }
-}
 @media (max-width: 1023px) {
-    .wb-shell {
-        grid-template-columns: minmax(0, 1fr);
-        grid-template-rows: auto minmax(0, 1fr);
-        gap: var(--space-2);
-        padding: var(--space-2);
-    }
-    .wb-mobile-tabs {
-        display: block;
-    }
-    .wb-shell[data-mobile-tab="compose"] .wb-gallery,
-    .wb-shell[data-mobile-tab="gallery"] .wb-composer {
-        display: none;
-    }
-    .wb-batch-actions {
-        opacity: 1;
-    }
     .wb-viewer {
         grid-template-columns: minmax(0, 1fr);
         grid-template-rows: minmax(0, 58%) minmax(0, 1fr);
@@ -2160,20 +2088,13 @@
     }
 }
 
-:root:not([data-skin="longying-ink"]) .app-workspace-shell.is-spatial .wb-shell {
-    gap: var(--space-5);
-    padding: var(--space-4);
-}
-:root:not([data-skin="longying-ink"]) .app-workspace-shell.is-spatial .wb-gallery-head {
-    padding: var(--space-4) var(--space-4) var(--space-3);
-}
-:root:not([data-skin="longying-ink"]) :is(.wb-kind-switch button.is-active, .wb-chip[aria-pressed="true"], .wb-preset[aria-pressed="true"], .wb-choice.is-active, .wb-count-cell.is-active, .wb-rail-item.is-active) {
+:root:not([data-skin="longying-ink"]) :is(.wb-chip[aria-pressed="true"], .wb-preset[aria-pressed="true"], .wb-choice.is-active, .wb-count-cell.is-active, .wb-rail-item.is-active) {
     border-color: color-mix(in srgb, var(--workspace-accent) 30%, var(--wb-line));
     background: color-mix(in srgb, var(--workspace-accent) 12%, var(--wb-panel));
     color: var(--workspace-accent);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--workspace-accent) 18%, transparent);
 }
-html.dark:not([data-skin="longying-ink"]) :is(.wb-kind-switch button.is-active, .wb-chip[aria-pressed="true"], .wb-preset[aria-pressed="true"], .wb-choice.is-active, .wb-count-cell.is-active, .wb-rail-item.is-active) {
+html.dark:not([data-skin="longying-ink"]) :is(.wb-chip[aria-pressed="true"], .wb-preset[aria-pressed="true"], .wb-choice.is-active, .wb-count-cell.is-active, .wb-rail-item.is-active) {
     border-color: color-mix(in srgb, var(--workspace-accent) 36%, var(--wb-line));
     background: color-mix(in srgb, var(--workspace-accent) 18%, var(--wb-panel));
     color: var(--wb-ink);
@@ -2189,6 +2110,267 @@ html.dark:not([data-skin="longying-ink"]) :is(.wb-kind-switch button.is-active, 
 }
 .wb-empty-scene:hover > svg {
     color: var(--user-ink);
+}
+/* 电商页共用顶部切换，素材与创作设置分别滚动，作品独占可用空间。 */
+.wb-product-studio {
+    grid-template-columns: minmax(0, 1fr) var(--ecs-inspector);
+    gap: 0;
+}
+.wb-product-studio .wb-composer {
+    border: 0;
+    border-inline-start: var(--ecs-divider);
+    border-radius: 0;
+}
+.wb-product-studio .wb-composer-head,
+.wb-product-studio .wb-composer-scroll,
+.wb-product-studio .wb-footer {
+    padding-inline: var(--ecs-gutter);
+}
+.wb-product-studio .wb-composer-scroll {
+    scrollbar-gutter: auto;
+}
+.wb-product-studio .wb-section {
+    gap: var(--space-2);
+}
+.wb-product-studio[data-works="true"] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--ecs-gutter);
+}
+.wb-product-studio .wb-composer[hidden] {
+    display: none;
+}
+.wb-product-studio .wb-gallery {
+    flex: 1 1 0;
+    min-height: 0;
+}
+.wb-product-studio .wb-batch-actions {
+    opacity: 1;
+    align-items: center;
+}
+.wb-product-studio .wb-estimate :is(strong, span) {
+    white-space: normal;
+}
+.wb-product-main .ecs-brief {
+    border: 0;
+    border-top: 1px solid var(--wb-line);
+    margin-top: var(--space-3);
+    padding: var(--space-3) 0 0;
+}
+.wb-product-materials {
+    container: wb-materials / inline-size;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+}
+.wb-product-heading,
+.wb-product-shot,
+.wb-product-actions,
+.wb-product-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    font-size: var(--fs-ui);
+}
+.wb-product-heading,
+.wb-product-shot,
+.wb-product-actions {
+    flex-wrap: wrap;
+}
+.wb-product-import {
+    display: flex;
+    gap: var(--space-2);
+    margin-inline-start: auto;
+}
+.wb-product-actions {
+    justify-content: flex-start;
+}
+.wb-product-shot {
+    padding: var(--space-2) var(--space-4);
+    color: var(--wb-ink-2);
+    background: var(--wb-muted);
+}
+.wb-product-shot > span {
+    margin-inline-end: auto;
+}
+.wb-product-studio .wb-product-heading h2 {
+    flex: none;
+    margin: 0;
+    font-size: var(--fs-heading);
+    font-weight: 600;
+}
+.wb-product-heading > span {
+    flex: 1 1 0;
+    color: var(--wb-ink-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+@container wb-materials (max-width: 460px) {
+    .wb-product-heading > span {
+        order: 1;
+        flex-basis: 100%;
+    }
+    .wb-product-import .ant-btn {
+        padding-inline: var(--space-2);
+        gap: var(--space-1);
+    }
+}
+.wb-product-preview,
+.wb-product-preview > span,
+.wb-product-strip button > span {
+    display: grid;
+    place-items: center;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    width: 100%;
+    height: 100%;
+}
+.wb-product-preview {
+    background: var(--ecs-frame);
+    color: var(--wb-ink-2);
+    font-size: var(--fs-caption);
+    height: clamp(200px, calc(100dvh - 435px), 640px);
+    overflow: hidden;
+    border-radius: var(--r-lg);
+    text-align: center;
+}
+.wb-product-preview[data-empty="true"] {
+    height: clamp(220px, 32dvh, 360px);
+    border: 1px dashed var(--user-border-strong);
+    border-radius: var(--user-radius-card, var(--r-lg));
+    background: var(--user-surface);
+    padding: var(--space-4);
+}
+.wb-product-empty-card {
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: var(--space-2);
+    text-align: center;
+}
+.wb-product-empty-card > strong {
+    font-size: var(--fs-heading);
+    font-weight: 600;
+    color: var(--user-ink);
+}
+.wb-product-empty-card > small {
+    font-size: var(--fs-caption);
+    color: var(--user-ink-muted);
+    line-height: var(--lh-body);
+}
+.wb-product-empty-actions {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-block: var(--space-1);
+}
+.wb-product-empty-actions .ant-btn {
+    min-height: 36px;
+    padding-inline: var(--space-3);
+    border-radius: var(--r-md);
+    font-size: var(--fs-ui);
+}
+.wb-product-empty-actions .ant-btn:first-child:not(:disabled) {
+    color: var(--control-selected-fg);
+    background: var(--control-selected-bg);
+    border-color: var(--control-selected-border);
+}
+.wb-product-materials :is(img, video) {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    object-fit: contain;
+}
+.wb-product-preview audio {
+    max-width: 100%;
+}
+.wb-product-row > strong {
+    flex: 0 0 5em;
+    color: var(--wb-ink-2);
+    font-weight: 500;
+}
+.wb-product-strip {
+    display: flex;
+    gap: var(--space-2);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    padding: var(--space-1);
+}
+.wb-product-strip button {
+    position: relative;
+    flex: 0 0 76px;
+    height: 76px;
+    border-radius: var(--r-md);
+    padding: var(--space-1);
+    border: 1px solid var(--wb-line);
+    background: var(--wb-muted);
+    cursor: pointer;
+    overflow: hidden;
+}
+.wb-product-strip button:hover {
+    border-color: var(--wb-line-strong);
+}
+.wb-product-strip button[aria-pressed="true"] {
+    border-color: var(--wb-selected-line);
+    background: var(--wb-selected-bg);
+    box-shadow: inset 0 0 0 1px var(--wb-selected-line);
+}
+.wb-product-strip small {
+    position: absolute;
+    inset-inline: 0;
+    bottom: 0;
+    color: var(--wb-on-media);
+    background: var(--wb-glass);
+    font-size: var(--fs-caption);
+}
+@container ecs-shell (min-width: 761px) {
+    .wb-product-studio[data-collapsed="true"] {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .wb-product-studio[data-collapsed="true"] .wb-composer {
+        display: none;
+    }
+}
+@container ecs-shell (max-width: 760px) {
+    .wb-product-studio[data-works="false"] {
+        display: block;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scrollbar-width: thin;
+    }
+    .wb-product-preview {
+        height: clamp(150px, 28dvh, 265px);
+    }
+    .wb-product-studio .wb-product-main {
+        overflow: visible;
+        padding: var(--space-3);
+        margin-bottom: var(--space-2);
+    }
+    .wb-product-studio .wb-composer {
+        height: auto;
+        overflow: visible;
+        border-inline-start: 0;
+        border-block-start: var(--ecs-divider);
+    }
+    .wb-product-studio .wb-composer-scroll {
+        flex: none;
+        overflow: visible;
+    }
+    .wb-product-studio .wb-footer {
+        position: sticky;
+        bottom: 0;
+        z-index: var(--z-sticky, 1);
+        padding-bottom: max(var(--space-3), env(safe-area-inset-bottom));
+    }
+    .wb-product-studio .wb-batch-head {
+        flex-wrap: wrap;
+    }
 }
 @media (prefers-reduced-motion: reduce) {
     .wb-shell *,

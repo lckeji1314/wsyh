@@ -1,7 +1,7 @@
 import { createClientUUID } from "@/lib/client-id";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
 import { getActiveUserScope, scopedStorageKey } from "@/lib/user-scope";
-import { createEcommerceProject, saveEcommerceProject, type EcommerceDraft, type EcommercePlan, type EcommerceProject, type EcommerceSaveOptions } from "@/services/api/ecommerce";
+import { createEcommerceProject, saveEcommerceProject, validEcommercePlanImages, type EcommerceDraft, type EcommercePlan, type EcommerceProject, type EcommerceSaveOptions } from "@/services/api/ecommerce";
 
 export type EcommerceWorkspaceCheckpoint = {
     sessionId: string;
@@ -55,7 +55,7 @@ export async function readEcommerceWorkspace(scope: string): Promise<EcommerceWo
                 candidate.sessionId &&
                 Array.isArray(candidate.draft?.references) &&
                 Array.isArray(candidate.draft?.skus) &&
-                (candidate.plan === null || Array.isArray(candidate.plan?.images)) &&
+                validEcommercePlanImages(candidate.plan) &&
                 (candidate.project === null || typeof candidate.project?.id === "string") &&
                 (candidate.creationMode === "ai" || candidate.creationMode === "direct") &&
                 typeof candidate.autoGenerate === "boolean" &&
@@ -85,7 +85,23 @@ function queueWorkspaceWrite(scope: string, operation: () => Promise<unknown> | 
     return pending;
 }
 
+// 复刻草稿和已采用的项目分开保存，切换页签后读取前先等候上一次本机写入。
+export function ecommerceRemakeStorage(scope: string, projectId: string, kind: "image" | "video") {
+    const key = `ecommerce-remake:${projectId}:${kind}`;
+    const storage = localForageStorageForScope(scope);
+    return {
+        async read() {
+            await workspaceWrites.get(scope);
+            return storage.getItem(key);
+        },
+        write(value: string) {
+            return queueWorkspaceWrite(scope, () => storage.setItem(key, value));
+        },
+    };
+}
+
 export function writeEcommerceWorkspace(scope: string, checkpoint: EcommerceWorkspaceCheckpoint): Promise<void> {
+    if (!validEcommercePlanImages(checkpoint.plan)) return Promise.reject(new Error("图片清单损坏，未覆盖本机草稿"));
     const previous = workspaces.get(scope);
     const sameOwner = previous && (previous.project && checkpoint.project ? previous.project.id === checkpoint.project.id : previous.sessionId === checkpoint.sessionId);
     const snapshot = copy(checkpoint);

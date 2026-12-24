@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import { calculateNodeAlignment, createNodeAlignmentContext } from "@/lib/canvas/canvas-project-domain";
 import {
     applyCanvasSelectionStrategy,
     canvasSelectionHitsBounds,
@@ -108,6 +109,16 @@ describe("canvas selection semantics", () => {
         expect(graphicsSource).toContain("dashPattern: [4 / scale, 4 / scale]");
         expect(globalStyles).toContain(".canvas-cursor-select");
         expect(globalStyles).not.toContain("filter='drop-shadow");
+    });
+
+    test("snaps to the same anchor slot in original node order and keeps the eight-pixel lock", () => {
+        const context = createNodeAlignmentContext([node("moving", 0, 0), node("first", 104, 10000), node("other", 96, -10000), node("same", 96, 400), node("right-edge", -60, 600)], [{ id: "moving", x: 0, y: 0 }]);
+        const result = calculateNodeAlignment(context, { x: 100, y: 0 }, 1);
+        expect(result.offset).toEqual({ x: 104, y: 0 });
+        expect(result.lock?.x).toEqual({ coordinate: 104, index: 0 });
+        expect(calculateNodeAlignment(context, { x: 96, y: 0 }, 1, result.lock).offset.x).toBe(104);
+        expect(calculateNodeAlignment(context, { x: 95, y: 0 }, 1, result.lock).offset.x).toBe(96);
+        expect(calculateNodeAlignment(context, { x: 100, y: 0 }, 2).guides.vertical).toBeUndefined();
     });
 
     test("offsets multi-select bounds with the live drag preview", () => {

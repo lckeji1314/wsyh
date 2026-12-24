@@ -126,27 +126,18 @@ function AuthPageScene() {
                     </motion.div>
                 </section>
 
-                <section className="auth-scene-form-pane relative flex min-h-[660px] flex-col items-center overflow-y-auto px-4 pt-20 sm:px-8 lg:min-h-0 lg:px-10 lg:pt-20">
-                    <div className="absolute right-5 top-5 z-20 flex items-center gap-2 lg:right-8 lg:top-8">
+                <section className="auth-scene-form-pane">
+                    <div className="auth-scene-tools">
                         <LanguageMenu variant="auth" />
-                        <Link to="/" className="auth-scene-return inline-flex h-9 items-center gap-2 rounded-full px-4 text-xs backdrop-blur-xl transition">
+                        <Link to="/" className="auth-scene-return inline-flex h-9 items-center gap-2 rounded-full px-4 text-xs transition">
                             <ArrowLeft className="size-3.5" />
                             {t("auth.backHome")}
                         </Link>
                     </div>
-
-                    <div className="flex w-full flex-1 items-center justify-center">
-                        <motion.div
-                            initial={reducedMotion ? false : { opacity: 0, y: 14 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            layout={!reducedMotion}
-                            transition={{ duration: aceternityMotion.duration.panel, ease: aceternityMotion.easing.enter }}
-                            className="my-auto w-full max-w-[460px] py-6"
-                        >
-                            <Outlet />
-                        </motion.div>
-                    </div>
-                    <SiteComplianceFooter variant="auth" className="relative inset-auto w-full shrink-0" />
+                    <motion.div initial={reducedMotion ? false : { opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: aceternityMotion.duration.panel, ease: aceternityMotion.easing.enter }} className="auth-scene-content">
+                        <Outlet />
+                    </motion.div>
+                    <SiteComplianceFooter variant="auth" />
                 </section>
             </div>
         </main>

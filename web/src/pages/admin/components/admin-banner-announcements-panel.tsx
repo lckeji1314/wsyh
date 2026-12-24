@@ -604,7 +604,13 @@ export default function AdminBannerAnnouncementsPanel({ createOpen, onCreateOpen
                                         <div className="admin-banner-preset-grid">
                                             {BANNER_STYLE_PRESETS.filter((preset) => preset.group === group.key).map((preset) => (
                                                 <Radio key={preset.key} value={preset.key} className="admin-banner-preset-choice">
-                                                    <span className="announcement-banner admin-banner-preset-swatch" data-preset={preset.key} style={bannerAnnouncementBarStyle({ stylePreset: preset.key, palette: null })} aria-hidden="true">
+                                                    <span
+                                                        className="announcement-banner admin-banner-preset-swatch"
+                                                        data-preset={preset.key}
+                                                        data-group={preset.group}
+                                                        style={bannerAnnouncementBarStyle({ stylePreset: preset.key, palette: null })}
+                                                        aria-hidden="true"
+                                                    >
                                                         <BannerAnnouncementArtwork preset={preset.key} />
                                                         <BannerAnnouncementEmblem preset={preset.key} />
                                                         <span className="admin-banner-sample-lines">

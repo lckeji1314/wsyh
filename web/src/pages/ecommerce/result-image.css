@@ -346,21 +346,9 @@
         box-shadow: 0 0 0 14px transparent;
     }
 }
-.commerce-canvas-layer-list > button {
-    transition:
-        background-color 0.18s ease,
-        border-color 0.18s ease,
-        transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.commerce-canvas-layer-list > button:active {
-    transform: scale(0.98);
-}
 @media (prefers-reduced-motion: reduce) {
     .commerce-canvas-results .ecommerce-result.is-located::after {
         animation: none;
         opacity: 0;
-    }
-    .commerce-canvas-layer-list > button:active {
-        transform: none;
     }
 }

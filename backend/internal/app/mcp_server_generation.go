@@ -166,7 +166,7 @@ func (s *Service) planMCPGeneration(ctx context.Context, principal *MCPAccessPri
 		return nil, err
 	}
 	digest := sha256.Sum256(canonical)
-	row := &model.MCPOperation{ID: newID(), UserID: principal.UserID, TokenID: principal.TokenID, CanvasID: input.CanvasID,
+	row := &model.MCPOperation{ID: newID(), UserID: principal.UserID, TokenID: principal.TokenID, SourceName: principal.SourceName, CanvasID: input.CanvasID,
 		ToolName: "generate_media", IdempotencyKey: input.IdempotencyKey, ArgumentsJSON: string(canonical), ArgumentsHash: hex.EncodeToString(digest[:]),
 		Status: model.MCPOperationPendingApproval, PreparedJSON: "{}", ResultJSON: "{}", TaskIDsJSON: "[]", ExpiresAt: time.Now().UTC().Add(cloudAgentMediaQuoteLifetime)}
 	if !quoteOnly {
@@ -679,6 +679,9 @@ func (s *Service) MCPGetTask(ctx context.Context, principal *MCPAccessPrincipal,
 	}
 	if !principal.AllowCanvas(task.ProjectID) {
 		return nil, Forbidden("MCP 未授权读取此画布的任务")
+	}
+	if _, err = s.repo.CanvasProjectMetadata(principal.UserID, task.ProjectID); err != nil {
+		return nil, NotFound("画布任务不可用")
 	}
 	if task.GenerationID != "" && task.AgentRunID == "" && task.Status != model.TaskStatusQueued && task.Status != model.TaskStatusRunning {
 		row, err := s.repo.MCPOperationForUser(principal.UserID, task.GenerationID)

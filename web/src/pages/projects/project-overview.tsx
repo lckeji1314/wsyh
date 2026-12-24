@@ -5,6 +5,7 @@ import type { DramaEpisodeRow, DramaInboxItem, DramaSummary } from "@/services/a
 import { dramaAgentShortcuts } from "@/lib/agent-page-context";
 import { episodeIssueStep, episodeStepDone } from "@/lib/drama/workflow";
 import { progressFillStyle } from "@/lib/progress-fill";
+import { useEffectiveCanvasAppearance } from "@/stores/use-appearance-preferences-store";
 import { DramaRunTrace } from "./studio/drama-run-trace";
 import { formatCredits, MEDIA_MODE_LABEL, REVIEW_LABEL, VIDEO_CONTINUITY_LABEL } from "./drama-shared";
 
@@ -66,6 +67,7 @@ export function ProjectOverview({
     onRepairPrompt: (item: DramaInboxItem) => void;
     repairingPromptId?: string;
 }) {
+    const { agentName } = useEffectiveCanvasAppearance();
     const { workflow, production } = summary;
     const { settings } = production;
     const totals = useMemo(
@@ -298,7 +300,9 @@ export function ProjectOverview({
 
                         <section className="drama-overview-section drama-live-status" aria-labelledby="drama-live-title">
                             <div className="drama-overview-section-head">
-                                <h3 id="drama-live-title">小影制作助手</h3>
+                                <h3 id="drama-live-title" className="truncate" title={agentName}>
+                                    {agentName} · 制作助手
+                                </h3>
                                 <MessageSquare className="size-4" aria-hidden="true" />
                             </div>
                             <div className="drama-overview-shortcuts">

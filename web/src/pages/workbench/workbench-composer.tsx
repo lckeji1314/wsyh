@@ -1,11 +1,13 @@
 import { Button, Dropdown, Image, Progress, Select, Switch } from "antd";
-import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronUp, Clapperboard, FolderOpen, ImagePlus, Images, LayoutGrid, Megaphone, Mic, Palette, PenLine, ScanSearch, ShoppingBag, UserRound, X } from "lucide-react";
-import { useEffect, useState, type DragEvent, type ReactNode } from "react";
+import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronUp, Clapperboard, FolderOpen, ImagePlus, Images, LayoutGrid, Megaphone, Mic, Palette, PenLine, Plus, ScanSearch, ShoppingBag, UserRound, X } from "lucide-react";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 
+import { CachedResourceImage } from "@/components/cached-resource-image";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
 import { CreditStar } from "@/components/ui/credit-star";
 import { promptHasPhrase } from "@/lib/prompt-phrases";
 import { cn } from "@/lib/utils";
+import { resourceStorageKey } from "@/services/api/resources";
 import type { WorkbenchKind, WorkbenchPromptPreset, WorkbenchReferenceSlot, WorkbenchTool } from "@/services/api/workbench";
 
 import { workbenchMediaLabel } from "./workbench-catalog";
@@ -84,16 +86,16 @@ export function SceneSection({
     const exampleImages = example?.imageUrls?.filter((url) => url.trim()) || [];
     return (
         <ComposerSection
-            title="出品场景"
-            hint={tool ? undefined : "自动套用模板与素材要求"}
+            title={kind === "image" ? "图片工具" : "视频工具"}
+            hint={tool ? undefined : "选用工具可套用模板"}
             aside={
                 <Button size="small" type="text" className="wb-text-action" onClick={onOpenLibrary}>
-                    全部场景
+                    全部工具
                     <ArrowRight className="size-3.5" />
                 </Button>
             }
         >
-            <button type="button" className="wb-scene-current" onClick={onOpenLibrary} aria-haspopup="dialog" title={tool ? `${tool.name}\n${subtitle}` : "选择出品场景"}>
+            <button type="button" className="wb-scene-current" onClick={onOpenLibrary} aria-haspopup="dialog" title={tool ? `${tool.name}\n${subtitle}` : "选择工具"}>
                 <SceneGlyph tool={tool} kind={kind} size="lg" />
                 <span className="wb-scene-current-copy">
                     <strong>{tool?.name || "自由创作"}</strong>
@@ -138,7 +140,7 @@ export function SceneSection({
                     ))}
                 </div>
             ) : quickTools.length ? (
-                <div className="wb-scene-chips" role="group" aria-label="常用场景">
+                <div className="wb-scene-chips" role="group" aria-label="推荐工具">
                     {quickTools.map((item) => (
                         <button key={item.id} type="button" className="wb-chip" aria-pressed={item.id === tool?.id} title={workbenchToolSubtitle(item) || item.name} onClick={() => onChoose(item.id === tool?.id ? null : item)}>
                             {item.name}
@@ -157,6 +159,148 @@ function slotRequirementText(slot: WorkbenchReferenceSlot) {
 
 function roleLabel(role: WorkbenchReference["role"]) {
     return role === "first_frame" ? "首帧" : role === "last_frame" ? "尾帧" : "参考";
+}
+
+export type ProductVideoSource = { resourceId: string; label: string; group: string };
+
+export function ProductMaterials({
+    kind,
+    sources,
+    references,
+    targets,
+    disabled,
+    onPick,
+    onOpenLibrary,
+    onAssign,
+}: {
+    kind: WorkbenchKind;
+    sources: ProductVideoSource[];
+    references: WorkbenchReference[];
+    targets: Array<{ slotKey?: string; slotName?: string; maxCount: number }>;
+    disabled: boolean;
+    onPick: (slotKey?: string) => void;
+    onOpenLibrary: (slotKey?: string) => void;
+    onAssign: (source: ProductVideoSource, role: WorkbenchReference["role"]) => void;
+}) {
+    const [selectedId, setSelectedId] = useState("");
+    const previous = useRef(references);
+    useEffect(() => {
+        const added = references.find((ref) => ref.resourceId && !previous.current.some((item) => item.resourceId === ref.resourceId));
+        previous.current = references;
+        if (added?.resourceId) setSelectedId(added.resourceId);
+    }, [references]);
+    const media = [...sources];
+    for (const ref of references) {
+        if (!ref.resourceId || media.some((item) => item.resourceId === ref.resourceId)) continue;
+        media.push({ resourceId: ref.resourceId, label: ref.name, group: ref.kind === "audio" ? "音频素材" : ref.kind === "video" ? "视频素材" : "参考图片" });
+    }
+    const byResource = new Map(references.filter((ref) => ref.resourceId).map((ref) => [ref.resourceId, ref]));
+    const roles: WorkbenchReference["role"][] = kind === "image" ? ["reference"] : ["first_frame", "last_frame", "reference"];
+    const primary = references.find((ref) => ref.role === roles[0]);
+    const selected = media.find((item) => item.resourceId === selectedId) || media.find((item) => item.resourceId === primary?.resourceId) || media[0];
+    const reference = selected && byResource.get(selected.resourceId);
+    const groups = Array.from(new Set(media.map((item) => item.group)));
+    const canAdd = targets.some((target) => target.maxCount > 0);
+    const addButton = (label: string, icon: ReactNode, onAdd: (slotKey?: string) => void) => {
+        const button = (
+            <Button icon={icon} disabled={disabled || !canAdd} onClick={targets.length === 1 ? () => onAdd(targets[0].slotKey) : undefined}>
+                {label}
+                {targets.length > 1 && <ChevronDown size={14} />}
+            </Button>
+        );
+        if (targets.length === 1) return button;
+        return (
+            <Dropdown
+                trigger={["click"]}
+                disabled={disabled || !canAdd}
+                menu={{
+                    items: targets.map((target) => ({ key: target.slotKey!, label: target.slotName, disabled: !target.maxCount })),
+                    onClick: ({ key }) => onAdd(key),
+                }}
+            >
+                {button}
+            </Dropdown>
+        );
+    };
+    return (
+        <section aria-label={kind === "image" ? "商品图片素材" : "商品视频素材"} className="wb-product-materials">
+            {(selected || reference) && (
+                <div className="wb-product-heading">
+                    {selected && (
+                        <span>
+                            {reference ? `已用作${roleLabel(reference.role)} · ` : ""}
+                            {selected.label}
+                        </span>
+                    )}
+                    <div className="wb-product-import" title={!canAdd ? "当前模型或场景没有可添加的素材位置" : undefined}>
+                        {addButton("本地上传", <Plus size={15} />, onPick)}
+                        {addButton("素材库", <FolderOpen size={15} />, onOpenLibrary)}
+                    </div>
+                </div>
+            )}
+            <div className="wb-product-preview" data-empty={!selected && !reference}>
+                {reference?.kind === "audio" ? (
+                    <audio controls preload="metadata" key={reference.id} src={reference.previewUrl} aria-label={reference.name} />
+                ) : reference?.kind === "video" ? (
+                    reference.previewUrl ? (
+                        <video controls playsInline preload="metadata" key={reference.id} src={reference.previewUrl} aria-label={reference.name} />
+                    ) : (
+                        <span>视频暂时无法预览</span>
+                    )
+                ) : selected ? (
+                    <CachedResourceImage storageKey={resourceStorageKey(selected.resourceId)} alt={selected.label} fallback={<span>预览不可用</span>} />
+                ) : (
+                    <div className="wb-product-empty-card">
+                        <span className="ecs-upload-symbol" aria-hidden>
+                            <ImagePlus size={30} strokeWidth={1.5} />
+                        </span>
+                        <strong>添加商品素材</strong>
+                        {canAdd && (
+                            <div className="wb-product-empty-actions">
+                                {addButton("本地上传", <Plus size={16} />, onPick)}
+                                {addButton("素材库", <FolderOpen size={16} />, onOpenLibrary)}
+                            </div>
+                        )}
+                        <small>{canAdd ? "上传或从素材库选择商品素材，也可以直接填写画面描述。" : "当前模型或场景无法添加素材，可直接填写画面描述。"}</small>
+                    </div>
+                )}
+            </div>
+            {selected && (!reference || reference.kind === "image") && (
+                <div className="wb-product-actions" aria-label="素材用途">
+                    {roles.map((role) => (
+                        <button key={role} type="button" className="wb-chip" disabled={disabled} aria-pressed={reference?.role === role} onClick={() => onAssign(selected, role)}>
+                            {reference?.role === role ? "已设为" : "设为"}
+                            {roleLabel(role)}
+                        </button>
+                    ))}
+                </div>
+            )}
+            {groups.map((group) => (
+                <div className="wb-product-row" key={group}>
+                    <strong>{group}</strong>
+                    <div className="wb-product-strip" role="group" aria-label={group}>
+                        {media
+                            .filter((item) => item.group === group)
+                            .map((item) => {
+                                const ref = byResource.get(item.resourceId);
+                                return (
+                                    <button key={item.resourceId} type="button" aria-pressed={item.resourceId === selected.resourceId} title={item.label} aria-label={item.label} onClick={() => setSelectedId(item.resourceId)}>
+                                        {ref?.kind === "audio" ? (
+                                            <Mic size={18} />
+                                        ) : ref?.kind === "video" ? (
+                                            <video muted playsInline preload="metadata" src={ref.previewUrl || undefined} />
+                                        ) : (
+                                            <CachedResourceImage storageKey={resourceStorageKey(item.resourceId)} variant="thumbnail" alt={item.label} fallback={<span>预览不可用</span>} />
+                                        )}
+                                        {ref && <small>{roleLabel(ref.role)}</small>}
+                                    </button>
+                                );
+                            })}
+                    </div>
+                </div>
+            ))}
+        </section>
+    );
 }
 
 function ReferenceThumb({ reference, kind, onRemove, onRoleChange }: { reference: WorkbenchReference; kind: WorkbenchKind; onRemove: () => void; onRoleChange: (role: WorkbenchReference["role"]) => void }) {

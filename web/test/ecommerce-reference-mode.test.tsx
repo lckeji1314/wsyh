@@ -41,6 +41,7 @@ let update: Dispatch<SetStateAction<EcommerceDraft>>;
 let patches: Partial<EcommerceDraft>[];
 let uploadAction: ((source: CommerceImageTransfer, mode: EcommerceReferenceMode) => Promise<void>) | undefined;
 let uploads: Array<{ source: CommerceImageTransfer; mode: EcommerceReferenceMode }>;
+let libraryMode: EcommerceReferenceMode | undefined;
 
 function Harness({ initial, uploading = false }: { initial: EcommerceDraft; uploading?: boolean }) {
     const [draft, setDraft] = useState(initial);
@@ -50,6 +51,9 @@ function Harness({ initial, uploading = false }: { initial: EcommerceDraft; uplo
         <ReferenceModePanel
             draft={draft}
             uploading={uploading}
+            onOpenLibrary={(mode) => {
+                libraryMode = mode;
+            }}
             onUpload={async (source, mode) => {
                 uploads.push({ source, mode });
                 await uploadAction?.(source, mode);
@@ -64,6 +68,7 @@ function Harness({ initial, uploading = false }: { initial: EcommerceDraft; uplo
 async function render(initial: Partial<EcommerceDraft> = {}, options: { uploading?: boolean; onUpload?: typeof uploadAction } = {}) {
     patches = [];
     uploads = [];
+    libraryMode = undefined;
     uploadAction = options.onUpload;
     host = document.createElement("div");
     document.body.append(host);
@@ -140,6 +145,7 @@ describe("电商独立借鉴图片区", () => {
         });
         expect(host.textContent).toContain("商品自主策划");
         expect(host.textContent).toContain("上方“自己的商品图”");
+        expect(host.textContent).not.toContain("素材库");
         expect(host.querySelector('input[type="file"]')).toBeNull();
         expect(host.querySelector("img")).toBeNull();
         expect(patches).toEqual([]);
@@ -148,6 +154,13 @@ describe("电商独立借鉴图片区", () => {
         ["style", "风格与排版参考图"],
         ["detail", "逐屏参考长图"],
     ] as const) {
+        test(`${label}从素材库选择时保留参考方式，不触发本地上传`, async () => {
+            await render({ referenceMode: mode });
+            await act(async () => host.querySelector<HTMLButtonElement>(`[aria-label="从素材库选择${label}"]`)!.click());
+            expect(libraryMode).toBe(mode);
+            expect(uploads).toEqual([]);
+            expect(patches).toEqual([]);
+        });
         test(`${label}点击打开多选文件入口，逐张传入同一参考方式`, async () => {
             await render({ referenceMode: mode });
             const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
@@ -185,7 +198,7 @@ describe("电商独立借鉴图片区", () => {
         expect(host.textContent).not.toContain("旧混合图片.png");
         expect(host.textContent).not.toContain("从已上传图片中选择");
         expect(host.querySelector('[aria-label="参考来源"]')).toBeNull();
-        expect(host.textContent).toContain("全部按上传顺序使用");
+        expect(host.textContent).toContain("全部按添加顺序使用");
         expect(host.textContent).toContain("继续添加风格与排版参考图");
         expect(patches).toEqual([]);
     });
@@ -375,6 +388,7 @@ describe("电商独立借鉴图片区", () => {
         await render({ referenceMode: "detail", layoutReferences: [{ resourceId: "existing", role: "style", name: "参考图.png" }] }, { uploading: true });
         expect(host.querySelector<HTMLInputElement>('input[type="file"]')?.disabled).toBe(true);
         expect(host.querySelector<HTMLButtonElement>('[aria-label="上传逐屏参考长图"]')?.disabled).toBe(true);
+        expect(host.querySelector<HTMLButtonElement>('[aria-label="从素材库选择逐屏参考长图"]')?.disabled).toBe(true);
         expect(host.querySelector<HTMLButtonElement>('[aria-label="移除参考图.png"]')?.disabled).toBe(true);
         expect(host.querySelector(".ant-select-disabled")).not.toBeNull();
         await sendTransfer("drop", transfer([imageFile("长图.png")]));

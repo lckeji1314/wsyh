@@ -1,5 +1,5 @@
 import { Button, Skeleton } from "antd";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { WorkspaceSignalIcon, type WorkspaceSignalIconVariant } from "@/components/ui/aceternity/workspace-signal-icon";
 import { cn } from "@/lib/utils";
@@ -39,11 +39,7 @@ export function WorkspaceState({
         <section
             data-kind={kind}
             role={kind === "error" ? "alert" : undefined}
-            className={cn(
-                "workspace-state grid w-full justify-items-center text-center",
-                compact ? "min-h-44 content-center py-8" : "min-h-[360px] grid-rows-[2fr_auto_3fr] py-12",
-                className,
-            )}
+            className={cn("workspace-state grid w-full justify-items-center text-center", compact ? "min-h-44 content-center py-8" : "min-h-[360px] grid-rows-[2fr_auto_3fr] py-12", className)}
         >
             {compact ? null : <span aria-hidden />}
             <div className="flex max-w-[44ch] flex-col items-center">
@@ -96,7 +92,16 @@ export function WorkspaceNoResultsState({
 
 export function WorkspaceErrorState({ title, description, actionLabel, onRetry, compact = false }: { title?: string; description?: string; actionLabel?: string; onRetry?: () => void; compact?: boolean }) {
     const { t } = useTranslation();
-    return <WorkspaceState kind="error" icon="error" title={title ?? t("account.layout.state.errorTitle")} description={description || t("account.layout.state.errorDescription")} compact={compact} action={onRetry ? <Button onClick={onRetry}>{actionLabel ?? t("account.layout.state.reload")}</Button> : undefined} />;
+    return (
+        <WorkspaceState
+            kind="error"
+            icon="error"
+            title={title ?? t("account.layout.state.errorTitle")}
+            description={description || t("account.layout.state.errorDescription")}
+            compact={compact}
+            action={onRetry ? <Button onClick={onRetry}>{actionLabel ?? t("account.layout.state.reload")}</Button> : undefined}
+        />
+    );
 }
 
 /** 没有权限：说明原因，给出返回或申请的出口，不展示内容结构。 */
@@ -105,8 +110,28 @@ export function WorkspaceForbiddenState({ title, description, action, compact = 
     return <WorkspaceState kind="forbidden" icon="settings" title={title ?? t("account.layout.state.forbiddenTitle")} description={description ?? t("account.layout.state.forbiddenDescription")} compact={compact} action={action} />;
 }
 
-export function WorkspaceLoadingState({ label, detail, rows = 3, className }: { label?: string; detail?: string; rows?: number; className?: string }) {
+export type WorkspaceLoadingVariant = "default" | "projects" | "canvas" | "assets";
+
+export function WorkspaceLoadingState({
+    label,
+    detail,
+    rows = 3,
+    variant = "default",
+    gridClassName,
+    gridStyle,
+    className,
+}: {
+    label?: string;
+    detail?: string;
+    rows?: number;
+    variant?: WorkspaceLoadingVariant;
+    gridClassName?: string;
+    gridStyle?: CSSProperties;
+    className?: string;
+}) {
     const { t } = useTranslation();
+    const defaultGridClass =
+        variant === "assets" ? "grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5" : variant === "projects" || variant === "canvas" ? "grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" : "grid gap-3 sm:grid-cols-2 xl:grid-cols-3";
     return (
         <section className={cn("workspace-loading-state py-8", className)} aria-busy="true" aria-live="polite">
             <div className="mb-5 flex items-center gap-3">
@@ -116,12 +141,25 @@ export function WorkspaceLoadingState({ label, detail, rows = 3, className }: { 
                     {detail ? <div className="mt-1 text-xs text-[var(--text-tertiary)]">{detail}</div> : null}
                 </div>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {Array.from({ length: rows }, (_, index) => (
-                    <div key={index} className="rounded-md bg-surface-active p-4">
-                        <Skeleton active title={{ width: `${48 + index * 8}%` }} paragraph={{ rows: 3 }} />
-                    </div>
-                ))}
+            <div className={gridClassName ?? defaultGridClass} style={gridStyle}>
+                {Array.from({ length: rows }, (_, index) =>
+                    variant === "default" ? (
+                        <div key={index} className="rounded-md bg-surface-active p-4">
+                            <Skeleton active title={{ width: `${48 + index * 8}%` }} paragraph={{ rows: 3 }} />
+                        </div>
+                    ) : variant === "assets" ? (
+                        <div key={index} className="flex flex-col gap-2">
+                            <div className="aspect-[4/3] w-full rounded-lg bg-[var(--user-surface-muted)] motion-safe:animate-pulse" />
+                            <div className="h-3.5 w-3/4 rounded bg-[var(--user-surface-muted)] motion-safe:animate-pulse" />
+                        </div>
+                    ) : (
+                        <div key={index} className="flex flex-col gap-2.5">
+                            <div className={cn("w-full rounded-xl bg-[var(--user-surface-muted)] motion-safe:animate-pulse", variant === "projects" ? "aspect-[16/10]" : "aspect-[4/3]")} />
+                            <div className="h-4 w-2/3 rounded bg-[var(--user-surface-muted)] motion-safe:animate-pulse" />
+                            <div className="h-3 w-2/5 rounded bg-[var(--user-surface-muted)] opacity-75 motion-safe:animate-pulse" />
+                        </div>
+                    ),
+                )}
             </div>
         </section>
     );

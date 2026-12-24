@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +39,11 @@ func TestEcommerceFeatureRoutesKeepHistoryAndAdminConfiguration(t *testing.T) {
 		&model.User{ID: "commerce-owner", Username: "commerce-owner", Role: model.UserRoleAdmin, Status: model.UserStatusActive},
 		&model.AuthSession{ID: "commerce-session", UserID: "commerce-owner", TokenHash: auth.HashToken("fixture-token"), ExpiresAt: time.Now().Add(time.Hour)},
 		&model.EcommerceProject{ID: "commerce-project", UserID: "commerce-owner", Name: "history", DraftJSON: "{}", PlanJSON: "{}", Revision: 1},
+		&model.EcommerceProject{ID: "foreign-project", UserID: "other", DraftJSON: "{}", PlanJSON: "{}", Revision: 1},
+		&model.Task{ID: "product-photo", UserID: "commerce-owner", ProjectID: "commerce-project", Type: "canvas_image", WorkbenchKind: "image", Status: model.TaskStatusSucceeded, InputJSON: "{}"},
+		&model.Task{ID: "product-video", UserID: "commerce-owner", ProjectID: "commerce-project", Type: "canvas_video", WorkbenchKind: "video", Status: model.TaskStatusQueued, InputJSON: "{}"},
+		&model.Task{ID: "old-photo", UserID: "commerce-owner", Type: "canvas_image", Status: model.TaskStatusSucceeded, InputJSON: `{"metadata":{"source":"workbench","workbenchKind":"image"}}`},
+		&model.Task{ID: "other-photo", UserID: "other", ProjectID: "commerce-project", Type: "canvas_image", WorkbenchKind: "image", Status: model.TaskStatusSucceeded, InputJSON: "{}"},
 	} {
 		if err := db.Create(value).Error; err != nil {
 			t.Fatal(err)
@@ -56,6 +63,7 @@ func TestEcommerceFeatureRoutesKeepHistoryAndAdminConfiguration(t *testing.T) {
 		method, path, body string
 		anonymous          bool
 		status             int
+		taskIDs            []string
 	}{
 		{method: "POST", path: "/ecommerce/projects", anonymous: true, status: 401},
 		{method: "POST", path: "/ecommerce/projects", status: 403},
@@ -65,7 +73,11 @@ func TestEcommerceFeatureRoutesKeepHistoryAndAdminConfiguration(t *testing.T) {
 		{method: "POST", path: "/workbench/tasks", body: `{"kind":"image","ecommerceProjectId":"commerce-project","prompt":"test"}`, status: 403},
 		{method: "GET", path: "/ecommerce/projects", status: 200},
 		{method: "GET", path: "/ecommerce/projects/commerce-project", status: 200},
-		{method: "GET", path: "/workbench/tasks?kind=image", status: 200},
+		{method: "GET", path: "/workbench/tasks?kind=image", status: 200, taskIDs: []string{"old-photo", "product-photo"}},
+		{method: "GET", path: "/workbench/tasks?kind=image&ecommerceProjectId=commerce-project", status: 200, taskIDs: []string{"product-photo"}},
+		{method: "GET", path: "/workbench/tasks?kind=image&ecommerceProjectId=commerce-project&activeOnly=true", status: 200, taskIDs: []string{}},
+		{method: "GET", path: "/workbench/tasks?kind=video&ecommerceProjectId=commerce-project", status: 200, taskIDs: []string{"product-video"}},
+		{method: "GET", path: "/workbench/tasks?kind=image&ecommerceProjectId=foreign-project", status: 404},
 		{method: "GET", path: "/ecommerce/agent-setting", status: 200},
 		{method: "GET", path: "/admin/ecommerce/skills", status: 200},
 		{method: "GET", path: "/admin/ecommerce/categories", status: 200},
@@ -80,6 +92,22 @@ func TestEcommerceFeatureRoutesKeepHistoryAndAdminConfiguration(t *testing.T) {
 			router.ServeHTTP(out, req)
 			if out.Code != tc.status {
 				t.Fatalf("status=%d, want=%d: %s", out.Code, tc.status, out.Body.String())
+			}
+			if tc.taskIDs != nil {
+				var response struct {
+					Data []struct{ ID string } `json:"data"`
+				}
+				if err := json.Unmarshal(out.Body.Bytes(), &response); err != nil {
+					t.Fatal(err)
+				}
+				var ids []string
+				for _, task := range response.Data {
+					ids = append(ids, task.ID)
+				}
+				slices.Sort(ids)
+				if !slices.Equal(ids, tc.taskIDs) {
+					t.Fatalf("task IDs=%v, want=%v", ids, tc.taskIDs)
+				}
 			}
 		})
 	}

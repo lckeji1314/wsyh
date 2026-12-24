@@ -12,7 +12,7 @@ import { ListSearchInput } from "@/components/ui/base/list-search-input";
 import { Select } from "@/components/ui/base/select";
 import { AssetsBatchBar, AssetDrawer } from "./asset-library-panels";
 import { DeleteButton } from "@/components/ui/base/buttons/delete-button";
-import { WorkspaceNoResultsState, WorkspaceState } from "@/components/layout/workspace-state";
+import { WorkspaceErrorState, WorkspaceLoadingState, WorkspaceNoResultsState, WorkspaceState } from "@/components/layout/workspace-state";
 import { AssetCard } from "./asset-library-cards";
 import { resourceStorageTitle, resourceStorageLabel } from "@/lib/canvas/resource-storage-status";
 import { AssetBatchUploadModal } from "./asset-batch-upload-modal";
@@ -1027,24 +1027,21 @@ export default function AssetsPage() {
                                     <span>{retentionDays > 0 ? t("library.assets.trash.retention", { days: retentionDays }) : t("library.assets.trash.retentionForever")}</span>
                                 </div>
                             ) : null}
-                            {assetPageQuery.isError || preferLocalUnsynced || remoteEntityOnlyPage ? (
+                            {(assetPageQuery.isError && visibleAssets.length > 0) || preferLocalUnsynced || remoteEntityOnlyPage ? (
                                 <div className="asset-workspace-notice is-warning" role="status">
                                     <AlertTriangle aria-hidden="true" />
-                                    <span>{assetPageQuery.isError ? (visibleAssets.length ? "暂时无法连接素材库，当前显示本地缓存。" : "素材库加载失败，请重试。") : "当前显示本地素材，尚未确认全部同步到服务器。"}</span>
+                                    <span>{assetPageQuery.isError ? "暂时无法连接素材库，当前显示本地缓存。" : "当前显示本地素材，尚未确认全部同步到服务器。"}</span>
                                     <Button type="text" size="small" loading={assetPageQuery.isFetching} onClick={() => void assetPageQuery.refetch()}>
                                         {t("common.retry")}
                                     </Button>
                                 </div>
                             ) : null}
                             {assetPageQuery.isPending && assetPageQuery.isFetching && !visibleAssets.length ? (
-                                <div className="asset-workspace-loading" role="status">
-                                    <LoaderCircle aria-hidden="true" />
-                                    <span>正在加载素材…</span>
-                                </div>
+                                <WorkspaceLoadingState label="正在加载素材" variant="assets" gridClassName="asset-workspace-grid" gridStyle={{ "--asset-card-min-width": `${assetGridCardMinWidth[gridDensity]}px` } as React.CSSProperties} rows={10} />
                             ) : !visibleAssets.length ? (
                                 <div className="asset-workspace-empty">
                                     {assetPageQuery.isError ? (
-                                        <WorkspaceState icon="assets" compact title="暂时无法加载素材" description="重试连接后，你的素材会显示在这里。" />
+                                        <WorkspaceErrorState compact title="素材库加载失败" description="暂时无法连接素材库，请重试。" actionLabel={t("common.retry")} onRetry={() => void assetPageQuery.refetch()} />
                                     ) : keyword || kindFilter !== "all" || categoryFilter !== "all" || folderFilter !== "all" ? (
                                         <WorkspaceNoResultsState
                                             icon="assets"

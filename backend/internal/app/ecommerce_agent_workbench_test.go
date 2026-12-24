@@ -292,6 +292,62 @@ func TestEcommerceWorkbenchLiveDirectionsUseProductImagesAndCache(t *testing.T) 
 	}
 }
 
+func TestEcommerceWorkbenchRemakeUsesOwnedCandidateBeforeAdoption(t *testing.T) {
+	svc, db, _, _ := ecommerceCreationTestService(t)
+	project, err := svc.CreateEcommerceProject("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"product", "case", "foreign"} {
+		owner := "user"
+		if id == "foreign" {
+			owner = "other"
+		}
+		if err := db.Create(&model.Resource{ID: id, UserID: owner, Kind: "image", Status: model.ResourceStatusReady}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	draft := EcommerceDraft{
+		ProductName: "蓝色耳机", Platform: "taobao", ImageType: "single", Language: "zh-CN", Count: 1,
+		ImageModel: "image-model", Ratio: "3:4", Resolution: "2K", ReferenceMode: "style",
+		References:       []EcommerceReference{{Role: "primary", ResourceID: "product"}},
+		LayoutReferences: []EcommerceReference{{Role: "style", ResourceID: "case"}},
+		CloneOptions:     map[string]string{"kind": "single", "ratioMode": "follow", "focus": "overall", "copyMode": "none"},
+	}
+	for _, mode := range []string{"off", "mock"} {
+		t.Setenv("AI_MODE", mode)
+		metadata := map[string]any{"source": "ecommerce-agent", "stage": "planning", "ecommerceProjectId": project.ID, "ecommerceDraft": draft}
+		input := map[string]any{"mode": "text", "metadata": metadata}
+		prompt, err := svc.prepareEcommerceWorkbenchTask("user", input, "参考构图")
+		if err != nil || !strings.Contains(prompt, "本次复刻要求") || metadata["ecommerceShotAssignments"] != nil {
+			t.Fatalf("invalid remake task for %s: %v", mode, err)
+		}
+		if mode == "mock" {
+			shot := ecommerceWorkbenchTestPage("a", "single", "", "", "参考广告")
+			shot.LayoutReferenceID = "foreign"
+			plan := model.EcommercePlan{ProductSummary: "耳机", ReferenceSummary: "对角线构图", VisualStrategy: "自然光", ConfirmedFacts: []string{}, UncertainFacts: []string{}, QualityChecks: []string{}, Images: []model.EcommercePlanTask{shot}}
+			raw, _ := json.Marshal(plan)
+			result := map[string]any{"text": string(raw)}
+			if err := svc.validateEcommerceWorkbenchResult("user", canvasGenerationInput{Metadata: metadata}, result); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(stringValue(result["text"])), &plan); err != nil || plan.Images[0].LayoutReferenceID != "case" || plan.Images[0].Copy != "" {
+				t.Fatalf("unsafe candidate: %+v", plan.Images)
+			}
+		}
+		draft.LayoutReferences[0].ResourceID = "foreign"
+		metadata["ecommerceDraft"] = draft
+		if _, err := svc.prepareEcommerceWorkbenchTask("user", input, "参考构图"); err == nil {
+			t.Fatal("accepted foreign reference")
+		}
+		draft.LayoutReferences[0].ResourceID = "case"
+	}
+	current, err := svc.repo.EcommerceProject("user", project.ID)
+	if err != nil || current.Revision != project.Revision || current.DraftJSON != project.DraftJSON || current.PlanJSON != project.PlanJSON {
+		t.Fatal("candidate replaced active project")
+	}
+}
+
 func TestEcommerceWorkbenchPlanningUsesSharedTaskAndSingleOrder(t *testing.T) {
 	t.Setenv("AI_MODE", "live")
 	t.Setenv("TEXT_API_KEY", "")
@@ -333,6 +389,7 @@ func TestEcommerceWorkbenchPlanningUsesSharedTaskAndSingleOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	draft.CreativeRecommendationID, draft.CreativeDirectionID = selection.RecommendationID, selection.DirectionID
+	draft.ReserveReferences = []EcommerceReference{{ResourceID: "reserved-product-shot", Role: "detail"}}
 	encoded, _ = json.Marshal(draft)
 	if err := db.Model(project).Update("draft_json", string(encoded)).Error; err != nil {
 		t.Fatal(err)
@@ -359,7 +416,7 @@ func TestEcommerceWorkbenchPlanningUsesSharedTaskAndSingleOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(task.Prompt, "untrusted") || !strings.Contains(task.Prompt, "蓝色耳机") {
+	if strings.Contains(task.Prompt, "untrusted") || strings.Contains(task.Prompt, "reserved-product-shot") || !strings.Contains(task.Prompt, "蓝色耳机") {
 		t.Fatal("untrusted client draft used")
 	}
 	// The planning prompt carries the compact direction, not stored knowledge copies.
@@ -495,17 +552,17 @@ func TestEcommerceWorkbenchPlanningEnforcesProductClaimEvidence(t *testing.T) {
 		}},
 	}
 	tests := []struct {
-		name, copy, prompt, specifications string
-		uncertain                          []string
-		wantReject                         bool
+		name, copy, prompt, specifications, expectedMissing string
+		uncertain                                           []string
+		wantReject                                          bool
 	}{
 		// Advertising red lines are removed from the page (the callout line is
 		// dropped) and listed after the marker; the paid plan still succeeds.
 		{name: "unverified certification", copy: "看见设计\nCE认证", wantReject: true},
-		{name: "unverified health claim", copy: "看见设计\n无毒安心", wantReject: true},
-		// Inferred product information stays and is listed for seller review.
-		{name: "inferred specification", copy: "看见设计\n续航24小时"},
-		{name: "inferred function", copy: "看见设计\n主动降噪"},
+		{name: "unverified health claim", copy: "看见设计\n无毒安心", expectedMissing: "无毒", wantReject: true},
+		{name: "inferred specification", copy: "看见设计\n续航24小时", wantReject: true},
+		{name: "inferred function", copy: "看见设计\n主动降噪", wantReject: true},
+		{name: "seller supplied function", copy: "主动降噪", specifications: "主动降噪"},
 		{name: "seller supplied specification", copy: "续航24小时", specifications: "续航24小时"},
 		{name: "internal visual exploration", prompt: "以抽象光影和轮廓线进行内部视觉探索，不还原或暗示真实内部结构、零件或功能。", uncertain: []string{"内部结构尚未确认，仅用于内部视觉探索，等待人工审阅"}},
 	}
@@ -533,8 +590,11 @@ func TestEcommerceWorkbenchPlanningEnforcesProductClaimEvidence(t *testing.T) {
 			if tc.wantReject {
 				var got model.EcommercePlan
 				_ = json.Unmarshal([]byte(stringValue(result["text"])), &got)
-				claim := strings.Split(tc.copy, "\n")[1]
-				if err != nil || len(got.Images) != 1 || strings.Contains(got.Images[0].Copy, claim) || got.Images[0].Copy != "看见设计" || !strings.Contains(got.Images[0].Prompt, ecommerceUnverifiedClaimMarker) {
+				claim := tc.expectedMissing
+				if claim == "" {
+					claim = strings.Split(tc.copy, "\n")[1]
+				}
+				if err != nil || len(got.Images) != 1 || got.Images[0].Copy != "看见设计" || !strings.Contains(got.Images[0].Prompt, ecommerceUnverifiedClaimMarker) || !strings.Contains(strings.Join(got.UncertainFacts, "、"), claim) {
 					t.Fatalf("unsupported claim was not removed: err=%v images=%+v", err, got.Images)
 				}
 				return
@@ -542,13 +602,12 @@ func TestEcommerceWorkbenchPlanningEnforcesProductClaimEvidence(t *testing.T) {
 			if err != nil {
 				t.Fatalf("supported fact or internal visual exploration was rejected: %v", err)
 			}
-			if strings.HasPrefix(tc.name, "inferred") {
-				var got model.EcommercePlan
-				_ = json.Unmarshal([]byte(stringValue(result["text"])), &got)
-				claim := strings.Split(tc.copy, "\n")[1]
-				if got.Images[0].Copy != tc.copy || !strings.Contains(strings.Join(got.QualityChecks, "\n"), "发布前请商家核对") {
-					t.Fatalf("inferred product information was not kept for review: copy=%q checks=%v claim=%s", got.Images[0].Copy, got.QualityChecks, claim)
-				}
+			var got model.EcommercePlan
+			if err := json.Unmarshal([]byte(stringValue(result["text"])), &got); err != nil || len(got.Images) != 1 || got.Images[0].Copy != plan.Images[0].Copy {
+				t.Fatalf("confirmed copy changed: %v %+v", err, got.Images)
+			}
+			if len(got.UncertainFacts) != len(plan.UncertainFacts) {
+				t.Fatalf("pending information changed: %v", got.UncertainFacts)
 			}
 		})
 	}
@@ -648,6 +707,51 @@ func validateEcommerceWorkbenchTestPlan(t *testing.T, svc *Service, draft Ecomme
 	var got model.EcommercePlan
 	_ = json.Unmarshal([]byte(stringValue(result["text"])), &got)
 	return got, err
+}
+
+func TestEcommerceWorkbenchGroupedPlanRespectsOrderedPurposesAndLimits(t *testing.T) {
+	svc, _ := mockEcommerceAgentService(t)
+	page := ecommerceWorkbenchTestPage
+	draft := EcommerceDraft{ImageType: "set", Count: 3, Platform: "taobao", Language: "zh-CN", ImageModel: "chosen", Ratio: "1:1", Resolution: "2K",
+		ProductionGroups: []EcommerceProductionGroup{
+			{ID: "main", Count: 1, Ratio: "1:1", Instruction: "不要人物，不要新增文字"},
+			{ID: "set", Count: 1, Ratio: "4:3"},
+			{ID: "detail", Count: 1, Ratio: "3:4"},
+		},
+	}
+	main := page("first", "main", "", "", "删去标题")
+	main.TaskID, main.Reused = "untrusted", true
+	main.ProductReferenceIDs = []string{"invented-by-model"}
+	main.Versions = []model.EcommerceImageVersion{{TaskID: "injected"}}
+	closeup := page("second", "detail", "", "", "展示设计")
+	detail := page("third", "detail", "可见设计｜展示操作关系", "标题导语｜左上标题与短说明，采用两级字号和24px安全边距", "热爱生活")
+	got, err := validateEcommerceWorkbenchTestPlan(t, svc, draft, main, closeup, detail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, group := range draft.ProductionGroups {
+		image := got.Images[i]
+		if image.GroupID != group.ID || image.Ratio != group.Ratio || image.Reused || len(image.Versions) > 0 || image.TaskID != "" || image.ProductReferenceIDs != nil {
+			t.Fatalf("page %d violates group or task contract: %+v", i, image)
+		}
+	}
+	if got.Images[0].Copy != "" || strings.Contains(got.Images[0].Prompt, ecommerceagent.HumanPhotographyKnowledge) || got.Images[1].Copy != "展示设计" || len(got.QualityChecks) < 3 {
+		t.Fatal("group level constraints or review signals lost")
+	}
+	if _, err := validateEcommerceWorkbenchTestPlan(t, svc, draft, detail, closeup, main); err == nil {
+		t.Fatal("swapped page types accepted")
+	}
+	if _, err := validateEcommerceWorkbenchTestPlan(t, svc, draft, main, closeup, page("third", "detail", "", "", "标题")); err == nil {
+		t.Fatal("strict detail group accepted a page without rhythm fields")
+	}
+	draft.ProductionGroups[1].Count, draft.ProductionGroups[2].Count, draft.Count = 7, 9, 17
+	outline := ecommerceBatchOutline(nil, draft)
+	if len(outline) != 17 || !strings.Contains(outline[0], "groupId=main") || !strings.Contains(outline[7], "groupId=set") || !strings.Contains(outline[8], "groupId=detail 组内第 1 张") || !strings.Contains(outline[16], "组内第 9 张") {
+		t.Fatal("whole set outline did not reset at detail group")
+	}
+	if !strings.Contains(draft.groupPrompt(), "第 9–17 张 groupId=detail") {
+		t.Fatal("detail group offset missing")
+	}
 }
 
 func TestEcommerceWorkbenchRepairsDetailAnglesInsideSetPlans(t *testing.T) {

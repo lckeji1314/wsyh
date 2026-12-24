@@ -73,14 +73,7 @@ export function createSiteTrafficCollector(browser: Window, send: typeof collect
         // RequireAuth 的跳转发生在组件中，router idle 仍可能只显示认证加载/重定向。
         if (auth && !auth.user && !isGuestWorkspacePath(pathname)) return null;
         // 功能关闭时路由只展示门禁页，不能计入对应业务页面。
-        if (
-            auth &&
-            ((page === "tools_image" && !auth.features.imageWorkbenchEnabled) ||
-                (page === "tools_video" && !auth.features.videoWorkbenchEnabled) ||
-                (page === "history" && !auth.features.taskCenterEnabled) ||
-                (page === "drama" && !auth.features.shortDramaEnabled))
-        )
-            return null;
+        if (auth && ((page === "history" && !auth.features.taskCenterEnabled) || (page === "drama" && !auth.features.shortDramaEnabled))) return null;
         return page ? { pathname, page } : null;
     };
     const updateSession = () => {

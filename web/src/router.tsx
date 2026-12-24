@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode } from "react";
-import { createBrowserRouter, Navigate, Outlet, redirectDocument, useLocation, type RouteObject } from "react-router";
+import { createBrowserRouter, Navigate, Outlet, redirectDocument, replace, useLocation, type RouteObject } from "react-router";
 import { lazyAdminPage } from "@/pages/admin/admin-page-loader";
 
 import { AuthDialogHost } from "@/components/auth/auth-dialog-host";
@@ -76,8 +76,6 @@ const SharedInspirationPage = preloadableLazy(() => import("@/pages/inspirations
 const ArkPortraitResultPage = preloadableLazy(() => import("@/pages/ark-portrait-result"));
 const CreatePage = workspaceRoutePages.create;
 const EcommercePage = workspaceRoutePages.ecommerce;
-const ImageWorkbenchPage = workspaceRoutePages.imageWorkbench;
-const VideoWorkbenchPage = workspaceRoutePages.videoWorkbench;
 const NotFound = preloadableLazy(() => import("@/pages/not-found"));
 const SkillsPage = workspaceRoutePages.skills;
 const SkillWorkbenchPage = workspaceRoutePages.skillWorkbench;
@@ -102,6 +100,16 @@ function deferred(element: ReactNode, fallback: ReactNode = <WorkspaceRouteLoade
 
 function fullScreenDeferred(element: ReactNode) {
     return <Suspense fallback={<FullScreenLoader label="正在打开创作空间" detail="准备当前页面" />}>{element}</Suspense>;
+}
+
+function redirectWorkbench(request: Request, mode: "image-tools" | "video") {
+    const source = new URL(request.url).searchParams;
+    const params = new URLSearchParams({ mode });
+    for (const key of ["tool", "preset", "ref"]) {
+        const value = source.get(key);
+        if (value) params.set(key, value);
+    }
+    return replace(`/ecommerce?${params}`);
 }
 
 function AuthenticatedWorkspaceLayout() {
@@ -174,22 +182,8 @@ const routes: RouteObject[] = [
             { path: "/", element: deferred(<CreatePage />) },
             { path: "/create", element: deferred(<CreatePage />) },
             { path: "/ecommerce", element: <RequireAuth>{deferred(<EcommercePage />)}</RequireAuth> },
-            {
-                path: "/toolbox/image",
-                element: (
-                    <RequireAuth>
-                        <RequireFeature feature="imageWorkbenchEnabled">{deferred(<ImageWorkbenchPage />)}</RequireFeature>
-                    </RequireAuth>
-                ),
-            },
-            {
-                path: "/toolbox/video",
-                element: (
-                    <RequireAuth>
-                        <RequireFeature feature="videoWorkbenchEnabled">{deferred(<VideoWorkbenchPage />)}</RequireFeature>
-                    </RequireAuth>
-                ),
-            },
+            { path: "/toolbox/image", loader: ({ request }) => redirectWorkbench(request, "image-tools") },
+            { path: "/toolbox/video", loader: ({ request }) => redirectWorkbench(request, "video") },
             {
                 path: "/tasks",
                 element: (

@@ -1,10 +1,12 @@
-/* 电商作品区（方案与作品）。卡片只有媒体底色一层，标题与操作排在媒体下方；--ecs-motion 来自 .ecs-shell。 */
+/* 作品区保持图片原始比例，工具条与滚动内容独立，窄列按实际容器宽度排列。 */
 .commerce-output-gallery {
     display: flex;
     flex-direction: column;
+    container-type: inline-size;
     min-width: 0;
     min-height: 0;
     height: 100%;
+    padding: var(--space-3) var(--ecs-gutter) 0;
     color: var(--user-ink);
 }
 .commerce-output-gallery-header {
@@ -13,12 +15,13 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--space-3);
+    gap: var(--space-2) var(--space-3);
     min-height: 44px;
-    padding: var(--space-1) var(--space-1) var(--space-3);
+    padding: 0 var(--space-1) var(--space-3);
 }
 .commerce-output-title {
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
     gap: var(--space-2);
     min-width: 0;
@@ -30,7 +33,7 @@
     letter-spacing: var(--ls-title, 0);
 }
 .commerce-output-title span {
-    color: var(--user-ink-soft);
+    color: var(--user-ink-muted);
     font-size: var(--fs-caption);
     font-variant-numeric: tabular-nums;
 }
@@ -40,6 +43,131 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
+}
+.commerce-output-actions,
+.ecs-edit-shortcuts {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    min-width: 0;
+    font-size: var(--fs-ui);
+}
+.ecs-region-edit,
+.ecs-batch-edit {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+}
+.ecs-region-edit {
+    margin-block: var(--space-3);
+    font-size: var(--fs-caption);
+    color: var(--user-ink-muted);
+}
+.ecs-region-edit .ecs-edit-shortcuts button[aria-pressed="true"] {
+    border-color: var(--control-selected-border);
+    background: var(--control-selected-bg);
+    color: var(--control-selected-fg);
+}
+.ecs-region-edit label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+}
+.ecs-region-surface {
+    position: relative;
+    justify-self: center;
+    max-width: 100%;
+    overflow: hidden;
+    border-radius: var(--r-lg);
+    background: var(--user-surface-muted);
+}
+.ecs-region-surface img {
+    display: block;
+    max-width: 100%;
+    max-height: min(42dvh, 420px);
+    user-select: none;
+}
+.ecs-region-surface canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0.65;
+    touch-action: none;
+    cursor: crosshair;
+}
+.ecs-batch-edit-list {
+    max-height: min(32dvh, 300px);
+    overflow: auto;
+    scrollbar-width: thin;
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-lg);
+}
+.ecs-batch-edit-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    font-size: var(--fs-caption);
+    color: var(--user-ink-muted);
+}
+.ecs-batch-edit-row + .ecs-batch-edit-row {
+    border-top: 1px solid var(--user-border);
+}
+.ecs-batch-edit-row img {
+    width: 50px;
+    height: 50px;
+    object-fit: contain;
+    background: var(--user-surface-muted);
+    border-radius: var(--r-md);
+}
+.ecs-batch-edit-row div {
+    display: grid;
+    flex: 1 1 140px;
+    overflow-wrap: anywhere;
+}
+.ecs-batch-edit-row strong {
+    font-weight: 500;
+    color: var(--user-ink);
+}
+.ecs-batch-edit [role="alert"],
+.ecs-region-edit [role="alert"] {
+    color: var(--destructive);
+}
+.ecs-frame-picker {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 125px), 1fr));
+    gap: var(--space-2);
+    max-height: 60dvh;
+    overflow: auto;
+}
+.ecs-frame-picker button {
+    min-width: 0;
+    display: grid;
+    align-content: start;
+    gap: var(--space-1);
+    padding: var(--space-2);
+    color: var(--user-ink);
+    background: var(--user-surface);
+    font-size: var(--fs-caption);
+    border: 1px solid var(--user-border);
+    border-radius: var(--r-lg);
+    cursor: pointer;
+}
+.ecs-frame-picker button:hover {
+    background: var(--user-surface-muted);
+}
+.ecs-frame-picker button:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+}
+.ecs-frame-picker img {
+    display: block;
+    width: 100%;
+    height: 140px;
+    object-fit: contain;
 }
 .commerce-output-filters {
     display: inline-flex;
@@ -53,22 +181,21 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    height: 26px;
+    min-height: 32px;
     padding: 0 var(--space-3);
     border: 0;
     border-radius: var(--r-md);
     background: transparent;
     color: var(--user-ink-muted);
-    font-size: var(--fs-caption);
+    font-size: var(--fs-ui);
     cursor: pointer;
 }
 .commerce-output-filters button:hover {
     color: var(--user-ink);
 }
 .commerce-output-filters button[aria-pressed="true"] {
-    background: var(--user-surface);
-    color: var(--user-ink);
-    box-shadow: 0 1px 2px color-mix(in srgb, var(--user-ink) 10%, transparent);
+    background: var(--control-selected-bg);
+    color: var(--control-selected-fg);
 }
 .commerce-output-filters button span {
     color: var(--user-ink-soft);
@@ -76,10 +203,13 @@
 }
 .commerce-output-scroll {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     flex: 1 1 auto;
     align-content: start;
     gap: var(--space-4);
     min-height: 0;
+    min-width: 0;
+    overscroll-behavior: contain;
     overflow-y: auto;
     padding: 0 var(--space-1) var(--space-6);
     scrollbar-gutter: stable;
@@ -94,11 +224,8 @@
     align-content: center;
     justify-items: center;
     gap: var(--space-2);
-    min-height: 320px;
+    min-height: min(32dvh, 280px);
     padding: var(--space-6);
-    border: 1px solid var(--user-border);
-    border-radius: var(--r-2xl);
-    background: var(--user-surface);
     text-align: center;
 }
 .commerce-output-empty-mark {
@@ -115,7 +242,7 @@
     font-size: var(--fs-body);
     font-weight: 600;
 }
-.commerce-output-empty > span:last-child {
+.commerce-output-empty > span:not(.commerce-output-empty-mark) {
     max-width: 40ch;
     color: var(--user-ink-muted);
     font-size: var(--fs-caption);
@@ -123,50 +250,103 @@
 }
 .commerce-output-batches {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
     gap: var(--space-4);
 }
-.commerce-output-batch {
-    display: grid;
-    gap: var(--space-3);
-    padding: var(--space-4);
-    border: 1px solid var(--user-border);
-    border-radius: var(--r-2xl);
-    background: var(--user-surface);
+.commerce-output-history {
+    min-width: 0;
+    border-block-start: 1px solid var(--user-border);
 }
-.commerce-output-batch > header {
+.commerce-output-history > summary,
+.ecs-shell .commerce-request-message > summary {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: var(--space-2);
+    min-width: 0;
+    padding-block: var(--space-3);
+    color: var(--user-ink);
+    list-style: none;
+    cursor: pointer;
 }
-.commerce-output-batch > header strong {
+.commerce-output-history > summary::-webkit-details-marker,
+.ecs-shell .commerce-request-message > summary::-webkit-details-marker {
+    display: none;
+}
+.commerce-output-history > summary strong,
+.ecs-shell .commerce-request-message > summary strong {
+    flex: none;
     font-size: var(--fs-ui);
     font-weight: 600;
 }
-.commerce-output-batch > header span,
+.commerce-output-history > summary span,
+.ecs-shell .commerce-request-message > summary span,
+.ecs-shell .commerce-request-specs,
 .commerce-output-filter-empty {
     margin: 0;
-    color: var(--user-ink-soft);
+    color: var(--user-ink-muted);
     font-size: var(--fs-caption);
+}
+.commerce-output-history > summary svg,
+.ecs-shell .commerce-request-message > summary svg {
+    flex: none;
+    margin-inline-start: auto;
+    color: var(--user-ink-muted);
+}
+.commerce-output-history[open] > summary svg,
+.ecs-shell .commerce-request-message[open] > summary svg {
+    transform: rotate(180deg);
+}
+.commerce-output-history-more {
+    display: flex;
+    justify-content: center;
+    padding-block: var(--space-4);
+}
+.ecs-shell details.commerce-request-message {
+    display: block;
+    min-width: 0;
+    padding-block: 0;
+    overflow-wrap: anywhere;
+}
+.ecs-shell .commerce-request-message > :not(summary) {
+    margin-block-end: var(--space-3);
+}
+.ecs-shell .commerce-request-message .commerce-request-references {
+    justify-content: flex-start;
+}
+.ecs-shell .commerce-request-message .commerce-request-bubble {
+    max-width: 100%;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--user-ink);
+    line-height: var(--lh-body);
 }
 .commerce-output-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(244px, 100%), 1fr));
     align-items: start;
-    gap: var(--space-4) var(--space-3);
+    gap: var(--space-5) var(--space-4);
+}
+.commerce-output-batch .commerce-output-grid:has(> :only-child) {
+    grid-template-columns: minmax(0, 1fr);
 }
 .commerce-output-card {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-2);
     min-width: 0;
 }
 .commerce-output-card-frame {
     position: relative;
+    min-width: 0;
     overflow: hidden;
-    border-radius: var(--r-md);
-    background: var(--user-surface-muted);
+    border-radius: var(--r-lg);
+    background: var(--ecs-frame);
 }
 .commerce-output-card.is-selected .commerce-output-card-frame {
-    box-shadow: 0 0 0 2px var(--user-ink);
+    outline: 2px solid var(--control-selected-border);
+    outline-offset: 1px;
 }
 .commerce-output-card-media {
     display: grid;
@@ -183,6 +363,7 @@
 }
 .commerce-output-card-media > .commerce-result-image-shell {
     width: 100%;
+    max-height: 60dvh;
 }
 .commerce-output-card-check {
     position: absolute;
@@ -190,15 +371,20 @@
     left: var(--space-2);
     display: grid;
     place-items: center;
-    width: 24px;
-    height: 24px;
-    border-radius: var(--r-sm);
-    background: rgba(16, 16, 20, 0.5);
-    opacity: 0;
-    transition: opacity var(--ecs-motion);
+    overflow: hidden;
+    border-radius: var(--r-md);
+    background: color-mix(in srgb, var(--user-surface) 94%, transparent);
 }
-.commerce-output-card:is(:hover, :focus-within, .is-selected) .commerce-output-card-check {
-    opacity: 1;
+.commerce-output-card-check .ant-checkbox-wrapper {
+    display: flex;
+    width: var(--space-8);
+    height: var(--space-8);
+    align-items: center;
+    justify-content: center;
+}
+.commerce-output-card-check:focus-within {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
 }
 .commerce-output-empty-card {
     display: grid;
@@ -233,21 +419,20 @@
 }
 .commerce-output-card-title small {
     overflow: hidden;
-    color: var(--user-ink-soft);
+    color: var(--user-ink-muted);
     font-size: var(--fs-caption);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 .commerce-output-status {
-    flex: none;
-    color: var(--user-ink-soft);
+    max-width: 46%;
+    flex: 0 0 auto;
+    color: var(--user-ink-muted);
     font-size: var(--fs-caption);
+    text-align: end;
 }
 .commerce-output-card[data-status="failed"] .commerce-output-status {
     color: var(--status-error);
-}
-.commerce-output-card[data-status="working"] .commerce-output-status {
-    color: var(--user-ink-muted);
 }
 .commerce-output-card-copy {
     display: -webkit-box;
@@ -271,6 +456,34 @@
     gap: 2px;
     margin-left: calc(var(--space-2) * -1);
 }
+.commerce-output-card .ecs-make-video.ant-btn {
+    color: var(--user-studio-accent);
+    font-weight: 500;
+}
+.commerce-output-delivery,
+.commerce-output-delivery-actions,
+.commerce-output-selection {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    min-width: 0;
+    gap: var(--space-2);
+}
+.commerce-output-delivery {
+    flex: 0 0 auto;
+    justify-content: space-between;
+    padding: var(--space-3) var(--space-1) max(var(--space-3), env(safe-area-inset-bottom, 0px));
+    border-block-start: 1px solid var(--user-border);
+}
+.commerce-output-selection {
+    color: var(--user-ink);
+    font-size: var(--fs-ui);
+    font-variant-numeric: tabular-nums;
+}
+.commerce-output-delivery-actions {
+    margin-inline-start: auto;
+    justify-content: flex-end;
+}
 .commerce-output-preview {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(240px, 320px);
@@ -284,6 +497,8 @@
 }
 .commerce-output-preview > section {
     display: flex;
+    min-width: 0;
+    overflow-wrap: anywhere;
     min-height: 0;
     flex-direction: column;
     gap: var(--space-3);
@@ -312,18 +527,77 @@
     text-align: right;
 }
 
-@media (max-width: 760px) {
+@container (min-width: 600px) {
+    .commerce-output-batch .commerce-output-card:only-child {
+        grid-template-columns: minmax(0, 1.8fr) minmax(220px, 1fr);
+        grid-template-rows: auto auto auto auto 1fr;
+        column-gap: var(--space-5);
+        align-items: start;
+    }
+    .commerce-output-batch .commerce-output-card:only-child > .commerce-output-card-frame {
+        grid-column: 1;
+        grid-row: 1 / span 5;
+    }
+    .commerce-output-batch .commerce-output-card:only-child .commerce-output-card-copy {
+        display: block;
+        white-space: pre-wrap;
+        font-size: var(--fs-ui);
+    }
+}
+@container (max-width: 532px) {
     .commerce-output-grid {
-        grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr));
+        grid-template-columns: repeat(auto-fill, minmax(min(146px, 100%), 1fr));
+        gap: var(--space-4) var(--space-2);
+    }
+    .commerce-output-card-title small {
+        display: none;
+    }
+    .commerce-output-card > footer {
+        margin-left: 0;
+    }
+    .commerce-output-card > footer .ant-btn {
+        min-height: var(--space-8);
+        padding-inline: var(--space-1);
+    }
+    .commerce-output-tools {
+        width: 100%;
+        justify-content: space-between;
+    }
+    .commerce-output-filters button {
+        min-height: var(--space-8);
+        padding: 0 var(--space-2);
+    }
+    .commerce-output-delivery {
+        padding-block-start: var(--space-2);
+        gap: var(--space-1);
+    }
+    .commerce-output-delivery-actions {
+        width: 100%;
+        gap: var(--space-1);
+    }
+    .commerce-output-delivery-actions .ant-btn {
+        flex: 1 0 auto;
+        min-height: var(--space-10);
+        padding-inline: var(--space-2);
+        font-size: var(--fs-ui);
+    }
+    .commerce-output-gallery .commerce-flow ol {
+        display: none;
+    }
+    .commerce-output-gallery .commerce-flow:has(ol:only-child) {
+        display: none;
+    }
+}
+@media (max-width: 760px) {
+    .commerce-output-card-check .ant-checkbox-wrapper {
+        width: var(--space-10);
+        height: var(--space-10);
     }
     .commerce-output-preview {
         grid-template-columns: minmax(0, 1fr);
     }
     .commerce-output-preview > .commerce-result-image-shell {
         max-height: 48vh;
-    }
-    .commerce-output-card-check {
-        opacity: 1;
     }
 }
 
@@ -392,51 +666,10 @@
     font-size: var(--fs-caption);
     line-height: var(--lh-body);
 }
-/* 本轮全部完成后的交付区：导出、做成视频、继续下一组都在这里。 */
-.commerce-delivery {
-    display: grid;
-    gap: var(--space-3);
-    padding: var(--space-4);
-    border-radius: var(--r-2xl);
-    background: var(--user-surface);
-}
-.commerce-delivery header {
-    display: grid;
-    gap: 2px;
-}
-.commerce-delivery strong {
-    color: var(--user-ink);
-    font-size: var(--fs-ui);
-    font-weight: 600;
-}
-.commerce-delivery p {
-    margin: 0;
-    color: var(--user-ink-muted);
-    font-size: var(--fs-caption);
-}
-.commerce-delivery-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-}
 @media (prefers-reduced-motion: reduce) {
     .commerce-flow .commerce-planning-spin {
         animation: none;
     }
-}
-
-:root:not([data-skin="longying-ink"]) .app-workspace-shell.is-spatial .commerce-output-gallery-header {
-    padding: var(--space-2) var(--space-2) var(--space-4);
-}
-:root:not([data-skin="longying-ink"]) .commerce-output-card {
-    border-radius: var(--user-radius-card);
-    padding: var(--space-2);
-    background: var(--user-surface-muted);
-    transition: background-color var(--user-motion);
-}
-:root:not([data-skin="longying-ink"]) .commerce-output-card:hover,
-:root:not([data-skin="longying-ink"]) .commerce-output-card:focus-within {
-    background: var(--user-card-hover);
 }
 
 :root:not([data-skin="longying-ink"]) .commerce-output-filters button[aria-pressed="true"] {

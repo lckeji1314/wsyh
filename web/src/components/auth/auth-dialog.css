@@ -164,10 +164,15 @@
 /* 用 auto 外边距垂直居中：内容超过可视高度时仍从顶部开始滚动，不会被裁掉。 */
 .auth-dialog-form-inner {
     width: 100%;
-    margin-block: auto;
+    max-width: 392px;
+    margin: auto;
 }
 
 @media (max-width: 860px) {
+    .auth-dialog {
+        max-width: min(480px, calc(100vw - 32px));
+    }
+
     .auth-dialog-layout {
         min-height: 0;
         grid-template-columns: minmax(0, 1fr);
@@ -178,6 +183,6 @@
     }
 
     .auth-dialog-form {
-        padding: var(--space-10) var(--space-6) var(--space-6);
+        padding: var(--space-12) var(--space-6) var(--space-6);
     }
 }

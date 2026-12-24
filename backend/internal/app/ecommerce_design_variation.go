@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"yingce/backend/internal/ecommerceagent"
 )
@@ -194,21 +195,87 @@ func ecommerceDesignRand() *mathrand.Rand {
 	return mathrand.New(mathrand.NewPCG(binary.LittleEndian.Uint64(seed[:8])^now, binary.LittleEndian.Uint64(seed[8:])))
 }
 
-// ecommerceNoPeoplePattern matches an explicit request for images without
-// people or models.
-var ecommerceNoPeoplePattern = regexp.MustCompile(`(?i)(?:不要|不需要|不用|无需|禁止|去掉|不出现|不能出现|不得出现|避免出现|不加|不放)(?:任何)?(?:人物|模特|真人|人像|人脸|人(?:[，。、,.；;！!\s]|$))|无人物|无模特|无真人|纯商品|只拍商品|\bno (?:people|persons?|humans?|models?)\b|\bwithout (?:people|persons?|humans?|a model|models?)\b`)
+// Keep exclusions scoped to the original list. An affirmative instruction
+// after the list (for example “不要水印，添加文字”) starts a new clause.
+const ecommerceExcludedItem = `(?:人物|模特|真人|人像|人脸|路人|文字|文本|字样|文案|营销文字|标题|水印|标志|logo|字|人)`
 
-// ecommercePeopleAllowed is false for product-only types and when the user asked
-// for no people.
+var ecommerceExcludedItems = regexp.MustCompile(`(?i)(?:不(?:需要|要|得|许|能|用|可)?|无需|禁止|避免|去除|去掉|移除|删掉|删除|取消|没有|无)(?:再|额外|另外|任何|所有|新增|多余|的|使用|出现|加入|添加|放置|安排|展示|显示|保留|加|放|有|带|配|写|画){0,6}` + ecommerceExcludedItem + `(?:[、,，和及或与]` + ecommerceExcludedItem + `)*`)
+var ecommerceNoPeoplePattern = regexp.MustCompile(`(?i)纯商品展示|(?:只|仅)(?:需|要)?(?:展示|拍摄|显示|拍|保留)?(?:商品|产品)(?:本身|主体)?(?:[，。；、,;!！\s]|$)|\b(?:no|without)\s+(?:people|persons?|humans?|a model|models?)\b`)
+var ecommerceHandsOnlyPattern = regexp.MustCompile(`(?i)(?:只|仅)(?:允许|要)?(?:展示|显示|出现|露出|保留|拍摄|拍|露)?(?:一双|一只)?(?:手部|双手|手(?:[，。、,.；;！!\s]|$))|\bhands? only\b`)
+var ecommerceNoCopyPattern = regexp.MustCompile(`(?i)纯图无字|纯图模式|\b(?:no|without)\s+(?:added )?(?:copy|text|lettering)\b`)
+var ecommercePeopleTokens = regexp.MustCompile(`人物|模特|真人|人像|人脸|路人|人(?:[、，,和及或与]|$)`)
+var ecommerceCopyTokens = regexp.MustCompile(`文字|文本|字样|文案|字(?:[、，,和及或与]|$)`)
+
+func ecommerceExcludes(text string, pattern *regexp.Regexp) bool {
+	compact := strings.Join(strings.Fields(text), "")
+	for _, loc := range ecommerceExcludedItems.FindAllStringIndex(compact, -1) {
+		item := compact[loc[0]:loc[1]]
+		if loc[1] < len(compact) {
+			r, _ := utf8.DecodeRuneInString(compact[loc[1]:])
+			// A trailing “文字保留” starts its own instruction. A bare 人/字
+			// likewise must not match the start of 人工合成感 or 字体.
+			if !strings.ContainsRune("、，,和及或与。；！？;.!?", r) {
+				if at := strings.LastIndexAny(item, "、，,和及或与"); at >= 0 && r != '等' && r != '的' {
+					item = item[:at]
+				} else if strings.HasSuffix(item, "人") && !strings.HasSuffix(item, "真人") {
+					item = strings.TrimSuffix(item, "人")
+				} else if strings.HasSuffix(item, "字") && !strings.HasSuffix(item, "文字") {
+					item = strings.TrimSuffix(item, "字")
+				}
+			}
+		}
+		if pattern.MatchString(item) {
+			return true
+		}
+	}
+	return false
+}
+
 func ecommercePeopleAllowed(draft EcommerceDraft) bool {
 	switch draft.ImageType {
-	case "white", "three-view", "sku", "size", "package":
+	case "white", "three-view", "sku", "size", "package", "material":
 		return false
 	}
 	if draft.TypeOptions["people"] == "不出现人物" {
 		return false
 	}
-	return !ecommerceNoPeoplePattern.MatchString(draft.Instruction + "\n" + draft.StylePrompt)
+	if ecommerceHandsOnly(draft) {
+		return true
+	}
+	for _, text := range []string{draft.Instruction, draft.StylePrompt} {
+		if ecommerceNoPeoplePattern.MatchString(text) || ecommerceExcludes(text, ecommercePeopleTokens) {
+			return false
+		}
+	}
+	return true
+}
+
+func ecommerceHandsOnly(draft EcommerceDraft) bool {
+	return draft.TypeOptions["people"] == "仅手部使用" || ecommerceHandsOnlyPattern.MatchString(draft.Instruction+"\n"+draft.StylePrompt)
+}
+
+func ecommerceNoNewText(draft EcommerceDraft, imageType string) bool {
+	purpose := draft.TypeOptions["purpose"]
+	return draft.NoText || draft.CloneOptions["copyMode"] == "none" || (draft.CreativeOptions != nil && draft.CreativeOptions.TextMode == "none") ||
+		imageType == "white" || imageType == "three-view" || ecommerceagent.ListingMainImage(draft.Platform, imageType, purpose) ||
+		ecommerceagent.ListingMainImage(draft.Platform, draft.ImageType, purpose) || ecommerceagent.PlatformNoText(draft.Platform, imageType, purpose) ||
+		(ecommerceNoCopyPattern.MatchString(draft.Instruction) || ecommerceExcludes(draft.Instruction, ecommerceCopyTokens))
+}
+
+func ecommerceArtworkConstraints(draft EcommerceDraft) string {
+	var rules []string
+	if !ecommercePeopleAllowed(draft) {
+		rules = append(rules, "只展示商品和环境，不出现人物、模特、手部或身体局部。")
+	} else if ecommerceHandsOnly(draft) {
+		rules = append(rules, "人物仅可出现手部，不得出现脸部或其他身体部位。")
+	}
+	if ecommerceNoNewText(draft, draft.ImageType) {
+		rules = append(rules, "无新增文字，copy 留空。仅保留商品本身标识和包装原字，不设计标题、标签、文案或字体排版。")
+	}
+	if len(rules) == 0 {
+		return ""
+	}
+	return "\n【本轮画面限制，优先于范例、技能和随机版式】" + strings.Join(rules, "")
 }
 
 func ecommerceUserModelProvided(draft EcommerceDraft) bool {
@@ -268,12 +335,12 @@ func ecommerceDesignVariationFor(userID, projectID string, draft EcommerceDraft,
 	for _, key := range keys {
 		avoid = append(avoid, ecommerceDesignHistory.recent(key)...)
 	}
-	noText := draft.NoText || draft.ImageType == "white" || draft.ImageType == "three-view" || draft.CloneOptions["copyMode"] == "none" || (draft.CreativeOptions != nil && draft.CreativeOptions.TextMode == "none")
+	noText := ecommerceNoNewText(draft, draft.ImageType)
 	variation := ecommerceagent.PickDesignVariation(ecommerceDesignRand(), ecommerceagent.VariationInput{
 		ImageType: draft.ImageType, Platform: draft.Platform, Category: category, Style: style,
 		Region: draft.Region, Language: draft.Language,
 		Distribution: draft.TypeOptions["distribution"], Purpose: draft.TypeOptions["purpose"],
-		Count: draft.Count, NoText: noText, PeopleAllowed: ecommercePeopleAllowed(draft),
+		Count: draft.Count, NoText: noText, PeopleAllowed: ecommercePeopleAllowed(draft) && !ecommerceHandsOnly(draft),
 		MultiVariant: ecommerceDraftMultiVariant(draft),
 		Avoid:        avoid,
 	})

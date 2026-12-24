@@ -119,6 +119,13 @@ func (s *Service) DeleteMCPConnection(actor *model.User, id string, admin bool) 
 	})
 }
 
+func (s *Service) CheckMCPConnection(ctx context.Context, actor *model.User, id string, admin bool) (int, error) {
+	if err := s.requireMCPActor(actor, admin); err != nil {
+		return 0, err
+	}
+	return s.mcpDomain().CheckConnection(ctx, actor.ID, id, admin)
+}
+
 func (s *Service) TestMCPConnection(ctx context.Context, actor *model.User, id string, admin bool) (MCPConnectionView, error) {
 	if err := s.requireMCPActor(actor, admin); err != nil {
 		return MCPConnectionView{}, err

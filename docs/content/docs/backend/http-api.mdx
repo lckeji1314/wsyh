@@ -270,6 +270,7 @@ MCP 协议版本、发现和调用格式由官方 SDK 处理。工具以 `tools/
 
 | 接口 | 成功时的 `data` 与约束 |
 | --- | --- |
+| `POST /api/mcp-access/capabilities/preview` | 传 `{scopes,restricted}`，返回 `{items:[{name,description,readOnly}]}`。根据指定画布限制预览工具，不签发凭据 |
 | `GET /api/mcp-access/tokens` | `{items:[MCPAccessToken]}`；包含撤销/过期状态，不返回完整令牌或哈希 |
 | `POST /api/mcp-access/tokens` | 请求 `{name,scopes,canvasIds,allowedIPs,expiresInDays}`，返回 `{token,accessToken}`；完整 `wsyh_mcp_` 令牌仅此一次返回 |
 | `PATCH /api/mcp-access/tokens/:id` | 请求 `{name,scopes,canvasIds,allowedIPs,expiresAt,expectedRevision}`，返回更新后的 `MCPAccessToken`；更新完整策略且递增修订号，不返回秘密 |
@@ -278,12 +279,13 @@ MCP 协议版本、发现和调用格式由官方 SDK 处理。工具以 `tools/
 | `POST /api/mcp-access/installations` | 请求 `{tokenId,expectedRevision,endpoint}`，返回安装状态字段及 `{prompt,guideURL,guideSHA256}`；`prompt` 含短期票据，不持久化浏览器缓存 |
 | `GET /api/mcp-access/installations/:id` | `{id,tokenId,expiresAt,status,clientName?,connectedAt?}`；仅本人可读，不返回票据、密钥、claim 或加密回执 |
 | `GET /api/mcp-access/operations` | `page` 从 1 起，每页 50 条，`kind=generation` 仅查生成。返回 `{items,page,hasMore,pendingCount}`，摘要不含正文，待审批优先，待审批数不受分页限制 |
+| `GET /api/mcp-access/operations?kind=history` | 可按 `canvasId`、`type`（`canvas`、`assets`、`generation`）、`status` 筛选。时间倒序每页 30 条，返回 `{items,page,hasMore}`，包含来源、画布、节点、任务、预计和已结算微积分 |
 | `GET /api/mcp-access/operations/batch` | `ids` 是逗号分隔的 1–20 个操作编号，同一授权和画布，按输入顺序返回 `{items:[MCPOperation]}` |
 | `POST /api/mcp-access/operations/decision` | 请求 `{operationIds,decision,amountMicrocredits}`。批准时必须提供所选项目的精确报价合计，事务内统一决定，返回 `{count,decision}` |
 | `GET /api/mcp-access/operations/:id` | 单个 `MCPOperation`；只能查看本人操作，查询时整理到期准备态及已结束任务 |
 | `POST /api/mcp-access/operations/:id/decision` | 请求 `{decision:"approve"\|"reject"}`，返回更新后的 `MCPOperation`。`reject` 可拒绝待审批请求或撤回已批准但尚未提交的请求 |
 
-`MCPAccessToken` 包含 `id/name/tokenPrefix/scopes/canvasIds/allowedIPs/revision/needsReinstall/expiresAt/createdAt` 和可选 `revokedAt/lastUsedAt`。名称为 1–100 字符，不接受控制字符；创建有效期为 1–365 天；编辑的 `expiresAt` 必须晚于当前时间且不超过 365 天。每账号最多 20 个有效令牌。`scopes` 为 `read/write/generate/skills/resources/projects/memory` 的非空、无重复集合。`canvasIds` 最多 100 项、无重复且均属于当前账号；空数组仅授予本人的全部画布，非跨账号权限。`allowedIPs` 最多 32 项，接受 IPv4、IPv6 或 CIDR，规范化后不允许重复，空数组表示不限制；有白名单但 `X-Visitor-IP` 缺失或不能解析时拒绝。创建/编辑请求最多 16 KiB，创建每账号每分钟 10 次，编辑每分钟 30 次。
+`MCPAccessToken` 包含 `id/name/tokenPrefix/scopes/canvasIds/allowedIPs/revision/needsReinstall/expiresAt/createdAt` 和可选 `revokedAt/lastUsedAt`。名称为 1–100 字符，不接受控制字符；创建有效期为 1–365 天；编辑的 `expiresAt` 必须晚于当前时间且不超过 365 天。每账号最多 20 个有效令牌。`scopes` 为 `read/write/generate/skills/resources/projects/memory/ecommerce` 的非空、无重复集合。`canvasIds` 最多 100 项、无重复且均属于当前账号；空数组仅授予本人的全部画布，非跨账号权限。`allowedIPs` 最多 32 项，接受 IPv4、IPv6 或 CIDR，规范化后不允许重复，空数组表示不限制；有白名单但 `X-Visitor-IP` 缺失或不能解析时拒绝。创建/编辑请求最多 16 KiB，创建每账号每分钟 10 次，编辑每分钟 30 次。
 
 IP 白名单只读取 `X-Visitor-IP`，应用 Nginx 只透传，不新增其他来源头或回退逻辑。其可信性依赖外层入口覆盖客户端提供的同名头，并阻止绕过入口直接访问应用；后端不自行识别真实客户端 IP，也不验证 CDN 签名。`recognized` 只表示该头能解析为 IP，不是来源真实性证明。
 
@@ -310,6 +312,8 @@ IP 白名单只读取 `X-Visitor-IP`，应用 Nginx 只透传，不新增其他�
 
 MCP 工具失败时还提供 `retryable`、`requiredAction` 和适用的 `field`、`issue`、`allowedValues`。`generation_quote` 仅试算。`task_list`、`task_get_batch`、`task_wait` 支持分页恢复、批量进度和短等待。操作不委托站内助手，不开放导入、上传、短剧业务写入或任意执行。`resource_read` 是工具，未注册为标准 `resources/read`。配置与使用步骤见 [MCP 外部接入](./agent-mcp#外部-agent-接入影策)。
 
+`canvas_preview_edits` 使用 `read` 权限，参数含 `canvasId`、`snapshotHash` 及 `operation` 指定的节点操作或布局参数。返回 `committed=false`、`summary`、`counts`、`affectedNodeIds`、`items` 和 `warnings`。正式写入由 `canvas_apply_ops` 或 `canvas_arrange_nodes` 校验最新快照、权限及幂等键。画布任务接口仅接受属于本人画布的任务。
+
 ## Agent MCP
 
 所有接口使用登录 Cookie、统一业务信封和严格 JSON 入参。个人连接归属、平台管理员权限、平台用户授权名单、连接启用状态和工具参数约束均在 service 层校验。浏览器请求携带发起时账号的 `X-Canvas-Expected-User`；身份不一致返回 403，旧标签页取消请求并重新恢复认证。
@@ -319,16 +323,19 @@ MCP 工具失败时还提供 `retryable`、`requiredAction` 和适用的 `field`
 | `GET /api/agent/mcp/catalog` | 返回 `data.items[]`，只包含已发布市场模板 |
 | `GET /api/agent/mcp/connections` | 返回个人连接及已启用且授权给当前用户的平台连接；平台连接对普通用户只读，不返回其参数或凭据；工具仅返回摘要 |
 | `POST /api/agent/mcp/connections`、`PUT /api/agent/mcp/connections/:id` | 完整写入 `{name,templateId?,transport,serverUrl,parameters,enabled,allowedTools}`，返回连接视图；`transport` 为 `streamable_http` 或 `sse` |
-| `POST /api/agent/mcp/connections/:id/test` | 服务端真实握手并发现工具，返回最新连接视图；成功后需要重新选择允许工具，默认禁用；失败返回真实错误 |
+| `POST /api/agent/mcp/connections/:id/check` | 使用已保存的连接进行握手和工具发现。返回 `{toolCount}`，不写入授权或工具清单 |
+| `POST /api/agent/mcp/connections/:id/test` | 刷新工具，返回连接视图及 `toolChanges` 中的 `added/changed/removed` 名单。只保留未变化工具的授权和策略，没有剩余授权时停用 |
 | `DELETE /api/agent/mcp/connections/:id` | 删除自己的连接，返回 `data.deleted=true` |
 | `GET /api/admin/mcp/catalog` | 管理员读取全部市场模板 |
 | `POST /api/admin/mcp/catalog`、`PUT /api/admin/mcp/catalog/:id` | `{name,description,homepage,transport,serverUrl,headers,parameters,published}`；`parameters[]` 定义 `{name,label,description,type,required,defaultValue?}`，`type` 为 `string` 或 `secret` |
 | `DELETE /api/admin/mcp/catalog/:id` | 仅删除未被连接引用的市场条目；被引用返回 409，可先下架 |
-| `/api/admin/mcp/connections`、`/:id`、`/:id/test` | 管理平台连接；写入额外接受 `allowedUserIds: string[]` 和 `toolPolicies: Record<string, JSONSchema>`；空用户名单默认拒绝，每个允许工具必须显式设置对象参数策略；普通用户返回 403 |
+| `/api/admin/mcp/connections`、`/:id`、`/:id/check`、`/:id/test` | 管理平台连接；写入额外接受 `allowedUserIds: string[]` 和 `toolPolicies: Record<string, JSONSchema>`；空用户名单默认拒绝，每个允许工具必须显式设置对象参数策略；普通用户返回 403 |
 
 连接视图包含 `id/scope/templateId/name/transport/serverUrl/enabled/parameters/configuredSecrets/tools/allowedTools/revision/lastTestAt/createdAt/updatedAt`；管理员视图还包含 `allowedUserIds/toolPolicies`。`tools[].inputSchema` 在列表中省略，完整 schema 通过 Agent 按单个工具发现。密钥值不回显，`configuredSecrets` 只有已配置的参数名。原连接省略密钥或传空串保留原值；更换服务地址或市场模板不自动转移旧凭据。无模板的自定义连接支持可选 `parameters.token` 作为 Bearer 凭据。
 
 修改传输、地址或参数会撤销检测和工具授权。启用必须有成功检测结果，且 `allowedTools` 必须是检测工具的非空子集。平台的授权名单、工具策略变化同样增加 revision，使旧审批失效。目录模板的请求头可引用 `{{parameterName}}`；除白名单中的非敏感标准头外，引用必须为 `secret` 类型，不能放认证字面量。URL 不接受查询参数、片段和密钥占位符。MCP 独立使用 `CANVAS_MCP_ALLOWED_PRIVATE_HOSTS` 精确放行项，不继承模型渠道私网权限或环境代理。
+
+市场模板仅修改名称、介绍、官网时保留安装参数。更改发布状态、请求头、地址、协议或参数定义时，原子重置已安装连接的凭据、工具清单和工具授权。
 
 编辑市场模板会清空所有安装连接的参数和密钥，停用并撤销检测与工具授权，防止旧密钥被新的参数类型回显。执行前在短事务中校验持久化运行审批及连接版本并领取回执；事务提交前的取消或撤权会阻止调用，已准入的外部操作无法撤回。已完成回执可在连接删除后回放。未确认结果分类为 `external_result_uncertain`、`retryable: false`，禁止自动重复发送。
 
@@ -493,13 +500,39 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 ## 电商连续创作与逐屏差异
 
+启用电商且授权含 `ecommerce`、未限定画布时，MCP 可调用 `ecommerce_project_list`、`ecommerce_product_read`、`ecommerce_plan_read`、`ecommerce_results_list`。商品视频开启后增加 `ecommerce_script_read`。这些工具只读，项目归属由当前授权决定，不能替代网站登录。
+
+网站接口 `/api/ecommerce/projects/:id/mcp-script` 使用登录会话，按账号和商品校验归属。GET 返回 `{ sharedAt, shots }`，从未同步时为空字符串和空数组。PUT 提交 `{ expectedSharedAt, shots }`，请求体最多 128 KiB。`shots` 必须为数组，最多 100 镜，每镜仅允许 `goal/seconds/description/camera/voiceover`。传入空数组可清空分镜并保留版本戳。首次同步的 `expectedSharedAt` 为空字符串，后续使用最近一次成功响应的 `sharedAt`。重复提交相同内容返回当前版本，不同内容与当前版本冲突时返回 HTTP 409。外部 MCP 令牌不能调用此写入接口。
+
 电商广告脚本使用 `POST /api/tasks` 的 `canvas_text` 任务。操作和输入模式均为 `text`，输入的 `metadata` 包含 `source=ecommerce-agent`、`stage=video-script` 和与任务 `projectId` 相同的 `ecommerceProjectId`。服务端校验项目归属、电商及商品视频开关，使用后台策划模型和对应思考设置。脚本任务独立计价，生成脚本和带入镜头不会提交视频任务。
 
-电商历史轮次有商品快照时，返回的轮次对象携带 `draft`。历史作品优先采用图片自己的 `sourceDraft`，其次使用该轮快照。按商品查看视频时，`GET /api/workbench/tasks` 传 `kind=video` 和 `ecommerceProjectId`。切回全部历史时省略项目筛选。
+电商分镜配音沿用 `POST /api/tasks`，任务类型为 `canvas_audio`，操作和输入模式均为 `audio`，`config.audioMode=tts`，`metadata.source=ecommerce-agent`、`metadata.stage=video-voice` 和 `metadata.ecommerceProjectId` 对应本人电商项目。`metadata.clientOperationId` 与顶层 `idempotencyKey` 相同，回执丢失时使用相同操作号和请求找回原任务。服务端校验电商及商品视频开关、项目归属和实际系统模型协议，仅接受受支持的文本转语音模型，不接受媒体引用或工作流。音频按现有模型计费及任务资源规则处理。
+
+商品视频配乐复用上述接口、项目校验和计费规则，使用 `metadata.stage=video-music`、`config.audioMode=auto`。配乐与配音分别校验幂等操作号。系统音频模型须声明按描述作曲或纯音乐能力，在 `config.audioParameters` 中对声明的参数分别指定 `task_type=text_to_music`、`instrumental=true`。不接受歌词、媒体引用、语音或工作流任务。音量调节、试听混音与 MP4 合成在本机完成，不提交生成任务。
+
+爆款复刻分析也使用 `POST /api/tasks` 的 `canvas_text` 任务，沿用上述来源和项目标识。每次分析独立报价，返回候选稿，采用时不创建图片或视频任务。
+
+- 图片使用 `stage=planning`，`metadata.ecommerceDraft` 携带本次策划快照。商品素材写入 `references`，案例图写入 `layoutReferences`。服务端校验项目、草稿和资源归属。采用时通过 `PUT /api/ecommerce/projects/:id` 保存新方案。
+- `draft.cloneOptions.kind` 取 `single`、`set` 或 `detail`。前两种使用 `referenceMode=style`，后者使用 `referenceMode=detail`。`focus` 取 `overall`、`layout`、`style` 或 `copy`，`copyMode` 取 `rewrite` 或 `none`，`ratioMode` 取 `follow` 或 `selected`。
+- `plan.referenceSummary` 记录案例观察，`plan.images` 记录改编方案。单图的各款通过 `layoutReferenceId` 绑定同一张案例图，套图按顺序逐张绑定。详情长图的每屏通过 `referenceScreen.sourceResourceId` 和上下边界定位原图区域。
+- 视频使用 `stage=video-script`，`referenceVideos` 传一条原片或截取后的片段，商品图片通过 `referenceImages` 单独传入。采用后分镜缓存在本机。确认生成时每镜独立提交，系统渠道使用 `POST /api/workbench/tasks`，自定义渠道使用 `POST /api/tasks`。每镜分别记录任务编号和生成参数。
+
+电商历史轮次有商品快照时，返回的轮次对象携带 `draft`。历史作品优先采用图片自己的 `sourceDraft`，其次使用该轮快照。按商品查看作品时，`GET /api/workbench/tasks` 传 `kind=image` 或 `kind=video`，并带上 `ecommerceProjectId`。服务端校验项目归属。省略项目筛选可查当前账号对应类型的历史作品。
+
+在 `PUT /api/ecommerce/projects/:id` 保存项目时，仍需传当前 `revision`。连续制作沿用原有的 `draft` 和 `plan`，不另建商品或生成接口。
+
+- `draft.productProfile` 中的 `keepStyle`、`keepModel`、`keepInstruction` 分别表示下次继续创作时是否沿用视觉风格、商品模特和本轮文字要求。商品事实继续取自商品资料。
+- `draft.references` 保存本轮启用的素材。可选的 `draft.reserveReferences` 只保存备用商品图，允许 `primary`、`detail`、`package`、`logo`。两组与 `layoutReferences` 合计至多 24 张。备用图同样校验资源归属，不作为本轮模型参考。
+- 普通商品图使用可选的 `plan.images[].productReferenceIds` 选择本轮商品素材。省略时沿用本轮商品图。指定时传非空且不重复的商品资源 ID 列表，本轮有主图时至少保留其中一张。模特、样稿和逐屏裁片独立处理。候选版本的同名字段随版本保存与切换。
+- 新复用的作品以 `reused=true` 和历史已采用的 `taskId` 绑定到本轮图片位置。服务端从本项目的历史记录核对同一商品和来源素材，复用操作不会创建图片任务。
+- 普通组合制作使用 `draft.imageType="set"` 和 `draft.productionGroups`。每组传 `id`（`main`、`set`、`detail` 各最多一组）、正整数 `count`、画幅 `ratio` 和可选的 `instruction`（最多 500 字）。各组合计等于草稿张数，最多 20 张。套图包含主图时先拆出主图再计算套图余量。策划图片按清单顺序写入 `groupId`。标记 `reused` 的作品必须是本项目已保存的成图。逐屏参考、版式复刻及其他专用模式单独制作。
+- 试做图片由 `plan.trialImageId` 标记。确认后的 `plan.sample` 保存 `imageId`、`taskId`、`resourceId`、视觉描述 `description` 及可选的 `groupId`。省略分组时作用于整套待生成图片。样稿可以指定该图片的已保存版本。服务端核对项目、用户、图片任务、版本和实际产物资源。
+- 通过 `POST /api/workbench/tasks` 发送样稿图片时传 `ecommerceProjectId`、`ecommerceSampleTaskId` 并在 `references` 中包含对应图片资源。已保存的样稿与请求不符时拒绝提交。参考容量不足时，界面提示仅沿用视觉描述，此时不传样稿任务编号。样稿设置与采用版本本身均不提交付费任务。
+- `POST /api/ecommerce/download` 使用表单重复传递 `resourceId`。如需分类，按相同顺序为每项传一个 `groupId`。服务端将 `main`、`set`、`detail`、`other` 分别映射到 `01_商品主图`、`02_产品套图`、`03_商品详情页`、`04_其他作品`，组内按请求顺序编号。不传分组时仍使用平铺编号。下载前校验归属、资源状态和限制，单次最多 500 张、合计 2 GB。
 
 单张作品的 `versions` 保存最多 50 个生成版本，`id` 与 `taskId` 一致且不重复，当前选中的 `taskId` 必须在版本列表内。版本包含提示词、成品文案、负面词、手动编辑标记、模型、画幅、分辨率及创建时间；当前项目保存和历史轮次编辑使用同一校验。服务器核对任务用户、图片任务类型及项目关联；没有项目字段的既有任务，仅在原服务端同槽位已经绑定时保留。产物资源从实际任务结果读取，不信任客户端提供的版本资源标识。
 
-重绘、失败重试及版本切换均保留版本关系，普通素材删除和孤儿清理识别当前项目、历史轮次及未选中版本的任务产物引用。用户明确选择彻底删除时仍按既有规则处理，可能使历史图片不可用。旧实现已经丢失的版本关系无法凭空恢复。
+重绘时向 `versions` 追加候选版本，可用 `editRequest` 记录本次修改要求。已可交付作品仍以当前 `taskId` 为准，采用后才切换任务和对应配文、出图参数。重绘、失败重试及版本切换均保留版本关系，普通素材删除和孤儿清理识别当前项目、历史轮次及未选中版本的任务产物引用。用户明确选择彻底删除时仍按既有规则处理，可能使历史图片不可用。旧实现已经丢失的版本关系无法凭空恢复。
 
 电商策划从当前用户拥有的项目读取最近 20 页已提交历史；只有商品参考图存在交集时才继承商品文案上下文，Logo、模特和借鉴图不用于关联商品。历史文字不作为新规格或功效的证据。
 
@@ -511,11 +544,11 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 `invalidate` 在事务提交后发送，客户端通过 `GET /api/canvas-projects/:id/sync-status` 校验版本与租约，再按需读取正文；长连接不代表云端保存成功。正常且无活动 Agent 时每 30 秒补偿查询，断线或活动 Agent 期间使用原有轮询。未登录返回 401，画布缺失或不属于当前用户返回 404，不允许的来源返回 403，实时服务不可用返回 503。完整协议和部署边界见[画布操作同步](./canvas-operations-sync)。
 
-## 视频工作台的生成模式
+## 电商工作台与视频生成模式
 
-电商 Agent 在 `/ecommerce` 页内复用同一视频工作台。`GET /api/workbench/tools?kind=video&ecommerceProjectId=<id>` 可读取电商视频场景目录，服务端要求项目属于当前用户，并检查 `ecommerceEnabled` 与 `ecommerceVideoEnabled`。未传电商项目的普通视频目录仍检查 `videoWorkbenchEnabled`。
+电商 Agent 在 `/ecommerce` 页内复用图片与视频工作台。`GET /api/workbench/tools` 传 `kind=image` 或 `kind=video` 和 `ecommerceProjectId` 时，服务端校验项目归属和 `ecommerceEnabled`，并分别检查 `imageWorkbenchEnabled` 或 `ecommerceVideoEnabled`。不传项目时，通用图片和视频目录分别检查 `imageWorkbenchEnabled` 与 `videoWorkbenchEnabled`。
 
-系统或逻辑模型通过 `POST /api/workbench/tasks` 的 `ecommerceProjectId` 关联项目；自定义渠道通过 `POST /api/tasks` 的 `projectId` 与 `input.metadata.ecommerceProjectId` 关联，`metadata.source` 仍为 `workbench`。已校验归属的电商视频不再依赖独立影视创作开关；普通影视视频仍受原开关限制。手动重试及 Worker 准入使用同一检查，模型权限、资源归属、额度和计费照常校验。关闭功能后既有历史仍可读取，不自动重新提交收费任务。
+系统或逻辑模型通过 `POST /api/workbench/tasks` 的 `ecommerceProjectId` 关联项目；自定义渠道通过 `POST /api/tasks` 的 `projectId` 与 `input.metadata.ecommerceProjectId` 关联，`metadata.source` 仍为 `workbench`。项目内的图片与视频按上述电商开关校验。手动重试及 Worker 准入使用同一检查，模型权限、资源归属、额度和计费照常校验。关闭功能后既有历史仍可读取，不自动重新提交收费任务。
 
 `POST /api/workbench/tasks` 的视频任务根据已校验的 `references` 推导操作类型，客户端不需要提交泛化的 `video` 操作：
 

@@ -186,6 +186,70 @@ func assertMCPErrorStatus(t *testing.T, err error, status int) {
 	}
 }
 
+func TestMCPInsertableModelAssets(t *testing.T) {
+	asset := model.Asset{Kind: "model"}
+	for _, tc := range []struct {
+		kind, mime string
+		want       bool
+	}{
+		{"model", "model/gltf-binary", true},
+		{"file", "model/gltf-binary", true},
+		{"file", "model/gltf+json", true},
+		{"file", "application/octet-stream", false},
+		{"image", "image/webp", false},
+	} {
+		file := model.Resource{Kind: tc.kind, MimeType: tc.mime, Status: model.ResourceStatusReady}
+		if got := mcpInsertableAsset(asset, file); got != tc.want {
+			t.Errorf("insertable %s/%s = %t, want %t", tc.kind, tc.mime, got, tc.want)
+		}
+	}
+}
+
+func TestMCPHistorySeparatesQuotesSettlementsAndRefunds(t *testing.T) {
+	s, db, _, _ := creationTestService(t)
+	for _, status := range []model.BillingStatus{model.BillingStatusSettled, model.BillingStatusRefunded, model.BillingStatusRunning} {
+		id := string(status)
+		order := model.BillingOrder{ID: id, UserID: "user", TaskID: id, IdempotencyKey: id, Status: status, AmountMicrocredits: 4000000}
+		if status == model.BillingStatusSettled {
+			order.ActualAmountMicrocredits = 1750000
+		}
+		if err := db.Create(&order).Error; err != nil {
+			t.Fatal(err)
+		}
+		row := model.MCPOperation{ID: id, UserID: "user", TokenID: "example", ToolName: "generate_media", IdempotencyKey: id, SourceName: "local", Status: model.MCPOperationCompleted, TaskIDsJSON: `["` + id + `"]`, PreparedJSON: `{"prepared":{"quote":{"amountMicrocredits":4000000}},"request":{"prompt":"hidden"}}`, ResultJSON: `{"nodeId":"result"}`}
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := s.MCPOperationHistory("user", "", "generation", "completed", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := page.(map[string]any)["items"].([]mcpHistoryItem)
+	if len(items) != 3 {
+		t.Fatalf("history size=%d", len(items))
+	}
+	for _, item := range items {
+		if item.NodeID != "result" || item.Estimated == nil || *item.Estimated != 4000000 {
+			t.Fatalf("lost receipt summary: %+v", item)
+		}
+		switch model.BillingStatus(item.ID) {
+		case model.BillingStatusSettled:
+			if item.Settled == nil || *item.Settled != 1750000 || item.Refunded {
+				t.Errorf("wrong settlement: %+v", item)
+			}
+		case model.BillingStatusRefunded:
+			if item.Settled == nil || *item.Settled != 0 || !item.Refunded {
+				t.Errorf("wrong refund: %+v", item)
+			}
+		case model.BillingStatusRunning:
+			if item.Settled != nil || item.Refunded {
+				t.Errorf("unsettled order shown as a charge: %+v", item)
+			}
+		}
+	}
+}
+
 func TestMCPToolPolicyRequiresApprovalWithoutCanvas(t *testing.T) {
 	for _, mode := range []string{"auto", "request_approval"} {
 		req := CloudAgentRequest{PermissionMode: mode}
@@ -418,6 +482,22 @@ func TestMCPMarketChangesRevokeExistingToolAuthorization(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := enabledAgentMCPConnection(t, s, remote, &model.User{ID: "user", Role: model.UserRoleUser}, false, template.ID)
+	input.Name, input.Description = "新版工具", "仅更新说明"
+	if _, err := s.SaveMCPTemplate(admin, template.ID, input); err != nil {
+		t.Fatal(err)
+	}
+	actor := &model.User{ID: "user", Role: model.UserRoleUser}
+	if count, err := s.CheckMCPConnection(t.Context(), actor, view.ID, false); err != nil || count != 1 {
+		t.Fatalf("diagnostics: %d %v", count, err)
+	}
+	original, err := s.repo.MCPConnection(view.ID)
+	if err != nil || original.Revision != view.Revision || !original.Enabled || original.ParametersCiphertext == "" {
+		t.Fatalf("metadata or diagnostics changed connection: %v", err)
+	}
+	view, err = s.TestMCPConnection(t.Context(), actor, view.ID, false)
+	if err != nil || !view.Enabled || len(view.AllowedTools) != 1 || view.ToolChanges == nil || len(view.ToolChanges.Changed) > 0 {
+		t.Fatalf("refresh lost grants: %v", err)
+	}
 	call := agentMCPToolCall(t, view, "after-unpublish", "不应执行")
 	state := approvedAgentMCPState(t, s, call)
 	input.Published = false

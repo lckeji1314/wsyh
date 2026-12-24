@@ -114,6 +114,27 @@ func RegisterMCPServerRoutes(api *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, gin.H{"items": items})
 	})
+	access.POST("/capabilities/preview", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var req struct {
+			Scopes     []string `json:"scopes"`
+			Restricted bool     `json:"restricted"`
+		}
+		if err = decodeAgentJSON(c, &req, 2<<10); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		items, err := svc.PreviewMCPAccess(user.ID, req.Scopes, req.Restricted)
+		if err != nil {
+			failService(c, service.MCPPublicError(err))
+			return
+		}
+		ok(c, items)
+	})
 	access.POST("/tokens", func(c *gin.Context) {
 		user, err := currentUser(c, svc)
 		if err != nil {
@@ -175,7 +196,12 @@ func RegisterMCPServerRoutes(api *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-		items, err := svc.MCPListOperations(user.ID, c.Query("kind"), page)
+		var items any
+		if c.Query("kind") == "history" {
+			items, err = svc.MCPOperationHistory(user.ID, c.Query("canvasId"), c.Query("type"), c.Query("status"), page)
+		} else {
+			items, err = svc.MCPListOperations(user.ID, c.Query("kind"), page)
+		}
 		if err != nil {
 			failService(c, service.MCPPublicError(err))
 			return

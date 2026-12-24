@@ -6,7 +6,7 @@ import { ExternalLink, Pencil, PlugZap, Plus, RefreshCw, Search, ShieldCheck, Tr
 import { WorkspaceErrorState, WorkspaceNoResultsState, WorkspaceState } from "@/components/layout/workspace-state";
 import { SegmentedControl } from "@/components/ui/base/segmented-control";
 import { useUserStore } from "@/stores/use-user-store";
-import { deleteMCPConnection, deleteMCPTemplate, listMCPConnections, listMCPTemplates, testMCPConnection, type MCPConnection, type MCPManagementScope, type MCPServerTemplate } from "@/services/api/agent-mcp";
+import { deleteMCPConnection, deleteMCPTemplate, listMCPConnections, listMCPTemplates, checkMCPConnection, type MCPConnection, type MCPManagementScope, type MCPServerTemplate } from "@/services/api/agent-mcp";
 import { MCPConnectionEditor } from "./mcp-connection-editor";
 import { MCPTemplateEditor } from "./mcp-template-editor";
 import { safeMCPHomepage } from "./mcp-form";
@@ -77,7 +77,7 @@ function ConnectionCard({ connection, editable, busy, disabled, onEdit, onTest, 
                             配置
                         </Button>
                         <Button size="small" icon={<RefreshCw className="size-3.5" />} onClick={onTest} loading={busy} disabled={disabled}>
-                            检测连接
+                            测试连接
                         </Button>
                         <Button size="small" type="text" danger icon={<Trash2 className="size-3.5" />} onClick={onRemove} disabled={disabled}>
                             移除
@@ -188,10 +188,8 @@ function MCPManagerContent({ scope, userId, initialTab, onTabChange }: { scope: 
     const testConnection = async (connection: MCPConnection) => {
         setBusyId(connection.id);
         try {
-            const next = await testMCPConnection(scope, connection.id);
-            applyConnection(next);
-            setEditor({ connection: next, template: catalog.data?.items.find((item) => item.id === next.templateId) });
-            message.success(next.tools.length ? `已发现 ${next.tools.length} 个工具，请选择允许使用的工具` : "连接成功，服务暂未提供工具");
+            const { toolCount } = await checkMCPConnection(scope, connection.id);
+            message.success(toolCount ? `连接正常，服务提供 ${toolCount} 个工具。可在配置中刷新工具，当前授权已保留。` : "连接正常，服务暂未提供工具。现有授权未变更。");
         } catch (error) {
             message.error(error instanceof Error ? error.message : "MCP 连接检测失败");
             void queryClient.invalidateQueries({ queryKey: connectionKey });

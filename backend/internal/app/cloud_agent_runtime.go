@@ -85,16 +85,6 @@ type cloudAgentReadLoopError struct {
 	ReasonCode string
 }
 
-func (e *cloudAgentReadLoopError) reasonCode() string {
-	if e == nil || e.ReasonCode == "" {
-		if e != nil && e.Budget {
-			return "read_budget_exceeded"
-		}
-		return "repeated_read_guard"
-	}
-	return e.ReasonCode
-}
-
 func (e *cloudAgentReadLoopError) Error() string {
 	if e == nil {
 		return "Agent 重复读取护栏已触发"

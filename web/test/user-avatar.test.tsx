@@ -22,7 +22,8 @@ describe("shared user avatar image sources", () => {
         }
         const privateAvatar = renderAvatar("/api/auth/profile/avatar/user-1?v=012abc");
         expect(privateAvatar).not.toContain("<img");
-        expect(privateAvatar).toContain("lucide-circle-user-round");
+        expect(privateAvatar).toContain('data-avatar-kind="initial"');
+        expect(privateAvatar).toContain("user-avatar-initial");
     });
 
     test("rejects unrelated relative URLs, traversal, protocol-relative and executable sources", () => {
@@ -40,14 +41,19 @@ describe("shared user avatar image sources", () => {
         ]) {
             const markup = renderAvatar(source);
             expect(markup).not.toContain("<img");
-            expect(markup).toContain("<svg");
+            expect(markup).toContain('data-avatar-kind="initial"');
         }
     });
 
-    test("preserves sidebar icon styling when using the system default", () => {
-        const markup = renderToStaticMarkup(<UserAvatar user={user} className="size-7" iconClassName="app-workspace-account-icon" />);
-        expect(markup).toContain("app-workspace-account-icon");
-        expect(markup).not.toContain("<img");
+    test("renders initial badge or silhouette fallback when using the system default", () => {
+        const initialMarkup = renderToStaticMarkup(<UserAvatar user={user} className="size-7" iconClassName="app-workspace-account-icon" />);
+        expect(initialMarkup).toContain('data-avatar-kind="initial"');
+        expect(initialMarkup).toContain(">U<");
+        expect(initialMarkup).not.toContain("<img");
+        const silhouetteMarkup = renderToStaticMarkup(<UserAvatar user={{ ...user, displayName: "", username: "13800138000" }} className="size-7" iconClassName="app-workspace-account-icon" />);
+        expect(silhouetteMarkup).toContain('data-avatar-kind="silhouette"');
+        expect(silhouetteMarkup).toContain("app-workspace-account-icon");
+        expect(silhouetteMarkup).toContain("<svg");
     });
 });
 
@@ -107,16 +113,21 @@ describe("system avatar catalog and shared rendering", () => {
         }
     });
 
-    test("renders the selected icon globally and overrides inherited image URLs", () => {
-        const iconClasses = ["lucide-circle-user-round", "lucide-clapperboard", "lucide-camera", "lucide-cat", "lucide-rabbit", "lucide-bot", "lucide-rocket", "lucide-sparkles"];
+    test("renders the selected preset globally and overrides inherited image URLs", () => {
+        const iconClasses = [null, "lucide-clapperboard", "lucide-camera", "lucide-cat", "lucide-rabbit", "lucide-bot", "lucide-rocket", "lucide-sparkles"];
         for (const [index, preset] of DEFAULT_USER_AVATARS.entries()) {
             const markup = renderToStaticMarkup(
                 <UserAvatar user={{ ...user, avatarMode: "default", avatarPreset: preset.id, avatarUrl: "https://example.com/inherited.png" }} className="creation-user-avatar" iconClassName="size-6 app-workspace-account-icon" />,
             );
             expect(markup).not.toContain("<img");
-            expect(markup).toContain(iconClasses[index]);
             expect(markup).toContain("creation-user-avatar");
-            expect(markup).toContain("app-workspace-account-icon");
+            if (preset.id === "person") {
+                expect(markup).toContain('data-avatar-kind="initial"');
+                expect(markup).toContain("user-avatar-initial");
+            } else {
+                expect(markup).toContain(iconClasses[index]!);
+                expect(markup).toContain("app-workspace-account-icon");
+            }
         }
     });
 
@@ -125,6 +136,6 @@ describe("system avatar catalog and shared rendering", () => {
         expect(markup).toContain("<img");
         expect(markup).not.toContain("lucide-cat");
         const legacyDefault = renderToStaticMarkup(<UserAvatar user={{ ...user, avatarMode: "default" }} />);
-        expect(legacyDefault).toContain("lucide-circle-user-round");
+        expect(legacyDefault).toContain('data-avatar-kind="initial"');
     });
 });

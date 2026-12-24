@@ -47,7 +47,7 @@ describe("workspace sidebar checkin card", () => {
         expect(card).toContain("checkinCredits()");
         expect(block).toContain("background: var(--user-surface);");
         expect(block).toContain("background: var(--user-ink);");
-        expect(block).toContain("color: #10b981;");
-        expect(block).not.toMatch(/#(?:dbeafe|e8f1ff|eef4ff|e6f0ff|d6e8ff)/i);
+        expect(block).toContain("color: var(--user-ink);");
+        expect(block).not.toMatch(/#(?:dbeafe|e8f1ff|eef4ff|e6f0ff|d6e8ff|10b981)/i);
     });
 });

@@ -14,6 +14,8 @@ type EcommerceProject struct {
 	Status    string `json:"status" gorm:"size:32;not null"`
 	DraftJSON string `json:"draftJson" gorm:"type:text;not null"`
 	PlanJSON  string `json:"planJson" gorm:"type:text;not null"`
+	// Automatically synced storyboard text and timing, independent of ordinary draft reads and saves.
+	MCPScriptJSON string `json:"-" gorm:"column:mcp_script_json;type:text;not null;default:''"`
 	// ActiveRoundID separates the bounded active plan from archived rounds. It is
 	// empty on projects created before rounds existed until their first save.
 	ActiveRoundID string    `json:"activeRoundId,omitempty" gorm:"size:64;index"`
@@ -119,19 +121,24 @@ type EcommerceCreativeRecommendation struct {
 // EcommerceImageVersion keeps a slot's editable snapshot; task outputs remain
 // authoritative for resource and asset identities.
 type EcommerceImageVersion struct {
-	ID             string `json:"id"`
-	TaskID         string `json:"taskId"`
-	Prompt         string `json:"prompt"`
-	Copy           string `json:"copy"`
-	NegativePrompt string `json:"negativePrompt"`
-	ManualPrompt   bool   `json:"manualPrompt,omitempty"`
-	ImageModel     string `json:"imageModel"`
-	Ratio          string `json:"ratio"`
-	Resolution     string `json:"resolution"`
-	CreatedAt      string `json:"createdAt,omitempty"`
+	ProductReferenceIDs []string `json:"productReferenceIds,omitempty"`
+	EditRequest         string   `json:"editRequest,omitempty"`
+	ID                  string   `json:"id"`
+	TaskID              string   `json:"taskId"`
+	Prompt              string   `json:"prompt"`
+	Copy                string   `json:"copy"`
+	NegativePrompt      string   `json:"negativePrompt"`
+	ManualPrompt        bool     `json:"manualPrompt,omitempty"`
+	ImageModel          string   `json:"imageModel"`
+	Ratio               string   `json:"ratio"`
+	Resolution          string   `json:"resolution"`
+	CreatedAt           string   `json:"createdAt,omitempty"`
 }
 
 type EcommercePlanTask struct {
+	ProductReferenceIDs  []string                  `json:"productReferenceIds,omitempty"`
+	GroupID              string                    `json:"groupId,omitempty"`
+	Reused               bool                      `json:"reused,omitempty"`
 	SourceDraft          json.RawMessage           `json:"sourceDraft,omitempty"`
 	ID                   string                    `json:"id"`
 	ImageType            string                    `json:"imageType"`
@@ -158,6 +165,7 @@ type EcommercePlanTask struct {
 	TaskID               string                    `json:"taskId,omitempty"`
 	Versions             []EcommerceImageVersion   `json:"versions,omitempty"`
 	ReferenceScreen      *EcommerceReferenceScreen `json:"referenceScreen,omitempty"`
+	LayoutReferenceID    string                    `json:"layoutReferenceId,omitempty"`
 	// RoundID is attached only when serving archived rounds, so the client can
 	// address a history edit without re-reading the whole project.
 	RoundID string `json:"roundId,omitempty" gorm:"-"`
@@ -175,7 +183,17 @@ type EcommerceReferenceScreen struct {
 	ResourceID       string  `json:"resourceId,omitempty"`
 }
 
+type EcommerceSample struct {
+	ImageID     string `json:"imageId"`
+	TaskID      string `json:"taskId"`
+	ResourceID  string `json:"resourceId"`
+	GroupID     string `json:"groupId,omitempty"`
+	Description string `json:"description"`
+}
+
 type EcommercePlan struct {
+	TrialImageID     string              `json:"trialImageId,omitempty"`
+	Sample           *EcommerceSample    `json:"sample,omitempty"`
 	InputSignature   string              `json:"inputSignature,omitempty"`
 	ProductSummary   string              `json:"productSummary"`
 	ConfirmedFacts   []string            `json:"confirmedFacts"`

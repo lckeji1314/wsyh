@@ -1,6 +1,9 @@
-import { Button, Input } from "antd";
-import { PackageOpen, Sparkles } from "lucide-react";
-import type { EcommerceDraft, EcommercePlan } from "@/services/api/ecommerce";
+import { Checkbox, Input, Popconfirm } from "antd";
+import { ChevronDown, ChevronUp, PackageOpen, PencilLine, Save } from "lucide-react";
+import { useId, useState } from "react";
+import { CachedResourceImage } from "@/components/cached-resource-image";
+import type { EcommerceDraft } from "@/services/api/ecommerce";
+import { resourceStorageKey } from "@/services/api/resources";
 
 const coreFields = [
     ["productName", "商品名称", "例如：便携式香薰机"],
@@ -36,9 +39,10 @@ export function ProductFields({ draft, onChange, disabled }: ProductFieldsProps)
     return (
         <div className="ecs-product-fields">
             <div className="ecs-brief-fields">{coreFields.map(field)}</div>
-            <details className="ecs-fold">
+            <details className="ecs-fold ecs-extra-fold">
                 <summary>
-                    更多资料
+                    <ChevronDown size={15} className="ecs-fold-chevron" aria-hidden />
+                    <strong>更多资料</strong>
                     <span>{filled ? `已填 ${filled} 项` : "品牌、材质、规格等"}</span>
                 </summary>
                 <div className="ecs-brief-fields">{extraFields.map(field)}</div>
@@ -47,50 +51,79 @@ export function ProductFields({ draft, onChange, disabled }: ProductFieldsProps)
     );
 }
 
-export function ProductBrief({
-    draft,
-    plan,
-    onChange,
-    disabled,
-    canPlan,
-    onPlan,
-    goal,
-    price,
-}: ProductFieldsProps & {
-    plan: EcommercePlan | null;
-    canPlan: boolean;
-    onPlan?: () => void;
-    goal: string;
-    price?: number | null;
-}) {
-    const photoCount = draft.references.filter((ref) => ref.role === "primary" || ref.role === "detail").length;
+type ProductBriefProps = ProductFieldsProps & {
+    identity?: { name: string; context: string; cover?: string };
+    onSave?: () => void;
+    onNewProduct?: () => void;
+};
+
+export function ProductBrief({ draft, onChange, disabled, identity, onSave, onNewProduct }: ProductBriefProps) {
+    const fieldsId = useId();
+    const [editing, setEditing] = useState(true);
+    const summary = identity ? [draft.specifications, draft.colors, identity.context].filter(Boolean).join(" · ") : [draft.productName, draft.category].filter(Boolean).join(" · ") || draft.description || "可补充商品名称和已核实的卖点";
+    const placeholder = <PackageOpen size={20} aria-hidden />;
     return (
-        <section className="ecs-brief" aria-label="商品档案">
+        <section className="ecs-brief ecs-brief-compact" aria-label="商品档案">
             <header>
-                <PackageOpen size={20} aria-hidden />
-                <div>
-                    <strong>商品资料</strong>
-                    <p>
-                        {photoCount ? `${photoCount} 张商品图 · ` : ""}
-                        {goal} · 图片和视频共用
-                    </p>
-                </div>
-                {onPlan && (
-                    <Button type="primary" icon={<Sparkles size={15} />} disabled={!canPlan} onClick={onPlan}>
-                        分析商品并策划
-                    </Button>
+                {identity?.cover ? (
+                    <span className="ecs-product-cover">
+                        <CachedResourceImage storageKey={resourceStorageKey(identity.cover)} variant="thumbnail" alt="" fallback={placeholder} />
+                    </span>
+                ) : (
+                    placeholder
                 )}
-            </header>
-            <ProductFields draft={draft} onChange={onChange} disabled={disabled} />
-            {onPlan && <p>先看每张图的卖点、构图和文案，确认后出图。{price != null && `本次策划约 ${Number(price.toFixed(3))} 积分。`}</p>}
-            {plan && plan.images.length > 0 && (
-                <div className="ecs-brief-summary">
-                    <strong>商品分析摘要</strong>
-                    <p>{plan.productSummary}</p>
-                    {plan.confirmedFacts.length > 0 && <p>已提供的事实 · {plan.confirmedFacts.join(" · ")}</p>}
-                    {plan.uncertainFacts.length > 0 && <p>待核实 · {plan.uncertainFacts.join("、")}</p>}
+                <div className={identity ? "ecs-project-line" : undefined}>
+                    <strong title={identity?.name}>{identity?.name || "商品资料"}</strong>
+                    <p title={summary}>{summary}</p>
                 </div>
-            )}
+                <button type="button" className="ecs-brief-edit" aria-expanded={editing} aria-controls={fieldsId} onClick={() => setEditing((value) => !value)}>
+                    {editing ? <ChevronUp size={15} aria-hidden /> : <PencilLine size={15} aria-hidden />}
+                    {editing ? "收起" : "编辑资料"}
+                </button>
+            </header>
+            <div id={fieldsId} hidden={!editing}>
+                <ProductFields draft={draft} onChange={onChange} disabled={disabled} />
+                {onSave && (
+                    <div className="ecs-profile-options">
+                        <strong className="ecs-profile-title">下次用此商品继续创作时</strong>
+                        <div className="ecs-profile-checks">
+                            {(
+                                [
+                                    ["keepStyle", "沿用已确认的视觉风格"],
+                                    ["keepModel", "沿用已选择的模特"],
+                                    ["keepInstruction", "沿用本轮文字要求（含临时活动）"],
+                                ] as const
+                            ).map(([key, label]) => {
+                                const checked = Boolean(draft.productProfile?.[key]);
+                                return (
+                                    <Checkbox
+                                        key={key}
+                                        className={`ecs-profile-check${checked ? " is-checked" : ""}`}
+                                        disabled={disabled}
+                                        checked={checked}
+                                        onChange={(event) => onChange({ productProfile: { keepStyle: false, keepModel: false, keepInstruction: false, ...draft.productProfile, [key]: event.target.checked } })}
+                                    >
+                                        {label}
+                                    </Checkbox>
+                                );
+                            })}
+                        </div>
+                        <div className="ecs-profile-actions">
+                            <button className="ecs-profile-save" type="button" disabled={disabled} onClick={onSave}>
+                                <Save size={14} aria-hidden />
+                                保存商品及草稿
+                            </button>
+                            {onNewProduct && (
+                                <Popconfirm title="另开项目制作新商品？" description="已保存的商品和作品会保留。若有未保存的修改，请先取消并保存草稿。" okText="另开项目" cancelText="取消" onConfirm={onNewProduct} disabled={disabled}>
+                                    <button className="ecs-profile-switch" type="button" disabled={disabled}>
+                                        更换商品
+                                    </button>
+                                </Popconfirm>
+                            )}
+                        </div>
+                    </div>
+                )}
+            </div>
         </section>
     );
 }

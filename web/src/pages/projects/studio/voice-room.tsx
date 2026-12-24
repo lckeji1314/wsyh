@@ -688,19 +688,21 @@ function VoiceTimeline({
                     {cutTimecode(position)} / {cutTimecode(duration)}
                 </time>
                 <span>{dubbed.length ? "联听剪辑内全部配音，含待核对旧轨" : "尚未采用，联听最新草稿"} · 虚线未采用 · 拖动调入点</span>
-                <Button
-                    size="small"
-                    disabled={playing}
-                    onClick={() => {
-                        jump(current.startMs);
-                        const box = scroller.current;
-                        if (box) box.scrollLeft = Math.max(0, (box.scrollWidth * current.startMs) / duration - box.clientWidth * 0.35);
-                        box?.querySelector(".voice-block.is-selected")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-                    }}
-                >
-                    定位本句
-                </Button>
-                <Select size="small" aria-label="时间轴缩放" value={scale} options={[1, 2, 4, 8].map((value) => ({ value, label: value + "×" }))} onChange={setScale} />
+                <div className="flex items-center gap-2">
+                    <Button
+                        size="small"
+                        disabled={playing}
+                        onClick={() => {
+                            jump(current.startMs);
+                            const box = scroller.current;
+                            if (box) box.scrollLeft = Math.max(0, (box.scrollWidth * current.startMs) / duration - box.clientWidth * 0.35);
+                            box?.querySelector(".voice-block.is-selected")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+                        }}
+                    >
+                        定位本句
+                    </Button>
+                    <Select className="voice-timeline-zoom" size="small" aria-label="时间轴缩放" value={scale} popupMatchSelectWidth={false} options={[1, 2, 4, 8].map((value) => ({ value, label: value + "×" }))} onChange={setScale} />
+                </div>
             </div>
             {error && <em role="alert">{error}</em>}
             {playback

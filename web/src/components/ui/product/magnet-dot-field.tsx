@@ -28,6 +28,8 @@ export type MagnetDotFieldProps = {
      * 鼠标在周围空白或上层卡片外缘游走时均可平滑牵引点阵。
      */
     listenRef?: RefObject<HTMLElement | null>;
+    /** 暂停指针吸附并平滑回到静息态（例如用户正在输入提示词时）。 */
+    paused?: boolean;
     className?: string;
     style?: CSSProperties;
 };
@@ -61,7 +63,7 @@ function computeEdgeWeight(u: number, v: number, variant: "center" | "right"): n
  * MagnetDotField — 自适应加密磁吸点阵（基于 UI Moments #magnet-grid 升级版）。
  * 采用像素间距自适应铺排、三次平滑衰减力场与逐点余弦边缘羽化，消除边缘硬切断。
  */
-export function MagnetDotField({ spacing = 22, fallbackColumns = 28, fallbackRows = 12, radius = 144, maxPull = 11.5, dotSize = 3, baseOpacity = 0.22, maskVariant = "center", listenRef, className, style }: MagnetDotFieldProps) {
+export function MagnetDotField({ spacing = 22, fallbackColumns = 28, fallbackRows = 12, radius = 144, maxPull = 11.5, dotSize = 3, baseOpacity = 0.22, maskVariant = "center", listenRef, paused = false, className, style }: MagnetDotFieldProps) {
     const gridRef = useRef<HTMLDivElement>(null);
     const [gridShape, setGridShape] = useState<{ cols: number; rows: number }>({
         cols: fallbackColumns,
@@ -185,6 +187,11 @@ export function MagnetDotField({ spacing = 22, fallbackColumns = 28, fallbackRow
             }
         };
 
+        if (paused) {
+            resetNodes();
+            return;
+        }
+
         const handlePointerMove = (event: PointerEvent) => {
             if (event.pointerType === "touch") return;
             pointerX = event.clientX;
@@ -208,7 +215,7 @@ export function MagnetDotField({ spacing = 22, fallbackColumns = 28, fallbackRow
             target.removeEventListener("pointermove", handlePointerMove);
             target.removeEventListener("pointerleave", handlePointerLeave);
         };
-    }, [cols, rows, radius, maxPull, edgeWeights, listenRef]);
+    }, [cols, rows, radius, maxPull, edgeWeights, listenRef, paused]);
 
     return (
         <div

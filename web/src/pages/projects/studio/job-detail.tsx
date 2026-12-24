@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useRef } from "react";
+import { useCopyText } from "@/hooks/use-copy-text";
 import { useResourceMediaRefresh } from "@/hooks/use-resource-access-revision";
-import { App, Button } from "antd";
+import { Button } from "antd";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
 import { AlertCircle, CheckCircle2, Clock3, Copy, Crosshair, Loader2, XCircle } from "lucide-react";
 
@@ -181,13 +182,8 @@ export function JobDetailModal({ projectId, job, onClose, onLocate }: { projectI
 }
 
 function AttemptCard({ attempt, index, latest }: { attempt: DramaJobAttempt; index: number; latest: boolean }) {
-    const { message } = App.useApp();
+    const copyText = useCopyText();
     const task = attempt.task;
-    const copy = (text: string) =>
-        void navigator.clipboard.writeText(text).then(
-            () => message.success("已复制"),
-            () => message.error("复制失败"),
-        );
     return (
         <article className={`drama-jobd-attempt ${latest ? "is-latest" : ""}`}>
             <header>
@@ -223,7 +219,7 @@ function AttemptCard({ attempt, index, latest }: { attempt: DramaJobAttempt; ind
                     <AlertCircle className="size-4 shrink-0" />
                     <p>{attempt.error}</p>
                     <Tooltip title="复制错误信息">
-                        <Button size="small" type="text" icon={<Copy className="size-3.5" />} aria-label="复制错误信息" onClick={() => copy(attempt.error!)} />
+                        <Button size="small" type="text" icon={<Copy className="size-3.5" />} aria-label="复制错误信息" onClick={() => void copyText(attempt.error!, "已复制")} />
                     </Tooltip>
                 </div>
             ) : null}
@@ -239,7 +235,7 @@ function AttemptCard({ attempt, index, latest }: { attempt: DramaJobAttempt; ind
                             aria-label="复制提示词"
                             onClick={(event) => {
                                 event.preventDefault();
-                                copy(task.prompt);
+                                void copyText(task.prompt, "已复制");
                             }}
                         />
                     </summary>

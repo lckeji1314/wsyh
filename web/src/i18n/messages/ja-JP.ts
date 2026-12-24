@@ -52,8 +52,6 @@ export const jaJP: Messages = {
             projects: "ショートドラマスタジオ",
             ecommerce: "EC エージェント",
             canvas: "フリーキャンバス",
-            toolboxImage: "画像生成",
-            toolboxVideo: "映像制作",
             skills: "スキル",
             plugins: "プラグイン",
             mcp: "MCP 接続",
@@ -81,8 +79,6 @@ export const jaJP: Messages = {
             plugins: "プラグイン",
             mcp: "MCP 接続",
             settings: "設定",
-            toolboxImage: "画像生成",
-            toolboxVideo: "映像制作",
         },
     },
     shell: {
@@ -284,6 +280,7 @@ export const jaJP: Messages = {
             mismatch: "パスワードが一致しません",
             success: "パスワードを再設定しました。新しいパスワードでログインしてください。",
             failed: "パスワードの再設定に失敗しました",
+            mailHelp: "認証コードが届かない場合",
             notReceived:
                 "メールが届かない場合は、迷惑メールフォルダを確認し、アカウントに連携したメールアドレスか確認してください。電話番号や LinuxDO で登録しパスワード未設定のアカウントはメールで復旧できません。元の方法でログインし、アカウント設定でパスワードを設定してください。",
         },

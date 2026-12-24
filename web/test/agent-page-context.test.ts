@@ -32,6 +32,11 @@ test("工作区只使用已登记的目的地和当前账号可进入的页面",
     expect(workspaceAgentDestination({ canvasId: "oKLKAjtTAxPhtQ36wn5GI" }, access)).toBe("/canvas/oKLKAjtTAxPhtQ36wn5GI");
     expect(workspaceAgentDestination({ pageId: "channels", setup: true }, { ...access, admin: true })).toBe("/admin/channels?setup=new");
     expect(workspaceAgentPage("/teams/team-A/wallet", { ...access, admin: true })).toBeUndefined();
+    const features = { ...access.features, ecommerceEnabled: true, imageWorkbenchEnabled: true, ecommerceVideoEnabled: true, videoWorkbenchEnabled: false };
+    expect(workspaceAgentDestination({ pageId: "image" }, { ...access, features })).toBe("/ecommerce?mode=image-tools");
+    expect(workspaceAgentDestination({ pageId: "video" }, { ...access, features })).toBe("/ecommerce?mode=video");
+    for (const pageId of ["image", "video"]) expect(workspaceAgentDestination({ pageId }, { ...access, features: { ...features, ecommerceEnabled: false } })).toBeUndefined();
+    expect(workspaceAgentDestination({ pageId: "video" }, { ...access, features: { ...features, ecommerceVideoEnabled: false, videoWorkbenchEnabled: true } })).toBeUndefined();
 });
 
 describe("当前短剧页面目标", () => {

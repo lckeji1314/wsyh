@@ -10,6 +10,38 @@ import (
 	"yingce/backend/internal/workbench"
 )
 
+func TestWorkbenchEcommerceSampleChecksBeforeCharging(t *testing.T) {
+	s, db, _, _ := ecommerceCreationTestService(t)
+	project, err := s.CreateEcommerceProject("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := model.EcommercePlan{Sample: &model.EcommerceSample{TaskID: "sample", ImageID: "slot", ResourceID: "original"}, Images: []model.EcommercePlanTask{{ID: "slot", TaskID: "sample"}}}
+	raw, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.EcommerceProject{}).Where("id = ?", project.ID).Update("plan_json", string(raw)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Task{ID: "sample", ProjectID: project.ID, UserID: "user", Type: "canvas_image", Status: model.TaskStatusSucceeded, ResultJSON: `{"images":[{"resourceId":"original"}]}`}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Resource{ID: "original", UserID: "user", Kind: "image", Status: model.ResourceStatusReady}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ task, issue string }{{"outdated", "样稿已更换"}, {"sample", "未引用"}} {
+		req := WorkbenchTaskInput{Kind: WorkbenchKindImage, EcommerceProjectID: project.ID, EcommerceSampleTaskID: tc.task, References: []workbench.TaskReference{{Kind: "image", ResourceID: "different"}}}
+		if _, err := s.CreateWorkbenchTask("user", req, "", ""); err == nil || !strings.Contains(err.Error(), tc.issue) {
+			t.Fatalf("missing sample validation: %v", err)
+		}
+	}
+	var count int64
+	if err := db.Model(&model.BillingOrder{}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("invalid sample created a billing order: %d %v", count, err)
+	}
+}
+
 func TestWorkbenchTemplateGenericAdmissionUsesStoredSchema(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
 	if err := db.AutoMigrate(&model.WorkbenchTool{}, &model.WorkbenchPreset{}); err != nil {
@@ -269,11 +301,12 @@ func TestCreateWorkbenchVideoTaskUsesReferenceModeAndPrice(t *testing.T) {
 	}
 }
 
-func TestWorkbenchVideoCatalogUsesOwnedEcommerceScope(t *testing.T) {
+func TestWorkbenchCatalogUsesOwnedEcommerceScope(t *testing.T) {
 	s, db, _, _ := creationTestService(t)
 	for _, record := range []any{
 		&model.EcommerceProject{ID: "owned-commerce", UserID: "user", DraftJSON: "{}", PlanJSON: "{}", Revision: 1},
 		&model.EcommerceProject{ID: "foreign-commerce", UserID: "other", DraftJSON: "{}", PlanJSON: "{}", Revision: 1},
+		&model.WorkbenchTool{ID: "image-tool", Kind: WorkbenchKindImage, Name: "Product photo", Enabled: true, Version: 1},
 		&model.WorkbenchTool{ID: "video-tool", Kind: WorkbenchKindVideo, Name: "Product motion", Enabled: true, Version: 1},
 	} {
 		if err := db.Create(record).Error; err != nil {
@@ -281,8 +314,8 @@ func TestWorkbenchVideoCatalogUsesOwnedEcommerceScope(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		name, kind, projectID, want        string
-		ecommerce, productVideo, filmVideo bool
+		name, kind, projectID, want               string
+		ecommerce, image, productVideo, filmVideo bool
 	}{
 		{name: "product_video_independent", kind: WorkbenchKindVideo, projectID: "owned-commerce", ecommerce: true, productVideo: true},
 		{name: "ordinary_video_stays_closed", kind: WorkbenchKindVideo, ecommerce: true, productVideo: true, want: "视频暂未开放"},
@@ -291,11 +324,17 @@ func TestWorkbenchVideoCatalogUsesOwnedEcommerceScope(t *testing.T) {
 		{name: "product_video_disabled", kind: WorkbenchKindVideo, projectID: "owned-commerce", ecommerce: true, filmVideo: true, want: "电商视频"},
 		{name: "foreign_project", kind: WorkbenchKindVideo, projectID: "foreign-commerce", ecommerce: true, productVideo: true, want: "项目不存在"},
 		{name: "missing_project", kind: WorkbenchKindVideo, projectID: "missing-commerce", ecommerce: true, productVideo: true, want: "项目不存在"},
-		{name: "image_cannot_reuse_video_scope", kind: WorkbenchKindImage, projectID: "owned-commerce", ecommerce: true, productVideo: true, want: "仅用于商品视频"},
+		{name: "product_image_independent", kind: WorkbenchKindImage, projectID: "owned-commerce", ecommerce: true, image: true},
+		{name: "ordinary_image_enabled", kind: WorkbenchKindImage, image: true},
+		{name: "image_parent_disabled", kind: WorkbenchKindImage, projectID: "owned-commerce", image: true, want: "电商创作"},
+		{name: "image_cannot_reuse_video_scope", kind: WorkbenchKindImage, projectID: "owned-commerce", ecommerce: true, productVideo: true, want: "生图暂未开放"},
+		{name: "image_foreign_project", kind: WorkbenchKindImage, projectID: "foreign-commerce", ecommerce: true, image: true, want: "项目不存在"},
+		{name: "invalid_kind", kind: "audio", projectID: "owned-commerce", ecommerce: true, image: true, productVideo: true, want: "工作台类型无效"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			features := defaultFeatureAvailability()
-			features.EcommerceEnabled, features.EcommerceVideoEnabled, features.VideoWorkbenchEnabled = tc.ecommerce, tc.productVideo, tc.filmVideo
+			features.EcommerceEnabled, features.ImageWorkbenchEnabled = tc.ecommerce, tc.image
+			features.EcommerceVideoEnabled, features.VideoWorkbenchEnabled = tc.productVideo, tc.filmVideo
 			saveAdmissionFeatures(t, s, features)
 			tools, err := s.PublicWorkbenchTools("user", tc.kind, tc.projectID)
 			if tc.want != "" {
@@ -304,7 +343,7 @@ func TestWorkbenchVideoCatalogUsesOwnedEcommerceScope(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || len(tools) != 1 || tools[0].ID != "video-tool" {
+			if err != nil || len(tools) != 1 || tools[0].ID != tc.kind+"-tool" {
 				t.Fatalf("shared directory=%+v, error=%v", tools, err)
 			}
 		})

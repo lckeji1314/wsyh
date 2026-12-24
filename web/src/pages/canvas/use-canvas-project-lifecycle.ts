@@ -23,7 +23,7 @@ import { startCanvasSyncPolling } from "@/services/canvas-sync-polling";
 import { subscribeCanvasRealtime } from "@/services/canvas-realtime";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { waitForCanvasSync } from "@/lib/canvas/sync-recovery";
-import { canvasDraftNavigationState, flushCanvasStorePersistence, useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
+import { canvasDraftNavigationState, flushCanvasStorePersistence, readCanvasViewport, saveCanvasViewport, useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
 import { useCanvasThemeStore } from "@/stores/canvas/use-canvas-theme-store";
 import { useSyncProgressStore } from "@/stores/use-sync-progress-store";
 import { useUserStore } from "@/stores/use-user-store";
@@ -107,7 +107,14 @@ export function useCanvasProjectLifecycle({
     const [loadError, setLoadError] = useState("");
     const [loadAttempt, setLoadAttempt] = useState(0);
     const [agentFocus, setAgentFocus] = useState<{ projectId: string; focus: AgentCanvasFocus } | null>(null);
-    const viewportSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const lastViewport = useRef<{ scope: string; value: ViewportTransform } | null>(null);
+    const persistViewport = useCallback(() => {
+        const previous = lastViewport.current;
+        const next = viewportRef.current;
+        if (!previous || previous.scope !== getActiveUserScope() || (next.x === previous.value.x && next.y === previous.value.y && next.k === previous.value.k)) return;
+        saveCanvasViewport(projectId, next, previous.scope);
+        previous.value = next;
+    }, [projectId, viewportRef]);
 
     const observedContentRef = useRef<CanvasHistorySnapshot | null>(null);
     const persistentNodesRef = useRef<CanvasNodeData[]>([]);
@@ -150,22 +157,15 @@ export function useCanvasProjectLifecycle({
             observedContentRef.current = snapshot;
             chatSessionsRef.current = snapshot.chatSessions;
             activeChatIdRef.current = snapshot.activeChatId;
-            const rawViewport = targetProject.viewport;
-            const safeViewport =
-                rawViewport &&
-                typeof rawViewport === "object" &&
-                typeof rawViewport.x === "number" &&
-                Number.isFinite(rawViewport.x) &&
-                typeof rawViewport.y === "number" &&
-                Number.isFinite(rawViewport.y) &&
-                typeof rawViewport.k === "number" &&
-                Number.isFinite(rawViewport.k) &&
-                rawViewport.k > 0
-                    ? rawViewport
-                    : { x: 0, y: 0, k: 1 };
+            // 缓存先打开后，远端内容到达时保留用户刚刚移动到的位置。
+            if (!editorReadyRef.current) {
+                const initial = readCanvasViewport(targetProject);
+                lastViewport.current = { scope: getActiveUserScope(), value: initial };
+                viewportRef.current = initial;
+                setViewport(initial);
+            }
             nodesRef.current = snapshot.nodes;
             connectionsRef.current = snapshot.connections;
-            viewportRef.current = safeViewport;
             setNodes(snapshot.nodes);
             setConnections(snapshot.connections);
             setChatSessions(snapshot.chatSessions);
@@ -174,7 +174,6 @@ export function useCanvasProjectLifecycle({
             useCanvasThemeStore.getState().setTheme(canvasAppearanceBaseTheme(snapshot.canvasAppearance, fallbackTheme));
             setBackgroundMode(snapshot.backgroundMode);
             setShowImageInfo(snapshot.showImageInfo);
-            setViewport(safeViewport);
             resetHistory(snapshot);
             editorReadyRef.current = true;
             setProjectLoaded(true);
@@ -418,29 +417,23 @@ export function useCanvasProjectLifecycle({
         const stored = useCanvasStore.getState().projects.find((project) => project.id === projectId);
         // 远端结果投影到编辑器不是一次本地编辑，避免改写时间戳并触发反向保存。
         if (stored && sameCanvasPatch(stored, patch)) return;
-        updateProject(projectId, patch);
-    }, [activeChatId, backgroundMode, canvasAppearance, chatSessions, connections, persistentNodes, projectId, projectLoaded, showImageInfo, updateProject]);
+        updateProject(projectId, { ...patch, viewport: viewportRef.current });
+    }, [activeChatId, backgroundMode, canvasAppearance, chatSessions, connections, persistentNodes, projectId, projectLoaded, showImageInfo, updateProject, viewportRef]);
 
     useEffect(() => {
         if (!projectLoaded) return;
-        if (viewportSaveTimerRef.current) clearTimeout(viewportSaveTimerRef.current);
-        viewportSaveTimerRef.current = setTimeout(() => {
-            updateProject(projectId, { viewport: viewportRef.current });
-            viewportSaveTimerRef.current = null;
-        }, 500);
-        return () => {
-            if (viewportSaveTimerRef.current) clearTimeout(viewportSaveTimerRef.current);
-        };
-    }, [projectId, projectLoaded, updateProject, viewport, viewportRef]);
+        const timer = setTimeout(persistViewport, 500);
+        return () => clearTimeout(timer);
+    }, [projectLoaded, persistViewport, viewport]);
 
-    useEffect(
-        () => () => {
-            if (!projectLoaded) return;
-            if (viewportSaveTimerRef.current) clearTimeout(viewportSaveTimerRef.current);
-            updateProject(projectId, { viewport: viewportRef.current });
-        },
-        [projectId, projectLoaded, updateProject, viewportRef],
-    );
+    useEffect(() => {
+        if (!projectLoaded) return;
+        window.addEventListener("pagehide", persistViewport);
+        return () => {
+            window.removeEventListener("pagehide", persistViewport);
+            persistViewport();
+        };
+    }, [projectLoaded, persistViewport]);
 
     const createAndOpenProject = useCallback(() => {
         trackSiteTrafficAction("new_canvas");
@@ -492,10 +485,10 @@ export function useCanvasProjectLifecycle({
                 });
                 observedContentRef.current = snapshot;
             }
-            updateProject(projectId, { viewport: viewportRef.current });
+            persistViewport();
             if (options.flush !== false) await waitForCanvasSync(flushCanvasStorePersistence());
         },
-        [activeChatId, backgroundMode, canvasAppearance, chatSessions, connectionsRef, nodesRef, projectId, showImageInfo, updateProject, viewportRef],
+        [activeChatId, backgroundMode, canvasAppearance, chatSessions, connectionsRef, nodesRef, persistViewport, projectId, showImageInfo, updateProject, viewportRef],
     );
 
     const saveCanvasProject = useCallback(

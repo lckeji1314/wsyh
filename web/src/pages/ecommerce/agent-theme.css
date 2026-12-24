@@ -13,7 +13,6 @@
     .commerce-market-modal,
     .ecs-material-modal,
     .commerce-material-picker,
-    .commerce-queue-popover,
     .commerce-style-picker-root,
     .commerce-confirm-modal,
     .commerce-hint,
@@ -51,7 +50,6 @@ html.dark
         .commerce-market-modal,
         .ecs-material-modal,
         .commerce-material-picker,
-        .commerce-queue-popover,
         .commerce-style-picker-root,
         .commerce-confirm-modal,
         .commerce-hint,
@@ -78,7 +76,6 @@ html.dark
 
 /* ---------- 通用：小号数字角标 ---------- */
 .commerce-count-badge,
-.commerce-queue-badge,
 .commerce-material-count,
 .commerce-style-upload > span {
     display: inline-grid;
@@ -323,8 +320,7 @@ html.dark
 }
 .commerce-assistant-error .ant-btn,
 .flylep-stage-scroll > .ant-btn,
-.commerce-generated-card .ant-btn,
-.commerce-queue-panel .ant-btn {
+.commerce-generated-card .ant-btn {
     border-radius: 999px;
 }
 .flylep-stage-scroll > .ant-btn {
@@ -1258,287 +1254,6 @@ html.dark
     color: var(--cm-accent);
 }
 
-/* ---------- 画布：右上角操作、右下角图层、底部工具条 ---------- */
-.commerce-result-canvas .commerce-canvas-actions {
-    position: absolute;
-    top: 16px;
-    right: 16px;
-    z-index: 5;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-.ecommerce-page .commerce-canvas-actions .ant-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 36px;
-    padding: 0 15px;
-    border: 1px solid var(--cm-line);
-    border-radius: 999px;
-    background: var(--cm-glass);
-    color: var(--user-ink);
-    font-size: 13px;
-    font-weight: 500;
-    box-shadow: var(--cm-float-shadow);
-    backdrop-filter: blur(16px);
-    transition:
-        border-color 0.25s,
-        background 0.25s,
-        color 0.25s,
-        transform 0.25s var(--cm-ease);
-}
-.ecommerce-page .commerce-canvas-actions .ant-btn .ant-btn-icon {
-    display: inline-flex;
-    margin: 0;
-}
-.ecommerce-page .commerce-canvas-actions .ant-btn svg {
-    width: 16px;
-    height: 16px;
-    color: var(--user-ink-muted);
-}
-.ecommerce-page .commerce-canvas-actions .ant-btn:not(:disabled):hover {
-    border-color: var(--cm-line-strong);
-    background: var(--user-surface);
-    color: var(--user-ink);
-    transform: translateY(-1px);
-}
-.ecommerce-page .commerce-canvas-actions .ant-btn[aria-expanded="true"] {
-    border-color: var(--cm-line-strong);
-    background: var(--user-surface);
-}
-.ecommerce-page .commerce-canvas-actions .ant-btn:disabled {
-    border-color: var(--cm-line);
-    background: var(--cm-glass);
-    color: var(--user-ink-muted);
-    box-shadow: none;
-    opacity: 0.55;
-}
-.commerce-queue-trigger {
-    position: relative;
-    overflow: visible;
-}
-.commerce-queue-badge {
-    position: absolute;
-    top: -6px;
-    right: -6px;
-    min-width: 20px;
-    height: 20px;
-    border: 2px solid var(--user-surface);
-    animation: commerce-badge-pop 0.42s cubic-bezier(0.34, 1.56, 0.64, 1) both;
-}
-@keyframes commerce-badge-pop {
-    from {
-        transform: scale(0.4);
-        opacity: 0;
-    }
-    to {
-        transform: scale(1);
-        opacity: 1;
-    }
-}
-
-.commerce-result-canvas .commerce-canvas-layer-toggle {
-    position: absolute;
-    right: 16px;
-    bottom: 18px;
-    z-index: 5;
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    padding: 4px;
-    border: 1px solid var(--cm-line);
-    border-radius: 999px;
-    background: var(--cm-glass);
-    box-shadow: var(--cm-float-shadow);
-    backdrop-filter: blur(16px);
-}
-.commerce-result-canvas .commerce-canvas-layer-toggle button {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 34px;
-    min-height: 34px;
-    padding: 0 13px;
-    border: 0;
-    border-radius: 999px;
-    background: transparent;
-    color: var(--user-ink-muted);
-    cursor: pointer;
-    font-size: 12.5px;
-    font-weight: 500;
-    transition:
-        background 0.2s,
-        color 0.2s;
-}
-.commerce-result-canvas .commerce-canvas-layer-toggle button svg {
-    width: 16px;
-    height: 16px;
-}
-.commerce-result-canvas .commerce-canvas-layer-toggle button:hover:not(:disabled) {
-    background: var(--cm-track);
-    color: var(--user-ink);
-}
-.commerce-result-canvas .commerce-canvas-layer-toggle button[aria-expanded="true"],
-.commerce-result-canvas .commerce-canvas-layer-toggle button[aria-expanded="true"]:hover:not(:disabled) {
-    background: var(--cm-pill-bg);
-    color: var(--cm-pill-fg);
-    box-shadow: var(--cm-pill-shadow);
-}
-.commerce-result-canvas .commerce-canvas-layer-toggle button:disabled {
-    cursor: not-allowed;
-    opacity: 0.45;
-}
-.commerce-canvas-layer-toggle .commerce-count-badge {
-    margin-left: 1px;
-}
-.commerce-canvas-layer-toggle button[aria-expanded="true"] .commerce-count-badge.is-neutral {
-    background: color-mix(in srgb, var(--cm-pill-fg) 18%, transparent);
-    color: var(--cm-pill-fg);
-}
-
-.commerce-canvas-layers {
-    border: 1px solid var(--cm-line);
-    border-radius: 20px;
-    background: color-mix(in srgb, var(--user-surface) 97%, transparent);
-    box-shadow: var(--cm-pop-shadow);
-}
-.commerce-canvas-layers header {
-    border-bottom-color: var(--cm-line);
-}
-.commerce-canvas-layers header strong svg {
-    width: 16px;
-    height: 16px;
-}
-.commerce-canvas-layers header button {
-    height: 28px;
-    padding: 0 12px;
-    border: 1px solid var(--cm-line);
-    border-radius: 999px;
-    background: var(--cm-chip);
-    color: var(--user-ink);
-    cursor: pointer;
-    font-size: 11.5px;
-}
-.commerce-canvas-layers header button:hover:not(:disabled) {
-    border-color: var(--cm-line-strong);
-    background: var(--cm-card-hover);
-}
-.commerce-canvas-layers header button:disabled {
-    cursor: not-allowed;
-    opacity: 0.45;
-}
-.commerce-canvas-layer-list > button {
-    border-color: var(--cm-line);
-    border-radius: 14px;
-    background: var(--cm-card);
-}
-.commerce-canvas-layer-list > button:hover,
-.commerce-canvas-layer-list > button.is-selected {
-    border-color: var(--cm-line-strong);
-    background: var(--cm-card-hover);
-}
-.commerce-canvas-layer-list > button.is-selected {
-    border-color: var(--cm-accent);
-}
-.commerce-canvas-layer-list > button > img,
-.commerce-canvas-layer-thumb {
-    border-radius: 9px;
-    background: var(--cm-track);
-}
-.commerce-canvas-layer-check {
-    width: 16px;
-    height: 16px;
-    border-radius: 5px;
-    border-color: var(--cm-line-strong);
-    color: var(--cm-accent-ink);
-}
-.commerce-canvas-layer-list > button.is-selected .commerce-canvas-layer-check {
-    border-color: var(--cm-accent);
-    background: var(--cm-accent);
-}
-
-/* 底部工具条：胶囊容器 + 36px 圆形工具；选中工具为浅色圆 + logo 色图标。
-   位置由画布按可见区域计算（--commerce-toolbar-x），始终落在左侧面板与右下角图层组之间。 */
-.commerce-result-canvas .commerce-canvas-toolbar {
-    position: absolute;
-    z-index: 5;
-    bottom: 18px;
-    left: var(--commerce-toolbar-x, calc(50% + var(--commerce-sidebar-width, 0px) / 2));
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    padding: 5px;
-    transform: translateX(-50%);
-    border: 1px solid var(--cm-line);
-    border-radius: 999px;
-    background: var(--cm-glass);
-    box-shadow: var(--cm-float-shadow);
-    backdrop-filter: blur(16px);
-}
-.commerce-result-canvas .commerce-canvas-toolbar button {
-    position: relative;
-    isolation: isolate;
-    display: grid;
-    place-items: center;
-    width: 36px;
-    min-width: 36px;
-    height: 36px;
-    padding: 0;
-    border: 0;
-    border-radius: 50%;
-    background: transparent;
-    color: var(--user-ink-muted);
-    cursor: pointer;
-    transition:
-        background 0.2s,
-        color 0.2s,
-        transform 0.25s var(--cm-ease);
-}
-.commerce-result-canvas .commerce-canvas-toolbar button svg {
-    width: 19px;
-    height: 19px;
-}
-.commerce-result-canvas .commerce-canvas-toolbar button:hover:not(:disabled) {
-    background: var(--cm-track);
-    color: var(--user-ink);
-    transform: none;
-}
-.commerce-result-canvas .commerce-canvas-toolbar button:active:not(:disabled) {
-    transform: scale(0.94);
-}
-.commerce-result-canvas .commerce-canvas-toolbar button.is-active,
-.commerce-result-canvas .commerce-canvas-toolbar button.is-active:hover {
-    background: transparent;
-    color: var(--cm-pill-fg);
-}
-.commerce-result-canvas .commerce-canvas-toolbar button:disabled {
-    cursor: not-allowed;
-    opacity: 0.38;
-}
-.commerce-result-canvas .commerce-canvas-toolbar button:focus-visible {
-    outline: 2px solid var(--cm-accent);
-    outline-offset: 2px;
-}
-.commerce-canvas-tool-active {
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    border: 0;
-    border-radius: 50%;
-    background: var(--cm-pill-bg);
-    box-shadow: var(--cm-pill-shadow);
-}
-.commerce-canvas-tool-divider {
-    width: 1px;
-    height: 20px;
-    margin: 0 4px;
-    background: var(--cm-line-strong);
-}
-.commerce-tool-hint kbd {
-    border-radius: 6px;
-}
-
 /* 画布元素 */
 .commerce-canvas-empty {
     justify-items: center;
@@ -1567,35 +1282,12 @@ html.dark
     background: var(--cm-card);
     box-shadow: var(--cm-float-shadow);
 }
-.commerce-canvas-layer > span {
-    border: 1px solid var(--cm-line);
-    border-radius: 10px;
-    background: var(--user-surface);
-    color: var(--user-ink);
-    box-shadow: var(--cm-float-shadow);
-}
-.commerce-canvas-layer.is-selected,
 .ecommerce-result.is-focused {
     outline-color: var(--cm-accent);
 }
-.commerce-canvas-layer-actions {
-    border-color: var(--cm-line);
-    border-radius: 999px;
-    box-shadow: var(--cm-float-shadow);
-}
-.commerce-canvas-layer-actions button {
-    border-radius: 50%;
-}
-.commerce-canvas-layer-actions button:hover {
-    background: var(--cm-track);
-}
-.commerce-selection-handle,
-.commerce-canvas-group-outline > span {
+.commerce-selection-handle {
     border-color: var(--cm-accent);
     background: var(--user-surface);
-}
-.commerce-result-canvas .commerce-canvas-group-outline {
-    border-color: var(--cm-accent);
 }
 .commerce-selection-rotate {
     border-color: var(--cm-line);
@@ -1653,114 +1345,6 @@ html.dark
 }
 .commerce-multi-tools header button:hover {
     color: var(--user-ink);
-}
-.commerce-arrange-bar > button {
-    height: 34px;
-    padding: 0 12px 0 14px;
-    border: 1px solid var(--cm-line);
-    border-radius: 999px;
-    background: var(--cm-glass);
-    box-shadow: var(--cm-float-shadow);
-}
-.commerce-arrange-bar > button:hover,
-.commerce-arrange-bar > button[aria-expanded="true"] {
-    border-color: var(--cm-line-strong);
-    background: var(--user-surface);
-}
-
-/* ---------- 队列任务弹层 ---------- */
-.commerce-queue-popover :is(.ant-popover-container, .ant-popover-inner) {
-    padding: 0;
-    border: 1px solid var(--cm-line);
-    border-radius: 20px;
-    background: color-mix(in srgb, var(--user-surface) 97%, transparent);
-    box-shadow: var(--cm-pop-shadow);
-    backdrop-filter: blur(20px);
-}
-.commerce-queue-panel .ant-segmented {
-    padding: 3px;
-    border-radius: 999px;
-    background: var(--cm-track);
-}
-.commerce-queue-panel .ant-segmented .ant-segmented-item,
-.commerce-queue-panel .ant-segmented .ant-segmented-thumb {
-    border-radius: 999px;
-}
-.commerce-queue-panel .ant-segmented .ant-segmented-item-selected,
-.commerce-queue-panel .ant-segmented .ant-segmented-thumb {
-    background: var(--cm-pill-bg);
-    color: var(--cm-pill-fg);
-    box-shadow: var(--cm-thumb-shadow);
-}
-.commerce-queue-panel .ant-segmented .ant-segmented-item-label {
-    font-variant-numeric: tabular-nums;
-}
-.commerce-queue-tab {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-}
-.commerce-queue-panel .ant-segmented-item-selected .commerce-count-badge.is-neutral {
-    background: color-mix(in srgb, var(--cm-pill-fg) 22%, transparent);
-    color: var(--cm-pill-fg);
-}
-.commerce-queue-row {
-    border-color: var(--cm-line);
-    border-radius: 16px;
-    background: var(--cm-card);
-}
-.commerce-queue-thumb {
-    border-radius: 10px;
-    background: var(--cm-track);
-    color: var(--user-ink-muted);
-}
-
-/* ---------- 历史记录（紧凑） ---------- */
-.commerce-compact-history {
-    padding: 10px;
-    border: 1px solid var(--cm-line);
-    border-radius: 20px;
-    background: var(--user-surface);
-    box-shadow: var(--cm-pop-shadow);
-}
-.commerce-compact-history-heading span {
-    padding: 2px 8px;
-    border-radius: 999px;
-    background: var(--cm-track);
-    font-variant-numeric: tabular-nums;
-}
-.commerce-compact-history-row {
-    border-radius: 14px;
-}
-.commerce-compact-history-row:hover,
-.commerce-compact-history-row:focus-within,
-.commerce-compact-history-row.is-current {
-    background: var(--cm-track);
-}
-.commerce-compact-history-cover {
-    border-radius: 10px;
-    background: var(--cm-track);
-}
-.commerce-compact-history-more {
-    display: grid;
-    place-items: center;
-    border-radius: 50%;
-    background: var(--cm-track-strong);
-}
-.commerce-compact-history-delete {
-    border-color: var(--cm-line);
-    border-radius: 999px;
-    box-shadow: var(--cm-pop-shadow);
-}
-.commerce-compact-history-all {
-    margin-top: 6px;
-    border: 1px solid var(--cm-line);
-    border-radius: 999px;
-    background: var(--cm-chip);
-}
-.commerce-compact-history-all:hover {
-    background: var(--cm-card-hover);
 }
 
 /* ---------- 确认生成弹窗 ---------- */
@@ -1932,10 +1516,6 @@ html.dark
 /* ---------- 与全局图标按钮悬停规则的优先级 ----------
    styles/workspace-product.css 给“有 svg、没有 span 子元素”的按钮在悬停时强制中性底和正文色（!important），
    还把过渡改成只有颜色。这里的主操作 / 选中态是浅色胶囊 + logo 色，悬停时需要同等优先级保持住，否则会变灰、文字变成正文色。 */
-.ecommerce-page .commerce-canvas-layer-toggle button[aria-expanded="true"]:not(:disabled):hover {
-    background: var(--cm-pill-bg) !important;
-    color: var(--cm-pill-fg) !important;
-}
 .ecommerce-page .flylep-composer .flylep-submit {
     transition:
         background 0.25s,
@@ -1969,21 +1549,6 @@ html.dark
     .flylep-composer {
         padding: 6px 10px 10px;
     }
-    .commerce-result-canvas .commerce-canvas-actions {
-        top: 12px;
-        right: 10px;
-    }
-    .commerce-result-canvas .commerce-canvas-layer-toggle {
-        right: 10px;
-    }
-    .commerce-result-canvas .commerce-canvas-toolbar {
-        gap: 2px;
-    }
-    .commerce-result-canvas .commerce-canvas-toolbar button {
-        width: 34px;
-        min-width: 34px;
-        height: 34px;
-    }
 }
 @media (prefers-reduced-motion: reduce) {
     .flylep-project-actions button,
@@ -1992,8 +1557,6 @@ html.dark
     .flylep-composer .flylep-submit > svg,
     .commerce-direction-message .flylep-direction-card,
     .commerce-direction-message footer button,
-    .ecommerce-page .commerce-canvas-actions .ant-btn,
-    .commerce-result-canvas .commerce-canvas-toolbar button,
     .commerce-followup-retry {
         transition: none;
     }
@@ -2003,7 +1566,6 @@ html.dark
     .flylep-composer .flylep-submit:not(:disabled):hover > svg,
     .commerce-direction-message .flylep-direction-card:hover:not(:disabled),
     .commerce-direction-message footer button:hover:not(:disabled),
-    .ecommerce-page .commerce-canvas-actions .ant-btn:not(:disabled):hover,
     .commerce-followup-retry:hover:not(:disabled) {
         transform: none;
     }
@@ -2012,8 +1574,5 @@ html.dark
     }
     .ecommerce-page .flylep-composer .flylep-submit {
         transition: none !important;
-    }
-    .commerce-queue-badge {
-        animation: none;
     }
 }

@@ -57,6 +57,11 @@ func (s *Service) authorizeAgentWorkspacePage(actor *model.User, id string) erro
 		_, err := s.requireReferralAccess(actor)
 		return err
 	}
+	if id == "image" || id == "video" {
+		if err := s.RequireFeature(FeatureEcommerce); err != nil {
+			return err
+		}
+	}
 	if page.Feature != "" {
 		return s.RequireFeature(page.Feature)
 	}
@@ -144,6 +149,9 @@ func cloudAgentWorkspaceRead(repo *repository.Repository, userID string, state *
 				}
 			}
 			if strings.HasPrefix(page.Path, "/admin") && actor.Role != model.UserRoleAdmin {
+				continue
+			}
+			if (id == "image" || id == "video") && !features.EcommerceEnabled {
 				continue
 			}
 			if page.Feature != "" {

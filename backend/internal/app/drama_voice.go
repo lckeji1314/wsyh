@@ -15,10 +15,14 @@ import (
 // 操作号在发起配音前已保存到本机。任务主键由服务端按用户和作品派生，
 // 创建回包丢失时可直接找回；并发提交也只允许一个任务和一笔预占入库。
 func dramaVoiceTaskID(userID, projectID, operationID string) (string, error) {
+	return voiceTaskID("drama-voice", userID, projectID, operationID)
+}
+
+func voiceTaskID(scope, userID, projectID, operationID string) (string, error) {
 	if userID == "" || projectID == "" || len(operationID) > 128 || strings.TrimSpace(operationID) == "" {
 		return "", BadAuthRequest("请提供作品及配音操作编号")
 	}
-	key, err := json.Marshal([]string{"drama-voice", userID, projectID, operationID})
+	key, err := json.Marshal([]string{scope, userID, projectID, operationID})
 	if err != nil {
 		return "", err
 	}
@@ -44,7 +48,7 @@ func (s *Service) DramaVoiceTask(userID, projectID, operationID string) (map[str
 	return map[string]string{"taskId": task.ID}, nil
 }
 
-func (s *Service) existingDramaVoiceTask(userID, projectID, id, digest string) (*model.Task, error) {
+func (s *Service) existingVoiceTask(userID, projectID, id, digest string) (*model.Task, error) {
 	task, err := s.repo.TaskForUser(userID, id)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil

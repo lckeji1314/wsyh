@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { Window } from "happy-dom";
 import localforage from "localforage";
-import type { EcommerceDraft, EcommercePlan, EcommerceProject, EcommerceRound } from "../../src/services/api/ecommerce";
+import type { EcommerceDraft, EcommerceMCPScript, EcommercePlan, EcommerceProject, EcommerceRound } from "../../src/services/api/ecommerce";
 import type { GenerationTask } from "../../src/services/api/task-center";
 import type { RemoteResource } from "../../src/services/api/resources";
 
@@ -54,6 +54,8 @@ mock.module("../../src/components/canvas/canvas-viewport", () => ({
 }));
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Routes, Route, useNavigate, useLocation } = await import("react-router");
+const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 const { App, message, modal, notification } = await import("antd");
 const { emptyEcommerceDraft } = await import("../../src/services/api/ecommerce");
 const { http } = await import("../../src/services/api/request");
@@ -65,7 +67,7 @@ const capabilities = await import("../../src/lib/model-capabilities");
 const imageLoader = await import("../../src/services/canvas-image-loader");
 const configStore = await import("../../src/stores/use-config-store");
 const { useUserStore } = await import("../../src/stores/use-user-store");
-const { setActiveUserScope } = await import("../../src/lib/user-scope");
+const { scopedStorageKey, setActiveUserScope } = await import("../../src/lib/user-scope");
 const sessions = await import("../../src/services/ecommerce-session");
 const modelPicker = await import("../../src/components/model-picker");
 const skillPicker = await import("../../src/pages/ecommerce/skill-picker");
@@ -75,8 +77,16 @@ const referenceMedia = await import("../../src/pages/ecommerce/long-reference-me
 const resourceApi = await import("../../src/services/api/resources");
 const workbenchApi = await import("../../src/services/api/workbench");
 const exportApi = await import("../../src/pages/ecommerce/export");
+const voiceGeneration = await import("../../src/services/voice-generation");
+const musicGeneration = await import("../../src/services/music-generation");
+const videoMix = await import("../../src/pages/ecommerce/video-mix");
+const { VideoSoundtrack } = await import("../../src/pages/ecommerce/video-soundtrack");
+const assetSync = await import("../../src/services/project-asset-sync");
+const fileStorage = await import("../../src/services/file-storage");
 const { commerceInputSignature } = await import("../../src/pages/ecommerce/planner");
 const { default: EcommercePage } = await import("../../src/pages/ecommerce/index");
+// 在挂载测试的 API spy 之前加载真实视频模块，避免异步模块加载跨越多次 mock.restore()。
+await import("../../src/pages/workbench/image-workbench-page");
 const { mockEcommerceImageDelivery } = await import("../helpers/ecommerce-media-fixture");
 
 let root: ReturnType<typeof createRoot> | undefined;
@@ -87,9 +97,11 @@ let navigate: ReturnType<typeof useNavigate>;
 let config = configStore.defaultConfig;
 let draft: EcommerceDraft;
 const projects = new Map<string, EcommerceProject>();
+const scriptSnapshots = new Map<string, EcommerceMCPScript>();
 const rounds = new Map<string, EcommerceRound[]>();
 const saveBodies: Array<Record<string, unknown>> = [];
 let roundsServer = false;
+let beforeRounds: ((id: string) => Promise<void>) | undefined;
 const tasks = new Map<string, GenerationTask>();
 const fetched: string[] = [];
 const errors: string[] = [];
@@ -139,10 +151,12 @@ function Harness() {
     const location = useLocation();
     route = `${location.pathname}${location.search}`;
     return (
-        <Routes>
-            <Route path="/ecommerce" element={<EcommercePage />} />
-            <Route path="/other" element={<div>其他页面</div>} />
-        </Routes>
+        <QueryClientProvider client={client}>
+            <Routes>
+                <Route path="/ecommerce" element={<EcommercePage />} />
+                <Route path="/other" element={<div>其他页面</div>} />
+            </Routes>
+        </QueryClientProvider>
     );
 }
 async function render(path = "/ecommerce?mode=quick") {
@@ -227,9 +241,11 @@ beforeEach(async () => {
     // 电商创作默认关闭；页面生命周期用例在管理员已开放的前提下运行。
     useUserStore.setState({ user: { id: scope, username: "test", displayName: "测试", role: "user", status: "active" }, features: { ...originalUser.features, ecommerceEnabled: true, ecommerceVideoEnabled: false, videoWorkbenchEnabled: false } });
     projects.clear();
+    scriptSnapshots.clear();
     rounds.clear();
     saveBodies.length = 0;
     roundsServer = false;
+    beforeRounds = undefined;
     tasks.clear();
     fetched.length = 0;
     errors.length = 0;
@@ -269,6 +285,20 @@ beforeEach(async () => {
             return () => {};
         }) as (typeof message)[typeof method]);
     spyOn(http, "get").mockImplementation((async (path: string) => {
+        if (path === "/official-assets") return { items: [], total: 0 };
+        if (path === "/assets") {
+            const assets = ["front", "side", "front-copy", "style"].map((id) => ({
+                id,
+                title: id,
+                kind: "image",
+                coverUrl: "",
+                tags: [],
+                createdAt: "",
+                updatedAt: "",
+                data: { storageKey: `resource:${id === "front-copy" ? "front" : id}`, dataUrl: "", width: 800, height: 800, bytes: 128, mimeType: "image/png" },
+            }));
+            return { assets, total: assets.length, page: 1, pageSize: 40 };
+        }
         if (path === "/ecommerce/agent-setting") return { logicalModelId: "" };
         if (path === "/tasks") return [...tasks.values()];
         if (path === "/workbench/tasks") return [...tasks.values()];
@@ -284,6 +314,7 @@ beforeEach(async () => {
         const roundsMatch = path.match(/^\/ecommerce\/projects\/([^/?]+)\/rounds(?:\?(.*))?$/);
         if (roundsMatch) {
             const id = decodeURIComponent(roundsMatch[1]);
+            await beforeRounds?.(id);
             if (!projects.has(id)) throw new Error("project missing");
             const query = new URLSearchParams(roundsMatch[2] || "");
             const limit = Math.min(Number(query.get("limit")) || 10, 20);
@@ -299,6 +330,7 @@ beforeEach(async () => {
                 hasMore: (list.at(-1)?.ordinal || 0) > 1,
             };
         }
+        if (path.endsWith("/mcp-script")) return scriptSnapshots.get(path) ?? { sharedAt: "", shots: [] };
         if (path.startsWith("/ecommerce/projects/")) {
             const id = path.split("/").at(-1)!;
             fetched.push(id);
@@ -344,7 +376,16 @@ beforeEach(async () => {
         }
         throw new Error(`unexpected POST ${path}`);
     }) as typeof http.post);
-    spyOn(http, "put").mockImplementation((async (path: string, body: { revision: number; draft: EcommerceDraft; plan?: EcommercePlan | null; name: string; historyMode?: "rounds"; advanceRound?: boolean; activeRoundId?: string }) => {
+    spyOn(http, "put").mockImplementation((async (
+        path: string,
+        body: { revision: number; draft: EcommerceDraft; plan?: EcommercePlan | null; name: string; historyMode?: "rounds"; advanceRound?: boolean; activeRoundId?: string } | { expectedSharedAt: string; shots: EcommerceMCPScript["shots"] },
+    ) => {
+        if ("expectedSharedAt" in body) {
+            if (!path.endsWith("/mcp-script") || body.expectedSharedAt !== (scriptSnapshots.get(path)?.sharedAt ?? "")) throw new Error("wrong version");
+            const next = { sharedAt: new Date().toISOString(), shots: body.shots };
+            scriptSnapshots.set(path, next);
+            return next;
+        }
         saveBodies.push(body as unknown as Record<string, unknown>);
         if (failedSaves > 0) {
             failedSaves--;
@@ -440,6 +481,8 @@ afterEach(async () => {
     });
     root = undefined;
     host?.remove();
+    client.clear();
+    useUserStore.setState({ hydrated: originalUser.hydrated });
     await sessions.clearEcommerceWorkspace(scope);
     for (const account of additionalScopes) await sessions.clearEcommerceWorkspace(account);
     localForageValues.clear();
@@ -457,7 +500,635 @@ afterAll(() => {
     }
 });
 
+async function pickImages(trigger: HTMLButtonElement | null, ...titles: string[]) {
+    expect(trigger).not.toBeNull();
+    await act(async () => trigger!.click());
+    for (let attempt = 0; attempt < 40 && !document.querySelector(".asset-picker-card-action"); attempt++)
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 25));
+        });
+    for (const title of titles) {
+        const card = document.querySelector<HTMLButtonElement>(`.asset-picker-card-action[title="${title}"]`);
+        expect(card, document.querySelector(".asset-picker-grid-wrap")?.textContent || title).not.toBeNull();
+        await act(async () => card!.click());
+    }
+    await act(async () => document.querySelector<HTMLButtonElement>(".asset-picker-actions .ant-btn-primary")!.click());
+    expect(document.querySelector(".asset-picker-footer-error")?.textContent).toBeUndefined();
+}
+
 describe("真实电商页面生命周期", () => {
+    type SavedShot = Pick<import("../../src/pages/ecommerce/video-script-plan").ScriptShot, "id" | "voiceover" | "versions" | "adoptedTaskId">;
+    async function renderVoiceScript(projectId: string, shots: SavedShot[], submit?: import("../../src/pages/workbench/workbench-batches").ProductShotSubmit) {
+        const { ProductVideoScript } = await import("../../src/pages/ecommerce/video-script");
+        const mixes: Array<Parameters<NonNullable<Parameters<typeof ProductVideoScript>[0]["onSoundtrack"]>>[0]> = [];
+        localForageValues.set(scopedStorageKey("ecommerce-video-script:" + projectId), JSON.stringify({ brief: "", duration: 15, shots: shots.map((shot) => ({ ...shot, seconds: 5, goal: "展示商品", description: "商品外观", camera: "" })) }));
+        host = document.createElement("div");
+        document.body.append(host);
+        root = createRoot(host);
+        await act(async () => {
+            root!.render(
+                <QueryClientProvider client={client}>
+                    <ProductVideoScript
+                        projectId={projectId}
+                        draft={draft}
+                        plan={null}
+                        active
+                        collapsed={false}
+                        planningModel={draft.agentModel}
+                        sources={[]}
+                        productDisabled={false}
+                        onProductChange={() => {}}
+                        onUseShot={() => {}}
+                        onSoundtrack={(source) => mixes.push(source)}
+                        shotSubmitRef={{ current: submit || null }}
+                    />
+                </QueryClientProvider>,
+            );
+        });
+        return mixes;
+    }
+
+    function mockVoice() {
+        spyOn(generationApi, "prepareBackendGenerationTask").mockImplementation(async ({ projectId, prompt, metadata, clientOperationId }) => ({ projectId, prompt, input: { config: { audioMode: "tts" }, metadata: { ...metadata, clientOperationId } } }));
+        spyOn(voiceGeneration, "ttsModels").mockReturnValue(["test::tts"]);
+        spyOn(voiceGeneration, "ttsPlan").mockImplementation((base, text, settings = {}) => ({
+            config: base,
+            model: "test::tts",
+            prompt: text.trim(),
+            text: text.trim(),
+            signature: JSON.stringify([text.trim(), settings.audioModel, settings.audioVoice, settings.audioSpeed]),
+            issue: "",
+            capability: undefined,
+        }));
+        const quote = spyOn(voiceGeneration, "quoteTts").mockResolvedValue("1 积分");
+        spyOn(assetSync, "materializeGenerationTaskAssets").mockImplementation(async (task) => task);
+        spyOn(fileStorage, "resolveMediaUrl").mockResolvedValue("/voice.mp3");
+        const submitted: Array<{ idempotencyKey: string; projectId: string; prompt: string; metadata: Record<string, string> }> = [];
+        let loseReceipt = false;
+        spyOn(taskApi, "createGenerationTask").mockImplementation(async (input) => {
+            const request = { ...input, metadata: input.input?.metadata } as (typeof submitted)[number];
+            submitted.push(request);
+            if (loseReceipt) {
+                loseReceipt = false;
+                throw new Error("网络中断");
+            }
+            return { ...runningTask("voice-" + request.idempotencyKey), projectId: request.projectId };
+        });
+        spyOn(taskApi, "waitForGenerationTask").mockImplementation(async (id) => {
+            const request = submitted.find((item) => "voice-" + item.idempotencyKey === id)!;
+            return {
+                ...runningTask(id),
+                status: "succeeded",
+                projectId: request.projectId,
+                inputJson: JSON.stringify({ metadata: { ...request.metadata, clientOperationId: request.idempotencyKey } }),
+                resultJson: JSON.stringify({ audio: { dataUrl: "", storageKey: "resource:voice", durationMs: 2000 } }),
+            };
+        });
+        return {
+            submitted,
+            quote,
+            loseNextReceipt: () => {
+                loseReceipt = true;
+            },
+        };
+    }
+
+    async function confirmVoice() {
+        await act(async () => document.querySelector<HTMLButtonElement>(".ant-modal-footer .ant-btn-primary")!.click());
+    }
+
+    async function renderSoundtrack(projectId: string) {
+        spyOn(fileStorage, "resolveMediaUrl").mockImplementation(async (key) => (key === "resource:music" ? "/music.mp3" : "/video.mp4"));
+        spyOn(await import("../../src/lib/media-metadata"), "probeMediaUrlDurationMs").mockResolvedValue(5200);
+        const source = { clips: [{ id: "one", taskId: "task", name: "商品展示", resourceId: "clip", ratio: "9:16" }] };
+        host = document.createElement("div");
+        document.body.append(host);
+        root = createRoot(host);
+        await act(async () => root!.render(<VideoSoundtrack scope={scope} projectId={projectId} draft={draft} source={source} onClose={() => {}} />));
+        const panel = document.querySelector<HTMLElement>(".ecs-soundtrack")!;
+        expect(panel.textContent).toContain("5.2 秒");
+        return panel;
+    }
+
+    async function pressSoundtrack(label: string) {
+        const button = Array.from(document.querySelectorAll<HTMLButtonElement>(".ant-modal button")).find((item) => item.textContent?.trim() === label);
+        expect(button?.disabled, label).toBe(false);
+        await act(async () => button!.click());
+    }
+
+    test("没有作曲模型仍能调原声、试听混音、合成 MP4 和保存素材，调整后清除旧预览", async () => {
+        spyOn(musicGeneration, "musicModels").mockReturnValue([]);
+        const blob = new Blob(["video"], { type: "video/mp4" });
+        const render = spyOn(videoMix, "renderMix").mockResolvedValue({ blob, durationMs: 5200 });
+        const save = spyOn(videoMix, "saveMix").mockResolvedValue({ assetId: "finished" });
+        const download = spyOn(await import("../../src/services/drama-cut-media"), "downloadCutFile").mockImplementation(() => {});
+        const panel = await renderSoundtrack(crypto.randomUUID());
+        expect(panel.textContent).toContain("暂无可用的作曲模型");
+        const original = panel.querySelector<HTMLInputElement>('input[aria-label="视频原声"]')!;
+        const volume = (value: string) =>
+            act(async () => {
+                Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, "value")!.set!.call(original, value);
+                original.dispatchEvent(new Event("input", { bubbles: true }));
+            });
+        await volume("45");
+        await pressSoundtrack("试听混音");
+        expect(panel.querySelector('audio[aria-label="混音试听"]')).not.toBeNull();
+        await pressSoundtrack("合成视频");
+        expect(render.mock.calls.map(([, settings, , , audioOnly]) => [settings.original, audioOnly])).toEqual([
+            [0.45, true],
+            [0.45, false],
+        ]);
+        expect(panel.querySelector('video[aria-label="成片预览"]')).not.toBeNull();
+        await pressSoundtrack("下载 MP4");
+        await pressSoundtrack("保存到素材库");
+        expect(download.mock.calls[0][0]).toBe(blob);
+        expect(save.mock.calls[0]).toEqual([blob, download.mock.calls[0][1], 5200]);
+        expect(panel.textContent).toContain("成片已保存到素材库");
+        await volume("80");
+        expect(panel.querySelector('video[aria-label="成片预览"]')).toBeNull();
+        expect(paidSubmissions).toHaveLength(0);
+    });
+
+    test("AI 配乐确认报价后提交，丢回执用同一操作号找回，试听后手动采用", async () => {
+        useUserStore.setState({ features: { ...useUserStore.getState().features, creditsEnabled: true } });
+        const projectId = crypto.randomUUID();
+        const library = () => JSON.parse(String(localForageValues.get(scopedStorageKey("ecommerce-video-music:" + projectId))));
+        spyOn(musicGeneration, "musicModels").mockReturnValue(["test::music"]);
+        spyOn(musicGeneration, "musicPlan").mockImplementation((base, model, prompt, ms) => ({ config: base, prompt, signature: JSON.stringify([model, prompt, ms]), issue: "" }));
+        const quote = spyOn(musicGeneration, "quoteMusic").mockResolvedValue("预计消耗 2 积分");
+        spyOn(musicGeneration, "prepareMusicTask").mockImplementation(async (plan, projectId, operationId) => ({ projectId, prompt: plan.prompt, idempotencyKey: operationId }));
+        const submit = spyOn(taskApi, "createGenerationTask")
+            .mockRejectedValueOnce(new Error("网络中断"))
+            .mockResolvedValue({ ...runningTask("music-task"), projectId });
+        const finish = spyOn(musicGeneration, "finishMusicTask").mockResolvedValue([{ storageKey: "resource:music", durationMs: 6000 }]);
+        const panel = await renderSoundtrack(projectId);
+        await pressSoundtrack("AI 生成配乐");
+        expect(document.body.textContent).toContain("预计消耗 2 积分");
+        expect(submit).not.toHaveBeenCalled();
+        await pressSoundtrack("确认生成");
+        const pending = library().pending;
+        expect(pending.operationId).toBeTruthy();
+        expect(pending.durationMs).toBe(5200);
+        expect(submit.mock.calls[0][0].idempotencyKey).toBe(pending.operationId);
+        await pressSoundtrack("找回音乐任务");
+        expect(submit.mock.calls[1][0]).toEqual(submit.mock.calls[0][0]);
+        expect(quote).toHaveBeenCalledTimes(1);
+        expect(finish.mock.calls[0].slice(0, 3)).toEqual(["music-task", projectId, pending.operationId]);
+        expect(library().pending).toBeUndefined();
+        expect(panel.querySelector('audio[aria-label="配乐试听"]')).not.toBeNull();
+        const music = panel.querySelector<HTMLInputElement>('input[aria-label="背景音乐"]')!;
+        expect(music.disabled).toBe(true);
+        await pressSoundtrack("采用配乐");
+        expect(music.disabled).toBe(false);
+        expect(panel.textContent).toContain("当前配乐 · AI 配乐 1");
+        expect(submit).toHaveBeenCalledTimes(2);
+    });
+
+    const videoVersion = (taskId: string) => ({ taskId, status: "succeeded" as const, seconds: 5, resourceId: "video-" + taskId, ratio: "9:16" });
+
+    function enableScriptSync() {
+        useUserStore.setState({ hydrated: true, features: { ...useUserStore.getState().features, ecommerceVideoEnabled: true } });
+    }
+    async function waitForScriptStatus(text: string, ready = () => true) {
+        for (let attempt = 0; attempt < 80 && (!ready() || !host.textContent?.includes(text)); attempt++) {
+            await act(async () => {
+                await new Promise((resolve) => setTimeout(resolve, 25));
+            });
+        }
+        expect(host.textContent).toContain(text);
+        expect(ready()).toBe(true);
+    }
+
+    test("打开本机分镜和调序后自动同步五项公开字段，完整视频版本留在本机", async () => {
+        enableScriptSync();
+        const projectId = crypto.randomUUID();
+        const url = `/ecommerce/projects/${projectId}/mcp-script`;
+        const put = spyOn(http, "put");
+        const first = { goal: "展示商品", seconds: 5, description: "商品外观", camera: "", voiceover: "第一句" };
+        const second = { ...first, voiceover: "第二句" };
+        await renderVoiceScript(projectId, [
+            { id: "first", voiceover: first.voiceover, versions: [videoVersion("private-result")], adoptedTaskId: "private-result" },
+            { id: "second", voiceover: second.voiceover },
+        ]);
+        await waitForScriptStatus("分镜已同步", () => put.mock.calls.length > 0);
+        expect(host.textContent).not.toContain("MCP 共享");
+        expect(put.mock.calls[0].slice(0, 2)).toEqual([url, { expectedSharedAt: "", shots: [first, second] }]);
+        const version = scriptSnapshots.get(url)!.sharedAt;
+        await press("后移");
+        await waitForScriptStatus("分镜已同步", () => put.mock.calls.length > 1);
+        expect(put).toHaveBeenCalledTimes(2);
+        expect(put.mock.calls[1].slice(0, 2)).toEqual([url, { expectedSharedAt: version, shots: [second, first] }]);
+        const saved = JSON.parse(String(localForageValues.get(scopedStorageKey("ecommerce-video-script:" + projectId))));
+        expect(saved.shots[1]).toMatchObject({ id: "first", versions: [videoVersion("private-result")], adoptedTaskId: "private-result" });
+        // 编辑后立即离开分镜页，最后一次修改也要在卸载时送出。
+        await press("前移");
+        await act(async () => root!.unmount());
+        root = undefined;
+        expect(put).toHaveBeenCalledTimes(3);
+        expect(scriptSnapshots.get(url)?.shots).toEqual([first, second]);
+        expect(paidSubmissions).toHaveLength(0);
+    });
+
+    test("本机无分镜不清空远端，未建立同步基线的不同版本不相互覆盖", async () => {
+        enableScriptSync();
+        const projectId = crypto.randomUUID();
+        const url = `/ecommerce/projects/${projectId}/mcp-script`;
+        const remote = { sharedAt: "2026-12-01T01:04:00Z", shots: [{ goal: "展示商品", seconds: 5, description: "商品外观", camera: "", voiceover: "其他设备" }] };
+        scriptSnapshots.set(url, remote);
+        const put = spyOn(http, "put");
+        const remove = spyOn(http, "deleteWithBody").mockResolvedValue({ sharedAt: "", shots: [] });
+        // 分别跨过自动保存的防抖窗口，确保没有延迟写入。
+        const settle = () =>
+            act(async () => {
+                await new Promise((resolve) => setTimeout(resolve, 750));
+            });
+        await renderVoiceScript(projectId, []);
+        await settle();
+        expect(put).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+        await act(async () => root!.unmount());
+        host.remove();
+        await renderVoiceScript(projectId, [{ id: "first", voiceover: "本机内容" }]);
+        await waitForScriptStatus("本机分镜与服务器版本不同");
+        await settle();
+        expect(put).not.toHaveBeenCalled();
+        expect(remove).not.toHaveBeenCalled();
+        expect(scriptSnapshots.get(url)).toEqual(remote);
+        expect(String(localForageValues.get(scopedStorageKey("ecommerce-video-script:" + projectId)))).toContain("本机内容");
+    });
+
+    test("自动同步回执丢失后先重读，已落库的同一版本不再次写入", async () => {
+        enableScriptSync();
+        const projectId = crypto.randomUUID();
+        const url = `/ecommerce/projects/${projectId}/mcp-script`;
+        const calls: string[] = [];
+        spyOn(http, "get").mockImplementation((async (path: string) => {
+            if (path !== url) throw new Error(path);
+            calls.push("GET");
+            return scriptSnapshots.get(path) ?? { sharedAt: "", shots: [] };
+        }) as typeof http.get);
+        spyOn(http, "put").mockImplementation((async (path: string, body: { shots: EcommerceMCPScript["shots"] }) => {
+            if (path !== url) throw new Error(path);
+            calls.push("PUT");
+            scriptSnapshots.set(path, { sharedAt: "2026-12-01T01:04:00Z", shots: body.shots });
+            throw new Error("disconnected");
+        }) as typeof http.put);
+        await renderVoiceScript(projectId, [{ id: "first", voiceover: "新口播" }]);
+        await waitForScriptStatus("分镜已同步");
+        expect(calls).toEqual(["GET", "PUT", "GET"]);
+    });
+
+    test("合成按分镜带入采用视频或最近成功版本和逐镜配音，缺镜头时保留在分镜并提示序号", async () => {
+        const projectId = crypto.randomUUID();
+        mockVoice();
+        const voice = { taskId: "voice", storageKey: "resource:voice", text: "原口播", durationMs: 2200 };
+        localForageValues.set(scopedStorageKey("ecommerce-video-voice:" + projectId), JSON.stringify({ settings: {}, mode: "shot", entries: { first: { adoptedTaskId: "voice", versions: [voice] } } }));
+        const mixes = await renderVoiceScript(projectId, [
+            { id: "first", voiceover: "修改后的口播", adoptedTaskId: "chosen", versions: [videoVersion("chosen"), videoVersion("newer")] },
+            { id: "second", voiceover: "", versions: [videoVersion("old"), videoVersion("recent"), { taskId: "last", status: "failed", seconds: 5 }] },
+        ]);
+        await press("合成完整视频");
+        expect(mixes[0].clips.map((clip) => [clip.id, clip.taskId, clip.resourceId])).toEqual([
+            ["first", "chosen", "video-chosen"],
+            ["second", "recent", "video-recent"],
+        ]);
+        expect(mixes[0].clips[0].voice).toMatchObject({ storageKey: voice.storageKey, durationMs: 2200 });
+        expect(mixes[0].clips[1].voice).toBeUndefined();
+        expect(mixes[0].warnings?.join("")).toContain("镜头 1 的口播已更改");
+        await press("添加镜头");
+        await press("合成完整视频");
+        expect(host.textContent).toContain("镜头 2 还没有可用的视频");
+        expect(mixes).toHaveLength(1);
+    });
+
+    test("整篇旁白只按有口播的镜头顺序带入，交换口播位置后提示并跳过旧旁白", async () => {
+        const projectId = crypto.randomUUID();
+        mockVoice();
+        const narration = { taskId: "full", storageKey: "resource:full", text: "第一句\n第二句", shotIds: ["first", "second"], durationMs: 7000 };
+        localForageValues.set(scopedStorageKey("ecommerce-video-voice:" + projectId), JSON.stringify({ settings: {}, mode: "full", entries: { __full__: { adoptedTaskId: "full", versions: [narration] } } }));
+        const mixes = await renderVoiceScript(projectId, [
+            { id: "first", voiceover: "第一句", versions: [videoVersion("one")] },
+            { id: "second", voiceover: "第二句", versions: [videoVersion("two")] },
+            { id: "silent", voiceover: "", versions: [videoVersion("three")] },
+        ]);
+        await press("合成完整视频");
+        expect(mixes[0].narration).toMatchObject({ storageKey: narration.storageKey, durationMs: 7000, shotIds: narration.shotIds });
+        expect(mixes[0].clips.every((clip) => !clip.voice)).toBe(true);
+        await act(async () =>
+            Array.from(host.querySelectorAll("button"))
+                .find((button) => button.textContent?.replace(/\s/g, "") === "后移")!
+                .click(),
+        );
+        await press("合成完整视频");
+        expect(mixes[1].clips.map((clip) => clip.id)).toEqual(["second", "first", "silent"]);
+        expect(mixes[1].narration).toBeUndefined();
+        expect(mixes[1].warnings?.join("")).toContain("未带入旧旁白");
+    });
+
+    test("逐镜批量跳过空口播与已有配音，整篇采用后视频生成标记独立配音", async () => {
+        useUserStore.setState({ features: { ...useUserStore.getState().features, creditsEnabled: true } });
+        const projectId = crypto.randomUUID();
+        const voiceKey = scopedStorageKey("ecommerce-video-voice:" + projectId);
+        localForageValues.set(voiceKey, JSON.stringify({ settings: { audioModel: "test::tts", audioVoice: "", audioSpeed: "1" }, mode: "none", entries: { first: { versions: [{ taskId: "existing", text: "第一句", storageKey: "resource:existing" }] } } }));
+        const mocked = mockVoice();
+        const requests: import("../../src/pages/workbench/workbench-batches").ProductShotRequest[][] = [];
+        await renderVoiceScript(
+            projectId,
+            [
+                { id: "first", voiceover: "第一句" },
+                { id: "empty", voiceover: "" },
+                { id: "third", voiceover: "第三句" },
+            ],
+            async (items) => {
+                requests.push(items);
+            },
+        );
+        await press("批量补齐 1 镜");
+        expect(mocked.quote.mock.calls[0][0].map((item) => item.prompt)).toEqual(["第三句"]);
+        await confirmVoice();
+        expect(mocked.submitted.map((item) => item.prompt)).toEqual(["第三句"]);
+        expect(mocked.submitted[0].metadata.shotId).toBe("third");
+        await press("整篇旁白");
+        await press("生成整篇");
+        expect(mocked.quote.mock.calls[1][0].map((item) => item.prompt)).toEqual(["第一句\n第三句"]);
+        await confirmVoice();
+        await press("采用配音");
+        const saved = JSON.parse(String(localForageValues.get(voiceKey)));
+        expect(saved.mode).toBe("full");
+        expect(saved.entries.__full__.versions[0].shotIds).toEqual(["first", "third"]);
+        expect(host.querySelector('[aria-label="全部镜头"]')?.textContent?.match(/已采用配音/g)).toHaveLength(2);
+        await press("生成全部 3 镜");
+        expect(requests[0].map((item) => Boolean(item.independentVoice))).toEqual([true, false, true]);
+    });
+
+    test("配音提交回执丢失保留操作号，手动找回复用原操作并可采用", async () => {
+        useUserStore.setState({ features: { ...useUserStore.getState().features, creditsEnabled: true } });
+        const projectId = crypto.randomUUID();
+        const voiceKey = scopedStorageKey("ecommerce-video-voice:" + projectId);
+        const mocked = mockVoice();
+        mocked.loseNextReceipt();
+        await renderVoiceScript(projectId, [{ id: "first", voiceover: "商品介绍" }]);
+        await press("试配当前镜头");
+        await confirmVoice();
+        const pending = JSON.parse(String(localForageValues.get(voiceKey))).entries.first.pending;
+        expect(pending.operationId).toBe(mocked.submitted[0].idempotencyKey);
+        expect(pending.taskId).toBeUndefined();
+        expect(host.textContent).toContain("提交结果待核实");
+        await press("找回任务");
+        expect(mocked.submitted).toHaveLength(2);
+        expect(mocked.submitted[1].idempotencyKey).toBe(pending.operationId);
+        expect(JSON.parse(String(localForageValues.get(voiceKey))).entries.first.pending).toBeUndefined();
+        await press("采用配音");
+        const adopted = JSON.parse(String(localForageValues.get(voiceKey)));
+        expect(adopted.mode).toBe("shot");
+        await press("停用独立配音");
+        const stopped = JSON.parse(String(localForageValues.get(voiceKey)));
+        expect(stopped.mode).toBe("none");
+        expect(stopped.entries.first.versions).toEqual(adopted.entries.first.versions);
+        expect(stopped.entries.first.adoptedTaskId).toBe(adopted.entries.first.adoptedTaskId);
+        expect(host.querySelector('[aria-label="全部镜头"]')?.textContent).not.toContain("已采用配音");
+    });
+
+    test("本机操作号保存失败时不发起配音，恢复后仍可试配", async () => {
+        const projectId = crypto.randomUUID();
+        const voiceKey = scopedStorageKey("ecommerce-video-voice:" + projectId);
+        const mocked = mockVoice();
+        await renderVoiceScript(projectId, [{ id: "first", voiceover: "商品介绍" }]);
+        const write = localforage.setItem;
+        localforage.setItem = (async (key: string, value: unknown) => {
+            if (key === voiceKey) throw new Error("存储空间不足");
+            return write(key, value);
+        }) as typeof localforage.setItem;
+        try {
+            await press("试配当前镜头");
+            await confirmVoice();
+            expect(mocked.submitted).toHaveLength(0);
+            expect(host.textContent).toContain("本次未提交");
+            expect(host.textContent).not.toContain("找回任务");
+        } finally {
+            localforage.setItem = write;
+        }
+        await press("试配当前镜头");
+        await confirmVoice();
+        expect(mocked.submitted).toHaveLength(1);
+        expect(host.textContent).toContain("采用配音");
+    });
+
+    test("配音记录读取失败仍允许按原声设置生成视频，恢复读取不会自动提交配音", async () => {
+        const projectId = crypto.randomUUID();
+        const voiceKey = scopedStorageKey("ecommerce-video-voice:" + projectId);
+        const mocked = mockVoice();
+        localForageValues.set(voiceKey, "{");
+        const requests: import("../../src/pages/workbench/workbench-batches").ProductShotRequest[] = [];
+        await renderVoiceScript(projectId, [{ id: "first", voiceover: "商品介绍" }], async (items) => {
+            requests.push(...items);
+        });
+        expect(host.textContent).toContain("本机配音读取失败");
+        await press("试做这一镜");
+        expect(requests).toHaveLength(1);
+        expect(requests[0].independentVoice).toBeUndefined();
+        expect(requests[0].prompt).toContain("商品介绍");
+        localForageValues.delete(voiceKey);
+        await press("重试读取配音记录");
+        expect(host.textContent).not.toContain("本机配音读取失败");
+        expect(mocked.submitted).toHaveLength(0);
+    });
+
+    test("切换商品后不串用独立配音，切回原商品恢复已采用版本", async () => {
+        const { ProductVideoScript } = await import("../../src/pages/ecommerce/video-script");
+        const firstProject = crypto.randomUUID();
+        const secondProject = crypto.randomUUID();
+        const script = { brief: "", duration: 5, shots: [{ id: "shared-shot", voiceover: "商品介绍", seconds: 5, goal: "展示商品", description: "商品外观", camera: "" }] };
+        for (const projectId of [firstProject, secondProject]) localForageValues.set(scopedStorageKey("ecommerce-video-script:" + projectId), JSON.stringify(script));
+        const voiceKey = scopedStorageKey("ecommerce-video-voice:" + firstProject);
+        const saved = {
+            settings: { audioModel: "test::tts", audioVoice: "", audioSpeed: "1" },
+            mode: "shot",
+            entries: { "shared-shot": { adoptedTaskId: "first-voice", versions: [{ taskId: "first-voice", text: "商品介绍", storageKey: "resource:first-voice" }] } },
+        };
+        localForageValues.set(voiceKey, JSON.stringify(saved));
+        const mocked = mockVoice();
+        host = document.createElement("div");
+        document.body.append(host);
+        root = createRoot(host);
+        const show = async (projectId: string) => {
+            await act(async () =>
+                root!.render(
+                    <QueryClientProvider client={client}>
+                        <ProductVideoScript projectId={projectId} draft={draft} plan={null} active collapsed={false} planningModel={draft.agentModel} sources={[]} productDisabled={false} onProductChange={() => {}} onUseShot={() => {}} />
+                    </QueryClientProvider>,
+                ),
+            );
+        };
+        await show(firstProject);
+        expect(host.querySelector('[aria-label="全部镜头"]')?.textContent).toContain("已采用配音");
+        await show(secondProject);
+        expect(host.querySelector('[aria-label="全部镜头"]')?.textContent).not.toContain("已采用配音");
+        expect(host.querySelector('[aria-label="AI 配音"]')?.textContent).toContain("尚未采用");
+        expect(host.querySelector('[aria-label="配音版本"]')).toBeNull();
+        expect(JSON.parse(String(localForageValues.get(voiceKey)))).toEqual(saved);
+        await show(firstProject);
+        expect(host.querySelector('[aria-label="全部镜头"]')?.textContent).toContain("已采用配音");
+        expect(host.querySelector('[aria-label="配音版本"]')?.textContent).toContain("已采用");
+        expect(mocked.submitted).toHaveLength(0);
+    });
+
+    test("复刻分镜以片段起点换算原片时间，拒绝越界区间且只按商品素材编号选首帧", async () => {
+        const { readVideoRemake, videoRemakePrompt, shotPrompt } = await import("../../src/pages/ecommerce/video-script-plan");
+        const source = { resourceId: "reference-video", name: "参考片", startMs: 4250, endMs: 9500, ratio: "9:16" };
+        const script = { brief: "展示蓝色外观", duration: 8, shots: [] };
+        const prompt = videoRemakePrompt(draft, null, script, [{ label: "商品图", group: "主图", resourceId: "owned-product" }], 1, source, "运镜", "先展示颜色");
+        expect(prompt).toContain("先展示颜色");
+        expect(prompt).toContain("5.25 秒");
+        const shots = [
+            { sourceStartSeconds: 0, sourceEndSeconds: 2.5, original: "参考品牌画面", originalCaption: "原片文字", source: 1, seconds: 5, description: "蓝色商品特写" },
+            { sourceStartSeconds: 2.5, sourceEndSeconds: 5.25, original: "包装", source: 0, resourceId: "reference-video", frameName: "原片", seconds: 3, description: "开箱展示" },
+        ];
+        const parse = () => readVideoRemake(JSON.stringify({ summary: "开场特写", shots }), ["owned-product"], source, script);
+        const [first, second] = parse().script.shots;
+        expect(first).toMatchObject({ seconds: 5, resourceId: "owned-product", original: { startMs: 4250, endMs: 6750, caption: "原片文字", voiceover: "" } });
+        expect(second.original).toMatchObject({ startMs: 6750, endMs: 9500 });
+        expect(second.resourceId).toBeUndefined();
+        expect(shotPrompt(first, draft, null)).not.toContain("参考品牌");
+        shots[1].sourceEndSeconds = 9;
+        expect(parse).toThrow("有效时间范围");
+    });
+
+    test("采用视频复刻后按镜头提交，保留已采用的试做结果，仅重试失败镜头并恢复本机分镜", async () => {
+        const { readVideoRemake } = await import("../../src/pages/ecommerce/video-script-plan");
+        const { ProductVideoScript } = await import("../../src/pages/ecommerce/video-script");
+        const projectId = crypto.randomUUID();
+        const key = scopedStorageKey("ecommerce-video-script:" + projectId);
+        const old = { brief: "", duration: 10, shots: [{ id: "old", seconds: 10, goal: "展示", description: "原有手改内容", camera: "", voiceover: "" }] };
+        localForageValues.set(key, JSON.stringify(old));
+        const raw = JSON.stringify({
+            summary: "两镜展示",
+            shots: [
+                { sourceStartSeconds: 0, sourceEndSeconds: 3, original: "参考开场", description: "商品特写", source: 1, seconds: 4 },
+                { sourceStartSeconds: 3, sourceEndSeconds: 8, original: "参考收尾", description: "包装展示", source: 0, seconds: 6 },
+            ],
+        });
+        const candidate = readVideoRemake(raw, ["owned-product"], { resourceId: "reference-video", name: "参考片", startMs: 5000, endMs: 13000, ratio: "9:16" }, { brief: "", duration: 10, shots: [] });
+        const requests: Array<import("../../src/pages/workbench/workbench-batches").ProductShotRequest[]> = [];
+        const submit: import("../../src/pages/workbench/workbench-batches").ProductShotSubmit = async (shots, onCreated) => {
+            requests.push(shots);
+            for (const shot of shots) onCreated(shot, { ...runningTask("shot-" + requests.length), projectId, type: "canvas_video" });
+        };
+        const finish = async (id: string, status: "succeeded" | "failed") => {
+            expect(observers.get(id)?.size).toBe(1);
+            await act(async () => {
+                for (const observe of observers.get(id)!) observe({ ...runningTask(id), projectId, type: "canvas_video", status, resultJson: JSON.stringify({ video: { resourceId: "video-result" } }) });
+            });
+        };
+        host = document.createElement("div");
+        document.body.append(host);
+        root = createRoot(host);
+        const show = async (remake?: typeof candidate) => {
+            await act(async () => {
+                root!.render(
+                    <QueryClientProvider client={client}>
+                        <ProductVideoScript
+                            projectId={projectId}
+                            draft={draft}
+                            plan={null}
+                            active
+                            collapsed={false}
+                            planningModel={draft.agentModel}
+                            sources={[{ resourceId: "owned-product", label: "商品", group: "主图" }]}
+                            productDisabled={false}
+                            onProductChange={() => {}}
+                            onUseShot={() => {}}
+                            remake={remake}
+                            shotSubmitRef={{ current: submit }}
+                        />
+                    </QueryClientProvider>,
+                );
+            });
+        };
+        const saved = () => JSON.parse(String(localForageValues.get(key)));
+        await show();
+        expect(saved().shots[0].description).toBe("原有手改内容");
+        await show(candidate);
+        expect(host.textContent).toContain("原片 · 5–8 秒");
+        expect(requests).toHaveLength(0);
+        await press("试做这一镜");
+        expect(requests[0]).toHaveLength(1);
+        expect(requests[0][0]).toMatchObject({ ordinal: 1, seconds: 4, ratio: "9:16", resourceId: "owned-product" });
+        await finish("shot-1", "succeeded");
+        await press("采用此版本");
+        await press("生成剩余 1 镜");
+        expect(requests[1]).toHaveLength(1);
+        expect(requests[1][0]).toMatchObject({ ordinal: 2, seconds: 6 });
+        expect(requests[1][0].resourceId).toBeUndefined();
+        expect(requests[1][0].prompt).toContain("包装展示");
+        await finish("shot-2", "failed");
+        await act(async () => host.querySelectorAll<HTMLButtonElement>('[aria-label="全部镜头"] button')[1].click());
+        await press("重试这一镜");
+        expect(requests[2]).toEqual(requests[1]);
+        await act(async () => root!.unmount());
+        root = createRoot(host);
+        await show();
+        expect(saved().shots[0].adoptedTaskId).toBe("shot-1");
+        expect(saved().shots[1].versions).toHaveLength(2);
+        expect(host.textContent).toContain("原片 · 8–13 秒");
+        expect(host.textContent).toContain("生成中");
+        expect(requests).toHaveLength(3);
+        expect(paidSubmissions).toHaveLength(0);
+    });
+
+    test("从素材库按点击顺序添加商品图并去重，借鉴图仅进入参考设置", async () => {
+        useUserStore.setState({ hydrated: true });
+        const upload = spyOn(resourceApi, "uploadResourceFile").mockRejectedValue(new Error("已同步素材不应重新上传"));
+        const refresh = spyOn(resourceApi, "refreshResource").mockImplementation(async (id) => uploadedImage(id));
+        await render();
+        await pickImages(host.querySelector('[aria-label="从素材库选择商品图"]'), "side", "front", "front-copy");
+        const current = () => sessions.peekEcommerceWorkspace(scope)?.draft;
+        expect(current()?.references.map((ref) => ref.resourceId)).toEqual(["side", "front"]);
+        await selectOption("参考方式", "参考风格与排版");
+        await pickImages(host.querySelector('[aria-label="从素材库选择风格与排版参考图"]'), "style");
+        expect(current()?.layoutReferences?.map((ref) => [ref.resourceId, ref.role])).toEqual([["style", "style"]]);
+        expect(current()?.references.map((ref) => ref.resourceId)).toEqual(["side", "front"]);
+        expect(refresh.mock.calls.map(([id]) => id)).toEqual(["side", "front", "style"]);
+        expect(upload).not.toHaveBeenCalled();
+        expect(paidSubmissions).toHaveLength(0);
+    });
+
+    test("从素材库更换首帧仅保存到当前分镜，重开项目可恢复和移除", async () => {
+        useUserStore.setState({ hydrated: true, features: { ...useUserStore.getState().features, ecommerceVideoEnabled: true } });
+        spyOn(workbenchApi, "listWorkbenchTools").mockResolvedValue({ tools: [] });
+        spyOn(resourceApi, "refreshResource").mockImplementation(async (id) => uploadedImage(id));
+        const saved = project(draft);
+        projects.set(saved.id, saved);
+        const key = scopedStorageKey("ecommerce-video-script:" + saved.id);
+        const shots = ["one", "two"].map((id) => ({ id, seconds: 5, goal: "展示", camera: "推进", description: id, voiceover: "", resourceId: "owned-product" }));
+        localForageValues.set(key, JSON.stringify({ brief: "", duration: 10, shots }));
+        const readShots = () => JSON.parse(String(localForageValues.get(key))).shots;
+        const openScript = async () => {
+            await press("商品视频");
+            await press("脚本与分镜");
+            for (let attempt = 0; attempt < 40 && !host.querySelector(".ecs-video-frame-field"); attempt++)
+                await act(async () => {
+                    await new Promise((resolve) => setTimeout(resolve, 25));
+                });
+        };
+        const url = `/ecommerce?project=${saved.id}`;
+        await render(url);
+        await openScript();
+        const library = Array.from(host.querySelectorAll<HTMLButtonElement>(".ecs-video-frame-field button")).find((button) => button.textContent?.trim() === "素材库");
+        await pickImages(library ?? null, "front");
+        expect(readShots()[0]).toMatchObject({ resourceId: "front", frameName: "front" });
+        expect(readShots()[1]).toEqual(shots[1]);
+        await act(async () => navigate("/other"));
+        await act(async () => navigate(url));
+        await openScript();
+        expect(host.querySelector(".ecs-video-caption")?.textContent).toBe("front");
+        await press("移除首帧");
+        expect(readShots()[0].resourceId).toBeUndefined();
+        expect(readShots()[1]).toEqual(shots[1]);
+        expect(sessions.peekEcommerceWorkspace(scope)?.draft.references).toEqual(draft.references);
+        expect(paidSubmissions).toHaveLength(0);
+    });
+
     test("发送后从对话反复拖图复用原资源，连续导入不清空对话且刷新保留已发送快照", async () => {
         const observer = Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver");
         Object.defineProperty(globalThis, "IntersectionObserver", { value: undefined, configurable: true });
@@ -516,11 +1187,11 @@ describe("真实电商页面生命周期", () => {
                 drop("queued-one");
                 drop("queued-two");
             });
-            expect(refreshed).toEqual(["owned-product", "queued-one"]);
+            expect(refreshed).toEqual(["queued-one"]);
             await act(async () => {
                 resolveFirst(uploadedImage("queued-one"));
             });
-            expect(refreshed).toEqual(["owned-product", "queued-one", "queued-two"]);
+            expect(refreshed).toEqual(["queued-one", "queued-two"]);
             await act(async () => {
                 drop("queued-two");
             });
@@ -724,7 +1395,18 @@ describe("真实电商页面生命周期", () => {
             editor.dispatchEvent(new Event("input", { bubbles: true }));
         });
         const next = sessions.peekEcommerceWorkspace(scope)?.draft;
-        expect(next).toMatchObject({ imageType: "detail", count: 9 });
+        expect(next).toMatchObject({ imageType: "set", count: 5, instruction: "继续生成九张详情页，最后一张介绍产品" });
+        await act(async () => {
+            host.querySelector<HTMLButtonElement>(".ecs-submit")!.click();
+        });
+        expect(document.querySelector(".commerce-confirm-grid")?.textContent).toContain("详情图");
+        expect(document.querySelector(".commerce-confirm-grid")?.textContent).toContain("9 张");
+        await act(async () => {
+            Array.from(document.querySelectorAll<HTMLButtonElement>(".commerce-confirm-footer button"))
+                .find((el) => el.textContent?.replace(/\s/g, "") === "取消")!
+                .click();
+        });
+        expect(sessions.peekEcommerceWorkspace(scope)?.draft).toMatchObject({ imageType: "set", count: 5 });
         expect(next?.references).toEqual(draft.references);
         expect(host.querySelectorAll(".commerce-output-card")).toHaveLength(5);
         expect(paidSubmissions).toHaveLength(0);
@@ -857,11 +1539,99 @@ describe("真实电商页面生命周期", () => {
         expect(Array.from(host.querySelectorAll("button")).some((button) => button.textContent?.includes("推荐下一组视觉方向"))).toBe(true);
     });
 
-    test("刷新部分提交的项目不自动续交剩余图片，需用户点击继续", async () => {
-        draft = { ...draft, instruction: "生成详情页", creativeDirectionId: "chosen", creativeRecommendationId: "rec-partial" };
+    test("对比后采用已保存的候选版本，按新顺序编排详情页，刷新后不重复生成", async () => {
+        draft = { ...draft, imageType: "detail", count: 2 };
+        const saved = project(draft);
+        const first = planImage("a", "original");
+        first.versions = ["original", "candidate"].map((taskId) => ({ ...first, id: taskId, taskId, copy: taskId === "candidate" ? "新版配文" : "原版配文" }));
+        const images = [first, planImage("b", "second")];
+        saved.planJson = JSON.stringify({ inputSignature: commerceInputSignature(draft), productSummary: "商品", confirmedFacts: [], uncertainFacts: [], qualityChecks: [], visualStrategy: "自然光", images });
+        projects.set(saved.id, saved);
+        for (const id of ["original", "candidate", "second"])
+            tasks.set(id, {
+                ...runningTask(id),
+                status: "succeeded",
+                outputs: [{ outputIndex: 0, materializedAssetId: "asset-" + id }],
+                resultJson: JSON.stringify({ images: [{ storageKey: resourceApi.resourceStorageKey("image-" + id), dataUrl: "/" + id + ".png" }] }),
+            });
+        const generate = spyOn(workbenchApi, "createWorkbenchTask").mockImplementation(async () => {
+            throw new Error("操作不应生成图片");
+        });
+        await render(`/ecommerce?project=${saved.id}`);
+        await act(async () => {
+            for (const [id, task] of tasks) observers.get(id)?.forEach((listener) => listener(task));
+        });
+        const clickButton = async (label: string, container: ParentNode = document) => {
+            const button = Array.from(container.querySelectorAll<HTMLButtonElement>("button")).find((item) => item.textContent?.replace(/\s/g, "").startsWith(label));
+            expect(button).toBeDefined();
+            expect(button!.disabled).toBe(false);
+            await act(async () => button!.click());
+        };
+        const checkbox = () => host.querySelector<HTMLInputElement>('[aria-label="选择第 1 张图片用于交付"]')!;
+        await act(async () => checkbox().click());
+        expect(checkbox().checked).toBe(true);
+        await clickButton("对比版本");
+        await clickButton("采用此版本");
+        expect(checkbox().checked).toBe(true);
+        expect(host.querySelector('[aria-label="交付商品作品"]')?.textContent).toContain("导出已选 1 张");
+        expect(JSON.parse(projects.get(saved.id)!.planJson).images[0]).toMatchObject({ id: "a", taskId: "candidate", copy: "新版配文" });
+        await clickButton("只看已选");
+        expect(host.querySelectorAll(".commerce-output-gallery [data-ecommerce-image-id]")).toHaveLength(1);
+        await clickButton("查看全部作品");
+        await clickButton("清空选择");
+        await clickButton("整套预览");
+        const preview = document.querySelector('[aria-label="整套商品预览"]')!;
+        expect(preview.querySelectorAll("[data-delivery-page]")).toHaveLength(2);
+        await act(async () => preview.querySelector<HTMLButtonElement>('[aria-label="下移第 1 张"]')!.click());
+        expect(preview.querySelector(".ecs-delivery-row")?.textContent).toContain("版本 1");
+        expect(preview.querySelectorAll(".ecs-delivery-row")[1]?.textContent).toContain("版本 2");
+        await act(async () => preview.querySelector<HTMLButtonElement>('[aria-label="从交付中移除第 1 张"]')!.click());
+        expect(preview.querySelectorAll(".ecs-delivery-row")).toHaveLength(1);
+        expect(JSON.parse(projects.get(saved.id)!.planJson).images.map((image: { id: string }) => image.id)).toEqual(["a", "b"]);
+        await act(async () => preview.closest(".ant-modal")!.querySelector<HTMLButtonElement>(".ant-modal-close")!.click());
+        await clickButton("连续预览详情页");
+        const controls = document.querySelector('[aria-label="当前屏编辑"]')!;
+        await clickButton("下移", controls);
+        expect(controls.querySelector('[role="alert"]')?.textContent).toBeUndefined();
+        expect(JSON.parse(projects.get(saved.id)!.planJson).images.map((image: { id: string }) => image.id)).toEqual(["b", "a"]);
+        expect(host.querySelector<HTMLInputElement>('[aria-label="选择第 2 张图片用于交付"]')?.checked).toBe(true);
+        await refresh();
+        expect(sessions.peekEcommerceWorkspace(scope)?.plan?.images.map((image) => image.taskId)).toEqual(["second", "candidate"]);
+        expect(generate).not.toHaveBeenCalled();
+        await act(async () => {
+            for (const [id, task] of tasks) observers.get(id)?.forEach((listener) => listener(task));
+        });
+        await clickButton("全选当前结果");
+        await clickButton("批量修改");
+        const editor = document.querySelector('[aria-label="批量修改画面"]')!;
+        const request = editor.querySelector<HTMLTextAreaElement>('textarea[aria-label="统一修改要求"]')!;
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(dom.HTMLTextAreaElement.prototype, "value")!.set!.call(request, "统一换成米色背景");
+            request.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        expect(generate).not.toHaveBeenCalled();
+        spyOn(configStore, "resolveModelChannel").mockReturnValue({ id: "test" } as ReturnType<typeof configStore.resolveModelChannel>);
+        let sequence = 0;
+        generate.mockImplementation(async () => runningTask("batch-edit-" + ++sequence));
+        await clickButton("生成修改版本", editor);
+        expect(generate.mock.calls.length, editor.textContent || "").toBe(2);
+        // 交付清单保留了候选图，追加全选后它仍排在前面。详情页另有自己的屏序。
+        expect(generate.mock.calls.map(([request]) => request.references?.[0]?.resourceId)).toEqual(["image-candidate", "image-second"]);
+        const output = JSON.parse(projects.get(saved.id)!.planJson) as EcommercePlan;
+        expect(output.images.map((image) => image.taskId)).toEqual(["second", "candidate"]);
+        expect(output.images.map((image) => image.versions?.at(-1)?.taskId)).toEqual(["batch-edit-2", "batch-edit-1"]);
+    });
+
+    test.each([
+        [0, false],
+        [0, true],
+        [4, false],
+    ] as const)("9 屏详情页，已提交 %i 张，采用样稿 %j，试做和续交均需确认且不会重交", async (initial, adopt) => {
+        draft = { ...draft, count: 9, imageType: "detail", noText: true, instruction: "生成详情页", creativeDirectionId: "chosen", creativeRecommendationId: "rec-partial" };
+        if (adopt) draft.references.push({ resourceId: "product-side", role: "detail", name: "商品侧面" });
         const images = Array.from({ length: 9 }, (_, index) => ({
             id: `part-${index}`,
-            ...(index < 4 ? { taskId: `part-task-${index}` } : {}),
+            ...(index < initial ? { taskId: `part-task-${index}` } : {}),
             imageType: "detail",
             platform: draft.platform,
             language: draft.language,
@@ -900,9 +1670,107 @@ describe("真实电商页面生命周期", () => {
             await new Promise((resolve) => setTimeout(resolve, 20));
         });
         expect(paidSubmissions).toHaveLength(0);
+        if (initial === 0) {
+            expect(host.querySelector(".ecs-shell")?.getAttribute("data-view")).toBe("plan");
+            if (adopt) {
+                await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="调整第 3 张参考素材"]')!.click());
+                await act(async () => document.querySelector<HTMLInputElement>('[aria-label="参考素材 2 · 商品侧面"]')!.click());
+                await act(async () => document.querySelector<HTMLButtonElement>(".ecs-ref-picker-footer .ant-btn-primary")!.click());
+                expect(sessions.peekEcommerceWorkspace(scope)?.plan?.images[2].productReferenceIds).toEqual(["owned-product"]);
+                expect(sessions.peekEcommerceWorkspace(scope)?.plan?.images[1].productReferenceIds).toBeUndefined();
+            }
+            const trialButton = host.querySelectorAll<HTMLButtonElement>(".ecs-trial")[2];
+            await act(async () => trialButton.click());
+            expect(imageTasks).not.toHaveBeenCalled();
+            const confirmTrial = () => Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((el) => el.textContent?.trim() === "确认试做")!;
+            expect(confirmTrial().disabled).toBe(false);
+            spyOn(configStore, "resolveModelChannel").mockReturnValue({ id: "test" } as ReturnType<typeof configStore.resolveModelChannel>);
+            imageTasks.mockImplementation(async () => runningTask("trial-third"));
+            await act(async () => confirmTrial().click());
+            expect(imageTasks).toHaveBeenCalledTimes(1);
+            expect(sessions.peekEcommerceWorkspace(scope)?.plan?.images[2].taskId).toBe("trial-third");
+            expect(host.querySelector(".ecs-shell")?.getAttribute("data-view")).toBe("works");
+            const done = {
+                ...runningTask("trial-third"),
+                status: "succeeded" as const,
+                outputs: [{ outputIndex: 0, materializedAssetId: "asset-trial" }],
+                resultJson: JSON.stringify({ images: [{ dataUrl: "/trial.png", storageKey: resourceApi.resourceStorageKey("trial-resource") }] }),
+            };
+            await act(async () => {
+                tasks.set(done.id, done);
+                observers.get(done.id)?.forEach((listener) => listener(done));
+            });
+            if (adopt) {
+                await press("采用样稿，核对余图");
+                expect(sessions.peekEcommerceWorkspace(scope)?.plan?.sample?.taskId).toBe("trial-third");
+            } else await press("继续制作剩余 8 张");
+            expect(host.querySelector(".ecs-shell")?.getAttribute("data-view")).toBe("plan");
+            expect(host.querySelector(".ecs-order")?.textContent).toContain("继续生成剩余 8 张");
+            expect(host.querySelector(".ecs-order")?.textContent).toContain("约 8 积分");
+            expect(host.querySelector('[aria-label="生成第 3 张"]')).toBeNull();
+            expect(imageTasks).toHaveBeenCalledTimes(1);
+            let nextIndex = 0;
+            imageTasks.mockImplementation(async () => {
+                const task = { ...done, id: `rest-${++nextIndex}` };
+                tasks.set(task.id, task);
+                return task;
+            });
+            await act(async () => host.querySelector<HTMLButtonElement>(".ecs-order button")!.click());
+            expect(imageTasks).toHaveBeenCalledTimes(9);
+            for (const [input] of imageTasks.mock.calls.slice(1)) {
+                expect(input.ecommerceSampleTaskId).toBe(adopt ? "trial-third" : undefined);
+                expect(input.references?.some((ref) => ref.resourceId === "trial-resource")).toBe(adopt);
+            }
+            const ids = sessions.peekEcommerceWorkspace(scope)?.plan?.images.map((image) => image.taskId);
+            expect(ids).toEqual(["rest-1", "rest-2", "trial-third", "rest-3", "rest-4", "rest-5", "rest-6", "rest-7", "rest-8"]);
+            expect(host.querySelector(".ecs-order")).toBeNull();
+            await act(async () => host.querySelector<HTMLButtonElement>(".ecs-followup button")!.click());
+            const changeScene = async (label: string) =>
+                act(async () =>
+                    Array.from(host.querySelectorAll<HTMLButtonElement>(".ecs-scene"))
+                        .find((el) => el.textContent?.includes(label))!
+                        .click(),
+                );
+            await changeScene("白底图");
+            expect(host.querySelector(".ecs-mode [aria-checked=true]")?.textContent).toContain("精准出图");
+            await changeScene("产品套图");
+            expect(host.querySelector(".ecs-mode [aria-checked=true]")?.textContent).toContain("智能创作");
+            expect(sessions.peekEcommerceWorkspace(scope)?.draft).toMatchObject({ imageType: "set", count: 8, references: draft.references });
+            expect(imageTasks).toHaveBeenCalledTimes(9);
+            expect(paidSubmissions).toHaveLength(0);
+            return;
+        }
         expect(imageTasks).not.toHaveBeenCalled();
         expect(projects.size).toBe(1);
         expect(Array.from(host.querySelectorAll("button")).some((button) => button.textContent?.includes("继续生成剩余 5 张图片"))).toBe(true);
+        const picks = host.querySelectorAll<HTMLInputElement>(".ecs-pick-plan input");
+        expect(picks.length).toBe(5);
+        expect(host.querySelectorAll(".commerce-output-card-check input")).toHaveLength(4);
+        await act(async () => {
+            for (const pick of picks) pick.click();
+        });
+        const orderButton = host.querySelector<HTMLButtonElement>(".ecs-order button")!;
+        expect(orderButton.disabled).toBe(true);
+        await act(async () => {
+            picks[0].click();
+        });
+        expect(orderButton.textContent).toContain("生成已选 1 张");
+        expect(host.querySelector(".ecs-order")!.textContent).toContain("约 1 积分");
+        // 报价在点击之后改变时，不能按旧授权创建图片任务。
+        spyOn(quotes, "quoteModel").mockResolvedValue({ quote: { amountMicrocredits: 2_000_000 } } as Awaited<ReturnType<typeof quotes.quoteModel>>);
+        await act(async () => {
+            orderButton.click();
+        });
+        expect(imageTasks).not.toHaveBeenCalled();
+        expect(host.querySelector(".ecs-order")!.textContent).toContain("约 2 积分");
+        expect(host.textContent).toContain("尚未提交图片任务");
+        spyOn(configStore, "resolveModelChannel").mockReturnValue({ id: "test" } as ReturnType<typeof configStore.resolveModelChannel>);
+        imageTasks.mockImplementation(async () => runningTask("partial-approved"));
+        await act(async () => {
+            orderButton.click();
+        });
+        expect(imageTasks).toHaveBeenCalledTimes(1);
+        expect(sessions.peekEcommerceWorkspace(scope)?.plan?.images[4]?.taskId).toBe("partial-approved");
     });
     test("已选方向策划失败后输入框保持清空仍能确认重试", async () => {
         draft = { ...draft, references: [], instruction: "为蓝色耳机生成详情页", creativeDirectionId: "dark-style", creativeRecommendationId: "dark-rec" };
@@ -931,10 +1799,10 @@ describe("真实电商页面生命周期", () => {
         expect(retry.metadata.ecommerceDraft.instruction).toBe(draft.instruction);
     });
 
-    test("空白提示词禁用发送，有输入启用，清空后再次禁用", async () => {
+    test("已有商品主图可直接策划，图片与资料均为空时禁用发送", async () => {
         await sessions.writeEcommerceWorkspace(scope, { sessionId: crypto.randomUUID(), draft, plan: null, project: null, creationMode: "ai", autoGenerate: false });
         await render();
-        expect(host.querySelector<HTMLButtonElement>(".ecs-submit")!.disabled).toBe(true);
+        expect(host.querySelector<HTMLButtonElement>(".ecs-submit")!.disabled).toBe(false);
         await press("示例");
         expect(host.querySelector<HTMLButtonElement>(".ecs-submit")!.disabled).toBe(false);
         const editor = host.querySelector<HTMLTextAreaElement>(".flylep-composer textarea") || host.querySelector<HTMLTextAreaElement>("textarea");
@@ -944,7 +1812,10 @@ describe("真实电商页面生命周期", () => {
             setValue.call(editor, "   ");
             editor!.dispatchEvent(new Event("input", { bubbles: true }));
         });
+        expect(host.querySelector<HTMLButtonElement>(".ecs-submit")!.disabled).toBe(false);
+        await press("新建项目");
         expect(host.querySelector<HTMLButtonElement>(".ecs-submit")!.disabled).toBe(true);
+        expect(sessions.peekEcommerceWorkspace(scope)?.draft).toMatchObject({ imageType: "single", count: 1 });
         expect(paidSubmissions).toHaveLength(0);
     });
 
@@ -1010,7 +1881,7 @@ describe("真实电商页面生命周期", () => {
         });
         expect(host.querySelector<HTMLTextAreaElement>('[aria-label="电商创作输入"]')?.value).toBe("保留这次商品需求");
     });
-    test("点击知识推荐方向只提交一次隐藏策划，并在任务结束后直接提交图片", async () => {
+    test.each(["review", "generate"])("方向选择本身不扣费，确认 %s 后按授权范围执行策划或出图", async (intent) => {
         draft = { ...draft, references: [], noText: true, instruction: "为蓝色耳机创作" };
         const post = spyOn(http, "post").mockImplementation((async (path: string) => {
             if (path === "/ecommerce/projects") {
@@ -1074,7 +1945,9 @@ describe("真实电商页面生命周期", () => {
         await act(async () => {
             cards[1].click();
         });
-        const chooseDirection = host.querySelector<HTMLButtonElement>(".commerce-direction-confirm")!;
+        expect(paidSubmissions).toHaveLength(1);
+        expect(images).not.toHaveBeenCalled();
+        const chooseDirection = host.querySelector<HTMLButtonElement>(intent === "review" ? ".commerce-direction-confirm" : ".commerce-direction-generate")!;
         expect(chooseDirection.disabled).toBe(false);
         await act(async () => {
             chooseDirection.click();
@@ -1124,6 +1997,12 @@ describe("真实电商页面生命周期", () => {
             observers.get(id)?.forEach((listener) => listener(done));
         });
         expect(errors).toEqual([]);
+        if (intent === "review") {
+            expect(images).not.toHaveBeenCalled();
+            expect(host.querySelector(".ecs-shell")?.getAttribute("data-view")).toBe("plan");
+            expect(host.querySelector(".ecs-order")?.textContent).toContain("按方案生成");
+            return;
+        }
         if (!images.mock.calls.length) throw new Error(host.querySelector(".commerce-assistant-status")?.textContent || JSON.stringify([...observers.keys()]));
         expect(images).toHaveBeenCalledTimes(1);
         expect(host.querySelector('.commerce-output-card[data-status="working"]')).not.toBeNull();
@@ -1187,6 +2066,86 @@ describe("真实电商页面生命周期", () => {
         expect(host.querySelector('[aria-label="图片张数"] output')?.textContent).toBe("3 张");
         expect(paidSubmissions).toHaveLength(0);
     });
+    test("图片工具沿用商品主图，作品范围可切换，历史图片可以接到本商品视频首帧", async () => {
+        useUserStore.setState({ features: { ...useUserStore.getState().features, imageWorkbenchEnabled: true, ecommerceVideoEnabled: true, videoWorkbenchEnabled: false } });
+        const directory = spyOn(workbenchApi, "listWorkbenchTools").mockResolvedValue({ tools: [] });
+        const history = spyOn(workbenchApi, "listWorkbenchTasks").mockImplementation(async (kind, _limit, _active, _signal, id) =>
+            kind === "image" && !id ? [{ ...runningTask("past-image"), type: "canvas_image", status: "succeeded", resultJson: JSON.stringify({ images: [{ resourceId: "old-output" }] }) }] : [],
+        );
+        spyOn(workbenchApi, "resolveWorkbenchResourceURL").mockImplementation(async (id) => `https://media.example/${id}.png`);
+        const submit = spyOn(workbenchApi, "createWorkbenchTask").mockImplementation(async () => runningTask("unexpected"));
+        const profile = capabilities.defaultModelCapabilityConfig();
+        profile.image!.references.maxImages = 1;
+        profile.video!.references.maxImages = 1;
+        spyOn(capabilities, "modelCapabilityConfigFor").mockReturnValue(profile);
+        await sessions.writeEcommerceWorkspace(scope, { sessionId: crypto.randomUUID(), draft, plan: null, project: null, creationMode: "ai", autoGenerate: false });
+        await render();
+        await press("图片工具");
+        const image = '.wb-shell[data-kind="image"]';
+        for (let attempt = 0; attempt < 40 && !host.querySelector(`${image} .wb-ref img`); attempt++)
+            await act(async () => {
+                await new Promise((resolve) => setTimeout(resolve, 25));
+            });
+        const id = [...projects.keys()][0];
+        expect(id).toBeTruthy();
+        expect(directory.mock.calls.at(-1)?.[0]).toBe("image");
+        expect(directory.mock.calls.at(-1)?.[3]).toBe(id);
+        expect(host.querySelector(`${image} .wb-ref img`)?.getAttribute("src")).toContain("owned-product");
+        expect(host.querySelector(`${image} .wb-product-actions`)?.textContent).not.toContain("首帧");
+        await press("作品");
+        expect(history.mock.calls.at(-1)?.[4]).toBe(id);
+        await press("全部历史");
+        expect(history.mock.calls.at(-1)?.[4]).toBeUndefined();
+        const makeVideo = host.querySelector<HTMLButtonElement>(`${image} button[aria-label="做成视频"]`);
+        expect(makeVideo).not.toBeNull();
+        await act(async () => {
+            makeVideo!.click();
+        });
+        const video = '.wb-shell[data-kind="video"]';
+        expect(host.querySelector(`${video} .wb-ref img`)?.getAttribute("src")).toContain("old-output");
+        expect(host.querySelector(`${video} .wb-ref-role`)?.textContent).toContain("首帧");
+        expect(directory.mock.calls.at(-1)?.[3]).toBe(id);
+        expect(projects.size).toBe(1);
+        expect(submit).not.toHaveBeenCalled();
+    });
+    test("旧图片链接优先带入指定参考图，切换商品后仅用新商品的主图提交", async () => {
+        useUserStore.setState({ features: { ...useUserStore.getState().features, imageWorkbenchEnabled: true } });
+        config = {
+            ...configStore.defaultConfig,
+            model: "test::image",
+            imageModel: "test::image",
+            channels: [
+                configStore.createModelChannel({ id: "test", scope: "system", baseUrl: "/api", apiKey: "fixture-only", models: ["image"], modelCosts: [{ model: "image", capability: "image", billingMode: "fixed_request", unitPriceMicrocredits: 0 }] }),
+            ],
+        };
+        const submit = spyOn(workbenchApi, "createWorkbenchTask").mockImplementation(async () => ({ ...runningTask("image-batch"), type: "canvas_image" }));
+        spyOn(workbenchApi, "listWorkbenchTools").mockResolvedValue({ tools: [] });
+        spyOn(workbenchApi, "resolveWorkbenchResourceURL").mockImplementation(async (id) => `https://media.example/${id}.png`);
+        await sessions.writeEcommerceWorkspace(scope, { sessionId: crypto.randomUUID(), draft, plan: null, project: null, creationMode: "ai", autoGenerate: false });
+        await render("/ecommerce?mode=image-tools&ref=specified-image");
+        expect(route).toMatch(/^\/ecommerce\?project=/);
+        expect(host.querySelector(".wb-ref img")?.getAttribute("src")).toContain("specified-image");
+        const other = project({ ...draft, references: [{ role: "primary", resourceId: "other-product" }] });
+        projects.set(other.id, other);
+        await act(async () => {
+            await navigate(`/ecommerce?project=${other.id}`);
+        });
+        expect(host.querySelector(".wb-page")).toBeNull();
+        await press("图片工具");
+        expect(host.querySelector(".wb-ref img")?.getAttribute("src")).toContain("other-product");
+        expect(submit).not.toHaveBeenCalled();
+        const editor = host.querySelector<HTMLElement>('.wb-composer [role="textbox"]')!;
+        await act(async () => {
+            editor.textContent = "白底产品照";
+            editor.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await act(async () => {
+            host.querySelector<HTMLButtonElement>(".wb-submit")!.click();
+        });
+        expect(submit.mock.calls, JSON.stringify({ errors, footer: host.querySelector(".wb-footer")?.textContent })).toHaveLength(1);
+        expect(submit.mock.calls[0][0]).toMatchObject({ kind: "image", ecommerceProjectId: other.id, prompt: "白底产品照", references: [{ resourceId: "other-product", kind: "image", role: "reference" }] });
+        expect(host.querySelector(".wb-shell")?.getAttribute("data-works")).toBe("true");
+    });
     test("影视创作关闭时商品视频在电商页内打开，往返保留两侧编辑状态", async () => {
         useUserStore.setState({ features: { ...useUserStore.getState().features, ecommerceVideoEnabled: true, videoWorkbenchEnabled: false } });
         const directory = spyOn(workbenchApi, "listWorkbenchTools").mockResolvedValue({ tools: [] });
@@ -1211,7 +2170,7 @@ describe("真实电商页面生命周期", () => {
             textarea.dispatchEvent(new Event("input", { bubbles: true }));
         });
         await act(async () => {
-            [...videoPanel!.querySelectorAll("button")].find((button) => button.textContent?.trim() === "商品图片")!.click();
+            [...host.querySelectorAll<HTMLButtonElement>(".ecs-video-studio .ecs-kind-switch button")].find((button) => button.textContent?.trim() === "商品图片")!.click();
         });
         expect(host.querySelector(".ecommerce-page")).toBe(imagePanel);
         expect(imagePanel!.closest("[hidden]")).toBeNull();
@@ -1282,7 +2241,7 @@ describe("真实电商页面生命周期", () => {
                 });
         };
         const back = async () => {
-            const button = [...host.querySelectorAll<HTMLButtonElement>(".wb-kind-switch button")].find((entry) => entry.textContent?.trim() === "商品图片")!;
+            const button = [...host.querySelectorAll<HTMLButtonElement>(".ecs-video-studio .ecs-kind-switch button")].find((entry) => entry.textContent?.trim() === "商品图片")!;
             await act(async () => button.click());
         };
         await openFromCard(0);
@@ -1469,9 +2428,23 @@ describe("真实电商页面生命周期", () => {
         const row = host.querySelector(".ecs-product-slot .commerce-reference-list")!;
         expect(row.firstElementChild?.classList.contains("commerce-reference-add")).toBe(true);
         expect(row.querySelectorAll(".commerce-reference-item")).toHaveLength(2);
+        const toggle = () => row.querySelector<HTMLInputElement>('[aria-label="本轮使用第 2 张商品素材"]')!;
+        await act(async () => toggle().click());
+        expect(toggle().checked).toBe(false);
+        expect(row.querySelectorAll(".commerce-reference-item")).toHaveLength(2);
+        expect(sessions.peekEcommerceWorkspace(scope)?.draft.references.map((ref) => ref.resourceId)).toEqual(["product-a"]);
+        expect(sessions.peekEcommerceWorkspace(scope)?.draft.reserveReferences?.map((ref) => ref.resourceId)).toEqual(["product-b"]);
+        await act(async () => toggle().click());
+        expect(sessions.peekEcommerceWorkspace(scope)?.draft.references.map((ref) => ref.resourceId)).toEqual(["product-a", "product-b"]);
+        const first = () => row.querySelector<HTMLInputElement>('[aria-label="本轮使用第 1 张商品素材"]')!;
+        await act(async () => first().click());
+        expect(first().checked).toBe(false);
+        expect(toggle().checked).toBe(true);
+        await act(async () => first().click());
+        expect(sessions.peekEcommerceWorkspace(scope)?.draft.references.map((ref) => ref.resourceId)).toEqual(["product-a", "product-b"]);
         expect(paidSubmissions).toHaveLength(0);
     });
-    test.each(["product", "style"] as const)("%s 模式单次生图需要 21 张参考时，在收费策划之前阻止提交", async (mode) => {
+    test.each(["product", "style"] as const)("%s 模式需要 21 张参考时，只有可逐张调整的商品模式允许先看方案", async (mode) => {
         draft =
             mode === "product"
                 ? { ...draft, references: [...draft.references, ...Array.from({ length: 20 }, (_, index) => ({ resourceId: `product-detail-${index}`, role: "detail" as const }))] }
@@ -1479,7 +2452,12 @@ describe("真实电商页面生命周期", () => {
         const mediaPreparation = spyOn(referenceMedia, "prepareCommerceReferenceViews").mockImplementation(async (source) => ({ draft: source, views: [] }));
         await sessions.writeEcommerceWorkspace(scope, { sessionId: crypto.randomUUID(), draft, plan: null, project: null, creationMode: "ai", autoGenerate: false });
         await render();
-        await press("跳过选方向");
+        await press("开始策划");
+        if (mode === "product") {
+            expect(paidSubmissions).toHaveLength(1);
+            expect(paidSubmissions[0]).toMatchObject({ metadata: { stage: "planning" } });
+            return;
+        }
         expect(errors.some((message) => message.includes("平台单次生图最多接收 20 张") && message.includes("21 张"))).toBe(true);
         expect(mediaPreparation).not.toHaveBeenCalled();
         expect(paidSubmissions).toHaveLength(0);
@@ -1491,7 +2469,7 @@ describe("真实电商页面生命周期", () => {
         spyOn(referenceMedia, "prepareCommerceReferenceViews").mockImplementation(async (source) => ({ draft: source, views: [] }));
         await sessions.writeEcommerceWorkspace(scope, { sessionId: crypto.randomUUID(), draft, plan: null, project: null, creationMode: "ai", autoGenerate: false });
         await render();
-        await press("跳过选方向");
+        await press("开始策划");
         expect(paidSubmissions).toHaveLength(1);
         const input = paidSubmissions[0] as { referenceImages: unknown[]; metadata: { ecommerceDraft: EcommerceDraft } };
         expect(input.referenceImages).toHaveLength(24);
@@ -1521,7 +2499,7 @@ describe("真实电商页面生命周期", () => {
         expect(stored.layoutReferences).toEqual([{ resourceId: `uploaded-${mode}`, role, name: `${mode}.png`, width: 800, height: 800 }]);
         expect(stored.referenceMode || "product").toBe(mode);
         if (mode === "detail") expect(stored.imageType).toBe("detail");
-        await press("跳过选方向");
+        await press("开始策划");
         expect(paidSubmissions).toHaveLength(1);
         const submission = paidSubmissions[0] as { prompt: string; referenceImages: Array<{ id: string }>; metadata: { ecommerceDraft: EcommerceDraft } };
         expect(submission.metadata.ecommerceDraft.references).toEqual(stored.references);
@@ -1772,6 +2750,122 @@ describe("真实电商页面生命周期", () => {
         expect(paidSubmissions).toHaveLength(0);
     });
 
+    test("图片复刻先保留原稿，断线只恢复原任务，采用后才保存对应的方案", async () => {
+        const saved = project(draft);
+        const original = { productSummary: "原商品说明", visualStrategy: "原手改方案", confirmedFacts: [], uncertainFacts: [], qualityChecks: [], images: [{ ...planImage("old", ""), imageType: "main" }], inputSignature: commerceInputSignature(draft) };
+        saved.planJson = JSON.stringify(original);
+        projects.set(saved.id, saved);
+        spyOn(referenceMedia, "prepareCommerceReferenceViews").mockImplementation(async (source) => ({ draft: source, views: [] }));
+        spyOn(resourceApi, "uploadResourceFile").mockResolvedValue(uploadedImage("my-layout"));
+        const result = { ...original, referenceSummary: "案例是左文右图", visualStrategy: "采用留白", images: [{ ...planImage("new", ""), imageType: "single", copy: "蓝色测试商品", layoutReferenceId: "forged" }] };
+        const wait = spyOn(taskApi, "waitForGenerationTask")
+            .mockRejectedValueOnce(new Error("暂时断线"))
+            .mockImplementation(async (id) => ({
+                ...runningTask(id),
+                projectId: saved.id,
+                status: "succeeded",
+                inputJson: JSON.stringify(paidSubmissions[0]),
+                resultJson: JSON.stringify({ text: JSON.stringify(result) }),
+            }));
+        await render("/ecommerce?project=" + saved.id);
+        await press("爆款复刻");
+        for (let n = 0; n < 40 && !host.querySelector(".ecs-remake"); n++)
+            await act(async () => {
+                await new Promise((r) => setTimeout(r, 25));
+            });
+        await uploadModeFile("案例.png", '.ecs-remake [aria-label="复刻参考图片"] input[type="file"]');
+        const submit = host.querySelector<HTMLButtonElement>(".ecs-remake-footer button")!;
+        expect(submit.disabled, host.querySelector(".ecs-remake-footer")?.textContent || "").toBe(false);
+        await act(async () => submit.click());
+        expect(paidSubmissions).toHaveLength(1);
+        expect(paidSubmissions[0]).toMatchObject({
+            projectId: saved.id,
+            metadata: { stage: "planning", ecommerceDraft: { cloneOptions: { kind: "single" }, references: [{ resourceId: "owned-product" }], layoutReferences: [{ resourceId: "my-layout" }] } },
+        });
+        await press("重新连接分析任务");
+        expect(wait.mock.calls[1][0]).toBe(wait.mock.calls[0][0]);
+        expect(host.querySelector(".ecs-remake-summary")?.textContent, host.querySelector(".ecs-remake-footer")?.textContent || "").toContain("案例是左文右图");
+        expect(JSON.parse(projects.get(saved.id)!.planJson).visualStrategy).toBe("原手改方案");
+        await press("采用并编辑图片方案");
+        expect(saveBodies).toHaveLength(0);
+        const confirm = Array.from(document.querySelectorAll<HTMLButtonElement>(".ant-modal button")).find((button) => button.textContent?.includes("确认采用"));
+        expect(confirm).toBeDefined();
+        await act(async () => confirm!.click());
+        expect(JSON.parse(projects.get(saved.id)!.planJson).images[0]).toMatchObject({ layoutReferenceId: "my-layout", id: "new" });
+        expect(paidSubmissions).toHaveLength(1);
+    });
+
+    test("套图复刻从本轮移除第一张后保留第二张的参考，继续创作恢复普通模式", async () => {
+        draft = {
+            ...draft,
+            imageType: "set",
+            count: 2,
+            referenceMode: "style",
+            layoutReferenceId: "left",
+            layoutReferences: ["left", "right"].map((resourceId) => ({ role: "style", resourceId })),
+            cloneOptions: { kind: "set", focus: "layout", copyMode: "rewrite", ratioMode: "follow" },
+        };
+        const saved = project(draft);
+        const images = ["left", "right"].map((key) => ({ ...planImage(key, "task-" + key), imageType: "scene", layoutReferenceId: key }));
+        saved.planJson = JSON.stringify({ inputSignature: commerceInputSignature(draft), productSummary: "商品", confirmedFacts: [], uncertainFacts: [], qualityChecks: [], visualStrategy: "自然光", referenceSummary: "两张案例", images });
+        projects.set(saved.id, saved);
+        for (const { taskId } of images) {
+            tasks.set(taskId!, {
+                ...runningTask(taskId!),
+                status: "succeeded",
+                outputs: [{ outputIndex: 0, materializedAssetId: "asset-" + taskId }],
+                resultJson: JSON.stringify({ images: [{ storageKey: resourceApi.resourceStorageKey("image-" + taskId) }] }),
+            });
+        }
+        await render("/ecommerce?project=" + saved.id);
+        await act(async () => {
+            for (const [id, task] of tasks) observers.get(id)?.forEach((listener) => listener(task));
+        });
+        await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="从本轮移除第 1 张"]')!.click());
+        const updated = projects.get(saved.id)!;
+        expect(JSON.parse(updated.draftJson)).toMatchObject({ count: 1, layoutReferenceId: "right", layoutReferences: [{ resourceId: "right" }] });
+        expect(JSON.parse(updated.planJson).images.map((image: EcommercePlan["images"][number]) => image.layoutReferenceId)).toEqual(["right"]);
+        await act(async () => host.querySelector<HTMLButtonElement>(".ecs-followup button")!.click());
+        expect(sessions.peekEcommerceWorkspace(scope)?.draft.cloneOptions).toBeUndefined();
+        expect(sessions.peekEcommerceWorkspace(scope)?.draft.referenceMode).toBe("product");
+        expect(paidSubmissions).toHaveLength(0);
+    });
+
+    test("视频复刻使用真实视频并单独传商品图，提交分析不创建视频生成任务", async () => {
+        useUserStore.setState({ hydrated: true, features: { ...useUserStore.getState().features, ecommerceVideoEnabled: true } });
+        spyOn(workbenchApi, "listWorkbenchTools").mockResolvedValue({ tools: [] });
+        const profile = capabilities.modelCapabilityConfigFor(config, "test::vision");
+        profile.text!.references.maxVideos = 1;
+        const saved = project(draft);
+        projects.set(saved.id, saved);
+        spyOn(resourceApi, "uploadResourceFile").mockResolvedValue({ ...uploadedImage("original-film"), kind: "video", durationMs: 5200, width: 720, height: 1280, mimeType: "video/mp4" });
+        spyOn(taskApi, "waitForGenerationTask").mockRejectedValue(new Error("等待回执"));
+        await render("/ecommerce?project=" + saved.id);
+        await press("商品视频");
+        const tab = Array.from(host.querySelectorAll<HTMLButtonElement>(".ecs-video-studio .ecs-view-tabs button")).find((button) => button.textContent === "爆款复刻");
+        await act(async () => tab!.click());
+        for (let n = 0; n < 40 && !host.querySelector(".ecs-remake"); n++)
+            await act(async () => {
+                await new Promise((r) => setTimeout(r, 25));
+            });
+        const input = host.querySelector<HTMLInputElement>('.ecs-remake input[type="file"][accept="video/*"]')!;
+        Object.defineProperty(input, "files", { configurable: true, value: [new File(["video"], "参考片.mp4", { type: "video/mp4" })] });
+        await act(async () => {
+            input.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        const submit = host.querySelector<HTMLButtonElement>(".ecs-remake-footer button")!;
+        expect(submit.disabled, host.querySelector(".ecs-remake-footer")?.textContent || "").toBe(false);
+        await act(async () => submit.click());
+        expect(paidSubmissions).toHaveLength(1);
+        expect(paidSubmissions[0]).toMatchObject({
+            projectId: saved.id,
+            mode: "text",
+            metadata: { stage: "video-script" },
+            referenceImages: [{ id: "owned-product" }],
+            referenceVideos: [{ id: "original-film", storageKey: "resource:original-film", durationMs: 5200 }],
+        });
+    });
+
     test("左侧逐屏模式保存并传图，跨页恢复实际屏数和参考摘要，文案与提示词可编辑保存", async () => {
         draft = { ...draft, count: 9, layoutReferences: [{ resourceId: "owned-layout", role: "style", name: "耳机详情长图.png" }] };
         const preparedInputs: EcommerceDraft[] = [];
@@ -1794,7 +2888,7 @@ describe("真实电商页面生命周期", () => {
         expect(selectedDraft.referenceMode).toBe("detail");
         expect(selectedDraft.layoutReferences?.[0].resourceId).toBe("owned-layout");
         expect(selectedDraft.imageType).toBe("detail");
-        await press("跳过选方向");
+        await press("开始策划");
         expect(preparedInputs).toHaveLength(1);
         expect(preparedInputs[0].layoutReferences?.[0].resourceId).toBe("owned-layout");
         const submission = paidSubmissions[0] as { prompt: string; referenceImages: Array<{ id: string; storageKey: string }>; metadata: { ecommerceDraft: EcommerceDraft } };
@@ -1867,7 +2961,7 @@ describe("真实电商页面生命周期", () => {
         expect(paidSubmissions).toHaveLength(1);
 
         const firstCard = host.querySelector(".ecommerce-plan-list section")!;
-        const editors = firstCard.querySelectorAll<HTMLTextAreaElement>("textarea");
+        const editors = ["画面描述", "成品文案"].map((label) => firstCard.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${label}"]`)!);
         expect(editors).toHaveLength(2);
         expect(editors[0].readOnly).toBe(false);
         expect(editors[1].readOnly).toBe(false);
@@ -1909,7 +3003,7 @@ describe("真实电商页面生命周期", () => {
         });
         expect(sessions.peekEcommerceWorkspace(scope)?.draft.creativeOptions).toEqual(expected);
         expect(host.querySelector('[aria-label="文案与视觉参数"]')?.textContent).toContain("深浅交替");
-        await press("跳过选方向");
+        await press("开始策划");
         const submission = paidSubmissions[0] as { prompt: string; metadata: { ecommerceDraft: EcommerceDraft } };
         expect(submission.metadata.ecommerceDraft.creativeOptions).toEqual(expected);
         expect(submission.prompt).toContain('"colorRhythm":"alternating"');
@@ -1959,7 +3053,7 @@ describe("真实电商页面生命周期", () => {
         await sessions.writeEcommerceWorkspace(scope, checkpoint);
         delayTaskCreation = true;
         await render();
-        await press("跳过选方向");
+        await press("开始策划");
         expect(paidSubmissions).toHaveLength(1);
         expect(completeCreateTask).toBeDefined();
         await act(async () => {
@@ -1990,7 +3084,8 @@ describe("真实电商页面生命周期", () => {
         sessions.setEcommerceActiveProject(scope, saved.id);
         await render();
         await press("新建项目");
-        expect(productInput()?.value).toBe("");
+        expect(host.querySelector(".ecs-start")).not.toBeNull();
+        expect(sessions.peekEcommerceWorkspace(scope)?.draft.productName).toBe("");
         expect(planningProgress()).toBeNull();
         await act(async () => {
             navigate("/other");
@@ -1998,7 +3093,8 @@ describe("真实电商页面生命周期", () => {
         await act(async () => {
             navigate("/ecommerce?mode=quick");
         });
-        expect(productInput()?.value).toBe("");
+        expect(host.querySelector(".ecs-start")).not.toBeNull();
+        expect(sessions.peekEcommerceWorkspace(scope)?.draft.productName).toBe("");
         expect(planningProgress()).toBeNull();
         expect(paidSubmissions).toHaveLength(0);
         expect(fetched).toEqual([saved.id]);
@@ -2008,7 +3104,7 @@ describe("真实电商页面生命周期", () => {
         await sessions.writeEcommerceWorkspace(scope, { sessionId: crypto.randomUUID(), draft, plan: null, project: null, creationMode: "ai", autoGenerate: false });
         delayTaskCreation = true;
         await render();
-        await press("跳过选方向");
+        await press("开始策划");
         const finishOriginal = completeCreateTask!;
         await act(async () => {
             navigate("/other");
@@ -2221,11 +3317,67 @@ describe("真实电商页面生命周期", () => {
         expect(sessions.getEcommercePlanningReceipt(scope, saved.id)).toBe(task.id);
         expect(paidSubmissions).toHaveLength(0);
         await press("重试保存分析结果");
-        expect(host.textContent).toContain("商品分析摘要");
+        expect(host.querySelector('[aria-label="商品分析"]')?.textContent).toContain(plan.productSummary);
         expect(host.textContent).toContain(plan.productSummary);
         expect(planningProgress()).toBeNull();
         expect(sessions.getEcommercePlanningReceipt(scope, saved.id)).toBeNull();
         expect(JSON.parse(projects.get(saved.id)!.planJson).images).toHaveLength(1);
+        expect(paidSubmissions).toHaveLength(0);
+    });
+
+    test("先恢复商品并允许编辑，慢历史响应不覆盖新输入或抢走当前视图", async () => {
+        const current = { ...project(draft), activeRoundId: "now" };
+        const plan: EcommercePlan = { productSummary: "本轮", confirmedFacts: [], uncertainFacts: [], qualityChecks: [], visualStrategy: "", images: [] };
+        current.planJson = JSON.stringify(plan);
+        projects.set(current.id, current);
+        rounds.set(current.id, [roundRecord(current.id, 1, { ...plan, images: [planImage("old", "old-task")] })]);
+        let finish!: () => void;
+        beforeRounds = () =>
+            new Promise<void>((resolve) => {
+                finish = resolve;
+            });
+        await render(`/ecommerce?project=${current.id}`);
+        expect(finish).toBeDefined();
+        expect(productInput()?.disabled).toBe(false);
+        expect(productInput()?.value).toBe(draft.productName);
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, "value")!.set!.call(productInput(), "等待时输入的新商品");
+            productInput()!.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await act(async () => finish());
+        expect(productInput()?.value).toBe("等待时输入的新商品");
+        expect(host.querySelector('[aria-label="之前的商品作品"]')?.textContent).toContain("1 张");
+        expect(host.querySelector<HTMLElement>(".ecs-works")?.hidden).toBe(true);
+        expect(paidSubmissions).toHaveLength(0);
+    });
+
+    test("切换商品后忽略先前的历史响应，历史首次读取失败可重试", async () => {
+        const plan: EcommercePlan = { productSummary: "本轮", confirmedFacts: [], uncertainFacts: [], qualityChecks: [], visualStrategy: "", images: [planImage("new", "now-task")] };
+        const first = { ...project(draft), activeRoundId: "first", planJson: JSON.stringify(plan) };
+        const second = { ...project({ ...draft, productName: "第二个商品" }), activeRoundId: "second", planJson: JSON.stringify(plan) };
+        for (const item of [first, second]) {
+            projects.set(item.id, item);
+            rounds.set(item.id, [roundRecord(item.id, 1, { ...plan, images: [planImage(item.activeRoundId, item.activeRoundId + "-task")] })]);
+        }
+        let finish!: () => void;
+        beforeRounds = async (id) => {
+            if (id === first.id)
+                return new Promise<void>((resolve) => {
+                    finish = resolve;
+                });
+            throw new Error("暂时无法读取作品");
+        };
+        await render(`/ecommerce?project=${first.id}`);
+        expect(finish).toBeDefined();
+        await act(async () => navigate(`/ecommerce?project=${second.id}`));
+        expect(productInput()?.value).toBe("第二个商品");
+        expect(errors).toContain("暂时无法读取作品");
+        beforeRounds = undefined;
+        await press("加载更早的作品");
+        await act(async () => finish());
+        expect(productInput()?.value).toBe("第二个商品");
+        expect(observers.get("second-task")?.size).toBeGreaterThan(0);
+        expect(observers.get("first-task")?.size || 0).toBe(0);
         expect(paidSubmissions).toHaveLength(0);
     });
 
@@ -2255,6 +3407,14 @@ describe("真实电商页面生命周期", () => {
             await new Promise((resolve) => setTimeout(resolve, 30));
         });
         expect(previous()?.textContent).toContain("12 张");
+        await act(async () => {
+            for (const task of tasks.values()) observers.get(task.id)?.forEach((listener) => listener(task));
+        });
+        expect(host.querySelector('[aria-label="导出图片，共 1 张"]')?.textContent).toContain("导出本轮");
+        await act(async () => {
+            previous()!.querySelector<HTMLInputElement>(".commerce-output-card-check input")!.click();
+        });
+        expect(host.querySelector('[aria-label="导出图片，共 1 张"]')?.textContent).toContain("导出已选");
         expect(Array.from(host.querySelectorAll<HTMLButtonElement>("button")).some((button) => button.textContent?.trim() === "加载更早的作品")).toBe(false);
 
         await press("保存草稿");
@@ -2303,7 +3463,7 @@ describe("真实电商页面生命周期", () => {
         expect(previous.textContent).toContain("1 张");
         const removed = { ...historical };
         await act(async () => {
-            previous.querySelector<HTMLButtonElement>('[aria-label="从本轮移除第 1 张"]')!.click();
+            previous.querySelector<HTMLButtonElement>('[aria-label="从历史移除第 1 张"]')!.click();
             await new Promise((resolve) => setTimeout(resolve, 20));
         });
         const round = rounds.get(saved.id)![0];

@@ -414,6 +414,7 @@
         0 0;
 }
 :root[data-skin="yunhe-xianguan"] .auth-panel.is-page {
+    padding: var(--space-8);
     border: 1px solid var(--yx-line);
     border-radius: var(--r-xl);
     box-shadow:
@@ -487,6 +488,10 @@
     color: var(--yx-ink);
 }
 :root[data-skin="yunhe-xianguan"] .auth-tab[aria-selected="true"]::after {
+    position: absolute;
+    content: "";
+    inset: auto var(--space-3) 0;
+    height: var(--space-half);
     background: var(--yx-crown);
 }
 
@@ -637,6 +642,8 @@
         padding-bottom: var(--space-4);
     }
     :root[data-skin="yunhe-xianguan"] .auth-scene-form-pane > div:first-child {
+        position: absolute;
+        padding-top: 0;
         top: 14px;
         right: 14px;
     }

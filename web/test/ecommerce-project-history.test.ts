@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { emptyEcommerceDraft, type EcommerceProject } from "../src/services/api/ecommerce";
+import { emptyEcommerceDraft, projectDraft, projectPlan, type EcommerceProject } from "../src/services/api/ecommerce";
 import { ecommerceHistoryCovers } from "../src/pages/ecommerce/project-history";
 import type { GenerationTask } from "../src/services/api/task-center";
 
@@ -53,5 +53,25 @@ describe("电商历史项目封面", () => {
     test("历史方案损坏仍可显示商品封面，缺失资料提供空封面", () => {
         expect(ecommerceHistoryCovers({ ...project, planJson: "broken" }, {})).toHaveLength(1);
         expect(ecommerceHistoryCovers({ ...project, draftJson: "broken", planJson: "broken" }, {})).toEqual([]);
+    });
+});
+
+describe("电商项目恢复", () => {
+    test("新建项目没有方案，无法解析的草稿不当成新草稿", () => {
+        expect(projectDraft({ ...project, draftJson: "{}" }, "restore")).toEqual(emptyEcommerceDraft());
+        for (const planJson of ["{}", "null", JSON.stringify({ images: null }), JSON.stringify({ images: null, previousImages: [] })]) expect(projectPlan({ ...project, planJson }, "restore")).toBeNull();
+        for (const draftJson of ["broken", "null", "true", "[]"]) expect(() => projectDraft({ ...project, draftJson }, "restore")).toThrow("商品草稿");
+        expect(() => projectPlan({ ...project, planJson: "broken" }, "restore")).toThrow("商品方案");
+        expect(projectPlan(project, "restore")?.images.map((image) => image.id)).toEqual(["failed-image", "success-image"]);
+    });
+
+    test("损坏的图片不能进入工作区，历史卡片仍可使用商品封面", () => {
+        for (const invalid of [null, false, [], {}, { id: " " }, { id: "slot", versions: [null] }]) {
+            for (const plan of [{ images: [invalid] }, { images: [], previousImages: [invalid] }, { images: null, previousImages: [invalid] }]) {
+                const damaged = { ...project, planJson: JSON.stringify(plan) };
+                expect(() => projectPlan(damaged, "restore")).toThrow("商品方案");
+                expect(ecommerceHistoryCovers(damaged, {})).toEqual([expect.stringContaining("/resources/product-photo/file")]);
+            }
+        }
     });
 });

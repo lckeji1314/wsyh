@@ -32,6 +32,7 @@ export function MCPConnectionEditor({
     const [needsActivation, setNeedsActivation] = useState(!initialConnection?.enabled);
     const [requiresTest, setRequiresTest] = useState(!initialConnection?.lastTestAt);
     const [error, setError] = useState("");
+    const [changes, setChanges] = useState<MCPConnection["toolChanges"]>();
     const [toolSearch, setToolSearch] = useState("");
     const parameters = mcpParameters(template, connection);
     const changed = mcpConnectionChanged(draft, connection);
@@ -41,6 +42,14 @@ export function MCPConnectionEditor({
     const keyword = toolSearch.trim().toLocaleLowerCase();
     const visibleTools = tools.filter((tool) => !keyword || `${tool.name} ${tool.description}`.toLocaleLowerCase().includes(keyword));
     const canSelectTools = verified && !busy && tools.length > 0;
+    const unsaved =
+        verified &&
+        connection &&
+        (draft.name !== connection.name ||
+            draft.enabled !== connection.enabled ||
+            JSON.stringify(draft.allowedTools) !== JSON.stringify(connection.allowedTools) ||
+            allowedUsersText !== (connection.allowedUserIds ?? []).join("\n") ||
+            JSON.stringify(policyTexts) !== JSON.stringify(Object.fromEntries(Object.entries(connection.toolPolicies ?? {}).map(([name, policy]) => [name, JSON.stringify(policy, null, 2)]))));
 
     const selectAllTools = (selected: boolean) => {
         if (!canSelectTools) return;
@@ -57,10 +66,28 @@ export function MCPConnectionEditor({
     };
 
     const updateConfiguration = (patch: Partial<MCPConnectionInput>) => {
+        setChanges(undefined);
         setDraft((current) => ({ ...current, ...patch, enabled: false, allowedTools: [], toolPolicies: {} }));
         setPolicyTexts({});
         setNeedsActivation(true);
         setError("");
+    };
+
+    const refreshTools = async () => {
+        if (!connection || busy || unsaved) return;
+        setTesting(true);
+        setError("");
+        try {
+            const next = await testMCPConnection(scope, connection.id);
+            acceptConnection(next);
+            setChanges(next.toolChanges);
+            setNeedsActivation(!next.enabled);
+            message.success(next.tools.length ? `已刷新 ${next.tools.length} 个工具，保留 ${next.allowedTools.length} 项授权` : "服务暂未提供工具，连接已停用");
+        } catch (cause) {
+            setError(cause instanceof Error ? cause.message : "刷新工具失败，请稍后重试");
+        } finally {
+            setTesting(false);
+        }
     };
 
     const saveAndTest = async () => {
@@ -243,11 +270,25 @@ export function MCPConnectionEditor({
                                 </p>
                             </div>
                             {verified ? (
-                                <Button size="small" disabled={busy} onClick={() => void saveAndTest()}>
-                                    重新检测
+                                <Button size="small" disabled={busy || unsaved} title={unsaved ? "请先保存修改，再刷新工具" : "仅保留未变化工具的授权"} onClick={() => void refreshTools()}>
+                                    刷新工具
                                 </Button>
                             ) : null}
                         </div>
+                        {changes && (
+                            <div className="mcp-tool-changes" role="status">
+                                <p>
+                                    新增 {changes.added.length} · 变化 {changes.changed.length} · 移除 {changes.removed.length}
+                                </p>
+                                {changes.added.length + changes.changed.length > 0 && <p>请确认需要授权的新增或变化工具。</p>}
+                                {changes.removed.length > 0 && (
+                                    <details>
+                                        <summary>已移除的工具</summary>
+                                        {changes.removed.join("、")}
+                                    </details>
+                                )}
+                            </div>
+                        )}
                         {scope === "platform" ? (
                             <div className="space-y-1 text-[var(--fs-label)] text-muted-foreground">
                                 <p>平台连接使用同一份凭证。请为每个已选工具填写参数限制，明确允许访问的仓库、路径或其他资源。</p>
@@ -302,7 +343,10 @@ export function MCPConnectionEditor({
                                                     })
                                                 }
                                             >
-                                                <span className="mcp-tool-option-name">{tool.name}</span>
+                                                <span className="mcp-tool-option-name">
+                                                    {tool.name}
+                                                    {changes?.added.includes(tool.name) ? " · 新增" : changes?.changed.includes(tool.name) ? " · 已变化" : ""}
+                                                </span>
                                             </Checkbox>
                                             {tool.description ? (
                                                 <details className="mcp-tool-description">

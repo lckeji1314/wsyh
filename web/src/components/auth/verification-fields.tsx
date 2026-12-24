@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { App, Button, Input } from "antd";
+import { Mail } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { startVerification, type VerificationDraft, type VerificationMethod, type VerificationPurpose } from "@/services/api/verification";
 import type { CaptchaProof } from "@/services/api/captcha";
 import { CaptchaCancelledError, type AuthCaptchaController } from "./use-auth-captcha";
 
-// 字段不显示可见标签：占位文案说明填写内容，aria-label 提供无障碍名称。
+// 登录和注册显示字段标签，个人设置的绑定表单保持原布局。
 // 「获取验证码」按钮固定最小宽度并使用等宽数字，倒计时文案变化时输入框不跳动。
 export function VerificationFields({
     purpose,
@@ -26,6 +27,8 @@ export function VerificationFields({
 }) {
     const { message } = App.useApp();
     const { t } = useTranslation();
+    const fieldId = useId();
+    const showLabels = purpose !== "bind";
     const [sending, setSending] = useState(false);
     const [remaining, setRemaining] = useState(0);
     const inFlight = useRef(false);
@@ -84,56 +87,76 @@ export function VerificationFields({
         <div className="auth-form-fields">
             {/* 后端只接受中国大陆手机号，+86 是固定前缀，输入时可省略。 */}
             {sms && (
-                <Input
-                    size="large"
-                    className="auth-phone-input"
-                    prefix={
-                        <span className="auth-phone-prefix" aria-hidden>
-                            +86
-                        </span>
-                    }
-                    value={value.phone}
-                    onChange={(e) => changeTarget("phone", e.target.value)}
-                    autoComplete="tel"
-                    inputMode="tel"
-                    aria-label={t("auth.verification.phone")}
-                    placeholder={t("auth.verification.phonePlaceholder")}
-                    required
-                    disabled={disabled || sending}
-                />
+                <div className={showLabels ? "auth-field" : undefined}>
+                    {showLabels && <label htmlFor={`${fieldId}-phone`}>{t("auth.verification.phone")}</label>}
+                    <Input
+                        id={`${fieldId}-phone`}
+                        size="large"
+                        className="auth-phone-input"
+                        prefix={
+                            <span className="auth-phone-prefix" aria-hidden>
+                                +86
+                            </span>
+                        }
+                        value={value.phone}
+                        onChange={(e) => changeTarget("phone", e.target.value)}
+                        autoComplete="tel"
+                        inputMode="tel"
+                        aria-label={t("auth.verification.phone")}
+                        placeholder={t("auth.verification.phonePlaceholder")}
+                        required
+                        disabled={disabled || sending}
+                    />
+                </div>
             )}
             {email && (
-                <Input
-                    size="large"
-                    type="email"
-                    value={value.email}
-                    onChange={(e) => changeTarget("email", e.target.value)}
-                    autoComplete="email"
-                    aria-label={t("auth.verification.email")}
-                    placeholder={t("auth.verification.emailPlaceholder")}
-                    required
-                    disabled={disabled || sending}
-                />
+                <div className={showLabels ? "auth-field" : undefined}>
+                    {showLabels && <label htmlFor={`${fieldId}-email`}>{t("auth.verification.email")}</label>}
+                    <Input
+                        id={`${fieldId}-email`}
+                        prefix={showLabels ? <Mail aria-hidden /> : undefined}
+                        size="large"
+                        type="email"
+                        value={value.email}
+                        onChange={(e) => changeTarget("email", e.target.value)}
+                        autoComplete="email"
+                        aria-label={t("auth.verification.email")}
+                        placeholder={t("auth.verification.emailPlaceholder")}
+                        required
+                        disabled={disabled || sending}
+                    />
+                </div>
             )}
-            <div className="auth-code-row">
-                <Input
-                    size="large"
-                    // 双通道（sms_email）一次请求同时下发两种验证码，一个输入框同时填入两项。
-                    value={method === "email" ? value.emailCode : value.smsCode}
-                    onChange={(event) => {
-                        const code = event.target.value.replace(/\D/g, "").slice(0, 6);
-                        if (method === "email") onChange({ ...value, emailCode: code });
-                        else onChange({ ...value, smsCode: code, ...(method === "sms_email" ? { emailCode: code } : {}) });
-                    }}
-                    autoComplete="one-time-code"
-                    inputMode="numeric"
-                    aria-label={codeLabel}
-                    placeholder={t("auth.verification.codePlaceholder")}
-                    disabled={disabled || sending}
-                />
-                <Button className="auth-code-button" size="large" data-counting={counting ? "true" : "false"} loading={sending} disabled={disabled || sending || counting || !targetReady || captcha?.blocked || captcha?.busy} onClick={() => void send()}>
-                    {counting ? t("auth.verification.resendIn", { seconds: remaining }) : t("auth.verification.send")}
-                </Button>
+            <div className={showLabels ? "auth-field" : undefined}>
+                {showLabels && <label htmlFor={`${fieldId}-code`}>{codeLabel}</label>}
+                <div className="auth-code-row">
+                    <Input
+                        id={`${fieldId}-code`}
+                        size="large"
+                        // 双通道（sms_email）一次请求同时下发两种验证码，一个输入框同时填入两项。
+                        value={method === "email" ? value.emailCode : value.smsCode}
+                        onChange={(event) => {
+                            const code = event.target.value.replace(/\D/g, "").slice(0, 6);
+                            if (method === "email") onChange({ ...value, emailCode: code });
+                            else onChange({ ...value, smsCode: code, ...(method === "sms_email" ? { emailCode: code } : {}) });
+                        }}
+                        autoComplete="one-time-code"
+                        inputMode="numeric"
+                        aria-label={codeLabel}
+                        placeholder={t("auth.verification.codePlaceholder")}
+                        disabled={disabled || sending}
+                    />
+                    <Button
+                        className="auth-code-button"
+                        size="large"
+                        data-counting={counting ? "true" : "false"}
+                        loading={sending}
+                        disabled={disabled || sending || counting || !targetReady || captcha?.blocked || captcha?.busy}
+                        onClick={() => void send()}
+                    >
+                        {counting ? t("auth.verification.resendIn", { seconds: remaining }) : t("auth.verification.send")}
+                    </Button>
+                </div>
             </div>
             {method === "sms_email" && <p className="auth-scene-muted m-0 text-xs leading-5">{t("auth.verification.dualHint")}</p>}
         </div>

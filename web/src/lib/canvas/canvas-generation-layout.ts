@@ -48,11 +48,10 @@ export function imageGenerationChildPosition(rootPosition: Position, rootWidth: 
 }
 
 export function findAvailableGenerationGroupPosition(nodes: CanvasNodeData[], preferred: Position, groupSize: Size): Position {
-    const down = resolveCollisions(nodes, preferred, groupSize, "down");
-    const right = resolveCollisions(nodes, preferred, groupSize, "right");
-    const downDistance = down.y - preferred.y;
-    const rightDistance = right.x - preferred.x;
-    return downDistance <= rightDistance ? down : right;
+    if (!nodes.some((node) => rectanglesOverlap(preferred, groupSize, node.position, node))) return { ...preferred };
+    const y = resolveCollisions(nodes, preferred, groupSize, "y");
+    const x = resolveCollisions(nodes, preferred, groupSize, "x");
+    return y - preferred.y <= x - preferred.x ? { ...preferred, y } : { ...preferred, x };
 }
 
 /** 新增与复制只移动新内容。preferred 和返回值都是整组左上角的画布坐标。 */
@@ -133,16 +132,20 @@ export function layoutCanvasFileBatch(nodes: CanvasNodeData[], files: CanvasNode
     return files.map((node, index) => ({ ...node, position: { x: origin.x + offsets[index].x, y: origin.y + offsets[index].y } }));
 }
 
-// 分别沿下方和右侧求出最近空位，再选择移动距离更短的方向，避免生成组覆盖已有节点。
-function resolveCollisions(nodes: CanvasNodeData[], preferred: Position, groupSize: Size, direction: "down" | "right"): Position {
-    const candidate = { ...preferred };
-    for (let attempt = 0; attempt <= nodes.length; attempt += 1) {
-        const collisions = nodes.filter((node) => rectanglesOverlap(candidate, groupSize, node.position, node));
-        if (!collisions.length) return candidate;
-        if (direction === "down") candidate.y = Math.max(...collisions.map((node) => node.position.y + node.height + NODE_CLEARANCE));
-        else candidate.x = Math.max(...collisions.map((node) => node.position.x + node.width + NODE_CLEARANCE));
+// 固定另一条轴，沿移动方向合并连续障碍。遇到第一个能放下整组的空隙就停止。
+function resolveCollisions(nodes: CanvasNodeData[], preferred: Position, size: Size, axis: "x" | "y") {
+    const cross = axis === "x" ? "y" : "x";
+    const length = axis === "x" ? "width" : "height";
+    const breadth = axis === "x" ? "height" : "width";
+    const edge = preferred[cross] + size[breadth] + NODE_CLEARANCE;
+    const obstacles = nodes.filter((node) => node.position[cross] < edge && node.position[cross] + node[breadth] + NODE_CLEARANCE > preferred[cross]);
+    obstacles.sort((a, b) => a.position[axis] - b.position[axis]);
+    let start = preferred[axis];
+    for (const node of obstacles) {
+        if (start + size[length] + NODE_CLEARANCE <= node.position[axis]) break;
+        start = Math.max(start, node.position[axis] + node[length] + NODE_CLEARANCE);
     }
-    return candidate;
+    return start;
 }
 
 function rectanglesOverlap(firstPosition: Position, firstSize: Size, secondPosition: Position, secondSize: Size) {

@@ -59,9 +59,12 @@ const CanvasPromptOptimizerDrawer = lazy(() => import("@/components/canvas/canva
 
 export const creationAssetCategoryLabels: Record<string, string> = { all: "全部素材", ...ASSET_CATEGORY_LABELS };
 
-function CreationProtocolSettings(props: ComposerProps & { disabled: boolean }) {
+function CreationProtocolSettings(props: ComposerProps & { disabled: boolean; onOpenChange?: (open: boolean) => void }) {
     const { t } = useTranslation();
     const [open, setOpen] = useState(false);
+    useEffect(() => {
+        props.onOpenChange?.(open && !props.disabled);
+    }, [open, props.disabled, props.onOpenChange]);
     const trigger = useRef<HTMLButtonElement>(null);
     const panel = useRef<HTMLDivElement>(null);
     const panelId = useId();
@@ -297,6 +300,7 @@ type ComposerProps = {
     promptOptimizerProvider: PromptOptimizerProvider | null;
     composerFocusRef: RefObject<HTMLTextAreaElement | null>;
     onPromptFocus: () => void;
+    onInteractionActiveChange?: (active: boolean) => void;
     onSubmit: () => void;
 };
 
@@ -314,6 +318,13 @@ export function CreationComposer(props: ComposerProps) {
     const [previewStorageKey, setPreviewStorageKey] = useState<string | undefined>(undefined);
     const [previewType, setPreviewType] = useState<"image" | "video">("image");
     const [promptOptimizerOpen, setPromptOptimizerOpen] = useState(false);
+    const [composerFocused, setComposerFocused] = useState(false);
+    const [modeMenuOpen, setModeMenuOpen] = useState(false);
+    const [modelPickerOpen, setModelPickerOpen] = useState(false);
+    const [generationSettingsOpen, setGenerationSettingsOpen] = useState(false);
+    const [protocolSettingsOpen, setProtocolSettingsOpen] = useState(false);
+    const [durationMenuOpen, setDurationMenuOpen] = useState(false);
+    const [textSettingsOpen, setTextSettingsOpen] = useState(false);
     const [promptHeight, setPromptHeight] = useState(CREATION_PROMPT_MIN_HEIGHT);
     const [canDragReferences, setCanDragReferences] = useState(false);
     const [dropTargetReferenceId, setDropTargetReferenceId] = useState<string | null>(null);
@@ -480,8 +491,12 @@ export function CreationComposer(props: ComposerProps) {
             document.removeEventListener("visibilitychange", updateVisibility);
         };
     }, [embedded, composerSurface]);
+    const interactionActive = composerFocused || modeMenuOpen || modelPickerOpen || generationSettingsOpen || protocolSettingsOpen || durationMenuOpen || textSettingsOpen || promptOptimizerOpen;
+    useEffect(() => {
+        props.onInteractionActiveChange?.(interactionActive);
+    }, [interactionActive, props.onInteractionActiveChange]);
     const homeToolbar = embedded && !props.canvasEntry;
-    const modeControl = !workspaceTeamId && !props.canvasEntry ? <CreationModeMenu mode={props.mode} disabled={interactionBusy} onChange={props.onModeChange} /> : null;
+    const modeControl = !workspaceTeamId && !props.canvasEntry ? <CreationModeMenu mode={props.mode} disabled={interactionBusy} onChange={props.onModeChange} onOpenChange={setModeMenuOpen} /> : null;
     const utilityControls = (
         <>
             {!embedded && referencesSupported && !props.attachments.length ? (
@@ -515,13 +530,14 @@ export function CreationComposer(props: ComposerProps) {
             showSelectedPrice={false}
             showOptionPrices
             variant="creation"
+            onOpenChange={setModelPickerOpen}
         />
     );
     const parameterControls = (
         <>
-            {props.mode === "video" || (props.mode === "image" && imageSettingsSupported) ? <GenerationSettingsMenu {...props} /> : null}
-            {props.mode === "audio" || props.mode === "model" ? <CreationProtocolSettings {...props} disabled={interactionBusy} /> : null}
-            {props.mode === "video" ? <DurationMenu profile={props.videoProfile} seconds={props.seconds} onChange={props.setSeconds} /> : null}
+            {props.mode === "video" || (props.mode === "image" && imageSettingsSupported) ? <GenerationSettingsMenu {...props} onOpenChange={setGenerationSettingsOpen} /> : null}
+            {props.mode === "audio" || props.mode === "model" ? <CreationProtocolSettings {...props} disabled={interactionBusy} onOpenChange={setProtocolSettingsOpen} /> : null}
+            {props.mode === "video" ? <DurationMenu profile={props.videoProfile} seconds={props.seconds} onChange={props.setSeconds} onOpenChange={setDurationMenuOpen} /> : null}
             {props.mode === "text" && !props.canvasEntry ? (
                 <TextSettingsMenu
                     key={props.model}
@@ -532,6 +548,7 @@ export function CreationComposer(props: ComposerProps) {
                     streaming={props.textStreaming}
                     onStreamingChange={props.setTextStreaming}
                     disabled={interactionBusy}
+                    onOpenChange={setTextSettingsOpen}
                 />
             ) : null}
         </>
@@ -550,7 +567,13 @@ export function CreationComposer(props: ComposerProps) {
             className={`creation-chat-composer is-${props.variant}${referenceDragOver ? " is-reference-drag-over" : ""}${props.compact ? " is-canvas-entry" : ""}`}
             data-expanded={expanded || Boolean(props.prompt) || props.attachments.length > 0}
             data-has-references={props.attachments.length > 0}
-            onFocus={() => setExpanded(true)}
+            onFocus={() => {
+                setExpanded(true);
+                setComposerFocused(true);
+            }}
+            onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setComposerFocused(false);
+            }}
             data-composer-empty={embedded && !props.prompt.trim() && props.attachments.length === 0 && !interactionBusy ? "true" : undefined}
             data-composer-visible={composerVisible ? "true" : undefined}
             contentClassName="contents"
@@ -818,6 +841,7 @@ function TextSettingsMenu({
     streaming,
     onStreamingChange,
     disabled,
+    onOpenChange,
 }: {
     levels: ThinkingLevel[];
     value: ThinkingRequest;
@@ -826,8 +850,12 @@ function TextSettingsMenu({
     streaming: boolean;
     onStreamingChange: (value: boolean) => void;
     disabled: boolean;
+    onOpenChange?: (open: boolean) => void;
 }) {
     const [open, setOpen] = useState(false);
+    useEffect(() => {
+        onOpenChange?.(open && !disabled);
+    }, [open, disabled, onOpenChange]);
     const panelId = useId();
     const triggerRef = useRef<HTMLButtonElement>(null);
     const panelRef = useRef<HTMLDivElement>(null);
@@ -904,8 +932,12 @@ function TextSettingsMenu({
     );
 }
 
-function GenerationSettingsMenu(props: ComposerProps) {
+function GenerationSettingsMenu(props: ComposerProps & { onOpenChange?: (open: boolean) => void }) {
+    const { t } = useTranslation();
     const [open, setOpen] = useState(false);
+    useEffect(() => {
+        props.onOpenChange?.(open);
+    }, [open, props.onOpenChange]);
     // 张数上限与发送时的实际单数保持一致。
     const imageBatchLimit = Math.min(15, useGenerationBatchLimit());
     const activeQualityOptions = props.imageProfile.quality.values.map((value) => qualityOptions.find((item) => item.value === value) || { value, label: imageQualityLabel(value), description: "模型支持的质量/分辨率" });
@@ -928,7 +960,7 @@ function GenerationSettingsMenu(props: ComposerProps) {
     const imageSummary = [
         ...(mergedProfile.size.parameter !== "none" ? [referenceImageSizeSelected ? referenceImageSizeLabel : usesImageResolutionPicker ? formatImageResolutionSize(props.ratio, imageResolutionOptions) : props.ratio] : []),
         ...(props.imageProfile.quality.supported ? [qualityLabel] : []),
-        ...(imageBatchLimit > 1 ? [props.count] : []),
+        ...(imageBatchLimit > 1 ? [t("create.page.imageCount", { count: props.count })] : []),
     ].join(" · ");
     const videoRatioSupported = props.mode === "video" && ratios.length > 0;
     const summary = props.mode === "video" ? [...(videoRatioSupported ? [props.ratio] : []), ...(videoResolutionSupported ? [videoResolutionLabel(props.videoQuality)] : [])].join(" · ") : imageSummary;
@@ -1090,8 +1122,11 @@ function ThinkingControl({ levels, value, resolvedLevel, onChange, disabled }: {
     );
 }
 
-function DurationMenu({ profile, seconds, onChange, protocol }: { profile: VideoCapabilityConfig; seconds: string; onChange: (value: string) => void; protocol?: string }) {
+function DurationMenu({ profile, seconds, onChange, protocol, onOpenChange }: { profile: VideoCapabilityConfig; seconds: string; onChange: (value: string) => void; protocol?: string; onOpenChange?: (open: boolean) => void }) {
     const [open, setOpen] = useState(false);
+    useEffect(() => {
+        onOpenChange?.(open);
+    }, [open, onOpenChange]);
     const value = Number(normalizeVideoValue(profile, { seconds }, protocol).seconds);
     const presets = profile.duration.selection === "enum" ? videoDurationOptions(profile) : [];
     const fallbackPreset = presets.length ? presets : [profile.duration.default];

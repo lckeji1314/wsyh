@@ -10,6 +10,7 @@ import { currentLocale } from "@/i18n";
 import { decideMCPAccessOperation, decideMCPBatch, getMCPBatchPreview, getMCPAccessOperation, listMCPAccessOperations, listMCPAccessTokens, type MCPAccessOperation, type MCPOperationPage } from "@/services/api/mcp-server";
 import { useUserStore } from "@/stores/use-user-store";
 import { isActiveMCPToken, MCPStatusPill, QuickConnect, TokenManager, type MCPStatusTone } from "./mcp-access-setup";
+import { MCPOperationHistory } from "./mcp-operation-history";
 import "./mcp-page.css";
 
 const STATUS_LABELS: Record<string, string> = {
@@ -517,7 +518,7 @@ export default function MCPAccessPage() {
     const batchIds = searchParams.get("batch") || "";
     const [page, setPage] = useState(1);
     const requestedTab = searchParams.get("tab");
-    const [tab, setTab] = useState(operationId || batchIds ? "operations" : requestedTab === "tokens" || requestedTab === "operations" ? requestedTab : "connect");
+    const [tab, setTab] = useState(operationId || batchIds ? "operations" : requestedTab === "tokens" || requestedTab === "operations" || requestedTab === "history" ? requestedTab : "connect");
     const [endpointCopied, setEndpointCopied] = useState(false);
 
     const endpoint = typeof window === "undefined" ? "/api/mcp" : new URL("/api/mcp", window.location.origin).href;
@@ -541,7 +542,8 @@ export default function MCPAccessPage() {
 
     useEffect(() => {
         if (operationId || batchIds) setTab("operations");
-    }, [operationId, batchIds]);
+        else setTab(requestedTab === "tokens" || requestedTab === "operations" || requestedTab === "history" ? requestedTab : "connect");
+    }, [operationId, batchIds, requestedTab]);
     useEffect(() => setPage(1), [userId]);
 
     useEffect(() => {
@@ -669,6 +671,11 @@ export default function MCPAccessPage() {
                                     }}
                                 />
                             ),
+                        },
+                        {
+                            key: "history",
+                            label: "操作记录",
+                            children: <MCPOperationHistory key={userId} userId={userId} />,
                         },
                     ]}
                 />

@@ -1,10 +1,40 @@
-import { normalizeEcommerceReferenceGroups, type EcommerceDraft, type EcommerceReference } from "@/services/api/ecommerce";
+import { normalizeEcommerceReferenceGroups, type EcommerceDraft, type EcommercePlanImage, type EcommerceReference } from "@/services/api/ecommerce";
 import { commerceModelById } from "./model-catalog";
 import { commerceLayoutReferences, commerceReferenceViewRanges } from "./reference-plan";
 import { commerceCastingMarketInstruction, commerceHumanPhotographyInstruction } from "./human-photography";
+import { commercePeopleMode } from "./creative-controls";
+
+export function isCommerceProductReference(ref: EcommerceReference) {
+    return ref.role === "primary" || ref.role === "detail" || ref.role === "package" || ref.role === "logo";
+}
+
+export function commerceSupportsProductSelection(draft: EcommerceDraft) {
+    return !draft.cloneOptions && (!draft.referenceMode || draft.referenceMode === "product") && ["main", "single", "white", "set", "detail"].includes(draft.imageType);
+}
+
+export function commerceSelectableProductReferences(draft: EcommerceDraft) {
+    return draft.references.filter(isCommerceProductReference);
+}
+
+export function commerceProductReferenceIssue(draft: EcommerceDraft, image: Pick<EcommercePlanImage, "productReferenceIds">): string {
+    const ids = image.productReferenceIds;
+    if (ids == null) return "";
+    if (!commerceSupportsProductSelection(draft)) return "当前创作模式请沿用本轮素材";
+    if (!Array.isArray(ids) || !ids.length) return "请至少选择一张商品素材，或沿用本轮素材";
+    const refs = commerceSelectableProductReferences(draft);
+    if (new Set(ids).size !== ids.length || ids.some((id) => !refs.some((ref) => ref.resourceId === id))) return "所选商品素材已变化，请重新选择本轮素材";
+    if (refs.some((ref) => ref.role === "primary") && !refs.some((ref) => ref.role === "primary" && ids.includes(ref.resourceId))) return "请至少保留一张商品主图";
+    return "";
+}
+
+export function commerceUsesModelReferences(draft: EcommerceDraft) {
+    const mode = commercePeopleMode(draft);
+    return draft.modelEnabled && mode !== "none" && mode !== "hands";
+}
 
 export function activeCommerceReferences(draft: EcommerceDraft): EcommerceReference[] {
-    const product = normalizeEcommerceReferenceGroups(draft).references.filter((ref) => ref.role !== "model" || draft.modelEnabled);
+    const includeModels = commerceUsesModelReferences(draft);
+    const product = normalizeEcommerceReferenceGroups(draft).references.filter((ref) => ref.role !== "model" || includeModels);
     return [...product, ...commerceLayoutReferences(draft)];
 }
 
@@ -23,7 +53,7 @@ export function commercePlanningReferenceCount(draft: EcommerceDraft): number {
 }
 
 export function mainCommerceModel(draft: EcommerceDraft): EcommerceReference | undefined {
-    if (!draft.modelEnabled) return undefined;
+    if (!commerceUsesModelReferences(draft)) return undefined;
     const models = draft.references.filter((ref) => ref.role === "model");
     return models.find((ref) => ref.resourceId === draft.primaryModelResourceId) || models[0];
 }
@@ -37,6 +67,9 @@ export const commerceSmartModelInstruction =
     "画面模特为“智能匹配”：使用场景、穿戴/手持演示、情感陪伴和多场景拼图等页面安排具备真人实拍质感的原创人物，并在提示词中写清年龄段、性别、长相气质、发型妆容、服饰、动作与商品的互动方式。人物设定以本轮策划为准：服务端【本轮版式方案】给出人物设定时严格采用；没有给出时，按品类、目标人群、平台与本轮风格自行设定，并且每次重新策划都主动换一种人设（年龄段、性别组合、长相与气质、发型服饰、场景与时段），不要每次都落到同一个默认形象。同一套图内人物始终一致（同一张脸、发型与服饰风格），生图时严格沿用本张提示词与本套策划写明的人物，不在单张里另换人。品类方向只作参考，不是固定人设：母婴→婴幼儿与照护者（父母、祖辈或其他家人，组合与年龄每轮变化）；美妆护肤→不同年龄、肤质与风格的使用者上脸或上手；数码→不同职业与生活方式的用户佩戴或桌面操作；服饰鞋包→与风格匹配的穿搭模特全身或半身；家居家电→不同家庭结构在真实居家场景使用；宠物用品→不同宠物与主人互动；食品→家人、朋友或独处时享用。人物数量服从商品用途、用户要求与本轮分镜，不为凑人数重复摆拍。白底、尺寸、SKU、三视图、纯微距细节和产品信息卡主体不需要人物。没有模特参考图时不要声称有参考人物；不得模仿真人或名人。儿童画面自然、安全、适龄：婴幼儿始终有成人在旁看护，不做危险动作，不独自使用需要看护的商品。";
 
 export function commerceModelInstruction(draft: EcommerceDraft): string {
+    const people = commercePeopleMode(draft);
+    if (people === "none") return "只展示商品和场景，不添加模特或路人，不出现脸、手部或人体。用环境表现用途。";
+    if (people === "hands") return "仅展示手部与商品的真实接触，不出现脸部、躯干或完整人物。";
     const humanPhotography = `${commerceCastingMarketInstruction(draft)}\n${commerceHumanPhotographyInstruction}`;
     if (!draft.modelEnabled) return `${commerceSmartModelInstruction}\n${humanPhotography}`;
     const models = draft.references.filter((ref) => ref.role === "model");

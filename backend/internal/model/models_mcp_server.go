@@ -63,6 +63,7 @@ const (
 // MCPOperation keeps the business idempotency key independently of an MCP
 // request or transport session. Receipts are retained to prevent replay.
 type MCPOperation struct {
+	SourceName     string    `json:"-" gorm:"size:160"`
 	ID             string    `json:"id" gorm:"primaryKey;size:36"`
 	UserID         string    `json:"-" gorm:"size:36;not null;uniqueIndex:idx_mcp_operation_owner_key,priority:1;index:idx_mcp_operation_owner_updated,priority:1"`
 	TokenID        string    `json:"tokenId" gorm:"size:36;not null;index"`

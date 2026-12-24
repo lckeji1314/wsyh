@@ -416,6 +416,7 @@ func TestMCPServerDirectToolsAuthenticationAndIdempotency(t *testing.T) {
 	t.Cleanup(func() { ConfigureRuntime(previous) })
 	router := gin.New()
 	RegisterMCPServerRoutes(router.Group("/api"), svc)
+	RegisterEcommerceRoutes(router.Group("/api"), svc)
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -447,7 +448,12 @@ func TestMCPServerDirectToolsAuthenticationAndIdempotency(t *testing.T) {
 	request(http.MethodPost, "/api/mcp-access/tokens", `{"name":"Invalid","scopes":["read"],"expiresInDays":0}`, "", cookie, http.StatusBadRequest)
 	request(http.MethodPost, "/api/mcp-access/tokens", `{"name":"Invalid","scopes":["read"],"expiresInDays":366}`, "", cookie, http.StatusBadRequest)
 	request(http.MethodPost, "/api/mcp-access/tokens", `{"name":"Invalid","scopes":["read"],"expiresInDays":7,"userId":"mcp-external-other"}`, "", cookie, http.StatusBadRequest)
-	createdResponse := request(http.MethodPost, "/api/mcp-access/tokens", `{"name":"External test","scopes":["read","write","skills"],"canvasIds":[],"expiresInDays":7}`, "", cookie, http.StatusOK)
+	preview := request(http.MethodPost, "/api/mcp-access/capabilities/preview", `{"scopes":["read","write","resources"],"restricted":true}`, "", cookie, http.StatusOK)
+	if !strings.Contains(preview.Body.String(), `"name":"canvas_apply_ops"`) || strings.Contains(preview.Body.String(), `"name":"resource_list"`) || strings.Contains(preview.Body.String(), `"name":"canvas_create"`) {
+		t.Fatal("restricted preview drifted from tool discovery")
+	}
+	request(http.MethodPost, "/api/mcp-access/capabilities/preview", `{"scopes":["bad"]}`, "", cookie, http.StatusBadRequest)
+	createdResponse := request(http.MethodPost, "/api/mcp-access/tokens", `{"name":"External test","scopes":["read","write","skills","resources"],"canvasIds":[],"expiresInDays":7}`, "", cookie, http.StatusOK)
 	var created struct {
 		Data service.MCPAccessTokenCreated `json:"data"`
 	}
@@ -523,7 +529,7 @@ func TestMCPServerDirectToolsAuthenticationAndIdempotency(t *testing.T) {
 	for _, tool := range tools.Tools {
 		names = append(names, tool.Name)
 	}
-	for _, name := range []string{"canvas_create", "canvas_apply_ops", "canvas_get_state", "skills_list", "skill_search", "skill_read_file"} {
+	for _, name := range []string{"canvas_create", "canvas_apply_ops", "canvas_preview_edits", "canvas_get_state", "skills_list", "skill_search", "skill_read_file"} {
 		if !slices.Contains(names, name) {
 			t.Fatalf("missing authorized MCP tool %q", name)
 		}
@@ -547,6 +553,20 @@ func TestMCPServerDirectToolsAuthenticationAndIdempotency(t *testing.T) {
 		t.Fatalf("canvas read returned no snapshot hash: %v", snapshot)
 	}
 	mutation := map[string]any{"canvasId": canvasID, "snapshotHash": hash, "idempotencyKey": "mcp-node-test-1", "ops": []any{map[string]any{"type": "add_node", "id": "mcp-note-1", "nodeType": "text", "title": "Shot notes", "content": "One close-up shot"}}}
+	dry := map[string]any{"canvasId": canvasID, "operation": "canvas_apply_ops", "snapshotHash": hash, "ops": mutation["ops"]}
+	planned := call(client, "canvas_preview_edits", dry)
+	if planned["committed"] != false || planned["snapshotHash"] != hash || planned["counts"].(map[string]any)["add_node"] != float64(1) || planned["affectedNodeIds"].([]any)[0] != "mcp-note-1" {
+		t.Fatalf("incorrect canvas preview %#v", planned)
+	}
+	if current := call(client, "canvas_get_state", map[string]any{"canvasId": canvasID}); current["snapshotHash"] != hash || current["totalNodes"] != float64(0) {
+		t.Fatal("preview changed the document")
+	}
+	var previewRecords int64
+	if err := db.Model(&model.MCPOperation{}).Where("canvas_id = ?", canvasID).Count(&previewRecords).Error; err != nil || previewRecords != 1 {
+		t.Fatalf("preview created an operation %d: %v", previewRecords, err)
+	}
+	fails(client, "canvas_preview_edits", map[string]any{"canvasId": canvasID, "operation": "canvas_apply_ops", "snapshotHash": hash, "ops": []any{}}, true)
+	fails(client, "canvas_preview_edits", map[string]any{"canvasId": canvasID, "operation": "canvas_apply_ops", "snapshotHash": hash, "ops": mutation["ops"], "mode": "grid"}, true)
 	write := call(client, "canvas_apply_ops", mutation)
 	if write["committed"] != true {
 		t.Fatal("node mutation did not return a committed receipt")
@@ -564,6 +584,10 @@ func TestMCPServerDirectToolsAuthenticationAndIdempotency(t *testing.T) {
 	}
 	mutation["ops"] = []any{map[string]any{"type": "add_node", "id": "mcp-note-2", "nodeType": "text", "content": "Changed request"}}
 	fails(client, "canvas_apply_ops", mutation, true)
+	mutation["idempotencyKey"] = "mcp-stale-new-key"
+	fails(client, "canvas_apply_ops", mutation, true)
+	dry["ops"] = mutation["ops"]
+	fails(client, "canvas_preview_edits", dry, true)
 	snapshot = call(client, "canvas_get_state", map[string]any{"canvasId": canvasID})
 	call(client, "canvas_apply_ops", map[string]any{"canvasId": canvasID, "snapshotHash": snapshot["snapshotHash"], "idempotencyKey": "mcp-prose-reference", "ops": []any{map[string]any{"type": "add_node", "id": "fake-resource-reference", "nodeType": "text", "content": "resource:outside-allowed-canvas"}}})
 	restrictedContentToken, err := svc.CreateMCPAccessToken("mcp-external-user", service.MCPAccessTokenInput{Name: "Restricted resource reader", Scopes: []string{"read", "resources"}, CanvasIDs: []string{canvasID}, ExpiresInDays: 1})
@@ -571,10 +595,61 @@ func TestMCPServerDirectToolsAuthenticationAndIdempotency(t *testing.T) {
 		t.Fatal(err)
 	}
 	restrictedContentClient := connect(restrictedContentToken.Token)
+	layoutSnapshot := call(restrictedContentClient, "canvas_get_state", map[string]any{"canvasId": canvasID})
+	layoutPreview := call(restrictedContentClient, "canvas_preview_edits", map[string]any{"canvasId": canvasID, "operation": "canvas_arrange_nodes", "snapshotHash": layoutSnapshot["snapshotHash"], "mode": "column"})
+	if layoutPreview["committed"] != false || layoutPreview["counts"].(map[string]any)["move_node"] == nil {
+		t.Fatalf("bad layout preview: %#v", layoutPreview)
+	}
+	if next := call(client, "canvas_get_state", map[string]any{"canvasId": canvasID}); next["snapshotHash"] != layoutSnapshot["snapshotHash"] {
+		t.Fatal("layout preview changed canvas")
+	}
 	fails(restrictedContentClient, "resource_read", map[string]any{"canvasId": canvasID, "resourceId": "outside-allowed-canvas"}, true)
 	fails(restrictedContentClient, "canvas_read_text", map[string]any{"canvasId": canvasID, "nodeId": "fake-resource-reference"}, true)
 	fails(client, "canvas_get_state", map[string]any{"canvasId": canvasID, "unknownField": true}, false)
 	fails(client, "skills_list", map[string]any{"offset": 1e100}, false)
+	for _, id := range []string{"shoe", "other", "foreign"} {
+		owner := "mcp-external-user"
+		if id == "foreign" {
+			owner = "mcp-external-other"
+		}
+		if err := db.Create(&model.Resource{ID: "file-" + id, UserID: owner, Kind: "image", Status: model.ResourceStatusReady, MimeType: "image/png", Width: 480, Height: 240}).Error; err != nil {
+			t.Fatal(err)
+		}
+		payload := fmt.Sprintf(`{"id":"asset-%s","kind":"image","title":"%s","data":{"storageKey":"resource:file-%s"},"metadata":{"prompt":"do not include this prompt"}}`, id, id, id)
+		if err := db.Create(&model.Asset{ID: "asset-" + id, UserID: owner, Kind: "image", Title: id, FolderID: "my-folder", PayloadJSON: payload}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := call(client, "resource_list", map[string]any{"page": 1, "kind": "image", "limit": 1, "folderId": "my-folder"})
+	if list["hasMore"] != true || list["total"] != float64(2) {
+		t.Fatalf("asset page %v", list)
+	}
+	searchAssets := call(client, "resource_list", map[string]any{"query": "shoe", "kind": "image", "folderId": "my-folder"})
+	found, _ := json.Marshal(searchAssets)
+	if !strings.Contains(string(found), "file-shoe") || strings.Contains(string(found), "do not include") || strings.Contains(string(found), "other") {
+		t.Fatalf("asset search includes wrong metadata %s", found)
+	}
+	fails(restrictedContentClient, "resource_list", map[string]any{"page": 1}, false)
+	snapshot = call(client, "canvas_get_state", map[string]any{"canvasId": canvasID})
+	assetWrite := map[string]any{"canvasId": canvasID, "idempotencyKey": "mcp-asset-write", "snapshotHash": snapshot["snapshotHash"], "assetIds": []string{"asset-shoe", "asset-foreign"}}
+	fails(client, "canvas_add_assets", assetWrite, true)
+	assetWrite["assetIds"] = []string{"asset-shoe"}
+	fails(restrictedContentClient, "canvas_add_assets", assetWrite, false)
+	assetReceipt := call(client, "canvas_add_assets", assetWrite)
+	if assetReceipt["committed"] != true {
+		t.Fatalf("asset write failed %v", assetReceipt)
+	}
+	call(client, "canvas_add_assets", assetWrite)
+	assetWrite["idempotencyKey"] = "stale-asset-write"
+	fails(client, "canvas_add_assets", assetWrite, true)
+	if err := db.Where("id = ?", canvasID).First(&project).Error; err != nil || strings.Count(project.PayloadJSON, `"assetId":"asset-shoe"`) != 1 || !strings.Contains(project.PayloadJSON, `"storageKey":"resource:file-shoe"`) {
+		t.Fatalf("asset replay did not create exactly one owned binding: %v %s", err, project.PayloadJSON)
+	}
+	history := request(http.MethodGet, "/api/mcp-access/operations?kind=history&type=assets&status=completed&canvasId="+canvasID, "", "", cookie, http.StatusOK)
+	if !strings.Contains(history.Body.String(), `"toolName":"canvas_add_assets"`) || !strings.Contains(history.Body.String(), `"source":"External test"`) || !strings.Contains(history.Body.String(), `"nodeId"`) || strings.Contains(history.Body.String(), "canvas_apply_ops") || strings.Contains(history.Body.String(), "idempotencyKey") {
+		t.Fatalf("unexpected history %s", history.Body.String())
+	}
+	request(http.MethodGet, "/api/mcp-access/operations?kind=history&status=bogus", "", "", cookie, http.StatusBadRequest)
 	operations := request(http.MethodGet, "/api/mcp-access/operations", "", "", cookie, http.StatusOK)
 	if !strings.Contains(operations.Body.String(), "canvas_create") || !strings.Contains(operations.Body.String(), "canvas_apply_ops") {
 		t.Fatal("MCP operations history omitted a completed canvas creation or edit")
@@ -604,6 +679,114 @@ func TestMCPServerDirectToolsAuthenticationAndIdempotency(t *testing.T) {
 		t.Fatal(err)
 	}
 	fails(client, "canvas_get_state", map[string]any{"canvasId": "mcp-foreign-canvas"}, true)
+	fails(client, "canvas_preview_edits", map[string]any{"canvasId": "mcp-foreign-canvas", "operation": "canvas_arrange_nodes", "snapshotHash": "foreign"}, true)
+	t.Run("merchant script sync respects ecommerce scope", func(t *testing.T) {
+		const userID = "mcp-external-user"
+		const projectID = "merchant-one"
+		const path = "/api/ecommerce/projects/merchant-one/mcp-script"
+		var admin model.User
+		if err := db.First(&admin, "id = ?", "mcp-external-admin").Error; err != nil {
+			t.Fatal(err)
+		}
+		settings, err := svc.FeatureAvailability()
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings.EcommerceEnabled, settings.EcommerceVideoEnabled = true, true
+		if _, err := svc.UpdateFeatureAvailability(&admin, settings.FeatureAvailability); err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range []model.EcommerceProject{
+			{ID: projectID, UserID: userID, Name: "Lantern", DraftJSON: `{"productName":"Lantern","description":"shop https://example.invalid/temp?token=private","imageModel":"private-model"}`, PlanJSON: `{"images":[{"id":"hero","goal":"Launch","sourceDraft":{"apiKey":"private-key"}}],"previousImages":[{"id":"private-old-image"}]}`},
+			{ID: "merchant-other", UserID: "mcp-external-other", Name: "private-other", DraftJSON: "{}", PlanJSON: "{}"},
+		} {
+			if err := db.Create(&row).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		issue := func(scopes []string, canvases []string) (*mcp.ClientSession, *service.MCPAccessTokenCreated) {
+			token, err := svc.CreateMCPAccessToken(userID, service.MCPAccessTokenInput{Name: "commerce", Scopes: scopes, CanvasIDs: canvases, ExpiresInDays: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return connect(token.Token), token
+		}
+		shop, token := issue([]string{"ecommerce"}, nil)
+		limited, _ := issue([]string{"ecommerce", "read"}, []string{canvasID})
+		args := map[string]any{"projectId": projectID}
+		fails(client, "ecommerce_product_read", args, false)
+		fails(client, "ecommerce_script_read", args, false)
+		fails(limited, "ecommerce_project_list", map[string]any{}, false)
+		fails(limited, "ecommerce_script_read", args, false)
+		fails(shop, "ecommerce_product_read", map[string]any{"projectId": "merchant-other"}, true)
+		fails(shop, "ecommerce_script_read", map[string]any{"projectId": "merchant-other"}, true)
+		for _, name := range []string{"ecommerce_project_list", "ecommerce_product_read", "ecommerce_plan_read"} {
+			input := args
+			if name == "ecommerce_project_list" {
+				input = map[string]any{}
+			}
+			raw, _ := json.Marshal(call(shop, name, input))
+			if !strings.Contains(string(raw), "Lantern") || strings.Contains(string(raw), "private") || strings.Contains(string(raw), "https://") {
+				t.Fatalf("unsafe %s: %s", name, raw)
+			}
+		}
+		if empty := call(shop, "ecommerce_script_read", args); empty["shared"] != false || empty["sharedAt"] != "" || len(empty["shots"].([]any)) != 0 {
+			t.Fatalf("unexpected initial script: %#v", empty)
+		}
+		request(http.MethodGet, path, "", "", "", http.StatusUnauthorized)
+		request(http.MethodGet, "/api/ecommerce/projects/merchant-other/mcp-script", "", "", cookie, http.StatusNotFound)
+		request(http.MethodPut, path, `{}`, "", cookie, http.StatusBadRequest)
+		request(http.MethodPut, path, `{"shots":null}`, "", cookie, http.StatusBadRequest)
+		request(http.MethodPut, path, `{"shots":[{"seconds":5,"description":"test","sourceUrl":"private"}]}`, "", cookie, http.StatusBadRequest)
+		body := `{"expectedSharedAt":"","shots":[{"goal":"Intro","description":"Lamp","voiceover":"Hello","seconds":5}]}`
+		request(http.MethodPut, path, body, token.Token, "", http.StatusUnauthorized)
+		request(http.MethodPut, path, body, "", cookie, http.StatusOK)
+		request(http.MethodPut, path, body, "", cookie, http.StatusOK)
+		request(http.MethodPut, path, `{"expectedSharedAt":"","shots":[]}`, "", cookie, http.StatusConflict)
+		shared := call(shop, "ecommerce_script_read", args)
+		if shared["shared"] != true || shared["shots"].([]any)[0].(map[string]any)["voiceover"] != "Hello" {
+			t.Fatalf("invalid synced storyboard: %#v", shared)
+		}
+		ordinary := request(http.MethodGet, "/api/ecommerce/projects/merchant-one", "", "", cookie, http.StatusOK)
+		if strings.Contains(ordinary.Body.String(), "Hello") {
+			t.Fatal("regular project exposed script")
+		}
+		if err := db.Create(&model.Task{ID: "commerce-result", UserID: userID, ProjectID: projectID, Type: "canvas_image", Status: model.TaskStatusSucceeded, ResultJSON: `{"url":"resource:file-shoe"}`}).Error; err != nil {
+			t.Fatal(err)
+		}
+		fails(client, "task_get", map[string]any{"taskId": "commerce-result"}, true)
+		results := call(shop, "ecommerce_results_list", args)["items"].([]any)
+		if len(results) != 1 || results[0].(map[string]any)["resourceId"] != nil {
+			t.Fatalf("resource permission bypass %#v", results)
+		}
+		files, _ := issue([]string{"ecommerce", "resources", "read"}, nil)
+		if call(files, "ecommerce_results_list", args)["items"].([]any)[0].(map[string]any)["resourceId"] != "file-shoe" {
+			t.Fatal("missing owned output")
+		}
+		grant := token.AccessToken
+		if _, err = svc.UpdateMCPAccessToken(userID, grant.ID, service.MCPAccessTokenUpdate{
+			Name: grant.Name, Scopes: []string{"read"}, ExpectedRevision: grant.Revision, ExpiresAt: grant.ExpiresAt,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		fails(shop, "ecommerce_script_read", args, false)
+		if call(files, "ecommerce_script_read", args)["sharedAt"] != shared["sharedAt"] {
+			t.Fatal("removing one grant changed the synced script")
+		}
+		request(http.MethodDelete, path, fmt.Sprintf(`{"expectedSharedAt":%q}`, shared["sharedAt"]), "", cookie, http.StatusNotFound)
+		request(http.MethodPut, path, fmt.Sprintf(`{"expectedSharedAt":%q,"shots":[]}`, shared["sharedAt"]), "", cookie, http.StatusOK)
+		cleared := call(files, "ecommerce_script_read", args)
+		if cleared["shared"] != false || cleared["sharedAt"] == "" || cleared["sharedAt"] == shared["sharedAt"] || len(cleared["shots"].([]any)) != 0 {
+			t.Fatalf("incorrect cleared version: %#v", cleared)
+		}
+		request(http.MethodPut, path, body, "", cookie, http.StatusConflict)
+		settings.EcommerceEnabled, settings.EcommerceVideoEnabled = false, false
+		if _, err := svc.UpdateFeatureAvailability(&admin, settings.FeatureAvailability); err != nil {
+			t.Fatal(err)
+		}
+		fails(files, "ecommerce_product_read", args, false)
+		fails(files, "ecommerce_script_read", args, false)
+	})
 	readonly, err := svc.CreateMCPAccessToken("mcp-external-user", service.MCPAccessTokenInput{Name: "Read only", Scopes: []string{"read", "skills"}, CanvasIDs: []string{canvasID}, ExpiresInDays: 7})
 	if err != nil {
 		t.Fatal(err)

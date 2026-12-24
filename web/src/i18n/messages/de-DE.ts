@@ -52,8 +52,6 @@ export const deDE: Messages = {
             projects: "Kurzserienstudio",
             ecommerce: "E-Commerce-Agent",
             canvas: "Freier Canvas",
-            toolboxImage: "Bildgenerierung",
-            toolboxVideo: "Film & TV",
             skills: "Skills",
             plugins: "Plugins",
             mcp: "MCP-Zugang",
@@ -81,8 +79,6 @@ export const deDE: Messages = {
             plugins: "Plugins",
             mcp: "MCP-Zugang",
             settings: "Einstellungen",
-            toolboxImage: "Bildgenerierung",
-            toolboxVideo: "Film & TV",
         },
     },
     shell: {
@@ -284,6 +280,7 @@ export const deDE: Messages = {
             mismatch: "Die Passwörter stimmen nicht überein",
             success: "Passwort zurückgesetzt. Melde dich mit dem neuen Passwort an.",
             failed: "Zurücksetzen fehlgeschlagen",
+            mailHelp: "Keinen Code erhalten?",
             notReceived:
                 "Keine E-Mail erhalten? Prüfe den Spam-Ordner und ob dies die mit deinem Konto verknüpfte Adresse ist. Konten, die per Telefonnummer oder LinuxDO erstellt wurden und nie ein Passwort hatten, lassen sich nicht per E-Mail wiederherstellen – melde dich wie gewohnt an und setze in den Kontoeinstellungen ein Passwort.",
         },

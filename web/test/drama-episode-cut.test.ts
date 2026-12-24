@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { cutAudioMix, needsCutMixdown } from "../src/lib/drama/cut-audio";
 import { arrangedVoiceIds, remapVoiceDraft, voiceScript, voiceAnchor, positionVoices } from "../src/lib/drama/voice-room";
 import { initialArrangement, mergeShots, splitShot } from "../src/lib/drama/shot-arrange";
@@ -29,6 +29,46 @@ import {
     type EpisodeCut,
 } from "../src/lib/drama/episode-cut";
 import { hasPartialAudioFade } from "../src/services/drama-timeline-studio";
+
+test("商品分镜按视频实测时长对齐配音，整篇旁白与逐镜配音互斥，未配镜头保留原声", async () => {
+    const { prepareMix, mixTimeline } = await import("../src/pages/ecommerce/video-mix");
+    const storage = await import("../src/services/file-storage");
+    const metadata = await import("../src/lib/media-metadata");
+    const url = spyOn(storage, "resolveMediaUrl").mockImplementation(async (key) => key || "");
+    const probe = spyOn(metadata, "probeMediaUrlDurationMs").mockImplementation(async (key) => (key === "resource:a" ? 1200 : 2100));
+    try {
+        const signal = new AbortController().signal;
+        const voice = { storageKey: "resource:voice", name: "口播", durationMs: 2500 };
+        const clips = [
+            { id: "first", resourceId: "a", name: "开场", ratio: "9:16" },
+            { id: "last", resourceId: "b", name: "卖点", voice },
+        ];
+        const settings = { original: 0.75, voice: 0.9, bgm: 0.2, duck: true, fade: true, music: { storageKey: "resource:bgm", name: "配乐", durationMs: 1500 } };
+        const prepared = await prepareMix({ clips }, signal);
+        expect(prepared.durationMs).toBe(3300);
+        expect(prepared.ratio).toBe("9:16");
+        expect(prepared.warnings[0]).toContain("卖点");
+        const shot = await mixTimeline(prepared, settings, signal);
+        expect(shot.clips.map((clip) => clip.volume)).toEqual([0.75, 0]);
+        expect(cutDubTrack(shot.clips)[0]).toMatchObject({ startMs: 1200, playMs: 2100, volume: 0.9 });
+        expect(shot.music).toMatchObject({ volume: 0.2, loop: true, duckVoice: true });
+        const restored = await mixTimeline(prepared, { ...settings, keepDubbedOriginal: true, bgm: 0 }, signal);
+        expect(restored.clips.map((clip) => clip.volume)).toEqual([0.75, 0.75]);
+        expect(restored.music).toBeNull();
+        const narrated = await prepareMix({ clips, narration: { ...voice, shotIds: ["first"], durationMs: 4500 } }, signal);
+        expect(narrated.warnings).toHaveLength(1);
+        expect(narrated.warnings[0]).toContain("整篇旁白");
+        const full = await mixTimeline(narrated, settings, signal);
+        expect(full.clips.map((clip) => clip.volume)).toEqual([0, 0.75]);
+        expect(cutDubTrack(full.clips)).toHaveLength(0);
+        expect(full.audioLayers?.[0]).toMatchObject({ startMs: 0, role: "voice", volume: 0.9 });
+        await expect(prepareMix({ clips: [] }, signal)).rejects.toThrow("请先选择要合成的视频");
+        await expect(mixTimeline(prepared, { ...settings, music: { ...settings.music, storageKey: "local:bgm" } }, signal)).rejects.toThrow("尚未同步");
+    } finally {
+        url.mockRestore();
+        probe.mockRestore();
+    }
+});
 
 test("配音按分镜顺序拆出角色、画外音和旁白，镜头时长映射到视频，改词只影响对应句", () => {
     const person = { id: "actor", kind: "character", name: "小林", aliasesJson: '["林同学"]', voiceSampleResourceId: "sample" } as DramaCast;

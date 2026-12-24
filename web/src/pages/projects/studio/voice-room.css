@@ -250,6 +250,19 @@
     margin-inline-end: auto;
     font-size: var(--fs-label);
 }
+/* 时间轴固定为深色，缩放框的文字和底色一起跟随当前主题。 */
+.voice-transport .voice-timeline-zoom {
+    min-width: var(--space-16);
+    color: var(--popover-foreground);
+    background: var(--popover);
+    font-variant-numeric: tabular-nums;
+}
+.voice-transport .voice-timeline-zoom .ant-select-suffix {
+    color: var(--muted-foreground);
+}
+.voice-transport .voice-timeline-zoom.ant-select-open .ant-select-content-has-value {
+    opacity: 1;
+}
 .voice-timeline .cut-track-scroll {
     max-height: clamp(144px, 22vh, 245px);
     overflow: auto;

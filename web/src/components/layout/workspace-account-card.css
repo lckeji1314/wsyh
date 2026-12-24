@@ -29,7 +29,7 @@
 
 .workspace-account-card-identity > .user-group-avatar-ring,
 .workspace-account-card-avatar {
-    border-radius: var(--r-md);
+    border-radius: 9999px;
 }
 
 .workspace-account-card-avatar {
@@ -37,6 +37,7 @@
     height: var(--space-10);
     background: var(--user-ink);
     color: var(--user-surface-raised);
+    font-size: 16px;
 }
 
 .workspace-account-card-avatar svg {

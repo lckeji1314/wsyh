@@ -121,6 +121,24 @@ describe("Agent approval presentation", () => {
         expect(view.items[0].details?.[0]).toContain("follow");
     });
 
+    it("retains server details for drama, batch tables, storyboard bindings and external tools", () => {
+        const operations = ["create_drama_project", "create_drama_episode", "update_drama_chapter", "edit_batch_table", "bind_assets", "bind_outputs", "mcp_call"];
+        const items = [...operations, "unknown", "toString", "__proto__"].map((operation) => ({ operation, summary: "申请变更", details: ["操作明细"] }));
+        const view = agentApprovalPresentation({ preview: { title: "待审批", description: "确认本次操作", items } });
+        expect(view.source).toBe("server");
+        expect(view.items.map((item) => item.operation)).toEqual(operations);
+        expect(view.items.every((item) => item.details?.[0] === "操作明细")).toBe(true);
+    });
+
+    it("does not infer a connection for unrelated operations in a legacy approval", () => {
+        const ops = ["arrange_nodes", "generate_media_item", "mcp_call", "unknown"].map((type) => ({ type }));
+        const view = agentApprovalPresentation({ toolName: "canvas_apply_ops", arguments: { ops } });
+        expect(view.items).toEqual([]);
+        expect(view.description).toContain("无法确认具体修改目标");
+        const add = agentApprovalPresentation({ toolName: "canvas_apply_ops", arguments: { ops: [{ type: "add_node", nodeType: "constructor" }] } });
+        expect(add.items[0].nodeTypeLabel).toBe("节点");
+    });
+
     it("states when an unknown approval cannot identify a target", () => {
         const view = agentApprovalPresentation({ toolName: "unknown_tool", arguments: {} });
         expect(view.items).toHaveLength(0);

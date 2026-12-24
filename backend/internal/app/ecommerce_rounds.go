@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,6 +44,111 @@ type EcommerceRoundImageUpdateRequest struct {
 
 const ecommerceRoundPageMax = 20
 const ecommerceRoundPageDefault = 10
+
+func sameEcommerceProductForReuse(current, source EcommerceDraft) bool {
+	mainPhotos := func(draft EcommerceDraft) map[string]bool {
+		ids := make(map[string]bool)
+		for _, refs := range [][]EcommerceReference{draft.References, draft.ReserveReferences} {
+			for _, ref := range refs {
+				if ref.Role == "primary" && ref.ResourceID != "" {
+					ids[ref.ResourceID] = true
+				}
+			}
+		}
+		return ids
+	}
+	before, after := mainPhotos(source), mainPhotos(current)
+	if len(before)+len(after) == 0 {
+		// Older text-only projects can also have an empty product name.
+		return strings.EqualFold(strings.TrimSpace(current.ProductName), strings.TrimSpace(source.ProductName))
+	}
+	for id := range before {
+		if after[id] {
+			return true
+		}
+	}
+	return false
+}
+
+// Only a new binding needs to find an adopted result in the project's history.
+// Existing bindings keep their saved source even after a later version is adopted.
+func (s *Service) bindEcommerceReusedImages(project *model.EcommerceProject, draft EcommerceDraft, images []model.EcommercePlanTask, advancing bool) error {
+	if !slices.ContainsFunc(images, func(image model.EcommercePlanTask) bool { return image.Reused }) {
+		return nil
+	}
+	var previous model.EcommercePlan
+	if err := json.Unmarshal([]byte(project.PlanJSON), &previous); err != nil {
+		return err
+	}
+	pending := make(map[string]*model.EcommercePlanTask)
+	for i := range images {
+		image := &images[i]
+		if !image.Reused {
+			continue
+		}
+		existing := slices.IndexFunc(previous.Images, func(old model.EcommercePlanTask) bool {
+			return old.ID == image.ID && old.Reused && (old.TaskID == image.TaskID || slices.ContainsFunc(old.Versions, func(v model.EcommerceImageVersion) bool { return v.TaskID == image.TaskID }))
+		})
+		if !advancing && existing >= 0 {
+			image.SourceDraft = previous.Images[existing].SourceDraft
+			image.ReferenceScreen = previous.Images[existing].ReferenceScreen
+			image.LayoutReferenceID = previous.Images[existing].LayoutReferenceID
+			continue
+		}
+		if draft.ReferenceMode == "detail" || draft.CloneOptions != nil || draft.ImageType == "sku" || draft.ImageType == "marketing" {
+			return BadAuthRequest("当前创作模式不能替换为历史作品")
+		}
+		pending[image.TaskID] = image
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	bind := func(candidates []model.EcommercePlanTask, rawDraft string) {
+		for _, original := range candidates {
+			target := pending[original.TaskID]
+			if target == nil {
+				continue
+			}
+			source := json.RawMessage(rawDraft)
+			if len(original.SourceDraft) > 0 {
+				source = original.SourceDraft
+			}
+			var saved EcommerceDraft
+			if json.Unmarshal(source, &saved) != nil || !sameEcommerceProductForReuse(draft, saved) {
+				continue
+			}
+			target.SourceDraft, target.ProductReferenceIDs = source, original.ProductReferenceIDs
+			target.ReferenceScreen = original.ReferenceScreen
+			target.LayoutReferenceID = original.LayoutReferenceID
+			delete(pending, original.TaskID)
+		}
+	}
+	bind(previous.PreviousImages, project.DraftJSON)
+	if advancing {
+		bind(previous.Images, project.DraftJSON)
+	}
+	before := 0
+	for len(pending) > 0 {
+		rounds, _, err := s.repo.EcommerceRoundPage(project.UserID, project.ID, ecommerceRoundPageMax, before)
+		if err != nil {
+			return err
+		}
+		for _, round := range rounds {
+			var plan model.EcommercePlan
+			if json.Unmarshal([]byte(round.PlanJSON), &plan) == nil {
+				bind(plan.Images, round.DraftJSON)
+			}
+			if len(pending) == 0 {
+				return nil
+			}
+			before = round.Ordinal
+		}
+		if len(rounds) < ecommerceRoundPageMax {
+			return BadAuthRequest("请选择同一商品历史轮次中已采用的作品")
+		}
+	}
+	return nil
+}
 
 func ecommerceRoundView(round *model.EcommerceRound) EcommerceRoundView {
 	view := EcommerceRoundView{
@@ -163,6 +269,22 @@ func (s *Service) UpdateEcommerceRoundImage(userID, projectID, roundID, imageID 
 		found := false
 		for i := range versionPlan.Images {
 			if versionPlan.Images[i].ID == imageID {
+				if image.GroupID != versionPlan.Images[i].GroupID {
+					return nil, BadAuthRequest("历史作品不能更改原制作分组")
+				}
+				image.LayoutReferenceID = versionPlan.Images[i].LayoutReferenceID
+				image.Reused = versionPlan.Images[i].Reused
+				if image.Reused {
+					image.SourceDraft = versionPlan.Images[i].SourceDraft
+					image.ReferenceScreen = versionPlan.Images[i].ReferenceScreen
+				}
+				var source EcommerceDraft
+				if err := json.Unmarshal([]byte(round.DraftJSON), &source); err != nil {
+					return nil, err
+				}
+				if err := validateEcommerceProductSelections(source, image); err != nil {
+					return nil, err
+				}
 				versionPlan.Images[i] = image
 				found = true
 			}
@@ -172,19 +294,6 @@ func (s *Service) UpdateEcommerceRoundImage(userID, projectID, roundID, imageID 
 		}
 		if err := s.validateEcommerceImageVersions(userID, projectID, versionPlan.Images, round.PlanJSON); err != nil {
 			return nil, err
-		}
-		if err := s.validateEcommerceCurrentImageTaskProjects(userID, projectID, versionPlan.Images, round.PlanJSON); err != nil {
-			return nil, err
-		}
-		if image.TaskID != "" {
-			var plan model.EcommercePlan
-			if json.Unmarshal([]byte(round.PlanJSON), &plan) == nil {
-				for _, existing := range plan.Images {
-					if existing.ID != imageID && existing.TaskID == image.TaskID {
-						return nil, BadAuthRequest("同一生成任务不能绑定多张策划图")
-					}
-				}
-			}
 		}
 		req.Image = &image
 	}

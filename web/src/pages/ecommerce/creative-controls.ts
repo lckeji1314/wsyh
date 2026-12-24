@@ -84,9 +84,44 @@ export function normalizeCreativeOptions(draft: Pick<EcommerceDraft, "creativeOp
     return result;
 }
 
-export function commerceAllowsText(draft: Pick<EcommerceDraft, "noText" | "creativeOptions" | "imageType" | "cloneOptions"> & Partial<Pick<EcommerceDraft, "platform" | "typeOptions">>, imageType = draft.imageType): boolean {
+type CommerceRequirements = Pick<EcommerceDraft, "imageType"> & Partial<Pick<EcommerceDraft, "platform" | "instruction" | "typeOptions" | "stylePrompt">>;
+
+// 只传播同一列举内的否定，避免“不加水印，添加文字”把下一条正向要求也禁掉。
+const excludedItem = "(?:人物|模特|真人|人像|人脸|路人|文字|文本|字样|文案|营销文字|标题|水印|标志|logo|[字人](?=[、，,和及或与。；！？;.!?]|$))";
+const excludedItems = new RegExp(
+    "(?:不(?:需要|要|得|许|能|用|可)?|无需|禁止|避免|去除|去掉|移除|删掉|删除|取消|没有|无)" +
+        "(?:再|额外|另外|任何|所有|新增|多余|的|使用|出现|加入|添加|放置|安排|展示|显示|保留|加|放|有|带|配|写|画){0,6}" +
+        excludedItem +
+        "(?:[、,，和及或与]" +
+        excludedItem +
+        "(?=[、，,和及或与。；！？;.!?等的]|$))*",
+    "gi",
+);
+
+export function commerceExclusions(instruction = "") {
+    const text = instruction.replace(/\s+/g, "");
+    const disabled = (text.match(excludedItems) || []).join("、");
+    const people =
+        /人物|模特|真人|人像|人脸|路人|人(?:[、，,和及或与]|$)/.test(disabled) ||
+        /(?:只|仅)(?:需|要)?(?:展示|拍摄|显示|拍|保留)?(?:商品|产品)(?:本身|主体)?(?:[，。；、,;!！]|$)|纯商品展示/.test(text) ||
+        /\b(?:no|without)\s+(?:people|persons?|a model|models?|humans?)\b/i.test(instruction);
+    const noText = /文字|文本|字样|文案|字(?:[、，,和及或与]|$)/.test(disabled) || /纯图无字|纯图模式/.test(text) || /\b(?:no|without)\s+(?:added )?(?:text|copy|lettering)\b/i.test(instruction);
+    return { people, noText };
+}
+
+export function commercePeopleMode(draft: CommerceRequirements, imageType = draft.imageType) {
+    if (["white", "sku", "size", "three-view", "material", "package"].includes(imageType) || draft.typeOptions?.people === "不出现人物") return "none";
+    const text = draft.instruction || "";
+    if (draft.typeOptions?.people === "仅手部使用" || /(?:只|仅)(?:允许|要)?(?:展示|显示|出现|露出|保留|拍摄|拍|露)?(?:一双|一只)?(?:手部|双手|手(?=[，。、,.；;！!\s]|$))|\bhands? only\b/i.test([text, draft.stylePrompt].join("\n"))) return "hands";
+    if (commerceExclusions(text).people || commerceExclusions(draft.stylePrompt).people) return "none";
+    if (draft.typeOptions?.people === "人物与商品同框" || /(?:使用|安排|需要|加入|添加|展示|希望有|要有|换成|请用|有)(?:一位|一个|真人|男女|男|女)*(?:模特|人物|真人)|(?:模特|人物)(?:出镜|展示|手持|佩戴|穿着|上身)/.test(text)) return "required";
+    return "auto";
+}
+
+export function commerceAllowsText(draft: CommerceRequirements & Pick<EcommerceDraft, "noText" | "creativeOptions" | "cloneOptions">, imageType = draft.imageType): boolean {
     return (
         !draft.noText &&
+        !commerceExclusions(draft.instruction).noText &&
         normalizeCreativeOptions(draft).textMode !== "none" &&
         draft.cloneOptions?.copyMode !== "none" &&
         !["white", "three-view"].includes(imageType) &&
@@ -99,9 +134,8 @@ export function commerceAllowsText(draft: Pick<EcommerceDraft, "noText" | "creat
 /** Compact form for image models: only the chosen instructions, no planning meta rules. */
 export function commerceCreativeBrief(draft: EcommerceDraft): string {
     const selected = normalizeCreativeOptions(draft);
-    const allowsText = commerceAllowsText(draft);
+    if (!commerceAllowsText(draft)) return `- 色彩节奏 · ${selected.colorRhythm}，以商品与布景组织画面。仅保留实物原有文字，不增加任何文案或文字图层。`;
     return creativeControlFields
-        .filter((field) => allowsText || !["textMode", "copyTone"].includes(field.key))
         .map((field) => {
             const option = field.options.find((entry) => entry.value === selected[field.key])!;
             return `- ${field.label} · ${option.label}：${option.instruction}`;
@@ -111,15 +145,14 @@ export function commerceCreativeBrief(draft: EcommerceDraft): string {
 
 export function commerceCreativeDirection(draft: EcommerceDraft): string {
     const selected = normalizeCreativeOptions(draft);
+    if (!commerceAllowsText(draft)) return `${commerceCreativeBrief(draft)}\n本张的纯图规则优先于所有文案偏好：copy 必须为空，不新增任何排版文字；字体和文案风格保留为设置但本张不执行。`;
     return [
         `用户创作参数（必须逐项落实到文案、视觉策略和每张提示词）：${JSON.stringify(selected)}`,
         ...creativeControlFields.map((field) => {
             const option = field.options.find((entry) => entry.value === selected[field.key])!;
             return `${field.label} · ${option.label}：${option.instruction}`;
         }),
-        commerceAllowsText(draft)
-            ? "先确定文案内容和层次，再安排文字区域与商品画面；文案模式控制内容量，信息密度控制布局疏密，二者通过分块与留白共同落实。"
-            : "本张的纯图规则优先于所有文案偏好：copy 必须为空，不新增任何排版文字；字体和文案风格保留为设置但本张不执行。",
+        "先确定文案内容和层次，再安排文字区域与商品画面；文案模式控制内容量，信息密度控制布局疏密，二者通过分块与留白共同落实。",
         "以上用户明确选项优先于默认美术建议与 Skills 中的风格建议；白底、三视图、SKU等创作类型的硬性规则仍优先。colorRhythm 控制系列变化方式，统一视觉系统不等于所有页面背景色完全相同。",
     ].join("\n");
 }

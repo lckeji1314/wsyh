@@ -62,7 +62,31 @@ func ecommercePlanningBatchable(input canvasGenerationInput) (EcommerceDraft, bo
 	if json.Unmarshal(raw, &draft) != nil {
 		return draft, false
 	}
-	return draft, draft.ImageType == "detail" && draft.ReferenceMode != "detail" && draft.Count >= 6 && draft.Count <= 30
+	return draft, draft.detailCount() > 0 && draft.ReferenceMode != "detail" && draft.Count >= 6 && draft.Count <= 30
+}
+
+func ecommerceBatchOutline(metadata map[string]any, draft EcommerceDraft) []string {
+	if len(draft.ProductionGroups) == 0 {
+		return ecommerceDetailOutline(metadata, draft.Count)
+	}
+	outline := make([]string, 0, draft.Count)
+	for _, group := range draft.ProductionGroups {
+		var detail []string
+		if group.ID == "detail" {
+			detail = ecommerceDetailOutline(metadata, group.Count)
+		}
+		for i := range group.Count {
+			role := "按指定用途与拍摄要求制作补充套图，不重复商品主图，不使用详情页版式"
+			switch group.ID {
+			case "main":
+				role = "以完整商品为视觉主体，遵守平台主图规范"
+			case "detail":
+				role = detail[i]
+			}
+			outline = append(outline, fmt.Sprintf("groupId=%s 组内第 %d 张，%s", group.ID, i+1, role))
+		}
+	}
+	return outline
 }
 
 func ecommercePlanningBatchRanges(count int) [][2]int {
@@ -93,7 +117,7 @@ func ecommercePlanningBatchPrompt(prompt string, outline []string, span [2]int) 
 		}
 		fmt.Fprintf(&b, "%d. %s%s\n", i+1, page, marker)
 	}
-	b.WriteString("本次每一页的 informationComponent 以大纲中对应的分类开头。")
+	b.WriteString("详情页的 informationComponent 以大纲中对应的版式分类开头，不写入组名或序号。")
 	return b.String()
 }
 
@@ -103,7 +127,10 @@ func ecommercePlanningBatchPrompt(prompt string, outline []string, span [2]int) 
 func runEcommercePlanningBatches(ctx context.Context, input canvasGenerationInput, draft EcommerceDraft) (map[string]interface{}, error) {
 	ranges := ecommercePlanningBatchRanges(draft.Count)
 	// All batches share the run's drawn outline, so their pages fit together.
-	outline := ecommerceDetailOutline(input.Metadata, draft.Count)
+	if _, err := draft.productionSlots(); err != nil {
+		return nil, err
+	}
+	outline := ecommerceBatchOutline(input.Metadata, draft)
 	plans := make([]model.EcommercePlan, len(ranges))
 	errs := make([]error, len(ranges))
 	started := time.Now()
@@ -154,10 +181,12 @@ func runEcommercePlanningBatches(ctx context.Context, input canvasGenerationInpu
 	}
 	merged := plans[0]
 	merged.Images = nil
+	merged.UncertainFacts = nil
 	checks := map[string]bool{}
 	merged.QualityChecks = nil
 	for _, plan := range plans {
 		merged.Images = append(merged.Images, plan.Images...)
+		merged.UncertainFacts = append(merged.UncertainFacts, plan.UncertainFacts...)
 		for _, check := range plan.QualityChecks {
 			if check = strings.TrimSpace(check); check != "" && !checks[check] {
 				checks[check] = true
@@ -171,6 +200,7 @@ func runEcommercePlanningBatches(ctx context.Context, input canvasGenerationInpu
 	if merged.ConfirmedFacts == nil {
 		merged.ConfirmedFacts = []string{}
 	}
+	merged.UncertainFacts = ecommerceUniqueStrings(merged.UncertainFacts)
 	if merged.UncertainFacts == nil {
 		merged.UncertainFacts = []string{}
 	}

@@ -125,6 +125,18 @@ var customSchemaMigrations = []migration{
 		}
 		return nil
 	}},
+	{version: 154, name: "mcp_operation_source", checksum: "sha256:mcp-operation-source-v154", apply: func(tx *gorm.DB) error {
+		if !tx.Migrator().HasColumn(&model.MCPOperation{}, "SourceName") {
+			return tx.Migrator().AddColumn(&model.MCPOperation{}, "SourceName")
+		}
+		return nil
+	}},
+	{version: 155, name: "ecommerce_mcp_script", checksum: "sha256:ecommerce-mcp-script-v155", apply: func(tx *gorm.DB) error {
+		if !tx.Migrator().HasColumn(&model.EcommerceProject{}, "MCPScriptJSON") {
+			return tx.Migrator().AddColumn(&model.EcommerceProject{}, "MCPScriptJSON")
+		}
+		return nil
+	}},
 }
 
 // V143 has already been applied locally. Retain its ledger identity and schema

@@ -1,5 +1,5 @@
 import { Button } from "antd";
-import { ChevronLeft, ChevronRight, Clapperboard, Copy, Download, ImageOff, ImagePlus, SquarePen, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Clapperboard, Copy, Download, ImageOff, ImagePlus, Layers, Music2, SquarePen, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { RelativeTime } from "@/components/ui/product/relative-time";
@@ -34,6 +34,8 @@ export function WorkbenchViewer({
     onDownload,
     onUseAsReference,
     onMakeVideo,
+    onRemake,
+    onSoundtrack,
     onReuse,
     onCopyPrompt,
 }: {
@@ -47,6 +49,8 @@ export function WorkbenchViewer({
     onDownload: (output: WorkbenchOutput) => void;
     onUseAsReference?: (output: WorkbenchOutput) => void;
     onMakeVideo?: (output: WorkbenchOutput) => void;
+    onRemake?: (output: WorkbenchOutput) => void;
+    onSoundtrack?: (output: WorkbenchOutput) => void;
     onReuse: (task: GenerationTask) => void;
     onCopyPrompt: (prompt: string) => void;
 }) {
@@ -217,6 +221,16 @@ export function WorkbenchViewer({
                                         做成视频
                                     </Button>
                                 ) : null}
+                                {onRemake && output.resourceId ? (
+                                    <Button icon={<Layers />} onClick={() => onRemake(output)}>
+                                        用作复刻参考
+                                    </Button>
+                                ) : null}
+                                {onSoundtrack && output.kind === "video" && (
+                                    <Button icon={<Music2 />} onClick={() => onSoundtrack(output)}>
+                                        配乐与合成
+                                    </Button>
+                                )}
                                 {task ? (
                                     <Button icon={<SquarePen />} onClick={() => onReuse(task)}>
                                         复用参数

@@ -1,10 +1,57 @@
-import { ArrowUpRight, Check, PencilLine, Sparkles, X } from "lucide-react";
+import { Check, PencilLine, Sparkles, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { NavCreateIcon, RefreshIcon, StyleLibraryIcon } from "@/components/ui/ecommerce-icons";
 import type { EcommerceCreativeDirection, EcommerceStyleRewrite } from "@/services/api/ecommerce";
 import "./style-picker.css";
 
 type Swatch = { label: string; color?: string };
+
+export type DirectionAction = "review" | "generate";
+export type DirectionPrices = {
+    planningCost?: number | null;
+    imageCost?: number | null;
+    imageCount?: number;
+    groupSummary?: string;
+};
+
+function validCost(value?: number | null): value is number {
+    return value != null && Number.isFinite(value) && value >= 0;
+}
+
+const credits = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 6 });
+
+/** 风格分析已单独计费。只有选定第二个操作才授权按当前报价出图。 */
+export function DirectionActions({
+    surface,
+    selected,
+    disabled,
+    planningCost,
+    imageCost,
+    imageCount,
+    onConfirm,
+}: DirectionPrices & {
+    surface: "direction" | "style-picker";
+    selected: boolean;
+    disabled: boolean;
+    onConfirm: (intent: DirectionAction) => void;
+}) {
+    const quoted = validCost(planningCost);
+    const locked = disabled || !selected || !quoted;
+    return (
+        <div className="commerce-direction-actions">
+            <button type="button" className={surface === "direction" ? "commerce-direction-confirm" : "commerce-style-picker-confirm"} disabled={locked} onClick={() => onConfirm("review")}>
+                <span>{selected ? "采用风格，先看方案" : "先选择一个方向"}</span>
+                <small>{quoted ? `仅策划约 ${credits.format(planningCost)} 积分` : "等待策划报价"}</small>
+            </button>
+            {quoted && validCost(imageCost) && imageCount != null && Number.isInteger(imageCount) && imageCount > 0 && (
+                <button type="button" className={surface === "direction" ? "commerce-direction-generate" : "commerce-style-picker-generate"} disabled={locked} onClick={() => onConfirm("generate")}>
+                    <span>按此风格生成 {imageCount} 张</span>
+                    <small>策划与出图约 {credits.format(planningCost + imageCost)} 积分</small>
+                </button>
+            )}
+        </div>
+    );
+}
 
 /** Palette entries arrive as "中文色名 #HEX"; older directions only have names. */
 export function directionSwatches(direction: EcommerceCreativeDirection): Swatch[] {
@@ -52,7 +99,7 @@ export function DirectionEditor({ index, value, className, onChange, onCancel, o
     return (
         <div className={className}>
             <input aria-label={`第 ${index + 1} 个风格名称`} value={value.name} maxLength={40} placeholder="风格名称，例如：电音派对" onChange={(event) => onChange({ ...value, name: event.target.value })} />
-            <textarea aria-label={`第 ${index + 1} 个风格描述`} value={value.description} maxLength={500} placeholder="描述布景、配色、光线与字体，小夜会按它重做整套视觉" onChange={(event) => onChange({ ...value, description: event.target.value })} />
+            <textarea aria-label={`第 ${index + 1} 个风格描述`} value={value.description} maxLength={500} placeholder="描述喜欢的布景、配色、光线与字体" onChange={(event) => onChange({ ...value, description: event.target.value })} />
             <div className="commerce-direction-edit-actions">
                 <button type="button" onClick={onCancel}>
                     <X size={14} />
@@ -118,17 +165,23 @@ export function CommerceDirectionCards({
     degraded,
     outdated = false,
     libraryCount = 0,
+    groupSummary,
+    planningCost,
+    imageCost,
+    imageCount,
+    refreshCost,
     onChoose,
     onRefresh,
     onOpenLibrary,
-}: {
+}: DirectionPrices & {
     directions: EcommerceCreativeDirection[];
     followup: boolean;
     disabled: boolean;
     degraded: boolean;
     outdated?: boolean;
     libraryCount?: number;
-    onChoose: (direction: EcommerceCreativeDirection) => void;
+    refreshCost?: number | null;
+    onChoose: (direction: EcommerceCreativeDirection, intent: DirectionAction) => void;
     onRefresh: () => void;
     onOpenLibrary?: () => void;
 }) {
@@ -174,11 +227,12 @@ export function CommerceDirectionCards({
                 {outdated
                     ? "这是上一轮的推荐。商品资料已更新，可发送新需求或换一组方向。"
                     : degraded
-                      ? "知识检索暂不可用，请稍后重新推荐。"
+                      ? "本次推荐不完整，请重新推荐后再选择。"
                       : followup
-                        ? "这一套已完成。换一种视觉语言，继续探索商品的另一面。"
-                        : "根据商品外观与品类，准备了四套反差鲜明的视觉方案。点右上角铅笔可以改写风格，选定后配色、布景与光线将贯穿整套图片。"}
+                        ? "上一组已完成。为同一商品选择新风格，原作品会保留。"
+                        : "选择或改写风格不会扣费。先看方案可以逐张调整画面和文案，再决定试做哪张。"}
             </p>
+            {!outdated && groupSummary && <p className="commerce-direction-intro">视觉方向应用于 {groupSummary}</p>}
             <div className="flylep-directions-grid">
                 {items.map((direction, index) =>
                     editing?.id === direction.id ? (
@@ -209,22 +263,22 @@ export function CommerceDirectionCards({
                 )}
             </div>
             <footer>
-                <button type="button" onClick={onRefresh} disabled={disabled}>
+                <button type="button" className="commerce-direction-refresh" onClick={onRefresh} disabled={disabled || Boolean(editing) || !validCost(refreshCost)}>
                     <RefreshIcon size={15} />
-                    换一组方向
+                    <span>换一组方向 · {validCost(refreshCost) ? `约 ${credits.format(refreshCost)} 积分` : "待报价"}</span>
                 </button>
-                <button
-                    type="button"
-                    className="commerce-direction-confirm"
-                    disabled={disabled || degraded || outdated || !selectedId || Boolean(editing)}
-                    onClick={() => {
+                <DirectionActions
+                    surface="direction"
+                    selected={Boolean(selectedId)}
+                    disabled={disabled || degraded || outdated || Boolean(editing)}
+                    planningCost={planningCost}
+                    imageCost={imageCost}
+                    imageCount={imageCount}
+                    onConfirm={(intent) => {
                         const item = items.find((entry) => entry.id === selectedId);
-                        if (item) onChoose(item);
+                        if (item) onChoose(item, intent);
                     }}
-                >
-                    {degraded ? "请重新推荐" : !selectedId ? "先选择一个方向" : "按此风格生成"}
-                    <ArrowUpRight size={14} />
-                </button>
+                />
             </footer>
         </section>
     );

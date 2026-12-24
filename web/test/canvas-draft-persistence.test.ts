@@ -3,7 +3,7 @@ import localforage from "localforage";
 import { setActiveUserScope } from "@/lib/user-scope";
 import { apiClient } from "@/services/api/request";
 import { buildCanvasOperations, deleteCanvasProjectsWithRemoteSync, loadCanvasProjectForEditing, prepareCanvasForCloudAction, resetRemoteUserDataSync, syncRemoteUserData } from "@/services/user-data-sync";
-import { canvasDraftNavigationState, flushCanvasStorePersistence, useCanvasStore, withCanvasStorePersistenceSuppressed } from "@/stores/canvas/use-canvas-store";
+import { canvasDraftNavigationState, flushCanvasStorePersistence, readCanvasViewport, saveCanvasViewport, useCanvasStore, withCanvasStorePersistenceSuppressed } from "@/stores/canvas/use-canvas-store";
 import { flushAssetStorePersistence, useAssetStore } from "@/stores/use-asset-store";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
@@ -76,6 +76,32 @@ afterEach(async () => {
     localforage.setItem = originalSet;
     localforage.removeItem = originalRemove;
     Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow });
+});
+
+test("viewport changes use scoped UI storage without touching the canvas journal or editing the document", async () => {
+    const store = useCanvasStore.getState();
+    const id = store.createProject("浏览位置");
+    store.updateProject(id, { nodes: [node("a")] });
+    await flushCanvasStorePersistence();
+    writes = 0;
+    const original = store.openProject(id)!;
+    const viewport = { x: 51, y: -800, k: 1.25 };
+    saveCanvasViewport(id, viewport, scope);
+    await flushCanvasStorePersistence();
+    expect(readCanvasViewport(original)).toEqual(viewport);
+    expect(store.openProject(id)).toBe(original);
+    expect(writes).toBe(0);
+    expect([...local.keys()].some((key) => key.includes("canvas_store_journal"))).toBe(false);
+    expect(readCanvasViewport({ ...original, id: "other" })).toEqual(original.viewport);
+    setActiveUserScope("other-user");
+    saveCanvasViewport(id, viewport, scope);
+    expect(readCanvasViewport(original)).toEqual(original.viewport);
+    setActiveUserScope(scope);
+    saveCanvasViewport(id, { x: 0, y: 0, k: 0 }, scope);
+    expect(readCanvasViewport(original)).toEqual(viewport);
+    store.deleteProjects([id]);
+    saveCanvasViewport(id, viewport, scope);
+    expect(readCanvasViewport(original)).toEqual(original.viewport);
 });
 
 test("opening, panning, zooming and empty assistant sessions never write a draft", async () => {

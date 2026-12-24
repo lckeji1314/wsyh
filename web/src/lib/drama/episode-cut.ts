@@ -23,7 +23,7 @@ export type CutClip = CutRange & {
     matchLoudness?: boolean;
     softenJoin?: boolean;
 };
-export type CutMusic = { asset: CutAsset; startMs: number; volume: number; fadeMs?: number; duckVoice?: boolean };
+export type CutMusic = { asset: CutAsset; startMs: number; volume: number; fadeMs?: number; duckVoice?: boolean; loop?: boolean };
 export type CutAudioLayer = { id: string; role: "voice" | "ambience"; asset: CutAsset; startMs: number; volume: number; offsetMs?: number; playMs?: number };
 export type CutCue = { id: string; startMs: number; endMs: number; text: string; linkedDub?: boolean };
 export type CutOverlay = { asset: CutAsset; startMs: number; durationMs: number; corner: "tl" | "tr" | "bl" | "br"; scale: number };

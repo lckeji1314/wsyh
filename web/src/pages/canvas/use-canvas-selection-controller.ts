@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type RefObject, type SetStateAction } from "react";
 
-import { applyCanvasNodeDragPreview, applyCanvasNodeSelectionPreview, applyCanvasSelectionPreview } from "@/lib/canvas/canvas-live-viewport";
+import { applyCanvasNodeDragPreview, applyCanvasNodeSelectionPreview, applyCanvasSelectionPreview, setCanvasGestureActive } from "@/lib/canvas/canvas-live-viewport";
 import { calculateNodeAlignment, createNodeAlignmentContext, sameStringSet, type NodeAlignmentContext, type NodeAlignmentLock } from "@/lib/canvas/canvas-project-domain";
-import { applyFrameDrop, buildCanvasFrameDropIndex, findFrameDropTargetFromIndex, isCopyDropFrame, isFrameNode } from "@/lib/canvas/canvas-frame";
+import { applyFrameDrop, buildCanvasFrameDropIndex, findFrameDropTargetFromIndex, isCopyDropFrame, isFrameNode, type CanvasFrameDropIndex } from "@/lib/canvas/canvas-frame";
 import {
     applyCanvasSelectionStrategy,
     canvasSelectionHitsBounds,
@@ -43,7 +43,7 @@ type DragState = {
     copying?: boolean;
     copyOutline?: HTMLDivElement;
     isDraggingNode: boolean;
-    hasMoved: boolean;
+    indices?: { alignment: NodeAlignmentContext | null; frames: CanvasFrameDropIndex; draggedIds: Set<string> };
     openPanelOnClick: boolean;
     startX: number;
     startY: number;
@@ -57,7 +57,6 @@ type SelectionGestureState = { phase: "idle" } | { phase: "pending" | "selecting
 
 const EMPTY_DRAG_STATE: DragState = {
     isDraggingNode: false,
-    hasMoved: false,
     openPanelOnClick: true,
     startX: 0,
     startY: 0,
@@ -125,7 +124,6 @@ export function useCanvasSelectionController({
 }: UseCanvasSelectionControllerOptions) {
     const dragFrameRef = useRef<number | null>(null);
     const pendingNodeDragRef = useRef<Position>({ x: 0, y: 0 });
-    const alignmentContextRef = useRef<NodeAlignmentContext | null>(null);
     const lastFrameDropCheckRef = useRef(0);
     const selectionFrameRef = useRef<number | null>(null);
     const selectionBoundsElementRef = useRef<HTMLDivElement>(null);
@@ -136,7 +134,6 @@ export function useCanvasSelectionController({
     const dragRef = useRef<DragState>({ ...EMPTY_DRAG_STATE });
     const nudgeRef = useRef<(Position & { nodeIds: Set<string>; keys: Set<string> }) | null>(null);
     const dragPointerIdRef = useRef<number | null>(null);
-    const frameDropIndexRef = useRef(buildCanvasFrameDropIndex([]));
     const draggedNodesRef = useRef<CanvasNodeData[]>([]);
     const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null);
     const [frameDropTargetId, setFrameDropTargetId] = useState<string | null>(null);
@@ -291,13 +288,11 @@ export function useCanvasSelectionController({
                 dragPointerIdRef.current = event.pointerId;
             } else dragPointerIdRef.current = null;
 
-            frameDropIndexRef.current = buildCanvasFrameDropIndex(copying ? currentNodes.filter(isCopyDropFrame) : currentNodes);
             draggedNodesRef.current = moving;
             const draggedRenderNodeIdSet = new Set(copying ? [] : moving.map((node) => node.id));
             dragRef.current = {
                 copying,
                 isDraggingNode: true,
-                hasMoved: false,
                 openPanelOnClick: !isMultiSelectClick && !copying,
                 startX: event.clientX,
                 startY: event.clientY,
@@ -309,11 +304,10 @@ export function useCanvasSelectionController({
             historyPausedRef.current = true;
             nodeDraggingRef.current = true;
             pendingNodeDragRef.current = { x: 0, y: 0 };
-            alignmentContextRef.current = createNodeAlignmentContext(currentNodes, initialSelectedNodes);
             lastFrameDropCheckRef.current = 0;
+            setCanvasGestureActive(containerRef.current, "canvasNodeDragging", true);
             setIsNodeDragging(true);
             if (!copying) setDragPreview({ x: 0, y: 0, nodeIds: draggedRenderNodeIdSet });
-            applyCanvasNodeDragPreview(containerRef.current, { x: 0, y: 0, nodeIds: draggedRenderNodeIdSet }, copying ? null : selectionBoundsElementRef.current);
         },
         [containerRef, duplicateSelection, historyPausedRef, nodesRef, onBatchConnectionTarget, onNodeBringToFront, onNodeClick, onNodeInteractionStart, screenToCanvas, selectedNodeIdsRef, setSelectedConnectionId, setSelectedNodeIds],
     );
@@ -327,7 +321,7 @@ export function useCanvasSelectionController({
             if (!dragRef.current.isDraggingNode) return;
             dragPointerIdRef.current = null;
             const shouldOpenPanelOnClick = dragRef.current.openPanelOnClick;
-            const wasClick = clientX != null && clientY != null && shouldOpenPanelOnClick && !dragRef.current.hasMoved && dragRef.current.draggedNodeIds.length === 1;
+            const wasClick = clientX != null && clientY != null && shouldOpenPanelOnClick && !dragRef.current.indices && dragRef.current.draggedNodeIds.length === 1;
             const clickedNodeId = dragRef.current.draggedNodeIds[0];
 
             historyPausedRef.current = false;
@@ -337,17 +331,15 @@ export function useCanvasSelectionController({
             setIsNodeDragging(false);
             setDragPreview(null);
             const drag = dragRef.current;
-            const alignmentContext = alignmentContextRef.current;
             const draggedNodes = draggedNodesRef.current;
             setFrameDropTargetId(null);
-            alignmentContextRef.current = null;
             draggedNodesRef.current = [];
             dragRef.current = { ...EMPTY_DRAG_STATE };
-            if (drag.hasMoved && clientX != null && clientY != null) {
+            if (drag.indices && clientX != null && clientY != null) {
                 const world = screenToCanvas(clientX, clientY);
                 const rawOffset = { x: world.x - drag.startWorld.x, y: world.y - drag.startWorld.y };
-                const { x: dx, y: dy } = calculateNodeAlignment(alignmentContext, rawOffset, viewportRef.current.k, drag.alignment).offset;
-                const draggedNodeIds = new Set(drag.draggedNodeIds);
+                const { x: dx, y: dy } = calculateNodeAlignment(drag.indices.alignment, rawOffset, viewportRef.current.k, drag.alignment).offset;
+                const draggedNodeIds = drag.indices.draggedIds;
                 if (drag.copying) {
                     if (dx || dy) duplicateSelection?.(draggedNodeIds, { x: dx, y: dy });
                     return;
@@ -357,7 +349,7 @@ export function useCanvasSelectionController({
                     const initial = initialById.get(node.id);
                     return initial ? { ...node, position: { x: initial.x + dx, y: initial.y + dy } } : node;
                 });
-                const targetId = findFrameDropTargetFromIndex(frameDropIndexRef.current, draggedNodes, draggedNodeIds, { x: dx, y: dy });
+                const targetId = findFrameDropTargetFromIndex(drag.indices.frames, draggedNodes, draggedNodeIds, { x: dx, y: dy });
                 const target = targetId ? positioned.find((node) => node.id === targetId) : undefined;
                 const linkedFolder = target?.metadata?.folder?.assetFolderId ? target : undefined;
                 // 素材库文件夹只建立归档关系，不把画布节点变成其本地子节点。
@@ -393,37 +385,43 @@ export function useCanvasSelectionController({
         (event: MouseEvent | PointerEvent) => {
             if (!dragRef.current.isDraggingNode) return;
             if (dragPointerIdRef.current !== null && (!("pointerId" in event) || event.pointerId !== dragPointerIdRef.current)) return;
+            const drag = dragRef.current;
+            if (!drag.indices) {
+                // 点击和轻微抖动不建索引。首次真实移动同步准备，保证下一帧前松手也能正确吸附和落框。
+                if (Math.abs(event.clientX - drag.startX) <= 3 && Math.abs(event.clientY - drag.startY) <= 3) return;
+                const nodes = nodesRef.current;
+                drag.indices = {
+                    alignment: createNodeAlignmentContext(nodes, drag.initialSelectedNodes),
+                    frames: buildCanvasFrameDropIndex(drag.copying ? nodes.filter(isCopyDropFrame) : nodes),
+                    draggedIds: new Set(drag.draggedNodeIds),
+                };
+            }
+            const indices = drag.indices;
             // 拖动中缩放不能重新缩放已走过的屏幕位移；抓取点始终以画布坐标为基准。
             const world = screenToCanvas(event.clientX, event.clientY);
-            pendingNodeDragRef.current = { x: world.x - dragRef.current.startWorld.x, y: world.y - dragRef.current.startWorld.y };
-            if (Math.abs(event.clientX - dragRef.current.startX) > 3 || Math.abs(event.clientY - dragRef.current.startY) > 3) dragRef.current.hasMoved = true;
-            // 点击时指针常有 1~3px 抖动；未越过拖动阈值前不预览位移，否则对齐吸附会把节点
-            // 临时拉偏节点，松手判定为点击后又弹回原位，表现为“点一下左右抖动”。
-            if (!dragRef.current.hasMoved) return;
+            pendingNodeDragRef.current = { x: world.x - drag.startWorld.x, y: world.y - drag.startWorld.y };
             if (dragFrameRef.current) return;
             dragFrameRef.current = requestAnimationFrame(() => {
                 dragFrameRef.current = null;
-                const aligned = calculateNodeAlignment(alignmentContextRef.current, pendingNodeDragRef.current, viewportRef.current.k, dragRef.current.alignment);
-                dragRef.current.alignment = aligned.lock;
+                const aligned = calculateNodeAlignment(indices.alignment, pendingNodeDragRef.current, viewportRef.current.k, drag.alignment);
+                drag.alignment = aligned.lock;
                 const latest = aligned.offset;
                 const now = performance.now();
                 if (now - lastFrameDropCheckRef.current >= 100) {
                     lastFrameDropCheckRef.current = now;
-                    const draggedNodeIds = new Set(dragRef.current.draggedNodeIds);
-                    setFrameDropTargetId(findFrameDropTargetFromIndex(frameDropIndexRef.current, draggedNodesRef.current, draggedNodeIds, latest));
+                    setFrameDropTargetId(findFrameDropTargetFromIndex(indices.frames, draggedNodesRef.current, indices.draggedIds, latest));
                 }
-                if (dragRef.current.copying) {
-                    const drag = dragRef.current;
+                if (drag.copying) {
                     drag.copyOutline ??= createCopyOutline(containerRef.current, draggedNodesRef.current);
                     if (drag.copyOutline) drag.copyOutline.style.translate = `${latest.x}px ${latest.y}px`;
                     // Leafer 多选边界也会读取位移，副本手势只向原选区发送辅助线。
                     applyCanvasNodeDragPreview(containerRef.current, { x: 0, y: 0, nodeIds: drag.draggedRenderNodeIdSet, guides: aligned.guides });
                     return;
                 }
-                applyCanvasNodeDragPreview(containerRef.current, { ...latest, nodeIds: dragRef.current.draggedRenderNodeIdSet, guides: aligned.guides }, selectionBoundsElementRef.current);
+                applyCanvasNodeDragPreview(containerRef.current, { ...latest, nodeIds: drag.draggedRenderNodeIdSet, guides: aligned.guides }, selectionBoundsElementRef.current);
             });
         },
-        [containerRef, screenToCanvas, viewportRef],
+        [containerRef, nodesRef, screenToCanvas, viewportRef],
     );
 
     const updateSelectionPreview = useCallback(

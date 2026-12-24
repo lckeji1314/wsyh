@@ -409,6 +409,66 @@ func TestSaveEcommerceProjectRejectsCrossProjectPreviousImageTask(t *testing.T) 
 	}
 }
 
+func TestEcommerceProductionGroupsPersistAndValidateSlots(t *testing.T) {
+	svc, _, _, _ := ecommerceCreationTestService(t)
+	project, err := svc.CreateEcommerceProject("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	groups := []EcommerceProductionGroup{{ID: "main", Count: 1, Ratio: "1:1"}, {ID: "detail", Count: 6, Ratio: "3:4"}}
+	draft := EcommerceDraft{Platform: "taobao", ImageType: "set", Count: 7, ProductionGroups: groups, ProductProfile: &EcommerceProductProfile{KeepStyle: true, Style: "自然柔光"}}
+	plan := &model.EcommercePlan{ProductSummary: "商品", VisualStrategy: "柔光", Images: make([]model.EcommercePlanTask, 7)}
+	for i := range plan.Images {
+		group := groups[min(i, 1)]
+		image := ecommerceWorkbenchTestPage(string(rune('a'+i)), group.ID, "", "", "")
+		image.GroupID, image.Ratio = group.ID, group.Ratio
+		plan.Images[i] = image
+	}
+	save := func() (*model.EcommerceProject, error) {
+		return svc.SaveEcommerceProject("user", project.ID, SaveEcommerceProjectRequest{Revision: project.Revision, Draft: draft, Plan: plan, HistoryMode: "rounds", ActiveRoundID: project.ActiveRoundID})
+	}
+	draft.Count = 6
+	if _, err := save(); err == nil {
+		t.Fatal("accepted count below group total")
+	}
+	draft.Count = 7
+	groups[1].ID = "main"
+	if _, err := save(); err == nil {
+		t.Fatal("accepted duplicate group")
+	}
+	groups[1].ID = "detail"
+	draft.Count, groups[1].Count = 21, 20
+	if _, err := draft.productionSlots(); err == nil {
+		t.Fatal("accepted too many images")
+	}
+	draft.Count, groups[1].Count = 7, 6
+	for _, mode := range []string{"style", "detail"} {
+		draft.ReferenceMode = mode
+		if _, err := draft.productionSlots(); err == nil {
+			t.Fatalf("accepted grouped %s reference mode", mode)
+		}
+	}
+	draft.ReferenceMode = "product"
+	draft.CloneOptions = map[string]string{}
+	if _, err := draft.productionSlots(); err == nil {
+		t.Fatal("accepted grouped layout clone")
+	}
+	draft.CloneOptions = nil
+	plan.Images[4].GroupID = "set"
+	if _, err := save(); err == nil {
+		t.Fatal("accepted image in different group")
+	}
+	plan.Images[4].GroupID = "detail"
+	saved, err := save()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got EcommerceDraft
+	if json.Unmarshal([]byte(saved.DraftJSON), &got) != nil || len(got.ProductionGroups) != 2 || got.ProductionGroups[1].Count != 6 || got.ProductProfile == nil || got.ProductProfile.Style != "自然柔光" {
+		t.Fatal("group list or product preference lost")
+	}
+}
+
 func TestEcommerceImageVersionsPersistAcrossProjectArchiveAndRoundSwitch(t *testing.T) {
 	svc, db, _, _ := creationTestServiceOnDatabase(t, newInspirationReferenceTestDB(t))
 	features := defaultFeatureAvailability()
@@ -451,6 +511,11 @@ func TestEcommerceImageVersionsPersistAcrossProjectArchiveAndRoundSwitch(t *test
 	}
 	round := page.Rounds[0]
 	image = round.Plan.Images[0]
+	wrong := image
+	wrong.GroupID = "detail"
+	if _, err := svc.UpdateEcommerceRoundImage("user", saved.ID, round.ID, image.ID, EcommerceRoundImageUpdateRequest{Version: round.Version, Image: &wrong}); err == nil {
+		t.Fatal("history group changed during version switch")
+	}
 	image.TaskID, image.Prompt, image.Copy, image.NegativePrompt = versions[0].TaskID, versions[0].Prompt, versions[0].Copy, versions[0].NegativePrompt
 	updated, err := svc.UpdateEcommerceRoundImage("user", saved.ID, round.ID, image.ID, EcommerceRoundImageUpdateRequest{Version: round.Version, Image: &image})
 	if err != nil || updated.Plan.Images[0].TaskID != "version-one" || len(updated.Plan.Images[0].Versions) != 2 {

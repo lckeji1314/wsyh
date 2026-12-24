@@ -52,8 +52,6 @@ export const koKR: Messages = {
             projects: "숏드라마 스튜디오",
             ecommerce: "이커머스 에이전트",
             canvas: "자유 캔버스",
-            toolboxImage: "이미지 생성",
-            toolboxVideo: "영상 제작",
             skills: "스킬",
             plugins: "플러그인",
             mcp: "MCP 연결",
@@ -81,8 +79,6 @@ export const koKR: Messages = {
             plugins: "플러그인",
             mcp: "MCP 연결",
             settings: "설정",
-            toolboxImage: "이미지 생성",
-            toolboxVideo: "영상 제작",
         },
     },
     shell: {
@@ -284,6 +280,7 @@ export const koKR: Messages = {
             mismatch: "비밀번호가 일치하지 않습니다",
             success: "비밀번호를 재설정했습니다. 새 비밀번호로 로그인하세요.",
             failed: "비밀번호 재설정에 실패했습니다",
+            mailHelp: "인증 코드가 오지 않나요?",
             notReceived:
                 "메일이 오지 않나요? 스팸함을 확인하고 계정에 연결된 이메일인지 확인하세요. 휴대폰 번호나 LinuxDO로 가입해 비밀번호를 설정하지 않은 계정은 이메일로 복구할 수 없습니다. 원래 방식으로 로그인한 뒤 계정 설정에서 비밀번호를 설정하세요.",
         },

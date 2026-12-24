@@ -61,6 +61,9 @@ func TestEcommercePeopleAllowedFollowsTypeAndRequest(t *testing.T) {
 		{EcommerceDraft{ImageType: "sku"}, false},
 		{EcommerceDraft{ImageType: "package"}, false},
 		{EcommerceDraft{ImageType: "detail", Instruction: "整套不要人物，只拍商品"}, false},
+		{EcommerceDraft{ImageType: "single", Instruction: "不添加人物、文字、水印或标志", ModelEnabled: true}, false},
+		{EcommerceDraft{ImageType: "detail", Instruction: "只展示商品"}, false},
+		{EcommerceDraft{ImageType: "set", Instruction: "不要文字或模特"}, false},
 		{EcommerceDraft{ImageType: "main", Instruction: "No people, product only"}, false},
 		{EcommerceDraft{ImageType: "set", StylePrompt: "无模特的极简棚拍"}, false},
 		{EcommerceDraft{ImageType: "scene", TypeOptions: map[string]string{"people": "不出现人物"}}, false},
@@ -70,6 +73,33 @@ func TestEcommercePeopleAllowedFollowsTypeAndRequest(t *testing.T) {
 		if got := ecommercePeopleAllowed(tc.draft); got != tc.want {
 			t.Errorf("%+v: people allowed = %v, want %v", tc.draft, got, tc.want)
 		}
+	}
+}
+
+func TestEcommercePlanningUsesExplicitArtworkLimits(t *testing.T) {
+	draft := EcommerceDraft{ImageType: "single", Instruction: "不添加人物、文字、水印或标志"}
+	if !ecommerceNoNewText(draft, "single") || !strings.Contains(ecommerceArtworkConstraints(draft), "不出现人物") {
+		t.Fatal("a combined exclusion must apply to both people and copy")
+	}
+	draft.Instruction = "只展示手部，保留包装文字"
+	if !ecommerceHandsOnly(draft) || ecommerceNoNewText(draft, "single") {
+		t.Fatal("a hands-only request must not be treated as unrestricted casting")
+	}
+	draft.Instruction = "不要人物，文字保留原来的内容"
+	if ecommercePeopleAllowed(draft) || ecommerceNoNewText(draft, "single") {
+		t.Fatal("a following requirement for copy must not be swallowed by a people exclusion")
+	}
+	draft.Instruction = "不要文字，人物需要保留"
+	if !ecommercePeopleAllowed(draft) || !ecommerceNoNewText(draft, "single") {
+		t.Fatal("a following requirement for a person must not be swallowed by a copy exclusion")
+	}
+	draft.Instruction = "不要字体过大，避免人工合成感"
+	if !ecommercePeopleAllowed(draft) || ecommerceNoNewText(draft, "single") {
+		t.Fatal("a longer word must not be treated as an exclusion")
+	}
+	draft.TypeOptions = map[string]string{"people": "仅手部使用"}
+	if !ecommerceHandsOnly(draft) || !strings.Contains(ecommerceArtworkConstraints(draft), "仅可出现手部") {
+		t.Fatal("the hands-only option must also constrain the planning prompt")
 	}
 }
 

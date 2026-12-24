@@ -1203,54 +1203,6 @@ func saveCloudAgentDocument(repo *repository.Repository, project *model.CanvasPr
 	return nil
 }
 
-func rebaseCloudAgentDocument(base, desired, latest map[string]any) map[string]any {
-	result := make(map[string]any, len(latest))
-	for key, value := range latest {
-		result[key] = value
-	}
-	for _, key := range []string{"nodes", "connections"} {
-		result[key] = rebaseCloudAgentCollection(base[key], desired[key], latest[key])
-	}
-	for key, value := range desired {
-		if key == "nodes" || key == "connections" || key == "revision" || key == "updatedAt" || key == "createdAt" || key == "id" {
-			continue
-		}
-		if !jsonValuesEqual(base[key], value) {
-			result[key] = value
-		}
-	}
-	return result
-}
-
-func rebaseCloudAgentCollection(baseValue, desiredValue, latestValue any) []map[string]any {
-	baseItems, desiredItems, latestItems := creationMaps(baseValue), creationMaps(desiredValue), creationMaps(latestValue)
-	baseByID, desiredByID := map[string]map[string]any{}, map[string]map[string]any{}
-	for _, item := range baseItems {
-		baseByID[stringValue(item["id"])] = item
-	}
-	for _, item := range desiredItems {
-		desiredByID[stringValue(item["id"])] = item
-	}
-	result := make([]map[string]any, 0, len(latestItems)+len(desiredItems))
-	seen := map[string]bool{}
-	for _, item := range latestItems {
-		id := stringValue(item["id"])
-		if desired, changed := desiredByID[id]; changed && !jsonValuesEqual(baseByID[id], desired) {
-			result = append(result, desired)
-		} else if _, removed := baseByID[id]; !removed || desiredByID[id] != nil {
-			result = append(result, item)
-		}
-		seen[id] = true
-	}
-	for _, item := range desiredItems {
-		id := stringValue(item["id"])
-		if !seen[id] && !jsonValuesEqual(baseByID[id], item) {
-			result = append(result, item)
-		}
-	}
-	return result
-}
-
 func jsonValuesEqual(left, right any) bool {
 	leftJSON, leftErr := json.Marshal(left)
 	rightJSON, rightErr := json.Marshal(right)

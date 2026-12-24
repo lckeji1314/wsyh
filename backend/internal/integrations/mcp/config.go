@@ -58,7 +58,14 @@ type ConnectionInput struct {
 	ToolPolicies   map[string]map[string]any `json:"toolPolicies"`
 }
 
+type ToolChanges struct {
+	Added   []string `json:"added"`
+	Changed []string `json:"changed"`
+	Removed []string `json:"removed"`
+}
+
 type ConnectionView struct {
+	ToolChanges       *ToolChanges              `json:"toolChanges,omitempty"`
 	ID                string                    `json:"id"`
 	Scope             string                    `json:"scope"`
 	TemplateID        string                    `json:"templateId,omitempty"`

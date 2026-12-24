@@ -19,7 +19,7 @@ export type AuthPanelProps = {
     next: string;
     onAuthenticated: () => void;
     onTOTPLock?: (locked: boolean) => void;
-    /** page：独立登录页里的卡片；dialog：登录弹窗右侧，由弹窗提供外壳。 */
+    /** page：独立登录页里的表单；dialog：登录弹窗右侧，由弹窗提供外壳。 */
     variant: "page" | "dialog";
 };
 
@@ -52,7 +52,7 @@ export function AuthPanel({ view, onViewChange, next, onAuthenticated, onTOTPLoc
                 </h2>
                 {!showTOTP && view === "recovery" ? <p className="auth-panel-description">{t("auth.panel.recoveryDescription")}</p> : null}
             </header>
-            <div key={view} className="auth-panel-body">
+            <div key={showTOTP ? "totp" : view} className="auth-panel-body">
                 {showTOTP ? (
                     <AuthTOTPForm onAuthenticated={onAuthenticated} onCancel={cancelTOTP} onLock={onTOTPLock} />
                 ) : wechatRegistration ? (

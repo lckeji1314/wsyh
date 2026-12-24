@@ -51,8 +51,6 @@ export const enUS: Messages = {
             projects: "Short Drama Studio",
             ecommerce: "E-commerce Agent",
             canvas: "Canvas",
-            toolboxImage: "Image generation",
-            toolboxVideo: "Film & TV",
             skills: "Skills",
             plugins: "Plugins",
             mcp: "MCP Access",
@@ -80,8 +78,6 @@ export const enUS: Messages = {
             plugins: "Plugins",
             mcp: "MCP Access",
             settings: "Settings",
-            toolboxImage: "Image generation",
-            toolboxVideo: "Film & TV",
         },
     },
     shell: {
@@ -283,6 +279,7 @@ export const enUS: Messages = {
             mismatch: "The passwords don't match",
             success: "Password reset. Sign in with your new password.",
             failed: "Password reset failed",
+            mailHelp: "No code yet?",
             notReceived:
                 "No email? Check your spam or promotions folder and make sure this is the email linked to your account. Accounts created with a phone number or LinuxDO that never set a password can't be recovered by email — sign in the original way and set a password in account settings.",
         },

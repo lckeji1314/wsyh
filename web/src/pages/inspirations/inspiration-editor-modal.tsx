@@ -238,7 +238,7 @@ function MediaField({
                             }}
                         />
                         <Button size="small" icon={<LibraryBig className="size-3.5" />} disabled={disabled} onClick={onPickLibrary}>
-                            资产库
+                            素材库
                         </Button>
                         <Button size="small" icon={<Link2 className="size-3.5" />} disabled={disabled} aria-pressed={linkMode || Boolean(value.url && !value.resourceId)} onClick={() => setLinkMode((current) => !current)}>
                             公开链接
@@ -581,7 +581,7 @@ export function InspirationEditorModal({
                             </span>
                             <div className="inspiration-editor-heading-copy">
                                 <h2>{item ? "编辑灵感作品" : "发布灵感作品"}</h2>
-                                <p>分享高清成片、提示词或画布工作流，通过审核后将展示在灵感大厅。</p>
+                                <p>分享高清成片、提示词或画布工作流，通过审核后将展示在灵感广场。</p>
                             </div>
                         </div>
                         <button type="button" className="inspiration-editor-close" disabled={busy} aria-label="关闭弹窗" onClick={close}>
@@ -844,7 +844,7 @@ export function InspirationEditorModal({
                         items={libraryItems}
                         categoryLabels={categoryLabels}
                         initialSelectedIds={[]}
-                        title="从资产库选择"
+                        title="从素材库选择"
                         eyebrow="只展示你自己的图片、视频和音频"
                         onClose={() => {
                             if (!pendingMedia.current) setPickerSlot(null);

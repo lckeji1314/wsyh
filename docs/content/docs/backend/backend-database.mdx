@@ -21,7 +21,8 @@ description: 影策后端核心持久化表与状态边界
 外部 MCP 与站内助手连接第三方服务使用不同的凭据和操作记录。新增两表并登记在 `Models()` 中，迁移与跨数据库迁移共用同一清单：
 
 - `mcp_access_tokens`：`id/user_id/name/token_hash/token_prefix/scopes_json/canvas_ids_json/expires_at/revoked_at/created_at/last_used_at`。凭据为随机令牌，只保存 SHA-256，完整令牌仅在创建响应中返回一次。每账号最多 20 个有效令牌，有效期 1–365 天；撤销保留记录。空画布列表表示本人全部画布，非空列表限制到指定画布，业务层仍验证资源归属。最近使用时间最多每五分钟更新一次。
-- `mcp_operations`：`id/user_id/token_id/canvas_id/tool_name/idempotency_key/arguments_json/arguments_hash/status/result_json/prepared_json/task_ids_json/expires_at/created_at/updated_at`。`(user_id,idempotency_key)` 联合唯一，相同键只有在令牌、工具、目标与参数摘要相同时才能重放原回执。状态为 `pending_approval/approved/submitted/completed/failed/rejected`。普通画布操作与回执原子提交；媒体准备保存引用与报价，网站登录用户批准后由原令牌提交。
+- `mcp_operations`：`id/user_id/token_id/source_name/canvas_id/tool_name/idempotency_key/arguments_json/arguments_hash/status/result_json/prepared_json/task_ids_json/expires_at/created_at/updated_at`。`(user_id,idempotency_key)` 联合唯一，相同键只有在令牌、工具、目标与参数摘要相同时才能重放原回执。状态为 `pending_approval/approved/submitted/completed/failed/rejected`。普通画布操作与回执原子提交；媒体准备保存引用与报价，网站登录用户批准后由原令牌提交。 定制迁移 154 新增可空的 `source_name`，只记录来源名称，历史记录不回填。
+- 定制迁移 155 在 `ecommerce_projects` 增加 `mcp_script_json` 文本列，默认空串。保存按顺序同步的分镜文本、时长和版本时间 `sharedAt`。沿用已有快照，清空后存储空镜头数组与新版本时间。按本人项目和上次快照做并发校验，不递增商品修订号或改变项目排序。读取电商的授权由 MCP 令牌统一管理。
 
 操作回执和幂等身份永久保留。每账号最多 10000 条未归档记录，达到上限时在账号锁内按更新时间归档最早的已结束操作，每次最多 100 条。归档记录以空字符串 `arguments_json` 标记，保留参数摘要、操作结果和任务编号，生成准备态精简为标题、节点、模式、模型名、审批时间、积分上限和原报价。旧键仍校验原参数摘要并重放回执。待审批、已批准及已提交操作不归档，合计上限 100 条。参数上限 128 KiB，准备态和结果各 256 KiB。记录不得包含访问令牌或渠道密钥。
 
@@ -787,7 +788,7 @@ S3 浏览器直传复用 `resources` 与 `upload_reservations`，不增加表或
 
 `auth_sessions.reauthenticated_at` 记录当前会话的 Linux.do 重新核验时间，有效 5 分钟；`o_auth_states.reauth_user_id/reauth_session_id` 绑定发起重新核验的账号及会话。重新核验只允许原绑定的第三方身份，不创建账号或新登录会话。`auth_verifications.session_id/credential_hash` 将 `profile_email` 用途的验证码绑定到当前用户、当前会话和密码状态。密码、邮箱修改及旧会话撤销在同一事务提交；登录会话签发同时检查账号凭据，阻止并发旧密码登录在撤销之后再创建会话。升级执行 `migrate-schema up` / `verify`，禁止手工修改既有迁移记录。
 
-迁移账本格式为 2：`schema_migrations` 跟随官方编号，当前版本 121；`custom_schema_migrations` 独立保存定制迁移，当前版本 153。官方 101–108 对应创作对话历史、微信 OAuth、MCP 租户边界、Agent 存储限制、图片用量计费、团队工作区、公司小组和共享工作区内容；109 保存模型请求插件发行版绑定，110 保存 Agent 冷历史归档，111 增加兑换限制与专用积分池，112 增加短剧资产分类，113 增加单集重写状态，114 保存日志协议快照，115–116 保存单集对白模式与取材窗口，117 增加制作设置方案，118 保存段视频剪辑出点，119 补入创作 MCP 模板，120 增加短剧批产流水线，121 曾增加公开画布发现，定制 141 将其与外部灵感专属数据一并清理。定制账本的历史编号与校验值继续保留；已退场的定制 105–120、125–127、130–132 仅验证既有记录，新库不执行也不伪造这些历史。后续官方更新保留官方编号，新增定制迁移只追加到定制账本，不能再占用官方编号或修改已执行迁移的校验值。
+迁移账本格式为 2：`schema_migrations` 跟随官方编号，当前版本 121；`custom_schema_migrations` 独立保存定制迁移，当前版本 155。官方 101–108 对应创作对话历史、微信 OAuth、MCP 租户边界、Agent 存储限制、图片用量计费、团队工作区、公司小组和共享工作区内容；109 保存模型请求插件发行版绑定，110 保存 Agent 冷历史归档，111 增加兑换限制与专用积分池，112 增加短剧资产分类，113 增加单集重写状态，114 保存日志协议快照，115–116 保存单集对白模式与取材窗口，117 增加制作设置方案，118 保存段视频剪辑出点，119 补入创作 MCP 模板，120 增加短剧批产流水线，121 曾增加公开画布发现，定制 141 将其与外部灵感专属数据一并清理。定制账本的历史编号与校验值继续保留；已退场的定制 105–120、125–127、130–132 仅验证既有记录，新库不执行也不伪造这些历史。后续官方更新保留官方编号，新增定制迁移只追加到定制账本，不能再占用官方编号或修改已执行迁移的校验值。
 
 旧混合账本通过 `migrate-schema up` 一次性转换：先核对迁移名称、校验值、相关结构和目标记录冲突，将本地记录移入定制账本，再把已执行的官方 123–130 归位为 101–108。记录的执行时间保留，已执行的业务迁移不重跑；123–127 的两套已知历史校验值仅在转换时识别，转换后按官方身份严格校验。整个过程位于同一事务内，PostgreSQL 同时持有迁移锁；遇到未知记录、校验不符或冲突即回滚。`migrate-schema verify` 和就绪检查同时校验全部账本，不以单个最大版本号代替完整校验。状态中的 `current/expected` 表示官方版本，`customCurrent/customExpected` 表示定制版本，`ledgerFormat` 表示账本格式。
 

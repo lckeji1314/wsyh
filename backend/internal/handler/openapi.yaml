@@ -1808,6 +1808,42 @@ paths:
         "400": {$ref: "#/components/responses/Error"}
         "401": {$ref: "#/components/responses/Error"}
         "403": {$ref: "#/components/responses/Error"}
+  /ecommerce/projects/{id}/mcp-script:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, minLength: 1, maxLength: 36 } }
+    get:
+      tags: [ecommerce-agent]
+      operationId: getEcommerceMCPScript
+      summary: 查看本人商品最近同步的分镜版本
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200': { $ref: '#/components/responses/EcommerceMCPScript' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    put:
+      tags: [ecommerce-agent]
+      operationId: syncEcommerceMCPScript
+      summary: 同步本人商品的分镜文本
+      description: 仅网站登录用户可提交，最多 128 KiB。按顺序同步镜头文本和时长，不接收媒体、链接、凭据或任务参数。相同内容重复提交返回已有版本，内容不同且版本不匹配时返回 409。外部 Agent 仅可通过「读取电商」授权只读访问。
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [shots]
+              properties:
+                expectedSharedAt: { type: string, description: 首次同步为空串，更新或清空时填写上次返回的 sharedAt }
+                shots: { type: array, description: 必须传数组，空数组表示清空已同步分镜, maxItems: 100, items: { $ref: '#/components/schemas/EcommerceMCPShot' } }
+      responses:
+        '200': { $ref: '#/components/responses/EcommerceMCPScript' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
   /ecommerce/download:
     post:
       tags: [ecommerce-agent]
@@ -1822,8 +1858,15 @@ paths:
               required: [resourceId]
               properties:
                 resourceId: {type: array, minItems: 1, maxItems: 500, items: {type: string}}
+                groupId:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items: {type: string, enum: [main, set, detail, other]}
+                  description: 可选。按资源顺序逐一指定导出分组，数量必须与 resourceId 相同。各目录独立编号。
             encoding:
               resourceId: {style: form, explode: true}
+              groupId: {style: form, explode: true}
       responses:
         "200": {description: 原始图片 ZIP 附件，application/zip}
         "400": {$ref: "#/components/responses/Error"}
@@ -3697,6 +3740,46 @@ paths:
         '405': { description: 无状态入口不提供旧式GET事件流或DELETE会话 }
         '413': { description: 请求正文超过上限 }
         '429': { $ref: '#/components/responses/Error' }
+  /mcp-access/capabilities/preview:
+    post:
+      tags: [mcp]
+      operationId: previewMCPAccess
+      summary: 预览拟授权的工具，不签发令牌
+      security: [{ sessionCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scopes]
+              properties:
+                scopes: { type: array, minItems: 1, uniqueItems: true, items: { $ref: '#/components/schemas/MCPAccessScope' } }
+                restricted: { type: boolean, description: 是否限制指定画布 }
+      responses:
+        '200':
+          description: 按实际工具发现规则返回可用工具摘要
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Envelope' }
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          items:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                name: { type: string }
+                                description: { type: string }
+                                readOnly: { type: boolean }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
   /mcp-access/tokens:
     get:
       tags: [mcp]
@@ -3947,14 +4030,17 @@ paths:
       tags: [mcp]
       operationId: listMCPAccessOperations
       summary: 查看本人最近的MCP操作及媒体审批
-      description: 仅登录Cookie鉴权。每页50条摘要，待审批优先，不触发回写。默认包含画布写入与媒体操作。Cache-Control=no-store。
+      description: 仅登录 Cookie 鉴权。默认每页 50 条摘要，待审批优先。history 按时间倒序每页 30 条，支持按画布、类型和状态筛选。
       parameters:
-        - { name: kind, in: query, schema: { type: string, enum: [generation] }, description: 传generation时只查询媒体生成 }
+        - { name: kind, in: query, schema: { type: string, enum: [generation, history] } }
+        - { name: canvasId, in: query, schema: { type: string }, description: 仅 history }
+        - { name: type, in: query, schema: { type: string, enum: [canvas, assets, generation] }, description: 仅 history }
+        - { name: status, in: query, schema: { type: string, enum: [pending_approval, approved, submitted, completed, failed, rejected] }, description: 仅 history }
         - { name: page, in: query, schema: { type: integer, minimum: 1, maximum: 10000, default: 1 } }
       security: [{ sessionCookie: [] }]
       responses:
         '200':
-          description: data.items为操作摘要，pendingCount为全部匹配且未过期的待审批请求数
+          description: 默认列表含 pendingCount。history 仅返回本人回执、来源、定位和结算摘要。
           content:
             application/json:
               schema:
@@ -3964,9 +4050,15 @@ paths:
                     properties:
                       data:
                         type: object
-                        required: [items, page, hasMore, pendingCount]
+                        required: [items, page, hasMore]
                         properties:
-                          items: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/MCPAccessOperationSummary' } }
+                          items:
+                            type: array
+                            maxItems: 50
+                            items:
+                              oneOf:
+                                - { $ref: '#/components/schemas/MCPAccessOperationSummary' }
+                                - { $ref: '#/components/schemas/MCPHistoryItem' }
                           page: { type: integer }
                           hasMore: { type: boolean }
                           pendingCount: { type: integer, format: int64 }
@@ -4175,6 +4267,33 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
+  /agent/mcp/connections/{id}/check:
+    parameters:
+      - { $ref: "#/components/parameters/MCPResourceID" }
+    post:
+      tags: [agent, mcp]
+      operationId: checkAgentMCPConnection
+      summary: 测试个人连接，不修改工具、授权或连接版本
+      responses:
+        '200':
+          description: 连接正常，返回可发现的工具数
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Envelope' }
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          toolCount: { type: integer, minimum: 0 }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '502': { $ref: '#/components/responses/Error' }
+        '504': { $ref: '#/components/responses/Error' }
   /agent/mcp/connections/{id}/test:
     parameters:
       - { $ref: "#/components/parameters/MCPResourceID" }
@@ -4182,7 +4301,7 @@ paths:
       tags: [agent, mcp]
       operationId: testAgentMCPConnection
       summary: 检测本人 MCP 连接并发现工具
-      description: 不需要请求正文。使用服务端保存的参数进行真实握手和工具发现，不执行工具。成功后更新 tools、lastTestAt 和 revision，清空 allowedTools 并停用连接，需重新选择工具和启用；失败不伪造可用工具清单。最多发现 128 个工具。
+      description: 刷新工具并更新 lastTestAt 和 revision。只保留未变化工具的授权。没有可用授权时停用。最多发现 128 个工具。
       responses:
         "200": { $ref: "#/components/responses/MCPConnection" }
         "400": { $ref: "#/components/responses/Error" }
@@ -4226,7 +4345,7 @@ paths:
       tags: [admin, mcp]
       operationId: updateAdminMCPTemplate
       summary: 管理员更新或上下架 MCP 市场条目
-      description: 请求最多 64 KiB。任何模板更新都会清空已安装连接的参数和凭据、停用连接、清除工具发现与授权并递增连接版本；安装者需重新填写参数、检测和授权。
+      description: 修改发布状态、请求头、服务地址、协议或参数定义时重置安装参数、密钥和授权。仅修改名称、介绍、官网时保留已有连接。
       requestBody:
         required: true
         content:
@@ -4311,6 +4430,33 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
+  /admin/mcp/connections/{id}/check:
+    parameters:
+      - { $ref: "#/components/parameters/MCPResourceID" }
+    post:
+      tags: [admin, mcp]
+      operationId: checkAdminMCPConnection
+      summary: 测试平台连接，不修改工具、授权或连接版本
+      responses:
+        '200':
+          description: 连接正常，返回可发现的工具数
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Envelope' }
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        properties:
+                          toolCount: { type: integer, minimum: 0 }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '502': { $ref: '#/components/responses/Error' }
+        '504': { $ref: '#/components/responses/Error' }
   /admin/mcp/connections/{id}/test:
     parameters:
       - { $ref: "#/components/parameters/MCPResourceID" }
@@ -4318,7 +4464,7 @@ paths:
       tags: [admin, mcp]
       operationId: testAdminMCPConnection
       summary: 管理员检测平台 MCP 连接并发现工具
-      description: 不需要请求正文。实际握手与发现成功后更新工具和 lastTestAt，清空旧授权、停用连接并递增 revision，需重新选择工具及启用；不执行任何外部工具。
+      description: 刷新工具并更新 lastTestAt 和 revision。保留未变化工具的授权和参数策略，无剩余授权时停用。
       responses:
         "200": { $ref: "#/components/responses/MCPConnection" }
         "400": { $ref: "#/components/responses/Error" }
@@ -6737,7 +6883,7 @@ paths:
           schema: { type: string, enum: [image, video] }
         - in: query
           name: ecommerceProjectId
-          description: 商品视频目录使用当前用户的电商项目 ID，仅适用于 kind=video。服务端校验归属及电商、商品视频开关，不依赖独立影视创作开关；省略时仍按工作台开关校验。
+          description: 商品图片和视频工具使用当前用户的电商项目 ID。服务端校验项目归属及电商总开关，图片还需生图开关，视频还需商品视频开关。省略时按通用工作台开关校验。
           schema: { type: string }
       responses:
         "200":
@@ -6757,7 +6903,7 @@ paths:
       parameters:
         - in: query
           name: ecommerceProjectId
-          description: 仅 kind=video 可用；校验当前账号项目归属，只返回该商品项目的工作台任务
+          description: 校验当前账号的项目归属，只返回该商品项目中指定类型的图片或视频任务。省略时返回本账号该类型的全部工作台历史。关闭生成后历史仍可读取。
           schema: { type: string }
         - in: query
           name: kind
@@ -6772,9 +6918,13 @@ paths:
       responses:
         "200":
           $ref: "#/components/responses/Envelope"
+        "400":
+          $ref: "#/components/responses/Error"
         "401":
           $ref: "#/components/responses/Error"
         "403":
+          $ref: "#/components/responses/Error"
+        "404":
           $ref: "#/components/responses/Error"
     post:
       tags: [workbench]
@@ -6790,9 +6940,12 @@ paths:
               required: [kind, prompt, model]
               properties:
                 kind: { type: string, enum: [image, video] }
+                ecommerceSampleTaskId:
+                  type: string
+                  description: 使用商品样稿图片时指定已采用的生成任务。服务端检查项目归属、当前样稿及任务实际引用的原图资源。
                 ecommerceProjectId:
                   type: string
-                  description: 电商工作台提交时关联当前用户的电商项目；服务端校验归属，并对新生成应用电商总开关，图片还需生图开关，视频仅需商品视频开关，不依赖独立影视创作开关。
+                  description: 电商工作台提交时关联当前用户的电商项目。服务端与工具目录共用归属和生成开关校验，图片需电商总开关和生图开关，视频需电商总开关和商品视频开关。
                 toolId: { type: string }
                 presetId: { type: string }
                 prompt: { type: string, description: 自由编辑时的最终提示词；模板模式由服务端编译，不信任此字段的预览值。编译结果继续受所选模型的提示词长度限制。 }
@@ -7373,9 +7526,20 @@ components:
             message: { type: string }
             data: { type: object, additionalProperties: true }
       description: result和error二者只返回其一，不套网站业务信封。
+    EcommerceMCPShot:
+      type: object
+      additionalProperties: false
+      required: [seconds]
+      description: 画面和口播至少填写一项。
+      properties:
+        goal: { type: string, maxLength: 4000 }
+        seconds: { type: number, minimum: 1, maximum: 60 }
+        description: { type: string, maxLength: 4000 }
+        camera: { type: string, maxLength: 4000 }
+        voiceover: { type: string, maxLength: 4000 }
     MCPAccessScope:
       type: string
-      enum: [read, write, generate, skills, resources, projects, memory]
+      enum: [read, write, generate, skills, resources, projects, memory, ecommerce]
     MCPAllowedIPs:
       type: array
       maxItems: 32
@@ -7391,7 +7555,7 @@ components:
         scopes:
           type: array
           minItems: 1
-          maxItems: 7
+          maxItems: 8
           uniqueItems: true
           items: { $ref: '#/components/schemas/MCPAccessScope' }
         canvasIds:
@@ -7411,7 +7575,7 @@ components:
         scopes:
           type: array
           minItems: 1
-          maxItems: 7
+          maxItems: 8
           uniqueItems: true
           items: { $ref: '#/components/schemas/MCPAccessScope' }
         canvasIds:
@@ -7535,6 +7699,28 @@ components:
               characterNodeId: { type: string }
               audioNodeId: { type: string }
         snapshotHash: { type: string, description: 冻结画布内容的校验身份 }
+    MCPHistoryItem:
+      type: object
+      required: [id, source, canvasId, canvasTitle, canvasAvailable, toolName, status, createdAt, updatedAt, expiresAt, taskIds]
+      properties:
+        id: { type: string }
+        source: { type: string }
+        canvasId: { type: string }
+        canvasTitle: { type: string }
+        canvasAvailable: { type: boolean }
+        toolName: { type: string }
+        status: { type: string }
+        title: { type: string }
+        nodeId: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        taskIds: { type: array, items: { type: string } }
+        taskStatus: { type: string }
+        detail: { type: string }
+        estimatedMicrocredits: { type: integer, format: int64 }
+        settledMicrocredits: { type: integer, format: int64 }
+        refunded: { type: boolean }
     MCPAccessOperationSummary:
       type: object
       required: [id, tokenId, canvasId, toolName, title, status, createdAt, updatedAt, expiresAt, archived, taskIds]
@@ -8022,6 +8208,12 @@ components:
       properties:
         id: { type: string }
         scope: { type: string, enum: [user, platform] }
+        toolChanges:
+          type: object
+          properties:
+            added: { type: array, items: { type: string } }
+            changed: { type: array, items: { type: string } }
+            removed: { type: array, items: { type: string } }
         templateId: { type: string }
         name: { type: string }
         transport: { type: string, enum: [streamable_http, sse] }
@@ -9270,6 +9462,21 @@ components:
                 - model_catalog_mismatch
                 - invalid_model_selection
   responses:
+    EcommerceMCPScript:
+      description: 最近同步的分镜。未同步时 sharedAt 为空串，shots 为空数组。清空后 shots 为空数组，sharedAt 仍保留清空时的同步版本。
+      content:
+        application/json:
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/Envelope' }
+              - type: object
+                properties:
+                  data:
+                    type: object
+                    required: [sharedAt, shots]
+                    properties:
+                      sharedAt: { type: string }
+                      shots: { type: array, items: { $ref: '#/components/schemas/EcommerceMCPShot' } }
     AuthLogin:
       description: 登录完成时设置正式会话 Cookie 并返回 user。待验证时只写入短期待验证 Cookie，返回 totp，不授予业务权限。微信注册补全另返回 next。
       content:

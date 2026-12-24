@@ -10,29 +10,7 @@ import { agentCopy } from "@/lib/canvas/agent-appearance";
 import { type CSSProperties, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePopoverAnchorAlign } from "@/hooks/use-popover-anchor-align";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import {
-    ArrowDown,
-    ArrowLeft,
-    Brain,
-    Check,
-    ChevronDown,
-    Clapperboard,
-    Clock3,
-    Download,
-    Ellipsis,
-    History,
-    LoaderCircle,
-    MessageSquarePlus,
-    PanelRight,
-    PictureInPicture2,
-    RefreshCw,
-    Scaling,
-    Settings2,
-    ShieldCheck,
-    Trash2,
-    X,
-    Blocks,
-} from "lucide-react";
+import { ArrowDown, Brain, Check, ChevronDown, Clapperboard, Download, Ellipsis, LoaderCircle, MessageSquarePlus, PanelRight, PictureInPicture2, Scaling, Settings2, ShieldCheck, X, Blocks } from "lucide-react";
 import { agentModifierShortcut } from "@/lib/canvas/agent-outbox";
 import { Button, Input, Popover } from "antd";
 import { CanvasAnchoredDropdown as Dropdown } from "./canvas-anchored-dropdown";
@@ -52,7 +30,7 @@ import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { LEGACY_TEXT_THINKING_CONFIG, THINKING_LEVEL_LABELS, resolveThinkingLevel, thinkingLevelsFor } from "@/lib/text-thinking";
 import { agentImageApproval, agentVideoApproval, agentApprovalModel } from "@/lib/canvas/agent-media-approval";
 import { mediaSettingIssues } from "@/lib/media-settings";
-import { agentApprovalPresentation } from "@/lib/canvas/agent-approval-presentation";
+import { agentApprovalPresentation, approvalOperationLabels } from "@/lib/canvas/agent-approval-presentation";
 import { CanvasAgentImageApprovalSettings } from "./canvas-agent-image-approval-settings";
 import { CanvasAgentVideoApprovalSettings } from "./canvas-agent-video-approval-settings";
 import { extractAgentReplyOptions, type AgentReplyOptions } from "@/lib/canvas/agent-reply-options";
@@ -814,40 +792,6 @@ export function ApprovalCard({
 }
 
 export function ApprovalPreviewItemView({ item, theme, onFocusNode }: { item: ReturnType<typeof agentApprovalPresentation>["items"][number]; theme: CanvasTheme; onFocusNode?: (nodeId: string) => void }) {
-    const operationLabel =
-        item.operation === "add_node"
-            ? "新增"
-            : item.operation === "update_node"
-              ? "修改"
-              : item.operation === "connect_nodes"
-                ? "连线"
-                : item.operation === "arrange_nodes"
-                  ? "整理"
-                  : item.operation === "create_storyboard"
-                    ? "创建分镜"
-                    : item.operation === "page_control"
-                      ? "操作页面"
-                      : item.operation === "update_channel"
-                        ? "修改渠道"
-                        : item.operation === "create_canvas"
-                          ? "新建画布"
-                          : item.operation === "update_drama_settings"
-                            ? "修改制作参数"
-                            : item.operation === "edit_storyboard" || item.operation === "update_drama_shot"
-                              ? "修改分镜"
-                              : item.operation === "create_character"
-                                ? "创建角色卡"
-                                : item.operation === "plan_step"
-                                  ? "计划"
-                                  : item.operation === "adopt_drama_media"
-                                    ? "采用到短剧"
-                                    : item.operation === "build_board"
-                                      ? "搭建看板"
-                                      : item.operation === "previs_scene_create"
-                                        ? "创建场景"
-                                        : item.operation === "previs_apply_patch"
-                                          ? "修改场景"
-                                          : "生成";
     const renderNode = (title: string | undefined, id: string | undefined, typeLabel: string | undefined, role: "source" | "target" | "node") => {
         if (!title) return null;
         const content = (
@@ -867,7 +811,7 @@ export function ApprovalPreviewItemView({ item, theme, onFocusNode }: { item: Re
     return (
         <article className={`canvas-agent-approval-item canvas-agent-approval-item-${item.operation}${item.fields?.length ? " canvas-agent-approval-item-has-fields" : ""}`}>
             <div className="canvas-agent-approval-item-main">
-                <span className={`canvas-agent-approval-operation canvas-agent-approval-operation-${item.operation}`}>{operationLabel}</span>
+                <span className={`canvas-agent-approval-operation canvas-agent-approval-operation-${item.operation}`}>{approvalOperationLabels[item.operation]}</span>
                 {item.operation === "connect_nodes" ? (
                     <div className="canvas-agent-approval-connection">
                         {renderNode(item.nodeTitle, item.nodeId, item.nodeTypeLabel, "source")}
@@ -892,7 +836,7 @@ export function ApprovalPreviewItemView({ item, theme, onFocusNode }: { item: Re
             </div>
             {item.fields?.length ? (
                 <div className="canvas-agent-approval-field-list">
-                    {item.operation === "add_node" ? "包含：" : "修改："}
+                    {["add_node", "create_drama_project", "create_drama_episode"].includes(item.operation) ? "包含：" : "修改："}
                     {item.fields.map((field) => (
                         <span key={field}>{field}</span>
                     ))}

@@ -1,7 +1,7 @@
 import { clipDuration, cutDubTrack, type CutAsset, type CutClip, type EpisodeCut } from "./episode-cut";
 
 export function needsCutMixdown(cut: EpisodeCut) {
-    return Boolean(cut.audioLayers?.length || cut.music?.fadeMs || cut.clips.some((clip) => clip.matchLoudness || clip.softenJoin || clip.dubs?.length));
+    return Boolean(cut.audioLayers?.length || cut.music?.fadeMs || cut.music?.loop || cut.clips.some((clip) => clip.matchLoudness || clip.softenJoin || clip.dubs?.length));
 }
 
 export function cutAudioSeam(clips: CutClip[], index: number) {
@@ -35,13 +35,17 @@ export function cutAudioMix(cut: EpisodeCut, durationMs: number) {
     let music = "";
     const tracks = [...(cut.music ? [{ ...cut.music, role: "music" as const }] : []), ...(cut.audioLayers ?? []), ...cutDubTrack(cut.clips)];
     for (const track of tracks) {
-        const length = Math.min(track.role === "music" ? track.asset.durationMs : (track.playMs ?? track.asset.durationMs), durationMs - track.startMs);
+        const remaining = durationMs - track.startMs;
+        const loop = track.role === "music" && track.loop && track.asset.durationMs > 0 && track.asset.durationMs < remaining;
+        const length = loop ? remaining : Math.min(track.role === "music" ? track.asset.durationMs : (track.playMs ?? track.asset.durationMs), remaining);
         if (length <= 0 || track.volume === 0) continue;
         const index = sources.push(track.asset);
         const offset = track.role !== "music" && track.offsetMs ? `start=${track.offsetMs / 1000}:` : "";
         const effects = [`atrim=${offset}duration=${length / 1000}`, "asetpts=PTS-STARTPTS", "aformat=sample_rates=48000:channel_layouts=stereo", `volume=${track.volume}`];
         const label = `[track${index}]`;
         if (track.role === "music") {
+            // aloop 的长度以采样点计，先统一采样率再循环，淡出只落在整条配乐末尾。
+            if (loop) effects.unshift("aresample=48000", `aloop=loop=-1:size=${Math.round(track.asset.durationMs * 48)}`, "asetpts=N/SR/TB");
             const fade = musicFadeLength(track.fadeMs, length);
             effects.push(...cutAudioFades(length, fade, fade));
             music = label;

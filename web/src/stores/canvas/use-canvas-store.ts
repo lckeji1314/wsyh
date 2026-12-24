@@ -7,7 +7,7 @@ import { sameCanvasContent } from "@/lib/canvas/canvas-content";
 import { canvasAppearanceForPreset, DEFAULT_CANVAS_BACKGROUND_MODE, NEW_CANVAS_BACKGROUND_MODE, normalizeCanvasAppearance, readCanvasAppearanceDefault, type CanvasAppearance } from "@/lib/canvas/canvas-appearance";
 import { parseCanvasStorageDocument, rebaseCanvasProjects, serializeCanvasStorageDocument, type CanvasStorageDocument } from "@/lib/canvas/canvas-storage-revision";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
-import { getActiveUserScope } from "@/lib/user-scope";
+import { getActiveUserScope, scopedLocalStorage } from "@/lib/user-scope";
 import { DEFAULT_CANVAS_COLOR_THEME, type CanvasBackgroundMode } from "@/lib/canvas-theme";
 import type { CanvasStarterMode } from "@/lib/canvas/canvas-starter";
 import type { CanvasAssistantSession, CanvasConnection, CanvasNodeData, ViewportTransform } from "@/types/canvas";
@@ -60,6 +60,39 @@ type CanvasStore = {
 
 const initialViewport: ViewportTransform = { x: 0, y: 0, k: 1 };
 export const CANVAS_STORE_KEY = "yingce:canvas_store";
+const viewportKey = (id: string) => `yingce:canvas_viewport:${encodeURIComponent(id)}`;
+
+function validViewport(value: ViewportTransform | undefined): value is ViewportTransform {
+    return Boolean(value && Number.isFinite(value.x) && Number.isFinite(value.y) && Number.isFinite(value.k) && value.k > 0);
+}
+
+export function readCanvasViewport(project: CanvasProject): ViewportTransform {
+    try {
+        const raw = scopedLocalStorage.getItem(viewportKey(project.id));
+        const saved = raw && JSON.parse(raw);
+        if (validViewport(saved)) return { x: saved.x, y: saved.y, k: saved.k };
+    } catch {
+        // 偏好被禁用或损坏时仍可打开原画布。
+    }
+    return validViewport(project.viewport) ? project.viewport : initialViewport;
+}
+
+// 视口属于本机浏览偏好。移动画布无需序列化节点、写恢复日志或排队同步整份项目。
+export function saveCanvasViewport(id: string, viewport: ViewportTransform, scope: string) {
+    if (scope !== getActiveUserScope() || !validViewport(viewport)) return;
+    const store = useCanvasStore.getState();
+    if (!store.openProject(id)) return;
+    if (!store.getDraftProject(id)) {
+        try {
+            const { x, y, k } = viewport;
+            scopedLocalStorage.setItem(viewportKey(id), JSON.stringify({ x, y, k }));
+            return;
+        } catch {
+            // 本地偏好不可写时沿用画布原有的持久化和失败恢复机制。
+        }
+    }
+    store.updateProject(id, { viewport });
+}
 
 /** Upload placeholders and empty assistant sessions are UI state, not saved work. */
 function hasDraftContent(project: CanvasProject) {
@@ -826,13 +859,21 @@ export const useCanvasStore = create<CanvasStore>()(
                     if (!current || current.title === nextTitle) return state;
                     return { projects: state.projects.map((project) => (project === current ? { ...project, title: nextTitle!, updatedAt: new Date().toISOString() } : project)) };
                 }),
-            deleteProjects: (ids) =>
+            deleteProjects: (ids) => {
+                for (const id of ids) {
+                    try {
+                        scopedLocalStorage.removeItem(viewportKey(id));
+                    } catch {
+                        // 浏览偏好的清理不能阻止项目删除。
+                    }
+                }
                 set((state) => {
                     const drafts = { ...state.drafts };
                     for (const id of ids) delete drafts[id];
                     const projects = state.projects.filter((project) => !ids.includes(project.id));
                     return { drafts, projects: projects.length === state.projects.length ? state.projects : projects };
-                }),
+                });
+            },
             replaceProjects: (projects) => set({ projects }),
             updateProject: (id, patch) =>
                 set((state) => {

@@ -7,6 +7,28 @@ import (
 	"yingce/backend/internal/model"
 )
 
+func reviewEcommerceDetailGroup(draft EcommerceDraft, plan *model.EcommercePlan) error {
+	if draft.detailCount() == 0 {
+		return nil
+	}
+	detail := *plan
+	if len(draft.ProductionGroups) > 0 {
+		detail.Images = nil
+		for _, image := range plan.Images {
+			if image.GroupID == "detail" {
+				detail.Images = append(detail.Images, image)
+			}
+		}
+		draft.ImageType, draft.Count = "detail", len(detail.Images)
+	}
+	if err := validateEcommerceDetailRhythm(draft, detail); err != nil {
+		return err
+	}
+	addEcommerceDetailReview(&detail)
+	plan.QualityChecks = detail.QualityChecks
+	return nil
+}
+
 // These are plan-level signals and human review instructions, not image analysis.
 func addEcommerceDetailReview(plan *model.EcommercePlan) {
 	seen := map[string]int{}

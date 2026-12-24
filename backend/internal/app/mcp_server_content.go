@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -133,6 +134,9 @@ func (s *Service) mcpResourceTool(ctx context.Context, p *MCPAccessPrincipal, na
 		if limit == 0 {
 			limit = 30
 		}
+		if _, hasLimit := args["limit"]; len(args) > 1 || (len(args) == 1 && !hasLimit) {
+			return s.mcpListAssets(p.UserID, args, limit)
+		}
 		resources, err := s.Resources(p.UserID, limit)
 		if err != nil {
 			return nil, err
@@ -191,6 +195,22 @@ func (s *Service) mcpResourceTool(ctx context.Context, p *MCPAccessPrincipal, na
 	}
 	metadata := mcpResourceSummary(resource)
 	image := strings.HasPrefix(resource.MimeType, "image/")
+	if stringValue(args["variant"]) == "thumbnail" {
+		if !image {
+			return nil, BadAuthRequest("仅图片支持缩略预览")
+		}
+		if variant, _ := assets.ThumbnailVariant(resource); variant == assets.VariantThumbnail {
+			thumb := *resource
+			thumb.ObjectKey = assets.ThumbnailObjectKey(resource.ObjectKey)
+			thumb.MimeType, thumb.Size = resource.ThumbnailMimeType, resource.ThumbnailSize
+			thumb.Width, thumb.Height = resource.ThumbnailWidth, resource.ThumbnailHeight
+			resource = &thumb
+			metadata = mcpResourceSummary(resource)
+			metadata["variant"] = "thumbnail"
+		} else {
+			metadata["variant"] = "original"
+		}
+	}
 	text := isReadableTextResource(resource)
 	if !image && !text {
 		url, err := s.signedResourceAccessURL(resource, assets.VariantOriginal, time.Now().Add(5*time.Minute), true)
@@ -204,7 +224,7 @@ func (s *Service) mcpResourceTool(ctx context.Context, p *MCPAccessPrincipal, na
 	if resource.Size > maxBytes {
 		return nil, BadAuthRequest("资源超过8MiB读取上限，请使用较小的图片或拆分文本")
 	}
-	stream, err := s.OpenResourceRange(p.UserID, resourceID, "")
+	stream, err := s.openResourceRange(p.UserID, resource, "")
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +264,7 @@ func mcpCanvasReferencesResource(payload, resourceID string) bool {
 	}
 	for _, node := range creationMaps(doc["nodes"]) {
 		switch stringValue(node["type"]) {
-		case "image", "video", "audio", "file":
+		case "image", "video", "audio", "model", "file":
 		default:
 			continue
 		}
@@ -278,6 +298,124 @@ func mcpRestrictedTextReadAllowed(payload string, call cloudAgentCall) bool {
 		}
 	}
 	return true
+}
+
+type mcpHistoryItem struct {
+	ID              string    `json:"id"`
+	Source          string    `json:"source"`
+	CanvasID        string    `json:"canvasId"`
+	CanvasTitle     string    `json:"canvasTitle"`
+	CanvasAvailable bool      `json:"canvasAvailable"`
+	ToolName        string    `json:"toolName"`
+	Status          string    `json:"status"`
+	CreatedAt       time.Time `json:"createdAt"`
+	UpdatedAt       time.Time `json:"updatedAt"`
+	ExpiresAt       time.Time `json:"expiresAt"`
+	Title           string    `json:"title,omitempty"`
+	NodeID          string    `json:"nodeId,omitempty"`
+	Detail          string    `json:"detail,omitempty"`
+	TaskIDs         []string  `json:"taskIds"`
+	TaskStatus      string    `json:"taskStatus,omitempty"`
+	Estimated       *int64    `json:"estimatedMicrocredits,omitempty"`
+	Settled         *int64    `json:"settledMicrocredits,omitempty"`
+	Refunded        bool      `json:"refunded,omitempty"`
+}
+
+func (s *Service) MCPOperationHistory(userID, canvasID, kind, status string, page int) (any, error) {
+	if err := s.RequireSkillAccess(userID); err != nil {
+		return nil, err
+	}
+	if canvasID != "" {
+		if err := validateCloudAgentID(canvasID, "画布 ID", 80); err != nil {
+			return nil, err
+		}
+	}
+	if page < 1 || page > 10000 || !slices.Contains([]string{"", "generation", "canvas", "assets"}, kind) ||
+		!slices.Contains([]string{"", model.MCPOperationPendingApproval, model.MCPOperationApproved, model.MCPOperationSubmitted, model.MCPOperationCompleted, model.MCPOperationFailed, model.MCPOperationRejected}, status) {
+		return nil, BadAuthRequest("请检查记录类型、状态或页码")
+	}
+	rows, titles, more, err := s.repo.MCPHistory(userID, canvasID, kind, status, page)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]mcpHistoryItem, 0, len(rows))
+	var ids []string
+	for _, row := range rows {
+		item := mcpHistoryItem{ID: row.ID, Source: row.SourceName, CanvasID: row.CanvasID, ToolName: row.ToolName, Status: row.Status, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, ExpiresAt: row.ExpiresAt}
+		item.CanvasTitle, item.CanvasAvailable = titles[row.CanvasID]
+		if err = json.Unmarshal([]byte(row.TaskIDsJSON), &item.TaskIDs); err != nil {
+			return nil, err
+		}
+		ids = append(ids, item.TaskIDs...)
+		// Project a small, safe summary. Never forward raw parameters or model inputs.
+		var receipt struct {
+			NodeID, Summary, Message, GenerationError, WritebackError string
+			Preview                                                   cloudAgentApprovalPreview
+		}
+		if err = json.Unmarshal([]byte(row.ResultJSON), &receipt); err != nil {
+			return nil, err
+		}
+		item.NodeID = receipt.NodeID
+		if item.NodeID == "" && len(receipt.Preview.Items) > 0 {
+			item.NodeID = receipt.Preview.Items[0].NodeID
+		}
+		item.Title = receipt.Summary
+		if row.ToolName == "generate_media" {
+			var plan struct {
+				Args     struct{ Title, NodeID string }
+				Prepared *struct{ Quote cloudAgentMediaQuote }
+			}
+			if err = json.Unmarshal([]byte(row.PreparedJSON), &plan); err != nil {
+				return nil, err
+			}
+			item.Title = plan.Args.Title
+			if item.NodeID == "" {
+				item.NodeID = plan.Args.NodeID
+			}
+			if plan.Prepared != nil {
+				item.Estimated = &plan.Prepared.Quote.AmountMicrocredits
+			}
+			for _, msg := range []string{receipt.GenerationError, receipt.WritebackError, receipt.Message} {
+				if msg != "" {
+					item.Detail = truncateRunes(msg, 400)
+					break
+				}
+			}
+		}
+		items = append(items, item)
+	}
+	if len(ids) > 0 {
+		orders, err := s.repo.BillingOrdersByTaskIDs(userID, ids)
+		if err != nil {
+			return nil, err
+		}
+		tasks, err := s.repo.MCPTaskSummaries(userID, "", ids, 1)
+		if err != nil {
+			return nil, err
+		}
+		statuses := make(map[string]string, len(tasks))
+		for _, task := range tasks {
+			statuses[task.ID] = string(task.Status)
+		}
+		// A batch stores an individual receipt per generation, never double-count a reservation.
+		for i := range items {
+			item := &items[i]
+			if len(item.TaskIDs) != 1 {
+				continue
+			}
+			id := item.TaskIDs[0]
+			item.TaskStatus = statuses[id]
+			order := orders[id]
+			switch order.Status {
+			case model.BillingStatusSettled:
+				item.Settled = &order.ActualAmountMicrocredits
+			case model.BillingStatusRefunded:
+				item.Refunded = true
+				item.Settled = new(int64)
+			}
+		}
+	}
+	return map[string]any{"items": items, "page": page, "hasMore": more}, nil
 }
 
 func (s *Service) MCPListOperations(userID, kind string, page int) (any, error) {

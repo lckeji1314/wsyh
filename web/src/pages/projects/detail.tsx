@@ -148,9 +148,11 @@ export default function DramaStudioPage() {
     const shots = useMemo(() => detail?.shots || [], [detail]);
     const currentShot = shots.find((shot) => shot.id === shotParam);
 
-    // 短剧制作台向全局小影助手发布当前页面的资源身份。正文始终由服务端读取，
+    // 短剧制作台向全局助手发布当前页面的资源身份。正文始终由服务端读取，
     // 页面只冻结项目、集和镜头 ID，避免助手拿到切页前的旧脚本继续写入。
     const agentView = view === "production" ? (isOverview ? "overview" : tab === "voice" ? "script" : tab) : view;
+    // 配音间复用剧本的助手上下文，界面仍显示当前所在的工序。
+    const agentViewLabel = agentView === "script" && tab === "voice" ? "配音间" : dramaAgentViewLabels[agentView];
     const agentShot = routeEpisodeId && (agentView === "script" || agentView === "board") ? shotParam : "";
     const pageContext = useMemo<AgentPageContext | null>(() => {
         if (summary?.project.id !== projectId || (routeEpisodeId && routeEpisodeId !== episodeRow?.id) || (agentShot && currentShot?.id !== agentShot)) return null;
@@ -164,7 +166,7 @@ export default function DramaStudioPage() {
         }
         store.setPage({
             context: pageContext,
-            label: `${summary?.project.name} · ${dramaAgentViewLabels[agentView]}${pageContext.episodeId ? ` · 第 ${episodeRow?.number} 集` : ""}${pageContext.shotId && currentShot ? ` · 镜头 ${currentShot.position + 1}` : ""}`,
+            label: `${summary?.project.name} · ${agentViewLabel}${pageContext.episodeId ? ` · 第 ${episodeRow?.number} 集` : ""}${pageContext.shotId && currentShot ? ` · 镜头 ${currentShot.position + 1}` : ""}`,
             launcherHost: agentLauncherHost,
             navigate,
         });
@@ -173,7 +175,7 @@ export default function DramaStudioPage() {
             const current = useGlobalAgentStore.getState().page?.context;
             if (agentPageContextKey(current) === publishedKey) useGlobalAgentStore.getState().setPage(null);
         };
-    }, [agentLauncherHost, currentShot?.position, episodeRow?.number, pageContext, projectId, summary?.project.name, agentView, navigate]);
+    }, [agentLauncherHost, currentShot?.position, episodeRow?.number, pageContext, projectId, summary?.project.name, agentViewLabel, navigate]);
 
     const setParams = useCallback(
         (patch: Record<string, string | null>) => {

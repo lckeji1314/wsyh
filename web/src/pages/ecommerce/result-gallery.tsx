@@ -1,5 +1,5 @@
-import { Button, Input, Popconfirm, Popover, Select } from "antd";
-import { ArrowDownToLine, Crop, Images, Languages, Layers3, Maximize2, Paintbrush2, RotateCcw, RotateCw, Scissors, Sparkles, Trash2, Type, X } from "lucide-react";
+import { Button, Checkbox, Input, Popconfirm, Popover, Select } from "antd";
+import { ArrowDownToLine, Crop, Images, Languages, Layers3, Maximize2, RotateCcw, RotateCw, Scissors, Sparkles, Trash2, Type, X } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { ModelPicker } from "@/components/model-picker";
 import { SegmentedControl } from "@/components/ui/base/segmented-control/segmented-control";
@@ -7,29 +7,25 @@ import { RollingCreditAmount } from "@/components/rolling-credit-text";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { systemModelQuoteRequest } from "@/lib/model-pricing";
 import { quoteModel } from "@/services/api/logical-models";
-import { parseBackendGenerationResult } from "@/services/api/generation-task";
-import { resolveResourceVariantUrl, resourceIdFromStorageKey } from "@/services/api/resources";
 import type { GenerationTask } from "@/services/api/task-center";
+import type { WorkbenchTaskBatch } from "@/services/api/workbench";
 import type { EcommerceDraft, EcommercePlan, EcommercePlanImage } from "@/services/api/ecommerce";
 import type { AiConfig } from "@/stores/use-config-store";
 import { imageSizeLabel, imageTypes, labelOf } from "./catalog";
-import { commerceGenerationRatio, commerceEditReferences, manuallyEditedCommerceImage } from "./workflow";
-import { commerceAllowsText } from "./creative-controls";
+import { commerceGenerationRatio, commerceImageResult, commerceEditReferences, commerceImageAllowsText, manuallyEditedCommerceImage } from "./workflow";
+import { commercePeopleMode } from "./creative-controls";
 import type { EcommerceExportItem } from "./export";
 import { writeCommerceImageTransfer } from "./image-transfer";
 import { commerceCanvasAspect } from "./canvas-layout";
 import { CommerceGeneratingArtwork, CommerceResultImage } from "./result-image";
 import { commerceCopyHasDirections } from "./consumer-copy";
-
-export function imageResultAsset(task?: GenerationTask) {
-    return task?.outputs?.find((output) => output.materializedAssetId)?.materializedAssetId;
-}
+import { commerceProductReferenceIssue } from "./model-context";
+import { RegionEditor, type RegionEditInput, type RegionEditHandle, type RegionSelection } from "./region-edit";
 
 const pendingImageTools = [
     { label: "裁剪", icon: Crop },
     { label: "图层分离", icon: Layers3 },
     { label: "AI 抠图", icon: Scissors },
-    { label: "局部重绘", icon: Paintbrush2 },
     { label: "智能延展", icon: Maximize2 },
     { label: "无损放大", icon: Maximize2 },
     { label: "图片翻译", icon: Languages },
@@ -37,6 +33,52 @@ const pendingImageTools = [
     { label: "编辑文字", icon: Type },
     { label: "爆款图片复刻", icon: Images },
 ] as const;
+
+export const preserveOptions = ["商品外观", "商品颜色", "包装原文与 Logo", "当前视觉风格"];
+export const quickEdits = [
+    ["更换背景", "将背景改成"],
+    ["统一色调", "统一调整为柔和暖色调，保持商品本色"],
+    ["调整光线", "提高环境亮度，保留自然阴影"],
+    ["修改文字", "将画面中的文字改为"],
+    ["调整构图", "调整主体位置，增加留白"],
+    ["修正商品", "按商品原图修正轮廓与结构"],
+    ["更换模特", "更换画面中的模特，人物要求为"],
+] as const;
+
+export type RegenerateArtwork = (
+    image: EcommercePlanImage,
+    originalResourceId?: string,
+    editRequest?: string,
+    expectedCost?: number,
+    options?: { region?: RegionEditInput; batch?: WorkbenchTaskBatch; signal?: AbortSignal; onWaiting?: () => void },
+) => Promise<void | string>;
+
+export function prepareCommerceEdit(draft: EcommerceDraft, edited: EcommercePlanImage, reference: string | undefined, request: string, preserve: string[]) {
+    const keep = reference && preserve.length ? `\n请保持${preserve.join("、")}不变。` : "";
+    const next = manuallyEditedCommerceImage(edited, {
+        ...edited,
+        manualPrompt: true,
+        prompt: `${edited.prompt}\n\n用户本轮修改要求（优先于原方案）：${request.trim()}${keep}`,
+        copy: commerceImageAllowsText(draft, edited) && edited.copy?.trim() && !commerceCopyHasDirections(edited.copy) ? edited.copy : "",
+    });
+    const issue =
+        commerceProductReferenceIssue(draft, edited) ||
+        (draft.referenceMode === "detail" && !edited.referenceScreen?.resourceId ? "当前作品缺少对应的详情页参考裁片，暂时无法生成。" : "") ||
+        (new TextEncoder().encode(next.prompt).length > 32000 ? "累计修改要求过长，请先精简本次要求" : "");
+    const referenceCount = issue ? 0 : commerceEditReferences(draft, next, reference).length;
+    return { next, issue, referenceCount };
+}
+
+export function commerceEditQuote(config: AiConfig, model: string, ratio: string, resolution: string, count: number) {
+    return systemModelQuoteRequest(config, model, "image", {
+        capability: "image",
+        input: { textCount: 1, imageCount: count, referenceImageCount: count, videoCount: 0, audioCount: 0, characterCount: 0 },
+        imageSize: ratio,
+        options: { size: ratio, imageResolution: resolution, count: 1 },
+    });
+}
+
+type EditMode = "copy" | "edit" | "region" | "redesign";
 
 export function SingleImageEditor({
     inModal = false,
@@ -48,6 +90,7 @@ export function SingleImageEditor({
     onGenerate,
     originalResourceId,
     onSaveCopy,
+    initialRequest = "",
 }: {
     inModal?: boolean;
     config: AiConfig;
@@ -55,51 +98,47 @@ export function SingleImageEditor({
     image: EcommercePlanImage;
     imageModels: string[];
     onClose: () => void;
-    onGenerate: (image: EcommercePlanImage, originalResourceId?: string) => Promise<void>;
+    onGenerate: RegenerateArtwork;
     originalResourceId?: string;
     onSaveCopy?: (image: EcommercePlanImage, copy: string) => Promise<void>;
+    initialRequest?: string;
 }) {
-    const canEditCopy = Boolean(onSaveCopy && image.taskId && commerceAllowsText(draft, image.imageType));
-    const [mode, setMode] = useState<"copy" | "edit" | "redesign">(originalResourceId ? "edit" : "redesign");
+    const canEditCopy = Boolean(onSaveCopy && image.taskId && commerceImageAllowsText(draft, image));
+    const [mode, setMode] = useState<EditMode>(originalResourceId ? "edit" : "redesign");
+    const region = useRef<RegionEditHandle>(null);
+    const [selection, setSelection] = useState<RegionSelection>({ count: 0, hasBrush: false });
     const [copy, setCopy] = useState(image.copy || "");
     const [edited, setEdited] = useState(image);
-    const [request, setRequest] = useState("");
+    const [request, setRequest] = useState(initialRequest);
+    const [preserve, setPreserve] = useState(preserveOptions);
+    const peopleMode = commercePeopleMode(draft, image.imageType);
     const [cost, setCost] = useState<number>();
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const lock = useRef(false);
     const profile = modelCapabilityConfigFor(config, edited.imageModel).image;
     const copyOnly = mode === "copy";
-    const reference = mode === "edit" ? originalResourceId : undefined;
-    const approvedCopy = commerceAllowsText(draft, edited.imageType) && edited.copy?.trim() && !commerceCopyHasDirections(edited.copy) ? edited.copy : "";
-    const next = {
-        ...edited,
-        manualPrompt: true,
-        prompt: `${edited.prompt}\n\n用户本轮修改要求（优先于原方案）：${request.trim()}`,
-    };
-    const missingSlice = draft.referenceMode === "detail" && !edited.referenceScreen?.resourceId;
-    const refs = copyOnly || missingSlice ? [] : commerceEditReferences(draft, manuallyEditedCommerceImage(image, next), reference);
+    const local = mode === "region";
+    const reference = mode === "edit" || local ? originalResourceId : undefined;
+    const { next, issue, referenceCount } = prepareCommerceEdit(draft, edited, reference, request, preserve);
     const maxRefs = Math.min(20, profile?.references.maxImages || 0);
-    const unavailable = missingSlice
-        ? "当前作品缺少对应的详情页参考裁片，暂时无法生成。"
-        : mode === "edit" && !reference
-          ? "原作品暂时不可用，请选择重新设计。"
-          : refs.length > maxRefs
-            ? `共需 ${refs.length} 张参考图，当前模型最多支持 ${maxRefs} 张。请更换模型${reference ? "或选择重新设计" : ""}。`
-            : "";
+    const annotated = local && referenceCount < maxRefs;
+    const needed = referenceCount + Number(local && selection.hasBrush);
+    const quoteCount = referenceCount + Number(annotated);
+    const unavailable =
+        issue ||
+        (mode !== "redesign" && !reference ? "原作品暂时不可用，请选择重新设计。" : "") ||
+        (referenceCount > maxRefs ? `共需 ${referenceCount} 张参考图，当前模型最多支持 ${maxRefs} 张。请更换模型${reference ? "或选择重新设计" : ""}。` : "") ||
+        (local && selection.hasBrush && !annotated ? "涂抹需要额外一张标注图，请换用支持更多参考图的模型或只用框选。" : "");
     // Quote the size the image is generated at (自动 resolves to the platform recommendation).
     const quotedRatio = commerceGenerationRatio(config, draft, edited);
+    const [quoteRevision, setQuoteRevision] = useState(0);
     useEffect(() => {
         setCost(undefined);
         setError("");
         if (copyOnly || unavailable) return;
         const controller = new AbortController();
-        const request = systemModelQuoteRequest(config, edited.imageModel, "image", {
-            capability: "image",
-            input: { textCount: 1, imageCount: refs.length, referenceImageCount: refs.length, videoCount: 0, audioCount: 0, characterCount: 0 },
-            imageSize: quotedRatio,
-            options: { size: quotedRatio, imageResolution: edited.resolution, count: 1 },
-        });
+        const request = commerceEditQuote(config, edited.imageModel, quotedRatio, edited.resolution, quoteCount);
         if (request)
             void quoteModel(request, controller.signal)
                 .then((value) => {
@@ -110,7 +149,7 @@ export function SingleImageEditor({
                 });
         else setError("当前模型无法使用这些参数，请重新选择");
         return () => controller.abort();
-    }, [config, edited.imageModel, quotedRatio, edited.resolution, refs.length, copyOnly, unavailable]);
+    }, [config, edited.imageModel, quotedRatio, edited.resolution, quoteCount, copyOnly, unavailable, quoteRevision]);
     const submit = async () => {
         if (lock.current) return;
         lock.current = true;
@@ -122,8 +161,9 @@ export function SingleImageEditor({
                 await onSaveCopy(image, copy);
             } else {
                 if (unavailable || cost == null || !request.trim()) return;
-                if (new TextEncoder().encode(next.prompt).length > 32000) throw new Error("累计修改要求过长，请先精简本次要求");
-                await onGenerate({ ...next, copy: approvedCopy }, reference);
+                if (local && (!region.current || !selection.count)) throw new Error("请先框选或涂抹修改位置");
+                const options = local ? { region: await region.current!.prepare() } : undefined;
+                await onGenerate(next, reference, request.trim(), cost, options);
             }
             onClose();
         } catch (cause) {
@@ -145,15 +185,19 @@ export function SingleImageEditor({
                 </header>
             )}
             {onSaveCopy ? (
-                <SegmentedControl<"copy" | "edit" | "redesign">
+                <SegmentedControl<EditMode>
                     block
                     ariaLabel="改稿方式"
                     value={mode}
                     disabled={busy}
-                    onChange={setMode}
+                    onChange={(value) => {
+                        setMode(value);
+                        setSelection({ count: 0, hasBrush: false });
+                    }}
                     options={[
-                        { value: "copy", label: "修改文案", disabled: !canEditCopy, title: canEditCopy ? "只保存作品配文" : "请在允许添加文字的已生成作品中修改配文" },
+                        { value: "copy", label: "修改配文", disabled: !canEditCopy, title: canEditCopy ? "只保存作品配文" : "请在允许添加文字的已生成作品中修改配文" },
                         { value: "edit", label: "修改画面", disabled: !originalResourceId, title: originalResourceId ? "以当前作品为参考" : "原作品暂不可用" },
+                        { value: "region", label: "局部修改", disabled: !originalResourceId, title: originalResourceId ? "框选或涂抹需要调整的位置" : "原作品暂不可用" },
                         { value: "redesign", label: "重新设计" },
                     ]}
                 />
@@ -175,19 +219,43 @@ export function SingleImageEditor({
                 </>
             ) : (
                 <>
-                    <p>{reference ? "将原作品作为第一张参考图，尽量保持未指定修改的部分。生成结果可能与原图有差异。" : "根据商品资料、原方案和修改要求生成新版本，不引用当前成图。"}</p>
+                    {local && reference ? (
+                        <RegionEditor key={reference} ref={region} resourceId={reference} annotated={annotated} busy={busy} onSelection={setSelection} />
+                    ) : (
+                        <p>{reference ? "将原作品作为第一张参考图，尽量保持未指定修改的部分。生成结果可能与原图有差异。" : "根据商品资料、原方案和修改要求生成新版本，不引用当前成图。"}</p>
+                    )}
+                    {inModal && (
+                        <div className="ecs-edit-shortcuts" role="group" aria-label="快速修改">
+                            {quickEdits.map(([label, value]) => {
+                                if (label === "修改文字" && !canEditCopy) return null;
+                                if (label === "更换模特" && (peopleMode === "none" || peopleMode === "hands" || draft.modelEnabled)) return null;
+                                if (label === "更换背景" && image.imageType === "white") return null;
+                                return (
+                                    <Button key={label} size="small" disabled={busy} onClick={() => setRequest((text) => [text.trim(), value].filter(Boolean).join("\n"))}>
+                                        {label}
+                                    </Button>
+                                );
+                            })}
+                        </div>
+                    )}
                     <label className="ecommerce-field">
                         <span>修改要求</span>
-                        <Input.TextArea aria-label="图片修改要求" placeholder="例如：标题分成两行，留白再多一些，保留商品原有颜色" autoSize={{ minRows: 4, maxRows: 8 }} value={request} onChange={(event) => setRequest(event.target.value)} />
+                        <Input.TextArea aria-label="图片修改要求" placeholder="例如，背景换成浅木色桌面，保留商品原有颜色" autoSize={{ minRows: 3, maxRows: 8 }} value={request} disabled={busy} onChange={(event) => setRequest(event.target.value)} />
                     </label>
+                    {inModal && reference && (
+                        <div className="ecommerce-field">
+                            <span>希望保持不变</span>
+                            <Checkbox.Group options={preserveOptions} value={preserve} onChange={setPreserve} disabled={busy} />
+                        </div>
+                    )}
                     <label className="ecommerce-field">
                         <span>图片模型</span>
                         <ModelPicker
                             config={config}
                             capability="image"
                             value={edited.imageModel}
-                            modelFilter={(value) => imageModels.includes(value) && (modelCapabilityConfigFor(config, value).image?.references.maxImages || 0) >= refs.length}
-                            requirements={{ input: { textCount: 1, imageCount: refs.length, referenceImageCount: refs.length, videoCount: 0, audioCount: 0, characterCount: 0 } }}
+                            modelFilter={(value) => imageModels.includes(value) && (modelCapabilityConfigFor(config, value).image?.references.maxImages || 0) >= needed}
+                            requirements={{ input: { textCount: 1, imageCount: needed, referenceImageCount: needed, videoCount: 0, audioCount: 0, characterCount: 0 } }}
                             fullWidth
                             showOptionPrices
                             onChange={(value) => {
@@ -222,8 +290,13 @@ export function SingleImageEditor({
                                 {cost == null ? null : " 积分"}
                             </span>
                         )}
-                        <Button type="primary" icon={<Sparkles size={15} />} loading={busy} disabled={Boolean(unavailable) || cost == null || !request.trim()} onClick={submit}>
-                            重新生成
+                        {error && (
+                            <Button disabled={busy} onClick={() => setQuoteRevision((value) => value + 1)}>
+                                刷新报价
+                            </Button>
+                        )}
+                        <Button type="primary" icon={<Sparkles size={15} />} loading={busy} disabled={Boolean(unavailable) || cost == null || !request.trim() || (local && !selection.count)} onClick={submit}>
+                            生成修改版本
                         </Button>
                     </footer>
                 </>
@@ -322,20 +395,15 @@ export function EcommerceResultGallery({
     return (
         <>
             <div className="ecommerce-result-grid">
-                {plan.images.map((image) => {
-                    const index = plan.images.indexOf(image);
+                {plan.images.map((image, index) => {
                     const task = image.taskId ? tasks[image.taskId] : undefined;
-                    const assetId = imageResultAsset(task);
-                    const working = regeneratingIds.has(image.id) || Boolean(image.taskId && (!task || !["succeeded", "failed", "cancelled"].includes(task.status))) || (!image.taskId && generationPending);
-                    const output = (() => {
-                        try {
-                            return task?.status === "succeeded" ? parseBackendGenerationResult(task)?.images?.[0] : undefined;
-                        } catch {
-                            return undefined;
-                        }
-                    })();
-                    const resourceId = resourceIdFromStorageKey(output?.storageKey);
-                    const src = output?.storageKey ? resolveResourceVariantUrl(output.storageKey, "thumbnail") : output?.dataUrl || task?.previewUrl;
+                    const { assetId, resourceId, src } = commerceImageResult(image, task, "thumbnail");
+                    const retryable = task?.status === "failed" || task?.status === "cancelled";
+                    const working = regeneratingIds.has(image.id) || (image.taskId ? !retryable && task?.status !== "succeeded" : generationPending);
+                    const label = `${String(index + 1).padStart(2, "0")} · ${labelOf(imageTypes, image.imageType)}`;
+                    let placeholder = "等待确认生成";
+                    if (task?.status === "failed") placeholder = task.canRecoverMedia ? "作品已生成，保存未完成" : "生成失败";
+                    if (task?.status === "cancelled") placeholder = "任务已取消";
                     const displaySrc = src || (working ? regenerationPreviews[image.id] : undefined);
                     const frameSize = frameSizes[image.id];
                     return (
@@ -384,19 +452,19 @@ export function EcommerceResultGallery({
                                     <div className="ecommerce-result-placeholder commerce-branded-placeholder" style={{ aspectRatio: commerceCanvasAspect(image.ratio) }} role="status">
                                         <div className="commerce-placeholder-brand">
                                             <img src="/commerce/agent-mark.svg" alt="" />
-                                            <span>电商 Agent</span>
+                                            <span>电商影棚</span>
                                         </div>
-                                        {working ? <CommerceGeneratingArtwork queued={!image.taskId || task?.status === "queued"} label={`${String(index + 1).padStart(2, "0")} · ${labelOf(imageTypes, image.imageType)}`} /> : <Images size={27} />}
-                                        {!working ? (
-                                            <strong>{task?.status === "failed" && task.canRecoverMedia ? "作品已生成，保存未完成" : task?.status === "failed" ? "生成失败" : task?.status === "cancelled" ? "任务已取消" : "等待确认生成"}</strong>
-                                        ) : null}
-                                        {!working ? (
-                                            <span>
-                                                {String(index + 1).padStart(2, "0")} · {labelOf(imageTypes, image.imageType)}
-                                            </span>
-                                        ) : null}
+                                        {working ? (
+                                            <CommerceGeneratingArtwork queued={!image.taskId || task?.status === "queued"} label={label} />
+                                        ) : (
+                                            <>
+                                                <Images size={27} />
+                                                <strong>{placeholder}</strong>
+                                                <span>{label}</span>
+                                            </>
+                                        )}
                                         {task?.error ? <p>{task.error}</p> : null}
-                                        {task && ["failed", "cancelled"].includes(task.status) ? (
+                                        {retryable ? (
                                             <Button size="small" onClick={() => onRetry(image)}>
                                                 {task.canRecoverMedia ? "重新保存（不扣费）" : "重试这张图片"}
                                             </Button>
@@ -479,7 +547,7 @@ export function EcommerceResultGallery({
                                                 <span>重新生成</span>
                                             </button>
                                         </Popover>
-                                        <Popconfirm title="从结果区移除这张图片？" description="原图片仍保留在资产库与任务历史中。" onConfirm={() => onRemove(image)}>
+                                        <Popconfirm title="从结果区移除这张图片？" description="原图片仍保留在素材库与创作历史中。" onConfirm={() => onRemove(image)}>
                                             <button type="button">
                                                 <Trash2 size={15} />
                                                 <span>移除图片</span>
@@ -491,7 +559,7 @@ export function EcommerceResultGallery({
                             {displaySrc && working ? (
                                 <div className="ecommerce-result-regenerating" role="status">
                                     <img src="/commerce/agent-mark.svg" alt="" />
-                                    <strong>电商 Agent 正在生成中</strong>
+                                    <strong>电商影棚正在生成中</strong>
                                     <span>新图片完成后自动更新</span>
                                 </div>
                             ) : null}

@@ -82,8 +82,14 @@ export const WORKBENCH_SCENE_FACETS: Record<WorkbenchKind, SceneFacet[]> = {
     ],
 };
 
+// 后台分开维护的电商与商品工具，在商家侧共用一个分类。
+function pageCategory(tool: WorkbenchTool) {
+    return tool.categoryId === "product" ? "ecommerce" : tool.categoryId;
+}
+
 function toolSearchText(tool: WorkbenchTool) {
-    return `${tool.name} ${tool.subtitle || ""} ${tool.description || ""} ${(tool.searchKeywords || []).join(" ")}`.toLocaleLowerCase();
+    const category = pageCategory(tool) === "ecommerce" ? "电商 商品" : workbenchCategoryLabel(tool.categoryId);
+    return `${tool.name} ${tool.subtitle || ""} ${tool.description || ""} ${(tool.searchKeywords || []).join(" ")} ${category}`.toLocaleLowerCase();
 }
 
 export function toolMatchesFacet(tool: WorkbenchTool, facet: SceneFacet) {
@@ -93,29 +99,30 @@ export function toolMatchesFacet(tool: WorkbenchTool, facet: SceneFacet) {
 
 export function filterWorkbenchTools(tools: WorkbenchTool[], category: string, query: string, facet?: SceneFacet) {
     const normalized = query.trim().toLocaleLowerCase();
-    return tools.filter(
-        (tool) =>
-            (category === "all" || (category === "recommended" ? tool.recommended || tool.categoryId === category : tool.categoryId === category)) &&
-            (!facet || toolMatchesFacet(tool, facet)) &&
-            (!normalized || `${toolSearchText(tool)} ${workbenchCategoryLabel(tool.categoryId).toLocaleLowerCase()}`.includes(normalized)),
-    );
+    return tools.filter((tool) => {
+        const matchesCategory = category === "all" || pageCategory(tool) === category || (category === "recommended" && tool.recommended);
+        return matchesCategory && (!facet || toolMatchesFacet(tool, facet)) && (!normalized || toolSearchText(tool).includes(normalized));
+    });
 }
 
 /** 页面里电商分类优先；后台目录的原始顺序不变。未知分类排在最后。 */
-const PAGE_CATEGORY_ORDER = ["recommended", "ecommerce", "product", "people", "scene", "enhancement", "short-video", "drama-character", "drama-scene", "storyboard"];
+const PAGE_CATEGORY_ORDER = ["ecommerce", "recommended", "people", "scene", "enhancement", "short-video", "drama-character", "drama-scene", "storyboard"];
 
 export function workbenchPageCategories(tools: WorkbenchTool[]) {
-    const present = new Set(tools.map((tool) => tool.categoryId));
-    const hasRecommended = tools.some((tool) => tool.recommended);
-    const known = PAGE_CATEGORY_ORDER.filter((id) => (id === "recommended" ? hasRecommended : present.has(id)));
+    const present = new Set(tools.map(pageCategory));
+    if (tools.some((tool) => tool.recommended)) present.add("recommended");
+    const known = PAGE_CATEGORY_ORDER.filter((id) => present.has(id));
     const unknown = [...present].filter((id) => !PAGE_CATEGORY_ORDER.includes(id));
-    return [...known, ...unknown].map((value) => ({ value, label: value === "recommended" ? "推荐" : workbenchCategoryLabel(value) }));
+    return [...known, ...unknown].map((value) => ({ value, label: value === "ecommerce" ? "商品工具" : workbenchCategoryLabel(value) }));
 }
 
-/** 快捷场景：后台标为推荐的电商工具优先，其次电商与商品分类。 */
+export function workbenchPageTools(tools: WorkbenchTool[]) {
+    const score = (tool: WorkbenchTool) => (pageCategory(tool) === "ecommerce" ? 0 : 2) + (tool.recommended ? 0 : 1);
+    return [...tools].sort((a, b) => score(a) - score(b) || (a.recommendationOrder ?? a.sortOrder) - (b.recommendationOrder ?? b.sortOrder));
+}
+
 export function workbenchQuickTools(tools: WorkbenchTool[], limit = 6) {
-    const score = (tool: WorkbenchTool) => (tool.recommended ? 0 : 2) + (tool.categoryId === "ecommerce" || tool.categoryId === "product" ? 0 : 1);
-    return [...tools].sort((a, b) => score(a) - score(b) || (a.recommendationOrder ?? a.sortOrder) - (b.recommendationOrder ?? b.sortOrder)).slice(0, limit);
+    return workbenchPageTools(filterWorkbenchTools(tools, "ecommerce", "")).slice(0, limit);
 }
 
 export type SceneTone = "product" | "people" | "scene" | "detail" | "marketing" | "video" | "creative";

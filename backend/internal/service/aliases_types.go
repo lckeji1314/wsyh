@@ -22,6 +22,7 @@ const (
 
 type (
 	SaveEcommerceProjectRequest            = app.SaveEcommerceProjectRequest
+	EcommerceMCPScriptRequest              = app.EcommerceMCPScriptRequest
 	EcommerceCreativeDirectionsRequest     = app.EcommerceCreativeDirectionsRequest
 	EcommerceStyleChoice                   = app.EcommerceStyleChoice
 	EcommerceAgentSetting                  = app.EcommerceAgentSetting

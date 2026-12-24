@@ -1,0 +1,267 @@
+.ecs-detail-workspace {
+    color: var(--user-ink);
+    font-size: var(--fs-ui);
+    container-type: inline-size;
+}
+.ecs-detail-workspace header,
+.ecs-detail-controls > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+.ecs-detail-workspace header {
+    padding-block: var(--space-2) var(--space-3);
+}
+.ecs-detail-picker {
+    display: none;
+    min-width: 0;
+    flex: 1 0 100%;
+}
+.ecs-detail-picker .ant-select {
+    width: 100%;
+}
+.ecs-detail-columns {
+    display: grid;
+    grid-template-columns: clamp(150px, 18%, 220px) minmax(0, 1fr) clamp(210px, 24%, 306px);
+    gap: var(--space-3);
+    height: min(76dvh, calc(100dvh - 196px));
+    min-height: 280px;
+}
+.ecs-detail-columns > * {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    min-width: 0;
+    min-height: 0;
+}
+.ecs-detail-columns nav button,
+.ecs-detail-scroll button {
+    display: block;
+    border: 0;
+    width: 100%;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    text-align: left;
+    padding: 0;
+}
+.ecs-detail-columns nav button {
+    padding: var(--space-2);
+    border-radius: var(--r-md);
+}
+.ecs-detail-columns nav button span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.ecs-detail-columns nav button:hover {
+    background: var(--user-surface-muted);
+}
+.ecs-detail-columns nav button[aria-pressed="true"] {
+    background: var(--control-selected-bg);
+    box-shadow: inset 0 0 0 1px var(--control-selected-border);
+    color: var(--control-selected-fg);
+}
+.ecs-detail-workspace small {
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+}
+.ecs-detail-scroll {
+    position: relative;
+    background: var(--ecs-frame);
+    border-radius: var(--r-lg);
+    padding-inline: var(--space-3);
+}
+.ecs-detail-scroll > div {
+    max-width: 680px;
+    margin-inline: auto;
+}
+.ecs-detail-scroll .is-phone {
+    max-width: 390px;
+}
+.ecs-detail-scroll img {
+    display: block;
+    width: 100%;
+}
+.ecs-detail-scroll button span {
+    display: grid;
+    min-height: 200px;
+    padding: var(--space-3);
+    place-items: center;
+    color: var(--user-ink-muted);
+}
+.ecs-detail-scroll button[aria-pressed="true"] {
+    outline: 2px solid var(--user-studio-accent);
+    outline-offset: -2px;
+}
+.ecs-detail-columns button:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+}
+.ecs-detail-controls,
+.ecs-detail-controls label {
+    display: grid;
+    align-content: start;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+}
+.ecs-detail-controls label {
+    gap: var(--space-1);
+}
+.ecs-detail-controls {
+    padding: var(--space-3);
+    background: var(--user-surface);
+    border-radius: var(--r-lg);
+}
+.ecs-detail-controls p {
+    margin: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+.ecs-detail-controls p[role="alert"] {
+    color: var(--status-error);
+}
+@container (max-width: 850px) {
+    .ecs-detail-columns nav {
+        display: none;
+    }
+    .ecs-detail-picker {
+        display: block;
+    }
+    .ecs-detail-columns {
+        grid-template-columns: minmax(0, 1fr) 216px;
+        height: calc(100dvh - 245px);
+    }
+}
+@container (max-width: 560px) {
+    .ecs-detail-columns {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr) auto;
+        height: calc(100dvh - 265px);
+    }
+    .ecs-detail-controls {
+        max-height: 29dvh;
+        gap: var(--space-2);
+        padding: var(--space-2);
+    }
+}
+
+.ecs-delivery {
+    container-type: inline-size;
+    font-size: var(--fs-ui);
+    color: var(--user-ink);
+}
+.ecs-delivery header,
+.ecs-delivery footer,
+.ecs-delivery-row,
+.ecs-delivery nav,
+.ecs-delivery-row > button:first-child {
+    display: flex;
+    gap: var(--space-2);
+    align-items: center;
+}
+.ecs-delivery header,
+.ecs-delivery footer {
+    flex-wrap: wrap;
+    padding-block: var(--space-2);
+}
+.ecs-delivery header span,
+.ecs-delivery footer span,
+.ecs-delivery-row small {
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+}
+.ecs-delivery footer span {
+    margin-right: auto;
+}
+.ecs-delivery-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 34%);
+    gap: var(--space-3);
+    height: clamp(260px, calc(100dvh - 254px), 78dvh);
+}
+.ecs-delivery-stage,
+.ecs-delivery-list {
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+.ecs-delivery-stage {
+    position: relative;
+    background: var(--user-surface-muted);
+    border-radius: var(--r-md);
+}
+.ecs-delivery-stage > div {
+    margin-inline: auto;
+    background: var(--user-surface);
+}
+.ecs-delivery-stage[data-phone="true"] > div {
+    max-width: 375px;
+}
+.ecs-delivery img {
+    display: block;
+    width: 100%;
+    object-fit: contain;
+}
+.ecs-delivery-cover img {
+    max-height: 50dvh;
+}
+.ecs-delivery nav {
+    overflow-x: auto;
+    padding: var(--space-2);
+}
+.ecs-delivery nav button,
+.ecs-delivery-row > button:first-child {
+    color: inherit;
+    text-align: left;
+    background: transparent;
+    cursor: pointer;
+    border: 0;
+    border-radius: var(--r-sm);
+    padding: 0;
+}
+.ecs-delivery-row img,
+.ecs-delivery nav button {
+    width: 46px;
+    height: 46px;
+    flex-shrink: 0;
+}
+.ecs-delivery nav img {
+    height: 100%;
+}
+.ecs-delivery [aria-pressed="true"] {
+    outline: 1px solid var(--control-selected-border);
+}
+.ecs-delivery-product {
+    padding: var(--space-3);
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+}
+.ecs-delivery-list h4 {
+    margin: var(--space-2) 0;
+}
+.ecs-delivery-row {
+    border-bottom: 1px solid var(--user-border);
+    padding-block: var(--space-2);
+}
+.ecs-delivery-row > button:first-child,
+.ecs-delivery-row span {
+    min-width: 0;
+    flex: 1;
+}
+.ecs-delivery-row strong,
+.ecs-delivery-row small {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+@container (max-width: 660px) {
+    .ecs-delivery-columns {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+        height: calc(100dvh - 290px);
+        min-height: 290px;
+    }
+}

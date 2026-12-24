@@ -87,12 +87,14 @@ export function AuthTOTPForm({ onAuthenticated, onCancel, onLock }: { onAuthenti
     };
 
     return (
-        <form className="auth-form" onSubmit={submit}>
+        <form className="auth-form auth-totp-form" onSubmit={submit}>
             {step.kind === "loading" && <Skeleton active paragraph={{ rows: 2 }} />}
             {challenge && (
                 <>
-                    {challenge.totp === "setup" ? <TOTPSetup secret={challenge.secret} uri={challenge.uri} /> : <p className="auth-panel-description">{t("auth.totp.prompt")}</p>}
+                    {challenge.totp === "setup" && <TOTPSetup secret={challenge.secret} uri={challenge.uri} />}
                     <TOTPCodeInput
+                        variant="login"
+                        invalid={Boolean(error)}
                         value={code}
                         onChange={(value) => {
                             setCode(value);

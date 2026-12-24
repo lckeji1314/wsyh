@@ -102,6 +102,21 @@ test("项目自带 WASM 实测接缝时长、响度、配乐淡化与随独立�
     expect(amplitude(mix, 250, 1.68, 0.1)).toBeGreaterThan(clear * 0.8);
     expect(amplitude(mix, 250, 1.96, 0.04)).toBeLessThan(clear * 0.35);
     expect(amplitude(mix, 1300, 0.82, 0.1)).toBeGreaterThan(clear);
+    const shortMusic = { asset: { ...asset, durationMs: 500 }, startMs: 0, volume: 1 };
+    const shortCut = { ...cut, music: shortMusic };
+    expect(needsCutMixdown(shortCut)).toBe(false);
+    expect(cutAudioMix(shortCut, 2000).filters.join(";")).not.toContain("aloop");
+    const loopedCut = { ...cut, music: { ...shortMusic, loop: true } };
+    expect(needsCutMixdown(loopedCut)).toBe(true);
+    expect(cutAudioMix(loopedCut, 300).filters.join(";")).not.toContain("aloop");
+    const looped = cutAudioMix({ ...loopedCut, music: { ...loopedCut.music, fadeMs: 180 } }, 2000);
+    core.FS.writeFile("short", core.FS.readFile("music").slice(0, 24000 * 4));
+    encode([...input("silence"), ...input("short"), "-filter_complex", looped.filters.join(";"), "-map", looped.audio, ...output("looped")]);
+    const loopedSamples = samples("looped");
+    expect(loopedSamples.length).toBe(96000);
+    expect(amplitude(loopedSamples, 250, 0.48, 0.04)).toBeGreaterThan(clear * 0.8);
+    expect(amplitude(loopedSamples, 250, 1.68, 0.1)).toBeGreaterThan(clear * 0.8);
+    expect(amplitude(loopedSamples, 250, 1.96, 0.04)).toBeLessThan(clear * 0.35);
     const patched = { ...clip, matchLoudness: true };
     const filter = [...sourceAudioFilters(patched, true), ...cutAudioFades(2000, 0, 40)].join(",");
     for (const level of [0.025, 0.3]) {

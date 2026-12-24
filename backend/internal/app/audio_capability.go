@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"yingce/backend/internal/model"
 	"yingce/backend/internal/protocol"
 )
 
@@ -146,10 +147,24 @@ func audioCapabilityForConfig(config providerConfig) *protocol.AudioCapabilityCo
 func (s *Service) validateAudioTask(input canvasGenerationInput) error {
 	registry := s.protocolRegistry()
 	channelID := firstNonEmpty(input.Config.ChannelID, systemChannelIDFromBaseURL(input.Config.BaseURL))
+	scope, mode := ecommerceAudioContract(input.Metadata)
+	if scope != "" {
+		if channelID == "" {
+			return BadAuthRequest("商品配音和配乐请选择系统模型")
+		}
+		if input.Config.AudioMode != mode || strings.TrimSpace(input.Prompt) == "" || len(input.ReferenceImages) != 0 || len(input.ReferenceVideos) != 0 || len(input.ReferenceAudios) != 0 {
+			return BadAuthRequest("商品配音和配乐仅支持文本输入，请检查生成模式和文案")
+		}
+	}
 	if channelID != "" {
 		item, err := s.repo.ChannelModelByKey(channelID, providerChannelModelKey(input.Config))
 		if err != nil || item.Capability != "audio" {
 			return BadAuthRequest("当前系统渠道音频模型未配置或已停用")
+		}
+		speech := item.Protocol == model.ChannelInterfaceOpenAIAudio || item.Protocol == model.ChannelInterfaceMiniMaxSpeech ||
+			item.Protocol == model.ChannelInterfaceDoubaoStreamingTTS || item.Protocol == model.ChannelInterfaceEvoLinkQwenAudioTTS
+		if scope == "ecommerce-voice" && !speech {
+			return BadAuthRequest("商品配音请选择支持文本朗读的系统模型")
 		}
 		profile, err := normalizedChannelModelCapability(item, registry)
 		if err != nil {
@@ -159,9 +174,18 @@ func (s *Service) validateAudioTask(input canvasGenerationInput) error {
 		input.Config.CapabilityConfig = profile
 		input.Config.InterfaceType = string(item.Protocol)
 		input.Config.Model = firstNonEmpty(item.ProviderModelKey, item.ModelKey)
+		if scope == "ecommerce-music" && (speech || item.Protocol == model.ChannelInterfaceEvoLinkSeedAudio || isWorkflowProviderInterface(string(item.Protocol)) || profile == nil || profile.Audio == nil) {
+			return BadAuthRequest("商品配乐请选择支持文本作曲的系统模型")
+		}
 		if profile != nil && profile.Audio != nil {
-			if _, err := resolveAudioParameterValues(profile.Audio, input.Config.AudioParameters); err != nil {
+			values, err := resolveAudioParameterValues(profile.Audio, input.Config.AudioParameters)
+			if err != nil {
 				return err
+			}
+			if scope == "ecommerce-music" {
+				if err := validateEcommerceMusic(profile.Audio, values); err != nil {
+					return err
+				}
 			}
 			return validateAudioInput(input, profile.Audio)
 		}
@@ -175,6 +199,39 @@ func (s *Service) validateAudioTask(input canvasGenerationInput) error {
 		return validateCloudAgentMediaReferences("audio", refs, input.Config.AudioMode, nil)
 	}
 	return validateAudioInput(input, adapter.Metadata().Audio)
+}
+
+// 只认系统渠道绑定的模型声明。其他音频操作也可能接受提示词并返回音频。
+func validateEcommerceMusic(audio *protocol.AudioCapabilityConfig, values map[string]any) error {
+	if (audio.Output != "audio" && audio.Output != "mixed") || audio.References.MinAudios > 0 {
+		return BadAuthRequest("请选择支持直接按描述作曲的音频模型")
+	}
+	supported := false
+	for _, p := range audio.Parameters {
+		if !p.IsEnabled() {
+			continue
+		}
+		switch p.Name {
+		case "task_type":
+			if p.Type != "string" || (len(p.Values) == 0 && p.Default != "text_to_music") || values[p.Name] != "text_to_music" {
+				return BadAuthRequest("商品配乐仅支持按描述作曲")
+			}
+			supported = true
+		case "instrumental":
+			if p.Type != "boolean" || values[p.Name] != true {
+				return BadAuthRequest("商品配乐请启用纯音乐")
+			}
+			supported = true
+		case "lyrics":
+			if p.Required || stringValue(values[p.Name]) != "" {
+				return BadAuthRequest("商品配乐不支持歌词")
+			}
+		}
+	}
+	if !supported {
+		return BadAuthRequest("商品配乐请选择支持文本作曲的系统模型")
+	}
+	return nil
 }
 
 func validateAudioInput(input canvasGenerationInput, audio *protocol.AudioCapabilityConfig) error {

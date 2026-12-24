@@ -47,10 +47,7 @@ export type BatchConnectionCreateRequest = {
 };
 
 export function buildBatchConnectionCreateRequest(sourceNodeIds: string[], nodes: CanvasNodeData[], position: Position): BatchConnectionCreateRequest | null {
-    const eligibleSourceNodeIds = Array.from(new Set(sourceNodeIds)).filter((nodeId) => {
-        const node = nodes.find((item) => item.id === nodeId);
-        return Boolean(node && !batchSourceRestriction(node));
-    });
+    const eligibleSourceNodeIds = batchSourceIds(sourceNodeIds, nodes, false);
     const firstSourceNodeId = eligibleSourceNodeIds[0];
     if (!firstSourceNodeId) return null;
     return {
@@ -169,19 +166,35 @@ export function batchConnectionRejectReason({
  * 保持选择顺序，背板子节点按画布顺序紧随其后，重复的节点只保留一次。
  */
 export function expandBatchSourceNodeIds(selectedNodeIds: Iterable<string>, nodes: CanvasNodeData[]) {
-    const result: string[] = [];
-    const seen = new Set<string>();
-    const push = (node: CanvasNodeData | undefined) => {
-        if (!node || seen.has(node.id) || batchSourceRestriction(node)) return;
-        seen.add(node.id);
-        result.push(node.id);
-    };
-    for (const id of selectedNodeIds) {
-        const node = nodes.find((item) => item.id === id);
-        if (node?.type === CanvasNodeType.Frame) nodes.filter((item) => item.parentId === node.id).forEach(push);
-        else push(node);
+    return batchSourceIds(selectedNodeIds, nodes, true);
+}
+
+function batchSourceIds(ids: Iterable<string>, nodes: CanvasNodeData[], expandFrames: boolean) {
+    const selected = ids instanceof Set ? ids : new Set(ids);
+    if (!selected.size) return [];
+    // 小选区直接查找，避免为一两个节点扫描整张画布。
+    const byId = selected.size >= 4 ? new Map<string, CanvasNodeData>() : undefined;
+    if (byId) {
+        for (const node of nodes) {
+            if (selected.has(node.id) && !byId.has(node.id)) byId.set(node.id, node);
+            if (byId.size === selected.size) break;
+        }
     }
-    return result;
+    const result: string[] = [];
+    let expanded = false;
+    let children: Map<CanvasNodeData["parentId"], CanvasNodeData[]> | undefined;
+    for (const id of selected) {
+        const node = byId ? byId.get(id) : nodes.find((item) => item.id === id);
+        if (!node) continue;
+        if (expandFrames && node.type === CanvasNodeType.Frame) {
+            expanded = true;
+            // 少量背板直接筛选，批量展开时才为整张画布分组。
+            if (selected.size > 8) children ??= Map.groupBy(nodes, (item) => item.parentId);
+            const group = children ? children.get(id) || [] : nodes.filter((item) => item.parentId === id);
+            for (const child of group) if (!batchSourceRestriction(child)) result.push(child.id);
+        } else if (!batchSourceRestriction(node)) result.push(id);
+    }
+    return expanded ? [...new Set(result)] : result;
 }
 
 export function batchSourceRestriction(node: CanvasNodeData) {

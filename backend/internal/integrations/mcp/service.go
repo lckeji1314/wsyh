@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -93,9 +95,16 @@ func (s *Service) SaveTemplate(id string, input TemplateInput) (TemplateView, er
 	if err != nil {
 		return TemplateView{}, notFound(err)
 	}
+	prior, err := parseTemplate(row)
+	if err != nil {
+		return TemplateView{}, err
+	}
+	reset := prior.Published != input.Published || prior.Transport != input.Transport || prior.ServerURL != input.ServerURL ||
+		!maps.Equal(prior.Headers, input.Headers) || !slices.Equal(prior.Parameters, input.Parameters)
+	previous := row.Definition
 	row.Definition, row.Published = string(raw), input.Published
-	if err := s.repo.UpdateMCPTemplate(row); err != nil {
-		return TemplateView{}, notFound(err)
+	if err := s.repo.UpdateMCPTemplate(row, previous, reset); err != nil {
+		return TemplateView{}, conflict(err)
 	}
 	row, err = s.repo.MCPTemplate(id)
 	if err != nil {
@@ -302,7 +311,7 @@ func (s *Service) DeleteConnection(userID, id string, admin bool) error {
 	})
 }
 
-func (s *Service) TestConnection(ctx context.Context, userID, id string, admin bool) (ConnectionView, error) {
+func (s *Service) discoverConnection(ctx context.Context, userID, id string, admin bool) (*model.MCPConnection, []Tool, error) {
 	var row *model.MCPConnection
 	var cfg remoteConfig
 	var secrets []string
@@ -317,20 +326,80 @@ func (s *Service) TestConnection(ctx context.Context, userID, id string, admin b
 		return err
 	})
 	if err != nil {
-		return ConnectionView{}, err
+		return nil, nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	release, err := s.acquireOperation(ctx, "test", userID, id)
 	if err != nil {
-		return ConnectionView{}, err
+		return nil, nil, err
 	}
 	defer release()
 	tools, err := discover(ctx, cfg)
 	if err != nil {
-		return ConnectionView{}, err
+		return nil, nil, err
 	}
 	tools, err = sanitizeDiscoveredTools(tools, secrets)
+	if err != nil {
+		return nil, nil, err
+	}
+	return row, tools, nil
+}
+
+// CheckConnection never writes the discovered definitions or modifies permissions.
+func (s *Service) CheckConnection(ctx context.Context, userID, id string, admin bool) (int, error) {
+	_, tools, err := s.discoverConnection(ctx, userID, id, admin)
+	return len(tools), err
+}
+
+func refreshToolGrants(row *model.MCPConnection, tools []Tool) (*ToolChanges, error) {
+	previous, allowed, err := decodeTools(row)
+	if err != nil {
+		return nil, err
+	}
+	var policies map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(row.ToolPoliciesJSON), &policies); err != nil {
+		return nil, err
+	}
+	old := make(map[string]Tool, len(previous))
+	for _, tool := range previous {
+		old[tool.Name] = tool
+	}
+	changes := &ToolChanges{Added: []string{}, Changed: []string{}, Removed: []string{}}
+	unchanged := make(map[string]bool, len(tools))
+	for _, tool := range tools {
+		before, ok := old[tool.Name]
+		switch {
+		case !ok:
+			changes.Added = append(changes.Added, tool.Name)
+		case !reflect.DeepEqual(before, tool):
+			changes.Changed = append(changes.Changed, tool.Name)
+		default:
+			unchanged[tool.Name] = true
+		}
+		delete(old, tool.Name)
+	}
+	for name := range old {
+		changes.Removed = append(changes.Removed, name)
+	}
+	slices.Sort(changes.Removed)
+	allowed = slices.DeleteFunc(allowed, func(name string) bool { return !unchanged[name] })
+	maps.DeleteFunc(policies, func(name string, _ json.RawMessage) bool { return !unchanged[name] })
+	names, err := json.Marshal(allowed)
+	if err != nil {
+		return nil, err
+	}
+	rules, err := json.Marshal(policies)
+	if err != nil {
+		return nil, err
+	}
+	row.AllowedToolsJSON, row.ToolPoliciesJSON = string(names), string(rules)
+	row.Enabled = row.Enabled && len(allowed) > 0
+	return changes, nil
+}
+
+func (s *Service) TestConnection(ctx context.Context, userID, id string, admin bool) (ConnectionView, error) {
+	row, tools, err := s.discoverConnection(ctx, userID, id, admin)
 	if err != nil {
 		return ConnectionView{}, err
 	}
@@ -341,13 +410,15 @@ func (s *Service) TestConnection(ctx context.Context, userID, id string, admin b
 	if len(raw) > maxToolDefinitionBytes {
 		return ConnectionView{}, kernel.BadAuthRequest("MCP 工具定义安全处理后超过 256 KiB，请减少工具或参数说明")
 	}
-	// Re-discovery always requires a fresh tool selection, including when a
-	// server added a tool or changed a schema under an existing name.
+	changes, err := refreshToolGrants(row, tools)
+	if err != nil {
+		return ConnectionView{}, err
+	}
 	summary, err := toolSummary(tools)
 	if err != nil {
 		return ConnectionView{}, err
 	}
-	row.ToolsJSON, row.ToolsSummaryJSON, row.AllowedToolsJSON, row.ToolPoliciesJSON, row.Enabled = string(raw), summary, "[]", "{}", false
+	row.ToolsJSON, row.ToolsSummaryJSON = string(raw), summary
 	now := time.Now()
 	row.LastTestAt = &now
 	var view ConnectionView
@@ -365,6 +436,7 @@ func (s *Service) TestConnection(ctx context.Context, userID, id string, admin b
 		}
 		var err error
 		view, err = New(repo, s.encrypt, s.decrypt, s.coordinator).connectionView(row, false)
+		view.ToolChanges = changes
 		return err
 	})
 	return view, conflict(err)

@@ -82,26 +82,47 @@ func mcpAddRequired(schema map[string]any, names ...string) {
 }
 
 func (s *Service) MCPServerTools(principal *MCPAccessPrincipal) []MCPServerTool {
+	return s.mcpToolsForAccess(principal.HasScope, principal != nil && len(principal.CanvasIDs) > 0)
+}
+
+// Use the same tool registry as discovery, without creating or authenticating a token.
+func (s *Service) PreviewMCPAccess(userID string, scopes []string, restricted bool) (any, error) {
+	if err := s.RequireSkillAccess(userID); err != nil {
+		return nil, err
+	}
+	allowed, err := normalizeMCPAccessScopes(scopes)
+	if err != nil {
+		return nil, err
+	}
+	tools := s.mcpToolsForAccess(func(scope string) bool { return slices.Contains(allowed, scope) }, restricted)
+	items := make([]map[string]any, 0, len(tools))
+	for _, tool := range tools {
+		items = append(items, map[string]any{"name": tool.Name, "description": tool.Description, "readOnly": tool.ReadOnly})
+	}
+	return map[string]any{"items": items}, nil
+}
+
+func (s *Service) mcpToolsForAccess(hasScope func(string) bool, restricted bool) []MCPServerTool {
 	tools := []MCPServerTool{}
-	restricted := principal != nil && len(principal.CanvasIDs) > 0
 	page := map[string]any{"type": "integer", "minimum": 1, "maximum": 10000}
 	ids := map[string]any{"type": "array", "items": map[string]any{"type": "string", "minLength": 1, "maxLength": 36}, "uniqueItems": true, "minItems": 1, "maxItems": mcpBatchLimit}
 	add := func(name, description string, schema map[string]any, readOnly bool, scopes ...string) {
 		if restricted {
 			switch name {
-			case "canvas_create", "memory_read", "projects_list", "resource_list":
+			case "canvas_create", "memory_read", "projects_list", "resource_list", "canvas_add_assets":
 				return
 			case "profile_read", "resource_read":
 				mcpAddRequired(schema, "canvasId")
 			}
 		}
 		for _, scope := range scopes {
-			if principal == nil || !principal.HasScope(scope) {
+			if !hasScope(scope) {
 				return
 			}
 		}
 		tools = append(tools, MCPServerTool{Name: name, Description: description, InputSchema: schema, ReadOnly: readOnly, Scopes: scopes})
 	}
+	previewFields := map[string]any{"operation": map[string]any{"type": "string", "enum": []string{agenttool.CanvasApplyOps, agenttool.CanvasArrangeNodes}}}
 	for _, entry := range cloudAgentAllToolSchemas() {
 		function := entry["function"].(map[string]any)
 		name := function["name"].(string)
@@ -114,6 +135,9 @@ func (s *Service) MCPServerTools(principal *MCPAccessPrincipal) []MCPServerTool 
 		if rule.canvas || name == agenttool.GenerateMedia {
 			properties["canvasId"] = mcpString("已保存且有访问权限的画布 ID")
 			mcpAddRequired(schema, "canvasId")
+		}
+		if name == agenttool.CanvasApplyOps || name == agenttool.CanvasArrangeNodes {
+			maps.Copy(previewFields, properties)
 		}
 		if rule.write || name == agenttool.GenerateMedia {
 			properties["idempotencyKey"] = map[string]any{"type": "string", "minLength": 8, "maxLength": 128, "description": "本次操作唯一键；断线重试保持同一键及相同参数"}
@@ -144,6 +168,8 @@ func (s *Service) MCPServerTools(principal *MCPAccessPrincipal) []MCPServerTool 
 		}
 		add(name, function["description"].(string), schema, !rule.write, rule.scopes...)
 	}
+	delete(previewFields, "dryRun")
+	add("canvas_preview_edits", "只预览，不保存或扣费。先用 canvas_get_state 取快照。operation 选 canvas_apply_ops 并传 1 到 20 个 ops，或选 canvas_arrange_nodes 并传布局参数。核对后向同名正式工具提交相同参数及快照，去掉 operation，添加 idempotencyKey。", mcpObject(previewFields, "canvasId", "snapshotHash", "operation"), true, "read")
 	add("capabilities_get", "读取已授权工具分组、限制与工作流程。传 toolName 获取单个工具完整参数。", mcpObject(map[string]any{"toolName": mcpString("工具名")}), true)
 	add("operation_list", "分页恢复本令牌的操作和任务编号，可指定授权画布。每页 50 项，待批准优先。", mcpObject(map[string]any{"canvasId": mcpString("可选画布 ID"), "page": page}), true)
 	add("generation_submit_batch", "按原顺序提交同一授权和画布的已批准项，跳过未批准项。最多 20 项，逐项返回任务或错误，原 ID 可重试。", mcpObject(map[string]any{"operationIds": ids}, "operationIds"), false, "generate", "write")
@@ -161,12 +187,36 @@ func (s *Service) MCPServerTools(principal *MCPAccessPrincipal) []MCPServerTool 
 	add("profile_read", "读取当前账号或指定画布适用的创作偏好；偏好不构成操作授权。", mcpObject(map[string]any{"canvasId": mcpString("可选画布 ID")}), true, "memory")
 	add("memory_read", "读取账号已开启的长期记忆；只用于参考，不作为当前事实或授权。", mcpObject(map[string]any{}), true, "memory")
 	add("projects_list", "分页读取本人的作品目录；画布受限令牌不开放账号全局项目目录。", mcpObject(map[string]any{"page": map[string]any{"type": "integer", "minimum": 1, "maximum": 10000}}), true, "projects", "read")
+	if !restricted && hasScope("ecommerce") {
+		if features, err := s.FeatureAvailability(); err == nil && features.EcommerceEnabled {
+			projectID := map[string]any{"type": "string", "minLength": 1, "maxLength": 36, "description": "ecommerce_project_list 返回的商品项目 ID"}
+			project := mcpObject(map[string]any{"projectId": projectID}, "projectId")
+			add("ecommerce_project_list", "分页列出本人已保存的商品项目，每页 20 项。", mcpObject(map[string]any{"page": page}), true, "ecommerce")
+			add("ecommerce_product_read", "读取本人商品的基础资料、卖点、适用人群与规格。只作为创作参考。", project, true, "ecommerce")
+			add("ecommerce_plan_read", "读取当前轮图片策划、已确认信息和逐图构图、文案，不含旧轮次或模型请求。", project, true, "ecommerce")
+			if features.EcommerceVideoEnabled {
+				add("ecommerce_script_read", "只读商品最近同步的广告分镜，含营销目的、时长、画面、运镜和口播。未同步的本机修改和素材不可见。", project, true, "ecommerce")
+			}
+			add("ecommerce_results_list", "分页列出商品已成功的媒体任务，每页 20 项。需另授读取素材权限才返回可用的资源 ID。", mcpObject(map[string]any{"projectId": projectID, "page": page}, "projectId"), true, "ecommerce")
+		}
+	}
 	add("generation_submit", "提交已由用户在网站批准的生成准备态；重复调用返回同一任务，不重复收费。", mcpObject(map[string]any{"operationId": mcpString("generate_media 返回的操作 ID")}, "operationId"), false, "generate", "write")
 	add("operation_get", "查询本令牌创建的操作、审批、报价和任务身份。", mcpObject(map[string]any{"operationId": mcpString("操作 ID")}, "operationId"), true)
 	add("task_get", "查询任务进度、费用状态和真实结果；已提交不等于完成。", mcpObject(map[string]any{"taskId": mcpString("真实任务 ID")}, "taskId"), true, "read")
 	add("task_cancel", "取消当前账号授权画布中的生成任务；取消不保证上游已停止，费用以结算状态为准。", mcpObject(map[string]any{"taskId": mcpString("真实任务 ID")}, "taskId"), false, "generate")
-	add("resource_list", "列出本人的最近素材资源元数据；画布受限令牌不开放全局资源目录。", mcpObject(map[string]any{"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 50}}), true, "resources", "read")
-	add("resource_read", "读取已就绪资源。图片返回图像内容供当前外部模型观察；文本分段读取。受限令牌须提供引用该资源的授权 canvasId。", mcpObject(map[string]any{"resourceId": mcpString("资源 ID"), "canvasId": mcpString("可选授权画布 ID"), "offset": map[string]any{"type": "integer", "minimum": 0}}, "resourceId"), true, "resources", "read")
+	add("resource_list", "传 page=1 或任一筛选项检索本人素材库，返回 assetId、resourceId 和文件夹。仅传 limit 或不传参时保留最近资源列表。", mcpObject(map[string]any{
+		"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 50}, "page": page,
+		"query":    map[string]any{"type": "string", "maxLength": 160, "description": "标题、文件名或关键词"},
+		"kind":     map[string]any{"type": "string", "enum": []string{"image", "video", "audio", "model", "text", "entity"}},
+		"category": map[string]any{"type": "string", "maxLength": 32},
+		"folderId": map[string]any{"type": "string", "maxLength": 36, "description": "素材文件夹 ID，空串表示未分类"},
+	}), true, "resources", "read")
+	add("resource_read", "读取就绪资源。图片可指定 thumbnail 优先读取缩略图，文本可分段。受限令牌须提供引用该资源的授权 canvasId。", mcpObject(map[string]any{"resourceId": mcpString("资源 ID"), "canvasId": mcpString("可选授权画布 ID"), "variant": map[string]any{"type": "string", "enum": []string{"thumbnail", "original"}}, "offset": map[string]any{"type": "integer", "minimum": 0}}, "resourceId"), true, "resources", "read")
+	add("canvas_add_assets", "按 resource_list 返回的素材 ID 向画布添加图片、视频、音频或 3D 节点。使用最新画布快照，不复制文件。", mcpObject(map[string]any{
+		"canvasId": mcpString("授权画布 ID"), "snapshotHash": mcpString("canvas_get_state 返回的 snapshotHash"),
+		"idempotencyKey": map[string]any{"type": "string", "minLength": 8, "maxLength": 128},
+		"assetIds":       map[string]any{"type": "array", "items": map[string]any{"type": "string", "minLength": 1, "maxLength": 80}, "minItems": 1, "maxItems": 20, "uniqueItems": true},
+	}, "canvasId", "snapshotHash", "idempotencyKey", "assetIds"), false, "read", "resources", "write")
 	add("canvas_inspect_image", "读取画布图片字节交给外部 Agent 自己观察，不调用站内视觉模型。每次一张。", mcpObject(map[string]any{"canvasId": mcpString("画布 ID"), "nodeId": mcpString("图片节点 ID")}, "canvasId", "nodeId"), true, "resources", "read")
 	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
 	return tools
@@ -281,7 +331,7 @@ func (s *Service) MCPCallTool(ctx context.Context, principal *MCPAccessPrincipal
 				group = "skills"
 			case "model", "generate", "generation":
 				group = "generation"
-			case "canvas", "task", "operation", "resource", "previs":
+			case "canvas", "task", "operation", "resource", "previs", "ecommerce":
 			default:
 				group = "context"
 			}
@@ -290,7 +340,9 @@ func (s *Service) MCPCallTool(ctx context.Context, principal *MCPAccessPrincipal
 		if requested != "" {
 			return nil, NotFound("工具不存在或未获授权")
 		}
-		return map[string]any{"version": 2, "scopes": principal.Scopes, "canvasIds": principal.CanvasIDs, "tools": groups, "limits": map[string]any{"batch": mcpBatchLimit, "argumentsBytes": repository.MCPOperationArgumentsLimit, "pending": repository.MCPOperationPendingLimit, "quoteSeconds": int(cloudAgentMediaQuoteLifetime.Seconds()), "waitSeconds": 20}, "workflow": "按需读取技能、画布和 model_list，复制一种 selection。generation_quote 可试算。generate_media 或 generate_media_batch 准备草稿，用户在网站审批后调用 generation_submit 或 generation_submit_batch。断线用 operation_list 恢复。", "mediaApproval": "website_required", "localSkillInstallation": false}, nil
+		return map[string]any{"version": 2, "scopes": principal.Scopes, "canvasIds": principal.CanvasIDs, "tools": groups, "limits": map[string]any{"batch": mcpBatchLimit, "argumentsBytes": repository.MCPOperationArgumentsLimit, "pending": repository.MCPOperationPendingLimit, "quoteSeconds": int(cloudAgentMediaQuoteLifetime.Seconds()), "waitSeconds": 20}, "workflow": "批量修改可先用 canvas_preview_edits 核对影响。按需读取技能、画布和 model_list，复制一种 selection。generation_quote 可试算。generate_media 或 generate_media_batch 准备草稿，用户在网站审批后调用 generation_submit 或 generation_submit_batch。断线用 operation_list 恢复。", "mediaApproval": "website_required", "localSkillInstallation": false}, nil
+	case "canvas_preview_edits":
+		return mcpPreviewEdits(s.repo.WithContext(ctx), principal.UserID, canvasID, args)
 	case "canvas_list":
 		return s.mcpListCanvases(principal, args)
 	case "canvas_create":
@@ -319,6 +371,8 @@ func (s *Service) MCPCallTool(ctx context.Context, principal *MCPAccessPrincipal
 			return nil, Forbidden("限定画布令牌不能读取账号全局作品目录")
 		}
 		return s.ListProjectsPage(principal.UserID, max(1, mcpInt(args, "page")), 30)
+	case "ecommerce_project_list", "ecommerce_product_read", "ecommerce_plan_read", "ecommerce_script_read", "ecommerce_results_list":
+		return s.mcpEcommerceTool(ctx, principal, name, args)
 	case "generate_media":
 		return s.MCPPrepareGeneration(ctx, principal, raw)
 	case "generation_quote":
@@ -361,11 +415,18 @@ func (s *Service) MCPCallTool(ctx context.Context, principal *MCPAccessPrincipal
 		if !principal.AllowCanvas(task.ProjectID) || !strings.HasPrefix(task.Type, "canvas_") {
 			return nil, Forbidden("仅允许取消已授权画布的生成任务")
 		}
+		if _, err = s.repo.CanvasProjectMetadata(principal.UserID, task.ProjectID); err != nil {
+			return nil, NotFound("画布任务不可用")
+		}
 		cancelled, err := s.CancelTask(ctx, principal.UserID, task.ID)
 		if err != nil {
 			return nil, err
 		}
 		return map[string]any{"taskId": cancelled.ID, "status": cancelled.Status, "cancellationRequested": true}, nil
+	case "canvas_add_assets":
+		call := cloudAgentCall{ID: stringValue(args["idempotencyKey"])}
+		call.Function.Name, call.Function.Arguments = name, string(raw)
+		return s.mcpWriteCanvas(ctx, principal, canvasID, raw, call, cloudAgentToolHandler{Write: mcpAddCanvasAssets})
 	case "resource_list", "resource_read", "canvas_inspect_image":
 		return s.mcpResourceTool(ctx, principal, name, args)
 	}
@@ -404,7 +465,7 @@ func (s *Service) mcpWriteCanvas(ctx context.Context, p *MCPAccessPrincipal, can
 		if _, e := s.lockMCPAccessPrincipal(repo, p); e != nil {
 			return e
 		}
-		op := &model.MCPOperation{ID: newID(), UserID: p.UserID, TokenID: p.TokenID, CanvasID: canvasID, ToolName: call.Function.Name, IdempotencyKey: call.ID, ArgumentsJSON: string(raw), ArgumentsHash: creationHash(json.RawMessage(raw)), Status: "completed", ResultJSON: "{}", PreparedJSON: "{}", TaskIDsJSON: "[]", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+		op := &model.MCPOperation{ID: newID(), UserID: p.UserID, TokenID: p.TokenID, SourceName: p.SourceName, CanvasID: canvasID, ToolName: call.Function.Name, IdempotencyKey: call.ID, ArgumentsJSON: string(raw), ArgumentsHash: creationHash(json.RawMessage(raw)), Status: "completed", ResultJSON: "{}", PreparedJSON: "{}", TaskIDsJSON: "[]", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 		created, stored, e := repo.CreateMCPOperation(op, repository.MCPOperationRecordLimit)
 		if e != nil {
 			return e
@@ -414,6 +475,11 @@ func (s *Service) mcpWriteCanvas(ctx context.Context, p *MCPAccessPrincipal, can
 		}
 		if e = repo.LockCanvasMutation(p.UserID, canvasID); e != nil {
 			return e
+		}
+		if call.Function.Name == agenttool.CanvasApplyOps {
+			if e = mcpCheckEditSnapshot(repo, p.UserID, canvasID, raw); e != nil {
+				return e
+			}
 		}
 		result, e = binding.Write(repo, p.UserID, canvasID, call, policy)
 		if e != nil {
@@ -449,7 +515,7 @@ func (s *Service) mcpCreateCanvas(ctx context.Context, p *MCPAccessPrincipal, ar
 		if _, err := s.lockMCPAccessPrincipal(repo, p); err != nil {
 			return err
 		}
-		op := &model.MCPOperation{ID: newID(), UserID: p.UserID, TokenID: p.TokenID, CanvasID: id, ToolName: "canvas_create", IdempotencyKey: key, ArgumentsJSON: string(raw), ArgumentsHash: creationHash(raw), Status: model.MCPOperationCompleted, ResultJSON: "{}", PreparedJSON: "{}", TaskIDsJSON: "[]"}
+		op := &model.MCPOperation{ID: newID(), UserID: p.UserID, TokenID: p.TokenID, SourceName: p.SourceName, CanvasID: id, ToolName: "canvas_create", IdempotencyKey: key, ArgumentsJSON: string(raw), ArgumentsHash: creationHash(raw), Status: model.MCPOperationCompleted, ResultJSON: "{}", PreparedJSON: "{}", TaskIDsJSON: "[]"}
 		created, stored, err := repo.CreateMCPOperation(op, repository.MCPOperationRecordLimit)
 		if err != nil {
 			return err

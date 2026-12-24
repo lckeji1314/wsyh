@@ -2,15 +2,15 @@
    颜色只消费 --auth-* 与全局语义 token，自定义皮肤的登录配色同样生效。 */
 
 .auth-panel {
+    --auth-outline: color-mix(in srgb, var(--foreground) 16%, transparent);
+    --unified-input-surface: var(--auth-card-bg);
+    --unified-input-surface-hover: color-mix(in srgb, var(--foreground) 2%, var(--auth-card-bg));
+    --unified-input-surface-focus: var(--auth-card-bg);
+    --unified-input-placeholder: color-mix(in srgb, var(--foreground) 48%, transparent);
     width: 100%;
+    min-width: 0;
+    container-type: inline-size;
     color: var(--foreground);
-}
-
-.auth-panel.is-page {
-    padding: var(--space-8);
-    border-radius: var(--r-2xl);
-    background: var(--auth-card-bg);
-    box-shadow: var(--elevation-card-hover);
 }
 
 .auth-panel-header {
@@ -19,8 +19,11 @@
 
 .auth-panel-title {
     margin: 0;
-    font-size: var(--fs-title);
-    font-weight: 600;
+    font-family: var(--font-heading);
+    font-size: clamp(var(--fs-title), 7cqi, calc(var(--fs-title) + var(--space-2)));
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+    font-weight: 650;
     letter-spacing: var(--ls-title);
     line-height: var(--lh-heading);
 }
@@ -52,6 +55,7 @@
 .auth-form-fields {
     display: flex;
     flex-direction: column;
+    min-width: 0;
     gap: var(--space-4);
 }
 
@@ -72,54 +76,156 @@
     font-size: var(--fs-caption);
 }
 
-.auth-form-pair {
+.auth-field {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-3);
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    row-gap: var(--space-2);
 }
 
-@media (max-width: 420px) {
-    .auth-form-pair {
-        grid-template-columns: minmax(0, 1fr);
-        gap: var(--space-4);
-    }
+.auth-field > label {
+    font-weight: 500;
+    font-size: var(--fs-ui);
+    line-height: var(--lh-body);
 }
 
-/* --- 方式切换：下划线标签。选中只改颜色与下划线，不改字重。 --- */
+.auth-field > .auth-field-action {
+    grid-area: 1 / 2;
+    margin-inline-start: var(--space-2);
+}
+
+.auth-field > :not(label, .auth-field-action) {
+    grid-column: 1 / -1;
+}
+
+/* 只给认证表单最外层控件画细边和聚焦圈，不影响密码框的内层 input。 */
+.auth-panel .ant-input-outlined {
+    min-height: calc(var(--space-10) + var(--space-1));
+    padding-inline: var(--space-3);
+    border-color: var(--auth-outline) !important;
+    font-size: var(--fs-body);
+    transition:
+        border-color var(--motion-state),
+        box-shadow var(--motion-state),
+        background-color var(--motion-state) !important;
+}
+
+.auth-panel .ant-input-outlined:hover {
+    border-color: color-mix(in srgb, var(--foreground) 30%, transparent) !important;
+}
+
+.auth-panel .ant-input-outlined:focus-within {
+    border-color: var(--control-focus-ring) !important;
+    box-shadow: var(--focus-ring-soft) !important;
+}
+
+.auth-panel .ant-input-prefix {
+    margin-inline-end: var(--space-2);
+    color: var(--auth-muted);
+}
+
+.auth-panel .ant-input-prefix svg,
+.auth-providers svg,
+.auth-recovery-recipient svg {
+    width: var(--space-4);
+    height: var(--space-4);
+    stroke-width: 1.75;
+}
+
+.auth-panel .auth-form > .ant-btn,
+.auth-panel .auth-code-button,
+.auth-providers .ant-btn {
+    min-height: calc(var(--space-10) + var(--space-1));
+    height: auto;
+    padding-block: var(--space-2);
+    border-radius: var(--r-lg);
+    font-size: var(--fs-body);
+    white-space: normal;
+}
+
+.auth-panel .auth-form > .ant-btn-primary {
+    font-weight: 600;
+}
+
+.auth-providers {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr));
+    gap: var(--space-2);
+}
+
+.auth-providers > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+}
+
+.auth-providers .ant-btn {
+    padding-inline: var(--space-2);
+    font-size: var(--fs-ui);
+}
+
+.auth-panel .auth-agreement-row {
+    flex-wrap: wrap;
+    padding: 0;
+    gap: var(--space-1);
+    background: none;
+    border: none;
+    font-size: var(--fs-caption);
+}
+
+.auth-panel .auth-agreement-row .ant-checkbox-wrapper {
+    max-width: 100%;
+}
+
+.auth-panel .auth-agreement-link {
+    overflow-wrap: anywhere;
+}
+
+.auth-panel .auth-form > .ant-btn-primary + .auth-form-switch {
+    margin-top: calc(-1 * var(--space-2));
+    font-size: var(--fs-caption);
+}
+
+/* 方式切换沿用 tablist 语义；滑块只负责视觉反馈。 */
 .auth-tabs {
     display: flex;
-    gap: var(--space-8);
-    border-bottom: var(--control-border-width) solid var(--border);
+    align-items: stretch;
+    padding: var(--space-1);
+    border-radius: var(--r-lg);
+    background: color-mix(in srgb, var(--foreground) 5.5%, transparent);
 }
 
 .auth-tab {
     position: relative;
-    padding: 0 0 var(--space-3);
+    flex: 1;
+    min-width: 0;
+    padding: var(--space-2) var(--space-1);
     border: 0;
+    border-radius: var(--r-md);
     background: none;
     color: var(--auth-muted);
     cursor: pointer;
-    font-size: var(--fs-body);
+    font-size: var(--fs-ui);
     font-weight: 500;
     line-height: 1.5;
-    white-space: nowrap;
+    text-wrap: balance;
     transition: color var(--motion-instant) ease-out;
+}
+
+.auth-tab-indicator {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: var(--auth-card-bg);
+    box-shadow: var(--elevation-card);
+}
+
+.auth-tab-text {
+    position: relative;
 }
 
 .auth-tab:hover,
 .auth-tab[aria-selected="true"] {
     color: var(--foreground);
-}
-
-.auth-tab[aria-selected="true"]::after {
-    position: absolute;
-    right: 0;
-    bottom: calc(var(--control-border-width) * -1);
-    left: 0;
-    height: 2px;
-    border-radius: 2px;
-    background: var(--foreground);
-    content: "";
 }
 
 .auth-tab:focus-visible {
@@ -154,12 +260,6 @@
 }
 
 /* --- 文字入口、切换提示与协议说明 --- */
-.auth-form-aside {
-    display: flex;
-    justify-content: flex-end;
-    margin-top: calc(var(--space-2) * -1);
-}
-
 .auth-form-link {
     display: inline;
     margin: 0;
@@ -224,6 +324,120 @@
 .auth-form-divider.ant-divider {
     margin: 0;
     font-size: var(--fs-caption);
+}
+
+.auth-recovery-steps,
+.auth-recovery-steps li,
+.auth-recovery-steps li span,
+.auth-recovery-recipient {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.auth-recovery-steps {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    color: var(--auth-muted);
+    font-size: var(--fs-ui);
+}
+
+.auth-recovery-steps::before {
+    min-width: var(--space-4);
+    height: var(--control-border-width);
+    flex: 1;
+    background: var(--border);
+    content: "";
+}
+
+.auth-recovery-steps li:first-child {
+    order: -1;
+}
+
+.auth-recovery-steps li span {
+    width: var(--space-6);
+    height: var(--space-6);
+    flex: none;
+    justify-content: center;
+    border-radius: var(--r-full);
+    background: var(--auth-panel-bg);
+    font-size: var(--fs-caption);
+}
+
+.auth-recovery-steps svg {
+    width: var(--space-4);
+    color: var(--foreground);
+}
+
+.auth-recovery-steps [aria-current] {
+    color: var(--foreground);
+    font-weight: 600;
+}
+
+.auth-recovery-steps [aria-current] span {
+    background: var(--foreground);
+    color: var(--auth-card-bg);
+}
+
+.auth-recovery-recipient {
+    padding: var(--space-3);
+    border-radius: var(--r-lg);
+    background: var(--auth-panel-bg);
+    font-size: var(--fs-ui);
+}
+
+.auth-recovery-recipient bdi {
+    flex: 1;
+    overflow-wrap: anywhere;
+}
+
+.auth-recovery-recipient > :not(bdi) {
+    flex: none;
+}
+
+.auth-mail-help {
+    color: var(--auth-muted);
+    font-size: var(--fs-caption);
+    line-height: var(--lh-body);
+}
+
+.auth-mail-help summary {
+    width: fit-content;
+    cursor: pointer;
+}
+
+.auth-mail-help summary:focus-visible {
+    outline: var(--focus-ring-width) solid var(--ring);
+    outline-offset: var(--space-1);
+}
+
+.auth-mail-help[open] summary {
+    margin-bottom: var(--space-1);
+    color: var(--foreground);
+}
+
+@container (max-width: 335px) {
+    .auth-tab {
+        font-size: var(--fs-caption);
+        padding-inline: var(--space-half);
+    }
+
+    .auth-code-row {
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--space-2);
+    }
+}
+
+@media (pointer: coarse) {
+    .auth-panel .ant-input-outlined,
+    .auth-panel .ant-input-affix-wrapper .ant-input {
+        font-size: var(--fs-heading);
+    }
+
+    .auth-tab {
+        min-height: var(--space-10);
+    }
 }
 
 /* 浏览器自动填充默认会刷成浅蓝底；改用卡片底色并保持主题前景色。 */

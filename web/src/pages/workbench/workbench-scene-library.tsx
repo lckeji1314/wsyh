@@ -8,9 +8,9 @@ import { cn } from "@/lib/utils";
 import type { WorkbenchKind, WorkbenchTool } from "@/services/api/workbench";
 
 import { SceneGlyph } from "./workbench-composer";
-import { filterWorkbenchTools, toolMatchesFacet, WORKBENCH_SCENE_FACETS, workbenchPageCategories, workbenchToolSubtitle } from "./workbench-presets";
+import { filterWorkbenchTools, toolMatchesFacet, WORKBENCH_SCENE_FACETS, workbenchPageCategories, workbenchPageTools, workbenchToolSubtitle } from "./workbench-presets";
 
-const FACET_CATEGORIES = new Set(["all", "recommended", "ecommerce", "product"]);
+const FACET_CATEGORIES = new Set(["all", "recommended", "ecommerce"]);
 
 function sceneRequirement(tool: WorkbenchTool) {
     const required = tool.inputContract?.slots.filter((slot) => slot.required || slot.minCount > 0) || [];
@@ -43,22 +43,23 @@ export function SceneLibraryModal({
     const [query, setQuery] = useState("");
     const [category, setCategory] = useState("all");
     const [facetKey, setFacetKey] = useState("");
-    const categories = useMemo(() => [{ value: "all", label: "全部" }, ...workbenchPageCategories(tools)], [tools]);
+    const categories = useMemo(() => [{ value: "all", label: "全部工具" }, ...workbenchPageCategories(tools)], [tools]);
+    const ordered = useMemo(() => workbenchPageTools(tools), [tools]);
     const facets = WORKBENCH_SCENE_FACETS[kind];
     const showFacets = FACET_CATEGORIES.has(category);
     const facet = showFacets ? facets.find((item) => item.key === facetKey) : undefined;
-    const filtered = useMemo(() => filterWorkbenchTools(tools, category, query, facet), [category, facet, query, tools]);
-    const counts = useMemo(() => new Map(categories.map((item) => [item.value, filterWorkbenchTools(tools, item.value, "").length])), [categories, tools]);
-    const visibleFacets = useMemo(() => facets.filter((item) => filterWorkbenchTools(tools, category, "").some((tool) => toolMatchesFacet(tool, item))), [category, facets, tools]);
+    const filtered = useMemo(() => filterWorkbenchTools(ordered, category, query, facet), [category, facet, query, ordered]);
+    const counts = useMemo(() => new Map(categories.map((item) => [item.value, filterWorkbenchTools(tools, item.value, query).length])), [categories, tools, query]);
+    const visibleFacets = useMemo(() => {
+        const group = filterWorkbenchTools(tools, category, "");
+        return facets.filter((item) => group.some((tool) => toolMatchesFacet(tool, item)));
+    }, [category, facets, tools]);
 
     useEffect(() => {
         if (!open) return;
-        const selected = tools.find((tool) => tool.id === selectedId);
-        setCategory(selected && categories.some((item) => item.value === selected.categoryId) ? selected.categoryId : "all");
+        setCategory("all");
         setFacetKey("");
         setQuery("");
-        // 只在打开时定位到当前场景所在分类，浏览过程中不被目录刷新打断。
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open]);
 
     return (
@@ -66,16 +67,24 @@ export function SceneLibraryModal({
             <div className="wb-library">
                 <header className="wb-library-head">
                     <div className="wb-library-title">
-                        <h2>选择出品场景</h2>
+                        <h2>{kind === "image" ? "选择图片工具" : "选择视频工具"}</h2>
                         <p>{kind === "image" ? "选定后自动套用提示词模板，并提示需要上传的商品素材" : "选定后自动套用镜头模板，并提示首帧等素材要求"}</p>
                     </div>
-                    <Input className="wb-library-search" aria-label="搜索场景" prefix={<Search className="size-4" />} allowClear value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索场景，如 白底、模特、开箱" />
+                    <Input
+                        className="wb-library-search"
+                        aria-label="搜索工具"
+                        prefix={<Search className="size-4" />}
+                        allowClear
+                        value={query}
+                        onChange={(event) => setQuery(event.target.value)}
+                        placeholder={kind === "image" ? "搜索白底、上脚、换背景等" : "搜索环绕、开箱、运镜等"}
+                    />
                     <button type="button" className="wb-icon-button" data-icon-only aria-label="关闭" onClick={onClose}>
                         <X />
                     </button>
                 </header>
                 <div className="wb-library-body">
-                    <nav className="wb-library-rail" aria-label="场景分类">
+                    <nav className="wb-library-rail" aria-label="工具分类">
                         {categories.map((item) => (
                             <button
                                 key={item.value}

@@ -24,13 +24,14 @@ const modes = [
     },
 ];
 
-export function CreationModeMenu({ mode, onChange, disabled = false }: { mode: CreationMode; onChange: (mode: CreationMode) => void; disabled?: boolean }) {
+export function CreationModeMenu({ mode, onChange, onOpenChange, disabled = false }: { mode: CreationMode; onChange: (mode: CreationMode) => void; onOpenChange?: (open: boolean) => void; disabled?: boolean }) {
     const selected = modes.find((item) => item.key === mode)!;
     const Icon = selected.icon;
     return (
         <Dropdown
             trigger={["click"]}
             placement="topLeft"
+            onOpenChange={onOpenChange}
             menu={{
                 selectedKeys: [mode],
                 items: modes.map(({ key, label, icon: ItemIcon }) => ({

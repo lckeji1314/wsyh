@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { App, Button, Checkbox, Divider, Input } from "antd";
-import { Info, TriangleAlert, MessageCircle } from "lucide-react";
+import { Info, KeyRound, LockKeyhole, MessageCircle, TriangleAlert, UserRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { VerificationFields } from "@/components/auth/verification-fields";
@@ -55,8 +55,8 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
     const [referralCode] = useState(readReferralCode);
     const agreement = useAuthAgreement(settings);
 
-    // 验证码登录排在密码登录之前；配置读取失败时只保留密码登录。
-    const methods: LoginMethod[] = [...(settings ? verificationMethods(settings, "login") : []), "password"];
+    // 始终先展示密码登录，配置加载完成时保留用户已选的可用方式。
+    const methods: LoginMethod[] = ["password", ...(settings ? verificationMethods(settings, "login") : [])];
     const method = pending ? "password" : chosenMethod && methods.includes(chosenMethod) ? chosenMethod : methods[0];
     const canRegister = Boolean(settings && (settings.firstUser || settings.registrationEnabled));
     const showLinuxDO = Boolean(settings?.linuxdoEnabled && !settings.smsAndEmailRegistration && !pending);
@@ -108,7 +108,11 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
     const submitLogin = async () => {
         try {
             if (method !== "password" && !verification.ticket) throw new Error(t("auth.login.needCode"));
-            const result = await captcha.run((proof) => (method === "password" ? login({ username: username.trim(), password, autoRegister: canRegister, ...proof }) : loginVerification({ ...verification, ...proof })));
+            const result = await captcha.run((proof) => {
+                // 只在发起登录请求时勾选，发码、取消人机验证和注册提交不改变用户的选择。
+                if (showAgreement) setAgreementAccepted(true);
+                return method === "password" ? login({ username: username.trim(), password, autoRegister: canRegister, ...proof }) : loginVerification({ ...verification, ...proof });
+            });
             if ("totp" in result) return onTOTP();
             await finish(t("auth.login.success"), result.user.id);
         } catch (error) {
@@ -248,49 +252,73 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
             <div {...(!pending && methods.length > 1 ? { role: "tabpanel", id: authTabPanelId(tabsId), "aria-labelledby": authTabId(tabsId, method) } : {})} className="auth-form-fields">
                 {method === "password" ? (
                     <>
-                        <Input
-                            size="large"
-                            value={username}
-                            onChange={(event) => setUsername(event.target.value)}
-                            aria-label={t("auth.login.account")}
-                            placeholder={t("auth.login.accountPlaceholder")}
-                            autoComplete="username"
-                            required
-                            // 进入补充注册后账号锁定，改账号需要点「修改账号」回到登录。
-                            readOnly={Boolean(pending)}
-                        />
-                        <Input.Password
-                            size="large"
-                            value={password}
-                            onChange={(event) => setPassword(event.target.value)}
-                            aria-label={t("auth.login.passwordLabel")}
-                            placeholder={pending ? t("auth.register.passwordPlaceholder") : t("auth.login.passwordPlaceholder")}
-                            autoComplete={pending ? "new-password" : "current-password"}
-                            required
-                        />
+                        <div className="auth-field">
+                            <label htmlFor={`${tabsId}-account`}>{t("auth.login.account")}</label>
+                            <Input
+                                id={`${tabsId}-account`}
+                                size="large"
+                                prefix={<UserRound aria-hidden />}
+                                value={username}
+                                onChange={(event) => setUsername(event.target.value)}
+                                aria-label={t("auth.login.account")}
+                                placeholder={t("auth.login.accountPlaceholder")}
+                                autoComplete="username"
+                                required
+                                // 进入补充注册后账号锁定，改账号需要点「修改账号」回到登录。
+                                readOnly={Boolean(pending)}
+                            />
+                        </div>
+                        <div className="auth-field">
+                            <label htmlFor={`${tabsId}-password`}>{t("auth.login.passwordLabel")}</label>
+                            <Input.Password
+                                id={`${tabsId}-password`}
+                                size="large"
+                                prefix={<LockKeyhole aria-hidden />}
+                                value={password}
+                                onChange={(event) => setPassword(event.target.value)}
+                                aria-label={t("auth.login.passwordLabel")}
+                                placeholder={pending ? t("auth.register.passwordPlaceholder") : t("auth.login.passwordPlaceholder")}
+                                autoComplete={pending ? "new-password" : "current-password"}
+                                required
+                            />
+                            {!pending && (
+                                <button type="button" className="auth-form-link auth-field-action" disabled={submitting || captcha.busy} onClick={() => onViewChange("recovery")}>
+                                    {t("auth.login.forgot")}
+                                </button>
+                            )}
+                        </div>
                         {pending ? (
                             <>
-                                <Input.Password
-                                    size="large"
-                                    value={confirmPassword}
-                                    onChange={(event) => setConfirmPassword(event.target.value)}
-                                    aria-label={t("auth.register.confirmPassword")}
-                                    placeholder={t("auth.register.confirmPlaceholder")}
-                                    autoComplete="new-password"
-                                    required
-                                    autoFocus
-                                />
-                                {showEmailField ? (
-                                    <Input
+                                <div className="auth-field">
+                                    <label htmlFor={`${tabsId}-confirm`}>{t("auth.register.confirmPassword")}</label>
+                                    <Input.Password
+                                        id={`${tabsId}-confirm`}
+                                        prefix={<LockKeyhole aria-hidden />}
                                         size="large"
-                                        type="email"
-                                        value={email}
-                                        onChange={(event) => setEmail(event.target.value)}
-                                        aria-label={emailRequired ? t("auth.verification.email") : t("auth.register.emailOptional")}
-                                        placeholder={emailRequired ? t("auth.login.emailRequiredPlaceholder") : t("auth.register.emailPlaceholder")}
-                                        autoComplete="email"
-                                        required={emailRequired}
+                                        value={confirmPassword}
+                                        onChange={(event) => setConfirmPassword(event.target.value)}
+                                        aria-label={t("auth.register.confirmPassword")}
+                                        placeholder={t("auth.register.confirmPlaceholder")}
+                                        autoComplete="new-password"
+                                        required
+                                        autoFocus
                                     />
+                                </div>
+                                {showEmailField ? (
+                                    <div className="auth-field">
+                                        <label htmlFor={`${tabsId}-email`}>{emailRequired ? t("auth.verification.email") : t("auth.register.emailOptional")}</label>
+                                        <Input
+                                            size="large"
+                                            id={`${tabsId}-email`}
+                                            type="email"
+                                            value={email}
+                                            onChange={(event) => setEmail(event.target.value)}
+                                            aria-label={emailRequired ? t("auth.verification.email") : t("auth.register.emailOptional")}
+                                            placeholder={emailRequired ? t("auth.login.emailRequiredPlaceholder") : t("auth.register.emailPlaceholder")}
+                                            autoComplete="email"
+                                            required={emailRequired}
+                                        />
+                                    </div>
                                 ) : null}
                                 {registerMethods.length > 1 ? (
                                     <AuthTabs
@@ -307,13 +335,7 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
                                 ) : null}
                                 {registerMethod ? <VerificationFields key={registerMethod} purpose="register" method={registerMethod} value={registerVerification} onChange={setRegisterVerification} disabled={submitting} captcha={captcha} /> : null}
                             </>
-                        ) : (
-                            <div className="auth-form-aside">
-                                <button type="button" className="auth-form-link" onClick={() => onViewChange("recovery")}>
-                                    {t("auth.login.forgot")}
-                                </button>
-                            </div>
-                        )}
+                        ) : null}
                     </>
                 ) : (
                     <VerificationFields key={method} purpose="login" method={method} value={verification} onChange={setVerification} disabled={submitting} captcha={captcha} />
@@ -323,7 +345,7 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
             {showAgreement ? (
                 <div className="auth-agreement-row" data-accepted={agreementAccepted ? "true" : "false"}>
                     <Checkbox checked={agreementAccepted} onChange={(event) => setAgreementAccepted(event.target.checked)}>
-                        <span className="auth-agreement-label">{pending ? t("auth.register.agree") : t("auth.login.agreeForSignup")}</span>
+                        <span className="auth-agreement-label">{pending ? t("auth.register.agree") : t("auth.login.agreementPrefix")}</span>
                     </Checkbox>
                     <button type="button" className="auth-agreement-link" onClick={() => setAgreementOpen(true)}>
                         《{agreement.title}》
@@ -339,22 +361,24 @@ export function AuthLoginForm({ settings, settingsFailed, onReloadSettings, next
                     <Divider plain className="auth-scene-divider auth-form-divider">
                         {t("common.or")}
                     </Divider>
-                    {/* 新 Linux.do 账号同样需要同意协议：勾选后才携带同意标志，否则只能登录已绑定账号。 */}
-                    {showLinuxDO ? (
-                        <Button size="large" block icon={<LinuxDOIcon />} href={linuxDOLoginURL(next, agreementAccepted || undefined)}>
-                            {t("auth.login.linuxdo")}
-                        </Button>
-                    ) : null}
-                    {showOIDC ? (
-                        <Button size="large" block href={oidcLoginURL(next, agreementAccepted)}>
-                            {t("auth.login.oidc")}
-                        </Button>
-                    ) : null}
-                    {showWechat ? (
-                        <Button size="large" block icon={<MessageCircle className="size-4" aria-hidden="true" />} href={wechatLoginURL(next, agreementAccepted)}>
-                            {t("auth.login.wechat", { defaultValue: "使用微信登录" })}
-                        </Button>
-                    ) : null}
+                    <div className="auth-providers">
+                        {/* 新 Linux.do 账号同样需要同意协议：勾选后才携带同意标志，否则只能登录已绑定账号。 */}
+                        {showLinuxDO ? (
+                            <Button size="large" block icon={<LinuxDOIcon />} href={linuxDOLoginURL(next, agreementAccepted || undefined)}>
+                                {t("auth.login.linuxdo")}
+                            </Button>
+                        ) : null}
+                        {showOIDC ? (
+                            <Button size="large" block icon={<KeyRound aria-hidden />} href={oidcLoginURL(next, agreementAccepted)}>
+                                {t("auth.login.oidc")}
+                            </Button>
+                        ) : null}
+                        {showWechat ? (
+                            <Button size="large" block icon={<MessageCircle className="size-4" aria-hidden="true" />} href={wechatLoginURL(next, agreementAccepted)}>
+                                {t("auth.login.wechat", { defaultValue: "使用微信登录" })}
+                            </Button>
+                        ) : null}
+                    </div>
                 </>
             ) : null}
             {settings && !showAgreement ? (

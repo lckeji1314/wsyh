@@ -20,7 +20,7 @@ import (
 
 const mcpAccessTokenPrefix = "wsyh_mcp_"
 
-var mcpAccessScopes = []string{"read", "write", "generate", "skills", "resources", "projects", "memory"}
+var mcpAccessScopes = []string{"read", "write", "generate", "skills", "resources", "projects", "memory", "ecommerce"}
 
 type MCPAccessTokenInput struct {
 	Name          string   `json:"name"`
@@ -53,6 +53,7 @@ type MCPAccessTokenCreated struct {
 // MCPAccessPrincipal carries only authorization identity, never the credential.
 // Resource ownership must still be checked by each business service.
 type MCPAccessPrincipal struct {
+	SourceName   string   `json:"-"`
 	UserID       string   `json:"-"`
 	TokenID      string   `json:"-"`
 	Scopes       []string `json:"scopes"`
@@ -259,7 +260,7 @@ func (s *Service) AuthenticateMCPAccessToken(raw string, visitorIP ...string) (*
 		return nil, Unauthorized("MCP 访问令牌无效或已失效")
 	}
 	row, err := s.repo.MCPAccessTokenByHash(mcpAccessTokenHash(raw))
-	credentialID := ""
+	credentialID, source := "", ""
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		credential, credentialErr := s.repo.MCPClientCredentialByHash(mcpAccessTokenHash(raw))
 		if errors.Is(credentialErr, gorm.ErrRecordNotFound) {
@@ -271,7 +272,7 @@ func (s *Service) AuthenticateMCPAccessToken(raw string, visitorIP ...string) (*
 		if credential.RevokedAt != nil {
 			return nil, Unauthorized("MCP 访问令牌无效或已失效")
 		}
-		credentialID = credential.ID
+		credentialID, source = credential.ID, credential.Name
 		row, err = s.repo.MCPAccessTokenForUser(credential.UserID, credential.TokenID)
 	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -291,7 +292,10 @@ func (s *Service) AuthenticateMCPAccessToken(raw string, visitorIP ...string) (*
 	if err != nil {
 		return nil, err
 	}
-	principal := &MCPAccessPrincipal{UserID: row.UserID, TokenID: row.ID, Scopes: view.Scopes, CanvasIDs: view.CanvasIDs, Revision: view.Revision, CredentialID: credentialID}
+	if source == "" {
+		source = row.Name
+	}
+	principal := &MCPAccessPrincipal{SourceName: source, UserID: row.UserID, TokenID: row.ID, Scopes: view.Scopes, CanvasIDs: view.CanvasIDs, Revision: view.Revision, CredentialID: credentialID}
 	if len(visitorIP) > 0 {
 		principal.IP = strings.TrimSpace(visitorIP[0])
 	}

@@ -1,5 +1,6 @@
 import type { EcommerceDraft } from "@/services/api/ecommerce";
 import { marketingPlanSlots } from "./marketing-materials";
+import { productionGroupIssue } from "./production-groups";
 
 export type ProductField = "claims" | "scene" | "audience" | "colors" | "materials" | "specifications" | "dimensions" | "packaging" | "brand" | "pricePosition" | "lockedDetails";
 type TypeConfig = { brief: string; fields: ProductField[]; required?: ProductField[]; defaultCount: number; noText?: boolean };
@@ -8,7 +9,7 @@ export const ecommerceTypeConfig: Record<string, TypeConfig> = {
     main: { brief: "主体完整、卖点聚焦。主图文案和平台规范请以当前官方要求复核。", fields: ["claims", "lockedDetails", "brand"], defaultCount: 5 },
     secondary: { brief: "与主图互补，展示用户提供的其他角度、场景和真实细节。", fields: ["scene", "claims", "lockedDetails"], defaultCount: 5 },
     sku: { brief: "每个 SKU 独立指定名称、颜色、规格与参考图，数量由 SKU 项目相加。", fields: ["colors", "specifications", "lockedDetails"], defaultCount: 1 },
-    white: { brief: "干净白底、准确轮廓和颜色，不添加营销文字。", fields: ["colors", "lockedDetails"], defaultCount: 3, noText: true },
+    white: { brief: "干净白底、准确轮廓和颜色，不添加营销文字。", fields: ["colors", "lockedDetails"], defaultCount: 1, noText: true },
     detail: { brief: "按真实卖点、性能表达、场景、细节、规格和包装规划九张连贯详情页，避免重复内容。", fields: ["claims", "scene", "specifications", "packaging"], defaultCount: 9 },
     scene: { brief: "商品与使用场景要有合理关系，避免无法证实的使用效果。", fields: ["scene", "audience", "lockedDetails"], defaultCount: 4 },
     selling: { brief: "可从商品图可见外观、真实使用情境提炼创意表达；性能卖点须有真实资料。", fields: ["claims", "audience", "lockedDetails"], defaultCount: 4 },
@@ -118,6 +119,8 @@ export function selectedCreationRequirements(draft: EcommerceDraft) {
     return requirements;
 }
 export function typeValidation(draft: EcommerceDraft): string | null {
+    const groupIssue = productionGroupIssue(draft);
+    if (groupIssue) return groupIssue;
     const type = ecommerceTypeConfig[draft.imageType];
     if (!type) return "不支持的创作类型，请重新选择";
     if (draft.imageType === "white" && (draft.modelEnabled || !draft.noText)) return "白底图须关闭模特和画面文字";

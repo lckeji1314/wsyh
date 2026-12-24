@@ -1,28 +1,28 @@
 .creation-home-scroll > .creation-feature-showcase {
     --showcase-height: 176px;
-    --showcase-radius: 16px;
-    --showcase-card-radius: 14px;
-    --showcase-gap: 12px;
+    --showcase-radius: 14px;
+    --showcase-card-radius: 12px;
+    --showcase-gap: 16px;
     --showcase-card-bg: var(--user-surface);
     --showcase-card-border: var(--user-border);
     --showcase-card-hover-border: var(--user-border-strong);
-    --showcase-card-shadow: 0 2px 8px -2px rgba(15, 23, 42, 0.04);
-    --showcase-card-hover-shadow: 0 10px 24px -8px rgba(15, 23, 42, 0.1);
+    --showcase-card-shadow: none;
+    --showcase-card-hover-shadow: 0 8px 20px -10px rgba(15, 23, 42, 0.1);
     display: grid;
-    width: min(1200px, 100%);
-    max-width: 1200px;
-    grid-template-columns: 314px minmax(0, 1fr);
+    width: min(1304px, 100%);
+    max-width: 1304px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     align-items: stretch;
     gap: var(--showcase-gap);
-    margin: var(--space-4) auto var(--space-2);
+    margin: var(--space-5) auto var(--space-2);
 }
 
 .dark .creation-home-scroll > .creation-feature-showcase {
-    --showcase-card-bg: color-mix(in srgb, var(--color-neutral-900) 76%, var(--user-surface));
-    --showcase-card-border: rgba(196, 214, 255, 0.09);
-    --showcase-card-hover-border: rgba(196, 214, 255, 0.2);
-    --showcase-card-shadow: 0 4px 14px -4px rgba(0, 0, 0, 0.36);
-    --showcase-card-hover-shadow: 0 14px 28px -8px rgba(0, 0, 0, 0.56);
+    --showcase-card-bg: var(--user-surface);
+    --showcase-card-border: var(--user-border);
+    --showcase-card-hover-border: var(--user-border-strong);
+    --showcase-card-shadow: none;
+    --showcase-card-hover-shadow: 0 10px 24px -10px rgba(0, 0, 0, 0.48);
 }
 
 /* 左侧 5 图无字主视觉轮播 + 原生锐利排版覆盖 */
@@ -208,14 +208,15 @@
     opacity: 0.45;
 }
 
-/* 右侧 2×3 创意工作台矩阵 */
+/* 右侧 2×3 创意工作台矩阵：占 4 列网格的后 3 列，列间距 16px 与下方灵感广场严格对齐 */
 .creation-showcase-matrix {
+    grid-column: span 3;
     display: grid;
     min-width: 0;
     height: var(--showcase-height);
     grid-template-columns: repeat(3, minmax(0, 1fr));
     grid-template-rows: repeat(2, minmax(0, 1fr));
-    gap: 10px;
+    gap: 12px var(--showcase-gap);
 }
 
 .creation-showcase-card {
@@ -235,10 +236,10 @@
     text-align: left;
     cursor: pointer;
     transition:
-        transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+        transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
         border-color 180ms ease,
         background 180ms ease,
-        box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1);
+        box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .creation-showcase-card[data-tone="cinema"] {
@@ -272,9 +273,13 @@
 }
 
 .creation-showcase-card:hover:not(:disabled) {
-    transform: translateY(-2px);
+    transform: translateY(-1px);
     border-color: var(--showcase-card-hover-border);
     box-shadow: var(--showcase-card-hover-shadow);
+}
+
+.creation-showcase-card[data-tone="neutral"]:hover:not(:disabled) {
+    background: var(--user-surface-hover);
 }
 
 .creation-showcase-card[data-tone="cinema"]:hover:not(:disabled) {
@@ -403,32 +408,38 @@
     line-height: 1.4;
 }
 
-/* 响应式适配 */
-@media (max-width: 1120px) {
-    .creation-home-scroll > .creation-feature-showcase {
-        grid-template-columns: 280px minmax(0, 1fr);
-    }
+/* 响应式适配：按创作首页可用容器宽度切换，避免侧栏展开时溢出 */
+@container creation-home (max-width: 1120px) {
     .creation-showcase-thumb {
         width: 88px;
         flex-basis: 88px;
     }
 }
 
-@media (max-width: 960px) {
+@container creation-home (max-width: 1000px) {
     .creation-home-scroll > .creation-feature-showcase {
         --showcase-height: auto;
         grid-template-columns: minmax(0, 1fr);
     }
     .creation-showcase-carousel {
+        width: 100%;
         height: auto;
         aspect-ratio: 16 / 9;
         max-height: 236px;
     }
     .creation-showcase-matrix {
+        grid-column: auto;
         height: auto;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-columns: repeat(3, minmax(0, 1fr));
         grid-template-rows: none;
         grid-auto-rows: 82px;
+    }
+}
+
+@container creation-home (max-width: 720px) {
+    .creation-showcase-matrix {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        column-gap: 12px;
     }
 }
 

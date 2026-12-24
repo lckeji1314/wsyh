@@ -6,6 +6,7 @@ import { AlertTriangle, ArrowDownToLine, ArrowUpToLine, BookOpen, BookOpenText, 
 
 import { reviewScriptScene } from "@/lib/drama/scene-review";
 import { averageShotSeconds, normalizeStoryboard, PACING_LABEL, TRANSITION_LABEL } from "@/lib/drama/storyboard";
+import { useEffectiveCanvasAppearance } from "@/stores/use-appearance-preferences-store";
 import { getDramaChapter, type DramaDialogueCheck, type DramaEpisodeDetail, type DramaShot, type DramaShotPatch, type DramaStoryboardSettings } from "@/services/api/drama";
 
 import { formatCount, SOURCE_FORMAT_LABEL, sourceFormatOf } from "../drama-shared";
@@ -76,6 +77,7 @@ export function ScriptView({
     onSourceSaved: (rescript: boolean) => void;
     empty: EpisodeEmpty;
 }) {
+    const { agentName } = useEffectiveCanvasAppearance();
     const [processOpen, setProcessOpen] = useState(false);
     const [editingChapterId, setEditingChapterId] = useState("");
     const { episode, shots, chapters } = detail;
@@ -199,7 +201,9 @@ export function ScriptView({
                                                             在后面插入镜头
                                                         </Button>
                                                         <Button size="small" type="text" icon={<MessageCircle className="size-3.5" />} disabled={busy} onClick={() => onDiscussShot(shot)}>
-                                                            与小影讨论
+                                                            <span title={agentName}>
+                                                                与<span className="inline-block max-w-[7em] truncate align-bottom">{agentName}</span>讨论
+                                                            </span>
                                                         </Button>
                                                         <span className="flex-1" />
                                                         <Button size="small" danger type="text" icon={<Trash2 className="size-3.5" />} disabled={busy} onClick={() => onDeleteShot(shot)}>

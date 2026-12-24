@@ -102,6 +102,7 @@ beforeEach(() => {
         throw new Error(`Unexpected GET ${path}`);
     });
     post = spyOn(http, "post").mockImplementation(async (path, input) => {
+        if (path === "/mcp-access/capabilities/preview") return { items: [] };
         if (String(path).endsWith("/test")) return verified;
         return { ...verified, ...(input as MCPConnectionInput), parameters: {}, configuredSecrets: ["token"], tools: [], lastTestAt: undefined };
     });
@@ -184,6 +185,33 @@ function modelOperation(id: string) {
         },
     };
 }
+
+test("操作记录区分最终积分与报价，提供准确的节点和审批入口", async () => {
+    get.mockImplementation(async (path: string, options?: { params?: { kind?: string } }) => {
+        if (path.endsWith("/tokens")) return { items: [] };
+        if (path.endsWith("/operations") && options?.params?.kind === "history")
+            return {
+                items: [
+                    { ...modelOperation("done"), title: "已结算的作品", status: "completed", source: "测试客户端", canvasId: "test-canvas", canvasAvailable: true, nodeId: "result-1", estimatedMicrocredits: 6000000, settledMicrocredits: 2500000 },
+                    { ...modelOperation("pending"), status: "pending_approval", title: "试做", estimatedMicrocredits: 8000000, expiresAt: new Date(Date.now() + 600000).toISOString() },
+                ],
+                page: 1,
+                hasMore: false,
+            };
+        if (path.endsWith("/operations")) return { items: [], page: 1, hasMore: false, pendingCount: 1 };
+        throw new Error(path);
+    });
+    await render(
+        <MemoryRouter initialEntries={["/mcp?tab=history"]}>
+            <MCPAccessPage />
+        </MemoryRouter>,
+    );
+    expect(host.textContent).toContain("实扣 2.5");
+    expect(host.textContent).not.toContain("预计 6");
+    expect(host.textContent).toContain("预计 8");
+    expect(host.querySelector('a[href="/canvas/test-canvas?focusNodeId=result-1"]')).toBeTruthy();
+    expect(host.querySelector('a[href*="operation=pending"]')).toBeTruthy();
+});
 
 test("MCP approvals show full 3D input, an independent pending count, and withdrawal", async () => {
     const item = modelOperation("a1");
@@ -274,7 +302,18 @@ test("平台连接必须明确授权用户并填写每个工具的参数限制",
     expect(put.mock.calls[0][1]).toMatchObject({ enabled: true, allowedUserIds: ["user-a", "user-b"], toolPolicies: { list_issues: policy } });
 });
 
-test("平台连接重新检测保留授权用户但清空工具和参数授权", async () => {
+test("刷新工具不先保存空授权，保留未变化的平台工具和参数策略", async () => {
+    const platform = { ...verified, scope: "platform" as const, enabled: true, allowedTools: ["list_issues"], allowedUserIds: ["user-a"], toolPolicies: { list_issues: { type: "object" } } };
+    post.mockResolvedValue({ ...platform, toolChanges: { added: [], changed: [], removed: ["old"] } });
+    await render(<MCPConnectionEditor scope="platform" connection={platform} template={template} onClose={() => {}} onSaved={() => {}} />);
+    await click("刷新工具");
+    expect(put.mock.calls).toHaveLength(0);
+    expect(post.mock.calls[0][0]).toBe("/admin/mcp/connections/connection-1/test");
+    expect(field("list_issues 参数限制").value).toContain("object");
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("已移除的工具");
+});
+
+test("更换平台密钥保留授权用户并清空工具和参数授权", async () => {
     const platform = { ...verified, scope: "platform" as const, enabled: true, allowedTools: ["list_issues"], allowedUserIds: ["user-a"], toolPolicies: { list_issues: { type: "object" } } };
     post.mockResolvedValue({ ...platform, enabled: false, allowedTools: [], toolPolicies: {} });
     await render(<MCPConnectionEditor scope="platform" connection={platform} template={template} onClose={() => {}} onSaved={() => {}} />);
@@ -429,25 +468,27 @@ test("检测期间禁止编辑与关闭；没有工具时不能启用", async ()
     await settle();
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("服务没有提供工具");
     expect(button("保存并启用").disabled).toBe(true);
-    expect(button("重新检测").disabled).toBe(false);
+    expect(button("刷新工具").disabled).toBe(false);
 });
 
 test("连接检测期间不能打开另一份配置，避免晚到结果覆盖草稿", async () => {
     get.mockImplementation(async (path) => ({ items: String(path).endsWith("/catalog") ? [template] : [verified] }));
-    let finish!: (value: MCPConnection) => void;
+    let finish!: (value: { toolCount: number }) => void;
     post.mockImplementation(
         () =>
-            new Promise<MCPConnection>((resolve) => {
+            new Promise<{ toolCount: number }>((resolve) => {
                 finish = resolve;
             }),
     );
     await render();
-    await click("检测连接");
+    await click("测试连接");
     expect(button("自定义连接").disabled).toBe(true);
     expect(button("配置").disabled).toBe(true);
-    await act(async () => finish(verified));
+    await act(async () => finish({ toolCount: 1 }));
     await settle();
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("配置 MCP 连接");
+    expect(post.mock.calls[0][0]).toBe("/agent/mcp/connections/connection-1/check");
+    expect(put.mock.calls).toHaveLength(0);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
 
 test("移除个人连接使用编码后的ID，成功后更新列表", async () => {
@@ -469,7 +510,7 @@ test("个人设置中的平台连接只展示工具，不提供修改或检测",
     expect(host.textContent).toContain("list_issues");
     const labels = [...host.querySelectorAll("button")].map((item) => item.textContent?.trim());
     expect(labels).not.toContain("配置");
-    expect(labels).not.toContain("检测连接");
+    expect(labels).not.toContain("测试连接");
     expect(labels).not.toContain("移除");
 });
 
@@ -482,7 +523,7 @@ test("管理员入口使用平台接口并能维护市场", async () => {
     expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain("清空已安装连接");
     await click("取消");
     await click("编辑");
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("保存会清空已安装连接的参数和密钥并停用连接，用户需要重新填写参数、检测并授权工具。");
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("仅修改名称、介绍或官网会保留已安装连接");
     await input("名称", "新版工单服务");
     await click("保存");
     expect(put.mock.calls[0][0]).toBe("/admin/mcp/catalog/example");
@@ -560,6 +601,7 @@ test("快速接入新建授权并规范化 IP，安装提示词和原始令牌�
         throw new Error(`Unexpected GET ${path}`);
     });
     post.mockImplementation(async (path, payload) => {
+        if (path === "/mcp-access/capabilities/preview") return { items: [{ name: "canvas_get_state", description: "读取画布", readOnly: true }] };
         if (path === "/mcp-access/tokens") {
             const input = payload as MCPAccessTokenInput;
             const token = { ...created, name: input.name, scopes: input.scopes, canvasIds: input.canvasIds, allowedIPs: input.allowedIPs };
@@ -572,6 +614,8 @@ test("快速接入新建授权并规范化 IP，安装提示词和原始令牌�
 
     await render(<QuickConnect userId="user-a" />);
     expect(field("授权备注").value).toBe("我的 Agent");
+    expect(host.textContent).toContain("查看 1 项可用工具");
+    expect(post.mock.calls.map(([path]) => path)).toEqual(["/mcp-access/capabilities/preview"]);
     expect(host.textContent).not.toContain("Agent 客户端");
     expect(host.textContent).not.toContain("config.toml");
     expect(host.textContent).not.toContain("YINGCE_MCP_TOKEN");
@@ -582,10 +626,11 @@ test("快速接入新建授权并规范化 IP，安装提示词和原始令牌�
     await click("添加当前 IP");
     await click("生成安装提示词");
 
-    expect(post.mock.calls[0][0]).toBe("/mcp-access/tokens");
-    expect(post.mock.calls[0][1]).toMatchObject({ name: "我的 Agent", scopes: ["read", "skills", "resources"], allowedIPs: ["203.0.113.8", "2001:db8::/64", "198.51.100.7"], canvasIds: [], expiresInDays: 30 });
-    expect(post.mock.calls[1][0]).toBe("/mcp-access/installations");
-    expect(post.mock.calls[1][1]).toMatchObject({ tokenId: created.id, expectedRevision: 1, endpoint: "http://localhost/api/mcp" });
+    const writes = post.mock.calls.filter(([path]) => path !== "/mcp-access/capabilities/preview");
+    expect(writes[0][0]).toBe("/mcp-access/tokens");
+    expect(writes[0][1]).toMatchObject({ name: "我的 Agent", scopes: ["read", "skills", "resources"], allowedIPs: ["203.0.113.8", "2001:db8::/64", "198.51.100.7"], canvasIds: [], expiresInDays: 30 });
+    expect(writes[1][0]).toBe("/mcp-access/installations");
+    expect(writes[1][1]).toMatchObject({ tokenId: created.id, expectedRevision: 1, endpoint: "http://localhost/api/mcp" });
     expect(installationPrompt()?.value).toBe(result.prompt);
     expect(host.textContent).toContain("等待 Agent 安装");
     expect(host.textContent).not.toContain(rawToken);
@@ -669,7 +714,7 @@ test("授权编辑携带修订号，冲突后重新载入再保存且不更换�
     expect(patch.mock.calls[0][1]).toMatchObject({ name: "我修改的备注", expectedRevision: 7, scopes: token.scopes, allowedIPs: [], canvasIds: [] });
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("授权已被修改");
     expect(button("保存授权").disabled).toBe(true);
-    expect(post.mock.calls).toHaveLength(0);
+    expect(post.mock.calls.every(([path]) => path === "/mcp-access/capabilities/preview")).toBe(true);
 
     token = { ...token, name: "另一端的新备注", revision: 8 };
     await click("重新载入授权");
@@ -683,7 +728,7 @@ test("授权编辑携带修订号，冲突后重新载入再保存且不更换�
     await input("授权备注", "确认后的备注");
     await click("保存授权");
     expect(patch.mock.calls[1][1]).toMatchObject({ name: "确认后的备注", expectedRevision: 8 });
-    expect(post.mock.calls).toHaveLength(0);
+    expect(post.mock.calls.every(([path]) => path === "/mcp-access/capabilities/preview")).toBe(true);
     expect(host.textContent).toContain("确认后的备注");
 });
 
@@ -695,6 +740,7 @@ test("未识别可信访问 IP 时不提供一键添加，关闭限制保存空�
     });
     const token = accessAuthorization({ revision: 1 });
     post.mockImplementation(async (path, payload) => {
+        if (path === "/mcp-access/capabilities/preview") return { items: [] };
         if (path === "/mcp-access/tokens") return { token: "fixture-unused-token", accessToken: { ...token, ...(payload as MCPAccessTokenInput) } };
         if (path === "/mcp-access/installations") throw new Error("结束测试安装请求");
         throw new Error(`Unexpected POST ${path}`);
@@ -707,6 +753,6 @@ test("未识别可信访问 IP 时不提供一键添加，关闭限制保存空�
     await textarea("IP 白名单", "203.0.113.9");
     await act(async () => field("限制访问 IP").click());
     await click("生成安装提示词");
-    expect(post.mock.calls[0][1]).toMatchObject({ allowedIPs: [] });
+    expect(post.mock.calls.find(([path]) => path === "/mcp-access/tokens")?.[1]).toMatchObject({ allowedIPs: [] });
     expect(installationPrompt()).toBeNull();
 });

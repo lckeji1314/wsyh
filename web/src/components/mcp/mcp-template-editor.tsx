@@ -195,7 +195,7 @@ export function MCPTemplateEditor({ template, onClose, onSaved }: { template?: M
                     </label>
                     <Switch id={`${fieldId}-published`} checked={draft.published} disabled={saving} onChange={(published) => setDraft((current) => ({ ...current, published }))} />
                 </div>
-                {template ? <p className="text-caption text-status-warning">保存会清空已安装连接的参数和密钥并停用连接，用户需要重新填写参数、检测并授权工具。</p> : null}
+                {template ? <p className="text-caption text-status-warning">仅修改名称、介绍或官网会保留已安装连接。更改发布状态、地址、协议、请求头或参数定义会清空已安装连接的参数和密钥，并要求重新检测和授权。</p> : null}
             </div>
         </AppModal>
     );

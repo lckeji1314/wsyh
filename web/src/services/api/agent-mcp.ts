@@ -34,6 +34,7 @@ export interface MCPTool {
 }
 
 export interface MCPConnection {
+    toolChanges?: { added: string[]; changed: string[]; removed: string[] };
     id: string;
     revision: number;
     scope: MCPManagementScope;
@@ -86,6 +87,10 @@ export function saveMCPConnection(scope: MCPManagementScope, id: string | undefi
 
 export function deleteMCPConnection(scope: MCPManagementScope, id: string) {
     return http.delete<{ deleted: true }>(`${mcpBase(scope)}/connections/${encodeURIComponent(id)}`, { timeout: 15_000 });
+}
+
+export function checkMCPConnection(scope: MCPManagementScope, id: string) {
+    return http.post<{ toolCount: number }>(`${mcpBase(scope)}/connections/${encodeURIComponent(id)}/check`, {}, { timeout: 60_000 });
 }
 
 export function testMCPConnection(scope: MCPManagementScope, id: string) {

@@ -3,9 +3,9 @@
     --creation-skill-action-ink: var(--user-ink);
     --creation-studio-radius: 18px;
     --creation-studio-surface: var(--user-surface);
-    --creation-studio-border: rgba(99, 102, 241, 0.14);
-    --creation-studio-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 18px 44px -16px rgba(30, 41, 59, 0.1);
-    --creation-studio-ambient: radial-gradient(ellipse 48% 260px at 38% -48px, rgba(99, 102, 241, 0.085), transparent 76%), radial-gradient(ellipse 46% 240px at 66% -56px, rgba(14, 165, 233, 0.065), transparent 76%);
+    --creation-studio-border: var(--user-border);
+    --creation-studio-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 32px -18px rgba(15, 23, 42, 0.08);
+    --creation-studio-ambient: none;
     --creation-mode-track: color-mix(in srgb, var(--user-ink) 5%, var(--user-surface));
     --creation-mode-thumb: var(--user-surface);
     --creation-mode-thumb-border: var(--user-border);
@@ -14,9 +14,9 @@
 }
 .dark .creation-home {
     --creation-skill-action-ink: var(--color-neutral-0);
-    --creation-studio-border: rgba(165, 180, 252, 0.14);
-    --creation-studio-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 24px 56px -18px rgba(0, 0, 0, 0.72);
-    --creation-studio-ambient: radial-gradient(ellipse 52% 280px at 38% -54px, rgba(129, 140, 248, 0.12), transparent 78%), radial-gradient(ellipse 48% 260px at 66% -62px, rgba(56, 189, 248, 0.085), transparent 78%);
+    --creation-studio-border: var(--user-border);
+    --creation-studio-shadow: 0 1px 2px rgba(0, 0, 0, 0.36), 0 16px 40px -18px rgba(0, 0, 0, 0.56);
+    --creation-studio-ambient: none;
     --creation-mode-track: color-mix(in srgb, var(--color-neutral-800) 62%, transparent);
 }
 /* The home backdrop reaches behind the floating actions instead of starting below a header strip. */
@@ -29,9 +29,13 @@
     pointer-events: auto;
 }
 .app-user-workspace .creation-home[data-empty] {
+    --creation-home-bg: color-mix(in srgb, #4f46e5 4.5%, var(--user-page-bg));
     isolation: isolate;
     padding-top: var(--workspace-reference-topbar);
-    background-image: var(--creation-studio-ambient) !important;
+    background-image: none !important;
+}
+.dark .app-user-workspace .creation-home[data-empty] {
+    --creation-home-bg: var(--user-page-bg);
 }
 .creation-home[data-empty] .creation-floating-prompt {
     top: calc(var(--workspace-reference-topbar) + var(--space-2));
@@ -39,17 +43,19 @@
 .creation-home-scroll {
     position: relative;
     isolation: isolate;
+    container: creation-home / inline-size;
     display: block;
     width: 100%;
     min-height: 0;
     flex: 1 1 auto;
-    overflow: auto;
+    overflow-y: auto;
+    overflow-x: clip;
     overscroll-behavior: contain;
     padding: 2vh var(--space-3) var(--space-12);
 }
 .creation-home-scroll > * {
     width: 100%;
-    max-width: 1200px;
+    max-width: 1304px;
     margin-inline: auto;
 }
 .creation-home-scroll > .creation-launchpad {
@@ -63,12 +69,13 @@
     top: -36px;
     left: 50%;
     z-index: -1;
-    width: min(1240px, calc(100vw - 64px));
+    width: min(1240px, 100cqi);
+    max-width: 100cqi;
     height: 460px;
     transform: translateX(-50%);
 }
 .creation-home-scroll > .inspiration-hall {
-    max-width: 1360px;
+    max-width: 1304px;
 }
 .creation-start-heading {
     margin: 0 auto var(--space-5);
@@ -89,13 +96,10 @@
     background-clip: text;
     color: transparent;
     -webkit-text-fill-color: transparent;
+    font-weight: 650;
 }
 .dark .creation-heading-accent {
-    background: linear-gradient(100deg, #c4b5fd 6%, #818cf8 44%, #38bdf8 88%, #67e8f9 100%);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-    -webkit-text-fill-color: transparent;
+    background-image: linear-gradient(100deg, #c4b5fd 6%, #818cf8 44%, #38bdf8 88%, #67e8f9 100%);
 }
 .creation-composer-stage {
     position: relative;
@@ -212,13 +216,24 @@
     overscroll-behavior-inline: contain;
     scrollbar-width: none;
 }
+.creation-skill-list[data-overflow-end="true"]:not([data-overflow-start="true"]) {
+    mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent 100%);
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent 100%);
+}
+.creation-skill-list[data-overflow-start="true"]:not([data-overflow-end="true"]) {
+    mask-image: linear-gradient(90deg, transparent 0, #000 28px);
+    -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 28px);
+}
+.creation-skill-list[data-overflow-start="true"][data-overflow-end="true"] {
+    mask-image: linear-gradient(90deg, transparent 0, #000 28px, #000 calc(100% - 28px), transparent 100%);
+    -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 28px, #000 calc(100% - 28px), transparent 100%);
+}
 .creation-skill-list::-webkit-scrollbar {
     display: none;
 }
 .creation-skill-chip {
     display: inline-flex;
     min-width: 0;
-    max-width: 19rem;
     flex: 0 0 auto;
     align-items: center;
     border: 1px solid var(--user-border);
@@ -247,27 +262,55 @@
     min-height: var(--space-8);
     align-items: center;
     justify-content: center;
-    gap: calc(var(--space-1) + var(--space-half));
-    padding: var(--space-1) calc(var(--space-2) + var(--space-half));
+    gap: 6px;
+    padding: var(--space-1) 12px;
     font: inherit;
     font-size: var(--fs-ui);
     line-height: 1.4;
     cursor: pointer;
 }
-.creation-skill-use > span {
+.creation-skill-use > span:not(.creation-skill-check-slot) {
     color: var(--user-ink);
-    overflow: hidden;
-    max-width: 14em;
-    text-overflow: ellipsis;
     white-space: nowrap;
 }
-.creation-skill-use > svg {
+.creation-skill-check-slot {
+    display: inline-flex;
+    width: 16px;
+    height: 16px;
+    flex: 0 0 16px;
+    align-items: center;
+    justify-content: center;
     color: var(--user-studio-accent, #6366f1);
-    opacity: 0.85;
+    pointer-events: none;
 }
-.creation-skill-use[aria-pressed="true"] > svg {
-    color: var(--user-studio-accent, #6366f1);
-    opacity: 1;
+.creation-skill-check-slot > svg {
+    width: 15px;
+    height: 15px;
+    stroke-width: var(--user-button-icon-stroke);
+}
+.creation-skill-measure {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    pointer-events: none;
+    white-space: nowrap;
+}
+.creation-skill-measure-action {
+    display: inline-flex;
+    min-height: var(--space-8);
+    align-items: center;
+    gap: var(--space-1);
+    padding: 0 var(--space-2);
+    font-size: var(--fs-ui);
+    white-space: nowrap;
+}
+.creation-skill-measure-action > svg {
+    width: var(--space-4);
+    height: var(--space-4);
+    flex-shrink: 0;
 }
 .creation-skill-recommendations button:focus-visible,
 .creation-skill-preview button:focus-visible {
@@ -513,9 +556,7 @@ body.app-product-overlays .creation-skill-popover .creation-skill-popover-surfac
         flex: 1 1 100%;
     }
     .creation-skill-list {
-        mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent 100%);
-        -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent 100%);
-        padding-inline-end: var(--space-4);
+        padding-inline-end: var(--space-2);
     }
     .creation-skill-actions {
         margin-inline-start: auto;
@@ -578,26 +619,26 @@ body.app-product-overlays .creation-skill-popover .creation-skill-popover-surfac
     color: var(--user-ink) !important;
 }
 .creation-home .creation-chat-composer.is-empty .creation-chat-control.is-action:not([aria-pressed="true"]) {
-    background: color-mix(in srgb, var(--user-ink) 3%, transparent) !important;
+    background: transparent !important;
     color: var(--user-ink) !important;
 }
 .creation-home .creation-chat-composer.is-empty .creation-chat-control.is-action:not([aria-pressed="true"]):hover,
 .creation-home .creation-chat-composer.is-empty .creation-chat-control.is-action:not([aria-pressed="true"])[aria-expanded="true"] {
-    background: var(--button-tonal-hover-bg) !important;
-    color: var(--button-ghost-hover-fg) !important;
+    background: color-mix(in srgb, var(--user-ink) 6%, transparent) !important;
+    color: var(--user-ink) !important;
 }
 .creation-home .creation-chat-composer.is-empty .creation-chat-control.is-clear.is-action:hover {
     background: color-mix(in srgb, var(--status-error) 12%, transparent) !important;
     color: var(--status-error) !important;
 }
 .creation-home .creation-chat-composer.is-empty .creation-voice-trigger.ant-btn {
-    background: color-mix(in srgb, var(--user-ink) 3%, transparent) !important;
+    background: transparent !important;
     color: var(--user-ink) !important;
 }
 .creation-home .creation-chat-composer.is-empty .creation-voice-trigger.ant-btn:hover,
 .creation-home .creation-chat-composer.is-empty .creation-voice-trigger.ant-btn:focus-visible {
-    background: var(--button-tonal-hover-bg) !important;
-    color: var(--button-ghost-hover-fg) !important;
+    background: color-mix(in srgb, var(--user-ink) 6%, transparent) !important;
+    color: var(--user-ink) !important;
 }
 .creation-home .creation-chat-composer.is-empty .creation-thinking-inline {
     width: 168px;
@@ -660,15 +701,15 @@ body.app-product-overlays .creation-skill-popover .creation-skill-popover-surfac
         height: var(--button-height);
         padding-inline: var(--space-2);
         border: 0 !important;
-        background: color-mix(in srgb, var(--user-ink) 4%, transparent) !important;
+        background: transparent !important;
         color: var(--user-ink) !important;
         box-shadow: none !important;
         font-weight: 400;
     }
     .creation-home .creation-mode-panel .creation-chat-composer.is-empty .creation-model-picker.canvas-composer-model-picker:hover,
     .creation-home .creation-mode-panel .creation-chat-composer.is-empty .creation-model-picker.canvas-composer-model-picker[aria-expanded="true"] {
-        background: var(--button-tonal-hover-bg) !important;
-        color: var(--button-ghost-hover-fg) !important;
+        background: color-mix(in srgb, var(--user-ink) 6%, transparent) !important;
+        color: var(--user-ink) !important;
     }
     @media (max-width: 600px) {
         .app-user-workspace .creation-home .creation-chat-composer.is-empty .creation-chat-dock {

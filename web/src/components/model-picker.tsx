@@ -49,6 +49,7 @@ type ModelPickerProps = {
     /** 仅视频节点使用：插件声明支持 videoDrafts 时的样片→成片模式。 */
     videoDraftMode?: boolean;
     onVideoDraftModeChange?: (enabled: boolean) => void;
+    onOpenChange?: (open: boolean) => void;
 };
 
 function videoDraftOptionLabel(modelLabel: string) {
@@ -77,6 +78,7 @@ export function ModelPicker({
     adaptiveTrigger = false,
     videoDraftMode = false,
     onVideoDraftModeChange,
+    onOpenChange,
 }: ModelPickerProps) {
     const creditsEnabled = useUserStore((state) => state.features.creditsEnabled);
     const userId = useUserStore((state) => state.user?.id);
@@ -89,6 +91,9 @@ export function ModelPicker({
     useEffect(() => {
         if (disabled) setOpen(false);
     }, [disabled]);
+    useEffect(() => {
+        onOpenChange?.(open);
+    }, [open, onOpenChange]);
     const popoverRef = usePopoverAnchorAlign(open);
     const [availableHeight, setAvailableHeight] = useState(0);
     const [activeGroupKey, setActiveGroupKey] = useState<string | null>(null);

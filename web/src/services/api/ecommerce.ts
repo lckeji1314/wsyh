@@ -32,7 +32,19 @@ export const defaultEcommerceCreativeOptions: EcommerceCreativeOptions = {
     informationDensity: "balanced",
     layoutStyle: "auto",
 };
+export type EcommerceProductionGroupId = "main" | "set" | "detail";
+export type EcommerceProductionGroup = { id: EcommerceProductionGroupId; count: number; ratio: string; instruction?: string };
 export type EcommerceDraft = {
+    productionGroups?: EcommerceProductionGroup[];
+    productProfile?: {
+        keepStyle: boolean;
+        keepModel: boolean;
+        keepInstruction: boolean;
+        style?: string;
+        stylePrompt?: string;
+        primaryModelResourceId?: string;
+        modelEnabled?: boolean;
+    };
     productName: string;
     category: string;
     brand: string;
@@ -66,11 +78,18 @@ export type EcommerceDraft = {
     modelEnabled: boolean;
     primaryModelResourceId?: string;
     references: EcommerceReference[];
+    /** Saved with the product, excluded from this round's planning and generation inputs. */
+    reserveReferences?: EcommerceReference[];
     layoutReferences?: EcommerceReference[];
     skus: EcommerceSku[];
     typeOptions?: Record<string, string>;
     creativeOptions?: EcommerceCreativeOptions;
-    cloneOptions?: { copyMode: string; ratioMode: string };
+    cloneOptions?: {
+        kind: "single" | "set" | "detail";
+        focus: "overall" | "layout" | "style" | "copy";
+        copyMode: "rewrite" | "none";
+        ratioMode: "follow" | "selected";
+    };
     referenceMode?: EcommerceReferenceMode;
     directionsTaskId?: string;
     creativeRecommendationId?: string;
@@ -78,6 +97,8 @@ export type EcommerceDraft = {
     layoutReferenceId?: string;
 };
 export type EcommerceImageVersion = {
+    productReferenceIds?: string[];
+    editRequest?: string;
     id: string;
     taskId: string;
     prompt: string;
@@ -90,6 +111,10 @@ export type EcommerceImageVersion = {
     createdAt?: string;
 };
 export type EcommercePlanImage = {
+    /** Omitted means inherit all active product photos from this round. */
+    productReferenceIds?: string[];
+    groupId?: EcommerceProductionGroupId;
+    reused?: boolean;
     id: string;
     imageType: string;
     platform: string;
@@ -117,6 +142,8 @@ export type EcommercePlanImage = {
     resourceId?: string;
     deliveryStatus?: "pending" | "delivered";
     referenceScreen?: EcommerceReferenceScreen;
+    /** Single and set remakes use the original layout asset, even when editing a historical version. */
+    layoutReferenceId?: string;
     sourceDraft?: EcommerceDraft;
     /** Set only on images read from an archived round; edits must patch that round. */
     roundId?: string;
@@ -124,6 +151,8 @@ export type EcommercePlanImage = {
     versions?: EcommerceImageVersion[];
 };
 export type EcommercePlan = {
+    trialImageId?: string;
+    sample?: { imageId: string; taskId: string; resourceId: string; groupId?: string; description: string };
     productSummary: string;
     confirmedFacts: string[];
     uncertainFacts: string[];
@@ -192,7 +221,7 @@ export type EcommerceRoundPage = { rounds: EcommerceRound[]; total: number; hasM
 export type EcommerceRoundConversion = { createdRounds: number; totalRounds: number; totalImages: number };
 export type EcommerceSaveOptions = { historyMode?: "rounds"; advanceRound?: boolean; activeRoundId?: string };
 
-export const emptyEcommerceDraft = (): EcommerceDraft => ({
+export const emptyEcommerceDraft = (imageType: "single" | "set" = "set"): EcommerceDraft => ({
     productName: "",
     category: "",
     brand: "",
@@ -209,7 +238,7 @@ export const emptyEcommerceDraft = (): EcommerceDraft => ({
     lockedDetails: "",
     platform: "taobao",
     region: "",
-    imageType: "set",
+    imageType,
     count: 1,
     language: "zh-CN",
     noText: false,
@@ -238,22 +267,45 @@ export function normalizeEcommerceReferenceGroups(draft: EcommerceDraft): Ecomme
     return { ...draft, skillIds: hasSkillLibraryAccess() ? draft.skillIds : [], references: references.filter((reference) => !isLayout(reference)), layoutReferences: layoutReferences.filter(isLayout) };
 }
 
-export function projectDraft(project: EcommerceProject): EcommerceDraft {
+function validImageList(images: unknown) {
+    if (!Array.isArray(images)) return false;
+    for (const image of images) {
+        if (typeof image?.id !== "string" || !image.id.trim()) return false;
+        if (image.versions == null) continue;
+        if (!Array.isArray(image.versions) || image.versions.some((version: EcommerceImageVersion) => typeof version?.taskId !== "string" || !version.taskId.trim())) return false;
+    }
+    return true;
+}
+
+export function validEcommercePlanImages(plan: EcommercePlan | null) {
+    return plan === null || (validImageList(plan?.images) && (plan.previousImages == null || validImageList(plan.previousImages)));
+}
+
+// 历史卡片可降级显示。恢复工作区时不能把损坏的内容当成可继续保存的新草稿。
+export function projectDraft(project: EcommerceProject, mode?: "restore"): EcommerceDraft {
     try {
         const saved = JSON.parse(project.draftJson);
-        return { ...emptyEcommerceDraft(), ...normalizeEcommerceReferenceGroups(saved), creativeOptions: { ...defaultEcommerceCreativeOptions, ...saved.creativeOptions } };
+        if (saved && typeof saved === "object" && !Array.isArray(saved)) return { ...emptyEcommerceDraft(), ...normalizeEcommerceReferenceGroups(saved), creativeOptions: { ...defaultEcommerceCreativeOptions, ...saved.creativeOptions } };
     } catch {
-        return emptyEcommerceDraft();
+        // 解析或整理素材失败时按调用场景处理。
     }
+    if (mode === "restore") throw new Error("无法读取商品草稿");
+    return emptyEcommerceDraft();
 }
-export function projectPlan(project: EcommerceProject): EcommercePlan | null {
+
+export function projectPlan(project: EcommerceProject, mode?: "restore"): EcommercePlan | null {
     try {
-        const plan = JSON.parse(project.planJson) as EcommercePlan;
-        return Array.isArray(plan.images) ? plan : null;
+        const plan = JSON.parse(project.planJson);
+        if (validEcommercePlanImages(plan)) return plan;
+        if (plan?.images === null && validImageList(plan.previousImages ?? [])) return null;
+        if (plan && typeof plan === "object" && !Array.isArray(plan) && !Object.keys(plan).length) return null;
     } catch {
-        return null;
+        // 无法解析的方案与空项目分开处理。
     }
+    if (mode === "restore") throw new Error("无法读取商品方案");
+    return null;
 }
+
 export function listEcommerceProjects() {
     return http.get<{ projects: EcommerceProject[] }>("/ecommerce/projects").then(({ projects }) => projects || []);
 }
@@ -270,6 +322,19 @@ export function getEcommerceProject(id: string, options?: { history?: "active" }
     const suffix = options?.history ? `?history=${encodeURIComponent(options.history)}` : "";
     return http.get<EcommerceProject>(`/ecommerce/projects/${encodeURIComponent(id)}${suffix}`);
 }
+export type EcommerceMCPShot = { goal: string; seconds: number; description: string; camera: string; voiceover: string };
+export type EcommerceMCPScript = { sharedAt: string; shots: EcommerceMCPShot[] };
+function ecommerceScriptPath(projectId: string) {
+    return `/ecommerce/projects/${encodeURIComponent(projectId)}/mcp-script`;
+}
+
+export function getEcommerceMCPScript(projectId: string, signal?: AbortSignal) {
+    return http.get<EcommerceMCPScript>(ecommerceScriptPath(projectId), { signal });
+}
+export function syncEcommerceScript(projectId: string, expectedSharedAt: string, shots: EcommerceMCPShot[], signal?: AbortSignal) {
+    return http.put<EcommerceMCPScript>(ecommerceScriptPath(projectId), { expectedSharedAt, shots }, { signal });
+}
+
 export function saveEcommerceProject(project: EcommerceProject, draft: EcommerceDraft, plan: EcommercePlan | null, options?: EcommerceSaveOptions) {
     return http.put<EcommerceProject>(`/ecommerce/projects/${encodeURIComponent(project.id)}`, {
         revision: project.revision,

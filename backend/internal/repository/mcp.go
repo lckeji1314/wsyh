@@ -50,25 +50,27 @@ func (r *Repository) CreateMCPTemplate(row *model.MCPServerTemplate) error {
 	return r.db.Create(row).Error
 }
 
-func (r *Repository) UpdateMCPTemplate(row *model.MCPServerTemplate) error {
+func (r *Repository) UpdateMCPTemplate(row *model.MCPServerTemplate, previous string, resetConnections bool) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		if err := New(tx).LockMCPTemplate(row.ID); err != nil {
 			return err
 		}
-		var installed []model.MCPConnection
-		if err := tx.Where("template_id = ?", row.ID).Order("user_id, id").Find(&installed).Error; err != nil {
-			return err
-		}
-		result := tx.Model(&model.MCPServerTemplate{}).Where("id = ?", row.ID).
+		result := tx.Model(&model.MCPServerTemplate{}).Where("id = ? AND definition = ?", row.ID, previous).
 			Updates(map[string]any{"definition": row.Definition, "published": row.Published, "updated_at": time.Now()})
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected != 1 {
-			return gorm.ErrRecordNotFound
+			return ErrCreationConflict
 		}
-		// A template must never reinterpret an installed secret as public text.
-		// Clear values atomically with every edit, along with discovery/grants.
+		if !resetConnections {
+			return nil
+		}
+		var installed []model.MCPConnection
+		if err := tx.Where("template_id = ?", row.ID).Order("user_id, id").Find(&installed).Error; err != nil {
+			return err
+		}
+		// Never reinterpret an installed secret under a changed connection definition.
 		if err := tx.Model(&model.MCPConnection{}).Where("template_id = ?", row.ID).Updates(map[string]any{
 			"enabled": false, "tools_json": "[]", "tools_summary_json": "[]", "allowed_tools_json": "[]", "tool_policies_json": "{}", "last_test_at": nil,
 			"parameters_ciphertext": "",

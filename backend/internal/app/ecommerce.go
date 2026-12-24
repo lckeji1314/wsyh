@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"yingce/backend/internal/ecommerceagent"
@@ -33,50 +36,168 @@ type EcommerceSku struct {
 	Count      int    `json:"count"`
 }
 
+type EcommerceProductProfile struct {
+	KeepStyle              bool   `json:"keepStyle"`
+	KeepModel              bool   `json:"keepModel"`
+	KeepInstruction        bool   `json:"keepInstruction"`
+	Style                  string `json:"style,omitempty"`
+	StylePrompt            string `json:"stylePrompt,omitempty"`
+	PrimaryModelResourceID string `json:"primaryModelResourceId,omitempty"`
+	ModelEnabled           bool   `json:"modelEnabled,omitempty"`
+}
+
+type EcommerceProductionGroup struct {
+	ID          string `json:"id"`
+	Count       int    `json:"count"`
+	Ratio       string `json:"ratio"`
+	Instruction string `json:"instruction,omitempty"`
+}
+
 type EcommerceDraft struct {
-	ProductName              string                    `json:"productName"`
-	Category                 string                    `json:"category"`
-	Brand                    string                    `json:"brand"`
-	Description              string                    `json:"description"`
-	Claims                   string                    `json:"claims"`
-	Materials                string                    `json:"materials"`
-	Colors                   string                    `json:"colors"`
-	Specifications           string                    `json:"specifications"`
-	Packaging                string                    `json:"packaging"`
-	Dimensions               string                    `json:"dimensions"`
-	Audience                 string                    `json:"audience"`
-	Scene                    string                    `json:"scene"`
-	PricePosition            string                    `json:"pricePosition"`
-	LockedDetails            string                    `json:"lockedDetails"`
-	Platform                 string                    `json:"platform"`
-	Region                   string                    `json:"region"`
-	ImageType                string                    `json:"imageType"`
-	Count                    int                       `json:"count"`
-	Language                 string                    `json:"language"`
-	NoText                   bool                      `json:"noText"`
-	AgentModel               string                    `json:"agentModel"`
-	ImageModel               string                    `json:"imageModel"`
-	Ratio                    string                    `json:"ratio"`
-	Resolution               string                    `json:"resolution"`
-	Style                    string                    `json:"style"`
-	StylePrompt              string                    `json:"stylePrompt"`
-	Fidelity                 string                    `json:"fidelity"`
-	Instruction              string                    `json:"instruction"`
-	SkillIDs                 []string                  `json:"skillIds,omitempty"`
-	ModelEnabled             bool                      `json:"modelEnabled"`
-	PrimaryModelResourceID   string                    `json:"primaryModelResourceId,omitempty"`
-	PlanningTaskID           string                    `json:"planningTaskId,omitempty"`
-	DirectionsTaskID         string                    `json:"directionsTaskId,omitempty"`
-	CreativeRecommendationID string                    `json:"creativeRecommendationId,omitempty"`
-	CreativeDirectionID      string                    `json:"creativeDirectionId,omitempty"`
-	TypeOptions              map[string]string         `json:"typeOptions,omitempty"`
-	CloneOptions             map[string]string         `json:"cloneOptions,omitempty"`
-	CreativeOptions          *EcommerceCreativeOptions `json:"creativeOptions,omitempty"`
-	ReferenceMode            string                    `json:"referenceMode,omitempty"`
-	LayoutReferenceID        string                    `json:"layoutReferenceId,omitempty"`
-	References               []EcommerceReference      `json:"references"`
-	LayoutReferences         []EcommerceReference      `json:"layoutReferences"`
-	Skus                     []EcommerceSku            `json:"skus"`
+	ProductProfile           *EcommerceProductProfile   `json:"productProfile,omitempty"`
+	ProductionGroups         []EcommerceProductionGroup `json:"productionGroups,omitempty"`
+	ProductName              string                     `json:"productName"`
+	Category                 string                     `json:"category"`
+	Brand                    string                     `json:"brand"`
+	Description              string                     `json:"description"`
+	Claims                   string                     `json:"claims"`
+	Materials                string                     `json:"materials"`
+	Colors                   string                     `json:"colors"`
+	Specifications           string                     `json:"specifications"`
+	Packaging                string                     `json:"packaging"`
+	Dimensions               string                     `json:"dimensions"`
+	Audience                 string                     `json:"audience"`
+	Scene                    string                     `json:"scene"`
+	PricePosition            string                     `json:"pricePosition"`
+	LockedDetails            string                     `json:"lockedDetails"`
+	Platform                 string                     `json:"platform"`
+	Region                   string                     `json:"region"`
+	ImageType                string                     `json:"imageType"`
+	Count                    int                        `json:"count"`
+	Language                 string                     `json:"language"`
+	NoText                   bool                       `json:"noText"`
+	AgentModel               string                     `json:"agentModel"`
+	ImageModel               string                     `json:"imageModel"`
+	Ratio                    string                     `json:"ratio"`
+	Resolution               string                     `json:"resolution"`
+	Style                    string                     `json:"style"`
+	StylePrompt              string                     `json:"stylePrompt"`
+	Fidelity                 string                     `json:"fidelity"`
+	Instruction              string                     `json:"instruction"`
+	SkillIDs                 []string                   `json:"skillIds,omitempty"`
+	ModelEnabled             bool                       `json:"modelEnabled"`
+	PrimaryModelResourceID   string                     `json:"primaryModelResourceId,omitempty"`
+	PlanningTaskID           string                     `json:"planningTaskId,omitempty"`
+	DirectionsTaskID         string                     `json:"directionsTaskId,omitempty"`
+	CreativeRecommendationID string                     `json:"creativeRecommendationId,omitempty"`
+	CreativeDirectionID      string                     `json:"creativeDirectionId,omitempty"`
+	TypeOptions              map[string]string          `json:"typeOptions,omitempty"`
+	CloneOptions             map[string]string          `json:"cloneOptions,omitempty"`
+	CreativeOptions          *EcommerceCreativeOptions  `json:"creativeOptions,omitempty"`
+	ReferenceMode            string                     `json:"referenceMode,omitempty"`
+	LayoutReferenceID        string                     `json:"layoutReferenceId,omitempty"`
+	References               []EcommerceReference       `json:"references"`
+	ReserveReferences        []EcommerceReference       `json:"reserveReferences,omitempty"`
+	LayoutReferences         []EcommerceReference       `json:"layoutReferences"`
+	Skus                     []EcommerceSku             `json:"skus"`
+}
+
+// Only ordered shot text and duration are synced. The editable draft, media,
+// generation requests and voice assets stay out of the MCP snapshot.
+type EcommerceMCPShot struct {
+	Goal        string  `json:"goal"`
+	Seconds     float64 `json:"seconds"`
+	Description string  `json:"description"`
+	Camera      string  `json:"camera"`
+	Voiceover   string  `json:"voiceover"`
+}
+
+type EcommerceMCPScriptRequest struct {
+	ExpectedSharedAt string             `json:"expectedSharedAt"`
+	Shots            []EcommerceMCPShot `json:"shots"`
+}
+
+type EcommerceMCPScriptSnapshot struct {
+	SharedAt string             `json:"sharedAt"`
+	Shots    []EcommerceMCPShot `json:"shots"`
+}
+
+func (s *Service) ecommerceMCPScript(userID, id string) (EcommerceMCPScriptSnapshot, string, error) {
+	snapshot := EcommerceMCPScriptSnapshot{Shots: []EcommerceMCPShot{}}
+	if userID == "" || strings.TrimSpace(id) == "" {
+		return snapshot, "", BadAuthRequest("请选择商品项目")
+	}
+	raw, err := s.repo.EcommerceMCPScript(userID, id)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return snapshot, "", NotFound("电商项目不存在")
+	}
+	if err == nil && raw != "" {
+		err = json.Unmarshal([]byte(raw), &snapshot)
+	}
+	return snapshot, raw, err
+}
+
+func (s *Service) EcommerceMCPScript(userID, id string) (EcommerceMCPScriptSnapshot, error) {
+	snapshot, _, err := s.ecommerceMCPScript(userID, id)
+	return snapshot, err
+}
+
+func (s *Service) UpdateEcommerceMCPScript(userID, id string, request EcommerceMCPScriptRequest) (EcommerceMCPScriptSnapshot, error) {
+	var next EcommerceMCPScriptSnapshot
+	current, before, err := s.ecommerceMCPScript(userID, id)
+	if err != nil {
+		return next, err
+	}
+	if err = s.RequireSkillAccess(userID); err != nil {
+		return next, err
+	}
+	if err = s.RequireFeature(FeatureEcommerce); err != nil {
+		return next, err
+	}
+	if err = s.RequireFeature(FeatureEcommerceVideo); err != nil {
+		return next, err
+	}
+	if err = s.RequireStorageWritable(userID); err != nil {
+		return next, err
+	}
+	if request.Shots == nil || len(request.Shots) > 100 {
+		return next, BadAuthRequest("请提交镜头数组，最多 100 个镜头")
+	}
+	for i, shot := range request.Shots {
+		if shot.Seconds < 1 || shot.Seconds > 60 || strings.TrimSpace(shot.Description+shot.Voiceover) == "" {
+			return next, BadAuthRequest(fmt.Sprintf("请检查第 %d 镜的时长，并填写画面或口播", i+1))
+		}
+		for _, value := range []string{shot.Goal, shot.Description, shot.Camera, shot.Voiceover} {
+			if utf8.RuneCountInString(value) > 4000 || mcpEcommercePrivateText(value) {
+				return next, BadAuthRequest(fmt.Sprintf("第 %d 镜的文本过长或含链接、凭据，请检查后再同步", i+1))
+			}
+		}
+	}
+	// A lost receipt can be replayed. An explicit empty list keeps a version
+	// so an older browser cannot resurrect a cleared script as a first write.
+	if current.SharedAt != "" && slices.Equal(current.Shots, request.Shots) {
+		return current, nil
+	}
+	const conflict = "分镜同步版本已变化，未覆盖服务器上的分镜"
+	if request.ExpectedSharedAt != current.SharedAt {
+		return next, creationConflict(conflict)
+	}
+	next = EcommerceMCPScriptSnapshot{SharedAt: time.Now().UTC().Format(time.RFC3339Nano), Shots: request.Shots}
+	encoded, err := json.Marshal(next)
+	if err != nil {
+		return next, err
+	}
+	if err = s.repo.ReplaceEcommerceMCPScript(userID, id, before, string(encoded)); errors.Is(err, repository.ErrEcommerceRoundConflict) {
+		latest, readErr := s.EcommerceMCPScript(userID, id)
+		if readErr != nil {
+			return next, readErr
+		}
+		if latest.SharedAt != "" && slices.Equal(latest.Shots, request.Shots) {
+			return latest, nil
+		}
+		return next, creationConflict(conflict)
+	}
+	return next, err
 }
 
 type SaveEcommerceProjectRequest struct {
@@ -258,37 +379,45 @@ func (s *Service) ecommercePlanWithRecentRounds(userID string, project *model.Ec
 	return string(raw)
 }
 
+func ecommerceImageTasks(raw string) ([]string, int) {
+	var plan model.EcommercePlan
+	ids := make([]string, 0, 4)
+	if json.Unmarshal([]byte(raw), &plan) != nil {
+		return ids, 0
+	}
+	for _, image := range plan.Images {
+		if image.TaskID != "" {
+			ids = append(ids, image.TaskID)
+		}
+	}
+	return ids, len(plan.Images)
+}
+
 func (s *Service) fillEcommerceCoverTasks(userID string, project *model.EcommerceProject) {
-	if project == nil {
+	project.CoverTaskIDs, _ = ecommerceImageTasks(project.PlanJSON)
+	if len(project.CoverTaskIDs) < 4 {
+		s.addRoundCovers(userID, []*model.EcommerceProject{project})
+	}
+}
+
+func (s *Service) addRoundCovers(userID string, projects []*model.EcommerceProject) {
+	ids := make([]string, len(projects))
+	for i, p := range projects {
+		ids[i] = p.ID
+	}
+	covers, err := s.repo.EcommerceRoundCoverTaskIDs(userID, ids)
+	if err != nil {
 		return
 	}
-	ids := make([]string, 0, 4)
-	var plan model.EcommercePlan
-	if json.Unmarshal([]byte(project.PlanJSON), &plan) == nil {
-		for _, image := range plan.Images {
-			if image.TaskID != "" {
-				ids = append(ids, image.TaskID)
-			}
-		}
+	for _, p := range projects {
+		more := covers[p.ID]
+		p.CoverTaskIDs = append(p.CoverTaskIDs, more[:min(len(more), 4-len(p.CoverTaskIDs))]...)
 	}
-	if len(ids) < 4 {
-		if more, err := s.repo.EcommerceRoundCoverTaskIDs(userID, project.ID, 4-len(ids)); err == nil {
-			ids = append(ids, more...)
-		}
-	}
-	project.CoverTaskIDs = ids
 }
 
 func (s *Service) EcommerceProjects(userID string) ([]model.EcommerceProject, error) {
-	projects, err := s.repo.EcommerceProjects(userID)
-	if err != nil {
-		return nil, err
-	}
-	for index := range projects {
-		s.refreshEcommerceStatus(userID, &projects[index])
-		s.fillEcommerceListMeta(userID, &projects[index])
-	}
-	return projects, nil
+	projects, _, err := s.EcommerceProjectPage(userID, 1, 100)
+	return projects, err
 }
 
 func (s *Service) EcommerceProjectPage(userID string, page, pageSize int) ([]model.EcommerceProject, int64, error) {
@@ -296,18 +425,33 @@ func (s *Service) EcommerceProjectPage(userID string, page, pageSize int) ([]mod
 	if err != nil {
 		return nil, 0, err
 	}
-	for index := range projects {
-		s.refreshEcommerceStatus(userID, &projects[index])
-		s.fillEcommerceListMeta(userID, &projects[index])
+	if len(projects) == 0 {
+		return projects, total, nil
 	}
+	states := make([]ecommerceProjectTasks, len(projects))
+	projectIDs := make([]string, len(projects))
+	var taskIDs []string
+	for i := range projects {
+		projectIDs[i] = projects[i].ID
+		states[i] = readEcommerceProjectTasks(&projects[i])
+		taskIDs = states[i].appendIDs(taskIDs)
+	}
+	tasks, taskErr := s.repo.EcommerceTasks(userID, taskIDs)
+	counts, countErr := s.repo.EcommerceRoundCounts(userID, projectIDs)
+	var needCovers []*model.EcommerceProject
+	for i := range projects {
+		p := &projects[i]
+		if taskErr == nil {
+			states[i].apply(p, tasks)
+		}
+		p.RoundCount = counts[p.ID]
+		p.CoverTaskIDs = states[i].images
+		if len(p.CoverTaskIDs) < 4 && (p.RoundCount > 0 || countErr != nil) {
+			needCovers = append(needCovers, p)
+		}
+	}
+	s.addRoundCovers(userID, needCovers)
 	return projects, total, nil
-}
-
-func (s *Service) fillEcommerceListMeta(userID string, project *model.EcommerceProject) {
-	if count, err := s.repo.EcommerceRoundCount(userID, project.ID); err == nil {
-		project.RoundCount = count
-	}
-	s.fillEcommerceCoverTasks(userID, project)
 }
 
 func (s *Service) DeleteEcommerceProjects(userID string, req DeleteEcommerceProjectsRequest) (int64, error) {
@@ -335,21 +479,66 @@ func (s *Service) DeleteEcommerceProjects(userID string, req DeleteEcommerceProj
 	}
 	return deleted, err
 }
-func (s *Service) SaveEcommerceProject(userID, id string, req SaveEcommerceProjectRequest) (*model.EcommerceProject, error) {
-	if err := s.RequireFeature(FeatureEcommerce); err != nil {
-		return nil, err
+
+// A close-up in a supplemental set is not a standalone detail page.
+// Group membership comes from the confirmed list, not imageType.
+func (draft EcommerceDraft) productionSlots() ([]EcommerceProductionGroup, error) {
+	if len(draft.ProductionGroups) == 0 {
+		return nil, nil
 	}
-	project, err := s.EcommerceProject(userID, id)
-	if err != nil {
-		return nil, err
+	if draft.ImageType != "set" || draft.CloneOptions != nil || (draft.ReferenceMode != "" && draft.ReferenceMode != "product") {
+		return nil, BadAuthRequest("风格借鉴、逐屏参考、版式复刻及专用创作请单独制作")
 	}
-	if req.Revision != project.Revision {
-		return nil, BadAuthRequest("项目已在其他窗口更新，请刷新后重试")
+	if draft.Count < 1 || draft.Count > 20 || len(draft.ProductionGroups) > 3 {
+		return nil, BadAuthRequest("普通分组制作仅支持主图、套图和详情页共 1–20 张")
 	}
+	seen := make(map[string]bool)
+	slots := make([]EcommerceProductionGroup, 0, draft.Count)
+	for _, group := range draft.ProductionGroups {
+		if (group.ID != "main" && group.ID != "set" && group.ID != "detail") || seen[group.ID] || group.Count < 1 || group.Count > draft.Count-len(slots) {
+			return nil, BadAuthRequest("制作分组重复、类型无效或数量不符")
+		}
+		if strings.TrimSpace(group.Ratio) == "" || len(group.Ratio) > 32 || utf8.RuneCountInString(group.Instruction) > 500 {
+			return nil, BadAuthRequest("制作分组画幅无效或要求超过 500 字")
+		}
+		seen[group.ID] = true
+		for range group.Count {
+			slots = append(slots, group)
+		}
+	}
+	if len(slots) != draft.Count {
+		return nil, BadAuthRequest("分组总张数与制作清单不符")
+	}
+	return slots, nil
+}
+
+// 候选策划与正式保存共用素材归属、数量和参数校验。校验本身不写入项目。
+func (s *Service) validateEcommerceDraft(userID, id string, req *SaveEcommerceProjectRequest) ([]EcommerceProductionGroup, error) {
 	if req.Draft.Count < 1 || req.Draft.Count > 30 {
 		return nil, BadAuthRequest("生成数量须为1到30张")
 	}
-	if len(req.Draft.References)+len(req.Draft.LayoutReferences) > 24 || len(req.Draft.Skus) > 30 {
+	slots, err := req.Draft.productionSlots()
+	if err != nil {
+		return nil, err
+	}
+	if profile := req.Draft.ProductProfile; profile != nil {
+		if len(profile.Style) > 4000 || len(profile.StylePrompt) > 32000 {
+			return nil, BadAuthRequest("商品档案风格说明过长")
+		}
+		if profile.PrimaryModelResourceID != "" {
+			linked := false
+			for _, ref := range req.Draft.References {
+				if ref.Role == "model" && ref.ResourceID == profile.PrimaryModelResourceID {
+					linked = true
+					break
+				}
+			}
+			if !linked {
+				return nil, BadAuthRequest("商品档案的模特必须来自已有模特参考图")
+			}
+		}
+	}
+	if len(req.Draft.References)+len(req.Draft.ReserveReferences)+len(req.Draft.LayoutReferences) > 24 || len(req.Draft.Skus) > 30 {
 		return nil, BadAuthRequest("参考图片或SKU数量超出限制")
 	}
 	if len(req.Draft.SkillIDs) > 8 {
@@ -381,7 +570,9 @@ func (s *Service) SaveEcommerceProject(userID, id string, req SaveEcommerceProje
 	if req.Draft.Platform == "" || req.Draft.ImageType == "" {
 		return nil, BadAuthRequest("请选择平台和图片类型")
 	}
-	for _, ref := range append(append([]EcommerceReference{}, req.Draft.References...), req.Draft.LayoutReferences...) {
+	references := append([]EcommerceReference{}, req.Draft.References...)
+	references = append(references, req.Draft.ReserveReferences...)
+	for _, ref := range append(references, req.Draft.LayoutReferences...) {
 		if !validEcommerceReferenceRole(ref.Role) {
 			return nil, BadAuthRequest("参考图片用途无效")
 		}
@@ -441,62 +632,90 @@ func (s *Service) SaveEcommerceProject(userID, id string, req SaveEcommerceProje
 			return nil, BadAuthRequest("商品分析任务不存在或不属于当前项目")
 		}
 	}
+	return slots, nil
+}
+
+func (s *Service) SaveEcommerceProject(userID, id string, req SaveEcommerceProjectRequest) (*model.EcommerceProject, error) {
+	if err := s.RequireFeature(FeatureEcommerce); err != nil {
+		return nil, err
+	}
+	project, err := s.EcommerceProject(userID, id)
+	if err != nil {
+		return nil, err
+	}
+	if req.Revision != project.Revision {
+		return nil, BadAuthRequest("项目已在其他窗口更新，请刷新后重试")
+	}
+	slots, err := s.validateEcommerceDraft(userID, id, &req)
+	if err != nil {
+		return nil, err
+	}
 	roundMode := req.HistoryMode == "rounds"
 	if req.HistoryMode != "" && !roundMode {
 		return nil, BadAuthRequest("不支持的保存历史模式")
 	}
 	if req.Plan != nil {
-		if err := s.validateEcommerceImageVersions(userID, id, append(append([]model.EcommercePlanTask{}, req.Plan.PreviousImages...), req.Plan.Images...), project.PlanJSON); err != nil {
-			return nil, err
+		if req.Plan.TrialImageID != "" || req.Plan.Sample != nil {
+			if err := s.validateEcommerceSample(userID, id, req.Plan); err != nil {
+				return nil, err
+			}
 		}
-		if err := s.validateEcommerceCurrentImageTaskProjects(userID, id, append(append([]model.EcommercePlanTask{}, req.Plan.PreviousImages...), req.Plan.Images...), project.PlanJSON); err != nil {
-			return nil, err
+		if roundMode && len(req.Plan.PreviousImages) > 0 {
+			return nil, BadAuthRequest("历史轮次由服务端单独保存，请刷新页面后重试")
 		}
-		if roundMode {
-			if len(req.Plan.PreviousImages) > 0 {
-				return nil, BadAuthRequest("历史轮次由服务端单独保存，请刷新页面后重试")
+		if !roundMode && len(req.Plan.Images)+len(req.Plan.PreviousImages) == 0 {
+			return nil, BadAuthRequest("策划图片不能为空")
+		}
+		if len(req.Plan.Images)+len(req.Plan.PreviousImages) > 500 {
+			return nil, BadAuthRequest("当前画布已达500张历史图片，请新建项目继续")
+		}
+		images := slices.Concat(req.Plan.PreviousImages, req.Plan.Images)
+		seen := make(map[string]bool, len(images))
+		for _, image := range images {
+			if image.ID == "" || seen[image.ID] {
+				return nil, BadAuthRequest("画布图片ID重复或为空")
 			}
-			seen := map[string]bool{}
-			for _, image := range req.Plan.Images {
-				if image.ID == "" || seen[image.ID] {
-					return nil, BadAuthRequest("画布图片ID重复或为空")
-				}
-				seen[image.ID] = true
+			seen[image.ID] = true
+		}
+		for _, image := range req.Plan.PreviousImages {
+			if len(image.SourceDraft) > 128<<10 {
+				return nil, BadAuthRequest("历史图片参数快照过长")
 			}
-		} else {
-			if len(req.Plan.Images) == 0 && len(req.Plan.PreviousImages) == 0 {
-				return nil, BadAuthRequest("策划图片不能为空")
+			if image.TaskID == "" {
+				return nil, BadAuthRequest("历史生成任务不存在或不属于当前用户")
 			}
-			if len(req.Plan.PreviousImages)+len(req.Plan.Images) > 500 {
-				return nil, BadAuthRequest("当前画布已达500张历史图片，请新建项目继续")
-			}
-			seen := map[string]bool{}
-			for _, image := range append(append([]model.EcommercePlanTask{}, req.Plan.PreviousImages...), req.Plan.Images...) {
-				if image.ID == "" || seen[image.ID] {
-					return nil, BadAuthRequest("画布图片ID重复或为空")
-				}
-				seen[image.ID] = true
-			}
-			for _, image := range req.Plan.PreviousImages {
-				if len(image.SourceDraft) > 128<<10 {
-					return nil, BadAuthRequest("历史图片参数快照过长")
-				}
-				task, err := s.repo.TaskForUser(userID, image.TaskID)
-				if image.TaskID == "" || err != nil || task.Type != "canvas_image" {
-					return nil, BadAuthRequest("历史生成任务不存在或不属于当前用户")
-				}
-			}
+		}
+		if err := s.validateEcommerceImageVersions(userID, id, images, project.PlanJSON); err != nil {
+			return nil, err
 		}
 	}
 	if req.Plan != nil && len(req.Plan.Images) > 0 {
-		if err := s.validateEcommercePlan(userID, req.Plan); err != nil {
+		if err := validateEcommercePlanContent(req.Plan); err != nil {
 			return nil, err
+		}
+		if err := s.bindEcommerceReusedImages(project, req.Draft, req.Plan.Images, req.AdvanceRound); err != nil {
+			return nil, err
+		}
+		for _, image := range req.Plan.Images {
+			if err := validateEcommerceProductSelections(req.Draft, image); err != nil {
+				return nil, err
+			}
 		}
 		if err := s.validateEcommerceReferencePlan(userID, req.Draft, req.Plan); err != nil {
 			return nil, err
 		}
 		if len(req.Plan.Images) != req.Draft.Count {
 			return nil, BadAuthRequest("策划图片数量与当前设置不一致，请重新策划")
+		}
+		for i, image := range req.Plan.Images {
+			if len(slots) > 0 {
+				g := slots[i]
+				if image.GroupID != g.ID || (g.ID != "set" && image.ImageType != g.ID) {
+					return nil, BadAuthRequest("图片与制作清单的分组或用途不一致")
+				}
+			} else if image.GroupID != "" && image.GroupID != "set" && image.GroupID != "main" && image.GroupID != "detail" {
+				return nil, BadAuthRequest("图片分组无效")
+			}
 		}
 		if req.Draft.ImageType == "sku" {
 			counts := make(map[string]int, len(req.Draft.Skus))
@@ -578,51 +797,77 @@ func (s *Service) SaveEcommerceProject(userID, id string, req SaveEcommerceProje
 	return project, nil
 }
 
-func (s *Service) refreshEcommerceStatus(userID string, project *model.EcommerceProject) {
+type ecommerceProjectTasks struct {
+	validDraft           bool
+	planning, directions string
+	images               []string
+	imageCount           int
+}
+
+func readEcommerceProjectTasks(project *model.EcommerceProject) ecommerceProjectTasks {
+	var state ecommerceProjectTasks
+	state.images, state.imageCount = ecommerceImageTasks(project.PlanJSON)
 	var draft EcommerceDraft
-	if json.Unmarshal([]byte(project.DraftJSON), &draft) != nil {
+	state.validDraft = json.Unmarshal([]byte(project.DraftJSON), &draft) == nil
+	state.planning = draft.PlanningTaskID
+	if draft.CreativeDirectionID == "" {
+		state.directions = draft.DirectionsTaskID
+	}
+	return state
+}
+
+func (state ecommerceProjectTasks) appendIDs(ids []string) []string {
+	if !state.validDraft {
+		return ids
+	}
+	if state.planning != "" {
+		return append(ids, state.planning)
+	}
+	if state.directions != "" {
+		ids = append(ids, state.directions)
+	}
+	return append(ids, state.images...)
+}
+
+func (s *Service) refreshEcommerceStatus(userID string, project *model.EcommerceProject) {
+	state := readEcommerceProjectTasks(project)
+	if tasks, err := s.repo.EcommerceTasks(userID, state.appendIDs(nil)); err == nil {
+		state.apply(project, tasks)
+	}
+}
+
+func (state ecommerceProjectTasks) apply(project *model.EcommerceProject, tasks map[string]repository.EcommerceTask) {
+	if !state.validDraft {
 		return
 	}
-	if draft.PlanningTaskID != "" {
-		if task, err := s.repo.TaskForUser(userID, draft.PlanningTaskID); err == nil {
-			switch task.Status {
-			case model.TaskStatusFailed:
-				project.Status = "failed"
-			case model.TaskStatusCancelled:
-				project.Status = "cancelled"
-			default:
-				project.Status = "planning"
-			}
+	id := state.planning
+	if id == "" {
+		id = state.directions
+	}
+	if task, ok := tasks[id]; ok {
+		switch {
+		case task.Status == model.TaskStatusFailed:
+			project.Status = "failed"
+		case task.Status == model.TaskStatusCancelled:
+			project.Status = "cancelled"
+		case state.planning == "" && task.Status == model.TaskStatusSucceeded:
+			project.Status = "awaiting_confirmation"
+		default:
+			project.Status = "planning"
 		}
 		return
 	}
-	if draft.DirectionsTaskID != "" && draft.CreativeDirectionID == "" {
-		if task, err := s.repo.TaskForUser(userID, draft.DirectionsTaskID); err == nil {
-			switch task.Status {
-			case model.TaskStatusFailed:
-				project.Status = "failed"
-			case model.TaskStatusCancelled:
-				project.Status = "cancelled"
-			case model.TaskStatusSucceeded:
-				project.Status = "awaiting_confirmation"
-			default:
-				project.Status = "planning"
-			}
-			return
-		}
+	if state.planning != "" {
+		return
 	}
-	var plan model.EcommercePlan
-	if json.Unmarshal([]byte(project.PlanJSON), &plan) != nil || len(plan.Images) == 0 {
+	if state.imageCount == 0 {
 		project.Status = "draft"
 		return
 	}
 	queued, running, succeeded, failed, cancelled := 0, 0, 0, 0, 0
-	for _, image := range plan.Images {
-		if image.TaskID == "" {
-			continue
-		}
-		task, err := s.repo.TaskForUser(userID, image.TaskID)
-		if err != nil {
+	for _, id := range state.images {
+		task, ok := tasks[id]
+		if !ok {
 			continue
 		}
 		switch task.Status {
@@ -639,7 +884,7 @@ func (s *Service) refreshEcommerceStatus(userID string, project *model.Ecommerce
 		}
 	}
 	switch {
-	case succeeded == len(plan.Images):
+	case succeeded == state.imageCount:
 		project.Status = "completed"
 	case running > 0:
 		project.Status = "running"
@@ -665,6 +910,25 @@ func validEcommerceReferenceRole(role string) bool {
 }
 
 func (s *Service) validateEcommercePlan(userID string, plan *model.EcommercePlan) error {
+	if err := validateEcommercePlanContent(plan); err != nil {
+		return err
+	}
+	var ids []string
+	for _, image := range plan.Images {
+		if image.TaskID != "" {
+			ids = append(ids, image.TaskID)
+		}
+	}
+	tasks, err := s.repo.EcommerceTasks(userID, ids)
+	for _, id := range ids {
+		if err != nil || tasks[id].Type != "canvas_image" {
+			return BadAuthRequest("生成任务不存在或不属于当前用户")
+		}
+	}
+	return nil
+}
+
+func validateEcommercePlanContent(plan *model.EcommercePlan) error {
 	if len(plan.InputSignature) > 128000 {
 		return BadAuthRequest("策划参数快照过长")
 	}
@@ -694,17 +958,12 @@ func (s *Service) validateEcommercePlan(userID string, plan *model.EcommercePlan
 			if phrase := ecommerceagent.RestrictedListingPhrase(image.Copy); phrase != "" {
 				return BadAuthRequest(fmt.Sprintf("第%d张文案含高风险宣传词「%s」，请改为有依据的具体描述", index+1, phrase))
 			}
+			continue
 		}
-		if image.TaskID != "" {
-			if seenTasks[image.TaskID] {
-				return BadAuthRequest("同一生成任务不能绑定多张策划图")
-			}
-			seenTasks[image.TaskID] = true
-			task, err := s.repo.TaskForUser(userID, image.TaskID)
-			if err != nil || task.Type != "canvas_image" {
-				return BadAuthRequest("生成任务不存在或不属于当前用户")
-			}
+		if seenTasks[image.TaskID] {
+			return BadAuthRequest("同一生成任务不能绑定多张策划图")
 		}
+		seenTasks[image.TaskID] = true
 	}
 	return nil
 }
@@ -712,30 +971,56 @@ func (s *Service) validateEcommercePlan(userID string, plan *model.EcommercePlan
 // Version task IDs are durable links to paid results, not arbitrary client
 // resource pointers. Validate every candidate, including the inactive ones.
 func (s *Service) validateEcommerceImageVersions(userID, projectID string, images []model.EcommercePlanTask, savedPlanJSON ...string) error {
-	previousTasks := ecommerceImageTasksBySlot(savedPlanJSON...)
-	boundTasks := make(map[string]string)
+	var ids []string
 	for _, image := range images {
 		if len(image.Versions) > 50 {
 			return BadAuthRequest("每张图片最多保留50个版本")
 		}
+		if image.TaskID != "" && len(image.Versions) == 0 {
+			ids = append(ids, image.TaskID)
+		}
+		for _, version := range image.Versions {
+			ids = append(ids, version.TaskID)
+		}
+	}
+	tasks, taskErr := s.repo.EcommerceTasks(userID, ids)
+	var previousTasks map[string]string
+	owns := func(taskID, slotID string) bool {
+		task, ok := tasks[taskID]
+		if taskErr != nil || !ok || task.Type != "canvas_image" {
+			return false
+		}
+		if task.ProjectID != "" {
+			return task.ProjectID == projectID
+		}
+		// A legacy task without a project is valid only in its already saved slot.
+		if previousTasks == nil {
+			previousTasks = ecommerceImageTasksBySlot(savedPlanJSON...)
+		}
+		return slotID != "" && previousTasks[taskID] == slotID
+	}
+	boundTasks := make(map[string]string, len(ids))
+	for _, image := range images {
 		seen := make(map[string]bool, len(image.Versions))
 		for _, version := range image.Versions {
 			if version.TaskID == "" || version.ID != version.TaskID || seen[version.TaskID] {
 				return BadAuthRequest("图片版本ID无效或重复")
 			}
 			seen[version.TaskID] = true
-			if strings.TrimSpace(version.Prompt) == "" || version.ImageModel == "" || version.Ratio == "" || version.Resolution == "" || len(version.Prompt) > 32000 || len(version.Copy) > 32000 || len(version.NegativePrompt) > 32000 || len(version.CreatedAt) > 64 {
+			if strings.TrimSpace(version.Prompt) == "" || version.ImageModel == "" || version.Ratio == "" || version.Resolution == "" || len(version.Prompt) > 32000 || len(version.Copy) > 32000 || len(version.NegativePrompt) > 32000 || len(version.EditRequest) > 8000 || len(version.CreatedAt) > 64 {
 				return BadAuthRequest("图片版本参数不完整或过长")
 			}
-			task, err := s.repo.TaskForUser(userID, version.TaskID)
-			if err != nil || task.Type != "canvas_image" || (task.ProjectID != projectID && !(task.ProjectID == "" && previousTasks[task.ID] == image.ID)) {
+			if !owns(version.TaskID, image.ID) {
 				return BadAuthRequest("图片版本任务不存在或不属于当前电商项目")
 			}
 		}
 		if len(image.Versions) > 0 && !seen[image.TaskID] {
 			return BadAuthRequest("当前图片任务不在版本列表中")
 		}
-		if image.TaskID != "" {
+		if image.TaskID != "" && len(image.Versions) == 0 {
+			if !owns(image.TaskID, image.ID) {
+				return BadAuthRequest("图片生成任务不存在或不属于当前电商项目")
+			}
 			seen[image.TaskID] = true
 		}
 		for taskID := range seen {
@@ -743,6 +1028,19 @@ func (s *Service) validateEcommerceImageVersions(userID, projectID string, image
 				return BadAuthRequest("同一生成任务不能绑定多张策划图或版本")
 			}
 			boundTasks[taskID] = image.ID
+		}
+		if !image.Reused {
+			continue
+		}
+		if image.TaskID == "" {
+			return BadAuthRequest("复用作品缺少来源任务")
+		}
+		task, err := s.repo.TaskForUser(userID, image.TaskID)
+		if err != nil || task.ProjectID != projectID {
+			return BadAuthRequest("只能复用同一商品已完成的图片")
+		}
+		if _, err := s.ecommerceSavedImage(task); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -765,18 +1063,4 @@ func ecommerceImageTasksBySlot(savedPlanJSON ...string) map[string]string {
 		}
 	}
 	return previousTasks
-}
-
-func (s *Service) validateEcommerceCurrentImageTaskProjects(userID, projectID string, images []model.EcommercePlanTask, savedPlanJSON ...string) error {
-	previousTasks := ecommerceImageTasksBySlot(savedPlanJSON...)
-	for _, image := range images {
-		if image.TaskID == "" {
-			continue
-		}
-		task, err := s.repo.TaskForUser(userID, image.TaskID)
-		if err != nil || task.Type != "canvas_image" || (task.ProjectID != projectID && !(task.ProjectID == "" && previousTasks[task.ID] == image.ID)) {
-			return BadAuthRequest("图片生成任务不存在或不属于当前电商项目")
-		}
-	}
-	return nil
 }

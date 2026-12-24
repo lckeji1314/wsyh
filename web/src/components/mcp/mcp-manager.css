@@ -430,6 +430,12 @@
     color: var(--status-success);
 }
 
+.mcp-tool-changes {
+    color: var(--text-secondary);
+    font-size: var(--fs-label);
+    overflow-wrap: anywhere;
+}
+
 .mcp-card-actions {
     display: flex;
     flex-wrap: wrap;

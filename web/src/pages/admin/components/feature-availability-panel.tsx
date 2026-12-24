@@ -69,7 +69,7 @@ const featureGroups: FeatureGroup[] = [
     {
         id: "creation",
         title: "创作功能",
-        description: "决定前台侧栏出现哪些创作入口",
+        description: "管理前台创作入口和工具的开放范围",
         icon: <MonitorCog className="size-4" aria-hidden="true" />,
         rows: [
             {
@@ -83,28 +83,28 @@ const featureGroups: FeatureGroup[] = [
             {
                 key: "shortDramaEnabled",
                 title: "短剧创作",
-                location: "侧栏 · 短剧工作室",
+                location: "侧栏 · 短剧工坊",
                 description: "关闭后隐藏入口，已有项目保留。",
                 icon: <Clapperboard className="size-4" aria-hidden="true" />,
             },
             {
                 key: "imageWorkbenchEnabled",
                 title: "图片生成",
-                location: "侧栏 · 图片生成",
-                description: "电商 Agent 生成商品图也需要开启。关闭后历史作品保留。",
+                location: "电商影棚 · 商品图片",
+                description: "控制商品方案出图和图片工具。关闭后仍可查看已生成的作品。",
                 icon: <ImageIcon className="size-4" aria-hidden="true" />,
             },
             {
                 key: "videoWorkbenchEnabled",
-                title: "视频生成",
-                location: "侧栏 · 影视创作",
-                description: "控制独立影视创作入口。电商 Agent 内的商品视频单独开放，关闭后历史作品保留。",
+                title: "通用视频工具",
+                location: "工作台接口",
+                description: "控制未关联商品项目的视频工具调用。电商 Agent 内的视频创作由“商品视频”单独控制。",
                 icon: <Video className="size-4" aria-hidden="true" />,
             },
             {
                 key: "ecommerceEnabled",
                 title: "电商 Agent",
-                location: "侧栏 · 电商 Agent",
+                location: "侧栏 · 电商影棚",
                 description: "关闭后隐藏入口且不能新建商品创作，已有项目和作品保留。",
                 icon: <ShoppingBag className="size-4" aria-hidden="true" />,
                 requires: [{ key: "imageWorkbenchEnabled", effect: "用户不能生成商品图" }],
@@ -113,8 +113,8 @@ const featureGroups: FeatureGroup[] = [
                     {
                         key: "ecommerceVideoEnabled",
                         title: "商品视频",
-                        location: "电商 Agent 内",
-                        description: "在电商 Agent 当前页制作商品视频，可直接使用商品图片做首帧，不依赖独立影视创作开关。",
+                        location: "电商影棚内",
+                        description: "开放视频工具、广告脚本与分镜，可直接使用商品图片做首帧。",
                         icon: <Clapperboard className="size-4" aria-hidden="true" />,
                     },
                 ],

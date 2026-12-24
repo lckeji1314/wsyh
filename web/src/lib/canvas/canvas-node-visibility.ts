@@ -5,7 +5,16 @@ export const intersectsCanvasBounds = (a: CanvasSpatialBounds, b: CanvasSpatialB
 
 /** 预算只能裁减屏外预加载，不能裁掉屏内节点或正在交互的节点。 */
 export function selectCanvasVisibleNodes({
-    index, nodeById, view, enter, retain, hiddenIds, retainedIds, forcedIds, budget,
+    index,
+    nodeById,
+    view,
+    enter,
+    retain,
+    hiddenIds,
+    retainedIds,
+    forcedIds,
+    budget,
+    includeIds,
 }: {
     index: CanvasSpatialIndex<string>;
     nodeById: ReadonlyMap<string, CanvasNodeData>;
@@ -13,6 +22,7 @@ export function selectCanvasVisibleNodes({
     enter: CanvasSpatialBounds;
     retain: CanvasSpatialBounds;
     hiddenIds: ReadonlySet<string>;
+    includeIds?: ReadonlySet<string>;
     retainedIds: ReadonlySet<string>;
     forcedIds: ReadonlySet<string>;
     budget: number;
@@ -22,6 +32,7 @@ export function selectCanvasVisibleNodes({
     const visible: CanvasNodeData[] = [];
     const overscan: CanvasNodeData[] = [];
     for (const id of ids) {
+        if (includeIds && !includeIds.has(id)) continue;
         const node = nodeById.get(id);
         if (!node || hiddenIds.has(id)) continue;
         const bounds = canvasNodeBounds(node);

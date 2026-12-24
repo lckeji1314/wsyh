@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -48,15 +49,10 @@ func (r *Repository) CreateEcommerceProject(project *model.EcommerceProject) err
 
 func (r *Repository) EcommerceProject(userID, id string) (*model.EcommerceProject, error) {
 	var project model.EcommerceProject
-	if err := r.db.Where("user_id = ? AND id = ?", userID, id).First(&project).Error; err != nil {
+	if err := r.db.Omit("MCPScriptJSON").Where("user_id = ? AND id = ?", userID, id).First(&project).Error; err != nil {
 		return nil, err
 	}
 	return &project, nil
-}
-
-func (r *Repository) EcommerceProjects(userID string) ([]model.EcommerceProject, error) {
-	projects, _, err := r.EcommerceProjectPage(userID, 1, 100)
-	return projects, err
 }
 
 func (r *Repository) EcommerceProjectPage(userID string, page, pageSize int) ([]model.EcommerceProject, int64, error) {
@@ -65,8 +61,86 @@ func (r *Repository) EcommerceProjectPage(userID string, page, pageSize int) ([]
 	if err := r.db.Model(&model.EcommerceProject{}).Where("user_id = ?", userID).Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	err := r.db.Where("user_id = ?", userID).Order("updated_at desc, id desc").Limit(pageSize).Offset((page - 1) * pageSize).Find(&projects).Error
+	err := r.db.Omit("MCPScriptJSON").Where("user_id = ?", userID).Order("updated_at desc, id desc").Limit(pageSize).Offset((page - 1) * pageSize).Find(&projects).Error
 	return projects, total, err
+}
+
+func (r *Repository) EcommerceMCPScript(userID, projectID string) (string, error) {
+	var project model.EcommerceProject
+	err := r.db.Select("mcp_script_json").Where("user_id = ? AND id = ?", userID, projectID).Take(&project).Error
+	return project.MCPScriptJSON, err
+}
+
+// This snapshot has an independent compare-and-swap so sharing doesn't change
+// project order, invalidate a quote, or conflict with an autosave of the draft.
+func (r *Repository) ReplaceEcommerceMCPScript(userID, projectID, before, after string) error {
+	result := r.db.Model(&model.EcommerceProject{}).Where("user_id = ? AND id = ? AND mcp_script_json = ?", userID, projectID, before).UpdateColumn("mcp_script_json", after)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrEcommerceRoundConflict
+	}
+	return nil
+}
+
+func (r *Repository) MCPEcommerceProjects(userID string, page, limit int) ([]model.EcommerceProject, error) {
+	var rows []model.EcommerceProject
+	err := r.db.Select("id", "name", "status", "revision", "updated_at").Where("user_id = ?", userID).
+		Order("updated_at DESC, id DESC").Offset((page - 1) * limit).Limit(limit + 1).Find(&rows).Error
+	return rows, err
+}
+
+func (r *Repository) MCPEcommerceResults(userID, projectID string, kinds []string, page, limit int) ([]model.Task, error) {
+	var rows []model.Task
+	err := r.db.Select("id", "type", "result_json", "updated_at").Where("user_id = ? AND project_id = ? AND status = ? AND type IN ?", userID, projectID, model.TaskStatusSucceeded, kinds).
+		Order("created_at DESC, id DESC").Offset((page - 1) * limit).Limit(limit + 1).Find(&rows).Error
+	return rows, err
+}
+
+// EcommerceTask keeps generation payloads and results out of list and ownership checks.
+type EcommerceTask struct {
+	ID, Type, ProjectID string
+	Status              model.TaskStatus
+}
+
+// SQLite 在缺少统计信息时可能按 user_id 扫完整个账号。给优化器提示，优先按给定主键查找，仍逐项校验归属。
+func (r *Repository) ecommerceOwnedIDs(userID string, ids []string) *gorm.DB {
+	query := r.db.Where("id IN ?", ids)
+	if r.db.Dialector.Name() == "sqlite" {
+		return query.Where("likely(user_id = ?)", userID)
+	}
+	return query.Where("user_id = ?", userID)
+}
+
+func (r *Repository) EcommerceTasks(userID string, ids []string) (map[string]EcommerceTask, error) {
+	tasks := make(map[string]EcommerceTask, len(ids))
+	// Keep each query under SQLite's parameter limit even for large version histories.
+	for batch := range slices.Chunk(ids, 500) {
+		var rows []EcommerceTask
+		err := r.ecommerceOwnedIDs(userID, batch).Model(&model.Task{}).Select("id, type, project_id, status").Find(&rows).Error
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			tasks[row.ID] = row
+		}
+	}
+	return tasks, nil
+}
+
+// EcommerceDownloadResources fetches metadata only. OpenResource rechecks each file when streaming it.
+func (r *Repository) EcommerceDownloadResources(userID string, ids []string) (map[string]*model.Resource, error) {
+	var rows []model.Resource
+	err := r.ecommerceOwnedIDs(userID, ids).Select("id, kind, status, size, object_key, mime_type").Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	images := make(map[string]*model.Resource, len(rows))
+	for i := range rows {
+		images[rows[i].ID] = &rows[i]
+	}
+	return images, nil
 }
 
 // DeleteEcommerceProjects removes only the owner's project records. Referenced
@@ -509,27 +583,54 @@ func (r *Repository) EcommerceRoundStats(userID, projectID string) (int64, int64
 	return count, images, err
 }
 
-// EcommerceRoundCoverTaskIDs returns task IDs from the newest rounds only, so
-// project cards can show historical covers without reading the whole history.
-func (r *Repository) EcommerceRoundCoverTaskIDs(userID, projectID string, limit int) ([]string, error) {
-	rounds := make([]model.EcommerceRound, 0, 4)
-	if err := r.db.Where("user_id = ? AND project_id = ?", userID, projectID).Order("ordinal desc").Limit(4).Find(&rounds).Error; err != nil {
+func (r *Repository) EcommerceRoundCounts(userID string, projectIDs []string) (map[string]int64, error) {
+	var rows []struct {
+		ProjectID string
+		Total     int64
+	}
+	err := r.db.Model(&model.EcommerceRound{}).Select("project_id, COUNT(*) AS total").
+		Where("user_id = ? AND project_id IN ?", userID, projectIDs).Group("project_id").Find(&rows).Error
+	if err != nil {
 		return nil, err
 	}
-	ids := make([]string, 0, limit)
+	counts := make(map[string]int64, len(rows))
+	for _, row := range rows {
+		counts[row.ProjectID] = row.Total
+	}
+	return counts, nil
+}
+
+// Read at most the four newest round plans per project, newest image first.
+func (r *Repository) EcommerceRoundCoverTaskIDs(userID string, projectIDs []string) (map[string][]string, error) {
+	ids := make(map[string][]string)
+	if len(projectIDs) == 0 {
+		return ids, nil
+	}
+	query := r.db.Model(&model.EcommerceRound{}).Where("user_id = ?", userID)
+	if len(projectIDs) == 1 {
+		query = query.Where("project_id = ?", projectIDs[0]).Limit(4)
+	} else {
+		ranked := r.db.Model(&model.EcommerceRound{}).
+			Select("id, ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY ordinal DESC) AS pos").
+			Where("user_id = ? AND project_id IN ?", userID, projectIDs)
+		query = query.Where("id IN (?)", r.db.Table("(?) AS ranked", ranked).Select("id").Where("pos <= 4"))
+	}
+	var rounds []model.EcommerceRound
+	if err := query.Select("project_id, plan_json").Order("ordinal DESC").Find(&rounds).Error; err != nil {
+		return nil, err
+	}
 	for _, round := range rounds {
+		covers := ids[round.ProjectID]
 		var plan model.EcommercePlan
-		if json.Unmarshal([]byte(round.PlanJSON), &plan) != nil {
+		if len(covers) >= 4 || json.Unmarshal([]byte(round.PlanJSON), &plan) != nil {
 			continue
 		}
-		for i := len(plan.Images) - 1; i >= 0 && len(ids) < limit; i-- {
-			if plan.Images[i].TaskID != "" {
-				ids = append(ids, plan.Images[i].TaskID)
+		for i := len(plan.Images) - 1; i >= 0 && len(covers) < 4; i-- {
+			if id := plan.Images[i].TaskID; id != "" {
+				covers = append(covers, id)
 			}
 		}
-		if len(ids) >= limit {
-			break
-		}
+		ids[round.ProjectID] = covers
 	}
 	return ids, nil
 }

@@ -8,7 +8,8 @@ import { useTranslation } from "react-i18next";
 
 import { getActiveBanners, type BannerAnnouncement } from "@/services/api/announcements";
 import { BannerAnnouncementArtwork, BannerAnnouncementContent, bannerAnnouncementBarStyle } from "@/components/layout/banner-announcement-content";
-import { bannerCountdownParts, isBannerCurrentlyVisible, resolveWeeklyBannerSchedule } from "@/lib/announcements/banner-notice";
+import { useWorkspaceCreationFocus } from "@/components/layout/workspace-top-bar-extension";
+import { bannerCountdownParts, bannerStylePresetMeta, isBannerCurrentlyVisible, resolveWeeklyBannerSchedule } from "@/lib/announcements/banner-notice";
 import { openWorkspaceWallet } from "@/lib/workspace-wallet";
 import { ApiError } from "@/services/api/request";
 import { checkinCredits } from "@/services/api/wallet";
@@ -22,6 +23,7 @@ export function BannerAnnouncementsSlider() {
     const { message } = App.useApp();
     const navigate = useNavigate();
     const reducedMotion = useReducedMotion();
+    const creationFocusActive = useWorkspaceCreationFocus();
     const userId = useUserStore((state) => state.user?.id);
     const [currentId, setCurrentId] = useState("");
     const [dismissed, setDismissed] = useState(false);
@@ -98,12 +100,12 @@ export function BannerAnnouncementsSlider() {
     }, [visible, dismissed, data, dataUpdatedAt, refetch]);
 
     useEffect(() => {
-        if (banners.length <= 1 || !visible || dismissed || hovered || focused || reducedMotion) return;
+        if (banners.length <= 1 || !visible || dismissed || hovered || focused || reducedMotion || creationFocusActive) return;
         const timer = window.setTimeout(() => {
             setCurrentId(banners[(currentIndex + 1) % banners.length].id);
         }, BANNER_AUTO_SLIDE_MS);
         return () => window.clearTimeout(timer);
-    }, [sequence, banners.length, currentIndex, visible, dismissed, hovered, focused, reducedMotion]);
+    }, [sequence, banners.length, currentIndex, visible, dismissed, hovered, focused, reducedMotion, creationFocusActive]);
 
     const handleClick = () => {
         const current = banners[currentIndex % Math.max(banners.length, 1)];
@@ -180,12 +182,14 @@ export function BannerAnnouncementsSlider() {
 
     if (!banners.length || dismissed) return null;
     const currentBanner = banners[currentIndex % banners.length];
+    const currentGroup = bannerStylePresetMeta(currentBanner.stylePreset)?.group ?? "classic";
 
     return (
         <div
             ref={bannerRef}
             className="announcement-banner"
             data-preset={currentBanner.stylePreset}
+            data-group={currentGroup}
             style={bannerAnnouncementBarStyle(currentBanner)}
             role="region"
             aria-label={t("account.layout.banner.region")}

@@ -21,6 +21,192 @@ func ecommerceReferencePlan() *model.EcommercePlan {
 	return &model.EcommercePlan{InputSignature: "reference-signature", ProductSummary: "真实商品", ReferenceSummary: "原详情长图共两屏，先主视觉后场景解释", VisualStrategy: "保留信息顺序，独立设计图像", Images: images}
 }
 
+func TestEcommerceRemakeReferenceOrder(t *testing.T) {
+	svc := &Service{}
+	draft := EcommerceDraft{
+		ReferenceMode: "style", ImageType: "set", Count: 2,
+		References:       []EcommerceReference{{Role: "primary", ResourceID: "product"}},
+		LayoutReferences: []EcommerceReference{{Role: "style", ResourceID: "left"}, {Role: "style", ResourceID: "right"}},
+		CloneOptions:     map[string]string{"kind": "set", "ratioMode": "follow", "focus": "layout", "copyMode": "rewrite"},
+	}
+	if err := svc.validateEcommerceReferenceDraft("user", &draft, true); err != nil {
+		t.Fatal(err)
+	}
+	plan := &model.EcommercePlan{ReferenceSummary: "分别突出产品与使用场景", Images: []model.EcommercePlanTask{{LayoutReferenceID: "left"}, {LayoutReferenceID: "right"}}}
+	if err := svc.validateEcommerceReferencePlan("user", draft, plan); err != nil {
+		t.Fatal(err)
+	}
+	plan.Images[1].LayoutReferenceID = "left"
+	if err := svc.validateEcommerceReferencePlan("user", draft, plan); err == nil {
+		t.Fatal("set reused another slot's reference")
+	}
+	draft.LayoutReferences = draft.LayoutReferences[:1]
+	if err := svc.validateEcommerceReferenceDraft("user", &draft, true); err == nil {
+		t.Fatal("accepted missing set reference")
+	}
+	draft.ImageType, draft.CloneOptions["kind"] = "single", "single"
+	if err := svc.validateEcommerceReferenceDraft("user", &draft, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.validateEcommerceReferencePlan("user", draft, plan); err != nil {
+		t.Fatal(err)
+	}
+	draft.LayoutReferences[0].ResourceID = "product"
+	if err := svc.validateEcommerceReferenceDraft("user", &draft, true); err == nil {
+		t.Fatal("accepted product photo as the case")
+	}
+}
+
+func TestEcommerceReserveAndPerImageProductSelections(t *testing.T) {
+	svc, db, _, _ := ecommerceCreationTestService(t)
+	project, err := svc.CreateEcommerceProject("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"front", "back", "box", "spare", "person", "foreign"} {
+		owner := "user"
+		if id == "foreign" {
+			owner = "other"
+		}
+		if err := db.Create(&model.Resource{ID: id, UserID: owner, Kind: "image", Status: model.ResourceStatusReady}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	draft := EcommerceDraft{
+		Platform: "taobao", ImageType: "set", Count: 1,
+		References:        []EcommerceReference{{Role: "primary", ResourceID: "front"}, {Role: "primary", ResourceID: "back"}, {Role: "package", ResourceID: "box"}, {Role: "model", ResourceID: "person"}},
+		ReserveReferences: []EcommerceReference{{Role: "detail", ResourceID: "spare"}},
+	}
+	image := ecommerceWorkbenchTestPage("set-position", "scene", "", "", "")
+	image.ProductReferenceIDs = []string{"front", "box"}
+	plan := &model.EcommercePlan{ProductSummary: "商品", VisualStrategy: "室内", Images: []model.EcommercePlanTask{image}}
+	save := func(source EcommerceDraft) (*model.EcommerceProject, error) {
+		return svc.SaveEcommerceProject("user", project.ID, SaveEcommerceProjectRequest{Revision: project.Revision, Draft: source, Plan: plan})
+	}
+	for _, bad := range []EcommerceReference{{Role: "detail", ResourceID: "foreign"}, {Role: "detail", ResourceID: "front"}, {Role: "sku", ResourceID: "spare"}, {Role: "model", ResourceID: "spare"}} {
+		invalid := draft
+		invalid.ReserveReferences = []EcommerceReference{bad}
+		if _, err := save(invalid); err == nil {
+			t.Fatalf("invalid reserve accepted: %+v", bad)
+		}
+	}
+	for _, bad := range [][]string{{}, {"front", "front"}, {"box"}, {"front", "person"}, {"front", "spare"}, {"front", "foreign"}} {
+		plan.Images[0].ProductReferenceIDs = bad
+		if _, err := save(draft); err == nil {
+			t.Fatalf("invalid selection accepted: %+v", bad)
+		}
+	}
+	plan.Images[0] = image
+	saved, err := save(draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored model.EcommercePlan
+	var restoredDraft EcommerceDraft
+	if json.Unmarshal([]byte(saved.DraftJSON), &restoredDraft) != nil || len(restoredDraft.ReserveReferences) != 1 || restoredDraft.ReserveReferences[0].ResourceID != "spare" ||
+		json.Unmarshal([]byte(saved.PlanJSON), &restored) != nil || len(restored.Images[0].ProductReferenceIDs) != 2 || restored.Images[0].ProductReferenceIDs[1] != "box" {
+		t.Fatal("product reference selection lost on save")
+	}
+	image.TaskID = "adopted"
+	image.Versions = []model.EcommerceImageVersion{{TaskID: image.TaskID, ProductReferenceIDs: image.ProductReferenceIDs}, {TaskID: "candidate", ProductReferenceIDs: []string{"back"}}}
+	if err := validateEcommerceProductSelections(draft, image); err != nil {
+		t.Fatal(err)
+	}
+	image.Versions[1].ProductReferenceIDs = []string{"spare"}
+	if err := validateEcommerceProductSelections(draft, image); err == nil {
+		t.Fatal("inactive version could select a reserve photo")
+	}
+}
+
+func TestEcommerceSamplePinnedToSavedVersionAndOwnedProject(t *testing.T) {
+	svc, db, _, _ := ecommerceCreationTestService(t)
+	project, err := svc.CreateEcommerceProject("user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Resource{ID: "sample-file", UserID: "user", Kind: "image", Status: model.ResourceStatusReady}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range []model.Task{
+		{ID: "first", ProjectID: project.ID, UserID: "user", Type: "canvas_image", Status: model.TaskStatusSucceeded, ResultJSON: `{"images":[{"storageKey":"resource:sample-file"}]}`},
+		{ID: "revision", ProjectID: project.ID, UserID: "user", Type: "canvas_image", Status: model.TaskStatusRunning},
+		{ID: "unowned", ProjectID: project.ID, UserID: "other", Type: "canvas_image", Status: model.TaskStatusSucceeded, ResultJSON: `{"images":[{"resourceId":"sample-file"}]}`},
+		{ID: "another", ProjectID: "other", UserID: "user", Type: "canvas_image", Status: model.TaskStatusSucceeded, ResultJSON: `{"images":[{"resourceId":"sample-file"}]}`},
+	} {
+		if err := db.Create(&task).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	draft := EcommerceDraft{ImageType: "set", Platform: "taobao", Count: 1, ProductionGroups: []EcommerceProductionGroup{{ID: "main", Count: 1, Ratio: "1:1"}}}
+	slot := ecommerceWorkbenchTestPage("hero", "main", "", "", "")
+	slot.TaskID, slot.GroupID = "first", "main"
+	for _, id := range []string{"first", "revision"} {
+		slot.Versions = append(slot.Versions, model.EcommerceImageVersion{ID: id, TaskID: id, Prompt: "product", ImageModel: slot.ImageModel, Ratio: slot.Ratio, Resolution: slot.Resolution, EditRequest: "背景亮一点"})
+	}
+	sample := &model.EcommerceSample{ImageID: slot.ID, TaskID: "first", ResourceID: "sample-file", GroupID: "main", Description: "柔和日光"}
+	plan := &model.EcommercePlan{ProductSummary: "商品", VisualStrategy: "柔光", Images: []model.EcommercePlanTask{slot}, TrialImageID: slot.ID, Sample: sample}
+	saved, err := svc.SaveEcommerceProject("user", project.ID, SaveEcommerceProjectRequest{Revision: project.Revision, Draft: draft, Plan: plan, HistoryMode: "rounds", ActiveRoundID: project.ActiveRoundID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored model.EcommercePlan
+	if json.Unmarshal([]byte(saved.PlanJSON), &restored) != nil || restored.Sample == nil || restored.Sample.TaskID != "first" || restored.TrialImageID != "hero" || restored.Images[0].Versions[1].EditRequest != "背景亮一点" {
+		t.Fatal("active sample lost while a revision was pending")
+	}
+	for _, test := range []struct{ task, resource, group string }{
+		{"first", "forged", "main"}, {"first", "sample-file", "detail"}, {"revision", "sample-file", "main"},
+		{"unowned", "sample-file", "main"}, {"another", "sample-file", "main"},
+	} {
+		sample.TaskID, sample.ResourceID, sample.GroupID = test.task, test.resource, test.group
+		plan.Images[0].TaskID = test.task
+		if err := svc.validateEcommerceSample("user", project.ID, plan); err == nil {
+			t.Fatalf("accepted invalid sample: %+v", test)
+		}
+	}
+	restored.Images[0].TaskID = "revision"
+	if err := svc.validateEcommerceSample("user", project.ID, &restored); err != nil {
+		t.Fatalf("approved previous version was not retained: %v", err)
+	}
+	restored.TrialImageID = "another-slot"
+	if err := svc.validateEcommerceSample("user", project.ID, &restored); err == nil {
+		t.Fatal("accepted unrelated trial slot")
+	}
+	t.Run("reuse adopted main without replacing its history", func(t *testing.T) {
+		if saved.Status != "completed" {
+			t.Fatalf("pending candidate replaced the adopted result: %s", saved.Status)
+		}
+		slot.ID, slot.Versions, slot.Reused = "new-hero", nil, true
+		next := &model.EcommercePlan{ProductSummary: "商品", VisualStrategy: "柔光", Images: []model.EcommercePlanTask{slot}}
+		advance := func(current *model.EcommerceProject, plan *model.EcommercePlan) (*model.EcommerceProject, error) {
+			return svc.SaveEcommerceProject("user", project.ID, SaveEcommerceProjectRequest{
+				Revision: current.Revision, Draft: draft, Plan: plan, HistoryMode: "rounds", ActiveRoundID: current.ActiveRoundID, AdvanceRound: true,
+			})
+		}
+		for _, id := range []string{"revision", "another", "unowned"} {
+			next.Images[0].TaskID = id
+			if _, err := advance(saved, next); err == nil {
+				t.Fatalf("accepted unavailable or unrelated result %q", id)
+			}
+		}
+		next.Images[0].TaskID = "first"
+		reused, err := advance(saved, next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := advance(reused, nil); err != nil {
+			t.Fatal(err)
+		}
+		history, err := svc.EcommerceRoundPage("user", project.ID, 10, 0)
+		if err != nil || len(history.Rounds) != 2 {
+			t.Fatalf("lost a round after reuse: %v", err)
+		}
+		recent, original := history.Rounds[0].Plan.Images[0], history.Rounds[1].Plan.Images[0]
+		if !recent.Reused || recent.TaskID != "first" || original.TaskID != recent.TaskID || len(original.Versions) != 2 || len(recent.Versions) != 0 {
+			t.Fatal("reusing a main image changed the original version history")
+		}
+	})
+}
+
 func TestEcommerceDetailReferencePersistsSourceScreensAndOwnedCrops(t *testing.T) {
 	svc, db, _, _ := ecommerceCreationTestService(t)
 	for _, id := range []string{"long-reference", "crop-1", "crop-2"} {

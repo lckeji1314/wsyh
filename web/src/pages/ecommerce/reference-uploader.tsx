@@ -1,10 +1,11 @@
-import { Plus, X } from "lucide-react";
+import { FolderOpen, Images, Plus, X } from "lucide-react";
 import { Popover, Select } from "antd";
-import { useRef, useState } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import { resourceFileUrl, resourceStorageKey } from "@/services/api/resources";
 import { CachedResourceImage } from "@/components/cached-resource-image";
 import type { EcommerceReference, EcommerceReferenceRole } from "@/services/api/ecommerce";
 import { CommerceHint } from "./commerce-hint";
+import { isCommerceProductReference } from "./model-context";
 import { COMMERCE_IMAGE_ACCEPT, mightContainCommerceImage, readCommerceImageTransfer, writeCommerceImageTransfer, type CommerceImageTransfer } from "./image-transfer";
 import "./reference-uploader.css";
 
@@ -16,6 +17,8 @@ export const referenceRoleOptions = [
     { value: "package", label: "包装图" },
 ];
 
+export const ProductPreviewContext = createContext<{ selectedId?: string; onSelect: (resourceId: string) => void } | null>(null);
+
 export function ReferenceUploader({
     references,
     uploading,
@@ -23,6 +26,9 @@ export function ReferenceUploader({
     uploadProgress,
     maxReferences = 24,
     compact = false,
+    reserved,
+    onToggleReference,
+    onOpenLibrary,
     onUpload,
     onTransfer,
     onChange,
@@ -33,10 +39,15 @@ export function ReferenceUploader({
     uploadProgress?: string;
     maxReferences?: number;
     compact?: boolean;
+    reserved?: ReadonlySet<string>;
+    onToggleReference?: (id: string) => void;
+    onOpenLibrary: () => void;
     onUpload: (files: File[]) => void | Promise<void>;
     onTransfer: (source: CommerceImageTransfer) => void | Promise<void>;
     onChange: (references: EcommerceReference[]) => void;
 }) {
+    const preview = useContext(ProductPreviewContext);
+    const helpId = useId();
     const [dragging, setDragging] = useState(false);
     const [pending, setPending] = useState(false);
     const [previews, setPreviews] = useState<Array<{ name: string; url: string }>>([]);
@@ -46,6 +57,17 @@ export function ReferenceUploader({
     const busy = uploading || pending;
     const locked = busy || disabled;
     const full = references.length >= maxReferences;
+    const empty = compact && !references.length;
+    const filmstrip = compact && preview && !empty;
+    const selectedTile = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        const tile = selectedTile.current;
+        const strip = tile?.parentElement;
+        if (!tile || !strip || strip.scrollWidth <= strip.clientWidth) return;
+        const item = tile.getBoundingClientRect();
+        const visible = strip.getBoundingClientRect();
+        if (item.left < visible.left || item.right > visible.right) strip.scrollLeft += item.left - visible.left - (visible.width - item.width) / 2;
+    }, [preview?.selectedId]);
     const run = async (action: () => void | Promise<void>, files: File[] = []) => {
         if (disabled) return;
         if (uploading || lock.current) {
@@ -86,9 +108,23 @@ export function ReferenceUploader({
             />
         );
         return (
-            <div className="commerce-reference-item" key={`${ref.resourceId}-${index}`} title={compact ? undefined : ref.name || `商品参考图 ${index + 1}`}>
-                {/* 紧凑模式缩略图很小，悬停时放大预览，便于确认上传的是哪张商品图。 */}
-                {compact ? (
+            <div
+                className="commerce-reference-item"
+                key={ref.resourceId}
+                ref={filmstrip && preview.selectedId === ref.resourceId ? selectedTile : undefined}
+                data-reserved={reserved?.has(ref.resourceId) || undefined}
+                title={compact ? undefined : ref.name || `商品参考图 ${index + 1}`}
+            >
+                {compact && onToggleReference && isCommerceProductReference(ref) && (
+                    <label className="ecs-material-use" title={reserved?.has(ref.resourceId) ? "加入本轮" : "本轮使用，取消后仍保留素材"}>
+                        <input type="checkbox" aria-label={`本轮使用第 ${index + 1} 张商品素材`} disabled={locked} checked={!reserved?.has(ref.resourceId)} onChange={() => onToggleReference(ref.resourceId)} />
+                    </label>
+                )}
+                {compact && preview ? (
+                    <button type="button" className="commerce-reference-thumb" aria-label={`查看第 ${index + 1} 张商品图`} aria-pressed={preview.selectedId === ref.resourceId} onClick={() => preview.onSelect(ref.resourceId)}>
+                        {thumbnail}
+                    </button>
+                ) : compact ? (
                     <Popover
                         placement="top"
                         arrow={false}
@@ -145,33 +181,68 @@ export function ReferenceUploader({
             </div>
         );
     });
-    const addTile = (
-        <CommerceHint text="上传本地商品主图或细节图，支持一次添加多张，也可直接拖入或粘贴。">
-            <label className={`commerce-reference-add ${busy ? "is-uploading" : ""}`}>
-                {busy ? <span className="commerce-reference-spinner" aria-hidden="true" /> : <Plus size={25} strokeWidth={1.5} aria-hidden="true" />}
-                <span>{busy ? "上传中…" : full ? "参考图已满" : dragging ? "松开添加" : references.length ? "继续添加" : compact ? "商品图" : "上传或拖入商品图"}</span>
-                <input
-                    type="file"
-                    aria-label="添加商品参考图"
-                    accept={COMMERCE_IMAGE_ACCEPT}
-                    multiple
-                    disabled={locked || full}
-                    onChange={(event) => {
-                        const files = Array.from(event.target.files || []);
-                        event.target.value = "";
-                        if (files.length) void run(() => onUpload(files), files);
-                    }}
-                />
-            </label>
-        </CommerceHint>
+    const images = (
+        <>
+            {tiles}
+            {previews.map((item, index) => (
+                <div className="commerce-reference-item is-pending" key={`${item.url}-${index}`}>
+                    <img src={item.url} alt={`正在上传 ${item.name}`} />
+                    <span className="commerce-reference-pending-pulse" aria-hidden="true" />
+                </div>
+            ))}
+        </>
+    );
+    const addTiles = (
+        <>
+            {empty && (
+                <>
+                    <span className="ecs-upload-symbol" aria-hidden>
+                        <Images size={30} strokeWidth={1.5} />
+                    </span>
+                    <strong>添加商品素材</strong>
+                </>
+            )}
+            <CommerceHint text="上传本地商品主图或细节图，支持一次添加多张，也可直接拖入或粘贴。">
+                <label className={`commerce-reference-add ${busy ? "is-uploading" : ""}`}>
+                    {busy ? <span className="commerce-reference-spinner" aria-hidden="true" /> : <Plus size={18} aria-hidden="true" />}
+                    <span>{busy ? "上传中…" : full ? "参考图已满" : dragging ? "松开添加" : "本地上传"}</span>
+                    <input
+                        type="file"
+                        aria-label="添加商品参考图"
+                        accept={COMMERCE_IMAGE_ACCEPT}
+                        multiple
+                        disabled={locked || full}
+                        onChange={(event) => {
+                            const files = Array.from(event.target.files || []);
+                            event.target.value = "";
+                            if (files.length) void run(() => onUpload(files), files);
+                        }}
+                    />
+                </label>
+            </CommerceHint>
+            <button
+                type="button"
+                className="commerce-reference-add"
+                aria-label="从素材库选择商品图"
+                disabled={locked || full}
+                onClick={() => {
+                    setError("");
+                    onOpenLibrary();
+                }}
+            >
+                <FolderOpen size={18} aria-hidden="true" />
+                <span>素材库</span>
+            </button>
+            {empty && !full && !busy && <small>支持多张图片，可拖入或粘贴主图、细节图和包装图</small>}
+        </>
     );
     return (
         <section
-            className={`commerce-reference-dropzone${dragging ? " is-dragging" : ""}${compact ? " is-compact" : ""}`}
+            className={`commerce-reference-dropzone${dragging ? " is-dragging" : ""}${compact ? " is-compact" : ""}${empty ? " is-empty" : ""}`}
             aria-label="商品参考图片上传区"
             tabIndex={0}
             aria-busy={busy}
-            aria-describedby="commerce-reference-help"
+            aria-describedby={helpId}
             onDragEnter={(event) => {
                 if (!mightContainCommerceImage(event.dataTransfer)) return;
                 event.preventDefault();
@@ -213,18 +284,12 @@ export function ReferenceUploader({
                 </>
             )}
             <div className="commerce-reference-list" aria-label="商品参考图片">
-                {compact ? addTile : null}
-                {tiles}
-                {previews.map((item, index) => (
-                    <div className="commerce-reference-item is-pending" key={`${item.url}-${index}`}>
-                        <img src={item.url} alt={`正在上传 ${item.name}`} />
-                        <span className="commerce-reference-pending-pulse" aria-hidden="true" />
-                    </div>
-                ))}
-                {!compact ? addTile : null}
+                {compact ? addTiles : null}
+                {filmstrip ? <div className="ecs-photo-strip">{images}</div> : images}
+                {!compact ? addTiles : null}
             </div>
-            <p id="commerce-reference-help" className={compact ? "sr-only" : "commerce-reference-help"}>
-                可拖入微信、电脑、网页图片，或把右侧生成图拖到这里。点击此区域后按 Ctrl+V 粘贴图片。
+            <p id={helpId} className={compact ? "sr-only" : "commerce-reference-help"}>
+                可从电脑、微信或网页拖入图片，也可以在此处按 Ctrl+V 粘贴图片。
             </p>
             {busy ? (
                 <p className="commerce-reference-status" role="status">

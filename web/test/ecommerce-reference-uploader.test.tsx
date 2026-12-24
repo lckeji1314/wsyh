@@ -52,8 +52,9 @@ async function render(options: { onTransfer?: (source: CommerceImageTransfer) =>
     root = createRoot(host);
     const imported = mock(options.onTransfer || (async (_source: CommerceImageTransfer) => {}));
     const upload = mock(async (_files: File[]) => {});
-    await act(async () => root!.render(<ReferenceUploader references={[]} uploading={options.uploading || false} onTransfer={imported} onUpload={upload} onChange={() => {}} />));
-    return { imported, upload, zone: host.querySelector("section")! };
+    const openLibrary = mock(() => {});
+    await act(async () => root!.render(<ReferenceUploader references={[]} uploading={options.uploading || false} onOpenLibrary={openLibrary} onTransfer={imported} onUpload={upload} onChange={() => {}} />));
+    return { imported, upload, openLibrary, zone: host.querySelector("section")! };
 }
 async function dispatch(target: Element, type: string, transfer: DataTransfer) {
     const event = new dom.Event(type, { bubbles: true, cancelable: true });
@@ -61,6 +62,14 @@ async function dispatch(target: Element, type: string, transfer: DataTransfer) {
     await act(async () => target.dispatchEvent(event as unknown as Event));
     return event;
 }
+
+test("素材库与本地上传入口独立", async () => {
+    const { openLibrary, imported, upload, zone } = await render();
+    await act(async () => zone.querySelector<HTMLButtonElement>('[aria-label="从素材库选择商品图"]')!.click());
+    expect(openLibrary).toHaveBeenCalledTimes(1);
+    expect(upload).not.toHaveBeenCalled();
+    expect(imported).not.toHaveBeenCalled();
+});
 
 test("a native file drop is consumed once and drag highlighting clears", async () => {
     const { imported, zone } = await render();
@@ -96,6 +105,7 @@ test("a second drop is blocked while an import is pending and errors remain visi
     const transfer = sourceTransfer([new File(["image"], "file.png")]);
     await dispatch(zone, "drop", transfer);
     expect(zone.getAttribute("aria-busy")).toBe("true");
+    expect(zone.querySelector<HTMLButtonElement>('[aria-label="从素材库选择商品图"]')?.disabled).toBe(true);
     await dispatch(zone, "drop", transfer);
     expect(imported).toHaveBeenCalledTimes(1);
     await act(async () => reject!(new Error("图片无权访问")));
@@ -119,7 +129,7 @@ test("compact mode exposes role selector for detail and package references", asy
     root = createRoot(host);
     const onChange = mock(() => {});
     const references = [{ resourceId: "res-1", role: "primary" as const, name: "正面图.png" }];
-    await act(async () => root!.render(<ReferenceUploader compact references={references} uploading={false} onTransfer={async () => {}} onUpload={async () => {}} onChange={onChange} />));
+    await act(async () => root!.render(<ReferenceUploader compact references={references} uploading={false} onOpenLibrary={() => {}} onTransfer={async () => {}} onUpload={async () => {}} onChange={onChange} />));
     const select = host.querySelector<HTMLSelectElement>('select[aria-label="第 1 张素材角色"]')!;
     expect(select).not.toBeNull();
     const values = Array.from(select.options).map((option) => option.value);
@@ -136,7 +146,8 @@ test("compact mode exposes role selector for detail and package references", asy
     });
     expect(onChange).toHaveBeenCalledWith([{ resourceId: "res-1", role: "package", name: "正面图.png" }]);
 
-    await act(async () => root!.render(<ReferenceUploader compact disabled references={references} uploading={false} onTransfer={async () => {}} onUpload={async () => {}} onChange={onChange} />));
+    await act(async () => root!.render(<ReferenceUploader compact disabled references={references} uploading={false} onOpenLibrary={() => {}} onTransfer={async () => {}} onUpload={async () => {}} onChange={onChange} />));
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="从素材库选择商品图"]')?.disabled).toBe(true);
     expect(host.querySelector<HTMLSelectElement>('select[aria-label="第 1 张素材角色"]')!.disabled).toBe(true);
     expect(host.querySelector<HTMLButtonElement>('button[aria-label="移除第 1 张参考图"]')!.disabled).toBe(true);
     expect(host.querySelector<HTMLInputElement>('input[type="file"]')!.disabled).toBe(true);

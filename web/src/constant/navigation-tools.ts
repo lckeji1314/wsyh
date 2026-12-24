@@ -11,7 +11,7 @@ export const navigationTools = [
     },
     {
         slug: "projects",
-        label: "短剧工作室",
+        label: "短剧工坊",
         labelKey: "nav.tools.projects",
         icon: Film,
         section: "创作空间",

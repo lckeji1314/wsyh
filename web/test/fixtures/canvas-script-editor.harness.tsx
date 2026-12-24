@@ -32,6 +32,8 @@ const { App, ConfigProvider } = await import("antd");
 const { CanvasScriptEditor } = await import("../../src/components/canvas/canvas-script-node");
 const { storyboardGenerationTargets } = await import("../../src/components/canvas/canvas-script-editor-model");
 const { useGlobalAgentStore } = await import("../../src/stores/use-global-agent-store");
+const { useAppearanceStore } = await import("../../src/stores/use-appearance-store");
+const { DEFAULT_CANVAS_APPEARANCE } = await import("../../src/lib/canvas/agent-appearance");
 const { CanvasNodeType } = await import("../../src/types/canvas");
 
 const clientHeight = Object.getOwnPropertyDescriptor(dom.HTMLElement.prototype, "clientHeight");
@@ -442,7 +444,7 @@ test("locked scripts allow browsing and output navigation while guarding every e
     expect(detail().querySelector<HTMLTextAreaElement>('[aria-label="镜头 2 台词/旁白"]')?.disabled).toBe(true);
     await typeValue("镜头 2 台词/旁白", "不应写入");
     expect(latest.metadata!.storyboard!.rows[1].dialogue).toBe("台词 2");
-    expect(button("与小影讨论镜头 2").disabled).toBe(true);
+    expect(button(`与${DEFAULT_CANVAS_APPEARANCE.agentName}讨论镜头 2`).disabled).toBe(true);
     expect(button("删除镜头 2").disabled).toBe(true);
     await selectTab("生成提示");
     expect(detail().querySelector<HTMLTextAreaElement>('[aria-label="镜头 2 视频提示词"]')?.disabled).toBe(true);
@@ -522,12 +524,22 @@ test("copying a shot retains its content and assets without sharing output or pr
 
 test("discussion closes the editor then opens the assistant with stable node and row identities", async () => {
     await render();
+    const previousAppearance = useAppearanceStore.getState();
     const unsubscribe = useGlobalAgentStore.subscribe((state, previous) => {
         if (state.prefillRequest !== previous.prefillRequest && state.prefillRequest) calls.push("prefill");
     });
     try {
         await click("编辑镜头 2");
-        await click("与小影讨论镜头 2");
+        const agentName = "小岚";
+        await act(async () => {
+            const { appearance, setAppearance } = previousAppearance;
+            setAppearance({ ...appearance, canvas: { ...DEFAULT_CANVAS_APPEARANCE, ...appearance.canvas, agentName } });
+        });
+        const label = `与${agentName}讨论镜头 2`;
+        const discuss = button(label);
+        expect(discuss.getAttribute("aria-label")).toBe(label);
+        expect(discuss.textContent?.trim()).toBe(`与${agentName}讨论`);
+        await click(label);
         expect(calls).toEqual(["close", "prefill"]);
         const store = useGlobalAgentStore.getState();
         expect(store.open).toBe(true);
@@ -537,6 +549,7 @@ test("discussion closes the editor then opens the assistant with stable node and
         expect(store.prefillRequest?.autoSubmit).not.toBe(true);
     } finally {
         unsubscribe();
+        await act(async () => useAppearanceStore.setState(previousAppearance));
     }
 });
 

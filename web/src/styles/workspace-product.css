@@ -1347,45 +1347,44 @@
     position: absolute;
     inset: 0;
     z-index: 0;
-    border: 1px solid rgba(165, 180, 252, 0.16);
-    border-radius: 9px !important;
-    background: linear-gradient(100deg, rgba(129, 140, 248, 0.14) 0%, rgba(255, 255, 255, 0.065) 55%, rgba(56, 189, 248, 0.08) 100%) !important;
-    box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.08),
-        0 2px 8px -2px rgba(0, 0, 0, 0.28);
+    border: 1px solid rgba(129, 140, 248, 0.22);
+    border-radius: 8px !important;
+    background: rgba(99, 102, 241, 0.16) !important;
+    box-shadow: none;
     pointer-events: none;
 }
 .app-user-workspace .app-workspace-nav-active-pill::before {
+    content: "";
     position: absolute;
     left: 2px;
-    top: 7px;
-    bottom: 7px;
-    width: 2.5px;
+    top: 50%;
+    width: 3px;
+    height: 16px;
     border-radius: 999px;
-    background: linear-gradient(180deg, #818cf8 0%, #38bdf8 100%);
-    box-shadow: 0 0 8px rgba(129, 140, 248, 0.55);
-    content: "";
+    background: var(--user-studio-accent, #818cf8);
+    transform: translateY(-50%);
 }
 html:not(.dark) .app-user-workspace .app-workspace-nav-active-pill {
-    border-color: rgba(99, 102, 241, 0.18);
-    background: linear-gradient(100deg, rgba(238, 242, 255, 0.92) 0%, #ffffff 56%, rgba(240, 249, 255, 0.9) 100%) !important;
-    box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.9),
-        0 2px 8px -2px rgba(79, 70, 229, 0.1);
+    border-color: rgba(79, 70, 229, 0.14);
+    background: rgba(79, 70, 229, 0.085) !important;
+    box-shadow: none;
 }
 html:not(.dark) .app-user-workspace .app-workspace-nav-active-pill::before {
-    background: linear-gradient(180deg, #4f46e5 0%, #0ea5e9 100%);
-    box-shadow: 0 0 6px rgba(79, 70, 229, 0.32);
+    background: var(--user-studio-accent, #4f46e5);
 }
 .app-user-workspace .app-workspace-sidebar-nav.is-collapsed .app-workspace-nav-active-pill::before {
     display: none;
+}
+.app-user-workspace .app-workspace-nav-link.is-active {
+    color: var(--user-ink) !important;
+    font-weight: 600;
 }
 .app-user-workspace .app-workspace-nav-link > :not(.app-workspace-nav-active-pill) {
     position: relative;
     z-index: 1;
 }
-/* 行尾状态标记优先，避免皮肤装饰点透入 New 胶囊。 */
-.app-user-workspace .app-workspace-nav-link:has(.app-workspace-nav-new) .app-workspace-nav-active-pill::after {
+/* 行尾状态标记优先，避免皮肤装饰点透入标签。 */
+.app-user-workspace .app-workspace-nav-link:has(.app-workspace-nav-tag) .app-workspace-nav-active-pill::after {
     display: none;
 }
 .app-user-workspace .app-workspace-nav-icon {

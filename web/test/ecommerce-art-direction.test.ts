@@ -2,7 +2,24 @@ import { describe, expect, test } from "bun:test";
 import { emptyEcommerceDraft, type EcommercePlanImage } from "../src/services/api/ecommerce";
 import { directCommercePlan } from "../src/pages/ecommerce/direct-plan";
 import { commerceNarrativeDirection, commerceSeriesDirection, commerceShotDirection } from "../src/pages/ecommerce/art-direction";
-import { commerceImagePrompt, commerceImageReferences, commercePlanningPayload } from "../src/pages/ecommerce/workflow";
+import { commerceImagePrompt, commerceImageReferences, commercePlanningPayload, commerceSampleInput } from "../src/pages/ecommerce/workflow";
+
+test("sample reference is scoped, preserves product identity and falls back to description at capacity", () => {
+    const draft = emptyEcommerceDraft();
+    draft.references = [{ role: "primary", resourceId: "product" }];
+    const image = { id: "third", groupId: "detail", imageType: "detail", prompt: "商品", composition: "", mainVisual: "" } as EcommercePlanImage;
+    const sample = { imageId: "first", taskId: "v2", resourceId: "saved-image", groupId: "detail", description: "自然柔光" };
+    const input = commerceSampleInput(draft, image, 2, sample, 2);
+    expect(input.refs.map((item) => item.resourceId)).toEqual(["product", "saved-image"]);
+    expect(input.sampleTaskId).toBe("v2");
+    expect(commerceSampleInput(draft, image, 2, sample, 2, true).count).toBe(input.refs.length);
+    const limited = commerceSampleInput(draft, image, 2, sample, 1);
+    expect(limited.refs).toEqual(draft.references);
+    expect(limited.textOnly).toBe(true);
+    expect(limited.prompt).toContain("自然柔光");
+    expect(limited.sampleTaskId).toBeUndefined();
+    expect(commerceSampleInput(draft, { ...image, groupId: "set" }, 2, sample, 2).prompt).toBe("");
+});
 
 const draft = {
     ...emptyEcommerceDraft(),
@@ -99,6 +116,25 @@ describe("ecommerce series art direction", () => {
         const plan = directCommercePlan(withModel);
         expect(commerceImageReferences(withModel, plan.images[0], 0, false).map((ref) => ref.resourceId)).toEqual(["cup-reference", "model-reference"]);
         expect(commerceImageReferences(withModel, plan.images[1], 1, false).map((ref) => ref.resourceId)).toEqual(["cup-reference"]);
+    });
+
+    test("单图直出按本轮禁人、无字要求执行，保留真实包装文字", () => {
+        const product = { ...draft, imageType: "single", count: 1, claims: "弧形杯柄", modelEnabled: true };
+        for (const instruction of ["不添加人物、文字、水印或标志", "无人物，不要新增文字，保留包装文字", "不要模特和文案"]) {
+            const source = { ...product, instruction };
+            const plan = directCommercePlan(source);
+            const prompt = commerceImagePrompt(source, plan.images[0], plan.productSummary, plan.visualStrategy);
+            expect(prompt).toContain(instruction);
+            expect(plan.images[0].copy).toBe("");
+            expect(prompt).not.toContain("本张画面安排模特");
+            expect(prompt).not.toContain("逐字保留，不改写");
+            expect(prompt).not.toContain("按图片用途安排完整文案");
+            expect(prompt).toContain("仅保留商品本身真实 Logo 和包装原文");
+        }
+        const positive = { ...product, modelEnabled: false, instruction: "使用模特展示商品，不加水印，添加文字" };
+        const image = directCommercePlan(positive).images[0];
+        expect(image.copy).toContain("弧形杯柄");
+        expect(commerceImagePrompt(positive, image)).toContain("本张画面安排模特");
     });
 
     test("narrative adapts to selected counts and fixed-layout types retain their contracts", () => {

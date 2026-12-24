@@ -1,9 +1,95 @@
 import { describe, expect, test } from "bun:test";
-import { emptyEcommerceDraft, normalizeEcommerceReferenceGroups, projectDraft, type EcommerceProject, type EcommerceDraft } from "../src/services/api/ecommerce";
+import { emptyEcommerceDraft, normalizeEcommerceReferenceGroups, projectDraft, type EcommerceProject, type EcommerceDraft, type EcommercePlanImage, type EcommercePlan } from "../src/services/api/ecommerce";
+import { commercePlanningReferenceCount, commerceProductReferenceIssue } from "../src/pages/ecommerce/model-context";
+import { commerceEditReferences, commerceImageReferences, commerceMinimumImageReferenceCount, commerceRequiredImageReferenceCount, commerceSampleInput } from "../src/pages/ecommerce/workflow";
+import { commerceInputSignature, plannerPrompt } from "../src/pages/ecommerce/planner";
+import { commerceQuoteSignature } from "../src/pages/ecommerce/conversation-context";
+import { commerceVersionImage, versionedCommerceImage } from "../src/pages/ecommerce/image-versions";
 
 const restore = (draft: Partial<EcommerceDraft>) => projectDraft({ draftJson: JSON.stringify(draft) } as EcommerceProject);
 
 describe("商品素材和借鉴图片的持久化分组", () => {
+    test("套图试做、续做和历史微调使用对应案例和本轮商品素材", () => {
+        const draft = restore({
+            imageType: "set",
+            referenceMode: "style",
+            count: 2,
+            cloneOptions: { kind: "set", focus: "overall", copyMode: "rewrite", ratioMode: "selected" },
+            references: [
+                { role: "primary", resourceId: "front" },
+                { role: "detail", resourceId: "close" },
+                { role: "package", resourceId: "box" },
+                { role: "sku", resourceId: "other-color" },
+            ],
+            layoutReferences: [
+                { role: "style", resourceId: "first" },
+                { role: "competitor", resourceId: "second" },
+            ],
+        });
+        const image = { id: "second-slot", imageType: "scene", layoutReferenceId: "second", prompt: "桌面展示" } as EcommercePlanImage;
+        const refs = ["front", "close", "box", "second"];
+        expect(draft.references.some((ref) => ref.resourceId === "other-color")).toBe(true);
+        expect(commerceRequiredImageReferenceCount(draft)).toBe(refs.length);
+        expect(commerceSampleInput(draft, image, 1, undefined, 4, true).count).toBe(refs.length);
+        expect(commerceSampleInput(draft, image, 1, undefined, 4).refs.map((ref) => ref.resourceId)).toEqual(refs);
+        expect(commerceEditReferences(draft, image, "selected-version").map((ref) => ref.resourceId)).toEqual(["selected-version", ...refs]);
+        expect(() => commerceEditReferences(draft, { ...image, layoutReferenceId: "missing" })).toThrow("缺少版式模板");
+    });
+    test("备用图随商品恢复，逐图清单及样稿在报价、出图、改稿时保持一致", () => {
+        const draft = restore({
+            imageType: "set",
+            references: [
+                { role: "primary", resourceId: "front" },
+                { role: "primary", resourceId: "back" },
+                { role: "package", resourceId: "box" },
+            ],
+            reserveReferences: [{ role: "detail", resourceId: "not-in-this-round" }],
+        });
+        expect(draft.reserveReferences?.[0].resourceId).toBe("not-in-this-round");
+        expect(plannerPrompt(draft)).not.toContain("not-in-this-round");
+        expect(commercePlanningReferenceCount(draft)).toBe(3);
+        expect(commerceRequiredImageReferenceCount(draft)).toBe(3);
+        expect(commerceMinimumImageReferenceCount(draft)).toBe(1);
+        const image = { id: "scene", taskId: "v1", imageType: "scene", prompt: "商品", productReferenceIds: ["front", "box"] } as EcommercePlanImage;
+        expect(commerceProductReferenceIssue(draft, image)).toBe("");
+        for (const ids of [[], ["front", "front"], ["box"], ["front", "not-in-this-round"]]) {
+            expect(commerceProductReferenceIssue(draft, { productReferenceIds: ids })).not.toBe("");
+        }
+        const sample = { imageId: "hero", taskId: "sample-task", resourceId: "sample", description: "柔和日光" };
+        const quote = commerceSampleInput(draft, image, 1, sample, 3, true);
+        const submit = commerceSampleInput(draft, image, 1, sample, 3);
+        expect(quote.count).toBe(submit.refs.length);
+        expect(submit.refs.map((ref) => ref.resourceId)).toEqual(["front", "box", "sample"]);
+        expect(commerceSampleInput(draft, image, 1, sample, 2).textOnly).toBe(true);
+        expect(commerceEditReferences(draft, image, "original").map((ref) => ref.resourceId)).toEqual(["original", "front", "box"]);
+        const alternative = { ...image, productReferenceIds: ["back", "box"] };
+        const key = (item: EcommercePlanImage) => commerceQuoteSignature(draft, { images: [item], inputSignature: commerceInputSignature(draft) } as EcommercePlan, 1);
+        expect(key(image)).not.toBe(key(alternative));
+        const pending = versionedCommerceImage(image, alternative, "v2");
+        expect(pending.productReferenceIds).toEqual(["front", "box"]);
+        const adopted = commerceVersionImage(pending, "v2");
+        expect(adopted.productReferenceIds).toEqual(["back", "box"]);
+        expect(commerceVersionImage(adopted, "v1").productReferenceIds).toEqual(["front", "box"]);
+    });
+
+    test("商品图筛选不覆盖模特、SKU 或逐屏参考裁片", () => {
+        const draft = restore({
+            imageType: "set",
+            modelEnabled: true,
+            references: [
+                { role: "primary", resourceId: "product" },
+                { role: "package", resourceId: "box" },
+                { role: "model", resourceId: "person" },
+            ],
+        });
+        const image = { id: "s", imageType: "scene", prompt: "真人模特手持商品", productReferenceIds: ["product"] } as EcommercePlanImage;
+        expect(commerceImageReferences(draft, image, 0, false).map((ref) => ref.resourceId)).toEqual(["product", "person"]);
+        const skuDraft = { ...draft, imageType: "sku", modelEnabled: false, references: [...draft.references, { role: "sku" as const, resourceId: "sku-photo" }], skus: [{ id: "a", resourceId: "sku-photo" }] } as EcommerceDraft;
+        expect(commerceProductReferenceIssue(skuDraft, image)).not.toBe("");
+        expect(commerceImageReferences(skuDraft, { ...image, skuId: "a" }, 0, false).map((ref) => ref.resourceId)).toEqual(["product", "box", "sku-photo"]);
+        const screen = { ...image, referenceScreen: { resourceId: "crop" } } as EcommercePlanImage;
+        expect(commerceImageReferences({ ...draft, referenceMode: "detail", modelEnabled: false }, screen, 0, false).map((ref) => ref.resourceId)).toEqual(["product", "box", "crop"]);
+    });
     test("旧项目只迁移风格与竞品素材，保留资源元数据及商品身份", () => {
         const references: EcommerceDraft["references"] = [
             { resourceId: "product", role: "primary", name: "商品.png" },

@@ -28,37 +28,43 @@
 | --- | --- | --- |
 | 短剧导入、选章与制作路线 | 列表与新建页共用文稿和分镜文件类型。制作路线标记跟随生成及审阅设置，自定义组合单独说明。按章分集依照已选原始位置连续分组，分集提示、报价和自动预算一致，保留手动预算与草稿上限。窄屏可滚动到选章、参数及开工，长集名保留改名与更多操作。 | `web/src/pages/projects/index.tsx`、`create.tsx`、`drama-shared.tsx`、`drama.css`、`detail.tsx`、`studio/episode-rail.tsx`、`studio/pipeline-board.css` |
 | 短剧导演台、改稿与审片 | 初次进入有分镜的片场默认使用导演台，保留流水线和网格偏好。全剧定位到镜，视频和版本归段。改写已有分镜先比较再采用，手写提示词与手选参考受保护。改写中与候选待选期间保护原分镜。精剪换版、拆分与变速时按原素材定位批注和配音。 | `web/src/pages/projects/detail.tsx`、`studio/director-board.tsx`、`studio/episode-rewrite-modal.tsx`、`studio/final-view.tsx`、`web/src/lib/drama/episode-cut.ts`、`backend/internal/app/drama_episode_rewrite.go`、`drama_actions.go`、`backend/internal/repository/repository_drama.go` |
-| 短剧编排、版本、连戏、配音及预演 | 编排先预览再保存，原文与分镜分别留稿并保护历史媒体。恢复分镜后分开确认文字和生成范围。连戏核对实际段参考，双帧复核绑定作品和两镜。逐句配音按操作号找回，拆合镜后迁移本机剪辑。预演草稿可保留、同步或另建。3D 联络表保留来源镜头和原有参考，首尾帧送入画布视频节点。 | `web/src/pages/projects/studio/{shot-arranger,episode-history,continuity-desk,voice-room}.tsx`、`web/src/components/canvas/previs/previs-contact-sheet.tsx`、`backend/internal/app/drama_{arrange,history,voice}.go`、`backend/internal/repository/drama_history.go` |
-| 大画布总览与图片加载 | 大项目远景共用一张位图绘制普通图文，保留节点命中、选区、悬停、编辑、连线和堆叠顺序。屏内图片优先，手势期间暂缓屏外任务，未被引用的排队请求取消 | `web/src/pages/canvas/canvas-{project-world-layers,overview-layer}.tsx`、`web/src/components/canvas/canvas-node{,-media-content}.tsx`、`web/src/lib/canvas/canvas-live-viewport.ts`、`web/src/services/canvas-image-loader.ts` |
+| 短剧编排、版本、连戏、配音及预演 | 编排先预览再保存，原文与分镜分别留稿并保护历史媒体。恢复分镜后分开确认文字和生成范围。连戏核对实际段参考，双帧复核绑定作品和两镜。逐句配音按操作号找回，拆合镜后迁移本机剪辑。配音间的时间轴缩放框跟随主题配色，助手标题显示当前工序。分集搜索保留中文输入法确认保护，剧情段与任务详情复用统一复制反馈。预演草稿可保留、同步或另建。3D 联络表保留来源镜头和原有参考，首尾帧送入画布视频节点。 | `web/src/pages/projects/studio/{shot-arranger,episode-history,continuity-desk,voice-room}.tsx`、`web/src/components/canvas/previs/previs-contact-sheet.tsx`、`backend/internal/app/drama_{arrange,history,voice}.go`、`backend/internal/repository/drama_history.go` |
+| 大画布总览与图片加载 | 大项目远景共用一张位图绘制普通图文，保留节点命中、选区、悬停、编辑、连线和堆叠顺序。屏内图片优先，手势期间暂缓屏外任务，未被引用的排队请求取消。全选保留完整选区，单选保留编辑节点，拖动多选时按视口补入移近的成员 | `web/src/pages/canvas/canvas-{project-world-layers,overview-layer}.tsx`、`web/src/components/canvas/canvas-node{,-media-content}.tsx`、`web/src/lib/canvas/canvas-live-viewport.ts`、`web/src/services/canvas-image-loader.ts` |
 | 世界引擎 3D 素材库 | 4,941 个内置模型分为 24 类、84 个主题，其中 60 套为可进入的组合场景。「剧情道具」含 12 个主题的 105 件独立道具，支持按中文名称和常用别称搜索。浏览只加载当前页缩略图，选中后可旋转模型、预览动作并带入场景。内置编号和米制尺寸与 Agent 共用一份目录。普通素材在当前观察中心附近添加，按大小自动聚焦一次。保留原程序化道具、已有模型上传、模型生成和个人素材库。 | `web/src/components/canvas/previs/previs-model-library.tsx`、`web/src/components/canvas/previs/previs-viewport.tsx`、`web/src/lib/canvas/previs/previs-placement.ts`、`web/src/lib/canvas/previs/previs-model-paths.ts`、`web/public/previs/library/`、`backend/internal/app/previs_model_library.json`、`cloud_agent_previs_models.go` |
 | 世界引擎分镜与掌镜 | 末帧接拍与复制在画布生成独立场景，镜头列表支持真实构图与起中末帧跳转。保留对话机位、构图参考、掌镜轨迹、表面吸附、静态卡片、按需监看与道具预览 | `web/src/pages/canvas/{project.tsx,use-canvas-previs.ts}`、`web/src/components/canvas/previs/`、`web/src/lib/canvas/previs/`、`web/src/types/previs.ts` |
 | 画布编辑与内容保护 | 删除和清空可恢复本地画稿，编辑器独占快捷键与粘贴，生成进度不计入编辑历史。拖放按可见层级命中，上传完成尊重用户的新选择。镜头副本独立，新镜头自动避让，粘贴保留参考顺序，候选图各复制入口一致，拖动副本可加入普通背板 | `web/src/pages/canvas/project.tsx`、`web/src/pages/canvas/use-canvas-{project-lifecycle,keyboard,generation,upload,previs,node-operations,selection-controller}.ts`、`web/src/lib/canvas/canvas-{drawing-storage,node-copy,frame}.ts` |
-| 画布放置、复制与撤销 | 无指定位置的新增节点优先在可见空位放置，多文件按拖入顺序和实际尺寸排版。多选工具栏、右键、快捷键和拖动可创建副本，保留内部连线及有效参考，清除任务绑定。保留方向键微调、普通连线就近断开、普通背板解散和快速撤销重做 | `web/src/pages/canvas/use-canvas-{history,selection-controller,node-operations,upload,keyboard,connection-controller}.ts`、`web/src/lib/canvas/canvas-{generation-layout,node-copy,frame,shortcuts}.ts`、`web/src/components/canvas/canvas-{connections,context-menu}.tsx`、`web/src/lib/canvas/tool-registry/` |
-| 画布编辑与导航 | 节点和背板按帧预览拉伸，松手一次提交，取消恢复。移动对齐按屏幕 5px 吸附、8px 脱离。标题用可取消草稿，搜索支持中文输入、键盘跟随、精确 ID 和匹配总数。移至空白区域后可主动返回内容。批量叠图、折叠背板、列表及搜索优先显示缩略图。普通折叠背板按子节点汇总生成和失败状态，画布顶栏区分本地保存与云端同步结果 | `web/src/pages/canvas/`、`web/src/components/canvas/`、`web/src/lib/canvas/canvas-{node-resize-motion,project-domain,node-search,live-viewport}.ts`、`web/src/components/cached-resource-image.tsx`、`web/src/i18n/messages/areas/canvas{B,C,Page}/` |
+| 画布放置、复制与撤销 | 无指定位置的新增节点优先在可见空位放置，多文件按拖入顺序和实际尺寸排版。多选工具栏、右键、快捷键和拖动可创建副本，保留内部连线及有效参考，清除任务绑定。生成组遇到连续障碍时保留间距和就近放置规则。批量连接按选择顺序展开背板，子节点保留画布顺序并去重。保留方向键微调、普通连线就近断开、普通背板解散和快速撤销重做 | `web/src/pages/canvas/use-canvas-{history,selection-controller,node-operations,upload,keyboard,connection-controller}.ts`、`web/src/lib/canvas/canvas-{generation-layout,batch-connection,node-copy,frame,shortcuts}.ts`、`web/src/components/canvas/canvas-{connections,context-menu}.tsx`、`web/src/lib/canvas/tool-registry/` |
+| 画布编辑与导航 | 节点和背板按帧预览拉伸，松手一次提交，取消恢复。越过拖动阈值后再建立吸附和落框索引，移动对齐按屏幕 5px 吸附、8px 脱离。已保存画布的位置和缩放按账号、空间、画布单独记在本机，空草稿仍只留在内存。标题用可取消草稿，搜索支持中文输入、键盘跟随、精确 ID 和匹配总数。移至空白区域后可主动返回内容。批量叠图、折叠背板、列表及搜索优先显示缩略图。普通折叠背板按子节点汇总生成和失败状态，画布顶栏区分本地保存与云端同步结果 | `web/src/stores/canvas/use-canvas-store.ts`、`web/src/pages/canvas/`、`web/src/components/canvas/`、`web/src/lib/canvas/canvas-{node-resize-motion,project-domain,node-search,live-viewport}.ts`、`web/src/components/cached-resource-image.tsx`、`web/src/i18n/messages/areas/canvas{B,C,Page}/` |
 | 默认站点品牌 | 外观请求尚未完成、首次请求失败、未配置或恢复默认时，站点使用“万世映画”和内置彩色图标。后台保存的站名、明暗 Logo 和外框设置仍优先，后续刷新失败保留已生效的配置 | `web/public/logo.webp`、`web/src/stores/use-appearance-store.ts`、`web/src/components/brand/brand-logo.tsx`、`backend/internal/app/appearance.go` |
 | 专业工序内置提示词 | 短剧设定按原文依据提取，分集承接悬念，剧本拆镜与原分镜转录分离，段视频按实际首帧与附件编写。商品分析区分策划与证据，列表拆解不补造未见内容。优化器只读选中参考和白名单生成设置，不改变实际提交参数 | `backend/internal/production/{prompts,segment_writer}.go`、`backend/internal/ecommerceagent/{prompts,prompt_builders}.go`、`web/src/lib/plugins/builtin/prompt-optimizer.ts`、`web/src/pages/canvas/list-mode-generator.ts` |
 | 云端助手创作行为 | v29 单一主合同：多方案有实质区别、镜头在时长内可拍、跨镜连续、局部改稿保留原作。只用实看证据审片，参考、时序与规格各自表达。专业技能按需读，当前作品新增分集不另建项目。运行提醒不授权写入，试跑和恢复服从服务端审批与回执 | `backend/internal/prompts/agent-system-policy.md`、`agent_policy_test.go`；`docs/content/docs/backend/agent-prompt-policy.mdx` |
-| 云端助手执行与交付 | 短剧写入须有当轮实际回执；插话可撤销目标，问卷只在原上下文有效续接，确认单只在原运行的可写画布生成。首条试跑成功回写后才可放行，恢复只处理原任务且尊重节点锁定与绑定，收费重做须重新审批 | `backend/internal/app/cloud_agent_action_contract.go`、`cloud_agent_pi_coordinator.go`、`cloud_agent_pi_model.go`、`cloud_agent_plan.go`、`cloud_agent_media_batch.go`、`task_media_recovery.go`；`web/src/lib/canvas/cloud-agent-events.ts`、`web/src/components/canvas/canvas-cloud-agent-{panel,chat-ui}.tsx` |
+| 云端助手执行与交付 | 短剧写入须有当轮实际回执；插话可撤销目标，问卷只在原上下文有效续接，确认单只在原运行的可写画布生成。首条试跑成功回写后才可放行，恢复只处理原任务且尊重节点锁定与绑定，收费重做须重新审批。审批按服务端操作显示短剧、批量表、分镜绑定和外部工具明细，未知操作不推断为连线 | `backend/internal/app/cloud_agent_action_contract.go`、`cloud_agent_pi_coordinator.go`、`cloud_agent_pi_model.go`、`cloud_agent_plan.go`、`cloud_agent_media_batch.go`、`task_media_recovery.go`；`web/src/services/api/agent.ts`、`web/src/lib/canvas/{cloud-agent-events,agent-approval-presentation}.ts`、`web/src/components/canvas/canvas-cloud-agent-{panel,panel-parts,chat-ui}.tsx` |
 | 工作台模板字段 | 图像和视频工作台的每个预设可声明文本、多行、单选、多选、数字、开关和素材字段；严格 `{{key}}` 占位符按字段一次替换，素材通过稳定槽位绑定真实资源。后台支持字段编辑和试填预览，前台自动表单、完整提示词预览和自由编辑；系统模型及个人渠道均由服务端校验预设版本、字段和资源，任务保存当时模板及填写快照，重试保持原输入 | `backend/internal/workbench/`、`app/workbench_bridge.go`、`model/models_workbench.go`、定制迁移 148；`web/src/pages/admin/workbench-tools/`、`pages/workbench/`、`lib/workbench-template.ts`、`services/api/workbench.ts` |
-| 外部 Agent MCP | 独立 `/api/mcp` Streamable HTTP；主侧栏独立工作区入口 `/mcp`（兼容旧 `/settings?section=mcp` 自动跳转）采用“快速接入 / 令牌管理 / 操作审批”双栏接入工作台、权限卡片矩阵与语义色状态胶囊，通过带指南 SHA-256 与15分钟一次性凭证的安装提示词自动接入，移除手工客户端配置展示。`wsyh_mcp_` 客户端凭据继承可编辑授权的功能、画布、有效期和IP/CIDR名单，原密钥仅哈希保存；旧 `yc_mcp_` 停用并通过原授权重新安装。权限修订和事务准入防止旧请求越权，IP遵循可信入口X-Visitor-IP约定。外部 Agent 自己规划，保留显式选模、精确试算、独立网站审批、同画布批量准备与逐项幂等提交、失效释放、任务恢复、后台回写及历史回执归档 | `backend/internal/app/mcp_server_*.go`、`mcp-install-guide.md`、`backend/internal/handler/mcp_server*.go`、`backend/internal/repository/mcp_server*.go`、`backend/internal/model/models_mcp_server.go`、`web/src/pages/mcp/`、`web/src/components/layout/workspace-sidebar-nav.tsx` |
+| 外部 Agent MCP | 独立 `/api/mcp` Streamable HTTP；主侧栏独立工作区入口 `/mcp`（兼容旧 `/settings?section=mcp` 自动跳转）采用“快速接入 / 令牌管理 / 操作审批 / 操作记录”接入工作台、权限卡片矩阵与语义色状态胶囊，通过带指南 SHA-256 与15分钟一次性凭证的安装提示词自动接入，移除手工客户端配置展示。`wsyh_mcp_` 客户端凭据继承可编辑授权的功能、画布、有效期和IP/CIDR名单，原密钥仅哈希保存；旧 `yc_mcp_` 停用并通过原授权重新安装。权限修订和事务准入防止旧请求越权，IP遵循可信入口X-Visitor-IP约定。外部 Agent 自己规划，保留显式选模、精确试算、独立网站审批、同画布批量准备与逐项幂等提交、失效释放、任务恢复、后台回写及历史回执归档。授权方案和实际工具预览共用发现规则，操作回执显示来源、定位与结算状态。素材库检索与批量引用受账号及画布范围保护。批量修改可只读预览，正式写入校验快照。电商使用独立只读授权，指定画布不开放，分镜按令牌的「读取电商」权限统一只读最近一次成功同步的内容，原有授权同样适用。站内第三方连接可独立测试、按工具变更刷新权限，模板纯展示信息更新保留配置 | `backend/internal/app/mcp_server_*.go`、`mcp-install-guide.md`、`backend/internal/handler/mcp_server*.go`、`backend/internal/repository/mcp_server*.go`、`backend/internal/model/models_mcp_server.go`、`web/src/pages/mcp/`、`web/src/components/layout/workspace-sidebar-nav.tsx` |
 | 内置资料同步写入 | 技能正文版本、基本信息和包统计分别限定写入列，版本提交核对来源身份、原版本/内容哈希及管理员正文标记，明确的作者信息与正文同事务保存；内置展示更新实时检查管理员信息标记。首次升级和历史新正文旧封面状态都能一次启动补齐，不复活已删除技能。电商内置知识新版同时更新来源链接/提交/许可；相同版本仅修复可证实的旧提交遗漏，人工正文、审核、停用与未知同版差异保留 | `backend/internal/skills/`、`backend/internal/repository/skill_packages.go`、`builtin_skills.go`、`skills.go`、`ecommerce_knowledge.go`、`backend/internal/app/ecommerce_knowledge_bootstrap.go` |
 | 首页资源按需加载 | 正常脚本和样式加载不额外 fetch，仅失败时探测与恢复；保留缺失版本恢复和手动重载入口。文案按当前语言及中文兜底加载，业务入口等语言就绪再执行；控件语言、日期库和共享语言数据独立分包，不能反向拉起应用。`RequireFeature` 直接调用轻量 `getFeatureAvailability` 而不静态引入 `user-session.ts`，避免将画布与富文本依赖拉入首屏启动包；路由层按需懒加载 `AuthScene`、`StudioOpening`、`CanvasRefreshShell`，工作区壳层延后首次触发再挂载 `WorkspaceWalletModal`（顶栏积分胶囊悬停/聚焦预取），创作首页轮播仅首张海报立即加载、其余空闲预热。经典皮肤不加载可选主题及字体，异步主题登记通知组件并重新应用当前画布配色；站点主题、个人助手偏好和语言切换刷新行为保持。首页仅保留已有的当前路由和导航意图预取 | `web/src/lib/module-preload.ts`、`web/build/resilient-preload.ts`、`web/src/main.tsx`、`web/src/router.tsx`、`web/src/components/auth/require-feature.tsx`、`web/src/components/layout/app-top-nav.tsx`、`workspace-top-bar.tsx`、`web/src/pages/create/creation-feature-showcase.tsx`、`web/src/i18n/`、`web/src/themes/`、`web/src/components/layout/app-providers.tsx`、`web/vite.config.ts` |
-| 创作台与画布首次打开 | 基础资源与语言包并行下载，语言就绪后才启动应用。确认登录状态后并行准备当前页面和会话，仍按原权限与用户范围挂载。弱网、省流及离线时跳过推测性页面、节点面板预取和海报预热。工作区入口与同步逻辑保持常驻，历史消息、助手聊天、视频播放、世界引擎和工具弹窗按内容或操作加载，按功能拆分样式。灵感封面按视口加载；长会话一次建立镜号索引，远处的历史正文延后排版。画布按节点语义和连线复用资源输入索引。仅同轮、同账号、同会话的本地恢复读取可复用 | `web/build/startup-chunks.ts`、`web/src/lib/workspace-route-modules.ts`、`web/src/components/auth/auth-session-hydrator.tsx`、`web/src/components/ui/lazy-surface.tsx`、`web/src/pages/create/`、`web/src/pages/inspirations/`、`web/src/pages/canvas/`、`web/src/lib/canvas/canvas-resource-references.ts`、`web/src/components/canvas/canvas-node-generation.ts`、`web/src/components/canvas/canvas-cloud-agent-panel.tsx`、`web/src/lib/user-session.ts`、`web/src/lib/localforage-storage.ts`、`web/src/services/user-data-sync.ts` |
+| 创作台与画布首次打开 | 基础资源与语言包并行下载，语言就绪后才启动应用。登录后直达电商、素材库、工作区项目等个人页面时，会话恢复和目标模块加载并行进行，仍按原权限与用户范围挂载。弱网、省流及离线时跳过推测性页面、节点面板预取和海报预热。工作区入口与同步逻辑保持常驻，历史消息、助手聊天、视频播放、世界引擎和工具弹窗按内容或操作加载，按功能拆分样式。灵感封面按视口加载；长会话一次建立镜号索引，远处的历史正文延后排版。画布按节点语义和连线复用资源输入索引。仅同轮、同账号、同会话的本地恢复读取可复用 | `web/build/startup-chunks.ts`、`web/src/lib/workspace-route-modules.ts`、`web/src/components/auth/auth-session-hydrator.tsx`、`web/src/components/ui/lazy-surface.tsx`、`web/src/pages/create/`、`web/src/pages/inspirations/`、`web/src/pages/canvas/`、`web/src/lib/canvas/canvas-resource-references.ts`、`web/src/components/canvas/canvas-node-generation.ts`、`web/src/components/canvas/canvas-cloud-agent-panel.tsx`、`web/src/lib/user-session.ts`、`web/src/lib/localforage-storage.ts`、`web/src/services/user-data-sync.ts` |
+| 首页、灵感与加载的现行外观（优先于本表同名旧描述） | 与相邻行的外观描述冲突时一律以本行为准。顶部常驻通知取消循环扫光、漂浮贴纸动画、呼吸光环与荧光按钮，非节日 `classic`/`commerce` 桌面 44px 高、默认 14px 标题，节日 `holiday` 保持 40px 高、默认 12px 标题与原有装饰，后台预览与默认字号说明随模板分组联动，`<=639px` 隐藏装饰与徽标、`<=419px` 非节日隐藏装饰性标签优先两行标题与右上控制。浅色侧栏选中项采用浅靛蓝底、左侧 3px 短指示线、深色 600 字重与品牌图标（深色保持清晰，折叠隐藏指示线）；侧栏电商影棚显示与首页同色的琥珀色 `Hot`，短剧工坊和 MCP 接入显示蓝色 `New`，折叠时隐藏标签，签到卡改为中性表面与正文色数字；右上积分去掉胶囊外壳、背景、边框与阴影，仅留 18px 暖金星标与余额；默认 `person` 头像为四色圆底纯白昵称首字（无有效首字回退实心剪影，字号随直径自适应），顶栏 28px、账户卡圆形。浅色空态创作首页采用淡蓝灰底（`--creation-home-bg`）衬托白色输入区，默认标题仅「怎样的故事」恢复明暗主题各自的紫蓝青渐变，问号随正文，保留去掉顶部双色环境光的布局，保持 980px 启动台/技能栏与 1304px 四列对齐（展示区与灵感广场），点阵按容器宽度限宽防溢出并在输入聚焦/草稿/附件/弹层打开时与顶部公告轮播同步暂停；生成/画布页签恢复中性文字与轻渐变激活表面；精选海报取消 5.5s 自动轮播改为手动切换，右侧 6 卡局部恢复短剧工坊（`cinema` 淡蓝 + New）、自由画布（`emerald` 青绿）、电商影棚（`amber` 琥珀 + Hot）、商品视频（Hot）与其余中性色调；推荐技能每组最多 6 项全渲染左右横滑（有溢出侧轻渐隐，换组仅总数 >6 出现并回起点），胶囊取消限宽不省略，左侧固定 16px 图标槽按分类显示场记板/购物袋/调色盘/扩音器/拼图（异常标签回退），选中原位切换 `Check` 不跳动，输入底栏一体化并带图片张数单位。灵感广场桌面端页签组、媒体筛选、搜索与发布统一为 28px 高，分类按钮 24px 高，行距 8px，保留蓝靛选中态，窄屏页签隐藏图标紧凑排布、搜索与发布同排，卡片作者行紧跟标题 6px、隐藏空值/“未分类”角标并区分暂无封面与加载失败的低饱和占位，加载展示 16:9 骨架。前台统一「短剧工坊 / 电商影棚 / 素材库 / 创作历史 / 灵感广场」文案；短剧工坊、画布与素材库加载沿用各自网格与实卡比例骨架（16:10 / 4:3 / 4:3，reduced-motion 停 pulse），短剧首次加载/失败保留页头操作且不误报 0 部，素材库无缓存失败仅留一处明确失败与重试；默认悬浮助手收敛为 64px（内部球 50px）与克制静止阴影，短剧制作台仍只保留顶栏助手入口 | `web/src/components/layout/banner-announcement*`、`web/src/lib/announcements/banner-title.ts`、`web/src/pages/admin/components/banner-title-editor.tsx`、`admin-banner-announcements-panel.tsx`、`web/src/components/layout/{user-avatar,workspace-account-menu,workspace-sidebar-nav,workspace-top-bar-extension,workspace-state}.tsx`、`web/src/lib/default-user-avatars.ts`、`web/src/styles/{globals,workspace-product}.css`、`web/src/pages/create/{index,creation-workspace,creation-workspace-empty,creation-feature-showcase}.tsx`、`web/src/pages/create/{creation-product,creation-entry,creation-feature-showcase}.css`、`web/src/pages/inspirations/{index,inspiration-cover,inspiration-editor-modal}.tsx`、`web/src/pages/inspirations/inspirations.css`、`web/src/pages/ecommerce/`、`web/src/pages/{projects,canvas,assets}/index.tsx`、`web/src/components/canvas/{canvas-agent-launcher.tsx,canvas-cloud-agent.css}` |
 | 常驻通知外观与时间 | 内容分类和视觉分开；二十三套外观按常规与科技、尊享与大促、全年佳节限定三组划分，包括蓝青极光、深海鎏金、暖金日落、节庆朱红、极简石墨、夜紫烟花、电影首映、银蓝冬日、奶油花笺、黑金礼遇、星云幻彩、赛博霓虹、流光香槟、翡翠流萤、炽焰狂欢、新春赤金、元宵花灯、春樱漫舞、端午苍翠、七夕星鹊、中秋月华、盛世华诞、岁末狂欢，各配双层景深矢量纹样、柔光流光掠影与呼吸光环主题图标，内置佳节表情素材组，可自定义纯色／渐变、文字和强调色；标题编辑器根据当前所选模板或自定义底色动态提供双端点对比度 ≥ 4.5:1 的「推荐文字配色」一键快捷胶囊与色板预设；后台编辑弹窗顶部固定展示实时预览，并提供「打开积分充值 / 打开存储扩容 / 立即签到领积分 / 兑换码中心」快捷动作预设，前台点击直接唤起工作台充值弹窗或执行每日签到。模板缩略图、前后台共用渲染，倒计时排最前，其后为主题图标、小标签、标题、行动入口，手机窄屏（`< 640px`）自动收敛为右上紧凑控制组＋左侧两行内标题与紧凑倒计时/行动胶囊同排布局；倒计时除单阶段距开始／距结束外，支持 `auto`（单次双阶段：开始前显示距开始、到点自动切为距结束）与定制迁移140新增的 `weekly`（按北京时间每周指定星期及时段循环，活动预热期显示距开始、进行期自动切换为距结束，支持相邻全天合并计时）。服务端时钟及最近边界控制刷新，结束型归零撤下；多条6秒切换，控件仅前后、位置和关闭，无暂停／播放按钮；悬停／焦点／隐藏页暂停，reduced-motion关闭自动切换与背景流光。保持用户及feed关闭记录，当前公告按ID保留，排序和启停完整往返。定制137映射原类型外观，新增模板复用现有字段，不发布新活动 | `web/src/components/layout/banner-announcement*`、`web/src/lib/announcements/banner-notice.ts`、`web/src/pages/admin/components/admin-banner-announcements-panel.tsx`、`banner-title-editor.tsx`、`backend/internal/app/announcement.go`、`backend/internal/repository/announcement.go`、`backend/internal/database/migration_custom.go` |
-| 工作区环境柔光与全站统一舞台 | 移除前台普通工作区顶部旧青色点阵（`WorkspacePointerField` 已删除），并**禁用官方 `studioAurora`（`.creation-aurora-backdrop` 左蓝右粉四色光球、`.is-studio-aurora` 及各页面针对 Aurora 的半透明 `backdrop-filter` 毛玻璃覆盖）**；除创作首页（独立全幅影棚背景）、画布编辑器 `/canvas/:id` 和运营后台 `/admin` 外，全部用户工作区路由（含 `/settings`、`/toolbox/image`、`/toolbox/video`、`/ecommerce`、`/canvas`、`/projects`、`/projects/new`、`/referral`、`/tasks`、`/plugins`、`/plugins/eagle`、`/mcp`、`/teams`、`/discover` 等）统一与创作台一致采用无圆角外框的全幅贴边平铺舞台：微冷深空黑曜石／云母瓷白侧栏底（`--user-shell-bg`）+ 无外边距无圆角阴影的主内容舞台（`--user-page-bg` 与顶部微光 `--user-stage-horizon`）+ `--user-surface` / `1px solid var(--user-border)` 实色卡片表面；推广中心与 MCP 接入采用 `studio-collection-page` 统一版心与 `--user-*` 卡片；创作首页启动台、短剧空态引导卡及个人设置身份名片右翼保留弹性磁吸点阵 `MagnetDotField`（遵循 `prefers-reduced-motion`）。合并官方更新时严禁重新引入 `studioAurora` 左蓝右粉背景、`.studio-band` 半透明毛玻璃框或 `.app-workspace-stage` 外层悬浮圆角卡片框 | `web/src/components/layout/app-top-nav.tsx`、`web/src/styles/workspace-product.css`、`web/src/styles/globals.css`、`web/src/themes/longying-ink/shell.css`、`web/src/components/ui/product/magnet-dot-field.tsx`、`artwork-gallery-shell.css`、`web/src/pages/workbench/workbench.css`、`web/src/pages/ecommerce/composer.css`、`output-gallery.css`、`web/src/pages/projects/drama.css`、`web/src/pages/referral/index.tsx`、`referral-page.css`、`web/src/pages/tasks/tasks-page.css`、`web/src/pages/plugins/plugins.css`、`eagle.css`、`web/src/pages/teams/teams.css` |
+| 工作区环境柔光与全站统一舞台 | 移除前台普通工作区顶部旧青色点阵（`WorkspacePointerField` 已删除），并**禁用官方 `studioAurora`（`.creation-aurora-backdrop` 左蓝右粉四色光球、`.is-studio-aurora` 及各页面针对 Aurora 的半透明 `backdrop-filter` 毛玻璃覆盖）**；除创作首页（独立全幅影棚背景）、画布编辑器 `/canvas/:id` 和运营后台 `/admin` 外，全部用户工作区路由（含 `/settings`、`/ecommerce`、`/canvas`、`/projects`、`/projects/new`、`/referral`、`/tasks`、`/plugins`、`/plugins/eagle`、`/mcp`、`/teams`、`/discover` 等）统一与创作台一致采用无圆角外框的全幅贴边平铺舞台：微冷深空黑曜石／云母瓷白侧栏底（`--user-shell-bg`）+ 无外边距无圆角阴影的主内容舞台（`--user-page-bg` 与顶部微光 `--user-stage-horizon`）+ `--user-surface` / `1px solid var(--user-border)` 实色卡片表面；推广中心与 MCP 接入采用 `studio-collection-page` 统一版心与 `--user-*` 卡片；创作首页启动台、短剧空态引导卡及个人设置身份名片右翼保留弹性磁吸点阵 `MagnetDotField`（遵循 `prefers-reduced-motion`）。合并官方更新时严禁重新引入 `studioAurora` 左蓝右粉背景、`.studio-band` 半透明毛玻璃框或 `.app-workspace-stage` 外层悬浮圆角卡片框 | `web/src/components/layout/app-top-nav.tsx`、`web/src/styles/workspace-product.css`、`web/src/styles/globals.css`、`web/src/themes/longying-ink/shell.css`、`web/src/components/ui/product/magnet-dot-field.tsx`、`artwork-gallery-shell.css`、`web/src/pages/workbench/workbench.css`、`web/src/pages/ecommerce/composer.css`、`output-gallery.css`、`web/src/pages/projects/drama.css`、`web/src/pages/referral/index.tsx`、`referral-page.css`、`web/src/pages/tasks/tasks-page.css`、`web/src/pages/plugins/plugins.css`、`eagle.css`、`web/src/pages/teams/teams.css` |
 | 创作首页布局 | 个人创作首页保留生成/画布页签、桌面32px标题（手机窄屏流体收拢为20–26px并留出两侧呼吸边距）、980px内容宽，标题高亮词采用紫蓝青多段棱镜渐变，底部承托弹性磁吸点阵 `MagnetDotField`，精简多余副标题与技能空态引导提示，删除未使用的空态横幅与静态精选列表组件。生成区保留 `Agent 模式`（内部协议类型仍为 `text`，使用 `Bot` 图标，选择器展示“选择 Agent 模型”）、图片模式、视频模式、音频模式和 3D 模型模式；首次进入（无已有对话且未保存模式选择）默认 `Agent 模式`（`text`）与对应 Agent 模型，已有对话打开或刷新时优先按 URL `?conversation=` 或最近有消息对话恢复该对话的最后使用模式与兼容模型，空对话或已手动切换模式/模型后刷新保留用户已选模式（`useCreationPreferencesStore.preferences.mode`）及对应模型与图像/视频/音频/模型参数偏好，不被强制重置回 Agent 模式。旧专用结构化 Agent 执行流、关联项目及专用协议维持退场。无附件时左下双层拍立得叠卡（悬停展开扶正并点亮强调色）、右上文字，有附件时上方紧凑缩略图、下方文字；技能与 `@` 引用直接在输入编辑器内键入 `@` 或点选下方推荐胶囊触发，移除输入工具栏冗余的「技能」弹窗按钮与独立 `@` 按钮（`creation-skill-picker.tsx` 已删除）。生成/画布采用圆角胶囊轨道与珠光母贝微光激活块，去除四角十字取景线。输入表面18px圆角、纯净实色底面（无内部极光模糊色斑）与聚焦蓝紫光环，写作区和工具条左右统一20px、手机12px；用户提示词复制按钮采用 `Copy → Check` 弹簧旋转形变动效。首页工具条将模式/模型/参数与语音/优化/清空分组，流式和思考等级收进 Agent 参数弹层并显示当前摘要，忙碌时禁用，键盘打开和Escape回焦点；对话态与画布入口沿用原工具顺序。技能推荐继续横向滚动（手机端胶囊占满首行带右侧渐隐、「换一组/更多技能」右对齐不截断胶囊），32px微光胶囊、名称使用不透明正文色，辅助信息保持弱层级，悬停/键盘聚焦弹出媒体预览卡（直接使用 `/skills/added` 返回的 `showcaseMedia` 类型与访问地址，不再请求详情或维护专用媒体缓存，无媒体显示现有默认封面，顶部 16:10 展示封面照片或静音循环视频，下方标题、两行简介与右下 `简介 >` 详情入口，遵循 `prefers-reduced-motion`）；“换一组/更多技能”深色采用纯白、浅色采用不透明正文色；分类横向滚动不变。技能胶囊行下方、灵感大厅上方展示 1200px 宽「左 5 图精选轮播 + 右 2×3 创意工作台矩阵」Bento 区（`CreationFeatureShowcase`）：左栏 16:9 无字海报叠加左下角标题副标题，支持 5.5s 自动轮播（悬停/焦点/隐藏页/reduced-motion 暂停）与右下角磨砂左右切换按钮（无重复圆点条），按功能开关映射短剧 `/projects`、自由画布 `/canvas`、电商 `/ecommerce`（未开启回退图片模式引导）、技能库 `/skills`、素材库 `/assets` 且未登录优先拉起登录弹窗保留草稿；右栏 6 张横向胶囊卡配 `104×68px` 真图微缩封面与徽标（手机窄屏双行横向吸附滑动并预留右侧安全余量避让助手悬浮球），按功能开关进入对应工作台或回填切换上方创作模式，悬停预取路由。画布入口展示新建和最多3个普通画布，不足3个补教程，教程/全部链接居中；紧凑输入首次聚焦展开后保持，模型/素材弹层不触发收起。新标签交接保留选中模型与技能，将参考保存为真实节点后发送，原文显示与节点引用分离，重试不重建。12步教程使用暗遮罩和可操作目标高亮，跟随画布变换及门户菜单，支持暂停/返回/跳过；教学进度v2，旧6步进度重新开始但练习节点保留。团队入口保持原范围 | `web/src/pages/create/`、`web/src/stores/use-creation-preferences-store.ts`、`web/src/assets/create-showcase/`、`components/creation-mode-menu.tsx`、`components/model-picker.tsx`、`components/canvas/canvas-onboarding.tsx`、`lib/canvas/canvas-onboarding.ts`、`services/canvas-agent-launch.ts` |
-| 顶部、加载与主侧栏 | 采用微冷色温侧栏底 + 桌面端无边框透明侧栏 + 与创作台一致的全幅贴边平铺主舞台架构（无外层悬浮圆角卡片框）；移动端（`< 1024px`）侧栏切换为独立 `fixed` 全高实色抽屉层（`z-index: var(--z-drawer)`，适配亮暗主题及水墨/仙观皮肤实底、安全区内边距与右侧柔和投影，展开时隐藏底层顶栏菜单触发钮防重叠穿模）。首屏、会话初始化与路由切换移除全屏品牌遮罩和提示字（如“正在打开创作空间”“加载较慢，仍在继续…”），统一为静默顶边流光细线，仅在离线或入口脚本加载失败时展示恢复卡片与版本自动恢复。侧栏与全局快捷键移除菜单搜索入口及命令面板（`workspace-command-palette.tsx` 已删除）；当前入口分组、顺序、名称、右对齐蓝紫微光 New 胶囊保持；桌面侧栏232px宽、菜单34px高与8px圆角，选中项采用珠光滑动胶囊与左侧渐变激光短竖条，激活图标同步着色；签到卡改为鎏金翡翠微光自适应表面，不再在深色模式下硬编码白底。顶栏无色底、边框或背景模糊且不显示面包屑，创作首页按钮浮在顶部背景之上；左上统一 Logo＋网站标题，移除该处个人/团队切换，桌面收起后仅点击 Logo 展开并保留键盘焦点，展开态保留收起按钮；右上操作区仅保留暖金微光积分胶囊、语言、阻尼钟摆动效公告铃铛和账户菜单；工作区积分入口使用20px暖金渐变四角星与余额，不显示单位文字；可见最多2位、title/ARIA最多6位，个人/团队来源、负值、未知值及钱包行为保持；电商 Agent与移动端菜单保留；侧栏“公司与团队”移至头像菜单，作为“团队创作”位于推广中心上方 | `web/index.html`、`web/src/components/ui/aceternity/full-screen-loader.tsx`、`web/src/components/layout/workspace-sidebar-nav.tsx`、`workspace-top-bar.tsx`、`system-announcement-center.tsx`、`app-top-nav.tsx`、`web/src/styles/workspace-product.css`、`web/src/styles/globals.css` |
+| 顶部、加载与主侧栏 | 采用微冷色温侧栏底 + 桌面端无边框透明侧栏 + 与创作台一致的全幅贴边平铺主舞台架构（无外层悬浮圆角卡片框）；移动端（`< 1024px`）侧栏切换为独立 `fixed` 全高实色抽屉层（`z-index: var(--z-drawer)`，适配亮暗主题及水墨/仙观皮肤实底、安全区内边距与右侧柔和投影，展开时隐藏底层顶栏菜单触发钮防重叠穿模）。首屏、会话初始化与路由切换移除全屏品牌遮罩和提示字（如“正在打开创作空间”“加载较慢，仍在继续…”），统一为静默顶边流光细线，仅在离线或入口脚本加载失败时展示恢复卡片与版本自动恢复。侧栏与全局快捷键移除菜单搜索入口及命令面板（`workspace-command-palette.tsx` 已删除）；当前入口分组、顺序、名称、右对齐蓝紫微光 New 胶囊保持；桌面侧栏232px宽、菜单34px高与8px圆角，选中项采用珠光滑动胶囊与左侧渐变激光短竖条，激活图标同步着色；签到卡改为鎏金翡翠微光自适应表面，不再在深色模式下硬编码白底。顶栏无色底、边框或背景模糊且不显示面包屑，创作首页按钮浮在顶部背景之上；左上统一 Logo＋网站标题，移除该处个人/团队切换，桌面收起后仅点击 Logo 展开并保留键盘焦点，展开态保留收起按钮；右上操作区仅保留暖金微光积分胶囊、语言、阻尼钟摆动效公告铃铛和账户菜单；工作区积分入口使用20px暖金渐变四角星与余额，不显示单位文字；可见最多2位、title/ARIA最多6位，个人/团队来源、负值、未知值及钱包行为保持；简体中文入口使用「短剧工坊」和「电商影棚」，保留移动端菜单；侧栏“公司与团队”移至头像菜单，作为“团队创作”位于推广中心上方 | `web/index.html`、`web/src/components/ui/aceternity/full-screen-loader.tsx`、`web/src/components/layout/workspace-sidebar-nav.tsx`、`workspace-top-bar.tsx`、`system-announcement-center.tsx`、`app-top-nav.tsx`、`web/src/styles/workspace-product.css`、`web/src/styles/globals.css` |
 | 积分标识 | 工作区与画布顶栏、生成报价、模型价格、钱包、任务、团队和后台统一使用暖金渐变四角星。各皮肤保留相同轮廓，明暗模式切换配色。图标不替代余额文字和操作名称 | `web/src/components/ui/credit-star.tsx`、`web/src/constant/credits.tsx`、`web/src/styles/globals.css` |
 | 顶栏积分来源 | 个人空间始终使用钱包的通用、图片和视频可用积分合计，不受团队功能开关影响；团队空间仅使用当前成员的团队额度。加载时显示未知状态，保留零值、负值及原有显示精度；空间划拨接口的通用积分含义保持 | `web/src/components/layout/workspace-top-bar.tsx`、`web/src/hooks/use-wallet-balance.ts` |
+| 画布列表 | 保留搜索、项目筛选、排序和重置，不显示单独的「创作历史」按钮和抽屉。保留全局创作历史与编辑器内的生成历史。 | `web/src/pages/canvas/index.tsx` |
 | 侧栏创作/画布历史 | 置顶、单击铅笔改名、导出、删除和状态挂载，移除侧栏历史搜索输入框，文本类记录使用 `Bot`（Agent）图标；保留游客/团队入口条件及紧凑列表，不恢复官方抽屉、日期分组、摘要和逐条时间标签 | `web/src/components/layout/workspace-sidebar-history.tsx`、`workspace-sidebar-history.css`、`workspace-sidebar-extension.tsx`、`web/src/hooks/use-creation-sidebar-history.ts`、`use-sidebar-canvas-actions.ts` |
 | 历史同步展示 | 后台跨设备同步、账号隔离、冲突备份与串行持久化继续执行；创作页面不显示同步状态、查看历史副本及历史读取失败文案，读取不可用时保留重试；最近画布和技能读取错误同样只保留重试操作。上传与生成写操作仍反馈实际结果 | `web/src/services/creation-conversation-history.ts`、`creation-history-sync.ts`、`web/src/pages/create/` |
 | 账户和签到 | 头像菜单保留40px头像、14px/600昵称、邮箱及用户组徽章，“个人设置”（原“个人主页”）为轻文字按钮，悬停出现浅底并进入个人设置页；问题反馈复用原弹窗并在账户浮层外挂载。“团队创作”位于推广中心上方，按真实空间显示名称及完整可用余额，空间名可省略、余额可换行但不截断或降低精度，读取失败不显示为零，遵循团队与积分开关。存储改为无强描边的信息行，保留HardDrive线性图标、已用/总量、管理空间及加载/重试/容量状态，已用值突出、总额辅助，不恢复积分块或独立容量卡。操作与更新日志、深色模式统一36px行高/16px图标/12px间距/13px文字；触控主行44px，主题整行可切换。退出登录固定最后，未悬停默认即为错误红色（文字与图标同色），悬停与键盘焦点叠加柔红底色并保留loading。账户菜单支持键盘打开进入首个链接、Escape返回头像，日志门户的Escape由弹窗自身处理。侧栏独立容量块继续移除；签到保留“每日积分”文案，小额奖励最多六位小数 | `web/src/components/layout/workspace-account-card.tsx`、`workspace-account-card.css`、`workspace-account-menu.tsx`、`workspace-sidebar-checkin.tsx`、`web/src/lib/sidebar-checkin.ts`、`web/src/lib/workspace-routes.ts` |
 | 页内头像复用 | 自上传头像按当前账号与完整头像版本 URL 合并请求并共享一份已解码 Blob URL；顶栏、账户弹窗和设置页复用，不写入 localStorage 或 IndexedDB。退出、账号/头像版本/默认模式变化或会话失效时取消在途请求并回收旧对象 URL；第三方头像保留原图片展示方式 | `web/src/components/layout/user-avatar.tsx`、`web/src/services/user-avatar-cache.ts` |
-| 助手形象和面板 | Lumi 头像；面板默认宽度 530px；桌面各页面沿用形象高度设置，窄屏另限高；保留当前折叠按钮，不恢复官方非画布桌面 120px 高度限制 | `web/src/assets/lumi-avatar.webp`、`web/src/components/canvas/canvas-agent-welcome.tsx`、`canvas-cloud-agent-panel-parts.tsx`、`canvas-cloud-agent.css`、`agent-launcher-position.ts`、`web/src/lib/canvas/agent-panel-layout.ts` |
+| 助手形象和面板 | 短剧制作台保留顶栏助手入口，顶栏、总览、镜头讨论和工作区输入提示中的助手名称跟随后台配置。Lumi 头像；面板默认宽度 530px；桌面各页面沿用形象高度设置，窄屏另限高；保留当前折叠按钮，不恢复官方非画布桌面 120px 高度限制 | `web/src/assets/lumi-avatar.webp`、`web/src/components/canvas/canvas-agent-welcome.tsx`、`canvas-cloud-agent-panel-parts.tsx`、`canvas-cloud-agent.css`、`agent-launcher-position.ts`、`web/src/lib/canvas/agent-panel-layout.ts` |
 | 主题切换动画与默认亮色 | 明转暗从按钮展开，暗转明沿用从左下向右上的圆形动画；未保存主题选择时默认亮色（白色 `light`），已保存选择优先 | `web/src/components/ui/animated-theme-toggler.tsx`、`web/src/stores/use-theme-store.ts`、`web/index.html` |
-| 工作台画廊和工具示例 | 本地统一画廊外壳、工具示例及媒体预览；官方进行中/失败批次数已经接入此布局 | `web/src/components/ui/product/artwork-gallery-shell.tsx`、`artwork-gallery-shell.css`、`web/src/pages/workbench/workbench-gallery.tsx`、`workbench-composer.tsx`、`workbench.css` |
-| 电商商品档案与图片 | 商品名称、品类、说明与已核实卖点在图片工作区与分镜页直接编辑，其他字段在「更多资料」中编辑，手机端在创作面板填写。统一模特可从内置库选择或上传，维护主辅关系，与商品图分开管理。本轮需求独立编辑。保留先策划、选方向出图和直接出图。自动出图只对应获准的策划任务。新方案默认勾选全部待生成项，清空后禁止提交，部分出图后可手动续做。配文保存与参考原图改画面、重新设计分开。历史轮次按当时商品资料核对 | `web/src/pages/ecommerce/`、`web/src/services/api/ecommerce.ts`、`backend/internal/app/ecommerce_rounds.go` |
-| 电商页内商品视频 | `/ecommerce` 内切换商品图片、快速视频、广告脚本与分镜。单张操作使用指定版本，批量入口优先采用勾选作品，默认仅本轮。带入商品首帧后切回创作并定位到该图。沿用全局悬浮助手。图片和视频之间只保留一处可见切换，分镜和窄屏作品视图可直接切回图片。分镜与图片共用商品草稿，手动保存。脚本按用户和项目在本机恢复，带入镜头需手动生成。复用 `WorkbenchPage`，保留草稿、视频参数、本商品及全部账号历史。视频和脚本均校验本人电商项目及电商、商品视频开关。独立影视入口仍受自己的开关控制，资源归属、模型权限与计费保持 | `web/src/pages/ecommerce/video-script.tsx`、`web/src/pages/ecommerce/video-script-plan.ts`、`web/src/pages/workbench/image-workbench-page.tsx`、`web/src/services/api/workbench.ts`、`backend/internal/app/workbench_bridge.go`、`task_creation.go`、`backend/internal/handler/workbench.go` |
+| 工作台画廊和工具示例 | 本地统一画廊外壳、工具示例、媒体预览及进行中和失败批次数。视频优先显示封面，悬停时加载播放器，无封面时仅近处预读。标签页隐藏时暂停列表轮询，返回后刷新，未变化的批次复用原卡片 | `web/src/components/ui/product/artwork-gallery-shell.tsx`、`artwork-gallery-shell.css`、`web/src/pages/workbench/{image-workbench-page,workbench-gallery}.tsx`、`workbench-composer.tsx`、`workbench.css` |
+| 电商商品档案与图片 | 新建时可添加商品图、填写资料或继续最近项目。新建和创作均支持本地上传或从素材库多选，保留拖入与粘贴。商品图与风格排版、详情长图参考分开管理。商品图片与视频共用导航、工作区边距和侧栏宽度。桌面创作左侧展示商品资料、大图与横向缩略图，右侧依次编辑本轮清单、需求和生成设置，费用与操作放在面板底部。组合清单按行调整比例、数量和分组要求。图片新建页和方案区居中，最大宽度分别为 1000px 和 1440px。创作、方案、作品按同一商品切换，桌面可收起整个创作侧栏，窄屏单列滚动。面板内的生成设置始终展开，点击“更多设置”可直接定位。图片和分镜共用商品资料。统一模特可从内置库选择或上传，维护主辅关系，与商品图分开管理。本轮需求独立编辑。继续制作按偏好沿用风格、模特和上轮文字。主图、套图、详情页可分组制作，套图默认包含主图，各待制作位置可复用同项目同商品已采用的历史作品。商品素材可留作备用，普通方案可逐张选用本轮商品图。智能创作默认只策划，另可付费推荐视觉方向。选择、改写风格不自动提交，确认时区分先看方案与授权策划并出图。精准出图沿用直接生成。新方案默认勾选全部待生成项，清空后禁止提交，试做任意一张占本轮一个名额，余图手动确认。可把已保存的样稿用于指定分组或整套，参考容量不足提示改用描述。配文保存与参考原图改画面、重新设计分开，可框选或涂抹标注修改区域，批量改稿只处理明确勾选的版本，改稿先对比再采用。普通详情页可连续预览、增减与调整屏序。历史轮次按当时商品资料核对。恢复时区分空项目与损坏内容，本机无效图片清单不得覆盖有效记录，历史卡片仍可显示商品封面。新建单图 1 张，整套和详情预设为 8 张、9 屏，需求建议确认后生效。补充商品图默认追加。人物、无字和商品事实约束贯穿策划与出图，未核实卖点可补充或排除。英文否定资料不能作为肯定依据，转折后的说明独立核实。长图识屏及数量、费用变化后由用户确认。生成按方案勾选，已入库作品按任务版本勾选，默认交付仅本轮。可只看已选和整套预览，交付清单支持组内排序和移除，拼接与分组 ZIP 共用清单。列表状态、作品版本和下载资源均按当前账号批量查询，复用作品仍须核对项目和保存结果，打包时逐项复核 | `web/src/pages/ecommerce/`、`web/src/services/api/ecommerce.ts`、`web/src/services/ecommerce-session.ts`、`backend/internal/app/ecommerce.go`、`backend/internal/app/ecommerce_{rounds,download,agent_workbench,claim_guard}.go`、`backend/internal/repository/ecommerce.go` |
+| 电商图片工具与作品 | `/ecommerce` 商品图片保留创作、方案与交付，图片工具复用项目、商品主图和工作台，作品可看本商品与全部历史。先恢复当前商品和本轮，历史分批补入。指定作品的链接保留历史定位，过期回包不能覆盖其他商品。商品图可作参考或视频首帧。图片与视频均优先展示商品工具，支持搜索全部已启用工具。独立入口撤下，旧链接转到对应页内视图，保留工具、预设与参考图。 | `web/src/router.tsx`、`web/src/pages/ecommerce/index.tsx`、`web/src/pages/workbench/`、`backend/internal/app/agent_workspace_pages.json`、`workbench_bridge.go` |
+| 电商爆款复刻 | 商品图片和商品视频共用复刻入口组件，商品资料和案例素材分开。候选稿按账号、商品和媒体类型在本机恢复，采用后才替换方案或分镜。单图、套图和长图分别绑定参考图或裁片。视频分析完整原片或所选片段，保留原片时间范围。逐镜试做、版本采用、单镜重试和生成剩余镜头均沿用工作台任务。分析和作品生成分别报价。 | `web/src/pages/ecommerce/remake-panel.tsx`、`reference-plan.ts`、`video-script.tsx`、`web/src/pages/workbench/image-workbench-page.tsx`、`backend/internal/app/ecommerce_reference.go`、`ecommerce_agent_workbench.go` |
+| 电商分镜配音 | 普通和复刻分镜共用配音入口，支持试配、补齐未配镜头、整篇旁白、版本试听与采用。脚本、任务和采用关系按账号及商品在本机恢复，配音结果沿用素材库。生成前报价，操作号用于回执丢失后找回，试听不重复计费。独立配音的镜头生成视频时不要求模型口播，支持时仅关闭对应生成任务的原声。合成时带入已采用的配音。 | `web/src/pages/ecommerce/video-voice.tsx`、`video-script.tsx`、`web/src/services/voice-generation.ts`、`web/src/pages/workbench/image-workbench-page.tsx`、`backend/internal/app/task_creation.go`、`audio_capability.go` |
+| 电商视频配乐与合成 | 商品视频作品和分镜共用合成弹窗。可选素材库、上传或确认报价后用系统模型作曲。配乐操作号与版本按账号及商品在本机保存。按镜头顺序带入采用版或最近成功版，分别调节原声、配音和音乐，支持人声优先、淡入淡出与短音乐循环。手动试听、导出 MP4 或另存素材库，不覆盖原片。 | `web/src/pages/ecommerce/video-soundtrack.tsx`、`video-mix.ts`、`web/src/services/music-generation.ts`、`web/src/pages/workbench/`、`web/src/lib/drama/cut-audio.ts`、`episode-cut.ts`、`backend/internal/app/task_creation.go`、`audio_capability.go` |
+| 电商页内商品视频 | `/ecommerce` 内切换商品图片、商品视频。视频创作、爆款复刻、脚本与分镜、作品共用页头和项目。分镜左侧集中预览、时间线、镜头排序和首帧，右侧编辑当前镜头、口播与配音，逐镜试做和批量生成共用底部操作区。保留本机完整草稿并自动同步分镜文本与时长，外部读取权限统一在 `/mcp` 管理，分镜页无单独共享开关。视频左侧可本地上传或从素材库添加首帧、尾帧和参考素材，遵循当前模型限制。单张操作使用指定版本，批量入口优先采用勾选作品，默认仅本轮。多图可选择首帧，分镜素材显示分组和版本，保留选中版本的资源。带入商品首帧后切回创作并定位到该图。电商页沿用全局悬浮助手的位置和收起偏好，支持拖动和键盘移动。镜头带入前核对商品依据。图片和视频之间只保留一处可见切换，分镜和窄屏作品视图可直接切回图片。分镜与图片共用商品草稿，手动保存。脚本、选中镜头和逐镜上传或从素材库选取的首帧按用户和项目在本机恢复。镜头可增删、移动、复制、修改首帧或改成纯文字，显示累计时间和口播估时。镜头时长和复刻时间必须为有效数值，素材按有效整数编号匹配，布尔值和数组不能用于绑定。重新策划成功才替换分镜。带入镜头可回到分镜、恢复先前的自由创作，视频作品回填前确认，生成均由用户主动提交。复用 `WorkbenchPage`，保留草稿、视频参数、本商品及全部账号历史。视频和脚本均校验本人电商项目及电商、商品视频开关。无电商项目的通用视频接口沿用原开关，资源归属、模型权限与计费保持 | `web/src/pages/ecommerce/video-script.tsx`、`web/src/pages/ecommerce/video-script-plan.ts`、`web/src/pages/workbench/image-workbench-page.tsx`、`web/src/pages/workbench/workbench-asset-picker.tsx`、`web/src/services/api/workbench.ts`、`backend/internal/app/workbench_bridge.go`、`task_creation.go`、`backend/internal/handler/workbench.go` |
 | 技能库发现页 | 顶部四个范围页签、搜索与行业推荐/安装入口；默认广场首页展示热门技能主预览与五项列表，点击条目切换预览，使用真实加入数排序，初始优先展示带图片的条目。搜索、分类、其它排序和后续页不展示热门区，清空筛选后只接受正确来源的结果；刷新保留当前推荐，首次加载预留骨架。返回窗口时继续检查策展分类，返回内容不变则保留原对象、不重复请求技能列表；分类或关联变化仍正常刷新。分类横排并支持二级分类，个人/平台分类管理与原权限保留；分类统一字重，未选项透明弱悬停，选中使用中性底色与细边。精选标题22px并与简介各预留两行，作者和分类用细线分隔，查看技能使用普通按钮；热门悬停与持久选中分开，计数预留等宽空间。媒体卡片与骨架统一16:9、8px媒体内缩，真实图片或可视区视频首帧保留；视频仅悬停/聚焦预览并遵循减少动态效果，失效/缺失媒体使用低对比类别图标封面，不重复正文名称与分类。卡片标题、摘要各预留两行，作者与统计对齐，统计区细线分隔、卡片短阴影、已加入弱化边界。加入、收藏、作者、统计和管理操作保持独立，默认每页20条，按容器宽度4/3/2/1列，手机范围页签为两列。已删除原页内左栏、文字卡片和旧主题覆盖，不恢复双实现 | `web/src/pages/skills/index.tsx`、`skills.css`、`skill-showcase-media.tsx`、`skill-catalog.ts`、`web/src/styles/workspace-product.css`、`globals.css` |
 | 素材库浏览工作台 | 个人空间增加“我的素材／官方素材”来源切换（采用弹簧回弹滑块与高对比分段表面），官方页复用发布列表、独立详情与幂等导入；类型筛选按现有后端仅提供全部/图片/视频，业务分类排除方舟认证；全部列表中的音频可用，角色仅详情并指引画布引用。详情显示真实来源、授权和使用说明，缺失说明不声称可商用；账号切换隔离查询与导入结果，成功后旧GET不能覆盖已加入状态。个人页类型横向导航、搜索/文件夹/业务分类统一工具栏，批量模式原位替换并交接键盘焦点；保留真实计数与容量异常文字、三档密度、分页和跨页选择。媒体卡片统一4:3预览框，画面保持原比例；两行标题、独立铅笔和单行规格，来源/时间/项目放入详情。详情使用AppDrawer，预览优先、规格与归档分组，手机满宽；共享画布档案也加载同一样式。加载、刷新、空态、无结果、连接失败/本地未同步分别提示。旧页内侧栏、叠图空态、六张主题专用装饰图及配置退场，不恢复双实现；Eagle和素材选择器仍使用的共享布局保留 | `web/src/pages/assets/index.tsx`、`assets.css`、`asset-library-cards.tsx`、`asset-library-panels.tsx`、`asset-storage-usage.tsx`、`official-assets-panel.tsx`、`web/src/styles/globals.css`、`workspace-product.css`、`web/src/themes/` |
 | 个人主题选择退场与个人设置中心 | 个人设置不提供界面皮肤选择；AppProviders和主题包直接读取站点activeSkin，删除个人skinId及选择枚举、解析覆盖hook和专属文案。设置中心去除外层整块大卡片框与导航双行描述，改为左窄单行分组导航栏 + 右侧 1140px 宽舒展内容区（问题诊断等子页同步铺满）；个人设置采用无遮挡水平创作者名片卡（柔和极光右翼 + `MagnetDotField` 磁吸点阵、双层光环可编辑头像、昵称/创作者或管理员身份徽章、账号与邮箱验证状态、快捷操作）+ 空间积分条 + 亮暗清晰边界的双列安全卡片与表单输入框 + 带按压形变回弹开关的消费报告卡片，保留密码、邮箱验证码、微信/LinuxDo 二次验证及头像裁剪逻辑 | `web/src/pages/settings/index.tsx`、`settings-page.css`、`profile-pane.tsx`、`profile-pane.css`、`diagnostics-panel.tsx`、`preferences-pane.tsx`、`web/src/stores/use-appearance-preferences-store.ts`、`web/src/components/layout/app-providers.tsx` |
@@ -97,7 +103,9 @@
 
 ### 插件、存储与交付
 
-账号两步验证。保留管理员默认必须绑定、普通用户默认自愿、后台四项独立策略和现有登录弹窗及整页入口。所有新登录统一在 `backend/internal/auth/totp_login.go` 判断是否需要短期验证，验证成功后才颁发 12 小时管理员会话或 30 天普通会话。保留 `backend/internal/auth/totp*.go`、`repository/totp.go`、`handler/auth_totp.go`、定制迁移 149、150 和 `web/src/components/auth/auth-totp-form.tsx`、`pages/settings/profile-totp-card.tsx`、`pages/admin/components/totp-settings-section.tsx`。
+登录界面。独立页和弹窗共用右侧表单，左侧分别保留后台品牌影片和四项功能介绍。首次显示或从找回密码返回时默认密码登录，验证码和第三方入口仍跟随后台开关。协议初始不勾选，仅在通过所需验证并发起密码或验证码登录请求时自动勾选，补充注册尊重手动取消。两步验证保留单输入框的六格动态码、恢复码切换和首次绑定，找回密码分为邮箱发码与重置密码。入口见 `web/src/components/auth/` 和 `web/src/pages/auth/auth-scene.tsx`。
+
+账号两步验证。个人设置显示启用状态及剩余恢复码数，开启和更换按核验身份、绑定验证器、保存恢复码分步展示，关闭时单独提示风险。保留管理员默认必须绑定、普通用户默认自愿、后台四项独立策略和现有登录弹窗及整页入口。所有新登录统一在 `backend/internal/auth/totp_login.go` 判断是否需要短期验证，验证成功后才颁发 12 小时管理员会话或 30 天普通会话。保留 `backend/internal/auth/totp*.go`、`repository/totp.go`、`handler/auth_totp.go`、定制迁移 149、150 和 `web/src/components/auth/auth-totp-form.tsx`、`pages/settings/profile-totp-card.tsx`、`pages/admin/components/totp-settings-section.tsx`。
 
 音频协议的本地扩展：Provider 的 `audio` 声明统一控制参数、参考素材、是否需要正文与输出类型，复用现有声明式执行器、任务和资源恢复。音乐、多角色对白、变声、分轨、转写、音色资料与 HTTP 语音对话不新增厂商专用接口；多音频完整入库，逐曲 metadata 和后续来源编号保留，音频参数随节点保存与重试。保护 `backend/internal/protocol/audio_contract.go`、`backend/internal/app/audio_capability.go`、协议结果/目录投影以及前端音频参数、任务、画布、素材相关调用链。第三方协议以独立 JSON 提供，由管理员自行新建，未新增内置插件包。
 
@@ -1241,8 +1249,174 @@
 - 图片和广告脚本共用一份商品资料，直接展示名称、品类、说明和已核实卖点。保存商品资料仍走原有草稿保存流程，广告目标、时长及逐镜编辑继续按用户和项目缓存在本机。
 - 统一模特接回内置图库与本地上传。内置图先入库为当前账号素材，保留目录标识和主辅关系。添加和移除模特不替换商品图，白底图、智能匹配和生成规则不变。
 
+### 2026-12-22 · 电商创作需求、报价与本轮交付
+
+- 输入原文与创作参数分开。确认前展示建议场景、张数、人物和文字限制，取消后保留原设置。商品资料和主图可以单独发起策划，新上传的商品图默认追加。
+- 图片及分镜引用当前商品或该历史版本的依据。推断的规格、性能与活动信息先核实或排除，参考图不提供本商品参数。
+- 逐屏参考按真实屏数确认出图费用。出图前复核所选图片的价格，报价变化时暂停，刷新后保留手动续做。历史与本轮分开计数，保存失败仅重存，取消单列。
+- 默认仅交付本轮已保存作品，可主动勾选历史版本。审阅区在窄屏换行，技术说明可展开。电商页默认收拢助手至顶栏，展开后仍可拖动。
+
+### 2026-12-22 · 电商商品创作、方案审阅与作品交付
+
+- 新建页集中展示商品上传、创作用途、需求、平台和最近项目。上传后可放大原图、切换素材和编辑商品资料，商品图片与视频共用原有切换入口。切换用途时保留素材，避免带入已清空的上一轮指令。
+- 智能创作默认先看方案。推荐方向、策划和出图分别展示本次费用，四个方向直接在方案页选择，风格库按需打开。只有明确授权的任务允许策划后按核对过的报价出图。白底图可凭商品名称和主图精准出图。
+- 方案按张展示画面、文案和依据。多图可确认试做任意一张，使用原方案的图片任务和回执。作品页可回到方案继续剩余项，已提交项不重复生成。当前作品和历史版本分开展示，交付区统一处理勾选、导出、拼长图和商品视频。
+
+### 2026-12-22 · 同一商品分组制作、样稿与改稿交付
+
+- 商品档案保留长期资料。使用“用此商品继续创作”时按偏好带入风格、模特和上轮文字，默认清除临时要求。更换商品另开项目。
+- 主图、套图、详情页共用一份制作清单，按组设置数量、画幅和要求。套图默认包含主图，历史主图复用后不再提交该张。普通制作合计最多 20 张，详情页先策划。
+- 试稿计入本轮。指定样稿版本后按适用范围重算参考图和费用。保留真实商品、模特及必要参考，容量不足时明确提示使用视觉描述。剩余图片仍需确认。
+- 普通详情页连续预览和拼长图沿用当前屏序，增减屏幕不删除原素材。单图改稿先保留为候选，采用或恢复已保存版本不新建任务。按轮次、作品和任务定位，交付时相同任务仅计一次。
+- 多图下载按主图、套图、详情页和其他作品分类。分镜和首帧沿用选定版本的资源，切换作品不自动提交视频任务。
+
+### 2026-12-22 · 电商页恢复全局悬浮助手
+
+- 撤销电商页专用的顶栏停靠和自动收起逻辑。进入商品图片、视频和分镜视图时，助手沿用全局位置和收起偏好。
+
+### 2026-12-22 · 电商生成设置常驻展开
+
+- 创作面板直接显示模型与规格、文案与视觉选项。新建页的“更多设置”将焦点移到生成设置标题，桌面整栏收起和其他分区的折叠行为保持原样。
+
+### 2026-12-23 · 电商商品素材、交付与视频分镜
+
+- 商品图库区分本轮与备用素材。普通图片在方案内逐张选图，报价和提交使用相同的参考图数量。历史作品按已采用的任务版本复用，保留原比例和来源资料。
+- 整套预览和导出共用交付清单。清单内移除和排序不改原方案。局部标注作为生成指引，批改逐张核价、提交和保存候选版本，未采用时继续交付原版。
+- 视频与分镜沿用商品页的素材区和设置区布局。分镜显示镜头顺序、时长和口播估时，脚本与视频独立报价。首帧、镜头和作品回填只更新待编辑内容。
+
+### 2026-12-23 · 电商商品图片工作区间距
+
+- 商品图片移除桌面与手机上多余的外层留白，与商品视频沿用同一套页边距。新建页和方案区在大屏上可展示更多内容。
+- 仅收紧图片素材区内商品资料、偏好和保存操作之间的纵向间距，视频和分镜的表单布局保持原样。
+
+### 2026-12-23 · 电商创作从素材库选取素材
+
+- 商品图、风格排版和逐屏参考共用素材库选择器。已同步素材复用资源 ID，按选择顺序去重，本机图片上传成功后再添加。商品图和借鉴图各自保留原有用途与数量限制。
+- 商品视频左侧与生成面板复用素材添加流程。分镜可逐镜更换或移除首帧，手选首帧跟随本机脚本保存，不写入商品图或脚本策划素材。选图不触发生成。
+
+### 2026-12-23 · 图片生成与影视创作并入电商 Agent
+
+- 商品图片新增图片工具，复用主图和商品资料。按项目或账号查找图片与视频，方案交付的勾选和版本仍独立保留。项目切换后清空上一个商品的工具状态。
+- 撤下两处独立页面、侧栏入口和专用页面壳，首页与导航目录改为对应电商视图。原工作台链接转入电商页，进入视图或带入素材均不自动生成。短剧、画布、创作台和悬浮助手位置保持原有行为。
+
+### 2026-12-23 · 电商商品图片与视频爆款复刻
+
+- 在商品图片、商品视频中分别加入「爆款复刻」。支持本地上传、素材库选择和从作品带入参考。先独立报价并分析，采用前保留原稿，采用后保留已生成作品。
+- 图片策划按本次商品与案例快照校验参考来源，分别处理单图多款、套图逐张对应和详情长图逐屏改编。文案使用已核实的商品资料，也可选择无字画面。
+- 视频复用后台策划模型的视频输入能力。分镜可回看对应原片区间，确认后按镜头独立提交生成任务。保留各镜头的任务和版本，失败可单镜重试，暂不自动拼接。
+
+### 2026-12-23 · 电商分镜配音
+
+- 分镜支持当前镜头试配、批量补齐和整篇旁白，选择系统语音模型、音色及语速，报价确认后生成。配音版本可试听、采用和下载，结果进入素材库。文案或镜头顺序变化后提示更新。
+- 配音操作号与任务按账号和商品保存，回执丢失后沿用原操作找回。采用独立配音后，生成对应视频时不要求模型朗读口播，有原声开关的模型仅对该镜关闭。暂不混音或合成成片。
+
+### 2026-12-23 · 电商视频配乐与合成
+
+- 单条作品可进入「配乐与合成」，普通和复刻分镜可点「合成完整视频」。逐镜配音按视频实际时长定位，整篇旁白与逐镜配音互斥。缺少视频会提示镜号，配音超长需确认截断。
+- 背景音乐支持上传、从素材库选择及系统模型作曲，任务回执丢失后沿用原操作号找回。复用浏览器剪辑能力试听、混音及合成，默认仅关闭配音镜头原声，配乐初始音量为 20%。成片可下载或独立保存到素材库。
+
+### 2026-12-23 · 电商交付、审批明细与画布性能
+
+- 电商图片沿用创作、方案和作品流程。报价与出图共用素材规则，交付区分已入库资产和原图资源，历史作品按轮次编号。移除已无调用的旧结果画布及其拖拽、排布、吸附、紧凑历史、设置与确认、策划动画和队列代码。合并时保留现用图库、生成动效、版本采用、恢复和扣费校验。
+- 电商实现位于 `web/src/pages/ecommerce/` 的 `index.tsx`、`workflow.ts`、`flow.ts`、`continuation.ts`、`output-gallery.tsx`、`result-gallery.tsx` 和 `image-versions.ts`。商品事实由 `planner.ts` 与 `backend/internal/app/ecommerce_claim_guard.go` 校验，镜头时间和素材编号由 `video-script-plan.ts` 校验。
+- 列表、保存和下载由 `backend/internal/app/ecommerce.go`、`ecommerce_rounds.go`、`ecommerce_download.go` 和 `backend/internal/repository/ecommerce.go` 按账号读取。合并时保留项目归属、旧任务原位置、非当前版本、文件顺序、大小限制和读取时的复核。
+- 画布避让和批量连接位于 `web/src/lib/canvas/canvas-generation-layout.ts`、`canvas-batch-connection.ts`。审批由 `web/src/services/api/agent.ts`、`web/src/lib/canvas/agent-approval-presentation.ts` 和 `web/src/components/canvas/canvas-cloud-agent-panel-parts.tsx` 共同维护，合并时核对服务端操作与显示名称，保留可定位节点和场景的区别。
+- 工作区使用 `web/src/services/api/ecommerce.ts` 的恢复校验，`web/src/services/ecommerce-session.ts` 读写检查点时复用图片清单校验。合并时保留正常空项目、可用缓存的版本优先级和历史列表的封面回退。读取损坏的服务端草稿或方案时，应提示恢复失败，禁止把损坏内容保存为空白项目。
+- 隔离样本对照了 48,000 次画布计算、9,600 组订单状态、383 组正常方案、270 组草稿和 41 组后端查询结果。密集单列 5,000 个节点时，避让计算中位数由 309.63 毫秒降至 0.32 毫秒。SQLite 列出 100 个各有 20 张图片的项目时，查询从 2,102 次降至 7 次，耗时从 443.60 毫秒降至 52.18 毫秒。仅代表这些样本，小选区个别操作略慢。
+- 前端专项 303 项通过，扩展检查 356 项通过。另有一项分镜面板测试依赖旧变量名，在修改前版本同样失败。类型检查、生产构建、ESLint、Prettier 和 gofmt 通过。构建提示部分分包超过 500 KB，检查入口和本地资源引用未发现缺失。后端专项 273 项直接通过，另 3 项手册测试在隔离副本将 Markdown 换行改为 LF 后通过。PostgreSQL 只检查了生成的 SQL，未运行实库并发、在线知识同步或真实计费验证。
+
+### 2026-12-23 · 画布交互与工作区加载
+
+- `web/src/stores/canvas/use-canvas-store.ts` 和 `web/src/pages/canvas/use-canvas-project-lifecycle.ts` 按账号、空间与项目单独保存视口。合并时保留内容修改的草稿、恢复和同步流程，避免旧项目响应覆盖当前视口。
+- `web/src/pages/canvas/use-canvas-selection-controller.ts` 在开始拖动后才建立索引，`web/src/lib/canvas/canvas-project-domain.ts` 按排序锚点查询吸附位置。渲染范围由 `use-canvas-render-model.ts`、`canvas-gesture-render-window.tsx`、`canvas-project-world-layers.tsx` 和 `web/src/lib/canvas/` 下的可见性与视口逻辑共同维护。合并时保留完整选区、拖入视野的节点、单节点编辑与撤销。
+- `web/src/lib/workspace-route-modules.ts` 并行恢复会话和加载个人目标页面，挂载仍遵循原有权限。`web/src/pages/ecommerce/index.tsx` 优先恢复商品和当前方案，后台补齐历史作品。合并时保留跨项目与轮次校验、历史定位和失败重试。
+- `web/src/pages/workbench/workbench-gallery.tsx` 优先使用视频封面，按可见范围与预览动作加载播放器。`image-workbench-page.tsx` 在页面隐藏时暂停列表轮询，返回时合并刷新并复用未变内容。合并时保留手动刷新、详情预览和已提交任务。
+- 隔离构建、类型检查、ESLint、Prettier 和 144 项前端专项通过，包含电商页面的 75 个场景。3,600 组吸附对照结果一致。Codex 内置浏览器使用生产构建和模拟接口验证了 100、1,000 和 5,000 节点画布，以及视频列表和延迟返回的电商历史。页面隐藏和恢复由专项测试模拟。100 条作品首次展开仍约需 1 秒，5,000 节点保存时曾短暂提示本地保存失败，随后已同步，刷新后位置保留。
+
+### 2026-12-23：MCP 接入与素材库
+
+- 授权预览和外部工具发现共用权限过滤。保留既有令牌的画布、期限、IP 限制和付费媒体审批。操作记录独立按时间排序，定制迁移 154 为新回执保留来源名称，不回填旧记录。
+- 素材库沿用个人素材和资源校验，引用时验证画布快照、所有权和幂等键。指定画布授权不开放全局素材目录。
+- 站内连接测试不写入配置，刷新时只保留定义未变化工具的授权和参数限制。修改模板的名称、简介或官网不再清空安装配置，关键配置变更仍需重新检测。
+
+### 2026-12-23 电商 MCP 与画布批量预览
+
+- 电商读取独立授权，受项目归属、功能开放和个人范围限制。作品只返回成功媒体任务，资源 ID 按素材权限及归属过滤。通用任务工具只处理当前用户的画布任务。
+- 定制迁移 155 增加独立的分镜共享字段。仅登录商家可共享、更新和撤回，版本冲突需重新读取，不影响原项目自动保存。
+- `canvas_preview_edits` 复用画布节点与布局计算，不创建写入回执。正式写入在重放检查后校验当前快照，保留站内 Agent 原有处理方式。
+
+### 2026-12-23 电商 Agent 图片与视频创作布局
+
+- 图片与视频沿用同一商品的项目切换，工具和复刻页与创作页使用一致的导航、边距和操作位置。窄屏按内容顺序单列浏览，生成设置常开，悬浮助手沿用全局位置。
+- 商品图以大图和缩略图切换为主，组合制作逐组调整比例、数量和要求。分镜按画面与当前镜头分区编辑，保留配音、配乐、合成、费用确认和 MCP 共享入口。
+
 ### 2026-12-24 · 素材库移除 3D 模型生成入口
 
 - `web/src/pages/assets/index.tsx` 移除生成按钮和弹窗，`web/src/components/assets/model-generation-modal.tsx` 去掉仅用于刷新素材库的回调。世界引擎仍可生成模型、保存到素材库并加入场景。
 - 同步官方更新时保留素材库的模型上传、筛选、查看和下载，不恢复生成入口。首页和画布的模型生成保持不变。
 - 隔离工作区内，素材库相关的 27 项测试和前端类型检查通过。使用 happy-dom 挂载实际页面，明暗主题下均确认生成入口已移除、模型筛选可用、上传菜单能触发文件选择。未在真实浏览器中上传或生成模型。
+
+### 2026-12-24 电商分镜自动同步和统一授权
+
+- 取代电商分镜页的手动共享、更新与撤回入口。保留本机草稿，按商品同步五项分镜字段，已有快照沿用。首帧、参考素材、配音文件和视频版本不随分镜同步。
+- 外部访问由 `/mcp` 的「读取电商」权限管理。保留项目归属、功能开关、指定画布限制、只读和版本冲突保护。清空最后一镜保留版本戳，空白浏览器不清空远端。
+
+### 2026-12-24 登录方式与认证表单
+
+- 独立页保留左侧品牌影片，弹窗保留原来的品牌介绍与功能卡片。合并时保留 `web/src/components/auth/auth-login-form.tsx` 的密码优先顺序、手动切换和提交登录才勾选协议的行为。发码或取消人机验证不勾选，补充注册时手动取消后须重新同意。
+- `auth-recovery-form.tsx` 以两步展示发码与重置；`auth-totp-form.tsx` 与 `totp-fields.tsx` 支持六格动态码和单框恢复码。保留原有验证、会话和回跳规则。
+- 隔离环境中 46 项专项测试、直接运行的 18 项认证交互和 13 项微信交互通过，类型检查和 lint 通过。浏览器使用模拟接口验证登录、找回及动态码交互。按要求停止构建和后续检查，水墨选中笔触与窄屏标题间距微调未复测。
+
+### 2026-12-24 个人设置两步验证
+
+- 在 `web/src/pages/settings/profile-totp-card.tsx` 和 `profile-pane.css` 中更新启用状态、恢复码余量、开启与更换验证器的分步弹窗及关闭风险提示。保留管理员强制策略、密码与 OIDC 身份核验、恢复码消耗提醒、提交锁和保存后重新登录的流程。
+- 个人设置与登录共用 `web/src/components/auth/totp-fields.tsx` 和 `totp-fields.css` 的六格动态码输入、单框恢复码、二维码和恢复码列表。同步时保留六种语言的状态与步骤文案。
+- 按用户要求，本次个人设置改动及相应的共用组件调整未运行测试、构建或浏览器检查。
+
+### 2026-12-24 工作区创作入口更名
+
+- 简体中文导航中的「短剧工作室」改为「短剧工坊」，「电商 Agent」改为「电商影棚」。工作区标题、首页入口、导航兜底名称和后台功能开关的位置说明同步使用新名称。
+- 保留 `/projects`、`/ecommerce` 和各自的功能开关，保留折叠导航简称及后台配置名。合并时同步维护 `web/src/i18n/messages/zh-CN.ts`、`areas/create/zh-CN.ts` 和 `web/src/constant/navigation-tools.ts`。
+
+### 2026-12-24 精简画布列表工具栏
+
+- 从 `/canvas` 列表页移除「创作历史」按钮、弹出抽屉和对应的开关状态。其他历史入口与本机删除记录的存储保持原样。
+- 按用户要求未运行检查、测试或构建。
+
+### 2026-12-24 短剧工坊助手名称
+
+- 短剧顶栏、总览制作助手、剧本和剧情段的讨论入口、画布分镜编辑器及工作区输入提示统一使用 `useEffectiveCanvasAppearance().agentName`。保留完整名称的悬停提示和镜头编号等无障碍信息。
+- `web/src/pages/projects/detail.tsx` 继续提供顶栏入口，`web/src/components/canvas/canvas-cloud-agent-panel.tsx` 沿用原来的挂载方式和审批状态。保留项目、分集和镜头上下文以及其他页面的悬浮助手。
+
+### 2026-12-24 短剧工坊配音与分集操作
+
+- `studio/voice-room.tsx` 和 `voice-room.css` 在固定深色时间轴上为缩放框配套设置主题前景和背景，窄屏保持与「定位本句」同行。缩放仍只改变轨道宽度。配音间助手标签显示当前工序，保留剧本的助手协议和顶栏入口。
+- `studio/episode-rail.tsx` 区分输入法合成与搜索提交，回车按当前输入和筛选条件定位。剧情段和任务详情用 `useCopyText` 复制，剪贴板不可用时提供备用方式和失败反馈。
+- 隔离工作区 6 个专项测试文件共 33 项通过。Chrome 使用模拟接口在实际短剧页面验证浅色、深色与窄屏缩放，覆盖分集搜索、助手标签切换、复制降级和失败提示。未调用真实生成模型。
+
+### 2026-12-24 首页及全局视觉升级（第一阶段 01–15）
+
+- 顶栏、侧栏与公告条克制化：顶部公告按 `classic`（36px 实底无侧边纹样）与 `commerce`/`holiday`（40px 保留静态纹样）分层，移除无限扫光、漂浮贴纸动画、呼吸光环与荧光胶囊，后台预览与模板色块同步透传 `data-group`；默认 `person` 头像改为“昵称头像”，按用户标识映射四色低饱和圆底与纯白首字（无有效首字时回退实心剪影，字号随容器直径 `cqi` 自适应），顶栏升级为 28px，账户卡片改为圆形，保留自定义上传、第三方头像、其余 7 套预设及会员光环；顶栏积分胶囊改为中性表面并保留 18px 暖金四角星；侧栏选中态改为干净中性底色，移除渐变、阴影与发光竖条，移除侧栏与首页卡片共 6 处硬编码 `New`/`Hot` 标签，签到卡改为中性表面与正文色积分数字。
+- 创作首页布局与交互重构：首页标题改为高对比单色并移除顶部双色环境光；`MagnetDotField` 降低透明度与磁吸幅度，并通过 `.creation-home-scroll` 容器查询（`min(1240px, 100cqi)` + `overflow-x: clip`）消除侧栏展开时的横向溢出；生成/画布页签改为中性实底激活态；首页空态输入底栏一体化并补齐图片张数多语言单位（如 `1张`）；参考内容入口扶正前卡并去除弹簧过冲；推荐技能移除未选态重复星标，选中与未选中预留 `Check` 占位保持同宽，桌面端通过隐藏非交互测量行与 `ResizeObserver` 按实际渲染尺寸、间距与「换一组」按钮占位计算完整可见项并避免隐藏项进入 Tab，移动端保留横滑渐隐；`CreationFeatureShowcase` 改为 1304px 四列网格（海报占 1 列、2×3 矩阵占 3 列，卡片统一中性描边，取消 5.5s 自动轮播改为手动切换），与下方 1304px 灵感广场对齐并改用容器查询断点（`>1000px` 保持四等列、`<=1000px` 海报占满、`721–1000px` 三列、`<=720px` 两列 12px 列间距、手机端保留 8px 双行横滑）；创作期间（输入框聚焦、有草稿/附件、技能预览或参数/模型/模式/素材弹层打开）自动暂停顶部公告轮播与磁吸点阵交互。
+- 同步更新 `web/test/user-avatar.test.tsx` 与 `web/test/workspace-sidebar-checkin.test.ts` 旧断言。按用户要求，本次未运行测试、类型检查、lint、构建或浏览器验证，由 Codex 负责本地浏览器调试。
+
+### 2026-12-24 首页及全局视觉升级二阶段（16–18 与实测修正）
+
+- 实测视觉与交互修正（替代一期冲突处）：`banner-announcements.css` 与 `banner-title-editor.tsx` / `banner-title.ts` 仅将非节日 `classic`/`commerce` 桌面公告条最小高度提升至 44px、默认标题字号调至 14px（中等偏粗），`holiday` 保持 40px / 12px 默认字号与装饰，后台字号默认项随模板分组联动；`<=639px` 手机端隐藏侧边装饰与徽标、`<=419px` 非节日公告隐藏装饰性标签，优先保证两行标题、操作与右上控制同屏不三排堆叠；`globals.css` 与 `workspace-product.css` 将侧栏选中态源字重改为 `600` 并配浅靛蓝底、3px 短指示线与品牌图标，深色保持高对比；`globals.css` 移除顶栏积分胶囊外壳与描边，仅保留 18px 暖金四角星与余额；`creation-workspace-empty.tsx` 与 `creation-product.css` 撤回按宽度切片与隐藏测量行，恢复桌面及移动端每组最多 6 项全渲染左右横滑，按滚动溢出状态按侧轻渐隐，换组仅在总数 >6 时显示并自动回起点，普通标题不省略；`globals.css` 为 `.creation-home` 引入 `--creation-home-bg` 局部变量，`creation-product.css` 在浅色空态首页混合 4.5% 蓝靛底色衬托白色输入区，同时保留自定义皮肤、深色与非空态；`creation-entry.css` 切换激活态统一蓝靛强调；`inspirations.css` 移除卡片正文 `flex: 1` 与作者行 `margin-top: auto`，消除单行标题下方大空隙。
+- 灵感大厅、文案统一与列表/悬浮助手收尾（16–18）：`pages/inspirations` 统一四页签、媒体筛选、搜索与发布按钮 32px 高度及蓝靛选中态，窄屏（`<=640px`）页签隐藏图标紧凑排布、媒体筛选独立一行、搜索与发布同排显示，卡片悬停与 `focus-visible` 增强边缘与标题反馈；空值或服务端默认“未分类”作品不再渲染左上角标，`inspiration-cover.tsx` 区分“暂无封面”与“封面加载失败”提供低饱和占位，加载态改为 8 卡片 16:9 骨架网格；统一 `pages/ecommerce`、`create/zh-CN.ts` 与 `inspiration-editor-modal.tsx` 前台旧文案为“电商影棚 / 素材库 / 创作历史 / 灵感广场”，`ecommerce/admin-models.ts` 用户可见报错改用面向用户的“电商影棚的模型配置”说明；`workspace-state.tsx` 为 `WorkspaceLoadingState` 新增可选的 `projects` / `canvas` / `assets` 缩略图骨架变体，`pages/projects/index.tsx` 标题统一为“短剧工坊”并在首次加载与首次失败时保留页头操作且不误报 0 部，`pages/canvas/index.tsx` 与 `pages/assets/index.tsx` 匹配对应缩略图骨架且素材库首次失败无缓存时仅保留一处明确失败与重试提示；`canvas-agent-launcher.tsx` 与 `canvas-cloud-agent.css` 将默认悬浮助手入口尺寸与拖动边界统一收敛至 64px（内部球 50px）并降低静止阴影与模糊强度，保留原有配置与交互。本次由 Codex 负责浏览器调试，未在本地运行检查或服务。
+
+### 2026-12-24 首页卡片色调、侧栏标记与技能分类图标补改
+
+- `creation-feature-showcase.tsx` 与 `creation-feature-showcase.css` 局部恢复短剧工坊（`cinema` 淡蓝 + New）、自由画布（`emerald` 青绿）、电商影棚（`amber` 琥珀 + Hot）、商品视频（Hot）及对应明暗三色轻渐变、边框与 hover 色调，保留 1304px 四列对齐、手动海报、功能开关与 `/ecommerce?mode=video` 路径。
+- `workspace-sidebar-nav.tsx` 仅为短剧工坊、电商影棚、MCP 接入恢复 `isNew: true`，折叠隐藏并保留现行选中态与权限。
+- `creation-entry.css` 撤回“生成 / 画布”页签选中态颜色改动，按 HEAD 恢复中性文字与明暗轻渐变激活表面，不影响参考图、首页底色与灵感广场色彩。
+- `creation-workspace-empty.tsx` 与 `creation-product.css` 为技能胶囊恢复按分类显示的 `CategoryIcon`（安全回退 `Boxes`），与选中态 `Check` 共用固定 16px 图标槽（15px 图标、6px 间距、左右 12px 留白、32px 高度），移除 `max-width: 19rem` 限宽，保留每组 6 项横滑、按侧渐隐、换组与键盘预览。本次未运行任何检查、构建或服务，交由浏览器复测。
+
+### 2026-12-24 电商影棚侧栏标签
+
+- 侧栏电商影棚改为琥珀色 `Hot`，明暗主题与首页入口一致。短剧工坊和 MCP 接入保留 `New`。两种标签沿用折叠隐藏和皮肤装饰点避让规则。
+
+### 2026-12-24 首页标题渐变与灵感筛选栏
+
+- 默认创作首页标题沿用原有强调范围和字重，恢复浅色与深色主题各自的渐变色。自定义标题保持原样。
+- 灵感广场桌面端两行控件合计 60px，文字 12px。容器宽度不超过 720px 时保留较大的点击区域，分类仍可横向滑动。筛选、搜索和发布逻辑不变。

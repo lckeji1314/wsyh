@@ -47,19 +47,31 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 	if err != nil {
 		return nil, err
 	}
-	var voiceID, voiceDigest string
+	var audioID, audioDigest string
 	if meta, ok := normalizedInput["metadata"].(map[string]any); ok {
 		source := stringValue(meta["source"])
+		scope, _ := ecommerceAudioContract(meta)
 		if source == "drama-voice" || source == "drama-continuity" {
 			if _, _, err := s.dramaForUser(userID, req.ProjectID); err != nil {
 				return nil, err
 			}
 		}
-		if source == "drama-voice" {
-			if taskType != "canvas_audio" || normalizedInput["mode"] != "audio" || req.admission != nil || req.creationPrepare != nil || req.IdempotencyKey != stringValue(meta["clientOperationId"]) {
-				return nil, BadAuthRequest("配音提交标识或音频模式不匹配")
+		if scope != "" {
+			if req.ProjectID == "" || req.ProjectID != stringValue(meta["ecommerceProjectId"]) {
+				return nil, BadAuthRequest("音频任务必须关联当前电商项目")
 			}
-			voiceID, err = dramaVoiceTaskID(userID, req.ProjectID, req.IdempotencyKey)
+			if _, err := s.repo.EcommerceProject(userID, req.ProjectID); err != nil {
+				return nil, NotFound("电商项目不存在")
+			}
+		}
+		if source == "drama-voice" {
+			scope = "drama-voice"
+		}
+		if scope != "" {
+			if taskType != "canvas_audio" || normalizedInput["mode"] != "audio" || req.admission != nil || req.creationPrepare != nil || req.IdempotencyKey != stringValue(meta["clientOperationId"]) {
+				return nil, BadAuthRequest("音频提交标识或任务模式不匹配")
+			}
+			audioID, err = voiceTaskID(scope, userID, req.ProjectID, req.IdempotencyKey)
 			if err != nil {
 				return nil, err
 			}
@@ -68,8 +80,8 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 				return nil, err
 			}
 			digest := sha256.Sum256(raw)
-			voiceDigest = hex.EncodeToString(digest[:])
-			if existing, err := s.existingDramaVoiceTask(userID, req.ProjectID, voiceID, voiceDigest); err != nil || existing != nil {
+			audioDigest = hex.EncodeToString(digest[:])
+			if existing, err := s.existingVoiceTask(userID, req.ProjectID, audioID, audioDigest); err != nil || existing != nil {
 				return existing, err
 			}
 		}
@@ -232,8 +244,8 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		workbenchKind = workbenchKindFromTaskInput(normalizedInput, taskType)
 	}
 	task := model.Task{ID: newID(), UserID: userID, TraceID: req.TraceID, RequestID: req.RequestID, ProjectID: req.ProjectID, Type: taskType, WorkbenchKind: workbenchKind, Status: model.TaskStatusQueued, Stage: "等待队列调度", Progress: 5, Prompt: prompt, Operation: req.Operation, Provider: req.Provider, Model: req.Model}
-	if voiceID != "" {
-		task.ID, task.SubmissionHash = voiceID, voiceDigest
+	if audioID != "" {
+		task.ID, task.SubmissionHash = audioID, audioDigest
 	}
 	var selected *model.ChannelModel
 	if routed != nil {
@@ -326,8 +338,8 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		task.BillingOrderID = billingOrder.ID
 	}
 	err = s.createTaskWithinStorageQuota(&task, billingOrder, policy)
-	if err != nil && voiceID != "" {
-		if saved, lookupErr := s.existingDramaVoiceTask(userID, req.ProjectID, voiceID, voiceDigest); lookupErr != nil || saved != nil {
+	if err != nil && audioID != "" {
+		if saved, lookupErr := s.existingVoiceTask(userID, req.ProjectID, audioID, audioDigest); lookupErr != nil || saved != nil {
 			return saved, lookupErr
 		}
 	}
@@ -354,6 +366,19 @@ func (s *Service) CreateTask(userID string, req CreateTaskRequest) (*model.Task,
 		s.supersedeCloudAgentApprovalsForNodeTask(userID, &task, normalizedInput)
 	}
 	return taskForOutput(task), nil
+}
+
+// 配乐和配音独立去重，且只能使用对应的音频模式。
+func ecommerceAudioContract(metadata map[string]any) (scope, mode string) {
+	if metadataString(metadata, "source") == "ecommerce-agent" {
+		switch metadataString(metadata, "stage") {
+		case "video-voice":
+			return "ecommerce-voice", "tts"
+		case "video-music":
+			return "ecommerce-music", "auto"
+		}
+	}
+	return "", ""
 }
 
 // An ecommerce feature scope requires an owned project. Client source labels
@@ -386,6 +411,23 @@ func (s *Service) requireTaskGenerationFeatures(userID, projectID, taskType, ope
 			return err
 		}
 		mode := stringValue(input["mode"])
+		if scope, audioMode := ecommerceAudioContract(metadata); scope != "" {
+			config, _ := input["config"].(map[string]any)
+			if ecommerceID == "" || projectID != ecommerceID || taskType != "canvas_audio" || mode != "audio" || operation != "audio" || workbenchKind != "" ||
+				stringValue(config["audioMode"]) != audioMode || metadata["workbench"] != nil || metadata["workbenchKind"] != nil ||
+				taskInputUsesWorkflowProvider(input) || isTextReplayTaskRequest(input) || input["mask"] != nil {
+				return BadAuthRequest("请在当前电商项目中使用对应的配音或配乐模型")
+			}
+			for _, key := range []string{"referenceImages", "referenceVideos", "referenceAudios"} {
+				if value := input[key]; value != nil {
+					items, ok := value.([]any)
+					if !ok || len(items) != 0 {
+						return BadAuthRequest("商品配音和配乐不支持参考素材")
+					}
+				}
+			}
+			return s.RequireFeature(FeatureEcommerceVideo)
+		}
 		if stringValue(metadata["source"]) == "ecommerce-agent" && stringValue(metadata["stage"]) == "video-script" {
 			// 广告脚本消耗一次策划模型调用，仍须校验商品视频开关，不能借用其他项目或执行器。
 			if ecommerceID == "" || projectID != ecommerceID || taskType != "canvas_text" || mode != "text" || operation != "text" || workbenchKind != "" ||

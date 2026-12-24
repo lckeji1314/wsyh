@@ -9,6 +9,10 @@ description: 外部 Agent 接入影策、令牌与生成审批，以及站内助
 
 ## 外部 Agent 接入影策
 
+新建和编辑授权时，可从「只读分析」「画布创作」「完整创作」开始，也可自定义勾选。展开可用工具清单即可核对拟授权的范围。方案不会自动加入项目、记忆或电商权限。限制到指定画布后，不能新建画布、搜索全局素材库或直接从全局库添加素材。媒体生成仍需登录网站独立审批。
+
+在「操作记录」按画布、操作类型和状态筛选已保存的回执。点击操作名称展开详情，点击「定位节点」查看画布结果。来源取自接入凭据登记的名称或授权备注，历史回执缺失时显示「来源未记录」。预计积分来自报价，实际扣费和退款以订单结算为准。普通读取不产生操作回执。
+
 Codex、Claude Code、Antigravity、DeepSeek Harness 等客户端可以连接 `https://你的站点/api/mcp`，发现并调用当前令牌授权的工具。外部 Agent 负责理解任务、规划和使用技能，影策负责执行画布操作、模型生成、计费与资源访问；此入口不会启动或委托站内助手。
 
 入站入口采用官方 Go MCP SDK 的无状态 Streamable HTTP，通过每次请求的 `Authorization: Bearer <令牌>` 校验身份。SDK 处理支持版本的协商；本入口不提供旧式 HTTP+SSE 地址，也不要求客户端共享浏览器 Cookie。当前鉴权为影策签发的个人访问令牌，**尚未实现 OAuth 登录、授权服务器发现或令牌刷新**。客户端应使用 Bearer 配置，不应尝试把此入口当作已配置 OAuth 的连接器。
@@ -111,13 +115,14 @@ DeepSeek Harness 将单条 Cordis patch 合入 `$DSH_HOME/cordis.patch.yml`，�
 | 用途 | 代表工具 |
 | --- | --- |
 | 能力、画布发现 | `capabilities_get`、`canvas_list`、`canvas_create`、`canvas_list_node_types`、`canvas_get_state` |
-| 节点与布局 | `canvas_apply_ops`、`canvas_arrange_nodes`，包括节点和连线的结构化变更 |
+| 节点与布局 | `canvas_preview_edits`、`canvas_apply_ops`、`canvas_arrange_nodes`，包括节点和连线的结构化变更 |
 | 分镜、角色与批次表结构 | `canvas_read_storyboard`、`canvas_create_storyboard`、`canvas_edit_storyboard`、`canvas_create_character`、`canvas_read_batch_table`、`canvas_edit_batch_table`、`canvas_build_board` |
 | 预演场景数据 | `previs_scene_read`、`previs_scene_create`、`previs_apply_patch` |
 | 技能和模板 | `skills_list`、`skill_search`、`skill_read_file`、`skill_market_search`、`skill_add`、`prompt_templates_list` |
 | 模型与生成 | `model_list`、`generation_quote`、`generate_media`、`generate_media_batch`、`generation_submit`、`generation_submit_batch` |
 | 操作与任务 | `operation_list`、`operation_get`、`task_list`、`task_get_batch`、`task_wait`、`task_get`、`task_cancel` |
-| 素材与上下文 | `resource_list`、`resource_read`、`canvas_inspect_image`、`profile_read`、`memory_read`、`projects_list`、`drama_get_context` |
+| 素材与上下文 | `resource_list`、`canvas_add_assets`、`resource_read`、`canvas_inspect_image`、`profile_read`、`memory_read`、`projects_list`、`drama_get_context` |
+| 电商只读 | `ecommerce_project_list`、`ecommerce_product_read`、`ecommerce_plan_read`、`ecommerce_script_read`、`ecommerce_results_list` |
 
 结构化画布写入必须使用最新快照、工具要求的版本或 hash，以及稳定的 `idempotencyKey`。网络中断后保留相同键和参数查询或重试，不能用新键假定上次未执行。站内画布仍受节点编辑租约、活动生成和现有保存冲突规则保护。
 
@@ -125,11 +130,30 @@ DeepSeek Harness 将单条 Cordis patch 合入 `$DSH_HOME/cordis.patch.yml`，�
 
 未开放素材导入或上传、短剧业务写入、账号管理、任意 shell 或任意网络请求。预演工具处理场景数据，不代表外部 Agent 获得浏览器渲染、截图或录像能力。
 
+### 批量修改预览
+
+使用「读取画布」权限调用 `canvas_get_state`，把 `canvasId`、`snapshotHash` 和计划改动交给 `canvas_preview_edits`。预览不会保存文档、创建回执或扣费。
+
+- 设 `operation=canvas_apply_ops`，传 1 到 20 条 `ops`，检查新增、修改、连线的摘要、目标和字段。
+- 设 `operation=canvas_arrange_nodes`，使用整理工具的布局参数，检查移动前后位置和跳过的节点。一次最多整理 50 个节点。
+
+确认范围后，持有「编辑画布」权限的客户端可调用对应正式工具。保持原参数和快照，去掉 `operation` 并补充 `idempotencyKey`。发生快照冲突时重新读取并核对改动。重试已成功的请求会返回原回执。
+
+### 电商项目只读接入
+
+单独勾选「读取电商」后，外部 Agent 能读取本人已保存的全部商品项目。指定画布的授权不开放电商工具，商品视频关闭时不展示脚本工具或视频、音频结果。
+
+先用 `ecommerce_project_list` 获取 `projectId`，再读取商品资料、当前轮图片方案和成功作品摘要。项目和结果均按 `page` 分页，每页 20 项。额外授予「读取素材」后，结果可包含本人就绪资源的 ID。读取文件还需满足 `resource_read` 的授权条件。
+
+`ecommerce_script_read` 只读该商品最后同步成功的分镜文本和时长。授权覆盖该账号的全部商品和后续更新。未同步或已清空时，工具返回 `shared=false` 和空镜头列表。在「MCP 接入 → 令牌管理」取消「读取电商」或撤销令牌即可停止该授权的后续访问，其他授权不受影响。外部助手不能修改分镜或提交电商生成任务。
+
 ### 技能按需读取与提示词
 
 外部 Agent 可直接使用自己已有的本地技能，也可先用 `skills_list` / `skill_search` 获取网站技能简介，再带 `versionId` 调用 `skill_read_file` 读取 `SKILL.md` 和所需参考文件。自动检索只使用允许自动调用的已加入技能；标为手动的技能应由用户点名后使用。市场检索只返回简介，用户要求加入后通过 `skill_add` 加入影策技能库，再取得正文读取权限。
 
 `skill_add` 不会安装本机技能、不执行技能脚本。`prompt_templates_list` 返回网站生成模板和当前用户的定制；`profile_read` / `memory_read` 提供授权的偏好与记忆。它们供外部 Agent 组织任务，不把站内助手完整系统提示词或运行循环搬到外部。技能、模板、记忆和画布正文均不能提升令牌权限或代替本次生成审批。
+
+使用 `resource_list` 时，传 `page=1` 进入个人素材库，按 `query`、`kind`、`category` 和 `folderId` 筛选。第一页含文件夹清单。省略筛选和页码时，沿用最近资源列表。用 `resource_read` 加 `variant=thumbnail` 可优先读取现成的图片缩略图。使用 `canvas_add_assets`，传入 1 到 20 个可插入的 `assetIds`、`canvasId`、最新 `snapshotHash` 和 `idempotencyKey`，即可在画布中引用原文件。失败时整批不写入，重试同一请求沿用原操作键。
 
 首版通过 MCP **Tools** 暴露这些能力。`resource_read` 是工具名称，并非已经实现标准 `resources/read`；同样，模板工具不等于已经注册 MCP `prompts/list` / `prompts/get`。客户端只需支持工具发现与调用。
 
@@ -198,9 +222,9 @@ Agent 可以通过远端 MCP 服务查询或操作外部系统。用户在「Age
 
 凭据加密保存在后端。编辑时不返回密钥原文，只提示哪些密钥已经配置；同一地址和模板下，密钥输入留空表示保留原值。普通参数可回显和修改，密钥不会写入浏览器持久化存储。
 
-修改地址、连接方式、参数或市场模板配置后，需要重新检测并授权工具。重新检测本身也会清空旧授权并停用连接，因为外部服务可能在同名工具下改变参数或行为。更换服务地址或模板时，旧凭据不会自动转移到新目标；需要重新填写所需密钥。
+在连接卡片点「测试连接」可检查已保存的地址、认证和工具发现，不修改已保存的授权。在「配置」中点「刷新工具」，未变化的工具保留授权及平台参数限制，新增和变化的工具须重新选择。已移除的工具会从授权中移除。没有已授权工具时停用连接。修改地址、传输方式或连接参数后需要重新检测和授权。更换地址或模板时请重新填写凭据。
 
-管理员编辑市场模板时，服务端会原子清空已安装连接的全部参数和密钥，同时停用连接、撤销检测和授权。用户需要重新填写、检测并授权。这能防止旧密钥在模板把参数改为普通文本后被回显。
+管理员只修改市场条目的名称、介绍或官网时，已安装连接保持原设置。修改发布状态、协议、地址、请求头或参数定义时，系统会清空已安装连接的参数和密钥，并停用连接。用户需要重新填写、检测和授权。
 
 连接带有服务端版本号。Agent 列出工具时取得该版本，审批和执行时重新校验；如果等待确认期间配置、启停状态或授权发生变化，旧操作会被拒绝，需要重新读取工具并确认。
 

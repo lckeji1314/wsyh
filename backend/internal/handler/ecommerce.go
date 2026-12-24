@@ -93,11 +93,13 @@ func RegisterEcommerceRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		ids := c.QueryArray("resourceId")
+		var groups []string
 		if c.Request.Method == http.MethodPost {
 			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
 			ids = c.PostFormArray("resourceId")
+			groups = c.PostFormArray("groupId")
 		}
-		files, err := svc.EcommerceDownloadResources(user.ID, ids)
+		files, err := svc.EcommerceDownloadResources(user.ID, ids, groups)
 		if err != nil {
 			failService(c, err)
 			return
@@ -455,6 +457,39 @@ func RegisterEcommerceRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		ok(c, project)
+	})
+	r.GET("/ecommerce/projects/:id/mcp-script", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		snapshot, err := svc.EcommerceMCPScript(user.ID, c.Param("id"))
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		ok(c, snapshot)
+	})
+	r.PUT("/ecommerce/projects/:id/mcp-script", func(c *gin.Context) {
+		user, err := currentUser(c, svc)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var request service.EcommerceMCPScriptRequest
+		if err = decodeAgentJSON(c, &request, 128<<10); err != nil {
+			failService(c, service.BadAuthRequest("请检查分镜同步格式，内容不能超过 128 KiB"))
+			return
+		}
+		snapshot, err := svc.UpdateEcommerceMCPScript(user.ID, c.Param("id"), request)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		ok(c, snapshot)
 	})
 	r.GET("/ecommerce/projects/:id/rounds", func(c *gin.Context) {
 		user, err := currentUser(c, svc)

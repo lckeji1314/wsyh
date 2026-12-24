@@ -1,14 +1,13 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { Bot, Camera, Cat, CircleUserRound, Clapperboard, Rabbit, Rocket, Sparkles, type LucideIcon } from "lucide-react";
+import { Bot, Camera, Cat, Clapperboard, Rabbit, Rocket, Sparkles, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { isDefaultUserAvatarID, type DefaultUserAvatarID } from "@/lib/default-user-avatars";
+import { isDefaultUserAvatarID, resolveUserAvatarColor, resolveUserAvatarInitial, type DefaultUserAvatarID } from "@/lib/default-user-avatars";
 import { resolveUserAvatarURL } from "@/lib/user-avatar-url";
 import { apiBaseURL } from "@/services/api/request";
 import { loadUserAvatar, peekUserAvatarCache, profileUserAvatarSource, subscribeUserAvatarCache } from "@/services/user-avatar-cache";
 import { useUserStore, type LocalUser } from "@/stores/use-user-store";
 
-const defaultAvatarIcons: Record<DefaultUserAvatarID, LucideIcon> = {
-    person: CircleUserRound,
+const presetAvatarIcons: Record<Exclude<DefaultUserAvatarID, "person">, LucideIcon> = {
     director: Clapperboard,
     camera: Camera,
     cat: Cat,
@@ -17,6 +16,15 @@ const defaultAvatarIcons: Record<DefaultUserAvatarID, LucideIcon> = {
     rocket: Rocket,
     sparkles: Sparkles,
 };
+
+function SolidPersonSilhouette({ className }: { className?: string }) {
+    return (
+        <svg viewBox="0 0 24 24" fill="currentColor" className={cn("size-[58%]", className)} aria-hidden="true">
+            <circle cx="12" cy="8.25" r="3.75" />
+            <path d="M4.75 19.25c0-3.45 3.25-5.75 7.25-5.75s7.25 2.3 7.25 5.75a.75.75 0 0 1-.75.75h-13a.75.75 0 0 1-.75-.75Z" />
+        </svg>
+    );
+}
 
 export function UserAvatar({ user, className, iconClassName }: { user: LocalUser; className?: string; iconClassName?: string }) {
     const [failedSource, setFailedSource] = useState("");
@@ -30,7 +38,7 @@ export function UserAvatar({ user, className, iconClassName }: { user: LocalUser
         () => "",
     );
     const imageURL = profileAvatar ? cachedURL : avatarUrl;
-    const DefaultAvatarIcon = defaultAvatarIcons[isDefaultUserAvatarID(user.avatarPreset) ? user.avatarPreset : "person"];
+    const preset: DefaultUserAvatarID = isDefaultUserAvatarID(user.avatarPreset) ? user.avatarPreset : "person";
 
     useEffect(() => {
         setFailedSource("");
@@ -40,14 +48,34 @@ export function UserAvatar({ user, className, iconClassName }: { user: LocalUser
         void loadUserAvatar(source).catch(() => {});
     }, [source?.key, canLoad, avatarUrl]);
 
-    // 结构保持 button > span > svg：占位图标自动复用顶栏图标按钮的 18px/1.8 描边与配色合同；默认不套圆角容器，hover 由按钮背景反馈。
-    return (
-        <span className={cn("grid shrink-0 place-items-center overflow-hidden", className)}>
-            {imageURL && failedSource !== imageURL ? (
+    if (imageURL && failedSource !== imageURL) {
+        return (
+            <span data-avatar-kind="image" className={cn("grid shrink-0 place-items-center overflow-hidden rounded-full", className)}>
                 <img src={imageURL} alt="" referrerPolicy="no-referrer" className="size-full object-cover" onError={() => setFailedSource(imageURL)} />
-            ) : (
-                <DefaultAvatarIcon className={cn("size-full", iconClassName)} aria-hidden />
-            )}
+            </span>
+        );
+    }
+
+    if (preset === "person") {
+        const initial = resolveUserAvatarInitial(user);
+        const backgroundColor = resolveUserAvatarColor(user.id || user.username || user.displayName);
+        return (
+            <span data-avatar-kind={initial ? "initial" : "silhouette"} className={cn("user-avatar-badge grid shrink-0 place-items-center overflow-hidden rounded-full select-none", className)} style={{ backgroundColor, color: "#ffffff" }}>
+                {initial ? (
+                    <span className="user-avatar-initial" aria-hidden="true">
+                        {initial}
+                    </span>
+                ) : (
+                    <SolidPersonSilhouette className={iconClassName} />
+                )}
+            </span>
+        );
+    }
+
+    const DefaultAvatarIcon = presetAvatarIcons[preset];
+    return (
+        <span data-avatar-kind="preset" className={cn("grid shrink-0 place-items-center overflow-hidden rounded-full", className)}>
+            <DefaultAvatarIcon className={cn("size-full", iconClassName)} aria-hidden />
         </span>
     );
 }

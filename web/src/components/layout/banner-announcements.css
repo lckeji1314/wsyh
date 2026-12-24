@@ -6,12 +6,25 @@
     flex: 0 0 auto;
     align-items: center;
     gap: var(--space-3);
-    min-height: 52px;
-    padding: var(--space-2) var(--space-4);
+    min-height: 44px;
+    padding: 8px var(--space-5);
     color: var(--banner-fg);
     background: linear-gradient(112deg, var(--banner-bg), var(--banner-gradient));
-    border-bottom: 1px solid color-mix(in srgb, var(--banner-fg) 16%, transparent);
-    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--banner-fg) 8%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--banner-fg) 12%, transparent);
+    box-shadow: none;
+}
+.announcement-banner[data-group="classic"] {
+    min-height: 44px;
+    padding-block: 8px;
+    background: var(--banner-bg);
+}
+.announcement-banner[data-group="commerce"] {
+    min-height: 44px;
+    padding-block: 8px;
+}
+.announcement-banner[data-group="holiday"] {
+    min-height: 40px;
+    padding-block: 6px;
 }
 .announcement-banner::before {
     content: "";
@@ -20,8 +33,10 @@
     inset: 0;
     pointer-events: none;
     background:
-        radial-gradient(ellipse 30% 170% at 92% -60%, color-mix(in srgb, var(--banner-accent) 26%, transparent), transparent 72%), radial-gradient(ellipse 24% 150% at 8% 150%, color-mix(in srgb, var(--banner-accent) 16%, transparent), transparent 70%),
-        linear-gradient(180deg, color-mix(in srgb, var(--banner-fg) 5%, transparent), transparent 50%);
+        radial-gradient(ellipse 30% 170% at 92% -60%, color-mix(in srgb, var(--banner-accent) 16%, transparent), transparent 72%), radial-gradient(ellipse 24% 150% at 8% 150%, color-mix(in srgb, var(--banner-accent) 10%, transparent), transparent 70%);
+}
+.announcement-banner[data-group="classic"]::before {
+    display: none;
 }
 .announcement-banner[data-preset="aurora"]::before {
     background:
@@ -143,23 +158,9 @@
     color: var(--banner-accent);
 }
 
-/* Specular ambient light sweep across the banner */
+/* Specular ambient light sweep disabled for calm workspace chrome */
 .banner-sheen {
-    position: absolute;
-    inset: -20% 0;
-    pointer-events: none;
-    background: linear-gradient(108deg, transparent 36%, color-mix(in srgb, var(--banner-accent) 12%, transparent) 48%, color-mix(in srgb, var(--banner-fg) 10%, transparent) 51%, transparent 63%);
-    transform: translateX(-120%);
-    animation: banner-sheen-sweep 8.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
-@keyframes banner-sheen-sweep {
-    0%,
-    62% {
-        transform: translateX(-120%);
-    }
-    100% {
-        transform: translateX(120%);
-    }
+    display: none;
 }
 
 .banner-ornament {
@@ -168,35 +169,15 @@
     width: 210px;
     height: 80px;
     transform: translateY(-50%);
-    opacity: 0.62;
+    opacity: 0.38;
 }
 .banner-ornament-leading {
     inset-inline-start: 16px;
-    animation: banner-ornament-float 7s ease-in-out infinite;
 }
 .banner-ornament-trailing {
     inset-inline-end: clamp(92px, 11vw, 184px);
     width: 150px;
-    opacity: 0.36;
-    animation: banner-ornament-float-reverse 8.5s ease-in-out infinite;
-}
-@keyframes banner-ornament-float {
-    0%,
-    100% {
-        transform: translateY(-50%) translateX(0);
-    }
-    50% {
-        transform: translateY(-53%) translateX(3px);
-    }
-}
-@keyframes banner-ornament-float-reverse {
-    0%,
-    100% {
-        transform: translateY(-50%) translateX(0);
-    }
-    50% {
-        transform: translateY(-47%) translateX(-3px);
-    }
+    opacity: 0.22;
 }
 
 .banner-motif-lines {
@@ -326,31 +307,21 @@
     transform: rotate(10deg);
 }
 
-/* Glassmorphic pulsing emblem shell */
+/* Restrained static emblem shell */
 .banner-emblem-shell {
     display: inline-grid;
     place-items: center;
-    width: 28px;
-    height: 28px;
+    width: 22px;
+    height: 22px;
     flex-shrink: 0;
     border-radius: 999px;
-    background: color-mix(in srgb, var(--banner-accent) 16%, transparent);
-    border: 1px solid color-mix(in srgb, var(--banner-accent) 34%, transparent);
-    box-shadow: 0 0 12px color-mix(in srgb, var(--banner-accent) 22%, transparent);
-    animation: banner-emblem-pulse 3.6s ease-in-out infinite;
-}
-@keyframes banner-emblem-pulse {
-    0%,
-    100% {
-        box-shadow: 0 0 10px color-mix(in srgb, var(--banner-accent) 18%, transparent);
-    }
-    50% {
-        box-shadow: 0 0 18px color-mix(in srgb, var(--banner-accent) 36%, transparent);
-    }
+    background: color-mix(in srgb, var(--banner-accent) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--banner-accent) 26%, transparent);
+    box-shadow: none;
 }
 .banner-emblem {
-    width: 16px;
-    height: 16px;
+    width: 13px;
+    height: 13px;
     flex-shrink: 0;
     color: var(--banner-accent);
 }
@@ -359,12 +330,13 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: var(--space-3);
+    gap: var(--space-2);
     flex: 1;
     min-width: 0;
+    max-width: 100%;
     color: inherit;
-    font-size: var(--fs-ui);
-    line-height: 1.5;
+    font-size: 14px;
+    line-height: 1.45;
     text-align: start;
     padding: 0;
     border: 0;
@@ -375,48 +347,68 @@ button.banner-content {
 }
 .banner-title {
     min-width: 0;
+    flex: 0 1 auto;
     overflow-wrap: anywhere;
-    font-weight: 600;
+    font-size: 14px;
+    font-weight: 550;
     letter-spacing: 0.005em;
+}
+.announcement-banner[data-group="holiday"] .banner-content {
+    font-size: var(--fs-caption);
+    line-height: 1.4;
+}
+.announcement-banner[data-group="holiday"] .banner-title {
+    font-size: var(--fs-caption);
+    font-weight: 500;
 }
 .banner-label {
     flex-shrink: 0;
-    padding: 2px 8px;
-    border: 1px solid color-mix(in srgb, var(--banner-accent) 42%, color-mix(in srgb, var(--banner-fg) 24%, transparent));
-    background: color-mix(in srgb, var(--banner-accent) 12%, transparent);
+    padding: 1px 7px;
+    border: 1px solid color-mix(in srgb, var(--banner-fg) 22%, transparent);
+    background: color-mix(in srgb, var(--banner-fg) 8%, transparent);
     border-radius: 999px;
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 600;
-    letter-spacing: 0.02em;
+    letter-spacing: 0.01em;
 }
 .banner-action {
     position: relative;
     overflow: hidden;
     display: inline-flex;
     align-items: center;
-    gap: var(--space-1);
+    gap: 2px;
     flex-shrink: 0;
-    padding: 4px 12px;
-    min-height: 30px;
+    padding: 2px 9px;
+    min-height: 24px;
+    border: 1px solid color-mix(in srgb, var(--banner-fg) 22%, transparent);
     border-radius: 999px;
-    background: var(--banner-accent);
-    color: var(--banner-action-ink);
-    font-weight: 600;
-    font-size: var(--fs-caption);
-    box-shadow: 0 2px 10px -2px color-mix(in srgb, var(--banner-accent) 50%, transparent);
+    background: color-mix(in srgb, var(--banner-fg) 10%, transparent);
+    color: var(--banner-fg);
+    font-weight: 500;
+    font-size: 12px;
+    box-shadow: none;
     transition:
-        transform 180ms cubic-bezier(0.3, 1.45, 0.5, 1),
-        box-shadow 180ms ease;
+        background-color 150ms ease,
+        border-color 150ms ease;
+}
+.announcement-banner[data-group="commerce"] .banner-action,
+.announcement-banner[data-group="holiday"] .banner-action {
+    border-color: color-mix(in srgb, var(--banner-accent) 42%, transparent);
+    background: color-mix(in srgb, var(--banner-accent) 18%, transparent);
 }
 button.banner-content:hover .banner-action,
 a.banner-content:hover .banner-action {
-    transform: translateY(-1px);
-    box-shadow: 0 4px 14px -2px color-mix(in srgb, var(--banner-accent) 65%, transparent);
+    background: color-mix(in srgb, var(--banner-fg) 16%, transparent);
+    border-color: color-mix(in srgb, var(--banner-fg) 32%, transparent);
+}
+.announcement-banner[data-group="commerce"] button.banner-content:hover .banner-action,
+.announcement-banner[data-group="holiday"] button.banner-content:hover .banner-action {
+    background: color-mix(in srgb, var(--banner-accent) 26%, transparent);
 }
 .banner-action svg {
-    width: 14px;
-    height: 14px;
-    transition: transform 180ms ease;
+    width: 13px;
+    height: 13px;
+    transition: transform 150ms ease;
 }
 button.banner-content:hover .banner-action svg,
 a.banner-content:hover .banner-action svg {
@@ -541,20 +533,19 @@ a.banner-content:hover .banner-action svg {
     }
 }
 @media (max-width: 639px) {
-    .banner-ornament-leading {
-        inset-inline-start: -36px;
-        opacity: 0.14;
+    .banner-ornament {
+        display: none;
     }
-    .banner-ornament-trailing {
-        inset-inline-end: -16px;
-        opacity: 0.1;
-    }
-    .announcement-banner {
+    .announcement-banner,
+    .announcement-banner[data-group="classic"],
+    .announcement-banner[data-group="commerce"],
+    .announcement-banner[data-group="holiday"] {
         position: relative;
+        min-height: 40px;
         align-items: flex-start;
         flex-wrap: nowrap;
-        gap: var(--space-2);
-        padding: 8px 10px 8px 12px;
+        gap: 6px;
+        padding: 6px 8px 6px 10px;
     }
     .banner-content {
         display: flex;
@@ -562,26 +553,24 @@ a.banner-content:hover .banner-action svg {
         flex-wrap: wrap;
         align-items: center;
         justify-content: flex-start;
-        gap: 5px 7px;
+        gap: 4px 6px;
         min-height: 0;
-        padding-block: 1px;
+        padding-block: 0;
     }
     .banner-emblem-shell {
-        width: 22px;
-        height: 22px;
-    }
-    .banner-emblem {
-        width: 13px;
-        height: 13px;
+        display: none;
     }
     .banner-label {
-        padding: 1px 7px;
-        font-size: 11px;
+        padding: 0 6px;
+        font-size: 10.5px;
+        line-height: 18px;
     }
-    .banner-title {
-        flex: 1 1 180px;
+    .banner-title,
+    .announcement-banner[data-group="holiday"] .banner-title {
+        flex: 1 1 0;
+        min-width: 120px;
         font-size: 12.5px;
-        line-height: 1.42;
+        line-height: 1.38;
         display: -webkit-box;
         -webkit-box-orient: vertical;
         -webkit-line-clamp: 2;
@@ -590,7 +579,7 @@ a.banner-content:hover .banner-action svg {
     .banner-countdown {
         order: 10;
         flex: 0 1 auto;
-        gap: 5px;
+        gap: 4px;
     }
     .banner-countdown-label {
         font-size: 11px;
@@ -599,20 +588,43 @@ a.banner-content:hover .banner-action svg {
         gap: 3px;
     }
     .banner-time-cell {
-        padding: 2px 5px;
+        padding: 1px 4px;
         border-radius: 5px;
     }
     .banner-time-cell b {
-        font-size: 12px;
+        font-size: 11.5px;
     }
     .banner-time-cell small {
         font-size: 10px;
     }
     .banner-action {
         order: 11;
-        min-height: 25px;
-        padding: 2px 10px;
-        font-size: 11.5px;
+        min-height: 22px;
+        padding: 1px 8px;
+        font-size: 11px;
+        margin-inline-start: auto;
+    }
+}
+@media (max-width: 419px) {
+    .announcement-banner:not([data-group="holiday"]) .banner-label {
+        display: none;
+    }
+    .announcement-banner:not([data-group="holiday"]) .banner-content {
+        flex-wrap: nowrap;
+        align-items: center;
+        gap: 6px;
+    }
+    .announcement-banner:not([data-group="holiday"]) .banner-content:has(.banner-countdown) {
+        flex-wrap: wrap;
+    }
+    .announcement-banner:not([data-group="holiday"]) .banner-title {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+    .announcement-banner:not([data-group="holiday"]) .banner-action {
+        margin-inline-start: 0;
+    }
+    .announcement-banner:not([data-group="holiday"]) .banner-content:has(.banner-countdown) .banner-action {
         margin-inline-start: auto;
     }
     .banner-action svg {

@@ -1,8 +1,8 @@
-import { Modal } from "antd";
-import { ArrowUpRight, Check, LoaderCircle, PencilLine, Sparkles, Wand2 } from "lucide-react";
+import { AppModal } from "@/components/ui/product/app-modal/app-modal";
+import { Check, LoaderCircle, PencilLine, Sparkles, Wand2 } from "lucide-react";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { EcommerceCreativeDirection, EcommerceStyleRewrite } from "@/services/api/ecommerce";
-import { DirectionEditor, directionDescription, directionSwatches, rewriteDirection } from "./direction-cards";
+import { DirectionActions, DirectionEditor, type DirectionAction, type DirectionPrices, directionDescription, directionSwatches, rewriteDirection } from "./direction-cards";
 import "./style-picker.css";
 
 const RECOMMENDED = "recommended";
@@ -46,6 +46,7 @@ function StyleCard({ direction, index, chosen, disabled, onSelect, onEdit }: { d
                 </span>
                 <span className="commerce-style-card-body">
                     <span className="commerce-style-card-desc">{directionDescription(direction)}</span>
+                    {direction.visual?.why && <span className="commerce-style-card-reason">{direction.visual.why}</span>}
                     {typography ? (
                         <span className="commerce-style-card-meta">
                             <em>字体</em>
@@ -85,16 +86,19 @@ export function CommerceStylePicker({
     library,
     disabled,
     degraded,
+    planningCost,
+    imageCost,
+    imageCount,
     onClose,
     onConfirm,
-}: {
+}: DirectionPrices & {
     open: boolean;
     directions: EcommerceCreativeDirection[];
     library: EcommerceCreativeDirection[];
     disabled: boolean;
     degraded: boolean;
     onClose: () => void;
-    onConfirm: (direction: EcommerceCreativeDirection) => void;
+    onConfirm: (direction: EcommerceCreativeDirection, intent: DirectionAction) => void;
 }) {
     const groups = useMemo(() => [...new Set(library.map((item) => item.group || UNGROUPED))], [library]);
     const [tab, setTab] = useState(RECOMMENDED);
@@ -125,12 +129,12 @@ export function CommerceStylePicker({
         ...groups.map((group) => ({ id: group, label: group, count: library.filter((item) => (item.group || UNGROUPED) === group).length })),
         { id: CUSTOM, label: "自定义", count: 0 },
     ];
-    const confirm = () => {
+    const confirm = (intent: DirectionAction) => {
         if (disabled || degraded || editing || !chosen) return;
         const direction = selectedId === CUSTOM ? { id: "custom", name: custom.name.trim() || "自定义风格", summary: custom.description.trim(), tags: [] } : picked ? resolve(picked) : undefined;
         if (!direction) return;
         setConfirming(true);
-        onConfirm(direction);
+        onConfirm(direction, intent);
     };
     const saveEdit = () => {
         if (!editing) return;
@@ -144,19 +148,15 @@ export function CommerceStylePicker({
     };
     const total = directions.length + library.length;
     return (
-        <Modal open={open} onCancel={onClose} footer={null} width={1120} centered destroyOnHidden title="选择视觉风格" className="commerce-style-picker-modal" rootClassName="commerce-style-picker-root">
+        <AppModal flush open={open} onCancel={onClose} footer={null} width={1120} centered title="选择视觉风格" className="commerce-style-picker-modal" rootClassName="commerce-style-picker-root">
             <div className="commerce-style-picker">
                 <header className="commerce-style-picker-head">
                     <span className="commerce-style-picker-avatar" aria-hidden="true">
                         <Sparkles size={22} />
                     </span>
                     <div>
-                        <small>
-                            <Sparkles size={12} />
-                            STYLE STUDIO · {total} 种风格
-                        </small>
                         <h2>为这件商品选一种视觉风格</h2>
-                        <p>已按这件商品的品类推荐 {total} 套视觉方案，包含专属场景、字体和版式。可以按分类挑选，或点铅笔改写风格。</p>
+                        <p>共 {total} 种风格，可修改配色、场景与布光。这里只展示风格参考，选择后可先看方案。</p>
                     </div>
                 </header>
                 <nav className="commerce-style-picker-tabs" role="tablist" aria-label="风格分类">
@@ -168,7 +168,9 @@ export function CommerceStylePicker({
                             aria-selected={tab === entry.id}
                             className={tab === entry.id ? "is-active" : undefined}
                             onClick={() => {
+                                if (entry.id === tab) return;
                                 setTab(entry.id);
+                                setSelectedId(entry.id === CUSTOM && customReady ? CUSTOM : undefined);
                                 setEditing(undefined);
                             }}
                         >
@@ -195,7 +197,7 @@ export function CommerceStylePicker({
                                     onChange={(event) => editCustom({ ...custom, description: event.target.value })}
                                 />
                             </label>
-                            <p>确定后，小夜会把这段描述扩写成整套配色、字体与版式，再按它策划和生成图片。</p>
+                            <p>先看方案会保留你的风格要求，确认方案后再出图。</p>
                         </div>
                         <div className="commerce-style-inspirations">
                             <span>找找灵感</span>
@@ -238,38 +240,31 @@ export function CommerceStylePicker({
                     </div>
                 )}
                 <footer className="commerce-style-picker-footer">
-                    <span>
-                        {chosen ? (
+                    <span role="status">
+                        {confirming && disabled ? (
+                            <>
+                                <LoaderCircle size={15} className="is-spinning" aria-hidden="true" />
+                                正在应用风格…
+                            </>
+                        ) : chosen ? (
                             <>
                                 已选<b>{chosen.name}</b>
                                 <em>{chosen.group}</em>
                             </>
                         ) : degraded ? (
-                            "知识检索暂不可用，请关闭后重新推荐"
+                            "本次推荐不完整，请关闭后重新推荐"
                         ) : (
-                            "选一个风格，或在「自定义」里写下你的风格"
+                            "可选择已有风格或自定义"
                         )}
                     </span>
                     <div>
                         <button type="button" className="commerce-style-picker-later" onClick={onClose}>
                             稍后再选
                         </button>
-                        <button type="button" className="commerce-style-picker-confirm" disabled={!chosen || disabled || degraded || Boolean(editing)} onClick={confirm}>
-                            {confirming && disabled ? (
-                                <>
-                                    <LoaderCircle size={15} className="is-spinning" aria-hidden="true" />
-                                    正在应用风格…
-                                </>
-                            ) : (
-                                <>
-                                    确定，按此风格生成
-                                    <ArrowUpRight size={15} aria-hidden="true" />
-                                </>
-                            )}
-                        </button>
+                        <DirectionActions surface="style-picker" selected={Boolean(chosen)} disabled={disabled || degraded || Boolean(editing)} onConfirm={confirm} planningCost={planningCost} imageCost={imageCost} imageCount={imageCount} />
                     </div>
                 </footer>
             </div>
-        </Modal>
+        </AppModal>
     );
 }

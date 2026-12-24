@@ -1,5 +1,5 @@
+import { Image as ImageIcon, ImageOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { MediaPlaceholder } from "@/components/ui/product/media-placeholder";
 import type { CreationInspiration } from "@/lib/inspirations/catalog";
 
 export function resolveInspirationAuthorName(item: CreationInspiration | null | undefined): string {
@@ -37,7 +37,14 @@ export function InspirationCover({ image, fallbackVideoUrl, defer = false }: { i
         return () => observer.disconnect();
     }, [image, shouldLoad]);
 
-    if (failed) return <MediaPlaceholder failed />;
+    if (failed) {
+        return (
+            <span className="inspiration-cover-placeholder" data-state="failed" aria-hidden="true">
+                <ImageOff className="size-4" strokeWidth={1.6} />
+                <span>封面加载失败</span>
+            </span>
+        );
+    }
     if (image) {
         return <img ref={imgRef} src={shouldLoad ? image : undefined} alt="" loading={defer ? "lazy" : "eager"} decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
     }
@@ -48,5 +55,10 @@ export function InspirationCover({ image, fallbackVideoUrl, defer = false }: { i
             </span>
         );
     }
-    return <MediaPlaceholder label="暂无封面" />;
+    return (
+        <span className="inspiration-cover-placeholder" data-state="empty" aria-hidden="true">
+            <ImageIcon className="size-4" strokeWidth={1.6} />
+            <span>暂无封面</span>
+        </span>
+    );
 }

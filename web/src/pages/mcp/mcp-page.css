@@ -494,6 +494,122 @@
     gap: var(--space-4);
 }
 
+.mcp-presets {
+    display: flex;
+    flex-wrap: wrap;
+}
+.mcp-capabilities {
+    display: grid;
+    gap: var(--space-2);
+    margin-bottom: var(--space-4);
+    padding: var(--space-3) var(--space-4);
+    background: var(--user-surface-muted);
+    border-radius: var(--r-lg);
+    color: var(--user-ink);
+    font-size: var(--fs-ui);
+}
+.mcp-capabilities summary,
+.mcp-history-content summary {
+    cursor: pointer;
+}
+.mcp-capabilities summary,
+.mcp-history-action a {
+    color: var(--user-accent);
+}
+.mcp-capabilities ul {
+    max-height: min(34vh, 320px);
+    overflow: auto;
+    padding: 0;
+    list-style: none;
+    overflow-wrap: anywhere;
+}
+.mcp-capabilities li {
+    padding-block: var(--space-2);
+    border-bottom: 1px solid var(--user-border);
+}
+.mcp-history-filters {
+    display: grid;
+    grid-template-columns: minmax(0, 300px) repeat(2, minmax(0, 160px));
+    gap: var(--space-3);
+}
+.mcp-history-list {
+    border: 1px solid var(--user-border);
+    background: var(--user-surface);
+    border-radius: var(--user-radius-card);
+    overflow: hidden;
+}
+.mcp-history-row {
+    display: grid;
+    grid-template-columns: minmax(120px, 1fr) minmax(0, 1.65fr) minmax(0, 1.2fr) minmax(80px, 0.65fr) minmax(80px, 0.73fr) 68px;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    font-size: var(--fs-ui);
+    overflow-wrap: anywhere;
+}
+.mcp-history-row + .mcp-history-row {
+    border-top: 1px solid var(--user-border);
+}
+.mcp-history-heading {
+    background: var(--user-surface-muted);
+    color: var(--user-ink-muted);
+    padding-block: var(--space-3);
+}
+.mcp-history-source,
+.mcp-history-detail {
+    display: grid;
+    gap: var(--space-1);
+}
+.mcp-history-detail {
+    margin-top: var(--space-2);
+    color: var(--user-ink-muted);
+    font-size: var(--fs-label);
+}
+.mcp-history-content summary {
+    font-weight: 600;
+}
+.mcp-history-charge {
+    font-variant-numeric: tabular-nums;
+}
+.mcp-history-error {
+    grid-column: 1/-1;
+    color: var(--status-error);
+}
+@media (max-width: 1000px) {
+    .mcp-history-row {
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: var(--space-2);
+    }
+    .mcp-history-heading {
+        display: none;
+    }
+    .mcp-history-source {
+        grid-column: 1/-1;
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-3);
+    }
+    .mcp-history-content {
+        grid-column: 1/-1;
+    }
+    .mcp-history-charge::before {
+        content: "积分 ";
+        color: var(--user-ink-muted);
+    }
+}
+@media (max-width: 600px) {
+    .mcp-history-filters {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .mcp-history-filters > :first-child {
+        grid-column: 1/-1;
+    }
+    .mcp-presets .ant-radio-button-wrapper {
+        padding-inline: var(--space-2);
+        font-size: var(--fs-label);
+    }
+}
+
 .mcp-access-scopes {
     display: grid;
     width: 100%;

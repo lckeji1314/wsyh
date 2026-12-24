@@ -1,6 +1,6 @@
 import { ApiError } from "@/services/api/request";
 
-type ActiveTask = { status: string };
+type ActiveTask = { status: string; canRecoverMedia?: boolean };
 
 type SlotOptions = {
     checkBatch?: () => Promise<void>;
@@ -31,14 +31,14 @@ export async function waitForCommerceGenerationSlot(options: SlotOptions) {
     }
 }
 
-export class CommerceBatchPausedError extends Error {
-    constructor() {
-        super("本轮图片任务出现失败，已暂停提交剩余图片。请先重试失败图片，确认服务恢复后再继续生成剩余图片。");
-    }
-}
+export class CommerceBatchPausedError extends Error {}
 
 export function assertCommerceBatchHealthy(tasks: ActiveTask[]) {
-    if (tasks.some((task) => task.status === "failed" || task.status === "cancelled")) throw new CommerceBatchPausedError();
+    const failed = tasks.find((task) => task.status === "failed");
+    if (failed) {
+        throw new CommerceBatchPausedError(failed.canRecoverMedia ? "有图片保存失败，已暂停提交剩余图片。可先重新保存原图，无需重新生成。" : "本轮图片任务出现失败，已暂停提交剩余图片。请先查看失败原因，确认服务恢复后再继续生成。");
+    }
+    if (tasks.some((task) => task.status === "cancelled")) throw new CommerceBatchPausedError("本轮有任务已取消，已暂停提交剩余图片。可按需继续生成。");
 }
 
 export async function submitCommerceTaskWhenSlotAvailable<T>(options: SlotOptions & { submit: () => Promise<T> }): Promise<T> {

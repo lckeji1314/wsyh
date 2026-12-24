@@ -1268,6 +1268,12 @@
     line-height: 1;
     white-space: nowrap;
 }
+.drama-topbar-command .drama-agent-name {
+    max-width: clamp(3em, 6cqi, 7em);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 .drama-topbar-command .lucide {
     width: 15px;
     height: 15px;

@@ -1,3 +1,4 @@
+import { motion, useReducedMotion } from "motion/react";
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { FileText, LockKeyhole } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -28,15 +29,16 @@ export function AuthNotice({ icon, tone = "amber", children }: { icon: ReactNode
     );
 }
 
-/** 方式切换（手机号 / 邮箱 / 密码）。下划线标签，左右方向键在标签间移动。 */
+/** 方式切换：同组共享滑块，键盘和指针都能切换。 */
 export function AuthTabs<T extends string>({ id, label, items, value, onChange, disabled = false }: { id: string; label: string; items: Array<{ value: T; label: string }>; value: T; onChange: (value: T) => void; disabled?: boolean }) {
+    const reducedMotion = useReducedMotion();
     const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
     const move = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
         const offset = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-        if (!offset) return;
+        if (!offset && event.key !== "Home" && event.key !== "End") return;
         event.preventDefault();
-        const nextIndex = (index + offset + items.length) % items.length;
-        onChange(items[nextIndex].value);
+        const nextIndex = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (index + offset + items.length) % items.length;
+        if (nextIndex !== index) onChange(items[nextIndex].value);
         tabRefs.current[nextIndex]?.focus();
     };
     return (
@@ -57,10 +59,11 @@ export function AuthTabs<T extends string>({ id, label, items, value, onChange, 
                         tabIndex={selected ? 0 : -1}
                         className="auth-tab"
                         disabled={disabled}
-                        onClick={() => onChange(item.value)}
+                        onClick={() => !selected && onChange(item.value)}
                         onKeyDown={(event) => move(event, index)}
                     >
-                        {item.label}
+                        {selected && <motion.span aria-hidden className="auth-tab-indicator" layoutId={reducedMotion ? undefined : id} transition={{ type: "spring", stiffness: 470, damping: 38 }} />}
+                        <span className="auth-tab-text">{item.label}</span>
                     </button>
                 );
             })}

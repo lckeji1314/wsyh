@@ -187,8 +187,8 @@ describe("site traffic fixed registry", () => {
             ["/projects/private/e/private-episode", "drama"],
             ["/skills/private/edit", "skills"],
             ["/referral", "referral"],
-            ["/toolbox/image", "tools_image"],
-            ["/toolbox/video", "tools_video"],
+            ["/ecommerce?mode=image-tools&tool=private", "ecommerce"],
+            ["/ecommerce?mode=video&ref=private", "ecommerce"],
         ];
         for (const [path, page] of cases) expect(resolveSiteTrafficPage(path)).toBe(page);
         expect(Object.keys(siteTrafficPageLabels)).toHaveLength(13);
@@ -207,6 +207,8 @@ describe("site traffic fixed registry", () => {
             "/runninghub",
             "/home",
             "/toolbox/unknown",
+            "/toolbox/image",
+            "/toolbox/video",
             "/admin",
             "/admin/traffic",
             "/ADMIN/traffic",
@@ -252,20 +254,28 @@ describe("site traffic page lifecycle and privacy", () => {
         ]);
     });
 
-    test("image and video tool routes enqueue separate page and action sources", async () => {
+    test("counts tool bookmarks only after the redirect to ecommerce", async () => {
         const clock = makeClock();
-        for (const [path, page] of [
-            ["/toolbox/image", "tools_image"],
-            ["/toolbox/video", "tools_video"],
+        useUserStore.setState({ user: { id: "account", username: "user", displayName: "name", role: "user", status: "active" } });
+        for (const [path, mode] of [
+            ["/toolbox/image", "image-tools"],
+            ["/toolbox/video", "video"],
         ]) {
-            const tab = makeTab(clock, { path });
-            tab.collector.install();
+            const tab = makeTab(clock);
+            const router = makeRouter(path);
+            const dispose = tab.collector.install(router.source);
+            tab.collector.trackAction("open_create");
+            await clock.advance(600);
+            expect(events(tab)).toHaveLength(0);
+            expect(tab.reads()).toBe(0);
+            router.commit(`/ecommerce?mode=${mode}&tool=private`);
             tab.collector.trackAction("open_create");
             await clock.advance(600);
             expect(events(tab).map((event) => [event.type, event.page])).toEqual([
-                ["page_view", page],
-                ["action", page],
+                ["page_view", "ecommerce"],
+                ["action", "ecommerce"],
             ]);
+            dispose();
         }
     });
 
@@ -303,8 +313,6 @@ describe("site traffic page lifecycle and privacy", () => {
         const clock = makeClock();
         useUserStore.setState({ user: { id: "account", username: "user", displayName: "name", role: "user", status: "active" } });
         for (const [path, page, feature] of [
-            ["/toolbox/image", "tools_image", "imageWorkbenchEnabled"],
-            ["/toolbox/video", "tools_video", "videoWorkbenchEnabled"],
             ["/tasks", "history", "taskCenterEnabled"],
             ["/projects", "drama", "shortDramaEnabled"],
             ["/projects/new", "drama", "shortDramaEnabled"],

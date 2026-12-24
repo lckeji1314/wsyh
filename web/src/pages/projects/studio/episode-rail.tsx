@@ -27,6 +27,11 @@ function matchesFilter(episode: DramaEpisodeRow, filter: Filter) {
     return true;
 }
 
+function matchesEpisode(episode: DramaEpisodeRow, filter: Filter, query: string) {
+    if (!matchesFilter(episode, filter)) return false;
+    return !query || String(episode.number) === query.replace(/^第|集$/g, "") || episode.title.includes(query) || episode.synopsis.includes(query);
+}
+
 type EpisodeRewriteAction = (episode: DramaEpisodeRow, scope: RewriteDramaEpisodeInput["scope"]) => void;
 
 function EpisodeMenu({
@@ -103,15 +108,7 @@ export function EpisodeRail({
     const deferredQuery = useDeferredValue(query.trim());
     const listRef = useRef<HTMLDivElement>(null);
     const counts = useMemo(() => Object.fromEntries(FILTERS.map((item) => [item.key, episodes.filter((episode) => matchesFilter(episode, item.key)).length])) as Record<Filter, number>, [episodes]);
-    const visible = useMemo(
-        () =>
-            episodes.filter((episode) => {
-                if (!matchesFilter(episode, filter)) return false;
-                if (!deferredQuery) return true;
-                return String(episode.number) === deferredQuery.replace(/^第|集$/g, "") || episode.title.includes(deferredQuery) || episode.synopsis.includes(deferredQuery);
-            }),
-        [deferredQuery, episodes, filter],
-    );
+    const visible = useMemo(() => episodes.filter((episode) => matchesEpisode(episode, filter, deferredQuery)), [deferredQuery, episodes, filter]);
     const virtualizer = useVirtualizer({ count: visible.length, getScrollElement: () => listRef.current, estimateSize: () => 62, overscan: 10 });
     const currentIndex = visible.findIndex((episode) => episode.id === currentId);
 
@@ -133,7 +130,11 @@ export function EpisodeRail({
                             value={query}
                             onChange={(event) => setQuery(event.target.value)}
                             onKeyDown={(event) => {
-                                if (event.key === "Enter" && visible[0]) onSelect(visible[0].id);
+                                if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                                // 列表渲染可能落后于输入，回车只按此刻的搜索词跳转。
+                                const keyword = event.currentTarget.value.trim();
+                                const first = episodes.find((episode) => matchesEpisode(episode, filter, keyword));
+                                if (first) onSelect(first.id);
                             }}
                             placeholder="集号或标题"
                             aria-label="搜索分集"

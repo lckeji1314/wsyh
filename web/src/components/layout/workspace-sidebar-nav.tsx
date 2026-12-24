@@ -1,4 +1,4 @@
-import { ChevronRight, Image as ImageIcon, PanelLeftClose, ShoppingBag, Users, Video, Wallet } from "lucide-react";
+import { ChevronRight, Image as ImageIcon, PanelLeftClose, ShoppingBag, Users, Wallet } from "lucide-react";
 import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
@@ -28,7 +28,7 @@ export type WorkspaceNavItem = {
     to?: string;
     shortcut?: string;
     badge?: string | number;
-    isNew?: boolean;
+    tag?: "New" | "Hot";
     action?: "logout";
     children?: WorkspaceNavItem[];
 };
@@ -60,19 +60,17 @@ function buildNav(features: FeatureAvailability, isGuest: boolean, t: TFunction)
         {
             items: [
                 { ...toolItem("create", "/", t), id: "home", title: t("nav.sidebar.home") },
-                ...(features.shortDramaEnabled ? [{ ...toolItem("projects", "/projects", t), title: t("nav.sidebar.projects"), isNew: true }] : []),
+                ...(features.shortDramaEnabled ? [{ ...toolItem("projects", "/projects", t), title: t("nav.sidebar.projects"), tag: "New" as const }] : []),
                 { ...toolItem("canvas", "/canvas", t), title: t("nav.sidebar.canvas") },
-                ...(features.ecommerceEnabled || isGuest ? [{ id: "ecommerce", title: t("nav.sidebar.ecommerce"), icon: ShoppingBag, to: "/ecommerce", isNew: true }] : []),
+                ...(features.ecommerceEnabled || isGuest ? [{ id: "ecommerce", title: t("nav.sidebar.ecommerce"), icon: ShoppingBag, to: "/ecommerce", tag: "Hot" as const }] : []),
             ],
         },
         {
             heading: t("nav.sidebar.headingTools"),
             items: [
-                ...(features.imageWorkbenchEnabled ? [{ id: "toolbox-image", title: t("nav.sidebar.toolboxImage"), icon: ImageIcon, to: "/toolbox/image" }] : []),
-                ...(features.videoWorkbenchEnabled || isGuest ? [{ id: "toolbox-video", title: t("nav.sidebar.toolboxVideo"), icon: Video, to: "/toolbox/video" }] : []),
                 { ...toolItem("skills", "/skills", t), title: t("nav.sidebar.skills") },
                 ...(features.pluginCenterEnabled && !isGuest ? [{ ...toolItem("plugins", "/plugins", t), title: t("nav.sidebar.plugins") }] : []),
-                ...(!isGuest ? [{ ...toolItem("mcp", "/mcp", t), title: t("nav.sidebar.mcp"), isNew: true }] : []),
+                ...(!isGuest ? [{ ...toolItem("mcp", "/mcp", t), title: t("nav.sidebar.mcp"), tag: "New" as const }] : []),
                 { ...toolItem("assets", "/assets", t), title: t("nav.sidebar.assets") },
                 ...(!isGuest && features.taskCenterEnabled ? [{ id: "tasks", title: t("nav.sidebar.history"), icon: ImageIcon, to: "/tasks" }] : []),
             ],
@@ -168,7 +166,11 @@ function NavItem({ item, activeId, onSelect, onLogout, level = 0, collapsed = fa
             <span className="app-workspace-nav-meta flex shrink-0 items-center gap-2">
                 {item.shortcut ? <Kbd className="invisible inline-flex group-hover:visible group-focus-within:visible">{item.shortcut}</Kbd> : null}
                 {item.badge !== undefined ? <span className="flex min-w-5 items-center justify-center rounded-full bg-primary/10 px-2 py-0.5 text-[var(--fs-tiny)] font-medium tabular-nums text-primary">{item.badge}</span> : null}
-                {!collapsed && item.isNew ? <span className="app-workspace-nav-new">New</span> : null}
+                {!collapsed && item.tag ? (
+                    <span className="app-workspace-nav-tag" data-kind={item.tag}>
+                        {item.tag}
+                    </span>
+                ) : null}
                 {hasChildren ? <ChevronRight className={cn("size-3.5 shrink-0 text-foreground/40 transition-transform duration-200", isOpen && "rotate-90")} strokeWidth={2} /> : null}
             </span>
         </>
@@ -279,12 +281,8 @@ function NavGroup({ group, activeId, onNavigate, onLogout, collapsed }: { group:
     );
 }
 
-// 菜单项 id 与实际路由不一定同名：/toolbox/image 和 /toolbox/video 共用 toolbox 前缀，
-// 只取首段会让两者都匹配不到任何菜单项，侧栏因此没有高亮。
 export function workspaceNavActiveId(pathname: string, section?: string | null) {
-    const segments = pathname.split("/").filter(Boolean);
-    if (segments[0] === "toolbox" && segments[1]) return `toolbox-${segments[1]}`;
-    const slug = segments[0] || "home";
+    const [slug = "home"] = pathname.split("/").filter(Boolean);
     if (slug === "create") return "home";
     return slug === "settings" && section ? `settings:${section}` : slug;
 }

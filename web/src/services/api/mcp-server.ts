@@ -1,6 +1,6 @@
-import { http } from "./request";
+import { compactApiParams, http } from "./request";
 
-export type MCPAccessScope = "read" | "write" | "generate" | "skills" | "resources" | "projects" | "memory";
+export type MCPAccessScope = "read" | "write" | "generate" | "skills" | "resources" | "projects" | "memory" | "ecommerce";
 
 export interface MCPAccessToken {
     id: string;
@@ -107,6 +107,26 @@ export interface MCPAccessOperation {
     maxChargeMicrocredits?: number;
     taskIds?: string[];
     result?: Record<string, unknown>;
+}
+
+export function previewMCPAccess(scopes: MCPAccessScope[], restricted: boolean, signal?: AbortSignal) {
+    return http.post<{ items: Array<{ name: string; description: string; readOnly: boolean }> }>("/mcp-access/capabilities/preview", { scopes, restricted }, { signal, timeout: 15_000 });
+}
+
+export type MCPHistoryItem = Pick<MCPAccessOperation, "id" | "title" | "canvasId" | "toolName" | "status" | "createdAt" | "updatedAt" | "expiresAt" | "taskIds"> & {
+    canvasAvailable: boolean;
+    canvasTitle: string;
+    source: string;
+    detail?: string;
+    nodeId?: string;
+    taskStatus?: string;
+    estimatedMicrocredits?: number;
+    settledMicrocredits?: number;
+    refunded?: boolean;
+};
+
+export function listMCPHistory(filters: { page: number; canvasId?: string; type?: string; status?: string }, signal?: AbortSignal) {
+    return http.get<{ items: MCPHistoryItem[]; page: number; hasMore: boolean }>("/mcp-access/operations", { params: compactApiParams({ kind: "history", ...filters }), signal, timeout: 15_000 });
 }
 
 export function listMCPAccessTokens(signal?: AbortSignal) {

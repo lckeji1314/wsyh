@@ -10,6 +10,7 @@ export const siteTrafficPageLabels = {
     drama: "短剧",
     skills: "技能",
     referral: "推广中心",
+    // 历史报表保留旧工作台的统计项，当前流量归入电商 Agent。
     tools_image: "图片生成",
     tools_video: "视频生成",
 } satisfies Record<string, string>;
@@ -42,7 +43,5 @@ export function resolveSiteTrafficPage(pathname: string): SiteTrafficPage | null
     if (/^\/projects(?:\/[^/]+(?:\/e\/[^/]+)?)?$/.test(path)) return "drama";
     if (/^\/skills(?:\/[^/]+\/edit)?$/.test(path)) return "skills";
     if (path === "/referral") return "referral";
-    if (path === "/toolbox/image") return "tools_image";
-    if (path === "/toolbox/video") return "tools_video";
     return null;
 }

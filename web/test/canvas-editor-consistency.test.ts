@@ -114,5 +114,18 @@ describe("canvas viewport selection", () => {
         expect(selected.filter((node) => node.id.startsWith("visible"))).toHaveLength(1000);
         expect(selected.at(-1)?.id).toBe("forced");
         expect(nodes).toHaveLength(1801);
+        const moving = selectCanvasVisibleNodes({
+            index,
+            nodeById,
+            view,
+            enter: retain,
+            retain,
+            hiddenIds: new Set(["visible-1"]),
+            retainedIds: new Set(),
+            forcedIds: new Set(),
+            includeIds: new Set(["visible-1", "visible-2", "buffer-77", "forced"]),
+            budget: 2,
+        });
+        expect(moving.map((node) => node.id)).toEqual(["visible-2", "buffer-77"]);
     });
 });

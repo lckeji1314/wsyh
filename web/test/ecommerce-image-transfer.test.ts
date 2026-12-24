@@ -97,6 +97,25 @@ test("internal images are rechecked for ownership and rejected failures are prop
     await expect(importCommerceImageTransfer({ files: [], resourceId: "foreign" })).rejects.toThrow("无权访问");
 });
 
+test("素材库按选择顺序校验原图，跳过重复项并保留可用图片，满额后停止读取", async () => {
+    const requests: string[] = [];
+    apiClient.defaults.adapter = async (config) => {
+        requests.push(config.url || "");
+        const id = config.url!.split("/").pop()!;
+        const image = resource(id, id === "bad" ? { kind: "video" } : { width: 600, height: 1200 });
+        return { data: { code: 0, data: { resource: image } }, status: 200, statusText: "OK", headers: {}, config };
+    };
+    const resources = ["existing", "second", "bad", "second", "first", "overflow"].map((resourceId) => ({ resourceId, name: resourceId + ".png" }));
+    const result = await importCommerceImageTransfer({ files: [], resources }, "style", { existingResourceIds: ["existing"], maxReferences: 2 });
+    expect(requests).toEqual(["/resources/second", "/resources/bad", "/resources/first"]);
+    expect(result.references).toEqual([
+        { resourceId: "second", role: "style", name: "second.png", width: 600, height: 1200 },
+        { resourceId: "first", role: "style", name: "first.png", width: 600, height: 1200 },
+    ]);
+    expect(result.errors[0]).toContain("bad.png");
+    expect(result.errors[1]).toContain("上限");
+});
+
 test("typed original resource wins over native thumbnail files and remains ownership checked", async () => {
     const requests: string[] = [];
     apiClient.defaults.adapter = async (config) => {

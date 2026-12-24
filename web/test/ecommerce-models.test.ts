@@ -58,6 +58,24 @@ describe("ecommerce model references", () => {
         expect(commerceImagePrompt(draft, image)).toContain("具体描述适合的模特形象");
     });
 
+    test("显式禁人与仅手部约束覆盖旧分镜，报价、策划、改图只读商品素材", () => {
+        const draft = { ...emptyEcommerceDraft("single"), references: [product, model], productName: "桌面香薰机", modelEnabled: true };
+        for (const instruction of ["不添加人物、文字、水印或标志", "无人物", "只展示商品", "不需要模特", "只展示手部"]) {
+            const source = { ...draft, instruction };
+            expect(commerceRequiredImageReferenceCount(source)).toBe(1);
+            expect(commercePlanningPayload(source, 1).referenceImages.map((ref) => ref.id)).toEqual(["product-1"]);
+            expect(commerceImageReferences(source, image, 0, false)).toEqual([product]);
+            const prompt = commerceImagePrompt(source, image);
+            expect(prompt).not.toContain("本张画面安排模特");
+            expect(prompt).not.toContain("已选主模特");
+            expect(prompt).toContain(instruction === "只展示手部" ? "只允许手部" : "不添加模特或路人");
+            expect(commerceRegenerationVariation(source, image)).not.toContain("换一位人物");
+        }
+        const revised = { ...image, prompt: image.prompt + "\n\n用户本轮修改要求（优先于原方案）：去掉人物和文字", manualPrompt: true };
+        expect(commerceImageReferences(draft, revised, 0, false)).toEqual([product]);
+        expect(commerceImagePrompt(draft, revised)).toContain("纯图规则仍优先");
+    });
+
     test("product-only shots exclude the selected model reference", () => {
         const draft = { ...emptyEcommerceDraft(), modelEnabled: true, references: [product, model] };
         const white = { ...image, imageType: "white", prompt: "纯白背景商品", composition: "完整商品居中", mainVisual: "商品" };
