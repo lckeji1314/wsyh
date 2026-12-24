@@ -44,7 +44,6 @@ import { selectAssetIds } from "./asset-library-selection";
 import { TeamAssetShareModal } from "@/components/assets/team-asset-share-modal";
 import { SegmentedControl } from "@/components/ui/base/segmented-control";
 import { OfficialAssetsPanel } from "./official-assets-panel";
-import { ModelGenerationModal } from "@/components/assets/model-generation-modal";
 
 type AssetFormValues = {
     kind: AssetKind;
@@ -135,7 +134,6 @@ export default function AssetsPage() {
     const imageInputRef = useRef<HTMLInputElement>(null);
     const assetInputRef = useRef<HTMLInputElement>(null);
     const modelInputRef = useRef<HTMLInputElement>(null);
-    const [modelGenerationOpen, setModelGenerationOpen] = useState(false);
     const assets = useAssetStore((state) => state.assets);
     const addAsset = useAssetStore((state) => state.addAsset);
 
@@ -760,7 +758,6 @@ export default function AssetsPage() {
                                     <Button icon={<Images />} onClick={() => setBatchUploadOpen(true)}>
                                         {t("library.assets.page.uploadImages")}
                                     </Button>
-                                    {!workspaceTeamId ? <Button onClick={() => setModelGenerationOpen(true)}>生成 3D 模型</Button> : null}
                                     <Dropdown
                                         trigger={["click"]}
                                         menu={{
@@ -1346,7 +1343,6 @@ export default function AssetsPage() {
                     await invalidateAssetLibrary();
                 }}
             />
-            <ModelGenerationModal open={modelGenerationOpen} onClose={() => setModelGenerationOpen(false)} onSaved={invalidateAssetLibrary} />
 
             <Modal
                 className="library-modal library-confirm-modal"

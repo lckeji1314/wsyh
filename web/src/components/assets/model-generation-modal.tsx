@@ -28,7 +28,7 @@ const VIEWS = [
 ] as const;
 type View = (typeof VIEWS)[number]["key"];
 
-export function ModelGenerationModal({ open, onClose, onSaved, onUse }: { open: boolean; onClose: () => void; onSaved?: () => void | Promise<void>; onUse?: (asset: ModelAsset) => void }) {
+export function ModelGenerationModal({ open, onClose, onUse }: { open: boolean; onClose: () => void; onUse?: (asset: ModelAsset) => void }) {
     const { message } = App.useApp();
     const config = useEffectiveConfig();
     const userId = useUserStore((state) => state.user?.id || "");
@@ -82,7 +82,6 @@ export function ModelGenerationModal({ open, onClose, onSaved, onUse }: { open: 
             assertCurrentUserSession(session);
             message.warning(localSavedRemotePendingMessage("3D 模型已缓存到本机", syncError));
         }
-        await onSaved?.();
     }
 
     async function generate(resume?: GenerationTask) {

@@ -107,7 +107,7 @@
 
 | 内容 | 保留的行为 | 主要代码入口 |
 | --- | --- | --- |
-| 3D 模型生成 | 首页、画布、素材库与世界引擎复用文字、单图、多视图及中文参数标签和说明；`model` 节点保存操作、参数、视角与素材身份，沿用任务轮询、转存与恢复。后台按协议、上游型号、操作及有效规格配置固定按次价格，服务端统一解析计价默认值，报价和建单共用参数，最具体规格优先、默认档回退，未配置匹配价不开放；随机种子和 `face_limit` 不参与定价，不按上游积分点数实际用量结算。节点展示文件信息或可用缩略图，模型加载在世界引擎内完成；世界引擎同时保留生成与选择已有模型素材。Agent/MCP 沿用媒体目录、生成审批和回写。官方 Tripo 1.0.2 增加 creation 作用域，第三方六型号保持可粘贴协议 JSON；不另建供应商 API、存储或钱包链路 | `web/src/pages/create/`、`web/src/components/model-settings-panel.tsx`、`components/assets/model-generation-modal.tsx`、`components/canvas/`、`lib/canvas/generation-contract.ts`、`lib/model-pricing.ts`、`services/api/generation-task.ts`、`services/project-asset-sync.ts`、`backend/internal/canvas/contract/`、`internal/app/channel_models_pricing.go`、`model_router.go`、`task_creation.go`、`logical_model_quote.go`、`cloud_agent_media*`、`provider_protocol*`、`task_media*`、`plugin-packages/tripo-official/`、`plugin-packages/cangyuan-tripo3d.protocol.json` |
+| 3D 模型生成 | 首页、画布与世界引擎复用文字、单图、多视图及中文参数标签和说明。素材库保留 3D 模型上传、筛选、查看和下载，不提供生成入口；`model` 节点保存操作、参数、视角与素材身份，沿用任务轮询、转存与恢复。后台按协议、上游型号、操作及有效规格配置固定按次价格，服务端统一解析计价默认值，报价和建单共用参数，最具体规格优先、默认档回退，未配置匹配价不开放；随机种子和 `face_limit` 不参与定价，不按上游积分点数实际用量结算。节点展示文件信息或可用缩略图，模型加载在世界引擎内完成；世界引擎同时保留生成与选择已有模型素材。Agent/MCP 沿用媒体目录、生成审批和回写。官方 Tripo 1.0.2 增加 creation 作用域，第三方六型号保持可粘贴协议 JSON；不另建供应商 API、存储或钱包链路 | `web/src/pages/create/`、`web/src/components/model-settings-panel.tsx`、`components/assets/model-generation-modal.tsx`、`components/canvas/`、`lib/canvas/generation-contract.ts`、`lib/model-pricing.ts`、`services/api/generation-task.ts`、`services/project-asset-sync.ts`、`backend/internal/canvas/contract/`、`internal/app/channel_models_pricing.go`、`model_router.go`、`task_creation.go`、`logical_model_quote.go`、`cloud_agent_media*`、`provider_protocol*`、`task_media*`、`plugin-packages/tripo-official/`、`plugin-packages/cangyuan-tripo3d.protocol.json` |
 | 音频与模型创作历史 | 首页五种模式保留各自模型与参数，音频按实际输出展示多音轨、文本、资料或文件；历史复用原修订接口，保存音频参数、模型操作及参数、受控曲目来源身份和资源结果摘要，云端校验归属，临时地址不持久化。非音频输出禁止按输出秒数计价，audio/mixed 保留既有首个音频实测结算，按次计价保持 | `web/src/pages/create/`、`stores/use-creation-preferences-store.ts`、`pages/tasks/task-detail-modal.tsx`、`backend/internal/app/creation_history.go`、`channel_models_pricing.go`、`logical_models.go`、`finance.go`、`logical_model_quote.go` |
 | 管理员邮件群发 | 邮件记录页提供全体用户、逐行邮箱和搜索多选用户三种收件方式；主题与纯文本正文复用现有通知模板、SMTP 和发送日志。批次冻结去重收件人，管理员幂等键防重复提交；已有 Worker 逐封领取投递，进度来自持久明细，未知结果不自动重发，重启继续未领取项。无邮箱/无效邮箱用户统计跳过；不套用验证码登录的已验证资格 | `web/src/pages/admin/email-logs/`、`web/src/services/api/email.ts`、`backend/internal/app/email_broadcast.go`、`backend/internal/repository/email_broadcast.go`、`backend/internal/model/models_email.go`、`backend/internal/handler/email_routes.go`、定制迁移 142 |
 | 邮箱验证码登录 | 后台「登录与注册」复用现有认证策略开关，保存时保留其他策略并刷新公开登录配置；前台复用共用验证码表单。仅已有、启用且邮箱已验证的账号可登录。沿用六位码、十分钟有效、五次尝试和一次性消费；登录票据绑定已有凭据摘要，改密后失效，邮箱比较忽略大小写。统一验证码与个人邮箱验证共享六十秒冷却及每小时五次、每天二十次额度，跨 UTC 日期也保留冷却；管理员实际更换邮箱时清除验证状态 | `web/src/pages/admin/components/access-settings-panel.tsx`、`email-settings-panel.tsx`、`web/src/pages/admin/settings/runtime-policy-settings-page.tsx`、`backend/internal/auth/verification.go`、`account.go`、`backend/internal/repository/notifications.go`、`backend/internal/app/admin_users.go` |
@@ -1240,3 +1240,9 @@
 - 撤销电商页面对助手入口的接管，保留原有悬浮、拖动和收起操作。快速生成沿用创作栏内的图片与视频切换，分镜及窄屏作品视图在顶部切换。
 - 图片和广告脚本共用一份商品资料，直接展示名称、品类、说明和已核实卖点。保存商品资料仍走原有草稿保存流程，广告目标、时长及逐镜编辑继续按用户和项目缓存在本机。
 - 统一模特接回内置图库与本地上传。内置图先入库为当前账号素材，保留目录标识和主辅关系。添加和移除模特不替换商品图，白底图、智能匹配和生成规则不变。
+
+### 2026-12-24 · 素材库移除 3D 模型生成入口
+
+- `web/src/pages/assets/index.tsx` 移除生成按钮和弹窗，`web/src/components/assets/model-generation-modal.tsx` 去掉仅用于刷新素材库的回调。世界引擎仍可生成模型、保存到素材库并加入场景。
+- 同步官方更新时保留素材库的模型上传、筛选、查看和下载，不恢复生成入口。首页和画布的模型生成保持不变。
+- 隔离工作区内，素材库相关的 27 项测试和前端类型检查通过。使用 happy-dom 挂载实际页面，明暗主题下均确认生成入口已移除、模型筛选可用、上传菜单能触发文件选择。未在真实浏览器中上传或生成模型。
