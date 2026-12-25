@@ -25,11 +25,14 @@ ENV CANVAS_BUILD_VERSION=${BUILD_VERSION}
 ENV CANVAS_BUILD_COMMIT=${BUILD_COMMIT}
 ENV CANVAS_BUILD_TIME=${BUILD_TIME}
 # 生产镜像只构建云端工作台前端；Agent Runtime 在后端 Worker 中运行。
-RUN bun --bun ./node_modules/vite/bin/vite.js build
+# 模型库随镜像只读提供，不进入启动时逐文件发布的目录。
+RUN bun --bun ./node_modules/vite/bin/vite.js build \
+    && mv dist/previs/library /app/previs-library
 
 # 运行镜像：nginx 托管静态前端，并在 Compose 中把 /api 转发到后端服务。
 FROM nginx:1.27-alpine
 
+COPY --from=web-build /app/previs-library /opt/canvas-static/previs/library
 COPY --from=web-build /app/web/dist /opt/canvas-release
 COPY --chmod=755 docker/canvas-web-entrypoint.sh /usr/local/bin/canvas-web-entrypoint
 COPY nginx.conf /etc/nginx/conf.d/default.conf
@@ -37,4 +40,4 @@ COPY nginx.conf /etc/nginx/conf.d/default.conf
 ENTRYPOINT ["/usr/local/bin/canvas-web-entrypoint"]
 
 EXPOSE 3000
-HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 CMD wget -qO- http://127.0.0.1:3000/ >/dev/null || exit 1
+HEALTHCHECK --interval=30s --timeout=3s --start-period=60s --retries=3 CMD wget -qO- http://127.0.0.1:3000/ >/dev/null || exit 1

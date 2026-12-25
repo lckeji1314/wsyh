@@ -9,13 +9,13 @@ case "$retention_days" in ''|*[!0-9]*|0) echo 'Invalid asset retention days' >&2
 test -s "$release_dir/index.html"
 
 mkdir -p "$html_dir"
-# One writer per volume; do not serve a partial publication after a copy error.
-lock="$html_dir/.canvas-publish-lock"
-mkdir "$lock" || { echo 'Another publication is active; inspect the publication lock' >&2; exit 1; }
+# Lock the shared directory itself. A killed publisher cannot leave a stale lock.
+exec 9<"$html_dir"
+flock -n 9 || { echo 'Another web publication is active' >&2; exit 1; }
 stage=''
-cleanup() { test -z "$stage" || rm -rf "$stage"; rmdir "$lock"; }
+cleanup() { test -z "$stage" || rm -rf "$stage"; }
 trap cleanup EXIT
-trap 'exit 1' HUP INT TERM
+trap 'exit 1' HUP INT TERM QUIT
 stage=$(mktemp -d "$html_dir/.canvas-stage.XXXXXX")
 cp -R "$release_dir/." "$stage/"
 test -d "$stage/assets"
@@ -48,6 +48,7 @@ find "$html_dir/assets" -type f -mtime +"$retention_days" | while IFS= read -r f
     rm -f "$file"
 done
 cleanup
-trap - EXIT HUP INT TERM
+trap - EXIT HUP INT TERM QUIT
+exec 9<&-
 
 exec nginx -g 'daemon off;'
