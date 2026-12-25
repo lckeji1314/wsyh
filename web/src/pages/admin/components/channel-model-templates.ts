@@ -157,11 +157,10 @@ export function pricingDimensions(values: PricingContext): PricingDimension[] {
     if (values.capability === "video") {
         const video = values.capabilityConfig?.video;
         if (!video) return dimensions;
-        add(
-            "operation",
-            "生成方式",
-            video.operations.filter((operation) => ["text_to_video", "image_to_video", "video_to_video", "enhance", "depth"].includes(operation)),
-        );
+        const operations = video.operations.filter((operation) => ["text_to_video", "image_to_video", "video_to_video", "enhance", "depth"].includes(operation));
+        // 全模态参考是执行方式。允许输入视频时，带视频的请求按「视频生视频」匹配价格档。
+        if (video.operations.includes("reference_to_video") && video.references.maxVideos > 0) operations.push("video_to_video");
+        add("operation", "生成方式", operations);
         add("resolution", "分辨率", [...video.resolutions, ...(video.fixedScreenSpec?.resolutions || [])].map(normalizeTierResolution));
         // processing 的计价合同固定声明三档（后端 videoProcessingFPSBands）；
         // fpsOptions 只限制用户可选的输出帧率，keep_source 不需要提供该列表。
@@ -233,7 +232,8 @@ export function priceSelectorProblems(values: PricingContext & { priceTiers: Pri
             const dimensions = values.capability === "model" && tier.providerModelKey && tier.providerModelKey !== values.providerModelKey ? pricingDimensions({ ...values, providerModelKey: tier.providerModelKey }) : baseDimensions;
             if (specific(tier.operation)) {
                 const operations = values.capability === "text" ? ["text_generation"] : dimensions.find((item) => item.id === "operation")?.values;
-                if (operations && !operations.includes(tier.operation)) fail(`生成方式 ${values.capability === "model" ? modelPriceSpecLabel({ operation: tier.operation }) || tier.operation : tier.operation} 与当前模型能力不匹配`);
+                const hasVideoConfig = values.capability === "video" && values.capabilityConfig?.video;
+                if ((operations || hasVideoConfig) && !operations?.includes(tier.operation)) fail(`生成方式 ${values.capability === "model" ? modelPriceSpecLabel({ operation: tier.operation }) || tier.operation : tier.operation} 与当前模型能力不匹配`);
             }
             if (values.capability === "audio" || values.capability === "model") {
                 for (const [name, value] of Object.entries(tier.imageSelector || {})) {

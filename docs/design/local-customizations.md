@@ -90,6 +90,7 @@
 
 | 内容 | 保留的行为 | 主要代码入口 |
 | --- | --- | --- |
+| 全模态参考视频定价 | 开启全模态参考且允许输入至少一段视频时，后台价格模板与保存校验均支持「视频生视频」价格档。参考视频时长是否另计仍由原计费开关决定。 | `web/src/pages/admin/components/channel-model-templates.ts` |
 | 积分与存储套餐 | 积分中心使用积分／存储分类与全宽档位网格，桌面4列、中屏3列、手机2列；弹窗采用全页签统一稳定的 `min(1160px, calc(100vw - 32px))` 宽度、`min(92dvh, 920px)` 外壳高度、固定标题副标题与微卡资产余额头，并在充值页将「积分套餐 / 存储空间套餐」与一级页签同行右对齐排列，省出纵向空间同时确保在「充值 / 我的订单 / 充值记录 / 消耗历史」间切换零位移跳动，订单列表保持清爽克制并配备语义状态轻胶囊；套餐卡片采用三段式呼吸层级（顶部价格积分折算核心区 + 中部虚线分隔双行副标题与勾选权益区 + 底部沉底促销倒计时与库存区，桌面完整展示两整排 8 档卡片），支持光标跟随聚光灯与 1px 遮罩流光描边、弹簧确认态，以及 4 种管理员可选卡面主题（`standard` 标准、`popular` 主推琥珀流光、`vip` 黑金尊享、`flash` 限时秒杀）。定制138为 `topup_products` 新增 `card_theme`、`subtitle`（60字价值副标题）、`perks_json`（最多4条勾选权益卖点）、`urgency_text`（24字紧迫感短语）与 `show_unit_value`（自动展示多送比例与单价折算）；后台编辑抽屉顶部吸顶常驻实时卡片预览（支持一键收起/展开）。前台充值列表按当前账号实时计算周期限购已用名额（含未关闭待支付与已入账订单），将周期限购已达上限、库存售罄、限时未开始或已结束的套餐自动关闭隐藏（下单/关单/入账或秒杀归零时即时刷新下架，管理后台仍完整保留展示）。积分不设过期清零或底层分池变动，存储空间继续支持按天数或永久有效；真实限时商品展示秒级倒计时，限量商品展示剩余库存条。底部悬浮收银台同排展示实付金额、已省与到账摘要胶囊、支付渠道及流光确认按钮，窄屏渠道使用紧凑选择器；兑换码购买链接为空时隐藏兑换入口，旧入口回到充值页。赠送包含于实际总到账量，下单确认 `productRevision` 并在锁内核验，变更需重新确认，旧单保持价格权益快照。旧订阅专用积分池和配额继续退场；本轮采用官方按期绑定用户组的会员卡，保留普通充值布局和商品修订校验 | `web/src/components/layout/workspace-wallet-topup.tsx`、`workspace-wallet-topup.css`、`workspace-wallet-modal.tsx`、`web/src/components/payment/payment-orders-panel.tsx`、`use-payment-order-flow.tsx`、`web/src/pages/admin/payments/`、`web/src/lib/topup-product.ts`、`backend/internal/app/payment*.go`、`repository/payment.go`、`database/migration_custom.go` |
 | 易支付二维码金额 | 易支付V1 API实际返回二维码时，合法money优先作为实收金额，缺字段用原请求金额、显式非法值拒绝。实收与二维码原子保存，扫码／订单页面及回调、查单、对账统一使用实收；商品价格和积分容量权益不变。刷新收银台按原商品价格与汇率快照重建请求，避免累计调整。V1跳转、submit及V2不覆盖金额；插件版本1.1.1，SDK可选amountFen只允许此路径使用 | `backend/payment-plugins/epay.go`、`backend/payment-sdk/types.go`、`backend/internal/app/payment.go`、`backend/internal/repository/payment.go`、`web/src/components/payment/`、`plugin-packages/official-payment-epay/` |
 | 人工发票申请 | 成功入账的个人积分／存储支付订单支持一单一申请，订单与充值记录共享状态；兑换与赠送不开放。个人普票填写姓名和邮箱；企业普票／专票填写名称、税号和邮箱，数电票地址电话与银行资料选填。后台在支付充值页人工处理、退回、登记票号日期和核定人民币票额并上传PDF，再显式邮件发送；开票与邮件状态独立，失败不重新开票。PDF专用私有存储、本人／管理员鉴权下载；复用SMTP、邮件日志及现有界面壳，定制136只新增发票表，不改支付账务 | `backend/internal/{model,repository,app,handler}/payment_invoice*`、`backend/internal/auth/email.go`、`web/src/components/payment/payment-invoice-dialog.tsx`、`web/src/pages/admin/payments/payment-invoices-panel.tsx`、`web/src/services/api/payment-invoices.ts` |
@@ -1432,3 +1433,8 @@
 
 - 内置模型、缩略图和署名文件由当前镜像直接提供，保留原访问路径。缺失文件返回 404，旧卷同名文件不会覆盖当前版本。
 - Web 发布用共享目录的文件锁互斥，发布进程中断后自动解锁。启动宽限期调至 60 秒。保留入口页最后切换和历史资源保留策略，不清理旧卷中的模型或用户数据。
+
+### 2026-12-25 全模态参考视频定价
+
+- `channel-model-templates.ts` 在模型支持 `reference_to_video` 且参考视频上限大于 0 时，将 `video_to_video` 纳入可选计价方式。合并官方更新时保留模板与保存校验共用的映射，保持后端按实际输入素材匹配价格档的规则。
+- 隔离工作区复现第 5、6 档报错后，验证六档按秒价格通过前端校验，参考视频上限为 0 或缺少全模态参考能力时仍可拦截不兼容档位。价格模板和视频深度专项测试共 16 项通过，前端类型检查通过。未在线上提交配置。
