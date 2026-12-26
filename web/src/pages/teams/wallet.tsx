@@ -86,24 +86,21 @@ export function TeamWalletPane() {
             {wallet.isError ? <Alert type="error" title="额度读取失败" description={wallet.error.message} action={<Button onClick={() => void wallet.refetch()}>重试</Button>} /> : null}
             <div className="team-wallet-stats">
                 {[
-                    { label: "我的可用额度", value: account?.availableMicrocredits, icon: CreditStar },
-                    { label: "公共待分配", value: wallet.data?.poolAvailableMicrocredits, icon: Vault },
-                    { label: "我的任务冻结", value: account?.reservedMicrocredits, icon: Lock },
-                ].map((stat) => {
-                    const Icon = stat.icon;
-                    return (
-                        <div key={stat.label} className="team-stat-card">
-                            <div className="team-stat-label">
-                                <span>{stat.label}</span>
-                                <Icon aria-hidden />
-                            </div>
-                            <strong className="team-stat-value">
-                                {stat.value === undefined ? "—" : teamCredits(stat.value)}
-                                <span>积分</span>
-                            </strong>
+                    { label: "我的可用额度", value: account?.availableMicrocredits, icon: <CreditStar monochrome /> },
+                    { label: "公共待分配", value: wallet.data?.poolAvailableMicrocredits, icon: <Vault aria-hidden /> },
+                    { label: "我的任务冻结", value: account?.reservedMicrocredits, icon: <Lock aria-hidden /> },
+                ].map((stat) => (
+                    <div key={stat.label} className="team-stat-card">
+                        <div className="team-stat-label">
+                            <span>{stat.label}</span>
+                            {stat.icon}
                         </div>
-                    );
-                })}
+                        <strong className="team-stat-value">
+                            {stat.value === undefined ? "—" : teamCredits(stat.value)}
+                            <span>积分</span>
+                        </strong>
+                    </div>
+                ))}
             </div>
             {owner ? (
                 <section className="space-y-3">

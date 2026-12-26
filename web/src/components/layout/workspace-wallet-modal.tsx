@@ -364,7 +364,7 @@ export function WorkspaceWalletModal({
                             {creditsEnabled ? (
                                 <div className="workspace-wallet-balance">
                                     <span>
-                                        <CreditStar className="inline size-3.5 align-[-2px]" /> {t("shell.account.availableCredits")}
+                                        <CreditStar monochrome className="inline size-3.5 align-[-2px]" /> {t("shell.account.availableCredits")}
                                     </span>
                                     <strong>{wallet ? formatCredits(available, 6) : "--"}</strong>
                                     <small>
@@ -420,7 +420,7 @@ export function WorkspaceWalletModal({
                                         </button>
                                     ) : null}
                                     <button type="button" role="tab" aria-selected={activeTab === "income"} onClick={() => openHistory("income")}>
-                                        <CreditStar />
+                                        <CreditStar monochrome />
                                         {t("account.wallet.tabIncome")}
                                     </button>
                                     <button type="button" role="tab" aria-selected={activeTab === "history"} onClick={() => openHistory("history")}>
@@ -438,7 +438,7 @@ export function WorkspaceWalletModal({
                                     value={activeKind}
                                     onChange={focusProducts}
                                     options={[
-                                        ...(creditsEnabled ? [{ value: "credits" as const, label: t("account.wallet.topup.kinds.credits.group"), icon: <CreditStar /> }] : []),
+                                        ...(creditsEnabled ? [{ value: "credits" as const, label: t("account.wallet.topup.kinds.credits.group"), icon: <CreditStar monochrome /> }] : []),
                                         ...(products.some((product) => product.kind === "membership") || membershipEnd || membership.data?.periods.length || membership.error
                                             ? [{ value: "membership" as const, label: t("membership.group"), icon: <Crown aria-hidden="true" /> }]
                                             : []),
