@@ -74,6 +74,7 @@ type Service struct {
 	workers                  *platform.Worker
 	resourceThumbnails       resourceThumbnailWorker
 	appearanceLogos          appearanceLogoCache
+	publicHomeCache          *platform.BoundedReadCache[string, *publicHome]
 	updateManager            UpdateManager
 	readCachesOnce           sync.Once
 	concurrencyReadCache     *platform.BoundedReadCache[string, platform.RuntimeTaskPolicy]
@@ -178,6 +179,7 @@ func newService(repo *repository.Repository, dataDir string) *Service {
 	service.taskBillingCoordinator = newTaskBillingCoordinator(service.repo)
 	service.taskTerminalCoordinator = newTaskTerminalCoordinator(service)
 	service.taskRouteExecutor = newTaskRouteExecutor(service)
+	service.publicHomeCache = platform.NewBoundedReadCache[string, *publicHome](1, 128<<10, 1, 15*time.Second)
 	service.taskWorkerCoordinator = newTaskWorkerCoordinator(service)
 	service.taskLifecycleCoordinator = newTaskLifecycleCoordinator(service)
 	service.skills = skills.New(service.repo, service.dataDir, service.runWorkerLoop)

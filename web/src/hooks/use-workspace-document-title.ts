@@ -4,9 +4,11 @@ import { useTranslation } from "react-i18next";
 import { useLocation } from "react-router";
 
 import { dramaKeys } from "@/lib/drama/drama-query-keys";
+import { isGuestWorkspacePath } from "@/lib/guest-workspace";
 import { workspacePageTitleKey } from "@/lib/workspace-page-title";
 import type { DramaSummary } from "@/services/api/drama";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { applyPageCanonical } from "@/stores/use-appearance-store";
 import { useDocumentTitleStore } from "@/stores/use-document-title-store";
 
 /**
@@ -21,14 +23,17 @@ export function useWorkspaceDocumentTitle() {
     const canvasTitle = useCanvasStore((state) => (canvasId ? state.projects.find((project) => project.id === canvasId)?.title?.trim() || "" : ""));
     const dramaProjectId = slug === "projects" && id && id !== "new" ? id : "";
     const dramaName = useCachedDramaProjectName(dramaProjectId);
-    const titleKey = workspacePageTitleKey(pathname);
+    const titleKey = isGuestWorkspacePath(pathname) ? undefined : workspacePageTitleKey(pathname);
     const pageLabel = titleKey ? t(titleKey) : "";
     const section = slug === "settings" ? new URLSearchParams(search).get("section") : null;
     const sectionLabel = section ? t(`settings.sections.${section}.label`, { defaultValue: "" }) : "";
     const title = canvasId ? canvasTitle || pageLabel : dramaProjectId ? dramaName || pageLabel : sectionLabel ? `${sectionLabel} · ${pageLabel}` : pageLabel;
     const setPageTitle = useDocumentTitleStore((state) => state.setPageTitle);
 
-    useLayoutEffect(() => setPageTitle(title), [setPageTitle, title]);
+    useLayoutEffect(() => {
+        setPageTitle(title);
+        applyPageCanonical(document);
+    }, [pathname, setPageTitle, title]);
     useLayoutEffect(() => () => setPageTitle(""), [setPageTitle]);
 }
 

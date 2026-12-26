@@ -97,13 +97,18 @@ func (s *Service) UpdateUserInspiration(userID, id string, input UserInspiration
 	if err != nil {
 		return nil, err
 	}
+	s.invalidatePublicHome()
 	return s.decorateSingleUserInspiration(entry)
 }
 
 func (s *Service) DeleteUserInspiration(userID, id string) error {
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
-	return s.userInspirationDomain().DeleteUserEntry(userID, id)
+	if err := s.userInspirationDomain().DeleteUserEntry(userID, id); err != nil {
+		return err
+	}
+	s.invalidatePublicHome()
+	return nil
 }
 
 func (s *Service) prepareUserInspirationInput(userID string, input *UserInspirationInput) error {

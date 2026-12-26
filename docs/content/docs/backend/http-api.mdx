@@ -956,7 +956,7 @@ CANVAS_BACKEND_DATA_DIR=/明确的数据目录 ./migrate-schema repair-canvas-re
 前端站内登录入口、受保护页面的未登录跳转与退出登录后的去向按 `loginMode` 分发。弹窗模式下直达 `/login`、`/register`、`/forgot-password`（推广链接 `?ref=`、Linux.do 回跳 `?oauth_error=`、书签）会回到可公开访问的页面并打开对应视图，登录成功后进入 `next`。读取 `/auth/settings` 失败时前端退回独立页面。首页创作输入框的未发送内容只在内存中，该入口在两种模式下都使用弹窗。
 ## 站点皮肤主按钮
 
-部署根路径提供搜索引擎元数据：`GET /robots.txt` 返回抓取规则和当前域名的站点地图地址，`GET /sitemap.xml` 返回公开首页、登录注册页的 XML 站点地图。两者不使用 `/api` JSON 信封，站点地图按请求中的转发协议和 Host 生成绝对 URL。
+部署根路径的 `GET /robots.txt` 返回抓取规则和当前域名的站点地图地址。`GET /sitemap.xml` 只列出首页 `/`，按转发协议和 Host 生成绝对 URL。两者均不使用 `/api` JSON 信封。使用仓库 Nginx 配置时，`/` 和 `/create` 共用首页规范网址，HTML 包含后台 SEO 信息和游客可见的灵感首屏摘要。摘要仅包含标题、分类和符合公开条件的稳定封面，作品详情不单独提交到站点地图。
 
 ### 画布配置、更新公告、状态动画包与 Live2D（外观合同版本 11）
 

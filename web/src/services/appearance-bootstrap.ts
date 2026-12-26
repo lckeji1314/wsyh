@@ -1,5 +1,5 @@
 import { getPublicAppearance, type PublicAppearance } from "@/services/api/appearance";
-import { commitPublicAppearance, DEFAULT_PUBLIC_APPEARANCE, useAppearanceStore } from "@/stores/use-appearance-store";
+import { commitPublicAppearance, useAppearanceStore } from "@/stores/use-appearance-store";
 
 let refreshing: Promise<PublicAppearance | undefined> | undefined;
 
@@ -25,7 +25,7 @@ export async function resolvePublicAppearance(fetchAppearance: () => Promise<Pub
     try {
         return await fetchAppearance();
     } catch {
-        return DEFAULT_PUBLIC_APPEARANCE;
+        return useAppearanceStore.getInitialState().appearance;
     }
 }
 

@@ -8,8 +8,10 @@ test("initial HTML exposes crawlable default metadata before the public appearan
     const [html, mainSource] = await Promise.all([Bun.file(new URL("../index.html", import.meta.url)).text(), Bun.file(new URL("../src/main.tsx", import.meta.url)).text()]);
 
     expect(html).not.toContain("影策");
-    expect(html).toContain("<title>创作工作台</title>");
-    expect(html).toContain('<meta name="description" content="AI 影视与短剧创作工作台" />');
+    expect(html).toContain("<title>万世映画</title>");
+    expect(html).toContain('<meta name="description" content="万世映画，面向 AI 影视与短剧创作的工作台。" />');
+    expect(html).toContain('include virtual="/_home/head" stub="default_meta"');
+    expect(html).toContain('include virtual="/_home/summary"');
     expect(html).toContain('<meta name="robots" content="index,follow" />');
     expect(html).toContain('<link rel="canonical" href="/" vite-ignore />');
     expect(html).toContain('<link rel="sitemap" type="application/xml" href="/sitemap.xml" />');

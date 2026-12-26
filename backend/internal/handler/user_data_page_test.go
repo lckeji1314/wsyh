@@ -65,6 +65,19 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 	t.Setenv("REDIS_URL", "")
 	router, db, ownerCookie := profileHandlerFixture(t, "sqlite")
 	RegisterUserInspirationRoutes(router.Group("/api"), runtimeService)
+	RegisterSiteMetadataRoutes(router, runtimeService)
+	checkHome := func(title string) {
+		t.Helper()
+		// 即使携带作者身份，首页也只能使用匿名公开列表。
+		response := profileRequest(router, "GET", "/_home/summary", "", ownerCookie)
+		body := response.Body.String()
+		if response.Code != 200 || !strings.Contains(body, "<h1>万世映画</h1>") || !strings.Contains(body, "自由画布") ||
+			strings.Contains(body, "所有人可见") || strings.Contains(body, "profile-user") ||
+			strings.Contains(body, "HTTP 公开灵感") != (title != "") ||
+			(title != "" && (!strings.Contains(body, title) || !strings.Contains(body, "https://example.com/work.png"))) {
+			t.Fatalf("unexpected public home for %q: %s", title, body)
+		}
+	}
 	if err := db.Model(&model.User{}).Where("id = ?", "profile-user").Updates(map[string]any{"display_name": "灵感作者", "avatar_mode": "custom", "avatar_version": "preview-avatar"}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -135,6 +148,7 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 	list(ownerCookie, entry.ID)
 	list(readerCookie)
 	list("")
+	checkHome("")
 	request("GET", route, "", "", 404)
 	preview(ownerCookie, model.InspirationPending, entry.Title, 1)
 	request("GET", route+"/preview", "", "", 404)
@@ -171,6 +185,7 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 	list(readerCookie, entry.ID)
 	list(adminCookie, entry.ID)
 	list("", entry.ID)
+	checkHome(entry.Title)
 	preview("", model.InspirationApproved, entry.Title, 1)
 	preview(readerCookie, model.InspirationApproved, entry.Title, 1)
 	var listed struct {
@@ -268,6 +283,7 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 	}
 	updatedDraft := `{"revision":1,"title":"HTTP 公开灵感 2","mode":"image","workUrl":"https://example.com/work.png","prompt":"所有人可见"}`
 	request("PUT", route, updatedDraft, ownerCookie, 200)
+	checkHome("")
 	list("")
 	list(staleCookie)
 	request("GET", route, "", staleCookie, 404)
@@ -279,6 +295,7 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 	request("POST", "/api/admin/inspirations/"+entry.ID+"/review", `{"revision":1,"approved":true}`, adminCookie, 409)
 	request("POST", "/api/admin/inspirations/"+entry.ID+"/review", `{"revision":2,"approved":true}`, adminCookie, 200)
 	list("", entry.ID)
+	checkHome("HTTP 公开灵感 2")
 	preview("", model.InspirationApproved, "HTTP 公开灵感 2", 2)
 	var readerEntry model.UserInspiration
 	if err := json.Unmarshal(request("GET", route, "", readerCookie, 200), &readerEntry); err != nil || readerEntry.Revision != 2 || readerEntry.Prompt != "所有人可见" {
@@ -312,6 +329,7 @@ func TestUserInspirationHTTPPublicLifecycle(t *testing.T) {
 	}
 	list(ownerCookie)
 	list("")
+	checkHome("")
 	request("GET", route, "", ownerCookie, 404)
 	request("GET", route, "", "", 404)
 	request("GET", route+"/preview", "", ownerCookie, 404)

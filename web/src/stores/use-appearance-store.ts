@@ -4,6 +4,7 @@ import { DEFAULT_UPDATE_ANNOUNCEMENT, normalizeUpdateAnnouncement } from "@/lib/
 
 import type { PublicAppearance } from "@/services/api/appearance";
 import { composeDocumentTitle } from "@/lib/document-title";
+import { isGuestWorkspacePath } from "@/lib/guest-workspace";
 import { applySkinTheme, DEFAULT_CLASSIC_SKIN, normalizeSkinDefinition } from "@/lib/skin-themes";
 import { applyThemeBrandVariables, applyThemePackCanvas } from "@/themes/apply";
 import { useDocumentTitleStore } from "@/stores/use-document-title-store";
@@ -48,8 +49,22 @@ type AppearanceStore = {
     setAppearance: (appearance: PublicAppearance) => void;
 };
 
+// 首次请求仍在进行或不可用时，保留服务器随首页返回的站名和 SEO 配置。
+function initialAppearance(): PublicAppearance {
+    if (typeof document === "undefined") return DEFAULT_PUBLIC_APPEARANCE;
+    const brandName = document.querySelector<HTMLMetaElement>('meta[property="og:site_name"][data-public-home]')?.content;
+    if (!brandName) return DEFAULT_PUBLIC_APPEARANCE;
+    return {
+        ...DEFAULT_PUBLIC_APPEARANCE,
+        brandName,
+        seoTitle: document.title || brandName,
+        seoDescription: document.querySelector<HTMLMetaElement>('meta[name="description"]')?.content ?? "",
+        seoKeywords: document.querySelector<HTMLMetaElement>('meta[name="keywords"]')?.content ?? "",
+    };
+}
+
 export const useAppearanceStore = create<AppearanceStore>((set) => ({
-    appearance: DEFAULT_PUBLIC_APPEARANCE,
+    appearance: initialAppearance(),
     resolved: false,
     setAppearance: (appearance) => set({ appearance, resolved: true }),
 }));
@@ -153,6 +168,10 @@ export function applyAppearanceMetadata(appearance: PublicAppearance, targetDocu
     }
     favicon.href = appearanceLogoURL(appearance, targetDocument.documentElement.classList.contains("dark") ? "dark" : "light");
 
+    applyPageCanonical(targetDocument);
+}
+
+export function applyPageCanonical(targetDocument: Document) {
     const location = targetDocument.defaultView?.location;
     if (location && (location.protocol === "http:" || location.protocol === "https:")) {
         let canonical = targetDocument.querySelector<HTMLLinkElement>('link[rel="canonical"]');
@@ -161,7 +180,7 @@ export function applyAppearanceMetadata(appearance: PublicAppearance, targetDocu
             canonical.rel = "canonical";
             targetDocument.head.appendChild(canonical);
         }
-        canonical.href = `${location.origin}${location.pathname}`;
+        canonical.href = `${location.origin}${isGuestWorkspacePath(location.pathname) ? "/" : location.pathname}`;
     }
 }
 

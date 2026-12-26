@@ -40,6 +40,7 @@ func (s *Service) ReviewInspiration(actor *model.User, id string, revision int64
 	if err != nil {
 		return nil, err
 	}
+	s.invalidatePublicHome()
 	return s.decorateSingleUserInspiration(entry)
 }
 

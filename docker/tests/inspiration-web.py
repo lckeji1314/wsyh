@@ -76,7 +76,12 @@ def run(image):
             "test ! -e /opt/canvas-inspiration-repository; "
             "! command -v canvas-inspiration-store; ! command -v canvas-inspiration-update",
         )
-        index = http("/", "-f")
+        index = http("/index.html", "-f")
+        for path in ("/", "/create"):
+            home = http(path, "-f")
+            assert b'<div id="root"></div>' in home and b'/assets/' in home
+            assert "<title>万世映画</title>".encode() in home and b'<!--#' not in home
+        assert status("/_home/head") == "404"
         for path in (
             "/inspirations", "/inspirations/", "/inspirations/user:smoke",
             "/inspirations/user%3Asmoke", "/inspirations/user:smoke/canvas?revision=2",

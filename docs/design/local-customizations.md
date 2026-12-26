@@ -35,7 +35,8 @@
 | 画布编辑与内容保护 | 删除和清空可恢复本地画稿，编辑器独占快捷键与粘贴，生成进度不计入编辑历史。拖放按可见层级命中，上传完成尊重用户的新选择。镜头副本独立，新镜头自动避让，粘贴保留参考顺序，候选图各复制入口一致，拖动副本可加入普通背板 | `web/src/pages/canvas/project.tsx`、`web/src/pages/canvas/use-canvas-{project-lifecycle,keyboard,generation,upload,previs,node-operations,selection-controller}.ts`、`web/src/lib/canvas/canvas-{drawing-storage,node-copy,frame}.ts` |
 | 画布放置、复制与撤销 | 无指定位置的新增节点优先在可见空位放置，多文件按拖入顺序和实际尺寸排版。多选工具栏、右键、快捷键和拖动可创建副本，保留内部连线及有效参考，清除任务绑定。生成组遇到连续障碍时保留间距和就近放置规则。批量连接按选择顺序展开背板，子节点保留画布顺序并去重。保留方向键微调、普通连线就近断开、普通背板解散和快速撤销重做 | `web/src/pages/canvas/use-canvas-{history,selection-controller,node-operations,upload,keyboard,connection-controller}.ts`、`web/src/lib/canvas/canvas-{generation-layout,batch-connection,node-copy,frame,shortcuts}.ts`、`web/src/components/canvas/canvas-{connections,context-menu}.tsx`、`web/src/lib/canvas/tool-registry/` |
 | 画布编辑与导航 | 节点和背板按帧预览拉伸，松手一次提交，取消恢复。越过拖动阈值后再建立吸附和落框索引，移动对齐按屏幕 5px 吸附、8px 脱离。已保存画布的位置和缩放按账号、空间、画布单独记在本机，空草稿仍只留在内存。标题用可取消草稿，搜索支持中文输入、键盘跟随、精确 ID 和匹配总数。移至空白区域后可主动返回内容。批量叠图、折叠背板、列表及搜索优先显示缩略图。普通折叠背板按子节点汇总生成和失败状态，画布顶栏区分本地保存与云端同步结果 | `web/src/stores/canvas/use-canvas-store.ts`、`web/src/pages/canvas/`、`web/src/components/canvas/`、`web/src/lib/canvas/canvas-{node-resize-motion,project-domain,node-search,live-viewport}.ts`、`web/src/components/cached-resource-image.tsx`、`web/src/i18n/messages/areas/canvas{B,C,Page}/` |
-| 默认站点品牌 | 外观请求尚未完成、首次请求失败、未配置或恢复默认时，站点使用“万世映画”和内置彩色图标。后台保存的站名、明暗 Logo 和外框设置仍优先，后续刷新失败保留已生效的配置 | `web/public/logo.webp`、`web/src/stores/use-appearance-store.ts`、`web/src/components/brand/brand-logo.tsx`、`backend/internal/app/appearance.go` |
+| 默认站点品牌 | 首页优先使用服务端提供的站名和 SEO 信息。未配置或无法取得配置时，站点使用“万世映画”和内置彩色图标。后台保存的站名、明暗 Logo 和外框设置仍优先，后续刷新失败保留已生效的配置 | `web/public/logo.webp`、`web/src/stores/use-appearance-store.ts`、`web/src/components/brand/brand-logo.tsx`、`backend/internal/app/appearance.go` |
+| 首页与灵感大厅抓取 | 首页和创作页共用规范地址，站点地图仅列首页。允许加载前端资源和游客初始化所需的只读地址。首页 HTML 提供后台 SEO 和匿名推荐摘要，保留原创作台、灵感懒加载与弹窗，作品不单独提交 | `nginx.conf`、`web/index.html`、`backend/internal/app/public_home.go`、`backend/internal/handler/site_metadata.go`、`web/src/hooks/use-workspace-document-title.ts` |
 | 专业工序内置提示词 | 短剧设定按原文依据提取，分集承接悬念，剧本拆镜与原分镜转录分离，段视频按实际首帧与附件编写。商品分析区分策划与证据，列表拆解不补造未见内容。优化器只读选中参考和白名单生成设置，不改变实际提交参数 | `backend/internal/production/{prompts,segment_writer}.go`、`backend/internal/ecommerceagent/{prompts,prompt_builders}.go`、`web/src/lib/plugins/builtin/prompt-optimizer.ts`、`web/src/pages/canvas/list-mode-generator.ts` |
 | 云端助手创作行为 | v29 单一主合同：多方案有实质区别、镜头在时长内可拍、跨镜连续、局部改稿保留原作。只用实看证据审片，参考、时序与规格各自表达。专业技能按需读，当前作品新增分集不另建项目。运行提醒不授权写入，试跑和恢复服从服务端审批与回执 | `backend/internal/prompts/agent-system-policy.md`、`agent_policy_test.go`；`docs/content/docs/backend/agent-prompt-policy.mdx` |
 | 云端助手执行与交付 | 短剧写入须有当轮实际回执；插话可撤销目标，问卷只在原上下文有效续接，确认单只在原运行的可写画布生成。首条试跑成功回写后才可放行，恢复只处理原任务且尊重节点锁定与绑定，收费重做须重新审批。审批按服务端操作显示短剧、批量表、分镜绑定和外部工具明细，未知操作不推断为连线 | `backend/internal/app/cloud_agent_action_contract.go`、`cloud_agent_pi_coordinator.go`、`cloud_agent_pi_model.go`、`cloud_agent_plan.go`、`cloud_agent_media_batch.go`、`task_media_recovery.go`；`web/src/services/api/agent.ts`、`web/src/lib/canvas/{cloud-agent-events,agent-approval-presentation}.ts`、`web/src/components/canvas/canvas-cloud-agent-{panel,panel-parts,chat-ui}.tsx` |
@@ -1443,3 +1444,8 @@
 
 - `workspace-wallet-modal.tsx`、`admin-shell.tsx`、`pages/teams/wallet.tsx` 在上述五处使用 `CreditStar` 的单色模式。合并官方更新时保留各处的选中态与同组图标配色，顶栏和充值明细继续使用默认暖金渐变。
 - 隔离工作区核对五处单色与两处渐变渲染，格式检查通过。积分图标、钱包明细、团队分页与后台导航共 12 项通过。钱包弹窗与顶栏的外层测试在 30 秒超时，单独执行内部 15 项交互用例全部通过，耗时约 48 秒。未做浏览器验收。
+
+### 2026-12-26 首页与灵感大厅搜索抓取
+
+- 合并官方更新时保留首页与 `/create` 的 Nginx SSI 配置、静态入口降级和后台 SEO 字段。站点地图只列首页，放行前端资源和游客初始化所需的只读地址，保留素材及私人业务鉴权。
+- 灵感摘要复用匿名推荐第一页，最多 24 条。只输出公开标题、分类和稳定封面。保留外观保存、重置以及作品审核、编辑、删除后的缓存失效处理。创作台布局、灵感弹窗及其他路由保持原样。

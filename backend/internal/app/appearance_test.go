@@ -208,6 +208,9 @@ func TestAppearanceBackfillsVersionSevenFieldsForExistingSetting(t *testing.T) {
 
 func TestUpdateAppearancePersistsAuditsAndUsesVersionedPublicAssets(t *testing.T) {
 	svc, db, dataDir, admin := newAppearanceTestService(t)
+	if home, err := svc.PublicHome(t.Context()); err != nil || home.Title != defaultAppearanceBrandName {
+		t.Fatalf("initial home: %#v, %v", home, err)
+	}
 	resources := []model.Resource{
 		{ID: "brand-logo", UserID: admin.ID, Kind: "image", Status: model.ResourceStatusReady, Provider: "local", ObjectKey: "brand/logo.png", MimeType: "image/png"},
 		{ID: "brand-logo-dark", UserID: admin.ID, Kind: "image", Status: model.ResourceStatusReady, Provider: "local", ObjectKey: "brand/logo-dark.png", MimeType: "image/png"},
@@ -251,6 +254,9 @@ func TestUpdateAppearancePersistsAuditsAndUsesVersionedPublicAssets(t *testing.T
 	}
 	if !updated.Configured || updated.BrandName != "HIMA Studio" || updated.BrandSlug != "hima-studio" || updated.Public.BrandSlug != "hima-studio" || updated.AuthHeroTitle != "把灵感，\n变成可见的故事。" || updated.Public.AuthHeroDescription != "从画布开始，持续推进你的创作。" || !updated.Public.LogoConfigured || !updated.Public.DarkLogoConfigured || updated.Public.LogoFrameEnabled || !updated.Public.AuthVideoConfigured || !updated.Public.AuthVideoPosterConfigured || updated.Public.AuthVideoAutoplay || updated.Public.SkinID != "studio-indigo" || updated.Public.SEOTitle != "HIMA Studio - AI 影视工作台" || updated.Public.SEOKeywords != "AI 影视,短剧,画布" || !updated.Public.ICPFilingEnabled || updated.Public.ICPFilingNumber != "蜀ICP备2026000000号-1" {
 		t.Fatalf("UpdateAppearance() = %#v", updated)
+	}
+	if home, err := svc.PublicHome(t.Context()); err != nil || home.Title != updated.Public.SEOTitle || home.Description != updated.Public.SEODescription || home.Keywords != updated.Public.SEOKeywords {
+		t.Fatalf("updated home: %#v, %v", home, err)
 	}
 	for _, assetURL := range []string{updated.Public.LogoURL, updated.Public.DarkLogoURL, updated.Public.AuthVideoURL, updated.Public.AuthVideoPosterURL} {
 		if !strings.HasPrefix(assetURL, "/api/public/appearance/assets/") || !strings.Contains(assetURL, "?v=") {
@@ -320,9 +326,15 @@ func TestResetAppearanceRestoresBuiltInBrandWithoutDeletingResources(t *testing.
 		t.Fatal(err)
 	}
 
+	if home, err := svc.PublicHome(t.Context()); err != nil || home.Brand != "HIMA Studio" {
+		t.Fatalf("custom brand: %#v, %v", home, err)
+	}
 	reset, err := svc.ResetAppearance(admin)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if home, err := svc.PublicHome(t.Context()); err != nil || home.Brand != defaultAppearanceBrandName {
+		t.Fatalf("reset brand: %#v, %v", home, err)
 	}
 	if reset.Configured || reset.BrandName != defaultAppearanceBrandName || reset.BrandSlug != defaultAppearanceBrandSlug || reset.AuthHeroTitle != defaultAppearanceHeroTitle || reset.LogoResourceID != "" || reset.DarkLogoResourceID != "" || !reset.LogoFrameEnabled || reset.Public.Revision != "builtin" || reset.Public.LogoConfigured || reset.Public.DarkLogoConfigured {
 		t.Fatalf("ResetAppearance() = %#v", reset)

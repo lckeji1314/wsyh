@@ -279,6 +279,7 @@ func (s *Service) UpdateAppearance(actor *model.User, value AppearanceSetting) (
 	if err := s.repo.SaveSystemSetting(&setting); err != nil {
 		return nil, err
 	}
+	s.invalidatePublicHome()
 	if err := s.appendAdminAudit(actor, "appearance.update", "system_setting", appearanceSettingKey, "更新外观配置", map[string]any{"before": before, "after": value}); err != nil {
 		return nil, err
 	}
@@ -299,6 +300,7 @@ func (s *Service) ResetAppearance(actor *model.User) (*AdminAppearanceSetting, e
 	if err := s.repo.DeleteSystemSetting(appearanceSettingKey); err != nil {
 		return nil, err
 	}
+	s.invalidatePublicHome()
 	after := defaultAppearanceSetting()
 	if err := s.appendAdminAudit(actor, "appearance.reset", "system_setting", appearanceSettingKey, "恢复默认品牌标识", map[string]any{"before": before, "after": after}); err != nil {
 		return nil, err
