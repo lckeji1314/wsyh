@@ -487,7 +487,7 @@
     background: var(--user-surface-muted);
 }
 
-/* 表单与可整块点击的权限矩阵卡片 */
+/* 授权表单与快捷方案 */
 .mcp-access-form-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(180px, 0.65fr);
@@ -610,38 +610,72 @@
     }
 }
 
-.mcp-access-scopes {
-    display: grid;
-    width: 100%;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-2-5, 10px);
+/* 快速接入与编辑抽屉共用，列数跟随权限区域的实际宽度。 */
+.mcp-access-scope-total {
+    margin-inline-start: var(--space-2);
+    padding: var(--space-half) var(--space-2);
+    border-radius: var(--r-md);
+    background: var(--user-surface-muted);
+    color: var(--user-ink);
+    font-size: var(--fs-caption);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
-.mcp-access-extra-scopes {
+.mcp-access-scopes.ant-checkbox-group {
     display: grid;
     width: 100%;
-    grid-column: 1 / -1;
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-2);
+    gap: var(--space-4);
+    container: mcp-permissions / inline-size;
     overflow-wrap: anywhere;
 }
 
-.mcp-access-extra-scopes .mcp-access-advanced {
-    padding-top: var(--space-2);
-    border-top: 1px solid var(--user-border);
+.mcp-access-scope-hint,
+.mcp-access-scope-count {
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
 }
 
-.mcp-access-extra-scopes summary strong {
+.mcp-access-scope-heading {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-bottom: var(--space-2);
     color: var(--user-ink);
+    font-size: var(--fs-ui);
+}
+
+.mcp-access-scope-heading strong {
     font-weight: 600;
 }
 
-.mcp-access-extra-scopes .ant-checkbox-wrapper:nth-child(odd):last-child {
+.mcp-access-scope-heading::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--user-border);
+}
+
+.mcp-access-scope-count {
+    order: 1;
+    font-variant-numeric: tabular-nums;
+}
+
+.mcp-access-scope-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-1) var(--space-2);
+}
+
+.mcp-access-scope-grid > .ant-checkbox-wrapper:nth-child(odd):last-child {
     grid-column: 1 / -1;
 }
 
-.mcp-access-extra-scopes .ant-checkbox-wrapper-disabled .mcp-access-scope-label {
-    color: var(--user-ink-muted);
+@container mcp-permissions (max-width: 459px) {
+    .mcp-access-scope-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }
 
 .mcp-access-authorization-form > .mcp-access-note {
@@ -652,48 +686,69 @@
     margin-top: var(--space-2);
 }
 
-.mcp-access-scopes .ant-checkbox-wrapper {
+.mcp-access-scope-grid .ant-checkbox-wrapper {
     display: flex;
-    min-height: 58px;
-    margin: 0 !important;
-    padding: 10px 12px;
+    min-width: 0;
+    margin: 0;
+    padding: var(--space-2);
     align-items: flex-start;
-    border: 1px solid var(--user-border);
-    border-radius: 10px;
-    background: var(--user-surface-muted);
+    border: 1px solid transparent;
+    border-radius: var(--r-md);
     transition:
         border-color 160ms ease-out,
         background-color 160ms ease-out;
 }
 
-.mcp-access-scopes .ant-checkbox-wrapper:hover {
+.mcp-access-scope-grid .ant-checkbox-wrapper-checked {
+    border-color: color-mix(in oklch, var(--user-accent) 22%, var(--user-border));
+    background: color-mix(in oklch, var(--user-accent) 6%, var(--user-surface));
+}
+
+.mcp-access-scope-grid .ant-checkbox-wrapper:not(.ant-checkbox-wrapper-disabled):hover {
     border-color: var(--user-border-strong);
+    background: var(--user-surface-muted);
 }
 
-.mcp-access-scopes .ant-checkbox-wrapper-checked {
-    border-color: color-mix(in oklch, var(--user-accent) 52%, var(--user-border));
-    background: color-mix(in oklch, var(--user-accent) 8%, var(--user-surface));
+.mcp-access-scope-grid .ant-checkbox-wrapper:has(input:focus-visible) {
+    outline: 2px solid var(--user-accent);
+    outline-offset: var(--space-half);
 }
 
-.mcp-access-scopes .ant-checkbox {
-    margin-top: 3px;
+.mcp-access-scope-grid .ant-checkbox {
+    margin-top: var(--space-half);
+}
+
+.mcp-access-scope-grid .ant-checkbox-label {
+    min-width: 0;
+    padding-inline-end: 0;
 }
 
 .mcp-access-scope-label,
-.mcp-access-scope-description {
+.mcp-access-scope-description,
+.mcp-access-scope-requires {
     display: block;
     line-height: 1.45;
 }
 
 .mcp-access-scope-label {
     color: var(--user-ink);
-    font-size: 13.5px;
+    font-size: var(--fs-ui);
     font-weight: 600;
 }
 
-.mcp-access-scope-description {
-    margin-top: 2px;
-    font-size: 12px;
+.mcp-access-scope-grid .ant-checkbox-wrapper-disabled .mcp-access-scope-label {
+    color: var(--user-ink-muted);
+}
+
+.mcp-access-scope-description,
+.mcp-access-scope-requires {
+    margin-top: var(--space-half);
+    font-size: var(--fs-caption);
+}
+
+.mcp-access-scope-requires {
+    color: var(--user-ink-muted);
+    font-weight: 500;
 }
 
 .mcp-access-ip-setting {
@@ -1209,8 +1264,7 @@
         align-items: stretch;
     }
 
-    .mcp-access-form-grid,
-    .mcp-access-scopes {
+    .mcp-access-form-grid {
         grid-template-columns: minmax(0, 1fr);
     }
 

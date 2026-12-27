@@ -673,12 +673,65 @@ function authorizationChoice(value: string) {
 
 async function toggleAuthorization(value: string) {
     const input = authorizationChoice(value);
-    const group = input.closest("details");
-    if (group && !group.open) await act(async () => group.querySelector("summary")!.click());
     expect(input.disabled, value).toBe(false);
     await act(async () => input.click());
     await settle();
 }
+
+function expectScopeGroups(selected: number, mode: "standard" | "ecommerce" | "restricted" = "standard") {
+    const form = document.querySelector(".mcp-access-authorization-form")!;
+    const list = form.querySelector(".mcp-access-scopes")!;
+    expect(list.querySelector("details")).toBeNull();
+    const groups = [...list.querySelectorAll('[role="group"][aria-label]')];
+    const values = groups.map((group) => {
+        const inputs = [...group.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+        const checked = inputs.filter((input) => input.checked).length;
+        expect(group.querySelector(".mcp-access-scope-count")?.textContent?.replace(/\s/g, "")).toBe("已选" + checked + "/" + inputs.length);
+        return [group.getAttribute("aria-label"), ...inputs.map((input) => input.value)];
+    });
+    const canvas = ["画布与素材", "read", "write", "resources", "generate"];
+    const data = ["资料与账户", "skills", "projects", "memory"];
+    expect(values).toEqual(
+        mode === "restricted"
+            ? [canvas, data]
+            : [
+                  canvas,
+                  ["专项创作", "drama_read", "drama_write", "remake_read", "remake_write", "digital_human_read", "digital_human_write"],
+                  ["转交与设备", "transfer", "team_transfer", "bridge_read", "bridge_run"],
+                  [...data, "account", ...(mode === "ecommerce" ? ["ecommerce"] : [])],
+              ],
+    );
+    const choices = [...list.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    expect(choices.map((input) => input.value)).toEqual(values.flatMap((group) => group.slice(1)));
+    expect(choices.filter((input) => input.checked)).toHaveLength(selected);
+    expect(form.querySelector(".mcp-access-scope-total")?.textContent?.replace(/\s/g, "")).toBe("已选" + selected + "/" + choices.length);
+}
+
+test("MCP 授权按电商开关展示读取电商，关闭后可撤销已选权限", async () => {
+    const { features, setFeatures } = useUserStore.getState();
+    get.mockImplementation(async (path) => (path === "/canvas-projects" ? { projects: [], hasMore: false } : { items: [] }));
+    try {
+        setFeatures({ ...features, ecommerceEnabled: true });
+        await render(<QuickConnect userId="user-a" />);
+        expectScopeGroups(3, "ecommerce");
+        expect(authorizationChoice("ecommerce").checked).toBe(false);
+        await toggleAuthorization("ecommerce");
+        expect(authorizationChoice("自定义").checked).toBe(true);
+        await toggleAuthorization("selected");
+        expectScopeGroups(3, "restricted");
+        await toggleAuthorization("all");
+        expectScopeGroups(3, "ecommerce");
+        expect(authorizationChoice("ecommerce").checked).toBe(false);
+        await toggleAuthorization("ecommerce");
+        await act(async () => setFeatures({ ...features, ecommerceEnabled: false }));
+        expectScopeGroups(4, "ecommerce");
+        expect(authorizationChoice("ecommerce").checked).toBe(true);
+        await toggleAuthorization("ecommerce");
+        expectScopeGroups(3);
+    } finally {
+        await act(async () => setFeatures(features));
+    }
+});
 
 test("MCP 快捷方案不附带账户级权限，指定画布会清除已选的全局权限", async () => {
     get.mockImplementation(async (path) => {
@@ -692,21 +745,26 @@ test("MCP 快捷方案不附带账户级权限，指定画布会清除已选的�
         return { items: scopes.includes("account") ? [{ name: "account_balance", readOnly: true, description: "查询余额" }] : [] };
     });
     await render(<QuickConnect userId="user-a" />);
-    for (const preset of ["只读分析", "画布创作", "完整创作"]) {
+    for (const [index, preset] of ["只读分析", "画布创作", "完整创作"].entries()) {
         if (!authorizationChoice(preset).checked) await toggleAuthorization(preset);
+        expectScopeGroups(3 + index);
         expect(accountScopes.some((scope) => authorizationChoice(scope).checked)).toBe(false);
     }
     expect(authorizationChoice("generate").checked).toBe(true);
     for (const write of ["drama_write", "remake_write", "digital_human_write", "team_transfer", "bridge_run"]) expect(authorizationChoice(write).disabled).toBe(true);
+    expect(authorizationChoice("remake_write").closest("label")?.textContent).toContain("请先勾选「读取智能复刻」");
     for (const scope of accountScopes) await toggleAuthorization(scope);
+    expectScopeGroups(16);
+    expect(authorizationChoice("remake_write").closest("label")?.textContent).not.toContain("请先勾选");
     expect(host.textContent).toContain("将媒体传至目标电脑并写入文件");
     for (let attempt = 0; attempt < 40 && !host.querySelector(".mcp-capabilities summary"); attempt++) await settle();
     expect(host.querySelector(".mcp-capabilities summary")?.textContent).toContain("查看 1 项可用工具");
     expect(host.querySelector(".mcp-capabilities li")?.textContent).toContain("account_balance");
     await toggleAuthorization("selected");
-    expect(host.querySelector(".mcp-access-extra-scopes input")).toBeNull();
+    expectScopeGroups(5, "restricted");
     expect(post.mock.calls.at(-1)?.[1]).toEqual({ scopes: ["read", "skills", "resources", "write", "generate"], restricted: true });
     await toggleAuthorization("all");
+    expectScopeGroups(5);
     expect(accountScopes.some((scope) => authorizationChoice(scope).checked)).toBe(false);
 });
 
@@ -716,10 +774,13 @@ test("MCP 授权编辑保留明确勾选的权限，撤销读取同时移除对�
     patch.mockImplementation(async (_path, input) => ({ ...token, ...(input as MCPAccessTokenUpdateInput), revision: token.revision + 1 }));
     await render(<TokenManager userId="user-a" onConnect={() => {}} />);
     await click("编辑");
+    expectScopeGroups(15);
     expect(accountScopes.every((scope) => authorizationChoice(scope).checked)).toBe(true);
     for (const read of ["drama_read", "remake_read", "digital_human_read", "bridge_read", "resources"]) await toggleAuthorization(read);
     for (const scope of ["drama_write", "remake_write", "digital_human_write", "bridge_run", "transfer", "team_transfer", "generate"]) expect(authorizationChoice(scope).checked).toBe(false);
+    expectScopeGroups(3);
     await toggleAuthorization("generate");
+    expectScopeGroups(5);
     expect(authorizationChoice("resources").checked).toBe(true);
     expect(authorizationChoice("transfer").checked).toBe(false);
     await click("保存授权");

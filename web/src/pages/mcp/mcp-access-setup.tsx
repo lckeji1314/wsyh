@@ -1,5 +1,5 @@
 import { App, Button, Checkbox, DatePicker, Form, Input, Popconfirm, Radio, Select, Skeleton, Switch } from "antd";
-import { Check, Clock3, Copy, Globe, KeyRound, Layers, Pencil, Plus, ShieldCheck, Sparkles, Terminal } from "lucide-react";
+import { Check, Clapperboard, Clock3, ContactRound, Copy, Globe, KeyRound, Layers, type LucideIcon, MonitorSmartphone, Pencil, Plus, ShieldCheck, Sparkles, Terminal } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import dayjs, { type Dayjs } from "dayjs";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -30,29 +30,31 @@ const CANVAS_EDIT_SCOPES: MCPAccessScope[] = ["read", "write", "resources"];
 const SCOPES: Record<MCPAccessScope, { label: string; description: string; requires?: MCPAccessScope[] }> = {
     read: { label: "读取画布", description: "查看画布、节点与任务状态" },
     write: { label: "编辑画布", description: "创建和修改节点、连线及布局" },
-    generate: { label: "生成媒体", description: "准备生成请求，经你审批后提交", requires: CANVAS_EDIT_SCOPES },
-    skills: { label: "读取技能", description: "查找并读取有权使用的技能" },
-    resources: { label: "读取素材", description: "查找并访问有权使用的素材" },
+    generate: { label: "生成媒体", description: "申请生成媒体，经你审批后提交", requires: CANVAS_EDIT_SCOPES },
+    skills: { label: "读取技能", description: "查找和查看可用技能" },
+    resources: { label: "读取素材", description: "查找和查看可用素材" },
     projects: { label: "读取项目", description: "查看项目及创作上下文" },
     memory: { label: "读取记忆", description: "读取你的助手记忆与偏好" },
-    ecommerce: { label: "读取电商", description: "只读本人全部商品资料、策划、已同步分镜及作品摘要，包含后续更新" },
-    account: { label: "读取账户与余额", description: "查看账户身份、用户组及可用和冻结积分" },
+    ecommerce: { label: "读取电商", description: "查看全部商品资料、策划、已同步分镜和作品摘要，含后续更新" },
+    account: { label: "读取账户与余额", description: "查看账户、用户组、可用与冻结积分" },
     drama_read: { label: "读取短剧", description: "查看短剧项目、内容和制作进度" },
-    drama_write: { label: "编辑短剧", description: "创建草稿，申请开工、暂停、恢复或重试", requires: ["drama_read"] },
+    drama_write: { label: "编辑短剧", description: "创建草稿、暂停制作，申请开工、恢复或重试", requires: ["drama_read"] },
     remake_read: { label: "读取智能复刻", description: "查看复刻记录、模板和拆镜结果" },
-    remake_write: { label: "编辑智能复刻", description: "拆镜、改编草稿、套用模板并申请制作", requires: ["remake_read"] },
+    remake_write: { label: "编辑智能复刻", description: "拆镜、改编、套用模板并申请制作", requires: ["remake_read"] },
     digital_human_read: { label: "读取数字人", description: "查看数字人档案、音色和表演记录" },
-    digital_human_write: { label: "编辑数字人", description: "导入角色、修改档案并申请制作。肖像、声音和动作须由你确认使用权", requires: ["digital_human_read"] },
-    transfer: { label: "画布转交", description: "申请导出或导入画布包，可能包含素材原文件", requires: CANVAS_EDIT_SCOPES },
-    team_transfer: { label: "团队转交", description: "查看你拥有的团队及画布目录，申请跨空间复制画布或发布素材，会占用接收方容量", requires: ["transfer"] },
-    bridge_read: { label: "读取本地设备", description: "查看已配对设备、可用功能、媒体产物摘要和本授权的设备任务" },
-    bridge_run: { label: "运行本地任务", description: "申请媒体质检、创建剪映草稿或运行 ComfyUI 文生图，可直接请求取消本授权的设备任务", requires: ["bridge_read"] },
+    digital_human_write: { label: "编辑数字人", description: "导入角色、编辑档案和申请制作，须确认肖像、声音与动作使用权", requires: ["digital_human_read"] },
+    transfer: { label: "画布转交", description: "申请导入或导出画布包，可能包含素材原件", requires: CANVAS_EDIT_SCOPES },
+    team_transfer: { label: "团队转交", description: "查看你拥有的团队及画布目录，申请跨空间复制画布或发布素材，占用接收方容量", requires: ["transfer"] },
+    bridge_read: { label: "读取本地设备", description: "查看已配对设备、功能、产物摘要及本授权的任务" },
+    bridge_run: { label: "运行本地任务", description: "申请媒体质检、剪映草稿或 ComfyUI 文生图，可直接请求取消本授权的设备任务", requires: ["bridge_read"] },
 };
-const BASE_SCOPES: MCPAccessScope[] = ["read", "write", "generate", "skills", "resources", "projects", "memory", "ecommerce"];
-const EXTRA_SCOPE_GROUPS: Array<{ label: string; scopes: MCPAccessScope[] }> = [
-    { label: "账户与短剧工坊", scopes: ["drama_read", "drama_write", "account"] },
-    { label: "智能复刻与数字人", scopes: ["remake_read", "remake_write", "digital_human_read", "digital_human_write"] },
-    { label: "画布转交与本地设备", scopes: ["transfer", "team_transfer", "bridge_read", "bridge_run"] },
+// 画布范围独立于界面分组。调换显示顺序不会把账号级权限带入指定画布。
+const CANVAS_SCOPES: MCPAccessScope[] = ["read", "write", "generate", "skills", "resources", "projects", "memory"];
+const SCOPE_GROUPS: Array<{ label: string; icon: LucideIcon; scopes: MCPAccessScope[] }> = [
+    { label: "画布与素材", icon: Layers, scopes: ["read", "write", "resources", "generate"] },
+    { label: "专项创作", icon: Clapperboard, scopes: ["drama_read", "drama_write", "remake_read", "remake_write", "digital_human_read", "digital_human_write"] },
+    { label: "转交与设备", icon: MonitorSmartphone, scopes: ["transfer", "team_transfer", "bridge_read", "bridge_run"] },
+    { label: "资料与账户", icon: ContactRound, scopes: ["skills", "projects", "memory", "account", "ecommerce"] },
 ];
 const PRESETS: Array<{ label: string; scopes: MCPAccessScope[] }> = [
     { label: "只读分析", scopes: ["read", "skills", "resources"] },
@@ -61,7 +63,7 @@ const PRESETS: Array<{ label: string; scopes: MCPAccessScope[] }> = [
 ];
 
 function canvasOnlyScopes(scopes: MCPAccessScope[]) {
-    return scopes.filter((scope) => BASE_SCOPES.includes(scope) && scope !== "ecommerce");
+    return scopes.filter((scope) => CANVAS_SCOPES.includes(scope));
 }
 
 function changeScopes(values: MCPAccessScope[], previous: MCPAccessScope[]) {
@@ -263,6 +265,13 @@ function AuthorizationForm({
         const timer = window.setTimeout(() => setSearchTerm(search), 250);
         return () => window.clearTimeout(timer);
     }, [search]);
+    const showEcommerce = ecommerceEnabled || scopes.includes("ecommerce");
+    const visibleGroups = SCOPE_GROUPS.map((group) => {
+        const visible = canvasScope === "selected" ? canvasOnlyScopes(group.scopes) : group.scopes.filter((scope) => scope !== "ecommerce" || showEcommerce);
+        return { ...group, scopes: visible, count: visible.filter((scope) => scopes.includes(scope)).length };
+    }).filter((group) => group.scopes.length > 0);
+    const total = visibleGroups.reduce((sum, group) => sum + group.scopes.length, 0);
+
     const renderScope = (scope: MCPAccessScope) => {
         const { label, description, requires } = SCOPES[scope];
         const missing = scope === "generate" ? [] : (requires?.filter((value) => !scopes.includes(value)) ?? []);
@@ -270,7 +279,7 @@ function AuthorizationForm({
             <Checkbox value={scope} key={scope} disabled={busy || (missing.length > 0 && !scopes.includes(scope))}>
                 <span className="mcp-access-scope-label">{label}</span>
                 <span className="mcp-access-scope-description">{description}</span>
-                {missing.length > 0 && <span className="mcp-access-scope-description">请先勾选{missing.map((value) => `「${scopeLabel(value)}」`).join("、")}</span>}
+                {missing.length > 0 && <span className="mcp-access-scope-requires">请先勾选{missing.map((value) => `「${scopeLabel(value)}」`).join("、")}</span>}
             </Checkbox>
         );
     };
@@ -344,30 +353,34 @@ function AuthorizationForm({
                     }}
                 />
             </Form.Item>
-            <Form.Item name="scopes" label="允许的功能" rules={[{ required: true, type: "array", min: 1, message: "至少选择一项功能。" }]} getValueFromEvent={(values: MCPAccessScope[]) => changeScopes(values, scopes)}>
-                <Checkbox.Group className="mcp-access-scopes">
-                    {BASE_SCOPES.filter((scope) => scope !== "ecommerce" || (canvasScope === "all" && (ecommerceEnabled || scopes.includes("ecommerce")))).map(renderScope)}
-                    <div className="mcp-access-extra-scopes">
-                        {canvasScope === "selected" ? (
-                            <p className="mcp-access-muted">指定画布时，电商、账户、短剧、智能复刻、数字人、画布转交和本地设备的全局权限均不可用。切回全部画布后须重新勾选。</p>
-                        ) : (
-                            <>
-                                <p className="mcp-access-muted">以下权限须逐项勾选，已有令牌和快捷方案不会自动获得。取消读取权限会同时取消依赖它的操作。</p>
-                                {EXTRA_SCOPE_GROUPS.map((group) => {
-                                    const selected = group.scopes.filter((scope) => scopes.includes(scope));
-                                    return (
-                                        <details key={group.label} className="mcp-access-advanced">
-                                            <summary>
-                                                <strong>{group.label}</strong> · {selected.length ? `已选${selected.map(scopeLabel).join("、")}` : "未选择"}
-                                            </summary>
-                                            <div className="mcp-access-scopes">{group.scopes.map(renderScope)}</div>
-                                        </details>
-                                    );
-                                })}
-                                {(scopes.includes("remake_read") || scopes.includes("digital_human_read")) && !scopes.includes("resources") && <p className="mcp-access-muted">读写含素材的复刻或数字人记录还需勾选「读取素材」。</p>}
-                            </>
-                        )}
-                    </div>
+            <Form.Item
+                name="scopes"
+                label={
+                    <>
+                        允许的功能
+                        <span className="mcp-access-scope-total" aria-live="polite" aria-atomic="true">
+                            已选 {scopes.length} / {total}
+                        </span>
+                    </>
+                }
+                rules={[{ required: true, type: "array", min: 1, message: "至少选择一项功能。" }]}
+                getValueFromEvent={(values: MCPAccessScope[]) => changeScopes(values, scopes)}
+            >
+                <Checkbox.Group className="mcp-access-scopes" aria-label="允许的功能">
+                    <p className="mcp-access-scope-hint">{canvasScope === "selected" ? "指定画布时，专项创作、转交、设备、账户和电商权限不可用。切回全部画布后需重新勾选。" : "快捷方案以外的权限需单独勾选。取消某项权限时，也会取消依赖它的权限。"}</p>
+                    {visibleGroups.map(({ label, icon: Icon, scopes: items, count }) => (
+                        <div key={label} className="mcp-access-scope-group" role="group" aria-label={label}>
+                            <div className="mcp-access-scope-heading">
+                                <Icon aria-hidden className="size-4" />
+                                <strong>{label}</strong>
+                                <span className="mcp-access-scope-count">
+                                    已选 {count} / {items.length}
+                                </span>
+                            </div>
+                            <div className="mcp-access-scope-grid">{items.map(renderScope)}</div>
+                        </div>
+                    ))}
+                    {(scopes.includes("remake_read") || scopes.includes("digital_human_read")) && !scopes.includes("resources") && <p className="mcp-access-scope-hint">读写含素材的复刻或数字人记录还需勾选「读取素材」。</p>}
                 </Checkbox.Group>
             </Form.Item>
             <ScopeNotice scopes={scopes} />
