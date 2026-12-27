@@ -1,6 +1,6 @@
 import { createClientUUID } from "@/lib/client-id";
 import { App, Button, Input } from "antd";
-import { AlertCircle, PackageOpen, PanelRightClose, PanelRightOpen, PencilLine, ChevronDown, Clapperboard, Image as ImageIcon, LoaderCircle, Minus, Plus, RotateCcw, Save, Sparkles } from "lucide-react";
+import { AlertCircle, PackageOpen, PanelRightClose, PanelRightOpen, PencilLine, ChevronDown, Clapperboard, LayoutTemplate, Image as ImageIcon, LoaderCircle, Minus, Plus, RotateCcw, Save, Sparkles } from "lucide-react";
 import { CachedResourceImage } from "@/components/cached-resource-image";
 import { HistoryIcon, LightbulbIcon } from "@/components/ui/ecommerce-icons";
 import { WorkspacePage } from "@/components/layout/workspace-page";
@@ -79,6 +79,7 @@ import {
 } from "@/services/api/ecommerce";
 import { logicalModelIDForConfig, modelDisplayName, modelOptionName, resolveModelChannel, selectableModelsByCapability, useEffectiveConfig } from "@/stores/use-config-store";
 import { displayImageSizeChoices, imageTypes, labelOf, languages, platforms, imageSizeLabel as ratioLabel } from "./catalog";
+import { RatioPicker } from "./ratio-picker";
 import { CommerceMarketPicker, PlatformMark } from "./market-picker";
 import { CommerceDirectionCards, directionDescription } from "./direction-cards";
 import { CommerceStylePicker } from "./style-picker";
@@ -229,11 +230,6 @@ function commerceKnowledgeRules(context: unknown): string {
         .join("；");
 }
 
-function ratioPreview(value: string) {
-    const parts = value.split(/[:x×]/).map(Number);
-    const ratio = parts.length === 2 && parts.every((part) => Number.isFinite(part) && part > 0) ? parts[0] / parts[1] : 1;
-    return { width: Math.max(9, Math.round(ratio >= 1 ? 22 : 22 * ratio)), height: Math.max(9, Math.round(ratio >= 1 ? 22 / ratio : 22)) };
-}
 const errorText = (cause: unknown) => (cause instanceof Error ? cause.message : "操作失败，请稍后重试");
 const mergeTaskAssets = (incoming: GenerationTask, previous?: GenerationTask): GenerationTask => ({
     ...incoming,
@@ -3018,6 +3014,30 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             />
         </div>
     );
+    const productBar = (kind: "image" | "video", filters: ReactNode) => {
+        const hasBrief = Boolean(draft.productName.trim() || draft.description.trim() || draft.claims.trim());
+        const coverId = (productReferences.find((item) => item.role === "primary") ?? productReferences[0])?.resourceId;
+        const imagePurpose = currentView === "tools" ? "图片工具" : currentView === "remake" ? "参考案例" : currentView === "template" ? "使用模板" : selectedQuickType;
+        const summary = [kind === "image" && imagePurpose, draft.category, draft.claims || draft.description, labelOf(platforms, draft.platform)].filter(Boolean).join(" · ");
+        const openBrief = () => setProductDrawerOpen(true);
+        return (
+            <div className="ecs-project-line ecs-product-bar" data-empty={!hasBrief}>
+                <button type="button" className="ecs-product-bar-main" aria-haspopup="dialog" aria-expanded={productDrawerOpen} onClick={openBrief}>
+                    <span className="ecs-product-bar-cover" aria-hidden>
+                        {coverId ? <CachedResourceImage storageKey={resourceStorageKey(coverId)} variant="thumbnail" alt="" fallback={<PackageOpen size={17} />} /> : <PackageOpen size={17} />}
+                    </span>
+                    <span className="ecs-product-bar-text">
+                        <strong>{hasBrief ? draft.productName || project?.name || "商品资料" : "待补充商品资料"}</strong>
+                        {hasBrief && summary && <span title={summary}>{summary}</span>}
+                    </span>
+                </button>
+                {filters}
+                <Button icon={<PencilLine size={14} aria-hidden />} aria-haspopup="dialog" aria-expanded={productDrawerOpen} onClick={openBrief}>
+                    {hasBrief ? "编辑资料" : "去填写资料"}
+                </Button>
+            </div>
+        );
+    };
     const methodPicker = (kind: "image" | "video", method: CreationMethod) => (
         <div className="ecs-creation-method">
             <SegmentedControl<CreationMethod>
@@ -3026,9 +3046,9 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                 value={method}
                 disabled={!!openingStudio || busy || uploading || restoring || confirmOpen}
                 options={[
-                    { value: "create", label: "自由创作" },
-                    { value: "remake", label: kind === "image" ? "参考案例" : "参考视频" },
-                    { value: "template", label: "使用模板" },
+                    { value: "create", icon: <Sparkles size={15} aria-hidden />, label: "自由创作" },
+                    { value: "remake", icon: kind === "image" ? <ImageIcon size={15} aria-hidden /> : <Clapperboard size={15} aria-hidden />, label: kind === "image" ? "参考案例" : "参考视频" },
+                    { value: "template", icon: <LayoutTemplate size={15} aria-hidden />, label: "使用模板" },
                 ]}
                 onChange={(next) => {
                     if (kind === "image") changeImageView(next);
@@ -3037,11 +3057,13 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             />
         </div>
     );
+    const imageMethod = ecommerceEnabled && !videoActive && (currentView === "create" || currentView === "remake" || currentView === "template") && methodPicker("image", currentView);
     const personaModel = (
         <div className="ecs-field">
             <span>用数字人造型作为主模特</span>
             <DigitalHumanPicker
                 key={draft.modelEnabled ? draft.primaryModelResourceId : "off"}
+                emptyText="暂无数字人配置"
                 requireImage
                 disabled={briefDisabled || confirmOpen}
                 onChange={(person) => {
@@ -3291,65 +3313,33 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                                     </button>
                                 </AntTooltip>
                                 <AntTooltip title="新建商品创作">
-                                    <button type="button" className="ecs-icon-button ecs-new-project" aria-label="新建项目" disabled={!ecommerceEnabled || busy || uploading || Boolean(activeImages)} onClick={newProject}>
-                                        <Plus size={16} />
-                                        <span>
-                                            新建<span className="sr-only">项目</span>
-                                        </span>
+                                    <button type="button" className="ecs-icon-button" aria-label="新建项目" disabled={!ecommerceEnabled || busy || uploading || Boolean(activeImages)} onClick={newProject}>
+                                        <Plus size={16} aria-hidden />
+                                        <span className="sr-only">新建项目</span>
                                     </button>
                                 </AntTooltip>
                             </div>
                         </header>
                         {!start &&
-                            (() => {
-                                const hasBrief = Boolean(draft.productName.trim() || draft.description.trim() || draft.claims.trim());
-                                const coverId = (productReferences.find((item) => item.role === "primary") ?? productReferences[0])?.resourceId;
-                                const summary = hasBrief
-                                    ? [
-                                          currentView === "tools" ? "图片工具" : currentView === "remake" ? "参考案例" : currentView === "template" ? "使用模板" : selectedQuickType,
-                                          draft.category,
-                                          draft.claims || draft.description,
-                                          labelOf(platforms, draft.platform),
-                                      ]
-                                          .filter(Boolean)
-                                          .join(" · ")
-                                    : "填写商品名称与卖点，出图更贴合实物";
-                                return (
-                                    <div className="ecs-project-line ecs-product-bar" data-empty={!hasBrief}>
-                                        <button type="button" className="ecs-product-bar-main" aria-haspopup="dialog" aria-expanded={productDrawerOpen} onClick={() => setProductDrawerOpen(true)}>
-                                            <span className="ecs-product-bar-cover" aria-hidden>
-                                                {coverId ? <CachedResourceImage storageKey={resourceStorageKey(coverId)} variant="thumbnail" alt="" fallback={<PackageOpen size={17} />} /> : <PackageOpen size={17} />}
-                                            </span>
-                                            <span className="ecs-product-bar-text">
-                                                <strong>{hasBrief ? draft.productName || project?.name || "商品资料" : "待补充商品资料"}</strong>
-                                                <span>{summary}</span>
-                                            </span>
-                                        </button>
-                                        <div className="ecs-product-bar-actions">
-                                            {imageTab === "works" && imageToolsAvailable && (
-                                                <SegmentedControl<ImageHistory>
-                                                    size="sm"
-                                                    ariaLabel="商品图片作品范围"
-                                                    value={toolHistory ? view : "works"}
-                                                    disabled={!!openingStudio || busy || uploading || restoring}
-                                                    onChange={changeImageView}
-                                                    options={[...(hasWorks ? [{ value: "works" as const, label: "方案交付" }] : []), { value: "productWorks", label: "本商品" }, { value: "allWorks", label: "全部历史" }]}
-                                                />
-                                            )}
-                                            <button type="button" className={`ecs-product-bar-cta${hasBrief ? "" : " is-primary"}`} aria-haspopup="dialog" aria-expanded={productDrawerOpen} onClick={() => setProductDrawerOpen(true)}>
-                                                <PencilLine size={14} aria-hidden />
-                                                {hasBrief ? "编辑资料" : "去填写资料"}
-                                            </button>
-                                        </div>
-                                    </div>
-                                );
-                            })()}
+                            productBar(
+                                "image",
+                                imageTab === "works" && imageToolsAvailable && (
+                                    <SegmentedControl<ImageHistory>
+                                        size="sm"
+                                        ariaLabel="商品图片作品范围"
+                                        value={toolHistory ? view : "works"}
+                                        disabled={!!openingStudio || busy || uploading || restoring}
+                                        onChange={changeImageView}
+                                        options={[...(hasWorks ? [{ value: "works" as const, label: "方案交付" }] : []), { value: "productWorks", label: "本商品" }, { value: "allWorks", label: "全部历史" }]}
+                                    />
+                                ),
+                            )}
                         {!ecommerceEnabled ? (
                             <p className="ecs-paused" role="status">
                                 电商创作暂未开放。历史方案和作品仍可查看与下载。
                             </p>
                         ) : null}
-                        {ecommerceEnabled && !videoActive && (currentView === "create" || currentView === "remake" || currentView === "template") && methodPicker("image", currentView)}
+                        {imageMethod}
                         {currentView === "remake" && !videoActive && remakePanel("image")}
                         {currentView === "template" && !videoActive && templatePanel("image")}
                         {toolPanel && (
@@ -3515,14 +3505,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                                                                     {modelDisplayName(config, draft.imageModel)} 支持 {ratioDisplayChoices.length} 种
                                                                 </small>
                                                             </span>
-                                                            <div className="ecs-ratio-grid" key={draft.imageModel}>
-                                                                {ratioDisplayChoices.map(({ label, value }) => (
-                                                                    <button type="button" key={label} className="ecs-choice" aria-pressed={ratioLabel(draft.ratio) === label} onClick={() => update("ratio", value)}>
-                                                                        <span className="ecs-ratio-icon" style={ratioPreview(value)} aria-hidden="true" />
-                                                                        {label}
-                                                                    </button>
-                                                                ))}
-                                                            </div>
+                                                            <RatioPicker key={draft.imageModel} label="图片比例" options={ratioDisplayChoices} value={draft.ratio} onChange={(value) => update("ratio", value)} />
                                                         </div>
                                                     )}
                                                     <div className="ecs-field-row">
@@ -4010,50 +3993,27 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                                 </button>
                             </AntTooltip>
                             <AntTooltip title="新建商品创作">
-                                <button type="button" className="ecs-icon-button ecs-new-project" aria-label="新建项目" disabled={busy || uploading || Boolean(activeImages)} onClick={newProject}>
-                                    <Plus size={16} />
-                                    <span>
-                                        新建<span className="sr-only">项目</span>
-                                    </span>
+                                <button type="button" className="ecs-icon-button" aria-label="新建项目" disabled={busy || uploading || Boolean(activeImages)} onClick={newProject}>
+                                    <Plus size={16} aria-hidden />
+                                    <span className="sr-only">新建项目</span>
                                 </button>
                             </AntTooltip>
                         </div>
                     </header>
-                    {(() => {
-                        const hasBrief = Boolean(draft.productName.trim() || draft.description.trim() || draft.claims.trim());
-                        const coverId = (productReferences.find((item) => item.role === "primary") ?? productReferences[0])?.resourceId;
-                        const summary = hasBrief ? [draft.category, draft.claims || draft.description, labelOf(platforms, draft.platform)].filter(Boolean).join(" · ") : "填写商品名称与卖点，脚本和视频更贴合实物";
-                        return (
-                            <div className="ecs-project-line ecs-product-bar" data-empty={!hasBrief}>
-                                <button type="button" className="ecs-product-bar-main" aria-haspopup="dialog" aria-expanded={productDrawerOpen} onClick={() => setProductDrawerOpen(true)}>
-                                    <span className="ecs-product-bar-cover" aria-hidden>
-                                        {coverId ? <CachedResourceImage storageKey={resourceStorageKey(coverId)} variant="thumbnail" alt="" fallback={<PackageOpen size={17} />} /> : <PackageOpen size={17} />}
-                                    </span>
-                                    <span className="ecs-product-bar-text">
-                                        <strong>{hasBrief ? draft.productName || project?.name || "商品资料" : "待补充商品资料"}</strong>
-                                        <span>{summary}</span>
-                                    </span>
-                                </button>
-                                <div className="ecs-product-bar-actions">
-                                    {workspaceMode === "videoWorks" && (
-                                        <SegmentedControl<"product" | "all">
-                                            ariaLabel="商品视频历史范围"
-                                            value={historyMode}
-                                            onChange={setHistoryMode}
-                                            options={[
-                                                { value: "product", label: "本商品" },
-                                                { value: "all", label: "全部历史" },
-                                            ]}
-                                        />
-                                    )}
-                                    <button type="button" className={`ecs-product-bar-cta${hasBrief ? "" : " is-primary"}`} aria-haspopup="dialog" aria-expanded={productDrawerOpen} onClick={() => setProductDrawerOpen(true)}>
-                                        <PencilLine size={14} aria-hidden />
-                                        {hasBrief ? "编辑资料" : "去填写资料"}
-                                    </button>
-                                </div>
-                            </div>
-                        );
-                    })()}
+                    {productBar(
+                        "video",
+                        workspaceMode === "videoWorks" && (
+                            <SegmentedControl<"product" | "all">
+                                ariaLabel="商品视频历史范围"
+                                value={historyMode}
+                                onChange={setHistoryMode}
+                                options={[
+                                    { value: "product", label: "本商品" },
+                                    { value: "all", label: "全部历史" },
+                                ]}
+                            />
+                        ),
+                    )}
                     {videoActive && videoTab === "video" && methodPicker("video", workspaceMode === "videoRemake" ? "remake" : workspaceMode === "videoTemplate" ? "template" : "create")}
                     {workspaceMode === "videoRemake" && remakePanel("video")}
                     {workspaceMode === "videoTemplate" && templatePanel("video")}

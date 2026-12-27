@@ -802,6 +802,7 @@ function ScriptEditor({ scope, projectId, draft, onProductChange, productDisable
                                     <DigitalHumanPicker
                                         key={shot.resourceId}
                                         requireImage
+                                        emptyText="暂无数字人配置"
                                         disabled={frameBusy}
                                         onChange={(person) => {
                                             if (person?.imageResourceId)

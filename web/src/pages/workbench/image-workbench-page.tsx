@@ -2075,10 +2075,10 @@ export function WorkbenchPage({
                         )}
                         {productStudio.product}
                         {active && kind === "video" && targets.some((target) => target.accept.includes("image") && (!target.slotKey || target.slotName?.includes("参考"))) && (
-                            <div className="ecs-field">
-                                <span>数字人造型 · 作为视频参考图</span>
+                            <ComposerSection title="数字人造型" hint="作为视频参考图">
                                 <DigitalHumanPicker
                                     requireImage
+                                    emptyText="暂无数字人配置"
                                     disabled={receivingFrame || assigning || restoring || busy}
                                     onChange={(person) => {
                                         if (!person?.imageResourceId) return;
@@ -2087,7 +2087,7 @@ export function WorkbenchPage({
                                         );
                                     }}
                                 />
-                            </div>
+                            </ComposerSection>
                         )}
                     </div>
                 )}

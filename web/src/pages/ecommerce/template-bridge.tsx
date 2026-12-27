@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { App, Button, Input, InputNumber, Select } from "antd";
-import { BookmarkPlus, LayoutTemplate } from "lucide-react";
+import { BookmarkPlus, Clapperboard, Images, LayoutTemplate } from "lucide-react";
 import { Link } from "react-router";
 import { AppModal } from "@/components/ui/product/app-modal";
+import { EmptyState } from "@/components/ui/product/empty-state";
 import { createClientUUID } from "@/lib/client-id";
 import { fillTemplatePlan, isTemplate, reusableTemplate, templateIssue } from "@/lib/remake/templates";
 import type { RemakePlan, RemakeShot, RemakeTemplate } from "@/lib/remake/types";
@@ -356,23 +357,23 @@ export function CommerceTemplateBridge(props: BridgeProps) {
                 {errorMessage(library.error)} <Button onClick={() => void library.refetch()}>重试</Button>
             </div>
         );
+    if (!templates.length) {
+        const isVideo = props.kind === "video";
+        return <EmptyState role="status" className="min-h-0 flex-1 justify-center-safe overflow-y-auto max-[360px]:max-h-52" size="compact" icon={isVideo ? Clapperboard : Images} title={isVideo ? "暂无视频模板" : "暂无图片模板"} />;
+    }
     return (
         <>
             <div className="ecs-remake-row" style={{ paddingBlock: "var(--space-2)" }}>
-                {templates.length ? (
-                    <Select
-                        aria-label="选择复刻模板"
-                        showSearch={{ optionFilterProp: "label" }}
-                        disabled={props.disabled}
-                        placeholder="选择模板"
-                        style={{ width: "min(100%, 26rem)" }}
-                        options={templates.map((item) => ({ label: item.name + " · v" + item.version, value: item.id }))}
-                        value={selected?.id}
-                        onChange={setSelectedId}
-                    />
-                ) : (
-                    <p>暂无{props.kind === "video" ? "视频" : "图片"}模板。先从参考分析结果或已有方案保存一份模板。</p>
-                )}
+                <Select
+                    aria-label="选择复刻模板"
+                    showSearch={{ optionFilterProp: "label" }}
+                    disabled={props.disabled}
+                    placeholder="选择模板"
+                    style={{ width: "min(100%, 26rem)" }}
+                    options={templates.map((item) => ({ label: item.name + " · v" + item.version, value: item.id }))}
+                    value={selected?.id}
+                    onChange={setSelectedId}
+                />
                 <Link to={selected ? "/remake?templateId=" + encodeURIComponent(selected.id) : "/remake"}>在智能复刻中打开</Link>
             </div>
             {selected && <TemplateReview key={[selected.id, selected.version, props.draft.productName, props.draft.references.find((item) => item.role === "primary")?.resourceId].join(":")} props={props} template={selected} templates={templates} />}

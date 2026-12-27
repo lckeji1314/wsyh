@@ -79,12 +79,10 @@
     font-weight: 500;
     border-radius: var(--r-md);
 }
-.ecs-remake .ecommerce-reference-upload-button:first-child {
-    color: var(--control-selected-fg);
-    background: var(--control-selected-bg);
+.ecs-remake .ecommerce-reference-upload-button:hover:not(:disabled) {
+    background: var(--user-surface-hover);
     border-color: var(--control-selected-border);
 }
-.ecs-remake .ecommerce-reference-upload-button:hover,
 .ecs-remake-thumb button:hover:not(:disabled) {
     color: var(--user-accent);
     border-color: currentColor;
