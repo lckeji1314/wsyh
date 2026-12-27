@@ -487,17 +487,13 @@
     background: var(--user-surface-muted);
 }
 
-/* 授权表单与快捷方案 */
+/* 授权表单 */
 .mcp-access-form-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(180px, 0.65fr);
     gap: var(--space-4);
 }
 
-.mcp-presets {
-    display: flex;
-    flex-wrap: wrap;
-}
 .mcp-capabilities {
     display: grid;
     gap: var(--space-2);
@@ -603,10 +599,6 @@
     }
     .mcp-history-filters > :first-child {
         grid-column: 1/-1;
-    }
-    .mcp-presets .ant-radio-button-wrapper {
-        padding-inline: var(--space-2);
-        font-size: var(--fs-label);
     }
 }
 

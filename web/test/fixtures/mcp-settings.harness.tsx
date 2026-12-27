@@ -703,6 +703,13 @@ async function toggleAuthorization(value: string) {
     await settle();
 }
 
+function expectManualScopeSelection() {
+    const form = document.querySelector(".mcp-access-authorization-form")!;
+    expect(form.textContent).not.toContain("快捷授权方案");
+    const radios = [...form.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+    expect(radios.map((input) => input.value)).toEqual(["all", "selected"]);
+}
+
 function expectScopeGroups(selected: number, mode: "standard" | "ecommerce" | "restricted" = "standard") {
     const list = document.querySelector(".mcp-access-authorization-form .mcp-access-scopes")!;
     const canvas = ["画布与素材", "read", "write", "resources", "generate"];
@@ -793,7 +800,8 @@ test("MCP 授权按电商开关展示读取电商，关闭后可撤销已选权�
         expectScopeGroups(3, "ecommerce");
         expect(authorizationChoice("ecommerce").checked).toBe(false);
         await toggleAuthorization("ecommerce");
-        expect(authorizationChoice("自定义").checked).toBe(true);
+        expectScopeGroups(4, "ecommerce");
+        expect(authorizationChoice("ecommerce").checked).toBe(true);
         await toggleAuthorization("selected");
         expectScopeGroups(3, "restricted");
         await toggleAuthorization("all");
@@ -810,7 +818,7 @@ test("MCP 授权按电商开关展示读取电商，关闭后可撤销已选权�
     }
 });
 
-test("MCP 快捷方案不附带账户级权限，指定画布会清除已选的全局权限", async () => {
+test("MCP 新建授权默认仅读取画布、技能和素材，手动勾选后指定画布会清除全局权限", async () => {
     get.mockImplementation(async (path) => {
         if (path === "/mcp-access/tokens") return { items: [] };
         if (path === "/canvas-projects") return { projects: [], hasMore: false };
@@ -822,12 +830,17 @@ test("MCP 快捷方案不附带账户级权限，指定画布会清除已选的�
         return { items: scopes.includes("account") ? [{ name: "account_balance", readOnly: true, description: "查询余额" }] : [] };
     });
     await render(<QuickConnect userId="user-a" />);
-    for (const [index, preset] of ["只读分析", "画布创作", "完整创作"].entries()) {
-        if (!authorizationChoice(preset).checked) await toggleAuthorization(preset);
-        expectScopeGroups(3 + index);
-        expect(accountScopes.some((scope) => authorizationChoice(scope).checked)).toBe(false);
-    }
+    expectManualScopeSelection();
+    expectScopeGroups(3);
+    for (const scope of ["read", "skills", "resources"]) expect(authorizationChoice(scope).checked).toBe(true);
+    await toggleAuthorization("write");
+    expectScopeGroups(4);
+    expect(authorizationChoice("write").checked).toBe(true);
+    expect(authorizationChoice("generate").checked).toBe(false);
+    await toggleAuthorization("generate");
+    expectScopeGroups(5);
     expect(authorizationChoice("generate").checked).toBe(true);
+    expect(accountScopes.some((scope) => authorizationChoice(scope).checked)).toBe(false);
     for (const write of ["drama_write", "remake_write", "digital_human_write", "team_transfer", "bridge_run"]) expect(authorizationChoice(write).disabled).toBe(true);
     expect(authorizationChoice("remake_write").closest("label")?.textContent).toContain("请先勾选「读取智能复刻」");
     for (const scope of accountScopes) await toggleAuthorization(scope);
@@ -853,6 +866,7 @@ test("MCP 授权编辑保留明确勾选的权限，撤销读取同时移除对�
     patch.mockImplementation(async (_path, input) => ({ ...token, ...(input as MCPAccessTokenUpdateInput), revision: token.revision + 1 }));
     await render(<TokenManager userId="user-a" onConnect={() => {}} />);
     await click("编辑");
+    expectManualScopeSelection();
     expectScopeGroups(15);
     expect(accountScopes.every((scope) => authorizationChoice(scope).checked)).toBe(true);
     for (const read of ["drama_read", "remake_read", "digital_human_read", "bridge_read", "resources"]) await toggleAuthorization(read);

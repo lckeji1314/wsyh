@@ -56,11 +56,7 @@ const SCOPE_GROUPS: Array<{ label: string; icon: LucideIcon; scopes: MCPAccessSc
     { label: "转交与设备", icon: MonitorSmartphone, scopes: ["transfer", "team_transfer", "bridge_read", "bridge_run"] },
     { label: "资料与账户", icon: ContactRound, scopes: ["skills", "projects", "memory", "account", "ecommerce"] },
 ];
-const PRESETS: Array<{ label: string; scopes: MCPAccessScope[] }> = [
-    { label: "只读分析", scopes: ["read", "skills", "resources"] },
-    { label: "画布创作", scopes: ["read", "skills", "resources", "write"] },
-    { label: "完整创作", scopes: ["read", "skills", "resources", "write", "generate"] },
-];
+const DEFAULT_SCOPES: MCPAccessScope[] = ["read", "skills", "resources"];
 
 function canvasOnlyScopes(scopes: MCPAccessScope[]) {
     return scopes.filter((scope) => CANVAS_SCOPES.includes(scope));
@@ -347,7 +343,7 @@ function ScopePicker({ scopes, restricted, busy }: { scopes: MCPAccessScope[]; r
                     <div className="mcp-access-scope-grid">{items.map(renderScope)}</div>
                 </div>
             ))}
-            <p className="mcp-access-scope-hint">{restricted ? "指定画布时，专项创作、转交、设备、账户和电商权限不可用。切回全部画布后需重新勾选。" : "快捷方案以外的权限需单独勾选。取消某项权限时，也会取消依赖它的权限。"}</p>
+            <p className="mcp-access-scope-hint">{restricted ? "指定画布时，专项创作、转交、设备、账户和电商权限不可用。切回全部画布后需重新勾选。" : "取消某项权限时，也会取消依赖它的权限。"}</p>
             {(scopes.includes("remake_read") || scopes.includes("digital_human_read")) && !scopes.includes("resources") && <p className="mcp-access-scope-hint">读写含素材的复刻或数字人记录还需勾选「读取素材」。</p>}
         </>
     );
@@ -375,8 +371,6 @@ function AuthorizationForm({
     const [searchTerm, setSearchTerm] = useState("");
     const [selectedLabels, setSelectedLabels] = useState<Array<{ value: string; label: string }>>((token?.canvasIds || []).map((id) => ({ value: id, label: id })));
     const scopes: MCPAccessScope[] = Form.useWatch("scopes", form) ?? [];
-    const [custom, setCustom] = useState(false);
-    const preset = custom ? undefined : PRESETS.find((item) => item.scopes.length === scopes.length && item.scopes.every((value) => scopes.includes(value)));
     const canvasScope = Form.useWatch("canvasScope", form) ?? (token?.canvasIds.length ? "selected" : "all");
     const ipRestricted = Form.useWatch("ipRestricted", form);
     const canvases = useQuery({
@@ -402,7 +396,7 @@ function AuthorizationForm({
             className="mcp-access-authorization-form"
             initialValues={{
                 name: token?.name || "我的 Agent",
-                scopes: token?.canvasIds.length ? canvasOnlyScopes(token.scopes) : token?.scopes || [...PRESETS[0].scopes],
+                scopes: token?.canvasIds.length ? canvasOnlyScopes(token.scopes) : (token?.scopes ?? [...DEFAULT_SCOPES]),
                 canvasScope: token?.canvasIds.length ? "selected" : "all",
                 canvasIds: token?.canvasIds || [],
                 expiresInDays: 30,
@@ -451,19 +445,6 @@ function AuthorizationForm({
                     </Form.Item>
                 )}
             </div>
-            <Form.Item label="快捷授权方案">
-                <Radio.Group
-                    className="mcp-presets"
-                    optionType="button"
-                    value={preset?.label ?? "自定义"}
-                    options={[...PRESETS.map((item) => item.label), "自定义"]}
-                    onChange={({ target }) => {
-                        const selected = PRESETS.find((item) => item.label === target.value);
-                        setCustom(!selected);
-                        if (selected) form.setFieldValue("scopes", [...selected.scopes]);
-                    }}
-                />
-            </Form.Item>
             <Form.Item name="scopes" rules={[{ required: true, type: "array", min: 1, message: "至少选择一项功能。" }]} getValueFromEvent={(values: MCPAccessScope[]) => changeScopes(values, scopes)}>
                 <Checkbox.Group className="mcp-access-scopes" aria-label="允许的功能">
                     <ScopePicker key={canvasScope} scopes={scopes} restricted={canvasScope === "selected"} busy={busy} />
