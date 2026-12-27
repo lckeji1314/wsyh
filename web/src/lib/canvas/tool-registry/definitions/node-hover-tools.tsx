@@ -8,6 +8,8 @@ import {
     History,
     Images,
     Image as ImageIcon,
+    ImagePlus,
+    ScanSearch,
     Info,
     LoaderCircle,
     Lock,
@@ -38,6 +40,7 @@ import { isCanvasImageSourceNode } from "@/lib/canvas/canvas-image-source";
 import { canRotateCanvasImage, currentImageRotation } from "@/lib/canvas/canvas-image-rotation";
 import { hasMediaVersionHistory, listMediaVersions } from "@/lib/canvas/canvas-media-versions";
 import { canRemakeCanvasVideo } from "@/lib/canvas/canvas-video-regeneration";
+import { canRemakeCanvasImage } from "@/lib/canvas/canvas-image-remake";
 import { isCanvasNodeGenerating } from "@/lib/canvas/canvas-node-task-state";
 
 // 节点状态判定辅助函数——从 ToolContext 派生
@@ -227,6 +230,32 @@ export const nodeHoverToolbarTools: ToolDefinition[] = [
         applicable: (ctx) => hasVideo(ctx) && ctx.nodeMetadata?.videoDraftStage === "draft_ready" && Boolean(ctx.nodeMetadata.videoDraftSourceTaskId?.trim() && ctx.handlers.onNodeUpgradeVideoDraft),
         disabled: (ctx) => Boolean(ctx.nodeMetadata?.locked) || isCanvasNodeGenerating(ctx.node),
         run: (ctx) => ctx.handlers.onNodeUpgradeVideoDraft?.(ctx.node!),
+    },
+    {
+        id: "remakeImage",
+        toolbar: "node-hover",
+        category: "node-state",
+        label: "用这张图创建可编辑的复刻草稿",
+        displayLabel: "图片复刻",
+        icon: <ImagePlus className="size-3.5" />,
+        defaultVisible: true,
+        defaultOrder: 48,
+        nodeToolbar: { group: "primary", order: 9, description: "保留原图，沿用构图、光影与画幅创建草稿" },
+        applicable: (ctx) => !simpleMode(ctx) && Boolean(ctx.handlers.onNodeRemakeImage) && canRemakeCanvasImage(ctx.node),
+        run: (ctx) => ctx.handlers.onNodeRemakeImage?.(ctx.node!),
+    },
+    {
+        id: "analyzeReference",
+        toolbar: "node-hover",
+        category: "node-state",
+        label: "带到智能复刻工作台分析",
+        displayLabel: "深度分析",
+        icon: <ScanSearch className="size-3.5" />,
+        defaultVisible: true,
+        defaultOrder: 47,
+        nodeToolbar: { group: "process", order: 1, section: "智能复刻", description: "到工作台拆解参考素材、编辑提示词或保存模板" },
+        applicable: (ctx) => Boolean(ctx.handlers.onNodeAnalyzeReference) && (canRemakeCanvasVideo(ctx.node) || canRemakeCanvasImage(ctx.node)),
+        run: (ctx) => ctx.handlers.onNodeAnalyzeReference?.(ctx.node!),
     },
     {
         id: "remakeVideo",

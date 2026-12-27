@@ -383,6 +383,8 @@ export type PrevisShot = {
     cameraMove: PrevisCameraMove;
     prompt: string;
     previewNodeId?: string;
+    /** 同一次「回写构图」产生的静帧和普通录像，独立于白膜、深度输出的预览。 */
+    composition?: { imageNodeId: string; videoNodeId: string };
     depthNodeId?: string;
     normalNodeId?: string;
 };
@@ -439,6 +441,8 @@ export type PrevisSceneOutput = {
     shot: PrevisShot;
     prompt: string;
     beauty: Blob;
+    beautyVideo?: Blob;
+    signal?: AbortSignal;
     depth?: Blob;
     normal?: Blob;
     pose?: Blob;

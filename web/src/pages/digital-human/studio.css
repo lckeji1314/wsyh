@@ -1,0 +1,344 @@
+/* 数字人工作室。小屏沿用单列工作区滚动，宽屏的档案和制作面板分别滚动。 */
+.dh-page {
+    height: 100%;
+    min-height: 0;
+    color: var(--foreground);
+    font-size: var(--fs-body);
+    container: dh-studio / inline-size;
+}
+.dh-scroll {
+    height: 100%;
+    overflow-y: auto;
+}
+.dh-studio {
+    max-width: 1312px;
+    margin-inline: auto;
+    padding: var(--space-6) clamp(var(--space-4), 3vw, var(--space-10)) var(--space-16);
+}
+.dh-header,
+.dh-line,
+.dh-summary {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+    min-width: 0;
+}
+.dh-header {
+    justify-content: space-between;
+    margin-bottom: var(--space-5);
+    row-gap: var(--space-3);
+}
+.dh-header h1,
+.dh-panel h2 {
+    margin: 0;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+}
+.dh-header h1 {
+    font-size: var(--fs-title);
+}
+.dh-panel h2 {
+    font-size: var(--fs-heading);
+}
+.dh-grid {
+    display: grid;
+    gap: var(--space-6);
+    align-items: start;
+    grid-template-columns: minmax(306px, 0.76fr) minmax(0, 1.6fr);
+}
+.dh-panel,
+.dh-stack,
+.dh-shot,
+.dh-field {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    overflow-wrap: anywhere;
+}
+.dh-panel {
+    padding: var(--space-5);
+    border-radius: var(--r-2xl);
+    border: 1px solid var(--border);
+    background: var(--background);
+    gap: var(--space-4);
+}
+.dh-main {
+    position: sticky;
+    top: var(--space-4);
+    padding: var(--space-6);
+}
+.dh-main:has(.dh-results) {
+    position: static;
+}
+.dh-grow {
+    flex: 1;
+    min-width: 0;
+}
+.dh-panel .ant-select {
+    min-width: 0;
+}
+.dh-stack > .ant-select,
+.dh-panel > .ant-select,
+.dh-field > .ant-select {
+    width: 100%;
+}
+.dh-panel .ant-collapse-ghost > .ant-collapse-item {
+    border-block-start: 1px solid var(--border);
+}
+.dh-panel .ant-collapse-ghost > .ant-collapse-item > .ant-collapse-header,
+.dh-panel .ant-collapse-ghost > .ant-collapse-item > .ant-collapse-panel > .ant-collapse-body {
+    padding-inline: 0;
+}
+.dh-panel .ant-collapse-ghost > .ant-collapse-item .ant-collapse-header-text {
+    font-size: var(--fs-ui);
+    font-weight: 500;
+}
+.dh-stack p,
+.dh-subtle,
+.dh-field > span {
+    margin: 0;
+    line-height: 1.6;
+    font-size: var(--fs-caption);
+    color: var(--muted-foreground);
+}
+.dh-stack p.dh-error,
+.dh-error {
+    font-size: var(--fs-ui);
+    color: var(--destructive);
+}
+.dh-person-save,
+.dh-actions {
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--border);
+}
+/* 让报价和试做操作避开工作区右下角的悬浮助手。 */
+.dh-actions {
+    justify-content: flex-start;
+}
+.dh-actions .ant-select {
+    min-width: 102px;
+}
+.dh-media > .dh-line > span:first-child {
+    margin-right: auto;
+    font-size: var(--fs-ui);
+}
+.dh-media > :is(audio, video),
+.dh-track-list audio,
+.dh-shot :is(audio, video) {
+    display: block;
+    margin-top: var(--space-2);
+    width: 100%;
+    max-height: 44vh;
+    min-width: 0;
+    border-radius: var(--r-md);
+}
+.dh-outfits,
+.dh-modes {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-2);
+}
+.dh-outfits:empty {
+    display: none;
+}
+.dh-modes {
+    margin-bottom: var(--space-2);
+}
+.dh-modes button,
+.dh-outfits button,
+.dh-log button.dh-grow {
+    position: relative;
+    color: var(--foreground);
+    cursor: pointer;
+    background: var(--card-surface);
+    border: 1px solid transparent;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    padding: var(--space-3) var(--space-2);
+    border-radius: var(--r-lg);
+    font-size: var(--fs-ui);
+    font-weight: 500;
+    gap: var(--space-2);
+}
+.dh-modes button:hover:not(:disabled),
+.dh-outfits button:hover:not(:disabled),
+.dh-log button.dh-grow:hover {
+    background: var(--card-surface-hover);
+}
+.dh-modes button[aria-pressed="true"],
+.dh-outfits button[aria-pressed="true"] {
+    background: var(--control-selected-bg);
+    border-color: var(--control-selected-border);
+    color: var(--control-selected-fg);
+}
+.dh-modes button:disabled,
+.dh-outfits button:disabled,
+.dh-log button:disabled {
+    cursor: default;
+    color: var(--control-disabled-fg);
+}
+.dh-modes button:focus-visible,
+.dh-outfits button:focus-visible,
+.dh-log button:focus-visible {
+    outline: 2px solid var(--control-focus-ring);
+    outline-offset: 2px;
+}
+.dh-outfits button {
+    padding: var(--space-1);
+    flex-direction: column;
+    gap: var(--space-1);
+}
+.dh-outfits img {
+    width: 100%;
+    aspect-ratio: 4/5;
+    object-fit: cover;
+    border-radius: var(--r-md);
+}
+.dh-outfits button span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    max-width: 100%;
+    font-size: var(--fs-caption);
+}
+.dh-outfits button svg {
+    position: absolute;
+    right: var(--space-2);
+    top: var(--space-2);
+    background: var(--control-check-bg);
+    border-radius: var(--r-full);
+    color: var(--control-check-fg);
+    padding: var(--space-half);
+}
+.dh-composer .ant-input {
+    line-height: 1.7;
+}
+.dh-specs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+}
+.dh-field {
+    flex: 1 1 100px;
+    gap: var(--space-1);
+}
+.dh-model {
+    flex: 2 1 185px;
+}
+.dh-summary {
+    background: var(--card-surface);
+    padding: var(--space-3);
+    border-radius: var(--r-lg);
+    gap: var(--space-3);
+    font-size: var(--fs-ui);
+}
+.dh-summary img {
+    width: var(--space-12);
+    height: var(--space-12);
+    object-fit: cover;
+    border-radius: var(--r-md);
+}
+.dh-shot {
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    padding: var(--space-4);
+}
+.dh-shot > .dh-line:empty {
+    display: none;
+}
+.dh-shot .ant-image {
+    display: block;
+    align-self: flex-start;
+    max-width: 100%;
+}
+.dh-shot .ant-image img {
+    object-fit: contain;
+    max-height: 54vh;
+    max-width: 100%;
+    border-radius: var(--r-lg);
+}
+.dh-shot video {
+    background: var(--media-surface);
+}
+.dh-track-list {
+    max-height: min(50vh, 400px);
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+.dh-track-list > * {
+    padding-block: var(--space-2);
+    border-bottom: 1px solid var(--border);
+}
+.dh-track-list summary {
+    cursor: pointer;
+    font-size: var(--fs-ui);
+}
+.dh-text {
+    font-size: var(--fs-ui);
+    line-height: 1.8;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.dh-quote {
+    padding-block: var(--space-2);
+}
+.dh-quote .dh-text {
+    background: var(--card-surface);
+    padding: var(--space-3);
+    border-radius: var(--r-lg);
+    margin-top: var(--space-2);
+}
+.dh-log button.dh-grow {
+    display: block;
+    text-align: left;
+    padding: var(--space-4);
+    padding-inline-end: var(--space-8);
+}
+.dh-log button.dh-grow svg {
+    position: absolute;
+    right: var(--space-3);
+    top: 50%;
+    transform: translateY(-50%);
+}
+.dh-log p {
+    margin-top: var(--space-1);
+}
+@container dh-studio (max-width:890px) {
+    .dh-studio {
+        max-width: 720px;
+        padding-inline: var(--space-4);
+        padding-block-start: var(--space-4);
+    }
+    .dh-grid {
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--space-4);
+    }
+    .dh-panel {
+        padding: var(--space-4);
+    }
+    .dh-main {
+        position: static;
+    }
+    .dh-outfits {
+        grid-template-columns: repeat(auto-fill, minmax(86px, 1fr));
+    }
+}
+@container dh-studio (max-width:520px) {
+    .dh-modes {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .dh-modes button {
+        padding: var(--space-2) var(--space-1);
+        gap: var(--space-1);
+    }
+    .dh-model {
+        flex-basis: 100%;
+    }
+    .dh-line > .dh-grow {
+        flex-basis: 140px;
+    }
+}

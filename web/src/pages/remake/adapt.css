@@ -1,0 +1,146 @@
+.rm-adapt-panel {
+    container-type: inline-size;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    color: var(--user-ink);
+    font-size: var(--fs-ui);
+    line-height: var(--lh-body);
+    overflow-wrap: anywhere;
+    min-width: 0;
+}
+.rm-adapt-heading,
+.rm-adapt-heading h3,
+.rm-adapt-time,
+.rm-adapt-action {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+}
+.rm-adapt-heading h3 {
+    margin: 0;
+    font-size: var(--fs-heading);
+    line-height: var(--lh-heading);
+    font-weight: 600;
+}
+.rm-adapt-heading h3 svg {
+    color: var(--user-studio-accent);
+}
+.rm-adapt-panel p,
+.rm-adapt-heading > span,
+.rm-adapt-time > span:last-child,
+.rm-adapt-action > span {
+    margin: 0;
+    font-size: var(--fs-caption);
+    color: var(--user-ink-muted);
+}
+.rm-adapt-heading > button:last-child {
+    margin-inline-start: auto;
+}
+.rm-adapt-columns,
+.rm-adapt-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-4);
+}
+.rm-adapt-pair {
+    gap: var(--space-2);
+}
+.rm-adapt-controls,
+.rm-adapt-fields,
+.rm-adapt-control {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: var(--space-3);
+}
+.rm-adapt-fields {
+    gap: var(--space-2);
+}
+.rm-adapt-control {
+    gap: var(--space-1);
+}
+.rm-adapt-tabs {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: var(--space-1);
+}
+.rm-adapt-tabs button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-1);
+    background: var(--user-surface);
+    color: var(--user-ink-muted);
+    border: 1px solid var(--user-border);
+    border-radius: var(--user-radius-button);
+    min-height: var(--user-control-height);
+    padding: 0;
+    cursor: pointer;
+}
+.rm-adapt-tabs button:hover:not(:disabled) {
+    background: var(--user-surface-hover);
+}
+.rm-adapt-tabs button[aria-pressed="true"] {
+    background: var(--control-selected-bg);
+    color: var(--control-selected-fg);
+    border-color: var(--control-selected-border);
+    font-weight: 600;
+}
+.rm-adapt-tabs button:focus-visible,
+.rm-adapt-preview pre:focus-visible {
+    outline: 2px solid var(--control-focus-ring);
+    outline-offset: 2px;
+}
+.rm-adapt-tabs button:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+.rm-adapt-preview {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: var(--space-3);
+    gap: var(--space-2);
+    border-radius: var(--user-radius-card);
+    background: var(--user-surface-muted);
+}
+.rm-adapt-preview pre,
+.rm-adapt-preview .rm-adapt-issue {
+    flex: 1;
+    height: min(30dvh, 18rem);
+    max-height: 46dvh;
+    min-height: 9rem;
+    overflow: auto;
+    padding: var(--space-2) var(--space-1);
+    margin: 0;
+    font: inherit;
+    color: var(--user-ink);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.rm-adapt-preview .rm-adapt-issue {
+    color: var(--user-ink-muted);
+}
+.rm-adapt-action {
+    justify-content: space-between;
+    border-top: 1px solid var(--user-border);
+    padding-block-start: var(--space-3);
+}
+@container (max-width: 48rem) {
+    .rm-adapt-columns {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .rm-adapt-preview pre {
+        flex: auto;
+    }
+}
+@container (max-width: 23rem) {
+    .rm-adapt-tabs {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .rm-adapt-pair {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

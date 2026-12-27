@@ -78,6 +78,24 @@ bun run dev
 
 前端默认监听 `0.0.0.0:3000`，Vite 将 `/api` 和 OAuth 回调代理到 `127.0.0.1:8080`。如需修改代理目标，可设置 `VITE_API_PROXY_TARGET`。
 
+## 复刻视频的后台抽帧
+
+用户发起视频分析后，`backend` 进程用 `ffprobe` 读取媒体信息，用 FFmpeg 解码，再用 Python 3 识别镜头边界并选取首帧、中间帧和尾帧。镜头检测脚本随 Go 程序编译打包，只使用 Python 标准库。运行后端的账号需要能写入系统临时目录，用于暂存原片、缩略图和可选音轨。
+
+**宿主机运行**时，在后端进程使用的环境中安装 Python 3 和包含 `ffmpeg`、`ffprobe` 的 FFmpeg 工具。启用抽帧前，检查这三个命令。Windows 使用 `python --version`，Linux 和 macOS 使用 `python3 --version`，各平台均可用 `ffmpeg -version` 和 `ffprobe -version` 检查媒体工具。`CANVAS_FFMPEG_PATH` 可指定 `ffmpeg` 可执行文件的绝对路径，`ffprobe` 和 Python 仍需在后端的 `PATH` 中。修改环境变量后重新启动后端。
+
+**Docker 运行**时，`backend/Dockerfile` 与热更新用的 `backend/Dockerfile.dev` 均在镜像内安装 `ffmpeg` 和 `python3`。本地源码构建需要重建镜像并重新创建容器。使用预构建镜像时，选择包含这些依赖的后端版本。可在实际运行的容器中核对工具，以下为本地构建示例。
+
+```bash
+docker compose -f docker-compose.local.yml exec backend python3 --version
+docker compose -f docker-compose.local.yml exec backend ffmpeg -version
+docker compose -f docker-compose.local.yml exec backend ffprobe -version
+```
+
+仅修改 `backend/internal/app/remake_media.py` 时，需重新编译后端。热更新开发可重启 `docker-compose.dev.yml` 中的 `backend` 服务，让 Air 重新构建。
+
+验证时用一段尚未分析过、有明显切换的短视频，确认能查看各镜头的时间范围和关键帧。后端健康检查不执行抽帧。若任务显示“后台需安装 FFmpeg 和 ffprobe”或“后台视频分析需要安装 Python 3”，请在执行任务的后端环境中补齐工具，再重新分析。
+
 ## 时间线字幕转写（whisper.cpp）
 
 时间线“字幕转写”由**本地 whisper.cpp server** 执行：后端将片段音频预处理为 16k mono wav 后，POST 到 `CANVAS_WHISPER_BASE_URL/inference`（whisper server 原生接口，`response_format=verbose_json`）。未配置该地址时，转写任务会立即明确失败，提示“撰写失败未配置本地转写服务”。

@@ -176,6 +176,11 @@ export function cloneCopiedPrevisScenes(copies: CanvasNodeData[], scenes: Previs
         for (const shot of scene.shots) {
             shot.id = shots.get(shot.id)!;
             shot.previewNodeId = remapOwnedNodeId(shot.previewNodeId, nodeIds);
+            if (shot.composition) {
+                const imageNodeId = nodeIds.get(shot.composition.imageNodeId);
+                const videoNodeId = nodeIds.get(shot.composition.videoNodeId);
+                shot.composition = imageNodeId && videoNodeId ? { imageNodeId, videoNodeId } : undefined;
+            }
             shot.depthNodeId = remapOwnedNodeId(shot.depthNodeId, nodeIds);
             shot.normalNodeId = remapOwnedNodeId(shot.normalNodeId, nodeIds);
         }

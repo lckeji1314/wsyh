@@ -67,8 +67,8 @@ RUN npm ci --omit=dev --ignore-scripts
 
 FROM node:22.19-alpine
 
-# ffmpeg/ffprobe：短剧抽取剧情段视频最后一帧、时间线合成成片与视频播放转码。
-RUN apk add --no-cache ca-certificates tzdata wget ffmpeg postgresql17-client \
+# FFmpeg/FFprobe 处理媒体；Python 标准库运行后端内嵌的复刻镜头检测程序。
+RUN apk add --no-cache ca-certificates tzdata wget ffmpeg python3 postgresql17-client \
     && addgroup -S app \
     && adduser -S app -G app
 

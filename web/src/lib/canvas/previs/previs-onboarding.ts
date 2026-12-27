@@ -51,7 +51,7 @@ export const PREVIS_ONBOARDING_STEPS: PrevisOnboardingStep[] = [
     { id: "pose", title: "调整演员姿态", detail: "选中演员后，在右侧「姿态」里点选姿势；需要微调时点视口里的关节旋转。", mode: "layout" },
     { id: "path", title: "让演员动起来", detail: "切到「动画」，选中演员点「画走位」，在地面拖出路线；或从「动作」里添加招手、坐下等动作，然后播放预览。", mode: "animate" },
     { id: "camera", title: "检查镜头构图", detail: "点底部工具条的 CAM 进入机位视图，在右侧「镜头」里调焦距和机位，安全框内就是成片画面。", mode: "layout" },
-    { id: "apply", title: "回写到画布", detail: "构图满意后点顶栏「回写构图」，生成静帧并回写到画布镜头节点。", mode: "layout" },
+    { id: "apply", title: "回写到画布", detail: "点顶栏「回写构图」，将当前帧的构图图片和整段镜头预演视频一起加入画布。录制时请保持标签页可见。", mode: "layout" },
 ];
 
 export type PrevisOnboardingProgress = {

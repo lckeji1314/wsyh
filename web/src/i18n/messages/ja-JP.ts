@@ -51,6 +51,8 @@ export const jaJP: Messages = {
             home: "作成",
             projects: "ショートドラマスタジオ",
             ecommerce: "EC エージェント",
+            remake: "リメイク",
+            digitalHuman: "デジタルヒューマン",
             canvas: "フリーキャンバス",
             skills: "スキル",
             plugins: "プラグイン",

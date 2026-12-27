@@ -38,6 +38,8 @@ tags:
   - name: skills
     description: 有效登录用户可浏览、读取可见技能并加入自己的技能库使用；上传创建、编辑、GitHub安装或同步、删除及平台管理仅限管理员，旧技能所有者身份不授予管理权限。
   - name: workbench
+  - name: creative
+    description: 个人空间的复刻、数字人和后台视频分析
   - name: dramas
     description: 短剧作品与角色、场景、道具设定
   - name: feedback
@@ -7194,6 +7196,131 @@ paths:
           $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
+  /creative-library:
+    get:
+      tags: [creative]
+      summary: 按类型列出个人记录的当前版本
+      parameters:
+        - name: kind
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/CreativeKind" }
+      responses:
+        "200": { $ref: "#/components/responses/CreativeRecords" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [creative]
+      summary: 新建数字人档案、数字人作品、复刻模板或复刻记录
+      description: 服务端分配记录 ID，初始版本为 1。保存记录不会提交模型任务。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/CreativeFields"
+                - type: object
+                  properties:
+                    version: { type: integer, enum: [0], default: 0 }
+      responses:
+        "200": { $ref: "#/components/responses/CreativeRecord" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  "/creative-library/{id}":
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [creative]
+      summary: 按当前版本更新个人记录
+      description: 提交完整正文及原记录类型。类型或版本冲突返回 409，刷新后再决定是否覆盖。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/CreativeFields"
+                - type: object
+                  required: [version]
+                  properties:
+                    version: { type: integer, format: int64, minimum: 1 }
+      responses:
+        "200": { $ref: "#/components/responses/CreativeRecord" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [creative]
+      summary: 删除个人记录及其全部版本和引用关系
+      description: 使用当前版本号。成功时 data 为 null，保留原素材和已提交的生成任务。
+      parameters:
+        - { name: version, in: query, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+      responses:
+        "200": { $ref: "#/components/responses/Envelope" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  "/creative-library/{id}/versions":
+    get:
+      tags: [creative]
+      summary: 按版本号倒序读取个人记录已保留的版本
+      description: persona 和 template 保留历次版本，performance 和 remake 仅保留最近一次保存的状态。
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { $ref: "#/components/responses/CreativeRecords" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /remake/media:
+    post:
+      tags: [creative]
+      summary: 提取个人视频的镜头、关键帧和静音区间
+      description: 相同账号、视频、算法版本和音轨导出选项复用运行中的作业或可用的结果。后台抽帧不提交模型任务。请求体最多 4 KiB。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resourceId]
+              properties:
+                resourceId: { type: string, minLength: 1, maxLength: 36, description: 当前账号已就绪的视频资源 ID，最大 512 MiB }
+                extractAudio: { type: boolean, default: false, description: 有音轨时额外保存 WAV 并返回其资源 ID }
+      responses:
+        "200": { $ref: "#/components/responses/RemakeMedia" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  "/remake/media/{id}":
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string }, description: 本次分析作业 ID }
+    get:
+      tags: [creative]
+      summary: 查询分析进度或读取完成结果
+      responses:
+        "200": { $ref: "#/components/responses/RemakeMedia" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [creative]
+      summary: 取消运行中的分析作业并返回当前状态
+      description: 已结束的作业保持原状态。取消不会删除已保存的帧与音轨资源。
+      responses:
+        "200": { $ref: "#/components/responses/RemakeMedia" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /creation-conversations:
     servers: *workspaceContentServers
     get:
@@ -7410,6 +7537,133 @@ components:
       bearerFormat: opaque
       description: wsyh_setup_短期安装票据，仅用于/mcp-install/redeem，不可直接调用MCP工具。
   schemas:
+    CreativeKind:
+      type: string
+      enum: [persona, performance, template, remake]
+      description: 数字人档案、数字人作品、复刻模板、复刻记录
+    CreativePersona:
+      type: object
+      required: [source, outfits]
+      properties:
+        source: { type: string, enum: [original, authorized] }
+        outfits:
+          type: array
+          description: 未添加造型时传空数组。
+          items:
+            type: object
+            required: [imageResourceId]
+            properties:
+              imageResourceId: { type: string, minLength: 1, description: 当前造型的图片资源 ID }
+        imageResourceId: { type: string, description: 主形象 ID，非空时必须与某个造型的 imageResourceId 一致 }
+        voiceId: { type: string }
+        sampleResourceId: { type: string }
+        motionResourceId: { type: string }
+        consent: { type: boolean, description: 来源为 authorized 或 voiceId、sampleResourceId、motionResourceId 任一非空时须传 true }
+      anyOf:
+        - type: object
+          required: [consent]
+          properties:
+            consent: { type: boolean, enum: [true] }
+        - type: object
+          properties:
+            source: { type: string, enum: [original] }
+            voiceId: { type: string, maxLength: 0 }
+            sampleResourceId: { type: string, maxLength: 0 }
+            motionResourceId: { type: string, maxLength: 0 }
+    CreativeFields:
+      type: object
+      required: [kind, name, data]
+      properties:
+        kind: { $ref: "#/components/schemas/CreativeKind" }
+        name: { type: string, minLength: 1, maxLength: 120, description: 去除首尾空白后的名称 }
+        data:
+          type: object
+          minProperties: 1
+          additionalProperties: true
+          description: 类型对应的完整正文，最多 2 MiB。仅引用当前用户的就绪素材，禁止保存渠道凭证、内嵌媒体或临时签名链接。数字人档案的 data、数字人作品必填的 data.person 和复刻记录可选的 data.draft.persona 使用相同的人物校验规则。
+      oneOf:
+        - type: object
+          properties:
+            kind: { type: string, enum: [persona] }
+            data: { $ref: "#/components/schemas/CreativePersona" }
+        - type: object
+          properties:
+            kind: { type: string, enum: [performance] }
+            data:
+              type: object
+              required: [person]
+              properties:
+                person: { $ref: "#/components/schemas/CreativePersona" }
+        - type: object
+          properties:
+            kind: { type: string, enum: [remake] }
+            data:
+              type: object
+              properties:
+                draft:
+                  type: object
+                  properties:
+                    persona:
+                      oneOf:
+                        - $ref: "#/components/schemas/CreativePersona"
+                        - { type: object, nullable: true, enum: [null] }
+        - type: object
+          properties:
+            kind: { type: string, enum: [template] }
+    CreativeRecord:
+      allOf:
+        - $ref: "#/components/schemas/CreativeFields"
+        - type: object
+          required: [id, version, createdAt, updatedAt]
+          properties:
+            id: { type: string }
+            version: { type: integer, format: int64, minimum: 1 }
+            createdAt: { type: string, format: date-time, description: 首次创建时间 }
+            updatedAt: { type: string, format: date-time, description: 本版本保存时间 }
+    RemakeFrame:
+      type: object
+      required: [resourceId, timeMs]
+      properties:
+        resourceId: { type: string, description: 已保存的 JPEG 图片资源 ID }
+        timeMs: { type: integer, format: int64, minimum: 0, description: 此帧在原视频时间轴上的显示时间，单位为毫秒 }
+    RemakeInterval:
+      type: object
+      required: [startMs, endMs]
+      properties:
+        startMs: { type: integer, format: int64, minimum: 0 }
+        endMs: { type: integer, format: int64, minimum: 0 }
+    RemakeShot:
+      allOf:
+        - $ref: "#/components/schemas/RemakeInterval"
+        - type: object
+          required: [index, first, middle, last]
+          properties:
+            index: { type: integer, minimum: 1 }
+            first: { $ref: "#/components/schemas/RemakeFrame" }
+            middle: { $ref: "#/components/schemas/RemakeFrame" }
+            last: { $ref: "#/components/schemas/RemakeFrame" }
+            samples: { type: array, items: { $ref: "#/components/schemas/RemakeFrame" }, description: 长镜头补充采样 }
+    RemakeMediaResult:
+      type: object
+      required: [resourceId, durationMs, width, height, fps, hasAudio, silences, shots]
+      properties:
+        resourceId: { type: string, description: 原视频资源 ID }
+        durationMs: { type: integer, format: int64, minimum: 1, maximum: 600000 }
+        width: { type: integer, minimum: 1 }
+        height: { type: integer, minimum: 1 }
+        fps: { type: number, description: 平均帧率，定位画面请使用 timeMs }
+        hasAudio: { type: boolean }
+        audioResourceId: { type: string, description: 仅有音轨且请求导出音频时返回 }
+        silences: { type: array, items: { $ref: "#/components/schemas/RemakeInterval" } }
+        shots: { type: array, minItems: 1, maxItems: 240, items: { $ref: "#/components/schemas/RemakeShot" } }
+    RemakeMediaJob:
+      type: object
+      required: [id, status, stage]
+      properties:
+        id: { type: string }
+        status: { type: string, enum: [running, completed, failed, cancelled] }
+        stage: { type: string, description: 可展示的处理进度或失败提示 }
+        result: { $ref: "#/components/schemas/RemakeMediaResult" }
     WorkbenchTemplateValues:
       type: object
       description: 按字段稳定 key 提交填写值。素材字段不传 URL 或值，使用 references 的 slotKey 绑定真实资源。false 和 0 是有效值。
@@ -9462,6 +9716,36 @@ components:
                 - model_catalog_mismatch
                 - invalid_model_selection
   responses:
+    CreativeRecords:
+      description: 当前账号的记录数组。类型列表按更新时间倒序，历史版本按版本号倒序。
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Envelope"
+              - type: object
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/CreativeRecord" } }
+    CreativeRecord:
+      description: 已保存的记录，后续更新或删除使用此次返回的版本号。
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Envelope"
+              - type: object
+                properties:
+                  data: { $ref: "#/components/schemas/CreativeRecord" }
+    RemakeMedia:
+      description: 分析作业的当前状态。仅 completed 携带 result，作业失败应检查 status 和 stage。
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Envelope"
+              - type: object
+                properties:
+                  data: { $ref: "#/components/schemas/RemakeMediaJob" }
     EcommerceMCPScript:
       description: 最近同步的分镜。未同步时 sharedAt 为空串，shots 为空数组。清空后 shots 为空数组，sharedAt 仍保留清空时的同步版本。
       content:

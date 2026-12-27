@@ -2,6 +2,7 @@ import { Button, Input, InputNumber, Popconfirm, Select } from "antd";
 import { ArrowLeft, ArrowRight, Clapperboard, Copy, FolderOpen, Plus, Sparkles, Trash2 } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { CachedResourceImage } from "@/components/cached-resource-image";
+import { DigitalHumanPicker } from "@/components/digital-human/picker";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
 import { createClientUUID } from "@/lib/client-id";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
@@ -36,7 +37,6 @@ import {
     type ScriptShot,
     type VideoScriptDraft,
     type VideoScriptSettings,
-    type VideoRemakeCandidate,
     type ShotVersion,
 } from "./video-script-plan";
 import "./video-script.css";
@@ -52,7 +52,7 @@ type ScriptProps = {
     active: boolean;
     collapsed: boolean;
     focusShot?: { id: string; shotId: string };
-    remake?: VideoRemakeCandidate;
+    remake?: { script: VideoScriptDraft };
     onRemakeApplied?: () => void;
     onSoundtrack?: (source: SoundtrackInput) => void;
     shotSubmitRef?: RefObject<ProductShotSubmit | null>;
@@ -60,6 +60,7 @@ type ScriptProps = {
 };
 
 const WorkbenchAssetPicker = lazy(() => import("../workbench/workbench-asset-picker").then((module) => ({ default: module.WorkbenchAssetPicker })));
+const SaveCommerceTemplate = lazy(() => import("./template-bridge").then((module) => ({ default: module.SaveCommerceTemplate })));
 const durations = [10, 15, 20, 30, 45, 60].map((value) => ({ value, label: `${value} 秒` }));
 const errorText = (error: unknown) => (error instanceof Error ? error.message : "暂时无法读取广告脚本");
 
@@ -293,7 +294,7 @@ function ScriptEditor({ scope, projectId, draft, onProductChange, productDisable
     const [showMissing, setShowMissing] = useState(false);
     const videoPlayer = useRef<HTMLVideoElement>(null);
     const [submittingShots, setSubmittingShots] = useState(false);
-    const applied = useRef<VideoRemakeCandidate | null>(null);
+    const applied = useRef<ScriptProps["remake"]>(undefined);
     const frameInput = useRef<HTMLInputElement>(null);
     const frameVersion = useRef(0);
     const [framePicker, setFramePicker] = useState<number>();
@@ -795,12 +796,31 @@ function ScriptEditor({ scope, projectId, draft, onProductChange, productDisable
                                     </Button>
                                 )}
                             </div>
+                            <label>
+                                用数字人造型替换本镜首帧
+                                {active && (
+                                    <DigitalHumanPicker
+                                        key={shot.resourceId}
+                                        requireImage
+                                        disabled={frameBusy}
+                                        onChange={(person) => {
+                                            if (person?.imageResourceId)
+                                                void importFrame({ files: [], resourceId: person.imageResourceId, name: person.name + " · v" + person.version }, ++frameVersion.current).catch((cause) => setFrameError(errorText(cause)));
+                                        }}
+                                    />
+                                )}
+                            </label>
                             {frameError && (
                                 <p className="ecs-video-warning" role="alert">
                                     {frameError}
                                 </p>
                             )}
                         </div>
+                        {active && !busy && (
+                            <Suspense fallback={null}>
+                                <SaveCommerceTemplate kind="video" draft={draft} script={script} />
+                            </Suspense>
+                        )}
                         {script.remake && (
                             <div className="ecs-shot-summary">
                                 <h3>原片分析 · {script.remake.source.name}</h3>

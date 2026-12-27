@@ -4,6 +4,7 @@ import { RotateCcw } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type ReactNode, type RefObject } from "react";
 
 import { CanvasResourceMentionTextarea } from "@/components/canvas/canvas-resource-mention-textarea";
+import { DigitalHumanPicker } from "@/components/digital-human/picker";
 import { ImageSizePicker } from "@/components/image-size-picker";
 import { ModelPicker } from "@/components/model-picker";
 import { AntTooltip as Tooltip } from "@/components/ui/base/tooltip/ant-tooltip";
@@ -2073,6 +2074,21 @@ export function WorkbenchPage({
                             />
                         )}
                         {productStudio.product}
+                        {active && kind === "video" && targets.some((target) => target.accept.includes("image") && (!target.slotKey || target.slotName?.includes("参考"))) && (
+                            <div className="ecs-field">
+                                <span>数字人造型 · 作为视频参考图</span>
+                                <DigitalHumanPicker
+                                    requireImage
+                                    disabled={receivingFrame || assigning || restoring || busy}
+                                    onChange={(person) => {
+                                        if (!person?.imageResourceId) return;
+                                        void assignProductImage({ resourceId: person.imageResourceId, label: person.name + " · v" + person.version, group: "数字人" }, "reference").catch((cause) =>
+                                            message.error(cause instanceof Error ? cause.message : "无法添加数字人造型"),
+                                        );
+                                    }}
+                                />
+                            </div>
+                        )}
                     </div>
                 )}
                 {productStudio?.works && shotActions}

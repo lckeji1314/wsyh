@@ -2768,12 +2768,16 @@ describe("真实电商页面生命周期", () => {
                 resultJson: JSON.stringify({ text: JSON.stringify(result) }),
             }));
         await render("/ecommerce?project=" + saved.id);
-        await press("爆款复刻");
+        expect(host.querySelector(".ecs-view-tabs")?.textContent).not.toContain("爆款复刻");
+        await press("创作");
+        expect(host.querySelector(".ecs-creation-method")?.textContent).toContain("使用模板");
+        await press("参考案例");
         for (let n = 0; n < 40 && !host.querySelector(".ecs-remake"); n++)
             await act(async () => {
                 await new Promise((r) => setTimeout(r, 25));
             });
         await uploadModeFile("案例.png", '.ecs-remake [aria-label="复刻参考图片"] input[type="file"]');
+        expect(host.querySelector('.ecs-remake a[href^="/remake?"]')?.getAttribute("href")).toBe("/remake?kind=image&resourceId=my-layout");
         const submit = host.querySelector<HTMLButtonElement>(".ecs-remake-footer button")!;
         expect(submit.disabled, host.querySelector(".ecs-remake-footer")?.textContent || "").toBe(false);
         await act(async () => submit.click());
@@ -2842,7 +2846,9 @@ describe("真实电商页面生命周期", () => {
         spyOn(taskApi, "waitForGenerationTask").mockRejectedValue(new Error("等待回执"));
         await render("/ecommerce?project=" + saved.id);
         await press("商品视频");
-        const tab = Array.from(host.querySelectorAll<HTMLButtonElement>(".ecs-video-studio .ecs-view-tabs button")).find((button) => button.textContent === "爆款复刻");
+        expect(host.querySelector(".ecs-video-studio .ecs-view-tabs")?.textContent).not.toContain("爆款复刻");
+        expect(host.querySelector(".ecs-video-studio .ecs-creation-method")?.textContent).toContain("使用模板");
+        const tab = Array.from(host.querySelectorAll<HTMLButtonElement>(".ecs-video-studio .ecs-creation-method button")).find((button) => button.textContent === "参考视频");
         await act(async () => tab!.click());
         for (let n = 0; n < 40 && !host.querySelector(".ecs-remake"); n++)
             await act(async () => {
@@ -2853,6 +2859,7 @@ describe("真实电商页面生命周期", () => {
         await act(async () => {
             input.dispatchEvent(new Event("change", { bubbles: true }));
         });
+        expect(host.querySelector('.ecs-remake a[href^="/remake?"]')?.getAttribute("href")).toBe("/remake?kind=video&resourceId=original-film");
         const submit = host.querySelector<HTMLButtonElement>(".ecs-remake-footer button")!;
         expect(submit.disabled, host.querySelector(".ecs-remake-footer")?.textContent || "").toBe(false);
         await act(async () => submit.click());

@@ -136,6 +136,8 @@ import type { CanvasDramaRef, CanvasNodeData } from "@/types/canvas";
 import type { PrevisCanvasExport, PrevisRenderMode, PrevisScene, PrevisSceneOutput, PrevisTransform, PrevisTravelStyle, PrevisVec3, PrevisWeather } from "@/types/previs";
 export { cameraMoveOptions, poseOptions, shotSizeOptions } from "./previs-inspectors";
 
+type VideoOutputMode = "beauty" | "clay" | "depth";
+
 export function CanvasPrevisWorkbench({
     open,
     canvasId,
@@ -186,7 +188,8 @@ export function CanvasPrevisWorkbench({
     const [draft, setDraft] = useState<PrevisScene | null>(null);
     const [history, setHistory] = useState<PrevisScene[]>([]);
     const [future, setFuture] = useState<PrevisScene[]>([]);
-    const [saving, setSaving] = useState(false);
+    const [outputMode, setOutputMode] = useState<VideoOutputMode | null>(null);
+    const outputLockRef = useRef<AbortController | null>(null);
     const [screenshot, setScreenshot] = useState<{ output: Extract<PrevisCanvasExport, { kind: "screenshot" }>; url: string; added: boolean } | null>(null);
     const [capturing, setCapturing] = useState(false);
     const captureRequestRef = useRef<AbortController | null>(null);
@@ -202,14 +205,12 @@ export function CanvasPrevisWorkbench({
         setScreenshot(null);
         return () => {
             captureRequestRef.current?.abort();
+            outputLockRef.current?.abort();
         };
     }, [effectiveCanvasId, scene?.id, open]);
-    const [recording, setRecording] = useState(false);
     const [lastClayExport, setLastClayExport] = useState<{ shotId: string; at: number } | null>(null);
-    const [depthExporting, setDepthExporting] = useState(false);
-    /** 白膜 / 深度输出的当前阶段（录制、转码百分比、上传），显示在对应按钮上。 */
+    /** 构图、白膜、深度共用输出进度，只在对应按钮显示。 */
     const [outputStage, setOutputStage] = useState<string | null>(null);
-    const outputLockRef = useRef(false);
     const [screenRecording, setScreenRecording] = useState<"shot" | "window" | null>(null);
     const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
     const [contactOpen, setContactOpen] = useState(false);
@@ -428,7 +429,10 @@ export function CanvasPrevisWorkbench({
         if (!draft || !pilotCamera || !activeShot) return draft;
         return { ...draft, cameras: [...draft.cameras, pilotCamera], shots: draft.shots.map((shot) => (shot.id === activeShot.id ? { ...shot, cameraId: pilotCamera.id, cameraMove: "static" as const } : shot)) };
     }, [draft, pilotCamera, activeShot]);
-    const outputBusy = recording || depthExporting || capturing || saving || !!screenRecording || addingToCanvas || switching;
+    const recording = outputMode === "clay";
+    const depthExporting = outputMode === "depth";
+    const videoOutputBusy = outputMode !== null || screenRecording === "shot";
+    const outputBusy = outputMode !== null || capturing || !!screenRecording || addingToCanvas || switching;
     // 写入关键帧的目的时间用吸附值；取值/显示/手势起点一律用 raw playhead，
     // 否则处在两个帧格之间时 AutoKey OFF 的增量会从错误起点计算而产生漂移。
     const snappedPlayhead = snapPrevisTime(playhead, activeShot?.fps || 24);
@@ -575,6 +579,7 @@ export function CanvasPrevisWorkbench({
     const closeWorkbench = () => {
         if (closingRef.current) return;
         closingRef.current = true;
+        outputLockRef.current?.abort();
         stagedTransaction.end("cancel");
         mirrorDraft();
 
@@ -1069,47 +1074,27 @@ export function CanvasPrevisWorkbench({
         message.success("摄影机已对齐当前视图");
     };
 
-    const applyToCanvas = async () => {
-        stagedTransaction.end("commit");
-        const current = draftRef.current;
-        if (!current || !activeShot || !viewportRef.current) return;
-        const expected = { scene: current, shotId: activeShot.id };
-        setSaving(true);
-        try {
-            const beauty = await viewportRef.current.capture("beauty");
-            if (!isPrevisOutputSnapshotCurrent(draftRef.current, expected)) throw new Error("输出期间场景或镜头已变化，请重试");
-            const prompt = compilePrevisPrompt(current, activeShot);
-            // 先镜像最新 scene，再做 canvas 输出；失败时 draft 保留可继续重试。
-            const next = touchPrevisScene(current);
-            writeAndPublish(next);
-            await onApply({ scene: next, shot: activeShot, prompt, beauty });
-            message.success("世界引擎构图已回写画布");
-        } catch (error) {
-            message.error(error instanceof Error ? error.message : "世界引擎输出失败");
-        } finally {
-            setSaving(false);
-        }
-    };
-
     /**
-     * 白膜、深度捕捉、镜头录屏共用一把输出锁：同一时间只跑一个实时录制与转码。
+     * 构图、白膜、深度捕捉、镜头录屏共用一把输出锁，窗口录屏独立控制。
      * 用 ref 而不是 state 判断，Agent 的预览请求和连点按钮在同一帧里也不会并发启动。
      */
     const acquireOutputLock = () => {
-        if (outputLockRef.current) return false;
-        outputLockRef.current = true;
-        return true;
+        if (!open || closingRef.current || outputLockRef.current) return null;
+        const controller = new AbortController();
+        outputLockRef.current = controller;
+        return controller;
     };
     const releaseOutputLock = () => {
-        outputLockRef.current = false;
+        outputLockRef.current = null;
+        setOutputMode(null);
         setOutputStage(null);
     };
 
     /** 浏览器录到的 WebM 在浏览器里转成固定帧率、裁到镜头时长的 MP4；转码进度显示在按钮上。 */
-    const recordingToMp4 = (recorded: Blob, shot: PrevisShot) =>
+    const recordingToMp4 = (recorded: Blob, shot: PrevisShot, signal: AbortSignal) =>
         recorded.type === "video/mp4"
             ? Promise.resolve(recorded)
-            : transcodeVideoToMp4(recorded, { fps: shot.fps, duration: shot.duration, onProgress: ({ phase, progress }) => setOutputStage(phase === "loading" ? "加载转码组件…" : `转码 ${progress}%`) });
+            : transcodeVideoToMp4(recorded, { fps: shot.fps, duration: shot.duration, signal, onProgress: ({ phase, progress }) => setOutputStage(phase === "loading" ? "加载转码组件…" : `转码 ${progress}%`) });
 
     /**
      * 输出流程：先从同一快照截构图，再实时录制；录制期间场景必须不变（帧是按实时草稿渲染的）。
@@ -1126,33 +1111,6 @@ export function CanvasPrevisWorkbench({
         return next;
     };
 
-    const exportClayVideo = async () => {
-        stagedTransaction.end("commit");
-        const current = draftRef.current;
-        if (!current || !activeShot || !viewportRef.current || !acquireOutputLock()) return;
-        const shot = activeShot;
-        const expected = { scene: current, shotId: shot.id };
-        setRecording(true);
-        try {
-            const beauty = await viewportRef.current.capture("beauty");
-            setOutputStage(`录制 ${shot.duration} 秒…`);
-            // 录制按镜头时间独立求值，不再借用播放头：编辑状态与时间轴位置保持不变。
-            const recordedVideo = await viewportRef.current.recordVideo(shot.duration, shot.fps, "clay");
-            if (!isPrevisOutputSnapshotCurrent(draftRef.current, expected)) throw new Error("录制期间场景或镜头已变化，请重试");
-            const clayVideo = await recordingToMp4(recordedVideo, shot);
-            setOutputStage("上传中…");
-            const next = publishOutputScene(current, shot.id);
-            await onApply({ scene: next, shot, prompt: compilePrevisPrompt(current, shot), beauty, clayVideo, clayVideoMimeType: clayVideo.type });
-            setLastClayExport({ shotId: expected.shotId, at: Date.now() });
-            message.success("白膜 MP4 视频已回写画布");
-        } catch (error) {
-            message.error(error instanceof Error ? error.message : "白膜视频导出失败");
-        } finally {
-            setRecording(false);
-            releaseOutputLock();
-        }
-    };
-
     /** 当前镜头深度范围：整段镜头固定一次，深度视频不闪烁。运镜会在镜头中途改变机位，按五个时刻采样。 */
     const resolveShotDepthRange = () => {
         const current = draftRef.current;
@@ -1163,33 +1121,48 @@ export function CanvasPrevisWorkbench({
         return resolvePrevisDepthRange({ cameraPositions, objectPositions });
     };
 
-    /**
-     * 白模深度捕捉：同一镜头摄影机、同一画幅输出深度图（PNG）与深度视频，回写画布。
-     * 近白远黑、固定米制范围；不自动连到镜头节点，避免不支持深度控制的视频模型把它当普通参考。
-     */
-    const exportDepthPass = async () => {
+    /** 静帧取当前播放头，视频从镜头起点独立求值，不移动播放头。 */
+    const applyToCanvas = async (mode: VideoOutputMode) => {
         stagedTransaction.end("commit");
         const current = draftRef.current;
-        if (!current || !activeShot || !viewportRef.current || !acquireOutputLock()) return;
+        const viewport = viewportRef.current;
+        if (!current || !activeShot || !viewport) return;
+        const controller = acquireOutputLock();
+        if (!controller) return;
+        const { signal } = controller;
         const shot = activeShot;
         const expected = { scene: current, shotId: shot.id };
-        const range = resolveShotDepthRange();
-        setDepthExporting(true);
+        setOutputMode(mode);
         try {
-            const beauty = await viewportRef.current.capture("beauty");
-            const depth = await viewportRef.current.capture("depth", { depthNear: range.near, depthFar: range.far });
-            setOutputStage(`录制 ${shot.duration} 秒…`);
-            const recordedDepth = await viewportRef.current.recordVideo(shot.duration, shot.fps, "depth", { depthNear: range.near, depthFar: range.far });
+            const range = mode === "depth" ? resolveShotDepthRange() : null;
+            const options = { shotId: shot.id, signal, depthNear: range?.near, depthFar: range?.far, primeEncoder: mode === "beauty" };
+            const beauty = await viewport.capture("beauty", { shotId: shot.id, time: playhead, signal });
+            signal.throwIfAborted();
+            const depth = range ? await viewport.capture("depth", { ...options, time: playhead }) : undefined;
+            signal.throwIfAborted();
             if (!isPrevisOutputSnapshotCurrent(draftRef.current, expected)) throw new Error("捕捉期间场景或镜头已变化，请重试");
-            const depthVideo = await recordingToMp4(recordedDepth, shot);
+            setOutputStage(`录制 ${shot.duration} 秒…`);
+            const recorded = await viewport.recordVideo(shot.duration, shot.fps, mode, options);
+            signal.throwIfAborted();
+            if (!isPrevisOutputSnapshotCurrent(draftRef.current, expected)) throw new Error("录制期间场景或镜头已变化，请重试");
+            const video = await recordingToMp4(recorded, shot, signal);
+            signal.throwIfAborted();
             setOutputStage("上传中…");
             const next = publishOutputScene(current, shot.id);
-            await onApply({ scene: next, shot, prompt: compilePrevisPrompt(current, shot), beauty, depth, depthVideo });
-            message.success(`深度图与深度视频已回写画布（${range.near}–${range.far} 米，近白远黑）`);
+            const media = mode === "beauty" ? { beautyVideo: video } : mode === "clay" ? { clayVideo: video, clayVideoMimeType: video.type } : { depth, depthVideo: video };
+            await onApply({ scene: next, shot, prompt: compilePrevisPrompt(current, shot), beauty, ...media, signal });
+            if (signal.aborted) return;
+            if (mode === "clay") {
+                setLastClayExport({ shotId: shot.id, at: Date.now() });
+                message.success("白膜 MP4 视频已回写画布");
+            } else if (range) {
+                message.success(`深度图与深度视频已回写画布（${range.near}–${range.far} 米，近白远黑）`);
+            } else {
+                message.success("构图图片与镜头预演视频已回写画布");
+            }
         } catch (error) {
-            message.error(error instanceof Error ? error.message : "深度捕捉失败");
+            if (!signal.aborted) message.error(error instanceof Error ? error.message : mode === "clay" ? "白膜视频导出失败" : mode === "depth" ? "深度捕捉失败" : "构图回写失败");
         } finally {
-            setDepthExporting(false);
             releaseOutputLock();
         }
     };
@@ -1228,13 +1201,15 @@ export function CanvasPrevisWorkbench({
 
     /** 内置录屏 A：镜头摄影机按镜头时长录当前渲染模式，下载 WebM/MP4 原始录制。 */
     const recordShotToFile = async () => {
-        if (!viewportRef.current || !activeShot || screenRecording || !acquireOutputLock()) return;
-        const controller = new AbortController();
+        if (!viewportRef.current || !activeShot || screenRecording || recordAbortRef.current) return;
+        const controller = acquireOutputLock();
+        if (!controller) return;
         recordAbortRef.current = controller;
         setScreenRecording("shot");
         try {
             const range = renderMode === "depth" ? resolveShotDepthRange() : null;
             const blob = await viewportRef.current.recordVideo(activeShot.duration, activeShot.fps, renderMode, { depthNear: range?.near, depthFar: range?.far, signal: controller.signal });
+            controller.signal.throwIfAborted();
             saveAs(blob, outputFileName(`${renderModeFileLabel()}-录制`, blob.type.includes("mp4") ? "mp4" : "webm"));
             message.success("镜头录制已保存");
         } catch (error) {
@@ -1707,11 +1682,11 @@ export function CanvasPrevisWorkbench({
                 message.info("世界引擎正在输出视频，Agent 请求的白模预览已跳过，完成后可再点「生成白膜」");
                 return;
             }
-            void exportClayVideo();
+            void applyToCanvas("clay");
         };
         window.addEventListener("previs:preview-requested", onPreviewRequested);
         return () => window.removeEventListener("previs:preview-requested", onPreviewRequested);
-    }, [activeShot?.id, draft?.id, effectiveCanvasId, exportClayVideo, message]);
+    }, [activeShot?.id, draft?.id, effectiveCanvasId, applyToCanvas, message]);
 
     if (!open || !draft || !activeShot) return null;
 
@@ -1746,7 +1721,7 @@ export function CanvasPrevisWorkbench({
             if (kind === "continue") next = continuePrevisScene(source, activeShot);
             else if (kind === "duplicate") {
                 const copy = structuredClone(source);
-                const shot = { ...copy.shots.find((item) => item.id === activeShot.id)!, id: nanoid(), name: activeShot.name + " · 副本", previewNodeId: undefined, normalNodeId: undefined, depthNodeId: undefined };
+                const shot = { ...copy.shots.find((item) => item.id === activeShot.id)!, id: nanoid(), name: activeShot.name + " · 副本", previewNodeId: undefined, composition: undefined, normalNodeId: undefined, depthNodeId: undefined };
                 const now = new Date().toISOString();
                 next = { ...copy, id: nanoid(), title: source.title + " · 副本", shots: [shot], activeShotId: shot.id, createdAt: now, updatedAt: now };
             } else next = { ...createPrevisSceneFromTemplate("empty", "空白镜头"), world: { ...PREVIS_DEFAULT_WORLD } };
@@ -1887,7 +1862,7 @@ export function CanvasPrevisWorkbench({
                                 classNames={{ root: "previs-add-menu-overlay" }}
                                 menu={{
                                     items: [
-                                        { key: "shot", label: "录制镜头画面（镜头摄影机，按镜头时长）", disabled: recording || depthExporting, onClick: () => void recordShotToFile() },
+                                        { key: "shot", label: "录制镜头画面（镜头摄影机，按镜头时长）", disabled: videoOutputBusy, onClick: () => void recordShotToFile() },
                                         { key: "window", label: "录制世界引擎窗口（含面板与操作过程）", onClick: () => void recordWindowToFile() },
                                     ],
                                 }}
@@ -1905,8 +1880,8 @@ export function CanvasPrevisWorkbench({
                         <button
                             type="button"
                             className="previs-desk-header-action"
-                            onClick={() => void exportClayVideo()}
-                            disabled={recording || depthExporting || screenRecording === "shot"}
+                            onClick={() => void applyToCanvas("clay")}
+                            disabled={videoOutputBusy}
                             aria-busy={recording}
                             title="录制白膜视频（镜头摄影机），在浏览器转成 MP4 后回写画布；录制时请保持标签页可见"
                         >
@@ -1916,17 +1891,24 @@ export function CanvasPrevisWorkbench({
                         <button
                             type="button"
                             className="previs-desk-header-action"
-                            onClick={() => void exportDepthPass()}
-                            disabled={recording || depthExporting || screenRecording === "shot"}
+                            onClick={() => void applyToCanvas("depth")}
+                            disabled={videoOutputBusy}
                             aria-busy={depthExporting}
                             title="捕捉深度图与深度视频（近白远黑，镜头摄影机），在浏览器转成 MP4 后回写画布；录制时请保持标签页可见"
                         >
                             <Layers className="size-3.5" />
                             {depthExporting ? (outputStage ?? "捕捉中…") : "深度捕捉"}
                         </button>
-                        <button type="button" className="previs-desk-header-action is-primary" onClick={() => void applyToCanvas()} disabled={saving}>
+                        <button
+                            type="button"
+                            className="previs-desk-header-action is-primary"
+                            onClick={() => void applyToCanvas("beauty")}
+                            disabled={videoOutputBusy || piloting || switching}
+                            aria-busy={outputMode === "beauty"}
+                            title={piloting ? "请先保存或退出掌镜，再回写构图" : "将当前帧的构图图片和整段镜头预演视频（MP4）回写画布，录制时请保持标签页可见"}
+                        >
                             <Save className="size-3.5" />
-                            回写构图
+                            {outputMode === "beauty" ? (outputStage ?? "捕捉中…") : "回写构图"}
                         </button>
                     </div>
                 </header>
@@ -1968,8 +1950,7 @@ export function CanvasPrevisWorkbench({
                             else if (action === "actor") openAddDialog("actor");
                             else if (action === "camera") openAddDialog("camera");
                             else if (action === "animate") mode === "animate" ? setMode("layout") : enterAnimationMode();
-                            else if (action === "clay") void exportClayVideo();
-                            else if (action === "depth") void exportDepthPass();
+                            else if (action === "clay" || action === "depth") void applyToCanvas(action);
                             else if (action === "list") compactLayout ? setScenePanelOpen((value) => !value) : setSceneDocked((value) => !value);
                             else if (action === "shortcuts") setShortcutHelpOpen((value) => !value);
                         }}

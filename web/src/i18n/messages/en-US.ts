@@ -50,6 +50,8 @@ export const enUS: Messages = {
             home: "Create",
             projects: "Short Drama Studio",
             ecommerce: "E-commerce Agent",
+            remake: "Remake",
+            digitalHuman: "Digital humans",
             canvas: "Canvas",
             skills: "Skills",
             plugins: "Plugins",

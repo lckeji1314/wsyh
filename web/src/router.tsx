@@ -76,6 +76,8 @@ const SharedInspirationPage = preloadableLazy(() => import("@/pages/inspirations
 const ArkPortraitResultPage = preloadableLazy(() => import("@/pages/ark-portrait-result"));
 const CreatePage = workspaceRoutePages.create;
 const EcommercePage = workspaceRoutePages.ecommerce;
+const RemakePage = workspaceRoutePages.remake;
+const DigitalHumanPage = workspaceRoutePages.digitalHuman;
 const NotFound = preloadableLazy(() => import("@/pages/not-found"));
 const SkillsPage = workspaceRoutePages.skills;
 const SkillWorkbenchPage = workspaceRoutePages.skillWorkbench;
@@ -182,6 +184,8 @@ const routes: RouteObject[] = [
             { path: "/", element: deferred(<CreatePage />) },
             { path: "/create", element: deferred(<CreatePage />) },
             { path: "/ecommerce", element: <RequireAuth>{deferred(<EcommercePage />)}</RequireAuth> },
+            { path: "/remake", element: <RequireAuth>{deferred(<RemakePage />)}</RequireAuth> },
+            { path: "/digital-human", element: <RequireAuth>{deferred(<DigitalHumanPage />)}</RequireAuth> },
             { path: "/toolbox/image", loader: ({ request }) => redirectWorkbench(request, "image-tools") },
             { path: "/toolbox/video", loader: ({ request }) => redirectWorkbench(request, "video") },
             {

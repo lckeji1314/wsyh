@@ -1,0 +1,76 @@
+import { assertCurrentUserSession, captureUserSession } from "@/lib/user-scope";
+import { workspaceTeamId } from "@/lib/workspace-routes";
+import { http } from "./request";
+import { resourceIdFromStorageKey } from "./resources";
+
+export type RemakeMediaFrame = { resourceId: string; timeMs: number };
+export type RemakeMediaShot = { index: number; startMs: number; endMs: number; first: RemakeMediaFrame; middle: RemakeMediaFrame; last: RemakeMediaFrame; samples?: RemakeMediaFrame[] };
+export type RemakeMediaAnalysis = {
+    resourceId: string;
+    durationMs: number;
+    width: number;
+    height: number;
+    fps: number;
+    hasAudio: boolean;
+    audioResourceId?: string;
+    silences: { startMs: number; endMs: number }[];
+    shots: RemakeMediaShot[];
+};
+export type RemakeMediaOptions = {
+    signal?: AbortSignal;
+    extractAudio?: boolean;
+    onProgress?: (stage: string) => void;
+};
+type MediaJob = { id: string; status: "running" | "completed" | "failed" | "cancelled"; stage: string; result?: RemakeMediaAnalysis };
+
+function waitForPoll(signal?: AbortSignal) {
+    return new Promise<void>((resolve, reject) => {
+        const abort = () => {
+            clearTimeout(timer);
+            reject(signal?.reason ?? new DOMException("已取消分析", "AbortError"));
+        };
+        const timer = setTimeout(() => {
+            signal?.removeEventListener("abort", abort);
+            resolve();
+        }, 1500);
+        if (signal?.aborted) abort();
+        else signal?.addEventListener("abort", abort, { once: true });
+    });
+}
+
+/** Reposting the same resource resumes its active job or retrieves its saved evidence. */
+export async function analyzeRemakeMedia(resourceId: string, options: RemakeMediaOptions = {}): Promise<RemakeMediaAnalysis> {
+    if (workspaceTeamId) throw new Error("请在个人工作区分析视频");
+    const id = resourceIdFromStorageKey(resourceId.trim().replace(/^resource:\/\//, "resource:"));
+    if (!id) throw new Error("请先将视频上传至个人素材库");
+    const session = captureUserSession();
+    const { signal, extractAudio = false, onProgress } = options;
+    signal?.throwIfAborted();
+    let job = await http.post<MediaJob>("/remake/media", { resourceId: id, extractAudio }, { signal });
+    assertCurrentUserSession(session);
+    if (!job.id) throw new Error("未收到视频分析任务编号，请重新分析");
+    const endpoint = `/remake/media/${encodeURIComponent(job.id)}`;
+    try {
+        while (job.status === "running") {
+            onProgress?.(job.stage);
+            await waitForPoll(signal);
+            assertCurrentUserSession(session);
+            job = await http.get<MediaJob>(endpoint, { signal });
+            assertCurrentUserSession(session);
+        }
+        signal?.throwIfAborted();
+        if (job.status === "cancelled") throw new DOMException("已取消分析", "AbortError");
+        if (job.status !== "completed" || !job.result || job.result.resourceId !== id || !job.result.shots.length) throw new Error(job.stage || "视频分析失败");
+        return job.result;
+    } catch (error) {
+        if (signal?.aborted && !session.signal.aborted && job.status === "running") {
+            try {
+                await http.delete<MediaJob>(endpoint, { timeout: 5000 });
+            } catch (cause) {
+                // Keep the caller's cancellation semantics while exposing an unconfirmed stop.
+                throw Object.assign(new DOMException("已停止等待，后台取消请求未确认", "AbortError"), { cause });
+            }
+        }
+        throw error;
+    }
+}

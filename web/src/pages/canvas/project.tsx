@@ -118,6 +118,7 @@ import { resolveCanvasEmptyStateKind } from "@/lib/canvas/canvas-starter";
 import { failedImageBatchChildren, markImageBatchRetrying, reconcileImageBatchRoot, restoreUnsubmittedImageBatchChild } from "@/lib/canvas/canvas-image-batch-retry";
 import { cinematicStoryboardColumns, createCanvasNode, getInputSummary, isHiddenBatchChild } from "@/lib/canvas/canvas-project-domain";
 import { buildVideoRemakeDraft } from "@/lib/canvas/canvas-video-remake";
+import { buildImageRemakeDraft } from "@/lib/canvas/canvas-image-remake";
 import { findAvailableGenerationGroupPosition } from "@/lib/canvas/canvas-generation-layout";
 import { COLLAGE_MAX_IMAGES } from "@/lib/canvas/canvas-collage";
 import { IMAGE_NODE_MAX_SIZE } from "@/lib/canvas/canvas-node-size";
@@ -172,6 +173,8 @@ import { useCanvasRenderModel } from "./use-canvas-render-model";
 import { useCanvasSelectionController } from "./use-canvas-selection-controller";
 import { useCanvasShortDrama } from "./use-canvas-short-drama";
 import { useCanvasDrama, type UseCanvasDramaInput } from "./use-canvas-drama";
+import { useCanvasRemakeAnalysis } from "./use-canvas-remake-analysis";
+import { useRemakeImport } from "./use-remake-import";
 import { useCanvasStoryboard } from "./use-canvas-storyboard";
 import { useCanvasUpload } from "./use-canvas-upload";
 import { useCanvasProjectAssetPicker } from "./use-canvas-project-asset-picker";
@@ -791,6 +794,9 @@ function CanvasViewportPage() {
         setSearchParams,
     });
 
+    useRemakeImport({ projectId, projectLoaded, assetsHydrated, nodesRef, applyImportedCanvas, focusCanvasNode });
+    const analyzeReference = useCanvasRemakeAnalysis(projectId, nodesRef, saveCanvasProject);
+
     useEffect(() => {
         const nodeId = searchParams.get("focusNodeId");
         if (!projectLoaded || !nodeId || !size.width || !size.height) return;
@@ -880,10 +886,11 @@ function CanvasViewportPage() {
         setDialogNodeId,
     });
     const replaceCanvasNodeMedia = useCallback((node: CanvasNodeData) => handleUploadRequest(node.id), [handleUploadRequest]);
-    const remakeVideo = useCallback(
+    const remakeMedia = useCallback(
         (source: CanvasNodeData) => {
             try {
-                const draft = buildVideoRemakeDraft(source.id, nodesRef.current, connectionsRef.current, effectiveConfig);
+                const buildDraft = source.type === CanvasNodeType.Image ? buildImageRemakeDraft : buildVideoRemakeDraft;
+                const draft = buildDraft(source.id, nodesRef.current, connectionsRef.current, effectiveConfig);
                 setNodes(draft.nodes);
                 setConnections(draft.connections);
                 focusCanvasNode(draft.target.id);
@@ -3675,7 +3682,9 @@ function CanvasViewportPage() {
                                     setDialogNodeId(node.id);
                                     setVideoDraftFinalNodeId(node.id);
                                 }}
-                                onRemakeVideo={remakeVideo}
+                                onRemakeVideo={remakeMedia}
+                                onRemakeImage={remakeMedia}
+                                onAnalyzeReference={!workspaceTeamId && userId ? analyzeReference : undefined}
                                 onTrimVideoSegments={openVideoSegmentExtractor}
                                 onEnhanceVideo={videoProcessingModels.enhance.length ? (node) => openVideoProcessing(node, "enhance") : undefined}
                                 onDepthVideo={videoProcessingModels.depth.length ? (node) => openVideoProcessing(node, "depth") : undefined}
@@ -4163,8 +4172,11 @@ function CanvasViewportPage() {
                                 imageTitle={selectedCharacterImage?.title}
                                 audioTitle={selectedCharacterAudio?.title}
                                 onClose={() => setCharacterLibraryOpen(false)}
-                                onInsert={async (payloads) => {
-                                    await handleProjectAssetsInsert(payloads, characterLibraryPosition);
+                                onInsert={async (payloads, source) => {
+                                    const inserted = await handleProjectAssetsInsert(payloads, characterLibraryPosition);
+                                    if (source !== "persona") return;
+                                    const portrait = inserted.find((item) => item.type === CanvasNodeType.Image);
+                                    if (portrait) handleConfigNodeChange(portrait.id, { assetCategory: "character" });
                                 }}
                             />
                             <CanvasProjectAssetModal

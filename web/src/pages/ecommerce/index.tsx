@@ -113,7 +113,9 @@ import { prepareCommerceReferencePlan } from "./long-reference-media";
 import { importCommerceImageTransfer, mightContainCommerceImage, readCommerceImageTransfer, remainingCommerceImages, type CommerceImageTransfer } from "./image-transfer";
 import { directCommercePlan } from "./direct-plan";
 import { activeCommerceReferences, commercePlanningReferenceCount, commerceProductReferenceIssue, isCommerceProductReference } from "./model-context";
-import { videoSources as collectVideoSources, type VideoRemakeCandidate } from "./video-script-plan";
+import { videoSources as collectVideoSources, type VideoScriptDraft } from "./video-script-plan";
+import { DigitalHumanPicker } from "@/components/digital-human/picker";
+import type { DigitalHumanProfile } from "@/lib/digital-human/profile";
 import type { SoundtrackInput } from "./video-soundtrack";
 import type { ProductShotRequest, ProductShotSubmit, WorkbenchOutput } from "../workbench/workbench-batches";
 import { EcommerceModelPicker } from "./model-picker";
@@ -139,6 +141,8 @@ const ProductWorkbench = lazy(() => import("../workbench/image-workbench-page").
 const ProductVideoScript = lazy(() => import("./video-script").then((module) => ({ default: module.ProductVideoScript })));
 const VideoSoundtrack = lazy(() => import("./video-soundtrack").then((module) => ({ default: module.VideoSoundtrack })));
 const RemakePanel = lazy(() => import("./remake-panel").then((module) => ({ default: module.RemakePanel })));
+const CommerceTemplateBridge = lazy(() => import("./template-bridge").then((module) => ({ default: module.CommerceTemplateBridge })));
+const SaveCommerceTemplate = lazy(() => import("./template-bridge").then((module) => ({ default: module.SaveCommerceTemplate })));
 
 type ImageApproval = { count: number; costs: number[] };
 type CommerceQuote = { key: string; agent: number | null; vision: number | null; imageTotal: number | null; costs: (number | null)[] };
@@ -207,10 +211,11 @@ const referenceRoles: Array<[EcommerceReferenceRole, string]> = [
 ];
 const terminal = (status: GenerationTask["status"]) => ["succeeded", "failed", "cancelled"].includes(status);
 type ComposerPanel = "platform" | "material";
-type ImageTab = "create" | "tools" | "remake" | "plan" | "works";
-type VideoTab = "video" | "videoRemake" | "script" | "videoWorks";
+type ImageTab = "create" | "tools" | "plan" | "works";
+type VideoTab = "video" | "script" | "videoWorks";
+type CreationMethod = "create" | "remake" | "template";
 type ImageHistory = "works" | "productWorks" | "allWorks";
-type WorkspaceView = ImageTab | ImageHistory;
+type WorkspaceView = ImageTab | ImageHistory | CreationMethod;
 type ToolWorkspace = { projectId: string; initialParams?: URLSearchParams };
 type TrialChoice = { id: string; cost: number; signature: string };
 /** Short knowledge rules from a direction's planning context (titles/content, max 12, 120 chars each). */
@@ -248,9 +253,9 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     const ecommerceEnabled = useUserStore((state) => state.features.ecommerceEnabled);
     const imageToolsAvailable = useUserStore((state) => state.features.ecommerceEnabled && state.features.imageWorkbenchEnabled);
     const ecommerceVideoEnabled = useUserStore((state) => state.features.ecommerceVideoEnabled);
-    const [workspaceMode, setWorkspaceMode] = useState<"image" | VideoTab>("image");
+    const [workspaceMode, setWorkspaceMode] = useState<"image" | VideoTab | "videoRemake" | "videoTemplate">("image");
     const [remakeExample, setRemakeExample] = useState<{ kind: "image" | "video"; resourceId: string }>();
-    const [videoRemake, setVideoRemake] = useState<VideoRemakeCandidate>();
+    const [videoRemake, setVideoRemake] = useState<{ script: VideoScriptDraft }>();
     const [soundtrack, setSoundtrack] = useState<SoundtrackInput>();
     const shotSubmitRef = useRef<ProductShotSubmit | null>(null);
     const [videoCollapsed, setVideoCollapsed] = useState(false);
@@ -1270,16 +1275,26 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     };
 
     // 模特是整套图的参考，不能走替换上一轮商品图、清空输入框的分支。
-    const importModels = async (source: File[] | CommerceModelProfile) => {
+    const importModels = async (source: File[] | CommerceModelProfile | DigitalHumanProfile) => {
         const owner = session;
         if (!isCurrent(owner) || uploading || uploadLock.current || submissionLock.current) throw new Error("请等待当前操作完成");
         const current = draftRef.current;
+        const persona = !Array.isArray(source) && "outfits" in source ? source : undefined;
+        const personaImage = persona?.imageResourceId;
+        if (persona) {
+            if (!personaImage) throw new Error("请选择有形象图的数字人");
+            if (current.references.some((ref) => ref.role === "model" && ref.resourceId === personaImage)) {
+                updateDraft({ modelEnabled: true, primaryModelResourceId: personaImage });
+                return;
+            }
+            if ([...current.references, ...(current.reserveReferences || []), ...(current.layoutReferences || [])].some((ref) => ref.resourceId === personaImage)) throw new Error("数字人形象须与商品图、参考案例分开选择");
+        }
         const capacity = remainingCommerceImages(current);
         if (capacity <= 0) throw new Error("商品图与参考图片合计最多 24 张，请先移除部分图片");
         uploadLock.current = true;
         setUploading(true);
         try {
-            const profile = Array.isArray(source) ? undefined : source;
+            const profile = !Array.isArray(source) && "image" in source ? source : undefined;
             let files = Array.isArray(source) ? source : [];
             if (profile) {
                 const response = await fetch(profile.image, { credentials: "same-origin", cache: "force-cache", signal: AbortSignal.timeout(90000) });
@@ -1289,7 +1304,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                 files = [new File([blob], `${profile.name}.png`, { type: blob.type })];
             }
             if (!isCurrent(owner)) return;
-            const result = await importCommerceImageTransfer({ files }, "model", {
+            const result = await importCommerceImageTransfer(persona ? { files: [], resourceId: personaImage, name: persona.name + " · v" + persona.version } : { files }, "model", {
                 maxReferences: capacity,
                 existingResourceIds: current.references.filter((ref) => ref.role === "model").map((ref) => ref.resourceId),
             });
@@ -1298,8 +1313,8 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             const added = profile ? result.references.map((ref) => ({ ...ref, catalogId: profile.id, name: profile.name })) : result.references;
             if (added.length) {
                 const references = [...latest.references, ...added];
-                const primaryModelResourceId = latest.primaryModelResourceId || references.find((ref) => ref.role === "model")?.resourceId;
-                updateDraft({ references, primaryModelResourceId });
+                const primaryModelResourceId = personaImage || latest.primaryModelResourceId || references.find((ref) => ref.role === "model")?.resourceId;
+                updateDraft({ references, primaryModelResourceId, ...(personaImage ? { modelEnabled: true } : {}) });
             }
             if (result.errors.length) throw new Error(result.errors.join("；"));
             if (!added.length) throw new Error("该模特已在参考图中");
@@ -2741,9 +2756,10 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         panel.scrollTop = 0;
         pendingStage.current = null;
     }, [creativeDirections, plan, quoteRevision, view, videoActive]);
-    const openWorkbench = async (target: "video" | "tools" | "productWorks" | "allWorks" | "remake", frame?: { resourceId: string; label?: string; image?: EcommercePlanImage }) => {
+    const openWorkbench = async (target: "video" | "tools" | "productWorks" | "allWorks" | "remake" | "template", frame?: { resourceId: string; label?: string; image?: EcommercePlanImage }) => {
         const video = target === "video";
-        const available = video ? productVideoAvailable : target === "remake" ? ecommerceEnabled : imageToolsAvailable;
+        const method = target === "remake" || target === "template";
+        const available = video ? productVideoAvailable : method ? ecommerceEnabled : imageToolsAvailable;
         if (!available || studioEntryLock.current || busy || uploading || restoring || submissionLock.current || !hydrated.current) return;
         const owner = session;
         studioEntryLock.current = true;
@@ -2753,13 +2769,13 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             const destination = savedProject?.id === owner.project?.id && savedProject ? savedProject : await save(draft, plan, owner);
             if (!isCurrent(owner)) return;
             const features = useUserStore.getState().features;
-            if (!features.ecommerceEnabled || (target !== "remake" && !(video ? features.ecommerceVideoEnabled : features.imageWorkbenchEnabled))) return;
+            if (!features.ecommerceEnabled || (!method && !(video ? features.ecommerceVideoEnabled : features.imageWorkbenchEnabled))) return;
             setFlyPanel(null);
             setHistoryOpen(false);
             setStylePickerOpen(false);
             setConfirmOpen(false);
-            if (target === "remake") {
-                setView("remake");
+            if (method) {
+                setView(target);
                 return;
             }
             const initialParams = searchParams.get("mode") === (video ? "video" : "image-tools") ? searchParams : undefined;
@@ -2870,10 +2886,12 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         return { title: selectedExportIds.size ? "用已选作品做首帧" : "用本轮第一张作品做首帧", open: () => void makeProductVideo(firstDeliveredResource) };
     })();
     const currentView = (view === "plan" && !hasPlan && !stageMessage) || (view === "works" && !hasWorks) || (!toolPanel && (view === "tools" || toolHistory)) ? "create" : view;
-    const imageTab = currentView === "productWorks" || currentView === "allWorks" ? "works" : currentView;
+    const imageTab = currentView === "productWorks" || currentView === "allWorks" ? "works" : currentView === "remake" || currentView === "template" ? "create" : currentView;
+    const videoReferenceView = workspaceMode === "videoRemake" || workspaceMode === "videoTemplate";
+    const videoTab = workspaceMode === "image" || videoReferenceView ? "video" : workspaceMode;
     const changeImageView = (next: WorkspaceView) => {
         setReuseSlotId(undefined);
-        if (next === "tools" || next === "productWorks" || next === "allWorks" || next === "remake") void openWorkbench(next);
+        if (next === "tools" || next === "productWorks" || next === "allWorks" || next === "remake" || next === "template") void openWorkbench(next);
         else setView(next);
     };
     const useRemakeExample = ({ resourceId, kind }: Pick<WorkbenchOutput, "kind" | "resourceId">) => {
@@ -3000,11 +3018,77 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             />
         </div>
     );
+    const methodPicker = (kind: "image" | "video", method: CreationMethod) => (
+        <div className="ecs-creation-method">
+            <SegmentedControl<CreationMethod>
+                ariaLabel={kind === "image" ? "商品图片创作来源" : "商品视频创作来源"}
+                size="sm"
+                value={method}
+                disabled={!!openingStudio || busy || uploading || restoring || confirmOpen}
+                options={[
+                    { value: "create", label: "自由创作" },
+                    { value: "remake", label: kind === "image" ? "参考案例" : "参考视频" },
+                    { value: "template", label: "使用模板" },
+                ]}
+                onChange={(next) => {
+                    if (kind === "image") changeImageView(next);
+                    else setWorkspaceMode(next === "remake" ? "videoRemake" : next === "template" ? "videoTemplate" : "video");
+                }}
+            />
+        </div>
+    );
+    const personaModel = (
+        <div className="ecs-field">
+            <span>用数字人造型作为主模特</span>
+            <DigitalHumanPicker
+                key={draft.modelEnabled ? draft.primaryModelResourceId : "off"}
+                requireImage
+                disabled={briefDisabled || confirmOpen}
+                onChange={(person) => {
+                    if (person) void importModels(person).catch((cause) => message.error(errorText(cause)));
+                }}
+            />
+            {draft.modelEnabled && draft.primaryModelResourceId && (
+                <p className="ecs-note">
+                    当前主模特 · {draft.references.find((ref) => ref.resourceId === draft.primaryModelResourceId)?.name}
+                    {currentView === "remake" && (
+                        <Button size="small" type="link" disabled={briefDisabled || confirmOpen} onClick={() => update("modelEnabled", false)}>
+                            停用模特
+                        </Button>
+                    )}
+                </p>
+            )}
+        </div>
+    );
+    const adoptScript = (script: VideoScriptDraft) => {
+        if (!isCurrent(session) || !useUserStore.getState().features.ecommerceVideoEnabled || !useUserStore.getState().features.ecommerceEnabled) throw new Error("当前商品已切换或商品视频不可用，请重新打开");
+        setVideoRemake({ script });
+        setVideoCollapsed(false);
+        setWorkspaceMode("script");
+    };
+    const templatePanel = (kind: "image" | "video") =>
+        project &&
+        !restoring &&
+        ecommerceEnabled && (
+            <Suspense fallback={<p role="status">正在打开复刻模板…</p>}>
+                <CommerceTemplateBridge
+                    key={`${project.id}:${kind}`}
+                    kind={kind}
+                    projectId={project.id}
+                    draft={draft}
+                    plan={kind === "video" ? scriptPlan : draftDiffersFromPlan ? null : plan}
+                    uploader={uploader}
+                    disabled={briefDisabled || confirmOpen}
+                    onAdoptImage={adoptImageRemake}
+                    onAdoptScript={adoptScript}
+                />
+            </Suspense>
+        );
     const remakePanel = (kind: "image" | "video") =>
         project &&
         !restoring &&
         ecommerceEnabled && (
-            <Suspense fallback={<p role="status">正在打开爆款复刻…</p>}>
+            <Suspense fallback={<p role="status">正在打开商品参考…</p>}>
                 <RemakePanel
                     key={`${project.id}:${kind}`}
                     kind={kind}
@@ -3014,17 +3098,13 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                     planningModel={planningModel}
                     sources={frameLibrary}
                     uploader={uploader}
-                    product={null}
+                    product={kind === "image" ? personaModel : null}
                     disabled={briefDisabled || confirmOpen}
                     hasPlan={Boolean(plan?.images.length)}
                     example={remakeExample?.kind === kind ? remakeExample.resourceId : undefined}
                     onExampleHandled={() => setRemakeExample(undefined)}
                     onAdoptImage={adoptImageRemake}
-                    onAdoptVideo={(candidate) => {
-                        setVideoRemake(candidate);
-                        setVideoCollapsed(false);
-                        setWorkspaceMode("script");
-                    }}
+                    onAdoptVideo={(candidate) => adoptScript(candidate.script)}
                 />
             </Suspense>
         );
@@ -3187,7 +3267,6 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                                     options={[
                                         { value: "create", label: "创作" },
                                         ...(imageToolsAvailable ? [{ value: "tools" as const, label: openingStudio === "image" ? "打开中…" : "图片工具", disabled: busy || uploading || restoring }] : []),
-                                        ...(ecommerceEnabled ? [{ value: "remake" as const, label: "爆款复刻", disabled: busy || uploading || restoring }] : []),
                                         { value: "plan", label: "方案", disabled: !hasPlan && view !== "plan" },
                                         { value: "works", label: activeImages ? `作品 · ${activeImages}` : "作品", disabled: !hasWorks && (!imageToolsAvailable || !project || busy || uploading || restoring) },
                                     ]}
@@ -3226,7 +3305,14 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                                 const hasBrief = Boolean(draft.productName.trim() || draft.description.trim() || draft.claims.trim());
                                 const coverId = (productReferences.find((item) => item.role === "primary") ?? productReferences[0])?.resourceId;
                                 const summary = hasBrief
-                                    ? [currentView === "tools" ? "图片工具" : currentView === "remake" ? "爆款复刻" : selectedQuickType, draft.category, draft.claims || draft.description, labelOf(platforms, draft.platform)].filter(Boolean).join(" · ")
+                                    ? [
+                                          currentView === "tools" ? "图片工具" : currentView === "remake" ? "参考案例" : currentView === "template" ? "使用模板" : selectedQuickType,
+                                          draft.category,
+                                          draft.claims || draft.description,
+                                          labelOf(platforms, draft.platform),
+                                      ]
+                                          .filter(Boolean)
+                                          .join(" · ")
                                     : "填写商品名称与卖点，出图更贴合实物";
                                 return (
                                     <div className="ecs-project-line ecs-product-bar" data-empty={!hasBrief}>
@@ -3263,7 +3349,9 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                                 电商创作暂未开放。历史方案和作品仍可查看与下载。
                             </p>
                         ) : null}
+                        {ecommerceEnabled && !videoActive && (currentView === "create" || currentView === "remake" || currentView === "template") && methodPicker("image", currentView)}
                         {currentView === "remake" && !videoActive && remakePanel("image")}
+                        {currentView === "template" && !videoActive && templatePanel("image")}
                         {toolPanel && (
                             <div className="ecs-video-content" hidden={!usingTools} inert={!usingTools}>
                                 <Suspense
@@ -3465,22 +3553,25 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                                                         </div>
                                                     </div>
                                                     {!videoActive && !usingTools && draft.modelEnabled && peopleMode !== "none" && peopleMode !== "hands" && (
-                                                        <EcommerceModelPicker
-                                                            key={session.id}
-                                                            references={draft.references.filter((ref) => ref.role === "model")}
-                                                            primaryId={draft.primaryModelResourceId}
-                                                            uploading={briefDisabled}
-                                                            onAddCatalog={importModels}
-                                                            onUpload={(files) => {
-                                                                if (files?.length) void importModels(Array.from(files)).catch((cause) => message.error(errorText(cause)));
-                                                            }}
-                                                            onPrimary={(id) => update("primaryModelResourceId", id)}
-                                                            onRemove={(id) => {
-                                                                const references = draft.references.filter((ref) => ref.role !== "model" || ref.resourceId !== id);
-                                                                const primaryModelResourceId = draft.primaryModelResourceId === id ? references.find((ref) => ref.role === "model")?.resourceId : draft.primaryModelResourceId;
-                                                                updateDraft({ references, primaryModelResourceId });
-                                                            }}
-                                                        />
+                                                        <>
+                                                            {currentView === "create" && personaModel}
+                                                            <EcommerceModelPicker
+                                                                key={session.id}
+                                                                references={draft.references.filter((ref) => ref.role === "model")}
+                                                                primaryId={draft.primaryModelResourceId}
+                                                                uploading={briefDisabled}
+                                                                onAddCatalog={importModels}
+                                                                onUpload={(files) => {
+                                                                    if (files?.length) void importModels(Array.from(files)).catch((cause) => message.error(errorText(cause)));
+                                                                }}
+                                                                onPrimary={(id) => update("primaryModelResourceId", id)}
+                                                                onRemove={(id) => {
+                                                                    const references = draft.references.filter((ref) => ref.role !== "model" || ref.resourceId !== id);
+                                                                    const primaryModelResourceId = draft.primaryModelResourceId === id ? references.find((ref) => ref.role === "model")?.resourceId : draft.primaryModelResourceId;
+                                                                    updateDraft({ references, primaryModelResourceId });
+                                                                }}
+                                                            />
+                                                        </>
                                                     )}
                                                     {!draft.productionGroups?.length && (
                                                         <div className="ecs-field">
@@ -3529,6 +3620,11 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                                                 </div>
                                             ) : null}
                                             <CommerceSubmittedRequest draft={submittedDraft} />
+                                            {currentView === "plan" && ecommerceEnabled && plan?.images.length && !draftDiffersFromPlan && !briefDisabled ? (
+                                                <Suspense fallback={null}>
+                                                    <SaveCommerceTemplate kind="image" draft={draft} plan={plan} />
+                                                </Suspense>
+                                            ) : null}
                                             {plan?.sample && (
                                                 <div className="ecs-notice">
                                                     <strong>已采用第 {plan.images.findIndex((image) => image.id === plan.sample?.imageId) + 1} 张样稿</strong>
@@ -3739,7 +3835,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                         )}
                     </div>
                     <EcommerceProjectHistory open={historyOpen} tasks={tasks} activeProjectId={project?.id} deletionDisabled={busy || uploading || restoring} onClose={() => setHistoryOpen(false)} onOpen={openProject} onDeleted={onHistoryDeleted} />
-                    {(!videoActive || workspaceMode === "videoRemake") && imageLibrary && (
+                    {(!videoActive || videoReferenceView) && imageLibrary && (
                         <Suspense fallback={<span role="status">正在打开素材库…</span>}>
                             <WorkbenchAssetPicker
                                 open
@@ -3885,21 +3981,20 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                         <div className="ecs-view-tabs">
                             <SegmentedControl<VideoTab>
                                 ariaLabel="商品视频创作方式"
-                                value={workspaceMode === "image" ? "video" : workspaceMode}
+                                value={videoTab}
                                 onChange={(next) => {
                                     setVideoCollapsed(false);
                                     setWorkspaceMode(next);
                                 }}
                                 options={[
                                     { value: "video", label: "创作" },
-                                    { value: "videoRemake", label: "爆款复刻" },
                                     { value: "script", label: "脚本与分镜" },
                                     { value: "videoWorks", label: "作品" },
                                 ]}
                             />
                         </div>
                         <div className="ecs-head-actions">
-                            {workspaceMode !== "videoWorks" && workspaceMode !== "videoRemake" && (
+                            {workspaceMode !== "videoWorks" && !videoReferenceView && (
                                 <button type="button" className="ecs-icon-button ecs-toggle-tools" aria-label={videoCollapsed ? "展开视频设置" : "收起视频设置"} aria-expanded={!videoCollapsed} onClick={() => setVideoCollapsed((value) => !value)}>
                                     {videoCollapsed ? <PanelRightOpen size={16} /> : <PanelRightClose size={16} />}
                                 </button>
@@ -3959,8 +4054,10 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                             </div>
                         );
                     })()}
+                    {videoActive && videoTab === "video" && methodPicker("video", workspaceMode === "videoRemake" ? "remake" : workspaceMode === "videoTemplate" ? "template" : "create")}
                     {workspaceMode === "videoRemake" && remakePanel("video")}
-                    <div className="ecs-video-content" hidden={workspaceMode === "script" || workspaceMode === "videoRemake"} inert={workspaceMode === "script" || workspaceMode === "videoRemake"}>
+                    {workspaceMode === "videoTemplate" && templatePanel("video")}
+                    <div className="ecs-video-content" hidden={workspaceMode === "script" || videoReferenceView} inert={workspaceMode === "script" || videoReferenceView}>
                         <Suspense
                             fallback={
                                 <p className="ecs-notice" role="status">
@@ -3974,7 +4071,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
                                 initialParams={videoWorkspace.initialParams}
                                 productHistoryOnly={historyMode === "product"}
                                 firstFrameRequest={videoWorkspace.firstFrameRequest}
-                                active={videoActive && workspaceMode !== "script" && workspaceMode !== "videoRemake"}
+                                active={videoActive && workspaceMode !== "script" && !videoReferenceView}
                                 productStudio={{
                                     works: workspaceMode === "videoWorks",
                                     onRemake: useRemakeExample,
