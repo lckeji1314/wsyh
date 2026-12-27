@@ -1,5 +1,6 @@
-import type { ChannelModel, ChannelModelPriceTier, ChannelModelRepriceInput } from "@/services/api/wallet";
 import { audioBillingUnit } from "@/lib/audio-parameters";
+import type { ChannelModel } from "@/services/api/admin-channels";
+import type { ChannelModelPriceTier, ChannelModelRepriceInput } from "@/services/api/admin-pricing";
 
 const validPrice = (value: number | undefined): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 

@@ -7,15 +7,17 @@ import { useSkillLibraryAccess } from "@/lib/skill-access";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import { useEffectiveCanvasAppearance } from "@/stores/use-appearance-preferences-store";
 import { agentCopy } from "@/lib/canvas/agent-appearance";
-import { type CSSProperties, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePopoverAnchorAlign } from "@/hooks/use-popover-anchor-align";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { ArrowDown, Brain, Check, ChevronDown, Clapperboard, Download, Ellipsis, LoaderCircle, MessageSquarePlus, PanelRight, PictureInPicture2, Scaling, Settings2, ShieldCheck, X, Blocks } from "lucide-react";
+import { ArrowDown, Brain, Check, ChevronDown, Download, Ellipsis, LoaderCircle, MessageSquarePlus, PanelRight, PictureInPicture2, Scaling, Settings2, ShieldCheck, X, Blocks } from "lucide-react";
 import { agentModifierShortcut } from "@/lib/canvas/agent-outbox";
 import { Button, Input, Popover } from "antd";
 import { CanvasAnchoredDropdown as Dropdown } from "./canvas-anchored-dropdown";
 import type { AgentContextPhase, AgentContextUsageView } from "@/lib/canvas/agent-context-usage";
 import { AgentActivityFeed, AgentChatMessage, AgentWorkingMessage, type CloudAgentChatMessage } from "./canvas-cloud-agent-chat-ui";
+import { AgentMediaResultCard } from "./canvas-agent-media-result-card";
+import type { AgentMediaResult } from "@/lib/canvas/cloud-agent-media-results";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { AgentCanvasUndoState, AgentCanvasUndoTarget } from "@/lib/canvas/agent-canvas-undo";
@@ -110,21 +112,16 @@ export function AgentHeader({
         },
     ];
     return (
-        <header data-agent-drag-handle className="agent-panel-header flex shrink-0 items-center gap-3">
-            <div className="min-w-0 flex-1">
-                <button type="button" className="agent-panel-title-button" onClick={onHistory} aria-label={`历史对话，当前：${title}`} title="切换历史对话">
-                    <span className="agent-panel-mark" aria-hidden="true">
-                        <Clapperboard className="size-4" />
-                    </span>
-                    <span className="agent-panel-title">{title}</span>
-                    <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
-                </button>
-            </div>
-            <span className="agent-panel-status" role="status">
+        <header data-agent-drag-handle className="canvas-agent-frame-head agent-panel-header flex shrink-0 items-center gap-2" style={{ color: theme.node.text }}>
+            <button type="button" className="canvas-agent-frame-title agent-panel-title-button" onClick={onHistory} aria-label={`历史对话，当前：${title}`} title="切换对话历史">
+                <span className="truncate agent-panel-title">{title}</span>
+                <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
+            </button>
+            <span className="canvas-agent-frame-status agent-panel-status" role="status">
                 <span className="agent-panel-status-dot" style={{ color: statusColor }} data-live={live ? "" : undefined} aria-hidden="true" />
                 {statusLabel}
             </span>
-            <div className="agent-header-actions flex items-center gap-0.5" style={{ color: theme.node.muted }}>
+            <div className="agent-header-actions canvas-agent-frame-actions flex items-center gap-0.5" style={{ color: `color-mix(in srgb, ${theme.node.muted} 65%, ${theme.node.text})` }}>
                 <Button type="text" shape="circle" icon={<MessageSquarePlus className="size-4" />} onClick={onNew} aria-label="新建对话" title="新建对话" />
                 {/* 不常用的入口收进「更多」：设置、恢复默认大小、导出调试记录，以及快捷键说明。 */}
                 <Dropdown trigger={["click"]} placement="bottomRight" menu={{ items: moreItems }}>
@@ -332,9 +329,12 @@ function agentReplyOptionsTarget(messages: readonly CloudAgentChatMessage[]): { 
     return null;
 }
 
+const EMPTY_MEDIA_RESULTS: readonly AgentMediaResult[] = [];
+
 export function AgentConversation({
     theme,
     messages,
+    mediaResults = EMPTY_MEDIA_RESULTS,
     references,
     busy,
     activity = "running",
@@ -364,6 +364,8 @@ export function AgentConversation({
 }: {
     theme: CanvasTheme;
     messages: CloudAgentChatMessage[];
+    /** 批次里已成功的条目；时间线在批次消息的位置出结果卡，封面和比例取自画布节点。 */
+    mediaResults?: readonly AgentMediaResult[];
     references: CanvasResourceReference[];
     busy: boolean;
     activity?: "submitting" | "queued" | "running" | "stopping";
@@ -488,19 +490,26 @@ export function AgentConversation({
                     ) : null}
                     {segments.slice(startIndex).map((segment, offset) => {
                         const index = startIndex + offset;
-                        return segment.kind === "activity" ? (
-                            <AgentActivityFeed
-                                key={segment.key}
-                                items={segment.items}
-                                onInspect={pauseFollow}
-                                theme={theme}
-                                references={linkReferences}
-                                onFocusNode={onFocusNode}
-                                onUndo={onUndo ? stableUndo : undefined}
-                                undoStates={undoStates}
-                                live={liveActivity && index === segments.length - 1}
-                            />
-                        ) : (
+                        if (segment.kind === "activity") {
+                            return (
+                                <AgentActivityFeed
+                                    key={segment.key}
+                                    items={segment.items}
+                                    onInspect={pauseFollow}
+                                    theme={theme}
+                                    references={linkReferences}
+                                    onFocusNode={onFocusNode}
+                                    onUndo={onUndo ? stableUndo : undefined}
+                                    undoStates={undoStates}
+                                    live={liveActivity && index === segments.length - 1}
+                                />
+                            );
+                        }
+                        if (segment.kind === "media") {
+                            const result = mediaResults.find((item) => item.id === segment.item.id);
+                            return result ? <AgentMediaResultCard key={segment.key} result={result} onFocusNode={onFocusNode} /> : null;
+                        }
+                        return (
                             <AgentChatMessage
                                 key={segment.key}
                                 item={segment.item}

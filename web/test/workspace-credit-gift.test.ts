@@ -16,6 +16,9 @@ describe("工作区积分标识", () => {
         expect(topBar).toContain("打开积分中心");
         expect(topBar).not.toContain("app-workspace-credit-label");
         expect(canvas).toContain('<WorkspaceCreditGiftMark className="is-compact" />');
+        expect(canvas).toContain('aria-label="打开积分中心"');
+        expect(canvas).toContain("openWorkspaceWallet()");
+        expect(canvas).not.toContain("Coins");
         expect(mark).toContain("<CreditStar");
         expect(mark).not.toContain("useThemePack");
         expect(css).toContain("--credit-star-start:");

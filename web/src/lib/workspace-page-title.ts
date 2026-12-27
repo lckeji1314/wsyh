@@ -11,9 +11,15 @@ const PAGE_TITLE_KEYS: Record<string, string> = {
     ecommerce: "nav.sidebar.ecommerce",
     referral: "shell.account.referral",
 };
+const TOOLBOX_TITLE_KEYS: Record<string, string> = {
+    image: "nav.pageTitles.toolboxImage",
+    video: "nav.pageTitles.toolboxVideo",
+    "media-parse": "nav.pageTitles.mediaParse",
+};
 
 /** 工作台路由对应的页面名称文案键：顶栏面包屑和浏览器标签页标题共用。未知路由返回 undefined。 */
 export function workspacePageTitleKey(pathname: string) {
-    const [slug] = pathname.split("/").filter(Boolean);
+    const [slug, tool] = pathname.split("/").filter(Boolean);
+    if (slug === "toolbox") return TOOLBOX_TITLE_KEYS[tool];
     return slug ? PAGE_TITLE_KEYS[slug] : "nav.pageTitles.home";
 }

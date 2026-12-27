@@ -42,8 +42,10 @@ type CanvasHistoryPatch = {
 };
 
 type UseCanvasHistoryOptions = CanvasHistorySnapshot & {
+    onApplyNodeHistory?: (before: CanvasNodeData[], after: CanvasNodeData[]) => void;
+    onRetainNodeHistory?: (nodeIds: ReadonlySet<string>) => void;
     projectLoaded: boolean;
-    setNodes: Dispatch<SetStateAction<CanvasNodeData[]>>;
+    publishNodes: (snapshot: CanvasNodeData[]) => CanvasNodeData[];
     setConnections: Dispatch<SetStateAction<CanvasConnection[]>>;
     setChatSessions: Dispatch<SetStateAction<CanvasAssistantSession[]>>;
     setActiveChatId: Dispatch<SetStateAction<string | null>>;
@@ -56,6 +58,8 @@ type UseCanvasHistoryOptions = CanvasHistorySnapshot & {
 };
 
 export function useCanvasHistory({
+    onApplyNodeHistory,
+    onRetainNodeHistory,
     projectLoaded,
     nodes,
     connections,
@@ -64,7 +68,7 @@ export function useCanvasHistory({
     canvasAppearance,
     backgroundMode,
     showImageInfo,
-    setNodes,
+    publishNodes,
     setConnections,
     setChatSessions,
     setActiveChatId,
@@ -94,20 +98,30 @@ export function useCanvasHistory({
         historyCommitTimerRef.current = null;
     }, []);
 
+    const retainNodeHistory = useCallback(() => {
+        if (!onRetainNodeHistory) return;
+        const nodeIds = new Set<string>();
+        for (const patch of [...historyRef.current.past, ...historyRef.current.future]) {
+            for (const change of patch.nodes?.changes || []) nodeIds.add(change.id);
+        }
+        onRetainNodeHistory(nodeIds);
+    }, [onRetainNodeHistory]);
+
     const resetHistory = useCallback(
         (snapshot: CanvasHistorySnapshot) => {
             clearCommitTimer();
             pendingRef.current = null;
             historyRef.current = { past: [], future: [] };
+            retainNodeHistory();
             lastHistoryRef.current = snapshot;
             applyingHistoryRef.current = false;
             historyPausedRef.current = false;
             setHistoryState({ canUndo: false, canRedo: false });
         },
-        [clearCommitTimer],
+        [clearCommitTimer, retainNodeHistory],
     );
 
-    const commitPending = useCallback(() => {
+    const commitHistoryNow = useCallback(() => {
         clearCommitTimer();
         const next = pendingRef.current;
         const previous = lastHistoryRef.current;
@@ -123,14 +137,18 @@ export function useCanvasHistory({
         }
         historyRef.current.past = [...historyRef.current.past.slice(-49), patch];
         historyRef.current.future = [];
+        retainNodeHistory();
         setHistoryState({ canUndo: true, canRedo: false });
-    }, [clearCommitTimer]);
+    }, [clearCommitTimer, retainNodeHistory]);
 
     const applyHistorySnapshot = useCallback(
         (snapshot: CanvasHistorySnapshot) => {
+            clearCommitTimer();
+            onApplyNodeHistory?.(lastHistoryRef.current?.nodes || [], snapshot.nodes);
             applyingHistoryRef.current = true;
-            lastHistoryRef.current = snapshot;
-            setNodes(snapshot.nodes);
+            // 恢复提示词等字段时，编辑器会更新时间戳。以实际发布的节点为基线，避免将它当成另一次编辑清空重做栈。
+            const publishedNodes = publishNodes(snapshot.nodes);
+            lastHistoryRef.current = { ...snapshot, nodes: publishedNodes };
             setConnections(snapshot.connections);
             setChatSessions(snapshot.chatSessions);
             setActiveChatId(snapshot.activeChatId);
@@ -142,28 +160,28 @@ export function useCanvasHistory({
             setContextMenu(null);
             setHistoryState({ canUndo: historyRef.current.past.length > 0, canRedo: historyRef.current.future.length > 0 });
         },
-        [applyCanvasAppearance, setActiveChatId, setBackgroundMode, setChatSessions, setConnections, setContextMenu, setNodes, setSelectedConnectionId, setSelectedNodeIds, setShowImageInfo],
+        [applyCanvasAppearance, clearCommitTimer, onApplyNodeHistory, publishNodes, setActiveChatId, setBackgroundMode, setChatSessions, setConnections, setContextMenu, setSelectedConnectionId, setSelectedNodeIds, setShowImageInfo],
     );
 
     const undoCanvas = useCallback(() => {
         if (historyPausedRef.current) return;
-        commitPending();
+        commitHistoryNow();
         const patch = historyRef.current.past.pop();
         const current = lastHistoryRef.current;
         if (!patch || !current) return;
         historyRef.current.future.push(patch);
         applyHistorySnapshot(applyCanvasHistoryPatch(current, patch, "before"));
-    }, [applyHistorySnapshot, commitPending]);
+    }, [applyHistorySnapshot, commitHistoryNow]);
 
     const redoCanvas = useCallback(() => {
         if (historyPausedRef.current) return;
-        commitPending();
+        commitHistoryNow();
         const patch = historyRef.current.future.pop();
         const current = lastHistoryRef.current;
         if (!patch || !current) return;
         historyRef.current.past.push(patch);
         applyHistorySnapshot(applyCanvasHistoryPatch(current, patch, "after"));
-    }, [applyHistorySnapshot, commitPending]);
+    }, [applyHistorySnapshot, commitHistoryNow]);
 
     const getHistoryCleanupContext = useCallback(() => ({ history: historyRef.current, lastHistory: lastHistoryRef.current }), []);
 
@@ -194,7 +212,7 @@ export function useCanvasHistory({
     useLayoutEffect(() => {
         if (!projectLoaded) return;
         const next = createHistorySnapshot();
-        if (applyingHistoryRef.current) {
+        if (applyingHistoryRef.current || !lastHistoryRef.current) {
             // 回放时编辑器会规范化外观和节点时间戳，以实际回放结果为下一步基线。
             applyingHistoryRef.current = false;
             lastHistoryRef.current = next;
@@ -202,22 +220,28 @@ export function useCanvasHistory({
         }
         // 拖动预览只写 DOM。按住鼠标时仍要记录标题失焦等真实编辑，暂停仅限制回放。
         const previous = pendingRef.current ?? lastHistoryRef.current;
-        if (!previous || snapshotsShareReferences(previous, next)) return;
+        if (snapshotsShareReferences(previous, next)) return;
         // 结构和几何操作在当前提交中独立成步，不能吃掉前一笔尚未落入历史的输入。
         const discrete = isDiscreteEdit(previous, next);
-        if (discrete) commitPending();
+        if (discrete) commitHistoryNow();
         clearCommitTimer();
         pendingRef.current = next;
-        if (discrete) commitPending();
+        if (discrete) commitHistoryNow();
         else {
             setHistoryState((state) => (state.canUndo && !state.canRedo ? state : { canUndo: true, canRedo: false }));
-            historyCommitTimerRef.current = setTimeout(commitPending, 180);
+            historyCommitTimerRef.current = setTimeout(commitHistoryNow, 180);
         }
-    }, [clearCommitTimer, commitPending, createHistorySnapshot, projectLoaded]);
+    }, [clearCommitTimer, commitHistoryNow, createHistorySnapshot, projectLoaded]);
 
-    useEffect(() => clearCommitTimer, [clearCommitTimer]);
+    useEffect(
+        () => () => {
+            clearCommitTimer();
+            onRetainNodeHistory?.(new Set());
+        },
+        [clearCommitTimer, onRetainNodeHistory],
+    );
 
-    return { getHistoryCleanupContext, historyPausedRef, historyState, reconcileNodeHistory, redoCanvas, resetHistory, undoCanvas };
+    return { commitHistoryNow, getHistoryCleanupContext, historyPausedRef, historyState, reconcileNodeHistory, redoCanvas, resetHistory, undoCanvas };
 }
 
 function isDiscreteEdit(before: CanvasHistorySnapshot, after: CanvasHistorySnapshot) {

@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,7 +21,7 @@ import (
 )
 
 func TestDatabaseBackupStorageFreezesCredentialsAndRestrictsKeys(t *testing.T) {
-	svc := newResourceTestService(t)
+	svc, _, _ := newDatabaseBackupTestService(t)
 	ctx := context.Background()
 	first := ossSettingValue{Enabled: true, Provider: s3Provider, Endpoint: "https://s3.example.com", Region: "us-east-1", Bucket: "original", PathPrefix: "prefix", AccessKeyID: "id", AccessKeySecret: "first-secret", CDNBaseURL: "https://cdn.example.com"}
 	a, err := svc.freezeDatabaseBackupLocation(ctx, first)
@@ -51,9 +53,67 @@ func TestDatabaseBackupStorageFreezesCredentialsAndRestrictsKeys(t *testing.T) {
 	}
 }
 
+func TestDatabaseBackupManualJobUsesPlatformDestinationAtQueueTime(t *testing.T) {
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
+	svc, _, admin := newDatabaseBackupTestService(t)
+	initializeBackupTestKey(t, svc, admin)
+	var uploadedSize atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/original/prefix/.yingce-database-backups/") {
+			t.Errorf("unexpected destination: %s", r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		switch r.Method {
+		case http.MethodPut:
+			size, err := io.Copy(io.Discard, r.Body)
+			if err != nil {
+				t.Error(err)
+			}
+			uploadedSize.Store(size)
+		case http.MethodGet:
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-0/%d", uploadedSize.Load()))
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write([]byte{0})
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	defer server.Close()
+	value := ossSettingValue{Enabled: true, Provider: s3Provider, Endpoint: server.URL, Region: "us-east-1", Bucket: "original", PathPrefix: "prefix", AccessKeyID: "id", AccessKeySecret: "secret"}
+	saveSetting := func(key string, value any) {
+		t.Helper()
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.repo.SaveSystemSetting(&model.SystemSetting{Key: key, ValueJSON: string(encoded)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saveSetting(ossSettingKey, value)
+	settings := defaultDatabaseBackupSettings()
+	settings.Anchor = time.Now().UTC()
+	settings.Storage.Mode = "platform"
+	saveSetting(databaseBackupSettingKey, settings)
+	job, err := svc.StartDatabaseBackup(context.Background(), admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value.Bucket = "replacement"
+	saveSetting(ossSettingKey, value)
+	if err := svc.runDatabaseBackupTick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	finished, err := svc.repo.DatabaseBackup(job.ID)
+	if err != nil || finished.Status != "succeeded" || !finished.RemoteAvailable || finished.StorageLocationID != job.StorageLocationID || uploadedSize.Load() == 0 {
+		t.Fatalf("backup did not use the queued destination: %+v, %v", finished, err)
+	}
+}
+
 func TestDatabaseBackupUploadAndDownloadUseFrozenOrigin(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
-	svc := newResourceTestService(t)
+	svc, _, _ := newDatabaseBackupTestService(t)
 	payload := []byte("encrypted-backup-fixture")
 	wrongSize := false
 	deleted := false

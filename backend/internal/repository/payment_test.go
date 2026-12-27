@@ -45,6 +45,9 @@ func TestCompletePaymentOrderGrantsCreditsExactlyOnce(t *testing.T) {
 	if account.AvailableMicrocredits != 100_000_000 {
 		t.Fatalf("available credits = %d", account.AvailableMicrocredits)
 	}
+	if account.TopupAvailableMicrocredits != 80_000_000 || account.GiftAvailableMicrocredits != 20_000_000 || account.LegacyAvailableMicrocredits != 0 {
+		t.Fatalf("payment credit sources = %+v", account)
+	}
 	var ledgerCount int64
 	if err := db.Model(&model.CreditLedgerEntry{}).Where("payment_order_id = ? AND type = ?", order.ID, model.CreditLedgerPaymentTopup).Count(&ledgerCount).Error; err != nil {
 		t.Fatal(err)
@@ -377,6 +380,47 @@ func TestPaymentOrdersNeedingQueryIncludesAmbiguousCreationStates(t *testing.T) 
 		if !wanted[order.Status] {
 			t.Fatalf("unexpected query candidate status %s", order.Status)
 		}
+	}
+}
+
+func TestPaymentOrderClaimsRotateFailedOrdersInsteadOfStarvingNewOnes(t *testing.T) {
+	db := openPaymentTestDB(t)
+	repo := New(db)
+	now := time.Now()
+	makeOrder := func(id string, expiresAt, updatedAt time.Time, lastQueriedAt *time.Time) {
+		t.Helper()
+		order := model.PaymentOrder{
+			ID: id, UserID: "rotation-user", IdempotencyKey: "rotation-idem-" + id, MerchantOrderNo: "rotation-merchant-" + id,
+			ProductID: "product", ProductName: "积分", ProviderID: "wechat-native", PluginID: "plugin",
+			ProviderConfigID: "config", ProviderConfigVersion: 1, AmountFen: 100, Currency: "CNY",
+			ChargeAmountFen: 100, ChargeCurrency: "CNY", CreditsMicrocredits: 1_000_000, Status: model.PaymentOrderPending,
+			ExpiresAt: expiresAt, LastQueriedAt: lastQueriedAt, CreatedAt: now.Add(-time.Hour), UpdatedAt: updatedAt,
+		}
+		if err := db.Create(&order).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	failed := now.Add(-time.Minute)
+	// Query path: an older order that already failed must not jump ahead of a never-queried order.
+	makeOrder("query-old-failed", now.Add(time.Hour), now.Add(-time.Hour), &failed)
+	makeOrder("query-new-never", now.Add(time.Hour), now.Add(-time.Minute), nil)
+	queried, err := repo.PaymentOrdersNeedingQuery(now.Add(-30*time.Second), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(queried) != 1 || queried[0].ID != "query-new-never" {
+		t.Fatalf("query candidates = %#v, want never-queried order first", queried)
+	}
+
+	// Close path: restored failures get a fresh updated_at and move behind untouched expired orders.
+	makeOrder("close-old-failed", now.Add(-10*time.Minute), now.Add(-time.Minute), nil)
+	makeOrder("close-new-untouched", now.Add(-2*time.Minute), now.Add(-5*time.Minute), nil)
+	claimed, err := repo.ClaimExpiredPaymentOrders(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claimed) != 1 || claimed[0].ID != "close-new-untouched" {
+		t.Fatalf("close candidates = %#v, want untouched order before recently failed order", claimed)
 	}
 }
 

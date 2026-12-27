@@ -7,6 +7,7 @@ import { LanguageOptionGrid } from "@/components/layout/language-menu";
 import { SegmentedControl } from "@/components/ui/base/segmented-control";
 import { Switch } from "@/components/ui/base/switch";
 import { SettingsRow } from "@/components/ui/product/settings-row";
+import { AGENT_AVATAR_PRESETS } from "@/lib/canvas/agent-appearance";
 import { playGenerationSuccessSound } from "@/services/notification-sound";
 import { defaultConfig, useConfigStore } from "@/stores/use-config-store";
 import { useNotificationPreferencesStore } from "@/stores/use-notification-preferences-store";
@@ -14,7 +15,7 @@ import { useThemeStore, type ThemeName } from "@/stores/use-theme-store";
 import { useAppearancePreferencesStore, usePersonalAppearancePreferences, type PersonalAppearancePreferences } from "@/stores/use-appearance-preferences-store";
 import { useUserStore } from "@/stores/use-user-store";
 
-const PersonalAvatarDialog = lazy(() => import("./personal-avatar-dialog").then((module) => ({ default: module.PersonalAvatarDialog })));
+const PersonalAvatarDialog = lazy(() => import("@/components/settings/personal-avatar-dialog").then((module) => ({ default: module.PersonalAvatarDialog })));
 
 /** 偏好设置：外观与语言、通知、画布生成默认值。前两组只保存在本设备，生成默认值随账号保存。 */
 export function PreferencesPane() {
@@ -77,6 +78,7 @@ export function PreferencesPane() {
                                         { value: "site", label: t("personalAppearance.site") },
                                         { value: "classic", label: t("personalAppearance.whale") },
                                         { value: "orb", label: t("personalAppearance.orb") },
+                                        ...AGENT_AVATAR_PRESETS.map((preset) => ({ value: `preset:${preset.id}` as const, label: preset.label })),
                                         ...(preferences.customAvatar ? [{ value: "custom", label: t("personalAvatar.custom") }] : []),
                                     ]}
                                 />

@@ -4,9 +4,11 @@ import { captureSkillLibraryAccess, hasSkillLibraryAccess, isSkillLibraryAccessC
 import { createPortal } from "react-dom";
 import { App, Button, Spin } from "antd";
 import { Tooltip } from "@/components/ui/base/tooltip";
-import { History, Maximize2, PenLine } from "lucide-react";
+import { History, Link2, Maximize2, PenLine } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { mediaParseQuery } from "@/services/api/media-parse";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { Trans, useTranslation } from "react-i18next";
 
 import type { AssetLibraryPickerItem } from "@/components/assets/asset-library-picker-modal";
@@ -2107,6 +2109,7 @@ export default function CreatePage() {
                                     </div>
                                 )}
                             </section>
+                            {!workspaceTeamId && entryTab === "generate" ? <MediaParseShortcut onRequireLogin={requireCreationLogin} /> : null}
                             {!workspaceTeamId && canUseSkills && entryTab === "generate" ? (
                                 <CreationEmptySuggest
                                     key={userId}
@@ -2247,5 +2250,26 @@ export default function CreatePage() {
                 </Suspense>
             ) : null}
         </>
+    );
+}
+
+function MediaParseShortcut({ onRequireLogin }: { onRequireLogin: () => boolean }) {
+    const { t } = useTranslation();
+    const { data } = useQuery(mediaParseQuery);
+    if (!data?.enabled || !data.home) return null;
+    return (
+        <div className="mx-auto mt-4 flex justify-center">
+            <Link
+                to="/toolbox/media-parse"
+                onClick={(event) => {
+                    if (!onRequireLogin()) event.preventDefault();
+                }}
+                className="inline-flex items-center gap-2 rounded-full border border-border bg-background px-4 py-2 text-sm text-foreground transition-colors hover:bg-muted"
+            >
+                <Link2 className="size-4 text-primary" aria-hidden="true" />
+                <span className="font-semibold">{t("nav.pageTitles.mediaParse")}</span>
+                <span className="text-muted-foreground">粘贴链接，提取素材</span>
+            </Link>
+        </div>
     );
 }

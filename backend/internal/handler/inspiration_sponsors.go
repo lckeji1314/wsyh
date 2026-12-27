@@ -45,8 +45,8 @@ func RegisterInspirationSponsorRoutes(r *gin.RouterGroup, svc *service.Service) 
 			Revision int64  `json:"revision"`
 			Type     string `json:"type"`
 		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
-		if decodeWorkbenchJSON(c, &input) != nil {
+
+		if decodeStrictJSON(c, &input, 1024) != nil {
 			failService(c, kernel.BadAuthRequest("赞助事件参数无效"))
 			return
 		}
@@ -90,9 +90,9 @@ func RegisterInspirationSponsorRoutes(r *gin.RouterGroup, svc *service.Service) 
 			failService(c, err)
 			return
 		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
+
 		var input service.InspirationSponsorInput
-		if decodeWorkbenchJSON(c, &input) != nil {
+		if decodeStrictJSON(c, &input, 16<<10) != nil {
 			failService(c, kernel.BadAuthRequest("赞助参数无效"))
 			return
 		}

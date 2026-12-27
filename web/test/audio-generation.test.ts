@@ -2,6 +2,8 @@ import { describe, expect, spyOn, test } from "bun:test";
 import {
     audioCapabilityForConfig,
     audioParameterValuesForConfig,
+    audioVoiceLabelForConfig,
+    audioVoiceRequest,
     doubaoAudioVoiceOptions,
     isDoubaoAudioConfig,
     normalizeAudioFormatForConfig,
@@ -337,6 +339,15 @@ describe("audio voice protocol handling", () => {
         expect(referenced.prompt).toContain("@audio1");
         const required = { ...channel, modelCosts: channel.modelCosts!.map((cost) => ({ ...cost, capabilityConfig: { version: 1 as const, audio: { output: "audio" as const, references: { minAudios: 1, maxAudios: 1 } } } })) };
         expect(voicePlan({ ...base, channels: [required] }, line, "seed::" + model).issue).toContain("需要参考音频");
+    });
+
+    test("keeps local profile references separate from provider voice IDs and reference audio", () => {
+        const saved = { ...config("minimax-speech"), audioVoice: "profile:mine", audioMode: "tts" };
+        expect(audioVoiceLabelForConfig(saved, saved.audioVoice)).toBe("已保存音色");
+        expect(audioVoiceRequest(saved)).toEqual({ voiceProfileId: "mine" });
+        expect(audioVoiceRequest({ ...saved, audioMode: "unified_edit" })).toEqual({});
+        expect(audioVoiceRequest({ ...declaredConfig, audioVoice: saved.audioVoice })).toEqual({});
+        expect(audioVoiceRequest({ ...saved, audioVoice: "male-qn-qingse" })).toEqual({ audioVoice: "male-qn-qingse" });
     });
 
     test("keeps custom voice identifiers for non-OpenAI channels", () => {

@@ -154,7 +154,7 @@ func RegisterChunkedUploadRoutes(r *gin.RouterGroup, svc *service.Service) {
 			UploadID       string `json:"uploadId"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
+			failBind(c, err)
 			return
 		}
 		if req.FileName == "" || len(req.FileName) > 255 {
@@ -178,7 +178,7 @@ func RegisterChunkedUploadRoutes(r *gin.RouterGroup, svc *service.Service) {
 		if req.UploadID != "" {
 			reserveErr = svc.ValidateDirectUploadFallback(ownerKey, req.UploadID, req.IdempotencyKey, req.Size)
 		} else {
-			reserveErr = svc.ReserveChunkUploadSession(ownerKey, id, req.Size, createdAt.Add(chunkUploadTTL), chunkUploadMaxPerUser)
+			reserveErr = svc.ReserveChunkUploadSession(ownerKey, id, req.Size, createdAt.Add(chunkUploadTTL), chunkUploadMaxPerUser, req.IdempotencyKey)
 		}
 		if reserveErr != nil {
 			failService(c, reserveErr)

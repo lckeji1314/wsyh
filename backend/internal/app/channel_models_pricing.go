@@ -22,7 +22,11 @@ func validateChannelModelTierCapabilities(tiers []model.ChannelModelPriceTier, r
 		}
 		parameters := channelPriceParameters(config)
 		for _, tier := range tiers {
-			if err := validateParameterPriceSelector("audio", parameters, model.DecodeSKUSelector(tier.SelectorJSON)); err != nil {
+			selector, err := model.DecodeSKUSelector(tier.SelectorJSON)
+			if err != nil {
+				return fmt.Errorf("解析音频模型价格档 %s 选择器：%w", tier.ID, err)
+			}
+			if err := validateParameterPriceSelector("audio", parameters, selector); err != nil {
 				return err
 			}
 			if tier.BillingMode == "per_declared_minute" {

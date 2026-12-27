@@ -1,21 +1,48 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { Window } from "happy-dom";
+import { applyAppearanceMetadata, normalizePublicAppearance } from "../src/stores/use-appearance-store";
 
 const readProjectFile = (relative: string) => readFileSync(new URL(`../${relative}`, import.meta.url), "utf8");
 
-// 首屏必须品牌中性：静态图标会让自定义品牌部署在标签页上先闪一下内置 logo，
-// 而 favicon 本来就由 use-appearance-store 在解析出外观后写入。空 data URL 只是占位，
-// 避免浏览器去请求 /favicon.ico（那是一条 404）。
 describe("app icon bootstrap", () => {
     const indexHtml = readProjectFile("index.html");
-    const appearanceStore = readProjectFile("src/stores/use-appearance-store.ts");
 
-    test("index.html declares a neutral placeholder icon instead of the built-in brand", () => {
-        expect(indexHtml.match(/<link rel="icon"[^>]*>/g)).toEqual(['<link rel="icon" href="data:," />']);
+    test("index.html keeps one crawlable default inside both replacement boundaries", () => {
+        const block = indexHtml.match(/<!--site-metadata:start-->\s*<!--# block name="default_meta" -->([\s\S]*?)<!--# endblock -->\s*<!--# include virtual="\/_home\/head" stub="default_meta" -->\s*<!--site-metadata:end-->/)?.[1];
+        expect(block).toContain("<title>万世映画</title>");
+        expect(block).toContain('<link rel="icon" href="/logo.webp" />');
+        expect(block).toContain('<link rel="apple-touch-icon" href="/logo.webp" />');
+        expect(indexHtml.match(/<title>/g)).toHaveLength(1);
+        expect(indexHtml.match(/<link rel="icon"[^>]*>/g)).toHaveLength(1);
+        expect(indexHtml).not.toContain('href="data:,"');
+        expect(indexHtml).not.toContain('href="/logo.svg"');
     });
 
-    test("the appearance store remains the single writer of the favicon", () => {
-        expect(appearanceStore).toContain('link[rel~="icon"]');
-        expect(appearanceStore).toContain("favicon.href = appearanceLogoURL(");
+    test("a configured logo replaces every candidate and its format hints", async () => {
+        const browser = new Window({ url: "https://canvas.example/create?mode=1" });
+        try {
+            const doc = browser.document as unknown as Document;
+            doc.head.innerHTML = '<link rel="icon" href="/logo.webp"><link rel="icon" href="/favicon.ico" type="image/png" sizes="32x32"><link rel="apple-touch-icon" href="/logo.webp">';
+            const appearance = normalizePublicAppearance({ logoConfigured: true, logoUrl: "/light.png", darkLogoUrl: "/dark.png", revision: "rev1" });
+            doc.documentElement.classList.add("dark");
+            applyAppearanceMetadata(appearance, doc);
+            const icons = doc.querySelectorAll<HTMLLinkElement>('link[rel~="icon"], link[rel="apple-touch-icon"]');
+            expect(icons).toHaveLength(3);
+            for (const icon of icons) {
+                expect(icon.href).toBe("https://canvas.example/dark.png");
+                expect(icon.hasAttribute("type")).toBe(false);
+                expect(icon.hasAttribute("sizes")).toBe(false);
+            }
+            expect(doc.querySelector<HTMLLinkElement>('link[rel="canonical"]')?.href).toBe("https://canvas.example/");
+            expect(doc.querySelector<HTMLMetaElement>('meta[property="og:image"]')?.content).toBe("https://canvas.example/brand-icon?v=rev1");
+            expect(doc.querySelector<HTMLMetaElement>('meta[name="twitter:card"]')?.content).toBe("summary_large_image");
+            applyAppearanceMetadata(normalizePublicAppearance({}), doc);
+            expect(doc.querySelector('meta[property="og:image"]')).toBeNull();
+            expect(doc.querySelector('meta[name="twitter:image"]')).toBeNull();
+            for (const icon of icons) expect(icon.href).toBe("https://canvas.example/logo.webp");
+        } finally {
+            await browser.happyDOM.close();
+        }
     });
 });

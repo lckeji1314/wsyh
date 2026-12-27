@@ -64,7 +64,7 @@ func TestTOTPLoginAndPolicyHTTP(t *testing.T) {
 	if err := db.Where("user_id = ?", "profile-user").Delete(&model.AuthSession{}).Error; err != nil {
 		t.Fatal(err)
 	}
-	login := totpHTTP(t, router, "POST", "/auth/login", `{"username":"profile-user","password":"old-password"}`, nil, 200)
+	login := totpHTTP(t, router, "POST", "/auth/login", `{"username":"profile-user","password":"old-password","acceptedTerms":true}`, nil, 200)
 	var pending struct{ Data map[string]string }
 	if json.Unmarshal(login.Body.Bytes(), &pending) != nil || len(pending.Data) != 1 || pending.Data["totp"] != "setup" || len(login.Result().Cookies()) != 1 {
 		t.Fatal("password step must only return the pending setup")
@@ -127,7 +127,7 @@ func TestTOTPOAuthRedirect(t *testing.T) {
 
 func TestLoginLogsPasswordAndLogoutLifecycle(t *testing.T) {
 	router, db, _ := profileHandlerFixture(t)
-	rec := profileRequest(router, "POST", "/api/auth/login", `{"username":"profile-user","password":"old-password"}`, "")
+	rec := profileRequest(router, "POST", "/api/auth/login", `{"username":"profile-user","password":"old-password","acceptedTerms":true}`, "")
 	if rec.Code != 200 {
 		t.Fatalf("login: %d %s", rec.Code, rec.Body.String())
 	}
@@ -166,7 +166,7 @@ func TestLoginLogsUseOnlyVisitorIP(t *testing.T) {
 	for _, visitorIP := range []string{"203.0.113.10", "2001:db8::10", ""} {
 		t.Run("visitor="+visitorIP, func(t *testing.T) {
 			router, db, _ := profileHandlerFixture(t, "sqlite")
-			request := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"username":"profile-user","password":"old-password"}`))
+			request := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"username":"profile-user","password":"old-password","acceptedTerms":true}`))
 			request.Header.Set("Content-Type", "application/json")
 			request.Header.Set("X-Forwarded-For", "198.51.100.20")
 			request.Header.Set("X-Real-IP", "198.51.100.21")
@@ -270,7 +270,7 @@ func TestLoginLogsWriteFailureRollsBackSessionChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, req := range []struct{ path, body, cookie string }{
-		{"/api/auth/login", `{"username":"profile-user","password":"old-password"}`, ""},
+		{"/api/auth/login", `{"username":"profile-user","password":"old-password","acceptedTerms":true}`, ""},
 		{"/api/auth/logout", "", cookie},
 	} {
 		rec := profileRequest(router, "POST", req.path, req.body, req.cookie)
@@ -321,7 +321,7 @@ func TestLoginLogsAdminAccessAndFailedLogin(t *testing.T) {
 			t.Fatalf("member %s: %d", path, rec.Code)
 		}
 	}
-	rec := profileRequest(router, "POST", "/api/auth/login", `{"username":"unknown@example.com","password":"never-store-this"}`, "")
+	rec := profileRequest(router, "POST", "/api/auth/login", `{"username":"unknown@example.com","password":"never-store-this","acceptedTerms":true}`, "")
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("failed login: %d", rec.Code)
 	}

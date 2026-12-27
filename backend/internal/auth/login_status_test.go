@@ -21,8 +21,10 @@ import (
 func disableBeforeLoginWrite(t *testing.T, db *gorm.DB, userID string) *bool {
 	t.Helper()
 	fired := false
-	if err := db.Callback().Update().Before("gorm:begin_transaction").Register("test:disable_before_login_write", func(tx *gorm.DB) {
-		if fired || tx.Statement.Schema == nil || tx.Statement.Schema.Table != "users" {
+	// 认证会话和两步验证在同一事务内加锁，单连接 SQLite 要在进入该事务前模拟管理员提交。
+	if err := db.Callback().Query().After("gorm:query").Register("test:disable_after_login_read", func(tx *gorm.DB) {
+		user, ok := tx.Statement.Dest.(*model.User)
+		if fired || !ok || user.ID != userID {
 			return
 		}
 		fired = true
@@ -77,7 +79,7 @@ func TestPasswordLoginPreservesConcurrentDisable(t *testing.T) {
 	fired := disableBeforeLoginWrite(t, db, "member")
 	bonusHost := &signupBonusSpyHost{Host: svc.host}
 	svc.host = bonusHost
-	_, err = svc.Login(LoginRequest{Username: "member", Password: "password"})
+	_, err = svc.Login(LoginRequest{Username: "member", Password: "password", AcceptedTerms: true})
 	assertLoginPreservesDisable(t, db, fired, err)
 	if len(bonusHost.userIDs) != 0 {
 		t.Fatalf("password login signup bonus calls = %v, want none", bonusHost.userIDs)
@@ -124,7 +126,7 @@ func TestLinuxDOLoginPreservesConcurrentDisable(t *testing.T) {
 	if err := db.Create(&model.SystemSetting{Key: linuxDOSettingKey, ValueJSON: string(setting)}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.OAuthState{ID: "state", Provider: "linuxdo", StateHash: HashToken("state-value"), ExpiresAt: time.Now().Add(time.Hour)}).Error; err != nil {
+	if err := db.Create(&model.OAuthState{ID: "state", Provider: "linuxdo", StateHash: HashToken("state-value"), AcceptedTerms: true, ExpiresAt: time.Now().Add(time.Hour)}).Error; err != nil {
 		t.Fatal(err)
 	}
 	fired := disableBeforeLoginWrite(t, db, "member")

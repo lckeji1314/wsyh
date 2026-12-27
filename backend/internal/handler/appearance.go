@@ -54,21 +54,7 @@ func RegisterAppearanceRoutes(r *gin.RouterGroup, svc *service.Service) {
 				failService(c, err)
 				return
 			}
-			version := c.Query("v")
-			if version != "" && version != revision {
-				c.Header("Location", c.Request.URL.Path+"?v="+revision)
-				c.Status(http.StatusTemporaryRedirect)
-				return
-			}
-			c.Header("Cache-Control", "public, no-cache")
-			if version == revision {
-				c.Header("Cache-Control", "public, max-age=31536000, immutable")
-			}
-			c.Header("ETag", `"`+revision+`"`)
-			c.Header("Content-Type", mimeType)
-			c.Header("X-Content-Type-Options", "nosniff")
-			c.Header("Referrer-Policy", "no-referrer")
-			http.ServeContent(c.Writer, c.Request, slot, time.Time{}, bytes.NewReader(data))
+			writeAppearanceLogo(c, slot, data, mimeType, revision)
 			return
 		}
 		delivery, err := svc.PrepareAppearanceAssetDelivery(c.Param("slot"), resourceAccessOptions(c), c.GetHeader("Range"))
@@ -107,7 +93,7 @@ func RegisterAppearanceRoutes(r *gin.RouterGroup, svc *service.Service) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 512<<10)
 		req := current.AppearanceSetting
 		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
+			failBind(c, err)
 			return
 		}
 		setting, err := svc.UpdateAppearance(actor, req)
@@ -163,4 +149,24 @@ func RegisterAppearanceRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		ok(c, gin.H{"resource": resource})
 	})
+}
+
+// 站点图标和外观接口共用展示副本，只有内容版本匹配才允许长期缓存。
+func writeAppearanceLogo(c *gin.Context, slot string, data []byte, mimeType, revision string) {
+	version := c.Query("v")
+	if version != "" && version != revision {
+		c.Header("Cache-Control", "no-store")
+		c.Header("Location", c.Request.URL.Path+"?v="+revision)
+		c.Status(http.StatusTemporaryRedirect)
+		return
+	}
+	c.Header("Cache-Control", "public, no-cache")
+	if version == revision {
+		c.Header("Cache-Control", "public, max-age=31536000, immutable")
+	}
+	c.Header("ETag", `"`+revision+`"`)
+	c.Header("Content-Type", mimeType)
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Referrer-Policy", "no-referrer")
+	http.ServeContent(c.Writer, c.Request, slot, time.Time{}, bytes.NewReader(data))
 }

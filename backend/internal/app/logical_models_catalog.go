@@ -189,22 +189,13 @@ func publicLogicalModelPriceTiers(cached cachedLogicalModel) []PublicLogicalMode
 		if route.CapabilitySpec.Audio != nil {
 			parameters = audioPriceParameters(route.CapabilitySpec.Audio)
 		}
-		for _, tier := range route.ChannelModel.PriceTiers {
-			if !tier.Enabled || !tier.PriceConfigured {
-				continue
-			}
-			selector := skuSelectorForTier(tier)
-			if parameters != nil {
-				selector = model.DecodeSKUSelector(tier.SelectorJSON)
-				if validateParameterPriceSelector(route.ChannelModel.Capability, parameters, selector) != nil {
-					continue
-				}
-			}
+		for _, candidate := range activePriceTierCandidates(route.ChannelModel, parameters) {
+			tier, selector := candidate.tier, candidate.selector
 			_, selectorKey, selectorErr := model.CanonicalSKUSelector(selector)
 			if selectorErr != nil {
 				continue
 			}
-			rules := publicTokenPriceRules(route.ChannelModel.Capability, tier)
+			rules := publicTokenPriceRules(route.ChannelModel.Capability, *tier)
 			rulesJSON, _ := json.Marshal(rules)
 			key := fmt.Sprintf("%s:%s:%d:%d:%d:%d:%d:%d:%s", selectorKey, tier.BillingMode, tier.UnitPriceMicrocredits, tier.InputTokenPriceMicrocredits, tier.OutputTokenPriceMicrocredits, tier.CachedTokenPriceMicrocredits, tier.CacheWriteTokenPriceMicrocredits, tier.PromptOptimizationPriceMicrocredits, rulesJSON)
 			if tier.ImagePricing != nil {

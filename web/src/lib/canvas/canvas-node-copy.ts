@@ -26,6 +26,10 @@ const COPIED_MEDIA_RESULT_FIELDS = [
     "audioProviderMetadata",
     "generationOutputIndex",
     "fileName",
+    "videoDraftStage",
+    "videoDraftSourceTaskId",
+    "videoDraftResolution",
+    "videoDraftError",
 ] as const satisfies ReadonlyArray<keyof CanvasNodeMetadata>;
 
 type IsolateCopiedNodeMetadataOptions = {
@@ -245,6 +249,8 @@ export function isolateCopiedNodeMetadata(node: CanvasNodeData, idMap: ReadonlyM
         delete metadata.dramaRef;
         delete metadata.dramaSegmentImage;
     }
+    // 副本不拥有原导入组的场景和时间线，撤销副本时不能清理原件的附属文档。
+    delete metadata.transferGroup;
     // 后台任务恢复还会读取助手、样片和工具各自的任务标记。
     delete metadata.agentGenerationContinuation;
     delete metadata.lastGenerationRequestFingerprint;

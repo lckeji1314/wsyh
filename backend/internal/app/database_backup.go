@@ -85,13 +85,14 @@ func (s *Service) StartDatabaseBackup(ctx context.Context, actor *model.User) (*
 	if _, err := s.requireDatabaseBackupReady(ctx); err != nil {
 		return nil, err
 	}
-	if _, err := s.databaseBackupStorageSnapshot(ctx, settings.Storage); err != nil {
+	target, err := s.databaseBackupStorageSnapshot(ctx, settings.Storage, "")
+	if err != nil {
 		return nil, err
 	}
-	return s.queueDatabaseBackup(settings, "manual", "manual:"+newID(), databaseBackupRevision(raw))
+	return s.queueDatabaseBackup(settings, "manual", "manual:"+newID(), databaseBackupRevision(raw), target.LocationID)
 }
 
-func (s *Service) queueDatabaseBackup(settings databaseBackupSettings, trigger, slot, revision string) (*model.DatabaseBackup, error) {
+func (s *Service) queueDatabaseBackup(settings databaseBackupSettings, trigger, slot, revision, locationID string) (*model.DatabaseBackup, error) {
 	key, _, err := s.databaseBackupKeyStatus()
 	if err != nil {
 		return nil, err
@@ -107,7 +108,7 @@ func (s *Service) queueDatabaseBackup(settings databaseBackupSettings, trigger, 
 		return nil, err
 	}
 	active := "database"
-	job := &model.DatabaseBackup{ID: newID(), Status: "queued", Trigger: trigger, DatabaseType: s.repo.Dialect(), CreatedAt: time.Now().UTC(), KeyFingerprint: key.Fingerprint, ScheduleSlot: revision + ":" + slot, ActiveSlot: &active, SettingsJSON: string(encoded), StorageLabel: settings.Storage.Mode}
+	job := &model.DatabaseBackup{ID: newID(), Status: "queued", Trigger: trigger, DatabaseType: s.repo.Dialect(), CreatedAt: time.Now().UTC(), KeyFingerprint: key.Fingerprint, ScheduleSlot: revision + ":" + slot, ActiveSlot: &active, SettingsJSON: string(encoded), StorageLocationID: locationID, StorageLabel: settings.Storage.Mode}
 	created, err := s.repo.CreateDatabaseBackup(job)
 	if err != nil {
 		return nil, err
@@ -290,7 +291,7 @@ func (s *Service) runDatabaseBackupTick(ctx context.Context) error {
 		// Capability is checked once when a job executes. Existing schedule slots
 		// must not spawn pg_dump --version every idle tick for the rest of the day.
 		if !exists {
-			_, _ = s.queueDatabaseBackup(settings, "scheduled", slot, revision)
+			_, _ = s.queueDatabaseBackup(settings, "scheduled", slot, revision, "")
 		}
 	}
 	key, _, keyErr := s.databaseBackupKeyStatus()
@@ -398,7 +399,7 @@ func (s *Service) executeDatabaseBackup(ctx context.Context, job *model.Database
 	if err != nil {
 		return err
 	}
-	target, err := s.databaseBackupStorageSnapshot(ctx, settings.Storage)
+	target, err := s.databaseBackupStorageSnapshot(ctx, settings.Storage, job.StorageLocationID)
 	if err != nil {
 		return err
 	}

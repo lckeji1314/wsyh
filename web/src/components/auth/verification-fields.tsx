@@ -70,7 +70,7 @@ export function VerificationFields({
             if (!mounted.current || targetRef.current !== targetKey) return;
             onChange({ ...value, email: email ? value.email.trim().toLowerCase() : "", phone: sms ? value.phone.trim() : "", emailCode: "", smsCode: "", ticket: result.ticket });
             setRemaining(result.retryAfter);
-            message.success(purpose === "login" ? t("auth.verification.sentLogin") : t("auth.verification.sent"));
+            message.success(purpose === "login" || purpose === "password_reset" ? t("auth.verification.sentLogin") : t("auth.verification.sent"));
         } catch (error) {
             if (error instanceof CaptchaCancelledError || !mounted.current || targetRef.current !== targetKey) return;
             message.error(error instanceof Error ? error.message : t("auth.verification.sendFailed"));
@@ -82,7 +82,7 @@ export function VerificationFields({
     const counting = remaining > 0;
     // 按钮在联系方式为空时保持禁用，避免用户点了才发现没填邮箱/手机号。
     const targetReady = (sms ? Boolean(value.phone.trim()) : true) && (email ? Boolean(value.email.trim()) : true) && (purpose !== "bind" || Boolean(password));
-    const codeLabel = method === "sms_email" ? t("auth.verification.code") : sms ? t("auth.verification.smsCode") : t("auth.verification.emailCode");
+    const codeLabel = sms ? t("auth.verification.smsCode") : t("auth.verification.emailCode");
     return (
         <div className="auth-form-fields">
             {/* 后端只接受中国大陆手机号，+86 是固定前缀，输入时可省略。 */}
@@ -133,17 +133,16 @@ export function VerificationFields({
                     <Input
                         id={`${fieldId}-code`}
                         size="large"
-                        // 双通道（sms_email）一次请求同时下发两种验证码，一个输入框同时填入两项。
                         value={method === "email" ? value.emailCode : value.smsCode}
                         onChange={(event) => {
                             const code = event.target.value.replace(/\D/g, "").slice(0, 6);
                             if (method === "email") onChange({ ...value, emailCode: code });
-                            else onChange({ ...value, smsCode: code, ...(method === "sms_email" ? { emailCode: code } : {}) });
+                            else onChange({ ...value, smsCode: code });
                         }}
                         autoComplete="one-time-code"
                         inputMode="numeric"
                         aria-label={codeLabel}
-                        placeholder={t("auth.verification.codePlaceholder")}
+                        placeholder={method === "sms_email" ? codeLabel : t("auth.verification.codePlaceholder")}
                         disabled={disabled || sending}
                     />
                     <Button
@@ -158,7 +157,23 @@ export function VerificationFields({
                     </Button>
                 </div>
             </div>
-            {method === "sms_email" && <p className="auth-scene-muted m-0 text-xs leading-5">{t("auth.verification.dualHint")}</p>}
+            {method === "sms_email" && (
+                <div className={showLabels ? "auth-field" : undefined}>
+                    {showLabels && <label htmlFor={`${fieldId}-email-code`}>{t("auth.verification.emailCode")}</label>}
+                    <Input
+                        id={`${fieldId}-email-code`}
+                        size="large"
+                        inputMode="numeric"
+                        value={value.emailCode}
+                        autoComplete="off"
+                        aria-label={t("auth.verification.emailCode")}
+                        placeholder={t("auth.verification.emailCode")}
+                        disabled={disabled || sending}
+                        onChange={(e) => onChange({ ...value, emailCode: e.target.value.replace(/\D/g, "").slice(0, 6) })}
+                    />
+                    <p className="auth-scene-muted m-0 text-xs leading-5">{t("auth.verification.dualHint")}</p>
+                </div>
+            )}
         </div>
     );
 }

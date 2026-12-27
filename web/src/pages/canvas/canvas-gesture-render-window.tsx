@@ -4,7 +4,7 @@ import { observeCanvasGestureActive, subscribeCanvasGraphicsViewportPreview, sub
 import { canvasNodeRenderPadding } from "@/lib/canvas/canvas-render-budget";
 import type { CanvasSpatialBounds } from "@/lib/canvas/canvas-spatial-index";
 import type { CanvasViewportSize } from "@/lib/canvas/canvas-viewport";
-import type { CanvasDisplayConnection, CanvasNodeData, ViewportTransform } from "@/types/canvas";
+import type { CanvasConnection, CanvasDisplayConnection, CanvasNodeData, ViewportTransform } from "@/types/canvas";
 
 type Preview = { nodes: CanvasNodeData[]; connections: CanvasDisplayConnection[] };
 type Query = (view: CanvasSpatialBounds, bounds: CanvasSpatialBounds, scale: number, movingIds?: ReadonlySet<string>) => Preview;
@@ -25,6 +25,7 @@ export function CanvasGestureRenderWindow({
     query,
     connections,
     filterConnections,
+    selectableConnectionsRef,
     children,
 }: {
     containerRef: RefObject<HTMLDivElement | null>;
@@ -33,6 +34,7 @@ export function CanvasGestureRenderWindow({
     query: Query;
     connections: CanvasDisplayConnection[];
     filterConnections: (entries: CanvasDisplayConnection[]) => CanvasDisplayConnection[];
+    selectableConnectionsRef?: RefObject<CanvasConnection[]>;
     children: (nodes: CanvasNodeData[], connections: CanvasDisplayConnection[]) => ReactNode;
 }) {
     const [snapshot, setSnapshot] = useState<{ query: Query; viewport: ViewportTransform; preview: Preview } | null>(null);
@@ -78,7 +80,8 @@ export function CanvasGestureRenderWindow({
             setSnapshot({ query, viewport, preview: result });
         };
         const stopPreview = subscribeCanvasGraphicsViewportPreview(container, (next) => {
-            if (container.dataset.canvasViewportInteracting !== "true") return;
+            // 拖动到边缘时视口也会平移，此时没有单独的平移手势。
+            if (container.dataset.canvasViewportInteracting !== "true" && container.dataset.canvasNodeDragging !== "true") return;
             latest.current = next;
             update();
         });
@@ -102,5 +105,9 @@ export function CanvasGestureRenderWindow({
         };
     }, [containerRef, query, size, viewport]);
     const visibleConnections = useMemo(() => filterConnections(preview.connections.length ? [...connections, ...preview.connections] : connections), [connections, filterConnections, preview.connections]);
+    useLayoutEffect(() => {
+        // 框选只命中已绘制的连线，包括边缘平移补入的部分，排除隐藏连线和滚出批量表的单元格。
+        if (selectableConnectionsRef) selectableConnectionsRef.current = visibleConnections.map(({ connection }) => connection);
+    }, [selectableConnectionsRef, visibleConnections]);
     return children(preview.nodes, visibleConnections);
 }

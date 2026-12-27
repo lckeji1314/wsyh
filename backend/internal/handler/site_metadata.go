@@ -23,19 +23,8 @@ type sitemapURL struct {
 	Loc string `xml:"loc"`
 }
 
-// 两个片段由首页的 Nginx SSI 引入，使用上下文转义，公开文本不能插入标记。
-var homeFragments = template.Must(template.New("home").Parse(`
-{{define "head"}}
-<title>{{.Title}}</title>
-<meta name="description" content="{{.Description}}">
-{{with .Keywords}}<meta name="keywords" content="{{.}}">{{end}}
-<meta property="og:title" content="{{.Title}}">
-<meta property="og:description" content="{{.Description}}">
-<meta property="og:site_name" content="{{.Brand}}" data-public-home>
-<meta name="twitter:title" content="{{.Title}}">
-<meta name="twitter:description" content="{{.Description}}">
-{{end}}
-{{define "summary"}}
+// 公开灵感摘要独立于页面元数据，展示内容由模板按上下文转义。
+var homeSummary = template.Must(template.New("summary").Parse(`
 <main id="public-home">
     <h1>{{.Brand}}</h1>
     <p>{{.Description}}</p>
@@ -50,8 +39,7 @@ var homeFragments = template.Must(template.New("home").Parse(`
             <strong>{{.Title}}</strong>{{with .Category}} · {{.}}{{end}}
         </li>{{end}}</ul>
     </section>{{end}}
-</main>
-{{end}}`))
+</main>`))
 
 // RegisterSiteMetadataRoutes exposes crawler metadata outside the JSON API envelope.
 func RegisterSiteMetadataRoutes(r *gin.Engine, svc *service.Service) {
@@ -64,8 +52,18 @@ func RegisterSiteMetadataRoutes(r *gin.Engine, svc *service.Service) {
 				c.Status(http.StatusNoContent)
 				return
 			}
+			if part == "head" {
+				meta := siteMetadata{
+					siteName: home.Brand, title: home.Title,
+					description: home.Description, keywords: home.Keywords,
+					themeColor: home.ThemeColor, iconRevision: home.IconRevision,
+				}
+				// / 和 /create 共享首页规范地址，域名按请求生成，不写入公共缓存。
+				c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(meta.render(requestOrigin(c), "/")))
+				return
+			}
 			var body bytes.Buffer
-			if err := homeFragments.ExecuteTemplate(&body, part, home); err != nil {
+			if err := homeSummary.Execute(&body, home); err != nil {
 				c.Status(http.StatusNoContent)
 				return
 			}
@@ -79,7 +77,7 @@ func RegisterSiteMetadataRoutes(r *gin.Engine, svc *service.Service) {
 	r.GET("/sitemap.xml", func(c *gin.Context) {
 		body, err := buildSitemap(requestOrigin(c))
 		if err != nil {
-			fail(c, http.StatusInternalServerError, err)
+			failInternal(c, http.StatusInternalServerError, err)
 			return
 		}
 		c.Header("Cache-Control", "public, max-age=600")

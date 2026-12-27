@@ -34,22 +34,27 @@ function stepTargets(step: CanvasOnboardingStepId, canvas: HTMLElement, nodes: C
     const text = nodes.find((node) => node.type === CanvasNodeType.Text);
     const image = nodes.find((node) => node.type === CanvasNodeType.Image);
     const nodeElement = (id?: string) => (id ? queryVisible(canvas, '[data-node-id="' + CSS.escape(id) + '"]') : []);
-    const add = queryVisible(canvas, '.canvas-main-toolbar [data-canvas-command="tool-add"], [data-canvas-create-menu]');
     let targets: HTMLElement[] = [];
-    if (step === "welcome" || step === "pan") targets = queryVisible(canvas, "[data-canvas-viewport]");
-    else if (step === "zoom") targets = queryVisible(canvas, ".canvas-zoom-controls");
-    else if (step === "text") targets = add;
-    else if (step === "write" || step === "move") targets = nodeElement(text?.id);
-    else if (step === "image") {
-        const menus = queryVisible(canvas, "[data-canvas-context-menu], [data-canvas-create-menu]");
-        targets = menus.length ? [...menus, ...add] : [...queryVisible(canvas, "[data-canvas-viewport]"), ...add];
-    } else if (step === "connect") targets = [...nodeElement(text?.id), ...nodeElement(image?.id)];
+    if (step === "welcome") targets = queryVisible(canvas, "[data-canvas-viewport]");
+    else if (step === "pan" || step === "zoom") {
+        if (step === "pan") targets.push(...queryVisible(canvas, "[data-canvas-viewport], .canvas-main-toolbar"));
+        targets.push(...queryVisible(canvas, ".canvas-zoom-controls"));
+        // 抓手和缩放弹层通过 portal 渲染，只放行本画布按钮实际打开的弹层。
+        const popupId = canvas.querySelector('.canvas-zoom-controls button[aria-expanded="true"]')?.getAttribute("aria-controls");
+        const popup = popupId && canvas.ownerDocument.getElementById(popupId);
+        if (popup && isVisible(popup)) targets.push(popup);
+    } else if (step === "text" || step === "image") {
+        // 工具栏菜单在画布内，右键菜单和它的添加子菜单挂在文档顶层。
+        const menus = [...queryVisible(canvas, "[data-canvas-create-menu]"), ...queryVisible(canvas.ownerDocument, "[data-canvas-context-menu]")];
+        if (step === "image" && !menus.length) targets.push(...queryVisible(canvas, "[data-canvas-viewport]"));
+        targets.push(...queryVisible(canvas, '.canvas-main-toolbar [data-canvas-command="tool-add"]'), ...menus);
+    } else if (step === "write" || step === "move") targets = nodeElement(text?.id);
+    else if (step === "connect") targets = [...nodeElement(text?.id), ...nodeElement(image?.id)];
     else if (step === "agent") targets = queryVisible(document, ".canvas-agent-launcher, .canvas-agent-panel");
     else if (image) {
         const composer = queryVisible(canvas, '[data-composer-node-id="' + CSS.escape(image.id) + '"]')[0];
         if (composer) targets = queryVisible(composer, step === "prompt" ? '[data-onboarding-part="prompt"]' : step === "model" ? '[data-onboarding-part="settings"]' : ".canvas-node-generate");
     }
-    if (step === "pan") targets.push(...queryVisible(canvas, ".canvas-main-toolbar"));
     if (step === "write" || step === "prompt" || step === "model" || step === "cost") {
         targets.push(...queryVisible(document, POPUPS));
     }

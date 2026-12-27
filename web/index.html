@@ -3,10 +3,12 @@
     <head>
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <!-- 首页用 SSI 替换默认块，其它页面由后端替换外层标记内的内容。两者不可用时直接展示内置品牌。 -->
+        <!--site-metadata:start-->
+        <!--# block name="default_meta" -->
         <meta name="robots" content="index,follow" />
         <meta property="og:type" content="website" />
         <meta name="twitter:card" content="summary" />
-        <!--# block name="default_meta" -->
         <title>万世映画</title>
         <meta name="description" content="万世映画，面向 AI 影视与短剧创作的工作台。" />
         <meta property="og:title" content="万世映画" />
@@ -14,13 +16,13 @@
         <meta property="og:site_name" content="万世映画" />
         <meta name="twitter:title" content="万世映画" />
         <meta name="twitter:description" content="万世映画，面向 AI 影视与短剧创作的工作台。" />
-        <!--# endblock -->
-        <!--# include virtual="/_home/head" stub="default_meta" -->
         <link rel="canonical" href="/" vite-ignore />
         <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
-        <!-- 不写内置品牌资源，favicon 由 use-appearance-store 解析出外观后写入。
-             空 data URL 只是为了不让浏览器去请求 /favicon.ico（那会是一条 404）。 -->
-        <link rel="icon" href="data:," />
+        <link rel="icon" href="/logo.webp" />
+        <link rel="apple-touch-icon" href="/logo.webp" />
+        <!--# endblock -->
+        <!--# include virtual="/_home/head" stub="default_meta" -->
+        <!--site-metadata:end-->
         <style>
             /* Fix layer order before production chunks can register utilities ahead of base. */
             @layer theme, base, components, utilities;

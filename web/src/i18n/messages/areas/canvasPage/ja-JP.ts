@@ -293,6 +293,7 @@ export const jaJP: DeepStringRecord<typeof zhCN> = {
     viewportHint: {
         empty: "表示範囲にノードがありません",
         show: "ノードを表示",
+        nearest: "最も近いノードに戻る",
         dismiss: "ヒントを閉じる",
     },
     editActions: {

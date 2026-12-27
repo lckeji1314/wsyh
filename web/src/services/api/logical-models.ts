@@ -1,7 +1,8 @@
 import { http } from "@/services/api/request";
 import type { ModelTag } from "@/lib/model-tags";
 import type { ImageResolutionOption } from "@/lib/image-resolution-tiers";
-import type { ChannelModel, TokenPriceRule } from "@/services/api/wallet";
+import type { ChannelModel } from "@/services/api/admin-channels";
+import type { TokenPriceRule } from "@/services/api/admin-pricing";
 
 export type InputConstraint = { min: number; max: number };
 export type OptionConstraint = { values?: unknown[]; min?: number; max?: number; step?: number };
@@ -60,7 +61,7 @@ export type PublicLogicalModel = {
 };
 
 export type PublicLogicalModelPriceTier = {
-    imagePricing?: import("./wallet").ImagePricing | null;
+    imagePricing?: import("./admin-pricing").ImagePricing | null;
     promptOptimizationPriceMicrocredits?: number;
     selector: Record<string, string>;
     resolution: string;
@@ -217,11 +218,17 @@ export type PublicChannelModel = {
     referenceVideoBilling?: boolean;
 };
 
+export type PublicChannelModelAvailabilityRun = {
+    success: boolean;
+    seq: number;
+};
+
 export type PublicChannelModelAvailability = {
     rate24h: number | null;
     sampleCount24h: number;
     trend7d: PublicChannelModelAvailabilityDay[];
     recentResults?: boolean[];
+    recentRuns?: PublicChannelModelAvailabilityRun[];
     dataState: "ready" | "insufficient" | "no_data";
     computedAt: string;
     dataThrough?: string;
@@ -235,7 +242,7 @@ export type PublicChannelModelAvailabilityDay = {
 };
 
 export type PublicChannelModelPriceTier = {
-    imagePricing?: import("./wallet").ImagePricing | null;
+    imagePricing?: import("./admin-pricing").ImagePricing | null;
     promptOptimizationPriceMicrocredits?: number;
     id: string;
     selector?: Record<string, string>;

@@ -35,7 +35,7 @@ export function ecommerceHistoryCovers(project: EcommerceProject, tasks: Record<
         const src = output?.storageKey ? resolveResourceVariantUrl(output.storageKey, "thumbnail") : task.previewKind !== "video" ? task.previewUrl || output?.dataUrl : undefined;
         return src ? [src] : [];
     });
-    const references = projectDraft(project).references;
+    const references = projectDraft(project, "preview")?.references;
     const product = Array.isArray(references) ? references.find((reference) => reference.role === "primary" && reference.resourceId) : undefined;
     return [...new Set([...generated, ...(product ? [resolveResourceVariantUrl(resourceStorageKey(product.resourceId), "thumbnail")] : [])])];
 }
@@ -66,7 +66,7 @@ function ProjectCard({
     const [failed, setFailed] = useState<string[]>([]);
     const candidates = useMemo(() => ecommerceHistoryCovers(project, tasks), [project, tasks]);
     const cover = candidates.find((candidate) => !failed.includes(candidate));
-    const title = project.name?.trim() || projectDraft(project).productName?.trim() || "未命名商品";
+    const title = project.name?.trim() || projectDraft(project, "preview")?.productName?.trim() || "未命名商品";
     const date = new Date(project.updatedAt);
     const updated = Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" });
     return (

@@ -262,7 +262,13 @@ export default function DatabaseBackupSettingsPage() {
             const result = await cancelDatabaseBackup(record.id);
             if (mounted.current) {
                 setItems((current) => current.map((item) => (item.id === record.id ? result.backup : item)));
-                message.success(active(result.backup) ? "取消请求已提交，任务结束后会更新状态" : "备份已取消");
+                if (active(result.backup)) {
+                    message.success("取消请求已提交，任务结束后会更新状态");
+                } else if (result.backup.status === "cancelled") {
+                    message.success("备份已取消");
+                } else {
+                    message.info(`备份任务已结束（${statusLabels[result.backup.status]}）`);
+                }
             }
         });
     const testStorage = () => {
@@ -341,7 +347,7 @@ export default function DatabaseBackupSettingsPage() {
                 status={<AdminStatusBadge label={!data.key.configured ? "待生成" : data.key.exported ? "已导出" : "待下载"} tone={data.key.exported ? "success" : "warning"} />}
             >
                 <div className="admin-db-backup-section">
-                    <p>备份包含数据库和用于恢复密钥配置的 .settings-key，不包含视频、图片等媒体文件。</p>
+                    <p>备份包含数据库以及当前实例已有的 .settings-key。媒体文件需单独备份。</p>
                     <p className="admin-db-backup-note">单份备份最大 4 GiB；大型数据库请使用专用备份工具。</p>
                     {data.key.configured ? (
                         <p className="admin-db-backup-fingerprint">

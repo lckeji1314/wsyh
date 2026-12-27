@@ -30,6 +30,7 @@ export const SPLIT_MODULE_GROUPS: Record<string, readonly string[]> = {
         "pages/create/creation-workspace-history.tsx",
         "pages/create/creation-workspace-messages.tsx",
         "pages/create/creation-attachment-media.tsx",
+        "pages/create/creation-model-picker.tsx",
     ],
     "services/user-data-sync.ts": ["services/user-data-sync-media.ts"],
     "stores/use-config-store.ts": ["stores/config-model-options.ts", "stores/config-workflow-fields.ts"],

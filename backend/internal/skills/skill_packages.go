@@ -19,7 +19,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"gorm.io/gorm"
 	"yingce/backend/internal/kernel"
 	"yingce/backend/internal/model"
 	"yingce/backend/internal/repository"
@@ -547,8 +546,4 @@ func shortCommit(value string) string {
 		return value
 	}
 	return value[:12]
-}
-
-func isSkillPackageNotFound(err error) bool {
-	return errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, os.ErrNotExist)
 }

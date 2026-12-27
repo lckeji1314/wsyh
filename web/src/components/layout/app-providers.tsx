@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Suspense, useEffect, useLayoutEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { ConfigProvider } from "antd";
 import dayjs from "dayjs";
@@ -20,9 +20,21 @@ import { refreshPublicAppearance } from "@/services/appearance-bootstrap";
 import { i18n } from "@/i18n";
 import { getUILocale, loadUILocale } from "@/i18n/ui-locale";
 import { useLocaleStore } from "@/stores/use-locale-store";
+import { useCanvasTransferStore } from "@/stores/canvas/use-canvas-transfer-store";
 import { applyThemePackCanvas } from "@/themes/apply";
 import { loadThemePack } from "@/themes/load";
 import { useThemePack } from "@/themes/use-theme-pack";
+
+const CanvasTransferDialogs = lazy(() => import("@/components/canvas/canvas-transfer-dialogs"));
+
+function CanvasTransferOverlay() {
+    const open = useCanvasTransferStore((state) => !!state.exportChoice || !!state.importRequest);
+    return open ? (
+        <Suspense fallback={null}>
+            <CanvasTransferDialogs />
+        </Suspense>
+    ) : null;
+}
 
 function ClientRootBoundary({ children }: { children: ReactNode }) {
     const authenticated = useUserStore((state) => Boolean(state.user));
@@ -125,7 +137,10 @@ export function AppProviders({ children }: { children: ReactNode }) {
                             children
                         ) : (
                             <AuthSessionHydrator>
-                                <ClientRootBoundary>{children}</ClientRootBoundary>
+                                <ClientRootBoundary>
+                                    {children}
+                                    <CanvasTransferOverlay />
+                                </ClientRootBoundary>
                             </AuthSessionHydrator>
                         )}
                     </QueryClientProvider>

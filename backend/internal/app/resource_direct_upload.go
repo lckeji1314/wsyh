@@ -222,7 +222,11 @@ func (s *Service) CompleteDirectUpload(ctx context.Context, userID, id string) (
 	}
 	operation, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	object, err := storage.InspectS3Upload(operation, s.storageSettingWithRuntimePolicy(setting), directUploadTemporaryKey(resource))
+	prefixBytes := int64(4096)
+	if resource.Kind == "image" || resource.Kind == "file" {
+		prefixBytes = resourceImageProbeBytes
+	}
+	object, err := storage.InspectS3Upload(operation, s.storageSettingWithRuntimePolicy(setting), directUploadTemporaryKey(resource), prefixBytes)
 	if err != nil {
 		return nil, directUploadStorageError(err)
 	}
@@ -233,6 +237,9 @@ func (s *Service) CompleteDirectUpload(ctx context.Context, userID, id string) (
 	kind := uploadedResourceKind(detected)
 	if resource.Kind != "file" && resource.Kind != kind {
 		return nil, BadAuthRequest("实际文件内容与声明的资源类型不一致")
+	}
+	if kind == "image" {
+		resource.Width, resource.Height = imageDimensions(object.Prefix)
 	}
 	etag, err := storage.CommitS3Upload(operation, s.storageSettingWithRuntimePolicy(setting), directUploadTemporaryKey(resource), resource.ObjectKey, object.ETag, detected)
 	if err != nil {
@@ -323,6 +330,15 @@ func (s *Service) UploadDirectFallbackFile(ctx context.Context, userID, id, iden
 	setting, err := s.ossSettingForResource(userID, resource)
 	if err != nil {
 		return nil, err
+	}
+	if kind == "image" {
+		resource.Width, resource.Height, _, err = probeImageDimensions(file)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return nil, err
+		}
 	}
 	operation, cancel := context.WithTimeout(ctx, directUploadOperationTimeout)
 	defer cancel()

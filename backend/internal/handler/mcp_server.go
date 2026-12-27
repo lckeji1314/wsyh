@@ -124,8 +124,8 @@ func RegisterMCPServerRoutes(api *gin.RouterGroup, svc *service.Service) {
 			Scopes     []string `json:"scopes"`
 			Restricted bool     `json:"restricted"`
 		}
-		if err = decodeAgentJSON(c, &req, 2<<10); err != nil {
-			fail(c, http.StatusBadRequest, err)
+		if err = decodeStrictJSON(c, &req, 2<<10); err != nil {
+			failBind(c, err)
 			return
 		}
 		items, err := svc.PreviewMCPAccess(user.ID, req.Scopes, req.Restricted)
@@ -145,8 +145,8 @@ func RegisterMCPServerRoutes(api *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		var req service.MCPAccessTokenInput
-		if err = decodeAgentJSON(c, &req, 16<<10); err != nil {
-			fail(c, http.StatusBadRequest, err)
+		if err = decodeStrictJSON(c, &req, 16<<10); err != nil {
+			failBind(c, err)
 			return
 		}
 		result, err := svc.CreateMCPAccessToken(user.ID, req)
@@ -166,8 +166,8 @@ func RegisterMCPServerRoutes(api *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		var req service.MCPAccessTokenUpdate
-		if err = decodeAgentJSON(c, &req, 16<<10); err != nil {
-			fail(c, http.StatusBadRequest, err)
+		if err = decodeStrictJSON(c, &req, 16<<10); err != nil {
+			failBind(c, err)
 			return
 		}
 		result, err := svc.UpdateMCPAccessToken(user.ID, c.Param("id"), req)
@@ -232,8 +232,8 @@ func RegisterMCPServerRoutes(api *gin.RouterGroup, svc *service.Service) {
 			Decision string   `json:"decision"`
 			Amount   *int64   `json:"amountMicrocredits"`
 		}
-		if err := decodeAgentJSON(c, &req, 4096); err != nil {
-			fail(c, http.StatusBadRequest, err)
+		if err := decodeStrictJSON(c, &req, 4096); err != nil {
+			failBind(c, err)
 			return
 		}
 		result, err := svc.MCPDecideOperations(c.Request.Context(), user.ID, req.IDs, req.Decision, req.Amount)
@@ -265,8 +265,8 @@ func RegisterMCPServerRoutes(api *gin.RouterGroup, svc *service.Service) {
 		var req struct {
 			Decision string `json:"decision"`
 		}
-		if err = decodeAgentJSON(c, &req, 4096); err != nil {
-			fail(c, http.StatusBadRequest, err)
+		if err = decodeStrictJSON(c, &req, 4096); err != nil {
+			failBind(c, err)
 			return
 		}
 		result, err := svc.MCPDecideOperation(c.Request.Context(), user.ID, c.Param("id"), req.Decision)

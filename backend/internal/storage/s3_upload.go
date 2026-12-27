@@ -49,7 +49,10 @@ func SignedS3UploadURL(setting Settings, key, mimeType string, size int64, expir
 	return value, headers, nil
 }
 
-func InspectS3Upload(ctx context.Context, setting Settings, key string) (*S3UploadObject, error) {
+func InspectS3Upload(ctx context.Context, setting Settings, key string, prefixBytes int64) (*S3UploadObject, error) {
+	if prefixBytes <= 0 {
+		return nil, errors.New("S3 upload inspection requires a positive prefix size")
+	}
 	client, err := NewS3Client(setting, transferTimeout(setting))
 	if err != nil {
 		return nil, err
@@ -65,12 +68,12 @@ func InspectS3Upload(ctx context.Context, setting Settings, key string) (*S3Uplo
 	if etag == "" || aws.Int64Value(head.ContentLength) <= 0 {
 		return nil, errors.New("S3 upload object metadata is incomplete")
 	}
-	body, err := client.GetObjectWithContext(ctx, &awss3.GetObjectInput{Bucket: aws.String(setting.Bucket), Key: aws.String(key), Range: aws.String("bytes=0-4095"), IfMatch: aws.String(etag)})
+	body, err := client.GetObjectWithContext(ctx, &awss3.GetObjectInput{Bucket: aws.String(setting.Bucket), Key: aws.String(key), Range: aws.String(fmt.Sprintf("bytes=0-%d", prefixBytes-1)), IfMatch: aws.String(etag)})
 	if err != nil {
 		return nil, err
 	}
 	defer body.Body.Close()
-	prefix, err := io.ReadAll(io.LimitReader(body.Body, 4096))
+	prefix, err := io.ReadAll(io.LimitReader(body.Body, prefixBytes))
 	if err != nil {
 		return nil, err
 	}

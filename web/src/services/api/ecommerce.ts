@@ -281,16 +281,25 @@ export function validEcommercePlanImages(plan: EcommercePlan | null) {
     return plan === null || (validImageList(plan?.images) && (plan.previousImages == null || validImageList(plan.previousImages)));
 }
 
-// 历史卡片可降级显示。恢复工作区时不能把损坏的内容当成可继续保存的新草稿。
-export function projectDraft(project: EcommerceProject, mode?: "restore"): EcommerceDraft {
+export class EcommerceDraftParseError extends Error {
+    constructor(projectId: string, cause: unknown) {
+        super(`商品草稿无法读取（项目 ${projectId}）：${cause instanceof Error ? cause.message : String(cause)}`);
+        this.name = "EcommerceDraftParseError";
+    }
+}
+
+// 只有历史卡片、已提交需求等只读预览可跳过损坏的草稿。恢复和写入不能用空草稿覆盖原项目。
+export function projectDraft(project: EcommerceProject, mode?: "restore"): EcommerceDraft;
+export function projectDraft(project: EcommerceProject, mode: "preview"): EcommerceDraft | undefined;
+export function projectDraft(project: EcommerceProject, mode: "restore" | "preview" = "restore"): EcommerceDraft | undefined {
     try {
         const saved = JSON.parse(project.draftJson);
-        if (saved && typeof saved === "object" && !Array.isArray(saved)) return { ...emptyEcommerceDraft(), ...normalizeEcommerceReferenceGroups(saved), creativeOptions: { ...defaultEcommerceCreativeOptions, ...saved.creativeOptions } };
-    } catch {
-        // 解析或整理素材失败时按调用场景处理。
+        if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw new Error("草稿格式无效");
+        return { ...emptyEcommerceDraft(), ...normalizeEcommerceReferenceGroups(saved), creativeOptions: { ...defaultEcommerceCreativeOptions, ...saved.creativeOptions } };
+    } catch (cause) {
+        if (mode === "preview") return undefined;
+        throw new EcommerceDraftParseError(project.id, cause);
     }
-    if (mode === "restore") throw new Error("无法读取商品草稿");
-    return emptyEcommerceDraft();
 }
 
 export function projectPlan(project: EcommerceProject, mode?: "restore"): EcommercePlan | null {

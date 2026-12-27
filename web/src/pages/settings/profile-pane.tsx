@@ -25,6 +25,7 @@ import { getNotificationSettings, updateNotificationSettings } from "@/services/
 import { Switch } from "@/components/ui/base/switch";
 import { useUserStore } from "@/stores/use-user-store";
 import { ProfileTOTPCard } from "./profile-totp-card";
+import { ProfilePhone } from "./profile-phone";
 import { profileAvatarError, profilePasswordError, profileReauthReady, profileSecondsRemaining } from "./profile-validation";
 import "./profile-pane.css";
 
@@ -481,6 +482,16 @@ export function ProfilePane() {
                             </Form>
                         </section>
 
+                        <ProfilePhone
+                            key={`phone:${profile.user.id}`}
+                            profile={profile}
+                            onSaved={(user) => {
+                                if (useUserStore.getState().user?.id !== userId || user.id !== userId) return;
+                                useUserStore.getState().setUser(user);
+                                queryClient.setQueryData<UserProfile>(queryKey, (old) => (old ? { ...old, user } : old));
+                                void profileQuery.refetch();
+                            }}
+                        />
                         <section className="profile-security-card" aria-labelledby="profile-email-title">
                             <div className="profile-card-heading">
                                 <span className="profile-card-icon is-cyan">

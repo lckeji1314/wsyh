@@ -4,14 +4,15 @@ import { translate } from "@/i18n";
 import { markAgentCanvasEntrance } from "@/lib/canvas/agent-canvas-entrance";
 import { agentCanvasFocusTargets, type AgentCanvasFocus } from "@/lib/canvas/agent-canvas-focus";
 import { mergeAgentCanvasEditor } from "@/lib/canvas/agent-canvas-patch";
-import { rebaseCanvasLocalEdits } from "@/lib/canvas/canvas-sync-rebase";
+import { adoptServerMediaAssetBindings, rebaseCanvasLocalEdits } from "@/lib/canvas/canvas-sync-rebase";
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { App } from "antd";
+import { nanoid } from "nanoid";
 import { useLocation, useNavigate } from "react-router";
 
 import { canvasAppearanceBaseTheme, canvasAppearanceForTheme, DEFAULT_CANVAS_BACKGROUND_MODE, normalizeCanvasAppearance, type CanvasAppearance } from "@/lib/canvas/canvas-appearance";
 import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
-import { removeProjectDrawings } from "@/lib/canvas/canvas-drawing-storage";
+import { cloneCanvasDrawing, removeCanvasDrawing, removeProjectDrawings } from "@/lib/canvas/canvas-drawing-storage";
 import { normalizeCanvasNodeTimestamps } from "@/lib/canvas/canvas-node-timestamps";
 import { canvasPersistentNodes } from "@/lib/canvas/canvas-persistent-nodes";
 import { hydrateAssistantImages, resetInterruptedGeneration } from "@/lib/canvas/canvas-project-generation";
@@ -21,7 +22,7 @@ import { getCanvasSyncStatus } from "@/services/api/user-data";
 import { canvasEditLeases } from "@/services/canvas-edit-leases";
 import { startCanvasSyncPolling } from "@/services/canvas-sync-polling";
 import { subscribeCanvasRealtime } from "@/services/canvas-realtime";
-import { getActiveUserScope } from "@/lib/user-scope";
+import { assertCurrentUserSession, captureUserSession, getActiveUserScope } from "@/lib/user-scope";
 import { waitForCanvasSync } from "@/lib/canvas/sync-recovery";
 import { canvasDraftNavigationState, flushCanvasStorePersistence, readCanvasViewport, saveCanvasViewport, useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
 import { useCanvasThemeStore } from "@/stores/canvas/use-canvas-theme-store";
@@ -47,6 +48,7 @@ type UseCanvasProjectLifecycleOptions = {
     chatSessionsRef: MutableRefObject<CanvasAssistantSession[]>;
     activeChatIdRef: MutableRefObject<string | null>;
     viewportRef: MutableRefObject<ViewportTransform>;
+    historyPausedRef: MutableRefObject<boolean>;
     setNodes: Dispatch<SetStateAction<CanvasNodeData[]>>;
     setConnections: Dispatch<SetStateAction<CanvasConnection[]>>;
     setChatSessions: Dispatch<SetStateAction<CanvasAssistantSession[]>>;
@@ -77,6 +79,7 @@ export function useCanvasProjectLifecycle({
     chatSessionsRef,
     activeChatIdRef,
     viewportRef,
+    historyPausedRef,
     setNodes,
     setConnections,
     setChatSessions,
@@ -270,9 +273,12 @@ export function useCanvasProjectLifecycle({
                         showImageInfo,
                     };
                     const merged = previous ? rebaseCanvasLocalEdits(previous, project, editor) : project;
+                    // 素材绑定的修复由同步服务改写，编辑器不感知；媒体未变时直接采纳，
+                    // 避免旧 assetId 在下次本地持久化时又写回云端。
+                    const mergedNodes = adoptServerMediaAssetBindings(project, merged.nodes);
                     const appearance = merged.appearance ? normalizeCanvasAppearance(merged.appearance, fallbackTheme) : canvasAppearanceForTheme(fallbackTheme);
                     const snapshot: CanvasHistorySnapshot = {
-                        nodes: merged.nodes,
+                        nodes: mergedNodes,
                         connections: merged.connections,
                         chatSessions: merged.chatSessions || [],
                         activeChatId: merged.activeChatId || null,
@@ -435,12 +441,6 @@ export function useCanvasProjectLifecycle({
         };
     }, [projectLoaded, persistViewport]);
 
-    const createAndOpenProject = useCallback(() => {
-        trackSiteTrafficAction("new_canvas");
-        const id = useCanvasStore.getState().createDraftProject(translate("canvasPage.lifecycle.defaultCanvasName", { index: useCanvasStore.getState().projects.length + 1 }));
-        navigate(workspacePath(`/canvas/${id}`), { state: canvasDraftNavigationState(id) });
-    }, [message, navigate]);
-
     const deleteCurrentProject = useCallback(async () => {
         const scope = getActiveUserScope();
         try {
@@ -491,6 +491,78 @@ export function useCanvasProjectLifecycle({
         [activeChatId, backgroundMode, canvasAppearance, chatSessions, connectionsRef, nodesRef, persistViewport, projectId, showImageInfo, updateProject, viewportRef],
     );
 
+    const navigationRef = useRef<AbortController | null>(null);
+    useEffect(() => () => navigationRef.current?.abort(), [projectId]);
+    const navigateCanvas = useCallback(
+        async (action: { type: "switch"; id: string } | { type: "library" | "copy" | "create" }) => {
+            if (navigationRef.current || !projectLoaded || historyPausedRef.current) return false;
+            const controller = new AbortController();
+            navigationRef.current = controller;
+            const scope = getActiveUserScope();
+            try {
+                const session = captureUserSession();
+                await persistLocalEdits();
+                assertCurrentUserSession(session);
+                if (controller.signal.aborted) return false;
+                if (action.type === "library") {
+                    navigate(workspacePath("/canvas"));
+                    return true;
+                }
+                const store = useCanvasStore.getState();
+                const id = action.type === "switch" ? action.id : nanoid();
+                if (action.type === "create") store.createDraftProject(translate("canvasPage.lifecycle.defaultCanvasName", { index: store.projects.length + 1 }), id);
+                if (action.type === "copy") {
+                    const source = store.openProject(projectId);
+                    if (!source) throw new Error("当前画布已关闭");
+                    const drawingIds = new Set(source.nodes.flatMap((node) => (node.type === "drawing" && node.metadata?.drawingId ? [node.metadata.drawingId] : [])));
+                    try {
+                        for (const drawingId of drawingIds) {
+                            if (!(await cloneCanvasDrawing(projectId, drawingId, drawingId, id))) throw new Error("画板原稿尚未就绪，请同步后再复制");
+                            assertCurrentUserSession(session);
+                            controller.signal.throwIfAborted();
+                        }
+                        // 只复制创作内容，副本独立维护会话、版本和同步状态。
+                        const { nodes, connections, appearance, backgroundMode, showImageInfo, starterMode, previsScenes, timeline } = source;
+                        const patch = structuredClone({ nodes, connections, viewport: viewportRef.current, appearance, backgroundMode, showImageInfo, starterMode, previsScenes, timeline, projectId: source.projectId });
+                        store.createDraftProject(`${source.title.slice(0, 115)} 副本`, id);
+                        store.updateProject(id, patch);
+                        store.materializeDraft(id);
+                    } catch (error) {
+                        if (scope === getActiveUserScope()) await Promise.allSettled([...drawingIds].map((drawingId) => removeCanvasDrawing(id, drawingId)));
+                        throw error;
+                    }
+                    // 先完成副本的持久化，再进入会按 ID 请求远端快照的编辑页。
+                    await waitForCanvasSync(flushCanvasStorePersistence());
+                    assertCurrentUserSession(session);
+                    if (controller.signal.aborted) return false;
+                    if (userId) {
+                        try {
+                            await saveRemoteUserDataNow(id);
+                        } catch {
+                            assertCurrentUserSession(session);
+                            if (!controller.signal.aborted) message.warning("副本已保存在本机，等待同步到云端");
+                        }
+                        assertCurrentUserSession(session);
+                        if (controller.signal.aborted) return false;
+                    }
+                }
+                navigate(workspacePath(`/canvas/${encodeURIComponent(id)}`), { state: store.getDraftProject(id) ? canvasDraftNavigationState(id) : undefined });
+                return true;
+            } catch (error) {
+                if (!controller.signal.aborted && scope === getActiveUserScope()) message.error(error instanceof Error ? `画布操作失败，${error.message}` : "画布操作失败，请重试");
+                return false;
+            } finally {
+                navigationRef.current = null;
+            }
+        },
+        [historyPausedRef, message, navigate, persistLocalEdits, projectId, projectLoaded, userId, viewportRef],
+    );
+
+    const createAndOpenProject = useCallback(() => {
+        trackSiteTrafficAction("new_canvas");
+        return navigateCanvas({ type: "create" });
+    }, [navigateCanvas]);
+
     const saveCanvasProject = useCallback(
         async (options: { requireRemote?: boolean } = {}): Promise<boolean> => {
             try {
@@ -528,6 +600,7 @@ export function useCanvasProjectLifecycle({
         agentFocus: agentFocus?.projectId === projectId ? agentFocus.focus : null,
         clearCanvasFiles,
         createAndOpenProject,
+        navigateCanvas,
         currentProject,
         deleteCurrentProject,
         renameCurrentProject,

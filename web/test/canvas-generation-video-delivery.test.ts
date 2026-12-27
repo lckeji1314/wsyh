@@ -4,7 +4,7 @@ import localforage from "localforage";
 import { buildGenerationTaskNodeResult } from "@/lib/canvas/canvas-generation-task-sync";
 import { getActiveUserScope, setActiveUserScope } from "@/lib/user-scope";
 import { apiClient } from "@/services/api/request";
-import { updateAdminOSSSetting } from "@/services/api/auth";
+import { updateAdminOSSSetting } from "@/services/api/admin-settings";
 import { clearResourceAccessCache, getResourceAccess, getResourceAccessInvalidationSnapshot, invalidateResourceAccessForSettings, subscribeResourceAccessInvalidation, updateUserOSSSetting } from "@/services/api/resources";
 import type { GenerationTask } from "@/services/api/task-center";
 import { applyCanvasGenerationTaskNodeEffect } from "@/services/canvas-generation-consumer";

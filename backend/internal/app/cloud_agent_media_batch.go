@@ -477,22 +477,16 @@ func (s *Service) requestCloudAgentMediaBatchApproval(run *model.CloudAgentExecu
 	s.storageMu.Lock()
 	defer s.storageMu.Unlock()
 	return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+		plans := make([]*cloudAgentMediaPlan, 0, len(prepared))
+		for i := range prepared {
+			plans = append(plans, prepared[i].plan)
+		}
+		if err := createCloudAgentMediaDraftBatch(repo, run.UserID, state.Request.CanvasID, plans, policy, cloudAgentCanvasEventRecorder(run.ID, state)); err != nil {
+			return err
+		}
 		resourceIDs := []string{}
 		seen := map[string]bool{}
 		for _, entry := range prepared {
-			latest, err := repo.CanvasProjectForUser(run.UserID, state.Request.CanvasID)
-			if err != nil {
-				return err
-			}
-			latestDoc, err := creationDocument(latest.PayloadJSON)
-			if err != nil {
-				return err
-			}
-			// 前面条目的草稿写入会推进画布；每条都基于事务内最新内容写自己的草稿。
-			entry.plan.Args.SnapshotHash = cloudAgentMediaContentHash(latestDoc)
-			if err := createCloudAgentMediaNode(repo, run.UserID, state.Request.CanvasID, entry.plan, nil, policy, cloudAgentCanvasEventRecorder(run.ID, state)); err != nil {
-				return err
-			}
 			for _, id := range entry.item.ResourceIDs {
 				if !seen[id] {
 					seen[id] = true
@@ -1181,41 +1175,43 @@ func (s *Service) advanceCloudAgentMediaBatchControl(run *model.CloudAgentExecut
 	default:
 		return record(nil, cloudAgentFieldError("action", "invalid_value", "action 只能是 continue、retry、cancel 或 status"))
 	}
-	s.storageMu.Lock()
-	err := s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
-		var changed []int
-		nextPhase := cloudAgentMediaBatchPhaseRunning
-		if args.Action == "retry" {
-			if batch.Phase == cloudAgentMediaBatchPhaseCanaryDone {
-				nextPhase = cloudAgentMediaBatchPhaseCanary
-			}
-			for position, request := range args.Items {
-				index := -1
-				if request.Index != nil && request.NodeID == "" {
-					index = *request.Index
-				} else if request.Index == nil && request.NodeID != "" {
-					for candidate, item := range batch.Items {
-						if item.NodeID == request.NodeID {
-							index = candidate
-							break
+	err := func() error {
+		s.storageMu.Lock()
+		defer s.storageMu.Unlock()
+		return s.repo.MutateCloudAgent(run.UserID, run.ID, run.Revision, func(current *model.CloudAgentExecution, repo *repository.Repository) error {
+			var changed []int
+			nextPhase := cloudAgentMediaBatchPhaseRunning
+			if args.Action == "retry" {
+				if batch.Phase == cloudAgentMediaBatchPhaseCanaryDone {
+					nextPhase = cloudAgentMediaBatchPhaseCanary
+				}
+				for position, request := range args.Items {
+					index := -1
+					if request.Index != nil && request.NodeID == "" {
+						index = *request.Index
+					} else if request.Index == nil && request.NodeID != "" {
+						for candidate, item := range batch.Items {
+							if item.NodeID == request.NodeID {
+								index = candidate
+								break
+							}
 						}
 					}
+					field := fmt.Sprintf("items[%d]", position)
+					if index < 0 || index >= len(batch.Items) || (nextPhase == cloudAgentMediaBatchPhaseCanary && index != 0) {
+						return cloudAgentFieldError(field, "invalid_value", "只可选择当前阶段的条目，index 与 nodeId 二选一")
+					}
+					if err := s.restoreCloudAgentBatchItem(repo, run, state, &batch.Items[index]); err != nil {
+						return &cloudAgentMediaAdmissionError{error: err, Reason: "batch_recovery_blocked", NodeID: batch.Items[index].NodeID}
+					}
+					changed = append(changed, index)
 				}
-				field := fmt.Sprintf("items[%d]", position)
-				if index < 0 || index >= len(batch.Items) || (nextPhase == cloudAgentMediaBatchPhaseCanary && index != 0) {
-					return cloudAgentFieldError(field, "invalid_value", "只可选择当前阶段的条目，index 与 nodeId 二选一")
-				}
-				if err := s.restoreCloudAgentBatchItem(repo, run, state, &batch.Items[index]); err != nil {
-					return &cloudAgentMediaAdmissionError{error: err, Reason: "batch_recovery_blocked", NodeID: batch.Items[index].NodeID}
-				}
-				changed = append(changed, index)
 			}
-		}
-		batch.CallID, batch.Phase = call.ID, nextPhase
-		s.emitCloudAgentMediaBatchProgress(run.ID, state, changed...)
-		return cloudAgentSave(current, state)
-	})
-	s.storageMu.Unlock()
+			batch.CallID, batch.Phase = call.ID, nextPhase
+			s.emitCloudAgentMediaBatchProgress(run.ID, state, changed...)
+			return cloudAgentSave(current, state)
+		})
+	}()
 	if err != nil {
 		var argumentErr *cloudAgentArgumentError
 		var recoveryErr *cloudAgentMediaAdmissionError

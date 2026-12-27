@@ -95,10 +95,16 @@ describe("wallet order history", () => {
     });
 });
 
-test("the real wallet modal and top bar preserve history and balance scopes", () => {
-    const result = Bun.spawnSync([process.execPath, "test", "./test/fixtures/workspace-wallet-modal.harness.tsx"], { cwd: resolve(import.meta.dir, ".."), timeout: 30000 });
-    const output = new TextDecoder().decode(result.stdout) + new TextDecoder().decode(result.stderr);
-    expect(result.exitCode, output).toBe(0);
-    expect(output).toContain("15 pass");
-    expect(output).toContain("0 fail");
-}, 30000);
+// 独立进程需要先加载完整的工作区，再依次执行 18 个 DOM 用例。单个用例仍使用 Bun 的默认时限。
+const walletProcessTimeout = 120_000;
+test(
+    "the real wallet modal and top bar preserve history and balance scopes",
+    () => {
+        const result = Bun.spawnSync([process.execPath, "test", "./test/fixtures/workspace-wallet-modal.harness.tsx"], { cwd: resolve(import.meta.dir, ".."), timeout: walletProcessTimeout });
+        const output = new TextDecoder().decode(result.stdout) + new TextDecoder().decode(result.stderr);
+        expect(result.exitCode, output).toBe(0);
+        expect(output).toContain("18 pass");
+        expect(output).toContain("0 fail");
+    },
+    walletProcessTimeout + 5000,
+);

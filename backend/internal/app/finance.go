@@ -21,7 +21,11 @@ import (
 	"gorm.io/gorm"
 )
 
-const CreditScale int64 = 1_000_000
+const (
+	CreditScale int64 = 1_000_000
+	// 与 repository.maxPaymentCreditBalance 一致，保证前端 JSON number 读取余额不丢精度。
+	maxCreditBalanceMicrocredits int64 = 9_007_199_254_740_991
+)
 
 type WalletSummary struct {
 	Account model.CreditAccount       `json:"account"`
@@ -205,6 +209,9 @@ func (s *Service) RedeemCredits(user *model.User, code string, redeemedIP string
 	if errors.Is(err, repository.ErrRedeemBatchAlreadyRedeemed) {
 		return nil, BadAuthRequest("该批次兑换码每个账号限兑换一次，你已兑换过")
 	}
+	if errors.Is(err, repository.ErrPaymentCreditOverflow) {
+		return nil, BadAuthRequest("积分余额已达安全上限，暂时无法兑换")
+	}
 	return account, err
 }
 
@@ -214,6 +221,9 @@ func (s *Service) AdminCreateRedeemBatch(actor *model.User, req CreateRedeemBatc
 	}
 	if req.AmountMicrocredits <= 0 {
 		return nil, BadAuthRequest("兑换码积分必须大于 0")
+	}
+	if req.AmountMicrocredits >= maxCreditBalanceMicrocredits {
+		return nil, BadAuthRequest("单个兑换码积分超出安全上限")
 	}
 	if req.Count <= 0 || req.Count > 5000 {
 		return nil, BadAuthRequest("单批兑换码数量需为 1-5000")
@@ -344,6 +354,9 @@ func (s *Service) AdminAdjustCredits(actor *model.User, userID string, req Admin
 	if req.AmountMicrocredits == 0 {
 		return nil, BadAuthRequest("调账积分不能为 0")
 	}
+	if req.AmountMicrocredits > maxCreditBalanceMicrocredits {
+		return nil, BadAuthRequest("调账积分超出安全上限")
+	}
 	note := strings.TrimSpace(req.Note)
 	if note == "" {
 		return nil, BadAuthRequest("请填写调账原因")
@@ -354,6 +367,9 @@ func (s *Service) AdminAdjustCredits(actor *model.User, userID string, req Admin
 	account, err := s.repo.AdjustCredits(userID, actor.ID, req.AmountMicrocredits, truncateRunes(note, 500))
 	if errors.Is(err, repository.ErrInsufficientCredits) {
 		return nil, BadAuthRequest("用户可用积分不足，不能执行本次扣减")
+	}
+	if errors.Is(err, repository.ErrPaymentCreditOverflow) {
+		return nil, BadAuthRequest("用户积分余额超出安全上限，无法增加积分")
 	}
 	if err != nil {
 		return nil, err
@@ -455,17 +471,28 @@ func (s *Service) resolveBillingOrder(actor *model.User, id string, action strin
 	if err != nil {
 		return nil, err
 	}
-	if order.Status != model.BillingStatusUncertain && order.Status != model.BillingStatusRunning && order.Status != model.BillingStatusReserved {
-		return nil, BadAuthRequest("当前订单不需要人工核对")
-	}
 	manualUsage, err := resolveManualBillingUsage(order, action, usage)
 	if err != nil {
 		return nil, err
 	}
+	note = truncateRunes(note, 500)
+	expectedStatus := model.BillingStatusSettled
+	if action == "refund" {
+		expectedStatus = model.BillingStatusRefunded
+	}
+	// 资金事务已提交但核对依据/审计收尾失败时，允许对同终态订单幂等补写收尾记录，
+	// 绝不因“当前订单不需要人工核对”永久丢失核对依据，也不重复执行资金变动。
+	if order.Status == expectedStatus {
+		return s.completeBillingResolution(actor, id, expectedStatus, action, note, manualUsage)
+	}
+	if order.Status != model.BillingStatusUncertain && order.Status != model.BillingStatusRunning && order.Status != model.BillingStatusReserved {
+		return nil, BadAuthRequest("当前订单不需要人工核对")
+	}
 	switch action {
 	case "settle":
 		if order.BillingMode == "per_second" && order.Capability == "audio" {
-			if err := s.settleReviewedAudio(actor, order, truncateRunes(note, 500)); err != nil {
+			// 音频结算路径在仓储层已将资金、核对依据和审计放在同一事务内。
+			if err := s.settleReviewedAudio(actor, order, note); err != nil {
 				return nil, err
 			}
 			return s.repo.BillingOrder(id)
@@ -481,20 +508,50 @@ func (s *Service) resolveBillingOrder(actor *model.User, id string, action strin
 	if err != nil {
 		return nil, err
 	}
-	if err := s.repo.RecordBillingResolution(id, actor.ID, truncateRunes(note, 500)); err != nil {
-		return nil, err
-	}
-	auditMeta := map[string]any{"billingOrderId": id, "action": action, "note": truncateRunes(note, 500)}
-	if manualUsage != nil {
-		auditMeta["usage"] = map[string]int64{
-			"inputTokens":      manualUsage.InputTokens,
-			"outputTokens":     manualUsage.OutputTokens,
-			"cachedTokens":     manualUsage.CachedTokens,
-			"cacheWriteTokens": manualUsage.CacheWriteTokens,
+	return s.completeBillingResolution(actor, id, expectedStatus, action, note, manualUsage)
+}
+
+// completeBillingResolution 在同一事务内写入核对依据与管理员审计：要么一起提交，要么一起回滚。
+func (s *Service) completeBillingResolution(actor *model.User, id string, expectedStatus model.BillingStatus, action, note string, manualUsage *repository.BillingUsage) (*model.BillingOrder, error) {
+	err := s.repo.Transaction(func(txRepo *repository.Repository) error {
+		fresh, err := txRepo.BillingOrder(id)
+		if err != nil {
+			return err
 		}
-		auditMeta["usageSource"] = "manual"
-	}
-	if err := s.appendAdminAudit(actor, "billing.resolve", "user", order.UserID, "人工核对用户计费订单", auditMeta); err != nil {
+		if fresh.Status != expectedStatus {
+			return repository.ErrBillingStateConflict
+		}
+		// 审计补写以已结算的用量为准，重试不能修改实际扣费依据。
+		auditMeta := map[string]any{"billingOrderId": id, "action": action, "note": note}
+		if manualUsage != nil && (fresh.UsageSource != "manual" || fresh.InputTokens != manualUsage.InputTokens || fresh.OutputTokens != manualUsage.OutputTokens ||
+			fresh.CachedTokens != manualUsage.CachedTokens || fresh.CacheWriteTokens != manualUsage.CacheWriteTokens) {
+			return BadAuthRequest("订单已按其他用量结算，请刷新后查看")
+		}
+		if action == "settle" && fresh.UsageSource == "manual" {
+			auditMeta["usage"] = map[string]int64{
+				"inputTokens":      fresh.InputTokens,
+				"outputTokens":     fresh.OutputTokens,
+				"cachedTokens":     fresh.CachedTokens,
+				"cacheWriteTokens": fresh.CacheWriteTokens,
+			}
+			auditMeta["usageSource"] = fresh.UsageSource
+		}
+		audit, err := newAdminAuditEvent(actor, "billing.resolve", "user", fresh.UserID, "人工核对用户计费订单", auditMeta)
+		if err != nil {
+			return err
+		}
+		if fresh.ResolutionNote != "" {
+			if fresh.ResolutionNote == note && fresh.ResolvedBy == audit.ActorUserID {
+				return nil
+			}
+			return BadAuthRequest("该订单已记录核对依据，请刷新后查看")
+		}
+		if err := txRepo.RecordBillingResolution(id, audit.ActorUserID, note); err != nil {
+			return err
+		}
+		return txRepo.AppendAdminAudit(audit)
+	})
+	if err != nil {
 		return nil, err
 	}
 	return s.repo.BillingOrder(id)
@@ -922,24 +979,9 @@ func (s *Service) newBillingOrderWithPriceTierAt(pricedAt time.Time, userID stri
 	} else if isAudioInputBillingMode(tier.BillingMode) {
 		amount, err = audioInputAmount(tier.BillingMode, prices.Unit, quantity, multiplierBPS)
 	} else {
-		if tier.BillingMode == "fixed_request" && tier.TokenPriceRulesEnabled {
-			for _, rule := range tier.TokenPriceRules {
-				if !rule.Enabled {
-					continue
-				}
-				timeBasedPricing = true
-				if !rule.MatchesTime(pricedAt) {
-					continue
-				}
-				if rule.UnitPriceMicrocredits == nil {
-					return nil, BadAuthRequest("当前按次分时规则缺少价格")
-				}
-				prices.Unit, err = pricing.convertPrice(*rule.UnitPriceMicrocredits)
-				if err != nil {
-					return nil, err
-				}
-				break
-			}
+		prices.Unit, timeBasedPricing, err = fixedRequestPriceAt(pricing, tier, prices.Unit, pricedAt)
+		if err != nil {
+			return nil, err
 		}
 		amount, err = creditAmount(prices.Unit, quantity, multiplierBPS)
 	}
@@ -984,6 +1026,30 @@ func (s *Service) newBillingOrderWithPriceTierAt(pricedAt time.Time, userID stri
 		}
 	}
 	return order, nil
+}
+
+// fixedRequestPriceAt 按下单时间选首条命中的按次价。未命中时沿用已换算的基础价，
+// 只要有启用的规则，报价仍需提示用户价格会随时间变化。
+func fixedRequestPriceAt(pricing groupPricing, tier *model.ChannelModelPriceTier, baseUnit int64, at time.Time) (int64, bool, error) {
+	if tier.BillingMode != "fixed_request" || !tier.TokenPriceRulesEnabled {
+		return baseUnit, false, nil
+	}
+	timeBased := false
+	for _, rule := range tier.TokenPriceRules {
+		if !rule.Enabled {
+			continue
+		}
+		timeBased = true
+		if !rule.MatchesTime(at) {
+			continue
+		}
+		if rule.UnitPriceMicrocredits == nil {
+			return 0, true, BadAuthRequest("当前按次分时规则缺少价格")
+		}
+		unit, err := pricing.convertPrice(*rule.UnitPriceMicrocredits)
+		return unit, true, err
+	}
+	return baseUnit, timeBased, nil
 }
 
 // tokenPriceRuleSnapshot 选出 at 所在东八区时段内启用的分时与上下文规则，并按与基础价相同的
@@ -1127,7 +1193,10 @@ func (s *Service) channelModelPriceTierForBilling(channelModel model.ChannelMode
 			tier := &channelModel.PriceTiers[index]
 			if tier.ID == priceTierID && tier.Enabled && tier.PriceConfigured {
 				if len(specs) > 0 && specs[0].ImageParameters != nil {
-					selector := model.DecodeSKUSelector(tier.SelectorJSON)
+					selector, err := model.DecodeSKUSelector(tier.SelectorJSON)
+					if err != nil {
+						return nil, err
+					}
 					if err := validateImageParameterPriceSelector(specs[0].ImageParameters, selector); err != nil {
 						return nil, err
 					}
@@ -1187,6 +1256,17 @@ func maxOutputTokens(payload map[string]any) int64 {
 				return maximum
 			}
 			return value
+		}
+	}
+	if textOptions, ok := payload["textOptions"].(map[string]any); ok {
+		for _, key := range []string{"max_output_tokens", "max_tokens", "maxOutputTokens"} {
+			value, err := strconv.ParseInt(strings.TrimSpace(fmt.Sprint(textOptions[key])), 10, 64)
+			if err == nil && value > 0 {
+				if value > 131072 {
+					return 131072
+				}
+				return value
+			}
 		}
 	}
 	if config, ok := payload["config"].(map[string]any); ok {

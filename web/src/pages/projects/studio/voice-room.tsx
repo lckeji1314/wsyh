@@ -11,10 +11,10 @@ import { voiceAnchor, type VoiceSettings, type VoiceVersion } from "@/lib/drama/
 import type { DramaCast, DramaEpisodeDetail } from "@/services/api/drama";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { modelOptionName } from "@/stores/use-config-store";
-import { CutAudioMonitor, useCutUrl } from "./cut-preview";
-import { CutTimedBlock, CutWaveform } from "./cut-track-block";
+import { CutAudioMonitor, useCutUrl } from "@/components/cut/cut-preview";
+import { CutTimedBlock, CutWaveform } from "@/components/cut/cut-track-block";
 import { useVoiceRoom } from "./use-voice-room";
-import "./episode-cut.css";
+import "@/components/cut/episode-cut.css";
 import "./voice-room.css";
 
 type VoiceRoomProps = { projectId: string; detail: DramaEpisodeDetail; cast: DramaCast[]; onOpenFinal: () => void };

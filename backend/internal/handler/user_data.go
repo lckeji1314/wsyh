@@ -18,6 +18,7 @@ import (
 )
 
 func RegisterUserDataRoutes(r *gin.RouterGroup, svc *service.Service) {
+	registerCanvasTransferRoutes(r, svc)
 	registerWorkspaceAssetBatchRoutes(r, svc)
 	registerWorkspaceContentRoutes(r, svc)
 	registerWorkspaceResourceRoutes(r, svc)
@@ -42,7 +43,7 @@ func registerWorkspaceAssetBatchRoutes(r *gin.RouterGroup, svc *service.Service)
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
 		var req []service.ResourceAccessRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
+			failBind(c, err)
 			return
 		}
 		result, err := svc.ResourceAccessBatch(ownerKey, req)
@@ -61,7 +62,7 @@ func registerWorkspaceAssetBatchRoutes(r *gin.RouterGroup, svc *service.Service)
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
 		var ids []string
 		if err := c.ShouldBindJSON(&ids); err != nil {
-			fail(c, http.StatusBadRequest, err)
+			failBind(c, err)
 			return
 		}
 		if err := svc.DeleteWorkspaceAssets(actor.ID, c.Param("teamId"), ids); err != nil {
@@ -81,7 +82,7 @@ func registerWorkspaceAssetBatchRoutes(r *gin.RouterGroup, svc *service.Service)
 			IDs []string `json:"ids"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
+			failBind(c, err)
 			return
 		}
 		assets, err := svc.UserAssetsByIDs(ownerKey, req.IDs)
@@ -94,29 +95,19 @@ func registerWorkspaceAssetBatchRoutes(r *gin.RouterGroup, svc *service.Service)
 }
 
 func registerAccountDataRoutes(r *gin.RouterGroup, svc *service.Service) {
-	r.GET("/settings/prompt-templates", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
+	r.GET("/settings/prompt-templates", withUser(svc, func(c *gin.Context, user *model.User) {
 		preferences, err := svc.UserPromptPreferences(user)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, gin.H{"preferences": preferences})
-	})
-	r.PATCH("/settings/prompt-templates/:operation", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
+	}))
+	r.PATCH("/settings/prompt-templates/:operation", withUser(svc, func(c *gin.Context, user *model.User) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
 		var req service.UserPromptCustomizationRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
+			failBind(c, err)
 			return
 		}
 		customization, err := svc.UpdateUserPromptCustomization(user, c.Param("operation"), req)
@@ -125,42 +116,27 @@ func registerAccountDataRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		ok(c, gin.H{"customization": customization})
-	})
-	r.DELETE("/settings/prompt-templates/:operation", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
+	}))
+	r.DELETE("/settings/prompt-templates/:operation", withUser(svc, func(c *gin.Context, user *model.User) {
 		if err := svc.ResetUserPromptCustomization(user, c.Param("operation")); err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, gin.H{"ok": true})
-	})
-	r.GET("/settings/oss", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
+	}))
+	r.GET("/settings/oss", withUser(svc, func(c *gin.Context, user *model.User) {
 		setting, err := svc.UserOSSSetting(user)
 		if err != nil {
 			failService(c, err)
 			return
 		}
 		ok(c, gin.H{"setting": setting})
-	})
-	r.PATCH("/settings/oss", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
+	}))
+	r.PATCH("/settings/oss", withUser(svc, func(c *gin.Context, user *model.User) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
 		var req service.OSSSettingRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
+			failBind(c, err)
 			return
 		}
 		setting, err := svc.UpdateUserOSSSetting(user, req)
@@ -169,20 +145,15 @@ func registerAccountDataRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		ok(c, gin.H{"setting": setting})
-	})
-	r.POST("/settings/oss/test", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
+	}))
+	r.POST("/settings/oss/test", withUser(svc, func(c *gin.Context, user *model.User) {
 		if !enforceRateLimit(c, "user-storage-test:"+user.ID, 6, time.Minute) {
 			return
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
 		var req service.OSSSettingRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
+			failBind(c, err)
 			return
 		}
 		result, err := svc.TestUserOSSSetting(user, req)
@@ -191,7 +162,7 @@ func registerAccountDataRoutes(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		ok(c, result)
-	})
+	}))
 	registerAccountResourceExtras(r, svc)
 }
 
@@ -231,12 +202,7 @@ func registerWorkspaceResourceRoutes(r *gin.RouterGroup, svc *service.Service) {
 }
 
 func registerAccountResourceExtras(r *gin.RouterGroup, svc *service.Service) {
-	r.POST("/resources/:id/ark-private-asset", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
+	r.POST("/resources/:id/ark-private-asset", withUser(svc, func(c *gin.Context, user *model.User) {
 		policy, available := loadRuntimePolicy(c, svc)
 		if !available || !enforceRateLimit(c, "resources-ark-private-asset:"+user.ID, policy.Request.ResourceImportPerMinute, time.Minute) {
 			return
@@ -247,7 +213,7 @@ func registerAccountResourceExtras(r *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		ok(c, gin.H{"sync": result})
-	})
+	}))
 	publicResourceHandler := func(c *gin.Context) {
 		delivery, err := svc.PreparePublicResourceDelivery(c.Param("id"), c.Query("expires"), c.Query("signature"), resourceAccessOptions(c), c.GetHeader("Range"))
 		if err != nil {
@@ -329,7 +295,7 @@ func registerWorkspaceResourceFiles(r *gin.RouterGroup, svc *service.Service) {
 			DurationMs int64  `json:"durationMs"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
+			failBind(c, err)
 			return
 		}
 		resource, err := svc.ImportResourceURL(ownerKey, req.URL, req.Kind, req.Width, req.Height, req.DurationMs, c.GetHeader("X-Idempotency-Key"))
@@ -347,7 +313,7 @@ func registerWorkspaceResourceFiles(r *gin.RouterGroup, svc *service.Service) {
 		}
 		resource, err := svc.Resource(ownerKey, c.Param("id"))
 		if err != nil {
-			fail(c, http.StatusNotFound, err)
+			failService(c, err)
 			return
 		}
 		ok(c, gin.H{"resource": resource})
@@ -445,7 +411,7 @@ func registerWorkspaceContentRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		var req service.CreateAssetFolderRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
+			failBind(c, err)
 			return
 		}
 		folder, err := svc.CreateAssetFolder(ownerKey, req)
@@ -463,7 +429,7 @@ func registerWorkspaceContentRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		var req service.UpdateAssetFolderRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
+			failBind(c, err)
 			return
 		}
 		folder, err := svc.UpdateAssetFolder(ownerKey, c.Param("id"), req)
@@ -493,7 +459,7 @@ func registerWorkspaceContentRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		var req service.MoveUserAssetsRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
+			failBind(c, err)
 			return
 		}
 		if err := svc.MoveUserAssetsToFolder(ownerKey, req); err != nil {
@@ -523,7 +489,7 @@ func registerWorkspaceContentRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		asset, err := svc.UserAsset(ownerKey, c.Param("id"))
 		if err != nil {
-			fail(c, http.StatusNotFound, err)
+			failService(c, err)
 			return
 		}
 		ok(c, gin.H{"asset": asset})
@@ -543,7 +509,7 @@ func registerWorkspaceContentRoutes(r *gin.RouterGroup, svc *service.Service) {
 			Asset json.RawMessage `json:"asset"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, err)
+			failBind(c, err)
 			return
 		}
 		var identity struct {
@@ -607,7 +573,7 @@ func registerWorkspaceContentRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		metadata, err := svc.UserCanvasProjectMetadata(ownerKey, c.Param("id"))
 		if err != nil {
-			fail(c, http.StatusNotFound, err)
+			failService(c, err)
 			return
 		}
 		etag := canvasProjectResponseETag(metadata)
@@ -620,7 +586,7 @@ func registerWorkspaceContentRoutes(r *gin.RouterGroup, svc *service.Service) {
 		}
 		project, err := svc.UserCanvasProject(ownerKey, c.Param("id"))
 		if err != nil {
-			fail(c, http.StatusNotFound, err)
+			failService(c, err)
 			return
 		}
 		okCanvasProject(c, project)
@@ -777,14 +743,6 @@ func addVaryHeader(c *gin.Context, value string) {
 
 func canvasProjectResponseETag(project *model.CanvasProject) string {
 	return `W/` + strconv.Quote(fmt.Sprintf("canvas-%d", project.Revision))
-}
-
-func resourceResponseETag(resource *model.Resource) string {
-	value := strings.Trim(strings.TrimSpace(resource.ETag), `"`)
-	if value == "" {
-		value = fmt.Sprintf("%s-%d-%d", resource.ID, resource.Size, resource.UpdatedAt.UnixNano())
-	}
-	return strconv.Quote(value)
 }
 
 func ifNoneMatch(header string, etag string) bool {

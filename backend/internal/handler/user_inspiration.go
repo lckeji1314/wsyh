@@ -29,8 +29,7 @@ func RegisterUserInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
 		query := model.InspirationQuery{Page: 1, PageSize: 24}
 		var parseErr error
 		if c.Request.Method == http.MethodPost {
-			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 400<<10)
-			parseErr = decodeWorkbenchJSON(c, &query)
+			parseErr = decodeStrictJSON(c, &query, 400<<10)
 		} else {
 			parseErr = c.ShouldBindQuery(&query)
 		}
@@ -121,7 +120,7 @@ func RegisterUserInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
 		var input struct {
 			Revision int64 `json:"revision"`
 		}
-		if err := decodeWorkbenchJSON(c, &input); err != nil {
+		if err := decodeStrictJSON(c, &input, 2<<20); err != nil {
 			failService(c, service.BadAuthRequest("画布版本无效"))
 			return
 		}
@@ -152,10 +151,10 @@ func RegisterUserInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+
 		var input service.UserInspirationInput
-		if err := decodeWorkbenchJSON(c, &input); err != nil {
-			fail(c, http.StatusBadRequest, err)
+		if err := decodeStrictJSON(c, &input, 1<<20); err != nil {
+			failBind(c, err)
 			return
 		}
 		entry, err := svc.CreateUserInspiration(user.ID, input)
@@ -171,10 +170,10 @@ func RegisterUserInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
 			failService(c, err)
 			return
 		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+
 		var input service.UserInspirationInput
-		if err := decodeWorkbenchJSON(c, &input); err != nil {
-			fail(c, http.StatusBadRequest, err)
+		if err := decodeStrictJSON(c, &input, 1<<20); err != nil {
+			failBind(c, err)
 			return
 		}
 		entry, err := svc.UpdateUserInspiration(user.ID, c.Param("id"), input)
@@ -266,7 +265,7 @@ func registerAdminInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
 			Approved *bool  `json:"approved"`
 			Note     string `json:"note"`
 		}
-		if err := decodeWorkbenchJSON(c, &input); err != nil || input.Approved == nil {
+		if err := decodeStrictJSON(c, &input, 2<<20); err != nil || input.Approved == nil {
 			failService(c, service.BadAuthRequest("审核参数无效"))
 			return
 		}
@@ -286,7 +285,7 @@ func registerAdminInspirationRoutes(r *gin.RouterGroup, svc *service.Service) {
 		var input struct {
 			Revision int64 `json:"revision"`
 		}
-		if err := decodeWorkbenchJSON(c, &input); err != nil {
+		if err := decodeStrictJSON(c, &input, 2<<20); err != nil {
 			failService(c, service.BadAuthRequest("画布版本无效"))
 			return
 		}

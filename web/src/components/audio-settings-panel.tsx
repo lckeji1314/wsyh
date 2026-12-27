@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Input, InputNumber, Radio, Select } from "antd";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
@@ -29,6 +29,7 @@ import type { CanvasAudioVoiceBinding } from "@/lib/canvas/canvas-audio-voice-bi
 import { CanvasReferenceAudioPreview } from "@/components/canvas/canvas-reference-audio-preview";
 
 type AudioSettingsPanelProps = {
+    voicePicker?: ReactNode;
     config: AiConfig & { audioVoiceBindings?: CanvasAudioVoiceBinding[] };
     referenceAudioLabels?: string[];
     references?: CanvasResourceReference[];
@@ -39,7 +40,7 @@ type AudioSettingsPanelProps = {
     className?: string;
 };
 
-export function AudioSettingsPanel({ config, referenceAudioLabels, references = [], onBindingsChange, onConfigChange, theme, showTitle = true, className = "w-[var(--panel-width-compact)] space-y-4" }: AudioSettingsPanelProps) {
+export function AudioSettingsPanel({ config, voicePicker, referenceAudioLabels, references = [], onBindingsChange, onConfigChange, theme, showTitle = true, className = "w-[var(--panel-width-compact)] space-y-4" }: AudioSettingsPanelProps) {
     const listId = useId();
     const capability = audioCapabilityForConfig(config);
     if (capability) return <ProtocolAudioSettings key={config.model || config.audioModel} config={config} capability={capability} onConfigChange={onConfigChange} theme={theme} showTitle={showTitle} className={className} />;
@@ -111,6 +112,8 @@ export function AudioSettingsPanel({ config, referenceAudioLabels, references = 
                         <p className="text-xs leading-5" style={{ color: theme.node.muted }}>
                             当前使用参考音色：{referenceAudioLabels!.join("、")}。可用 @音频编号或上方角色对应指定音色；本次不使用音色 ID。
                         </p>
+                    ) : voicePicker ? (
+                        voicePicker
                     ) : evoLinkSeed ? (
                         <p className="text-xs leading-5" style={{ color: theme.node.muted }}>
                             可连接最多 3 段参考音频；不连接时按提示词生成。参考音频将随本次任务发送给 EvoLink，不创建永久音色 ID。
@@ -202,7 +205,7 @@ export function AudioSettingsPanel({ config, referenceAudioLabels, references = 
                     </details>
                 ) : miniMax ? (
                     <p className="text-xs leading-5" style={{ color: theme.node.muted }}>
-                        MiniMax 按输入文本与音色 ID 合成语音；如需复刻音色，可在音色栏填写账号已有的复刻音色 ID。
+                        {voicePicker ? "提示词中只需填写要朗读的文字。" : "MiniMax 按输入文本与音色 ID 合成语音，可填写账号已有的复刻音色 ID。"}
                     </p>
                 ) : (
                     <label className="flex flex-col gap-2 text-xs" style={{ color: theme.node.muted }}>

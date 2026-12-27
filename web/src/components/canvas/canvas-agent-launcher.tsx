@@ -4,7 +4,7 @@ import { useEffectiveCanvasAppearance, usePersonalAppearancePreferences } from "
 import { agentAvatarClipForState, agentAvatarStateForRunStatus, isAgentAvatarBundleManifest, type AgentAvatarBundleManifest } from "@/lib/canvas/agent-appearance";
 import { type CSSProperties, memo, useEffect, useState } from "react";
 import { useAgentLauncherPosition } from "./use-agent-launcher-position";
-import { resolveAgentLauncherAvatarHeight } from "@/lib/canvas/agent-launcher-position";
+import { AGENT_LAUNCHER_COMPACT_VIEWPORT_WIDTH, AGENT_LAUNCHER_LABEL_CLEARANCE, resolveAgentLauncherAvatarHeight } from "@/lib/canvas/agent-launcher-position";
 import { matchPath, useLocation } from "react-router";
 import { workspacePagePath } from "@/lib/workspace-routes";
 import { motion } from "motion/react";
@@ -43,6 +43,7 @@ export const AgentLauncher = memo(function AgentLauncher({
     const { avatar: avatarPreference } = usePersonalAppearancePreferences();
     const themeCapsule = avatarPreference === "site" && pack?.launcher?.defaultForm === "capsule" && appearance.avatarType === "bundle" && !appearance.avatarBundleResourceId && appearance.avatarAssetScope !== "personal";
     const live = appearance.avatarType === "live2d" && Boolean(appearance.live2dResourceId && appearance.live2dEntry);
+    const imageAvatar = appearance.avatarType === "image" && Boolean(appearance.avatarImage);
     const avatarState = agentAvatarStateForRunStatus(status);
     const assetScope = appearance.avatarAssetScope ?? "public";
     const bundleManifestURL = appearance.avatarBundleResourceId ? agentAvatarBundleFileURL(appearance.avatarBundleResourceId, "avatar.json", assetScope, appearanceRevision) : "/doll/avatar.json";
@@ -87,11 +88,20 @@ export const AgentLauncher = memo(function AgentLauncher({
         window.addEventListener("resize", resize);
         return () => window.removeEventListener("resize", resize);
     }, []);
-    const [collapsed, setCollapsed] = useState(readAgentLauncherCollapsed);
+    const pathname = workspacePagePath(useLocation().pathname);
+    const inParser = pathname === "/toolbox/media-parse";
+    // 素材解析的操作区靠右，默认使用小入口。在这里展开不会改写其他页面的偏好。
+    const [parserCollapsed, setParserCollapsed] = useState(true);
+    const [preferredCollapsed, setCollapsed] = useState(readAgentLauncherCollapsed);
+    const collapsed = inParser ? parserCollapsed : preferredCollapsed;
     const toggleCollapsed = () => {
         const next = !collapsed;
-        setCollapsed(next);
         if (next) setReadyBundleURL("");
+        if (inParser) {
+            setParserCollapsed(next);
+            return;
+        }
+        setCollapsed(next);
         try {
             if (next) localStorage.setItem(AGENT_LAUNCHER_COLLAPSED_KEY, "1");
             else localStorage.removeItem(AGENT_LAUNCHER_COLLAPSED_KEY);
@@ -103,9 +113,8 @@ export const AgentLauncher = memo(function AgentLauncher({
     // 动作切换保留上一帧，只在首次加载或更换动画包时展示占位。
     const avatarLoading = !collapsed && (bundleManifestLoading || !appearanceResolved || (media && readyBundleURL !== bundleManifestURL));
     const showBuiltinPoster = appearanceResolved && !collapsed && appearance.avatarType === "bundle" && !appearance.avatarBundleResourceId && (bundleManifestLoading || media);
-    const aspectRatio = live ? 0.75 : bundleManifest ? bundleManifest.width / bundleManifest.height : appearance.avatarType === "bundle" ? 480 / 432 : 1;
-    const largeAvatar = live || media || bundleManifestLoading;
-    const pathname = workspacePagePath(useLocation().pathname);
+    const aspectRatio = live ? 0.75 : imageAvatar ? 0.72 : bundleManifest ? bundleManifest.width / bundleManifest.height : appearance.avatarType === "bundle" ? 480 / 432 : 1;
+    const largeAvatar = live || media || bundleManifestLoading || imageAvatar;
     const inCanvasEditor = Boolean(matchPath("/canvas/:id", pathname));
     // 正文距右边缘 20px，额外留出滚动条和拖动热区。
     const capsule = themeCapsule && !inCanvasEditor && !collapsed && viewport.width >= 640;
@@ -116,7 +125,13 @@ export const AgentLauncher = memo(function AgentLauncher({
     const keepsAvatarSize = largeAvatar && !collapsed;
     const height = capsule ? 40 : compactOrb ? 48 : collapsed ? AGENT_LAUNCHER_COLLAPSED_SIZE : keepsAvatarSize ? resolveAgentLauncherAvatarHeight(appearance.avatarHeight, aspectRatio, viewport) : 64;
     const width = capsule ? Math.min(180, 52 + Array.from(capsuleText).length * 14) : compactOrb ? 48 : collapsed ? AGENT_LAUNCHER_COLLAPSED_SIZE : keepsAvatarSize ? Math.round(height * aspectRatio) : 64;
-    const { position, dragging, handlers } = useAgentLauncherPosition(onOpen, width, height, inCanvasEditor, minRight);
+    const compactParser = inParser && viewport.width < AGENT_LAUNCHER_COMPACT_VIEWPORT_WIDTH && collapsed;
+    const reserveLabel = inCanvasEditor && viewport.width >= AGENT_LAUNCHER_COMPACT_VIEWPORT_WIDTH && !themeCapsule && appearance.launcherLabel;
+    const { position, dragging, handlers } = useAgentLauncherPosition(onOpen, width, height, inCanvasEditor, {
+        minRight,
+        minBottom: reserveLabel ? AGENT_LAUNCHER_LABEL_CLEARANCE : 0,
+        defaultBottom: compactParser ? 20 : undefined,
+    });
     const { onClick, onKeyDown, onDoubleClick, ...pointerHandlers } = handlers;
     // 大形象的外框大多是透明像素：外框不接收指针，只有身体热区可点、可拖，透明处的点击落到下面的页面。
     // 键盘聚焦与激活仍在按钮上；小圆球和默认 64px 入口整块可点。
@@ -139,7 +154,7 @@ export const AgentLauncher = memo(function AgentLauncher({
                     reducedMotion && "is-reduced-motion",
                     bodyHitOnly && "is-body-hit",
                     keepsAvatarSize && live && "canvas-agent-launcher-live2d",
-                    keepsAvatarSize && (media || bundleManifestLoading) && "canvas-agent-launcher-media",
+                    keepsAvatarSize && (media || bundleManifestLoading || imageAvatar) && "canvas-agent-launcher-media",
                 )}
                 style={{ ...position, width, height, color: theme.node.text, "--canvas-agent-launcher-shadow": theme.spatial.shadow, ...(hidden ? { display: "none" } : null) } as CSSProperties}
                 aria-hidden={hidden || undefined}
@@ -163,7 +178,9 @@ export const AgentLauncher = memo(function AgentLauncher({
                     </>
                 ) : collapsed || compactOrb ? (
                     <AgentOrb state={agentOrbStateForAvatar(avatarState)} size={30} color="#7164f6" />
-                ) : !appearanceResolved ? null : live ? (
+                ) : !appearanceResolved ? null : imageAvatar ? (
+                    <img src={appearance.avatarImage} className="canvas-agent-launcher-image" alt="" aria-hidden="true" draggable={false} />
+                ) : live ? (
                     <Live2DAvatar
                         url={live2DModelURL(appearance.live2dResourceId, appearance.live2dEntry, assetScope)}
                         width={width}

@@ -293,6 +293,7 @@ export const koKR: DeepStringRecord<typeof zhCN> = {
     viewportHint: {
         empty: "화면에 노드가 없습니다",
         show: "노드 보기",
+        nearest: "가장 가까운 노드로 돌아가기",
         dismiss: "안내 닫기",
     },
     editActions: {

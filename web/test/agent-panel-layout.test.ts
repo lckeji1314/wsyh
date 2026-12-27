@@ -14,17 +14,17 @@ describe("Agent window layout", () => {
     });
     it("fills the height below the top bar by default", () => {
         const layout = restoreAgentPanelLayout(null, { width: 1024, height: 650 });
-        expect(layout.height).toBe(566);
-        expect(layout.top).toBe(72);
+        expect(layout.height).toBe(578);
+        expect(layout.top).toBe(60);
     });
     it("keeps the minimum readable height on very short viewports", () => {
         const layout = restoreAgentPanelLayout(null, { width: 1024, height: 480 });
-        expect(layout.height).toBe(420);
+        expect(layout.height).toBe(408);
         expect(layout.top + layout.height).toBe(468);
     });
     it("offers a compact reset without altering a saved window until requested", () => {
         expect(restoreAgentPanelLayout(JSON.stringify(start), viewport)).toEqual(start);
-        expect(defaultAgentPanelLayout(viewport)).toEqual({ left: 738, top: 72, width: 530, height: 716 });
+        expect(defaultAgentPanelLayout(viewport)).toEqual({ left: 738, top: 148, width: 530, height: 640 });
     });
     it("keeps the bottom/right anchor when resizing from top/left", () => {
         const layout = changeAgentPanelLayout(start, "northwest", -120, 60, viewport);
@@ -36,19 +36,25 @@ describe("Agent window layout", () => {
         expect(changeAgentPanelLayout(start, "west", -60, 150, viewport)).toEqual({ ...start, left: 756, width: 508 });
         expect(changeAgentPanelLayout(start, "north", -60, 150, viewport)).toEqual({ ...start, top: 218, height: 570 });
     });
+    it("keeps the top-left anchor when resizing from the bottom right", () => {
+        const moved = { left: 100, top: 80, width: 530, height: 640 };
+        expect(changeAgentPanelLayout(moved, "nwse", 100, 20, viewport)).toEqual({ ...moved, width: 630, height: 660 });
+        expect(changeAgentPanelLayout(moved, "nwse", 2000, 2000, viewport)).toEqual({ ...moved, width: 1168, height: 708 });
+        expect(changeAgentPanelLayout(moved, "nwse", -2000, -2000, viewport)).toEqual({ ...moved, width: 320, height: 400 });
+    });
     it("limits resize to viewport and minimum readable size", () => {
-        expect(changeAgentPanelLayout(start, "northwest", -10000, -10000, viewport)).toEqual({ left: 12, top: 12, width: 1252, height: 776 });
+        expect(changeAgentPanelLayout(start, "northwest", -10000, -10000, viewport)).toEqual({ left: 12, top: 48, width: 1252, height: 728 });
         const small = changeAgentPanelLayout(start, "northwest", 10000, 10000, viewport);
-        expect(small.width).toBe(360);
-        expect(small.height).toBe(420);
+        expect(small.width).toBe(320);
+        expect(small.height).toBe(400);
     });
     it("keeps the title bar reachable when dragging beyond the screen", () => {
-        expect(changeAgentPanelLayout(start, "move", -10000, -10000, viewport)).toEqual({ ...start, left: 12, top: 12 });
+        expect(changeAgentPanelLayout(start, "move", -10000, -10000, viewport)).toEqual({ ...start, left: 12, top: 48 });
         expect(changeAgentPanelLayout(start, "move", 10000, 10000, viewport)).toEqual({ ...start, left: 820, top: 68 });
     });
     it("clamps stale preferences after changing display size", () => {
         const layout = clampAgentPanelLayout(start, { width: 320, height: 300 });
-        expect(layout).toEqual({ width: 296, height: 276, left: 12, top: 12 });
+        expect(layout).toEqual({ width: 296, height: 228, left: 12, top: 60 });
     });
     it("discards malformed, partial and nonnumeric stored preferences", () => {
         for (const raw of ["invalid json", "null", "{}", '{"width":"448"}', '{"left":12,"top":12,"width":1e999,"height":720}']) {

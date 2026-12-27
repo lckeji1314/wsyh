@@ -428,8 +428,8 @@ export function resourceStorageKey(id: string) {
     return `resource:${id}`;
 }
 
-export function getUserOSSSetting() {
-    return http.get<{ setting: UserOSSSetting }>("/settings/oss");
+export function getUserOSSSetting(signal?: AbortSignal) {
+    return http.get<{ setting: UserOSSSetting }>("/settings/oss", { signal });
 }
 
 export async function updateUserOSSSetting(input: UserOSSSettingInput) {

@@ -552,18 +552,18 @@ export function createNodeAlignmentContext(nodes: CanvasNodeData[], initialPosit
         right = -Infinity,
         bottom = -Infinity;
     const targets = nodes.filter((node) => {
-        const start = initialById.get(node.id);
-        if (start) {
-            left = Math.min(left, start.x);
-            top = Math.min(top, start.y);
-            right = Math.max(right, start.x + node.width);
-            bottom = Math.max(bottom, start.y + node.height);
-            return false;
-        }
+        // 隐藏子项仍跟随整组位移，但既不扩大可见外框，也不提供吸附锚点。
         const batchRoot = node.metadata?.batchRootId ? nodeById.get(node.metadata.batchRootId) : null;
         if (batchRoot && !batchRoot.metadata?.imageBatchExpanded) return false;
         const parent = node.parentId ? nodeById.get(node.parentId) : null;
-        return !(parent && isFrameNode(parent) && parent.metadata?.frame?.collapsed);
+        if (isFrameNode(parent) && parent.metadata?.frame?.collapsed) return false;
+        const start = initialById.get(node.id);
+        if (!start) return true;
+        left = Math.min(left, start.x);
+        top = Math.min(top, start.y);
+        right = Math.max(right, start.x + node.width);
+        bottom = Math.max(bottom, start.y + node.height);
+        return false;
     });
     if (left === Infinity) return null;
     return { movingBounds: { left, top, right, bottom }, x: alignmentTargets(targets, "x"), y: alignmentTargets(targets, "y") };

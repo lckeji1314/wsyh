@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { App, Button, Input, Skeleton } from "antd";
-import { ChevronLeft, ChevronRight, CircleAlert, CreditCard, Crown, HardDrive, History, RefreshCw, TicketCheck, WalletCards } from "lucide-react";
+import { App, Button, Input, Popover, Skeleton } from "antd";
+import { ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CreditCard, Crown, HardDrive, History, RefreshCw, TicketCheck, WalletCards } from "lucide-react";
 import { CreditStar } from "@/components/ui/credit-star";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
@@ -21,7 +21,7 @@ import { accountFileStorageUsageQueryKey, accountStorageMeter } from "@/lib/acco
 import { estimatePaymentCharge, paymentOptionsFromProviders, type PaymentOption } from "@/lib/payment-options";
 import { getPaymentSettings, listPaymentProviders, listTopupProducts, type PaymentOrder, type TopupProduct, type TopupProductKind } from "@/services/api/payments";
 import { listMyStorageGrants } from "@/services/api/storage-grants";
-import { getWallet, redeemCredits, type WalletHistoryType, type WalletSummary } from "@/services/api/wallet";
+import { getWallet, redeemCredits, resolveGeneralCreditSources, totalAvailableMicrocredits, totalReservedMicrocredits, type CreditAccount, type WalletHistoryType, type WalletSummary } from "@/services/api/wallet";
 import { openWorkspaceWallet, WORKSPACE_WALLET_OPEN_EVENT, type WorkspaceWalletOpenDetail } from "@/lib/workspace-wallet";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { useUserStore } from "@/stores/use-user-store";
@@ -115,6 +115,7 @@ export function WorkspaceWalletModal({
     const [walletResult, setWalletResult] = useState<{ type: WalletHistoryType; data: WalletSummary } | null>(null);
     const [walletLoading, setWalletLoading] = useState(false);
     const [walletError, setWalletError] = useState("");
+    const [balanceDetailsOpen, setBalanceDetailsOpen] = useState(false);
     const [page, setPage] = useState(1);
     const [products, setProducts] = useState<TopupProduct[]>([]);
     const [paymentOptions, setPaymentOptions] = useState<PaymentOption[]>([]);
@@ -196,6 +197,7 @@ export function WorkspaceWalletModal({
 
     useEffect(() => {
         setInvoiceOrderId("");
+        setBalanceDetailsOpen(false);
     }, [userId, open]);
 
     useEffect(() => {
@@ -346,9 +348,11 @@ export function WorkspaceWalletModal({
     };
 
     const account = wallet?.account;
-    const available = account ? account.availableMicrocredits + (account.imageAvailableMicrocredits || 0) + (account.videoAvailableMicrocredits || 0) : 0;
-    const reserved = account ? account.reservedMicrocredits + (account.imageReservedMicrocredits || 0) + (account.videoReservedMicrocredits || 0) : 0;
-    const hasRestrictedCredits = Boolean(account && ((account.imageAvailableMicrocredits || 0) > 0 || (account.videoAvailableMicrocredits || 0) > 0));
+    const available = totalAvailableMicrocredits(account);
+    const reserved = totalReservedMicrocredits(account);
+    const walletInitialLoading = walletLoading && !account && !walletError;
+    const walletInitialError = Boolean(walletError) && !account;
+    const walletStale = Boolean(walletError) && Boolean(account);
     const totalPages = Math.max(1, Math.ceil((historyWallet?.total || 0) / 20));
 
     return (
@@ -362,23 +366,50 @@ export function WorkspaceWalletModal({
                         </div>
                         <div className="workspace-wallet-stats">
                             {creditsEnabled ? (
-                                <div className="workspace-wallet-balance">
-                                    <span>
-                                        <CreditStar monochrome className="inline size-3.5 align-[-2px]" /> {t("shell.account.availableCredits")}
-                                    </span>
-                                    <strong>{wallet ? formatCredits(available, 6) : "--"}</strong>
-                                    <small>
-                                        {hasRestrictedCredits && account
-                                            ? [
-                                                  `通用 ${formatCredits(account.availableMicrocredits, 6)}`,
-                                                  (account.imageAvailableMicrocredits || 0) > 0 ? `仅图片 ${formatCredits(account.imageAvailableMicrocredits || 0, 6)}` : null,
-                                                  (account.videoAvailableMicrocredits || 0) > 0 ? `仅视频 ${formatCredits(account.videoAvailableMicrocredits || 0, 6)}` : null,
-                                              ]
-                                                  .filter(Boolean)
-                                                  .join(" · ")
-                                            : t("account.wallet.reserved", { amount: wallet ? formatCredits(reserved, 6) : "--" })}
-                                    </small>
-                                </div>
+                                <Popover
+                                    trigger="click"
+                                    placement="bottomLeft"
+                                    arrow={false}
+                                    destroyOnHidden
+                                    open={balanceDetailsOpen && open && Boolean(account)}
+                                    onOpenChange={setBalanceDetailsOpen}
+                                    content={account ? <WalletBalanceDetails account={account} /> : null}
+                                >
+                                    <button
+                                        type="button"
+                                        className="workspace-wallet-balance is-credits"
+                                        disabled={!account}
+                                        aria-expanded={balanceDetailsOpen}
+                                        onKeyDown={(event) => {
+                                            if (event.key !== "Escape" || !balanceDetailsOpen) return;
+                                            event.stopPropagation();
+                                            setBalanceDetailsOpen(false);
+                                        }}
+                                    >
+                                        <span className="flex items-center gap-1">
+                                            <CreditStar monochrome className="size-3.5" />
+                                            {t("shell.account.availableCredits")}
+                                            {account ? <ChevronDown className="ml-auto size-3" aria-hidden="true" /> : null}
+                                        </span>
+                                        <strong data-testid="wallet-balance-value">{account ? formatCredits(available, 6) : walletInitialLoading ? t("nav.sidebar.loading") : "--"}</strong>
+                                        {account ? (
+                                            <small data-testid="wallet-balance-reserved">{t("account.wallet.reserved", { amount: formatCredits(reserved, 6) })}</small>
+                                        ) : walletInitialError ? (
+                                            <small data-testid="wallet-balance-error" role="alert" className="max-w-44 truncate" title={walletError}>
+                                                {t("account.wallet.loadFailed")}：{walletError}
+                                            </small>
+                                        ) : walletInitialLoading ? (
+                                            <small data-testid="wallet-balance-loading">{t("account.layout.state.loading")}</small>
+                                        ) : (
+                                            <small>{t("account.wallet.reserved", { amount: "--" })}</small>
+                                        )}
+                                        {walletStale ? (
+                                            <small data-testid="wallet-balance-stale" role="status" className="max-w-44 truncate" title={walletError}>
+                                                当前展示为上次结果：{walletError}
+                                            </small>
+                                        ) : null}
+                                    </button>
+                                </Popover>
                             ) : null}
                             <button type="button" className="workspace-wallet-balance is-storage" aria-label={t("account.wallet.viewStorage")} onClick={() => focusProducts("storage")}>
                                 <span>
@@ -581,5 +612,57 @@ export function WorkspaceWalletModal({
             ) : null}
             {payment.dialog}
         </>
+    );
+}
+
+function WalletBalanceDetails({ account }: { account: CreditAccount }) {
+    const { t } = useTranslation();
+    const generalSources = resolveGeneralCreditSources(account);
+    const pools = [
+        { label: "通用", available: account.availableMicrocredits, reserved: account.reservedMicrocredits },
+        { label: "仅图片", available: account.imageAvailableMicrocredits ?? 0, reserved: account.imageReservedMicrocredits ?? 0 },
+        { label: "仅视频", available: account.videoAvailableMicrocredits ?? 0, reserved: account.videoReservedMicrocredits ?? 0 },
+    ];
+    const availablePools = pools.filter((pool, index) => index === 0 || pool.available > 0);
+    const reservedPools = pools.filter((pool, index) => index === 0 || pool.reserved > 0);
+
+    return (
+        <div className="grid max-h-[50dvh] w-[min(20rem,calc(100vw-4rem))] gap-2 overflow-y-auto text-xs tabular-nums">
+            {availablePools.length > 1 ? (
+                <div data-testid="wallet-balance-pools">
+                    <strong>{t("shell.account.availableCredits")}</strong>
+                    <div>{availablePools.map((pool) => `${pool.label} ${formatCredits(pool.available, 6)}`).join(" · ")}</div>
+                </div>
+            ) : null}
+            {reservedPools.length > 1 ? (
+                <div data-testid="wallet-balance-reserved-pools">
+                    <strong>{t("account.wallet.reserved", { amount: formatCredits(totalReservedMicrocredits(account), 6) })}</strong>
+                    <div>{reservedPools.map((pool) => `${pool.label} ${formatCredits(pool.reserved, 6)}`).join(" · ")}</div>
+                </div>
+            ) : null}
+            <div data-testid="wallet-credit-source-breakdown">
+                {generalSources.status === "ready" ? (
+                    <>
+                        <strong>通用积分来源</strong>
+                        <div className="text-foreground/60">已含于通用，勿重复计入总可用</div>
+                        {[
+                            { label: "赠送", available: generalSources.giftAvailableMicrocredits, reserved: generalSources.giftReservedMicrocredits },
+                            { label: "充值", available: generalSources.topupAvailableMicrocredits, reserved: generalSources.topupReservedMicrocredits },
+                            { label: "历史未拆分", available: generalSources.legacyAvailableMicrocredits, reserved: generalSources.legacyReservedMicrocredits },
+                        ].map((source) => (
+                            <div key={source.label}>
+                                {source.label} {formatCredits(source.available, 6)}
+                                {source.reserved > 0 ? ` (冻结 ${formatCredits(source.reserved, 6)})` : ""}
+                            </div>
+                        ))}
+                        {reservedPools.length > 1 ? <div className="text-foreground/60">仅拆通用冻结，不含专用冻结</div> : null}
+                    </>
+                ) : generalSources.reason === "mismatch" ? (
+                    "通用来源分布暂不可用（余额与分桶不一致）"
+                ) : (
+                    "通用来源分布暂不可用"
+                )}
+            </div>
+        </div>
     );
 }

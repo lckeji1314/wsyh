@@ -456,6 +456,18 @@ func resolveImageParameterValues(parameters []protocol.ImageParameter, values ma
 	return result, nil
 }
 
+// layerCount 是图片路由与计费选项，不是协议层声明的图片参数。
+// 参数解析器只处理协议参数，避免分层请求被普通图片参数校验提前拒绝。
+func imageProtocolParameterValues(options map[string]any) map[string]any {
+	values := make(map[string]any, len(options))
+	for name, value := range options {
+		if name != ImageOptionLayerCount {
+			values[name] = value
+		}
+	}
+	return values
+}
+
 func validateImageParameterPriceSelector(parameters []protocol.ImageParameter, selector map[string]string) error {
 	return validateParameterPriceSelector("image", parameters, selector)
 }
@@ -469,7 +481,7 @@ func validateParameterPriceSelector(capability string, parameters []protocol.Ima
 	}
 	for name, value := range selector {
 		if capability == "image" && name == "operation" {
-			if value != "text_to_image" && value != "image_to_image" && value != "" && value != "*" {
+			if value != "text_to_image" && value != "image_to_image" && value != ImageOperationLayeredGeneration && value != ImageOperationDecomposition && value != "" && value != "*" {
 				return BadAuthRequest("图片价格生成方式无效")
 			}
 			continue
@@ -581,11 +593,18 @@ func applyImageParameterValues(config *providerConfig, profile *ImageCapabilityC
 	return nil
 }
 
-func imagePriceSelectorForParameters(parameters []protocol.ImageParameter, intent ModelRequestIntent) map[string]string {
-	selector := map[string]string{"operation": "text_to_image"}
-	if intent.Inputs["image"] > 0 {
-		selector["operation"] = "image_to_image"
+func imagePriceOperation(intent ModelRequestIntent) string {
+	if intent.Operation == ImageOperationLayeredGeneration || intent.Operation == ImageOperationDecomposition {
+		return intent.Operation
 	}
+	if intent.Inputs["image"] > 0 {
+		return "image_to_image"
+	}
+	return "text_to_image"
+}
+
+func imagePriceSelectorForParameters(parameters []protocol.ImageParameter, intent ModelRequestIntent) map[string]string {
+	selector := map[string]string{"operation": imagePriceOperation(intent)}
 	for _, p := range parameters {
 		if value, ok := intent.Options[p.Name]; ok && p.IsEnabled() && p.Pricing && value != nil {
 			selector[p.Name] = fmt.Sprint(value)
@@ -716,6 +735,10 @@ func effectiveImageParameterSpec(spec CapabilitySpec, routes []CapabilitySpec) C
 		result.ImageParameters = append(result.ImageParameters, p)
 	}
 	result.Options = imageParameterConstraints(result.ImageParameters)
+	// 图层数属于路由规格，重建协议参数时仍需保留供应线路覆盖的范围。
+	if constraint, ok := spec.Options[ImageOptionLayerCount]; ok && optionConstraintCovered(constraint, ImageOptionLayerCount, routes) {
+		result.Options[ImageOptionLayerCount] = constraint
+	}
 	result.ImageSize = mergeCapabilityImageSize(routes)
 	if _, ok := result.Options["size"]; !ok {
 		result.ImageSize = nil

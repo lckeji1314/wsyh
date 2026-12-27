@@ -410,7 +410,7 @@ func TestCaptchaFirstAdminRegistrationAndPasswordLogin(t *testing.T) {
 		t.Fatalf("first admin enrollment failed: %v", err)
 	}
 	created = completeAdminSetup(t, svc, created, LoginContext{})
-	login := LoginRequest{Username: "creator", Password: "strong-password", CaptchaProof: proof}
+	login := LoginRequest{Username: "creator", Password: "strong-password", AcceptedTerms: true, CaptchaProof: proof}
 	_, err = svc.Login(login)
 	captchaErrorStatus(t, err, 400)
 	login.Geetest = &GeetestProof{LotNumber: "fresh-login-proof", CaptchaOutput: "output", PassToken: "token", GenTime: "1796490000"}

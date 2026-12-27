@@ -187,7 +187,7 @@ func (r *Repository) SaveEcommerceProject(project *model.EcommerceProject, expec
 			return err
 		}
 		if stored.Revision != expectedRevision {
-			return gorm.ErrRecordNotFound
+			return ErrEcommerceRoundConflict
 		}
 		if sameEcommerceDraft(project, stored) {
 			*project = *stored
@@ -213,7 +213,7 @@ func (r *Repository) SaveEcommerceProject(project *model.EcommerceProject, expec
 			return result.Error
 		}
 		if result.RowsAffected != 1 {
-			return gorm.ErrRecordNotFound
+			return ErrEcommerceRoundConflict
 		}
 		project.Revision = expectedRevision + 1
 		return nil

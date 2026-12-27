@@ -5,7 +5,7 @@ export type AgentLauncherGesture = { x: number; y: number; start: AgentLauncherP
 export const AGENT_LAUNCHER_POSITION_KEY = "canvas:agent-launcher-position:v1";
 export const AGENT_LAUNCHER_SIZE = 76;
 const MARGIN = 20; // Includes the label below the orb.
-const LAUNCHER_LABEL_CLEARANCE = 40;
+export const AGENT_LAUNCHER_LABEL_CLEARANCE = 40;
 /** 窄屏上大形象会压住页面右下角的按钮，高度封顶到这个值。 */
 export const AGENT_LAUNCHER_COMPACT_AVATAR_HEIGHT = 120;
 export const AGENT_LAUNCHER_COMPACT_VIEWPORT_WIDTH = 768;
@@ -36,7 +36,7 @@ export function restoreAgentLauncherPosition(raw: string | null, viewport: Agent
     }
     const footerClearance = viewport.width < AGENT_LAUNCHER_COMPACT_VIEWPORT_WIDTH ? 144 : 80;
     const canvasClearance = viewport.width < AGENT_LAUNCHER_COMPACT_VIEWPORT_WIDTH ? Math.min(144, Math.max(MARGIN, (viewport.height - (size?.height ?? AGENT_LAUNCHER_SIZE)) / 2)) : MARGIN;
-    return clampAgentLauncherPosition({ right: MARGIN, bottom: inCanvasEditor ? canvasClearance : footerClearance + LAUNCHER_LABEL_CLEARANCE }, viewport, size);
+    return clampAgentLauncherPosition({ right: MARGIN, bottom: inCanvasEditor ? canvasClearance : footerClearance + AGENT_LAUNCHER_LABEL_CLEARANCE }, viewport, size);
 }
 
 export function moveAgentLauncher(gesture: AgentLauncherGesture, x: number, y: number, viewport: AgentLauncherViewport, size?: AgentLauncherViewport) {

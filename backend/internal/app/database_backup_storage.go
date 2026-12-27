@@ -201,14 +201,17 @@ func (s *Service) databaseBackupStorageView(config BackupStorageConfig) (BackupS
 	return BackupStorageView{Mode: config.Mode, Independent: PublicOSSSetting{Provider: value.Provider, Region: value.Region, Endpoint: value.Endpoint, Bucket: value.Bucket, PathPrefix: value.PathPrefix, AccessKeyID: value.AccessKeyID, HasAccessKeySecret: value.AccessKeySecret != "", HasSessionToken: value.SessionToken != "", S3Preset: value.S3Preset, PathStyle: value.PathStyle}}, nil
 }
 
-func (s *Service) databaseBackupStorageSnapshot(ctx context.Context, config BackupStorageConfig) (BackupStorageTarget, error) {
+func (s *Service) databaseBackupStorageSnapshot(ctx context.Context, config BackupStorageConfig, frozenID string) (BackupStorageTarget, error) {
 	if config.Mode == "local" {
 		return BackupStorageTarget{}, nil
 	}
 	var value ossSettingValue
 	var err error
 	id := config.LocationID
-	if config.Mode == "platform" {
+	if frozenID != "" {
+		id = frozenID
+		value, err = s.databaseBackupLocation(ctx, id)
+	} else if config.Mode == "platform" {
 		_, value, err = s.readOSSSetting()
 		if err == nil {
 			var location *model.StorageLocation

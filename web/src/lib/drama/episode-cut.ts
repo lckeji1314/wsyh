@@ -1,4 +1,4 @@
-export type CutAsset = { id: string; origin: "episode" | "file"; name: string; durationMs: number; contentDurationMs?: number; segmentId?: string; segmentIndex?: number; posterId?: string };
+export type CutAsset = { id: string; origin: "episode" | "file"; name: string; durationMs: number; contentDurationMs?: number; segmentId?: string; segmentIndex?: number; posterId?: string; still?: boolean };
 export type CutFraming = { scale: number; panX: number; panY: number };
 export type CutFramingKey = { sourceMs: number; framing: CutFraming };
 export type CutReviewNote = { id: string; sourceMs: number; text: string; resolved: boolean };
@@ -27,7 +27,8 @@ export type CutMusic = { asset: CutAsset; startMs: number; volume: number; fadeM
 export type CutAudioLayer = { id: string; role: "voice" | "ambience"; asset: CutAsset; startMs: number; volume: number; offsetMs?: number; playMs?: number };
 export type CutCue = { id: string; startMs: number; endMs: number; text: string; linkedDub?: boolean };
 export type CutOverlay = { asset: CutAsset; startMs: number; durationMs: number; corner: "tl" | "tr" | "bl" | "br"; scale: number };
-export type EpisodeCut = { clips: CutClip[]; music: CutMusic | null; audioLayers?: CutAudioLayer[]; overlay?: CutOverlay | null; captions?: CutCue[] };
+export type CutCaptionStyle = "classic" | "drama_gold" | "cinema_bar" | "minimal_white";
+export type EpisodeCut = { clips: CutClip[]; music: CutMusic | null; audioLayers?: CutAudioLayer[]; overlay?: CutOverlay | null; captions?: CutCue[]; captionStyle?: CutCaptionStyle };
 // 原片审阅不创建时间线，保留「从分镜开始剪辑」和已清空的剪辑稿的区别。
 export type EpisodeCutDraft = (EpisodeCut | { clips?: never }) & { films?: CutFilmReview[] };
 export type CutEdit =
@@ -51,6 +52,8 @@ export type CutEdit =
     | { type: "duplicate"; id: string; newId: string }
     | { type: "caption"; id: string; text: string }
     | { type: "captions"; cues: CutCue[] }
+    | { type: "captionStyle"; style: CutCaptionStyle }
+    | { type: "polishDrama" }
     | { type: "volume"; id: string; value: number }
     | { type: "music"; music: CutMusic | null }
     | { type: "sourceAudio"; id: string; field: "matchLoudness" | "softenJoin"; enabled: boolean }
@@ -59,6 +62,10 @@ export type CutEdit =
     | { type: "overlay"; overlay: CutOverlay | null };
 
 export const MIN_CUT_MS = 100;
+export function formatClock(ms: number) {
+    const seconds = Math.max(0, Math.round(ms / 100) / 10);
+    return `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(1).padStart(4, "0")}`;
+}
 export const CUT_FPS = 30;
 export const CUT_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 export const ORIGINAL_FRAMING: CutFraming = { scale: 1, panX: 0, panY: 0 };
@@ -183,7 +190,7 @@ export function initialCutOutMs(durationMs: number, contentDurationMs = 0) {
 }
 
 export function wholeClip(asset: CutAsset, id: string): CutClip {
-    return { id, asset, inMs: 0, outMs: initialCutOutMs(asset.durationMs, asset.contentDurationMs), volume: 1, caption: "" };
+    return { id, asset, inMs: 0, outMs: initialCutOutMs(asset.durationMs, asset.contentDurationMs), volume: asset.still ? 0 : 1, caption: "" };
 }
 
 export function cutLayout(clips: CutClip[]) {
@@ -363,6 +370,21 @@ export function applyCutEdit(project: EpisodeCut, edit: CutEdit): EpisodeCut {
         );
         const clips = !detached.size ? project.clips : project.clips.map((clip) => (!clip.dubs ? clip : { ...clip, dubs: clip.dubs.map((dub) => (detached.has(`dub-${clip.id}-${dub.lineId}`) ? { ...dub, caption: undefined } : dub)) }));
         return { ...project, clips, captions: edit.cues.filter((cue) => !cue.linkedDub || detached.has(cue.id)).map(({ linkedDub, ...cue }) => cue) };
+    }
+    if (edit.type === "captionStyle") return project.captionStyle === edit.style ? project : { ...project, captionStyle: edit.style };
+    if (edit.type === "polishDrama") {
+        // 一键短剧成片精修：统一各段响度 + 柔化段间音频接点 + 自动裁掉尾帧续接余量消除停顿感。
+        const polished = project.clips.map((clip, idx) => {
+            const targetOut = initialCutOutMs(clip.asset.durationMs, clip.asset.contentDurationMs);
+            const nextOut = targetOut - clip.inMs >= MIN_CUT_MS && clip.outMs > targetOut ? targetOut : clip.outMs;
+            return {
+                ...clip,
+                outMs: nextOut,
+                matchLoudness: clip.volume > 0 ? true : clip.matchLoudness,
+                softenJoin: idx > 0 ? true : clip.softenJoin,
+            };
+        });
+        return { ...project, clips: polished };
     }
     if (edit.type === "music") return { ...project, music: edit.music };
     if (edit.type === "audioLayer") {

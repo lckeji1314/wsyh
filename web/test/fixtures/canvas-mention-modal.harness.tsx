@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { Window } from "happy-dom";
 import type { CanvasResourceReference } from "../../src/lib/canvas/canvas-resource-references";
 import type { CanvasResourceMentionTextareaActions } from "../../src/components/canvas/canvas-resource-mention-textarea";
+import { CanvasNodeType, type CanvasNodeData } from "../../src/types/canvas";
 
 const dom = new Window({ url: "http://localhost/" });
 for (const key of ["window", "document", "navigator", "Element", "Node", "HTMLElement", "HTMLTextAreaElement", "SVGElement", "ShadowRoot", "MutationObserver", "ResizeObserver"] as const) {
@@ -17,7 +18,116 @@ const { renderEditableContent, serializeEditableValue, setEditableSelection, get
 const { getNineGridMenuItems } = await import("../../src/components/canvas/canvas-image-toolbar-tools");
 const { CanvasNineGridPicker } = await import("../../src/components/canvas/canvas-nine-grid-picker");
 const { ConfigProvider } = await import("antd");
+const { useAssetStore } = await import("../../src/stores/use-asset-store");
+const { CanvasReferencePickerBar } = await import("../../src/components/canvas/canvas-reference-picker");
+const { useCanvasViewportController } = await import("../../src/pages/canvas/use-canvas-viewport-controller");
 afterAll(() => dom.happyDOM.abort());
+
+test("image reference search filters incompatible canvas and asset media and still inserts allowed assets", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const actions = { current: null as CanvasResourceMentionTextareaActions | null };
+    const oldAssets = useAssetStore.getState().assets;
+    const common = { coverUrl: "", tags: [], createdAt: "", updatedAt: "", category: "other" as const };
+    const calls: string[] = [];
+    const writes: string[] = [];
+    const references: CanvasResourceReference[] = [
+        { id: "canvas-image", nodeId: "canvas-image", label: "画布测试图片", title: "画布测试图片", kind: "image", active: false },
+        { id: "canvas-video", nodeId: "canvas-video", label: "画布测试视频", title: "画布测试视频", kind: "video", active: false },
+    ];
+    try {
+        useAssetStore.setState({
+            assets: [
+                { ...common, id: "asset-text", title: "资产测试文本", kind: "text", data: { content: "参考内容" } },
+                { ...common, id: "asset-video", title: "资产测试视频", kind: "video", data: { url: "local-video", width: 1, height: 1, bytes: 1, mimeType: "video/mp4" } },
+            ],
+        });
+        await act(async () =>
+            root.render(
+                <CanvasResourceMentionTextarea
+                    value="保留的提示词"
+                    references={references}
+                    referenceTargetType={CanvasNodeType.Image}
+                    actionsRef={actions}
+                    includeAssetLibrary
+                    onSelectReference={(item) => {
+                        calls.push(item.id);
+                        return item;
+                    }}
+                    onChange={(value) => {
+                        writes.push(value);
+                    }}
+                />,
+            ),
+        );
+        await act(async () => actions.current!.openReferencePicker());
+        const menu = () => document.querySelector<HTMLElement>("[data-canvas-resource-mention-menu]")!;
+        expect(menu().textContent).toContain("画布测试图片");
+        expect(menu().textContent).not.toContain("画布测试视频");
+        const folder = menu().querySelector<HTMLButtonElement>(".canvas-resource-mention-folder")!;
+        await act(async () => folder.click());
+        expect(menu().textContent).toContain("资产测试文本");
+        expect(menu().textContent).not.toContain("资产测试视频");
+        const item = menu().querySelector<HTMLButtonElement>(".canvas-resource-mention-item")!;
+        await act(async () => item.dispatchEvent(new dom.PointerEvent("pointerdown", { bubbles: true, cancelable: true })));
+        expect(calls).toEqual(["asset:asset-text"]);
+        expect(writes).toHaveLength(1);
+        expect(writes[0]).toContain("保留的提示词");
+    } finally {
+        await act(async () => root.unmount());
+        useAssetStore.setState({ assets: oldAssets });
+        host.remove();
+    }
+});
+
+test("returning from canvas reference mode centers the target at the current 42 percent zoom", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const viewportRef = { current: { x: -20, y: -160, k: 0.42 } };
+    const node: CanvasNodeData = { id: "target", title: "目标节点", type: CanvasNodeType.Video, position: { x: 500, y: 1000 }, width: 200, height: 100 };
+    const nodesRef = { current: [node] };
+    const selectedNodeIdsRef = { current: new Set<string>() };
+    const noop = () => {};
+    let openedNodeId: string | null = null;
+    function Harness() {
+        const { focusCanvasNode } = useCanvasViewportController({
+            agentFocus: null,
+            containerRef: { current: null },
+            size: { width: 800, height: 600 },
+            viewportRef,
+            nodesRef,
+            selectedNodeIdsRef,
+            setViewport: noop,
+            setSelectedNodeIds: noop,
+            setSelectedConnectionId: noop,
+            setContextMenu: noop,
+            setDialogNodeId: (next) => {
+                openedNodeId = typeof next === "function" ? next(openedNodeId) : next;
+            },
+        });
+        return <CanvasReferencePickerBar onReturn={() => focusCanvasNode(node.id, { preserveScale: true })} onClose={noop} />;
+    }
+
+    try {
+        await act(async () => root.render(<Harness />));
+        const buttons = host.querySelectorAll("button");
+        expect(buttons).toHaveLength(2);
+        await act(async () => {
+            buttons[0].click();
+            await new Promise((resolve) => setTimeout(resolve, 300));
+        });
+        const { x, y, k } = viewportRef.current;
+        expect(k).toBe(0.42);
+        expect(x + (node.position.x + node.width / 2) * k).toBeCloseTo(400);
+        expect(y + (node.position.y + node.height / 2) * k).toBeCloseTo(300);
+        expect(openedNodeId).toBe(node.id);
+    } finally {
+        await act(async () => root.unmount());
+        host.remove();
+    }
+});
 
 test("添加素材直接展示未连接的画布视频，选择后建立引用", async () => {
     const host = document.createElement("div");
@@ -213,6 +323,41 @@ test("关闭旧菜单后可重新异步选择素材，旧请求返回不影响�
         expect(document.querySelector("[data-canvas-resource-mention-menu]")).toBeNull();
     } finally {
         await act(async () => root.unmount());
+        host.remove();
+    }
+});
+
+test("节点工具条预设按按钮上下更宽的一侧限制高度，窗口变矮时重新计算", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const page = document.documentElement;
+    const originalHeight = Object.getOwnPropertyDescriptor(page, "clientHeight");
+    let height = 700;
+    Object.defineProperty(page, "clientHeight", { configurable: true, get: () => height });
+    try {
+        await act(async () =>
+            root.render(
+                <ConfigProvider theme={{ token: { motion: false } }}>
+                    <CanvasNineGridPicker toolbar onSelect={() => {}} />
+                </ConfigProvider>,
+            ),
+        );
+        const trigger = host.querySelector("button")!;
+        trigger.getBoundingClientRect = () => new dom.DOMRect(400, 220, 100, 32) as unknown as DOMRect;
+        await act(async () => trigger.click());
+        const menu = document.querySelector<HTMLElement>(".canvas-node-toolbar-menu")!.closest<HTMLElement>(".ant-dropdown")!;
+        const available = () => menu.style.getPropertyValue("--canvas-toolbar-menu-height");
+        expect(available()).toBe(`${700 - 252 - 24}px`);
+        height = 420;
+        await act(async () => {
+            dom.dispatchEvent(new dom.Event("resize"));
+        });
+        expect(available()).toBe(`${220 - 24}px`);
+    } finally {
+        await act(async () => root.unmount());
+        if (originalHeight) Object.defineProperty(page, "clientHeight", originalHeight);
+        else Reflect.deleteProperty(page, "clientHeight");
         host.remove();
     }
 });

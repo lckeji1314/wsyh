@@ -198,12 +198,16 @@ export function CanvasOverviewLayer({ nodes, containerRef, scale, view, fallback
 // 原拖放、框选、快捷菜单和连线命中都依赖 data-node-id；总览只保留一个透明命中壳。
 export const CanvasOverviewHit = memo(function CanvasOverviewHit({
     node,
+    isBlank,
+    isDimmed,
     onHover,
     onMouseDown,
     onContextMenu,
     onViewImage,
 }: {
     node: CanvasNodeData;
+    isBlank: boolean;
+    isDimmed: boolean;
     onHover: (id: string) => void;
     onMouseDown: (event: ReactMouseEvent, id: string) => void;
     onContextMenu: (event: ReactMouseEvent, id: string) => void;
@@ -214,6 +218,8 @@ export const CanvasOverviewHit = memo(function CanvasOverviewHit({
             data-node-id={node.id}
             data-node-kind={node.type}
             data-node-lod="preview"
+            data-canvas-blank={isBlank || undefined}
+            data-canvas-dimmed={isDimmed || undefined}
             aria-label={node.title}
             className="node-element absolute z-[var(--z-node)] select-none"
             style={{ left: node.position.x, top: node.position.y, width: node.width, height: node.height }}

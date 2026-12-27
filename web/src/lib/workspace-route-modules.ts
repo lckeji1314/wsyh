@@ -10,6 +10,7 @@ export const workspaceRoutePages = {
     canvasProject: preloadableLazy(() => import("@/pages/canvas/project")),
     create: preloadableLazy(() => import("@/pages/create")),
     ecommerce: preloadableLazy(() => import("@/pages/ecommerce")),
+    mediaParse: preloadableLazy(() => import("@/pages/workbench/media-parse-page")),
     projects: preloadableLazy(() => import("@/pages/projects")),
     projectDetail: preloadableLazy(() => import("@/pages/projects/detail")),
     projectCreate: preloadableLazy(() => import("@/pages/projects/create")),
@@ -18,6 +19,8 @@ export const workspaceRoutePages = {
     plugins: preloadableLazy(() => import("@/pages/plugins")),
     mcp: preloadableLazy(() => import("@/pages/mcp")),
     eagleLibrary: preloadableLazy(() => import("@/pages/plugins/eagle")),
+    bridge: preloadableLazy(() => import("@/pages/bridge")),
+    bridgePair: preloadableLazy(() => import("@/pages/bridge/pair")),
     tasks: preloadableLazy(() => import("@/pages/tasks")),
     settings: preloadableLazy(() => import("@/pages/settings")),
     referral: preloadableLazy(() => import("@/pages/referral")),
@@ -63,6 +66,7 @@ const workspaceRouteSlugs: Record<string, keyof typeof workspaceRoutePages> = {
     skills: "skills",
     plugins: "plugins",
     mcp: "mcp",
+    bridge: "bridge",
     settings: "settings",
     referral: "referral",
     ecommerce: "ecommerce",
@@ -97,5 +101,7 @@ function workspaceRoutePage(pathnameOrSlug: string): keyof typeof workspaceRoute
     if (slug === "plugins" && segments[1] === "eagle") {
         return "eagleLibrary";
     }
+    if (slug === "bridge" && segments[1] === "pair") return "bridgePair";
+    if (slug === "toolbox" && segments[1] === "media-parse") return "mediaParse";
     return segments.length <= 1 && Object.hasOwn(workspaceRouteSlugs, slug) ? workspaceRouteSlugs[slug] : undefined;
 }

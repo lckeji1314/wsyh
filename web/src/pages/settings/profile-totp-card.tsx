@@ -1,11 +1,13 @@
-import { Button, Input } from "antd";
+import { Button, Checkbox, Input } from "antd";
 import { Check, KeyRound, LockKeyhole, RefreshCw, Shield, ShieldCheck, ShieldOff, Smartphone } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { AuthAgreementDialog, useAuthAgreement } from "@/components/auth/auth-form-parts";
 import { TOTPCodeInput, TOTPRecoveryCodes, TOTPSetup, validTOTPCode } from "@/components/auth/totp-fields";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { Callout } from "@/components/ui/product/callout";
+import { useAuthSettings } from "@/hooks/use-auth-entry";
 import { oidcLoginURL } from "@/services/api/auth";
 import type { UserProfile } from "@/services/api/profile";
 import { confirmProfileTOTP, disableProfileTOTP, startProfileTOTP } from "@/services/api/totp";
@@ -60,11 +62,7 @@ export function ProfileTOTPCard(props: Props) {
                     </div>
                 </div>
                 <div className="profile-actions">
-                    {offerOIDC && (
-                        <Button disabled={disabled} href={oidcLoginURL("/settings?section=profile", false)}>
-                            {t("account.settings.profile.totp.oidcLogin")}
-                        </Button>
-                    )}
+                    {offerOIDC && <ProfileOIDCLogin disabled={disabled} />}
                     {(!offerOIDC || canStart) && (
                         <Button
                             type={status.enabled ? "default" : "primary"}
@@ -84,6 +82,41 @@ export function ProfileTOTPCard(props: Props) {
             </div>
             {action ? <ProfileTOTPDialog {...props} action={action} onClose={() => setAction(null)} /> : null}
         </section>
+    );
+}
+
+// 无密码账号首次绑定依赖一次完整的 OIDC 登录，只有同意当前协议后才提供登录链接。
+function ProfileOIDCLogin({ disabled }: { disabled: boolean }) {
+    const { t } = useTranslation();
+    const { settings, failed, reload } = useAuthSettings();
+    const agreement = useAuthAgreement(settings);
+    const [acceptedSettings, setAcceptedSettings] = useState<typeof settings>(null);
+    const [open, setOpen] = useState(false);
+    if (failed) {
+        return (
+            <>
+                <span role="alert">{t("auth.register.settingsFailed")}</span>
+                <Button onClick={() => void reload()}>{t("auth.register.reload")}</Button>
+            </>
+        );
+    }
+    if (!settings) return <Button loading>{t("account.settings.profile.totp.oidcLogin")}</Button>;
+    const accepted = acceptedSettings === settings;
+    return (
+        <>
+            <div className="auth-agreement-row max-w-full flex-wrap" data-accepted={accepted ? "true" : "false"}>
+                <Checkbox checked={accepted} disabled={disabled} onChange={(event) => setAcceptedSettings(event.target.checked ? settings : null)}>
+                    {t("auth.register.agree")}
+                </Checkbox>
+                <button type="button" className="auth-agreement-link wrap-anywhere" onClick={() => setOpen(true)}>
+                    《{agreement.title}》
+                </button>
+            </div>
+            <Button disabled={disabled || !accepted} href={accepted && !disabled ? oidcLoginURL("/settings?section=profile", true) : undefined}>
+                {t("account.settings.profile.totp.oidcLogin")}
+            </Button>
+            <AuthAgreementDialog open={open} title={agreement.title} paragraphs={agreement.paragraphs} onClose={() => setOpen(false)} />
+        </>
     );
 }
 

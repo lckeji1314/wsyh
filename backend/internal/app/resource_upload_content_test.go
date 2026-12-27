@@ -71,7 +71,7 @@ func TestDirectUploadEndToEndAndFallback(t *testing.T) {
 	sqlDB, _ := db.DB()
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.SystemSetting{}, &model.UserOSSSetting{}, &model.StorageLocation{}, &model.UserDailyUploadUsage{}, &model.Resource{}, &model.ResourceDeletionJob{}, &model.UploadReservation{}, &model.UserStorageGrant{}, &model.UserStorageState{}, &model.UserDailyActivity{}); err != nil {
+	if err := db.AutoMigrate(&model.SystemSetting{}, &model.UserOSSSetting{}, &model.StorageLocation{}, &model.UserDailyUploadUsage{}, &model.Resource{}, &model.ResourceDeletionJob{}, &model.UploadReservation{}, &model.UploadStorageLock{}, &model.UserStorageGrant{}, &model.UserStorageState{}, &model.UserDailyActivity{}); err != nil {
 		t.Fatal(err)
 	}
 	svc := &Service{repo: repository.New(db), dataDir: t.TempDir()}
@@ -87,7 +87,7 @@ func TestDirectUploadEndToEndAndFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload := mediaTestPNG(t)
-	input := DirectUploadInput{FileName: "image.png", Kind: "file", MimeType: "image/png", Size: int64(len(payload))}
+	input := DirectUploadInput{FileName: "image.png", Kind: "file", MimeType: "image/png", Size: int64(len(payload)), Width: 512, Height: 512}
 	first, err := svc.BeginDirectUpload("user", input, "direct-image")
 	if err != nil || first.Transport != "direct" {
 		t.Fatalf("begin=%+v %v", first, err)
@@ -116,6 +116,7 @@ func TestDirectUploadEndToEndAndFallback(t *testing.T) {
 	if err != nil || ready.Kind != "image" || ready.MimeType != "image/png" {
 		t.Fatalf("complete=%+v %v", ready, err)
 	}
+	assertOriginalDimensions(t, ready, 2, 3)
 	again, err := svc.BeginDirectUpload("user", input, "direct-image")
 	if err != nil || again.Transport != "complete" || again.Resource.ID != ready.ID {
 		t.Fatalf("file-kind replay=%+v %v", again, err)
@@ -138,6 +139,7 @@ func TestDirectUploadEndToEndAndFallback(t *testing.T) {
 	if err != nil || ready.ID != second.UploadID {
 		t.Fatalf("server completion=%+v %v", ready, err)
 	}
+	assertOriginalDimensions(t, ready, 2, 3)
 	used, _ := svc.repo.DailyUploadBytes("user", time.Now().UTC().Format("2006-01-02"))
 	if used != int64(2*len(payload)) {
 		t.Fatal(fmt.Sprintf("fallback double-counted quota: %d", used))

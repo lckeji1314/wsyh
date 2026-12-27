@@ -32,27 +32,29 @@ func TestEmailLoginVerificationStartEligibility(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			deliveries := 0
+			deliveries := make(chan struct{}, 2)
 			s.SetMailSender(func(_ EmailSettingValue, _ string, _ OutgoingMail) error {
-				deliveries++
+				deliveries <- struct{}{}
 				return errors.New("SMTP unavailable")
 			})
 			ticket, err := s.StartVerification(context.Background(), nil, VerificationRequest{Purpose: "login", Method: "email", Email: email})
+			if err != nil || ticket == nil {
+				t.Fatalf("undeliverable login disclosed eligibility: %v", err)
+			}
+			id, secret, ok := strings.Cut(ticket.Ticket, ".")
+			if !ok || id == "" || len(secret) != 64 || ticket.ExpiresIn != 600 || ticket.RetryAfter != 60 {
+				t.Fatal("undeliverable login received a differently shaped ticket")
+			}
 			if mode == "delivery-failure" {
-				if err == nil || ticket != nil || deliveries != 1 {
-					t.Fatalf("failed delivery returned ticket=%v err=%v deliveries=%d", ticket, err, deliveries)
+				logs := waitForEmailLogCount(t, db, 1)
+				if len(deliveries) != 1 || logs[0].Status != emailLogStatusFailed {
+					t.Fatal("failed delivery was not attempted and recorded exactly once")
 				}
-			} else {
-				if err != nil || ticket == nil || deliveries != 0 {
-					t.Fatalf("ineligible account disclosed eligibility or sent mail: ticket=%v err=%v deliveries=%d", ticket, err, deliveries)
-				}
-				id, secret, ok := strings.Cut(ticket.Ticket, ".")
-				if !ok || id == "" || len(secret) != 64 || ticket.ExpiresIn != 600 || ticket.RetryAfter != 60 {
-					t.Fatal("ineligible account received a differently shaped ticket")
-				}
-				if _, err := s.LoginVerification(VerificationConfirm{Ticket: ticket.Ticket, EmailCode: "123456"}); err == nil {
-					t.Fatal("ineligible ticket accepted")
-				}
+			} else if len(deliveries) != 0 {
+				t.Fatal("ineligible account received mail")
+			}
+			if _, err := s.LoginVerification(VerificationConfirm{Ticket: ticket.Ticket, EmailCode: "123456", AcceptedTerms: true}); err == nil {
+				t.Fatal("undelivered ticket accepted")
 			}
 			var stored model.AuthVerification
 			if err := db.First(&stored).Error; err != nil {
@@ -85,15 +87,27 @@ func TestEmailLoginVerificationLifecycle(t *testing.T) {
 			if err := db.Model(user).Updates(map[string]any{"email": "Old@Example.COM", "email_verified_at": time.Now()}).Error; err != nil {
 				t.Fatal(err)
 			}
-			var deliveredCode string
+			deliveries := make(chan string, 2)
 			s.SetMailSender(func(_ EmailSettingValue, _ string, mail OutgoingMail) error {
-				deliveredCode = codeFromEmailBody(mail.Text)
+				deliveries <- codeFromEmailBody(mail.Text)
 				return nil
 			})
+			receiveCode := func() string {
+				t.Helper()
+				select {
+				case code := <-deliveries:
+					return code
+				case <-time.After(3 * time.Second):
+					t.Fatal("email code not delivered")
+					return ""
+				}
+			}
 			ticket, err := s.StartVerification(context.Background(), nil, VerificationRequest{Purpose: "login", Method: "email", Email: " OLD@example.com "})
 			if err != nil {
 				t.Fatal(err)
 			}
+			deliveredCode := receiveCode()
+			waitForVerificationReady(t, s, ticket)
 			if len(deliveredCode) != 6 {
 				t.Fatal("login code was not delivered")
 			}
@@ -105,7 +119,7 @@ func TestEmailLoginVerificationLifecycle(t *testing.T) {
 			if stored.CredentialHash != repository.ProfileCredentialHash(user.PasswordHash) || stored.Email != "old@example.com" {
 				t.Fatal("login ticket lost its current credentials or normalized contact")
 			}
-			req := VerificationConfirm{Ticket: ticket.Ticket, EmailCode: deliveredCode}
+			req := VerificationConfirm{Ticket: ticket.Ticket, EmailCode: deliveredCode, AcceptedTerms: true}
 			wantSessions, wantAttempts := int64(2), 1
 			switch mode {
 			case "profile-password":
@@ -117,10 +131,12 @@ func TestEmailLoginVerificationLifecycle(t *testing.T) {
 				if err := s.SendPasswordResetEmailCode(EmailCodeRequest{Email: "old@example.com"}); err != nil {
 					t.Fatal(err)
 				}
-				if err := s.ResetPassword(PasswordResetRequest{Email: "old@example.com", EmailCode: deliveredCode, Password: "new-password"}); err != nil {
+				resetCode := receiveCode()
+				waitForEmailLogCount(t, db, 2)
+				if err := s.ResetPassword(PasswordResetRequest{Email: "old@example.com", EmailCode: resetCode, Password: "new-password"}); err != nil {
 					t.Fatal(err)
 				}
-				wantSessions = 0
+				wantSessions, wantAttempts = 0, 0
 			case "attempts-exhausted", "fifth-attempt":
 				wrongAttempts := 5
 				if mode == "fifth-attempt" {
@@ -165,8 +181,10 @@ func TestEmailLoginVerificationLifecycle(t *testing.T) {
 			if err := db.First(&stored, "id = ?", id).Error; err != nil {
 				t.Fatal(err)
 			}
-			if stored.Attempts != wantAttempts || (stored.UsedAt != nil) != wantSuccess {
-				t.Fatalf("ticket attempts=%d used=%v, want attempts=%d used=%v", stored.Attempts, stored.UsedAt != nil, wantAttempts, wantSuccess)
+			// 重置密码主动撤销尚未使用的登录票据，后续提交不消耗尝试次数。
+			wantUsed := wantSuccess || mode == "reset-password"
+			if stored.Attempts != wantAttempts || (stored.UsedAt != nil) != wantUsed {
+				t.Fatalf("ticket attempts=%d used=%v, want attempts=%d used=%v", stored.Attempts, stored.UsedAt != nil, wantAttempts, wantUsed)
 			}
 			var sessions int64
 			if err := db.Model(&model.AuthSession{}).Where("user_id = ?", user.ID).Count(&sessions).Error; err != nil {
@@ -257,7 +275,7 @@ func TestLoginLogVerificationMethodsAndInvalidCode(t *testing.T) {
 				if !valid {
 					code = "000000"
 				}
-				_, err := s.LoginVerification(VerificationConfirm{Ticket: v.ID + "." + secret, EmailCode: code, SMSCode: code, LoginContext: LoginContext{IP: "192.0.2.3"}})
+				_, err := s.LoginVerification(VerificationConfirm{Ticket: v.ID + "." + secret, EmailCode: code, SMSCode: code, AcceptedTerms: true, LoginContext: LoginContext{IP: "192.0.2.3"}})
 				if (err == nil) != valid {
 					t.Fatalf("verification error: %v", err)
 				}

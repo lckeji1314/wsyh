@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { useCanvasExport } from "@/components/canvas/use-canvas-export";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { hasRemoteUserDataSyncSession, loadCanvasProjectForEditing, saveRemoteUserDataNow } from "@/services/user-data-sync";
 import { useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
@@ -7,6 +8,7 @@ import { useCanvasUiStore } from "@/stores/canvas/use-canvas-ui-store";
 import { useUserStore } from "@/stores/use-user-store";
 
 export function useSidebarCanvasActions(userId: string) {
+    const { exportProjects } = useCanvasExport();
     const [busyId, setBusyId] = useState<string>();
     const pending = useRef(false);
     const mounted = useRef(true);
@@ -64,16 +66,7 @@ export function useSidebarCanvasActions(userId: string) {
         [withProject],
     );
 
-    const exportProject = useCallback(
-        async (id: string) => {
-            await withProject(id, async (project) => {
-                const { exportCanvasProjects } = await import("@/lib/canvas/canvas-export");
-                assertActive();
-                await exportCanvasProjects([project], project.title, { assertActive });
-            });
-        },
-        [assertActive, withProject],
-    );
+    const exportProject = (id: string) => withProject(id, (project) => exportProjects(async () => [project], project.title || "画布", assertActive));
 
     const deleteProject = useCallback(
         (id: string) => {

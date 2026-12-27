@@ -24,8 +24,9 @@ export type ModelRequirements = {
     capability?: ModelCapability;
     prompt?: string;
     input?: ModelInputSummary;
-    videoOperation?: string;
+    /** 图片分层或 3D 模型生成操作；普通图片未指定时按输入推断文生图或图生图。 */
     operation?: string;
+    videoOperation?: string;
     videoSeconds?: string;
     imageSize?: string;
     options?: Record<string, unknown>;

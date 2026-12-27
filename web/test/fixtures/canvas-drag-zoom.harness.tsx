@@ -1,6 +1,6 @@
 import { expect, mock, test } from "bun:test";
 import { Window } from "happy-dom";
-import type { CanvasNodeData, ViewportTransform } from "@/types/canvas";
+import type { CanvasConnection, CanvasNodeData, ViewportTransform } from "@/types/canvas";
 import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
 
 const dom = new Window({ url: "http://localhost/canvas/test" });
@@ -43,8 +43,10 @@ mock.module("@/components/video-player", () => ({
 }));
 const { CanvasViewport } = await import("@/components/canvas/canvas-viewport");
 const { useCanvasSelectionController } = await import("@/pages/canvas/use-canvas-selection-controller");
+const { useCanvasEdgePan } = await import("@/pages/canvas/use-canvas-edge-pan");
 const { subscribeCanvasNodeDragPreview, observeCanvasGestureActive, setCanvasGestureActive, applyCanvasLiveViewport, applyCanvasNodeDragPreview, refreshCanvasNodeDragPreview } = await import("@/lib/canvas/canvas-live-viewport");
 const { CanvasGestureRenderWindow } = await import("@/pages/canvas/canvas-gesture-render-window");
+const { filterCanvasDisplayConnections } = await import("@/lib/canvas/canvas-connection-visibility");
 const { buildCanvasSpatialIndex, canvasNodeBounds } = await import("@/lib/canvas/canvas-spatial-index");
 const { CanvasNodeType } = await import("@/types/canvas");
 const { ReadOnlyCanvasStage } = await import("@/components/canvas/read-only-canvas-stage");
@@ -196,6 +198,73 @@ test("只读画布点击播放真实节点并切换单个播放器，重新打�
     }
 }, 15000);
 
+test.each(["普通", "隐藏", "隐藏模式下已选"])("框选只命中可见连线，松手清除旧单选不抹掉预览结果（%s）", async (mode) => {
+    const nodes: CanvasNodeData[] = [100, 400].map((x) => ({ id: String(x), type: CanvasNodeType.Text, title: "镜头", position: { x, y: 100 }, width: 100, height: 80 }));
+    const connection = { id: "edge", fromNodeId: "100", toNodeId: "400" };
+    const initial = new Set(mode === "隐藏模式下已选" ? [connection.id] : []);
+    const edges = { current: initial };
+    function Harness() {
+        const containerRef = useRef<HTMLDivElement>(null);
+        const selectableConnectionsRef = useRef<CanvasConnection[]>([]);
+        const controller = useCanvasSelectionController({
+            containerRef,
+            nodesRef: useRef(nodes),
+            viewportRef: useRef({ x: 0, y: 0, k: 1 }),
+            selectedNodeIdsRef: useRef(new Set<string>()),
+            historyPausedRef: useRef(false),
+            screenToCanvas: (x, y) => ({ x, y }),
+            setNodes: noop,
+            setSelectedNodeIds: noop,
+            setSelectedConnectionId: () => {
+                edges.current = new Set();
+            },
+            connectionsRef: selectableConnectionsRef,
+            selectedConnectionIdsRef: edges,
+            setSelectedConnectionIds: noop,
+            cancelPendingConnectionCreate: noop,
+            onCanvasSelectionStart: noop,
+            onNodeInteractionStart: noop,
+            onNodeClick: noop,
+            onDeselect: noop,
+        });
+        return (
+            <CanvasGestureRenderWindow
+                containerRef={containerRef}
+                viewport={{ x: 0, y: 0, k: 1 }}
+                size={{ width: 600, height: 300 }}
+                query={() => ({ nodes: [], connections: [] })}
+                connections={[{ connection, from: nodes[0], to: nodes[1] }]}
+                filterConnections={(entries) => filterCanvasDisplayConnections(entries, { enabled: mode !== "普通", selectedConnectionIds: initial })}
+                selectableConnectionsRef={selectableConnectionsRef}
+            >
+                {() => <div ref={containerRef} data-canvas-viewport onPointerDown={controller.handleCanvasMouseDown} />}
+            </CanvasGestureRenderWindow>
+        );
+    }
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+        await act(async () => root.render(<Harness />));
+        const viewport = host.firstElementChild!;
+        for (const type of ["pointerdown", "pointermove", "pointerup"]) {
+            await act(async () => {
+                const start = type === "pointerdown";
+                viewport.dispatchEvent(
+                    new dom.PointerEvent(type, { pointerId: 1, isPrimary: true, pointerType: "mouse", button: 0, buttons: type === "pointerup" ? 0 : 1, bubbles: true, clientX: start ? 260 : 340, clientY: start ? 110 : 170 }) as unknown as Event,
+                );
+                const pending = [...frames.values()];
+                frames.clear();
+                pending.forEach((callback) => callback(performance.now()));
+            });
+            if (type !== "pointerdown") expect([...edges.current]).toEqual(mode === "隐藏" ? [] : ["edge"]);
+        }
+    } finally {
+        await act(async () => root.unmount());
+        host.remove();
+    }
+});
+
 test("触摸拖动只接收所属指针，第二指取消拖动且不打开编辑面板", async () => {
     const nodes: CanvasNodeData[] = [{ id: "touch", type: CanvasNodeType.Text, title: "文本", position: { x: 100, y: 100 }, width: 100, height: 80 }];
     let written = nodes;
@@ -214,6 +283,9 @@ test("触摸拖动只接收所属指针，第二指取消拖动且不打开编�
             },
             setSelectedNodeIds: noop,
             setSelectedConnectionId: noop,
+            connectionsRef: useRef([]),
+            selectedConnectionIdsRef: useRef(new Set<string>()),
+            setSelectedConnectionIds: noop,
             cancelPendingConnectionCreate: noop,
             onCanvasSelectionStart: noop,
             onNodeInteractionStart: noop,
@@ -288,6 +360,9 @@ test("跨吸附线时只刷新绘制预览，松手提交最后的位置并清�
             },
             setSelectedNodeIds: noop,
             setSelectedConnectionId: noop,
+            connectionsRef: useRef([]),
+            selectedConnectionIdsRef: useRef(new Set<string>()),
+            setSelectedConnectionIds: noop,
             cancelPendingConnectionCreate: noop,
             onCanvasSelectionStart: noop,
             onNodeInteractionStart: noop,
@@ -300,7 +375,7 @@ test("跨吸附线时只刷新绘制预览，松手提交最后的位置并清�
         useLayoutEffect(() => subscribeCanvasNodeDragPreview(containerRef.current!, (preview) => guides.push(preview?.guides?.vertical)), []);
         return (
             <div ref={containerRef} data-canvas-viewport>
-                <div data-node-id="node-100" onMouseDown={(event) => controller.handleNodeMouseDown(event, "node-100")} />
+                <div data-node-id="node-100" style={{ width: 100, height: 80 }} onMouseDown={(event) => controller.handleNodeMouseDown(event, "node-100")} />
             </div>
         );
     }
@@ -316,17 +391,26 @@ test("跨吸附线时只刷新绘制预览，松手提交最后的位置并清�
         await act(async () => window.dispatchEvent(new dom.MouseEvent("mousemove", { clientX: 142, clientY: 143 })));
         expect(guides).toEqual([]);
         expect(node.style.translate).toBe("");
+        const flush = () => {
+            const pending = [...frames.values()];
+            frames.clear();
+            pending.forEach((callback) => callback(performance.now()));
+        };
         for (const clientX of [338, 441, 467, 443]) {
             await act(async () => {
                 window.dispatchEvent(new dom.MouseEvent("mousemove", { clientX, clientY: 177 }));
-                const pending = [...frames.values()];
-                frames.clear();
-                pending.forEach((callback) => callback(performance.now()));
+                flush();
             });
         }
         expect(guides.slice(-4)).toEqual([undefined, 400, undefined, 400]);
-        expect(commits).toBe(afterDown);
+        expect(commits).toBe(afterDown + 1);
+        const [previewX, previewY] = node.style.translate.split(" ").map(parseFloat);
+        expect(previewX).toBeCloseTo(300);
+        expect(previewY).toBeCloseTo(37);
+        expect(node.dataset.canvasNodeDragging).toBeUndefined();
         await act(async () => window.dispatchEvent(new dom.MouseEvent("mouseup", { clientX: 443, clientY: 177 })));
+        await act(async () => flush());
+        // Without grid rounding only the horizontal offset is near a matching guide.
         expect(written?.[0].position).toEqual({ x: 400, y: 137 });
         expect(node.style.translate).toBe("");
         expect(activity).toEqual([false, true, false]);
@@ -364,6 +448,9 @@ test.each([0.5, 1.2])("Ctrl+滚轮、多选拖拽和松手在初始缩放 %s 保
             setNodes,
             setSelectedNodeIds: noop,
             setSelectedConnectionId: noop,
+            connectionsRef: useRef([]),
+            selectedConnectionIdsRef: useRef(new Set<string>()),
+            setSelectedConnectionIds: noop,
             cancelPendingConnectionCreate: noop,
             onCanvasSelectionStart: noop,
             onNodeInteractionStart: noop,
@@ -406,12 +493,12 @@ test.each([0.5, 1.2])("Ctrl+滚轮、多选拖拽和松手在初始缩放 %s 保
         const grab = { x: 20, y: 30 };
         let mouse = { x: 60 + 120 * scale, y: 40 + 190 * scale };
         await act(async () => node.dispatchEvent(new dom.MouseEvent("mousedown", { bubbles: true, button: 0, clientX: mouse.x, clientY: mouse.y })));
-        expect(host.querySelector<HTMLElement>("[data-canvas-viewport]")?.dataset.canvasNodeDragging).toBe("true");
         mouse = { x: mouse.x + 110, y: mouse.y + 77 };
         await act(async () => {
             window.dispatchEvent(new dom.MouseEvent("mousemove", { clientX: mouse.x, clientY: mouse.y }));
             flush();
         });
+        expect(host.querySelector<HTMLElement>("[data-canvas-viewport]")?.dataset.canvasNodeDragging).toBe("true");
         for (const deltaY of [-120, 120, -120]) {
             await act(async () => {
                 const wheel = wheelAt(mouse, deltaY);
@@ -434,7 +521,10 @@ test.each([0.5, 1.2])("Ctrl+滚轮、多选拖拽和松手在初始缩放 %s 保
             node.dispatchEvent(wheelAt(mouse, 120));
             flush();
         });
-        await act(async () => window.dispatchEvent(new dom.MouseEvent("mouseup", { clientX: mouse.x, clientY: mouse.y })));
+        await act(async () => {
+            window.dispatchEvent(new dom.MouseEvent("mouseup", { clientX: mouse.x, clientY: mouse.y }));
+            flush();
+        });
         expect(latestViewport.x + (latestNodes[0].position.x + grab.x) * latestViewport.k).toBeCloseTo(mouse.x, 6);
         expect(latestViewport.y + (latestNodes[0].position.y + grab.y) * latestViewport.k).toBeCloseTo(mouse.y, 6);
         expect(latestNodes[1].position.x - latestNodes[0].position.x).toBeCloseTo(400, 6);
@@ -455,8 +545,10 @@ test("平移中补入新视区，折返或结束后不累积预览节点", async
     const root = createRoot(host);
     let queryCount = 0;
     let pageCommits = 0;
+    let edgePan: ReturnType<typeof useCanvasEdgePan>;
     function Harness() {
         const containerRef = useRef<HTMLDivElement>(null);
+        edgePan = useCanvasEdgePan({ containerRef, viewportRef: useRef({ x: 0, y: 0, k: 1 }), isActive: () => true, getPointer: () => ({ x: 400, y: 100 }), onPan: noop });
         useLayoutEffect(() => {
             pageCommits++;
         });
@@ -512,6 +604,20 @@ test("平移中补入新视区，折返或结束后不累积预览节点", async
         await drag(-2800);
         expect(container.textContent).toBe("3000");
         await act(async () => applyCanvasNodeDragPreview(container, null));
+        expect(container.textContent).toBe("");
+        // 框选和拖线触发的边缘平移没有节点拖动标记，仍应在松手前补入屏外目标。
+        container.getBoundingClientRect = () => new dom.DOMRect(0, 0, 400, 200);
+        await act(async () => {
+            edgePan.startEdgePan();
+            for (let time = 0; time <= 2000; time += 50) {
+                const pending = [...frames.values()];
+                frames.clear();
+                pending.forEach((callback) => callback(time));
+            }
+        });
+        expect(container.textContent).toBe("1600,1650,adjacent");
+        await act(async () => edgePan.stopEdgePan());
+        expect(container.dataset.canvasViewportInteracting).toBeUndefined();
         expect(container.textContent).toBe("");
         expect(pageCommits).toBe(1);
     } finally {

@@ -5,7 +5,7 @@ import { CreditStar } from "@/components/ui/credit-star";
 import { formatCredits } from "@/constant/credits";
 import { IdentityProviderBadge } from "@/components/layout/identity-provider-badge";
 import { AdminRowActions, AdminStatusBadge } from "../components/admin-ui";
-import type { AdminUser } from "@/services/api/auth";
+import { AdminUser } from "@/services/api/admin-users";
 import { UserGroupBadge } from "@/components/layout/user-group-badge";
 import { userGroupCode, type UserGroup } from "@/services/api/user-groups";
 import { AdminFieldTag, AdminRecordCell, AdminRecordTime } from "../ui/record";
@@ -49,7 +49,7 @@ export function createUserColumns({
             title: "用户",
             dataIndex: "username",
             fixed: "left",
-            width: 200,
+            width: 176,
             render: (_, user) => (
                 <AdminRecordCell
                     primary={
@@ -68,7 +68,7 @@ export function createUserColumns({
             key: "group",
             title: "基础分组",
             dataIndex: "userGroup",
-            width: 120,
+            width: 104,
             render: (_, user) => {
                 const code = userGroupCode(user.userGroup);
                 const group = groups.find((item) => item.code === code);
@@ -84,7 +84,7 @@ export function createUserColumns({
             key: "role",
             title: "角色",
             dataIndex: "role",
-            width: 145,
+            width: 112,
             render: (role, user) => (
                 <span className="inline-flex flex-wrap items-center gap-1">
                     <AdminFieldTag>{role === "admin" ? "管理员" : "普通用户"}</AdminFieldTag>
@@ -97,7 +97,7 @@ export function createUserColumns({
             key: "credits",
             title: "可用积分",
             dataIndex: "availableMicrocredits",
-            width: 150,
+            width: 136,
             align: "right",
             render: (value, user) => {
                 const reservedTotal = user.reservedMicrocredits + (user.imageReservedMicrocredits || 0) + (user.videoReservedMicrocredits || 0);
@@ -115,7 +115,7 @@ export function createUserColumns({
             key: "recharged",
             title: "累计充值",
             dataIndex: "rechargedMicrocredits",
-            width: 110,
+            width: 96,
             align: "right",
             render: (value?: number) => (value != null ? <span className="tabular-nums">{formatCredits(value)}</span> : <span className="text-foreground/35">—</span>),
         },
@@ -123,7 +123,7 @@ export function createUserColumns({
             key: "consumed",
             title: "累计消耗",
             dataIndex: "consumedMicrocredits",
-            width: 110,
+            width: 96,
             align: "right",
             render: (value?: number) => (value != null ? <span className="tabular-nums">{formatCredits(value)}</span> : <span className="text-foreground/35">—</span>),
         },
@@ -153,7 +153,7 @@ export function createUserColumns({
         {
             key: "actions",
             title: "操作",
-            width: 268,
+            width: 262,
             align: "center",
             fixed: "right",
             // 高频操作全部外露，不收进“更多”：查看、编辑、调积分；停用带二次确认。

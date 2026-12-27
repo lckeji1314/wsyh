@@ -2,6 +2,8 @@
 
 本文件是影策仓库中 AI、自动化工具和协作者的工作约定。用户当前任务优先于本文件；本文件优先于个人习惯。所有结论应能回溯到代码、配置、测试、日志或文档，不用历史印象替代现状。
 
+核对实现时以仓库代码、`backend/internal/architecture_test.go` 和实际 Compose、脚本为准。专题索引见 [docs/index.md](docs/index.md)，设计与计划需对照当前实现。本文的本地定制保护和同步约定仍然有效。
+
 ## 0. 每次修改的强制要求
 
 本节适用于每次修改任务；与后文关于补测试、保留测试数据或记录说明文档的要求冲突时，以本节为准。
@@ -89,7 +91,7 @@ cd web && bun run dev
 
 ### 后端
 
-- `backend/internal/handler/`：HTTP 入参、鉴权上下文、调用 service、返回统一响应；不放业务判断和数据库查询。
+- `backend/internal/handler/`：HTTP 入参、鉴权上下文、调用 service、返回统一响应（请求体严格解码用 `decodeStrictJSON`，绑定失败统一 `failBind`，业务错误统一 `failService`）；不放业务判断和数据库查询，禁止 import `internal/app`、`internal/repository`、`internal/database`、`gorm.io/gorm`（由 `backend/internal/architecture_test.go` 静态守护）。
 - `backend/internal/service/`：稳定导入面。只再导出 `internal/app` 的类型、常量和包级函数（`aliases_*.go`）。handler/cmd 继续 import 本包。
 - `backend/internal/app/`：HTTP 组合根和尚未拆出的业务实现。校验、权限、跨域编排从这里进入。画布生成调度仍主要在 `provider.go`；文本 / 图片 / 视频遗留 / 音频 / HTTP / 声明式协议分别在 `provider_text.go`、`provider_image.go`、`provider_video.go`、`provider_audio.go`、`provider_http_client.go`、`provider_protocol.go`。技能库在 `internal/skills`，提示词与风格在 `internal/prompts`，登录注册在 `internal/auth`，画布分享在 `internal/canvas`，资源引用解析在 `internal/assets`，运行时策略/限流/worker 在 `internal/platform`，错误码与通用工具在 `internal/kernel`，出站 SSRF 在 `internal/outbound`，Agent 上下文检查点契约在 `internal/agentcontext`。域包不得 import `internal/service` 或 `internal/app`。
 - `backend/internal/repository/`：GORM 查询和持久化；不承载业务策略。

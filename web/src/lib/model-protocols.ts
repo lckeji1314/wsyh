@@ -15,6 +15,7 @@ export type ModelProtocolRelease = {
     current: boolean;
     create: string;
     poll?: string;
+    parameters?: ModelProtocolParameter[];
     imageParameters?: import("./image-parameters").ImageParameter[] | null;
     audio?: import("./audio-parameters").AudioCapabilityConfig | null;
     workflows?: ModelProtocolWorkflow[];
@@ -55,6 +56,7 @@ export function definitionForRelease(definition: ModelProtocolDefinition | undef
         version: release.version,
         create: release.create,
         poll: release.poll,
+        parameters: release.parameters,
         imageParameters: release.imageParameters ?? undefined,
         audio: release.audio ?? undefined,
         workflows: release.workflows,

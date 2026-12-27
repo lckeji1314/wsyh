@@ -293,6 +293,7 @@ export const deDE: DeepStringRecord<typeof zhCN> = {
     viewportHint: {
         empty: "Keine Knoten im Blickfeld",
         show: "Knoten zeigen",
+        nearest: "Zurück zum nächsten Knoten",
         dismiss: "Hinweis schließen",
     },
     editActions: {

@@ -10,8 +10,8 @@ import { PaginationBar } from "@/pages/admin/components/admin-ui";
 import { formatCredits } from "@/constant/credits";
 import { audioBillingUnit, audioUsageLabel } from "@/lib/audio-parameters";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import { listAdminUsers, type AdminReferenceData, type AdminUser } from "@/services/api/auth";
-import { adjustAdminUserCredits, getAdminCreditPolicy, listAdminBillingOrders, resolveAdminBillingOrder, resolveAdminBillingOrders, updateAdminCreditPolicy, type BillingOrder, type BillingUsageInput, type CreditPolicy } from "@/services/api/wallet";
+import { adjustAdminUserCredits, listAdminUsers, type AdminReferenceData, type AdminUser } from "@/services/api/admin-users";
+import { getAdminCreditPolicy, listAdminBillingOrders, resolveAdminBillingOrder, resolveAdminBillingOrders, updateAdminCreditPolicy, type BillingOrder, type BillingUsageInput, type CreditPolicy } from "@/services/api/admin-finance";
 
 import { AdminBatchBar, AdminDataTable, AdminRowActions, AdminStatusBadge, AdminTableEmpty } from "./admin-ui";
 import { Select } from "@/components/ui/base/select";

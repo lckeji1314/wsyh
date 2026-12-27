@@ -293,6 +293,7 @@ export const frFR: DeepStringRecord<typeof zhCN> = {
     viewportHint: {
         empty: "Aucun nœud en vue",
         show: "Voir les nœuds",
+        nearest: "Revenir au nœud le plus proche",
         dismiss: "Fermer le message",
     },
     editActions: {

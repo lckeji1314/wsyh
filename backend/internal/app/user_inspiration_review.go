@@ -137,24 +137,16 @@ func (s *Service) CopyInspirationCanvas(actor *model.User, id string, revision i
 		return nil, err
 	}
 	mapped := map[string]string{}
-	type copiedResource struct {
-		resource *model.Resource
-		day      string
-	}
-	created := []copiedResource{}
+	created := make([]*model.Resource, 0, len(entry.CanvasResources))
 	completed := false
 	defer func() {
 		if completed {
 			return
 		}
-		for _, copied := range created {
-			resource := copied.resource
+		for _, resource := range created {
 			cleanupErr := s.deleteStoredResourceObject(actor.ID, resource)
 			if cleanupErr == nil {
-				cleanupErr = s.repo.DeleteResource(actor.ID, resource.ID)
-			}
-			if cleanupErr == nil {
-				s.releaseRetryUploadQuota(actor.ID, copied.day, resource.Size)
+				cleanupErr = s.repo.RollbackCopiedUpload(actor.ID, resource)
 			}
 			resultErr = errors.Join(resultErr, cleanupErr)
 		}
@@ -173,22 +165,22 @@ func (s *Service) CopyInspirationCanvas(actor *model.User, id string, revision i
 			return nil, err
 		}
 		body := stream.Body
-		day, err := s.reserveUserUploadQuota(actor.ID, source.Size)
+		reservationID, err := s.reserveUserUploadQuota(actor.ID, source.Size)
 		if err != nil {
 			body.Close()
 			return nil, err
 		}
-		resource, stored, err := s.storeResource(actor.ID, source.Kind, "", source.MimeType, source.Size, source.Width, source.Height, source.DurationMs, &publicationReader{io.LimitedReader{R: body, N: source.Size}}, nil, false)
+		resource, stored, err := s.storeResource(actor.ID, source.Kind, "", source.MimeType, source.Size, source.Width, source.Height, source.DurationMs, &publicationReader{io.LimitedReader{R: body, N: source.Size}}, nil, false, reservationID)
 		closeErr := body.Close()
 		if err != nil {
-			s.releaseUserUploadQuota(actor.ID, day, source.Size)
+			s.releaseUserUploadQuota(actor.ID, reservationID, source.Size)
 			return nil, err
 		}
 		if stored {
-			s.commitUserUploadQuota(actor.ID, source.Size)
-			created = append(created, copiedResource{resource: resource, day: day})
+			s.commitUserUploadQuota(actor.ID, source.Size, reservationID)
+			created = append(created, resource)
 		} else {
-			s.releaseUserUploadQuota(actor.ID, day, source.Size)
+			s.releaseUserUploadQuota(actor.ID, reservationID, source.Size)
 		}
 		if closeErr != nil {
 			return nil, closeErr

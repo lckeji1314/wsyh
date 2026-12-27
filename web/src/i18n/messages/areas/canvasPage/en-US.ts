@@ -293,6 +293,7 @@ export const enUS: DeepStringRecord<typeof zhCN> = {
     viewportHint: {
         empty: "No nodes in view",
         show: "Show nodes",
+        nearest: "Return to nearest node",
         dismiss: "Dismiss hint",
     },
     editActions: {

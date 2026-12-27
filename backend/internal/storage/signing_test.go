@@ -63,7 +63,7 @@ func TestS3DirectUploadSignsOneObjectAndVerifiesBeforeCopy(t *testing.T) {
 	if _, _, err := SignedS3UploadURL(other, "stage/file.bin", "text/plain", 7, time.Now().Add(time.Minute)); err == nil {
 		t.Fatal("TOS was enabled without requesting that provider")
 	}
-	object, err := InspectS3Upload(context.Background(), setting, "stage/file.bin")
+	object, err := InspectS3Upload(context.Background(), setting, "stage/file.bin", 4096)
 	if err != nil || object.Size != 7 || string(object.Prefix) != "payload" {
 		t.Fatalf("inspection=%+v err=%v", object, err)
 	}
@@ -71,7 +71,7 @@ func TestS3DirectUploadSignsOneObjectAndVerifiesBeforeCopy(t *testing.T) {
 	if err != nil || etag != "copied-etag" {
 		t.Fatalf("copy=%s err=%v", etag, err)
 	}
-	if _, err := InspectS3Upload(context.Background(), setting, "missing"); !errors.Is(err, ErrS3UploadMissing) {
+	if _, err := InspectS3Upload(context.Background(), setting, "missing", 4096); !errors.Is(err, ErrS3UploadMissing) {
 		t.Fatalf("missing object: %v", err)
 	}
 	if strings.Join(calls, ",") != "HEAD /bucket/stage/file.bin,GET /bucket/stage/file.bin,PUT /bucket/final/file.bin,HEAD /bucket/missing" {

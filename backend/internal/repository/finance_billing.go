@@ -11,6 +11,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -55,8 +56,8 @@ func reserveBillingOrder(tx *gorm.DB, order *model.BillingOrder) error {
 		UserID:    order.UserID,
 		AccountID: order.BillingAccountID, TeamID: order.TeamID, MembershipID: order.MembershipID,
 		Type:                       model.CreditLedgerReserve,
-		AvailableDeltaMicrocredits: -alloc.General,
-		ReservedDeltaMicrocredits:  alloc.General,
+		AvailableDeltaMicrocredits: -alloc.General.total(),
+		ReservedDeltaMicrocredits:  alloc.General.total(),
 		AvailableAfterMicrocredits: updatedAccount.AvailableMicrocredits,
 		ReservedAfterMicrocredits:  updatedAccount.ReservedMicrocredits,
 		BillingOrderID:             order.ID,
@@ -413,13 +414,15 @@ func (r *Repository) settleBillingOrder(id string, providerRequestID string, aud
 				return err
 			}
 		}
-		if order.BillingMode == "token" && !zeroPricedTokenOrder(order) {
-			usage, usageSource, err := tokenSettlementUsage(tx, order)
-			if manualUsage != nil {
-				usage, usageSource, err = manualUsage, billingUsageSourceManual, nil
-			}
-			if err != nil {
-				return err
+		// 手工补录用量要随结算落库，审计重试才能按原始快照补写，零价订单也一样。
+		if order.BillingMode == "token" && (manualUsage != nil || !zeroPricedTokenOrder(order)) {
+			usage, usageSource := manualUsage, billingUsageSourceManual
+			if usage == nil {
+				var err error
+				usage, usageSource, err = tokenSettlementUsage(tx, order)
+				if err != nil {
+					return err
+				}
 			}
 			observedUsage = usage
 			observedUsageSource = usageSource
@@ -476,14 +479,14 @@ func (r *Repository) settleBillingOrder(id string, providerRequestID string, aud
 				consumeNote = strings.TrimSpace("按提交时的视频 Token 公式快照结算；" + consumeNote)
 			}
 			if err := tx.Create(&model.CreditLedgerEntry{ID: newRepositoryID(), UserID: order.UserID, AccountID: order.BillingAccountID, TeamID: order.TeamID, MembershipID: order.MembershipID, Type: model.CreditLedgerConsume,
-				AmountMicrocredits: -actual, AvailableDeltaMicrocredits: -settlement.Supplement.General, ReservedDeltaMicrocredits: -settlement.OrderReserved.General,
+				AmountMicrocredits: -actual, AvailableDeltaMicrocredits: -settlement.Supplement.General.total(), ReservedDeltaMicrocredits: -settlement.OrderReserved.General.total(),
 				AvailableAfterMicrocredits: account.AvailableMicrocredits, ReservedAfterMicrocredits: account.ReservedMicrocredits,
 				BillingOrderID: order.ID, Model: order.Model, ChannelID: order.ChannelID, Scene: order.Scene, Note: joinLedgerNotes(consumeNote, referenceVideoLedgerNote(order))}).Error; err != nil {
 				return err
 			}
 			if refund > 0 {
 				if err := tx.Create(&model.CreditLedgerEntry{ID: newRepositoryID(), UserID: order.UserID, AccountID: order.BillingAccountID, TeamID: order.TeamID, MembershipID: order.MembershipID, Type: model.CreditLedgerRefund,
-					AmountMicrocredits: refund, AvailableDeltaMicrocredits: settlement.Refund.General,
+					AmountMicrocredits: refund, AvailableDeltaMicrocredits: settlement.Refund.General.total(),
 					AvailableAfterMicrocredits: account.AvailableMicrocredits, ReservedAfterMicrocredits: account.ReservedMicrocredits,
 					BillingOrderID: order.ID, Model: order.Model, ChannelID: order.ChannelID, Scene: order.Scene, Note: "Token 预授权差额退回"}).Error; err != nil {
 					return err
@@ -557,14 +560,14 @@ func (r *Repository) settleBillingOrder(id string, providerRequestID string, aud
 			}
 			note = joinLedgerNotes(note, referenceVideoLedgerNote(order))
 			if err := tx.Create(&model.CreditLedgerEntry{ID: newRepositoryID(), UserID: order.UserID, AccountID: order.BillingAccountID, TeamID: order.TeamID, MembershipID: order.MembershipID, Type: model.CreditLedgerConsume,
-				AmountMicrocredits: -actual, AvailableDeltaMicrocredits: -settlement.Supplement.General, ReservedDeltaMicrocredits: -settlement.OrderReserved.General,
+				AmountMicrocredits: -actual, AvailableDeltaMicrocredits: -settlement.Supplement.General.total(), ReservedDeltaMicrocredits: -settlement.OrderReserved.General.total(),
 				AvailableAfterMicrocredits: account.AvailableMicrocredits, ReservedAfterMicrocredits: account.ReservedMicrocredits,
 				BillingOrderID: order.ID, Model: order.Model, ChannelID: order.ChannelID, Scene: order.Scene, Note: note}).Error; err != nil {
 				return err
 			}
 			if refund > 0 {
 				if err := tx.Create(&model.CreditLedgerEntry{ID: newRepositoryID(), UserID: order.UserID, AccountID: order.BillingAccountID, TeamID: order.TeamID, MembershipID: order.MembershipID, Type: model.CreditLedgerRefund,
-					AmountMicrocredits: refund, AvailableDeltaMicrocredits: settlement.Refund.General,
+					AmountMicrocredits: refund, AvailableDeltaMicrocredits: settlement.Refund.General.total(),
 					AvailableAfterMicrocredits: account.AvailableMicrocredits, ReservedAfterMicrocredits: account.ReservedMicrocredits,
 					BillingOrderID: order.ID, Model: order.Model, ChannelID: order.ChannelID, Scene: order.Scene, Note: mediaLabel + "实际时长短于预授权，差额退回"}).Error; err != nil {
 					return err
@@ -592,7 +595,7 @@ func (r *Repository) settleBillingOrder(id string, providerRequestID string, aud
 			AccountID: order.BillingAccountID, TeamID: order.TeamID, MembershipID: order.MembershipID,
 			Type:                       model.CreditLedgerConsume,
 			AmountMicrocredits:         -order.AmountMicrocredits,
-			ReservedDeltaMicrocredits:  -settlement.OrderReserved.General,
+			ReservedDeltaMicrocredits:  -settlement.OrderReserved.General.total(),
 			AvailableAfterMicrocredits: account.AvailableMicrocredits,
 			ReservedAfterMicrocredits:  account.ReservedMicrocredits,
 			BillingOrderID:             order.ID,
@@ -765,7 +768,7 @@ func (r *Repository) RestoreRefundedBillingOrder(id string, providerRequestID st
 			UserID:                     order.UserID,
 			Type:                       model.CreditLedgerConsume,
 			AmountMicrocredits:         -actual,
-			AvailableDeltaMicrocredits: -taken.General,
+			AvailableDeltaMicrocredits: -taken.General.total(),
 			AvailableAfterMicrocredits: account.AvailableMicrocredits,
 			ReservedAfterMicrocredits:  account.ReservedMicrocredits,
 			BillingOrderID:             order.ID,
@@ -875,7 +878,7 @@ func refundBillingOrder(tx *gorm.DB, order model.BillingOrder, errorText string)
 	}
 	now := time.Now()
 	refundTotal := released.total()
-	updates := map[string]any{"status": model.BillingStatusRefunded, "error": errorText, "refunded_amount_microcredits": refundTotal, "refunded_at": &now, "updated_at": now}
+	updates := map[string]any{"status": model.BillingStatusRefunded, "error": truncateRefundReason(errorText, 1000), "refunded_amount_microcredits": refundTotal, "refunded_at": &now, "updated_at": now}
 	if err := updateBillingOrderState(tx, order, updates); err != nil {
 		return err
 	}
@@ -885,19 +888,27 @@ func refundBillingOrder(tx *gorm.DB, order model.BillingOrder, errorText string)
 		AccountID: order.BillingAccountID, TeamID: order.TeamID, MembershipID: order.MembershipID,
 		Type:                       model.CreditLedgerRefund,
 		AmountMicrocredits:         refundTotal,
-		AvailableDeltaMicrocredits: released.General,
-		ReservedDeltaMicrocredits:  -released.General,
+		AvailableDeltaMicrocredits: released.General.total(),
+		ReservedDeltaMicrocredits:  -released.General.total(),
 		AvailableAfterMicrocredits: account.AvailableMicrocredits,
 		ReservedAfterMicrocredits:  account.ReservedMicrocredits,
 		BillingOrderID:             order.ID,
 		Model:                      order.Model,
 		ChannelID:                  order.ChannelID,
 		Scene:                      order.Scene,
-		Note:                       errorText,
+		Note:                       truncateRefundReason(errorText, 500),
 	}).Error; err != nil {
 		return err
 	}
 	return reclaimDepartedBillingAccount(tx, order)
+}
+
+func truncateRefundReason(reason string, limit int) string {
+	if utf8.RuneCountInString(reason) <= limit {
+		return reason
+	}
+	// The truncation suffix is part of the database column limit.
+	return kernel.TruncateRunes(reason, limit-len("..."))
 }
 
 // tokenUsageAmount 返回实际费用与命中的分时规则序号（0 表示基础价）。上下文档位按 usage.InputTokens

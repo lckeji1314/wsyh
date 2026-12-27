@@ -2,11 +2,11 @@ import { App, Button, Form, Input, Skeleton } from "antd";
 import { Switch } from "@/pages/admin/ui/controls";
 import { AlertTriangle, AppWindow, BadgeCheck, Check, ChevronDown, FileText, Globe2, KeyRound, LockKeyhole, Mail, MailCheck, PanelsTopLeft, RefreshCw, RotateCcw, Save, ShieldCheck, UserPlus, UsersRound } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useBlocker } from "react-router";
+import { Link, useBlocker } from "react-router";
 
 import { cn } from "@/lib/utils";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
-import { getAdminLinuxDOSetting, getAdminRegistrationSetting, updateAdminLinuxDOSetting, updateAdminRegistrationSetting, type LinuxDOSetting, type RegistrationSetting } from "@/services/api/wallet";
+import { getAdminLinuxDOSetting, getAdminRegistrationSetting, updateAdminLinuxDOSetting, updateAdminRegistrationSetting, type LinuxDOSetting, type RegistrationSetting } from "@/services/api/admin-settings";
 import type { AuthLoginMode } from "@/services/api/auth";
 import { useAuthSettingsStore } from "@/stores/use-auth-settings-store";
 import { AdminStatusBadge, configuredSecretText, SettingsSectionCard } from "./admin-ui";
@@ -25,7 +25,7 @@ const LOGIN_MODES: Array<{ mode: AuthLoginMode; label: string; description: stri
 ];
 
 const DEFAULT_AGREEMENT_TEMPLATE = `一、服务说明与接受
-欢迎使用本平台提供的 AI 影视与内容创作服务。在注册或使用本平台各项功能前，请务必仔细阅读并理解本协议。当您勾选同意或点击注册、登录按钮，即表示您已自愿接受本协议所有条款的约束。
+欢迎使用本平台提供的 AI 影视与内容创作服务。在注册或使用本平台各项功能前，请务必仔细阅读并理解本协议。请在登录或注册前勾选同意本协议，表示您已阅读并接受本协议的全部条款。
 
 二、账号注册与安全
 1. 用户在注册时应提供真实、准确、合法的个人信息，并自行妥善保管账号密码及相关凭据。
@@ -205,7 +205,8 @@ export default function AccessSettingsPanel() {
             setAgreementTitle(data.setting.agreementTitle || "");
             setAgreementContent(data.setting.agreementContent || "");
             setAgreementDirty(false);
-            message.success("服务协议已保存，注册页将立即生效");
+            void useAuthSettingsStore.getState().load({ maxAgeMs: 0 });
+            message.success("服务协议已保存，登录和注册时将展示新条款");
         } catch (error) {
             const errorMessage = error instanceof Error ? error.message : "保存服务协议失败";
             setSaveError(`${errorMessage}。未自动重试，请重新读取当前配置后再决定是否保存。`);
@@ -407,6 +408,7 @@ export default function AccessSettingsPanel() {
                     </div>
                 </div>
                 <div className="admin-access-command-actions">
+                    <Link to="/admin/settings/sms">短信渠道与验证码策略</Link>
                     {dirty ? (
                         <Button icon={<RotateCcw className="size-4" />} disabled={savingLinuxDO} onClick={resetLinuxDODraft}>
                             撤销调整
@@ -475,7 +477,7 @@ export default function AccessSettingsPanel() {
                                 <strong>注册必须通过验证码</strong>
                                 <AdminStatusBadge label="切换即保存" tone="info" />
                             </div>
-                            <p>开启时按登录注册策略验证邮箱或手机号（需先配置邮件服务）。关闭后填写的邮箱标记为“未验证”，不能用于邮箱验证码登录，用户可在账号设置中验证。注意：未验证邮箱同样会占用该地址，真实邮箱主人无法再用它注册。</p>
+                            <p>开启时按认证策略验证邮箱、手机号或两者。请先配置对应的邮件服务或短信渠道。关闭后填写的邮箱仍占用该地址，须完成验证后才能用于邮箱验证码登录。</p>
                         </div>
                         <Switch
                             checked={registration.emailVerificationRequired !== false}
@@ -643,13 +645,13 @@ export default function AccessSettingsPanel() {
                     className="admin-access-section admin-access-agreement-section"
                     icon={<FileText className="size-4" aria-hidden="true" />}
                     title="4. 服务协议名称与条款"
-                    description="注册页勾选框与弹窗展示的内容。协议名称留空时自动跟随品牌名生成，条款留空时注册页给出待补充提示。"
+                    description="登录和注册时需主动勾选协议。名称留空时自动跟随品牌名生成，条款留空时将显示待补充提示。"
                     status={<AdminStatusBadge label={agreementDirty ? "待保存" : agreementContent.trim() ? "已自定义" : "待补充"} tone={agreementDirty ? "warning" : agreementContent.trim() ? "success" : "neutral"} />}
                     footer={
                         <>
                             <div className="admin-access-footer-note">
                                 <BadgeCheck className="size-4" aria-hidden="true" />
-                                <span>保存后注册页立即生效，无需重启服务</span>
+                                <span>保存后登录和注册表单使用新条款，无需重启服务</span>
                             </div>
                             <div className="flex flex-wrap items-center gap-2">
                                 {agreementDirty ? (
@@ -665,7 +667,7 @@ export default function AccessSettingsPanel() {
                     }
                 >
                     <Form layout="vertical" requiredMark={false} disabled={loading || refreshing || savingAgreement}>
-                        <Form.Item label="协议名称" extra={`留空时自动跟随品牌名生成，即《${brandName}服务协议》。此处只需填名称本身，书名号由注册页补充。`} className="admin-access-agreement-title-field">
+                        <Form.Item label="协议名称" extra={`留空时自动跟随品牌名生成，即《${brandName}服务协议》。此处只需填名称本身，书名号由表单补充。`} className="admin-access-agreement-title-field">
                             <Input
                                 value={agreementTitle}
                                 maxLength={60}
@@ -676,7 +678,7 @@ export default function AccessSettingsPanel() {
                                 }}
                             />
                         </Form.Item>
-                        <Form.Item label="协议条款内容" extra="支持多段落文本，按空行分段展示；留空时注册页弹窗显示“服务协议内容待补充”。" className="admin-access-agreement-content-field">
+                        <Form.Item label="协议条款内容" extra="支持多段落文本，按空行分段展示；留空时协议弹窗显示“服务协议内容待补充”。" className="admin-access-agreement-content-field">
                             <Input.TextArea
                                 value={agreementContent}
                                 maxLength={20000}

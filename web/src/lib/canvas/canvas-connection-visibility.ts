@@ -21,7 +21,7 @@ export function persistCanvasHideNodeConnections(value: boolean) {
 
 /**
  * 隐藏模式只保留当前交互焦点的直接连线。
- * 该函数返回同一份结果给 Leafer 视觉层和 SVG 命中层，避免“看不见但仍能点到”的幽灵连线。
+ * 绘制、点击和框选共用可见连线，避免选中隐藏的连线。
  */
 export function filterCanvasDisplayConnections(
     connections: CanvasDisplayConnection[],
@@ -31,6 +31,7 @@ export function filterCanvasDisplayConnections(
         selectedNodeIds?: ReadonlySet<string>;
         activeNodeId?: string | null;
         selectedConnectionId?: string | null;
+        selectedConnectionIds?: ReadonlySet<string>;
     },
 ) {
     if (!options.enabled) return connections;
@@ -41,6 +42,12 @@ export function filterCanvasDisplayConnections(
     options.selectedNodeIds?.forEach((nodeId) => focusedNodeIds.add(nodeId));
 
     return connections.filter(
-        ({ connection, from, to }) => connection.id === options.selectedConnectionId || focusedNodeIds.has(connection.fromNodeId) || focusedNodeIds.has(connection.toNodeId) || focusedNodeIds.has(from.id) || focusedNodeIds.has(to.id),
+        ({ connection, from, to }) =>
+            connection.id === options.selectedConnectionId ||
+            options.selectedConnectionIds?.has(connection.id) ||
+            focusedNodeIds.has(connection.fromNodeId) ||
+            focusedNodeIds.has(connection.toNodeId) ||
+            focusedNodeIds.has(from.id) ||
+            focusedNodeIds.has(to.id),
     );
 }

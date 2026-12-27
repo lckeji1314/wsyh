@@ -67,8 +67,8 @@ func registerMCPInstallationRoutes(api *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		var req service.MCPInstallationClaim
-		if err := decodeAgentJSON(c, &req, 4096); err != nil {
-			fail(c, http.StatusBadRequest, err)
+		if err := decodeStrictJSON(c, &req, 4096); err != nil {
+			failBind(c, err)
 			return
 		}
 		result, err := svc.RedeemMCPInstallation(c.Request.Context(), ticket, c.GetHeader("X-Visitor-IP"), req)
@@ -110,8 +110,8 @@ func registerMCPInstallationRoutes(api *gin.RouterGroup, svc *service.Service) {
 			return
 		}
 		var req service.MCPInstallationInput
-		if err := decodeAgentJSON(c, &req, 8192); err != nil {
-			fail(c, http.StatusBadRequest, err)
+		if err := decodeStrictJSON(c, &req, 8192); err != nil {
+			failBind(c, err)
 			return
 		}
 		origin, err := mcpInstallationOrigin(c)

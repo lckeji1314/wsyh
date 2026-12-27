@@ -25,23 +25,28 @@ async function addDrawing(archive: MediaPackage, project: CanvasProject, drawing
     return saved;
 }
 
-export async function exportCanvasProjects(projects: CanvasProject[], fileName = "画布", options: { includeLocalDrawings?: boolean; assertActive?: () => void } = {}): Promise<void> {
+export async function exportCanvasProjects(projects: CanvasProject[], fileName = "画布", options: { includeLocalDrawings?: boolean; assertActive?: () => void; onProgress?: (label: string) => void } = {}): Promise<void> {
     options.assertActive?.();
     const archive = new MediaPackage();
     const items: CanvasProjectExportItem[] = [];
-    // Snapshot once so edits during asynchronous blob reads cannot change the manifest midway.
+    // 固定快照，避免读取素材期间的编辑改变导出清单。
     const snapshot = structuredClone(projects);
     const projectIds = new Set<string>();
     for (const project of snapshot) {
         if (projectIds.has(project.id)) throw new Error("不能重复导出同一个画布项目");
         projectIds.add(project.id);
         const directory = `projects/${packageSegment(project.id)}`;
-        const files = await archive.collect(referencedStorageKeys(project), `${directory}/files`);
+        const label = `画布 ${items.length + 1}/${snapshot.length}`;
+        const files = await archive.collect(referencedStorageKeys(project), `${directory}/files`, undefined, (completed, total) => {
+            options.assertActive?.();
+            options.onProgress?.(`${label}：正在读取素材 ${completed}/${total}…`);
+        });
         options.assertActive?.();
         const drawingDocuments: CanvasDrawingExport[] = [];
         if (options.includeLocalDrawings !== false) {
             const ids = new Set(project.nodes.flatMap((node) => (node.type === "drawing" && node.metadata?.drawingId ? [node.metadata.drawingId] : [])));
             for (const drawingId of ids) {
+                options.onProgress?.(`${label}：正在读取绘图…`);
                 const document = await addDrawing(archive, project, drawingId, directory, options.assertActive);
                 if (document) drawingDocuments.push(document);
             }
@@ -49,6 +54,7 @@ export async function exportCanvasProjects(projects: CanvasProject[], fileName =
         items.push({ project, files, drawingDocuments });
     }
     const manifest: CanvasExportFile = { app: "yingce", version: 4, exportedAt: new Date().toISOString(), projects: items };
+    options.onProgress?.("正在打包 ZIP，完成后将开始下载…");
     const blob = await archive.finish("projects.json", manifest);
     options.assertActive?.();
     saveAs(blob, `${downloadName(fileName)}.zip`);

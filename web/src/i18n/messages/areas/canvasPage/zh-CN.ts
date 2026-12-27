@@ -292,6 +292,7 @@ export const zhCN = {
     viewportHint: {
         empty: "当前视野内没有节点",
         show: "返回节点",
+        nearest: "返回最近节点",
         dismiss: "关闭提示",
     },
     editActions: {

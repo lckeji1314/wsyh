@@ -120,6 +120,7 @@
 
 /* ===== 新建流程：铺满工作区的三栏 ===== */
 .drama-create-page {
+    position: relative;
     container: drama-create / inline-size;
 }
 .drama-compose-head {
@@ -144,6 +145,139 @@
 }
 .drama-compose-empty .drama-compose-head {
     padding: 0;
+}
+
+.drama-compose-empty .drama-drop {
+    flex: 1 0 auto;
+}
+
+.drama-import-drop-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: var(--z-panel);
+    pointer-events: none;
+    padding: var(--space-4);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-3);
+    background: color-mix(in oklab, var(--surface) 88%, transparent);
+    border: 1px solid var(--workspace-accent);
+    color: var(--workspace-accent);
+    text-align: center;
+}
+.drama-import-drop-overlay strong {
+    font-size: var(--fs-title);
+    font-weight: 600;
+}
+.drama-import-drop-overlay span {
+    font-size: var(--fs-body);
+    color: var(--drama-muted);
+}
+.drama-import-summary {
+    min-width: 0;
+    font-size: var(--fs-tiny);
+    color: var(--drama-muted);
+    line-height: 1.6;
+}
+.drama-import-summary summary {
+    cursor: pointer;
+    color: var(--foreground);
+}
+.drama-import-hint {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-md);
+    background: var(--workspace-accent-soft);
+    font-size: var(--fs-tiny);
+    color: var(--foreground);
+    line-height: 1.5;
+}
+.drama-import-warn {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-md);
+    background: color-mix(in oklab, var(--drama-warn) 12%, transparent);
+    color: var(--drama-warn);
+    font-size: var(--fs-tiny);
+    line-height: 1.5;
+}
+.drama-import-chapter-list {
+    max-height: 10rem;
+    overflow-y: auto;
+    margin-top: var(--space-2);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+}
+.drama-import-chapter-item {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    font-size: var(--fs-tiny);
+}
+.drama-import-chapter-item.is-warn {
+    background: color-mix(in oklab, var(--drama-warn) 12%, transparent);
+    color: var(--drama-warn);
+}
+.drama-import-chapter-num {
+    font-size: var(--fs-micro);
+    color: var(--drama-muted);
+    font-variant-numeric: tabular-nums;
+}
+.drama-import-chapter-title {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.drama-import-chapter-item small {
+    color: var(--drama-muted);
+    font-variant-numeric: tabular-nums;
+}
+.drama-import-chapter-more {
+    text-align: center;
+    font-size: var(--fs-micro);
+    color: var(--drama-muted);
+    padding-top: var(--space-1);
+}
+.drama-import-foot-meta {
+    font-size: var(--fs-tiny);
+    color: var(--drama-muted);
+}
+.drama-compose-switch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 4px 2px;
+}
+.drama-compose-switch-row > span {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+.drama-compose-switch-row strong {
+    font-size: var(--fs-tiny);
+    font-weight: 500;
+    color: var(--foreground);
+}
+.drama-compose-switch-row small {
+    font-size: var(--fs-micro);
+    color: var(--drama-faint);
+    line-height: 1.4;
 }
 
 .drama-drop {
@@ -177,7 +311,8 @@
 }
 .drama-paste-editor {
     display: grid;
-    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(10rem, 1fr) auto;
     gap: var(--space-3);
     width: 100%;
     flex: 1;

@@ -228,29 +228,55 @@ func storageConnectionTestError(provider string, operation string, cause error) 
 	return WrapAppError(http.StatusBadGateway, fmt.Sprintf("%s %s测试失败，请检查 Endpoint、Bucket、访问密钥和存储桶权限", providerName, operation), cause)
 }
 
-func (s *Service) createTestedStorageLocation(scope string, ownerID string, value ossSettingValue, testedDigest string, testedAt time.Time) error {
-	digest := storageLocationDigest(value)
+func (s *Service) newStorageLocation(scope, ownerID string, value ossSettingValue) (*model.StorageLocation, error) {
 	stored, err := s.encryptOSSSettingSecrets(value)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	stored.Enabled = true
 	stored.StorageLocationID = ""
 	encoded, err := json.Marshal(stored)
 	if err != nil {
+		return nil, err
+	}
+	return &model.StorageLocation{ID: newID(), Scope: scope, OwnerID: ownerID, Provider: value.Provider, LocationDigest: storageLocationDigest(value), ValueJSON: string(encoded)}, nil
+}
+
+func (s *Service) createTestedStorageLocation(scope string, ownerID string, value ossSettingValue, testedDigest string, testedAt time.Time) error {
+	location, err := s.newStorageLocation(scope, ownerID, value)
+	if err != nil {
 		return err
 	}
-	location := &model.StorageLocation{ID: newID(), Scope: scope, OwnerID: ownerID, Provider: value.Provider, LocationDigest: digest, ValueJSON: string(encoded), TestedDigest: testedDigest, TestedAt: &testedAt}
+	location.TestedDigest, location.TestedAt = testedDigest, &testedAt
 	if err := s.repo.CreateStorageLocation(location); err != nil {
-		// Another test may already have created and published this location.
-		// Its configuration and proof must never be replaced by this old test.
-		_, lookupErr := s.repo.StorageLocationByDigest(scope, ownerID, value.Provider, digest)
+		// 迟到的连接测试不能替换已发布的配置与测试结果。
+		_, lookupErr := s.repo.StorageLocationByDigest(scope, ownerID, value.Provider, location.LocationDigest)
 		if lookupErr == nil {
 			return NewAppError(http.StatusConflict, "存储配置在测试期间已变化，请重新测试")
 		}
 		return err
 	}
 	return nil
+}
+
+func (s *Service) upsertStorageLocation(scope, ownerID string, value ossSettingValue) (*model.StorageLocation, error) {
+	digest := storageLocationDigest(value)
+	location, err := s.repo.StorageLocationByDigest(scope, ownerID, value.Provider, digest)
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return location, err
+	}
+	location, err = s.newStorageLocation(scope, ownerID, value)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.repo.CreateStorageLocation(location); err != nil {
+		// 多实例首次上传可能同时登记同一位置；只有相同唯一键已存在时才复用。
+		if existing, lookupErr := s.repo.StorageLocationByDigest(scope, ownerID, value.Provider, digest); lookupErr == nil {
+			return existing, nil
+		}
+		return nil, err
+	}
+	return location, nil
 }
 
 func (s *Service) storageLocationValue(id string) (*model.StorageLocation, ossSettingValue, error) {

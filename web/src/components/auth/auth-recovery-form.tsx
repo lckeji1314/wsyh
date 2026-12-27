@@ -5,12 +5,114 @@ import { useTranslation } from "react-i18next";
 
 import type { AuthView } from "@/lib/auth-entry";
 import { resetPassword, sendPasswordResetEmailCode, type AuthSettings } from "@/services/api/auth";
-import { AuthNotice } from "./auth-form-parts";
+import { emptyVerification } from "@/services/api/verification";
+import { AuthNotice, AuthTabs, authTabId, authTabPanelId } from "./auth-form-parts";
+import { VerificationFields } from "./verification-fields";
 import { CaptchaCancelledError, useAuthCaptcha } from "./use-auth-captcha";
 
 type RecoveryStage = "request" | "reset";
 
-export function AuthRecoveryForm({ settings, onViewChange }: { settings: AuthSettings | null; onViewChange: (view: AuthView) => void }) {
+type RecoveryProps = { settings: AuthSettings | null; onViewChange: (view: AuthView) => void };
+
+export function AuthRecoveryForm(props: RecoveryProps) {
+    const { t } = useTranslation();
+    const tabsId = useId();
+    const [choice, setChoice] = useState<"sms" | "email">("sms");
+    const sms = props.settings?.smsPasswordReset;
+    const email = props.settings?.emailEnabled;
+    if (!sms) return <EmailRecoveryForm {...props} />;
+    if (!email) return <SMSRecoveryForm {...props} />;
+    return (
+        <div className="auth-form-fields">
+            <AuthTabs<"sms" | "email">
+                id={tabsId}
+                label={t("auth.panel.recoveryTitle")}
+                items={[
+                    { value: "sms", label: t("auth.verification.smsCode") },
+                    { value: "email", label: t("auth.verification.emailCode") },
+                ]}
+                value={choice}
+                onChange={setChoice}
+            />
+            <div role="tabpanel" id={authTabPanelId(tabsId)} aria-labelledby={authTabId(tabsId, choice)}>
+                {choice === "sms" ? <SMSRecoveryForm {...props} /> : <EmailRecoveryForm {...props} />}
+            </div>
+        </div>
+    );
+}
+
+function SMSRecoveryForm({ settings, onViewChange }: RecoveryProps) {
+    const { t } = useTranslation();
+    const { message } = App.useApp();
+    const fieldId = useId();
+    const captcha = useAuthCaptcha(settings?.captcha, "sms-password-recovery");
+    const [draft, setDraft] = useState({ ...emptyVerification });
+    const [password, setPassword] = useState("");
+    const [confirm, setConfirm] = useState("");
+    const [busy, setBusy] = useState(false);
+    const submit = async (event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        if (!draft.ticket || draft.smsCode.length !== 6 || busy || captcha.busy) return;
+        if (password !== confirm) {
+            message.error(t("auth.recovery.mismatch"));
+            return;
+        }
+        setBusy(true);
+        try {
+            await resetPassword({ phone: draft.phone, ticket: draft.ticket, smsCode: draft.smsCode, password });
+            message.success(t("auth.recovery.success"));
+            onViewChange("login");
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : t("auth.recovery.failed"));
+        } finally {
+            setBusy(false);
+        }
+    };
+    return (
+        <form className="auth-form" onSubmit={submit}>
+            <VerificationFields method="sms" purpose="password_reset" value={draft} onChange={setDraft} disabled={busy} captcha={captcha} />
+            {captcha.widget}
+            <div className="auth-field">
+                <label htmlFor={`${fieldId}-password`}>{t("auth.recovery.newPassword")}</label>
+                <Input.Password
+                    id={`${fieldId}-password`}
+                    size="large"
+                    prefix={<LockKeyhole aria-hidden />}
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    aria-label={t("auth.recovery.newPassword")}
+                    placeholder={t("auth.recovery.passwordPlaceholder")}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                />
+            </div>
+            <div className="auth-field">
+                <label htmlFor={`${fieldId}-confirm`}>{t("auth.recovery.confirmPassword")}</label>
+                <Input.Password
+                    id={`${fieldId}-confirm`}
+                    size="large"
+                    prefix={<LockKeyhole aria-hidden />}
+                    required
+                    minLength={8}
+                    autoComplete="new-password"
+                    aria-label={t("auth.recovery.confirmPassword")}
+                    placeholder={t("auth.recovery.confirmPlaceholder")}
+                    value={confirm}
+                    onChange={(e) => setConfirm(e.target.value)}
+                />
+            </div>
+            <Button type="primary" htmlType="submit" size="large" block loading={busy} disabled={!draft.ticket || draft.smsCode.length !== 6 || captcha.busy}>
+                {t("auth.recovery.submit")}
+            </Button>
+            <button type="button" className="auth-form-link" onClick={() => onViewChange("login")}>
+                {t("auth.recovery.back")}
+            </button>
+        </form>
+    );
+}
+
+function EmailRecoveryForm({ settings, onViewChange }: RecoveryProps) {
     const { message } = App.useApp();
     const { t } = useTranslation();
     const fieldId = useId();

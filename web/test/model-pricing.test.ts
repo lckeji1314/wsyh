@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { modelQuoteDescription, modelQuoteRequest, systemModelQuoteRequest, normalizeTierResolution, priceTierSummaryLabel, priceTiersForCurrentSelection, requestCreditCost, tokenPriceRuleDescription } from "../src/lib/model-pricing";
-import type { TokenPriceRule } from "../src/services/api/wallet";
+import type { TokenPriceRule } from "../src/services/api/admin-pricing";
 import { defaultModelCapabilityConfig } from "../src/lib/model-capabilities";
 import type { ModelRequirements } from "../src/lib/model-selection";
 import { createModelChannel, defaultConfig, normalizeConfigSnapshot, resolveModelChannel, type AiConfig } from "../src/stores/use-config-store";

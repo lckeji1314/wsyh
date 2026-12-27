@@ -397,7 +397,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
     const directionsRecovered = useRef("");
     const directionsPending = Boolean(draft.directionsTaskId && !draft.creativeDirectionId && (!directionsTask || !terminal(directionsTask.status)));
     const [project, setProject] = useState<EcommerceProject | null>(null);
-    const savedDraft = useMemo(() => (project ? projectDraft(project) : undefined), [project]);
+    const savedDraft = useMemo(() => (project ? projectDraft(project, "preview") : undefined), [project]);
     useEffect(() => {
         if (!project?.id || !draft.creativeDirectionId || chosenDirection) return;
         try {
@@ -2141,7 +2141,13 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
             }
             return;
         }
-        const original = projectDraft(projectRef.current);
+        let original: EcommerceDraft;
+        try {
+            original = projectDraft(projectRef.current);
+        } catch (cause) {
+            message.error(errorText(cause));
+            return;
+        }
         if (original.referenceMode === "detail") {
             message.info("逐屏参考保留完整屏序，可选择需要的屏导出或重新策划");
             return;
@@ -2888,7 +2894,7 @@ function EcommerceWorkspace({ scope }: { scope: string }) {
         setBusy(true);
         try {
             const nextDraft = ensureModelDraft(source);
-            const nextPlan = continueCommercePlan(candidate, plan, savedDraft);
+            const nextPlan = continueCommercePlan(candidate, plan, project ? projectDraft(project) : undefined);
             nextPlan.inputSignature = commerceInputSignature(nextDraft);
             await save(nextDraft, nextPlan, session, { advanceRound: true });
             if (!isCurrent(session)) return;

@@ -8,6 +8,29 @@ import (
 	"yingce/backend/internal/model"
 )
 
+func TestDramaStrictCastReferencesBeforeVideoWaitShortcuts(t *testing.T) {
+	cast := model.DramaCast{ID: "lead", Kind: "character", Name: "白泽", Appearance: "白衣", ImageStatus: model.DramaMediaFailed}
+	lookup := func(id string) (model.DramaCast, bool) { return cast, id == cast.ID }
+	textOnly := func(DramaModelChoice) (dramaVideoProfile, error) {
+		return dramaVideoProfile{Operations: []string{"text_to_video"}, video: &VideoCapabilityConfig{}}, nil
+	}
+	episode := &model.DramaEpisode{Stage: model.DramaEpisodeVideo}
+	segments := []model.DramaSegment{{VideoStatus: model.DramaMediaQueued, PromptStatus: model.DramaMediaReady, VideoPrompt: "白泽回头。"}}
+	shots := []model.DramaShot{{CastIDsJSON: encodeStringList([]string{cast.ID})}}
+	for _, status := range []string{model.DramaStatusPaused, model.DramaStatusRunning} {
+		p := &model.DramaProduction{Status: status}
+		wait := func(strict bool) string {
+			return dramaVideoWaitReason(DramaSettings{StrictCastReferences: strict}, p, episode, segments, 0, shots, lookup, textOnly, false, status == model.DramaStatusPaused)
+		}
+		if reason := wait(true); !strings.Contains(reason, cast.Name) {
+			t.Errorf("%s: expected a wait for the failed lead reference, got %q", status, reason)
+		}
+		if reason := wait(false); reason != "" {
+			t.Errorf("%s: unexpected wait without strict references: %q", status, reason)
+		}
+	}
+}
+
 func TestDramaPausedSegmentWaitsForRequestedPreviousTail(t *testing.T) {
 	service, upstream := newDramaTestService(t)
 	const owner = "usr-drama"

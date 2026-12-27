@@ -2,7 +2,7 @@ import localforage from "localforage";
 
 import type { CanvasDrawingEngine } from "@/lib/canvas/canvas-drawing-engine";
 import { readImageMeta } from "@/lib/image-utils";
-import { getActiveUserScope } from "@/lib/user-scope";
+import { getActiveUserScope, captureUserSession, assertCurrentUserSession } from "@/lib/user-scope";
 import { imageToDataUrl } from "@/services/image-storage";
 
 export type CanvasDrawingSnapshot = {
@@ -44,10 +44,42 @@ function drawingKey(projectId: string, drawingId: string) {
     return `${getActiveUserScope()}:${projectId}:${drawingId}`;
 }
 
-export async function loadCanvasDrawing(projectId: string, drawingId: string) {
+export async function loadCanvasDrawing(projectId: string, drawingId: string, options: { hydrateImages?: boolean } = {}) {
     if (!projectId || !drawingId) return null;
+    const session = captureUserSession();
     const saved = await drawingStore.getItem<CanvasDrawingSnapshot | LegacyCanvasDrawingSnapshot>(drawingKey(projectId, drawingId));
-    return normalizeCanvasDrawingSnapshot(saved);
+    const normalized = normalizeCanvasDrawingSnapshot(saved || (await importedDrawing(projectId, drawingId)));
+    assertCurrentUserSession(session);
+    if (normalized?.engine !== "excalidraw" || options.hydrateImages === false || !normalized.snapshot || typeof normalized.snapshot !== "object") return normalized;
+    const snapshot = normalized.snapshot as Record<string, unknown>;
+    if (!snapshot.files || typeof snapshot.files !== "object") return normalized;
+    const files: Record<string, unknown> = {};
+    for (const [id, value] of Object.entries(snapshot.files)) {
+        if (!value || typeof value !== "object") {
+            files[id] = value;
+            continue;
+        }
+        const file = value as Record<string, unknown>;
+        if (typeof file.dataURL !== "string" || file.dataURL.startsWith("data:")) {
+            files[id] = file;
+            continue;
+        }
+        const resourceId = file.dataURL.match(/\/resources\/([\w-]+)\/file/)?.[1];
+        const dataURL = await imageToDataUrl({ url: file.dataURL, storageKey: resourceId ? `resource:${resourceId}` : undefined });
+        assertCurrentUserSession(session);
+        files[id] = { ...file, dataURL };
+    }
+    return { ...normalized, snapshot: { ...snapshot, files } };
+}
+
+async function importedDrawing(projectId: string, drawingId: string) {
+    const { useCanvasStore } = await import("@/stores/canvas/use-canvas-store");
+    return (
+        useCanvasStore
+            .getState()
+            .openProject(projectId)
+            ?.nodes.find((node) => node.metadata?.drawingId === drawingId)?.metadata?.drawingDocument || null
+    );
 }
 
 export async function saveCanvasDrawing(projectId: string, drawingId: string, engine: CanvasDrawingEngine, snapshot: unknown, previous?: CanvasDrawingSnapshot | null, preview?: Blob | null, render?: CanvasDrawingRenderDraft | null) {
@@ -63,17 +95,18 @@ export async function saveCanvasDrawing(projectId: string, drawingId: string, en
         shapeCount: summary.shapeCount,
         pageCount: Math.min(summary.pageCount, 1),
     };
-    await drawingStore.setItem(drawingKey(projectId, drawingId), next);
-    if (preview) await drawingPreviewStore.setItem(drawingKey(projectId, drawingId), preview);
-    else if (preview === null) await drawingPreviewStore.removeItem(drawingKey(projectId, drawingId));
+    const key = drawingKey(projectId, drawingId);
+    await drawingStore.setItem(key, next);
+    if (preview) await drawingPreviewStore.setItem(key, preview);
+    else if (preview === null) await drawingPreviewStore.removeItem(key);
     if (render) {
-        await drawingRenderStore.setItem<CanvasDrawingRender>(drawingKey(projectId, drawingId), {
+        await drawingRenderStore.setItem<CanvasDrawingRender>(key, {
             ...render,
             version: 1,
             revision,
             updatedAt,
         });
-    } else if (render === null) await drawingRenderStore.removeItem(drawingKey(projectId, drawingId));
+    } else if (render === null) await drawingRenderStore.removeItem(key);
     return next;
 }
 
@@ -98,12 +131,23 @@ export async function createCanvasDrawingFromImage(projectId: string, drawingId:
 
 export async function loadCanvasDrawingPreview(projectId: string, drawingId: string) {
     if (!projectId || !drawingId) return null;
-    return drawingPreviewStore.getItem<Blob>(drawingKey(projectId, drawingId));
+    const preview = await drawingPreviewStore.getItem<Blob>(drawingKey(projectId, drawingId));
+    if (preview) return preview;
+    const document = await importedDrawing(projectId, drawingId);
+    if (!document?.previewStorageKey) return null;
+    const { getImageBlob } = await import("@/services/image-storage");
+    return getImageBlob(document.previewStorageKey);
 }
 
 export async function loadCanvasDrawingRender(projectId: string, drawingId: string) {
     if (!projectId || !drawingId) return null;
-    return drawingRenderStore.getItem<CanvasDrawingRender>(drawingKey(projectId, drawingId));
+    const saved = await drawingRenderStore.getItem<CanvasDrawingRender>(drawingKey(projectId, drawingId));
+    if (saved) return saved;
+    const document = await importedDrawing(projectId, drawingId);
+    if (!document?.generationRender) return null;
+    const { getImageBlob } = await import("@/services/image-storage");
+    const blob = await getImageBlob(document.generationRender.storageKey);
+    return blob ? { ...document.generationRender, blob, version: 1 as const, revision: document.revision, updatedAt: document.updatedAt } : null;
 }
 
 export async function saveCanvasDrawingRenderPublication(projectId: string, drawingId: string, revision: number, publication: Pick<CanvasDrawingRenderDraft, "storageKey" | "url">) {
@@ -133,8 +177,10 @@ export async function removeProjectDrawings(projectId: string) {
     );
 }
 
-export async function cloneCanvasDrawing(projectId: string, sourceDrawingId: string, targetDrawingId: string) {
+export async function cloneCanvasDrawing(projectId: string, sourceDrawingId: string, targetDrawingId: string, targetProjectId = projectId) {
+    const session = captureUserSession();
     const [source, preview, render] = await Promise.all([loadCanvasDrawing(projectId, sourceDrawingId), loadCanvasDrawingPreview(projectId, sourceDrawingId), loadCanvasDrawingRender(projectId, sourceDrawingId)]);
+    assertCurrentUserSession(session);
     if (!source) return null;
     const renderDraft = render
         ? ({
@@ -148,7 +194,7 @@ export async function cloneCanvasDrawing(projectId: string, sourceDrawingId: str
               url: render.url,
           } satisfies CanvasDrawingRenderDraft)
         : undefined;
-    return saveCanvasDrawing(projectId, targetDrawingId, source.engine, source.snapshot, null, preview || undefined, renderDraft);
+    return saveCanvasDrawing(targetProjectId, targetDrawingId, source.engine, source.snapshot, null, preview || undefined, renderDraft);
 }
 
 export function summarizeCanvasDrawing(engine: CanvasDrawingEngine, snapshot: unknown) {

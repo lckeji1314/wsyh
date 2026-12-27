@@ -2,9 +2,10 @@ import { workspaceTeamId } from "@/lib/workspace-routes";
 import { hasCreationReferenceDrop, readCreationReferenceDrop, type CreationReferenceDrop } from "./creation-reference-drop";
 import { ImageSizePicker } from "@/components/image-size-picker";
 import { ImageParameterFields } from "@/components/image-parameter-fields";
+import { ParameterSettingSection, VideoDurationMenu, VideoSettingsMenu } from "@/components/video-parameter-fields";
 import { imageResolutionUsesQuality, imageSizePresets } from "@/lib/image-size-presets";
 import { createPortal } from "react-dom";
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type RefObject } from "react";
 import { Button, Popover } from "antd";
 import { useTranslation } from "react-i18next";
 import { useWorkspaceTopBarMount } from "@/components/layout/workspace-top-bar-extension";
@@ -13,22 +14,20 @@ import { Switch } from "@/components/ui/base/switch";
 import { Reorder, motion, useReducedMotion } from "motion/react";
 import { THINKING_LEVEL_LABELS, type ThinkingLevel, type ThinkingRequest } from "@/lib/text-thinking";
 import { ThinkingLevelSlider } from "@/components/thinking-level-slider";
-import { ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, Clock3, LoaderCircle, Maximize2, Plus, SlidersHorizontal, Trash2, X, PenLine } from "lucide-react";
+import { ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Clapperboard, LoaderCircle, Maximize2, Plus, SlidersHorizontal, Trash2, X, PenLine } from "lucide-react";
 
 import { WorkingGlow } from "@/components/ai/working-indicator";
-import { formatVideoResolutionLabel as videoResolutionLabel } from "@/lib/video-generation-options";
 import { CanvasResourceMentionTextarea } from "@/components/canvas/canvas-resource-mention-textarea";
 import { VoiceRecordingButton } from "@/components/conversation/voice-recording-button";
 import { HoverBorderGradient } from "@/components/ui/aceternity/hover-border-gradient";
 import { SpotlightSurface } from "@/components/ui/aceternity/spotlight-surface";
-import { ModelPicker } from "@/components/model-picker";
+import { CreationModelPicker } from "./creation-model-picker";
 import { CreationModeMenu } from "@/components/creation-mode-menu";
 import { CreditSymbol, requestCreditCost } from "@/constant/credits";
 import { ASSET_CATEGORY_LABELS } from "@/lib/asset-category";
 import { formatShotOrdinal } from "@/lib/shot-label";
 import { buildImageResolutionOptions, formatImageResolutionSize, supportsImageResolutionPresets } from "@/lib/image-resolution-tiers";
-import { videoDurationOptions, type ImageCapabilityConfig, type VideoCapabilityConfig } from "@/lib/model-capabilities";
-import { preserveVideoSettings as normalizeVideoValue } from "@/lib/media-settings";
+import type { ImageCapabilityConfig, VideoCapabilityConfig } from "@/lib/model-capabilities";
 import { mediaSettingIssues } from "@/lib/media-settings";
 import { MediaSettingsNotice } from "@/components/media-settings-notice";
 import { inferVideoOperation, mergedImageCapabilityConfig, modelRequestOptions, type ModelRequirements } from "@/lib/model-selection";
@@ -41,7 +40,7 @@ import { useGenerationBatchLimit, batchQuoteTotal } from "@/lib/generation-batch
 import type { PromptOptimizerProvider } from "@/lib/plugins/plugin-types";
 import { type CreationReference } from "./creation-references";
 import { creationAttachmentKind, splitCreationAttachments, type CreationAttachment, type CreationMode } from "./creation-assets";
-import { countOptions, modeLabels, qualityOptions, resolutionOptions, type CreationShotRailEntry } from "./creation-types";
+import { countOptions, modeLabels, qualityOptions, type CreationShotRailEntry } from "./creation-types";
 import { creationMessageNeedsResultSync } from "./creation-conversations";
 import "./creation-product.css";
 import "./creation-scrollbars.css";
@@ -519,25 +518,34 @@ export function CreationComposer(props: ComposerProps) {
         </>
     );
     const modelControl = (
-        <ModelPicker
+        <CreationModelPicker
             config={props.config}
             value={props.model}
             onChange={props.onModelChange}
-            capability={props.mode}
+            mode={props.mode}
             requirements={props.modelRequirements}
-            className="creation-model-picker"
-            placeholder={props.mode === "text" ? "选择 Agent 模型" : `选择${modeLabels[props.mode]}模型`}
-            showSelectedPrice={false}
-            showOptionPrices
-            variant="creation"
+            placeholder={props.mode === "text" ? "选择 Agent 模型" : undefined}
             onOpenChange={setModelPickerOpen}
         />
     );
     const parameterControls = (
         <>
-            {props.mode === "video" || (props.mode === "image" && imageSettingsSupported) ? <GenerationSettingsMenu {...props} onOpenChange={setGenerationSettingsOpen} /> : null}
+            {props.mode === "video" ? (
+                <VideoSettingsMenu
+                    profile={props.videoProfile}
+                    ratio={props.ratio}
+                    onRatioChange={props.setRatio}
+                    videoQuality={props.videoQuality}
+                    onVideoQualityChange={props.setVideoQuality}
+                    videoPromptOptimization={props.config.videoPromptOptimization}
+                    onVideoPromptOptimizationChange={props.setVideoPromptOptimization}
+                    onOpenChange={setGenerationSettingsOpen}
+                />
+            ) : props.mode === "image" && imageSettingsSupported ? (
+                <GenerationSettingsMenu {...props} onOpenChange={setGenerationSettingsOpen} />
+            ) : null}
             {props.mode === "audio" || props.mode === "model" ? <CreationProtocolSettings {...props} disabled={interactionBusy} onOpenChange={setProtocolSettingsOpen} /> : null}
-            {props.mode === "video" ? <DurationMenu profile={props.videoProfile} seconds={props.seconds} onChange={props.setSeconds} onOpenChange={setDurationMenuOpen} /> : null}
+            {props.mode === "video" ? <VideoDurationMenu profile={props.videoProfile} seconds={props.seconds} onChange={props.setSeconds} onOpenChange={setDurationMenuOpen} /> : null}
             {props.mode === "text" && !props.canvasEntry ? (
                 <TextSettingsMenu
                     key={props.model}
@@ -897,9 +905,9 @@ function TextSettingsMenu({
                     }}
                 >
                     {levels.length ? (
-                        <SettingSection title="思考等级">
+                        <ParameterSettingSection title="思考等级">
                             <ThinkingControl levels={levels} value={value} resolvedLevel={resolvedLevel} onChange={onChange} disabled={disabled} />
-                        </SettingSection>
+                        </ParameterSettingSection>
                     ) : null}
                     <div className="creation-text-streaming">
                         <span>流式输出</span>
@@ -946,24 +954,19 @@ function GenerationSettingsMenu(props: ComposerProps & { onOpenChange?: (open: b
     const mergedProfile = mergedImageCapabilityConfig(props.config, props.model || props.config.imageModel);
     const usesImageResolutionPicker = props.mode === "image" && supportsImageResolutionPresets(mergedProfile.size);
     const imageResolutionOptions = usesImageResolutionPicker ? buildImageResolutionOptions(mergedProfile.size.values) : [];
-    const ratios = props.videoProfile.ratios;
     const referenceImageSize = props.mode === "image" && mergedProfile.size.allowCustom ? props.referenceImageSize : undefined;
     const referenceImageSizeValue = referenceImageSize ? String(referenceImageSize.width) + "x" + String(referenceImageSize.height) : "";
     const referenceImageSizeLabel = referenceImageSize ? String(referenceImageSize.width) + " × " + String(referenceImageSize.height) : "";
     const referenceImageSizeSelected = Boolean(referenceImageSizeValue && props.ratio === referenceImageSizeValue);
-    const resolutions = props.mode === "video" ? props.videoProfile.resolutions.map((value) => ({ value: value.replace(/p$/i, ""), label: videoResolutionLabel(value) })) : resolutionOptions;
     const selectReferenceImageSize = () => {
         if (!referenceImageSizeValue) return;
         props.setRatio(referenceImageSizeValue);
     };
-    const videoResolutionSupported = props.mode === "video" && resolutions.length > 0;
-    const imageSummary = [
+    const summary = [
         ...(mergedProfile.size.parameter !== "none" ? [referenceImageSizeSelected ? referenceImageSizeLabel : usesImageResolutionPicker ? formatImageResolutionSize(props.ratio, imageResolutionOptions) : props.ratio] : []),
         ...(props.imageProfile.quality.supported ? [qualityLabel] : []),
         ...(imageBatchLimit > 1 ? [t("create.page.imageCount", { count: props.count })] : []),
     ].join(" · ");
-    const videoRatioSupported = props.mode === "video" && ratios.length > 0;
-    const summary = props.mode === "video" ? [...(videoRatioSupported ? [props.ratio] : []), ...(videoResolutionSupported ? [videoResolutionLabel(props.videoQuality)] : [])].join(" · ") : imageSummary;
     const panel =
         props.mode === "image" && props.imageProfile.parameters ? (
             <div className="creation-parameter-menu max-h-[65vh] overflow-y-auto">
@@ -986,7 +989,7 @@ function GenerationSettingsMenu(props: ComposerProps & { onOpenChange?: (open: b
             </div>
         ) : (
             <div className="creation-parameter-menu">
-                {props.mode === "image" ? (
+                {
                     <ImageSizePicker
                         profile={mergedProfile}
                         size={props.ratio}
@@ -998,87 +1001,52 @@ function GenerationSettingsMenu(props: ComposerProps & { onOpenChange?: (open: b
                             if (resolution) props.setImageResolution(resolution);
                         }}
                     />
-                ) : videoRatioSupported ? (
-                    <SettingSection title="画幅" value={props.ratio}>
-                        <div className="creation-choice-grid is-ratio">
-                            {ratios.map((value) => (
-                                <button key={value} type="button" aria-pressed={value === props.ratio} className={value === props.ratio ? "is-selected" : ""} onClick={() => props.setRatio(value)}>
-                                    <span className="creation-ratio-preview">
-                                        <span style={ratioPreviewStyle(value)} />
-                                    </span>
-                                    <span>{value}</span>
-                                </button>
-                            ))}
-                        </div>
-                    </SettingSection>
-                ) : null}
+                }
                 {props.mode === "image" && referenceImageSizeValue ? (
                     <button type="button" className="creation-custom-trigger" onClick={selectReferenceImageSize}>
                         使用参考图尺寸 · {referenceImageSizeLabel}
                     </button>
                 ) : null}
-                {props.mode === "video" ? (
-                    <>
-                        {videoResolutionSupported ? (
-                            <SettingSection title="清晰度" value={videoResolutionLabel(props.videoQuality)}>
-                                <div className="creation-choice-grid is-resolution">
-                                    {resolutions.map((option) => (
-                                        <button key={option.value} type="button" aria-pressed={option.value === props.videoQuality} className={option.value === props.videoQuality ? "is-selected" : ""} onClick={() => props.setVideoQuality(option.value)}>
-                                            {option.label}
-                                        </button>
-                                    ))}
+                <>
+                    {props.imageProfile.quality.supported && !imageResolutionUsesQuality(mergedProfile) ? (
+                        <ParameterSettingSection title={activeQualityOptions.some((item) => item.value === "1k" || item.value === "2k") ? "分辨率" : "图片质量"} value={qualityLabel}>
+                            <div className="creation-choice-grid is-quality">
+                                {activeQualityOptions.map((option) => (
+                                    <button key={option.value} type="button" aria-pressed={option.value === props.quality} className={option.value === props.quality ? "is-selected" : ""} onClick={() => props.setQuality(option.value)}>
+                                        <span>{option.label}</span>
+                                        <small>{option.description}</small>
+                                    </button>
+                                ))}
+                            </div>
+                        </ParameterSettingSection>
+                    ) : null}
+                    {imageBatchLimit > 1 ? (
+                        <ParameterSettingSection title="生成张数" value={`${props.count} 张`}>
+                            <div className="creation-parameter-content">
+                                <div className="creation-choice-grid is-count">
+                                    {countOptions
+                                        .filter((option) => Number(option) <= imageBatchLimit)
+                                        .map((option) => (
+                                            <button key={option} type="button" aria-pressed={option === props.count} className={option === props.count ? "is-selected" : ""} onClick={() => props.setCount(option)}>
+                                                {option}
+                                            </button>
+                                        ))}
                                 </div>
-                            </SettingSection>
-                        ) : null}
-                        {props.videoProfile.promptOptimization?.supported ? (
-                            <label className="flex items-center justify-between gap-3 text-[var(--fs-sm)]">
-                                <span>提示词优化</span>
-                                <Switch aria-label="提示词优化" checked={props.config.videoPromptOptimization === "true"} onChange={(checked) => props.setVideoPromptOptimization(String(checked))} />
-                            </label>
-                        ) : null}
-                    </>
-                ) : (
-                    <>
-                        {props.imageProfile.quality.supported && !imageResolutionUsesQuality(mergedProfile) ? (
-                            <SettingSection title={activeQualityOptions.some((item) => item.value === "1k" || item.value === "2k") ? "分辨率" : "图片质量"} value={qualityLabel}>
-                                <div className="creation-choice-grid is-quality">
-                                    {activeQualityOptions.map((option) => (
-                                        <button key={option.value} type="button" aria-pressed={option.value === props.quality} className={option.value === props.quality ? "is-selected" : ""} onClick={() => props.setQuality(option.value)}>
-                                            <span>{option.label}</span>
-                                            <small>{option.description}</small>
-                                        </button>
-                                    ))}
-                                </div>
-                            </SettingSection>
-                        ) : null}
-                        {imageBatchLimit > 1 ? (
-                            <SettingSection title="生成张数" value={`${props.count} 张`}>
-                                <div className="creation-parameter-content">
-                                    <div className="creation-choice-grid is-count">
-                                        {countOptions
-                                            .filter((option) => Number(option) <= imageBatchLimit)
-                                            .map((option) => (
-                                                <button key={option} type="button" aria-pressed={option === props.count} className={option === props.count ? "is-selected" : ""} onClick={() => props.setCount(option)}>
-                                                    {option}
-                                                </button>
-                                            ))}
-                                    </div>
-                                    <label className="creation-custom-value">
-                                        <span>自定义</span>
-                                        <input
-                                            inputMode="numeric"
-                                            pattern="[0-9]*"
-                                            value={props.count}
-                                            onChange={(event) => props.setCount(String(Math.max(1, Math.min(imageBatchLimit, Number(event.target.value) || 1))))}
-                                            aria-label={`生成张数，范围 1 到 ${imageBatchLimit}`}
-                                        />
-                                        <em>张</em>
-                                    </label>
-                                </div>
-                            </SettingSection>
-                        ) : null}
-                    </>
-                )}
+                                <label className="creation-custom-value">
+                                    <span>自定义</span>
+                                    <input
+                                        inputMode="numeric"
+                                        pattern="[0-9]*"
+                                        value={props.count}
+                                        onChange={(event) => props.setCount(String(Math.max(1, Math.min(imageBatchLimit, Number(event.target.value) || 1))))}
+                                        aria-label={`生成张数，范围 1 到 ${imageBatchLimit}`}
+                                    />
+                                    <em>张</em>
+                                </label>
+                            </div>
+                        </ParameterSettingSection>
+                    ) : null}
+                </>
             </div>
         );
     return (
@@ -1100,18 +1068,6 @@ function GenerationSettingsMenu(props: ComposerProps & { onOpenChange?: (open: b
     );
 }
 
-function SettingSection({ title, value, children }: { title: string; value?: string; children: ReactNode }) {
-    return (
-        <section className="creation-parameter-section">
-            <header>
-                <h3>{title}</h3>
-                {value ? <span>{value}</span> : null}
-            </header>
-            {children}
-        </section>
-    );
-}
-
 // 首页与 Agent 共用离散档位滑条，保留模型默认意图，不把它提前固化为某个档位。
 function ThinkingControl({ levels, value, resolvedLevel, onChange, disabled }: { levels: ThinkingLevel[]; value: ThinkingRequest; resolvedLevel: ThinkingLevel | ""; onChange: (value: ThinkingRequest) => void; disabled: boolean }) {
     if (!levels.length) return null;
@@ -1120,86 +1076,4 @@ function ThinkingControl({ levels, value, resolvedLevel, onChange, disabled }: {
             <ThinkingLevelSlider levels={levels} value={value} resolvedLevel={resolvedLevel} onChange={onChange} disabled={disabled} />
         </div>
     );
-}
-
-function DurationMenu({ profile, seconds, onChange, protocol, onOpenChange }: { profile: VideoCapabilityConfig; seconds: string; onChange: (value: string) => void; protocol?: string; onOpenChange?: (open: boolean) => void }) {
-    const [open, setOpen] = useState(false);
-    useEffect(() => {
-        onOpenChange?.(open);
-    }, [open, onOpenChange]);
-    const value = Number(normalizeVideoValue(profile, { seconds }, protocol).seconds);
-    const presets = profile.duration.selection === "enum" ? videoDurationOptions(profile) : [];
-    const fallbackPreset = presets.length ? presets : [profile.duration.default];
-    const min = profile.duration.selection === "range" ? profile.duration.min || 1 : Math.min(...fallbackPreset);
-    const max = profile.duration.selection === "range" ? Math.max(min, profile.duration.max || min) : Math.max(...fallbackPreset);
-    const step = Math.max(1, profile.duration.step || 1);
-    const durationControl =
-        profile.duration.selection === "range" ? (
-            <>
-                <input className="h-8 w-full" style={{ accentColor: "var(--workspace-accent)" }} type="range" min={min} max={max} step={step} value={value} aria-label="视频时长（秒）" onChange={(event) => onChange(event.target.value)} />
-                <div className="flex justify-between px-0.5 text-[var(--fs-tiny)] text-[var(--user-ink-muted)]">
-                    <span>{min}s</span>
-                    <span>{max}s</span>
-                </div>
-                <label className="creation-custom-value is-duration">
-                    <span>自定义时长</span>
-                    <span className="creation-duration-custom-field">
-                        <input
-                            type="number"
-                            min={min}
-                            max={max}
-                            step={step}
-                            inputMode="numeric"
-                            value={seconds}
-                            onFocus={(event) => event.currentTarget.select()}
-                            onBlur={() => onChange(String(value))}
-                            onChange={(event) => onChange(event.target.value)}
-                            aria-label="自定义视频时长，单位秒"
-                        />
-                        <em>秒</em>
-                    </span>
-                </label>
-            </>
-        ) : (
-            <div className="creation-duration-choices">
-                {presets.map((item) => (
-                    <button key={item} type="button" className={item === value ? "is-selected" : ""} onClick={() => onChange(String(item))}>
-                        {item}s
-                    </button>
-                ))}
-            </div>
-        );
-    return (
-        <Popover
-            open={open}
-            onOpenChange={setOpen}
-            trigger="click"
-            placement="bottom"
-            arrow={false}
-            classNames={{ root: "creation-control-popover", container: "creation-control-popover-surface", content: "creation-control-popover-content" }}
-            content={
-                <div className="creation-duration-menu">
-                    <div className="creation-duration-heading">
-                        <span>时长</span>
-                        <strong>{value} 秒</strong>
-                    </div>
-                    {durationControl}
-                </div>
-            }
-        >
-            <button type="button" className="creation-chat-control is-duration is-parameter is-action" aria-label={`视频时长：${value}秒`}>
-                <Clock3 />
-                <span>{value}s</span>
-                <ChevronDown className={open ? "is-open" : ""} />
-            </button>
-        </Popover>
-    );
-}
-
-function ratioPreviewStyle(value: string) {
-    const [width, height] = value.replace("x", ":").split(":").map(Number);
-    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return { width: 10, height: 10 };
-    // 画幅容器的可用空间是 14×10；同时计算宽高，避免 CSS 的 max-width/max-height 把宽银幕比例压扁。
-    const scale = Math.min(14 / width, 10 / height);
-    return { width: Math.max(4, Math.round(width * scale)), height: Math.max(4, Math.round(height * scale)) };
 }

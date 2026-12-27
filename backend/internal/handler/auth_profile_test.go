@@ -237,7 +237,7 @@ func TestTOTPProfileHTTP(t *testing.T) {
 	if profileRequest(router, "GET", "/api/auth/profile", "", cookie).Code != http.StatusUnauthorized {
 		t.Fatal("profile enrollment must revoke the previous session")
 	}
-	login := totpHTTP(t, router, "POST", "/auth/login", `{"username":"profile-user","password":"old-password"}`, nil, 200)
+	login := totpHTTP(t, router, "POST", "/auth/login", `{"username":"profile-user","password":"old-password","acceptedTerms":true}`, nil, 200)
 	challenge := totpResponseCookie(t, login, totpCookieName, 300)
 	pending := totpHTTP(t, router, "GET", "/auth/totp/challenge", "", challenge, 200)
 	var verification struct{ Data map[string]string }

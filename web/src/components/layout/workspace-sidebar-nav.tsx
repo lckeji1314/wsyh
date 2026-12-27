@@ -1,4 +1,5 @@
-import { ChevronRight, Image as ImageIcon, PanelLeftClose, ShoppingBag, Users, Wallet } from "lucide-react";
+import { ChevronRight, Image as ImageIcon, Link2, MonitorSmartphone, PanelLeftClose, ShoppingBag, Users, Wallet } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
 import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
@@ -16,6 +17,7 @@ import { useUserStore, type FeatureAvailability } from "@/stores/use-user-store"
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { WorkspaceSidebarCheckin } from "./workspace-sidebar-checkin";
 import { WorkspaceSidebarExtensionSlot } from "./workspace-sidebar-extension";
+import { mediaParseQuery } from "@/services/api/media-parse";
 import { trackSiteTrafficAction } from "@/services/site-traffic";
 import { WorkspaceSidebarHistory } from "./workspace-sidebar-history";
 import { teamIdFromPath } from "@/lib/team-query-keys";
@@ -55,7 +57,7 @@ function toolItem(slug: NavigationToolSlug, to: string, t: TFunction): Workspace
     return { id: slug, title: tool ? t(tool.labelKey) : slug, icon: tool?.icon, to };
 }
 
-function buildNav(features: FeatureAvailability, isGuest: boolean, t: TFunction): WorkspaceNavGroup[] {
+function buildNav(features: FeatureAvailability, isGuest: boolean, t: TFunction, showParser: boolean): WorkspaceNavGroup[] {
     return [
         {
             items: [
@@ -71,7 +73,9 @@ function buildNav(features: FeatureAvailability, isGuest: boolean, t: TFunction)
                 { ...toolItem("skills", "/skills", t), title: t("nav.sidebar.skills") },
                 ...(features.pluginCenterEnabled && !isGuest ? [{ ...toolItem("plugins", "/plugins", t), title: t("nav.sidebar.plugins") }] : []),
                 ...(!isGuest ? [{ ...toolItem("mcp", "/mcp", t), title: t("nav.sidebar.mcp"), tag: "New" as const }] : []),
+                ...(!isGuest && features.localBridgeEnabled ? [{ id: "bridge", title: "本地连接", icon: MonitorSmartphone, to: "/bridge" }] : []),
                 { ...toolItem("assets", "/assets", t), title: t("nav.sidebar.assets") },
+                ...(showParser ? [{ id: "toolbox-media-parse", title: t("nav.pageTitles.mediaParse"), icon: Link2, to: "/toolbox/media-parse" }] : []),
                 ...(!isGuest && features.taskCenterEnabled ? [{ id: "tasks", title: t("nav.sidebar.history"), icon: ImageIcon, to: "/tasks" }] : []),
             ],
         },
@@ -282,8 +286,9 @@ function NavGroup({ group, activeId, onNavigate, onLogout, collapsed }: { group:
 }
 
 export function workspaceNavActiveId(pathname: string, section?: string | null) {
-    const [slug = "home"] = pathname.split("/").filter(Boolean);
+    const [slug = "home", tool] = pathname.split("/").filter(Boolean);
     if (slug === "create") return "home";
+    if (slug === "toolbox" && tool === "media-parse") return "toolbox-media-parse";
     return slug === "settings" && section ? `settings:${section}` : slug;
 }
 
@@ -294,8 +299,10 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onExpand, onCollaps
     const user = useUserStore((state) => state.user);
     const { handleLogout } = useWorkspaceLogout();
     const { t, i18n } = useTranslation();
-    const personalGroups = useMemo(() => buildNav(features, !user, t), [features, user, t, i18n.language]);
     const teamId = features.teamsEnabled ? teamIdFromPath(pathname) : undefined;
+    const { data: parser } = useQuery({ ...mediaParseQuery, enabled: !teamIdFromPath(pathname) });
+    const showParser = parser?.enabled === true;
+    const personalGroups = useMemo(() => buildNav(features, !user, t, showParser), [features, user, t, i18n.language, showParser]);
     const base = teamId ? `/teams/${encodeURIComponent(teamId)}` : "";
     const groups = useMemo<WorkspaceNavGroup[]>(
         () =>

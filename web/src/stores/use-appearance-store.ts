@@ -49,14 +49,22 @@ type AppearanceStore = {
     setAppearance: (appearance: PublicAppearance) => void;
 };
 
-// 首次请求仍在进行或不可用时，保留服务器随首页返回的站名和 SEO 配置。
+// 首次请求仍在进行或不可用时，保留服务器返回的站名、图标和 SEO 配置。
 function initialAppearance(): PublicAppearance {
     if (typeof document === "undefined") return DEFAULT_PUBLIC_APPEARANCE;
     const brandName = document.querySelector<HTMLMetaElement>('meta[property="og:site_name"][data-public-home]')?.content;
     if (!brandName) return DEFAULT_PUBLIC_APPEARANCE;
+    const icon = document
+        .querySelector<HTMLLinkElement>('link[rel~="icon"]')
+        ?.getAttribute("href")
+        ?.match(/^\/brand-icon\?v=([a-z0-9-]+)$/i);
     return {
         ...DEFAULT_PUBLIC_APPEARANCE,
         brandName,
+        logoUrl: icon?.[0] ?? DEFAULT_LOGO_URL,
+        darkLogoUrl: icon?.[0] ?? DEFAULT_LOGO_URL,
+        logoConfigured: Boolean(icon),
+        revision: icon?.[1] ?? DEFAULT_PUBLIC_APPEARANCE.revision,
         seoTitle: document.title || brandName,
         seoDescription: document.querySelector<HTMLMetaElement>('meta[name="description"]')?.content ?? "",
         seoKeywords: document.querySelector<HTMLMetaElement>('meta[name="keywords"]')?.content ?? "",
@@ -155,18 +163,29 @@ export function applyAppearanceMetadata(appearance: PublicAppearance, targetDocu
     setMeta(targetDocument, "property", "og:description", appearance.seoDescription);
     setMeta(targetDocument, "property", "og:site_name", appearance.brandName);
     setMeta(targetDocument, "property", "og:type", "website");
-    setMeta(targetDocument, "name", "twitter:card", "summary");
+    const location = targetDocument.defaultView?.location;
+    const shareImage = appearance.logoConfigured && location && (location.protocol === "http:" || location.protocol === "https:") ? `${location.origin}/brand-icon?v=${encodeURIComponent(appearance.revision)}` : "";
+    setMeta(targetDocument, "property", "og:image", shareImage);
+    setMeta(targetDocument, "name", "twitter:image", shareImage);
+    setMeta(targetDocument, "name", "twitter:card", shareImage ? "summary_large_image" : "summary");
     setMeta(targetDocument, "name", "twitter:title", appearance.seoTitle || appearance.brandName);
     setMeta(targetDocument, "name", "twitter:description", appearance.seoDescription);
     const mode = targetDocument.documentElement.classList.contains("dark") ? "dark" : "light";
     setMeta(targetDocument, "name", "theme-color", appearance.activeSkin.tokens[mode].canvas);
-    let favicon = targetDocument.querySelector<HTMLLinkElement>('link[rel~="icon"]');
-    if (!favicon) {
-        favicon = targetDocument.createElement("link");
-        favicon.rel = "icon";
-        targetDocument.head.appendChild(favicon);
+    for (const rel of ["icon", "apple-touch-icon"]) {
+        const icons = Array.from(targetDocument.querySelectorAll<HTMLLinkElement>(`link[rel~="${rel}"]`));
+        if (!icons.length) {
+            const link = targetDocument.createElement("link");
+            link.rel = rel;
+            icons.push(targetDocument.head.appendChild(link));
+        }
+        // 所有候选图标都要切换，防止浏览器仍按旧的类型或尺寸选用内置图标。
+        for (const favicon of icons) {
+            favicon.href = appearanceLogoURL(appearance, mode);
+            favicon.removeAttribute("type");
+            favicon.removeAttribute("sizes");
+        }
     }
-    favicon.href = appearanceLogoURL(appearance, targetDocument.documentElement.classList.contains("dark") ? "dark" : "light");
 
     applyPageCanonical(targetDocument);
 }
@@ -180,7 +199,7 @@ export function applyPageCanonical(targetDocument: Document) {
             canonical.rel = "canonical";
             targetDocument.head.appendChild(canonical);
         }
-        canonical.href = `${location.origin}${isGuestWorkspacePath(location.pathname) ? "/" : location.pathname}`;
+        canonical.href = `${location.origin}${isGuestWorkspacePath(location.pathname) || location.pathname === "/index.html" ? "/" : location.pathname}`;
     }
 }
 

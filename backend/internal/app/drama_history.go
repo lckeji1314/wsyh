@@ -277,7 +277,7 @@ func restoreDramaSource(repo *repository.Repository, ep *model.DramaEpisode, cha
 			}
 		}
 	}
-	return repo.UpdateDramaChapterSource(ep.ProjectID, chapterID, map[string]any{"source_text": content.SourceText, "word_count": utf8.RuneCountInString(content.SourceText), "title": content.Title})
+	return repo.UpdateDramaChapterSource(ep.ProjectID, chapterID, nil, map[string]any{"source_text": content.SourceText, "word_count": utf8.RuneCountInString(content.SourceText), "title": content.Title})
 }
 
 func historyReviewFields(ep *model.DramaEpisode) map[string]any {

@@ -51,6 +51,7 @@ type OptionConstraint struct {
 }
 
 type ModelRequestIntent struct {
+	voiceProfileID            string
 	Capability                string         `json:"capability"`
 	Operation                 string         `json:"operation,omitempty"`
 	Inputs                    map[string]int `json:"inputs,omitempty"`
@@ -127,6 +128,9 @@ func ModelRequestIntentFromTaskInput(input map[string]any, taskType string, oper
 				for name, value := range parameters {
 					intent.Options[name] = value
 				}
+				if value := config[ImageOptionLayerCount]; value != nil {
+					intent.Options[ImageOptionLayerCount] = value
+				}
 				return intent
 			}
 		}
@@ -140,6 +144,13 @@ func ModelRequestIntentFromTaskInput(input map[string]any, taskType string, oper
 					intent.Options[canonical] = normalizeModelRequestOption(canonical, value)
 				}
 			}
+		}
+	}
+	if capability == "audio" {
+		config, _ := input["config"].(map[string]any)
+		intent.voiceProfileID = voiceReference(config)
+		if intent.voiceProfileID != "" {
+			delete(intent.Options, "audioVoice")
 		}
 	}
 	return intent
@@ -339,6 +350,9 @@ func decodeLogicalDefaults(raw string, spec CapabilitySpec) (map[string]any, err
 	}
 	if spec.Capability == "image" && spec.ImageParameters != nil {
 		current := imageParameterDefaults(spec.ImageParameters)
+		if value, ok := defaults[ImageOptionLayerCount]; ok {
+			current[ImageOptionLayerCount] = value
+		}
 		for _, p := range spec.ImageParameters {
 			if value, ok := defaults[p.Name]; ok && p.IsEnabled() && p.Accepts(imageParameterValue(p, value)) {
 				current[p.Name] = imageParameterValue(p, value)
@@ -361,10 +375,7 @@ func MatchCapability(spec CapabilitySpec, intent ModelRequestIntent) CapabilityM
 		issues = append(issues, CapabilityIssue{Kind: kind, Name: name, Reason: reason, Allowed: allowedValue})
 	}
 	if spec.Capability == "image" && spec.ImageParameters != nil {
-		values := make(map[string]any, len(intent.Options))
-		for name, value := range intent.Options {
-			values[name] = value
-		}
+		values := imageProtocolParameterValues(intent.Options)
 		// Size may already be encoded as a pixel preset by an older client.
 		parameters := append([]protocol.ImageParameter(nil), spec.ImageParameters...)
 		for index := range parameters {
@@ -406,8 +417,12 @@ func MatchCapability(spec CapabilitySpec, intent ModelRequestIntent) CapabilityM
 			addIssue("audio_parameter", "audioParameters", err.Error())
 		}
 	}
-	if operation := normalizeCapabilityValue(intent.Operation); operation != "" && len(spec.Operations) > 0 && !containsNormalized(spec.Operations, operation) {
-		addIssue("operation", "operation", "不支持操作 "+intent.Operation)
+	if operation := normalizeCapabilityValue(intent.Operation); operation != "" {
+		if operation == ImageOperationLayeredGeneration && !containsNormalized(spec.Operations, operation) {
+			addIssue("operation", "operation", "当前图片模型未启用分层生成")
+		} else if len(spec.Operations) > 0 && !containsNormalized(spec.Operations, operation) {
+			addIssue("operation", "operation", "不支持操作 "+intent.Operation)
+		}
 	}
 	for inputType, count := range intent.Inputs {
 		if count < 0 {
@@ -612,6 +627,8 @@ func capabilityOptionLabel(name string) string {
 		return "透明背景"
 	case "count":
 		return "输出数量"
+	case ImageOptionLayerCount:
+		return "图层数"
 	case "videoSeconds":
 		return "视频时长"
 	case "vquality":
@@ -753,7 +770,7 @@ func canonicalModelOptionName(capability, value string) string {
 func isCapabilityOptionFor(capability string, name string) bool {
 	switch normalizeCapability(capability) {
 	case "image":
-		return name == "size" || name == "quality" || name == "imageResolution" || name == "transparentBackground" || name == "count"
+		return name == "size" || name == "quality" || name == "imageResolution" || name == "transparentBackground" || name == "count" || name == ImageOptionLayerCount
 	case "video":
 		return name == "size" || name == "videoSeconds" || name == "vquality" || name == "videoGenerateAudio" || name == "videoPromptOptimization" || name == "videoWatermark" || name == "fpsBand"
 	case "audio":

@@ -10,7 +10,7 @@ import {
     skuSelectorFromForm,
     tokenRulesMatchingNow,
 } from "../src/pages/admin/components/channel-model-price-tier-form";
-import type { ChannelModelPriceTier } from "../src/services/api/wallet";
+import type { ChannelModelPriceTier } from "../src/services/api/admin-pricing";
 import { validateChannelModelPrices, validateTokenPriceRules } from "../src/pages/admin/components/channel-model-editor-form";
 
 describe("channel model price tier defaults", () => {

@@ -24,7 +24,7 @@ type CreationStartProps = {
 function RecentProduct({ project, tasks, onOpenProject, disabled }: Pick<CreationStartProps, "tasks" | "onOpenProject" | "disabled"> & { project: EcommerceProject }) {
     const [failed, setFailed] = useState<string[]>([]);
     const cover = ecommerceHistoryCovers(project, tasks).find((url) => !failed.includes(url));
-    const name = project.name?.trim() || projectDraft(project).productName?.trim() || "未命名商品";
+    const name = project.name?.trim() || projectDraft(project, "preview")?.productName?.trim() || "未命名商品";
     const time = new Date(project.updatedAt);
     return (
         <button type="button" className="ecs-start-recent-item" disabled={disabled} onClick={() => onOpenProject(project)} aria-label={`继续创作：${name}`}>

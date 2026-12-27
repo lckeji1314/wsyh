@@ -266,6 +266,10 @@
                 "label": {
                   "description": "选项文字",
                   "type": "string"
+                },
+                "recommended": {
+                  "description": "推荐项，界面会预选",
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -2378,7 +2382,7 @@
             "type": "string"
           },
           "audioParameters": {
-            "description": "音频协议参数的 JSON 对象字符串，按 model_list 的 audio.parameters 填写；如台词、歌词、音色编号或来源曲目编号",
+            "description": "按 model_list 的 audio.parameters 填 JSON 对象字符串，如台词、歌词、音色编号或来源曲目编号",
             "type": "string"
           },
           "audioVoiceBindings": {
@@ -2478,7 +2482,7 @@
             "type": "string"
           },
           "modelParameters": {
-            "description": "3D 协议参数的 JSON 对象字符串；只填写 model_list 返回的参数，省略使用默认值",
+            "description": "3D 参数仅取 model_list 的字段，填 JSON 对象字符串，省略用默认值",
             "type": "string"
           },
           "modelReferenceViews": {
@@ -2491,7 +2495,7 @@
               ],
               "type": "string"
             },
-            "description": "参考图片节点 ID 到视角的映射。多视图必须有 front，视角不重复；省略按 front、left、back、right 顺序。",
+            "description": "图片节点 ID 对应不重复的视角，多视图须含 front，默认顺序为 front、left、back、right",
             "type": "object"
           },
           "nodeId": {

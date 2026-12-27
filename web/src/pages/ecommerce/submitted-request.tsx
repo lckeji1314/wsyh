@@ -10,11 +10,11 @@ import { commerceGroupLabels } from "./production-groups";
 export function restoreSubmittedCommerceRequest(project: EcommerceProject | null, plan: EcommercePlan | null, cached?: EcommerceDraft | null): EcommerceDraft | null {
     if (cached !== undefined) return cached ? structuredClone(cached) : null;
     if (!project) return null;
-    const saved = projectDraft(project);
-    if (plan?.images.some((image) => image.taskId)) return saved;
+    const saved = projectDraft(project, "preview");
+    if (plan?.images.some((image) => image.taskId)) return saved ?? null;
     const previous = plan?.previousImages?.findLast((image) => image.sourceDraft)?.sourceDraft;
     if (previous) return structuredClone(previous);
-    return saved.planningTaskId || saved.directionsTaskId ? saved : null;
+    return saved?.planningTaskId || saved?.directionsTaskId ? saved : null;
 }
 
 /** A sent message reads its accepted snapshot, never the next composer draft. */

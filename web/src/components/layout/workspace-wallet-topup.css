@@ -824,15 +824,15 @@
     gap: var(--space-3);
     flex-shrink: 0;
 }
-.workspace-wallet-balance.is-storage {
+button.workspace-wallet-balance {
     cursor: pointer;
     text-align: left;
 }
-.workspace-wallet-balance.is-storage:focus-visible {
+button.workspace-wallet-balance:focus-visible {
     outline: 2px solid var(--control-focus-ring);
     outline-offset: 3px;
 }
-.workspace-wallet-balance.is-storage:hover {
+button.workspace-wallet-balance:enabled:hover {
     color: var(--user-accent);
 }
 .workspace-wallet-stats .wallet-topup-storage-track {

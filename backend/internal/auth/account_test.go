@@ -17,7 +17,7 @@ import (
 	"yingce/backend/internal/repository"
 )
 
-type profileTestHost struct{ nopHost }
+type profileTestHost struct{ permissiveTestHost }
 
 func completeAdminSetup(t *testing.T, s *Service, pending *AuthSessionResult, ctx LoginContext) *AuthSessionResult {
 	t.Helper()
@@ -55,7 +55,7 @@ func TestTOTPPolicySessionAndProofLifecycle(t *testing.T) {
 	}
 	login := func(want string) string {
 		t.Helper()
-		pending, err := s.Login(LoginRequest{Username: user.Username, Password: "old-password"})
+		pending, err := s.Login(LoginRequest{Username: user.Username, Password: "old-password", AcceptedTerms: true})
 		if err != nil || pending.TOTP != want || pending.Session != "" || pending.Challenge == "" {
 			t.Fatalf("pending %s login: %v", want, err)
 		}
