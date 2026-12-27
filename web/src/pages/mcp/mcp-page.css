@@ -607,7 +607,7 @@
     display: grid;
     width: 100%;
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-3);
+    gap: var(--space-2);
     container: mcp-permissions / inline-size;
     overflow-wrap: anywhere;
 }
@@ -623,7 +623,7 @@
     flex-wrap: wrap;
     gap: var(--space-1) var(--space-2);
     color: var(--user-ink);
-    font-size: var(--fs-body);
+    font-size: var(--fs-caption);
 }
 
 .mcp-access-scope-required {
@@ -646,7 +646,8 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
-    padding: var(--space-1) var(--space-2);
+    min-height: var(--user-control-height-sm);
+    padding: var(--space-half) var(--space-2);
     border: 1px solid var(--user-border);
     border-radius: var(--r-md);
     background: var(--user-surface);
@@ -673,8 +674,9 @@
     grid-auto-flow: column;
     grid-auto-columns: minmax(0, 1fr);
     gap: var(--space-1);
-    padding: var(--space-1);
-    border-radius: var(--r-lg);
+    min-height: var(--user-control-height);
+    padding: var(--space-half);
+    border-radius: var(--user-radius-button);
     background: var(--user-surface-muted);
 }
 
@@ -683,12 +685,13 @@
     align-items: center;
     justify-content: center;
     gap: var(--space-1);
-    padding: var(--space-2) var(--space-1);
+    min-height: var(--user-control-height-sm);
+    padding: var(--space-half) var(--space-1);
     border: 1px solid transparent;
-    border-radius: var(--r-md);
+    border-radius: var(--user-radius-button-sm);
     background: transparent;
     color: var(--user-ink-muted);
-    font-size: var(--fs-ui);
+    font-size: var(--fs-caption);
     line-height: 1.4;
 }
 
@@ -702,23 +705,6 @@
     box-shadow: var(--user-shadow-card);
     color: var(--user-ink);
     font-weight: 600;
-}
-
-.mcp-access-scope-count {
-    display: inline-grid;
-    place-items: center;
-    min-width: var(--space-5);
-    height: var(--space-5);
-    padding-inline: var(--space-1);
-    border-radius: var(--r-md);
-    font-size: var(--fs-caption);
-    font-variant-numeric: tabular-nums;
-    background: color-mix(in oklch, var(--user-ink) 6%, transparent);
-}
-
-.mcp-access-scope-tabs [aria-selected="true"] .mcp-access-scope-count {
-    background: var(--user-ink);
-    color: var(--user-surface);
 }
 
 .mcp-access-scope-hint {
@@ -743,11 +729,11 @@
     grid-template-columns: auto 5em minmax(0, 1fr) auto;
     align-items: center;
     gap: var(--space-1) var(--space-2);
-    padding: var(--space-3);
+    padding: var(--space-2);
     text-align: start;
     background: transparent;
     border: 0;
-    font-size: var(--fs-ui);
+    font-size: var(--fs-caption);
 }
 
 .mcp-access-scope-summary button + button {
@@ -767,6 +753,11 @@
     .mcp-access-scope-tabs {
         grid-auto-flow: row;
         grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .mcp-access-scope-tabs button,
+    .mcp-access-scopes .mcp-access-scope-total {
+        min-height: var(--user-control-height);
     }
 
     .mcp-access-scope-summary button {
@@ -811,7 +802,7 @@
     display: flex;
     min-width: 0;
     margin: 0;
-    padding: var(--space-2);
+    padding: var(--space-1) var(--space-2);
     align-items: flex-start;
     border: 1px solid transparent;
     border-radius: var(--r-md);
@@ -835,10 +826,6 @@
     outline-offset: var(--space-half);
 }
 
-.mcp-access-scope-grid .ant-checkbox {
-    margin-top: var(--space-half);
-}
-
 .mcp-access-scope-grid .ant-checkbox-label {
     min-width: 0;
     padding-inline-end: 0;
@@ -853,7 +840,7 @@
 
 .mcp-access-scope-label {
     color: var(--user-ink);
-    font-size: var(--fs-ui);
+    font-size: var(--fs-caption);
     font-weight: 600;
 }
 

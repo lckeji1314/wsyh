@@ -304,10 +304,10 @@ function ScopePicker({ scopes, restricted, busy }: { scopes: MCPAccessScope[]; r
                             ({ label, selected, icon: Icon }) =>
                                 selected.length > 0 && (
                                     <button key={label} type="button" onClick={() => selectTab(label)}>
-                                        <Icon aria-hidden className="size-4" />
+                                        <Icon aria-hidden className="size-3.5" />
                                         <strong>{label}</strong>
                                         <span>{selected.map(scopeLabel).join("、")}</span>
-                                        <ChevronRight aria-hidden className="size-4" />
+                                        <ChevronRight aria-hidden className="size-3.5" />
                                     </button>
                                 ),
                         )
@@ -331,7 +331,7 @@ function ScopePicker({ scopes, restricted, busy }: { scopes: MCPAccessScope[]; r
                         onClick={() => selectTab(label)}
                     >
                         {label}
-                        <span className="mcp-access-scope-count" aria-hidden>
+                        <span className="mcp-tab-badge mcp-access-scope-count" aria-hidden>
                             {selected.length}
                         </span>
                     </button>
