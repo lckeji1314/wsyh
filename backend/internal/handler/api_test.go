@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,6 +18,14 @@ func TestRegisterCanvasAPIExposesOpenAPIAndProjects(t *testing.T) {
 	RegisterCanvasAPI(router.Group("/api"), &service.Service{})
 
 	wanted := map[string]bool{
+		"GET /api/creative-library":                                         false,
+		"POST /api/creative-library":                                        false,
+		"PUT /api/creative-library/:id":                                     false,
+		"DELETE /api/creative-library/:id":                                  false,
+		"GET /api/creative-library/:id/versions":                            false,
+		"POST /api/remake/media":                                            false,
+		"GET /api/remake/media/:id":                                         false,
+		"DELETE /api/remake/media/:id":                                      false,
 		"POST /api/agent/quote":                                             false,
 		"POST /api/agent/analyze":                                           false,
 		"POST /api/agent/recommend":                                         false,
@@ -87,5 +96,63 @@ func TestRegisterCanvasAPIExposesOpenAPIAndProjects(t *testing.T) {
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/skills/presets", nil))
 	if recorder.Code != http.StatusUnauthorized || strings.Contains(recorder.Body.String(), `"presets"`) {
 		t.Fatalf("skills presets status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestCreativeLibraryVersionAndOwner(t *testing.T) {
+	f := newWP11Fixture(t)
+	t.Cleanup(func() { _ = f.svc.Close() })
+	api := f.router.Group("/api")
+	RegisterCreativeLibraryRoutes(api, f.svc)
+	RegisterRemakeMediaRoutes(api, f.svc)
+	const path = "/api/creative-library"
+	check := func(actor, method, url, body string, want int) []byte {
+		t.Helper()
+		rec := f.request(actor, method, url, body)
+		if rec.Code != want {
+			t.Fatalf("%s %s got %d, want %d: %s", method, url, rec.Code, want, rec.Body.String())
+		}
+		return rec.Body.Bytes()
+	}
+	check("", "GET", path+"?kind=persona", "", http.StatusUnauthorized)
+	check("", "POST", "/api/remake/media", "{}", http.StatusUnauthorized)
+	check("user", "POST", "/api/remake/media", `{"resourceId":"missing","unexpected":true}`, http.StatusBadRequest)
+	check("user", "POST", "/api/remake/media", `{"resourceId":"missing"}`, http.StatusNotFound)
+	for _, kind := range []string{"persona", "template", "remake", "performance"} {
+		data := `{"source":"original","outfits":[],"title":"record"}`
+		if kind == "performance" {
+			data = `{"person":` + data + `}`
+		}
+		body := `{"kind":"` + kind + `","name":"one","data":` + data + `}`
+		var created struct {
+			Data struct {
+				ID      string `json:"id"`
+				Version int    `json:"version"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(check("user", "POST", path, body, 200), &created); err != nil || created.Data.ID == "" || created.Data.Version != 1 {
+			t.Fatalf("create %s: %+v, %v", kind, created, err)
+		}
+		item := path + "/" + created.Data.ID
+		check("admin", "GET", item+"/versions", "", 404)
+		input := `{"kind":"` + kind + `","name":"two","version":1,"data":` + data + `}`
+		check("admin", "PUT", item, input, 404)
+		check("user", "PUT", item, input, 200)
+		check("user", "PUT", item, input, 409)
+		var history struct {
+			Data []struct {
+				Version int `json:"version"`
+			} `json:"data"`
+		}
+		length := 1
+		if kind == "persona" || kind == "template" {
+			length = 2
+		}
+		if err := json.Unmarshal(check("user", "GET", item+"/versions", "", 200), &history); err != nil || len(history.Data) != length || history.Data[0].Version != 2 {
+			t.Fatalf("%s history %+v, %v", kind, history, err)
+		}
+		check("user", "DELETE", item+"?version=1", "", 409)
+		check("user", "DELETE", item+"?version=2", "", 200)
+		check("user", "GET", item+"/versions", "", 404)
 	}
 }

@@ -51,6 +51,8 @@ export const koKR: Messages = {
             home: "창작",
             projects: "숏드라마 스튜디오",
             ecommerce: "이커머스 에이전트",
+            remake: "리메이크",
+            digitalHuman: "디지털 휴먼",
             canvas: "자유 캔버스",
             skills: "스킬",
             plugins: "플러그인",

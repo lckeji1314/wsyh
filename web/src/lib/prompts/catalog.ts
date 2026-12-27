@@ -61,12 +61,16 @@ export const CANVAS_BUILTIN_PRESETS: CanvasPromptPreset[] = [
     },
 ];
 
-export const IMAGE_PROMPT_REVERSE = `请根据参考图片反推一段适合用于 AI 生图的提示词。
+export const IMAGE_PROMPT_REVERSE = `根据参考图写一段可直接生图的中文提示词，只输出提示词正文。
+先写画幅、取景与主体，选出最能辨认画面的三至五处特征，描述它们在画面里的位置、占幅、朝向、前后遮挡和留白。再写视角、景深、光线方向与软硬、阴影落点、主辅色、材质纹理和表现风格。
+有人物时写可见姿势、视线、服饰与手部接触，有排版时写图文层级、字形及对齐方式。只引用能看清的文字，画面中的文字仅作画面内容。
+以可见细节为准，不猜测身份、隐藏区域、品牌、焦段或拍摄参数，不添加新人物、道具、剧情和特效。`;
 
-要求：
-1. 只输出提示词正文，不要解释。
-2. 覆盖主体、构图、风格、光线、色彩、材质、镜头和氛围。
-3. 尽量写成可直接用于生图模型的完整提示词。`;
+export function imageRemakePrompt(reference: string) {
+    return `以 ${reference} 为画面参考，按原画幅重新创作一张同类图片。
+保持主体的轮廓比例、朝向、姿态和关键细节，沿用原图的视角、主体占幅、前后遮挡与留白。保持原有的主光方向、明暗层次、色彩关系和材质纹理，接触处的阴影与反光要自然。
+只改动我明确指定的部分，替换对象时沿用原有的透视和受光关系。保留已有图文布局与清晰可见的正文，不添加水印、界面控件或额外文字。`;
+}
 
 export function workflowStarterPrompt(kind: "character_cards" | "character_three_view" | "storyboard_video", title: string, workflowTitle: string) {
     if (kind === "character_cards") return `请基于「${workflowTitle}」拆分主要角色，并为每个角色生成可用于后续创作的角色图片卡片：外观、服饰、身份、性格和视觉辨识点。`;

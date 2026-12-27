@@ -3,6 +3,7 @@ package canvastransfer
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -98,6 +99,7 @@ func Rewrite(snapshot Snapshot, ids IdentityMap) (Snapshot, error) {
 			return result, err
 		}
 		item := rewritten.(map[string]any)
+		rewriteCanvasBindings(item, ids.Objects[old])
 		item["id"] = ids.Projects[old]
 		item["revision"] = 0
 		item["createdAt"] = time.Now().UTC().Format(time.RFC3339Nano)
@@ -153,6 +155,128 @@ func Rewrite(snapshot Snapshot, ids IdentityMap) (Snapshot, error) {
 		result.Assets = append(result.Assets, saved)
 	}
 	return result, nil
+}
+
+var canvasNodeMention = regexp.MustCompile(`@\[node:[^\[\]\r\n]+\]`)
+
+// 生成协议优先读取 generationSpec.prompt，编辑器还会读取平铺的草稿字段。
+// 只处理完整的节点标记，保留正文、成品对应的原始提示词和本画布之外的编号。
+func rewriteMediaPromptMentions(meta Document, objects, nodeTypes map[string]string) {
+	rewrite := func(owner Document, key string) {
+		prompt, _ := owner[key].(string)
+		if !strings.Contains(prompt, "@[node:") {
+			return
+		}
+		owner[key] = canvasNodeMention.ReplaceAllStringFunc(prompt, func(token string) string {
+			old := token[len("@[node:") : len(token)-1]
+			if next := objects[old]; next != "" && nodeTypes[next] != "" {
+				return "@[node:" + next + "]"
+			}
+			return token
+		})
+	}
+	spec, _ := meta["generationSpec"].(Document)
+	rewrite(spec, "prompt")
+	rewrite(meta, "composerContent")
+	content, _ := meta["content"].(string)
+	storageKey, _ := meta["storageKey"].(string)
+	if content == "" && storageKey == "" {
+		rewrite(meta, "prompt")
+	}
+}
+
+// 节点与分镜行的 id 已由通用遍历重写。只在画布自己的字段中校对引用，
+// 同名的插件配置、素材定义和普通文案不属于这张画布的节点空间。
+func rewriteCanvasBindings(project Document, objects map[string]string) {
+	nodes := collection(project["nodes"])
+	nodeTypes := make(map[string]string, len(nodes))
+	rows := map[string]map[string]bool{}
+	for _, value := range nodes {
+		node, _ := value.(Document)
+		id, _ := node["id"].(string)
+		kind, _ := node["type"].(string)
+		if id == "" {
+			continue
+		}
+		nodeTypes[id] = kind
+		if kind == "script" {
+			meta, _ := node["metadata"].(Document)
+			board, _ := meta["storyboard"].(Document)
+			rows[id] = map[string]bool{}
+			for _, item := range collection(board["rows"]) {
+				row, _ := item.(Document)
+				if rowID, _ := row["id"].(string); rowID != "" {
+					rows[id][rowID] = true
+				}
+			}
+		}
+	}
+
+	// 缺失的输出不能再指向旧 ID，否则合入原画布后回写会覆盖原件。
+	remapOutput := func(owner Document, field, kind string) bool {
+		old, _ := owner[field].(string)
+		if next := objects[old]; next != "" && nodeTypes[next] == kind {
+			owner[field] = next
+			return true
+		}
+		delete(owner, field)
+		return false
+	}
+	for _, value := range collection(project["previsScenes"]) {
+		scene, _ := value.(Document)
+		for _, item := range collection(scene["shots"]) {
+			shot, _ := item.(Document)
+			remapOutput(shot, "previewNodeId", "image")
+			remapOutput(shot, "depthNodeId", "image")
+			remapOutput(shot, "normalNodeId", "image")
+			if pair, ok := shot["composition"].(Document); ok {
+				if !remapOutput(pair, "imageNodeId", "image") || !remapOutput(pair, "videoNodeId", "video") {
+					delete(shot, "composition")
+				}
+			}
+		}
+	}
+	for _, value := range nodes {
+		node, _ := value.(Document)
+		meta, _ := node["metadata"].(Document)
+		if node["type"] == "image" || node["type"] == "video" {
+			rewriteMediaPromptMentions(meta, objects, nodeTypes)
+		}
+		if node["type"] == "video" {
+			remapOutput(meta, "previsPreviewNodeId", "image")
+			remapOutput(meta, "previsDepthNodeId", "image")
+			remapOutput(meta, "previsNormalNodeId", "image")
+			remapOutput(meta, "previsClayVideoNodeId", "video")
+			remapOutput(meta, "previsDepthVideoNodeId", "video")
+		}
+		if refs, ok := meta["referenceAssetNodeIds"].([]any); ok {
+			kept := refs[:0]
+			for _, ref := range refs {
+				old, _ := ref.(string)
+				if next := objects[old]; next != "" && nodeTypes[next] != "" {
+					kept = append(kept, next)
+				}
+			}
+			meta["referenceAssetNodeIds"] = kept
+		}
+	}
+
+	// 复刻分镜的行引用和端口必须指向同一行，批量表等其他端口不参与。
+	for _, value := range collection(project["connections"]) {
+		edge, _ := value.(Document)
+		row, _ := edge["storyboardRowId"].(string)
+		next := objects[row]
+		if next == "" {
+			continue
+		}
+		for _, end := range []string{"from", "to"} {
+			node, _ := edge[end+"NodeId"].(string)
+			if rows[node][next] && edge[end+"HandleId"] == "row:"+row {
+				edge["storyboardRowId"] = next
+				edge[end+"HandleId"] = "row:" + next
+			}
+		}
+	}
 }
 
 func rewriteValue(value any, field string, ids IdentityMap, objects map[string]string) (any, error) {

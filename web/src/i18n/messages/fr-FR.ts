@@ -51,6 +51,8 @@ export const frFR: Messages = {
             home: "Créer",
             projects: "Studio de courts métrages",
             ecommerce: "Agent e-commerce",
+            remake: "Recréation",
+            digitalHuman: "Personnages virtuels",
             canvas: "Canevas libre",
             skills: "Compétences",
             plugins: "Extensions",

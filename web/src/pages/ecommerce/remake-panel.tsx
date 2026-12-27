@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link } from "react-router";
 import { App, Button, Input, InputNumber, Select } from "antd";
 import { Clapperboard, FolderOpen, Plus, Sparkles, X } from "lucide-react";
 import { ModelPicker } from "@/components/model-picker";
@@ -26,6 +27,7 @@ import { commerceMinimumImageReferenceCount, prepareCommercePlanningPayload } fr
 import "./remake.css";
 
 const AssetPicker = lazy(() => import("../workbench/workbench-asset-picker").then((module) => ({ default: module.WorkbenchAssetPicker })));
+const SaveCommerceTemplate = lazy(() => import("./template-bridge").then((module) => ({ default: module.SaveCommerceTemplate })));
 type Props = {
     kind: "image" | "video";
     projectId: string;
@@ -420,6 +422,7 @@ export function RemakePanel({ kind, projectId, draft, plan, planningModel, sourc
     };
     const missingQuote = !issue && (!priceRequest || !!price?.error);
     const enabled = !busy && !issue && price?.cost != null;
+    const originalId = isVideo ? video?.resourceId : images.length === 1 ? images[0].resourceId : undefined;
     if (!ready) return <p role="status">正在读取本机复刻草稿…</p>;
     return (
         <section className="ecs-body ecs-remake" aria-label={isVideo ? "商品视频复刻" : "商品图片复刻"} data-canvas-wheel-scroll>
@@ -521,6 +524,12 @@ export function RemakePanel({ kind, projectId, draft, plan, planningModel, sourc
                     ) : (
                         <ReferenceModePanel remake draft={requestDraft} onUpload={addImages} onOpenLibrary={() => setLibrary(true)} onPreview={setPreview} onChange={(patch) => changeImages(patch.layoutReferences || [])} />
                     )}
+                    {originalId && !busy && (
+                        <p className="ecs-note">
+                            <Link to={"/remake?" + new URLSearchParams({ kind, resourceId: originalId })}>{isVideo ? "去智能复刻逐镜分析完整原片" : "去智能复刻反推这张参考图"}</Link>
+                            {isVideo && selectedRange && " · 不沿用当前片段范围"}
+                        </p>
+                    )}
                 </section>
                 {candidate && (
                     <section ref={summary} className="ecs-remake-section ecs-remake-summary" aria-label="复刻候选稿">
@@ -557,6 +566,11 @@ export function RemakePanel({ kind, projectId, draft, plan, planningModel, sourc
                         <Button type="primary" disabled={!current || busy} onClick={() => (hasPlan || isVideo ? setConfirm(true) : void adopt())}>
                             {isVideo ? "采用并编辑分镜" : "采用并编辑图片方案"}
                         </Button>
+                        {current && !busy && (
+                            <Suspense fallback={null}>
+                                {candidate.kind === "image" ? <SaveCommerceTemplate kind="image" draft={candidate.draft} plan={candidate.plan} /> : <SaveCommerceTemplate kind="video" draft={draft} script={candidate.video.script} />}
+                            </Suspense>
+                        )}
                     </section>
                 )}
                 <section className="ecs-remake-section" inert={!!pending || !!stage}>
@@ -568,7 +582,7 @@ export function RemakePanel({ kind, projectId, draft, plan, planningModel, sourc
                 <div className="ecs-composer-scroll" data-canvas-wheel-scroll inert={busy}>
                     <section className="ecs-block">
                         <header>
-                            <h3>复刻设置</h3>
+                            <h3>{isVideo ? "视频参考设置" : "图片参考设置"}</h3>
                         </header>
                         {isVideo ? (
                             <>

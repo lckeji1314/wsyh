@@ -1,4 +1,4 @@
-import { ChevronRight, Image as ImageIcon, Link2, MonitorSmartphone, PanelLeftClose, ShoppingBag, Users, Wallet } from "lucide-react";
+import { ChevronRight, Image as ImageIcon, Link2, MonitorSmartphone, PanelLeftClose, ScanFace, ScanLine, ShoppingBag, Users, Wallet } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
@@ -64,6 +64,8 @@ function buildNav(features: FeatureAvailability, isGuest: boolean, t: TFunction,
                 { ...toolItem("create", "/", t), id: "home", title: t("nav.sidebar.home") },
                 ...(features.shortDramaEnabled ? [{ ...toolItem("projects", "/projects", t), title: t("nav.sidebar.projects"), tag: "New" as const }] : []),
                 { ...toolItem("canvas", "/canvas", t), title: t("nav.sidebar.canvas") },
+                ...(!isGuest ? [{ id: "remake", title: t("nav.sidebar.remake"), icon: ScanLine, to: "/remake" }] : []),
+                ...(!isGuest ? [{ id: "digital-human", title: t("nav.sidebar.digitalHuman"), icon: ScanFace, to: "/digital-human" }] : []),
                 ...(features.ecommerceEnabled || isGuest ? [{ id: "ecommerce", title: t("nav.sidebar.ecommerce"), icon: ShoppingBag, to: "/ecommerce", tag: "Hot" as const }] : []),
             ],
         },

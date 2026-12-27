@@ -51,6 +51,8 @@ export const deDE: Messages = {
             home: "Erstellen",
             projects: "Kurzserienstudio",
             ecommerce: "E-Commerce-Agent",
+            remake: "Neu gestalten",
+            digitalHuman: "Digitale Figuren",
             canvas: "Freier Canvas",
             skills: "Skills",
             plugins: "Plugins",

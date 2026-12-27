@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -162,5 +163,114 @@ func TestResourceReferenceSnapshotFiltersTaskLogsAndResultsAcrossChunks(t *testi
 	}
 	if len(results) != 1 || !results["result-match"] {
 		t.Fatalf("results = %v, want only result-match", results)
+	}
+}
+
+func TestResourceReferenceCreativeVersionsAndDeleteRecheck(t *testing.T) {
+	repo, db := newWP06Repository(t)
+	const owner = "creative-owner"
+	old := model.Resource{ID: "old-outfit", UserID: owner, Status: model.ResourceStatusReady}
+	asset := model.Asset{ID: "outfit", UserID: owner, PayloadJSON: `{"resourceId":"old-outfit"}`}
+	ids := []string{old.ID, "shared-outfit"}
+	for _, row := range []any{
+		&old, &asset,
+		&model.Resource{ID: ids[1], UserID: owner, Status: model.ResourceStatusReady},
+	} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := repo.ResourceReferenceSnapshotExcludingAssets(owner, []string{asset.ID}, ids)
+	if err != nil || len(before.Direct) != 0 {
+		t.Fatalf("before save: %+v, %v", before.Direct, err)
+	}
+
+	record := model.CreativeRecord{ID: "persona", UserID: owner, Kind: "persona"}
+	for i, name := range []string{"旧名称", "当前名称"} {
+		record.Version = int64(i + 1)
+		revision := model.CreativeRevision{RecordID: record.ID, UserID: owner, Version: record.Version, Name: name, DataJSON: "{}"}
+		if err := repo.Transaction(func(tx *Repository) error {
+			return tx.SaveCreativeRevision(record, revision, ids[i:], true)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot, err := repo.ResourceReferenceSnapshotExcludingAssets(owner, []string{asset.ID}, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for _, ref := range snapshot.Direct {
+		if ref.Kind == "数字人档案" && ref.ID == record.ID && ref.Title == "当前名称" {
+			seen[ref.ResourceID]++
+		}
+	}
+	if len(snapshot.Direct) != 2 || seen[old.ID] != 1 || seen[ids[1]] != 1 {
+		t.Fatalf("want one reference per resource, including historical versions: %+v", snapshot.Direct)
+	}
+	for _, other := range []string{"another-owner", "t:another-team"} {
+		refs, err := repo.ResourceReferenceSnapshot(other, "", ids)
+		if err != nil || len(refs.Direct) != 0 {
+			t.Fatalf("references leaked to %s: %+v, %v", other, refs.Direct, err)
+		}
+	}
+
+	jobs := []model.ResourceDeletionJob{{ID: "outfit-job", ResourceID: old.ID, UserID: owner}}
+	for _, purge := range []bool{false, true} {
+		err := repo.DeleteAssetAndResources(owner, asset.ID, []string{old.ID}, jobs, purge)
+		var blocked *AssetBusinessReferenceError
+		if !errors.As(err, &blocked) || len(blocked.References) != 1 || blocked.References[0].ID != record.ID {
+			t.Fatalf("purge=%v: expected creative reference, got %v", purge, err)
+		}
+	}
+	if err := repo.DeleteAdminResources([]model.Resource{old}, jobs, []model.AdminAuditEvent{{}}); !errors.Is(err, ErrAdminResourceStillReferenced) {
+		t.Fatalf("admin delete: %v", err)
+	}
+	if err := repo.DeleteDetachedResources([]model.Resource{old}, jobs); !errors.Is(err, ErrResourceCleanupStillReferenced) {
+		t.Fatalf("detached cleanup: %v", err)
+	}
+	var count int64
+	if err := db.Model(&model.ResourceDeletionJob{}).Where("resource_id = ?", old.ID).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("blocked deletion queued %d jobs: %v", count, err)
+	}
+}
+
+func TestResourceReferenceRemakeLeaseAndRebuildableCache(t *testing.T) {
+	repo, db := newWP06Repository(t)
+	const owner = "remake-owner"
+	source := model.Resource{ID: "remake-video", UserID: owner, Kind: "video", Status: model.ResourceStatusReady}
+	frame := model.Resource{ID: "remake-frame", UserID: owner, Kind: "image", Status: model.ResourceStatusReady}
+	if err := db.Create([]model.Resource{source, frame}).Error; err != nil {
+		t.Fatal(err)
+	}
+	until := time.Now().Add(time.Hour)
+	job := model.RemakeMediaJob{ID: "active", UserID: owner, ResourceID: source.ID, Variant: "shots", Status: "running", LeaseUntil: until}
+	if claimed, err := repo.ClaimRemakeMedia(&job, nil); err != nil || !claimed {
+		t.Fatalf("claim: %v, %v", claimed, err)
+	}
+	snapshot, err := repo.ResourceReferenceSnapshot(owner, "", []string{source.ID, frame.ID})
+	if err != nil || len(snapshot.Direct) != 1 || snapshot.Direct[0].ID != job.ID || snapshot.Direct[0].ResourceID != source.ID {
+		t.Fatalf("active lease: %+v, %v", snapshot.Direct, err)
+	}
+	if err := repo.DeleteDetachedResources([]model.Resource{source}, nil); !errors.Is(err, ErrResourceCleanupStillReferenced) {
+		t.Fatalf("active lease cleanup: %v", err)
+	}
+	if updated, err := repo.UpdateRemakeMedia(owner, job.ID, "completed", "完成", until, `{"resourceId":"remake-video","shots":[{"first":{"resourceId":"remake-frame"}}]}`); err != nil || !updated {
+		t.Fatalf("mark complete: %v, %v", updated, err)
+	}
+	expired := model.RemakeMediaJob{ID: "expired", UserID: owner, ResourceID: source.ID, Variant: "shots-audio", Status: "running", LeaseUntil: time.Now().Add(-time.Hour)}
+	if err := db.Create(&expired).Error; err != nil {
+		t.Fatal(err)
+	}
+	if renewed, err := repo.UpdateRemakeMedia(owner, expired.ID, "running", "续租", until, ""); err != nil || renewed {
+		t.Fatalf("expired heartbeat: %v, %v", renewed, err)
+	}
+	if err := repo.DeleteDetachedResources([]model.Resource{source, frame}, nil); err != nil {
+		t.Fatalf("cache or expired job pinned resources: %v", err)
+	}
+	retry := expired
+	retry.ID, retry.LeaseUntil = "retry", until
+	if claimed, err := repo.ClaimRemakeMedia(&retry, &expired); err == nil || claimed {
+		t.Fatalf("claimed deleted source: %v, %v", claimed, err)
 	}
 }

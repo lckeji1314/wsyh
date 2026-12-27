@@ -400,3 +400,133 @@ func TestRewriteNodeVersionAndEditingReferencesAreIndependent(t *testing.T) {
 		roots[root] = true
 	}
 }
+
+func TestRewritePrevisCompositionAcrossImports(t *testing.T) {
+	snapshot := fixture()
+	project := snapshot.Projects[0]
+	meta := Document{
+		"previsSceneId": "scene", "previsShotId": "shot", "previsPreviewNodeId": "node",
+		"previsDepthNodeId": "depth", "previsNormalNodeId": "normal",
+		"previsDepthVideoNodeId": "depth-video", "previsClayVideoNodeId": "clay",
+		"referenceAssetNodeIds": []any{"node", "clay"}, "prompt": "node media",
+		"plugin": Document{"composition": Document{"imageNodeId": "node", "videoNodeId": "media"}},
+	}
+	project["nodes"] = append(collection(project["nodes"]),
+		Document{"id": "source", "type": "video", "metadata": meta},
+		Document{"id": "media", "type": "video", "metadata": Document{"previsPreviewNodeId": "node"}},
+		Document{"id": "depth", "type": "image"}, Document{"id": "normal", "type": "image"},
+		Document{"id": "depth-video", "type": "video"}, Document{"id": "clay", "type": "video"},
+	)
+	project["previsScenes"] = []any{Document{"id": "scene", "shots": []any{
+		Document{"id": "shot", "previewNodeId": "node", "depthNodeId": "depth", "normalNodeId": "normal", "composition": Document{"imageNodeId": "node", "videoNodeId": "media"}},
+		Document{"id": "stale", "composition": Document{"imageNodeId": "node", "videoNodeId": "scene"}},
+	}}}
+	counter := 0
+	target := project
+	for attempt := 0; attempt < 2; attempt++ {
+		ids := NewIdentityMap(snapshot, func() string { counter++; return fmt.Sprintf("new-%d", counter) })
+		result, err := Rewrite(snapshot, ids)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target, _, _ = MergeProjects(target, result.Projects, 100, 200)
+		scenes := collection(target["previsScenes"])
+		shots := collection(scenes[len(scenes)-1].(Document)["shots"])
+		shot := shots[0].(Document)
+		pair := shot["composition"].(Document)
+		mapped := ids.Objects["canvas"]
+		if pair["imageNodeId"] != mapped["node"] || pair["videoNodeId"] != mapped["media"] || shot["previewNodeId"] != mapped["node"] || shot["depthNodeId"] != mapped["depth"] || shot["normalNodeId"] != mapped["normal"] {
+			t.Fatalf("构图未指向本次导入的输出：%#v", shot)
+		}
+		if shots[1].(Document)["composition"] != nil {
+			t.Fatal("不完整的构图不能引用其他场景或目标画布的旧节点")
+		}
+		nodes := collection(result.Projects[0]["nodes"])
+		source := nodes[1].(Document)["metadata"].(Document)
+		for _, key := range []string{"previsPreviewNodeId", "previsDepthNodeId", "previsNormalNodeId", "previsDepthVideoNodeId", "previsClayVideoNodeId"} {
+			if source[key] != mapped[meta[key].(string)] {
+				t.Fatalf("镜头节点引用未映射：%s", key)
+			}
+		}
+		refs := collection(source["referenceAssetNodeIds"])
+		if len(refs) != 2 || refs[0] != mapped["node"] || refs[1] != mapped["clay"] || nodes[2].(Document)["metadata"].(Document)["previsPreviewNodeId"] != mapped["node"] {
+			t.Fatal("普通参考顺序或录像预览关联丢失")
+		}
+		plugin := source["plugin"].(Document)["composition"].(Document)
+		if source["prompt"] != "node media" || plugin["imageNodeId"] != "node" || plugin["videoNodeId"] != "media" || nodes[0].(Document)["metadata"].(Document)["storageKey"] != "resource:"+ids.Resources["media"] {
+			t.Fatal("误改提示词、插件字段或同名素材身份")
+		}
+	}
+}
+
+func TestRewriteRemakeStoryboardConnections(t *testing.T) {
+	snapshot := fixture()
+	project := snapshot.Projects[0]
+	project["nodes"] = append(collection(project["nodes"]),
+		Document{"id": "script", "type": "script", "metadata": Document{"storyboard": Document{"rows": []any{Document{"id": "shot"}}}}},
+		Document{"id": "other", "type": "script", "metadata": Document{"storyboard": Document{"rows": []any{Document{"id": "different"}}}}},
+	)
+	project["connections"] = []any{
+		Document{"fromNodeId": "node", "toNodeId": "script", "toHandleId": "row:shot", "storyboardRowId": "shot", "relation": "storyboard-asset-reference"},
+		Document{"fromNodeId": "script", "toNodeId": "node", "fromHandleId": "row:shot", "storyboardRowId": "shot", "relation": "storyboard-output"},
+		Document{"fromNodeId": "node", "toNodeId": "other", "toHandleId": "row:shot", "storyboardRowId": "shot"},
+		Document{"fromNodeId": "node", "toNodeId": "script", "toHandleId": "row:different", "storyboardRowId": "shot"},
+		Document{"fromNodeId": "node", "toNodeId": "script", "toHandleId": "storyboard:context"},
+	}
+	counter := 0
+	ids := NewIdentityMap(snapshot, func() string { counter++; return fmt.Sprintf("new-%d", counter) })
+	result, err := Rewrite(snapshot, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edges := collection(result.Projects[0]["connections"])
+	row := ids.Objects["canvas"]["shot"]
+	for i, handle := range []string{"toHandleId", "fromHandleId"} {
+		edge := edges[i].(Document)
+		if edge[handle] != "row:"+row || edge["storyboardRowId"] != row {
+			t.Fatalf("分镜行与连线端口不同步：%#v", edge)
+		}
+	}
+	for i, handle := range []string{"row:shot", "row:different", "storyboard:context"} {
+		edge := edges[i+2].(Document)
+		if edge["toHandleId"] != handle || edge["storyboardRowId"] != collection(project["connections"])[i+2].(Document)["storyboardRowId"] {
+			t.Fatalf("误改其他端口：%#v", edge)
+		}
+	}
+}
+
+func TestRewriteRemakePromptMentions(t *testing.T) {
+	const prompt = "参考资产：@[node:node] @[node:node]\n原文 node / @[node:shot] @[node:other] @[asset:node] @[node:unknown] @[node:node"
+	snapshot := fixture()
+	project := snapshot.Projects[0]
+	project["previsScenes"] = []any{Document{"id": "scene", "shots": []any{Document{"id": "shot"}}}}
+	project["nodes"] = append(collection(project["nodes"]),
+		Document{"id": "draft", "type": "image", "metadata": Document{
+			"prompt": prompt, "composerContent": prompt, "generationSpec": Document{"prompt": prompt},
+			"plugin": Document{"composerContent": prompt}, "temporaryText": prompt,
+		}},
+		Document{"id": "result", "type": "video", "metadata": Document{"storageKey": "resource:media", "prompt": prompt, "composerContent": prompt}},
+		Document{"id": "text", "type": "text", "metadata": Document{"content": prompt, "prompt": prompt}},
+	)
+	snapshot.Projects = append(snapshot.Projects, Document{"id": "second", "nodes": []any{Document{"id": "other", "type": "image"}}})
+	counter := 0
+	ids := NewIdentityMap(snapshot, func() string { counter++; return fmt.Sprintf("new-%d", counter) })
+	result, err := Rewrite(snapshot, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := collection(result.Projects[0]["nodes"])
+	want := strings.ReplaceAll(prompt, "@[node:node]", "@[node:"+ids.Objects["canvas"]["node"]+"]")
+	draft := nodes[1].(Document)["metadata"].(Document)
+	if draft["prompt"] != want || draft["composerContent"] != want || draft["generationSpec"].(Document)["prompt"] != want {
+		t.Fatalf("草稿标记未按本画布的节点重写：%#v", draft)
+	}
+	video := nodes[2].(Document)["metadata"].(Document)
+	if video["composerContent"] != want || video["prompt"] != prompt {
+		t.Fatalf("已有成片的草稿和历史提示词应分开处理：%#v", video)
+	}
+	text := nodes[3].(Document)["metadata"].(Document)
+	if text["content"] != prompt || text["prompt"] != prompt || draft["temporaryText"] != prompt || draft["plugin"].(Document)["composerContent"] != prompt {
+		t.Fatal("误改用户文案、临时文本或插件配置")
+	}
+}

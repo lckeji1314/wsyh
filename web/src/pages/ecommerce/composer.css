@@ -30,6 +30,19 @@
 .ecs-shell > [hidden] {
     display: none;
 }
+.ecs-creation-method {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-2) var(--ecs-gutter);
+    border-bottom: var(--ecs-divider);
+}
+.ecs-creation-method .app-segmented {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: thin;
+}
 .ecs-view-tabs {
     min-width: 0;
     max-width: 100%;

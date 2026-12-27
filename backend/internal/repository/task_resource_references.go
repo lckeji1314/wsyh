@@ -154,7 +154,7 @@ func (reference ResourceDirectReference) BlocksAssetDelete() bool {
 	}
 }
 
-func (r *Repository) requireNoTaskResourceReferences(resources []model.Resource) error {
+func (r *Repository) requireNoTaskOrCreativeResourceReferences(resources []model.Resource) error {
 	resourceIDsByUser := make(map[string][]string)
 	for _, resource := range resources {
 		resourceIDsByUser[resource.UserID] = append(resourceIDsByUser[resource.UserID], resource.ID)
@@ -165,6 +165,13 @@ func (r *Repository) requireNoTaskResourceReferences(resources []model.Resource)
 			return err
 		}
 		if len(references) > 0 {
+			return ErrResourceCleanupStillReferenced
+		}
+		creative, err := r.creativeResourceReferences(userID, ids)
+		if err != nil {
+			return err
+		}
+		if len(creative) > 0 {
 			return ErrResourceCleanupStillReferenced
 		}
 	}

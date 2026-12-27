@@ -20,12 +20,13 @@ func (r *Repository) CreationStorageUsage(userID string) (int64, int64, error) {
 	}
 	query := `SELECT (SELECT COUNT(*) FROM creation_runs WHERE user_id = ?) AS count,
 	(SELECT COALESCE(SUM(length(CAST(COALESCE(state_json,'') AS BLOB))+length(CAST(COALESCE(approved_operations_json,'') AS BLOB))+length(CAST(COALESCE(approved_canvas_json,'') AS BLOB))),0) FROM creation_runs WHERE user_id = ?)
-	+ (SELECT COALESCE(SUM(length(CAST(COALESCE(request_json,'') AS BLOB))+length(CAST(COALESCE(quote_json,'') AS BLOB))+length(CAST(COALESCE(price_signature,'') AS BLOB))),0) FROM creation_submissions WHERE user_id = ?) AS bytes`
+	+ (SELECT COALESCE(SUM(length(CAST(COALESCE(request_json,'') AS BLOB))+length(CAST(COALESCE(quote_json,'') AS BLOB))+length(CAST(COALESCE(price_signature,'') AS BLOB))),0) FROM creation_submissions WHERE user_id = ?)
+	+ (SELECT COALESCE(SUM(byte_count),0) FROM creative_revisions WHERE user_id = ?) AS bytes`
 	if r.Dialect() == "postgres" {
 		query = strings.ReplaceAll(query, "length(CAST(COALESCE(", "octet_length(COALESCE(")
 		query = strings.ReplaceAll(query, ",'') AS BLOB))", ",''))")
 	}
-	err := r.db.Raw(query, userID, userID, userID).Scan(&usage).Error
+	err := r.db.Raw(query, userID, userID, userID, userID).Scan(&usage).Error
 	return usage.Count, usage.Bytes, err
 }
 

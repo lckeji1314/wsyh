@@ -37,7 +37,7 @@
 | 短剧编排、版本、连戏、配音及预演 | 编排先预览再保存，原文与分镜分别留稿并保护历史媒体。恢复分镜后分开确认文字和生成范围。连戏核对实际段参考，双帧复核绑定作品和两镜。逐句配音按操作号找回，拆合镜后迁移本机剪辑。配音间的时间轴缩放框跟随主题配色，助手标题显示当前工序。分集搜索保留中文输入法确认保护，剧情段与任务详情复用统一复制反馈。预演草稿可保留、同步或另建。3D 联络表保留来源镜头和原有参考，首尾帧送入画布视频节点。 | `web/src/pages/projects/studio/{shot-arranger,episode-history,continuity-desk,voice-room}.tsx`、`web/src/components/canvas/previs/previs-contact-sheet.tsx`、`backend/internal/app/drama_{arrange,history,voice}.go`、`backend/internal/repository/drama_history.go` |
 | 大画布总览与图片加载 | 大项目远景共用一张位图绘制普通图文，保留节点命中、选区、悬停、编辑、连线和堆叠顺序。屏内图片优先，手势期间暂缓屏外任务，未被引用的排队请求取消。全选保留完整选区，单选保留编辑节点，拖动多选时按视口补入移近的成员 | `web/src/pages/canvas/canvas-{project-world-layers,overview-layer}.tsx`、`web/src/components/canvas/canvas-node{,-media-content}.tsx`、`web/src/lib/canvas/canvas-live-viewport.ts`、`web/src/services/canvas-image-loader.ts` |
 | 世界引擎 3D 素材库 | 4,941 个内置模型分为 24 类、84 个主题，其中 60 套为可进入的组合场景。「剧情道具」含 12 个主题的 105 件独立道具，支持按中文名称和常用别称搜索。浏览只加载当前页缩略图，选中后可旋转模型、预览动作并带入场景。内置编号和米制尺寸与 Agent 共用一份目录。Web 镜像在构建时单独存放内置模型库，Nginx 从镜像直接读取 `/previs/library/`，启动时不逐个发布模型和缩略图。普通素材在当前观察中心附近添加，按大小自动聚焦一次。保留原程序化道具、已有模型上传、模型生成和个人素材库。 | `web/src/components/canvas/previs/previs-model-library.tsx`、`web/src/components/canvas/previs/previs-viewport.tsx`、`web/src/lib/canvas/previs/previs-placement.ts`、`web/src/lib/canvas/previs/previs-model-paths.ts`、`web/public/previs/library/`、`Dockerfile`、`nginx.conf`、`docker/canvas-web-entrypoint.sh`、`backend/internal/app/previs_model_library.json`、`cloud_agent_previs_models.go` |
-| 世界引擎分镜与掌镜 | 末帧接拍与复制在画布生成独立场景，镜头列表支持真实构图与起中末帧跳转。保留对话机位、构图参考、掌镜轨迹、表面吸附、静态卡片、按需监看与道具预览 | `web/src/pages/canvas/{project.tsx,use-canvas-previs.ts}`、`web/src/components/canvas/previs/`、`web/src/lib/canvas/previs/`、`web/src/types/previs.ts` |
+| 世界引擎分镜与掌镜 | 回写构图按镜头成对更新当前帧图片与整段普通预演 MP4，画布连线标明对应关系，保留独立下载、白膜和深度输出。末帧接拍与复制在画布生成独立场景，镜头列表支持真实构图与起中末帧跳转。保留对话机位、构图参考、掌镜轨迹、表面吸附、静态卡片、按需监看与道具预览 | `web/src/pages/canvas/{project.tsx,use-canvas-previs.ts}`、`web/src/components/canvas/previs/`、`web/src/lib/canvas/previs/`、`web/src/lib/canvas/canvas-node-copy.ts`、`web/src/types/previs.ts` |
 | 画布编辑与内容保护 | 删除和清空可恢复本地画稿，编辑器独占快捷键与粘贴，生成进度不计入编辑历史。拖放按可见层级命中，上传完成尊重用户的新选择。镜头副本独立，新镜头自动避让，粘贴保留参考顺序，候选图各复制入口一致，拖动副本可加入普通背板 | `web/src/pages/canvas/project.tsx`、`web/src/pages/canvas/use-canvas-{project-lifecycle,keyboard,generation,upload,previs,node-operations,selection-controller}.ts`、`web/src/lib/canvas/canvas-{drawing-storage,node-copy,frame}.ts` |
 | 画布放置、复制与撤销 | 无指定位置的新增节点优先在可见空位放置，多文件按拖入顺序和实际尺寸排版。多选工具栏、右键、快捷键和拖动可创建副本，保留内部连线及有效参考，清除任务绑定。生成组遇到连续障碍时保留间距和就近放置规则。批量连接按选择顺序展开背板，子节点保留画布顺序并去重。保留方向键微调、普通连线就近断开、普通背板解散和快速撤销重做 | `web/src/pages/canvas/use-canvas-{history,selection-controller,node-operations,upload,keyboard,connection-controller}.ts`、`web/src/lib/canvas/canvas-{generation-layout,batch-connection,node-copy,frame,shortcuts}.ts`、`web/src/components/canvas/canvas-{connections,context-menu}.tsx`、`web/src/lib/canvas/tool-registry/` |
 | 画布编辑与导航 | 节点和背板按帧预览拉伸，松手一次提交，取消恢复。越过拖动阈值后再建立吸附和落框索引，移动对齐按屏幕 5px 吸附、8px 脱离。保留同类锚点索引、预计算选区外框、跨背板移动和多选视口裁剪。12 单位网格吸附默认关闭，按账号记录手动偏好。折叠背板及未展开的批次按可见外框吸附。多页签切换、边缘平移、自动整理、批量删线和小地图共用原画布状态。个人侧栏的导出入口也可选择站内包或完整包，保留加载前后的账号校验。已保存画布的位置和缩放按账号、空间、画布单独记在本机，空草稿仍只留在内存。标题用可取消草稿，搜索支持中文输入、键盘跟随、精确 ID 和匹配总数。移至空白区域后可主动返回内容。批量叠图、折叠背板、列表及搜索优先显示缩略图。普通折叠背板按子节点汇总生成和失败状态，画布顶栏区分本地保存与云端同步结果 | `web/src/stores/canvas/use-canvas-store.ts`、`web/src/pages/canvas/`、`web/src/components/canvas/`、`web/src/lib/canvas/canvas-{node-resize-motion,project-domain,node-search,live-viewport}.ts`、`web/src/components/cached-resource-image.tsx`、`web/src/i18n/messages/areas/canvas{B,C,Page}/` |
@@ -69,7 +69,9 @@
 | 工作台画廊和工具示例 | 本地统一画廊外壳、工具示例、媒体预览及进行中和失败批次数。视频优先显示封面，悬停时加载播放器，无封面时仅近处预读。标签页隐藏时暂停列表轮询，返回后刷新，未变化的批次复用原卡片 | `web/src/components/ui/product/artwork-gallery-shell.tsx`、`artwork-gallery-shell.css`、`web/src/pages/workbench/{image-workbench-page,workbench-gallery}.tsx`、`workbench-composer.tsx`、`workbench.css` |
 | 电商商品档案与图片 | 新建时可添加商品图、填写资料或继续最近项目。新建和创作均支持本地上传或从素材库多选，保留拖入与粘贴。商品图与风格排版、详情长图参考分开管理。商品图片与视频共用导航、工作区边距和侧栏宽度。桌面创作左侧展示商品资料、大图与横向缩略图，右侧依次编辑本轮清单、需求和生成设置，费用与操作放在面板底部。组合清单按行调整比例、数量和分组要求。图片新建页和方案区居中，最大宽度分别为 1000px 和 1440px。创作、方案、作品按同一商品切换，桌面可收起整个创作侧栏，窄屏单列滚动。面板内的生成设置始终展开，点击“更多设置”可直接定位。图片和分镜共用商品资料。统一模特可从内置库选择或上传，维护主辅关系，与商品图分开管理。本轮需求独立编辑。继续制作按偏好沿用风格、模特和上轮文字。主图、套图、详情页可分组制作，套图默认包含主图，各待制作位置可复用同项目同商品已采用的历史作品。商品素材可留作备用，普通方案可逐张选用本轮商品图。智能创作默认只策划，另可付费推荐视觉方向。选择、改写风格不自动提交，确认时区分先看方案与授权策划并出图。精准出图沿用直接生成。新方案默认勾选全部待生成项，清空后禁止提交，试做任意一张占本轮一个名额，余图手动确认。可把已保存的样稿用于指定分组或整套，参考容量不足提示改用描述。配文保存与参考原图改画面、重新设计分开，可框选或涂抹标注修改区域，批量改稿只处理明确勾选的版本，改稿先对比再采用。普通详情页可连续预览、增减与调整屏序。历史轮次按当时商品资料核对。恢复时区分空项目与损坏内容，本机无效图片清单不得覆盖有效记录，历史卡片仍可显示商品封面。新建单图 1 张，整套和详情预设为 8 张、9 屏，需求建议确认后生效。补充商品图默认追加。人物、无字和商品事实约束贯穿策划与出图，未核实卖点可补充或排除。英文否定资料不能作为肯定依据，转折后的说明独立核实。长图识屏及数量、费用变化后由用户确认。生成按方案勾选，已入库作品按任务版本勾选，默认交付仅本轮。可只看已选和整套预览，交付清单支持组内排序和移除，拼接与分组 ZIP 共用清单。列表状态、作品版本和下载资源均按当前账号批量查询，复用作品仍须核对项目和保存结果，打包时逐项复核 | `web/src/pages/ecommerce/`、`web/src/services/api/ecommerce.ts`、`web/src/services/ecommerce-session.ts`、`backend/internal/app/ecommerce.go`、`backend/internal/app/ecommerce_{rounds,download,agent_workbench,claim_guard}.go`、`backend/internal/repository/ecommerce.go` |
 | 电商图片工具与作品 | `/ecommerce` 商品图片保留创作、方案与交付，图片工具复用项目、商品主图和工作台，作品可看本商品与全部历史。先恢复当前商品和本轮，历史分批补入。指定作品的链接保留历史定位，过期回包不能覆盖其他商品。商品图可作参考或视频首帧。图片与视频均优先展示商品工具，支持搜索全部已启用工具。独立入口撤下，旧链接转到对应页内视图，保留工具、预设与参考图。 | `web/src/router.tsx`、`web/src/pages/ecommerce/index.tsx`、`web/src/pages/workbench/`、`backend/internal/app/agent_workspace_pages.json`、`workbench_bridge.go` |
-| 电商爆款复刻 | 商品图片和商品视频共用复刻入口组件，商品资料和案例素材分开。候选稿按账号、商品和媒体类型在本机恢复，采用后才替换方案或分镜。单图、套图和长图分别绑定参考图或裁片。视频分析完整原片或所选片段，保留原片时间范围。逐镜试做、版本采用、单镜重试和生成剩余镜头均沿用工作台任务。分析和作品生成分别报价。 | `web/src/pages/ecommerce/remake-panel.tsx`、`reference-plan.ts`、`video-script.tsx`、`web/src/pages/workbench/image-workbench-page.tsx`、`backend/internal/app/ecommerce_reference.go`、`ecommerce_agent_workbench.go` |
+| 智能复刻与模板 | 个人空间 `/remake` 支持图片、视频和文案。先准备证据与分析报价，确认分析后可直接导出，制作同款另行报价确认。原稿、改编稿和制作记录分开。保留完整时间范围、首中尾帧、可编辑分镜、数字人及替换素材、逐项试做和批量，保留画布图片反推及视频复刻。后台按用户、视频和分析配置缓存分镜证据。 | `web/src/pages/remake/`、`web/src/lib/remake/`、`web/src/pages/canvas/use-{canvas-remake-analysis,remake-import}.ts`、`backend/internal/app/remake_media*`、`backend/internal/app/creative_library.go` |
+| 数字人档案与创作 | 个人空间 `/digital-human` 独立管理人物、造型、声线、动作与表演偏好，可从角色库导入。支持静默动作、自由表演、形象图、台词、旁白、音频参考和分段制作。托管渠道按模型读取系统音色与本人的有效音色档案，重试前校验，旧值不可用时提示重新选择。非托管模型保留授权音色 ID。结果可在本地合成、混音并导出字幕。历史记录使用当次快照。画布、智能复刻、电商均可选择已保存的形象，模型能力和授权约束按实际输入检查。 | `web/src/pages/digital-human/`、`web/src/lib/digital-human/`、`web/src/components/digital-human/`、`web/src/services/api/creative-library.ts`、`backend/internal/{handler,app,repository,model}/creative_library.go` |
+| 电商参考创作 | 商品图片和商品视频的创作区提供自由创作、参考案例或视频、使用模板。保留商品资料和案例素材隔离，按需进入智能复刻批量制作。候选稿按账号、商品和媒体类型在本机恢复，采用后才替换方案或分镜。单图、套图和长图分别绑定参考图或裁片。视频分析完整原片或所选片段，保留原片时间范围。逐镜试做、版本采用、单镜重试和生成剩余镜头均沿用工作台任务。分析和作品生成分别报价。 | `web/src/pages/ecommerce/remake-panel.tsx`、`reference-plan.ts`、`video-script.tsx`、`web/src/pages/workbench/image-workbench-page.tsx`、`backend/internal/app/ecommerce_reference.go`、`ecommerce_agent_workbench.go` |
 | 电商分镜配音 | 普通和复刻分镜共用配音入口，支持试配、补齐未配镜头、整篇旁白、版本试听与采用。脚本、任务和采用关系按账号及商品在本机恢复，配音结果沿用素材库。生成前报价，操作号用于回执丢失后找回，试听不重复计费。独立配音的镜头生成视频时不要求模型口播，支持时仅关闭对应生成任务的原声。合成时带入已采用的配音。 | `web/src/pages/ecommerce/video-voice.tsx`、`video-script.tsx`、`web/src/services/voice-generation.ts`、`web/src/pages/workbench/image-workbench-page.tsx`、`backend/internal/app/task_creation.go`、`audio_capability.go` |
 | 电商视频配乐与合成 | 商品视频作品和分镜共用合成弹窗。可选素材库、上传或确认报价后用系统模型作曲。配乐操作号与版本按账号及商品在本机保存。按镜头顺序带入采用版或最近成功版，分别调节原声、配音和音乐，支持人声优先、淡入淡出与短音乐循环。手动试听、导出 MP4 或另存素材库，不覆盖原片。 | `web/src/pages/ecommerce/video-soundtrack.tsx`、`video-mix.ts`、`web/src/services/music-generation.ts`、`web/src/pages/workbench/`、`web/src/lib/drama/cut-audio.ts`、`episode-cut.ts`、`backend/internal/app/task_creation.go`、`audio_capability.go` |
 | 电商页内商品视频 | `/ecommerce` 内切换商品图片、商品视频。视频创作、爆款复刻、脚本与分镜、作品共用页头和项目。分镜左侧集中预览、时间线、镜头排序和首帧，右侧编辑当前镜头、口播与配音，逐镜试做和批量生成共用底部操作区。保留本机完整草稿并自动同步分镜文本与时长，外部读取权限统一在 `/mcp` 管理，分镜页无单独共享开关。视频左侧可本地上传或从素材库添加首帧、尾帧和参考素材，遵循当前模型限制。单张操作使用指定版本，批量入口优先采用勾选作品，默认仅本轮。多图可选择首帧，分镜素材显示分组和版本，保留选中版本的资源。带入商品首帧后切回创作并定位到该图。电商页沿用全局悬浮助手的位置和收起偏好，支持拖动和键盘移动。镜头带入前核对商品依据。图片和视频之间只保留一处可见切换，分镜和窄屏作品视图可直接切回图片。分镜与图片共用商品草稿，手动保存。脚本、选中镜头和逐镜上传或从素材库选取的首帧按用户和项目在本机恢复。镜头可增删、移动、复制、修改首帧或改成纯文字，显示累计时间和口播估时。镜头时长和复刻时间必须为有效数值，素材按有效整数编号匹配，布尔值和数组不能用于绑定。重新策划成功才替换分镜。带入镜头可回到分镜、恢复先前的自由创作，视频作品回填前确认，生成均由用户主动提交。复用 `WorkbenchPage`，保留草稿、视频参数、本商品及全部账号历史。视频和脚本均校验本人电商项目及电商、商品视频开关。无电商项目的通用视频接口沿用原开关，资源归属、模型权限与计费保持 | `web/src/pages/ecommerce/video-script.tsx`、`web/src/pages/ecommerce/video-script-plan.ts`、`web/src/pages/workbench/image-workbench-page.tsx`、`web/src/pages/workbench/workbench-asset-picker.tsx`、`web/src/services/api/workbench.ts`、`backend/internal/app/workbench_bridge.go`、`task_creation.go`、`backend/internal/handler/workbench.go` |
@@ -97,6 +99,7 @@
 
 | 内容 | 保留的行为 | 主要代码入口 |
 | --- | --- | --- |
+| 图片模型超宽与超长画幅 | 声明式图片配置支持手动添加 1:8、8:1、1:4、4:1，按常用分辨率估算参考像素，可逐边修改。保留已有精确尺寸，生成侧仍按各自协议执行。 | `web/src/components/image-size-presets-editor.tsx`、`web/src/lib/image-size-presets.ts`、`web/src/lib/image-parameters.ts` |
 | 全模态参考视频定价 | 开启全模态参考且允许输入至少一段视频时，后台价格模板与保存校验均支持「视频生视频」价格档。参考视频时长是否另计仍由原计费开关决定。 | `web/src/pages/admin/components/channel-model-templates.ts` |
 | 积分与存储套餐 | 积分中心使用积分／存储分类与全宽档位网格，桌面4列、中屏3列、手机2列；弹窗采用全页签统一稳定的 `min(1160px, calc(100vw - 32px))` 宽度、`min(92dvh, 920px)` 外壳高度、固定标题副标题与微卡资产余额头，并在充值页将「积分套餐 / 存储空间套餐」与一级页签同行右对齐排列，省出纵向空间同时确保在「充值 / 我的订单 / 充值记录 / 消耗历史」间切换零位移跳动，订单列表保持清爽克制并配备语义状态轻胶囊；套餐卡片采用三段式呼吸层级（顶部价格积分折算核心区 + 中部虚线分隔双行副标题与勾选权益区 + 底部沉底促销倒计时与库存区，桌面完整展示两整排 8 档卡片），支持光标跟随聚光灯与 1px 遮罩流光描边、弹簧确认态，以及 4 种管理员可选卡面主题（`standard` 标准、`popular` 主推琥珀流光、`vip` 黑金尊享、`flash` 限时秒杀）。定制138为 `topup_products` 新增 `card_theme`、`subtitle`（60字价值副标题）、`perks_json`（最多4条勾选权益卖点）、`urgency_text`（24字紧迫感短语）与 `show_unit_value`（自动展示多送比例与单价折算）；后台编辑抽屉顶部吸顶常驻实时卡片预览（支持一键收起/展开）。前台充值列表按当前账号实时计算周期限购已用名额（含未关闭待支付与已入账订单），将周期限购已达上限、库存售罄、限时未开始或已结束的套餐自动关闭隐藏（下单/关单/入账或秒杀归零时即时刷新下架，管理后台仍完整保留展示）。积分不设过期清零。个人通用积分按赠送、充值、历史的顺序扣减，退款回原来源。普通套餐按订单快照拆分赠送与实付，总到账只入账一次，共用单笔流水和原发票入口。旧通用余额记入历史，不追溯拆分，专用积分及团队额度保持原规则，存储空间继续支持按天数或永久有效；真实限时商品展示秒级倒计时，限量商品展示剩余库存条。底部悬浮收银台同排展示实付金额、已省与到账摘要胶囊、支付渠道及流光确认按钮，窄屏渠道使用紧凑选择器；兑换码购买链接为空时隐藏兑换入口，旧入口回到充值页。赠送包含于实际总到账量，下单确认 `productRevision` 并在锁内核验，变更需重新确认，旧单保持价格权益快照。旧订阅专用积分池和配额继续退场；本轮采用官方按期绑定用户组的会员卡，保留普通充值布局和商品修订校验 | `web/src/components/layout/workspace-wallet-topup.tsx`、`workspace-wallet-topup.css`、`workspace-wallet-modal.tsx`、`web/src/components/payment/payment-orders-panel.tsx`、`use-payment-order-flow.tsx`、`web/src/pages/admin/payments/`、`web/src/lib/topup-product.ts`、`backend/internal/app/payment*.go`、`repository/payment.go`、`database/migration_custom.go` |
 | 易支付二维码金额 | 易支付V1 API实际返回二维码时，合法money优先作为实收金额，缺字段用原请求金额、显式非法值拒绝。实收与二维码原子保存，扫码／订单页面及回调、查单、对账统一使用实收；商品价格和积分容量权益不变。刷新收银台按原商品价格与汇率快照重建请求，避免累计调整。V1跳转、submit及V2不覆盖金额；插件版本1.1.1，SDK可选amountFen只允许此路径使用 | `backend/payment-plugins/epay.go`、`backend/payment-sdk/types.go`、`backend/internal/app/payment.go`、`backend/internal/repository/payment.go`、`web/src/components/payment/`、`plugin-packages/official-payment-epay/` |
@@ -139,7 +142,7 @@
 | 私有上传与发版 | 日常上传私有分支；显式手动发布先过质量检查，再发布镜像、Release 和更新器；`.changes` 汇总未发布中文记录 | `.github/workflows/publish-private-images.yml`、`publish-images.yml`、`quality.yml`、`scripts/collect-release-notes.mjs`、`scripts/install-host-updater.sh`、`docs/design/dynamic-update.md` |
 | Host Updater | 私有镜像名前缀、稳定后清理旧备份和本项目未引用镜像；保留当前容器引用；回退允许重拉旧镜像，因而依赖网络和仓库权限 | `backend/internal/hostupdate/manager.go`、`manager_ops.go`、`sources.go` |
 | SQLite 知识统计与任务引用查询 | 按来源索引筛选后统计知识条目。新任务使用素材引用索引，未回填的个人任务在 SQLite 下按用户逐行预筛，保留团队快照、任务状态和原始文档的引用校验。 | `backend/internal/repository/ecommerce_knowledge.go`、`backend/internal/repository/resource_reference.go`、`backend/internal/repository/task_resource_references.go` |
-| 数据库双账本 | 官方主迁移 133、独立迁移 7 与本地定制迁移 155 分离；仅在身份/结构完整匹配时转换旧混号记录，保留时间和校验；退场小说迁移不在新库重放；保留灵感和优化费迁移 | `backend/internal/database/migration_custom.go`、`migrations.go`、`schema.go`、`backend/cmd/migrate-sqlite-postgres/main.go`、`scripts/remove-novel-data-postgres.sh` |
+| 数据库双账本 | 官方主迁移 133、独立迁移 7 与本地定制迁移 156 分离；仅在身份/结构完整匹配时转换旧混号记录，保留时间和校验；退场小说迁移不在新库重放；保留灵感和优化费迁移 | `backend/internal/database/migration_custom.go`、`migrations.go`、`schema.go`、`backend/cmd/migrate-sqlite-postgres/main.go`、`scripts/remove-novel-data-postgres.sh` |
 | 升级前协议绑定 | 插件启动同步前，将尚未绑定的旧模型固定到升级前真实包摘要；核验包/ID/版本/provider，事务完成凭证防重跑；价格、能力和启用状态不重置 | `backend/cmd/server/main.go`、`backend/internal/app/legacy_model_protocol_binding.go`、`backend/internal/repository/finance_channel_models.go` |
 
 测试隔离、发布验证适配、Agent 工具描述压缩和 policy/compiler 版本、技能引用读取，以及 Agent scope/插话 `runId` 衔接属于维护差异。合并时核对调用链，不把整个模块永久锁定为不可更新。
@@ -1446,6 +1449,11 @@
 - `channel-model-templates.ts` 在模型支持 `reference_to_video` 且参考视频上限大于 0 时，将 `video_to_video` 纳入可选计价方式。合并官方更新时保留模板与保存校验共用的映射，保持后端按实际输入素材匹配价格档的规则。
 - 隔离工作区复现第 5、6 档报错后，验证六档按秒价格通过前端校验，参考视频上限为 0 或缺少全模态参考能力时仍可拦截不兼容档位。价格模板和视频深度专项测试共 16 项通过，前端类型检查通过。未在线上提交配置。
 
+### 2026-12-26 图片模型超宽与超长画幅配置
+
+- `image-size-presets-editor.tsx` 与 `image-parameters.ts` 通过 `image-size-presets.ts` 为四种画幅计算匹配的参考尺寸。支持逐边手填像素，编辑默认画幅时保留其选中状态。合并官方更新时保留配置与生成校验的边界，沿用后端的像素与比例一致性校验。
+- 隔离环境中验证组件添加、手改、默认值和重新打开，检查后端配置校验、序列化回读和不匹配尺寸拦截。5 份专项共 86 项通过，前端类型检查通过。未在线上保存、调用上游或做浏览器验收。
+
 ### 2026-12-26 积分标签与导航图标配色
 
 - `workspace-wallet-modal.tsx`、`admin-shell.tsx`、`pages/teams/wallet.tsx` 在上述五处使用 `CreditStar` 的单色模式。合并官方更新时保留各处的选中态与同组图标配色，顶栏和充值明细继续使用默认暖金渐变。
@@ -1455,6 +1463,17 @@
 
 - 合并官方更新时保留首页与 `/create` 的 Nginx SSI 配置、静态入口降级和后台 SEO 字段。站点地图只列首页，放行前端资源和游客初始化所需的只读地址，保留素材及私人业务鉴权。
 - 灵感摘要复用匿名推荐第一页，最多 24 条。只输出公开标题、分类和稳定封面。保留外观保存、重置以及作品审核、编辑、删除后的缓存失效处理。创作台布局、灵感弹窗及其他路由保持原样。
+
+### 2026-12-26 世界引擎构图与普通预演视频
+
+- 「回写构图」从同一镜头取得当前帧与完整普通预演，录制前用静帧预热编码器，防止首次录制短镜头时丢失后半段。保留截图、镜头录制和窗口录制的下载入口。
+- 每个镜头的 `composition` 保存图片和视频节点 ID。重复回写原位更新，草稿和撤销操作保留画布最新关联，整组复制时改指副本。普通视频只与图片连线，白膜和深度输出另用预览图，避免单独覆盖已配对的图片。
+
+### 2026-12-27 智能复刻与数字人
+
+- 保留商品创作原有采用、逐镜制作与恢复规则，通用分析、换主体和模板批量集中到独立复刻页。画布支持从图片生成复刻草稿，图片与视频可带入深度分析，改编素材和可编辑分镜可送回来源画布或新画布。
+- 视频分析通过后台 FFmpeg、FFprobe 与内置 Python 脚本取得原片时间和画面证据。只提取关键帧不发起模型任务。生产与开发镜像均需包含这三项依赖。
+- 数字人和模板按版本保存，普通运行记录按版本校验并仅保留最新进度。新增定制迁移 156 维护档案、修订、素材引用和拆镜任务，转库工具同步登记。合并官方版本时保留以上数据和接口，升级前备份数据库。个人空间既有任务接口不变。
 
 ### 2026-12-27 同步官方 v1.9.3
 
@@ -1467,3 +1486,12 @@
 - 补查了个人侧栏导出、验证码登录找回入口、折叠背板边界、严格角色参考、临时读取失败、设备配对 IP、语音失败提示和并发下单版本校验。折叠背板内的子节点对外连线仍按官方限制单击选取，框选不能命中这种折叠连线。
 - 验证覆盖主站类型检查、生产构建、Bun 专项、Go 后端专项、本地连接服务全部 Go 包及桌面端前端构建。主站首批 63 个文件中 371 项通过、4 项失败，修正换行断言及钱包进程时限后逐组重跑，4 项均已通过。额外复测覆盖拖动、连线、账号、导出和转写。开发机使用 CGO 与隔离 SQLite，复查数据库迁移、付费结果留存、质检重排、计价、配额、登录和桥接 HTTP、WebSocket、MCP。质检和计价采用测试服务，未调用真实付费模型。
 - 本次未在生产数据、PostgreSQL、Redis、真实第三方支付或发信环境复验，也未执行全套 CI、原生桌面打包和浏览器全流程。构建仍有体积和动态导入提示。私有发布和服务器升级另行操作。
+
+### 2026-12-27 在独立工作树整合复刻、数字人、构图视频与图片尺寸
+
+- 原工作区的 50 份修改、58 份新增以 `95aff2e82` 为基线生成独立快照 `c20cb6260`。在 `d42f374ed` 上三方合并，未改原工作区或同步分支。此前官方合并的统计对应合并前的独立同步提交，当前应用保留主迁移 133、独立迁移 7 和定制迁移 156。
+- 保留图片超宽和超长画幅的精确像素映射、世界引擎同一镜头构图与普通预演视频配对，重新导入时按新节点和行编号重建成对输出、分镜连线和草稿引用。入口见 `backend/internal/canvastransfer/rewrite.go`、`web/src/pages/canvas/use-canvas-previs.ts` 与 `web/src/lib/remake/canvas-transfer.ts`。复刻转入新画布沿用官方草稿恢复，原画布继续按已有 ID 打开。
+- 智能复刻和数字人保留个人入口、模板、历史及素材授权。数字人按渠道接入系统音色和本人有效档案，旧档案不静默换声。电商批量选择仅跳过无法预览的草稿，采用和保存仍严格校验。侧栏继续保留本地连接、素材解析和 MCP，页面按需加载。
+- 复刻和数字人素材引用接入 `resourceReferenceCollector`。素材删除同时复核历史版本与正在读取的原片，已结束或过期的拆镜缓存可重建。关键帧和音轨使用 `UploadGeneratedResourceFile`，不占用普通上传越过容量上限的资格。保留 Python、FFmpeg、FFprobe 运行依赖和四张表的 SQLite 转 PostgreSQL 登记。
+- 对照本地起点、原工作快照、已合官方提交与整合树，108 份文件中 66 份与快照 Git 对象一致，23 份完整保留双方增删，19 份按接口和业务要求适配。另 11 份关联文件覆盖删除复查、画布包引用重写、数字人音色共用逻辑、已有测试和更新记录，没有删除原有文件。
+- 验证包括前端类型检查、生产构建、画布与电商等专项、迁移与转库清单、档案权限及版本、素材删除、画布包导入和真实本地视频拆镜。前端 26 个文件 191 项中首轮一项预演外层进程超时，其 29 项内部交互独立通过，随后含该外层测试的 10 个文件 84 项全部通过。数字人音色使用隔离的模拟音色库验证可用、过期、切换账号和取消。未联调真实模型、生产数据库、PostgreSQL 与 Redis，未进行浏览器整站验收或发布。

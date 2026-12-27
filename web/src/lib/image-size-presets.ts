@@ -37,6 +37,25 @@ const standardSizes: Record<string, string[]> = {
     "21:9": ["2048x878", "3136x1344", "3808x1632"],
 };
 
+const tierPixels: Record<string, number> = { "1k": 1_048_576, "1.5k": 2_359_296, "2k": 4_194_304, "4k": 8_294_400 };
+const extendedRatios = new Set(["1:8", "8:1", "1:4", "4:1"]);
+
+export function isExtendedImageRatio(ratio: string) {
+    return extendedRatios.has(ratio);
+}
+
+// 仅用于声明式图片模型配置。先按档位估算短边，再推算长边，保证横竖互换后比例精确。
+export function imageConfigPresetForRatio(tier: ImageResolutionTier, ratio: string): ImageResolutionOption {
+    if (!isExtendedImageRatio(ratio)) return imagePresetForRatio(tier, ratio);
+    const pixels = tierPixels[tier.toLowerCase() || "1k"];
+    if (!Number.isFinite(pixels)) throw new Error("该分辨率请手动填写像素尺寸");
+    const [w, h] = ratio.split(":").map(Number);
+    const unit = Math.floor(Math.sqrt(pixels / (w * h)) / 16) * 16;
+    const width = w * unit;
+    const height = h * unit;
+    return { tier, ratio, width, height, size: `${width}x${height}` };
+}
+
 export function imagePresetForRatio(tier: ImageResolutionTier, input: string): ImageResolutionOption {
     const match = input.trim().match(/^(\d{1,5})\s*[:：]\s*(\d{1,5})$/);
     if (!match) throw new Error("请输入宽高比，例如 16:9");
@@ -56,7 +75,7 @@ export function imagePresetForRatio(tier: ImageResolutionTier, input: string): I
     const index = IMAGE_RESOLUTIONS.indexOf(tier);
     if (index < 0 && tier !== "1.5k") throw new Error("分辨率仅支持 1K、1.5K、2K、4K");
     const standard = tier === "1.5k" ? undefined : standardSizes[ratio]?.[index];
-    const pixels = tier === "1.5k" ? 2_359_296 : [1_048_576, 4_194_304, 8_294_400][index];
+    const pixels = tierPixels[tier];
     let width = Math.round(Math.sqrt((pixels * w) / h) / 16) * 16;
     let height = Math.round((width * h) / w / 16) * 16;
     while (width * height > pixels || Math.max(width, height) > 3840) {
@@ -161,8 +180,7 @@ function imageDeclaredPresetForRatio(tier: ImageResolutionTier, ratio: string): 
         return { ...imagePresetForRatio(tier, ratio), ratio };
     } catch {
         const match = ratio.match(/^(\d{1,5})\s*[:：]\s*(\d{1,5})$/);
-        const pixelTable: Record<string, number> = { "1k": 1_048_576, "1.5k": 2_359_296, "2k": 4_194_304, "4k": 8_294_400 };
-        const pixels = pixelTable[tier];
+        const pixels = tierPixels[tier];
         if (!match || !pixels) return undefined;
         const w = Number(match[1]);
         const h = Number(match[2]);

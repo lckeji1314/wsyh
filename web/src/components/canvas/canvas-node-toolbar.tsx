@@ -72,6 +72,8 @@ type CanvasNodeToolbarProps = {
     onSeparateAudio?: (node: CanvasNodeData) => void;
     onUpgradeVideoDraft?: (node: CanvasNodeData) => void;
     onRemakeVideo?: (node: CanvasNodeData) => void;
+    onRemakeImage?: (node: CanvasNodeData) => void;
+    onAnalyzeReference?: (node: CanvasNodeData) => void;
     onTrimVideoSegments: (node: CanvasNodeData) => void;
     onEnhanceVideo?: (node: CanvasNodeData) => void;
     onDepthVideo?: (node: CanvasNodeData) => void;
@@ -149,6 +151,8 @@ export function CanvasNodeToolbar({
     onSeparateAudio,
     onUpgradeVideoDraft,
     onRemakeVideo,
+    onRemakeImage,
+    onAnalyzeReference,
     onTrimVideoSegments,
     onEnhanceVideo,
     onDepthVideo,
@@ -365,6 +369,8 @@ export function CanvasNodeToolbar({
         onNodeSeparateAudio: onSeparateAudio,
         onNodeUpgradeVideoDraft: onUpgradeVideoDraft,
         onNodeRemakeVideo: onRemakeVideo,
+        onNodeRemakeImage: onRemakeImage,
+        onNodeAnalyzeReference: onAnalyzeReference,
         onNodeTrimVideoSegments: onTrimVideoSegments,
         onNodeEnhanceVideo: onEnhanceVideo,
         onNodeDepthVideo: onDepthVideo,
@@ -423,7 +429,7 @@ export function CanvasNodeToolbar({
     const narrow = layoutLevel >= 2;
     const inGroup = (group: NodeToolbarGroup) => allTools.filter((tool) => tool.group === group).sort(compareToolbarTools);
     const primary = inGroup("primary");
-    const primaryTools = narrow ? primary.filter((tool, index) => index === 0 || tool.id === "rotateClockwise" || tool.id === "rotateCounterclockwise" || tool.id === "remakeVideo" || tool.id === "trimRegenerate") : primary;
+    const primaryTools = narrow ? primary.filter((tool, index) => index === 0 || tool.id === "rotateClockwise" || tool.id === "rotateCounterclockwise" || tool.id === "remakeVideo" || tool.id === "remakeImage" || tool.id === "trimRegenerate") : primary;
     const adjustTools = compact ? [] : inGroup("adjust");
     const cameraTools = compact ? [] : inGroup("camera");
     const showImagePresets = hasImage && !simpleMode;

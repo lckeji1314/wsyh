@@ -9,6 +9,8 @@ const PAGE_TITLE_KEYS: Record<string, string> = {
     mcp: "nav.pageTitles.mcp",
     settings: "nav.pageTitles.settings",
     ecommerce: "nav.sidebar.ecommerce",
+    remake: "nav.sidebar.remake",
+    "digital-human": "nav.sidebar.digitalHuman",
     referral: "shell.account.referral",
 };
 const TOOLBOX_TITLE_KEYS: Record<string, string> = {

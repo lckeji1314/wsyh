@@ -4,7 +4,18 @@ import { Check, Plus } from "lucide-react";
 import { Switch } from "@/components/ui/base/switch";
 import "./image-size-picker.css";
 import type { ImageCapabilityConfig } from "@/lib/model-capabilities";
-import { DEFAULT_IMAGE_RATIOS, IMAGE_RATIOS, imageResolutionTiers, imagePresetForRatio, imageResolutionUsesQuality, imageSizeConfigWithPresets, imageSizePresets, imageTierAvailable } from "@/lib/image-size-presets";
+import {
+    DEFAULT_IMAGE_RATIOS,
+    IMAGE_RATIOS,
+    imageConfigPresetForRatio,
+    imageResolutionTiers,
+    imagePresetForRatio,
+    imageResolutionUsesQuality,
+    imageSizeConfigWithPresets,
+    imageSizePresets,
+    imageTierAvailable,
+    isExtendedImageRatio,
+} from "@/lib/image-size-presets";
 import { validateImageSize } from "@/services/api/image-validation";
 import type { ImageResolutionOption, ImageResolutionTier } from "@/lib/image-resolution-tiers";
 
@@ -46,7 +57,7 @@ export function ImageSizePresetsEditor({
         const existing = presets.find((preset) => preset.tier === tier && preset.ratio === ratio) || defaultPresets.find((preset) => preset.tier === tier && preset.ratio === ratio);
         if (existing) return existing;
         try {
-            return imagePresetForRatio(tier, ratio);
+            return profile.parameters ? imageConfigPresetForRatio(tier, ratio) : imagePresetForRatio(tier, ratio);
         } catch {
             return { tier, ratio, width: 0, height: 0, size: "" };
         }
@@ -86,9 +97,17 @@ export function ImageSizePresetsEditor({
         const width = field === "width" ? value : selected.width;
         const height = field === "height" ? value : selected.height;
         try {
-            if (width > 0 && height > 0) validateImageSize(width, height, !profile.parameters);
-            const next = presets.map((preset) => (preset === selected ? { ...preset, width, height, size: `${width}x${height}` } : preset));
-            onChange(imageSizeConfigWithPresets(profile, next));
+            // 声明式超宽/超长映射允许逐边编辑，最终比例由保存校验检查。
+            const extended = profile.parameters && isExtendedImageRatio(ratio);
+            if (extended && value > 100_000) throw new Error("图片预设宽高不能超过 100000 像素");
+            if (!extended && width > 0 && height > 0) validateImageSize(width, height, !profile.parameters);
+            const edited = { ...selected, width, height, size: `${width}x${height}` };
+            const next = imageSizeConfigWithPresets(
+                profile,
+                presets.map((preset) => (preset === selected ? edited : preset)),
+            );
+            if (extended && defaultSize === presetValue(selected)) next.default = presetValue(edited);
+            onChange(next);
             setErrors((current) => ({ ...current, [tier]: "" }));
         } catch (reason) {
             setErrors((current) => ({ ...current, [tier]: reason instanceof Error ? reason.message : "像素尺寸无效" }));
@@ -97,7 +116,7 @@ export function ImageSizePresetsEditor({
     const addRatio = (tier: ImageResolutionTier) => {
         const ratios = (drafts[tier] || "")
             .split(/[,，\n]/)
-            .map((value) => value.trim())
+            .map((value) => value.trim().replace("：", ":"))
             .filter(Boolean);
         if (!ratios.length) return;
         if (update(tier, [...presets.filter((preset) => preset.tier === tier).map((preset) => preset.ratio), ...ratios])) {

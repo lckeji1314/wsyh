@@ -596,6 +596,49 @@ Agent 通过 `mcp_list_tools` 分三步读取连接目录、指定连接的工�
 
 未保存策略时两项奖励均为 0、默认倍率为 10000；已有正数配置不因升级自动覆盖。发放与展示读取最新数据库策略，不使用进程缓存；更新不影响已完成入账、已读旧策略的在途请求或已创建的计费订单。已有账号的密码、验证码和第三方登录不补发注册奖励。`POST /api/wallet/checkin` 在签到奖励为 0 时返回业务错误，不新增签到入账。历史赠送核对见[注册与签到积分赠送](./credit-rewards)。
 
+## 复刻与数字人
+
+以下接口使用个人登录会话。前端通过 `creative-library.ts` 和 `remake-media.ts` 调用，不带团队工作区前缀。保存档案、读取模板和后台抽帧均不创建模型任务。需要模型分析或生成时，调用方另行报价并在用户确认后通过任务接口提交。
+
+### 个人档案、模板和创作记录
+
+`kind` 决定正文用途和历史保留方式。数字人档案 `persona`、复刻模板 `template` 保留历次版本。数字人作品 `performance` 和复刻记录 `remake` 只保存最新状态，可用来记录本次采用的人物设定、镜头及任务进度。
+
+| 请求 | 参数与结果 |
+| --- | --- |
+| `GET /api/creative-library?kind=persona` | 必填一种 `kind`。按最近更新时间倒序返回当前版本数组，无记录时返回 `[]`。 |
+| `POST /api/creative-library` | 提交 `{kind,name,data}`，省略 `version` 或传 0。成功后返回新 ID 和版本 1。 |
+| `PUT /api/creative-library/:id` | 提交 `{kind,name,data,version}`，使用完整正文、原类型及当前版本。成功后版本号加 1。 |
+| `GET /api/creative-library/:id/versions` | 按版本号倒序返回该记录保留的版本，无需传 `kind`。采用旧版时，取旧版正文并用当前版本号提交更新。 |
+| `DELETE /api/creative-library/:id?version=3` | 必填当前版本号。删除整条记录、保留的版本和素材引用。成功时 `data=null`，原素材和生成任务保留。 |
+
+单条记录返回 `{id,kind,name,version,data,createdAt,updatedAt}`。`createdAt` 是记录建立时间，`updatedAt` 是对应版本的保存时间。找不到记录或无权访问返回 404。更新时版本过旧或类型变化、删除时版本过旧均返回 409。此时应重新读取最新版本，核对改动后再提交。
+
+名称去除首尾空白后限 1 至 120 个字符。保存请求体上限为 2 MiB 加 4 KiB，其中 `data` 必须为非空 JSON 对象，最多 2 MiB，嵌套深度最多 40 层。服务端按当前账号校验 `resourceId`、以 `ResourceId` 或 `ResourceIds` 结尾的字段及 `storageKey` 等素材引用，只接受已就绪的资源。禁止存入密钥、渠道凭证、内嵌媒体和临时签名链接。
+
+数字人档案（`kind=persona`）直接用 `data` 保存人物设定。数字人作品（`kind=performance`）须在 `data.person` 保存本次使用的设定。复刻记录（`kind=remake`）可省略 `data.draft.persona`。若提供该人物设定，服务端按与档案、作品相同的规则校验，校验失败返回 400。
+
+- `source` 取 `original` 或 `authorized`。`outfits` 必须是数组。尚未添加造型时传 `[]`，每个已有造型都要提供非空的 `imageResourceId`。
+- 若指定主形象，人物设定上的 `imageResourceId` 必须与某个 `outfits[].imageResourceId` 一致。
+- 当 `source=authorized`，或 `voiceId`、`sampleResourceId`、`motionResourceId` 中有任一非空值时，须在该人物设定中明确传入布尔值 `consent=true`。
+
+- 配音模型支持托管音色时，数字人档案用 `voiceId=profile:<本人档案 ID>` 表示已保存音色，提交生成任务时使用 `voiceProfileId`。原模型不再支持或音色过期时须重新选择。未启用托管的模型保留原有的预设和授权音色 ID。
+
+### 后台视频拆镜与抽帧
+
+1. `POST /api/remake/media` 提交 `{resourceId,extractAudio}`。使用本人已上传完成的视频 ID。`extractAudio` 默认 `false`，只控制是否额外保存音轨。相同账号、原片、算法版本和音频选项会复用运行中的作业或仍可读取的结果。
+2. 用返回的作业 `id` 请求 `GET /api/remake/media/:id`。成功信封的 `data` 包含 `id`、`status` 和可展示的 `stage`。仅在 `running` 时继续轮询。`completed` 时读取 `result`。收到 `failed` 或 `cancelled` 时停止轮询。
+3. `DELETE /api/remake/media/:id` 取消运行中的作业并返回当前状态。已结束作业保持原状态。已保存的媒体不会随取消操作删除。
+
+运行中的有效租约保护原视频，拆镜生成的帧和音频按生成文件配额入库。作业中断、租约过期或关键帧等派生资源失效时可重新 POST 并使用新作业 ID。若原片已删除或旧作业 ID 已失效，查询返回 404。每个后端进程最多同时执行 2 个分析作业，繁忙时返回 429。单个作业超时为 12 分钟。
+
+单次分析支持大小不超过 512 MiB、时长不超过 10 分钟的视频。单帧总像素数上限为 8192 × 4320，整段视频限 72,000 帧和 240 个镜头。超限时请分段或压缩后重试，后台不会截断后返回部分镜头。异步处理中的错误通过作业状态和 `stage` 返回。
+
+结果中的 `resourceId` 指向原视频，同时返回 `durationMs`、`width`、`height`、平均帧率 `fps` 和以下分析内容。
+
+- `shots` 按原片顺序排列，`index` 从 1 开始。`startMs`、`endMs` 使用原片毫秒时间轴。`first`、`middle`、`last` 和长镜头可选的 `samples` 数组元素均为 `{resourceId,timeMs}`。定位时用帧的实际显示时间 `timeMs`，这样能保留变帧率及音画起点偏移。
+- `hasAudio` 表示原片是否有音轨。有音轨时以 −38 dB 为阈值检测持续至少 400 毫秒的静音区间，`silences` 中每项包含 `startMs` 和 `endMs`。请求导出时按原片时间轴补齐首尾空白，保存 16 kHz 单声道 PCM WAV 并返回 `audioResourceId`。无音轨时 `hasAudio=false`、`silences=[]`，省略 `audioResourceId`。
+
 ## 电商连续创作与逐屏差异
 
 启用电商且授权含 `ecommerce`、未限定画布时，MCP 可调用 `ecommerce_project_list`、`ecommerce_product_read`、`ecommerce_plan_read`、`ecommerce_results_list`。商品视频开启后增加 `ecommerce_script_read`。这些工具只读，项目归属由当前授权决定，不能替代网站登录。

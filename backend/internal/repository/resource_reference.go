@@ -227,6 +227,7 @@ func (r *Repository) ResourceReferenceSnapshotExcludingAssets(userID string, exc
 	}
 	steps := []func() error{
 		collector.collectCanvasHistory,
+		collector.collectCreativeLinks,
 		collector.collectConversationLinks,
 		collector.collectDramaLinks,
 		collector.collectAPICallLogs,
@@ -284,6 +285,15 @@ func (c *resourceReferenceCollector) collectCanvasHistory() error {
 		return err
 	}
 	c.addDirect(history...)
+	return nil
+}
+
+func (c *resourceReferenceCollector) collectCreativeLinks() error {
+	references, err := c.repo.creativeResourceReferences(c.userID, c.resourceIDs)
+	if err != nil {
+		return err
+	}
+	c.addDirect(references...)
 	return nil
 }
 
@@ -901,28 +911,29 @@ func (r *Repository) DeleteAssetsAndResources(userID string, assetIDs []string, 
 				return ErrOfficialResourceReferenced
 			}
 		}
+		// 两种删除方式均与画布历史、创作版本保存及拆镜任务认领串行化。
+		if r.Dialect() == "postgres" && len(resourceIDs) > 0 {
+			var lockedResources []model.Resource
+			if err := tx.Select("id").Where("id IN ?", resourceIDs).Order("id").Clauses(clause.Locking{Strength: "UPDATE"}).Find(&lockedResources).Error; err != nil {
+				return err
+			}
+		}
+		creative, err := New(tx).creativeResourceReferences(userID, resourceIDs)
+		if err != nil {
+			return err
+		}
+		if len(creative) > 0 {
+			return &AssetBusinessReferenceError{References: creative}
+		}
 		if deleteReferencedResources {
 			// 彻底删除：移除被删资源的画布历史索引，让删除 worker 可以释放物理对象；
 			// 历史快照正文保留，恢复该版本时由画布断链修复处理失效媒体。
 			if len(resourceIDs) > 0 {
-				// 与历史快照写入串行化，避免清除索引后又插入外键引用。
-				if r.Dialect() == "postgres" {
-					var resources []model.Resource
-					if err := tx.Select("id").Where("id IN ?", resourceIDs).Order("id").Clauses(clause.Locking{Strength: "UPDATE"}).Find(&resources).Error; err != nil {
-						return err
-					}
-				}
 				if err := tx.Where("resource_id IN ?", resourceIDs).Delete(&model.CanvasSnapshotResource{}).Error; err != nil {
 					return err
 				}
 			}
 		} else {
-			if r.Dialect() == "postgres" && len(resourceIDs) > 0 {
-				var lockedResources []model.Resource
-				if err := tx.Select("id").Where("id IN ?", resourceIDs).Order("id").Clauses(clause.Locking{Strength: "UPDATE"}).Find(&lockedResources).Error; err != nil {
-					return err
-				}
-			}
 			if err := New(tx).RequireNoCanvasHistoryReferences(resourceIDs); err != nil {
 				return err
 			}

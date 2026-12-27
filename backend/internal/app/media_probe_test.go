@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"testing"
 	"time"
@@ -312,5 +313,67 @@ func TestDramaCanvasAssetKeepsUnknownDimensionsAsZero(t *testing.T) {
 	metadata := payload["metadata"].(map[string]any)
 	if ids := metadata["projectIds"].([]any); len(ids) != 1 || ids[0] != "prj-1" || metadata["projectName"] != "短剧" {
 		t.Fatalf("metadata = %#v", metadata)
+	}
+}
+
+func TestRemakeMediaEvidenceLifecycle(t *testing.T) {
+	requireFFmpegTools(t)
+	python := "python3"
+	if runtime.GOOS == "windows" {
+		python = "python"
+	}
+	if _, err := exec.LookPath(python); err != nil {
+		t.Skip("Python is required for shot detection")
+	}
+	s, db := newMediaRecoveryTestService(t)
+	const owner = "remake-owner"
+	if err := db.Create(&model.User{ID: owner, Username: owner, Role: model.UserRoleUser, Status: model.UserStatusActive}).Error; err != nil {
+		t.Fatal(err)
+	}
+	video := seedLocalVideoResource(t, s, owner, 320, 240, nil)
+	s.backgroundWorkers().Start()
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := s.StopWorker(ctx); err != nil {
+			t.Error(err)
+		}
+	}()
+	if _, err := s.AnalyzeRemakeMedia("other", video.ID, true); err == nil {
+		t.Fatal("accepted a video from another account")
+	}
+	state, err := s.AnalyzeRemakeMedia(owner, video.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := state.ID
+	if _, err := s.RemakeMediaStatus("other", first, true); err == nil {
+		t.Fatal("unrelated user could cancel a job")
+	}
+	deadline := time.Now().Add(time.Minute)
+	for state.Status == "running" && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+		state, err = s.RemakeMediaStatus(owner, first, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	result := state.Result
+	if state.Status != "completed" || result == nil || len(result.Shots) != 1 || !result.HasAudio || result.AudioResourceID == "" || result.Width != 320 || result.Height != 240 {
+		t.Fatalf("remake state %+v, result %+v", state, result)
+	}
+	shot := result.Shots[0]
+	if shot.StartMs != 0 || shot.EndMs != result.DurationMs || shot.First.TimeMs >= shot.Middle.TimeMs || shot.Middle.TimeMs >= shot.Last.TimeMs {
+		t.Fatalf("bad frame timing: %+v", shot)
+	}
+	for _, id := range []string{shot.First.ResourceID, shot.Middle.ResourceID, shot.Last.ResourceID, result.AudioResourceID} {
+		stored, err := s.repo.ResourceForUser(owner, id)
+		if err != nil || stored.Status != model.ResourceStatusReady {
+			t.Fatalf("missing output %s: %v", id, err)
+		}
+	}
+	repeated, err := s.AnalyzeRemakeMedia(owner, video.ID, true)
+	if err != nil || repeated.ID != first || repeated.Status != "completed" {
+		t.Fatalf("cached result %+v, %v", repeated, err)
 	}
 }

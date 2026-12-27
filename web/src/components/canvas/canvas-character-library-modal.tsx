@@ -5,6 +5,8 @@ import { useTranslation } from "react-i18next";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
 import { AppModal } from "@/components/ui/product/app-modal";
+import { CanvasDigitalHumanInsert } from "@/components/canvas/canvas-digital-human-insert";
+import { workspaceTeamId } from "@/lib/workspace-routes";
 import { PaginationBar } from "@/components/layout/workspace-page";
 import { type InsertAssetPayload } from "@/components/canvas/asset-picker-modal";
 import { projectCharacterToInsertPayload } from "@/components/canvas/canvas-project-asset-modal";
@@ -28,7 +30,7 @@ export function CanvasCharacterLibraryModal({
     imageTitle?: string;
     audioTitle?: string;
     onClose: () => void;
-    onInsert: (payloads: InsertAssetPayload[]) => Promise<void> | void;
+    onInsert: (payloads: InsertAssetPayload[], source?: "persona") => Promise<void> | void;
 }) {
     const { t } = useTranslation();
     const { message } = App.useApp();
@@ -85,6 +87,7 @@ export function CanvasCharacterLibraryModal({
     return (
         <AppModal open={open} title={t("canvasA.characterNode.card")} okButtonProps={{ style: { display: "none" } }} cancelText={t("common.close")} onCancel={onClose} destroyOnHidden width={720}>
             <div className="space-y-4">
+                {open && !workspaceTeamId ? <CanvasDigitalHumanInsert onInsert={onInsert} onClose={onClose} /> : null}
                 <div className="rounded-md border border-border bg-foreground/[.03] p-3">
                     <div className="text-sm font-medium">{t("canvasA.characterLibrary.newCard")}</div>
                     <p className="mt-1 text-xs text-foreground/55">

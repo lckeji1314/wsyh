@@ -197,6 +197,7 @@ type (
 	CreationGuard                          = app.CreationGuard
 	CreationQuote                          = app.CreationQuote
 	CreationRequest                        = app.CreationRequest
+	CreativeRecordInput                    = app.CreativeRecordInput
 	CreationRunOutput                      = app.CreationRunOutput
 	CreationSubmissionOutput               = app.CreationSubmissionOutput
 	CreditPolicy                           = app.CreditPolicy

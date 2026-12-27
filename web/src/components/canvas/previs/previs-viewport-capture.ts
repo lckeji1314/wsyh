@@ -7,7 +7,7 @@ import { PREVIS_WORLD_CAMERA_FAR } from "@/lib/canvas/previs/previs-world";
 import type { PrevisRenderMode } from "@/types/previs";
 import type { CaptureContext } from "./previs-viewport";
 
-export type PrevisCaptureOptions = { longEdge?: number; depthNear?: number; depthFar?: number; signal?: AbortSignal; shotId?: string; time?: number };
+export type PrevisCaptureOptions = { longEdge?: number; depthNear?: number; depthFar?: number; signal?: AbortSignal; shotId?: string; time?: number; primeEncoder?: boolean };
 export type PrevisCaptureSource = () => CaptureContext | null;
 
 /** 近白远黑，固定米制范围。禁止逐帧自动归一化，否则深度视频会闪烁。 */
@@ -210,6 +210,35 @@ export async function captureFrame(source: PrevisCaptureSource, mode: PrevisRend
     }
 }
 
+/**
+ * 首次启动编码器时浏览器只会缓存有限帧。先用静帧启动一次并丢弃该片段，
+ * 再从镜头零点计时，避免快速送完的短镜头只剩前半段。
+ */
+async function primePrevisRecorder(recorder: MediaRecorder, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const listeners = new AbortController();
+    try {
+        await new Promise<void>((resolve, reject) => {
+            const options = { signal: listeners.signal };
+            signal?.addEventListener("abort", () => reject(signal.reason), options);
+            document.addEventListener(
+                "visibilitychange",
+                () => {
+                    if (document.hidden) reject(new Error("录制已中止：请保持世界引擎标签页可见"));
+                },
+                options,
+            );
+            AbortSignal.timeout(10000).addEventListener("abort", () => reject(new Error("视频编码器启动超时")), options);
+            recorder.addEventListener("start", () => recorder.stop(), options);
+            recorder.addEventListener("stop", () => resolve(), options);
+            recorder.addEventListener("error", () => reject(new Error("视频编码器启动失败")), options);
+            recorder.start(250);
+        });
+    } finally {
+        listeners.abort();
+    }
+}
+
 /** 浏览器实时录制；独立求值镜头时间，不依赖播放头循环，也不修改工作台状态。 */
 export async function recordCanvas(source: PrevisCaptureSource, duration: number, fps: number, mode: PrevisRenderMode = "clay", options: PrevisCaptureOptions = {}) {
     if (!Number.isFinite(duration) || duration <= 0 || duration > 60 || !Number.isFinite(fps) || fps < 1 || fps > 60) throw new Error("录制时长或帧率无效");
@@ -228,6 +257,10 @@ export async function recordCanvas(source: PrevisCaptureSource, duration: number
         const mimeType = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/mp4", "video/webm"].find((type) => MediaRecorder.isTypeSupported(type));
         if (!mimeType) throw new Error("当前浏览器没有可用的视频编码器");
         recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 8_000_000 });
+        if (options.primeEncoder) {
+            await primePrevisRecorder(recorder, options.signal);
+            surface.render(mode, 0);
+        }
         const activeRecorder = recorder;
         const chunks: Blob[] = [];
         return await new Promise<Blob>((resolve, reject) => {
@@ -245,6 +278,12 @@ export async function recordCanvas(source: PrevisCaptureSource, duration: number
                 try {
                     const elapsed = (performance.now() - recordingStartedAt) / 1000;
                     if (elapsed >= duration) {
+                        // 渲染较慢时最后一次 tick 可能跨过片尾。补送末帧，转码时按镜头时长裁切。
+                        if (options.primeEncoder) {
+                            surface.render(mode, (Math.ceil(duration * fps) - 1) / fps);
+                            timer = window.setTimeout(stop, 1000 / fps);
+                            return;
+                        }
                         framesComplete = true;
                         if (encoderReady) stop();
                         return;

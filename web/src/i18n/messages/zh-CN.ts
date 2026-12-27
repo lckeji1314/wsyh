@@ -52,6 +52,8 @@ export const zhCN = {
             home: "创作台",
             projects: "短剧工坊",
             ecommerce: "电商影棚",
+            remake: "智能复刻",
+            digitalHuman: "数字人",
             canvas: "画布",
             skills: "技能库",
             plugins: "插件",

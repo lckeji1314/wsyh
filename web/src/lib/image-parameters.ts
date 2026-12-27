@@ -1,6 +1,6 @@
 import type { ImageCapabilityConfig } from "@/lib/model-capabilities";
 import type { CapabilitySpec, OptionConstraint } from "@/services/api/logical-models";
-import { DEFAULT_IMAGE_RATIOS, imagePresetForRatio, imageSizeConfigWithPresets } from "./image-size-presets";
+import { DEFAULT_IMAGE_RATIOS, imageConfigPresetForRatio, imageSizeConfigWithPresets } from "./image-size-presets";
 import { protocolImageSizePresets } from "./protocol-image-presets";
 
 export type ImageParameterValue = string | number | boolean;
@@ -201,7 +201,7 @@ export function initializeImageRatioDefaults(profile: ImageCapabilityConfig, def
     if (!ratios.length) return profile;
     if (!profile.resolution.supported && field.encoding === "pixels" && !definition.values?.length && !profile.size.presets?.length && tiers === undefined) {
         const tier = profile.size.defaultTier || "1k";
-        return projectImageParameters({ ...profile, size: { ...profile.size, defaultTier: tier, presets: ratios.map((ratio) => imagePresetForRatio(tier, ratio)) } }, profile.parameters!);
+        return projectImageParameters({ ...profile, size: { ...profile.size, defaultTier: tier, presets: ratios.map((ratio) => imageConfigPresetForRatio(tier, ratio)) } }, profile.parameters!);
     }
     if (!profile.resolution.supported && field.encoding !== "pixels" && tiers === undefined) {
         return projectImageParameters(
@@ -218,7 +218,7 @@ export function initializeImageRatioDefaults(profile: ImageCapabilityConfig, def
                 try {
                     const exact = declaredPresets.find((p) => p.tier === tier && p.ratio === ratio);
                     if (declaredPresets.length && !exact && definition.values?.length) return [];
-                    return [exact || { ...imagePresetForRatio(tier, ratio), ratio }];
+                    return [exact || { ...imageConfigPresetForRatio(tier, ratio), ratio }];
                 } catch {
                     // 保留待填写项，避免没有换算规则的档位静默丢失已选比例。
                     return [{ tier, ratio, width: 0, height: 0, size: "" }];
