@@ -1,7 +1,7 @@
 [package]
 name = "yingce-bridge-desktop"
 version = "2.1.0"
-description = "Thin Tauri 2 desktop control shell for yingce-bridge"
+description = "创作连接器桌面端"
 edition = "2021"
 
 [lib]

@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import { Tooltip } from "@/components/ui/base/tooltip";
 import GithubLogo from "@lobehub/icons/es/Github/components/Mono";
 import NotionLogo from "@lobehub/icons/es/Notion/components/Mono";
+import { mcpDevicesPath } from "@/lib/workspace-routes";
 import { listMCPConnections, type MCPConnection } from "@/services/api/agent-mcp";
 import { listBridgeDevices } from "@/services/api/bridge";
 import { useUserStore } from "@/stores/use-user-store";
@@ -96,7 +97,7 @@ export function AgentConnectorsBar({ onOpenMCP }: AgentConnectorsBarProps) {
                 ) : null}
             </div>
             {localBridgeEnabled ? (
-                <Link to="/bridge" className="agent-connectors-market" title={onlineBridgeCount > 0 ? `${onlineBridgeCount} 台本地电脑在线` : "接入本地电脑执行 MCP 与受控 Shell"}>
+                <Link to={mcpDevicesPath()} className="agent-connectors-market" title={onlineBridgeCount > 0 ? `${onlineBridgeCount} 台本地电脑在线` : "前往 MCP 接入的本地设备页，配对电脑后使用本机工具"}>
                     <Laptop className="size-3.5" aria-hidden="true" />
                     <span>{onlineBridgeCount > 0 ? `本机 · ${onlineBridgeCount}` : "接入电脑"}</span>
                 </Link>

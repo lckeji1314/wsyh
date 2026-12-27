@@ -3723,12 +3723,12 @@ paths:
     get:
       tags: [bridge]
       security: []
-      summary: 下载供本地 Agent 使用的 yingce-bridge SKILL.md 教程文档
+      summary: 下载创作连接器的 SKILL.md 使用指南
       responses: { '200': { description: text/markdown } }
   /bridge/releases/latest:
     get:
       tags: [bridge]
-      summary: 读取 yingce-bridge 最新客户端安装包与校验清单（需 localBridgeEnabled）
+      summary: 读取创作连接器客户端安装包与校验清单（需 localBridgeEnabled）
       responses: { '200': { $ref: '#/components/responses/Envelope' }, '403': { $ref: '#/components/responses/Error' } }
   /bridge/device-authorizations:
     post:
@@ -4254,10 +4254,14 @@ paths:
       summary: 外部 Agent 的 MCP JSON-RPC 入口
       description: |
         无状态 Streamable HTTP；官方 SDK 处理协议版本协商、tools/list 与 tools/call。
-        每次请求使用影策个人 MCP Bearer 令牌；不使用网站 Cookie 或业务成功信封，当前未实现 OAuth。
+        每次请求使用本站签发的 MCP Bearer 凭据；不使用网站 Cookie 或业务成功信封，当前未实现 OAuth。
+        工具列表受父授权和功能开关限制。按需模式仅接受安装凭据，首次连接和使用新功能时可能返回访问确认状态。
+        structuredContent.status 为 access_required 时，原操作未执行。本人在同站 approvalUrl 确认后，以相同参数和幂等键重试。
+        access_rejected 表示拒绝，应停止调用。访问确认不能代替费用、文件转交、设备执行或本人使用权审批。
         工具按令牌 scope 裁剪并在执行时复验归属。工具业务失败在 result 中表示为 isError=true，
         structuredContent 包含 message/reason/code。普通成功结果包含 structuredContent 和文本块，
-        图片读取额外包含 image 内容块。画布媒体生成先准备草稿与报价，网站批准后由原令牌 generation_submit。
+        图片读取额外包含 image 内容块。画布媒体生成先准备草稿与报价，网站批准后由原客户端调用 generation_submit。
+        按需模式下画布操作回执按安装隔离，查询、幂等重放及提交均须使用原安装凭据。手动模式仍按令牌范围处理。
         创作与协作工具返回 pending 时，请本人登录网站批准并执行。使用 work_get 查询工作单，无需调用 generation_submit。
         请求最多160KiB、处理期限60秒、每账号每分钟120次。返回 Cache-Control=no-store。
         此入口只注册 Tools，尚未提供 MCP Resources 或 Prompts 注册，也不启动站内助手。
@@ -4322,7 +4326,7 @@ paths:
                 restricted: { type: boolean, description: 是否限制指定画布 }
       responses:
         '200':
-          description: 按实际工具发现规则返回可用工具摘要
+          description: 按工具发现规则返回摘要，按需模式仍须本人确认访问
           content:
             application/json:
               schema:
@@ -4372,7 +4376,10 @@ paths:
       tags: [mcp]
       operationId: createMCPAccessToken
       summary: 创建当前账号的MCP接入令牌
-      description: 仅登录Cookie鉴权。每账号最多20个有效令牌；请求最多16KiB，每分钟10次。data.token只返回一次，服务器仅保存哈希与短前缀，Cache-Control=no-store。
+      description: |
+        仅限网站登录会话。每账号最多 20 个有效令牌，请求最多 16 KiB，每分钟 10 次。
+        网站新建时默认发送 trustMode=true，API 省略该字段时仍为手动授权。按需模式下 scopes 是申请上限。
+        服务器仅保存哈希与短前缀，Cache-Control=no-store。
       security: [{ sessionCookie: [] }]
       requestBody:
         required: true
@@ -4381,7 +4388,7 @@ paths:
             schema: { $ref: '#/components/schemas/MCPAccessTokenInput' }
       responses:
         '200':
-          description: data.token为本次一次性明文，data.accessToken为后续可查询的令牌视图
+          description: data.accessToken 是可查询的接入授权。仅手动授权返回可用的 data.token。
           content:
             application/json:
               schema:
@@ -4393,7 +4400,7 @@ paths:
                         type: object
                         required: [token, accessToken]
                         properties:
-                          token: { type: string, readOnly: true, description: 仅此响应返回，不写入日志或持久化浏览器缓存 }
+                          token: { type: string, readOnly: true, description: 按需确认为空串。手动授权仅此响应返回完整令牌，不写入日志或浏览器持久缓存 }
                           accessToken: { $ref: '#/components/schemas/MCPAccessToken' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
@@ -4410,7 +4417,7 @@ paths:
       description: |
         仅登录Cookie鉴权；以expectedRevision原子替换完整策略并递增revision，冲突返回409。
         canvasIds和allowedIPs省略等同空列表，调用方应发送完整编辑值。已撤销授权不能编辑。
-        已安装密钥继续受新策略约束；旧安装票据失效。不返回新秘密。请求最多16KiB，每账号每分钟30次。
+        trustMode 在创建时确定，不可编辑。旧安装票据失效，已安装密钥按当前策略使用，按需模式须重新确认。请求最多16KiB，每账号每分钟30次。
       security: [{ sessionCookie: [] }]
       requestBody:
         required: true
@@ -4565,6 +4572,7 @@ paths:
       description: |
         使用wsyh_setup_票据，不使用网站Cookie或长期MCP Bearer。请求最多4KiB；全局每分钟120次，每来源IP每分钟20次。
         票据绑定授权revision、指南摘要、同源端点和首个claimId/clientName；同一claim在票据有效期内可重试获取相同密钥，其他claim返回409。
+        按需模式首次兑换时生成独立的连接确认请求，客户端须等待本人在网站上处理。
         兑换复验父授权、IP白名单及到期时间，每账号最多100个有效客户端密钥。响应Cache-Control=no-store，真正密钥在业务信封data.credential中。
         凭据不得放URL、日志、聊天或技能正文；只有私有本机配置可保存。领取成功不表示客户端已连接。
       security: [{ mcpInstallTicket: [] }]
@@ -4589,12 +4597,120 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         '429': { $ref: '#/components/responses/Error' }
+  /mcp-access/trust:
+    get:
+      tags: [mcp]
+      operationId: getMCPClientTrust
+      summary: 查询本人的待确认请求与已安装客户端
+      description: 按当前账号和授权修订查询，客户端名只供本人核对。响应不含密钥或工具请求正文。
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200':
+          description: pending 为待处理申请，clients 列出有效安装和各自的许可。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Envelope' }
+                  - type: object
+                    properties:
+                      data:
+                        type: object
+                        required: [pending, clients]
+                        properties:
+                          pending: { type: array, items: { $ref: '#/components/schemas/MCPClientConsent' } }
+                          clients: { type: array, items: { $ref: '#/components/schemas/MCPTrustClient' } }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /mcp-access/trust/requests/{id}/decision:
+    post:
+      tags: [mcp]
+      operationId: decideMCPClientTrust
+      summary: 本人确认或拒绝客户端的访问请求
+      description: 连接的 once 供下一次业务请求，能力查询不消耗。功能的 once 仅供一次相同请求。always 限同一安装、授权修订和有效期。拒绝连接后当前安装在该授权版本内无法再接入。请求最多 2 KiB，三个信任写接口每账号每分钟合计最多 60 次。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [tokenRevision, decision]
+              properties:
+                tokenRevision: { type: integer, format: int64, minimum: 1, description: 查询请求时返回的父授权修订号 }
+                decision: { type: string, enum: [reject, once, always] }
+      responses:
+        '200': { $ref: '#/components/responses/MCPTrustUpdated' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /mcp-access/trust/requests/{id}/revoke:
+    post:
+      tags: [mcp]
+      operationId: revokeMCPClientGrant
+      summary: 撤销该安装的指定功能许可
+      description: 按已获准请求的编号撤销，同一安装对应功能下的待审批或待网页操作工作单随之失效，已提交任务不受影响。若要停用整个客户端，请使用安装凭据撤销接口。请求最多 2 KiB，三个信任写接口每账号每分钟合计最多 60 次。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [tokenRevision]
+              properties:
+                tokenRevision: { type: integer, format: int64, minimum: 1, description: 查询请求时返回的父授权修订号 }
+      responses:
+        '200': { $ref: '#/components/responses/MCPTrustUpdated' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+  /mcp-access/trust/clients/{credentialId}/revoke:
+    post:
+      tags: [mcp]
+      operationId: revokeMCPTrustedClient
+      summary: 撤销单个客户端连接
+      description: 撤销当前账号下与 tokenId 对应的安装凭据及其许可。其他客户端不受影响，已提交的任务继续结算。请求最多 2 KiB，三个信任写接口每账号每分钟合计最多 60 次。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: credentialId, in: path, required: true, schema: { type: string, minLength: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [tokenRevision, tokenId]
+              properties:
+                tokenRevision: { type: integer, format: int64, minimum: 1, description: 查询请求时返回的父授权修订号 }
+                tokenId: { type: string, minLength: 1 }
+      responses:
+        '200': { $ref: '#/components/responses/MCPTrustUpdated' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
   /mcp-access/works:
     get:
       tags: [mcp]
       operationId: listMCPWorks
       summary: 按创建时间倒序查询本人的创作与协作工作单
-      description: 包括外部 MCP 和本地连接设备发起的工作单，画布生成审批仍使用 /mcp-access/operations。
+      description: 包括远程 MCP 和本地设备发起的工作单，画布生成审批仍使用 /mcp-access/operations。
       security: [{ sessionCookie: [] }]
       parameters:
         - { name: status, in: query, schema: { $ref: '#/components/schemas/MCPWorkStatus' } }
@@ -4826,7 +4942,7 @@ paths:
       summary: 用户在网站授权或拒绝单次媒体生成
       description: |
         仅登录Cookie鉴权，MCP Bearer不能代替用户审批。请求最多4KiB。
-        approve仅将pending_approval置为approved，不自动提交任务或调用模型；原令牌随后调用generation_submit。
+        approve仅将pending_approval置为approved，不自动提交任务或调用模型；原客户端随后调用generation_submit。
         reject可拒绝待审批请求或撤回已批准但尚未提交的请求，保留草稿并释放引用租约。已提交任务不能撤回。
         同一approved/approve或rejected/reject重复决定返回现有结果。
       security: [{ sessionCookie: [] }]
@@ -8513,7 +8629,7 @@ components:
       type: http
       scheme: bearer
       bearerFormat: opaque
-      description: 影策签发的wsyh_mcp_个人访问令牌或本机连接密钥；只用于/mcp，不替代网站Cookie，不是OAuth登录。
+      description: 本站签发的 wsyh_mcp_ 客户端密钥或手动授权的个人访问令牌。仅用于 /mcp，管理接口须使用网站 Cookie。
     mcpInstallTicket:
       type: http
       scheme: bearer
@@ -8754,7 +8870,19 @@ components:
         result:
           type: object
           additionalProperties: true
-          description: 与协商协议版本对应的MCP结果；tools/call检查isError并读取structuredContent/content。
+          description: 与协商协议版本对应的 MCP 结果。tools/call 先检查 isError，再检查 structuredContent 中的访问确认状态和业务回执。
+          properties:
+            structuredContent:
+              type: object
+              additionalProperties: true
+              description: 各工具返回结构不同。等待访问确认时可返回以下字段，不能据此认定任务已提交。
+              properties:
+                status: { type: string, description: access_required 需要本人确认，access_rejected 表示拒绝。其他值按工具业务定义解释 }
+                requestId: { type: string, description: 访问请求编号 }
+                expiresAt: { type: string, format: date-time, description: 访问申请或拒绝状态的截止时间 }
+                feature: { type: string, description: connection 为安装接入请求，其余值表示具体功能 }
+                approvalUrl: { type: string, description: 仅向用户展示与 MCP 端点同源的确认链接 }
+                message: { type: string }
         error:
           type: object
           required: [code, message]
@@ -8880,6 +9008,49 @@ components:
         budgetMicrocredits: { type: integer, format: int64, minimum: 0, description: 作品总预算，单位为微积分 }
         settings: { type: object, description: 短剧制作设置，可指定分集、媒体放行、审阅和模型 }
         draft: { type: object, properties: { sourceText: { type: string }, styleId: { type: string } } }
+    MCPClientConsent:
+      type: object
+      required: [id, tokenId, credentialId, tokenRevision, clientName, tokenName, feature, title, description, status, toolName, expiresAt, createdAt, canvasCount, canvasIds, scopes, onceHint, alwaysHint]
+      properties:
+        id: { type: string, description: 访问请求编号 }
+        tokenId: { type: string }
+        credentialId: { type: string, description: 本次安装的标识，不是可用密钥 }
+        tokenRevision: { type: integer, format: int64, minimum: 1 }
+        clientName: { type: string, description: 由安装客户端提供的显示名 }
+        tokenName: { type: string }
+        feature:
+          type: string
+          enum: [connection, account, projects, memory, ecommerce, drama, remake, digital_human, transfer, bridge]
+          description: connection 表示连接请求，其他值代表需要单独确认的功能。
+        title: { type: string }
+        description: { type: string }
+        toolName: { type: string, description: 触发申请的工具，首次连接可以为空 }
+        status: { type: string, enum: [pending, once, always] }
+        expiresAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+        canvasCount: { type: integer, minimum: 0, description: 0 表示本人的全部画布 }
+        canvasIds: { type: array, items: { type: string } }
+        scopes: { type: array, items: { $ref: '#/components/schemas/MCPAccessScope' } }
+        onceHint: { type: string }
+        alwaysHint: { type: string }
+    MCPTrustClient:
+      type: object
+      required: [credentialId, tokenId, tokenRevision, clientName, tokenName, trustMode, canvasCount, createdAt, expiresAt, grants]
+      properties:
+        credentialId: { type: string }
+        tokenId: { type: string }
+        tokenRevision: { type: integer, format: int64, minimum: 1 }
+        clientName: { type: string }
+        tokenName: { type: string }
+        trustMode: { type: boolean }
+        canvasCount: { type: integer, minimum: 0 }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        lastUsedAt: { type: string, format: date-time, nullable: true }
+        grants:
+          type: array
+          description: 仅列出本次安装在当前版本下仍有效的许可
+          items: { $ref: '#/components/schemas/MCPClientConsent' }
     MCPAccessScope:
       type: string
       enum: [read, write, generate, skills, resources, projects, memory, ecommerce, account, drama_read, drama_write, remake_read, remake_write, digital_human_read, digital_human_write, transfer, team_transfer, bridge_read, bridge_run]
@@ -8898,6 +9069,7 @@ components:
       additionalProperties: false
       required: [name, scopes, expiresInDays]
       properties:
+        trustMode: { type: boolean, default: false, description: 为 true 时仅使用独立安装凭据并按需确认，scopes 表示可申请权限的上限。网站新建时默认开启 }
         name: { type: string, minLength: 1, maxLength: 100, description: 去除首尾空白后非空，不允许控制字符 }
         scopes:
           type: array
@@ -8936,8 +9108,9 @@ components:
         expectedRevision: { type: integer, format: int64, minimum: 1, description: 读取时取得的revision，用于并发冲突检查 }
     MCPAccessToken:
       type: object
-      required: [id, name, tokenPrefix, scopes, canvasIds, allowedIPs, revision, needsReinstall, expiresAt, createdAt]
+      required: [id, name, tokenPrefix, trustMode, scopes, canvasIds, allowedIPs, revision, needsReinstall, expiresAt, createdAt]
       properties:
+        trustMode: { type: boolean, readOnly: true, description: true 为按需确认，false 为手动授权 }
         id: { type: string }
         name: { type: string }
         tokenPrefix: { type: string, description: 仅供识别的短前缀，不能用作凭据 }
@@ -8965,7 +9138,8 @@ components:
         id: { type: string }
         tokenId: { type: string }
         expiresAt: { type: string, format: date-time }
-        status: { type: string, enum: [pending, claimed, connected, expired, invalidated] }
+        status: { type: string, enum: [pending, awaiting_trust, claimed, connected, rejected, expired, invalidated] }
+        accessRequestId: { type: string, description: awaiting_trust 时可由本人打开此连接请求 }
         clientName: { type: string }
         connectedAt: { type: string, format: date-time, description: 本机密钥实际成功调用capabilities_get后记录的连接时间，不是单纯鉴权或客户端自报 }
     MCPInstallationCreated:
@@ -10999,6 +11173,20 @@ components:
           type: boolean
           description: 探测期间平台目标变化；已切换项保留，其余标记 target_changed，需要重新扫描
   responses:
+    MCPTrustUpdated:
+      description: 已处理当前账号的信任决定或撤销请求。
+      content:
+        application/json:
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/Envelope' }
+              - type: object
+                properties:
+                  data:
+                    type: object
+                    required: [ok]
+                    properties:
+                      ok: { type: boolean, enum: [true] }
     MCPWork:
       description: 信封 data 为工作单。根据 status 和 result 查询审批、任务或后续网页操作。
       content:

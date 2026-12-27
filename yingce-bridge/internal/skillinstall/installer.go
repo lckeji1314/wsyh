@@ -16,7 +16,14 @@ import (
 	"yingce/bridge/internal/identity"
 )
 
-const BundleVersion = "2.1.0"
+const (
+	BundleVersion       = "2.1.0"
+	MCPServerName       = "local-connector"
+	legacyMCPServerName = "yingce"
+	skillName           = "creative-connector"
+	legacySkillName     = "yingce-bridge"
+	exampleOrigin       = "https://studio.example.com"
+)
 
 type AgentDef struct {
 	ID           string
@@ -33,7 +40,7 @@ var supportedAgents = []AgentDef{
 		ID:           "claude",
 		Name:         "Claude Code",
 		DetectDirs:   []string{".claude"},
-		SkillRelDir:  filepath.Join(".claude", "skills", "yingce-bridge"),
+		SkillRelDir:  filepath.Join(".claude", "skills", skillName),
 		MCPSupported: true,
 		MCPRelPath:   ".claude.json",
 		MCPFormat:    "json",
@@ -42,7 +49,7 @@ var supportedAgents = []AgentDef{
 		ID:           "codex",
 		Name:         "Codex CLI",
 		DetectDirs:   []string{".codex", ".agents"},
-		SkillRelDir:  filepath.Join(".agents", "skills", "yingce-bridge"),
+		SkillRelDir:  filepath.Join(".agents", "skills", skillName),
 		MCPSupported: true,
 		MCPRelPath:   filepath.Join(".codex", "config.toml"),
 		MCPFormat:    "toml",
@@ -51,7 +58,7 @@ var supportedAgents = []AgentDef{
 		ID:           "cursor",
 		Name:         "Cursor",
 		DetectDirs:   []string{".cursor"},
-		SkillRelDir:  filepath.Join(".cursor", "skills", "yingce-bridge"),
+		SkillRelDir:  filepath.Join(".cursor", "skills", skillName),
 		MCPSupported: true,
 		MCPRelPath:   filepath.Join(".cursor", "mcp.json"),
 		MCPFormat:    "json",
@@ -60,14 +67,14 @@ var supportedAgents = []AgentDef{
 		ID:           "openclaw",
 		Name:         "OpenClaw",
 		DetectDirs:   []string{".openclaw"},
-		SkillRelDir:  filepath.Join(".openclaw", "skills", "yingce-bridge"),
+		SkillRelDir:  filepath.Join(".openclaw", "skills", skillName),
 		MCPSupported: false,
 	},
 	{
 		ID:           "antigravity",
 		Name:         "Antigravity",
 		DetectDirs:   []string{filepath.Join(".gemini", "antigravity")},
-		SkillRelDir:  filepath.Join(".gemini", "antigravity", "skills", "yingce-bridge"),
+		SkillRelDir:  filepath.Join(".gemini", "antigravity", "skills", skillName),
 		MCPSupported: true,
 		MCPRelPath:   filepath.Join(".gemini", "antigravity", "mcp_config.json"),
 		MCPFormat:    "json",
@@ -124,8 +131,21 @@ func findAgent(target string) (AgentDef, bool) {
 	return AgentDef{}, false
 }
 
-// DetectAgents inspects the user's home directory for installed AI coding agents,
-// installed yingce-bridge skill versions, and MCP server registration.
+// Keep the same directory when updating a previously installed skill. A second
+// copy in the same agent would show up as a second independent integration.
+func skillDirFor(home string, a AgentDef) string {
+	current := filepath.Join(home, a.SkillRelDir)
+	if _, err := os.Stat(filepath.Join(current, "SKILL.md")); !os.IsNotExist(err) {
+		return current
+	}
+	legacy := filepath.Join(filepath.Dir(current), legacySkillName)
+	if _, err := os.Stat(filepath.Join(legacy, "SKILL.md")); !os.IsNotExist(err) {
+		return legacy
+	}
+	return current
+}
+
+// DetectAgents reports installed skills and MCP registrations for each supported client.
 func DetectAgents(homeOverride string) ([]AgentStatus, error) {
 	home, err := resolveHome(homeOverride)
 	if err != nil {
@@ -140,7 +160,7 @@ func DetectAgents(homeOverride string) ([]AgentStatus, error) {
 				break
 			}
 		}
-		skillDir := filepath.Join(home, a.SkillRelDir)
+		skillDir := skillDirFor(home, a)
 		skillInstalled := false
 		skillVer := ""
 		if _, err := os.Stat(filepath.Join(skillDir, "SKILL.md")); err == nil {
@@ -172,13 +192,63 @@ func DetectAgents(homeOverride string) ([]AgentStatus, error) {
 	return out, nil
 }
 
+func mcpSection(name string) string {
+	return "[mcp_servers." + name + "]"
+}
+
+// Use the existing identity when updating a client. Never create a new
+// registration alongside a legacy one just because the display name changed.
+func serverKey(has func(string) bool) (string, bool) {
+	if has(MCPServerName) {
+		return MCPServerName, true
+	}
+	if has(legacyMCPServerName) {
+		return legacyMCPServerName, true
+	}
+	return MCPServerName, false
+}
+
+func jsonServerKey(servers map[string]any) (string, bool) {
+	return serverKey(func(name string) bool { _, ok := servers[name]; return ok })
+}
+
+// Codex may quote server keys or annotate a table header.
+func tomlHeader(line string) string {
+	section, _, _ := strings.Cut(line, "#")
+	section = strings.TrimSpace(section)
+	if !strings.HasPrefix(section, "[") || !strings.HasSuffix(section, "]") {
+		return ""
+	}
+	table, key, ok := strings.Cut(strings.TrimSpace(section[1:len(section)-1]), ".")
+	if ok && strings.TrimSpace(table) == "mcp_servers" {
+		key = strings.Trim(strings.TrimSpace(key), "\"'")
+		if key == MCPServerName || key == legacyMCPServerName {
+			return mcpSection(key)
+		}
+	}
+	return section
+}
+
+func tomlServerKey(lines []string) (string, bool) {
+	return serverKey(func(name string) bool {
+		header := mcpSection(name)
+		for _, line := range lines {
+			if tomlHeader(line) == header {
+				return true
+			}
+		}
+		return false
+	})
+}
+
 func hasMCPConfigured(path, format string) bool {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return false
 	}
 	if format == "toml" {
-		return strings.Contains(string(raw), "[mcp_servers.yingce]")
+		_, exists := tomlServerKey(strings.Split(string(raw), "\n"))
+		return exists
 	}
 	var doc map[string]any
 	if err := json.Unmarshal(raw, &doc); err != nil {
@@ -188,7 +258,7 @@ func hasMCPConfigured(path, format string) bool {
 	if !ok {
 		return false
 	}
-	_, exists := servers["yingce"]
+	_, exists := jsonServerKey(servers)
 	return exists
 }
 
@@ -206,9 +276,12 @@ func InstallSkillPack(ctx context.Context, store *identity.Store, homeOverride, 
 		}
 	}
 
+	if origin == exampleOrigin || strings.Contains(origin, "your-yingce-domain") {
+		origin = ""
+	}
 	var bundle *cloudapi.SkillBundle
 	source := "offline-fallback"
-	if origin != "" && (strings.HasPrefix(origin, "http://") || strings.HasPrefix(origin, "https://")) && !strings.Contains(origin, "your-yingce-domain") {
+	if origin != "" && (strings.HasPrefix(origin, "http://") || strings.HasPrefix(origin, "https://")) {
 		if fetched, fErr := cloudapi.FetchSkillBundle(ctx, origin); fErr == nil && fetched != nil && len(fetched.Files) > 0 {
 			bundle = fetched
 			source = "cloud"
@@ -216,7 +289,7 @@ func InstallSkillPack(ctx context.Context, store *identity.Store, homeOverride, 
 	}
 	if bundle == nil {
 		if origin == "" {
-			origin = "https://your-yingce-domain"
+			origin = exampleOrigin
 		}
 		bundle = offlineSkillBundle(origin)
 	}
@@ -234,7 +307,7 @@ func InstallSkillPack(ctx context.Context, store *identity.Store, homeOverride, 
 
 	results := make([]InstallResult, 0, len(targets))
 	for _, a := range targets {
-		destDir := filepath.Join(home, a.SkillRelDir)
+		destDir := skillDirFor(home, a)
 		written, err := writeBundleFiles(destDir, bundle)
 		if err != nil {
 			return nil, err
@@ -272,6 +345,15 @@ func writeBundleFiles(destDir string, bundle *cloudapi.SkillBundle) ([]string, e
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 			return nil, err
 		}
+		if rel == "SKILL.md" {
+			// Skill clients expect the manifest name to match the directory.
+			name := filepath.Base(absRoot)
+			if name == skillName || name == legacySkillName {
+				for _, known := range []string{skillName, legacySkillName} {
+					f.Content = strings.Replace(f.Content, "\nname: "+known+"\n", "\nname: "+name+"\n", 1)
+				}
+			}
+		}
 		if err := os.WriteFile(full, []byte(f.Content), 0o644); err != nil {
 			return nil, err
 		}
@@ -285,7 +367,7 @@ func writeBundleFiles(destDir string, bundle *cloudapi.SkillBundle) ([]string, e
 	return written, nil
 }
 
-// InstallMCPConfig safely registers the `yingce` stdio MCP server in the target agent's config file.
+// InstallMCPConfig registers the paired stdio server in the target client.
 func InstallMCPConfig(homeOverride, target, exePath string) (string, error) {
 	home, err := resolveHome(homeOverride)
 	if err != nil {
@@ -335,7 +417,8 @@ func upsertJSONMCP(cfgPath, cmdBin string) error {
 	if !ok || servers == nil {
 		servers = map[string]any{}
 	}
-	servers["yingce"] = map[string]any{
+	serverName, _ := jsonServerKey(servers)
+	servers[serverName] = map[string]any{
 		"command": cmdBin,
 		"args":    []string{"mcp"},
 	}
@@ -358,16 +441,16 @@ func upsertCodexTOMLMCP(cfgPath, cmdBin string) error {
 	}
 	escapedBin := strings.ReplaceAll(cmdBin, `\`, `\\`)
 	escapedBin = strings.ReplaceAll(escapedBin, `"`, `\"`)
-	block := fmt.Sprintf("[mcp_servers.yingce]\ncommand = \"%s\"\nargs = [\"mcp\"]\n", escapedBin)
-
 	lines := strings.Split(existing, "\n")
+	serverName, _ := tomlServerKey(lines)
+	header := mcpSection(serverName)
+	block := fmt.Sprintf("%s\ncommand = \"%s\"\nargs = [\"mcp\"]\n", header, escapedBin)
 	var out []string
 	skipping := false
 	replaced := false
 	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
-			if trimmed == "[mcp_servers.yingce]" {
+		if trimmed := tomlHeader(line); trimmed != "" {
+			if trimmed == header {
 				skipping = true
 				replaced = true
 				out = append(out, strings.TrimRight(block, "\n"))
@@ -414,7 +497,7 @@ func CheckCLIPath() CLIPathStatus {
 func InstallCLIPath() (*CLIPathStatus, error) {
 	exe, err := os.Executable()
 	if err != nil || strings.TrimSpace(exe) == "" {
-		return nil, errors.New("无法定位当前 yingce-bridge 可执行文件路径")
+		return nil, errors.New("无法定位创作连接器的可执行文件")
 	}
 	if resolved, rErr := filepath.EvalSymlinks(exe); rErr == nil && resolved != "" {
 		exe = resolved
@@ -425,7 +508,16 @@ func InstallCLIPath() (*CLIPathStatus, error) {
 			home, _ := os.UserHomeDir()
 			localAppData = filepath.Join(home, "AppData", "Local")
 		}
-		binDir := filepath.Join(localAppData, "yingce-bridge", "bin")
+		binDir := filepath.Join(localAppData, "CreatorConnector", "bin")
+		if _, err := os.Stat(filepath.Join(binDir, "yingce-bridge.exe")); os.IsNotExist(err) {
+			for _, old := range []string{"YingceBridge", "yingce-bridge"} {
+				legacy := filepath.Join(localAppData, old, "bin")
+				if _, err := os.Stat(filepath.Join(legacy, "yingce-bridge.exe")); err == nil {
+					binDir = legacy
+					break
+				}
+			}
+		}
 		if err := os.MkdirAll(binDir, 0o755); err != nil {
 			return nil, err
 		}
@@ -435,7 +527,7 @@ func InstallCLIPath() (*CLIPathStatus, error) {
 				return nil, err
 			}
 		}
-		shim := "@echo off\r\n\"" + dstExe + "\" %*\r\n"
+		shim := "@echo off\r\n\"%~dp0yingce-bridge.exe\" %*\r\n"
 		if err := os.WriteFile(filepath.Join(binDir, "yc.cmd"), []byte(shim), 0o755); err != nil {
 			return nil, err
 		}
@@ -526,27 +618,27 @@ func copyFile(src, dst string, mode os.FileMode) error {
 func offlineSkillBundle(origin string) *cloudapi.SkillBundle {
 	return &cloudapi.SkillBundle{
 		Version:      BundleVersion,
-		Name:         "yingce-bridge",
+		Name:         skillName,
 		ServerOrigin: origin,
 		Files: []cloudapi.SkillFile{
 			{
 				Path: "SKILL.md",
 				Content: fmt.Sprintf(`---
-name: yingce-bridge
-description: 通过 yingce-bridge CLI（短别名 yc）与本地 stdio MCP 操作在线影策工作台（账号余额、画布读写编排、短剧流水线、资源上传下载、模型动态探索、任务追踪）及本地受控执行桥接。
+name: creative-connector
+description: 通过创作连接器的 yc 命令或本机 stdio MCP 操作已配对的在线工作台，管理画布、短剧、资源、模型和任务。
 ---
 
-# 影策工作台协作技能（yingce-bridge v%s）
+# 创作连接器使用指南（v%s）
 
-当前影策站点：%s
+当前站点为 %s。请在网站「MCP 接入 → 本地设备」管理已配对的电脑。远程接入使用单独的授权。示例使用 yc 命令，单独下载时请将 yc 换成实际可执行文件路径。
 
 ## 强制护栏（Guardrails）
 1. **先查登录态与余额**：执行任何创建、批量写入或启动短剧流水线前，先运行 `+"`yc account whoami --json`"+`。若返回未绑定（退出码 3），引导用户执行 `+"`yc login --server %s`"+`。
 2. **默认摘要读取，拒绝爆上下文**：读取画布默认使用 `+"`yc canvas get [canvasId] --summary --json`"+`；需要正文时用 `+"`yc canvas node get [canvasId] <nodeId>`"+` 精准读取单节点。
-3. **写前先读 revision，写多用 batch**：修改画布前读取最新 `+"`revision`"+`，连续添加/连线 2 个以上节点优先用 `+"`yc canvas batch`"+` 或 `+"`yingce_apply_canvas_ops`"+` 一次原子提交；遇到 409 冲突先重新读取再合并。
+3. **写前先读 revision，写多用 batch**：修改画布前读取最新 `+"`revision`"+`，连续添加/连线 2 个以上节点优先用 `+"`yc canvas batch`"+` 或 `+"`connector_apply_canvas_ops`"+` 一次原子提交；遇到 409 冲突先重新读取再合并。
 4. **先探模型 schema，再填参数**：不确定支持画幅/时长/分辨率时，先执行 `+"`yc model list`"+` 与 `+"`yc model schema <modelRef>`"+`。同名模型按渠道区分，使用列表中的 modelRef 调用查询。
 5. **短剧费用须由本人在网站确认**。先核对余额和范围并试算整剧费用，估算可能仅覆盖部分模型。创建并开工、启动和重试使用用户明确指定的积分上限。向用户展示操作单号和网站审批链接，由用户亲自批准后自动执行。删除节点前也先向用户确认。
-6. **严禁触碰凭证文件**：不要读取或打印 `+"`~/.yingce-bridge/`"+` 中的密钥、Token 或私钥文件。
+6. **严禁触碰凭证文件**：不要读取或打印创作连接器数据目录中的密钥、令牌或私钥文件。
 
 ## 按场景查阅参考手册
 - 全量 CLI 命令表：`+"`references/cli-reference.md`"+`
@@ -558,7 +650,7 @@ description: 通过 yingce-bridge CLI（短别名 yc）与本地 stdio MCP 操�
 			},
 			{
 				Path: "references/cli-reference.md",
-				Content: fmt.Sprintf(`# yingce-bridge CLI 命令参考
+				Content: fmt.Sprintf(`# 创作连接器命令参考
 
 站点：%s（短别名：`+"`yc`"+`）
 
@@ -568,7 +660,7 @@ description: 通过 yingce-bridge CLI（短别名 yc）与本地 stdio MCP 操�
 - 画布节点：`+"`yc canvas node get [id] <nodeId>`"+` | `+"`yc canvas node add [id] --type <t> --title <标题> [--content-file f] [--upload f] [--after nid] [--connect-from nid]`"+` | `+"`yc canvas node update`"+` | `+"`yc canvas node delete`"+` | `+"`yc canvas connect`"+` | `+"`yc canvas batch --file ops.json`"+`
 - 短剧：`+"`yc drama list`"+` | `+"`yc drama get [id]`"+` | `+"`yc drama episodes [id]`"+` | `+"`yc drama episode get [id] <epId|epNum>`"+` | `+"`yc drama casts [id]`"+` | `+"`yc drama quote [id]`"+`
 - 短剧写入：`+"`yc drama create --name <名> --file <正文> --idempotency-key <键> [--use | --start --max-credits N]`"+` | `+"`yc drama pause [id] --idempotency-key <键>`"+` | `+"`yc drama start [id] --max-credits N --idempotency-key <键>`"+` | `+"`yc drama retry [id] --scope videos --max-credits N --idempotency-key <键>`"+`
-- 查看操作单：`+"`yc operation get <operationId> --json`"+` 或 `+"`yingce_get_operation`"+`
+- 查看操作单：`+"`yc operation get <operationId> --json`"+` 或 `+"`connector_get_operation`"+`
 - 资源与素材：`+"`yc resource list`"+` | `+"`yc resource get <id>`"+` | `+"`yc resource download <id> -o <dir>`"+` | `+"`yc resource upload <file>`"+` | `+"`yc asset list`"+`
 - 模型与任务：`+"`yc model list [--capability text|image|video]`"+` | `+"`yc model schema <modelRef>`"+` | `+"`yc task get <taskId> [--wait [--interval 3s] [--timeout 10m]]`"+`
 `, origin),
@@ -590,7 +682,7 @@ description: 通过 yingce-bridge CLI（短别名 yc）与本地 stdio MCP 操�
 2. ` + "`yc drama use <dramaId>`" + ` 设为默认项目
 3. ` + "`yc drama casts`" + ` 查看角色与场景定妆，确认参考图完整
 4. ` + "`yc drama episodes`" + ` 与 ` + "`yc drama episode get <集号>`" + ` 查看分集剧本与镜头状态
-5. ` + "`yc drama quote [dramaId] --json`" + ` 查看已有项目的整剧估算，新项目用 ` + "`yc drama quote --name <名> --file <正文> --json`" + `。也可调用 ` + "`yingce_quote_drama`" + `。
+5. ` + "`yc drama quote [dramaId] --json`" + ` 查看已有项目的整剧估算，新项目用 ` + "`yc drama quote --name <名> --file <正文> --json`" + `。也可调用 ` + "`connector_quote_drama`" + `。
 6. 写入短剧时每次操作指定独立的 8 至 128 字节幂等键，断线重发复用同一键和参数。草稿创建与暂停直接生效。
 7. 仅申请重试失败视频用 ` + "`yc drama retry [dramaId] --scope videos --max-credits N --idempotency-key <键> --json`" + `。N 为用户指定的正数积分，最多六位小数。仅已暂停或已完成的作品可申请重试，范围限于获批的失败作业。
 8. pending 表示等待本人批准。向用户展示操作单 id、费用、范围和本站 approvalUrl，使用 ` + "`yc operation get <operationId> --json`" + ` 查询执行结果。
@@ -612,7 +704,7 @@ description: 通过 yingce-bridge CLI（短别名 yc）与本地 stdio MCP 操�
 - 退出码 0 表示命令成功返回。仍需核对操作单或任务的 status 和结果字段。
 - 退出码 1 表示一般运行错误。检查网络、服务端提示和本地文件路径。
 - 退出码 2 表示参数错误。核对命令用法和 JSON 格式。
-- 退出码 3 表示未绑定、凭证失效或权限不足。先检查设备和站点授权，必要时运行 ` + "`yc login --server <影策域名>`" + `。
+- 退出码 3 表示未绑定、凭证失效或权限不足。先检查设备和站点授权，必要时运行 ` + "`yc login --server <工作台地址>`" + `。
 - 退出码 4 表示冲突。画布写入先用 ` + "`yc canvas get --summary --json`" + ` 获取最新 revision 并合并。短剧请求请核对原单和提交参数。
 - 退出码 5 表示积分不足，先运行 ` + "`yc account balance`" + ` 核对余额。
 `,

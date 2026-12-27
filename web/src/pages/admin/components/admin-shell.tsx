@@ -249,7 +249,7 @@ const adminNavigation: AdminNavigationGroup[] = [
                 path: "/admin/settings/features",
                 label: "功能与认证",
                 shortLabel: "认证",
-                keywords: "功能开放 开关 本地连接 yingce-bridge 登录 注册 验证码 短信 邮件 SMTP 绘图 tldraw",
+                keywords: "功能开放 开关 本地连接 本地设备 MCP 接入 创作连接器 登录 注册 验证码 短信 邮件 SMTP 绘图 tldraw",
                 icon: <ShieldCheck className="size-4" />,
                 tabs: [
                     { path: "/admin/settings/features", label: "功能开放", keywords: "功能 开关 开放 模块" },

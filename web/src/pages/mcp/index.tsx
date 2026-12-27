@@ -1,18 +1,24 @@
-import { App, Button, Checkbox, Skeleton, Tabs } from "antd";
-import { Check, Copy, ExternalLink, Plug, RefreshCw, ShieldCheck, Terminal } from "lucide-react";
+import { Alert, App, Button, Checkbox, Skeleton, Tabs } from "antd";
+import { ArrowRight, Check, Cloud, Copy, ExternalLink, MonitorSmartphone, Plug, RefreshCw, ShieldCheck, Terminal } from "lucide-react";
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router";
 
 import { WorkspacePage } from "@/components/layout/workspace-page";
+import { SegmentedControl } from "@/components/ui/base/segmented-control";
 import { EmptyState } from "@/components/ui/product/empty-state";
 import { currentLocale } from "@/i18n";
-import { decideMCPAccessOperation, decideMCPBatch, getMCPBatchPreview, getMCPAccessOperation, listMCPAccessOperations, listMCPAccessTokens, type MCPAccessOperation, type MCPOperationPage } from "@/services/api/mcp-server";
+import { workspaceRoutePages } from "@/lib/workspace-route-modules";
+import { getFeatureAvailability } from "@/services/api/auth";
+import { listMCPWorks } from "@/services/api/mcp-work";
+import { decideMCPAccessOperation, decideMCPBatch, getMCPBatchPreview, getMCPAccessOperation, listMCPAccessOperations, type MCPAccessOperation, type MCPOperationPage } from "@/services/api/mcp-server";
 import { useUserStore } from "@/stores/use-user-store";
-import { isActiveMCPToken, MCPStatusPill, QuickConnect, TokenManager, type MCPStatusTone } from "./mcp-access-setup";
+import { TrustedClients, useClientTrust } from "./client-trust";
+import { MCPStatusPill, QuickConnect, TokenManager, type MCPStatusTone } from "./mcp-access-setup";
 import { MCPOperationHistory } from "./mcp-operation-history";
 import { WorkApprovals } from "./work-approvals";
 import "./mcp-page.css";
+import "./mcp-connections.css";
 
 const STATUS_LABELS: Record<string, string> = {
     pending_approval: "待授权",
@@ -443,7 +449,7 @@ function OperationManager({ userId, operationId, onSelect, operations, page, onP
         <div className="mcp-access-stack">
             <div className="mcp-access-section-header">
                 <div>
-                    <h3>操作审批</h3>
+                    <h3>画布生成</h3>
                     <p>核对外部 Agent 准备的媒体生成请求。授权后需回到外部 Agent 提交任务。</p>
                 </div>
                 <Button
@@ -511,46 +517,110 @@ function OperationManager({ userId, operationId, onSelect, operations, page, onP
     );
 }
 
+const BridgePage = workspaceRoutePages.bridge;
+type ApprovalView = "operations" | "works";
+
+function ConnectionChoices() {
+    return (
+        <div className="mcp-connection-choices" role="group" aria-label="接入方式">
+            <div className="mcp-connection-choice" aria-current="true">
+                <Cloud aria-hidden className="size-4" />
+                <div>
+                    <strong>远程接入</strong>
+                    <p>让外部 AI 访问网站上的创作工具。无需安装连接器，按下方步骤操作。</p>
+                </div>
+            </div>
+            <Link className="mcp-connection-choice" to="/mcp?tab=devices&guide=desktop">
+                <MonitorSmartphone aria-hidden className="size-4" />
+                <div>
+                    <strong>本机连接</strong>
+                    <p>安装创作连接器并配对电脑，可接入本机 AI 客户端，也可让网站调用剪映和 ComfyUI。</p>
+                </div>
+                <ArrowRight aria-hidden className="size-4" />
+            </Link>
+        </div>
+    );
+}
+
+function PendingCount({ count }: { count: number }) {
+    return count > 0 ? (
+        <span className="mcp-tab-badge is-pending" aria-label={`${count} 项待处理`}>
+            {count}
+        </span>
+    ) : null;
+}
+
 export default function MCPAccessPage() {
-    const { message } = App.useApp();
     const userId = useUserStore((state) => state.user?.id);
+    return userId ? <MCPWorkspace key={userId} userId={userId} /> : null;
+}
+
+// 直达设备页时，先确认会话中的关闭状态，避免站点配置加载期间误报未开放。
+function useDeviceEntryCheck(userId: string, required: boolean) {
+    const [result, setResult] = useState<"closed" | "error">();
+    useEffect(() => {
+        if (!required) {
+            setResult(undefined);
+            return;
+        }
+        let current = true;
+        getFeatureAvailability()
+            .then(({ features }) => {
+                const session = useUserStore.getState();
+                if (!current || session.user?.id !== userId || session.features.localBridgeEnabled) return;
+                if (features.localBridgeEnabled) session.setFeatures(features);
+                else setResult("closed");
+            })
+            .catch(() => {
+                if (current) setResult("error");
+            });
+        return () => {
+            current = false;
+        };
+    }, [required, userId]);
+    return required ? (result ?? "checking") : undefined;
+}
+
+function MCPWorkspace({ userId }: { userId: string }) {
+    const { message } = App.useApp();
+    const localEnabled = useUserStore((state) => state.features.localBridgeEnabled);
     const [searchParams, setSearchParams] = useSearchParams();
     const operationId = searchParams.get("operation") || "";
     const batchIds = searchParams.get("batch") || "";
     const workId = searchParams.get("work")?.trim() || "";
     const [page, setPage] = useState(1);
     const requestedTab = searchParams.get("tab");
-    const tab = workId ? "works" : operationId || batchIds ? "operations" : requestedTab === "tokens" || requestedTab === "operations" || requestedTab === "works" || requestedTab === "history" ? requestedTab : "connect";
+    // 保留已有审批链接，工作单、画布单和连接授权各自绑定自己的详情。
+    const target = workId ? "works" : operationId || batchIds ? "operations" : searchParams.has("accessRequest") ? "tokens" : requestedTab;
+    const deviceCheck = useDeviceEntryCheck(userId, target === "devices" && !localEnabled);
+    const approvalView: ApprovalView = target === "works" ? "works" : "operations";
+    const tab = target === "operations" || target === "works" || target === "approvals" ? "approvals" : target === "tokens" || target === "history" || (target === "devices" && localEnabled) ? target : "connect";
+    const showRemoteSetup = tab === "connect" && deviceCheck !== "checking";
     const [endpointCopied, setEndpointCopied] = useState(false);
-
     const endpoint = typeof window === "undefined" ? "/api/mcp" : new URL("/api/mcp", window.location.origin).href;
 
-    const tokensQuery = useQuery({
-        queryKey: ["mcp-access", userId, "tokens"],
-        queryFn: ({ signal }) => listMCPAccessTokens(signal),
-        enabled: Boolean(userId),
-        retry: false,
-    });
+    const { data: trust } = useClientTrust(userId);
     const operationsQuery = useQuery({
         queryKey: ["mcp-access", userId, "operations", "list", page],
         queryFn: ({ signal }) => listMCPAccessOperations(page, signal),
-        enabled: Boolean(userId),
         retry: false,
-        refetchInterval: tab === "operations" ? 15_000 : 30_000,
+        refetchInterval: tab === "approvals" && approvalView === "operations" ? 15_000 : 30_000,
     });
-
-    const activeTokenCount = tokensQuery.data?.items.filter(isActiveMCPToken).length ?? 0;
-    const pendingOperationCount = operationsQuery.data?.pendingCount ?? 0;
-
-    useEffect(() => setPage(1), [userId]);
+    const pendingWorks = useQuery({
+        queryKey: ["mcp-access", userId, "works", "list", 1, "pending"],
+        queryFn: ({ signal }) => listMCPWorks(1, "pending", signal),
+        select: (result) => result.total,
+        retry: false,
+        refetchInterval: 30_000,
+    });
+    const operationCount = operationsQuery.data?.pendingCount ?? 0;
+    const workCount = pendingWorks.data ?? 0;
 
     useEffect(() => {
         if (!endpointCopied) return;
         const timer = window.setTimeout(() => setEndpointCopied(false), 1800);
         return () => window.clearTimeout(timer);
     }, [endpointCopied]);
-
-    if (!userId) return null;
 
     const copyEndpoint = async () => {
         try {
@@ -561,21 +631,58 @@ export default function MCPAccessPage() {
         }
     };
 
-    const handleTabChange = (nextTab: string) => {
+    function openView(view: string, detail?: string) {
+        // 新页签不沿用上一页签的配对码、授权或审批编号。以 URL 作为唯一导航状态。
         const next = new URLSearchParams(searchParams);
-        if (nextTab === "connect") next.delete("tab");
-        else next.set("tab", nextTab);
-        if (nextTab !== "works") next.delete("work");
-        if (nextTab !== "operations") {
-            next.delete("operation");
-            next.delete("batch");
-        }
-        setSearchParams(next, { replace: true });
-    };
+        for (const key of ["tab", "operation", "batch", "work", "accessRequest", "pair", "code", "guide"]) next.delete(key);
+        if (view !== "connect") next.set("tab", view);
+        if (detail) next.set(view === "works" ? "work" : "operation", detail);
+        setSearchParams(next, { replace: detail !== undefined });
+    }
+
+    const approvals = (
+        <div className="mcp-access-stack">
+            <SegmentedControl<ApprovalView>
+                ariaLabel="审批类型"
+                className="mcp-approval-switch"
+                value={approvalView}
+                options={[
+                    {
+                        value: "operations",
+                        label: (
+                            <span className="mcp-tab-label">
+                                画布生成
+                                <PendingCount count={operationCount} />
+                            </span>
+                        ),
+                    },
+                    {
+                        value: "works",
+                        label: (
+                            <span className="mcp-tab-label">
+                                创作与协作
+                                <PendingCount count={workCount} />
+                            </span>
+                        ),
+                    },
+                ]}
+                onChange={(view) => {
+                    if (view !== approvalView) openView(view);
+                }}
+            />
+            {approvalView === "works" ? (
+                <WorkApprovals userId={userId} workId={workId} onSelect={(id) => openView("works", id)} />
+            ) : batchIds ? (
+                <BatchReview key={batchIds} userId={userId} ids={batchIds} onClose={() => openView("operations", "")} />
+            ) : (
+                <OperationManager userId={userId} operationId={operationId} operations={operationsQuery} page={page} onPage={setPage} onSelect={(id) => openView("operations", id)} />
+            )}
+        </div>
+    );
 
     return (
         <WorkspacePage className="studio-collection-page app-user-workspace mcp-workspace-page">
-            <div className="mcp-access-pane">
+            <div className={tab === "devices" ? "mcp-devices-pane" : "mcp-access-pane"}>
                 <header className="mcp-hero-banner">
                     <div className="mcp-hero-top">
                         <div className="mcp-hero-title-group">
@@ -585,115 +692,119 @@ export default function MCPAccessPage() {
                                 </span>
                                 <h1>MCP 接入</h1>
                             </div>
-                            <p className="mcp-hero-description">让外部编程与创作 Agent 直接调用你授权的画布、技能库与素材能力，无需手动编写客户端配置文件。</p>
+                            <p className="mcp-hero-description">{localEnabled ? "远程接入让外部 AI 使用网站功能，本机连接让网站使用你配对的电脑。两种连接分别授权。" : "让外部 AI 通过远程服务使用你授权的画布、技能和素材。"}</p>
                         </div>
-                        <div className="mcp-endpoint-box" aria-label="MCP 服务端点">
-                            <span className="mcp-endpoint-label">服务端点</span>
-                            <code className="mcp-endpoint-code" title={endpoint}>
-                                {endpoint}
-                            </code>
-                            <Button type="text" size="small" aria-label="复制 MCP 服务端点" icon={endpointCopied ? <Check aria-hidden className="size-3.5" /> : <Copy aria-hidden className="size-3.5" />} onClick={() => void copyEndpoint()} />
-                        </div>
+                        {showRemoteSetup && (
+                            <div className="mcp-endpoint-box" aria-label="MCP 服务端点">
+                                <span className="mcp-endpoint-label">远程服务端点</span>
+                                <code className="mcp-endpoint-code" title={endpoint}>
+                                    {endpoint}
+                                </code>
+                                <Button type="text" size="small" aria-label="复制 MCP 服务端点" icon={endpointCopied ? <Check aria-hidden className="size-3.5" /> : <Copy aria-hidden className="size-3.5" />} onClick={() => void copyEndpoint()} />
+                            </div>
+                        )}
                     </div>
-                    <div className="mcp-hero-meta-bar">
-                        <div className="mcp-client-chips" aria-label="支持客户端">
-                            <span className="mcp-client-chips-label">支持一键接入：</span>
-                            {SUPPORTED_CLIENTS.map((client) => (
-                                <span key={client} className="mcp-client-chip">
-                                    <Terminal aria-hidden className="size-3" />
-                                    {client}
-                                </span>
-                            ))}
+                    {showRemoteSetup && (
+                        <div className="mcp-hero-meta-bar">
+                            <div className="mcp-client-chips" aria-label="支持远程接入的客户端">
+                                <span className="mcp-client-chips-label">支持远程接入</span>
+                                {SUPPORTED_CLIENTS.map((client) => (
+                                    <span key={client} className="mcp-client-chip">
+                                        <Terminal aria-hidden className="size-3" />
+                                        {client}
+                                    </span>
+                                ))}
+                            </div>
+                            <span className="mcp-hero-safety-hint">
+                                <ShieldCheck aria-hidden className="size-3.5" />
+                                媒体生成与积分扣费须经本站独立审批
+                            </span>
                         </div>
-                        <span className="mcp-hero-safety-hint">
-                            <ShieldCheck aria-hidden className="size-3.5" />
-                            媒体生成与积分扣费须经本站独立审批
-                        </span>
-                    </div>
+                    )}
                 </header>
 
                 <Tabs
                     activeKey={tab}
-                    onChange={handleTabChange}
+                    onChange={(next) => openView(next === "approvals" ? (operationCount === 0 && workCount > 0 ? "works" : "operations") : next)}
                     destroyOnHidden
                     items={[
                         {
                             key: "connect",
                             label: "快速接入",
-                            children: <QuickConnect key={userId} userId={userId} />,
+                            children: (
+                                <div className="mcp-access-stack">
+                                    {deviceCheck === "checking" ? (
+                                        <div role="status">
+                                            正在确认本地设备开放状态…
+                                            <Skeleton active={false} paragraph={{ rows: 3 }} />
+                                        </div>
+                                    ) : (
+                                        <>
+                                            {deviceCheck === "closed" && <Alert showIcon type="info" title="本地设备暂未开放" description="如需配对电脑，请联系管理员开启本地连接。你仍可使用下方的远程接入。" />}
+                                            {deviceCheck === "error" && <Alert showIcon type="warning" title="暂时无法确认本地设备开放状态" description="请刷新页面重试，或使用下方的远程接入。" />}
+                                            {localEnabled && <ConnectionChoices />}
+                                            <QuickConnect userId={userId} />
+                                        </>
+                                    )}
+                                </div>
+                            ),
                         },
                         {
                             key: "tokens",
                             label: (
                                 <span className="mcp-tab-label">
-                                    令牌管理
-                                    {activeTokenCount > 0 ? <span className="mcp-tab-badge">{activeTokenCount}</span> : null}
+                                    已信任连接
+                                    <PendingCount count={trust?.pending?.length ?? 0} />
                                 </span>
                             ),
-                            children: <TokenManager key={userId} userId={userId} onConnect={() => handleTabChange("connect")} />,
+                            children: (
+                                <div className="mcp-access-stack">
+                                    <TrustedClients userId={userId} />
+                                    <TokenManager userId={userId} onConnect={() => openView("connect")} />
+                                </div>
+                            ),
                         },
+                        ...(localEnabled
+                            ? [
+                                  {
+                                      key: "devices",
+                                      label: "本地设备",
+                                      children: (
+                                          <Suspense fallback={<Skeleton active={false} paragraph={{ rows: 5 }} />}>
+                                              <BridgePage key={userId} />
+                                          </Suspense>
+                                      ),
+                                  },
+                              ]
+                            : []),
                         {
-                            key: "operations",
+                            key: "approvals",
                             label: (
                                 <span className="mcp-tab-label">
-                                    操作审批
-                                    {pendingOperationCount > 0 ? <span className="mcp-tab-badge is-pending">{pendingOperationCount}</span> : null}
+                                    审批中心
+                                    <PendingCount count={operationCount + workCount} />
                                 </span>
                             ),
-                            children: batchIds ? (
-                                <BatchReview
-                                    key={`${userId}:${batchIds}`}
-                                    userId={userId}
-                                    ids={batchIds}
-                                    onClose={() => {
-                                        const next = new URLSearchParams(searchParams);
-                                        next.delete("batch");
-                                        next.delete("operation");
-                                        next.set("tab", "operations");
-                                        setSearchParams(next, { replace: true });
-                                    }}
-                                />
-                            ) : (
-                                <OperationManager
-                                    key={userId}
-                                    userId={userId}
-                                    operationId={operationId}
-                                    operations={operationsQuery}
-                                    page={page}
-                                    onPage={setPage}
-                                    onSelect={(id) => {
-                                        const next = new URLSearchParams(searchParams);
-                                        next.set("tab", "operations");
-                                        next.set("operation", id);
-                                        setSearchParams(next, { replace: true });
-                                    }}
-                                />
-                            ),
-                        },
-                        {
-                            key: "works",
-                            label: "创作与协作",
-                            children: (
-                                <WorkApprovals
-                                    key={userId}
-                                    userId={userId}
-                                    workId={workId}
-                                    onSelect={(id) => {
-                                        const next = new URLSearchParams(searchParams);
-                                        next.delete("operation");
-                                        next.delete("batch");
-                                        next.set("tab", "works");
-                                        if (id) next.set("work", id);
-                                        else next.delete("work");
-                                        setSearchParams(next, { replace: true });
-                                    }}
-                                />
-                            ),
+                            children: approvals,
                         },
                         {
                             key: "history",
                             label: "操作记录",
-                            children: <MCPOperationHistory key={userId} userId={userId} />,
+                            children: (
+                                <div className="mcp-access-stack">
+                                    <nav className="mcp-record-links" aria-label="其他操作记录">
+                                        <Link to="/mcp?tab=works">
+                                            创作与协作记录 <ArrowRight aria-hidden className="size-3.5" />
+                                        </Link>
+                                        {localEnabled && (
+                                            <Link to="/mcp?tab=devices#bridge-jobs">
+                                                本机任务记录 <ArrowRight aria-hidden className="size-3.5" />
+                                            </Link>
+                                        )}
+                                    </nav>
+                                    <MCPOperationHistory userId={userId} />
+                                </div>
+                            ),
                         },
                     ]}
                 />

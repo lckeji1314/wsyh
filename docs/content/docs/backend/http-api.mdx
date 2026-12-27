@@ -348,9 +348,25 @@ description: 信封、错误码与 OpenAPI
 
 ## 外部 Agent 的 MCP 入站接口
 
-`POST /api/mcp` 使用 MCP JSON-RPC 和无状态 Streamable HTTP，**不使用**网站 `{code,data,msg,reason}` 成功信封。每次请求必须携带影策签发的 `Authorization: Bearer <MCP令牌>`；浏览器登录 Cookie 不替代该令牌。认证失败为 HTTP 401，携带 `WWW-Authenticate: Bearer`；未允许的 Origin 为 403。当前没有 OAuth 授权服务器发现或刷新接口。
+`POST /api/mcp` 使用 MCP JSON-RPC 和无状态 Streamable HTTP，**不使用**网站 `{code,data,msg,reason}` 成功信封。每次请求必须携带本站签发的 `Authorization: Bearer <MCP令牌>`；浏览器登录 Cookie 不替代该令牌。认证失败为 HTTP 401，携带 `WWW-Authenticate: Bearer`；未允许的 Origin 为 403。当前没有 OAuth 授权服务器发现或刷新接口。
 
 MCP 协议版本、发现和调用格式由官方 SDK 处理。工具以 `tools/list` 返回的 `inputSchema` 为准；`tools/call` 的业务失败为 `isError:true`，`structuredContent` 提供 `{message,reason,code}`，不能只凭 HTTP 200 判断成功。普通工具结果同时提供结构化 JSON 和文本内容块；图片读取还返回图像内容块。入站请求上限 160 KiB、单次处理期限 60 秒、每账号每分钟 120 次请求；长时生成通过任务身份查询，不保持一个请求等待完整生成。
+
+### 按需确认和客户端信任
+
+网站默认在创建时发送 `trustMode: true`。API 省略此字段或传 `false` 仍创建手动授权，已有记录也继续按手动授权处理。创建后不可切换模式。按需确认时，`scopes` 限定可申请的功能上限，远程调用须使用本次安装领取的独立凭据。具备相同名称或使用同一父授权的另一个客户端不会继承这次许可。
+
+兑换凭据后，网站显示首次连接请求。工具列表可能列出尚需本人确认的功能。`capabilities_get` 或业务工具返回 `status: "access_required"` 时，即使协议调用成功，原操作仍未执行。客户端应保存 `requestId`，核对 `feature`、`message`、`expiresAt` 和同站的 `approvalUrl`（`/mcp?tab=tokens&accessRequest=请求编号`），引导本人登录网站处理。允许后再用相同工具、全部原参数及幂等键重试。`access_rejected` 表示拒绝，须停止。此流程不代替画布生成、工作单、费用或素材使用权审批。
+
+- `once` 只允许一次。连接许可供下一次业务请求使用，调用 `capabilities_get` 不消耗许可。专项许可还须匹配原申请的工具和请求摘要。
+- `always` 仅在本次安装和当前授权修订号内记住对应许可，最长到父授权到期。
+- `reject` 拒绝当前申请。拒绝连接后，该安装不能再按当前授权版本接入。重新安装或修订授权后须重新确认。拒绝专项功能后，15 分钟内同范围重试将收到拒绝状态。
+
+同一操作需要多项许可时，按顺序等待各项确认。许可齐备且进入业务调用才会消耗本次许可。请先完成同功能的待处理请求，避免对不同参数发起并行申请。工作单详情和任务查询沿用原业务的许可范围。
+
+待确认请求最长有效 15 分钟，单次许可从批准起最长有效 15 分钟，均不超过父授权的有效期。网站可从「MCP 接入 → 已信任连接」查看和撤销许可。信任管理的三个 POST 请求各限 2 KiB，按账号合计每分钟最多 60 次。请求需携带查询时取得的 `tokenRevision`，不能用安装编号或客户端名替代凭据编号。授权已修订时先刷新，避免重放旧决定。
+
+### 授权与审批管理接口
 
 以下管理接口使用**登录 Cookie**和统一业务信封，仅维护当前账号；MCP Bearer 令牌不能创建、撤销令牌或代替用户完成网站审批。它们返回 `Cache-Control: no-store`，浏览器按既有 `http` 请求合同发送 `X-Canvas-Expected-User`。
 
@@ -358,12 +374,16 @@ MCP 协议版本、发现和调用格式由官方 SDK 处理。工具以 `tools/
 | --- | --- |
 | `POST /api/mcp-access/capabilities/preview` | 传 `{scopes,restricted}`，返回 `{items:[{name,description,readOnly}]}`。根据指定画布限制预览工具，不签发凭据 |
 | `GET /api/mcp-access/tokens` | `{items:[MCPAccessToken]}`；包含撤销/过期状态，不返回完整令牌或哈希 |
-| `POST /api/mcp-access/tokens` | 请求 `{name,scopes,canvasIds,allowedIPs,expiresInDays}`，返回 `{token,accessToken}`；完整 `wsyh_mcp_` 令牌仅此一次返回 |
+| `POST /api/mcp-access/tokens` | 请求 `{name,scopes,canvasIds,allowedIPs,expiresInDays,trustMode?}`，返回 `{token,accessToken}`。手动模式仅在此处返回完整令牌，按需模式的 `token` 为空串 |
 | `PATCH /api/mcp-access/tokens/:id` | 请求 `{name,scopes,canvasIds,allowedIPs,expiresAt,expectedRevision}`，返回更新后的 `MCPAccessToken`；更新完整策略且递增修订号，不返回秘密 |
 | `DELETE /api/mcp-access/tokens/:id` | `{revoked:true}`；仅可撤销自己的令牌 |
 | `GET /api/mcp-access/network` | `{visitorIP,recognized}`；解析当前请求的 `X-Visitor-IP`，缺失或无法解析时为空字符串及 `false` |
 | `POST /api/mcp-access/installations` | 请求 `{tokenId,expectedRevision,endpoint}`，返回安装状态字段及 `{prompt,guideURL,guideSHA256}`；`prompt` 含短期票据，不持久化浏览器缓存 |
-| `GET /api/mcp-access/installations/:id` | `{id,tokenId,expiresAt,status,clientName?,connectedAt?}`；仅本人可读，不返回票据、密钥、claim 或加密回执 |
+| `GET /api/mcp-access/installations/:id` | `{id,tokenId,expiresAt,status,clientName?,connectedAt?,accessRequestId?}`；仅本人可读，不返回票据、密钥、claim 或加密回执 |
+| `GET /api/mcp-access/trust` | 返回 `{pending,clients}`。待确认请求含 `id`、`feature`、`title`、`description`、`credentialId`、`tokenId`、`tokenRevision`、`scopes`、画布范围和有效期等。客户端的 `grants` 列出当前许可 |
+| `POST /api/mcp-access/trust/requests/:id/decision` | 本人处理连接或功能申请，传 `{decision,tokenRevision}`，`decision` 取 `reject`、`once` 或 `always`。成功返回 `{ok:true}` |
+| `POST /api/mcp-access/trust/requests/:id/revoke` | 撤销对应功能许可，传 `{tokenRevision}`，成功返回 `{ok:true}`。该安装在对应功能下的 `pending` 和 `awaiting_web` 工作单随之失效，已提交任务不受影响 |
+| `POST /api/mcp-access/trust/clients/:credentialId/revoke` | 停用本次安装，传 `{tokenId,tokenRevision}`，成功返回 `{ok:true}`，其他安装不受影响 |
 | `GET /api/mcp-access/operations` | `page` 从 1 起，每页 50 条，`kind=generation` 仅查生成。返回 `{items,page,hasMore,pendingCount}`，摘要不含正文，待审批优先，待审批数不受分页限制 |
 | `GET /api/mcp-access/operations?kind=history` | 可按 `canvasId`、`type`（`canvas`、`assets`、`generation`）、`status` 筛选。时间倒序每页 30 条，返回 `{items,page,hasMore}`，包含来源、画布、节点、任务、预计和已结算微积分 |
 | `GET /api/mcp-access/operations/batch` | `ids` 是逗号分隔的 1–20 个操作编号，同一授权和画布，按输入顺序返回 `{items:[MCPOperation]}` |
@@ -375,7 +395,7 @@ MCP 协议版本、发现和调用格式由官方 SDK 处理。工具以 `tools/
 | `POST /api/mcp-access/works/:id/decision` | 传 `{decision,fingerprint,amountMicrocredits,capMicrocredits,personConsent?}`。批准并执行用 `approve`，拒绝用 `reject`。返回更新后的 `MCPWork`。请求体最多 4 KiB |
 | `POST /api/mcp-access/works/:id/finish` | 网站提交画布包传输回执或请求取消。返回更新后的 `MCPWork`。请求体最多 8 KiB |
 
-`MCPAccessToken` 包含 `id/name/tokenPrefix/scopes/canvasIds/allowedIPs/revision/needsReinstall/expiresAt/createdAt` 和可选 `revokedAt/lastUsedAt`。名称 1–100 字符，不接受控制字符。创建有效期 1–365 天，编辑的 `expiresAt` 必须晚于当前时间且不超过 365 天。每账号最多 20 个有效令牌。`canvasIds` 最多 100 项、无重复且均属于当前账号，空数组表示本人的全部画布。`allowedIPs` 最多 32 项，接受 IPv4、IPv6 或 CIDR，规范化后不允许重复，空数组表示不限制。有白名单但 `X-Visitor-IP` 缺失或无法解析时拒绝。创建和编辑请求最多 16 KiB，每账号每分钟最多创建 10 次、编辑 30 次。
+`MCPAccessToken` 包含 `id/name/tokenPrefix/trustMode/scopes/canvasIds/allowedIPs/revision/needsReinstall/expiresAt/createdAt` 和可选 `revokedAt/lastUsedAt`。名称 1–100 字符，不接受控制字符。创建有效期 1–365 天，编辑的 `expiresAt` 必须晚于当前时间且不超过 365 天。每账号最多 20 个有效令牌。`canvasIds` 最多 100 项、无重复且均属于当前账号，空数组表示本人的全部画布。`allowedIPs` 最多 32 项，接受 IPv4、IPv6 或 CIDR，规范化后不允许重复，空数组表示不限制。有白名单但 `X-Visitor-IP` 缺失或无法解析时拒绝。创建和编辑请求最多 16 KiB，每账号每分钟最多创建 10 次、编辑 30 次。
 
 `scopes` 非空且不得重复。保留 `read`、`write`、`generate`、`skills`、`resources`、`projects`、`memory`、`ecommerce`。另有以下 11 项权限，须明确授予，创建或更新时不得与非空 `canvasIds` 组合。
 
@@ -390,9 +410,9 @@ MCP 协议版本、发现和调用格式由官方 SDK 处理。工具以 `tools/
 
 IP 白名单只读取 `X-Visitor-IP`，应用 Nginx 只透传，不新增其他来源头或回退逻辑。其可信性依赖外层入口覆盖客户端提供的同名头，并阻止绕过入口直接访问应用；后端不自行识别真实客户端 IP，也不验证 CDN 签名。`recognized` 只表示该头能解析为 IP，不是来源真实性证明。
 
-更新须携带读取到的 `expectedRevision`，冲突返回 409，不盲目重试旧表单。PATCH 按完整策略替换，遗漏 `canvasIds` / `allowedIPs` 等同空列表，因此调用方应发送完整编辑值。授权修订后已安装密钥继续受新策略约束，旧安装票据失效；撤销使关联客户端密钥失效。旧前缀记录通过 `needsReinstall` 提示重新安装，不能继续将旧密钥当作新前缀使用。
+更新须携带读取到的 `expectedRevision`，冲突返回 409，不盲目重试旧表单。PATCH 按完整策略替换，遗漏 `canvasIds` / `allowedIPs` 等同空列表，因此调用方应发送完整编辑值。授权修订后已安装密钥继续受新策略约束，按需模式须重新取得许可，旧安装票据失效；撤销使关联客户端密钥失效。旧前缀记录通过 `needsReinstall` 提示重新安装，不能继续将旧密钥当作新前缀使用。
 
-安装创建要求 `endpoint` 为当前站点同源的 `/api/mcp`，无用户信息、查询或片段；外部地址必须 HTTPS，仅回环开发地址允许 HTTP。票据前缀为 `wsyh_setup_`，有效期 15 分钟且不晚于父授权到期；每账号最多 20 条尚未到期票据、100 个有效客户端密钥，创建请求最多 8 KiB、每账号每分钟 10 次。状态为 `pending/claimed/connected/expired/invalidated`；`connectedAt` 在本机密钥实际成功调用 `capabilities_get` 后记录，单纯鉴权或 `tools/list` 不记录连接完成，不接受客户端自报成功。旧票据或安装交接回执失效不等于已兑换密钥失效；已安装密钥继续受父授权当前策略约束。网站状态不证明某个现有客户端会话已刷新工具清单。
+安装创建要求 `endpoint` 为当前站点同源的 `/api/mcp`，无用户信息、查询或片段；外部地址必须 HTTPS，仅回环开发地址允许 HTTP。票据前缀为 `wsyh_setup_`，有效期 15 分钟且不晚于父授权到期；每账号最多 20 条尚未到期票据、100 个有效客户端密钥，创建请求最多 8 KiB、每账号每分钟 10 次。状态为 `pending/awaiting_trust/claimed/connected/rejected/expired/invalidated`。按需模式的 `awaiting_trust` 同时给出 `accessRequestId`，等待本人确认。已领取密钥的 `claimed` 仍需客户端验证。`connectedAt` 在本机密钥实际成功调用 `capabilities_get` 后记录，单纯鉴权或 `tools/list` 不记录连接完成，不接受客户端自报成功。旧票据或安装交接回执失效不等于已兑换密钥失效；已安装密钥继续受父授权当前策略约束。网站状态不证明某个现有客户端会话已刷新工具清单。
 
 以下交接接口不使用网站登录 Cookie：
 
@@ -409,9 +429,9 @@ IP 白名单只读取 `X-Visitor-IP`，应用 Nginx 只透传，不新增其他�
 - `modelName` 与 `references:[{nodeId,title,type}]`：供用户核对模型及素材来源。
 - `quote:{id,amountMicrocredits,amountCredits,billingMode,estimated,expiresAt}` 与 `maxCredits`：本次报价和授权积分上限；微积分按 `1 积分 = 1,000,000 微积分` 换算。
 
-`generate_media` 准备图片、视频、音频或 3D 草稿与报价，需要 `write+generate`、正数 `maxCredits` 和稳定 `idempotencyKey`。3D 详情包括 `modelOperation`、`modelParameters`、`modelReferenceViews`。预算以 `maxChargeMicrocredits` 精确核对。用户在网站批准后由原令牌调用 `generation_submit`。`generate_media_batch` 和 `generation_submit_batch` 沿用逐项操作身份。准备态失效时 `result.reason` 可为 `quote_expired`、`authorization_changed` 或 `approval_stale`。`operation_list`、`operation_get` 仅查询当前授权范围内本令牌的操作。已归档详情标记 `archived`，保留报价与回执，省略生成正文和参考详情。
+`generate_media` 准备图片、视频、音频或 3D 草稿与报价，需要 `write+generate`、正数 `maxCredits` 和稳定 `idempotencyKey`。3D 详情包括 `modelOperation`、`modelParameters`、`modelReferenceViews`。预算以 `maxChargeMicrocredits` 精确核对。用户在网站批准后，由原客户端调用 `generation_submit`。`generate_media_batch` 和 `generation_submit_batch` 沿用逐项操作身份。准备态失效时 `result.reason` 可为 `quote_expired`、`authorization_changed` 或 `approval_stale`。按需模式的画布操作回执按安装凭据隔离。即使共用同一份接入授权，其他安装也不能查询、重放或提交这笔操作。手动模式继续按令牌范围查询。已归档详情标记 `archived`，保留报价与回执，省略生成正文和参考详情。
 
-MCP 工具失败时还提供 `retryable`、`requiredAction` 和适用的 `field`、`issue`、`allowedValues`。`generation_quote` 仅试算。`task_list`、`task_get_batch`、`task_wait` 支持分页恢复、批量进度和短等待。外部 MCP 由客户端自主规划，不启动站内助手，不提供任意网络、命令或文件上传接口。`resource_read` 是工具，未注册为标准 `resources/read`。配置与使用步骤见 [MCP 外部接入](./agent-mcp#外部-agent-接入影策)。
+MCP 工具失败时还提供 `retryable`、`requiredAction` 和适用的 `field`、`issue`、`allowedValues`。`generation_quote` 仅试算。`task_list`、`task_get_batch`、`task_wait` 支持分页恢复、批量进度和短等待。外部 MCP 由客户端自主规划，不启动站内助手，不提供任意网络、命令或文件上传接口。`resource_read` 是工具，未注册为标准 `resources/read`。配置与使用步骤见 [MCP 外部接入](./agent-mcp#远程-mcp-接入)。
 
 `canvas_preview_edits` 使用 `read` 权限，参数含 `canvasId`、`snapshotHash` 及 `operation` 指定的节点操作或布局参数。返回 `committed=false`、`summary`、`counts`、`affectedNodeIds`、`items` 和 `warnings`。正式写入由 `canvas_apply_ops` 或 `canvas_arrange_nodes` 校验最新快照、权限及幂等键。画布任务接口仅接受属于本人画布的任务。
 
@@ -427,6 +447,8 @@ MCP 工具失败时还提供 `retryable`、`requiredAction` 和适用的 `field`
 - 终态包括 `completed`、`failed`、`rejected`、`expired` 和 `revoked`。等待审批或网页操作的工作单以 `expiresAt` 为准。短剧开工或设备派发的 `completed` 表示已执行对应命令，实际制作和设备进度需用 `drama_get` 或 `bridge_job_get` 查询。
 
 ## 本地连接设备接口
+
+本机如需参与协作，请到「MCP 接入 → 本地设备」安装创作连接器并配对。旧的 `/bridge` 路径会转入 `/mcp?tab=devices`。本机 stdio MCP 公开的工具以 `connector_` 开头，旧工具名仅兼容已有调用。
 
 下表路径以 `/api/bridge/v1` 为前缀。需开启本地连接，使用配对设备的 `Authorization: Bearer <设备访问令牌>`，响应沿用业务信封。短剧接口还需开启短剧功能。画布、素材摘要和任务查询也保留 `/api/bridge/v1/mcp` 下的同名路径，这些路由不处理 MCP JSON-RPC。
 

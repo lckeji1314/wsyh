@@ -1,6 +1,6 @@
 {
     "$schema": "https://schema.tauri.app/config/2",
-    "productName": "Yingce Bridge",
+    "productName": "创作连接器",
     "version": "2.1.0",
     "identifier": "ai.yingce.bridge",
     "build": {
@@ -13,7 +13,7 @@
         "windows": [
             {
                 "label": "main",
-                "title": "影策 Bridge",
+                "title": "创作连接器",
                 "width": 1080,
                 "height": 760,
                 "minWidth": 860,

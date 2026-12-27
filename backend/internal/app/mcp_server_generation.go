@@ -29,6 +29,7 @@ type mcpGenerationInput struct {
 type mcpPreparedGeneration struct {
 	Version       int                      `json:"version"`
 	TokenRevision int64                    `json:"tokenRevision"`
+	CredentialID  string                   `json:"credentialId,omitempty"`
 	Args          cloudAgentMediaArgs      `json:"args"`
 	Request       CreateTaskRequest        `json:"request"`
 	Prepared      *cloudAgentPreparedMedia `json:"prepared"`
@@ -92,6 +93,50 @@ func mcpGenerationBudget(raw json.RawMessage) (int64, error) {
 		return 0, invalid
 	}
 	return amount.Num().Int64(), nil
+}
+
+// Only installations of a trust policy have separate canvas receipts.
+// Existing manual authorizations continue sharing receipts at token scope.
+func (p *MCPAccessPrincipal) operationClientID() string {
+	if p != nil && p.TrustMode {
+		return p.CredentialID
+	}
+	return ""
+}
+
+func (p *MCPAccessPrincipal) ownsMCPOperation(row *model.MCPOperation) bool {
+	return p != nil && row != nil && row.UserID == p.UserID && row.TokenID == p.TokenID &&
+		(!p.TrustMode || p.CredentialID != "") && row.CredentialID == p.operationClientID()
+}
+
+// Canvas operations used by other site features may have a GenerationID but
+// no MCP receipt. Only filter tasks backed by a client-bound MCP operation.
+func mcpCanvasTaskOperation(repo *repository.Repository, p *MCPAccessPrincipal, task *model.Task) (*model.MCPOperation, error) {
+	if task.GenerationID == "" {
+		return nil, nil
+	}
+	row, err := repo.MCPOperationForUser(p.UserID, task.GenerationID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if (p.TrustMode || row.CredentialID != "") && !p.ownsMCPOperation(row) {
+		return nil, NotFound("当前客户端没有此画布任务")
+	}
+	return row, nil
+}
+
+func (s *Service) cancelMCPTask(ctx context.Context, p *MCPAccessPrincipal, taskID string) (*model.Task, error) {
+	if err := s.ValidateMCPAccessPrincipal(p); err != nil {
+		return nil, err
+	}
+	intent := model.TaskCancellationIntent{Source: model.TaskCancellationUserRequest, ActorID: p.UserID}
+	return s.taskLifecycle().cancelTaskWithAuthorization(p.UserID, taskID, intent, nil, func(tx *repository.Repository) error {
+		_, err := s.lockMCPAccessPrincipal(tx.WithContext(ctx), p)
+		return err
+	})
 }
 
 func (s *Service) requireMCPGenerationPrincipal(p *MCPAccessPrincipal, canvasID string) error {
@@ -166,12 +211,12 @@ func (s *Service) planMCPGeneration(ctx context.Context, principal *MCPAccessPri
 		return nil, err
 	}
 	digest := sha256.Sum256(canonical)
-	row := &model.MCPOperation{ID: newID(), UserID: principal.UserID, TokenID: principal.TokenID, SourceName: principal.SourceName, CanvasID: input.CanvasID,
+	row := &model.MCPOperation{ID: newID(), UserID: principal.UserID, TokenID: principal.TokenID, CredentialID: principal.operationClientID(), SourceName: principal.SourceName, CanvasID: input.CanvasID,
 		ToolName: "generate_media", IdempotencyKey: input.IdempotencyKey, ArgumentsJSON: string(canonical), ArgumentsHash: hex.EncodeToString(digest[:]),
 		Status: model.MCPOperationPendingApproval, PreparedJSON: "{}", ResultJSON: "{}", TaskIDsJSON: "[]", ExpiresAt: time.Now().UTC().Add(cloudAgentMediaQuoteLifetime)}
 	if !quoteOnly {
 		if previous, readErr := s.repo.MCPOperationByKey(row.UserID, row.IdempotencyKey); readErr == nil {
-			if previous.TokenID != row.TokenID || previous.CanvasID != row.CanvasID || previous.ToolName != row.ToolName || previous.ArgumentsHash != row.ArgumentsHash {
+			if !principal.ownsMCPOperation(previous) || previous.CanvasID != row.CanvasID || previous.ToolName != row.ToolName || previous.ArgumentsHash != row.ArgumentsHash {
 				return nil, creationConflict("同一 MCP 幂等键已用于不同操作")
 			}
 			return &mcpGenerationPlan{row: previous}, nil
@@ -301,7 +346,7 @@ func (item *mcpGenerationPlan) persist(repo *repository.Repository, revision int
 	}
 	prepared.GenerationID = row.ID
 	prepared.Hash = creationHash(prepared)
-	data := mcpPreparedGeneration{Version: 1, TokenRevision: revision, Args: plan.Args, Request: item.request, Prepared: prepared, MaxCharge: item.maxCharge, ModelName: item.name, References: []map[string]string{}}
+	data := mcpPreparedGeneration{Version: 1, TokenRevision: revision, CredentialID: row.CredentialID, Args: plan.Args, Request: item.request, Prepared: prepared, MaxCharge: item.maxCharge, ModelName: item.name, References: []map[string]string{}}
 	for _, node := range creationMaps(doc["nodes"]) {
 		if id := stringValue(node["id"]); slices.Contains(plan.Args.ReferenceNodeIDs, id) || id == plan.Args.SourceNodeID {
 			data.References = append(data.References, map[string]string{"nodeId": id, "title": stringValue(node["title"]), "type": stringValue(node["type"])})
@@ -320,7 +365,7 @@ func (item *mcpGenerationPlan) persist(repo *repository.Repository, revision int
 
 func decodeMCPPreparedGeneration(row *model.MCPOperation) (*mcpPreparedGeneration, error) {
 	var data mcpPreparedGeneration
-	if row.ToolName != "generate_media" || json.Unmarshal([]byte(row.PreparedJSON), &data) != nil || data.Version != 1 || data.Prepared == nil || data.Prepared.GenerationID != row.ID || data.Prepared.Hash == "" || data.MaxCharge <= 0 {
+	if row.ToolName != "generate_media" || json.Unmarshal([]byte(row.PreparedJSON), &data) != nil || data.Version != 1 || data.CredentialID != row.CredentialID || data.Prepared == nil || data.Prepared.GenerationID != row.ID || data.Prepared.Hash == "" || data.MaxCharge <= 0 {
 		return nil, BadAuthRequest("MCP 生成准备态不可用")
 	}
 	data.Args.DraftOperationID, data.Args.Prepared = row.ID, data.Prepared
@@ -445,6 +490,18 @@ func (s *Service) decideMCPGenerations(ctx context.Context, userID string, ids [
 			if err != nil {
 				return err
 			}
+			if token.TrustMode != (initial.CredentialID != "") {
+				return Forbidden("生成请求的客户端与授权不符")
+			}
+			if token.TrustMode {
+				client, err := repo.MCPClientCredentialForUser(userID, initial.CredentialID)
+				if err != nil {
+					return err
+				}
+				if client.TokenID != token.ID || client.RevokedAt != nil {
+					return Forbidden("生成请求的客户端已失效")
+				}
+			}
 		}
 		var amount int64
 		for _, id := range ids {
@@ -452,8 +509,8 @@ func (s *Service) decideMCPGenerations(ctx context.Context, userID string, ids [
 			if err != nil {
 				return err
 			}
-			if row.ToolName != "generate_media" || row.TokenID != initial.TokenID || row.CanvasID != initial.CanvasID {
-				return BadAuthRequest("请选择同一授权和画布下的生成请求")
+			if row.ToolName != "generate_media" || row.TokenID != initial.TokenID || row.CredentialID != initial.CredentialID || row.CanvasID != initial.CanvasID {
+				return BadAuthRequest("请选择同一客户端、授权和画布下的生成请求")
 			}
 			rows = append(rows, row)
 			data, err := decodeMCPPreparedGeneration(row)
@@ -528,7 +585,7 @@ func (s *Service) MCPSubmitGeneration(ctx context.Context, principal *MCPAccessP
 	if err != nil {
 		return nil, err
 	}
-	if row.TokenID != principal.TokenID {
+	if !principal.ownsMCPOperation(row) {
 		return nil, Forbidden("不能提交其他 MCP 连接创建的生成操作")
 	}
 	if err := s.requireMCPGenerationPrincipal(principal, row.CanvasID); err != nil {
@@ -551,7 +608,7 @@ func (s *Service) MCPSubmitGeneration(ctx context.Context, principal *MCPAccessP
 		return nil, s.mcpAdmissionFailure(row, cloudAgentStaleApprovalError("MCP 授权已变化，请重新准备并审批生成", "reprepare"))
 	}
 	if row.Status != model.MCPOperationApproved || data.ApprovedAt == nil {
-		return nil, Forbidden("请先在影策完成本次生成审批，再调用 generation_submit")
+		return nil, Forbidden("请先在 MCP 接入的审批中心完成本次生成审批，再调用 generation_submit")
 	}
 	if !row.ExpiresAt.After(time.Now().UTC()) {
 		if err := s.expireMCPGeneration(row.UserID, id); err != nil {
@@ -605,6 +662,9 @@ func (s *Service) MCPSubmitGeneration(ctx context.Context, principal *MCPAccessP
 		current, err := repo.LockMCPOperation(row.UserID, row.ID)
 		if err != nil {
 			return err
+		}
+		if !principal.ownsMCPOperation(current) || current.CanvasID != row.CanvasID {
+			return Forbidden("不能提交其他 MCP 连接创建的生成操作")
 		}
 		if current.Status == model.MCPOperationSubmitted || current.Status == model.MCPOperationCompleted || current.Status == model.MCPOperationFailed {
 			row = current
@@ -683,17 +743,16 @@ func (s *Service) MCPGetTask(ctx context.Context, principal *MCPAccessPrincipal,
 	if _, err = s.repo.CanvasProjectMetadata(principal.UserID, task.ProjectID); err != nil {
 		return nil, NotFound("画布任务不可用")
 	}
-	if task.GenerationID != "" && task.AgentRunID == "" && task.Status != model.TaskStatusQueued && task.Status != model.TaskStatusRunning {
-		row, err := s.repo.MCPOperationForUser(principal.UserID, task.GenerationID)
-		if err == nil && row.ToolName == "generate_media" {
-			if err := s.settleMCPGeneration(principal.UserID, row.ID); err != nil {
-				return nil, err
-			}
-			task, err = s.repo.TaskForUser(principal.UserID, taskID)
-			if err != nil {
-				return nil, err
-			}
-		} else if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+	row, err := mcpCanvasTaskOperation(s.repo, principal, task)
+	if err != nil {
+		return nil, err
+	}
+	if row != nil && row.ToolName == "generate_media" && task.AgentRunID == "" && task.Status != model.TaskStatusQueued && task.Status != model.TaskStatusRunning {
+		if err := s.settleMCPGeneration(principal.UserID, row.ID); err != nil {
+			return nil, err
+		}
+		task, err = s.repo.TaskForUser(principal.UserID, taskID)
+		if err != nil {
 			return nil, err
 		}
 	}

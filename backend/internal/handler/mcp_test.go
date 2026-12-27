@@ -1188,3 +1188,255 @@ func TestMCPServerWorkPersonaRequiresOwnerConsent(t *testing.T) {
 		t.Fatal("a persona was saved without explicit owner consent")
 	}
 }
+
+// 一个授权允许多次安装，同名客户端也必须分别取得网站确认。
+type mcpTrustClient struct {
+	session                                             *mcp.ClientSession
+	installationID, credentialID, tokenID, connectionID string
+}
+
+func (f *mcpServerFixture) trustToken(scopes []string, canvasIDs ...string) string {
+	f.t.Helper()
+	created := f.access(http.MethodPost, "/tokens", f.cookie, service.MCPAccessTokenInput{
+		Name: "按需创作", TrustMode: true, Scopes: scopes, CanvasIDs: canvasIDs, ExpiresInDays: 1,
+	}, http.StatusOK)
+	if raw, _ := created["token"].(string); raw != "" {
+		f.t.Fatal("trust policy returned a reusable parent credential")
+	}
+	token, _ := created["accessToken"].(map[string]any)
+	id, _ := token["id"].(string)
+	if id == "" || token["trustMode"] != true || token["revision"] != float64(1) {
+		f.t.Fatal("missing trust policy or revision")
+	}
+	return id
+}
+
+func (f *mcpServerFixture) installTrustClient(tokenID string) mcpTrustClient {
+	f.t.Helper()
+	const origin = "https://canvas.example.com"
+	input, err := json.Marshal(service.MCPInstallationInput{TokenID: tokenID, ExpectedRevision: 1, Endpoint: origin + "/api/mcp"})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	response := f.request(http.MethodPost, origin+"/api/mcp-access/installations", string(input), "", f.cookie, http.StatusOK)
+	var install struct {
+		Data service.MCPInstallationCreated
+	}
+	if err = json.Unmarshal(response.Body.Bytes(), &install); err != nil {
+		f.t.Fatal(err)
+	}
+	ticket := regexp.MustCompile(`wsyh_setup_[A-Za-z0-9_-]{43}`).FindString(install.Data.Prompt)
+	if ticket == "" || install.Data.ID == "" {
+		f.t.Fatal("missing installation ticket")
+	}
+	claim, err := json.Marshal(service.MCPInstallationClaim{ClaimID: "claim-" + install.Data.ID, ClientName: "Codex", GuideSHA256: install.Data.GuideSHA256})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	response = f.request(http.MethodPost, "/api/mcp-install/redeem", string(claim), ticket, "", http.StatusOK)
+	var redeemed struct {
+		Data service.MCPInstallationCredential
+	}
+	if err = json.Unmarshal(response.Body.Bytes(), &redeemed); err != nil {
+		f.t.Fatal(err)
+	}
+	cred := redeemed.Data
+	if cred.Credential == "" || cred.CredentialID == "" || cred.TokenID != tokenID {
+		f.t.Fatal("missing installed client identity")
+	}
+	status := f.access(http.MethodGet, "/installations/"+install.Data.ID, f.cookie, nil, http.StatusOK)
+	connectionID, _ := status["accessRequestId"].(string)
+	if status["status"] != "awaiting_trust" || status["clientName"] != "Codex" || connectionID == "" {
+		f.t.Fatalf("installation was not awaiting trust: %v", status["status"])
+	}
+	// 远程 MCP 客户端只能请求确认，不能代替网站登录用户批准自己。
+	f.request(http.MethodPost, "/api/mcp-access/trust/requests/"+connectionID+"/decision", `{"decision":"always","tokenRevision":1}`, cred.Credential, "", http.StatusUnauthorized)
+	return mcpTrustClient{session: f.connect(cred.Credential), installationID: install.Data.ID,
+		credentialID: cred.CredentialID, tokenID: tokenID, connectionID: connectionID}
+}
+
+func (f *mcpServerFixture) awaitingTrust(c mcpTrustClient, feature string, result map[string]any) string {
+	f.t.Helper()
+	id, _ := result["requestId"].(string)
+	link, _ := result["approvalUrl"].(string)
+	if result["status"] != "access_required" || result["feature"] != feature || id == "" || !strings.Contains(link, "accessRequest="+id) {
+		f.t.Fatalf("missing %s approval request, status=%v feature=%v", feature, result["status"], result["feature"])
+	}
+	if result["items"] != nil || result["canvasId"] != nil || result["workId"] != nil {
+		f.t.Fatal("unapproved tool returned business data")
+	}
+	queue := f.access(http.MethodGet, "/trust", f.cookie, nil, http.StatusOK)
+	for _, entry := range queue["pending"].([]any) {
+		row := entry.(map[string]any)
+		if row["id"] != id {
+			continue
+		}
+		if row["feature"] != feature || row["clientName"] != "Codex" || row["credentialId"] != c.credentialID || row["tokenId"] != c.tokenID || row["tokenRevision"] != float64(1) {
+			f.t.Fatal("approval did not identify the exact installation and policy revision")
+		}
+		return id
+	}
+	f.t.Fatalf("missing %s request in website queue", feature)
+	return ""
+}
+
+func (f *mcpServerFixture) trustDecision(id, decision string) {
+	f.t.Helper()
+	result := f.access(http.MethodPost, "/trust/requests/"+id+"/decision", f.cookie, map[string]any{"decision": decision, "tokenRevision": 1}, http.StatusOK)
+	if result["ok"] != true {
+		f.t.Fatalf("unexpected decision receipt for %s", decision)
+	}
+}
+
+func TestMCPClientTrustConnectionConsent(t *testing.T) {
+	f := newMCPServerFixture(t)
+	const otherCookie = "trust-other.other-test"
+	if err := f.db.Create(&model.AuthSession{ID: "trust-other", UserID: "mcp-external-other", TokenHash: auth.HashToken("other-test"), ExpiresAt: time.Now().Add(time.Hour)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	tokenID := f.trustToken([]string{"read", "write", "resources"})
+	first := f.installTrustClient(tokenID)
+	empty := map[string]any{}
+	pending := f.awaitingTrust(first, "connection", f.call(first.session, "capabilities_get", empty))
+	if pending != first.connectionID {
+		t.Fatal("installation and capabilities returned different approval requests")
+	}
+	create := map[string]any{"title": "信任测试", "idempotencyKey": "trust-create-canvas"}
+	if blocked := f.awaitingTrust(first, "connection", f.call(first.session, "canvas_create", create)); blocked != pending {
+		t.Fatal("retry created another connection request")
+	}
+	var count int64
+	if err := f.db.Model(&model.CanvasProject{}).Where("user_id = ?", "mcp-external-user").Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("write before connection approval: count=%d err=%v", count, err)
+	}
+	path := "/trust/requests/" + pending + "/decision"
+	f.access(http.MethodPost, path, otherCookie, map[string]any{"decision": "always", "tokenRevision": 1}, http.StatusNotFound)
+	f.access(http.MethodPost, path, f.cookie, map[string]any{"decision": "always", "tokenRevision": 2}, http.StatusConflict)
+	f.trustDecision(pending, "reject")
+	if result := f.call(first.session, "capabilities_get", empty); result["status"] != "access_rejected" {
+		t.Fatal("connection rejection was ignored")
+	}
+	if status := f.access(http.MethodGet, "/installations/"+first.installationID, f.cookie, nil, http.StatusOK); status["status"] != "rejected" {
+		t.Fatal("rejection did not reach the installation page")
+	}
+
+	second := f.installTrustClient(tokenID)
+	connection := f.awaitingTrust(second, "connection", f.call(second.session, "capabilities_get", empty))
+	f.trustDecision(connection, "once")
+	// 工具发现与连接验证都不能提前消耗本次业务调用。
+	if _, err := second.session.ListTools(f.ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if result := f.call(second.session, "capabilities_get", empty); result["tools"] == nil {
+		t.Fatal("trusted client did not receive capabilities")
+	}
+	if status := f.access(http.MethodGet, "/installations/"+second.installationID, f.cookie, nil, http.StatusOK); status["status"] != "connected" {
+		t.Fatal("accepted connection was not verified")
+	}
+	canvas := f.call(second.session, "canvas_create", create)
+	if canvas["committed"] != true {
+		t.Fatal("approved write did not run")
+	}
+	next := f.awaitingTrust(second, "connection", f.call(second.session, "canvas_get_state", map[string]any{"canvasId": canvas["canvasId"]}))
+	if next == connection {
+		t.Fatal("consumed one-time connection was reused")
+	}
+}
+
+func TestMCPClientTrustFeatureIsolationAndRevoke(t *testing.T) {
+	f := newMCPServerFixture(t)
+	scopes := []string{"read", "resources", "digital_human_read", "digital_human_write"}
+	tokenID := f.trustToken(scopes)
+	first, second := f.installTrustClient(tokenID), f.installTrustClient(tokenID)
+	if first.credentialID == second.credentialID {
+		t.Fatal("separate installations shared a credential")
+	}
+	for _, c := range []mcpTrustClient{first, second} {
+		pending := f.awaitingTrust(c, "connection", f.call(c.session, "capabilities_get", map[string]any{}))
+		f.trustDecision(pending, "always")
+	}
+	list := func(c mcpTrustClient) map[string]any {
+		t.Helper()
+		return f.call(c.session, "persona_record_list", map[string]any{"page": 1})
+	}
+	mustList := func(c mcpTrustClient) {
+		t.Helper()
+		if rows, ok := list(c)["items"].([]any); !ok || len(rows) != 0 {
+			t.Fatal("expected an approved empty persona list")
+		}
+	}
+	once := f.awaitingTrust(first, "digital_human", list(first))
+	if again := f.awaitingTrust(first, "digital_human", list(first)); again != once {
+		t.Fatal("one pending operation produced duplicate prompts")
+	}
+	f.trustDecision(once, "once")
+	// 不同参数不能使用这次批准，也不能替换待执行的原请求。
+	f.fails(first.session, "persona_record_list", map[string]any{"page": 2}, true)
+	mustList(first)
+	always := f.awaitingTrust(first, "digital_human", list(first))
+	if always == once {
+		t.Fatal("one-time consent was reused")
+	}
+	f.trustDecision(always, "always")
+	mustList(first)
+	mustList(first)
+	other := f.awaitingTrust(second, "digital_human", list(second))
+	if other == always {
+		t.Fatal("same-named installations shared feature trust")
+	}
+	f.trustDecision(other, "always")
+	mustList(second)
+	// 信任只允许申请写入，不能代替肖像、声音和动作的本人确认。
+	proposal := f.call(first.session, "persona_save", map[string]any{
+		"name": "授权人物", "profile": map[string]any{"source": "authorized"}, "idempotencyKey": "trust-persona-save",
+	})
+	f.pendingWork(proposal, true)
+	mustList(first)
+	if result := f.access(http.MethodPost, "/trust/requests/"+always+"/revoke", f.cookie, map[string]any{"tokenRevision": 1}, http.StatusOK); result["ok"] != true {
+		t.Fatal("feature revocation failed")
+	}
+	if work := f.access(http.MethodGet, "/works/"+proposal["workId"].(string), f.cookie, nil, http.StatusOK); work["status"] != "revoked" {
+		t.Fatal("revocation did not cancel the pending persona proposal")
+	}
+	if id := f.awaitingTrust(first, "digital_human", list(first)); id == always {
+		t.Fatal("revoked feature grant remained usable")
+	}
+	mustList(second)
+	result := f.access(http.MethodPost, "/trust/clients/"+first.credentialID+"/revoke", f.cookie, map[string]any{"tokenId": tokenID, "tokenRevision": 1}, http.StatusOK)
+	if result["ok"] != true {
+		t.Fatal("client revocation failed")
+	}
+	f.fails(first.session, "capabilities_get", map[string]any{}, false)
+	mustList(second)
+	if status := f.access(http.MethodGet, "/installations/"+first.installationID, f.cookie, nil, http.StatusOK); status["status"] != "invalidated" {
+		t.Fatal("revoked installation still valid")
+	}
+
+	// 编辑授权不能把旧修订的同意沿用到新策略。
+	f.access(http.MethodPatch, "/tokens/"+tokenID, f.cookie, map[string]any{
+		"name": "授权调整", "scopes": scopes, "canvasIds": []string{}, "allowedIPs": []string{},
+		"expiresAt": time.Now().UTC().Add(12 * time.Hour), "expectedRevision": 1,
+	}, http.StatusOK)
+	if pending := list(second); pending["status"] != "access_required" || pending["feature"] != "connection" || pending["items"] != nil {
+		t.Fatal("old client consent survived a policy revision")
+	}
+}
+
+func TestMCPClientTrustRespectsScopeCeiling(t *testing.T) {
+	f := newMCPServerFixture(t)
+	manual, _, _ := f.grant(f.cookie, []string{"read", "write"})
+	mine := f.call(manual, "canvas_create", map[string]any{"title": "已选画布", "idempotencyKey": "trust-canvas-chosen"})
+	other := f.call(manual, "canvas_create", map[string]any{"title": "其它画布", "idempotencyKey": "trust-canvas-other"})
+	f.fails(manual, "persona_record_list", map[string]any{}, false)
+	c := f.installTrustClient(f.trustToken([]string{"read"}, mine["canvasId"].(string)))
+	f.trustDecision(f.awaitingTrust(c, "connection", f.call(c.session, "capabilities_get", map[string]any{})), "always")
+	if state := f.call(c.session, "canvas_get_state", map[string]any{"canvasId": mine["canvasId"]}); state["snapshotHash"] == nil {
+		t.Fatal("selected canvas not accessible")
+	}
+	f.fails(c.session, "canvas_get_state", map[string]any{"canvasId": other["canvasId"]}, true)
+	f.fails(c.session, "canvas_create", map[string]any{"title": "无权限", "idempotencyKey": "trust-canvas-denied"}, false)
+	f.fails(c.session, "persona_record_list", map[string]any{}, false)
+	if pending := f.access(http.MethodGet, "/trust", f.cookie, nil, http.StatusOK)["pending"]; pending != nil && len(pending.([]any)) != 0 {
+		t.Fatal("manual or restricted authorization requested out-of-policy access")
+	}
+}

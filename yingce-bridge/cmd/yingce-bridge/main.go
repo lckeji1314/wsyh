@@ -50,7 +50,7 @@ func main() {
 		if opts.JSON {
 			err = printJSON(map[string]any{"version": version, "os": runtime.GOOS, "arch": runtime.GOARCH})
 		} else {
-			fmt.Printf("yingce-bridge %s (%s/%s)\n", version, runtime.GOOS, runtime.GOARCH)
+			fmt.Printf("创作连接器 %s (%s/%s)\n", version, runtime.GOOS, runtime.GOARCH)
 		}
 	case "login":
 		err = runLogin(ctx, args)
@@ -112,7 +112,9 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Println(`yingce-bridge (yc) - 影策本地执行桥接与云端工作台 CLI (v2.1)
+	fmt.Println(`创作连接器 (yc) · 设备配对、本地协作与在线创作 (v2.1)
+
+在网站「MCP 接入 → 本地设备」管理本机。直接下载命令行程序时，请将下方 yc 换成实际可执行文件路径。
 
 全局选项:
   --json                                输出结构化 JSON（供脚本与 AI Agent 解析）
@@ -171,7 +173,7 @@ func printUsage() {
 Agent 技能、MCP 与守护进程:
   yc skill install --target <claude|codex|cursor|openclaw|antigravity|all> [--server <url>]
   yc skill status                       检测本机 AI Agent、Skill 版本与 MCP 接入状态
-  yc mcp                                以 stdio MCP 暴露全量影策工作台工具
+  yc mcp                                使用已配对设备向本机 AI 提供在线工作台工具（stdio MCP）
   yc mcp-config [--install <claude|codex|cursor|antigravity>]
   yc start / desktop-serve / status / doctor / grant / update / version`)
 }
@@ -328,14 +330,14 @@ func pollPairingToken(ctx context.Context, store *identity.Store, origin, pub, i
 
 func runLogin(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("login", flag.ContinueOnError)
-	server := fs.String("server", "", "影策服务域名，例如 https://yingce.example.com")
+	server := fs.String("server", "", "工作台地址，例如 https://studio.example.com")
 	name := fs.String("name", "", "设备显示名称")
 	noOpen := fs.Bool("no-browser", false, "不自动打开浏览器（无头服务器）")
 	if err := fs.Parse(args); err != nil {
 		return badArgs("%v", err)
 	}
 	if *server == "" {
-		return badArgs("请指定 --server <影策域名>")
+		return badArgs("请指定 --server <工作台地址>")
 	}
 	store, err := openStore()
 	if err != nil {
@@ -386,7 +388,7 @@ func runLogin(ctx context.Context, args []string) error {
 	if env.Code != 0 {
 		return fmt.Errorf("%s", env.Msg)
 	}
-	fmt.Printf("配对码: %s\n设备指纹: %s\n请在已登录影策的浏览器中确认绑定:\n  %s\n\n等待确认中…\n", env.Data.UserCode, env.Data.KeyThumbprint, env.Data.VerificationURI)
+	fmt.Printf("配对码: %s\n设备指纹: %s\n请在已登录本站的浏览器中核对配对码和设备指纹，再确认绑定。\n  %s\n\n等待确认中…\n", env.Data.UserCode, env.Data.KeyThumbprint, env.Data.VerificationURI)
 	if !*noOpen {
 		tryOpenBrowser(env.Data.VerificationURI)
 	}
@@ -439,7 +441,7 @@ func runDaemon(ctx context.Context, desktopMode bool) error {
 		fmt.Println("YINGCE_BRIDGE_IPC=" + string(raw))
 		_ = os.Stdout.Sync()
 	} else {
-		slog.Info("yingce-bridge daemon started", "version", version, "home", store.Dir())
+		slog.Info("创作连接器已启动", "version", version)
 	}
 
 	client.Run(ctx)
@@ -456,7 +458,7 @@ func runStatus(opts outputOpts) error {
 		if opts.JSON {
 			return printJSON(map[string]any{"paired": false})
 		}
-		fmt.Println("状态: 未绑定（请运行 yingce-bridge login --server <影策域名>）")
+		fmt.Println("状态: 未绑定（请运行 yc login --server <工作台地址>）")
 		return nil
 	}
 	l, err := ledger.Open(store.Dir())
@@ -535,7 +537,7 @@ func runGrant(args []string) error {
 	switch args[0] {
 	case "add-root":
 		if len(args) < 3 {
-			return badArgs("用法: yingce-bridge grant add-root <alias> <path> [--shell]")
+			return badArgs("用法: yc grant add-root <alias> <path> [--shell]")
 		}
 		allowShell := len(args) >= 4 && args[3] == "--shell"
 		grant.WorkspaceRoots = append(grant.WorkspaceRoots, ledger.WorkspaceGrant{
@@ -548,7 +550,7 @@ func runGrant(args []string) error {
 		return l.SaveGrant(grant)
 	case "shell":
 		if len(args) < 2 {
-			return badArgs("用法: yingce-bridge grant shell <off|workspace_confirm|trusted_presets>")
+			return badArgs("用法: yc grant shell <off|workspace_confirm|trusted_presets>")
 		}
 		mode := args[1]
 		if mode != protocol.ShellModeOff && mode != protocol.ShellModeWorkspaceConfirm && mode != protocol.ShellModeTrustedPresets {

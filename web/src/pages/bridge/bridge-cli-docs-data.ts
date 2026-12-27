@@ -75,7 +75,7 @@ export const CLI_EXIT_CODES: Array<{ code: string; meaning: string; action: stri
     { code: "0", meaning: "命令成功返回", action: "审批和任务仍需检查 status 和结果字段" },
     { code: "1", meaning: "常规运行错误", action: "检查网络连通性、服务端报错或本地文件路径" },
     { code: "2", meaning: "参数或 JSON 语法错误", action: "检查必填参数、枚举值或批量 ops.json 格式" },
-    { code: "3", meaning: "未绑定、凭证失效或权限不足", action: "检查站点与设备权限，需要时运行 yc login --server <影策域名> 重新绑定" },
+    { code: "3", meaning: "未绑定、凭证失效或权限不足", action: "检查站点与设备权限，需要时运行 yc login --server <站点地址> 重新绑定" },
     { code: "4", meaning: "409 冲突", action: "画布写入先重读 revision 并合并。短剧请求先核对原操作单和参数" },
     { code: "5", meaning: "积分余额不足", action: "执行 yc account balance 查看余额，提醒用户充值后再继续" },
 ];
@@ -87,40 +87,40 @@ export const CLI_DOMAINS: CliDomainMeta[] = [
     { id: "resource", label: "资源与素材", description: "列出、查看、下载云端媒体资源，上传本地图片/视频/音频，以及浏览素材库摘要。" },
     { id: "model_task", label: "模型与任务", description: "查询可用模型和参数限制，等待任务结束并读取文本与资源。" },
     { id: "skill_mcp", label: "Skill 与 MCP", description: "一键安装多文件 Agent Skill Pack、探测本机 Agent 状态、启动或自动配置 stdio MCP。" },
-    { id: "daemon", label: "信任与守护进程", description: "配置本机授权目录与 Shell 确认模式，启动后台长连接让云端影策 Agent 调度本机。" },
+    { id: "daemon", label: "信任与守护进程", description: "配置本机授权目录与 Shell 确认模式，启动后台长连接让站内助手 调度本机。" },
 ];
 
 export const MCP_TOOLS_LIST: McpToolDoc[] = [
-    { name: "yingce_whoami", category: "账号", params: "无", description: "读取当前已绑定账号信息、角色、设备状态、积分余额摘要与功能开关" },
-    { name: "yingce_wallet_balance", category: "账号", params: "无", description: "查询当前可用积分、冻结积分与计费开关" },
-    { name: "yingce_list_canvases", category: "画布", params: "search?: string, page?: int, limit?: int", description: "按关键词与分页列出在线画布摘要" },
-    { name: "yingce_create_canvas", category: "画布", params: "title: string, description?: string", description: "新建空白在线画布，返回 id 与初始 revision" },
-    { name: "yingce_get_canvas", category: "画布", params: "canvasId: string, mode?: 'summary'|'full', nodeId?: string", description: "默认 summary 省上下文；传 nodeId 精准拉取单节点完整正文；full 返回全量" },
-    { name: "yingce_apply_canvas_ops", category: "画布", params: "canvasId: string, expectedRevision?: int, ops: Op[]", description: "原子批量执行 1~25 项 add_node / update_node / connect_nodes / delete_node，支持自动排版与连线" },
-    { name: "yingce_list_dramas", category: "短剧", params: "status?: string, page?: int, limit?: int", description: "列出账号下短剧项目列表与制作进度" },
-    { name: "yingce_get_drama", category: "短剧", params: "dramaId: string", description: "读取短剧项目详情、配置与分集状态汇总" },
-    { name: "yingce_get_drama_episode", category: "短剧", params: "dramaId: string, episodeRef: string", description: "读取单集剧本、剧情段与全部分镜（episodeRef 可传 episodeId 或 1-based 集号如 '1'）" },
-    { name: "yingce_list_drama_casts", category: "短剧", params: "dramaId: string", description: "从 casts[] 读取角色、场景、道具的 imageResourceId 和 voiceSampleResourceId" },
-    { name: "yingce_quote_drama", category: "短剧", params: "projectId: string 或 name: string, sourceText: string, inputFormat?: string, stylePrompt?: string", description: "估算整剧费用，可能只涵盖部分模型。不建单、不开工、不扣费" },
+    { name: "connector_whoami", category: "账号", params: "无", description: "读取当前已绑定账号信息、角色、设备状态、积分余额摘要与功能开关" },
+    { name: "connector_wallet_balance", category: "账号", params: "无", description: "查询当前可用积分、冻结积分与计费开关" },
+    { name: "connector_list_canvases", category: "画布", params: "search?: string, page?: int, limit?: int", description: "按关键词与分页列出在线画布摘要" },
+    { name: "connector_create_canvas", category: "画布", params: "title: string, description?: string", description: "新建空白在线画布，返回 id 与初始 revision" },
+    { name: "connector_get_canvas", category: "画布", params: "canvasId: string, mode?: 'summary'|'full', nodeId?: string", description: "默认 summary 省上下文；传 nodeId 精准拉取单节点完整正文；full 返回全量" },
+    { name: "connector_apply_canvas_ops", category: "画布", params: "canvasId: string, expectedRevision?: int, ops: Op[]", description: "原子批量执行 1~25 项 add_node / update_node / connect_nodes / delete_node，支持自动排版与连线" },
+    { name: "connector_list_dramas", category: "短剧", params: "status?: string, page?: int, limit?: int", description: "列出账号下短剧项目列表与制作进度" },
+    { name: "connector_get_drama", category: "短剧", params: "dramaId: string", description: "读取短剧项目详情、配置与分集状态汇总" },
+    { name: "connector_get_drama_episode", category: "短剧", params: "dramaId: string, episodeRef: string", description: "读取单集剧本、剧情段与全部分镜（episodeRef 可传 episodeId 或 1-based 集号如 '1'）" },
+    { name: "connector_list_drama_casts", category: "短剧", params: "dramaId: string", description: "从 casts[] 读取角色、场景、道具的 imageResourceId 和 voiceSampleResourceId" },
+    { name: "connector_quote_drama", category: "短剧", params: "projectId: string 或 name: string, sourceText: string, inputFormat?: string, stylePrompt?: string", description: "估算整剧费用，可能只涵盖部分模型。不建单、不开工、不扣费" },
     {
-        name: "yingce_create_drama",
+        name: "connector_create_drama",
         category: "短剧",
         params: "name: string, sourceText: string, idempotencyKey: string, inputFormat?: string, stylePrompt?: string, autoStart?: bool, maxCredits?: number",
         description: "默认创建可编辑草稿。autoStart=true 时须传 maxCredits，本人在网站批准后才创建并开工",
     },
     {
-        name: "yingce_drama_action",
+        name: "connector_drama_action",
         category: "短剧",
         params: "dramaId: string, action: 'start'|'pause'|'retry', idempotencyKey: string, maxCredits?: number, scope?: 'all'|'images'|'videos'",
         description: "pause 直接暂停。start 和 retry 须传 maxCredits 并等待网站审批。仅 retry 可指定 scope",
     },
-    { name: "yingce_get_operation", category: "审批", params: "operationId: string", description: "传入写入回执的 id，查询本设备申请的审批状态和执行结果" },
-    { name: "yingce_list_resources", category: "资源", params: "kind?: 'image'|'video'|'audio'|'file', limit?: int", description: "从 resources[] 读取云端媒体资源的 id" },
-    { name: "yingce_get_resource", category: "资源", params: "resourceId: string", description: "获取单个资源的尺寸、时长、MIME 类型与状态" },
-    { name: "yingce_list_assets", category: "素材", params: "limit?: int", description: "列出账号素材库元数据摘要" },
-    { name: "yingce_list_models", category: "模型", params: "capability?: 'text'|'image'|'video', search?: string", description: "动态探索当前账号可用的文本/图片/视频模型清单" },
-    { name: "yingce_get_model_schema", category: "模型", params: "modelId: string", description: "将列表中的 modelRef 传入 modelId，读取画幅、时长、分辨率与参考图上限" },
-    { name: "yingce_get_task", category: "任务", params: "taskId: string, wait?: bool, interval?: string, timeout?: string", description: "查询任务状态、resultStatus、文本及资源。wait=true 可指定轮询间隔和超时时长" },
+    { name: "connector_get_operation", category: "审批", params: "operationId: string", description: "传入写入回执的 id，查询本设备申请的审批状态和执行结果" },
+    { name: "connector_list_resources", category: "资源", params: "kind?: 'image'|'video'|'audio'|'file', limit?: int", description: "从 resources[] 读取云端媒体资源的 id" },
+    { name: "connector_get_resource", category: "资源", params: "resourceId: string", description: "获取单个资源的尺寸、时长、MIME 类型与状态" },
+    { name: "connector_list_assets", category: "素材", params: "limit?: int", description: "列出账号素材库元数据摘要" },
+    { name: "connector_list_models", category: "模型", params: "capability?: 'text'|'image'|'video', search?: string", description: "动态探索当前账号可用的文本/图片/视频模型清单" },
+    { name: "connector_get_model_schema", category: "模型", params: "modelId: string", description: "将列表中的 modelRef 传入 modelId，读取画幅、时长、分辨率与参考图上限" },
+    { name: "connector_get_task", category: "任务", params: "taskId: string, wait?: bool, interval?: string, timeout?: string", description: "查询任务状态、resultStatus、文本及资源。wait=true 可指定轮询间隔和超时时长" },
 ];
 
 export const AGENT_INTEGRATION_GUIDES: AgentIntegrationGuide[] = [
@@ -129,9 +129,9 @@ export const AGENT_INTEGRATION_GUIDES: AgentIntegrationGuide[] = [
         name: "Claude Code",
         badge: "Skill + stdio MCP + CLI",
         modes: ["多文件 Skill Pack", "本地 stdio MCP", "yc CLI"],
-        skillPath: "~/.claude/skills/yingce-bridge/",
-        mcpConfigPath: "~/.claude.json (mcpServers.yingce)",
-        summary: "同时支持多文件 Skill（自动按需加载 references/*.md）与用户级 stdio MCP，推荐双装：MCP 负责高频低延迟读写，CLI 负责文件上传/下载与批量脚本。",
+        skillPath: "~/.claude/skills/creative-connector/",
+        mcpConfigPath: "~/.claude.json (mcpServers.local-connector)",
+        summary: "可使用本机 stdio MCP 查询和编辑在线画布。涉及文件上传、下载和脚本批量处理时，请使用命令行。",
         quickInstallTitle: "一键安装多文件 Skill Pack 与注册 stdio MCP",
         quickInstallCode: (origin) => `# 1. 拉取完整多文件 Skill Pack（含 SKILL.md 与 5 份 references 手册）
 yc skill install --target claude --server ${origin}
@@ -144,28 +144,25 @@ yc skill status`,
         manualConfigTitle: "手动配置参考 (~/.claude.json 片段)",
         manualConfigCode: () => `{
   "mcpServers": {
-    "yingce": {
-      "command": "yingce-bridge",
+    "local-connector": {
+      "command": "<yc mcp-config --json 返回的 executable 路径>",
       "args": ["mcp"]
     }
   }
 }`,
-        verifyPrompt: "帮我检查当前影策账号信息和积分余额，并列出最近 5 个画布。",
-        tips: [
-            "新开一个 Claude Code 会话后，Claude 会自动发现 ~/.claude/skills/yingce-bridge/SKILL.md 和本机的 yingce_* MCP 工具。",
-            "桌面端用户也可以直接在「影策 Bridge 桌面端 → Agent 与 CLI 接入」里点击 Claude Code 卡片的「安装 Skill」与「配置 MCP」。",
-        ],
+        verifyPrompt: "帮我检查当前绑定的账号信息和积分余额，并列出最近 5 个画布。",
+        tips: ["新建会话后，在 Claude Code 中核对创作连接器技能和本机 MCP 工具。", "也可以打开创作连接器桌面端，在「Agent 与 CLI」中找到 Claude Code，点击「安装 Skill」与「配置 MCP」。"],
     },
     {
         id: "codex",
         name: "Codex CLI",
         badge: "Skill + TOML MCP + CLI",
         modes: ["多文件 Skill Pack", "本地 stdio MCP", "yc CLI"],
-        skillPath: "~/.agents/skills/yingce-bridge/",
-        mcpConfigPath: "~/.codex/config.toml ([mcp_servers.yingce])",
-        summary: "Codex CLI 原生读取 ~/.agents/skills/ 与 ~/.codex/config.toml。使用 yc 一键写入会自动幂等更新 [mcp_servers.yingce]，不破坏其他 TOML 配置。",
+        skillPath: "~/.agents/skills/creative-connector/",
+        mcpConfigPath: "~/.codex/config.toml ([mcp_servers.local-connector])",
+        summary: "命令会为 Codex 安装技能并配置本机 MCP，保留其他已有服务。",
         quickInstallTitle: "一键安装 Skill Pack 与 Codex MCP",
-        quickInstallCode: (origin) => `# 1. 安装 Skill Pack 到 ~/.agents/skills/yingce-bridge/
+        quickInstallCode: (origin) => `# 1. 安装 Skill Pack 到 ~/.agents/skills/creative-connector/
 yc skill install --target codex --server ${origin}
 
 # 2. 将本机 stdio MCP 写入 ~/.codex/config.toml
@@ -174,22 +171,22 @@ yc mcp-config --install codex
 # 3. 验证检测结果
 yc skill status`,
         manualConfigTitle: "手动配置参考 (~/.codex/config.toml 片段)",
-        manualConfigCode: () => `[mcp_servers.yingce]
-command = "yingce-bridge"
+        manualConfigCode: () => `[mcp_servers.local-connector]
+command = "<yc mcp-config --json 返回的 executable 路径>"
 args = ["mcp"]`,
-        verifyPrompt: "用 yingce 查看我当前的短剧项目列表，并把最近一个项目的角色定妆列出来。",
-        tips: ["如果 yingce-bridge 不在默认 PATH 中，运行 yc mcp-config 会打印当前二进制的绝对路径，直接填进 command 字段即可。", "Codex CLI 执行长文本剧本导入或批量节点编排时，优先使用 yc canvas batch --file ops.json --json。"],
+        verifyPrompt: "用创作连接器查看我当前的短剧项目列表，并把最近一个项目的角色定妆列出来。",
+        tips: ["手动配置时，用 yc mcp-config --json 输出的 executable 作为 command。", "Codex CLI 执行长文本剧本导入或批量节点编排时，优先使用 yc canvas batch --file ops.json --json。"],
     },
     {
         id: "cursor",
         name: "Cursor",
         badge: "Skill + mcp.json + CLI",
         modes: ["多文件 Skill Pack", "本地 stdio MCP", "终端 yc CLI"],
-        skillPath: "~/.cursor/skills/yingce-bridge/",
-        mcpConfigPath: "~/.cursor/mcp.json (mcpServers.yingce)",
+        skillPath: "~/.cursor/skills/creative-connector/",
+        mcpConfigPath: "~/.cursor/mcp.json (mcpServers.local-connector)",
         summary: "Cursor 支持全局 ~/.cursor/skills/ 技能包与 ~/.cursor/mcp.json 工具配置；配置完成后在 Cursor Settings → Tools & MCP 中查看连接状态和工具列表。",
         quickInstallTitle: "一键安装 Cursor Skill 与写入 ~/.cursor/mcp.json",
-        quickInstallCode: (origin) => `# 1. 安装多文件 Skill Pack 到 ~/.cursor/skills/yingce-bridge/
+        quickInstallCode: (origin) => `# 1. 安装多文件 Skill Pack 到 ~/.cursor/skills/creative-connector/
 yc skill install --target cursor --server ${origin}
 
 # 2. 安全合并写入 ~/.cursor/mcp.json（自动保留你已有的其他 MCP 服务）
@@ -200,13 +197,13 @@ yc mcp-config`,
         manualConfigTitle: "手动配置参考 (~/.cursor/mcp.json)",
         manualConfigCode: () => `{
   "mcpServers": {
-    "yingce": {
-      "command": "/Users/你的用户名/.local/bin/yingce-bridge",
+    "local-connector": {
+      "command": "<yc mcp-config --json 返回的 executable 路径>",
       "args": ["mcp"]
     }
   }
 }`,
-        verifyPrompt: "在影策新建一个标题为「第1集分镜试验」的画布，并添加 3 个相连的镜头节点。",
+        verifyPrompt: "在网站新建一个标题为「第1集分镜试验」的画布，并添加 3 个相连的镜头节点。",
         tips: ["macOS GUI 启动的 Cursor 有时不继承 zsh 的 ~/.local/bin PATH，建议通过 yc mcp-config --install cursor 写入绝对路径。", "修改 ~/.cursor/mcp.json 后，在 Cursor Settings → MCP 点击刷新按钮即可重新载入工具。"],
     },
     {
@@ -214,11 +211,11 @@ yc mcp-config`,
         name: "Antigravity",
         badge: "Skill + mcp_config.json + CLI",
         modes: ["多文件 Skill Pack", "本地 stdio MCP", "yc CLI"],
-        skillPath: "~/.gemini/antigravity/skills/yingce-bridge/",
-        mcpConfigPath: "~/.gemini/antigravity/mcp_config.json (mcpServers.yingce)",
+        skillPath: "~/.gemini/antigravity/skills/creative-connector/",
+        mcpConfigPath: "~/.gemini/antigravity/mcp_config.json (mcpServers.local-connector)",
         summary: "原生适配 Antigravity 技能目录与 MCP 配置格式，支持从云端自动拉取完整多文件技能包并按需查阅 5 份专题 Playbook。",
         quickInstallTitle: "一键安装 Antigravity Skill 与 MCP",
-        quickInstallCode: (origin) => `# 1. 安装多文件 Skill Pack 到 ~/.gemini/antigravity/skills/yingce-bridge/
+        quickInstallCode: (origin) => `# 1. 安装多文件 Skill Pack 到 ~/.gemini/antigravity/skills/creative-connector/
 yc skill install --target antigravity --server ${origin}
 
 # 2. 合并写入 ~/.gemini/antigravity/mcp_config.json
@@ -229,13 +226,13 @@ yc skill status`,
         manualConfigTitle: "手动配置参考 (~/.gemini/antigravity/mcp_config.json)",
         manualConfigCode: () => `{
   "mcpServers": {
-    "yingce": {
-      "command": "yingce-bridge",
+    "local-connector": {
+      "command": "<yc mcp-config --json 返回的 executable 路径>",
       "args": ["mcp"]
     }
   }
 }`,
-        verifyPrompt: "检查影策账号余额，查询当前可用的视频模型 schema，并读取默认画布摘要。",
+        verifyPrompt: "检查当前账号余额，查询当前可用的视频模型 schema，并读取默认画布摘要。",
         tips: ["Antigravity 会先加载 SKILL.md（仅约 1KB），遇到画布编排、短剧或排障需求时再按需读取 references/*.md，显著节省上下文。"],
     },
     {
@@ -243,44 +240,40 @@ yc skill status`,
         name: "Windsurf",
         badge: "mcp_config.json + CLI Skill",
         modes: ["本地 stdio MCP", "yc CLI", "通用 Skill"],
-        skillPath: "~/.agents/skills/yingce-bridge/",
+        skillPath: "~/.agents/skills/creative-connector/",
         mcpConfigPath: "~/.codeium/windsurf/mcp_config.json",
         summary: "Windsurf 通过 ~/.codeium/windsurf/mcp_config.json 接入 stdio MCP，并可在 Cascade 终端中直接调用 yc CLI 命令完成媒体上传、下载与批量排版。",
         quickInstallTitle: "安装通用 Skill 并获取二进制路径",
-        quickInstallCode: (origin) => `# 1. 安装 Skill Pack 到通用目录 ~/.agents/skills/yingce-bridge/
+        quickInstallCode: (origin) => `# 1. 安装 Skill Pack 到通用目录 ~/.agents/skills/creative-connector/
 yc skill install --target codex --server ${origin}
 
-# 2. 获取 yingce-bridge 绝对路径，填入 Windsurf MCP 配置
+# 2. 获取可执行文件绝对路径，填入 Windsurf MCP 配置
 yc mcp-config`,
         manualConfigTitle: "Windsurf MCP 配置 (~/.codeium/windsurf/mcp_config.json)",
         manualConfigCode: () => `{
   "mcpServers": {
-    "yingce": {
-      "command": "/Users/你的用户名/.local/bin/yingce-bridge",
+    "local-connector": {
+      "command": "<yc mcp-config --json 返回的 executable 路径>",
       "args": ["mcp"]
     }
   }
 }`,
-        verifyPrompt: "先调用 yingce_whoami 确认账号，再把本地 ./shots/01.png 用 yc resource upload 上传并挂到画布里。",
-        tips: ["在 Windsurf Settings → Cascade → MCP Servers 点击 Refresh 后即可查看 yingce_* 工具。"],
+        verifyPrompt: "先用创作连接器确认账号，再把本地 ./shots/01.png 用 yc resource upload 上传并挂到画布里。",
+        tips: ["在 Windsurf Settings → Cascade → MCP Servers 点击 Refresh 后即可查看本机 MCP 工具。"],
     },
     {
         id: "openclaw",
         name: "OpenClaw / 其他 Agent",
         badge: "Skill Pack + CLI-First",
         modes: ["多文件 Skill Pack", "yc CLI (--json)", "云端 JSON 技能包"],
-        skillPath: "~/.openclaw/skills/yingce-bridge/",
+        skillPath: "~/.openclaw/skills/creative-connector/",
         mcpConfigPath: "无需额外配置（直接调用 yc CLI 或任意 stdio MCP 客户端）",
         summary: "对于 OpenClaw、自研 Agent 或脚本编排引擎，推荐 CLI-First 模式：按需运行命令，使用 --json 解析查询结果。命令成功返回后仍需检查操作单或任务的 status。",
-        quickInstallTitle: "安装 OpenClaw Skill Pack 或一次性武装全部本机 Agent",
+        quickInstallTitle: "为 OpenClaw 安装技能并检查状态",
         quickInstallCode: (origin) => `# 安装到 OpenClaw 技能目录
 yc skill install --target openclaw --server ${origin}
 
-# 或一次性为本机全部 5 类 Agent 安装最新多文件 Skill Pack
-yc skill install --target all --server ${origin}
-
-# 也可直接通过 HTTP 拉取完整多文件技能包 JSON（无需登录）
-curl -fsSL ${origin}/api/bridge/download/skill-bundle.json`,
+yc skill status`,
         manualConfigTitle: "自研 Agent / 脚本标准调用范式",
         manualConfigCode: () => `# 1. 检查认证态（退出码 3 表示未绑定）
 yc account whoami --json
@@ -290,8 +283,11 @@ CID=$(yc canvas create --title "自动化分镜板" --use -q)
 
 # 3. 批量原子提交节点（stdin 管道传入）
 cat ops.json | yc canvas batch "$CID" --file - --json`,
-        verifyPrompt: "使用 yc --json 检查影策余额，读取我的画布列表，并把最近画布的摘要输出成表格。",
-        tips: ["任何支持执行 shell 命令的 Agent 只要装上 ~/.openclaw/skills/yingce-bridge/ 即可开箱操控全套影策工作台。", '如果 Agent 自身支持 MCP，只需将其 stdio command 指向 yingce-bridge、args 设为 ["mcp"] 即可接入本机工具。'],
+        verifyPrompt: "使用 yc account balance --json 检查余额，读取我的画布列表，并把最近画布的摘要输出成表格。",
+        tips: [
+            "OpenClaw 通过技能和命令行操作已配对的账号。如需同时为全部五类客户端安装，可以将 --target openclaw 改为 --target all。",
+            '也可从本站 /api/bridge/download/skill-bundle.json 获取完整技能内容。支持 stdio MCP 的其他客户端可将 command 指向连接器可执行文件，将 args 设为 ["mcp"]。',
+        ],
     },
 ];
 
@@ -310,12 +306,11 @@ export function buildCliCommands(origin: string): CliCommandDoc[] {
             id: "login",
             domain: "account",
             command: "yc login --server <url> [--name <设备名>] [--no-browser]",
-            aliases: ["yingce-bridge login"],
-            summary: "通过浏览器核对配对码并绑定当前设备与影策账号，生成本机 Ed25519 密钥对并将 Token 安全存入系统密钥库。",
+            summary: "通过浏览器核对配对码并绑定当前设备与网站账号，生成本机 Ed25519 密钥对并将 Token 安全存入系统密钥库。",
             notes: "配对过程绝不需要输入密码或复制 Cookie；绑定后 accessToken 过期会在任意 CLI/MCP 调用时自动用私钥签名旋转刷新。",
             params: [
-                { name: "--server", type: "url", required: true, description: "影策站点根地址，必须以 http:// 或 https:// 开头" },
-                { name: "--name", type: "string", defaultValue: "本机主机名", description: "设备在影策网页端显示的自定义名称" },
+                { name: "--server", type: "url", required: true, description: "当前站点根地址，必须以 http:// 或 https:// 开头" },
+                { name: "--name", type: "string", defaultValue: "本机主机名", description: "设备在网站上显示的名称" },
                 { name: "--no-browser", type: "boolean", defaultValue: "false", description: "不自动打开浏览器（适合 SSH 远程机或无头 Linux GPU 服务器）" },
             ],
             examples: [
@@ -375,7 +370,7 @@ export function buildCliCommands(origin: string): CliCommandDoc[] {
             id: "context-show",
             domain: "account",
             command: "yc context show [--json] [-q]",
-            summary: "查看当前生效的默认画布 ID 与默认短剧项目 ID（优先级：命令行显式参数 > 环境变量 YINGCE_CANVAS_ID / YINGCE_DRAMA_ID > ~/.yingce-bridge/context.json）。",
+            summary: "查看当前生效的默认画布 ID 与默认短剧项目 ID（优先级：命令行显式参数 > 环境变量 CONNECTOR_CANVAS_ID / CONNECTOR_DRAMA_ID > 连接器数据目录内的 context.json）。",
             params: [],
             examples: [
                 { label: "查看当前工作上下文", command: "yc context show" },
@@ -444,7 +439,7 @@ export function buildCliCommands(origin: string): CliCommandDoc[] {
             summary: "读取画布与最新 revision。默认最多返回 120 个节点、200 条连线和每个节点前 240 字。媒体节点的 content 为提示词，resourceId 指向产物。",
             notes: "查看 truncatedNodes、truncatedConnections 和节点的 contentTruncated 判断是否需要读取全文。--summary 和 --full 只能选一个。",
             params: [
-                { name: "[canvasId]", type: "string", defaultValue: "默认画布", description: "目标画布 ID；省略时使用 context.json 或 YINGCE_CANVAS_ID" },
+                { name: "[canvasId]", type: "string", defaultValue: "默认画布", description: "目标画布 ID；省略时使用 context.json 或 CONNECTOR_CANVAS_ID" },
                 { name: "--summary", type: "boolean", defaultValue: "true", description: "摘要模式（返回节点 ID、类型、标题、resourceId 与截断正文）" },
                 { name: "--full", type: "boolean", defaultValue: "false", description: "全量模式（返回完整未截断节点与连线 JSON）" },
                 { name: "--out", type: "path", description: "将结果 JSON 直接保存到本地文件而不打印到终端" },
@@ -720,7 +715,7 @@ EOF`,
             domain: "resource",
             command: "yc resource upload <localFile> [--kind image|video|audio|file]",
             aliases: ["yc resource up"],
-            summary: "将本地渲染产物或参考图上传至影策云端，返回资源的 id（可直接用于 yc canvas node add --resource）。",
+            summary: "将本地渲染产物或参考图上传到网站，返回资源的 id（可直接用于 yc canvas node add --resource）。",
             params: [
                 { name: "<localFile>", type: "path", required: true, description: "本地文件路径" },
                 { name: "--kind", type: "enum", description: "可选：image | video | audio | file（默认按后缀自动推断）" },
@@ -746,7 +741,7 @@ EOF`,
             domain: "model_task",
             command: "yc model list [--capability text|image|video] [--search <关键词>]",
             aliases: ["yc model ls"],
-            summary: "动态检索当前影策账号可用的文本、图片与视频模型清单，避免硬编码过期模型 ID。",
+            summary: "动态检索当前账号可用的文本、图片与视频模型清单，避免硬编码过期模型 ID。",
             params: [
                 { name: "--capability", type: "enum", description: "按能力过滤：text | image | video" },
                 { name: "--search", type: "string", description: "按模型 ID 或展示名称搜索" },
@@ -792,7 +787,7 @@ EOF`,
             summary: "从云端拉取最新多文件 Skill Pack（SKILL.md + 5 份 references 手册；离线自动使用内置兜底版）并安装到指定或全部本机 Agent。",
             params: [
                 { name: "--target", type: "enum", defaultValue: "all", description: "目标 Agent：claude | codex | cursor | openclaw | antigravity | all" },
-                { name: "--server", type: "url", defaultValue: "已绑定站点", description: "可选：覆盖拉取技能包的影策站点域名" },
+                { name: "--server", type: "url", defaultValue: "已绑定站点", description: "可选：覆盖拉取技能包的站点域名" },
             ],
             examples: [
                 { label: "一键安装到全部 5 类 Agent", command: `yc skill install --target all --server ${origin}` },
@@ -815,7 +810,7 @@ EOF`,
             domain: "skill_mcp",
             command: "yc mcp / yc mcp-config [--install claude|codex|cursor|antigravity]",
             summary: "yc mcp 启动本地 stdio MCP，使用当前设备绑定。yc mcp-config 打印配置命令，传 --install 可写入目标 Agent 的配置文件。",
-            params: [{ name: "--install", type: "enum", description: "（mcp-config）直接将 yingce stdio MCP 合并写入目标 Agent 配置文件：claude | codex | cursor | antigravity" }],
+            params: [{ name: "--install", type: "enum", description: "（mcp-config）将本机 stdio MCP 写入目标客户端配置，可选 claude、codex、cursor、antigravity" }],
             examples: [
                 { label: "打印本机二进制接入命令", command: "yc mcp-config" },
                 { label: "一键写入 Cursor 的 ~/.cursor/mcp.json", command: "yc mcp-config --install cursor" },
@@ -828,7 +823,7 @@ EOF`,
             id: "grant",
             domain: "daemon",
             command: "yc grant show | add-root <alias> <path> [--shell] | shell <mode>",
-            summary: "在本机划定云端影策 Agent 可访问的工作目录别名与受控 Shell 模式；绝对路径与密钥永不上传云端。",
+            summary: "在本机划定站内助手 可访问的工作目录别名与受控 Shell 模式；绝对路径与密钥永不上传云端。",
             params: [
                 { name: "<alias>", type: "string", required: true, description: "（add-root）目录别名，如 work、renders，云端仅能看到别名" },
                 { name: "<path>", type: "path", required: true, description: "（add-root）本机绝对目录路径" },
@@ -837,14 +832,14 @@ EOF`,
             ],
             examples: [
                 { label: "查看当前本机信任配置", command: "yc grant show" },
-                { label: "添加工作目录并开启确认模式", command: "yc grant add-root work ~/Movies/yingce --shell && yc grant shell workspace_confirm" },
+                { label: "添加工作目录并开启确认模式", command: "yc grant add-root work ~/Movies/work --shell && yc grant shell workspace_confirm" },
             ],
         },
         {
             id: "start-update",
             domain: "daemon",
             command: "yc start / yc desktop-serve / yc update --base-url <url>",
-            summary: "start 在无头 Linux / 终端中启动长连接守护进程；desktop-serve 供 Tauri 桌面壳以 sidecar 模式启动；update 仅显示当前版本、校验清单和 /bridge 安装指引，不会自动更新。",
+            summary: "start 让本机接收站内任务。desktop-serve 供桌面端调用。update 仅显示当前版本、校验清单和「MCP 接入 → 本地设备」安装指引，不会自动更新。",
             params: [{ name: "--base-url", type: "url", required: true, description: "（update）Release 下载基址" }],
             examples: [{ label: "启动终端后台守护进程", command: "yc start" }],
         },

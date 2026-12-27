@@ -63,7 +63,7 @@ func FetchText(url string) (string, error) {
 }
 
 func SelfUpdateHint(baseURL, version string) string {
-	hint := fmt.Sprintf("当前版本 v%s。此命令仅提供更新指引。请前往影策网站 /bridge 查看可用的安装包和命令。", version)
+	hint := fmt.Sprintf("当前版本 v%s。此命令仅提供更新指引。请在网站「MCP 接入 → 本地设备」查看可用的安装包和命令。", version)
 	base, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" {
 		return hint + "\n请使用不含凭据、查询参数和片段的 HTTPS 下载目录。"

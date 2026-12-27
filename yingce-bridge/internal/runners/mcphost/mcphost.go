@@ -18,7 +18,7 @@ import (
 )
 
 // ServerConfig lives strictly in local ~/.yingce-bridge/mcp.json.
-// Command paths, args, and env secrets MUST NEVER be transmitted to Yingce cloud.
+// Command paths, args, and env secrets MUST NEVER be transmitted to the server.
 type ServerConfig struct {
 	ServerID  string            `json:"serverId"`
 	Alias     string            `json:"alias"`
@@ -78,7 +78,7 @@ func SaveConfig(dir string, cfg ConfigFile) error {
 }
 
 func connectServer(ctx context.Context, srv ServerConfig) (*mcp.ClientSession, error) {
-	client := mcp.NewClient(&mcp.Implementation{Name: "yingce-bridge", Version: "2.1.0"}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "local-connector", Title: "创作连接器", Version: "2.1.0"}, nil)
 	switch srv.Transport {
 	case "", "stdio":
 		if strings.TrimSpace(srv.Command) == "" {

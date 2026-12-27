@@ -16,7 +16,7 @@ const featureNames: Record<FeatureKey, string> = {
     teamsEnabled: "团队空间",
     frontendModelsEnabled: "前台模型",
     pluginCenterEnabled: "插件中心",
-    localBridgeEnabled: "本地连接",
+    localBridgeEnabled: "本地设备",
 };
 
 export function RequireFeature({ feature, children }: { feature: FeatureKey; children: ReactNode }) {

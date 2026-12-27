@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { App, Button, Input, Select } from "antd";
-import { Activity, AlertTriangle, BookOpen, Bot, Check, Copy, Download, FileBox, FileText, FolderCheck, KeyRound, Laptop, LayoutGrid, Pause, Pencil, Play, Plus, RefreshCw, ShieldCheck, SlidersHorizontal, Terminal, Trash2, Wrench } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
+import { AlertTriangle, BookOpen, Bot, Check, ChevronDown, Copy, Download, FolderCheck, KeyRound, Laptop, Pause, Pencil, Play, Plus, RefreshCw, ShieldCheck, SlidersHorizontal, Terminal, Trash2, Wrench } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useSearchParams } from "react-router";
 
 import { AppModal } from "@/components/ui/product/app-modal";
 import {
@@ -42,9 +42,9 @@ function reconcileBadge(state: BridgeJob["reconcileState"]) {
 }
 
 function shellModeLabel(mode?: string) {
-    if (mode === "workspace_confirm") return "Shell: 确认模式";
-    if (mode === "trusted_presets") return "Shell: 预设模式";
-    return "Shell: 已关闭";
+    if (mode === "workspace_confirm") return "Shell 需确认";
+    if (mode === "trusted_presets") return "Shell 使用预设";
+    return "Shell 已关闭";
 }
 
 const ROLE_OPTIONS: Array<{ value: BridgeDeviceRole; label: string; tone: string }> = [
@@ -83,13 +83,12 @@ export default function BridgePage() {
     const userId = useUserStore((state) => state.user?.id);
     const [searchParams, setSearchParams] = useSearchParams();
     const origin = typeof window === "undefined" ? "" : window.location.origin;
-    const scrollContainerRef = useRef<HTMLElement>(null);
-
-    const [activeSection, setActiveSection] = useState("bridge-overview");
-    const [guideMode, setGuideMode] = useState<BridgeGuideMode>("desktop");
+    const { hash } = useLocation();
+    const pageRef = useRef<HTMLElement>(null);
+    const guideParam = searchParams.get("guide");
+    const [guideMode, setGuideMode] = useState<BridgeGuideMode>(guideParam === "cli" ? "cli" : "desktop");
     const [skillPreviewOpen, setSkillPreviewOpen] = useState(false);
     const [pairModalOpen, setPairModalOpen] = useState(false);
-    const [pairInitialCode, setPairInitialCode] = useState("");
     const [showSetupModal, setShowSetupModal] = useState(false);
     const [inspectDevice, setInspectDevice] = useState<BridgeDevice | null>(null);
     const [renameDevice, setRenameDevice] = useState<BridgeDevice | null>(null);
@@ -186,70 +185,40 @@ export default function BridgePage() {
         [guideMode],
     );
 
-    const observedIds = useMemo(
-        () => [
-            "bridge-overview",
-            "bridge-guide",
-            "guide-step-1",
-            "guide-step-2",
-            "guide-step-3",
-            "guide-step-4",
-            "bridge-agent-docs",
-            "bridge-cli-ref",
-            "bridge-devices",
-            "bridge-grants",
-            "bridge-artifacts",
-            ...(jobs.length > 0 ? ["bridge-jobs"] : []),
-            "bridge-scenarios",
-            "bridge-security",
-        ],
-        [jobs.length],
-    );
-
-    const urlPairParam = searchParams.get("pair") ?? searchParams.get("code");
-    useEffect(() => {
-        if (urlPairParam === null) return;
-        const clean = urlPairParam === "1" ? "" : urlPairParam.trim();
-        setPairInitialCode(clean);
-        setPairModalOpen(true);
-    }, [urlPairParam]);
-
+    const pairParam = searchParams.get("pair");
+    const codeParam = searchParams.get("code");
+    const pairInitialCode = (pairParam && pairParam !== "1" ? pairParam : (codeParam ?? "")).trim();
+    const hasPairLink = pairParam !== null || codeParam !== null;
     const closePairModal = () => {
         setPairModalOpen(false);
-        setPairInitialCode("");
-        if (searchParams.has("pair") || searchParams.has("code")) {
+        if (hasPairLink) {
             const next = new URLSearchParams(searchParams);
             next.delete("pair");
             next.delete("code");
+            next.delete("guide");
             setSearchParams(next, { replace: true });
         }
     };
 
-    useEffect(() => {
-        const root = scrollContainerRef.current;
-        if (!root || typeof IntersectionObserver === "undefined") return;
-        const observer = new IntersectionObserver(
-            (entries) => {
-                const visible = entries.filter((entry) => entry.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-                if (visible[0]?.target.id) {
-                    setActiveSection(visible[0].target.id);
-                }
-            },
-            { root, rootMargin: "-10% 0px -65% 0px", threshold: [0, 0.25] },
-        );
-        for (const id of observedIds) {
-            const el = document.getElementById(id);
-            if (el) observer.observe(el);
-        }
-        return () => observer.disconnect();
-    }, [observedIds, guideMode]);
-
-    const scrollToSection = (id: string) => {
+    const scrollToSection = useCallback((id: string) => {
         const target = document.getElementById(id);
-        if (!target) return;
-        setActiveSection(id);
-        target.scrollIntoView({ behavior: "smooth", block: "start" });
-    };
+        if (!target || !pageRef.current?.contains(target) || !target.matches(".bridge-anchor, .bridge-guide-step")) return;
+        const disclosure = target.closest("details");
+        if (disclosure) disclosure.open = true;
+        target.scrollIntoView?.({ block: "start", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    }, []);
+
+    // 兼容安装入口、旧设备目录与工作单中的任务定位链接。等定位点前面的列表加载完，避免滚动后被顶走。
+    const anchor = hash.slice(1) || (guideParam !== null ? "bridge-guide" : "");
+    const locating = devicesQuery.isPending || jobsQuery.isPending || grantsQuery.isPending || artifactsQuery.isPending;
+    useEffect(() => {
+        if (guideParam === "desktop" || guideParam === "cli") setGuideMode(guideParam);
+    }, [guideParam]);
+    useEffect(() => {
+        if (!anchor || hasPairLink || locating) return;
+        const frame = window.requestAnimationFrame(() => scrollToSection(anchor));
+        return () => window.cancelAnimationFrame(frame);
+    }, [anchor, hasPairLink, locating, scrollToSection]);
 
     const refreshAll = () => {
         void queryClient.invalidateQueries({ queryKey: ["bridge", userId] });
@@ -258,7 +227,7 @@ export default function BridgePage() {
     const handleDownloadSkill = () => {
         try {
             downloadBridgeSkillZip(origin);
-            message.success("已下载 yingce-bridge-skill.zip");
+            message.success("已开始下载连接器技能包");
         } catch {
             message.error("打包下载失败，请先预览后复制内容");
         }
@@ -414,550 +383,463 @@ export default function BridgePage() {
         }
     };
 
-    const isGuideActive = activeSection === "bridge-guide" || activeSection.startsWith("guide-step-");
+    const showPairing = pairModalOpen || hasPairLink;
 
     return (
-        <main ref={scrollContainerRef} className="bridge-page app-workspace-page h-full overflow-y-auto">
-            <div className="bridge-layout">
-                {/* 左侧粘性快速目录 */}
-                <aside className="bridge-sidebar" aria-label="页面快速目录">
-                    <div className="bridge-sidebar-head">
-                        <span className="bridge-sidebar-kicker">YINGCE BRIDGE</span>
-                        <div className="bridge-sidebar-title-row">
-                            <h2 className="bridge-sidebar-title">本地连接</h2>
-                        </div>
-                        <span className={`bridge-sidebar-status ${onlineCount > 0 ? "is-online" : ""}`}>
-                            <span className={`bridge-status-dot ${onlineCount > 0 ? "is-online" : ""}`} aria-hidden="true" />
-                            <span>{onlineCount > 0 ? `${onlineCount} / ${activeDevices.length} 台在线` : devices.length > 0 ? "暂无在线设备" : "尚未绑定设备"}</span>
-                        </span>
-                    </div>
-
-                    <nav className="bridge-toc" aria-label="章节跳转">
-                        <p className="bridge-toc-group-label">快速目录</p>
-                        <button type="button" className={`bridge-toc-link ${activeSection === "bridge-overview" ? "is-active" : ""}`} onClick={() => scrollToSection("bridge-overview")}>
-                            <span className="bridge-toc-link-main">
-                                <LayoutGrid className="size-3.5 shrink-0" aria-hidden="true" />
-                                <span>概览与状态</span>
+        <section ref={pageRef} className="bridge-page" aria-label="本地设备">
+            <div id="bridge-overview" className="bridge-anchor bridge-overview">
+                <header className="bridge-device-toolbar">
+                    <div className="bridge-device-status">
+                        <Laptop className="size-4" aria-hidden />
+                        <h2 className="bridge-section-title">创作连接器</h2>
+                        {release?.downloadReady ? <span className="bridge-chip is-mono">v{release.version}</span> : null}
+                        {activeDevices.length > 0 && (
+                            <span className="bridge-chip">
+                                <span className={`bridge-status-dot ${onlineCount > 0 ? "is-online" : ""}`} aria-hidden />
+                                {onlineCount} / {activeDevices.length} 台在线
                             </span>
-                        </button>
-
-                        <button type="button" className={`bridge-toc-link ${isGuideActive ? "is-active" : ""}`} onClick={() => scrollToSection("bridge-guide")}>
-                            <span className="bridge-toc-link-main">
-                                <BookOpen className="size-3.5 shrink-0" aria-hidden="true" />
-                                <span>安装与使用指南</span>
-                            </span>
-                        </button>
-                        <div className="bridge-toc-sub" aria-label="使用步骤">
-                            {stepLabels.map((step) => (
-                                <button key={step.id} type="button" className={`bridge-toc-sublink ${activeSection === step.id ? "is-active" : ""}`} onClick={() => scrollToSection(step.id)}>
-                                    {step.label}
-                                </button>
-                            ))}
-                        </div>
-
-                        <button type="button" className={`bridge-toc-link ${activeSection === "bridge-agent-docs" ? "is-active" : ""}`} onClick={() => scrollToSection("bridge-agent-docs")}>
-                            <span className="bridge-toc-link-main">
-                                <Bot className="size-3.5 shrink-0" aria-hidden="true" />
-                                <span>不同 Agent 对接</span>
-                            </span>
-                        </button>
-
-                        <button type="button" className={`bridge-toc-link ${activeSection === "bridge-cli-ref" ? "is-active" : ""}`} onClick={() => scrollToSection("bridge-cli-ref")}>
-                            <span className="bridge-toc-link-main">
-                                <Terminal className="size-3.5 shrink-0" aria-hidden="true" />
-                                <span>CLI 全量命令参考</span>
-                            </span>
-                        </button>
-
-                        <button type="button" className={`bridge-toc-link ${activeSection === "bridge-devices" ? "is-active" : ""}`} onClick={() => scrollToSection("bridge-devices")}>
-                            <span className="bridge-toc-link-main">
-                                <Laptop className="size-3.5 shrink-0" aria-hidden="true" />
-                                <span>已绑定设备</span>
-                            </span>
-                            <span className="bridge-toc-count">{devices.length}</span>
-                        </button>
-
-                        <button type="button" className={`bridge-toc-link ${activeSection === "bridge-grants" ? "is-active" : ""}`} onClick={() => scrollToSection("bridge-grants")}>
-                            <span className="bridge-toc-link-main">
-                                <KeyRound className="size-3.5 shrink-0" aria-hidden="true" />
-                                <span>会话批授权</span>
-                            </span>
-                            <span className="bridge-toc-count">{grants.filter((g) => g.active).length}</span>
-                        </button>
-
-                        <button type="button" className={`bridge-toc-link ${activeSection === "bridge-artifacts" ? "is-active" : ""}`} onClick={() => scrollToSection("bridge-artifacts")}>
-                            <span className="bridge-toc-link-main">
-                                <FileBox className="size-3.5 shrink-0" aria-hidden="true" />
-                                <span>跨设备产物</span>
-                            </span>
-                            <span className="bridge-toc-count">{artifacts.length}</span>
-                        </button>
-
-                        {jobs.length > 0 ? (
-                            <button type="button" className={`bridge-toc-link ${activeSection === "bridge-jobs" ? "is-active" : ""}`} onClick={() => scrollToSection("bridge-jobs")}>
-                                <span className="bridge-toc-link-main">
-                                    <Activity className="size-3.5 shrink-0" aria-hidden="true" />
-                                    <span>执行记录</span>
-                                </span>
-                                <span className="bridge-toc-count">{jobs.length}</span>
-                            </button>
-                        ) : null}
-
-                        <button type="button" className={`bridge-toc-link ${activeSection === "bridge-scenarios" ? "is-active" : ""}`} onClick={() => scrollToSection("bridge-scenarios")}>
-                            <span className="bridge-toc-link-main">
-                                <Wrench className="size-3.5 shrink-0" aria-hidden="true" />
-                                <span>能力与场景</span>
-                            </span>
-                        </button>
-
-                        <button type="button" className={`bridge-toc-link ${activeSection === "bridge-security" ? "is-active" : ""}`} onClick={() => scrollToSection("bridge-security")}>
-                            <span className="bridge-toc-link-main">
-                                <ShieldCheck className="size-3.5 shrink-0" aria-hidden="true" />
-                                <span>安全边界与 FAQ</span>
-                            </span>
-                        </button>
-                    </nav>
-
-                    <div className="bridge-sidebar-divider" />
-
-                    <div className="bridge-sidebar-actions">
-                        <button type="button" className="bridge-sidebar-action-btn" onClick={() => setPairModalOpen(true)}>
-                            <KeyRound className="size-3.5 shrink-0" aria-hidden="true" />
-                            <span>输入配对码绑定</span>
-                        </button>
-                        <button type="button" className="bridge-sidebar-action-btn" onClick={() => setSkillPreviewOpen(true)}>
-                            <FileText className="size-3.5 shrink-0" aria-hidden="true" />
-                            <span>在线预览 SKILL.md</span>
-                        </button>
-                        <button type="button" className="bridge-sidebar-action-btn" onClick={handleDownloadSkill}>
-                            <Download className="size-3.5 shrink-0" aria-hidden="true" />
-                            <span>下载 Skill 包 (.zip)</span>
-                        </button>
-                    </div>
-                </aside>
-
-                {/* 右侧全宽内容区 */}
-                <div className="bridge-content">
-                    <section id="bridge-overview" className="bridge-anchor space-y-4">
-                        <header className="bridge-hero">
-                            <div className="bridge-hero-main">
-                                <span className="bridge-hero-icon" aria-hidden="true">
-                                    <Laptop className="size-5" />
-                                </span>
-                                <div className="min-w-0">
-                                    <div className="bridge-hero-title-row">
-                                        <h1 className="bridge-hero-title">本地连接 (yingce-bridge)</h1>
-                                        {release?.downloadReady ? <span className="bridge-chip is-mono">v{release.version}</span> : null}
-                                    </div>
-                                    <p className="bridge-hero-desc">
-                                        可通过 macOS、Windows 桌面客户端或 Linux 命令行连接本机，让在线影策 Agent 在你划定的信任范围内调用本地 MCP、受控 Shell 和本机软件。也可让 Codex / Claude Code 访问在线画布。无需公网 IP，路径和密钥留在本机。
-                                    </p>
-                                </div>
-                            </div>
-                            <div className="bridge-hero-actions">
-                                <Button icon={<RefreshCw className="size-3.5" />} onClick={refreshAll}>
-                                    刷新
-                                </Button>
-                                <Button icon={<KeyRound className="size-3.5" />} onClick={() => setPairModalOpen(true)}>
-                                    输入配对码
-                                </Button>
-                                {devices.length > 0 ? (
-                                    <Button type="primary" icon={<Plus className="size-3.5" />} onClick={() => setShowSetupModal(true)}>
-                                        添加新设备
-                                    </Button>
-                                ) : null}
-                            </div>
-                        </header>
-
-                        <div className="bridge-stats-row" aria-label="连接概览">
-                            <div className="bridge-stat-card">
-                                <span className="bridge-stat-label">在线设备</span>
-                                <span className="bridge-stat-value">{activeDevices.length > 0 ? `${onlineCount} / ${activeDevices.length}` : "未绑定"}</span>
-                                <span className="bridge-stat-hint">{activeDevices.length > 0 ? "主动 WSS 长连接保活" : "安装后可在下方绑定"}</span>
-                            </div>
-                            <div className="bridge-stat-card">
-                                <span className="bridge-stat-label">白名单 MCP 工具</span>
-                                <span className="bridge-stat-value">{mcpToolCount}</span>
-                                <span className="bridge-stat-hint">云端仅同步脱敏 Schema</span>
-                            </div>
-                            <div className="bridge-stat-card">
-                                <span className="bridge-stat-label">待提权 / 待核对</span>
-                                <span className="bridge-stat-value">{pendingAttentionCount}</span>
-                                <span className="bridge-stat-hint">越界操作需回本机二次确认</span>
-                            </div>
-                            <div className="bridge-stat-card">
-                                <span className="bridge-stat-label">支持平台</span>
-                                <span className="bridge-stat-value">macOS · Win · Linux</span>
-                                <span className="bridge-stat-hint">Linux 仅提供命令行</span>
-                            </div>
-                        </div>
-
-                        {release?.downloadReady && release.unsignedNotice ? (
-                            <div className="bridge-notice" role="note">
-                                <AlertTriangle className="size-4 bridge-notice-icon" aria-hidden="true" />
-                                <div>
-                                    <strong>安装包签名提示</strong>
-                                    <span>{release.unsignedNotice}</span>
-                                </div>
-                            </div>
-                        ) : null}
-                    </section>
-
-                    {/* 完整使用指南 */}
-                    <div id="bridge-guide" className="bridge-anchor">
-                        <BridgeUsageGuide origin={origin} release={release} mode={guideMode} onModeChange={setGuideMode} onOpenPreview={() => setSkillPreviewOpen(true)} onOpenPair={() => setPairModalOpen(true)} />
-                    </div>
-
-                    {/* 不同 AI Agent 对接指南 */}
-                    <div id="bridge-agent-docs" className="bridge-anchor">
-                        <BridgeAgentDocsSection origin={origin} />
-                    </div>
-
-                    {/* CLI 全量命令参考手册 */}
-                    <div id="bridge-cli-ref" className="bridge-anchor">
-                        <BridgeCliReferenceSection origin={origin} />
-                    </div>
-
-                    {/* 已绑定设备 */}
-                    <section id="bridge-devices" className="bridge-anchor bridge-section" aria-label="已绑定设备">
-                        <div className="bridge-section-head">
-                            <h2 className="bridge-section-title">已绑定设备</h2>
-                            <span className="bridge-chip">{devices.length} 台</span>
-                        </div>
-                        {devices.length === 0 ? (
-                            <div className="bridge-empty-card">
-                                <div>
-                                    <div className="bridge-empty-title">还没有绑定的电脑</div>
-                                    <p className="bridge-empty-desc">按上方指南安装桌面端或执行 login 命令完成绑定后，这里会实时显示设备在线状态、信任版本与白名单 MCP 工具。</p>
-                                </div>
-                                <Button icon={<KeyRound className="size-3.5" />} onClick={() => setPairModalOpen(true)}>
-                                    已有配对码？立即绑定
-                                </Button>
-                            </div>
-                        ) : (
-                            <div className="bridge-device-grid">
-                                {devices.map((dev) => {
-                                    const trust = dev.capabilities?.trustProfile;
-                                    const mcpCount = (dev.capabilities?.mcpServers ?? []).reduce((sum, s) => sum + (s.tools ?? []).filter((t) => t.whitelisted).length, 0);
-                                    return (
-                                        <article key={dev.id} className="bridge-device-card">
-                                            <div className="bridge-device-head">
-                                                <div className="min-w-0">
-                                                    <div className="bridge-device-name">
-                                                        <span className={`bridge-status-dot ${dev.connectionState === "online" ? "is-online" : dev.connectionState === "suspect" ? "is-suspect" : ""}`} aria-hidden="true" />
-                                                        <span className="truncate">{dev.name}</span>
-                                                        {dev.status === "active" ? (
-                                                            <Button
-                                                                type="text"
-                                                                size="small"
-                                                                icon={<Pencil className="size-3.5" />}
-                                                                aria-label="重命名设备"
-                                                                onClick={() => {
-                                                                    setRenameDevice(dev);
-                                                                    setRenameValue(dev.name);
-                                                                }}
-                                                            />
-                                                        ) : null}
-                                                    </div>
-                                                    <div className="bridge-device-meta">
-                                                        {getBridgeOsLabel(dev.platform, dev.arch).full} · 客户端 v{dev.clientVersion} · 指纹 {dev.keyThumbprint.slice(0, 19)}…
-                                                    </div>
-                                                </div>
-                                                <span className={`bridge-chip ${dev.status === "revoked" ? "is-danger" : dev.connectionState === "online" ? "is-ok" : dev.connectionState === "suspect" ? "is-warn" : ""}`}>
-                                                    {dev.status === "revoked" ? "已撤销" : dev.connectionState === "online" ? (dev.paused ? "在线 · 已暂停" : "在线") : dev.connectionState === "suspect" ? "失联可疑" : "离线"}
-                                                </span>
-                                            </div>
-
-                                            <div className="bridge-badges">
-                                                {(dev.roles ?? []).map((r) => {
-                                                    const rm = roleLabel(r);
-                                                    return (
-                                                        <span key={r} className={`bridge-chip ${rm.tone}`}>
-                                                            {rm.label}
-                                                        </span>
-                                                    );
-                                                })}
-                                                {(dev.tags ?? []).map((t) => (
-                                                    <span key={t} className="bridge-chip">
-                                                        #{t}
-                                                    </span>
-                                                ))}
-                                                <span className="bridge-chip">
-                                                    <ShieldCheck className="size-3" aria-hidden="true" />
-                                                    {shellModeLabel(trust?.shell.mode)}
-                                                </span>
-                                                <span className="bridge-chip">
-                                                    <Wrench className="size-3" aria-hidden="true" />
-                                                    MCP: {mcpCount}
-                                                </span>
-                                                <span className="bridge-chip">
-                                                    <FolderCheck className="size-3" aria-hidden="true" />
-                                                    目录: {trust?.workspaceRoots?.length ?? 0}
-                                                </span>
-                                                <span className="bridge-chip is-mono">并发 {dev.maxConcurrency ?? 2}</span>
-                                                <span className="bridge-chip is-mono">信任 v{dev.grantRevision}</span>
-                                            </div>
-
-                                            <div className="bridge-device-actions">
-                                                <Button size="small" onClick={() => setInspectDevice(dev)}>
-                                                    查看能力与 MCP
-                                                </Button>
-                                                {dev.status === "active" ? (
-                                                    <>
-                                                        <Button size="small" icon={<SlidersHorizontal className="size-3.5" />} onClick={() => handleOpenProfile(dev)}>
-                                                            角色与并发
-                                                        </Button>
-                                                        <Button size="small" disabled={dev.connectionState !== "online" || dev.paused} loading={probingDeviceId === dev.id} onClick={() => void handleProbe(dev)}>
-                                                            环境探测
-                                                        </Button>
-                                                        <Button size="small" icon={dev.paused ? <Play className="size-3.5" /> : <Pause className="size-3.5" />} onClick={() => void handleTogglePause(dev)}>
-                                                            {dev.paused ? "恢复" : "暂停"}
-                                                        </Button>
-                                                        <Button size="small" danger icon={<Trash2 className="size-3.5" />} onClick={() => setRevokeTarget(dev)}>
-                                                            撤销
-                                                        </Button>
-                                                    </>
-                                                ) : null}
-                                            </div>
-                                        </article>
-                                    );
-                                })}
-                            </div>
                         )}
-                    </section>
+                        {mcpToolCount > 0 && <span className="bridge-chip">已允许 {mcpToolCount} 个本机 MCP 工具</span>}
+                    </div>
+                    <div className="bridge-device-buttons">
+                        <Button icon={<RefreshCw className="size-3.5" />} onClick={refreshAll}>
+                            刷新
+                        </Button>
+                        <Button icon={<KeyRound className="size-3.5" />} onClick={() => setPairModalOpen(true)}>
+                            输入配对码
+                        </Button>
+                        <Button type="primary" icon={<Plus className="size-3.5" />} onClick={() => setShowSetupModal(true)}>
+                            添加设备
+                        </Button>
+                    </div>
+                </header>
+                <p className="bridge-device-intro">在电脑上安装创作连接器并配对后，可让站内助手按授权使用本机工具和软件。只需要 Codex 等外部助手访问网站时，可在「快速接入」选择远程接入，无需配对。</p>
+                <nav className="bridge-jump" aria-label="本地设备目录">
+                    <button type="button" onClick={() => scrollToSection("bridge-devices")}>
+                        设备 {devices.length}
+                    </button>
+                    <button type="button" onClick={() => scrollToSection("bridge-jobs")}>
+                        执行记录 {jobs.length}
+                        {pendingAttentionCount > 0 && <span className="bridge-chip is-warn">待确认或核对 {pendingAttentionCount}</span>}
+                    </button>
+                    <button type="button" onClick={() => scrollToSection("bridge-grants")}>
+                        会话批授权 {grants.filter((g) => g.active).length}
+                    </button>
+                    <button type="button" onClick={() => scrollToSection("bridge-artifacts")}>
+                        跨设备产物 {artifacts.length}
+                    </button>
+                    <button type="button" onClick={() => scrollToSection("bridge-guide")}>
+                        安装指南
+                    </button>
+                    <button type="button" onClick={() => scrollToSection("bridge-agent-docs")}>
+                        外部助手对接
+                    </button>
+                    <button type="button" onClick={() => scrollToSection("bridge-cli-ref")}>
+                        命令参考
+                    </button>
+                    <button type="button" onClick={() => scrollToSection("bridge-scenarios")}>
+                        应用场景
+                    </button>
+                    <button type="button" onClick={() => scrollToSection("bridge-security")}>
+                        安全说明
+                    </button>
+                </nav>
 
-                    {/* 最近执行与核对记录 */}
-                    {jobs.length > 0 ? (
-                        <section id="bridge-jobs" className="bridge-anchor bridge-section" aria-label="最近本地任务">
-                            <div className="bridge-section-head">
-                                <h2 className="bridge-section-title">最近执行与核对记录</h2>
-                                <span className="bridge-chip">{jobs.length} 条</span>
-                            </div>
-                            <div className="bridge-table-wrap">
-                                <table className="bridge-table">
-                                    <thead>
-                                        <tr>
-                                            <th>任务摘要</th>
-                                            <th>设备</th>
-                                            <th>执行状态</th>
-                                            <th>证据状态</th>
-                                            <th>操作</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {jobs.map((job) => (
-                                            <tr key={job.id}>
-                                                <td>
-                                                    <div className="font-medium text-foreground">{job.summary}</div>
-                                                    {job.summary !== getBridgeCommandMeta(job.command).title ? <div className="text-muted-foreground text-[12px]">{getBridgeCommandMeta(job.command).title}</div> : null}
-                                                    {job.progressPct && job.progressPct > 0 && job.progressPct < 100 && ["starting", "running", "submitted"].includes(job.executionPhase) ? (
-                                                        <div className="mt-1.5 space-y-1">
-                                                            <div className="bridge-progress-track">
-                                                                <div className="bridge-progress-fill" style={{ width: `${job.progressPct}%` }} />
-                                                            </div>
-                                                            <div className="text-[11px] text-muted-foreground">
-                                                                {job.progressMessage || "执行中"} · {job.progressPct}%
-                                                            </div>
-                                                        </div>
-                                                    ) : null}
-                                                    {job.executionPhase === "awaiting_local_elevation" && job.elevationDetail ? <div className="mt-1 text-amber-600 dark:text-amber-400">越界原因：{job.elevationDetail}（请在电脑弹窗确认）</div> : null}
-                                                </td>
-                                                <td className="text-muted-foreground">{job.deviceName || job.deviceId}</td>
-                                                <td>{phaseBadge(job.executionPhase)}</td>
-                                                <td>{reconcileBadge(job.reconcileState)}</td>
-                                                <td>
-                                                    <div className="flex flex-wrap gap-1.5">
-                                                        <Button size="small" onClick={() => setInspectJob(job)}>
-                                                            详情
-                                                        </Button>
-                                                        {!["succeeded", "failed", "cancelled", "rejected"].includes(job.executionPhase) ? (
-                                                            <Button size="small" danger onClick={() => void handleCancelJob(job)}>
-                                                                取消
-                                                            </Button>
-                                                        ) : null}
-                                                        {job.reconcileState === "outcome_unknown" || job.reconcileState === "reconciling" ? (
-                                                            <Button size="small" onClick={() => setReconcileTarget(job)}>
-                                                                人工核对
-                                                            </Button>
-                                                        ) : null}
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </div>
-                        </section>
-                    ) : null}
-
-                    {/* 会话批授权 */}
-                    <section id="bridge-grants" className="bridge-anchor bridge-section" aria-label="会话批授权">
-                        <div className="bridge-section-head">
-                            <h2 className="bridge-section-title">会话批授权（剧目级免重复弹窗）</h2>
-                            <Button size="small" icon={<Plus className="size-3.5" />} onClick={() => setGrantModalOpen(true)}>
-                                新建批授权
-                            </Button>
+                {release?.downloadReady && release.unsignedNotice ? (
+                    <div className="bridge-notice" role="note">
+                        <AlertTriangle className="size-4 bridge-notice-icon" aria-hidden="true" />
+                        <div>
+                            <strong>安装包签名提示</strong>
+                            <span>{release.unsignedNotice}</span>
                         </div>
-                        {grants.length === 0 ? (
-                            <div className="bridge-empty-card">
-                                <div>
-                                    <div className="bridge-empty-title">暂无活跃的批授权令牌</div>
-                                    <p className="bridge-empty-desc">开拍一集短剧前，可一次性授权小影在 2 小时 / 20 次任务内自动调度「算力 + RAG + 剪映」设备，越界仍回本机确认。</p>
-                                </div>
-                                <Button size="small" icon={<KeyRound className="size-3.5" />} onClick={() => setGrantModalOpen(true)}>
-                                    创建授权
-                                </Button>
-                            </div>
-                        ) : (
-                            <div className="bridge-device-grid">
-                                {grants.map((g) => (
-                                    <article key={g.id} className="bridge-device-card">
-                                        <div className="bridge-device-head">
-                                            <div className="min-w-0">
-                                                <div className="bridge-device-name">{g.label}</div>
-                                                <div className="bridge-device-meta">
-                                                    已用 {g.usedJobs} / {g.maxJobs} 次 · 到期 {new Date(g.expiresAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}
-                                                </div>
-                                            </div>
-                                            <span className={`bridge-chip ${g.active ? "is-ok" : ""}`}>{g.active ? "生效中" : g.revokedAt ? "已撤销" : "已过期/用尽"}</span>
-                                        </div>
-                                        <div className="bridge-badges">
-                                            {(g.allowedRoles ?? []).map((r) => (
-                                                <span key={r} className={`bridge-chip ${roleLabel(r).tone}`}>
-                                                    {roleLabel(r).label}
-                                                </span>
-                                            ))}
-                                            {(g.allowedCommands ?? []).map((c) => (
-                                                <span key={c} className="bridge-chip is-mono">
-                                                    {c}
-                                                </span>
-                                            ))}
-                                        </div>
-                                        {g.active ? (
-                                            <div className="bridge-device-actions">
-                                                <Button size="small" danger onClick={() => void handleRevokeGrant(g.id)}>
-                                                    立即撤销
-                                                </Button>
-                                            </div>
-                                        ) : null}
-                                    </article>
-                                ))}
-                            </div>
-                        )}
-                    </section>
-
-                    {/* 跨设备产物 */}
-                    <section id="bridge-artifacts" className="bridge-anchor bridge-section" aria-label="跨设备产物">
-                        <div className="bridge-section-head">
-                            <h2 className="bridge-section-title">跨设备产物中转区</h2>
-                            <span className="bridge-chip">{artifacts.length} 个文件</span>
-                        </div>
-                        {artifacts.length === 0 ? (
-                            <div className="bridge-empty-card">
-                                <div>
-                                    <div className="bridge-empty-title">暂无中转产物</div>
-                                    <p className="bridge-empty-desc">算力机渲染的成片/帧或剪辑机打包的剪映草稿会暂存此处（SHA-256 校验，上限 256MB），供另一台电脑自动拉取。</p>
-                                </div>
-                            </div>
-                        ) : (
-                            <div className="bridge-table-wrap">
-                                <table className="bridge-table">
-                                    <thead>
-                                        <tr>
-                                            <th>文件名</th>
-                                            <th>大小</th>
-                                            <th>状态</th>
-                                            <th>SHA-256</th>
-                                            <th>操作</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {artifacts.map((art) => (
-                                            <tr key={art.id}>
-                                                <td className="font-medium text-foreground">{art.filename}</td>
-                                                <td className="text-muted-foreground">{formatArtifactSize(art.sizeBytes)}</td>
-                                                <td>
-                                                    <span className={`bridge-chip ${art.status === "ready" ? "is-ok" : "is-warn"}`}>{art.status === "ready" ? "可拉取" : "待上传"}</span>
-                                                </td>
-                                                <td className="font-mono text-[11.5px] text-muted-foreground">{art.sha256 ? `${art.sha256.slice(0, 12)}…` : "—"}</td>
-                                                <td>
-                                                    <div className="flex gap-1.5">
-                                                        {art.status === "ready" && art.downloadUrl ? (
-                                                            <Button size="small" icon={<Download className="size-3.5" />} href={art.downloadUrl}>
-                                                                下载
-                                                            </Button>
-                                                        ) : null}
-                                                        <Button size="small" danger icon={<Trash2 className="size-3.5" />} onClick={() => void handleDeleteArtifact(art.id)}>
-                                                            删除
-                                                        </Button>
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </div>
-                        )}
-                    </section>
-
-                    {/* 能力与场景 */}
-                    <section id="bridge-scenarios" className="bridge-anchor bridge-section" aria-label="能力与场景">
-                        <h2 className="bridge-section-title">能力与应用场景</h2>
-                        <div className="bridge-scenarios">
-                            <div className="bridge-scenario-card">
-                                <span className="bridge-scenario-icon" aria-hidden="true">
-                                    <Terminal className="size-4" />
-                                </span>
-                                <div className="bridge-scenario-title">受控 Shell 与预设</div>
-                                <p className="bridge-scenario-desc">调用本机 FFmpeg 批量压制、抽帧或运行你定义的固定脚本，进程组强杀不留孤儿任务。</p>
-                            </div>
-                            <div className="bridge-scenario-card">
-                                <span className="bridge-scenario-icon" aria-hidden="true">
-                                    <Wrench className="size-4" />
-                                </span>
-                                <div className="bridge-scenario-title">本地 MCP 宿主</div>
-                                <p className="bridge-scenario-desc">把 Blender、Playwright、Filesystem 或自建 stdio MCP 接进 Bridge，云端 Agent 立即可按白名单调用。</p>
-                            </div>
-                            <div className="bridge-scenario-card">
-                                <span className="bridge-scenario-icon" aria-hidden="true">
-                                    <KeyRound className="size-4" />
-                                </span>
-                                <div className="bridge-scenario-title">双向画布连接</div>
-                                <p className="bridge-scenario-desc">
-                                    使用同一设备身份运行 <code>yingce-bridge mcp</code>，让 Codex / Claude Code 直接读写你的在线影策画布。
-                                </p>
-                            </div>
-                            <div className="bridge-scenario-card">
-                                <span className="bridge-scenario-icon" aria-hidden="true">
-                                    <Check className="size-4" />
-                                </span>
-                                <div className="bridge-scenario-title">信任包络机制</div>
-                                <p className="bridge-scenario-desc">本机一次划定目录、工具与有效期；范围内网页审批直放，越界自动弹窗回本机确认。</p>
-                            </div>
-                        </div>
-                    </section>
-
-                    {/* 安全边界与 FAQ */}
-                    <section id="bridge-security" className="bridge-anchor bridge-faq-card" aria-label="安全边界与常见问题">
-                        <div className="flex items-center gap-2">
-                            <ShieldCheck className="size-4 shrink-0" aria-hidden="true" />
-                            <h2 className="bridge-section-title">安全边界、断网恢复与常见问题</h2>
-                        </div>
-                        <ul className="bridge-faq-list">
-                            <li>本地私钥与 Refresh Token 保存在系统密钥库（macOS Keychain / Windows DPAPI / Linux Secret Service）；无桌面 Linux 服务器会降级至 0600 权限文件并明确提示。</li>
-                            <li>云端只接收脱敏后的目录别名、Shell 模式摘要和 MCP 工具 Schema，绝不上传绝对路径、环境变量值或本地密钥。</li>
-                            <li>
-                                Shell 与第三方 stdio MCP 以当前操作系统用户权限运行，<strong>不是完全容器沙箱</strong>；默认关闭 Shell，须由你本机手动启用。
-                            </li>
-                            <li>关闭浏览器不影响已在跑的本地任务；断网后已获准命令会在本机超时上限内跑完并持久化回执，重连只同步结果，不会自动重跑。</li>
-                            <li>
-                                若刷新令牌被异常复用，服务端会立即撤销设备并要求重新绑定。排查网络或工具可运行 <code>yingce-bridge doctor</code>。
-                            </li>
-                        </ul>
-                    </section>
-                </div>
+                    </div>
+                ) : null}
             </div>
 
+            {/* 已绑定设备 */}
+            <section id="bridge-devices" className="bridge-anchor bridge-section" aria-label="已绑定设备">
+                <div className="bridge-section-head">
+                    <h2 className="bridge-section-title">已绑定设备</h2>
+                    <span className="bridge-chip">{devices.length} 台</span>
+                </div>
+                {devicesQuery.isPending ? (
+                    <p className="bridge-empty-desc" role="status">
+                        正在读取设备…
+                    </p>
+                ) : devicesQuery.isError ? (
+                    <p className="bridge-empty-desc" role="alert">
+                        读取设备失败，请刷新重试。
+                    </p>
+                ) : devices.length === 0 ? (
+                    <div className="bridge-empty-card">
+                        <div>
+                            <div className="bridge-empty-title">还没有绑定的电脑</div>
+                            <p className="bridge-empty-desc">支持 Windows 和 macOS 桌面客户端，Linux 请使用命令行。完成配对后，可在这里管理设备状态、权限和本机任务。</p>
+                        </div>
+                        <Button icon={<BookOpen className="size-3.5" />} onClick={() => scrollToSection("bridge-guide")}>
+                            查看安装指南
+                        </Button>
+                    </div>
+                ) : (
+                    <div className="bridge-device-grid">
+                        {devices.map((dev) => {
+                            const trust = dev.capabilities?.trustProfile;
+                            const mcpCount = (dev.capabilities?.mcpServers ?? []).reduce((sum, s) => sum + (s.tools ?? []).filter((t) => t.whitelisted).length, 0);
+                            return (
+                                <article key={dev.id} className="bridge-device-card">
+                                    <div className="bridge-device-head">
+                                        <div className="min-w-0">
+                                            <div className="bridge-device-name">
+                                                <span className={`bridge-status-dot ${dev.connectionState === "online" ? "is-online" : dev.connectionState === "suspect" ? "is-suspect" : ""}`} aria-hidden="true" />
+                                                <span className="truncate">{dev.name}</span>
+                                                {dev.status === "active" ? (
+                                                    <Button
+                                                        type="text"
+                                                        size="small"
+                                                        icon={<Pencil className="size-3.5" />}
+                                                        aria-label="重命名设备"
+                                                        onClick={() => {
+                                                            setRenameDevice(dev);
+                                                            setRenameValue(dev.name);
+                                                        }}
+                                                    />
+                                                ) : null}
+                                            </div>
+                                            <div className="bridge-device-meta">
+                                                {getBridgeOsLabel(dev.platform, dev.arch).full} · 客户端 v{dev.clientVersion} · 指纹 {dev.keyThumbprint.slice(0, 19)}…
+                                            </div>
+                                        </div>
+                                        <span className={`bridge-chip ${dev.status === "revoked" ? "is-danger" : dev.connectionState === "online" ? "is-ok" : dev.connectionState === "suspect" ? "is-warn" : ""}`}>
+                                            {dev.status === "revoked" ? "已撤销" : dev.connectionState === "online" ? (dev.paused ? "在线 · 已暂停" : "在线") : dev.connectionState === "suspect" ? "失联可疑" : "离线"}
+                                        </span>
+                                    </div>
+
+                                    <div className="bridge-badges">
+                                        {(dev.roles ?? []).map((r) => {
+                                            const rm = roleLabel(r);
+                                            return (
+                                                <span key={r} className={`bridge-chip ${rm.tone}`}>
+                                                    {rm.label}
+                                                </span>
+                                            );
+                                        })}
+                                        {(dev.tags ?? []).map((t) => (
+                                            <span key={t} className="bridge-chip">
+                                                #{t}
+                                            </span>
+                                        ))}
+                                        <span className="bridge-chip">
+                                            <ShieldCheck className="size-3" aria-hidden="true" />
+                                            {shellModeLabel(trust?.shell.mode)}
+                                        </span>
+                                        <span className="bridge-chip">
+                                            <Wrench className="size-3" aria-hidden="true" />
+                                            MCP: {mcpCount}
+                                        </span>
+                                        <span className="bridge-chip">
+                                            <FolderCheck className="size-3" aria-hidden="true" />
+                                            目录: {trust?.workspaceRoots?.length ?? 0}
+                                        </span>
+                                        <span className="bridge-chip is-mono">并发 {dev.maxConcurrency ?? 2}</span>
+                                        <span className="bridge-chip is-mono">信任 v{dev.grantRevision}</span>
+                                    </div>
+
+                                    <div className="bridge-device-actions">
+                                        <Button size="small" onClick={() => setInspectDevice(dev)}>
+                                            查看能力与 MCP
+                                        </Button>
+                                        {dev.status === "active" ? (
+                                            <>
+                                                <Button size="small" icon={<SlidersHorizontal className="size-3.5" />} onClick={() => handleOpenProfile(dev)}>
+                                                    角色与并发
+                                                </Button>
+                                                <Button size="small" disabled={dev.connectionState !== "online" || dev.paused} loading={probingDeviceId === dev.id} onClick={() => void handleProbe(dev)}>
+                                                    环境探测
+                                                </Button>
+                                                <Button size="small" icon={dev.paused ? <Play className="size-3.5" /> : <Pause className="size-3.5" />} onClick={() => void handleTogglePause(dev)}>
+                                                    {dev.paused ? "恢复" : "暂停"}
+                                                </Button>
+                                                <Button size="small" danger icon={<Trash2 className="size-3.5" />} onClick={() => setRevokeTarget(dev)}>
+                                                    撤销
+                                                </Button>
+                                            </>
+                                        ) : null}
+                                    </div>
+                                </article>
+                            );
+                        })}
+                    </div>
+                )}
+            </section>
+
+            {/* 最近执行与核对记录 */}
+            <section id="bridge-jobs" className="bridge-anchor bridge-section" aria-label="最近本地任务">
+                <div className="bridge-section-head">
+                    <h2 className="bridge-section-title">最近执行与核对记录</h2>
+                    <span className="bridge-chip">{jobs.length} 条</span>
+                </div>
+                {jobs.length === 0 ? (
+                    <p className="bridge-empty-desc" role="status">
+                        {jobsQuery.isPending ? "正在读取本地任务…" : jobsQuery.isError ? "读取任务失败，请刷新重试。" : "暂无本地执行记录。"}
+                    </p>
+                ) : (
+                    <div className="bridge-table-wrap">
+                        <table className="bridge-table">
+                            <thead>
+                                <tr>
+                                    <th>任务摘要</th>
+                                    <th>设备</th>
+                                    <th>执行状态</th>
+                                    <th>证据状态</th>
+                                    <th>操作</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {jobs.map((job) => (
+                                    <tr key={job.id}>
+                                        <td>
+                                            <div className="font-medium text-foreground">{job.summary}</div>
+                                            {job.summary !== getBridgeCommandMeta(job.command).title ? <div className="text-muted-foreground text-[12px]">{getBridgeCommandMeta(job.command).title}</div> : null}
+                                            {job.progressPct && job.progressPct > 0 && job.progressPct < 100 && ["starting", "running", "submitted"].includes(job.executionPhase) ? (
+                                                <div className="mt-1.5 space-y-1">
+                                                    <div className="bridge-progress-track">
+                                                        <div className="bridge-progress-fill" style={{ width: `${job.progressPct}%` }} />
+                                                    </div>
+                                                    <div className="text-[11px] text-muted-foreground">
+                                                        {job.progressMessage || "执行中"} · {job.progressPct}%
+                                                    </div>
+                                                </div>
+                                            ) : null}
+                                            {job.executionPhase === "awaiting_local_elevation" && job.elevationDetail ? <div className="mt-1 text-amber-600 dark:text-amber-400">越界原因：{job.elevationDetail}（请在电脑弹窗确认）</div> : null}
+                                        </td>
+                                        <td className="text-muted-foreground">{job.deviceName || job.deviceId}</td>
+                                        <td>{phaseBadge(job.executionPhase)}</td>
+                                        <td>{reconcileBadge(job.reconcileState)}</td>
+                                        <td>
+                                            <div className="flex flex-wrap gap-1.5">
+                                                <Button size="small" onClick={() => setInspectJob(job)}>
+                                                    详情
+                                                </Button>
+                                                {!["succeeded", "failed", "cancelled", "rejected"].includes(job.executionPhase) ? (
+                                                    <Button size="small" danger onClick={() => void handleCancelJob(job)}>
+                                                        取消
+                                                    </Button>
+                                                ) : null}
+                                                {job.reconcileState === "outcome_unknown" || job.reconcileState === "reconciling" ? (
+                                                    <Button size="small" onClick={() => setReconcileTarget(job)}>
+                                                        人工核对
+                                                    </Button>
+                                                ) : null}
+                                            </div>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+            </section>
+
+            {/* 会话批授权 */}
+            <section id="bridge-grants" className="bridge-anchor bridge-section" aria-label="会话批授权">
+                <div className="bridge-section-head">
+                    <h2 className="bridge-section-title">会话批授权</h2>
+                    <Button size="small" icon={<Plus className="size-3.5" />} onClick={() => setGrantModalOpen(true)}>
+                        新建批授权
+                    </Button>
+                </div>
+                {grants.length === 0 ? (
+                    <div className="bridge-empty-card">
+                        <div>
+                            <div className="bridge-empty-title">暂无活跃的批授权令牌</div>
+                            <p className="bridge-empty-desc">可限定设备角色、任务类型、次数和有效期。批授权不会替代外部助手的访问许可，也不会改变本机信任范围。</p>
+                        </div>
+                        <Button size="small" icon={<KeyRound className="size-3.5" />} onClick={() => setGrantModalOpen(true)}>
+                            创建授权
+                        </Button>
+                    </div>
+                ) : (
+                    <div className="bridge-device-grid">
+                        {grants.map((g) => (
+                            <article key={g.id} className="bridge-device-card">
+                                <div className="bridge-device-head">
+                                    <div className="min-w-0">
+                                        <div className="bridge-device-name">{g.label}</div>
+                                        <div className="bridge-device-meta">
+                                            已用 {g.usedJobs} / {g.maxJobs} 次 · 到期 {new Date(g.expiresAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}
+                                        </div>
+                                    </div>
+                                    <span className={`bridge-chip ${g.active ? "is-ok" : ""}`}>{g.active ? "生效中" : g.revokedAt ? "已撤销" : "已过期/用尽"}</span>
+                                </div>
+                                <div className="bridge-badges">
+                                    {(g.allowedRoles ?? []).map((r) => (
+                                        <span key={r} className={`bridge-chip ${roleLabel(r).tone}`}>
+                                            {roleLabel(r).label}
+                                        </span>
+                                    ))}
+                                    {(g.allowedCommands ?? []).map((c) => (
+                                        <span key={c} className="bridge-chip is-mono">
+                                            {c}
+                                        </span>
+                                    ))}
+                                </div>
+                                {g.active ? (
+                                    <div className="bridge-device-actions">
+                                        <Button size="small" danger onClick={() => void handleRevokeGrant(g.id)}>
+                                            立即撤销
+                                        </Button>
+                                    </div>
+                                ) : null}
+                            </article>
+                        ))}
+                    </div>
+                )}
+            </section>
+
+            {/* 跨设备产物 */}
+            <section id="bridge-artifacts" className="bridge-anchor bridge-section" aria-label="跨设备产物">
+                <div className="bridge-section-head">
+                    <h2 className="bridge-section-title">跨设备产物中转区</h2>
+                    <span className="bridge-chip">{artifacts.length} 个文件</span>
+                </div>
+                {artifacts.length === 0 ? (
+                    <div className="bridge-empty-card">
+                        <div>
+                            <div className="bridge-empty-title">暂无中转产物</div>
+                            <p className="bridge-empty-desc">算力机渲染的成片/帧或剪辑机打包的剪映草稿会暂存此处（SHA-256 校验，上限 256MB），供另一台电脑自动拉取。</p>
+                        </div>
+                    </div>
+                ) : (
+                    <div className="bridge-table-wrap">
+                        <table className="bridge-table">
+                            <thead>
+                                <tr>
+                                    <th>文件名</th>
+                                    <th>大小</th>
+                                    <th>状态</th>
+                                    <th>SHA-256</th>
+                                    <th>操作</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {artifacts.map((art) => (
+                                    <tr key={art.id}>
+                                        <td className="font-medium text-foreground">{art.filename}</td>
+                                        <td className="text-muted-foreground">{formatArtifactSize(art.sizeBytes)}</td>
+                                        <td>
+                                            <span className={`bridge-chip ${art.status === "ready" ? "is-ok" : "is-warn"}`}>{art.status === "ready" ? "可拉取" : "待上传"}</span>
+                                        </td>
+                                        <td className="font-mono text-[11.5px] text-muted-foreground">{art.sha256 ? `${art.sha256.slice(0, 12)}…` : "—"}</td>
+                                        <td>
+                                            <div className="flex gap-1.5">
+                                                {art.status === "ready" && art.downloadUrl ? (
+                                                    <Button size="small" icon={<Download className="size-3.5" />} href={art.downloadUrl}>
+                                                        下载
+                                                    </Button>
+                                                ) : null}
+                                                <Button size="small" danger icon={<Trash2 className="size-3.5" />} onClick={() => void handleDeleteArtifact(art.id)}>
+                                                    删除
+                                                </Button>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+            </section>
+
+            <section className="bridge-section" aria-label="安装与使用帮助">
+                <h2 className="bridge-section-title">安装与使用帮助</h2>
+                <details className="bridge-anchor bridge-help" id="bridge-guide">
+                    <summary>
+                        <BookOpen className="size-4" aria-hidden />
+                        安装与配对
+                        <ChevronDown className="size-3.5" aria-hidden />
+                    </summary>
+                    <nav className="bridge-jump" aria-label="安装步骤">
+                        {stepLabels.map((step) => (
+                            <button key={step.id} type="button" onClick={() => scrollToSection(step.id)}>
+                                {step.label}
+                            </button>
+                        ))}
+                    </nav>
+                    <BridgeUsageGuide origin={origin} release={release} mode={guideMode} onModeChange={setGuideMode} onOpenPreview={() => setSkillPreviewOpen(true)} onOpenPair={() => setPairModalOpen(true)} />
+                </details>
+                <details className="bridge-anchor bridge-help" id="bridge-agent-docs">
+                    <summary>
+                        <Bot className="size-4" aria-hidden />
+                        通过本机连接外部助手
+                        <ChevronDown className="size-3.5" aria-hidden />
+                    </summary>
+                    <BridgeAgentDocsSection origin={origin} />
+                </details>
+                <details className="bridge-anchor bridge-help" id="bridge-cli-ref">
+                    <summary>
+                        <Terminal className="size-4" aria-hidden />
+                        命令行与工具参考
+                        <ChevronDown className="size-3.5" aria-hidden />
+                    </summary>
+                    <BridgeCliReferenceSection origin={origin} />
+                </details>
+            </section>
+
+            {/* 能力与场景 */}
+            <section id="bridge-scenarios" className="bridge-anchor bridge-section" aria-label="能力与场景">
+                <h2 className="bridge-section-title">能力与应用场景</h2>
+                <div className="bridge-scenarios">
+                    <div className="bridge-scenario-card">
+                        <span className="bridge-scenario-icon" aria-hidden="true">
+                            <Terminal className="size-4" />
+                        </span>
+                        <div className="bridge-scenario-title">受控 Shell 与预设</div>
+                        <p className="bridge-scenario-desc">可在本机调用 FFmpeg 转码、抽帧，或运行你配置的固定脚本。</p>
+                    </div>
+                    <div className="bridge-scenario-card">
+                        <span className="bridge-scenario-icon" aria-hidden="true">
+                            <Wrench className="size-4" />
+                        </span>
+                        <div className="bridge-scenario-title">本地 MCP 宿主</div>
+                        <p className="bridge-scenario-desc">在连接器中配置 Blender、Playwright 或自建的 MCP 服务后，可授权站内助手使用已允许的工具。</p>
+                    </div>
+                    <div className="bridge-scenario-card">
+                        <span className="bridge-scenario-icon" aria-hidden="true">
+                            <KeyRound className="size-4" />
+                        </span>
+                        <div className="bridge-scenario-title">双向画布连接</div>
+                        <p className="bridge-scenario-desc">
+                            配对后可运行 <code>yc mcp</code>，让 Codex 或 Claude Code 通过本机连接器访问在线画布。
+                        </p>
+                    </div>
+                    <div className="bridge-scenario-card">
+                        <span className="bridge-scenario-icon" aria-hidden="true">
+                            <Check className="size-4" />
+                        </span>
+                        <div className="bridge-scenario-title">本机信任范围</div>
+                        <p className="bridge-scenario-desc">在电脑上指定可用目录、工具和有效期。即使网站已批准任务，超出范围时仍需在本机确认。</p>
+                    </div>
+                </div>
+            </section>
+
+            {/* 安全边界与 FAQ */}
+            <section id="bridge-security" className="bridge-anchor bridge-faq-card" aria-label="安全边界与常见问题">
+                <div className="flex items-center gap-2">
+                    <ShieldCheck className="size-4 shrink-0" aria-hidden="true" />
+                    <h2 className="bridge-section-title">安全边界、断网恢复与常见问题</h2>
+                </div>
+                <ul className="bridge-faq-list">
+                    <li>本地私钥和刷新令牌使用系统密钥库保存。无桌面 Linux 服务器可能使用仅当前用户可读写的文件，连接器会提示。</li>
+                    <li>设备向网站报告目录别名、命令行模式和允许的 MCP 工具说明。执行任务还可能传输你批准的素材与文件。</li>
+                    <li>
+                        Shell 与第三方 stdio MCP 使用<strong>当前系统用户的权限</strong>运行。Shell 默认关闭，须在本机手动启用。
+                    </li>
+                    <li>关闭浏览器不影响已经开始的本地任务。断网后连接器会在本机保留执行结果，重连后同步，避免重复执行。</li>
+                    <li>
+                        若刷新令牌被异常复用，服务端会立即撤销设备并要求重新绑定。排查网络或工具可运行 <code>yc doctor</code>。
+                    </li>
+                </ul>
+            </section>
             <AppModal open={showSetupModal} onCancel={() => setShowSetupModal(false)} footer={null} width={920} title="添加新设备与完整使用指南">
                 <BridgeUsageGuide
                     origin={origin}
@@ -965,7 +847,7 @@ export default function BridgePage() {
                     defaultMode="desktop"
                     embedded
                     stepIdPrefix=""
-                    onOpenPreview={() => setSkillPreviewOpen(true)}
+                    showPreviewButton={false}
                     onOpenPair={() => {
                         setShowSetupModal(false);
                         setPairModalOpen(true);
@@ -973,9 +855,10 @@ export default function BridgePage() {
                 />
             </AppModal>
 
-            <AppModal open={pairModalOpen} onCancel={closePairModal} footer={null} closable={false} flush width={500} title={null}>
-                {pairModalOpen ? (
+            <AppModal open={showPairing} onCancel={closePairModal} footer={null} closable={false} flush width={500} title={null}>
+                {showPairing ? (
                     <BridgePairPanel
+                        key={pairInitialCode}
                         initialCode={pairInitialCode}
                         onApproved={refreshAll}
                         onClose={closePairModal}
@@ -1019,7 +902,7 @@ export default function BridgePage() {
             <AppModal open={Boolean(profileDevice)} onCancel={() => setProfileDevice(null)} onOk={() => void handleSaveProfile()} title={profileDevice ? `编辑角色与并发 · ${profileDevice.name}` : "编辑设备"} okText="保存">
                 <div className="space-y-4">
                     <div className="space-y-1.5">
-                        <div className="text-xs font-medium text-foreground">设备角色（便于小影按角色路由任务）</div>
+                        <div className="text-xs font-medium text-foreground">设备角色（供站内助手选择设备）</div>
                         <div className="flex flex-wrap gap-2">
                             {ROLE_OPTIONS.map((opt) => {
                                 const checked = profileRoles.includes(opt.value);
@@ -1140,7 +1023,7 @@ export default function BridgePage() {
 
             <AppModal open={Boolean(reconcileTarget)} onCancel={() => setReconcileTarget(null)} onOk={() => void handleReconcile()} title="人工核对任务结果" okText="提交核对结论">
                 <div className="space-y-3">
-                    <p className="m-0 text-xs text-muted-foreground">人工核对不会删除原执行记录，也不会自动重跑。请根据电脑端实际情况选择结论：</p>
+                    <p className="m-0 text-xs text-muted-foreground">人工核对不会删除原执行记录，也不会自动重跑。请根据电脑端实际情况选择结论。</p>
                     <Select
                         className="w-full"
                         value={reconcileOutcome}
@@ -1158,6 +1041,6 @@ export default function BridgePage() {
             <BridgeDeviceDetailModal device={inspectDevice} onClose={() => setInspectDevice(null)} />
 
             <BridgeJobDetailModal job={inspectJob} onClose={() => setInspectJob(null)} />
-        </main>
+        </section>
     );
 }

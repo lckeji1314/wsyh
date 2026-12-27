@@ -23,6 +23,7 @@ const mcpAccessTokenPrefix = "wsyh_mcp_"
 var mcpAccessScopes = append([]string{"read", "write", "generate", "skills", "resources", "projects", "memory", "ecommerce"}, mcpWorkScopes...)
 
 type MCPAccessTokenInput struct {
+	TrustMode     bool     `json:"trustMode"`
 	Name          string   `json:"name"`
 	Scopes        []string `json:"scopes"`
 	CanvasIDs     []string `json:"canvasIds"`
@@ -31,6 +32,7 @@ type MCPAccessTokenInput struct {
 }
 
 type MCPAccessTokenView struct {
+	TrustMode      bool       `json:"trustMode"`
 	ID             string     `json:"id"`
 	Name           string     `json:"name"`
 	TokenPrefix    string     `json:"tokenPrefix"`
@@ -53,6 +55,8 @@ type MCPAccessTokenCreated struct {
 // MCPAccessPrincipal carries only authorization identity, never the credential.
 // Resource ownership must still be checked by each business service.
 type MCPAccessPrincipal struct {
+	TrustMode    bool `json:"-"`
+	consent      *mcpCallConsent
 	SourceName   string   `json:"-"`
 	UserID       string   `json:"-"`
 	TokenID      string   `json:"-"`
@@ -64,7 +68,10 @@ type MCPAccessPrincipal struct {
 }
 
 func (p *MCPAccessPrincipal) HasScope(scope string) bool {
-	return p != nil && p.UserID != "" && p.TokenID != "" && slices.Contains(p.Scopes, scope)
+	if p == nil || p.UserID == "" || p.TokenID == "" || !slices.Contains(p.Scopes, scope) {
+		return false
+	}
+	return !p.TrustMode || (p.consent != nil && slices.Contains(p.consent.scopes, scope))
 }
 
 // An empty allowlist grants all canvases owned by this user, never other users'
@@ -116,7 +123,7 @@ func normalizeMCPCanvasIDs(values []string) ([]string, error) {
 }
 
 func mcpAccessTokenView(row model.MCPAccessToken) (MCPAccessTokenView, error) {
-	view := MCPAccessTokenView{ID: row.ID, Name: row.Name, TokenPrefix: row.TokenPrefix, ExpiresAt: row.ExpiresAt,
+	view := MCPAccessTokenView{TrustMode: row.TrustMode, ID: row.ID, Name: row.Name, TokenPrefix: row.TokenPrefix, ExpiresAt: row.ExpiresAt,
 		RevokedAt: row.RevokedAt, CreatedAt: row.CreatedAt, LastUsedAt: row.LastUsedAt, Revision: row.Revision, NeedsReinstall: strings.HasPrefix(row.TokenPrefix, "yc_mcp_")}
 	if err := json.Unmarshal([]byte(row.ScopesJSON), &view.Scopes); err != nil {
 		return MCPAccessTokenView{}, kernel.WrapAppError(500, "MCP 访问令牌权限记录无效", err)
@@ -204,7 +211,7 @@ func (s *Service) CreateMCPAccessToken(userID string, input MCPAccessTokenInput)
 	}
 	now := time.Now().UTC()
 	ipsJSON, _ := json.Marshal(allowedIPs)
-	row := &model.MCPAccessToken{ID: newID(), UserID: userID, Name: name, TokenHash: mcpAccessTokenHash(raw),
+	row := &model.MCPAccessToken{TrustMode: input.TrustMode, ID: newID(), UserID: userID, Name: name, TokenHash: mcpAccessTokenHash(raw),
 		TokenPrefix: raw[:len(mcpAccessTokenPrefix)+6], ScopesJSON: string(scopesJSON), CanvasIDsJSON: string(canvasJSON),
 		AllowedIPsJSON: string(ipsJSON), Revision: 1, ExpiresAt: now.Add(time.Duration(input.ExpiresInDays) * 24 * time.Hour), CreatedAt: now}
 	for _, canvasID := range canvasIDs {
@@ -228,6 +235,11 @@ func (s *Service) CreateMCPAccessToken(userID string, input MCPAccessTokenInput)
 	view, err := mcpAccessTokenView(*row)
 	if err != nil {
 		return nil, err
+	}
+	// An on-demand policy is never a usable credential. Each installation
+	// receives its own credential and requires a separate website decision.
+	if input.TrustMode {
+		raw = ""
 	}
 	return &MCPAccessTokenCreated{Token: raw, AccessToken: view}, nil
 }
@@ -298,7 +310,7 @@ func (s *Service) AuthenticateMCPAccessToken(raw string, visitorIP ...string) (*
 	if source == "" {
 		source = row.Name
 	}
-	principal := &MCPAccessPrincipal{SourceName: source, UserID: row.UserID, TokenID: row.ID, Scopes: view.Scopes, CanvasIDs: view.CanvasIDs, Revision: view.Revision, CredentialID: credentialID}
+	principal := &MCPAccessPrincipal{TrustMode: row.TrustMode, SourceName: source, UserID: row.UserID, TokenID: row.ID, Scopes: view.Scopes, CanvasIDs: view.CanvasIDs, Revision: view.Revision, CredentialID: credentialID}
 	if len(visitorIP) > 0 {
 		principal.IP = strings.TrimSpace(visitorIP[0])
 	}

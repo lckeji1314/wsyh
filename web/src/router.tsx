@@ -13,7 +13,7 @@ import { preloadableLazy } from "@/lib/preloadable-lazy";
 import RouteErrorPage from "@/pages/route-error";
 import { isGuestWorkspacePath } from "@/lib/guest-workspace";
 import { teamIdFromPath } from "@/lib/team-query-keys";
-import { workspacePagePath, workspaceTeamId } from "@/lib/workspace-routes";
+import { mcpDevicesPath, workspacePagePath, workspaceTeamId } from "@/lib/workspace-routes";
 
 const AuthScene = preloadableLazy<object>(() => import("@/pages/auth/auth-scene").then((module) => ({ default: module.AuthScene })));
 const StudioOpening = preloadableLazy<object>(() => import("@/pages/projects/studio/studio-opening").then((module) => ({ default: module.StudioOpening })));
@@ -85,7 +85,6 @@ const SkillWorkbenchPage = workspaceRoutePages.skillWorkbench;
 const PluginsPage = workspaceRoutePages.plugins;
 const MCPPage = workspaceRoutePages.mcp;
 const EagleLibraryPage = workspaceRoutePages.eagleLibrary;
-const BridgePage = workspaceRoutePages.bridge;
 const BridgePairPage = workspaceRoutePages.bridgePair;
 const TasksPage = workspaceRoutePages.tasks;
 const ProjectsPage = workspaceRoutePages.projects;
@@ -167,6 +166,11 @@ function redirectWorkbench(request: Request, mode: "image-tools" | "video") {
         if (value) params.set(key, value);
     }
     return replace(`/ecommerce?${params}`);
+}
+
+function BridgeRedirect() {
+    const location = useLocation();
+    return <Navigate to={mcpDevicesPath(location)} replace />;
 }
 
 function AuthenticatedWorkspaceLayout() {
@@ -302,7 +306,9 @@ const routes: RouteObject[] = [
                 path: "/bridge",
                 element: (
                     <RequireAuth>
-                        <RequireFeature feature="localBridgeEnabled">{deferred(<BridgePage />)}</RequireFeature>
+                        <RequireFeature feature="localBridgeEnabled">
+                            <BridgeRedirect />
+                        </RequireFeature>
                     </RequireAuth>
                 ),
             },

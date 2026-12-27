@@ -1,9 +1,9 @@
 #!/usr/bin/env sh
 set -eu
 
-VERSION="${YINGCE_BRIDGE_VERSION:-2.1.0}"
-BASE_URL="${YINGCE_BRIDGE_BASE_URL:-https://github.com/ddcat-ai/open-ai-canvas/releases/download/bridge-v${VERSION}}"
-INSTALL_DIR="${YINGCE_BRIDGE_INSTALL_DIR:-$HOME/.local/bin}"
+VERSION="${CONNECTOR_VERSION:-${YINGCE_BRIDGE_VERSION:-2.1.0}}"
+BASE_URL="${CONNECTOR_BASE_URL:-${YINGCE_BRIDGE_BASE_URL:-https://github.com/ddcat-ai/open-ai-canvas/releases/download/bridge-v${VERSION}}}"
+INSTALL_DIR="${CONNECTOR_INSTALL_DIR:-${YINGCE_BRIDGE_INSTALL_DIR:-$HOME/.local/bin}}"
 
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
 ARCH="$(uname -m)"
@@ -17,7 +17,7 @@ ASSET="yingce-bridge_${VERSION}_${OS}_${ARCH}.tar.gz"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-echo "正在核对 ${ASSET} 的 SHA256SUMS ..."
+echo "正在核对创作连接器 v${VERSION} 的校验清单…"
 curl -fsSL "${BASE_URL%/}/SHA256SUMS" -o "${TMP}/SHA256SUMS"
 
 EXPECTED="$(awk -v file="$ASSET" '
@@ -26,7 +26,7 @@ EXPECTED="$(awk -v file="$ASSET" '
   END { if (count == 1) print hash }
 ' "${TMP}/SHA256SUMS")"
 if [ -z "$EXPECTED" ]; then
-  echo "SHA256SUMS 中没有 ${ASSET} 的唯一有效记录" >&2
+  echo "校验清单中没有此版本和平台的唯一有效记录" >&2
   exit 1
 fi
 curl -fsSL "${BASE_URL%/}/${ASSET}" -o "${TMP}/${ASSET}"
@@ -44,5 +44,6 @@ mkdir -p "$INSTALL_DIR"
 tar -xzf "${TMP}/${ASSET}" -C "$TMP"
 install -m 0755 "${TMP}/yingce-bridge" "${INSTALL_DIR}/yingce-bridge"
 ln -sf "${INSTALL_DIR}/yingce-bridge" "${INSTALL_DIR}/yc"
-echo "安装完成: ${INSTALL_DIR}/yingce-bridge (短别名: ${INSTALL_DIR}/yc)"
-echo "下一步: yc login --server <你的影策域名>"
+echo "创作连接器已安装，请在网站「MCP 接入 → 本地设备」确认配对。"
+echo "运行以下命令，将示例地址替换为你的工作台地址。"
+printf '"%s/yc" login --server https://studio.example.com\n' "$INSTALL_DIR"

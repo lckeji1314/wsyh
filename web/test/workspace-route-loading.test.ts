@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { createElement, Suspense } from "react";
 import { renderToString } from "react-dom/server";
 import { preloadableLazy } from "../src/lib/preloadable-lazy";
+import { mcpDevicesPath } from "../src/lib/workspace-routes";
 import { ClientRootInit, UserLayout, loadCanvasProjectPage, preloadInitialWorkspace, preloadWorkspaceRoute, workspaceRoutePages } from "../src/lib/workspace-route-modules";
 
 function source(path: string) {
@@ -19,6 +20,18 @@ describe("workspace route loading", () => {
         expect(deferred).not.toContain("FullScreenLoader");
         expect(router).toContain("fullScreenDeferred(<LoginPage />)");
         expect(router).toContain("fullScreenDeferred(<SharedCanvasPage />)");
+    });
+
+    test("MCP 接入保留唯一侧栏入口，旧的本地设备链接保留配对参数与锚点", () => {
+        const navigation = source("../src/components/layout/workspace-sidebar-nav.tsx");
+        expect(navigation.match(/toolItem\("mcp", "\/mcp", t\)/g)).toHaveLength(1);
+        expect(navigation).not.toContain('to: "/bridge"');
+        expect(mcpDevicesPath()).toBe("/mcp?tab=devices");
+
+        const link = new URL(mcpDevicesPath({ search: "?code=A%2BB&guide=cli&tab=works&batch=a&operation=b&work=c&accessRequest=d&pair=1", hash: "#bridge-guide" }), "https://example.com");
+        expect(link.pathname).toBe("/mcp");
+        expect(Object.fromEntries(link.searchParams)).toEqual({ tab: "devices", code: "A+B", guide: "cli", pair: "1" });
+        expect(link.hash).toBe("#bridge-guide");
     });
 
     test("preloads the reported workspace routes before navigation", () => {
@@ -59,6 +72,9 @@ describe("workspace route loading", () => {
             preloadInitialWorkspace({ pathname: "/canvas/shot", search: "" }, true);
             expect(loaded.splice(0)).toEqual(["ClientRootInit", "UserLayout", "canvasProject"]);
             for (const [pathname, page] of [
+                ["/mcp", "mcp"],
+                ["/bridge", "mcp"],
+                ["/bridge/pair", "bridgePair"],
                 ["/ecommerce", "ecommerce"],
                 ["/assets", "assets"],
                 ["/tasks", "tasks"],

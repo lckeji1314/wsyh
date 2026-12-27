@@ -56,7 +56,7 @@ export function BridgeAgentDocsSection({ origin }: { origin: string }) {
                         <span className="bridge-chip is-ok">{AGENT_INTEGRATION_GUIDES.length} 种 Agent 接入示例</span>
                         <span className="bridge-chip is-mono">{MCP_TOOLS_LIST.length} 个本地 MCP 工具 + 多文件 Skill Pack</span>
                     </div>
-                    <p className="bridge-guide-subtitle">本地 CLI 和 stdio MCP 共用设备绑定。下方列出本机工具，网站的远程 MCP 工具和权限请在「MCP 接入」中查看。短剧开工和重试需账号本人在网站审批。</p>
+                    <p className="bridge-guide-subtitle">本机 CLI 和 stdio MCP 共用设备配对。远程 MCP 通过「快速接入」单独授权。短剧开工和重试都需要本人在网站审批。</p>
                 </div>
             </header>
 
@@ -81,7 +81,7 @@ export function BridgeAgentDocsSection({ origin }: { origin: string }) {
                         </div>
                     </div>
                     <div className="bridge-agent-meta-cell">
-                        <span className="bridge-agent-meta-label">Skill Pack 安装目录</span>
+                        <span className="bridge-agent-meta-label">新装技能目录</span>
                         <code className="bridge-inline-code">{activeAgent.skillPath}</code>
                     </div>
                     <div className="bridge-agent-meta-cell">
@@ -91,6 +91,11 @@ export function BridgeAgentDocsSection({ origin }: { origin: string }) {
                 </div>
 
                 <p className="bridge-agent-summary">{activeAgent.summary}</p>
+                {activeAgent.id !== "openclaw" && (
+                    <p className="bridge-agent-summary">
+                        已配置过本机 MCP 时请沿用原有配置，避免重复注册。手动配置时，将 <code>command</code> 替换为 <code>yc mcp-config --json</code> 返回的 <code>executable</code> 绝对路径。
+                    </p>
+                )}
 
                 <div className="bridge-agent-code-grid">
                     <CopyCodeBlock title={activeAgent.quickInstallTitle} code={activeAgent.quickInstallCode(origin)} cardKey={`agent-quick-${activeAgent.id}`} copiedKey={copiedKey} onCopy={handleCopy} />
@@ -122,7 +127,7 @@ export function BridgeAgentDocsSection({ origin }: { origin: string }) {
                     <span className="inline-flex items-center gap-2 font-medium text-foreground">
                         <Wrench className="size-3.5 shrink-0" aria-hidden="true" />
                         <span>
-                            查看 <code>yingce-bridge mcp</code> 的 {MCP_TOOLS_LIST.length} 个 stdio MCP 工具与参数
+                            查看 <code>yc mcp</code> 的 {MCP_TOOLS_LIST.length} 个 stdio MCP 工具与参数
                         </span>
                     </span>
                     {mcpToolsOpen ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
@@ -199,11 +204,11 @@ export function BridgeCliReferenceSection({ origin }: { origin: string }) {
                 <div className="min-w-0">
                     <div className="bridge-guide-heading">
                         <Terminal className="size-4 shrink-0" aria-hidden="true" />
-                        <h2>CLI 全量命令参考手册（yingce-bridge / 短别名 yc）</h2>
+                        <h2>创作连接器命令参考</h2>
                         <span className="bridge-chip is-mono">{allCommands.length} 组命令</span>
                     </div>
                     <p className="bridge-guide-subtitle">
-                        下方用 <code>yc</code> 代指 <code>yingce-bridge</code>。请把示例中的 ID、文件路径、幂等键和积分上限换成自己的值。同一次操作因网络问题重发时请保留原参数和原键。
+                        示例使用 <code>yc</code>。若未安装这个命令行别名，请换成连接器的实际路径。请把示例中的 ID、文件路径、幂等键和积分上限换成自己的值。同一次操作因网络问题重发时请保留原参数和原键。
                     </p>
                 </div>
             </header>

@@ -31,9 +31,10 @@ export function BridgePairPanel({ initialCode = "", onApproved, onDone, onClose,
     const slotRefs = useRef<Array<HTMLInputElement | null>>([]);
 
     const preview = useQuery({
-        queryKey: ["bridge", "pairing-preview", queryCode],
+        queryKey: ["bridge", "pairing-preview", user?.id, queryCode],
         queryFn: ({ signal }) => previewBridgePairing(queryCode, signal),
-        enabled: queryCode.length === 9,
+        enabled: Boolean(user?.id) && queryCode.length === 9 && !doneState,
+        gcTime: 0,
         retry: false,
     });
 
@@ -60,7 +61,7 @@ export function BridgePairPanel({ initialCode = "", onApproved, onDone, onClose,
         }
     }, [origin]);
     const userDisplay = user?.displayName || user?.username || "当前账号";
-    const userInitial = userDisplay.trim().slice(0, 1).toUpperCase() || "影";
+    const userInitial = userDisplay.trim().slice(0, 1).toUpperCase() || "我";
 
     const triggerLookup = (raw8: string) => {
         const clean = cleanRawCode(raw8);
@@ -192,7 +193,7 @@ export function BridgePairPanel({ initialCode = "", onApproved, onDone, onClose,
                     </span>
                     <div className="min-w-0">
                         <h2 className="bp-title">{doneState === "approved" ? "电脑已绑定成功" : doneState === "denied" ? "已拒绝配对请求" : "绑定本地电脑"}</h2>
-                        <p className="bp-subtitle">{doneState ? "你可以随时回到「本地连接」管理已绑定的电脑。" : isConfirmView ? "请确认这台电脑是你本人发起的绑定请求" : "输入桌面客户端或命令行显示的 8 位配对码"}</p>
+                        <p className="bp-subtitle">{doneState ? "可在「MCP 接入」的「本地设备」中管理已绑定的电脑。" : isConfirmView ? "请确认这台电脑是你本人发起的绑定请求" : "输入创作连接器或命令行显示的 8 位配对码"}</p>
                     </div>
                 </div>
                 {onClose ? (

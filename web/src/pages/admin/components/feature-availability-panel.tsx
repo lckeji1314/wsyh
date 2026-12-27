@@ -147,9 +147,9 @@ const featureGroups: FeatureGroup[] = [
             },
             {
                 key: "localBridgeEnabled",
-                title: "本地连接 (yingce-bridge)",
-                location: "侧栏 · 本地连接",
-                description: "允许用户安装桌面桥接客户端，安全联动本机 MCP、受控 Shell 及双向画布工具。默认关闭。",
+                title: "本地设备（创作连接器）",
+                location: "MCP 接入 · 本地设备",
+                description: "允许用户配对电脑，使用本机 MCP、受控 Shell 和画布工具。默认关闭，不影响远程 MCP 接入。",
                 icon: <MonitorCog className="size-4" aria-hidden="true" />,
             },
             {

@@ -37,13 +37,13 @@ func mcpDeviceTools() []MCPServerTool {
 	return []MCPServerTool{
 		{Name: "bridge_device_list", Description: "列出本账号已配对设备、在线状态和支持的媒体操作。", InputSchema: mcpObject(map[string]any{}), ReadOnly: true, Scopes: read},
 		{Name: "bridge_capabilities_get", Description: "读取设备最近上报的媒体能力和接单状态。设备信息不构成操作授权。", InputSchema: mcpObject(map[string]any{"deviceId": device}, "deviceId"), ReadOnly: true, Scopes: read},
-		{Name: "bridge_artifact_list", Description: "读取本账号最近已就绪的 Bridge 媒体产物摘要，供质检或剪映草稿选用。", InputSchema: mcpObject(map[string]any{
+		{Name: "bridge_artifact_list", Description: "读取本账号最近已就绪的本机媒体产物摘要，供质检或剪映草稿选用。", InputSchema: mcpObject(map[string]any{
 			"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
 		}), ReadOnly: true, Scopes: read},
-		{Name: "bridge_media_inspect", Description: "申请将一份已就绪的 Bridge 媒体产物传至指定设备，用 ffprobe 质检。需网站审批并遵守本机策略。", InputSchema: mcpObject(map[string]any{
+		{Name: "bridge_media_inspect", Description: "申请将一份已就绪的本机媒体产物传至指定设备，用 ffprobe 质检。需网站审批并遵守本机策略。", InputSchema: mcpObject(map[string]any{
 			"deviceId": device, "artifactId": artifact, "idempotencyKey": key,
 		}, "deviceId", "artifactId", "idempotencyKey"), Scopes: run},
-		{Name: "bridge_jianying_draft", Description: "申请在设备上新建剪映草稿。视频、音频按各自顺序拼接，默认竖屏。限不同文件名的 Bridge 产物，合计不超过 256 MiB。需网站审批并遵守本机策略。", InputSchema: mcpObject(map[string]any{
+		{Name: "bridge_jianying_draft", Description: "申请在设备上新建剪映草稿。视频、音频按各自顺序拼接，默认竖屏。限不同文件名的本机产物，合计不超过 256 MiB。需网站审批并遵守本机策略。", InputSchema: mcpObject(map[string]any{
 			"deviceId": device, "videos": clips, "audios": clips, "aspectRatio": ratio, "idempotencyKey": key,
 		}, "deviceId", "videos", "idempotencyKey"), Scopes: run},
 		{Name: "bridge_comfyui_render", Description: "申请在设备上运行固定的 ComfyUI 文生图流程。生成一张图片保存在本机，默认方图、种子 0。需网站审批并遵守本机策略。", InputSchema: mcpObject(map[string]any{
@@ -245,7 +245,7 @@ func mcpDeviceProgress(workID string, job *BridgeJobView) map[string]any {
 		out["note"] = "请在目标电脑确认本次操作。"
 		out["elevationExpiresAt"] = job.ElevationExpiresAt
 	case job.ExecutionPhase == bridge.PhaseRejected || job.ExecutionPhase == bridge.PhaseFailed:
-		out["note"] = "请在影策本地连接页面查看设备反馈。"
+		out["note"] = "请在「MCP 接入」的「本地设备」中查看设备反馈。"
 	case job.ExecutionPhase == bridge.PhaseSucceeded:
 		var result map[string]any
 		if json.Unmarshal(job.Result, &result) == nil {
@@ -313,7 +313,7 @@ func (s *Service) mcpDevicePlan(ctx context.Context, userID, tool string, args m
 		return spec, req, Forbidden("目标设备已撤销")
 	}
 	if dev.Paused || dev.ConnectionState != bridge.ConnOnline {
-		return spec, req, NewAppError(409, "设备已暂停或未在线，请先在本地连接页面检查设备状态")
+		return spec, req, NewAppError(409, "设备已暂停或未在线，请先在「MCP 接入」的「本地设备」中检查设备状态")
 	}
 	if !slices.Contains(mcpDeviceCapabilities(dev), tool) {
 		return spec, req, NewAppError(409, "设备尚未上报所需能力，请检查本机工具和适配器开关")
@@ -380,7 +380,7 @@ func (s *Service) mcpDeviceInputs(ctx context.Context, userID string, req *Bridg
 		}
 		actual := mcpBridgeMediaKind(a)
 		if actual == "" || (kind != "" && kind != actual) {
-			return "", BadAuthRequest("请选择已就绪且类型匹配的 Bridge 媒体产物")
+			return "", BadAuthRequest("请选择已就绪且类型匹配的本机媒体产物")
 		}
 		total += a.SizeBytes
 		key := strings.ToLower(a.Filename)

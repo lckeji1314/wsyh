@@ -1,4 +1,4 @@
-name: Release yingce-bridge
+name: Release 创作连接器
 
 on:
   push:
@@ -51,6 +51,7 @@ jobs:
         run: go test ./...
 
       - name: Build Go core binary / sidecar
+        shell: bash
         working-directory: yingce-bridge
         env:
           GOOS: ${{ matrix.goos }}
@@ -99,6 +100,7 @@ jobs:
         run: bun install
 
       - name: Build Tauri 2 installer
+        shell: bash
         if: matrix.desktop
         working-directory: yingce-bridge-desktop
         env:
@@ -119,27 +121,37 @@ jobs:
       - name: Package macOS DMG without Finder AppleScript
         if: matrix.goos == 'darwin'
         shell: bash
+        env:
+          SIGNED_APP: ${{ secrets.APPLE_SIGNING_IDENTITY != '' }}
         run: |
           VERSION="${GITHUB_REF_NAME#bridge-v}"
           if [[ "$VERSION" == "$GITHUB_REF_NAME" ]]; then VERSION="2.1.0"; fi
-          APP_PATH="yingce-bridge-desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos/Yingce Bridge.app"
+          APP_PATH="yingce-bridge-desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos/创作连接器.app"
           STAGE_DIR="$(mktemp -d)"
-          if [[ -z "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+          if [[ "$SIGNED_APP" != "true" ]]; then
             codesign --force --deep --sign - "$APP_PATH"
           fi
-          cp -R "$APP_PATH" "$STAGE_DIR/Yingce Bridge.app"
+          codesign --verify --deep --strict "$APP_PATH"
+          cp -R "$APP_PATH" "$STAGE_DIR/创作连接器.app"
           ln -s /Applications "$STAGE_DIR/Applications"
           DMG_ARCH="${{ matrix.goarch }}"
           if [[ "$DMG_ARCH" == "arm64" ]]; then DMG_ARCH="aarch64"; fi
           if [[ "$DMG_ARCH" == "amd64" ]]; then DMG_ARCH="x64"; fi
-          hdiutil create -volname "Yingce Bridge" -srcfolder "$STAGE_DIR" -ov -format UDZO "dist-bridge/Yingce-Bridge_${VERSION}_${DMG_ARCH}.dmg"
+          hdiutil create -volname "创作连接器" -srcfolder "$STAGE_DIR" -ov -format UDZO "dist-bridge/Creator-Connector_${VERSION}_${DMG_ARCH}.dmg"
           rm -rf "$STAGE_DIR"
 
       - name: Collect desktop installers
         if: matrix.desktop && matrix.goos == 'windows'
         shell: bash
         run: |
-          find yingce-bridge-desktop/src-tauri/target/${{ matrix.target }}/release/bundle -type f -name "*-setup.exe" -exec cp {} dist-bridge/ \;
+          shopt -s nullglob
+          installers=(yingce-bridge-desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*_x64-setup.exe)
+          if (( ${#installers[@]} != 1 )); then
+            echo "未找到唯一的 Windows x64 安装包" >&2
+            exit 1
+          fi
+          filename="${installers[0]##*/}"
+          cp "${installers[0]}" "dist-bridge/Creator-Connector_${filename#*_}"
 
       - uses: actions/upload-artifact@v4
         with:

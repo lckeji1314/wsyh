@@ -152,13 +152,10 @@ func (s *Service) mcpResultTool(ctx context.Context, p *MCPAccessPrincipal, name
 			return nil, NotFound("该授权下找不到创作任务")
 		}
 		if name == "work_task_cancel" {
-			if err := s.ValidateMCPAccessPrincipal(p); err != nil {
-				return nil, err
-			}
 			if task.Status != model.TaskStatusQueued && task.Status != model.TaskStatusRunning && task.Status != model.TaskStatusCancelled {
 				return nil, BadAuthRequest("任务已结束，无法取消")
 			}
-			cancelled, err := s.CancelTask(ctx, p.UserID, id)
+			cancelled, err := s.cancelMCPTask(ctx, p, id)
 			if err != nil {
 				return nil, err
 			}

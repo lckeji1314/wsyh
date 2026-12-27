@@ -250,3 +250,26 @@ func TestGetTaskWaitAndResult(t *testing.T) {
 		t.Fatalf("unexpected terminal result: %#v %v calls=%d", task, err, calls.Load())
 	}
 }
+
+func TestConnectorEnvironmentAliases(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("YINGCE_CANVAS_ID", "existing-canvas")
+	t.Setenv("YINGCE_DRAMA_ID", "existing-drama")
+	t.Setenv("YINGCE_BRIDGE_HOME", dir)
+	t.Setenv("CONNECTOR_CANVAS_ID", "")
+	t.Setenv("CONNECTOR_DRAMA_ID", "")
+	t.Setenv("CONNECTOR_HOME", "")
+	if ResolveCanvasID(dir, "") != "existing-canvas" || ResolveDramaID(dir, "") != "existing-drama" || identity.DefaultDir() != dir {
+		t.Fatal("existing variable aliases ignored")
+	}
+	t.Setenv("CONNECTOR_CANVAS_ID", "active-canvas")
+	t.Setenv("CONNECTOR_DRAMA_ID", "active-drama")
+	newDir := t.TempDir()
+	t.Setenv("CONNECTOR_HOME", newDir)
+	if ResolveCanvasID(dir, "") != "active-canvas" || ResolveDramaID(dir, "") != "active-drama" || identity.DefaultDir() != newDir {
+		t.Fatal("preferred variables ignored")
+	}
+	if ResolveCanvasID(dir, "explicit") != "explicit" || ResolveDramaID(dir, "explicit") != "explicit" {
+		t.Fatal("explicit arguments must win")
+	}
+}

@@ -96,6 +96,20 @@ func TestBridgeLatestReleaseChecksums(t *testing.T) {
 		m.Artifacts[2].URL != base+"/"+linux || m.UnsignedNotice != "" {
 		t.Fatalf("unexpected configured release: %+v", m)
 	}
+	// 同一版本同时保留旧安装包时，每个平台只展示一份，优先使用新文件名。
+	const newWin = "Creator-Connector_2.2.0-beta.3_x64-setup.exe"
+	const newMac = "Creator-Connector_2.2.0-beta.3_aarch64.dmg"
+	const newIntel = "Creator-Connector_2.2.0-beta.3_x64.dmg"
+	const rawWin = "创作连接器_2.2.0-beta.3_x64-setup.exe"
+	m = bridgeReleaseFromChecksums(version, base, line(win)+line(mac)+line("Yingce-Bridge_2.2.0-beta.3_x64.dmg")+line(rawWin)+line(newWin)+line(newMac)+line(newIntel))
+	if !m.DownloadReady || len(m.Artifacts) != 3 || m.Artifacts[0].URL != base+"/"+newWin ||
+		m.Artifacts[1].URL != base+"/"+newMac || m.Artifacts[2].URL != base+"/"+newIntel {
+		t.Fatalf("unexpected desktop package selection: %+v", m)
+	}
+	m = bridgeReleaseFromChecksums(version, base, line(rawWin))
+	if !m.DownloadReady || len(m.Artifacts) != 1 || m.Artifacts[0].Filename != rawWin {
+		t.Fatalf("raw desktop package not recognized: %+v", m)
+	}
 }
 
 func TestBridgeDisabledByDefault(t *testing.T) {

@@ -36,7 +36,7 @@ fn find_sidecar_path() -> Result<PathBuf, String> {
             return Ok(cand);
         }
     }
-    Err("未找到随包附带的 yingce-bridge sidecar 可执行文件".to_string())
+    Err("未找到安装包内的连接器核心程序".to_string())
 }
 
 fn spawn_sidecar(state: &BridgeState) -> Result<(), String> {
@@ -50,7 +50,7 @@ fn spawn_sidecar(state: &BridgeState) -> Result<(), String> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
-    let mut child = cmd.spawn().map_err(|e| format!("启动 yingce-bridge 核心失败: {e}"))?;
+    let mut child = cmd.spawn().map_err(|e| format!("连接器核心启动失败（{e}）"))?;
     let stdout = child.stdout.take().ok_or("sidecar stdout unavailable")?;
     let hs_slot = state.handshake.clone();
     std::thread::spawn(move || {
@@ -100,7 +100,7 @@ async fn ipc_call(hs: &IpcHandshake, method: &str, path: &str, body: Option<Valu
     {
         let mut stream = tokio::net::UnixStream::connect(&hs.address)
             .await
-            .map_err(|e| format!("连接本地 Bridge IPC 失败: {e}"))?;
+            .map_err(|e| format!("连接本机服务失败（{e}）"))?;
         let payload_bytes = match body {
             Some(v) => serde_json::to_vec(&v).map_err(|e| e.to_string())?,
             None => Vec::new(),
@@ -132,7 +132,7 @@ fn current_handshake(state: &State<BridgeState>) -> Result<IpcHandshake, String>
         .lock()
         .map_err(|_| "lock poisoned".to_string())?
         .clone()
-        .ok_or_else(|| "yingce-bridge 核心仍在启动，请稍候".to_string())
+        .ok_or_else(|| "连接器核心仍在启动，请稍候".to_string())
 }
 
 #[tauri::command]
@@ -284,7 +284,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec![])))
         .manage(state)
         .setup(|app| {
-            let show = MenuItem::with_id(app, "show", "打开影策 Bridge", true, None::<&str>)?;
+            let show = MenuItem::with_id(app, "show", "打开创作连接器", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出后台服务", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
             let _tray = TrayIconBuilder::new()
@@ -336,7 +336,7 @@ pub fn run() {
             bridge_open_url,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building Yingce Bridge desktop shell")
+        .expect("创作连接器桌面窗口初始化失败")
         .run(move |_app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 if let Ok(mut guard) = sidecar_ref.lock() {

@@ -227,28 +227,32 @@ func (s *Service) mcpCreativeRecord(ctx context.Context, p *MCPAccessPrincipal, 
 var mcpRecordField = strings.NewReplacer("_", "", "-", "")
 
 func mcpRecordDataAccess(p *MCPAccessPrincipal, data any) error {
+	return checkMCPRecordScopes(p.HasScope, data)
+}
+
+func checkMCPRecordScopes(hasScope func(string) bool, data any) error {
 	switch v := data.(type) {
 	case map[string]any:
 		for key, child := range v {
 			field := strings.ToLower(mcpRecordField.Replace(key))
-			if !p.HasScope("digital_human_read") && child != nil && (field == "persona" || field == "person" || field == "voiceid" || field == "voicemodel" || field == "outfits") {
+			if child != nil && (field == "persona" || field == "person" || field == "voiceid" || field == "voicemodel" || field == "outfits") && !hasScope("digital_human_read") {
 				return Forbidden("记录含数字人信息，需要数字人读取权限")
 			}
-			if !p.HasScope("resources") && child != nil && child != "" && (strings.HasSuffix(field, "resourceid") || strings.HasSuffix(field, "resourceids") || field == "storagekey") {
+			if !hasScope("resources") && child != nil && child != "" && (strings.HasSuffix(field, "resourceid") || strings.HasSuffix(field, "resourceids") || field == "storagekey") {
 				return Forbidden("记录含素材引用，需要素材读取权限")
 			}
-			if err := mcpRecordDataAccess(p, child); err != nil {
+			if err := checkMCPRecordScopes(hasScope, child); err != nil {
 				return err
 			}
 		}
 	case []any:
 		for _, child := range v {
-			if err := mcpRecordDataAccess(p, child); err != nil {
+			if err := checkMCPRecordScopes(hasScope, child); err != nil {
 				return err
 			}
 		}
 	case string:
-		if !p.HasScope("resources") && strings.Contains(strings.ToLower(v), "resource:") {
+		if !hasScope("resources") && strings.Contains(strings.ToLower(v), "resource:") {
 			return Forbidden("记录含素材引用，需要素材读取权限")
 		}
 	}

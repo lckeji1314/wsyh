@@ -158,8 +158,8 @@ func (s *Service) mcpGenerationRows(ctx context.Context, userID string, ids []st
 	byID := map[string]*model.MCPOperation{}
 	for i := range rows {
 		row := &rows[i]
-		if row.CanvasID != rows[0].CanvasID || row.TokenID != rows[0].TokenID {
-			return nil, BadAuthRequest("同批生成须使用同一授权和画布")
+		if row.CanvasID != rows[0].CanvasID || row.TokenID != rows[0].TokenID || row.CredentialID != rows[0].CredentialID {
+			return nil, BadAuthRequest("同批生成须使用同一客户端、授权和画布")
 		}
 		byID[row.ID] = row
 	}
@@ -196,7 +196,7 @@ func (s *Service) mcpSubmitBatch(ctx context.Context, p *MCPAccessPrincipal, ids
 	if err != nil {
 		return nil, err
 	}
-	if rows[0].TokenID != p.TokenID || !p.AllowCanvas(rows[0].CanvasID) {
+	if !p.ownsMCPOperation(rows[0]) || !p.AllowCanvas(rows[0].CanvasID) {
 		return nil, NotFound("生成请求不可用")
 	}
 	items := make([]map[string]any, 0, len(rows))
@@ -219,7 +219,7 @@ func (s *Service) mcpSubmitBatch(ctx context.Context, p *MCPAccessPrincipal, ids
 }
 
 func (s *Service) mcpTaskPage(ctx context.Context, p *MCPAccessPrincipal, canvasID string, ids []string, page int) (any, error) {
-	rows, err := s.repo.WithContext(ctx).MCPTaskSummaries(p.UserID, canvasID, ids, page)
+	rows, err := s.repo.WithContext(ctx).MCPTaskSummaries(p.UserID, canvasID, ids, page, p.operationClientID())
 	if err != nil {
 		return nil, err
 	}
@@ -262,7 +262,7 @@ func (s *Service) mcpWaitTask(ctx context.Context, p *MCPAccessPrincipal, id str
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		rows, err := s.repo.WithContext(ctx).MCPTaskSummaries(p.UserID, "", []string{id}, 1)
+		rows, err := s.repo.WithContext(ctx).MCPTaskSummaries(p.UserID, "", []string{id}, 1, p.operationClientID())
 		if err != nil {
 			return nil, err
 		}

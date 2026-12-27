@@ -192,7 +192,7 @@ func (s *Service) UpdateMCPAccessToken(userID, id string, input MCPAccessTokenUp
 }
 
 func (s *Service) validateMCPPrincipalWithToken(repo *repository.Repository, principal *MCPAccessPrincipal, row *model.MCPAccessToken) error {
-	if principal == nil || row == nil || principal.UserID != row.UserID || principal.TokenID != row.ID || row.RevokedAt != nil || !row.ExpiresAt.After(time.Now().UTC()) {
+	if principal == nil || row == nil || principal.TrustMode != row.TrustMode || (row.TrustMode && principal.CredentialID == "") || principal.UserID != row.UserID || principal.TokenID != row.ID || row.RevokedAt != nil || !row.ExpiresAt.After(time.Now().UTC()) {
 		return Unauthorized("MCP 访问令牌无效或已失效")
 	}
 	view, err := mcpAccessTokenView(*row)
@@ -220,6 +220,9 @@ func (s *Service) validateMCPPrincipalWithToken(repo *repository.Repository, pri
 		}
 		if credential.TokenID != row.ID || credential.RevokedAt != nil {
 			return Unauthorized("MCP 客户端凭据无效或已失效")
+		}
+		if principal.TrustMode && principal.consent != nil {
+			return principal.consent.recheck(repo, principal)
 		}
 	}
 	return nil

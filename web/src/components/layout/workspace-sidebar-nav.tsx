@@ -1,4 +1,4 @@
-import { ChevronRight, Image as ImageIcon, Link2, MonitorSmartphone, PanelLeftClose, ScanFace, ScanLine, ShoppingBag, Users, Wallet } from "lucide-react";
+import { ChevronRight, Image as ImageIcon, Link2, PanelLeftClose, ScanFace, ScanLine, ShoppingBag, Users, Wallet } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
@@ -75,7 +75,6 @@ function buildNav(features: FeatureAvailability, isGuest: boolean, t: TFunction,
                 { ...toolItem("skills", "/skills", t), title: t("nav.sidebar.skills") },
                 ...(features.pluginCenterEnabled && !isGuest ? [{ ...toolItem("plugins", "/plugins", t), title: t("nav.sidebar.plugins") }] : []),
                 ...(!isGuest ? [{ ...toolItem("mcp", "/mcp", t), title: t("nav.sidebar.mcp"), tag: "New" as const }] : []),
-                ...(!isGuest && features.localBridgeEnabled ? [{ id: "bridge", title: "本地连接", icon: MonitorSmartphone, to: "/bridge" }] : []),
                 { ...toolItem("assets", "/assets", t), title: t("nav.sidebar.assets") },
                 ...(showParser ? [{ id: "toolbox-media-parse", title: t("nav.pageTitles.mediaParse"), icon: Link2, to: "/toolbox/media-parse" }] : []),
                 ...(!isGuest && features.taskCenterEnabled ? [{ id: "tasks", title: t("nav.sidebar.history"), icon: ImageIcon, to: "/tasks" }] : []),

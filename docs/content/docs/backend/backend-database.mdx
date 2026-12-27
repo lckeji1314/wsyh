@@ -5,9 +5,26 @@ description: 影策后端核心持久化表与状态边界
 
 # 后端数据库
 
+## 远程 MCP 客户端信任（定制迁移 158）
+
+定制迁移 `158 mcp_client_consents` 给 `mcp_access_tokens` 增加非空布尔字段 `trust_mode`，默认 `false`。旧授权保持手动授权。新建时设置为 `true` 才启用按需确认。此时 `scopes_json` 限定可申请的最大范围，客户端还需使用安装兑换的独立凭据并取得本人许可。模式创建后固定。
+
+同一迁移在 `mcp_operations` 增加 `credential_id`。按需模式用本次安装的凭据编号隔离画布操作回执，查询、幂等重放和生成提交都要求匹配原安装。旧手动授权继续按原授权边界处理，历史回执无需重新归属。
+
+新增表 `mcp_client_consents` 已登记到模型和跨库迁移清单。每份许可只适用于指定账号、接入授权、修订版本、客户端安装及用途。
+
+| 字段 | 用途 |
+| --- | --- |
+| `id`、`user_id`、`token_id`、`credential_id`、`token_revision` | 请求编号、所有者、父授权、安装凭据和当时的授权版本。共用父授权的多个客户端分别确认 |
+| `feature`、`tool_name`、`request_hash` | `connection` 表示首次连接，对应工具名和请求摘要可为空。专项请求记录工具和摘要，用于匹配一次性许可。表内不存原始工具参数 |
+| `status` | `pending` 待确认，`once` 单次许可，`always` 记住此安装，`rejected` 已拒绝，`consumed` 已消耗，`expired` 已过期，`revoked` 已撤销 |
+| `created_at`、`updated_at`、`decided_at`、`expires_at` | 申请、更新、决定和到期时间。待处理请求和批准后的单次许可分别最长有效 15 分钟，均不超过父授权期限 |
+
+拒绝连接后，该安装在当前授权版本内不能再接入。重新安装或修订授权后须重新确认。撤销某项功能许可会使该安装在对应功能下的待审批和等待网页操作的工作单失效。撤销单个客户端会同时撤销该安装的有效许可、待审请求以及待审批或等待网页操作的创作工作单。已提交的任务按原回执继续结算。清理任务分批标记过期状态，删除到期时间已过去七天的确认记录，不删除业务回执。设备配对与本机信任仍独立管理。
+
 ## MCP 创作与协作工作单（定制迁移 157）
 
-定制迁移 `157 mcp_work_actions` 新增同名表，记录外部 MCP 和本地连接（Bridge）发起的创作与协作请求。原有画布操作及画布生成审批继续使用 `mcp_operations`。新表已纳入 SQLite 迁往 PostgreSQL 的复制清单。
+定制迁移 `157 mcp_work_actions` 新增同名表，记录远程 MCP 和本地设备发起的创作与协作请求。原有画布操作及画布生成审批继续使用 `mcp_operations`。新表已纳入 SQLite 迁往 PostgreSQL 的复制清单。
 
 | 字段 | 用途 |
 | --- | --- |
@@ -112,8 +129,8 @@ description: 影策后端核心持久化表与状态边界
 
 外部 MCP 与站内助手连接第三方服务使用不同的凭据和操作记录。新增两表并登记在 `Models()` 中，迁移与跨数据库迁移共用同一清单：
 
-- `mcp_access_tokens`：`id/user_id/name/token_hash/token_prefix/scopes_json/canvas_ids_json/expires_at/revoked_at/created_at/last_used_at`。凭据为随机令牌，只保存 SHA-256，完整令牌仅在创建响应中返回一次。每账号最多 20 个有效令牌，有效期 1–365 天；撤销保留记录。空画布列表表示本人全部画布，非空列表限制到指定画布，业务层仍验证资源归属。最近使用时间最多每五分钟更新一次。
-- `mcp_operations`：`id/user_id/token_id/source_name/canvas_id/tool_name/idempotency_key/arguments_json/arguments_hash/status/result_json/prepared_json/task_ids_json/expires_at/created_at/updated_at`。`(user_id,idempotency_key)` 联合唯一，相同键只有在令牌、工具、目标与参数摘要相同时才能重放原回执。状态为 `pending_approval/approved/submitted/completed/failed/rejected`。普通画布操作与回执原子提交；媒体准备保存引用与报价，网站登录用户批准后由原令牌提交。 定制迁移 154 新增可空的 `source_name`，只记录来源名称，历史记录不回填。
+- `mcp_access_tokens`：`id/user_id/name/token_hash/token_prefix/scopes_json/canvas_ids_json/expires_at/revoked_at/created_at/last_used_at`。凭据为随机令牌，只保存 SHA-256，手动授权的完整令牌仅在创建响应中返回一次。按需授权通过安装流程领取客户端密钥。每账号最多 20 个有效令牌，有效期 1–365 天；撤销保留记录。空画布列表表示本人全部画布，非空列表限制到指定画布，业务层仍验证资源归属。最近使用时间最多每五分钟更新一次。
+- `mcp_operations`：`id/user_id/token_id/credential_id/source_name/canvas_id/tool_name/idempotency_key/arguments_json/arguments_hash/status/result_json/prepared_json/task_ids_json/expires_at/created_at/updated_at`。`(user_id,idempotency_key)` 联合唯一，相同键只有在令牌、工具、目标与参数摘要相同时才能重放原回执。状态为 `pending_approval/approved/submitted/completed/failed/rejected`。普通画布操作与回执原子提交；媒体准备保存引用与报价，网站登录用户批准后由原令牌提交。 定制迁移 154 新增可空的 `source_name`，只记录来源名称，历史记录不回填。
 - 定制迁移 155 在 `ecommerce_projects` 增加 `mcp_script_json` 文本列，默认空串。保存按顺序同步的分镜文本、时长和版本时间 `sharedAt`。沿用已有快照，清空后存储空镜头数组与新版本时间。按本人项目和上次快照做并发校验，不递增商品修订号或改变项目排序。读取电商的授权由 MCP 令牌统一管理。
 
 操作回执和幂等身份永久保留。每账号最多 10000 条未归档记录，达到上限时在账号锁内按更新时间归档最早的已结束操作，每次最多 100 条。归档记录以空字符串 `arguments_json` 标记，保留参数摘要、操作结果和任务编号，生成准备态精简为标题、节点、模式、模型名、审批时间、积分上限和原报价。旧键仍校验原参数摘要并重放回执。待审批、已批准及已提交操作不归档，合计上限 100 条。参数上限 128 KiB，准备态和结果各 256 KiB。记录不得包含访问令牌或渠道密钥。
@@ -882,7 +899,7 @@ S3 浏览器直传复用 `resources` 与 `upload_reservations`，不增加表或
 
 `auth_sessions.reauthenticated_at` 记录当前会话的 Linux.do 重新核验时间，有效 5 分钟；`o_auth_states.reauth_user_id/reauth_session_id` 绑定发起重新核验的账号及会话。重新核验只允许原绑定的第三方身份，不创建账号或新登录会话。`auth_verifications.session_id/credential_hash` 将 `profile_email` 用途的验证码绑定到当前用户、当前会话和密码状态。密码、邮箱修改及旧会话撤销在同一事务提交；登录会话签发同时检查账号凭据，阻止并发旧密码登录在撤销之后再创建会话。升级执行 `migrate-schema up` / `verify`，禁止手工修改既有迁移记录。
 
-迁移账本格式为 2：`schema_migrations` 跟随官方编号，当前版本 133；`custom_schema_migrations` 独立保存定制迁移，当前版本 157。官方 101–108 对应创作对话历史、微信 OAuth、MCP 租户边界、Agent 存储限制、图片用量计费、团队工作区、公司小组和共享工作区内容；109 保存模型请求插件发行版绑定，110 保存 Agent 冷历史归档，111 增加兑换限制与专用积分池，112 增加短剧资产分类，113 增加单集重写状态，114 保存日志协议快照，115–116 保存单集对白模式与取材窗口，117 增加制作设置方案，118 保存段视频剪辑出点，119 补入创作 MCP 模板，120 增加短剧批产流水线，121 曾增加公开画布发现，定制 141 将其与外部灵感专属数据一并清理。
+迁移账本格式为 2：`schema_migrations` 跟随官方编号，当前版本 133；`custom_schema_migrations` 独立保存定制迁移，当前版本 158。官方 101–108 对应创作对话历史、微信 OAuth、MCP 租户边界、Agent 存储限制、图片用量计费、团队工作区、公司小组和共享工作区内容；109 保存模型请求插件发行版绑定，110 保存 Agent 冷历史归档，111 增加兑换限制与专用积分池，112 增加短剧资产分类，113 增加单集重写状态，114 保存日志协议快照，115–116 保存单集对白模式与取材窗口，117 增加制作设置方案，118 保存段视频剪辑出点，119 补入创作 MCP 模板，120 增加短剧批产流水线，121 曾增加公开画布发现，定制 141 将其与外部灵感专属数据一并清理。
 
 主迁移 122 引入资源物理对象，123 增加画布传输，124 增加任务资源引用，125 支持支付对账账单导入，126 增加数据库备份任务，127 增加短剧单集告警，128 和 129 分别支持 Yingce Bridge 本地执行与跨设备编排。主迁移从 129 跳至 131，无须补写 130。131 为上传预留增加类型、跨线资格和 SQLite 账号锁表，132 为通用积分区分来源，133 补齐历史平台资源对象。
 
@@ -1247,7 +1264,7 @@ Schema 32 为 `channel_models` 新增 `tags`（TEXT、NOT NULL、默认 `'[]'`�
 
 渠道默认策略保存于 `system_settings` 的 `channel_media_transport:<channelId>`，与渠道编辑在同一事务提交；未提交字段保持已有值。模型覆盖保存在已有 `capability_config_json.mediaTransport`。字段 `image`、`audio`、`video` 分别支持 `inherit`、`protocol`、`url`、`base64`；不新增数据表、列或迁移版本。渠道复制、导入导出保留策略，不包含素材签名或凭证。执行时由后端重新读取管理员配置，客户端任务不能覆盖系统渠道策略。
 
-## yingce-bridge 本地执行桥接（Schema 128）
+## 创作连接器与本地设备（Schema 128）
 
 迁移 128 `yingce_bridge_local_execution` 新增 7 张核心表，与既有账务 `tasks` 表物理隔离（防止云端 Worker 误领本地执行任务）。默认功能开关 `localBridgeEnabled` 为 `false`。
 
@@ -1259,7 +1276,7 @@ Schema 32 为 `channel_models` 新增 `tags`（TEXT、NOT NULL、默认 `'[]'`�
 - `bridge_control_outbox`：与状态变更同事务提交的至少一次 WSS 控制投递记录（`job.offer`、`job.start_permit`、`job.cancel`）。
 - `bridge_job_events`：append-only 游标事件流，保存状态迁移、提权、核对与冲突隔离记录，不保存密钥与绝对路径。
 
-## yingce-bridge M2 跨设备协同扩展（Schema 129）
+## 创作连接器与跨设备协同（Schema 129）
 
 迁移 129 `yingce_bridge_m2_orchestration` 扩展设备角色/并发上限、任务进度/产物引用，并新增 2 张表：
 

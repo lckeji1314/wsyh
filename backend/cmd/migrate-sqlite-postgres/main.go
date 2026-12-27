@@ -493,6 +493,7 @@ func migrations() []tableMigration {
 		migrateTable[model.MCPStorageUsage]("mcp_storage_usages"),
 		migrateTable[model.MCPAccessToken]("mcp_access_tokens"),
 		migrateTable[model.MCPClientCredential]("mcp_client_credentials"),
+		migrateTable[model.MCPClientConsent]("mcp_client_consents"),
 		migrateTable[model.MCPInstallGrant]("mcp_install_grants"),
 		migrateTable[model.MCPOperation]("mcp_operations"),
 		migrateTable[model.MCPWorkAction]("mcp_work_actions"),

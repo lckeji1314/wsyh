@@ -52,7 +52,7 @@ type DraftResult struct {
 func safeDraftName(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
-		return "yingce-drama-" + time.Now().Format("20060102-150405")
+		return "drama-" + time.Now().Format("20060102-150405")
 	}
 	var b strings.Builder
 	for _, r := range s {
@@ -73,7 +73,7 @@ func secToMicros(sec float64) int64 {
 }
 
 // BuildDraft writes a real JianyingPro/CapCut-compatible draft directory (draft_content.json,
-// draft_meta_info.json, and yingce_media/) and optionally packages a zip archive for artifact upload.
+// draft_meta_info.json, and draft_media/) and optionally packages a zip archive for artifact upload.
 func BuildDraft(draftsDir string, args DraftArgs, mediaFiles map[string]string, zipOutPath string) (DraftResult, error) {
 	if strings.TrimSpace(draftsDir) == "" {
 		return DraftResult{}, errors.New("未配置剪映草稿目录")
@@ -92,7 +92,7 @@ func BuildDraft(draftsDir string, args DraftArgs, mediaFiles map[string]string, 
 		fps = 30
 	}
 	targetDir := filepath.Join(draftsDir, name)
-	mediaDir := filepath.Join(targetDir, "yingce_media")
+	mediaDir := filepath.Join(targetDir, "draft_media")
 	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
 		return DraftResult{}, fmt.Errorf("创建剪映草稿目录失败: %w", err)
 	}
@@ -128,11 +128,11 @@ func BuildDraft(draftsDir string, args DraftArgs, mediaFiles map[string]string, 
 			"height":        height,
 		})
 		videoSegs = append(videoSegs, map[string]any{
-			"id":                 fmt.Sprintf("vseg_%d", i+1),
-			"material_id":        matID,
-			"source_timerange":   map[string]int64{"start": 0, "duration": durUs},
-			"target_timerange":   map[string]int64{"start": startUs, "duration": durUs},
-			"volume":             1.0,
+			"id":               fmt.Sprintf("vseg_%d", i+1),
+			"material_id":      matID,
+			"source_timerange": map[string]int64{"start": 0, "duration": durUs},
+			"target_timerange": map[string]int64{"start": startUs, "duration": durUs},
+			"volume":           1.0,
 		})
 		vCursor = startUs + durUs
 		if vCursor > totalMicros {
@@ -154,11 +154,11 @@ func BuildDraft(draftsDir string, args DraftArgs, mediaFiles map[string]string, 
 		matID := fmt.Sprintf("aud_%d", i+1)
 		localPath := copyMediaIntoDraft(mediaDir, c.Filename, mediaFiles)
 		audioMats = append(audioMats, map[string]any{
-			"id":            matID,
-			"type":          "extract_music",
-			"name":          c.Filename,
-			"path":          localPath,
-			"duration":      durUs,
+			"id":       matID,
+			"type":     "extract_music",
+			"name":     c.Filename,
+			"path":     localPath,
+			"duration": durUs,
 		})
 		audioSegs = append(audioSegs, map[string]any{
 			"id":               fmt.Sprintf("aseg_%d", i+1),
@@ -213,7 +213,7 @@ func BuildDraft(draftsDir string, args DraftArgs, mediaFiles map[string]string, 
 		tracks = append(tracks, map[string]any{"id": "trk_text", "type": "text", "segments": textSegs})
 	}
 
-	draftID := fmt.Sprintf("yingce_%d", time.Now().UnixNano())
+	draftID := fmt.Sprintf("draft_%d", time.Now().UnixNano())
 	draftContent := map[string]any{
 		"id":            draftID,
 		"name":          name,
@@ -241,7 +241,7 @@ func BuildDraft(draftsDir string, args DraftArgs, mediaFiles map[string]string, 
 		"tm_draft_create":          nowUs,
 		"tm_draft_modified":        nowUs,
 		"draft_timeline_materials": len(videoMats) + len(audioMats),
-		"generator":                "yingce-bridge/2.0",
+		"generator":                "local-connector/2.1",
 	}
 	metaBytes, _ := json.MarshalIndent(meta, "", "  ")
 	if err := os.WriteFile(filepath.Join(targetDir, "draft_meta_info.json"), metaBytes, 0o644); err != nil {

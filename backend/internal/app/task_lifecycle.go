@@ -178,6 +178,12 @@ func (w *taskLifecycleCoordinator) cancelTaskWithIntent(_ context.Context, userI
 }
 
 func (w *taskLifecycleCoordinator) cancelTaskWithCommit(userID, id string, intent model.TaskCancellationIntent, onQueuedCancel func(*repository.Repository) error) (*model.Task, error) {
+	return w.cancelTaskWithAuthorization(userID, id, intent, onQueuedCancel, nil)
+}
+
+// For external clients, revalidate their grant in the same transaction as
+// cancellation. Existing task and drama paths retain their original CAS.
+func (w *taskLifecycleCoordinator) cancelTaskWithAuthorization(userID, id string, intent model.TaskCancellationIntent, onQueuedCancel, authorize func(*repository.Repository) error) (*model.Task, error) {
 	s := w.service
 	switch intent.Source {
 	case model.TaskCancellationUserRequest, model.TaskCancellationParentCancelled, model.TaskCancellationParentFailed, model.TaskCancellationWorkerContext:
@@ -222,7 +228,16 @@ func (w *taskLifecycleCoordinator) cancelTaskWithCommit(userID, id string, inten
 	recordTaskDiagnostic(task, "cancellation", "task_cancelled", taskSubmissionOutcome(task, originalStatus == model.TaskStatusQueued), "reconcile_cancellation", nil)
 	intent.Diagnostic = *task.Diagnostic
 	var cancelled bool
-	if onQueuedCancel == nil {
+	if authorize != nil {
+		err = s.repo.Transaction(func(tx *repository.Repository) error {
+			if err := authorize(tx); err != nil {
+				return err
+			}
+			var casErr error
+			cancelled, casErr = tx.CancelTaskIfStatus(userID, id, task.Status, now, intent)
+			return casErr
+		})
+	} else if onQueuedCancel == nil {
 		cancelled, err = s.repo.CancelTaskIfStatus(userID, id, task.Status, now, intent)
 	} else {
 		err = s.repo.Transaction(func(repo *repository.Repository) error {

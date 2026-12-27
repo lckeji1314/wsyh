@@ -27,6 +27,7 @@ export interface MCPAccessToken {
     tokenPrefix: string;
     revision: number;
     needsReinstall: boolean;
+    trustMode?: boolean;
     scopes: MCPAccessScope[];
     canvasIds: string[];
     allowedIPs: string[];
@@ -37,6 +38,7 @@ export interface MCPAccessToken {
 }
 
 export interface MCPAccessTokenInput {
+    trustMode?: boolean;
     name: string;
     scopes: MCPAccessScope[];
     canvasIds: string[];
@@ -57,7 +59,8 @@ export interface MCPInstallation {
     id: string;
     tokenId: string;
     expiresAt: string;
-    status: "pending" | "claimed" | "connected" | "expired" | "invalidated";
+    status: "pending" | "awaiting_trust" | "claimed" | "connected" | "rejected" | "expired" | "invalidated";
+    accessRequestId?: string;
     clientName?: string;
     connectedAt?: string;
 }

@@ -50,6 +50,21 @@ func (r *Repository) RevokeMCPWork(userID, tokenID string) error {
 		Updates(map[string]any{"status": "revoked", "arguments_json": "", "updated_at": time.Now().UTC()}).Error
 }
 
+// Revoking one feature affects only proposals from this installation and
+// revision. An empty tool set must not turn into a wildcard.
+func (r *Repository) RevokeMCPFeatureWork(userID, tokenID, credentialID string, revision int64, tools []string, now time.Time) error {
+	if userID == "" || tokenID == "" || credentialID == "" || revision < 1 || now.IsZero() {
+		return gorm.ErrInvalidData
+	}
+	if len(tools) == 0 {
+		return nil
+	}
+	return r.db.Model(&model.MCPWorkAction{}).
+		Where("user_id = ? AND source_type = ? AND source_id = ? AND credential_id = ? AND source_revision = ?", userID, "mcp", tokenID, credentialID, revision).
+		Where("tool_name IN ? AND status IN ?", tools, mcpWorkWaiting).
+		Updates(map[string]any{"status": "revoked", "arguments_json": "", "updated_at": now.UTC()}).Error
+}
+
 func (r *Repository) ExpireMCPWork(userID string, now time.Time) error {
 	if strings.TrimSpace(userID) == "" || now.IsZero() {
 		return gorm.ErrInvalidData

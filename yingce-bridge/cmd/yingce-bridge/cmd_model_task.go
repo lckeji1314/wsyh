@@ -16,7 +16,7 @@ import (
 
 func runModel(ctx context.Context, args []string, opts outputOpts) error {
 	if len(args) == 0 {
-		return badArgs("用法: yingce-bridge model <list|schema>")
+		return badArgs("用法: yc model <list|schema>")
 	}
 	switch args[0] {
 	case "list", "ls":
@@ -97,7 +97,7 @@ func runModelList(ctx context.Context, args []string, opts outputOpts) error {
 
 func runModelSchema(ctx context.Context, args []string, opts outputOpts) error {
 	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
-		return badArgs("用法: yingce-bridge model schema <modelRef>（从 yc model list 获取）")
+		return badArgs("用法: yc model schema <modelRef>（从 yc model list 获取）")
 	}
 	_, client, err := newCloudClient()
 	if err != nil {
@@ -123,7 +123,7 @@ func runTask(ctx context.Context, args []string, opts outputOpts) error {
 		return err
 	}
 	if fs.NArg() != 1 {
-		return badArgs("用法: yingce-bridge task get <taskId> [--wait [--interval 3s] [--timeout 10m]]")
+		return badArgs("用法: yc task get <taskId> [--wait [--interval 3s] [--timeout 10m]]")
 	}
 	query.TaskID = fs.Arg(0)
 	_, client, err := newCloudClient()

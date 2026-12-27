@@ -1,12 +1,13 @@
-import { Navigate, useSearchParams } from "react-router";
+import { Navigate, useLocation } from "react-router";
 
-/**
- * 保留 /bridge/pair 深链兼容桌面客户端与 CLI：直接跳转到 /bridge 并自动弹出配对弹窗。
- */
+import { mcpDevicesPath } from "@/lib/workspace-routes";
+
+// 桌面客户端和 CLI 仍可使用原来的 /bridge/pair 深链。
 export default function BridgePairPage() {
-    const [searchParams] = useSearchParams();
-    const rawCode = (searchParams.get("code") || "").trim();
-    const target = rawCode ? `/bridge?pair=${encodeURIComponent(rawCode)}` : "/bridge?pair=1";
-
-    return <Navigate to={target} replace />;
+    const { search, hash } = useLocation();
+    const params = new URLSearchParams(search);
+    const code = params.get("code")?.trim() || params.get("pair")?.trim();
+    params.delete("code");
+    params.set("pair", code || "1");
+    return <Navigate to={mcpDevicesPath({ search: params.toString(), hash })} replace />;
 }

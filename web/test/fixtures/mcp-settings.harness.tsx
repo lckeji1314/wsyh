@@ -3,6 +3,7 @@ import { Window } from "happy-dom";
 import type { ReactNode } from "react";
 import type { MCPConnection, MCPConnectionInput, MCPServerTemplate } from "../../src/services/api/agent-mcp";
 import type { MCPAccessToken, MCPAccessTokenInput, MCPAccessTokenUpdateInput, MCPInstallationCreated } from "../../src/services/api/mcp-server";
+import type { MCPClientConsent, MCPTrustClient, MCPClientTrust } from "../../src/services/api/mcp-trust";
 import type { MCPWork } from "../../src/services/api/mcp-work";
 
 const dom = new Window({ url: "http://localhost/", settings: { device: { prefersReducedMotion: "reduce" } } });
@@ -46,7 +47,8 @@ const { MCPConnectionEditor } = await import("../../src/components/mcp/mcp-conne
 const { AgentConnectorsBar } = await import("../../src/components/canvas/canvas-cloud-agent-connectors");
 const { QuickConnect, TokenManager } = await import("../../src/pages/mcp/mcp-access-setup");
 const { default: MCPAccessPage } = await import("../../src/pages/mcp");
-const { MemoryRouter } = await import("react-router");
+const { MemoryRouter, useLocation } = await import("react-router");
+const { MCPTrustPrompt, TrustedClients } = await import("../../src/pages/mcp/client-trust");
 const { ApiError, http } = await import("../../src/services/api/request");
 const { useUserStore } = await import("../../src/stores/use-user-store");
 const template: MCPServerTemplate = {
@@ -187,6 +189,220 @@ function modelOperation(id: string) {
     };
 }
 
+function emptyWorkspaceList(path: string) {
+    if (path === "/mcp-access/tokens") return { items: [] };
+    if (path === "/mcp-access/trust") return { pending: [], clients: [] };
+    if (path === "/mcp-access/works") return { items: [], total: 0, page: 1, pageSize: 20 };
+    if (path === "/mcp-access/operations") return { items: [], pendingCount: 0, page: 1, hasMore: false };
+    throw new Error("Unexpected GET " + path);
+}
+
+function CurrentPath() {
+    const location = useLocation();
+    return <output data-mcp-test-path>{location.pathname + location.search}</output>;
+}
+function workspaceTab(title: string) {
+    return [...host.querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')].find((tab) => tab.textContent?.startsWith(title));
+}
+test("MCP 接入共用一个工作区，设备页签跟随功能开关，审批子项切换同步更新地址", async () => {
+    const { features, setFeatures } = useUserStore.getState();
+    get.mockImplementation(async (path: string) => emptyWorkspaceList(path));
+    try {
+        setFeatures({ ...features, localBridgeEnabled: false });
+        await render(
+            <MemoryRouter initialEntries={["/mcp"]}>
+                <MCPAccessPage />
+                <CurrentPath />
+            </MemoryRouter>,
+        );
+        expect(workspaceTab("快速接入")?.getAttribute("aria-selected")).toBe("true");
+        expect(workspaceTab("已信任连接")).toBeTruthy();
+        expect(workspaceTab("本地设备")).toBeUndefined();
+        expect(host.querySelector('a[href*="tab=devices"]')).toBeNull();
+        await act(async () => setFeatures({ ...features, localBridgeEnabled: true }));
+        await settle();
+        expect(workspaceTab("本地设备")).toBeTruthy();
+        const choices = host.querySelector('[aria-label="接入方式"]');
+        expect(choices?.textContent).toContain("远程接入");
+        expect(choices?.querySelector('a[href="/mcp?tab=devices&guide=desktop"]')?.textContent).toContain("本机连接");
+        expect(choices?.textContent).not.toContain("影策");
+        await act(async () => workspaceTab("审批中心")!.click());
+        await settle();
+        const approval = (title: string) => [...host.querySelectorAll<HTMLButtonElement>('[aria-label="审批类型"] button[role="radio"]')].find((tab) => tab.textContent?.startsWith(title));
+        const path = () => host.querySelector("[data-mcp-test-path]")?.textContent;
+        expect(path()).toBe("/mcp?tab=operations");
+        expect(approval("画布生成")?.getAttribute("aria-checked")).toBe("true");
+        await act(async () => approval("创作与协作")!.click());
+        await settle();
+        expect(path()).toBe("/mcp?tab=works");
+        expect(approval("创作与协作")?.getAttribute("aria-checked")).toBe("true");
+        expect(host.querySelector(".mcp-access-section-header h3")?.textContent).toBe("创作与协作");
+        await act(async () => approval("画布生成")!.click());
+        await settle();
+        expect(path()).toBe("/mcp?tab=operations");
+        await act(async () => workspaceTab("已信任连接")!.click());
+        await settle();
+        expect(path()).toBe("/mcp?tab=tokens");
+        expect(get.mock.calls.some(([url]) => url === "/mcp-access/trust")).toBe(true);
+    } finally {
+        await act(async () => setFeatures(features));
+    }
+});
+
+function trustRequest(overrides: Partial<MCPClientConsent> = {}): MCPClientConsent {
+    return {
+        id: "req-persona",
+        credentialId: "cred-a",
+        clientName: "Codex",
+        tokenId: "authorization-a",
+        tokenName: "创作授权",
+        tokenRevision: 7,
+        feature: "digital_human",
+        status: "pending",
+        scopes: ["digital_human_read", "digital_human_write"],
+        canvasCount: 0,
+        canvasIds: [],
+        title: "Codex 请求访问数字人功能",
+        description: "允许查看和编辑你的数字人档案及创作记录。涉及生成费用和素材使用权时仍需确认。",
+        toolName: "persona_record_list",
+        onceHint: "仅允许当前数字人请求",
+        alwaysHint: "仅限这次安装，在授权到期前允许",
+        createdAt: new Date(Date.now() - 30_000).toISOString(),
+        expiresAt: new Date(Date.now() + 120_000).toISOString(),
+        ...overrides,
+    };
+}
+
+function trustClient(request: MCPClientConsent, grants: MCPClientConsent[] = []): MCPTrustClient {
+    const { credentialId, clientName, tokenId, tokenName, tokenRevision, canvasCount, createdAt } = request;
+    return { credentialId, clientName, tokenId, tokenName, tokenRevision, canvasCount, createdAt, trustMode: true, grants, expiresAt: new Date(Date.now() + 600_000).toISOString() };
+}
+
+function TrustSurface() {
+    const userId = useUserStore((state) => state.user?.id);
+    return userId ? (
+        <>
+            <MCPTrustPrompt key={userId} userId={userId} />
+            <TrustedClients userId={userId} />
+        </>
+    ) : null;
+}
+
+async function renderTrust(data: MCPClientTrust, url = "/mcp?tab=tokens") {
+    get.mockImplementation(async (path: string) => (path === "/mcp-access/trust" ? { ...data } : emptyWorkspaceList(path)));
+    post.mockImplementation(async (path: string) => {
+        data.pending = data.pending.filter((item) => path !== "/mcp-access/trust/requests/" + item.id + "/decision");
+        data.clients = data.clients
+            .filter((item) => path !== "/mcp-access/trust/clients/" + item.credentialId + "/revoke")
+            .map((client) => ({ ...client, grants: client.grants.filter((item) => path !== "/mcp-access/trust/requests/" + item.id + "/revoke") }));
+        return { ok: true };
+    });
+    await render(
+        <MemoryRouter initialEntries={[url]}>
+            <TrustSurface />
+        </MemoryRouter>,
+    );
+    await settle();
+}
+
+for (const [buttonText, decision] of [
+    ["拒绝", "reject"],
+    ["仅本次允许", "once"],
+    ["始终允许", "always"],
+]) {
+    test("客户端按本人选择处理申请，不触发制作或费用审批 · " + buttonText, async () => {
+        const request = trustRequest();
+        await renderTrust({ pending: [request], clients: [trustClient(request)] });
+        const dialog = document.querySelector('[role="dialog"]');
+        expect(dialog?.textContent).toContain(request.title);
+        expect(dialog?.textContent).toContain(request.description);
+        expect(post.mock.calls).toHaveLength(0);
+        await click(buttonText);
+        expect(post.mock.calls).toHaveLength(1);
+        expect(post.mock.calls[0].slice(0, 2)).toEqual(["/mcp-access/trust/requests/" + request.id + "/decision", { decision, tokenRevision: request.tokenRevision }]);
+    });
+}
+
+test("关闭首次连接请求不代表同意，稍后可在已信任连接重新打开并确认", async () => {
+    const request = trustRequest({ id: "req-first", feature: "connection", title: "Codex 请求连接", description: "确认本次客户端安装。", toolName: "", scopes: ["read", "skills", "resources"] });
+    await renderTrust({ pending: [request], clients: [trustClient(request)] });
+    const close = document.querySelector<HTMLButtonElement>('[role="dialog"] .ant-modal-close')!;
+    await act(async () => close.click());
+    await settle();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(post.mock.calls).toHaveLength(0);
+    await click("查看申请");
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(request.title);
+    await click("始终允许");
+    expect(post.mock.calls).toHaveLength(1);
+    expect(post.mock.calls[0].slice(0, 2)).toEqual(["/mcp-access/trust/requests/req-first/decision", { decision: "always", tokenRevision: 7 }]);
+});
+
+test("同一授权的两份安装通过申请编号分别确认，直达链接优先于第一条待处理申请", async () => {
+    const first = trustRequest();
+    const next = trustRequest({ id: "req-second", credentialId: "cred-b", clientName: "Cursor", title: "Cursor 请求访问数字人功能" });
+    await renderTrust({ pending: [first, next], clients: [trustClient(first), trustClient(next)] }, "/mcp?tab=tokens&accessRequest=req-second");
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(next.title);
+    expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain(first.title);
+    await click("仅本次允许");
+    expect(post.mock.calls).toHaveLength(1);
+    expect(post.mock.calls[0][0]).toBe("/mcp-access/trust/requests/req-second/decision");
+});
+
+test("已过期的申请不能继续批准", async () => {
+    const expired = trustRequest({ expiresAt: new Date(Date.now() - 1_000).toISOString() });
+    await renderTrust({ pending: [expired], clients: [trustClient(expired)] }, "/mcp?tab=tokens&accessRequest=req-persona");
+    expect([...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].some((item) => !item.disabled && item.textContent?.includes("允许"))).toBe(false);
+    expect(post.mock.calls).toHaveLength(0);
+});
+
+test("切换账号后不展示旧账号迟到的连接请求与客户端", async () => {
+    const request = trustRequest();
+    let finish!: (value: MCPClientTrust) => void;
+    const deferred = new Promise<MCPClientTrust>((resolve) => {
+        finish = resolve;
+    });
+    get.mockImplementation(async (path: string) => {
+        if (path !== "/mcp-access/trust") return emptyWorkspaceList(path);
+        return useUserStore.getState().user?.id === "user-a" ? deferred : { pending: [], clients: [] };
+    });
+    await render(
+        <MemoryRouter initialEntries={["/mcp?tab=tokens"]}>
+            <TrustSurface />
+        </MemoryRouter>,
+    );
+    expect(get.mock.calls.some(([path]) => path === "/mcp-access/trust")).toBe(true);
+    await act(async () => account("user-b"));
+    await settle();
+    await act(async () => finish({ pending: [request], clients: [trustClient(request)] }));
+    await settle();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.textContent).not.toContain(request.clientName);
+    expect(post.mock.calls).toHaveLength(0);
+});
+
+test("撤销单项权限和整份安装都需确认，保留同一授权的其他安装", async () => {
+    const grant = trustRequest({ status: "always" });
+    const other = trustRequest({ credentialId: "cred-b", clientName: "Cursor" });
+    await renderTrust({ pending: [], clients: [trustClient(grant, [grant]), trustClient(other)] });
+    const card = () => [...host.querySelectorAll<HTMLElement>(".mcp-trust-client")].find((item) => item.textContent?.includes(grant.clientName))!;
+    const details = card().querySelector<HTMLDetailsElement>("details")!;
+    if (!details.open) await act(async () => details.querySelector("summary")!.click());
+    await click("撤销权限");
+    expect(post.mock.calls).toHaveLength(0);
+    await click("确认撤销");
+    expect(post.mock.calls[0].slice(0, 2)).toEqual(["/mcp-access/trust/requests/req-persona/revoke", { tokenRevision: 7 }]);
+    const revoke = [...card().querySelectorAll("button")].find((item) => item.textContent?.includes("撤销连接"))!;
+    await act(async () => revoke.click());
+    await settle();
+    expect(post.mock.calls).toHaveLength(1);
+    await click("确认撤销");
+    expect(post.mock.calls).toHaveLength(2);
+    expect(post.mock.calls[1].slice(0, 2)).toEqual(["/mcp-access/trust/clients/cred-a/revoke", { tokenRevision: 7, tokenId: grant.tokenId }]);
+    expect(host.textContent).toContain(other.clientName);
+    expect(host.textContent).not.toContain(grant.clientName);
+});
+
 test("操作记录区分最终积分与报价，提供准确的节点和审批入口", async () => {
     get.mockImplementation(async (path: string, options?: { params?: { kind?: string } }) => {
         if (path.endsWith("/tokens")) return { items: [] };
@@ -200,7 +416,7 @@ test("操作记录区分最终积分与报价，提供准确的节点和审批�
                 hasMore: false,
             };
         if (path.endsWith("/operations")) return { items: [], page: 1, hasMore: false, pendingCount: 1 };
-        throw new Error(path);
+        return emptyWorkspaceList(path);
     });
     await render(
         <MemoryRouter initialEntries={["/mcp?tab=history"]}>
@@ -220,7 +436,7 @@ test("MCP approvals show full 3D input, an independent pending count, and withdr
         if (path.endsWith("/tokens")) return { items: [] };
         if (path.endsWith("/operations")) return { items: [{ ...item, generation: undefined, title: "模型 a1" }], page: 1, hasMore: true, pendingCount: 77 };
         if (path.endsWith("/a1")) return item;
-        throw new Error(path);
+        return emptyWorkspaceList(path);
     });
     post.mockImplementation(async (_path: string, input: { decision: string }) => {
         item.status = input.decision === "approve" ? "approved" : "rejected";
@@ -245,7 +461,11 @@ test("MCP approvals show full 3D input, an independent pending count, and withdr
 
 test("MCP batch approval only confirms selected items and their exact sum", async () => {
     const items = [modelOperation("a1"), modelOperation("a2")];
-    get.mockImplementation(async (path: string) => (path.endsWith("/batch") ? { items } : { items: [], pendingCount: 2, page: 1, hasMore: false }));
+    get.mockImplementation(async (path: string) => {
+        if (path.endsWith("/batch")) return { items };
+        if (path.endsWith("/operations")) return { items: [], pendingCount: 2, page: 1, hasMore: false };
+        return emptyWorkspaceList(path);
+    });
     post.mockResolvedValue({ count: 1, decision: "approve" });
     await render(
         <MemoryRouter initialEntries={["/mcp?batch=a1,a2"]}>
@@ -287,7 +507,7 @@ async function renderWorkApproval({ personConsent = true, capMicrocredits = 2_50
         if (path === "/mcp-access/operations") return { items: [], pendingCount: 0, page: 1, hasMore: false };
         if (path === "/mcp-access/works") return { items: [work.status === "pending" ? earlier : work], total: 1, page: 1, pageSize: 20 };
         if (path === "/mcp-access/works/work-a") return work;
-        throw new Error(path);
+        return emptyWorkspaceList(path);
     });
     post.mockImplementation(async () => {
         work = { ...work, status: "submitted" };
@@ -643,7 +863,7 @@ function installationResult(tokenId: string): MCPInstallationCreated {
         id: "installation-a",
         tokenId,
         status: "pending",
-        prompt: "请为当前 Agent 安装影策 MCP。一次性测试凭据 wsyh_setup_fixture_only。",
+        prompt: "请为当前 Agent 安装 MCP。一次性测试凭据 wsyh_setup_fixture_only。",
         guideURL: "http://localhost/api/mcp-install/guide/fixture",
         guideSHA256: "fixture-guide-sha256",
         expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
@@ -703,11 +923,43 @@ async function toggleAuthorization(value: string) {
     await settle();
 }
 
-function expectManualScopeSelection() {
+async function renderQuickConnect() {
+    await render(
+        <MemoryRouter initialEntries={["/mcp"]}>
+            <QuickConnect userId="user-a" />
+        </MemoryRouter>,
+    );
+}
+
+async function renderTokenManager() {
+    await render(
+        <MemoryRouter initialEntries={["/mcp?tab=tokens"]}>
+            <TokenManager userId="user-a" onConnect={() => {}} />
+        </MemoryRouter>,
+    );
+}
+
+async function openAdvancedSettings() {
+    const advanced = document.querySelector<HTMLDetailsElement>(".mcp-access-trust-settings")!;
+    expect(advanced.open).toBe(false);
+    await act(async () => advanced.querySelector("summary")!.click());
+    await settle();
+    expect(advanced.open).toBe(true);
+}
+
+async function newManualAuthorization() {
+    await renderQuickConnect();
+    await openAdvancedSettings();
+    expect(authorizationChoice("confirm").checked).toBe(true);
+    await toggleAuthorization("manual");
+    expect(authorizationChoice("manual").checked).toBe(true);
+}
+
+function expectManualScopeSelection(editing = false) {
     const form = document.querySelector(".mcp-access-authorization-form")!;
     expect(form.textContent).not.toContain("快捷授权方案");
     const radios = [...form.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
-    expect(radios.map((input) => input.value)).toEqual(["all", "selected"]);
+    expect(radios.map((input) => input.value).sort()).toEqual(editing ? ["all", "selected"] : ["all", "confirm", "manual", "selected"]);
 }
 
 function expectScopeGroups(selected: number, mode: "standard" | "ecommerce" | "restricted" = "standard") {
@@ -752,9 +1004,104 @@ async function openScopeSummary() {
     return summary;
 }
 
+test("默认按需授权先收起高级范围，切换手动不继承申请上限，指定画布约束两种设置", async () => {
+    const { features, setFeatures } = useUserStore.getState();
+    get.mockImplementation(async (path: string) => (path === "/canvas-projects" ? { projects: [], hasMore: false } : emptyWorkspaceList(path)));
+    post.mockResolvedValue({ items: [{ name: "canvas_get_state", readOnly: true, description: "读取画布" }] });
+    try {
+        setFeatures({ ...features, ecommerceEnabled: true, teamsEnabled: true, localBridgeEnabled: true, shortDramaEnabled: true });
+        await renderQuickConnect();
+        expect(host.textContent).toContain("按需确认");
+        expect(host.querySelector(".mcp-capabilities")).toBeNull();
+        expect(post.mock.calls).toHaveLength(0);
+        await openAdvancedSettings();
+        expect(authorizationChoice("confirm").checked).toBe(true);
+        expectScopeGroups(19, "ecommerce");
+        expect(host.textContent).toContain("查看 1 项可申请工具");
+        await toggleAuthorization("digital_human_write");
+        expectScopeGroups(18, "ecommerce");
+        await toggleAuthorization("manual");
+        expectScopeGroups(3, "ecommerce");
+        await toggleAuthorization("write");
+        await toggleAuthorization("confirm");
+        expectScopeGroups(18, "ecommerce");
+        expect(authorizationChoice("digital_human_write").checked).toBe(false);
+        await toggleAuthorization("selected");
+        expectScopeGroups(7, "restricted");
+        await toggleAuthorization("manual");
+        expectScopeGroups(4, "restricted");
+        await toggleAuthorization("all");
+        await toggleAuthorization("confirm");
+        expectScopeGroups(7, "ecommerce");
+        expect(accountScopes.some((scope) => authorizationChoice(scope).checked)).toBe(false);
+    } finally {
+        await act(async () => setFeatures(features));
+    }
+});
+
+test("新建按需连接排除未开放功能，安装待本人确认时展示精确申请入口并清除提示词", async () => {
+    const tokens: MCPAccessToken[] = [];
+    const result = installationResult("new-trust");
+    get.mockImplementation(async (path: string) => {
+        if (path === "/mcp-access/tokens") return { items: [...tokens] };
+        if (path === "/mcp-access/installations/installation-a") return { id: result.id, tokenId: result.tokenId, status: "awaiting_trust", accessRequestId: "approve-a", clientName: "Codex", expiresAt: result.expiresAt };
+        throw new Error(path);
+    });
+    post.mockImplementation(async (path: string, body: MCPAccessTokenInput) => {
+        if (path === "/mcp-access/tokens") {
+            const created = accessAuthorization({ ...body, id: result.tokenId, revision: 1 });
+            tokens.push(created);
+            return { accessToken: created, token: "fixture-only" };
+        }
+        if (path === "/mcp-access/installations") return result;
+        throw new Error(path);
+    });
+    await renderQuickConnect();
+    expect(document.querySelector<HTMLDetailsElement>(".mcp-access-trust-settings")?.open).toBe(false);
+    await click("生成安装提示词");
+    expect(post.mock.calls.map(([path]) => path)).toEqual(["/mcp-access/tokens", "/mcp-access/installations"]);
+    const creation = post.mock.calls[0][1] as MCPAccessTokenInput;
+    expect(creation.trustMode).toBe(true);
+    expect([...creation.scopes].sort()).toEqual(
+        ["read", "skills", "resources", "write", "generate", "projects", "memory", "account", "drama_read", "drama_write", "remake_read", "remake_write", "digital_human_read", "digital_human_write", "transfer"].sort(),
+    );
+    expect(host.textContent).toContain("等待本人确认");
+    expect(host.querySelector("a[href='/mcp?tab=tokens&accessRequest=approve-a']")).toBeTruthy();
+    expect(installationPrompt()).toBeNull();
+    expect(cachedAccessData()).not.toContain(result.prompt);
+    expect(host.textContent).not.toContain("已验证连接");
+});
+
+test("按需授权不接受后端降级成手动授权，不继续安装", async () => {
+    get.mockResolvedValue({ items: [] });
+    post.mockResolvedValue({ accessToken: accessAuthorization() });
+    await renderQuickConnect();
+    await click("生成安装提示词");
+    expect(post.mock.calls.map(([path]) => path)).toEqual(["/mcp-access/tokens"]);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("按需授权");
+    expect(installationPrompt()).toBeNull();
+});
+
+test("按需授权编辑时禁止切换为手动，保存只提交用户选定的上限", async () => {
+    const token = accessAuthorization({ trustMode: true, scopes: ["read", "skills", "resources", "memory"] });
+    get.mockResolvedValue({ items: [token] });
+    patch.mockImplementation(async (_path, payload) => ({ ...token, ...(payload as MCPAccessTokenUpdateInput), revision: token.revision + 1 }));
+    await renderTokenManager();
+    await click("编辑");
+    await openAdvancedSettings();
+    expect(document.querySelector('.mcp-access-authorization-form input[value="manual"]')).toBeNull();
+    expect(document.querySelector('.mcp-access-authorization-form input[value="confirm"]')).toBeNull();
+    expect(authorizationChoice("memory").checked).toBe(true);
+    await toggleAuthorization("memory");
+    await click("保存授权");
+    expect(patch.mock.calls).toHaveLength(1);
+    expect(patch.mock.calls[0][1]).toMatchObject({ scopes: ["read", "skills", "resources"], expectedRevision: token.revision });
+    expect(patch.mock.calls[0][1]).not.toHaveProperty("trustMode");
+});
+
 test("MCP 权限标签支持键盘切换，汇总只列已选功能并可返回原标签或跳转到对应分组", async () => {
     get.mockResolvedValue({ items: [] });
-    await render(<QuickConnect userId="user-a" />);
+    await newManualAuthorization();
     let tab = expectActiveScope("画布与素材");
     for (const [key, target] of [
         ["ArrowRight", "专项创作"],
@@ -796,7 +1143,7 @@ test("MCP 授权按电商开关展示读取电商，关闭后可撤销已选权�
     get.mockImplementation(async (path) => (path === "/canvas-projects" ? { projects: [], hasMore: false } : { items: [] }));
     try {
         setFeatures({ ...features, ecommerceEnabled: true });
-        await render(<QuickConnect userId="user-a" />);
+        await newManualAuthorization();
         expectScopeGroups(3, "ecommerce");
         expect(authorizationChoice("ecommerce").checked).toBe(false);
         await toggleAuthorization("ecommerce");
@@ -818,7 +1165,7 @@ test("MCP 授权按电商开关展示读取电商，关闭后可撤销已选权�
     }
 });
 
-test("MCP 新建授权默认仅读取画布、技能和素材，手动勾选后指定画布会清除全局权限", async () => {
+test("MCP 新建时切换到手动授权默认仅读取画布、技能和素材，指定画布会清除全局权限", async () => {
     get.mockImplementation(async (path) => {
         if (path === "/mcp-access/tokens") return { items: [] };
         if (path === "/canvas-projects") return { projects: [], hasMore: false };
@@ -829,7 +1176,7 @@ test("MCP 新建授权默认仅读取画布、技能和素材，手动勾选后�
         const { scopes } = input as MCPAccessTokenInput;
         return { items: scopes.includes("account") ? [{ name: "account_balance", readOnly: true, description: "查询余额" }] : [] };
     });
-    await render(<QuickConnect userId="user-a" />);
+    await newManualAuthorization();
     expectManualScopeSelection();
     expectScopeGroups(3);
     for (const scope of ["read", "skills", "resources"]) expect(authorizationChoice(scope).checked).toBe(true);
@@ -864,9 +1211,9 @@ test("MCP 授权编辑保留明确勾选的权限，撤销读取同时移除对�
     const token = accessAuthorization({ scopes: ["read", "write", "resources", "generate", ...accountScopes] });
     get.mockResolvedValue({ items: [token] });
     patch.mockImplementation(async (_path, input) => ({ ...token, ...(input as MCPAccessTokenUpdateInput), revision: token.revision + 1 }));
-    await render(<TokenManager userId="user-a" onConnect={() => {}} />);
+    await renderTokenManager();
     await click("编辑");
-    expectManualScopeSelection();
+    expectManualScopeSelection(true);
     expectScopeGroups(15);
     expect(accountScopes.every((scope) => authorizationChoice(scope).checked)).toBe(true);
     for (const read of ["drama_read", "remake_read", "digital_human_read", "bridge_read", "resources"]) await toggleAuthorization(read);
@@ -881,7 +1228,7 @@ test("MCP 授权编辑保留明确勾选的权限，撤销读取同时移除对�
     expect([...saved.scopes].sort()).toEqual(["account", "generate", "read", "resources", "write"]);
 });
 
-test("快速接入新建授权并规范化 IP，安装提示词和原始令牌不进入缓存", async () => {
+test("快速接入新建手动授权并规范化 IP，安装提示词和原始令牌不进入缓存", async () => {
     const tokens: MCPAccessToken[] = [];
     const created = accessAuthorization({ id: "created-authorization", name: "我的 Agent", revision: 1 });
     const result = installationResult(created.id);
@@ -904,11 +1251,13 @@ test("快速接入新建授权并规范化 IP，安装提示词和原始令牌�
         throw new Error(`Unexpected POST ${path}`);
     });
 
-    await render(<QuickConnect userId="user-a" />);
+    await newManualAuthorization();
     expect(field("授权备注").value).toBe("我的 Agent");
     for (let attempt = 0; attempt < 40 && !host.querySelector(".mcp-capabilities summary"); attempt++) await settle();
     expect(host.textContent).toContain("查看 1 项可用工具");
-    expect(post.mock.calls.map(([path]) => path)).toEqual(["/mcp-access/capabilities/preview"]);
+    expect(post.mock.calls.length).toBeGreaterThan(0);
+    expect(post.mock.calls.every(([path]) => path === "/mcp-access/capabilities/preview")).toBe(true);
+    expect(post.mock.calls.at(-1)?.[1]).toEqual({ scopes: ["read", "skills", "resources"], restricted: false });
     expect(host.textContent).not.toContain("Agent 客户端");
     expect(host.textContent).not.toContain("config.toml");
     expect(host.textContent).not.toContain("YINGCE_MCP_TOKEN");
@@ -921,7 +1270,7 @@ test("快速接入新建授权并规范化 IP，安装提示词和原始令牌�
 
     const writes = post.mock.calls.filter(([path]) => path !== "/mcp-access/capabilities/preview");
     expect(writes[0][0]).toBe("/mcp-access/tokens");
-    expect(writes[0][1]).toMatchObject({ name: "我的 Agent", scopes: ["read", "skills", "resources"], allowedIPs: ["203.0.113.8", "2001:db8::/64", "198.51.100.7"], canvasIds: [], expiresInDays: 30 });
+    expect(writes[0][1]).toMatchObject({ name: "我的 Agent", trustMode: false, scopes: ["read", "skills", "resources"], allowedIPs: ["203.0.113.8", "2001:db8::/64", "198.51.100.7"], canvasIds: [], expiresInDays: 30 });
     expect(writes[1][0]).toBe("/mcp-access/installations");
     expect(writes[1][1]).toMatchObject({ tokenId: created.id, expectedRevision: 1, endpoint: "http://localhost/api/mcp" });
     expect(installationPrompt()?.value).toBe(result.prompt);
@@ -946,7 +1295,7 @@ test("快速接入复用已有授权，安装失败不显示提示词，领取�
         throw new Error(`Unexpected GET ${path}`);
     });
     post.mockRejectedValueOnce(new Error("安装资料暂不可用")).mockResolvedValue(result);
-    await render(<QuickConnect userId="user-a" />);
+    await renderQuickConnect();
     expect(host.textContent).toContain(token.name);
     expect(document.querySelector('input[placeholder="例如：我的创作 Agent"]')).toBeNull();
     await click("生成安装提示词");
@@ -955,7 +1304,7 @@ test("快速接入复用已有授权，安装失败不显示提示词，领取�
     await click("生成安装提示词");
     expect(post.mock.calls.map((call) => call[0])).toEqual(["/mcp-access/installations", "/mcp-access/installations"]);
     expect(post.mock.calls[1][1]).toMatchObject({ tokenId: token.id, expectedRevision: token.revision });
-    expect(installationPrompt()?.value).toBe(result.prompt);
+    expect(installationPrompt()).toBeNull();
     expect(host.textContent).toContain("已领取，等待连接验证");
     expect(host.textContent).not.toContain("已验证连接");
 });
@@ -979,7 +1328,11 @@ test("快速接入切换账号后丢弃上一账号迟到的安装提示词", as
         const userId = useUserStore((state) => state.user?.id);
         return userId ? <QuickConnect key={userId} userId={userId} /> : null;
     }
-    await render(<AccountQuickConnect />);
+    await render(
+        <MemoryRouter>
+            <AccountQuickConnect />
+        </MemoryRouter>,
+    );
     await click("生成安装提示词");
     await act(async () => account("user-b"));
     await settle();
@@ -999,7 +1352,7 @@ test("授权编辑携带修订号，冲突后重新载入再保存且不更换�
         throw new Error(`Unexpected GET ${path}`);
     });
     patch.mockRejectedValueOnce(new ApiError("授权已被修改", { status: 409 }));
-    await render(<TokenManager userId="user-a" onConnect={() => {}} />);
+    await renderTokenManager();
     await click("编辑");
     await input("授权备注", "我修改的备注");
     await click("保存授权");
@@ -1038,7 +1391,8 @@ test("未识别可信访问 IP 时不提供一键添加，关闭限制保存空�
         if (path === "/mcp-access/installations") throw new Error("结束测试安装请求");
         throw new Error(`Unexpected POST ${path}`);
     });
-    await render(<QuickConnect userId="user-a" />);
+    await renderQuickConnect();
+    await openAdvancedSettings();
     await act(async () => field("限制访问 IP").click());
     await settle();
     expect(document.body.textContent).toContain("当前网络未提供可信访问 IP");

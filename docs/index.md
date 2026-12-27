@@ -44,7 +44,7 @@
 - [Docker 部署](../AGENTS.md#7-本地开发部署和数据目录)：默认服务器官方 Release + `docker-compose.deploy.yml` + Host Updater 方案
 - [在线更新与安全回退](content/docs/backend/system-update.mdx)：受管部署条件、备份、迁移与回退
 - [私有在线更新](design/dynamic-update.md)介绍私有分支上传、手动发版与更新器配置。
-- [功能清单](content/docs/overview/features.mdx) · [工作台导航](content/docs/overview/features.mdx#可自定义工作台导航) · [快速开始](../README.md#快速开始) · [本地连接与 CLI / Agent 接入](content/docs/overview/bridge-cli.mdx)
+- [功能清单](content/docs/overview/features.mdx) · [工作台导航](content/docs/overview/features.mdx#可自定义工作台导航) · [快速开始](../README.md#快速开始) · [本地设备与创作连接器](content/docs/overview/bridge-cli.mdx)
 - [待测试](content/docs/progress/pending-test.mdx)（长日志按需检索，不整篇载入上下文）
 
 ---
@@ -59,7 +59,7 @@
 - [资源访问与 OSS/CDN 分发架构重构](design/resource-delivery-architecture.md)
 - [画布批量生成一致性治理](design/canvas-consistency-repair.mdx) · [画布节点可读性](design/canvas-node-visual-contrast.mdx) · [画布浮动控件](design/canvas-floating-controls.mdx)
 - [站点及外观与皮肤主题设计合同](design/site-appearance-and-skins.mdx) · [UI 皮肤库架构设计](design/ui-skin-library.mdx) · [工作区外壳设计沉淀](design/workspace-shell-design.mdx)
-- [用户诊断包设计](design/user-diagnostic-bundle.mdx) · [yingce-bridge 多设备本地执行架构](design/yingce-bridge-architecture.md)
+- [用户诊断包设计](design/user-diagnostic-bundle.mdx) · [创作连接器多设备本地执行架构](design/yingce-bridge-architecture.md)
 
 ### 现行架构决策（`docs/adr/`）与自研组件计划（`docs/plans/`）
 - [ADR-0008：自研 UI 组件层与 AntD 替换](adr/0008-ui-component-layer-antd-replacement.md)（实施计划见 [ui-kit-rollout-plan.mdx](plans/ui-kit-rollout-plan.mdx)，组件规范见 [ui-design-system.mdx](plans/ui-design-system.mdx)）

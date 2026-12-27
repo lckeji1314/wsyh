@@ -719,6 +719,88 @@ func TestMCPMediaExactDecimalAndDiscovery(t *testing.T) {
 	}
 }
 
+func TestMCPMediaClientTrustIsolation(t *testing.T) {
+	ctx := context.Background()
+	s, db, manual, _ := mcpMediaFixture(t)
+	created, err := s.CreateMCPAccessToken("user", MCPAccessTokenInput{Name: "shared", TrustMode: true, Scopes: manual.Scopes, CanvasIDs: manual.CanvasIDs, ExpiresInDays: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := created.AccessToken
+	call := func(p *MCPAccessPrincipal, name string, args any, wantError bool) any {
+		t.Helper()
+		raw, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := s.MCPCallTool(ctx, p, name, raw)
+		if (err != nil) != wantError || err == nil && IsMCPTrustResponse(v) {
+			t.Fatalf("%s: err=%v wantError=%v, consent=%t", name, err, wantError, IsMCPTrustResponse(v))
+		}
+		return v
+	}
+	install := func() *MCPAccessPrincipal {
+		t.Helper()
+		id := newID()
+		now := time.Now().UTC()
+		client := model.MCPClientCredential{UserID: "user", TokenID: token.ID, ID: id, Name: "Codex", TokenHash: mcpAccessTokenHash(id), TokenPrefix: "client", CreatedAt: now}
+		if err := db.Create(&client).Error; err != nil {
+			t.Fatal(err)
+		}
+		consent := model.MCPClientConsent{ID: newID(), UserID: "user", TokenID: token.ID, CredentialID: id, TokenRevision: token.Revision, Feature: "connection", Status: "always", DecidedAt: &now, ExpiresAt: token.ExpiresAt}
+		if err := db.Create(&consent).Error; err != nil {
+			t.Fatal(err)
+		}
+		return &MCPAccessPrincipal{UserID: "user", TokenID: token.ID, SourceName: client.Name, CredentialID: id, TrustMode: true, Revision: token.Revision, Scopes: token.Scopes, CanvasIDs: token.CanvasIDs}
+	}
+	first, second := install(), install()
+	input := map[string]any{"canvasId": "agent-canvas", "mode": "video", "channelId": "channel", "channelModelKey": "seedance-test", "prompt": "测试镜头", "referenceNodeIds": []string{"hero", "cat"}, "durationSeconds": 12, "size": "9:16", "videoGenerateAudio": true, "idempotencyKey": "isolation-media-1", "maxCredits": 1}
+	id := call(first, "generate_media", input, false).(map[string]any)["operationId"].(string)
+	call(second, "generate_media", input, true)
+	call(second, "operation_get", map[string]any{"operationId": id}, true)
+	page := call(second, "operation_list", map[string]any{}, false).(*repository.MCPOperationPage)
+	if page.PendingCount != 0 || len(page.Items) != 0 {
+		t.Fatal("another installation saw pending receipts")
+	}
+	if _, err := s.MCPDecideOperation(ctx, "user", id, "approve"); err != nil {
+		t.Fatal(err)
+	}
+	call(second, "generation_submit", map[string]any{"operationId": id}, true)
+	call(second, "generation_submit_batch", map[string]any{"operationIds": []string{id}}, true)
+	result := call(first, "generation_submit", map[string]any{"operationId": id}, false).(map[string]any)
+	taskID := result["taskIds"].([]string)[0]
+	for _, name := range []string{"task_get", "task_wait", "task_cancel"} {
+		call(second, name, map[string]any{"taskId": taskID}, true)
+	}
+	items := call(second, "task_get_batch", map[string]any{"taskIds": []string{taskID}}, false).(map[string]any)["items"].([]map[string]any)
+	if len(items) != 1 || items[0]["unavailable"] != true {
+		t.Fatal("other installation saw task details")
+	}
+	call(first, "task_get", map[string]any{"taskId": taskID}, false)
+	input["idempotencyKey"] = "isolation-media-2"
+	pending := call(first, "generate_media", input, false).(map[string]any)["operationId"].(string)
+	if err := s.RevokeMCPTrustedClient(ctx, "user", token.ID, first.CredentialID, token.Revision); err != nil {
+		t.Fatal(err)
+	}
+	row, err := s.repo.MCPOperationForUser("user", pending)
+	if err != nil || row.Status != model.MCPOperationFailed {
+		t.Fatalf("unsubmitted receipt not retired: %v %#v", err, row)
+	}
+	if _, err := s.MCPDecideOperation(ctx, "user", pending, "approve"); err == nil {
+		t.Fatal("approved a revoked client")
+	}
+	if err := db.Model(&model.Task{}).Where("id = ?", taskID).Update("status", model.TaskStatusFailed).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.recoverMCPGenerations(ctx); err != nil {
+		t.Fatal(err)
+	}
+	row, err = s.repo.MCPOperationForUser("user", id)
+	if err != nil || row.Status != model.MCPOperationFailed || !strings.Contains(row.ResultJSON, taskID) {
+		t.Fatalf("lost submitted receipt on client revoke: %v %#v", err, row)
+	}
+}
+
 func TestMCPMediaQuoteBatchAndRecovery(t *testing.T) {
 	s, db, p, _ := mcpMediaFixture(t)
 	ctx := context.Background()

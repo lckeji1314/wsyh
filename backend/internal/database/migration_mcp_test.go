@@ -337,3 +337,86 @@ func TestMCPWorkActionMigration157(t *testing.T) {
 		t.Fatalf("existing canvas receipt changed: %v", err)
 	}
 }
+
+func TestMCPClientConsentMigration158(t *testing.T) {
+	db, err := Open(Config{Driver: "sqlite", DSN: filepath.Join(t.TempDir(), "consent.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	if err := db.AutoMigrate(&customSchemaMigration{}, &model.MCPAccessToken{}, &model.MCPClientCredential{}, &model.MCPOperation{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrator().DropIndex(&model.MCPOperation{}, "idx_mcp_operations_credential_id"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrator().DropColumn(&model.MCPOperation{}, "CredentialID"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrator().DropColumn(&model.MCPAccessToken{}, "TrustMode"); err != nil {
+		t.Fatal(err)
+	}
+	if db.Migrator().HasColumn(&model.MCPAccessToken{}, "TrustMode") {
+		t.Fatal("pre-upgrade fixture unexpectedly has trust mode")
+	}
+	legacy := model.MCPAccessToken{ID: "existing", UserID: "owner", Name: "legacy", TokenHash: "legacy-hash",
+		Revision: 7, ScopesJSON: `["read"]`, CanvasIDsJSON: `["canvas"]`, AllowedIPsJSON: `[]`,
+		ExpiresAt: time.Now().UTC().Add(time.Hour).Truncate(time.Second)}
+	if err := db.Omit("TrustMode").Create(&legacy).Error; err != nil {
+		t.Fatal(err)
+	}
+	operation := model.MCPOperation{ID: "existing-receipt", UserID: legacy.UserID, TokenID: legacy.ID, ToolName: "generate_media", IdempotencyKey: "existing-key", Status: model.MCPOperationCompleted, ResultJSON: `{"ok":true}`}
+	if err := db.Omit("CredentialID").Create(&operation).Error; err != nil {
+		t.Fatal(err)
+	}
+	client := model.MCPClientCredential{ID: "old-client", TokenID: legacy.ID, UserID: legacy.UserID, Name: "agent", TokenHash: "client-hash"}
+	if err := db.Create(&client).Error; err != nil {
+		t.Fatal(err)
+	}
+	upgrade := func() {
+		t.Helper()
+		if err := db.Transaction(func(tx *gorm.DB) error { return migrateCustomSchema(tx, 157, 158) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	upgrade()
+	var ledger customSchemaMigration
+	if err := db.First(&ledger, "version = ?", 158).Error; err != nil || ledger.Name != "mcp_client_consents" || ledger.Checksum != "sha256:mcp-client-consents-v158" {
+		t.Fatalf("unexpected 158 migration record: %+v, %v", ledger, err)
+	}
+	var n int64
+	if err := db.Model(&model.MCPClientConsent{}).Count(&n).Error; err != nil || n != 0 {
+		t.Fatalf("upgrade created consents: count=%d err=%v", n, err)
+	}
+	if !db.Migrator().HasIndex(&model.MCPClientConsent{}, "idx_mcp_consent_client") || !db.Migrator().HasIndex(&model.MCPClientConsent{}, "idx_mcp_consent_expiry") || !db.Migrator().HasIndex(&model.MCPClientConsent{}, "idx_mcp_consent_user_open") {
+		t.Fatal("missing consent indexes")
+	}
+	trust := legacy
+	trust.ID, trust.TokenHash, trust.TrustMode = "new", "new-hash", true
+	if err := db.Create(&trust).Error; err != nil {
+		t.Fatal(err)
+	}
+	upgrade()
+	var saved model.MCPAccessToken
+	if err := db.First(&saved, "id = ?", legacy.ID).Error; err != nil || saved.TrustMode || saved.ScopesJSON != legacy.ScopesJSON ||
+		saved.CanvasIDsJSON != legacy.CanvasIDsJSON || saved.Revision != legacy.Revision || !saved.ExpiresAt.Equal(legacy.ExpiresAt) {
+		t.Fatalf("upgrade changed original policy: %v", err)
+	}
+	var previous model.MCPClientCredential
+	if err := db.First(&previous, "id = ?", client.ID).Error; err != nil || previous.TokenID != legacy.ID || previous.RevokedAt != nil {
+		t.Fatalf("upgrade changed existing installation: %v", err)
+	}
+	var receipt model.MCPOperation
+	if err := db.First(&receipt, "id = ?", operation.ID).Error; err != nil || receipt.CredentialID != "" || receipt.TokenID != legacy.ID ||
+		receipt.ResultJSON != operation.ResultJSON || receipt.IdempotencyKey != operation.IdempotencyKey {
+		t.Fatalf("upgrade changed original manual receipt: %v", err)
+	}
+	var optedIn model.MCPAccessToken
+	if err := db.First(&optedIn, "id = ?", trust.ID).Error; err != nil || !optedIn.TrustMode {
+		t.Fatalf("repeat upgrade reset new policy: %v", err)
+	}
+}

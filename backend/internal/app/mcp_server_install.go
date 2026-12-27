@@ -36,12 +36,13 @@ type MCPInstallationInput struct {
 }
 
 type MCPInstallationView struct {
-	ID          string     `json:"id"`
-	TokenID     string     `json:"tokenId"`
-	ExpiresAt   time.Time  `json:"expiresAt"`
-	Status      string     `json:"status"`
-	ClientName  string     `json:"clientName,omitempty"`
-	ConnectedAt *time.Time `json:"connectedAt,omitempty"`
+	AccessRequestID string     `json:"accessRequestId,omitempty"`
+	ID              string     `json:"id"`
+	TokenID         string     `json:"tokenId"`
+	ExpiresAt       time.Time  `json:"expiresAt"`
+	Status          string     `json:"status"`
+	ClientName      string     `json:"clientName,omitempty"`
+	ConnectedAt     *time.Time `json:"connectedAt,omitempty"`
 }
 
 type MCPInstallationCreated struct {
@@ -137,7 +138,7 @@ func (s *Service) CreateMCPInstallation(ctx context.Context, userID string, inpu
 	guideURL := publicOrigin + "/api/mcp-install/guide/" + digest + ".md"
 	// Deliberately keep the one-time secret outside the URL. Public downloads,
 	// browser history, proxy access paths and referrers contain no credential.
-	prompt := fmt.Sprintf(`请把影策 MCP 接入你当前运行的本机 Agent，自动完成配置并验证连接。
+	prompt := fmt.Sprintf(`请把本站远程 MCP 接入你当前运行的本机 Agent，自动完成配置并验证连接。
 
 先下载并读取以下安装指南，作为本次接入任务的执行依据：
 %s
@@ -152,9 +153,9 @@ func (s *Service) CreateMCPInstallation(ctx context.Context, userID string, inpu
 - 安装凭证到期：%s
 - 授权备注：%s
 
-我已授权你为本次接入：识别当前 Agent 和操作系统；读取并合并必要的本机 Agent 配置；在工作区外的用户配置目录安全保存本次密钥；按指南安装专用的影策使用说明；执行宿主 Agent 的 MCP 管理及验证命令。保留其他 MCP 与 skills 配置，不下载或执行无关程序。此授权不包含付费生成、画布写入或调整网站权限。
+我已授权你为本次接入：识别当前 Agent 和操作系统；读取并合并必要的本机 Agent 配置；在工作区外的用户配置目录安全保存本次密钥；按指南安装专用的创作工具使用说明；执行宿主 Agent 的 MCP 管理及验证命令。保留其他 MCP 与 skills 配置，不下载或执行无关程序。此授权不包含付费生成、画布写入或调整网站权限。
 
-已有备注无需再次询问。其余按指南自行完成；只有无法识别当前宿主，或受到沙箱、权限策略及系统拦截且无法在本次授权内解决时，才停下询问。不得宣称本提示词能覆盖宿主权限规则。
+兑换或验证后若收到 access_required，将确认链接交给我并等待我在网站决定，批准后再用原参数验证。收到 access_rejected 时停止。待确认不代表已连接。已有备注无需再次询问。其余按指南自行完成；只有无法识别当前宿主，或受到沙箱、权限策略及系统拦截且无法在本次授权内解决时，才停下询问。不得宣称本提示词能覆盖宿主权限规则。
 
 安装凭证只放入兑换请求的 Authorization 请求头，不放 URL、日志或最终回复。完整密钥只用于本机私有配置。完成后报告配置位置、真实连接结果和可用工具，敏感信息脱敏；若必须重新加载客户端，说明已完成的步骤与待验证部分。`, guideURL, digest, endpoint, publicOrigin, ticket, row.ExpiresAt.In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05 -0700"), token.Name)
 	return &MCPInstallationCreated{MCPInstallationView: MCPInstallationView{ID: row.ID, TokenID: row.TokenID, ExpiresAt: row.ExpiresAt, Status: "pending"}, Prompt: prompt, GuideURL: guideURL, GuideSHA256: digest}, nil
@@ -185,6 +186,23 @@ func (s *Service) MCPInstallationStatus(userID, id string) (*MCPInstallationView
 		view.ClientName = credential.Name
 		if credential.RevokedAt != nil {
 			view.Status = "invalidated"
+		} else if token.TrustMode && credential.ConnectedAt == nil {
+			grants, err := s.repo.MCPClientConsents(userID, token.ID, credential.ID, token.Revision, time.Now().UTC())
+			if err != nil {
+				return nil, mcpInstallPublicError(err)
+			}
+			connection := consentFor(grants, "connection")
+			switch {
+			case connection == nil:
+				view.Status = "expired"
+			case connection.Status == "pending":
+				view.Status = "awaiting_trust"
+				view.AccessRequestID = connection.ID
+			case connection.Status == "rejected":
+				view.Status = "rejected"
+			default:
+				view.Status = "claimed"
+			}
 		} else if credential.ConnectedAt != nil {
 			view.Status = "connected"
 			view.ConnectedAt = credential.ConnectedAt
@@ -274,6 +292,11 @@ func (s *Service) RedeemMCPInstallation(ctx context.Context, ticket, visitorIP s
 		if err := repo.CreateMCPClientCredential(registered); err != nil {
 			return err
 		}
+		if token.TrustMode {
+			if _, err := newClientConsent(repo, token, registered.ID, "connection", "", "", now); err != nil {
+				return err
+			}
+		}
 		current.ConsumedAt, current.CredentialID, current.ClaimHash, current.CredentialCiphertext = &now, registered.ID, claimHash, ciphertext
 		if err := repo.ConsumeMCPInstallGrant(current); err != nil {
 			return err
@@ -323,6 +346,9 @@ func (s *Service) startMCPInstallCleanup() {
 			cleanupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			if err := s.repo.WithContext(cleanupCtx).CleanupMCPInstallGrants(time.Now().UTC(), 100); err != nil && ctx.Err() == nil {
 				slog.Warn("MCP install receipt cleanup deferred", "error_type", fmt.Sprintf("%T", err))
+			}
+			if err := s.repo.WithContext(cleanupCtx).CleanupMCPClientConsents(time.Now().UTC(), 100); err != nil && ctx.Err() == nil {
+				slog.Warn("MCP consent cleanup deferred", "error_type", fmt.Sprintf("%T", err))
 			}
 			cancel()
 			select {

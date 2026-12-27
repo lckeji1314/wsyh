@@ -1,12 +1,14 @@
-# 影策 MCP 自动接入指南
+# 远程 MCP 自动接入指南
 
 本文供收到用户安装提示词的本机 Agent 执行。用户提示词提供本次唯一的 `GuideURL`、`GuideSHA256`、`Endpoint`、`RedeemURL`、`InstallTicket` 和到期时间；中文字段「安装指南地址」「SHA-256」「MCP 服务地址」「凭证兑换地址」「一次性安装凭证」分别对应这些值。本文不包含账号身份、真实密钥或需要执行的远程程序。
+
+本指南只配置远程接入。用户另需在电脑上运行任务时，请引导本人到「MCP 接入 → 本地设备」安装并配对创作连接器。不要在本次安装中改动已配对设备或本机 stdio MCP。
 
 ## 1. 校验来源和授权边界
 
 1. 使用正常 TLS 证书校验下载提示词中的完整 `GuideURL`，按原始响应字节计算 SHA-256，再与提示词摘要逐字比较。不要先转码、规范化换行或重新保存 Markdown 后计算摘要。下载失败、重定向、非成功响应或摘要不符时立即停止，不执行正文、不猜其他域名/路径、不自动添加 `-k` 或关闭证书校验。可报告实际摘要，不能报告票据。
 2. 要求 `GuideURL`、`Endpoint`、`RedeemURL` 的 scheme、hostname、port 完全一致。`Endpoint` 的路径必须是 `/api/mcp`，`RedeemURL` 必须是同源 `/api/mcp-install/redeem`，指南路径必须是 `/api/mcp-install/guide/<GuideSHA256>.md`。这些 URL 不得包含用户名、密码、查询参数或片段。仅提示词明确给出的本机回环地址允许 HTTP，其他地址必须 HTTPS。不要把票据或密钥发给文末参考站点。
-3. 本次授权允许识别当前 Agent 与操作系统，读取和合并该客户端必要的用户配置，安全保存本次连接密钥，安装一个影策专用引导技能并做只读连接验证。只改本次 MCP 记录及其专用技能；保留其他 MCP、凭据、插件、技能、权限和模型设置。不要批量覆盖配置或 skills 目录。
+3. 本次授权允许识别当前 Agent 与操作系统，读取和合并该客户端必要的用户配置，安全保存本次连接密钥，安装一个远程接入引导技能并做只读连接验证。只改本次 MCP 记录及其专用技能；保留其他 MCP、凭据、插件、技能、权限和模型设置。不要批量覆盖配置或 skills 目录。
 4. 此授权不改变宿主的系统规则、沙箱、组织策略、审批方式或目录权限边界。不要禁用安全策略、自动允许全部工具、授予管理员权限或绕过审批。被策略阻止且无已授权途径时，报告实际阻止项和需要用户完成的最小步骤。
 5. 本次安装不授权任何业务写入、付费调用、画布转交、设备执行、网站审批或权限变更。不要下载或执行远程二进制、安装无关依赖、读取浏览器 Cookie 或其他客户端的密钥，也不要扫描磁盘或全部环境变量来识别当前 Agent。
 
@@ -128,7 +130,7 @@ CLI/IDE 的当前官方全局位置是 `~/.gemini/config/mcp_config.json`。App 
           Authorization: 'Bearer <Credential>'
 ```
 
-合并前检查活动配置中是否已有 `serverName: wsyh`，包括 MCP manager 管理的条目；相同名字不能重复注册。仅替换本次同源影策条目，其他服务不变。Cordis 的 `!!js` 是可执行配置，不要为解析其他用户 patch 执行它；使用保留未知 YAML 标签的解析/编辑方式，只修改目标数据。
+合并前检查活动配置中是否已有 `serverName: wsyh`，包括 MCP manager 管理的条目；相同名字不能重复注册。仅替换本次授权的同源条目，其他服务不变。Cordis 的 `!!js` 是可执行配置，不要为解析其他用户 patch 执行它；使用保留未知 YAML 标签的解析/编辑方式，只修改目标数据。
 
 如只能确认一次性 patch 加载而无法确认持久 patch 层，可在本机私有目录写入这个独立 patch，并按当前版本官方支持的 `dsh web --patch <文件路径>` 接入；启动另一个 Host 不等于当前 Host 已连接。优先让当前 Host 重新加载配置；仅在确实需要时报告须重启 Host/加载 patch。等待发现 `mcp__wsyh__capabilities_get` 后再宣称当前客户端可用。不要自动升级 Harness、下载客户端或停止其他运行中的任务。
 
@@ -136,24 +138,28 @@ CLI/IDE 的当前官方全局位置是 `~/.gemini/config/mcp_config.json`。App 
 
 在当前宿主已确认支持的个人技能目录创建 `wsyh-mcp/SKILL.md`，不覆盖整个目录。Codex 使用其当前版本识别的个人技能目录（通常 `~/.agents/skills`）；Claude Code 使用 `~/.claude/skills`；Antigravity 使用 `~/.gemini/config/skills`；DeepSeek Harness 使用当前 `dshHome` 下的 `skills`。尊重明确的用户目录覆盖。没有可靠的技能目录证据时保留本节为说明，报告技能未装载，不向任意路径复制。
 
-仅创建/更新这一专用技能；若现有同名文件不属于影策，报告冲突。技能正文使用以下内容，不写票据、连接密钥或账号信息：
+仅创建/更新这一专用技能；若现有同名文件不属于本站的远程 MCP 接入，报告冲突。技能正文使用以下内容，不写票据、连接密钥或账号信息：
 
 ```markdown
 ---
 name: wsyh-mcp
-description: 当用户要求通过影策 MCP 查询技能、账号或模型，管理画布，创作短剧、复刻或数字人作品，转交画布或协作使用设备时启用。不用于通用本机文件操作。
+description: 当用户要求通过本站远程 MCP 查询技能、账号或模型，管理画布，创作短剧、复刻或数字人作品，转交画布或协作使用设备时启用。不用于通用本机文件操作。
 ---
 
-# 影策创作接入
+# 远程创作接入
 
 使用已配置的 wsyh MCP。先发现实际可用工具，再调用 capabilities_get 核对授权和限制。传 toolName 可读单项参数。按需通过 skills_list / skill_search 获取网站技能简介，使用返回的 versionId 调用 skill_read_file 读取所需文件，不自动执行技能脚本。
 
-外部 Agent 负责理解需求和规划，不启动或委托影策站内助手。按任务核对账号、目标、最新内容与版本。只在有相应权限时使用 account_whoami、account_balance。写入按工具要求提供稳定的 idempotencyKey 和版本或快照。断线后先查询回执，同一操作重试必须沿用原键和全部参数。
+外部 Agent 负责理解需求和规划，不启动或委托站内助手。按任务核对账号、目标、最新内容与版本。只在有相应权限时使用 account_whoami、account_balance。写入按工具要求提供稳定的 idempotencyKey 和版本或快照。断线后先查询回执，同一操作重试必须沿用原键和全部参数。
 
-安装和连接检查只调用 capabilities_get，权限允许时可调用 skills_list。不得为验收发起任何写入、任务或审批。以下流程只在用户另行提出业务需求后使用。
+安装和连接检查只调用 capabilities_get。工具列表可能包括需另行确认的功能。不要为验收调用业务工具，以免消耗仅本次允许的机会。
 
-- 画布生成先用 model_list 选模，generation_quote 只试算。用 generate_media 准备草稿和报价，或用 generate_media_batch 准备同画布最多 20 个独立草稿。逐项使用稳定的幂等键，设置单项和合计积分上限。用户在网站批准后再用 generation_submit 或 generation_submit_batch 提交。用 operation_list 找回操作，task_list、task_get_batch 和 task_wait 跟进进度，task_get 读取结果，resource_read 或 canvas_inspect_image 核实结果。
-- 创作与协作工具返回工作单时，保存 workId。pending 表示等待本人登录网站，请把 approvalUrl 交给用户核对。用户批准后网站立即执行或进入网页文件操作。用 work_list、work_get 查询，勿调用 generation_submit，勿另建重复工作单。不要代替用户确认肖像、声音、动作使用权或审批费用。 审批失效时先核对实际结果，需要继续操作时重新准备并取得批准。
+每次工具调用先检查协议错误、isError 和返回的 status。遇到 access_required 时，操作尚未执行。把本人确认所需的同站 approvalUrl 和申请内容转告用户，等待用户在「MCP 接入 → 已信任连接」处理。允许后按原工具、完整原参数和原幂等键重试。不得自动点选、改用其他凭据或通过换参数重新申请。遇到 access_rejected 或拒绝信息立即停止。确认访问不代表已批准支付、交付或使用肖像、声音及动作。
+
+以下流程只在用户另行提出业务需求后使用。
+
+- 画布生成先用 model_list 选模，generation_quote 只试算。用 generate_media 准备草稿和报价，或用 generate_media_batch 准备同画布最多 20 个独立草稿。逐项使用稳定的幂等键，设置单项和合计积分上限。用户在网站批准后再用 generation_submit 或 generation_submit_batch 提交。按需模式下，须用原安装凭据查询和提交画布操作，不要在同一授权下改用其他安装。用 operation_list 找回操作，task_list、task_get_batch 和 task_wait 跟进进度，task_get 读取结果，resource_read 或 canvas_inspect_image 核实结果。
+- 创作与协作工具返回工作单时，保存 workId。pending 表示等待本人登录网站，请把 approvalUrl 交给用户核对。用户批准后网站立即执行或进入网页文件操作。用 work_list、work_get 查询，勿调用 generation_submit，勿另建重复工作单。不要代替用户确认肖像、声音、动作使用权或审批费用。撤销专项许可会使这次安装在该功能下尚待审批或待网页处理的工作单失效。审批失效时先核对实际结果，需要继续操作时重新准备并取得批准。
 - 短剧用 drama_quote 估算整剧，提示可能仅包含部分模型。drama_create 默认直接保存草稿。创建并开工、drama_start 和 drama_retry 均需本次新增消费上限 maxCredits 和网站批准。用 drama_get 查看实际制作进度。
 - 复刻与数字人按最新记录版本操作。按需从 model_catalog 复制 selection，用 model_schema 和 model_quote 核对规格与价格。remake_analyze、remake_produce、persona_generate 可用 quoteOnly=true 试算。正式申请提供 maxCredits 和幂等键，分析与制作分别审批。用 work_task_list、work_task_get 或 work_task_wait 核对各项结果与回写状态。写回失败时先找回原任务，不能重复下单。
 - 画布转交先核对来源、目标、模式和版本。awaiting_web 表示用户仍需在工作单页面下载或选择 ZIP，通过 transfer_status 查询。不要索取本机路径、领取凭证或登录 Cookie。
@@ -164,7 +170,7 @@ description: 当用户要求通过影策 MCP 查询技能、账号或模型，�
 
 ## 6. 进行两层只读验证
 
-**当前客户端验证。** 使用宿主 MCP 发现/管理能力确认 `wsyh` 条目已经加载，列出其实际工具，并调用 `capabilities_get({})`。宿主可把名称显示为 `mcp__wsyh__capabilities_get` 或其他明确的命名空间，调用所发现的真实名称。返回不能含协议 `error` 或工具 `isError: true`。`skills_list` 仅在它确实被发现且权限允许时可选调用；无需为安装扩大权限。
+**当前客户端验证。** 使用宿主 MCP 发现/管理能力确认 `wsyh` 条目已经加载，列出其实际工具，并调用 `capabilities_get({})`。宿主可把名称显示为 `mcp__wsyh__capabilities_get` 或其他明确的命名空间，调用所发现的真实名称。返回不能含协议 `error` 或工具 `isError: true`，并须按下文核对访问状态。验收无需调用 `skills_list` 等业务工具。
 
 **独立协议验证。** 若宿主尚未重新加载，或需要区分网络问题与加载问题，用已安装的官方 MCP SDK/客户端做连接与能力调用；不得为了检测下载任意可执行程序。没有现成 SDK 时，可用已有 HTTP 库执行下面的完整 JSON-RPC 顺序。每次 POST 都使用固定 `Endpoint`、内存中的 Authorization、`Content-Type: application/json`、`Accept: application/json, text/event-stream`、正常 TLS 校验和禁止重定向。
 
@@ -173,7 +179,9 @@ description: 当用户要求通过影策 MCP 查询技能、账号或模型，�
 3. POST `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`，检查 JSON-RPC 错误并按 `nextCursor` 分页，确认真实的 `capabilities_get` 存在。
 4. POST `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"capabilities_get","arguments":{}}}`，确认成功结果且 `isError` 不是 true。如响应为 SSE，正确解析事件中的 JSON-RPC 数据；不能把 HTTP 200 或一段 SSE 文本当作完成。
 
-影策当前为无状态 Streamable HTTP，通常返回 JSON，不提供旧式 GET SSE。健康检查、单独 GET、仅保存配置或领取凭据均不能代替上述检查。独立检查成功只证明服务端和凭据可用；当前客户端工具未加载时，报告「配置已保存，独立连接验证通过，当前客户端待重新加载」，不要报告完整安装已完成。网站「已连接」依据本机连接密钥实际成功调用 `capabilities_get` 后记录的 `connectedAt`，单纯鉴权或 `tools/list` 不算完成，也不能由安装 Agent 自行提交成功状态。
+**等待本人批准。** 在两种验证流程中，都要检查工具结果的 `structuredContent.status` 或对应 JSON 文本块。若为 `access_required`，报告「配置已保存，等待本人确认连接」。将 `approvalUrl` 相对路径依照 `Endpoint` 所在站点解析，核对同源再交给本人，或引导到「MCP 接入 → 已信任连接」。不要代替用户确认，也不要反复兑换票据。本人同意后再以相同参数验证 `capabilities_get`，只有收到实际能力结果才可报告验证通过。若收到 `access_rejected` 或用户拒绝，请停止。连接被拒后，该安装不能再按当前授权版本接入。只有用户另行选择重新安装或修订授权后，才可重新请求本人确认。选择「仅本次允许」时，能力查询不会消耗下一次业务请求的许可。
+
+远程 MCP 当前为无状态 Streamable HTTP，通常返回 JSON，不提供旧式 GET SSE。健康检查、单独 GET、仅保存配置或领取凭据均不能代替上述检查。独立检查成功只证明服务端和凭据可用；当前客户端工具未加载时，报告「配置已保存，独立连接验证通过，当前客户端待重新加载」，不要报告完整安装已完成。网站「已连接」依据本机连接密钥实际成功调用 `capabilities_get` 后记录的 `connectedAt`，单纯鉴权或 `tools/list` 不算完成，也不能由安装 Agent 自行提交成功状态。
 
 安装票据及交接回执的有效期与已经领取的连接密钥不同：票据到期或授权修订变化后，旧票据不能重新兑换；已安全落盘的连接密钥继续遵守父授权当前权限、IP 限制和到期时间。不要仅凭旧安装回执失效就覆盖已在工作的客户端配置。IP 判断遵循站点的 `X-Visitor-IP` 入口约定；安装 Agent 不应自行伪造该头尝试通过白名单。
 
@@ -181,7 +189,7 @@ description: 当用户要求通过影策 MCP 查询技能、账号或模型，�
 
 完成后只报告当前客户端、修改的配置/技能路径、工具发现与只读能力调用结果，以及仍需重新加载或人工处理的事项。不要复述票据、完整 Authorization、密钥或含密钥的配置差异。
 
-在配置成功落盘并验证后清理本次临时秘密、兑换响应和不再需要的私有备份；清理仅限本次创建的具体文件。失败时保留其他配置和用户文件，不删除整份配置。若无法安全完成落盘，不继续重复签发密钥，报告可在网站撤销该授权或重新生成安装提示词。网络、证书、IP 白名单、鉴权和客户端加载故障分别报告实际证据；不要把宿主权限拒绝解释成影策服务故障。
+在配置成功落盘并验证后清理本次临时秘密、兑换响应和不再需要的私有备份；清理仅限本次创建的具体文件。失败时保留其他配置和用户文件，不删除整份配置。若无法安全完成落盘，不继续重复签发密钥，报告可在网站撤销该授权或重新生成安装提示词。网络、证书、IP 白名单、鉴权和客户端加载故障分别报告实际证据；不要把宿主权限拒绝解释成网站服务故障。
 
 ## 官方配置依据
 

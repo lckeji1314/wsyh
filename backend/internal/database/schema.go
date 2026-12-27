@@ -44,6 +44,7 @@ func Models() []any {
 		&model.MCPToolExecution{},
 		&model.MCPAccessToken{},
 		&model.MCPClientCredential{},
+		&model.MCPClientConsent{},
 		&model.MCPInstallGrant{},
 		&model.MCPOperation{},
 		&model.MCPWorkAction{},

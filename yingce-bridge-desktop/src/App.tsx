@@ -303,7 +303,7 @@ function renderCommandIcon(kind: CommandKind, size = 15) {
 }
 
 function connMeta(state: string): { label: string; tone: "ok" | "warn" | "danger" | "" } {
-    if (state === "connected") return { label: "已连接在线影策", tone: "ok" };
+    if (state === "connected") return { label: "已连接网站", tone: "ok" };
     if (state === "connecting") return { label: "正在连接…", tone: "warn" };
     if (state === "revoked") return { label: "设备已被撤销", tone: "danger" };
     if (state === "unpaired") return { label: "尚未绑定账号", tone: "" };
@@ -339,7 +339,7 @@ function tryParseObject(raw?: string): Record<string, unknown> | null {
 
 function accountDisplay(binding?: BindingInfo | null): { title: string; subtitle: string; initial: string; synced: boolean } {
     if (!binding) {
-        return { title: "未登录绑定", subtitle: "点击绑定连接你的在线影策账号", initial: "", synced: false };
+        return { title: "未登录绑定", subtitle: "绑定网站账号后即可接收本地任务", initial: "", synced: false };
     }
     const name = binding.userDisplayName?.trim() || binding.username?.trim();
     const host = extractHost(binding.serverOrigin);
@@ -479,7 +479,7 @@ export default function App() {
             const res = await invoke<{ ok?: boolean; error?: string; cli?: AgentSetupStatus["cli"] }>("bridge_install_cli");
             if (res?.error) throw new Error(res.error);
             await loadAgentSetup();
-            showToast(res?.cli?.needsShellPathHint ? "已安装 CLI 与 yc，请按提示将目录加入 PATH" : "已安装 yingce-bridge 与短别名 yc 到 PATH");
+            showToast(res?.cli?.needsShellPathHint ? "已安装命令行工具，请按提示将目录加入 PATH" : "命令行工具已加入 PATH，可使用 yc");
         } catch (err) {
             showToast(`安装 CLI 失败：${String(err)}`);
         } finally {
@@ -507,7 +507,7 @@ export default function App() {
             const res = await invoke<{ ok?: boolean; error?: string; configPath?: string }>("bridge_install_mcp", { target });
             if (res?.error) throw new Error(res.error);
             await loadAgentSetup();
-            showToast(`已为 ${label} 写入 yingce stdio MCP 配置`);
+            showToast(`已为 ${label} 写入本机 MCP 配置`);
         } catch (err) {
             showToast(`配置 MCP 失败：${String(err)}`);
         } finally {
@@ -722,7 +722,7 @@ export default function App() {
     };
 
     const handlePickFolder = async () => {
-        const picked = await openDialog({ directory: true, multiple: false, title: "选择允许影策 Bridge 访问的工作目录" });
+        const picked = await openDialog({ directory: true, multiple: false, title: "选择允许创作连接器访问的工作目录" });
         if (typeof picked === "string") setNewPath(picked);
     };
 
@@ -845,7 +845,7 @@ export default function App() {
         tasks: { title: "任务与运行日志", desc: "追踪正在执行、等待确认与历史任务的每一步输出与回执。" },
         trust: { title: "信任范围", desc: "一次划定工作目录、命令模式与有效期；范围内网页直放，越界才回本机确认。" },
         adapters: { title: "垂类能力", desc: "一键开启剪映草稿、本地知识库与 ComfyUI 算力桥接，无需手写配置。" },
-        mcp: { title: "Agent 与 CLI 接入", desc: "一键安装 yc 命令行、为本机 AI Agent 武装 Skill Pack 与 MCP，并管理本地工具服务。" },
+        mcp: { title: "Agent 与 CLI 接入", desc: "为电脑上的 AI 客户端配置访问网站的命令行和 MCP，或让站内助手调用本地工具。" },
     };
 
     const capabilityServices = [
@@ -893,7 +893,7 @@ export default function App() {
                 <div className="sidebar-brand">
                     <BrandMark />
                     <div className="brand-copy">
-                        <span className="brand-title">影策 Bridge</span>
+                        <span className="brand-title">创作连接器</span>
                         <span className="brand-sub">v2.1.0</span>
                     </div>
                 </div>
@@ -1085,7 +1085,7 @@ export default function App() {
                                                         </button>
                                                     </>
                                                 ) : (
-                                                    <span>输入在线影策地址，完成浏览器确认即可把这台电脑接入你的账号。</span>
+                                                    <span>输入网站地址，在浏览器中确认配对。连接后可在网站的「MCP 接入 → 本地设备」管理这台电脑。</span>
                                                 )}
                                             </div>
                                         </div>
@@ -1115,10 +1115,10 @@ export default function App() {
 
                                 {!status.binding || showPairForm || connState === "revoked" ? (
                                     <div className="pair-bar">
-                                        <input className="input mono grow" value={serverOrigin} onChange={(e) => setServerOrigin(e.target.value)} placeholder="https://your-yingce-domain" />
+                                        <input className="input mono grow" value={serverOrigin} onChange={(e) => setServerOrigin(e.target.value)} placeholder="https://example.com" />
                                         <button className="btn primary" onClick={() => void handlePair()}>
                                             <KeyRound size={14} />
-                                            <span>{status.binding ? "发起新绑定" : "绑定影策账号"}</span>
+                                            <span>{status.binding ? "发起新绑定" : "绑定网站账号"}</span>
                                         </button>
                                     </div>
                                 ) : null}
@@ -1314,7 +1314,7 @@ export default function App() {
                                         </button>
                                     </div>
                                     {attempts.length === 0 ? (
-                                        <EmptyBox icon={<Activity size={18} />} title="暂无任务动态" description="在在线影策发起探测、剪映草稿或算力任务后会实时出现在这里。" />
+                                        <EmptyBox icon={<Activity size={18} />} title="暂无任务动态" description="在网站发起环境探测、剪映草稿或算力任务后，可在这里查看进度。" />
                                     ) : (
                                         <div className="compact-list">
                                             {attempts.slice(0, 5).map((a) => {
@@ -1481,7 +1481,7 @@ export default function App() {
 
                                     {filteredAttempts.length === 0 ? (
                                         <section className="card">
-                                            <EmptyBox icon={<Activity size={20} />} title="没有匹配的任务" description={counts.total === 0 ? "绑定账号并在影策网页端发起探测或本地任务后，这里会实时展示进度和输出日志。" : "试试切换上方筛选条件或清空搜索关键词。"} />
+                                            <EmptyBox icon={<Activity size={20} />} title="没有匹配的任务" description={counts.total === 0 ? "绑定账号并在网站发起探测或本地任务后，这里会实时展示进度和输出日志。" : "试试切换上方筛选条件或清空搜索关键词。"} />
                                         </section>
                                     ) : (
                                         <div className="split-pane">
@@ -1596,7 +1596,7 @@ export default function App() {
                     {/* ==================== 3. 信任范围 ==================== */}
                     {tab === "trust" && !grant ? (
                         <section className="card">
-                            <EmptyBox icon={<ShieldCheck size={20} />} title="正在连接本机守护进程…" description="影策 Bridge 正在初始化本地信任策略，请稍候片刻。" />
+                            <EmptyBox icon={<ShieldCheck size={20} />} title="正在连接本机守护进程…" description="创作连接器正在初始化本地信任策略，请稍候。" />
                         </section>
                     ) : null}
 
@@ -1609,7 +1609,7 @@ export default function App() {
                                             <Terminal size={15} />
                                             <span>Shell 执行模式</span>
                                         </h2>
-                                        <p className="card-sub">选择在线影策 Agent 可以使用的本地命令边界。命令行与第三方工具以当前系统用户权限运行。</p>
+                                        <p className="card-sub">设置站内助手可在这台电脑上执行的命令范围。命令行与第三方工具以当前系统用户权限运行。</p>
                                     </div>
                                 </div>
 
@@ -1776,7 +1776,7 @@ export default function App() {
                                             <Clapperboard size={15} />
                                             <span>剪映草稿引擎</span>
                                         </h2>
-                                        <p className="card-sub">小影 Agent 可直接将分镜视频、配音与 SRT 字幕组装为标准剪映草稿并落盘到本机草稿箱。</p>
+                                        <p className="card-sub">站内助手可直接将分镜视频、配音与 SRT 字幕组装为标准剪映草稿并落盘到本机草稿箱。</p>
                                     </div>
                                     <div className="row" style={{ flexWrap: "nowrap" }}>
                                         {adapterDetect?.jianyingDraftsDir ? <span className="tag ok">已识别 · {adapterDetect.jianyingDraftsCount ?? 0} 个草稿</span> : <span className="tag">未自动检测到草稿箱</span>}
@@ -1809,7 +1809,7 @@ export default function App() {
                                             <Database size={15} />
                                             <span>本地 RAG 知识库</span>
                                         </h2>
-                                        <p className="card-sub">把本机剧本库、人设卡、世界观或本地 Dify / RAGFlow 暴露给小影检索，知识库文件与 Key 绝不上传云端。</p>
+                                        <p className="card-sub">把本机剧本库、人设卡、世界观或本地 Dify / RAGFlow 提供给站内助手检索，知识库文件与 Key 绝不上传云端。</p>
                                     </div>
                                     <div className="row" style={{ flexWrap: "nowrap" }}>
                                         {adapterDetect?.qdrantOnline ? <span className="tag ok">Qdrant 在线</span> : null}
@@ -1880,7 +1880,7 @@ export default function App() {
                                             <Sparkles size={15} />
                                             <span>ComfyUI 算力桥接</span>
                                         </h2>
-                                        <p className="card-sub">调度本机 GPU 跑工作流并自动回传产物至影策中转区，供另一台剪辑机直接拉取。</p>
+                                        <p className="card-sub">在本机 GPU 上运行工作流，自动将产物上传到网站中转区，供另一台剪辑机取用。</p>
                                     </div>
                                     <div className="row" style={{ flexWrap: "nowrap" }}>
                                         <span className={`tag ${adapterDetect?.comfyuiOnline ? "ok" : ""}`}>{adapterDetect?.comfyuiOnline ? "8188 在线" : "未检测到 8188"}</span>
@@ -1912,7 +1912,7 @@ export default function App() {
                                     <div>
                                         <h2 className="card-title">
                                             <Terminal size={15} />
-                                            <span>影策命令行工具（yingce-bridge / yc）</span>
+                                            <span>命令行工具（yc）</span>
                                         </h2>
                                         <p className="card-sub">安装到系统 PATH 后，终端与 AI Agent 可直接通过 `yc` 查询余额、编排画布节点与操控短剧流水线。</p>
                                     </div>
@@ -1936,15 +1936,15 @@ export default function App() {
                                             </span>
                                             <div className="row-text">
                                                 <div className="row-title">
-                                                    <span>yingce-bridge &amp; 短别名 yc</span>
+                                                    <span>命令行连接</span>
                                                     <span className={`tag ${agentSetup?.cli?.bridgeInPath ? "ok" : ""}`}>
-                                                        {agentSetup?.cli?.bridgeInPath ? "yingce-bridge 已就绪" : "未在 PATH 中"}
+                                                        {agentSetup?.cli?.bridgeInPath ? "主程序已就绪" : "未在 PATH 中"}
                                                     </span>
                                                     <span className={`tag ${agentSetup?.cli?.aliasYcInPath ? "ok" : ""}`}>
                                                         {agentSetup?.cli?.aliasYcInPath ? "yc 已就绪" : "yc 未就绪"}
                                                     </span>
                                                 </div>
-                                                <span className="row-path">{agentSetup?.cli?.bridgeInPath || agentSetup?.cli?.executablePath || "点击右上角「一键安装到 PATH」创建软链接"}</span>
+                                                <span className="row-path">{agentSetup?.cli?.aliasYcInPath || agentSetup?.cli?.installedDir || "点击右上角「一键安装到 PATH」启用命令行工具"}</span>
                                             </div>
                                         </div>
                                         <button
@@ -1987,9 +1987,9 @@ export default function App() {
                                     <div>
                                         <h2 className="card-title">
                                             <Bot size={15} />
-                                            <span>本机 AI Agent 一键武装（Skill Pack v{agentSetup?.bundleVersion || "2.1.0"} + MCP）</span>
+                                            <span>本机 AI 客户端接入网站（Skill Pack v{agentSetup?.bundleVersion || "2.1.0"} + MCP）</span>
                                         </h2>
-                                        <p className="card-sub">自动识别本机已安装的 AI 编程工具；一键安装多文件技能包并安全写入 stdio MCP，不覆盖你原有的其他配置。</p>
+                                        <p className="card-sub">让本机 AI 客户端通过已配对的设备访问网站。已使用远程 MCP 的客户端无需重复配置。</p>
                                     </div>
                                     <div className="row" style={{ flexWrap: "nowrap" }}>
                                         <button type="button" className="btn sm" onClick={() => void loadAgentSetup()}>
@@ -2064,7 +2064,7 @@ export default function App() {
                                         <Wrench size={15} />
                                         <span>本地 MCP 工具服务</span>
                                     </h2>
-                                    <p className="card-sub">配置仅保存在本机；Windows 上建议直接填写 node.exe 入口脚本，稳定性更高。</p>
+                                    <p className="card-sub">站内助手可通过配对设备调用你允许的本机工具。配置仅保存在这台电脑上。Windows 上建议直接使用 node.exe 执行入口脚本。</p>
                                 </div>
                                 <button type="button" className="btn sm" onClick={() => setMcpRawMode((v) => !v)}>
                                     <Code2 size={13} />
@@ -2084,7 +2084,7 @@ export default function App() {
                             ) : (
                                 <>
                                     {mcpConfig.servers.length === 0 ? (
-                                        <EmptyBox icon={<Wrench size={20} />} title="尚未配置本地工具服务" description="接入 Blender、Playwright、Filesystem 或自建 MCP 后，在线影策 Agent 可在白名单内调用。" />
+                                        <EmptyBox icon={<Wrench size={20} />} title="尚未配置本地工具服务" description="接入 Blender、Playwright、Filesystem 或自建 MCP 后，站内助手可调用白名单内的工具。" />
                                     ) : (
                                         <div className="list">
                                             {mcpConfig.servers.map((srv, idx) => (

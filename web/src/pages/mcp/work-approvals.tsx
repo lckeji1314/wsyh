@@ -7,6 +7,7 @@ import { Link } from "react-router";
 import { EmptyState } from "@/components/ui/product/empty-state";
 import { currentLocale } from "@/i18n";
 import { audioUsageLabel } from "@/lib/audio-parameters";
+import { mcpDevicesPath } from "@/lib/workspace-routes";
 import { decideMCPWork, getMCPWork, listMCPWorks, type MCPWork, type MCPWorkDecision, type MCPWorkStatus } from "@/services/api/mcp-work";
 import { useUserStore } from "@/stores/use-user-store";
 import { MCPStatusPill, type MCPStatusTone } from "./mcp-access-setup";
@@ -39,7 +40,7 @@ function WorkStatus({ work, now }: { work: MCPWork; now: number }) {
 }
 
 function source(work: MCPWork) {
-    return [work.sourceType === "bridge" ? "本地连接 Bridge" : "MCP", work.sourceName].filter(Boolean).join(" · ");
+    return [work.sourceType === "bridge" ? "本地设备" : "远程接入", work.sourceName].filter(Boolean).join(" · ");
 }
 
 function dateTime(value: string) {
@@ -257,7 +258,7 @@ function WorkParameters({ work }: { work: MCPWork }) {
 
 function resultLink(work: MCPWork, result: Record<string, unknown>) {
     if (result.deleted || work.toolName.endsWith("_delete")) return;
-    if (work.toolName.startsWith("bridge_") && field(result.jobId)) return { to: "/bridge", label: "在本地连接查看设备执行进度" };
+    if (work.toolName.startsWith("bridge_") && field(result.jobId)) return { to: mcpDevicesPath({ search: "", hash: "#bridge-jobs" }), label: "在本地设备查看执行进度" };
     const id = field(result.recordId);
     if (id && work.toolName.startsWith("persona_")) return { to: `/digital-human?recordId=${encodeURIComponent(id)}`, label: "打开数字人记录" };
     if (id && work.toolName.startsWith("remake_")) {

@@ -12,13 +12,13 @@ import (
 
 func runSkill(ctx context.Context, args []string, opts outputOpts) error {
 	if len(args) == 0 {
-		return badArgs("用法: yingce-bridge skill <install|status> [--target claude|codex|cursor|openclaw|antigravity|all]")
+		return badArgs("用法: yc skill <install|status> [--target claude|codex|cursor|openclaw|antigravity|all]")
 	}
 	switch args[0] {
 	case "install", "install-self":
 		fs := flag.NewFlagSet("skill install", flag.ContinueOnError)
 		target := fs.String("target", "all", "目标 Agent: claude | codex | cursor | openclaw | antigravity | all")
-		server := fs.String("server", "", "可选：指定影策服务域名")
+		server := fs.String("server", "", "可选，指定工作台地址")
 		if err := fs.Parse(args[1:]); err != nil {
 			return badArgs("%v", err)
 		}
@@ -95,13 +95,16 @@ func runMCPConfig(args []string, opts outputOpts) error {
 		}
 		return nil
 	}
+	codex := fmt.Sprintf("codex mcp add %s -- %q mcp", skillinstall.MCPServerName, exe)
+	claude := fmt.Sprintf("claude mcp add --scope user --transport stdio %s -- %q mcp", skillinstall.MCPServerName, exe)
 	if opts.JSON {
 		return printJSON(map[string]any{
 			"executable": exe,
-			"codex":      fmt.Sprintf(`codex mcp add yingce -- %q mcp`, exe),
-			"claude":     fmt.Sprintf(`claude mcp add --scope user --transport stdio yingce -- %q mcp`, exe),
+			"codex":      codex,
+			"claude":     claude,
 		})
 	}
-	fmt.Printf("Codex CLI:\n  codex mcp add yingce -- %q mcp\n\nClaude Code:\n  claude mcp add --scope user --transport stdio yingce -- %q mcp\n\n也可直接一键写入：\n  yingce-bridge mcp-config --install <claude|codex|cursor|antigravity>\n", exe, exe)
+	fmt.Println("配置本机 MCP 请运行 yc mcp-config --install <claude|codex|cursor|antigravity>。更新已有配置时会保留原名称。")
+	fmt.Printf("首次手动注册可按客户端选择一条命令，已配置时请勿重复添加。\nCodex CLI\n  %s\nClaude Code\n  %s\n", codex, claude)
 	return nil
 }

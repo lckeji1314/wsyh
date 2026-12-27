@@ -226,7 +226,7 @@ func validMCPOperationStatus(status string) bool {
 }
 
 func validateMCPOperationDocuments(row *model.MCPOperation) error {
-	if row == nil || row.ID == "" || len(row.ID) > 36 || row.UserID == "" || row.TokenID == "" || row.ToolName == "" || len(row.ToolName) > 100 || len(row.CanvasID) > 80 || row.IdempotencyKey == "" || len(row.IdempotencyKey) > 160 || len(row.ArgumentsHash) != 64 || !validMCPOperationStatus(row.Status) {
+	if row == nil || row.ID == "" || len(row.ID) > 36 || row.UserID == "" || row.TokenID == "" || len(row.CredentialID) > 36 || row.ToolName == "" || len(row.ToolName) > 100 || len(row.CanvasID) > 80 || row.IdempotencyKey == "" || len(row.IdempotencyKey) > 160 || len(row.ArgumentsHash) != 64 || !validMCPOperationStatus(row.Status) {
 		return gorm.ErrInvalidData
 	}
 	for _, doc := range []struct {
@@ -278,7 +278,7 @@ func mcpOperationContainsCredential(value any) bool {
 }
 
 func mcpOperationMatches(existing, requested *model.MCPOperation) bool {
-	return existing.UserID == requested.UserID && existing.TokenID == requested.TokenID &&
+	return existing.UserID == requested.UserID && existing.TokenID == requested.TokenID && existing.CredentialID == requested.CredentialID &&
 		existing.CanvasID == requested.CanvasID && existing.ToolName == requested.ToolName &&
 		existing.IdempotencyKey == requested.IdempotencyKey && existing.ArgumentsHash == requested.ArgumentsHash
 }
@@ -385,6 +385,18 @@ func (r *Repository) CreateMCPOperation(row *model.MCPOperation, maxRecords int)
 		if err := repo.db.First(&token, "id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ?", row.TokenID, row.UserID, now).Error; err != nil {
 			return err
 		}
+		if token.TrustMode != (row.CredentialID != "") {
+			return ErrProfileAuthorization
+		}
+		if token.TrustMode {
+			credential, err := repo.MCPClientCredentialForUser(row.UserID, row.CredentialID)
+			if err != nil {
+				return err
+			}
+			if credential.TokenID != token.ID || credential.RevokedAt != nil {
+				return ErrProfileAuthorization
+			}
+		}
 		if row.CreatedAt.IsZero() {
 			row.CreatedAt = now
 		}
@@ -474,7 +486,7 @@ func (r *Repository) UpdateMCPOperation(row *model.MCPOperation, expectedStatus 
 	}
 	now := time.Now().UTC()
 	result := r.db.Model(&model.MCPOperation{}).
-		Where("id = ? AND user_id = ? AND token_id = ? AND tool_name = ? AND canvas_id = ? AND idempotency_key = ? AND arguments_hash = ? AND status = ?", row.ID, row.UserID, row.TokenID, row.ToolName, row.CanvasID, row.IdempotencyKey, row.ArgumentsHash, expectedStatus).
+		Where("id = ? AND user_id = ? AND token_id = ? AND credential_id = ? AND tool_name = ? AND canvas_id = ? AND idempotency_key = ? AND arguments_hash = ? AND status = ?", row.ID, row.UserID, row.TokenID, row.CredentialID, row.ToolName, row.CanvasID, row.IdempotencyKey, row.ArgumentsHash, expectedStatus).
 		Updates(map[string]any{"status": row.Status, "result_json": row.ResultJSON, "prepared_json": row.PreparedJSON, "task_ids_json": row.TaskIDsJSON, "expires_at": row.ExpiresAt, "updated_at": now})
 	if result.Error != nil {
 		return result.Error
@@ -495,9 +507,17 @@ func (r *Repository) MCPGenerationBatch(userID string, ids []string) ([]model.MC
 	return rows, err
 }
 
-func (r *Repository) MCPUnsubmittedGenerationIDs(userID, tokenID string) ([]string, error) {
+// Omit credentialID only when invalidating the entire authorization.
+func (r *Repository) MCPUnsubmittedGenerationIDs(userID, tokenID string, credentialID ...string) ([]string, error) {
+	if userID == "" || tokenID == "" || len(credentialID) > 1 || (len(credentialID) == 1 && credentialID[0] == "") {
+		return nil, gorm.ErrInvalidData
+	}
+	query := r.db.Model(&model.MCPOperation{}).Where("user_id = ? AND token_id = ? AND tool_name = ? AND status IN ?", userID, tokenID, "generate_media", []string{model.MCPOperationPendingApproval, model.MCPOperationApproved})
+	if len(credentialID) == 1 {
+		query = query.Where("credential_id = ?", credentialID[0])
+	}
 	var ids []string
-	err := r.db.Model(&model.MCPOperation{}).Where("user_id = ? AND token_id = ? AND tool_name = ? AND status IN ?", userID, tokenID, "generate_media", []string{model.MCPOperationPendingApproval, model.MCPOperationApproved}).Order("id").Pluck("id", &ids).Error
+	err := query.Order("id").Pluck("id", &ids).Error
 	return ids, err
 }
 
@@ -570,13 +590,18 @@ type MCPOperationPage struct {
 	PendingCount int64                 `json:"pendingCount"`
 }
 
-func (r *Repository) ListMCPOperations(userID, tokenID string, canvasIDs []string, generationOnly bool, page int) (*MCPOperationPage, error) {
-	if userID == "" || page < 1 || page > 10000 {
+// Owner queries omit the credential. Client queries pass an explicit credential
+// ID, including the empty string for legacy shared-policy receipts.
+func (r *Repository) ListMCPOperations(userID, tokenID string, canvasIDs []string, generationOnly bool, page int, credentialID ...string) (*MCPOperationPage, error) {
+	if userID == "" || page < 1 || page > 10000 || len(credentialID) > 1 || (len(credentialID) == 1 && tokenID == "") {
 		return nil, gorm.ErrInvalidData
 	}
 	query := r.db.Model(&model.MCPOperation{}).Where("user_id = ?", userID)
 	if tokenID != "" {
 		query = query.Where("token_id = ?", tokenID)
+	}
+	if len(credentialID) == 1 {
+		query = query.Where("credential_id = ?", credentialID[0])
 	}
 	if len(canvasIDs) > 0 {
 		query = query.Where("canvas_id IN ?", canvasIDs)
@@ -611,8 +636,18 @@ func (r *Repository) ListMCPOperations(userID, tokenID string, canvasIDs []strin
 }
 
 // Only status fields are fetched for polling, never the task input or output.
-func (r *Repository) MCPTaskSummaries(userID, canvasID string, ids []string, page int) ([]model.Task, error) {
+func (r *Repository) MCPTaskSummaries(userID, canvasID string, ids []string, page int, credentialID ...string) ([]model.Task, error) {
+	if userID == "" || len(credentialID) > 1 {
+		return nil, gorm.ErrInvalidData
+	}
 	query := r.db.Select("id", "type", "project_id", "status", "progress", "stage", "created_at", "updated_at").Where("user_id = ? AND type IN ?", userID, []string{"canvas_image", "canvas_video", "canvas_audio", "canvas_model", "canvas_text"})
+	if len(credentialID) == 1 {
+		// Preserve regular website tasks. Exclude another client's MCP tasks
+		// before paging, including when polling an explicit list of task IDs.
+		other := r.db.Model(&model.MCPOperation{}).Select("1").
+			Where("user_id = ? AND id = tasks.generation_id AND credential_id <> ?", userID, credentialID[0])
+		query = query.Where("NOT EXISTS (?)", other)
+	}
 	// Ecommerce workbench tasks use the same canvas_* types. Only a real
 	// canvas owned by the account belongs in canvas task tools.
 	query = query.Where("project_id IN (?)", r.db.Model(&model.CanvasProject{}).Select("id").Where("user_id = ?", userID))

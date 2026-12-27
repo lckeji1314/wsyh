@@ -52,6 +52,9 @@ func ResolveCanvasID(homeDir, explicit string) string {
 	if v := strings.TrimSpace(explicit); v != "" {
 		return v
 	}
+	if v := strings.TrimSpace(os.Getenv("CONNECTOR_CANVAS_ID")); v != "" {
+		return v
+	}
 	if v := strings.TrimSpace(os.Getenv("YINGCE_CANVAS_ID")); v != "" {
 		return v
 	}
@@ -60,6 +63,9 @@ func ResolveCanvasID(homeDir, explicit string) string {
 
 func ResolveDramaID(homeDir, explicit string) string {
 	if v := strings.TrimSpace(explicit); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(os.Getenv("CONNECTOR_DRAMA_ID")); v != "" {
 		return v
 	}
 	if v := strings.TrimSpace(os.Getenv("YINGCE_DRAMA_ID")); v != "" {

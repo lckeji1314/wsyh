@@ -438,13 +438,13 @@ func (s *Server) routes() http.Handler {
 		binding, err := s.store.LoadBinding()
 		if err != nil || binding == nil || binding.ServerOrigin == "" {
 			w.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "未绑定影策站点"})
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "尚未绑定站点"})
 			return
 		}
 		origin := strings.TrimRight(binding.ServerOrigin, "/")
 		if !strings.HasPrefix(target, origin+"/") && target != origin {
 			w.WriteHeader(http.StatusForbidden)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": "仅允许打开当前已绑定的影策站点链接"})
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "只能打开当前绑定站点的链接"})
 			return
 		}
 		openSystemBrowser(target)

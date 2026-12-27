@@ -18,3 +18,4 @@ type MCPServerTool = app.MCPServerTool
 var MCPPublicError = app.MCPPublicError
 var MCPToolError = app.MCPToolError
 var MCPInstallationGuide = app.MCPInstallationGuide
+var IsMCPTrustResponse = app.IsMCPTrustResponse

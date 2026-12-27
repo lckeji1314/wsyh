@@ -28,7 +28,7 @@ const (
 	ExitInsufficientCredit = 5
 )
 
-// APIError represents a structured error from the Yingce backend or device auth layer.
+// APIError represents a structured error from the workspace backend or device auth layer.
 type APIError struct {
 	StatusCode int
 	Code       int
@@ -97,7 +97,7 @@ type SkillBundle struct {
 	Files        []SkillFile `json:"files"`
 }
 
-// Client talks to Online Yingce /api/bridge/v1/* endpoints using the local paired device credential.
+// Client talks to the workspace /api/bridge/v1/* endpoints using the local paired device credential.
 // It automatically refreshes expired access tokens using Ed25519-signed token rotation.
 type Client struct {
 	store     *identity.Store
@@ -121,7 +121,7 @@ func (c *Client) Binding() (*identity.ServerBinding, error) {
 		return nil, &APIError{
 			StatusCode: http.StatusUnauthorized,
 			Reason:     "DEVICE_UNPAIRED",
-			Message:    "尚未绑定影策账号，请先运行 `yingce-bridge login --server <影策域名>` 或在桌面客户端完成绑定",
+			Message:    "尚未绑定账号，请先运行 `yc login --server <工作台地址>` 或在桌面客户端完成绑定",
 		}
 	}
 	return b, nil
@@ -137,7 +137,7 @@ func (c *Client) loadAuth() (*identity.ServerBinding, *identity.SecretBundle, er
 		return nil, nil, &APIError{
 			StatusCode: http.StatusUnauthorized,
 			Reason:     "CREDENTIALS_MISSING",
-			Message:    "设备访问凭证不可用，请重新运行 `yingce-bridge login` 绑定账号",
+			Message:    "设备访问凭证不可用，请重新运行 `yc login --server <工作台地址>` 绑定账号",
 		}
 	}
 	return b, sec, nil
@@ -269,7 +269,7 @@ func (c *Client) refreshAccessToken(ctx context.Context, binding *identity.Serve
 		return "", &APIError{
 			StatusCode: http.StatusUnauthorized,
 			Reason:     "REFRESH_TOKEN_MISSING",
-			Message:    "设备刷新凭证缺失，请重新执行 `yingce-bridge login`",
+			Message:    "设备刷新凭证缺失，请重新执行 `yc login --server <工作台地址>`",
 		}
 	}
 
@@ -472,7 +472,7 @@ func (c *Client) UploadMultipart(ctx context.Context, apiPath, fieldName, filePa
 	return json.Unmarshal(raw, out)
 }
 
-// FetchSkillBundle downloads the multi-file skill pack from the target Yingce server (public endpoint).
+// FetchSkillBundle downloads the multi-file skill pack from the target server (public endpoint).
 func FetchSkillBundle(ctx context.Context, serverOrigin string) (*SkillBundle, error) {
 	origin := strings.TrimRight(strings.TrimSpace(serverOrigin), "/")
 	if origin == "" {

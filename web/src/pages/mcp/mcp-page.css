@@ -794,6 +794,47 @@
     margin-bottom: var(--space-4);
 }
 
+.mcp-access-trust-settings {
+    min-width: 0;
+    border-top: 1px solid var(--user-border);
+    padding-top: var(--space-2);
+}
+
+.mcp-access-advanced.mcp-access-trust-settings > summary {
+    color: var(--user-ink);
+    font-weight: 600;
+}
+
+.mcp-access-advanced.mcp-access-trust-settings[open] > summary {
+    margin-bottom: var(--space-4);
+}
+
+.mcp-access-trust-settings .mcp-access-note {
+    margin-bottom: var(--space-3);
+}
+
+.mcp-access-trust-settings .mcp-access-trust-limit {
+    margin-bottom: var(--space-2);
+    color: var(--user-ink-muted);
+    font-size: var(--fs-caption);
+}
+
+.mcp-access-trust-link {
+    display: inline-flex;
+    align-items: center;
+    margin-top: var(--space-2);
+    color: var(--user-accent);
+    font-size: var(--fs-ui);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: var(--space-half);
+}
+
+.mcp-access-trust-link:focus-visible {
+    outline: 2px solid var(--user-accent);
+    outline-offset: var(--space-half);
+}
+
 .mcp-access-note p + p {
     margin-top: var(--space-2);
 }

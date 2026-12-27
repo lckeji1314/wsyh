@@ -143,6 +143,9 @@ var customSchemaMigrations = []migration{
 	{version: 157, name: "mcp_work_actions", checksum: "sha256:mcp-work-actions-v157", apply: func(tx *gorm.DB) error {
 		return tx.AutoMigrate(&model.MCPWorkAction{})
 	}},
+	{version: 158, name: "mcp_client_consents", checksum: "sha256:mcp-client-consents-v158", apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.MCPAccessToken{}, &model.MCPOperation{}, &model.MCPClientConsent{})
+	}},
 }
 
 // V143 has already been applied locally. Retain its ledger identity and schema

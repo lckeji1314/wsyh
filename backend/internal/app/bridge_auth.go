@@ -287,7 +287,7 @@ func (s *Service) PreviewBridgePairing(userID, rawUserCode string) (*BridgePairi
 		return nil, err
 	}
 	if strings.TrimSpace(userID) == "" {
-		return nil, kernel.Unauthorized("请先登录影策账号")
+		return nil, kernel.Unauthorized("请先登录网站账号")
 	}
 	code := bridge.NormalizeUserCode(rawUserCode)
 	if !bridge.IsValidUserCode(code) {
@@ -330,7 +330,7 @@ func (s *Service) DecideBridgePairing(userID, rawUserCode, decision, deviceName 
 		return nil, err
 	}
 	if strings.TrimSpace(userID) == "" {
-		return nil, kernel.Unauthorized("请先登录影策账号")
+		return nil, kernel.Unauthorized("请先登录网站账号")
 	}
 	code := bridge.NormalizeUserCode(rawUserCode)
 	if !bridge.IsValidUserCode(code) {
@@ -763,9 +763,9 @@ func bridgeReleaseFromChecksums(version, baseURL, sums string) BridgeReleaseMani
 		}
 	}
 	winSuffix := "_" + version + "_x64-setup.exe"
-	add("desktop", "windows", "amd64", "Windows 64 位", "NSIS .exe", "Yingce-Bridge"+winSuffix, "Yingce Bridge"+winSuffix, "Yingce.Bridge"+winSuffix)
-	add("desktop", "darwin", "arm64", "macOS Apple 芯片", ".dmg", "Yingce-Bridge_"+version+"_aarch64.dmg")
-	add("desktop", "darwin", "amd64", "macOS Intel 芯片", ".dmg", "Yingce-Bridge_"+version+"_x64.dmg")
+	add("desktop", "windows", "amd64", "Windows 64 位", "NSIS .exe", "Creator-Connector"+winSuffix, "创作连接器"+winSuffix, "Yingce-Bridge"+winSuffix, "Yingce Bridge"+winSuffix, "Yingce.Bridge"+winSuffix)
+	add("desktop", "darwin", "arm64", "macOS Apple 芯片", ".dmg", "Creator-Connector_"+version+"_aarch64.dmg", "Yingce-Bridge_"+version+"_aarch64.dmg")
+	add("desktop", "darwin", "amd64", "macOS Intel 芯片", ".dmg", "Creator-Connector_"+version+"_x64.dmg", "Yingce-Bridge_"+version+"_x64.dmg")
 	add("cli", "linux", "amd64", "Linux x64 无头版", ".tar.gz", "yingce-bridge_"+version+"_linux_amd64.tar.gz")
 	add("cli", "darwin", "arm64", "macOS Apple 芯片", ".tar.gz", "yingce-bridge_"+version+"_darwin_arm64.tar.gz")
 	add("cli", "darwin", "amd64", "macOS Intel 芯片", ".tar.gz", "yingce-bridge_"+version+"_darwin_amd64.tar.gz")

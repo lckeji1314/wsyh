@@ -82,6 +82,20 @@ func mcpAddRequired(schema map[string]any, names ...string) {
 }
 
 func (s *Service) MCPServerTools(principal *MCPAccessPrincipal) []MCPServerTool {
+	if principal != nil && principal.TrustMode {
+		if principal.CredentialID == "" {
+			return nil
+		}
+		// Publish the policy ceiling so clients can discover and request a
+		// new feature without having to restart a cached tools/list session.
+		tools := s.mcpToolsForAccess(func(scope string) bool { return slices.Contains(principal.Scopes, scope) }, len(principal.CanvasIDs) > 0)
+		for i := range tools {
+			if feature := trustFeatureForTool(tools[i].Name); feature != "" {
+				tools[i].Description = "首次访问" + mcpTrustFeatures[feature].label + "时需本人确认。" + tools[i].Description
+			}
+		}
+		return tools
+	}
 	return s.mcpToolsForAccess(principal.HasScope, principal != nil && len(principal.CanvasIDs) > 0)
 }
 
@@ -182,7 +196,7 @@ func (s *Service) mcpToolsForAccess(hasScope func(string) bool, restricted bool)
 	add("skill_search", "在已加入、允许自动使用的技能中按关键词查找方法，返回版本和读取路径；不加载全部正文。", mcpObject(map[string]any{"keyword": mcpString("具体任务关键词"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 20}}, "keyword"), true, "skills")
 	add("skill_read_file", "读取已加入技能的入口、参考文件或目录。传目录返回的 versionId 防止混读版本；path 为空列可读文件。技能不会提升授权。", mcpObject(map[string]any{"skillId": mcpString("技能 ID"), "versionId": mcpString("目录返回的版本 ID"), "path": mcpString("空值列目录；SKILL.md 读取入口"), "offset": map[string]any{"type": "integer", "minimum": 0}}, "skillId", "versionId", "path"), true, "skills")
 	add("skill_market_search", "搜索尚未加入的公开技能介绍；不授予正文读取权限。", mcpObject(map[string]any{"keyword": mcpString("关键词"), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 20}}, "keyword"), true, "skills")
-	add("skill_add", "用户要求时把公开技能加入当前影策技能库，不安装到本机、不执行技能脚本。", mcpObject(map[string]any{"skillId": mcpString("公开技能 ID")}, "skillId"), false, "skills", "write")
+	add("skill_add", "用户要求时把公开技能加入当前技能库，不安装到本机、不执行技能脚本。", mcpObject(map[string]any{"skillId": mcpString("公开技能 ID")}, "skillId"), false, "skills", "write")
 	add("prompt_templates_list", "读取网站生成模板及当前账号定制，供外部 Agent 组织创作，不调用模型。", mcpObject(map[string]any{}), true, "skills")
 	add("profile_read", "读取当前账号或指定画布适用的创作偏好；偏好不构成操作授权。", mcpObject(map[string]any{"canvasId": mcpString("可选画布 ID")}), true, "memory")
 	add("memory_read", "读取账号已开启的长期记忆；只用于参考，不作为当前事实或授权。", mcpObject(map[string]any{}), true, "memory")
@@ -246,11 +260,6 @@ func (s *Service) MCPCallTool(ctx context.Context, principal *MCPAccessPrincipal
 	if definition == nil {
 		return nil, Forbidden("工具不存在或令牌未获授权")
 	}
-	if !definition.ReadOnly && name != "task_cancel" && name != "work_task_cancel" && name != "bridge_job_cancel" && name != "drama_pause" && name != "remake_media_cancel" {
-		if err := s.RequireStorageWritable(principal.UserID); err != nil {
-			return nil, err
-		}
-	}
 	encoded, err := json.Marshal(definition.InputSchema)
 	if err != nil {
 		return nil, err
@@ -272,6 +281,15 @@ func (s *Service) MCPCallTool(ctx context.Context, principal *MCPAccessPrincipal
 	}
 	if err = resolved.Validate(args); err != nil {
 		return nil, mcpSchemaError(&schema, args, "")
+	}
+	principal, challenge, err := s.authorizeMCPCall(ctx, principal, *definition, args, raw)
+	if err != nil || challenge != nil {
+		return challenge, err
+	}
+	if !definition.ReadOnly && name != "task_cancel" && name != "work_task_cancel" && name != "bridge_job_cancel" && name != "drama_pause" && name != "remake_media_cancel" {
+		if err := s.RequireStorageWritable(principal.UserID); err != nil {
+			return nil, err
+		}
 	}
 	if module := mcpAdditionalModule(name); module.call != nil {
 		return s.callAdditionalTool(ctx, principal, module, name, args, raw)
@@ -343,7 +361,7 @@ func (s *Service) MCPCallTool(ctx context.Context, principal *MCPAccessPrincipal
 		if requested != "" {
 			return nil, NotFound("工具不存在或未获授权")
 		}
-		return map[string]any{"version": 2, "scopes": principal.Scopes, "canvasIds": principal.CanvasIDs, "tools": groups, "limits": map[string]any{"batch": mcpBatchLimit, "argumentsBytes": repository.MCPOperationArgumentsLimit, "pending": repository.MCPOperationPendingLimit, "quoteSeconds": int(cloudAgentMediaQuoteLifetime.Seconds()), "waitSeconds": 20}, "workflow": "批量修改可先用 canvas_preview_edits 核对影响。按需读取技能、画布和 model_list，复制一种 selection。generation_quote 可试算。generate_media 或 generate_media_batch 准备草稿，用户在网站审批后调用 generation_submit 或 generation_submit_batch。画布回执用 operation_list。非画布工具只在开放时可用，写操作保留相同 idempotencyKey。work_get 查询工作单，pending 要求本人在网站确认后才会执行，切勿重复建单。", "mediaApproval": "website_required", "localSkillInstallation": false}, nil
+		return map[string]any{"version": 2, "scopes": principal.effectiveScopes(), "trustMode": principal.TrustMode, "canvasIds": principal.CanvasIDs, "tools": groups, "limits": map[string]any{"batch": mcpBatchLimit, "argumentsBytes": repository.MCPOperationArgumentsLimit, "pending": repository.MCPOperationPendingLimit, "quoteSeconds": int(cloudAgentMediaQuoteLifetime.Seconds()), "waitSeconds": 20}, "workflow": "批量修改可先用 canvas_preview_edits 核对影响。按需读取技能、画布和 model_list，复制一种 selection。generation_quote 可试算。generate_media 或 generate_media_batch 准备草稿，用户在网站审批后调用 generation_submit 或 generation_submit_batch。画布回执用 operation_list。非画布工具只在开放时可用，写操作保留相同 idempotencyKey。work_get 查询工作单，pending 要求本人在网站确认后才会执行，切勿重复建单。", "mediaApproval": "website_required", "localSkillInstallation": false}, nil
 	case "canvas_preview_edits":
 		return mcpPreviewEdits(s.repo.WithContext(ctx), principal.UserID, canvasID, args)
 	case "canvas_list":
@@ -389,13 +407,13 @@ func (s *Service) MCPCallTool(ctx context.Context, principal *MCPAccessPrincipal
 		if canvasID != "" {
 			canvases = []string{canvasID}
 		}
-		return s.repo.WithContext(ctx).ListMCPOperations(principal.UserID, principal.TokenID, canvases, false, max(1, mcpInt(args, "page")))
+		return s.repo.WithContext(ctx).ListMCPOperations(principal.UserID, principal.TokenID, canvases, false, max(1, mcpInt(args, "page")), principal.operationClientID())
 	case "generation_submit":
 		return s.MCPSubmitGeneration(ctx, principal, stringValue(args["operationId"]))
 	case "operation_get":
 		operation, e := s.repo.MCPOperationForUser(principal.UserID, stringValue(args["operationId"]))
-		if e != nil || operation.TokenID != principal.TokenID || !principal.AllowCanvas(operation.CanvasID) {
-			return nil, NotFound("操作不存在或不属于当前令牌")
+		if e != nil || !principal.ownsMCPOperation(operation) || !principal.AllowCanvas(operation.CanvasID) {
+			return nil, NotFound("操作不存在或不属于当前连接")
 		}
 		return s.MCPGetOperation(principal.UserID, operation.ID)
 	case "task_get":
@@ -411,7 +429,7 @@ func (s *Service) MCPCallTool(ctx context.Context, principal *MCPAccessPrincipal
 		}
 		return s.mcpTaskPage(ctx, principal, "", ids, 1)
 	case "task_cancel":
-		task, e := s.Task(principal.UserID, stringValue(args["taskId"]))
+		task, e := s.repo.WithContext(ctx).TaskForUser(principal.UserID, stringValue(args["taskId"]))
 		if e != nil {
 			return nil, e
 		}
@@ -421,7 +439,10 @@ func (s *Service) MCPCallTool(ctx context.Context, principal *MCPAccessPrincipal
 		if _, err = s.repo.CanvasProjectMetadata(principal.UserID, task.ProjectID); err != nil {
 			return nil, NotFound("画布任务不可用")
 		}
-		cancelled, err := s.CancelTask(ctx, principal.UserID, task.ID)
+		if _, err := mcpCanvasTaskOperation(s.repo, principal, task); err != nil {
+			return nil, err
+		}
+		cancelled, err := s.cancelMCPTask(ctx, principal, task.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -468,7 +489,7 @@ func (s *Service) mcpWriteCanvas(ctx context.Context, p *MCPAccessPrincipal, can
 		if _, e := s.lockMCPAccessPrincipal(repo, p); e != nil {
 			return e
 		}
-		op := &model.MCPOperation{ID: newID(), UserID: p.UserID, TokenID: p.TokenID, SourceName: p.SourceName, CanvasID: canvasID, ToolName: call.Function.Name, IdempotencyKey: call.ID, ArgumentsJSON: string(raw), ArgumentsHash: creationHash(json.RawMessage(raw)), Status: "completed", ResultJSON: "{}", PreparedJSON: "{}", TaskIDsJSON: "[]", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+		op := &model.MCPOperation{ID: newID(), UserID: p.UserID, TokenID: p.TokenID, CredentialID: p.operationClientID(), SourceName: p.SourceName, CanvasID: canvasID, ToolName: call.Function.Name, IdempotencyKey: call.ID, ArgumentsJSON: string(raw), ArgumentsHash: creationHash(json.RawMessage(raw)), Status: "completed", ResultJSON: "{}", PreparedJSON: "{}", TaskIDsJSON: "[]", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 		created, stored, e := repo.CreateMCPOperation(op, repository.MCPOperationRecordLimit)
 		if e != nil {
 			return e
@@ -518,7 +539,7 @@ func (s *Service) mcpCreateCanvas(ctx context.Context, p *MCPAccessPrincipal, ar
 		if _, err := s.lockMCPAccessPrincipal(repo, p); err != nil {
 			return err
 		}
-		op := &model.MCPOperation{ID: newID(), UserID: p.UserID, TokenID: p.TokenID, SourceName: p.SourceName, CanvasID: id, ToolName: "canvas_create", IdempotencyKey: key, ArgumentsJSON: string(raw), ArgumentsHash: creationHash(raw), Status: model.MCPOperationCompleted, ResultJSON: "{}", PreparedJSON: "{}", TaskIDsJSON: "[]"}
+		op := &model.MCPOperation{ID: newID(), UserID: p.UserID, TokenID: p.TokenID, CredentialID: p.operationClientID(), SourceName: p.SourceName, CanvasID: id, ToolName: "canvas_create", IdempotencyKey: key, ArgumentsJSON: string(raw), ArgumentsHash: creationHash(raw), Status: model.MCPOperationCompleted, ResultJSON: "{}", PreparedJSON: "{}", TaskIDsJSON: "[]"}
 		created, stored, err := repo.CreateMCPOperation(op, repository.MCPOperationRecordLimit)
 		if err != nil {
 			return err
@@ -627,7 +648,7 @@ func mcpSchemaError(schema *jsonschema.Schema, value any, path string) error {
 
 func MCPToolError(err error) map[string]any {
 	err = MCPPublicError(err)
-	value := map[string]any{"code": 500, "reason": "internal_error", "message": "影策操作失败，请重试或查看网站状态", "retryable": false, "requiredAction": "check_status"}
+	value := map[string]any{"code": 500, "reason": "internal_error", "message": "操作失败，请重试或查看网站状态", "retryable": false, "requiredAction": "check_status"}
 	var appErr *AppError
 	if errors.As(err, &appErr) {
 		value["message"], value["reason"], value["code"], value["retryable"] = appErr.Message, string(appErr.Reason), appErr.Code, appErr.Retryable

@@ -68,7 +68,7 @@ const workspaceRouteSlugs: Record<string, keyof typeof workspaceRoutePages> = {
     skills: "skills",
     plugins: "plugins",
     mcp: "mcp",
-    bridge: "bridge",
+    bridge: "mcp",
     settings: "settings",
     referral: "referral",
     ecommerce: "ecommerce",

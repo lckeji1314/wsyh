@@ -15,7 +15,7 @@ import (
 	"yingce/bridge/internal/protocol"
 )
 
-// ServerBinding stores non-secret metadata for one paired Yingce server origin.
+// ServerBinding stores non-secret metadata for one paired server origin.
 // Private keys and refresh/access tokens live in the OS keystore (or 0600 fallback file).
 type ServerBinding struct {
 	ServerOrigin     string    `json:"serverOrigin"`
@@ -42,6 +42,9 @@ type Store struct {
 }
 
 func DefaultDir() string {
+	if custom := strings.TrimSpace(os.Getenv("CONNECTOR_HOME")); custom != "" {
+		return custom
+	}
 	if custom := strings.TrimSpace(os.Getenv("YINGCE_BRIDGE_HOME")); custom != "" {
 		return custom
 	}
