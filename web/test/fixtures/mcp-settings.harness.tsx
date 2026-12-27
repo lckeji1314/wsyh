@@ -671,27 +671,43 @@ function authorizationChoice(value: string) {
     return input!;
 }
 
+function scopeTabs() {
+    return [...document.querySelectorAll<HTMLElement>('.mcp-access-scopes [role="tab"]')];
+}
+
+function scopeTotal() {
+    return document.querySelector<HTMLButtonElement>(".mcp-access-authorization-form button.mcp-access-scope-total")!;
+}
+
+function expectActiveScope(name: string) {
+    const selected = scopeTabs().filter((tab) => tab.getAttribute("aria-selected") === "true");
+    expect(selected).toHaveLength(1);
+    expect(selected[0].textContent).toContain(name);
+    const panels = document.querySelectorAll<HTMLElement>('.mcp-access-scopes [role="tabpanel"]:not([hidden])');
+    expect(panels).toHaveLength(1);
+    expect(panels[0].id).toBe(selected[0].getAttribute("aria-controls"));
+    return selected[0];
+}
+
 async function toggleAuthorization(value: string) {
     const input = authorizationChoice(value);
+    const panel = input.closest<HTMLElement>('[role="tabpanel"]');
+    if (panel?.hidden) {
+        const tab = scopeTabs().find((tab) => tab.getAttribute("aria-controls") === panel.id);
+        expect(tab, value).toBeDefined();
+        await act(async () => tab!.click());
+        expect(panel.hidden).toBe(false);
+    }
     expect(input.disabled, value).toBe(false);
     await act(async () => input.click());
     await settle();
 }
 
 function expectScopeGroups(selected: number, mode: "standard" | "ecommerce" | "restricted" = "standard") {
-    const form = document.querySelector(".mcp-access-authorization-form")!;
-    const list = form.querySelector(".mcp-access-scopes")!;
-    expect(list.querySelector("details")).toBeNull();
-    const groups = [...list.querySelectorAll('[role="group"][aria-label]')];
-    const values = groups.map((group) => {
-        const inputs = [...group.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
-        const checked = inputs.filter((input) => input.checked).length;
-        expect(group.querySelector(".mcp-access-scope-count")?.textContent?.replace(/\s/g, "")).toBe("已选" + checked + "/" + inputs.length);
-        return [group.getAttribute("aria-label"), ...inputs.map((input) => input.value)];
-    });
+    const list = document.querySelector(".mcp-access-authorization-form .mcp-access-scopes")!;
     const canvas = ["画布与素材", "read", "write", "resources", "generate"];
     const data = ["资料与账户", "skills", "projects", "memory"];
-    expect(values).toEqual(
+    const expected =
         mode === "restricted"
             ? [canvas, data]
             : [
@@ -699,13 +715,74 @@ function expectScopeGroups(selected: number, mode: "standard" | "ecommerce" | "r
                   ["专项创作", "drama_read", "drama_write", "remake_read", "remake_write", "digital_human_read", "digital_human_write"],
                   ["转交与设备", "transfer", "team_transfer", "bridge_read", "bridge_run"],
                   [...data, "account", ...(mode === "ecommerce" ? ["ecommerce"] : [])],
-              ],
-    );
+              ];
+    const tabs = scopeTabs();
+    expect(tabs).toHaveLength(expected.length);
+    expect(tabs.filter((tab) => tab.getAttribute("aria-selected") === "true")).toHaveLength(1);
+    for (const [index, [name, ...values]] of expected.entries()) {
+        const tab = tabs[index];
+        expect(tab.textContent).toContain(name);
+        const panel = document.getElementById(tab.getAttribute("aria-controls")!);
+        expect(panel?.getAttribute("role")).toBe("tabpanel");
+        expect(panel?.hidden).toBe(tab.getAttribute("aria-selected") !== "true");
+        const inputs = [...panel!.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+        expect(inputs.map((input) => input.value)).toEqual(values);
+        expect(tab.querySelector(".mcp-access-scope-count")?.textContent?.trim()).toBe(String(inputs.filter((input) => input.checked).length));
+    }
     const choices = [...list.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
-    expect(choices.map((input) => input.value)).toEqual(values.flatMap((group) => group.slice(1)));
+    expect(choices.map((input) => input.value)).toEqual(expected.flatMap((group) => group.slice(1)));
     expect(choices.filter((input) => input.checked)).toHaveLength(selected);
-    expect(form.querySelector(".mcp-access-scope-total")?.textContent?.replace(/\s/g, "")).toBe("已选" + selected + "/" + choices.length);
+    expect(scopeTotal().textContent?.replace(/\s/g, "")).toContain("已选" + selected + "/" + choices.length);
+    expect(scopeTotal().getAttribute("aria-expanded")).toBe("false");
 }
+
+async function openScopeSummary() {
+    await act(async () => scopeTotal().click());
+    expect(scopeTotal().getAttribute("aria-expanded")).toBe("true");
+    expect(document.querySelector('.mcp-access-scopes [role="tabpanel"]:not([hidden])')).toBeNull();
+    const summary = document.querySelector<HTMLElement>(".mcp-access-authorization-form .mcp-access-scope-summary")!;
+    expect(summary.querySelector("input")).toBeNull();
+    return summary;
+}
+
+test("MCP 权限标签支持键盘切换，汇总只列已选功能并可返回原标签或跳转到对应分组", async () => {
+    get.mockResolvedValue({ items: [] });
+    await render(<QuickConnect userId="user-a" />);
+    let tab = expectActiveScope("画布与素材");
+    for (const [key, target] of [
+        ["ArrowRight", "专项创作"],
+        ["End", "资料与账户"],
+        ["ArrowLeft", "转交与设备"],
+        ["Home", "画布与素材"],
+    ]) {
+        await act(async () => {
+            tab.focus();
+            tab.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+        });
+        await settle();
+        tab = expectActiveScope(target);
+        expect(document.activeElement === tab).toBe(true);
+    }
+    await toggleAuthorization("drama_read");
+    await toggleAuthorization("account");
+    expectActiveScope("资料与账户");
+    expectScopeGroups(5);
+    const summary = await openScopeSummary();
+    for (const label of ["读取画布", "读取素材", "读取技能", "读取短剧", "读取账户与余额"]) expect(summary.textContent).toContain(label);
+    for (const label of ["编辑画布", "生成媒体", "编辑短剧", "转交与设备", "读取记忆"]) expect(summary.textContent).not.toContain(label);
+    await act(async () => scopeTotal().click());
+    expectActiveScope("资料与账户");
+    expectScopeGroups(5);
+    const reopened = await openScopeSummary();
+    const drama = [...reopened.querySelectorAll("button")].find((button) => button.textContent?.includes("专项创作"));
+    expect(drama).toBeDefined();
+    await act(async () => drama!.click());
+    expectActiveScope("专项创作");
+    expectScopeGroups(5);
+    for (const scope of ["drama_read", "account", "skills", "resources", "read"]) await toggleAuthorization(scope);
+    expectScopeGroups(0);
+    expect((await openScopeSummary()).textContent).toContain("尚未勾选功能");
+});
 
 test("MCP 授权按电商开关展示读取电商，关闭后可撤销已选权限", async () => {
     const { features, setFeatures } = useUserStore.getState();
@@ -760,7 +837,9 @@ test("MCP 快捷方案不附带账户级权限，指定画布会清除已选的�
     for (let attempt = 0; attempt < 40 && !host.querySelector(".mcp-capabilities summary"); attempt++) await settle();
     expect(host.querySelector(".mcp-capabilities summary")?.textContent).toContain("查看 1 项可用工具");
     expect(host.querySelector(".mcp-capabilities li")?.textContent).toContain("account_balance");
+    expectActiveScope("转交与设备");
     await toggleAuthorization("selected");
+    expectActiveScope("画布与素材");
     expectScopeGroups(5, "restricted");
     expect(post.mock.calls.at(-1)?.[1]).toEqual({ scopes: ["read", "skills", "resources", "write", "generate"], restricted: true });
     await toggleAuthorization("all");

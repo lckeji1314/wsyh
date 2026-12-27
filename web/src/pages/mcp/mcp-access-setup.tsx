@@ -1,8 +1,8 @@
 import { App, Button, Checkbox, DatePicker, Form, Input, Popconfirm, Radio, Select, Skeleton, Switch } from "antd";
-import { Check, Clapperboard, Clock3, ContactRound, Copy, Globe, KeyRound, Layers, type LucideIcon, MonitorSmartphone, Pencil, Plus, ShieldCheck, Sparkles, Terminal } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, ChevronUp, Clapperboard, Clock3, ContactRound, Copy, Globe, KeyRound, Layers, type LucideIcon, MonitorSmartphone, Pencil, Plus, ShieldCheck, Sparkles, Terminal } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import dayjs, { type Dayjs } from "dayjs";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { AppDrawer } from "@/components/ui/product/app-drawer";
 import { EmptyState } from "@/components/ui/product/empty-state";
@@ -223,6 +223,136 @@ function TokenSummary({ token, showLastUsed = false }: { token: MCPAccessToken; 
     );
 }
 
+function ScopePicker({ scopes, restricted, busy }: { scopes: MCPAccessScope[]; restricted: boolean; busy: boolean }) {
+    const id = useId();
+    const ecommerceEnabled = useUserStore((state) => state.features.ecommerceEnabled);
+    const [tab, setTab] = useState(SCOPE_GROUPS[0].label);
+    const [review, setReview] = useState(false);
+    const activeTab = useRef<HTMLButtonElement>(null);
+    const focusOnSwitch = useRef(false);
+    const showEcommerce = ecommerceEnabled || scopes.includes("ecommerce");
+    const groups = SCOPE_GROUPS.map((group) => {
+        const visible = restricted ? canvasOnlyScopes(group.scopes) : group.scopes.filter((scope) => scope !== "ecommerce" || showEcommerce);
+        return { ...group, scopes: visible, selected: visible.filter((scope) => scopes.includes(scope)) };
+    }).filter((group) => group.scopes.length > 0);
+    const total = groups.reduce((sum, group) => sum + group.scopes.length, 0);
+    const current = groups.find((group) => group.label === tab) ?? groups[0];
+
+    useLayoutEffect(() => {
+        if (focusOnSwitch.current && !review) {
+            activeTab.current?.focus();
+            focusOnSwitch.current = false;
+        }
+    }, [current.label, review]);
+
+    const selectTab = (label: string) => {
+        focusOnSwitch.current = review || label !== current.label;
+        setTab(label);
+        setReview(false);
+    };
+    const navigateTabs = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+        const last = groups.length - 1;
+        let next: number;
+        switch (event.key) {
+            case "Home":
+                next = 0;
+                break;
+            case "End":
+                next = last;
+                break;
+            case "ArrowLeft":
+                next = index === 0 ? last : index - 1;
+                break;
+            case "ArrowRight":
+                next = index === last ? 0 : index + 1;
+                break;
+            default:
+                return;
+        }
+        event.preventDefault();
+        selectTab(groups[next].label);
+    };
+
+    const renderScope = (scope: MCPAccessScope) => {
+        const { label, description, requires } = SCOPES[scope];
+        const missing = scope === "generate" ? [] : (requires?.filter((value) => !scopes.includes(value)) ?? []);
+        return (
+            <Checkbox value={scope} key={scope} disabled={busy || (missing.length > 0 && !scopes.includes(scope))}>
+                <span className="mcp-access-scope-label">{label}</span>
+                <span className="mcp-access-scope-description">{description}</span>
+                {missing.length > 0 && <span className="mcp-access-scope-requires">请先勾选{missing.map((value) => `「${scopeLabel(value)}」`).join("、")}</span>}
+            </Checkbox>
+        );
+    };
+    return (
+        <>
+            <div className="mcp-access-scope-heading">
+                <span>
+                    <span className="mcp-access-scope-required" aria-hidden>
+                        *
+                    </span>
+                    允许的功能
+                </span>
+                <button type="button" className="mcp-access-scope-total" aria-expanded={review} aria-controls={`${id}-summary`} onClick={() => setReview(!review)}>
+                    <span aria-live="polite" aria-atomic="true">
+                        已选 {scopes.length} / {total}
+                    </span>
+                    <span>{review ? "返回分组" : "查看清单"}</span>
+                    {review ? <ChevronUp aria-hidden className="size-3.5" /> : <ChevronDown aria-hidden className="size-3.5" />}
+                </button>
+            </div>
+            <div className="mcp-access-scope-summary" id={`${id}-summary`} hidden={!review}>
+                {review &&
+                    (scopes.length ? (
+                        groups.map(
+                            ({ label, selected, icon: Icon }) =>
+                                selected.length > 0 && (
+                                    <button key={label} type="button" onClick={() => selectTab(label)}>
+                                        <Icon aria-hidden className="size-4" />
+                                        <strong>{label}</strong>
+                                        <span>{selected.map(scopeLabel).join("、")}</span>
+                                        <ChevronRight aria-hidden className="size-4" />
+                                    </button>
+                                ),
+                        )
+                    ) : (
+                        <p className="mcp-access-scope-hint">尚未勾选功能</p>
+                    ))}
+            </div>
+            <div className="mcp-access-scope-tabs" role="tablist" aria-label="功能分组" hidden={review}>
+                {groups.map(({ label, selected }, index) => (
+                    <button
+                        key={label}
+                        type="button"
+                        ref={label === current.label ? activeTab : undefined}
+                        role="tab"
+                        id={`${id}-tab-${index}`}
+                        aria-label={`${label}，已选 ${selected.length} 项`}
+                        aria-selected={label === current.label}
+                        aria-controls={`${id}-panel-${index}`}
+                        tabIndex={label === current.label ? 0 : -1}
+                        onKeyDown={(event) => navigateTabs(event, index)}
+                        onClick={() => selectTab(label)}
+                    >
+                        {label}
+                        <span className="mcp-access-scope-count" aria-hidden>
+                            {selected.length}
+                        </span>
+                    </button>
+                ))}
+            </div>
+            {/* Checkbox.Group 只保留已注册的值。切换标签时隐藏面板，保留其他组的勾选项。 */}
+            {groups.map(({ label, scopes: items }, index) => (
+                <div key={label} role="tabpanel" id={`${id}-panel-${index}`} aria-labelledby={`${id}-tab-${index}`} hidden={review || label !== current.label}>
+                    <div className="mcp-access-scope-grid">{items.map(renderScope)}</div>
+                </div>
+            ))}
+            <p className="mcp-access-scope-hint">{restricted ? "指定画布时，专项创作、转交、设备、账户和电商权限不可用。切回全部画布后需重新勾选。" : "快捷方案以外的权限需单独勾选。取消某项权限时，也会取消依赖它的权限。"}</p>
+            {(scopes.includes("remake_read") || scopes.includes("digital_human_read")) && !scopes.includes("resources") && <p className="mcp-access-scope-hint">读写含素材的复刻或数字人记录还需勾选「读取素材」。</p>}
+        </>
+    );
+}
+
 function AuthorizationForm({
     userId,
     token,
@@ -248,7 +378,6 @@ function AuthorizationForm({
     const [custom, setCustom] = useState(false);
     const preset = custom ? undefined : PRESETS.find((item) => item.scopes.length === scopes.length && item.scopes.every((value) => scopes.includes(value)));
     const canvasScope = Form.useWatch("canvasScope", form) ?? (token?.canvasIds.length ? "selected" : "all");
-    const ecommerceEnabled = useUserStore((state) => state.features.ecommerceEnabled);
     const ipRestricted = Form.useWatch("ipRestricted", form);
     const canvases = useQuery({
         queryKey: ["mcp-access", userId, "canvases", searchTerm],
@@ -265,24 +394,6 @@ function AuthorizationForm({
         const timer = window.setTimeout(() => setSearchTerm(search), 250);
         return () => window.clearTimeout(timer);
     }, [search]);
-    const showEcommerce = ecommerceEnabled || scopes.includes("ecommerce");
-    const visibleGroups = SCOPE_GROUPS.map((group) => {
-        const visible = canvasScope === "selected" ? canvasOnlyScopes(group.scopes) : group.scopes.filter((scope) => scope !== "ecommerce" || showEcommerce);
-        return { ...group, scopes: visible, count: visible.filter((scope) => scopes.includes(scope)).length };
-    }).filter((group) => group.scopes.length > 0);
-    const total = visibleGroups.reduce((sum, group) => sum + group.scopes.length, 0);
-
-    const renderScope = (scope: MCPAccessScope) => {
-        const { label, description, requires } = SCOPES[scope];
-        const missing = scope === "generate" ? [] : (requires?.filter((value) => !scopes.includes(value)) ?? []);
-        return (
-            <Checkbox value={scope} key={scope} disabled={busy || (missing.length > 0 && !scopes.includes(scope))}>
-                <span className="mcp-access-scope-label">{label}</span>
-                <span className="mcp-access-scope-description">{description}</span>
-                {missing.length > 0 && <span className="mcp-access-scope-requires">请先勾选{missing.map((value) => `「${scopeLabel(value)}」`).join("、")}</span>}
-            </Checkbox>
-        );
-    };
     return (
         <Form<FormValues>
             form={form}
@@ -353,34 +464,9 @@ function AuthorizationForm({
                     }}
                 />
             </Form.Item>
-            <Form.Item
-                name="scopes"
-                label={
-                    <>
-                        允许的功能
-                        <span className="mcp-access-scope-total" aria-live="polite" aria-atomic="true">
-                            已选 {scopes.length} / {total}
-                        </span>
-                    </>
-                }
-                rules={[{ required: true, type: "array", min: 1, message: "至少选择一项功能。" }]}
-                getValueFromEvent={(values: MCPAccessScope[]) => changeScopes(values, scopes)}
-            >
+            <Form.Item name="scopes" rules={[{ required: true, type: "array", min: 1, message: "至少选择一项功能。" }]} getValueFromEvent={(values: MCPAccessScope[]) => changeScopes(values, scopes)}>
                 <Checkbox.Group className="mcp-access-scopes" aria-label="允许的功能">
-                    <p className="mcp-access-scope-hint">{canvasScope === "selected" ? "指定画布时，专项创作、转交、设备、账户和电商权限不可用。切回全部画布后需重新勾选。" : "快捷方案以外的权限需单独勾选。取消某项权限时，也会取消依赖它的权限。"}</p>
-                    {visibleGroups.map(({ label, icon: Icon, scopes: items, count }) => (
-                        <div key={label} className="mcp-access-scope-group" role="group" aria-label={label}>
-                            <div className="mcp-access-scope-heading">
-                                <Icon aria-hidden className="size-4" />
-                                <strong>{label}</strong>
-                                <span className="mcp-access-scope-count">
-                                    已选 {count} / {items.length}
-                                </span>
-                            </div>
-                            <div className="mcp-access-scope-grid">{items.map(renderScope)}</div>
-                        </div>
-                    ))}
-                    {(scopes.includes("remake_read") || scopes.includes("digital_human_read")) && !scopes.includes("resources") && <p className="mcp-access-scope-hint">读写含素材的复刻或数字人记录还需勾选「读取素材」。</p>}
+                    <ScopePicker key={canvasScope} scopes={scopes} restricted={canvasScope === "selected"} busy={busy} />
                 </Checkbox.Group>
             </Form.Item>
             <ScopeNotice scopes={scopes} />
